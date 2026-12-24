@@ -237,6 +237,11 @@ describe("esquema stc", () => {
       await insertarAviso(4, sinSistema(30, "2027-01-29"));
       await insertarAviso(5, sinSistema(7, "2027-02-21"));
       await expect(insertarAviso(6, sinSistema(30, "2027-01-30"))).rejects.toMatchObject({ code: "23505" });
+      // El motivo no es parte de la clave: una línea no recibe dos avisos el mismo día ni dos del mismo umbral.
+      const sinEmpezar = (umbral: number | null, dia: string) =>
+        `'belgrano', 'instrumento-no-vigente', '${SISTEMA}', null, '2027-02-28', ${umbral}, '${dia}', '2087-02-28'`;
+      await insertarAviso(6, sinEmpezar(30, "2027-01-29"));
+      await expect(insertarAviso(8, sinEmpezar(null, "2028-01-03"))).rejects.toMatchObject({ code: "23505" });
     });
 
     it("REQ-STC-002: el aviso es una constancia: no se cambia ni se borra, y la aplicación no tiene el permiso", async () => {
@@ -264,6 +269,9 @@ describe("esquema stc", () => {
         `'belgrano', 'instrumento-vencido', '${SISTEMA}', null, '2028-01-01', null, '2028-01-05', '2087-02-28'`,
         `'san-martin', 'simulador', '${SIMULADOR}', null, '2027-02-28', 30, '2027-01-29', null`,
         `'urquiza', 'sin-sistema', '${SIMULADOR}', null, '2027-02-28', null, '2027-03-01', null`,
+        `'belgrano', 'instrumento-no-vigente', null, null, '2027-02-28', 30, '2027-01-29', null`,
+        `'belgrano', 'instrumento-no-vigente', '${SISTEMA}', null, '2027-02-28', 30, '2027-01-29', null`,
+        `'belgrano', 'instrumento-no-vigente', '${SISTEMA}', 'LIC-1', '2027-02-28', 30, '2027-01-29', '2087-02-28'`,
         `'urquiza', 'sin-sistema', null, null, '2027-02-28', 90, '2027-01-29', null`,
       ]) {
         await expect(insertarAviso(7, valores), valores).rejects.toMatchObject({ code: "23514" });

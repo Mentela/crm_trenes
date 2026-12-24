@@ -104,9 +104,9 @@ export type DatosLineaSinSistema = {
   avisoId: string;
   empresaId: string;
   linea: string;
-  /** La línea no tiene ningún sistema conectado, o tiene el simulador. */
-  motivo: "sin-sistema" | "simulador";
-  /** El simulador conectado; `null` si no hay ninguno. */
+  /** La línea no tiene ningún sistema conectado, tiene el simulador o tiene uno real sin licencia ni contrato vigente. */
+  motivo: "sin-sistema" | "simulador" | "instrumento-no-vigente";
+  /** El simulador o el sistema sin instrumento vigente; `null` si no hay ninguno. */
   sistemaId: string | null;
   /** `AAAA-MM-DD`. */
   tomaDePosesion: string;

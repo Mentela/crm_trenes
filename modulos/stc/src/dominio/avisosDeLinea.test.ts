@@ -1,8 +1,9 @@
 // Reglas de los avisos de una línea que no puede operar con su sistema conectado (REQ-STC-002, T1-387): la licencia
-// vencida, uno por día hábil, y la línea con el simulador o sin sistema, antes y después de la TdP.
+// vencida, uno por día hábil, y la línea con el simulador, sin sistema o sin licencia vigente, antes y después de la
+// TdP.
 import { calendarioAdministrativo } from "@crm/plazos";
 import { describe, expect, it } from "vitest";
-import type { SistemaParaArranque } from "./arranque.ts";
+import { problemaDeLinea, type SistemaParaArranque } from "./arranque.ts";
 import { avisoDeLicenciaVencida, avisosSinSistema, instrumentoSinCubrir, sinSistemaDesde } from "./avisosDeLinea.ts";
 
 /** Mediodía argentino de una fecha. */
@@ -90,6 +91,10 @@ describe("licencia vencida", () => {
     expect(vencida("2028-03-20", [{ ...real, linea: "urquiza" }])).toBeNull();
     const sinEmpezar = { ...real, instrumento: licencia("LIC-9", "2028-04-01", "2030-01-01") };
     expect(vencida("2028-03-20", [sinEmpezar])).toBeNull();
+    // No venció, pero la línea responde 503 igual: la avisa la otra regla.
+    expect(avisosSinSistema([sinEmpezar], "belgrano", "2027-03-01", el("2028-03-20"))).toEqual([
+      expect.objectContaining({ motivo: "instrumento-no-vigente", sistema: sinEmpezar, umbralDias: null }),
+    ]);
   });
 });
 
@@ -135,6 +140,95 @@ describe("línea con el simulador o sin sistema", () => {
   });
 });
 
+describe("línea con un sistema real sin un instrumento vigente", () => {
+  const TDP = "2027-03-01";
+  const avisos = (fecha: string, sistemas: SistemaParaArranque[]) =>
+    avisosSinSistema(sistemas, "belgrano", TDP, el(fecha));
+  // La licencia empieza el miércoles 10 de marzo de 2027, nueve días después de la TdP.
+  const sinEmpezar = { ...real, instrumento: licencia("LIC-9", "2027-03-10", "2030-01-01"), rigeDesde: "2027-01-01" };
+
+  it("REQ-STC-002: la licencia que no va a haber empezado el día de la TdP avisa a 30 y 7 días, y cada día hábil hasta que empieza", () => {
+    expect(avisos("2027-01-28", [sinEmpezar])).toEqual([]);
+    expect(avisos("2027-01-29", [sinEmpezar])).toEqual([
+      {
+        motivo: "instrumento-no-vigente",
+        sistema: sinEmpezar,
+        venceEl: "2027-02-28",
+        umbralDias: 30,
+        restanteDias: 30,
+      },
+    ]);
+    expect(avisos("2027-02-21", [sinEmpezar]).map((a) => a.umbralDias)).toEqual([30, 7]);
+    expect(["01", "05", "06", "07", "08", "09", "10"].map((d) => avisos(`2027-03-${d}`, [sinEmpezar]).length)).toEqual([
+      1, 1, 0, 0, 1, 1, 0,
+    ]);
+    // Si va a haber empezado para la TdP, la línea llega cubierta.
+    const aTiempo = { ...sinEmpezar, instrumento: licencia("LIC-9", TDP, "2030-01-01") };
+    expect(avisos("2027-02-25", [aTiempo])).toEqual([]);
+  });
+
+  it("REQ-STC-002: una licencia que vence antes de la TdP ya tiene su aviso, y no suma el de la TdP", () => {
+    const vence = (venceEl: string) => ({ ...real, instrumento: licencia("LIC-1", "2026-01-01", venceEl) });
+    const rigeAntes = { ...vence("2027-02-10"), rigeDesde: "2026-01-01" };
+    expect(avisos("2027-01-29", [rigeAntes])).toEqual([]);
+    expect(avisos("2027-02-22", [rigeAntes])).toEqual([]);
+    // Tampoco si después sigue una licencia que empieza pasada la TdP: es el mismo vencimiento.
+    const nueva = { ...sinEmpezar, rigeDesde: TDP };
+    expect(avisos("2027-01-29", [rigeAntes, nueva])).toEqual([]);
+    // Ni si la que vence antes de la TdP es una renovación que todavía no empezó: avisa ella, al acercarse.
+    const conRenovacion = { ...rigeAntes, renovaciones: [licencia("LIC-2", "2027-02-11", "2027-02-20")] };
+    expect(avisos("2027-01-29", [conRenovacion])).toEqual([]);
+    // La que vence antes de que su configuración empiece a regir no tiene otro aviso antes de la TdP: sale este.
+    expect(avisos("2027-01-29", [vence("2027-02-10")])).toEqual([
+      expect.objectContaining({ motivo: "instrumento-no-vigente", umbralDias: 30 }),
+    ]);
+  });
+
+  it("REQ-STC-002: toda línea que no puede operar desde la TdP tiene exactamente un aviso cada día hábil, sea cual sea el problema", () => {
+    const renovacion = licencia("LIC-R", "2027-02-01", "2027-03-12");
+    const configuraciones: SistemaParaArranque[] = [
+      simulador("2027-01-01"),
+      simulador("2027-03-09"),
+      sinEmpezar,
+      { ...sinEmpezar, rigeDesde: "2027-03-04" },
+      { ...real, instrumento: licencia("LIC-V", "2026-01-01", "2027-02-10"), rigeDesde: "2026-01-01" },
+      { ...real, instrumento: licencia("LIC-W", "2026-01-01", "2027-03-05"), rigeDesde: "2026-06-01" },
+      {
+        ...real,
+        instrumento: licencia("LIC-X", "2028-01-01", "2029-01-01"),
+        renovaciones: [renovacion],
+        rigeDesde: "2026-02-01",
+      },
+      { ...real, instrumento: licencia("LIC-Y", "2028-01-01", "2029-01-01"), rigeDesde: "2027-02-15" },
+    ];
+    // Todas las líneas con hasta tres de esas configuraciones.
+    let lineas: SistemaParaArranque[][] = [[]];
+    for (const c of configuraciones) lineas = [...lineas, ...lineas.filter((l) => l.length < 3).map((l) => [...l, c])];
+    const dias = Array.from({ length: 24 }, (_, i) => `2027-03-${String(i + 1).padStart(2, "0")}`);
+    const calendario = calendarioAdministrativo();
+    const vistos = new Set<string>();
+    for (const sistemas of lineas) {
+      for (const dia of dias) {
+        const problema = problemaDeLinea(sistemas, "belgrano", dia);
+        if (problema) vistos.add(problema.motivo);
+        const emitidos = [
+          ...avisos(dia, sistemas),
+          ...[avisoDeLicenciaVencida(sistemas, "belgrano", el(dia))].filter((a) => a !== null),
+        ];
+        const esperados = problema && calendario.esHabil(dia) ? 1 : 0;
+        expect(emitidos, `${dia} ${problema?.motivo} ${JSON.stringify(sistemas)}`).toHaveLength(esperados);
+      }
+    }
+    expect([...vistos].sort()).toEqual([
+      "instrumento-no-vigente",
+      "instrumento-vencido",
+      "renovacion-en-otra-configuracion",
+      "simulador",
+      "sin-sistema",
+    ]);
+  });
+});
+
 describe("qué sigue sin resolver", () => {
   it("REQ-STC-002: el instrumento que hay que renovar es el vigente sin continuidad o el último que venció", () => {
     expect(instrumentoSinCubrir([real], "belgrano", "2028-01-10")).toMatchObject({ vencido: false });
@@ -152,5 +246,12 @@ describe("qué sigue sin resolver", () => {
     const vuelta = [real, simulador("2028-05-01"), simulador("2028-06-01")];
     expect(sinSistemaDesde(vuelta, "belgrano", "2028-07-01")).toBe("2028-05-01");
     expect(sinSistemaDesde(vuelta, "belgrano", "2028-04-30")).toBeNull();
+  });
+
+  it("REQ-STC-002: cargar un sistema real cuya licencia no empezó no corta la racha; la corta el día que empieza", () => {
+    const sinEmpezar = { ...real, instrumento: licencia("LIC-9", "2027-03-10", "2027-05-31"), rigeDesde: "2027-03-04" };
+    expect(sinSistemaDesde([sinEmpezar], "belgrano", "2027-03-09")).toBe("0001-01-01");
+    expect(sinSistemaDesde([sinEmpezar], "belgrano", "2027-03-10")).toBeNull();
+    expect(sinSistemaDesde([sinEmpezar, simulador("2027-04-01")], "belgrano", "2027-04-05")).toBe("2027-04-01");
   });
 });

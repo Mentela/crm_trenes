@@ -6,7 +6,7 @@ import { sql } from "@crm/db";
 import { filtroDeAlcance, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, esIdDe, prohibido, relojDelSistema } from "@crm/nucleo";
 import { esFechaCivil, fechaCivilAR } from "@crm/plazos";
-import { instrumentoSinCubrir, sinSistemaDesde } from "../dominio/avisosDeLinea.ts";
+import { instrumentoSinCubrir, type MotivoSinSistema, sinSistemaDesde } from "../dominio/avisosDeLinea.ts";
 import { diaSiguiente, diasEntre } from "../dominio/licencia.ts";
 import { alcanceDeLectura, condicionDeAlcance, type DependenciasDeStc, limiteDeListado } from "./comun.ts";
 import { configuracionesConRenovaciones, porLinea } from "./sistemas.ts";
@@ -20,8 +20,8 @@ export type AvisoDeStc = {
   linea: string;
   /** La línea sigue hoy en la situación que se avisó. */
   sinResolver: boolean;
-  /** `sin-sistema` o `simulador` en un aviso `linea-sin-sistema`; `null` en los demás. */
-  motivo: "sin-sistema" | "simulador" | null;
+  /** Por qué no puede operar, en un aviso `linea-sin-sistema`; `null` en los demás. */
+  motivo: MotivoSinSistema | null;
   sistemaId: string | null;
   /** La licencia o el contrato; `null` en un aviso `linea-sin-sistema`. */
   referencia: string | null;
@@ -68,7 +68,8 @@ async function pendientesDe(deps: DependenciasDeStc, empresa: string, hoy: strin
     const pendiente = instrumentoSinCubrir(configuraciones, linea, hoy);
     return pendiente ? [{ linea, venceEl: pendiente.instrumento.venceEl }] : [];
   });
-  // Uno de falta de sistema, si la línea no tuvo un sistema real desde entonces; antes de la TdP, si no va a tenerlo ese día.
+  // Uno de falta de sistema, si la línea no tuvo desde entonces un sistema real con su instrumento vigente; antes de la
+  // TdP, si no va a tenerlo ese día. Es la regla con la que se emiten (`sinSistemaEl`).
   const plazos = await deps.db
     .selectFrom("stc.avisos_de_linea as a")
     .select(["a.linea", sql<string>`a.vence_el::text`.as("vence_el")])
@@ -81,7 +82,7 @@ async function pendientesDe(deps: DependenciasDeStc, empresa: string, hoy: strin
     // La TdP cambió: el plazo de ese aviso ya no corre, y la tarea vuelve a avisar con la vigente si hace falta.
     if (deps.tomaDePosesion !== undefined && deps.tomaDePosesion !== tomaDePosesion) return [];
     const configuraciones = grupos.find((g) => g.linea === linea)?.configuraciones ?? [];
-    const desde = sinSistemaDesde(configuraciones, linea, hoy < tomaDePosesion ? tomaDePosesion : hoy);
+    const desde = sinSistemaDesde(configuraciones, linea, hoy < tomaDePosesion ? tomaDePosesion : hoy, hoy);
     return desde ? [{ linea, venceEl, desde }] : [];
   });
   return { instrumentos, sinSistema };

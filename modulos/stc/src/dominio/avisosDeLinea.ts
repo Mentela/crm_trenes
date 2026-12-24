@@ -1,7 +1,7 @@
 // Avisos de una línea que no puede operar con su sistema conectado (REQ-STC-002, T1-387): la que tiene vencida la
-// licencia o el contrato (contrato 7.7.2) y la que llega a la TdP con el simulador o sin sistema (contrato 5.2.1 inc. 7;
-// anexo IV 5.5: 1.000 UP por día de atraso). El vencimiento que se acerca lo avisa `licencia.ts`. También dice si un
-// aviso ya emitido sigue sin resolver, para listarlos.
+// licencia o el contrato (contrato 7.7.2) y la que llega a la TdP con el simulador, sin sistema o con uno cuyo instrumento
+// no está vigente (contrato 5.2.1 inc. 7; anexo IV 5.5: 1.000 UP por día de atraso). El vencimiento que se acerca lo
+// avisa `licencia.ts`. También dice si un aviso ya emitido sigue sin resolver, para listarlos.
 import { type Calendario, calendarioAdministrativo, fechaCivilAR, sumarDias } from "@crm/plazos";
 import {
   instrumentosDe,
@@ -22,7 +22,8 @@ export const UMBRALES_ANTES_DE_LA_TDP = [30, 7] as const;
 
 export type UmbralAntesDeLaTdp = (typeof UMBRALES_ANTES_DE_LA_TDP)[number];
 
-export type MotivoSinSistema = "sin-sistema" | "simulador";
+/** `instrumento-no-vigente`: el sistema es real, pero ese día ningún instrumento suyo está vigente. */
+export type MotivoSinSistema = "sin-sistema" | "simulador" | "instrumento-no-vigente";
 
 /** Último día del plazo para tener el sistema conectado: el anterior a la TdP. */
 export const venceAntesDeLaTdp = (tomaDePosesion: string): string => sumarDias(tomaDePosesion, -1);
@@ -60,31 +61,65 @@ export function instrumentoSinCubrir<S extends SistemaParaArranque>(
   return vencidoDe([rige]) ?? vencidoDe(sistemas.filter((s) => s.linea === linea && s.rigeDesde <= hoy)) ?? null;
 }
 
-/** ¿La línea está sin sistema o con el simulador el día `fecha`? El sistema es el simulador que rige, si hay uno. */
+/**
+ * ¿El día `fecha` la línea no puede operar por un vencimiento que tiene su propio aviso? Es el instrumento que quedó
+ * vencido ese día, si ya se avisa `hoy` o si vence mientras rige su configuración (lo avisa `licencia.ts` al acercarse).
+ */
+function loAvisaElVencimiento<S extends SistemaParaArranque>(
+  sistemas: readonly S[],
+  linea: string,
+  fecha: string,
+  hoy: string,
+): boolean {
+  const pendiente = instrumentoSinCubrir(sistemas, linea, fecha);
+  if (!pendiente?.vencido) return false;
+  const { sistema, instrumento } = pendiente;
+  return (
+    instrumentoSinCubrir(sistemas, linea, hoy)?.instrumento === instrumento ||
+    sistemaQueRige(sistemas, linea, instrumento.venceEl) === sistema
+  );
+}
+
+/**
+ * Lo que impide operar la línea el día `fecha`, visto el día `hoy`, si no es un vencimiento que ya tiene su aviso: está
+ * sin sistema, con el simulador o con un sistema real sin un instrumento vigente (el suyo no empezó, o la renovación
+ * está en otra configuración). Decide con `problemaDeLinea`, la misma regla por la que la API responde 503: ninguna
+ * línea que no puede operar queda sin aviso ni recibe dos por la misma causa (contrato 7.7.2; anexo IV 5.5).
+ */
 export function sinSistemaEl<S extends SistemaParaArranque>(
   sistemas: readonly S[],
   linea: string,
   fecha: string,
+  hoy: string = fecha,
 ): { motivo: MotivoSinSistema; sistema: S | null } | null {
-  const rige = sistemaQueRige(sistemas, linea, fecha);
-  if (!rige) return { motivo: "sin-sistema", sistema: null };
-  return rige.tipo === "simulador" ? { motivo: "simulador", sistema: rige } : null;
+  const problema = problemaDeLinea(sistemas, linea, fecha);
+  if (!problema) return null;
+  const sistema = sistemaQueRige(sistemas, linea, fecha) ?? null;
+  if (problema.motivo === "sin-sistema" || problema.motivo === "simulador") return { motivo: problema.motivo, sistema };
+  return loAvisaElVencimiento(sistemas, linea, fecha, hoy) ? null : { motivo: "instrumento-no-vigente", sistema };
 }
 
-/** Antes de cualquier fecha de la concesión: la línea nunca tuvo un sistema. */
+/** Antes de cualquier fecha de la concesión: la línea nunca pudo operar. */
 const DESDE_SIEMPRE = "0001-01-01";
 
 /**
- * Desde qué día está la línea, sin interrupción, sin sistema o con el simulador hasta el día `fecha`; `null` si ese día
- * tiene un sistema real. Un aviso anterior a esa racha ya se había resuelto.
+ * Desde qué día está la línea, sin interrupción, en alguna situación de `sinSistemaEl` hasta el día `fecha`, visto el
+ * día `hoy`; `null` si ese día no está en ninguna. Un aviso anterior a esa racha ya se había resuelto.
  */
-export function sinSistemaDesde(sistemas: readonly SistemaParaArranque[], linea: string, fecha: string): string | null {
-  const empezadas = sistemas
-    .filter((s) => s.linea === linea && s.rigeDesde <= fecha)
-    .sort((a, b) => b.rigeDesde.localeCompare(a.rigeDesde));
-  const ultimaReal = empezadas.findIndex((s) => s.tipo !== "simulador");
-  if (ultimaReal === 0) return null;
-  return ultimaReal === -1 ? DESDE_SIEMPRE : (empezadas[ultimaReal - 1]?.rigeDesde ?? null);
+export function sinSistemaDesde(
+  sistemas: readonly SistemaParaArranque[],
+  linea: string,
+  fecha: string,
+  hoy: string = fecha,
+): string | null {
+  if (!sinSistemaEl(sistemas, linea, fecha, hoy)) return null;
+  // La situación solo cambia el día en que empieza una configuración o un instrumento, o el siguiente a un vencimiento.
+  const cambios = sistemas
+    .filter((s) => s.linea === linea)
+    .flatMap((s) => [s.rigeDesde, ...instrumentosDe(s).flatMap((i) => [i.vigenteDesde, diaSiguiente(i.venceEl)])])
+    .filter((dia) => dia <= fecha)
+    .sort((a, b) => b.localeCompare(a));
+  return cambios.find((dia) => !sinSistemaEl(sistemas, linea, sumarDias(dia, -1))) ?? DESDE_SIEMPRE;
 }
 
 type Aviso = {
@@ -103,7 +138,7 @@ export type AvisoDeLicenciaVencida<S extends SistemaParaArranque> = Aviso & {
 
 export type AvisoSinSistema<S extends SistemaParaArranque> = Aviso & {
   motivo: MotivoSinSistema;
-  /** El simulador conectado; `null` si la línea no tiene ningún sistema. */
+  /** El simulador o el sistema sin instrumento vigente; `null` si la línea no tiene ningún sistema. */
   sistema: S | null;
   /** 30 o 7 antes de la TdP; `null`, el aviso de cada día hábil desde la TdP. */
   umbralDias: UmbralAntesDeLaTdp | null;
@@ -137,8 +172,9 @@ export function avisoDeLicenciaVencida<S extends SistemaParaArranque>(
 }
 
 /**
- * Los avisos de una línea de la concesión con el simulador o sin sistema. Antes de la TdP mira qué va a regir ese día
- * (un sistema ya cargado que rige desde la TdP resuelve la línea; el simulador, no) y avisa cada umbral al que llegó.
+ * Los avisos de una línea de la concesión sin un sistema que pueda operar (`sinSistemaEl`). Antes de la TdP mira qué va a
+ * regir ese día (un sistema ya cargado, con su instrumento vigente en la TdP, resuelve la línea; el simulador, no) y
+ * avisa cada umbral al que llegó.
  * Desde la TdP, uno por día hábil administrativo mientras siga así.
  */
 export function avisosSinSistema<S extends SistemaParaArranque>(
@@ -152,7 +188,7 @@ export function avisosSinSistema<S extends SistemaParaArranque>(
   const venceEl = venceAntesDeLaTdp(tomaDePosesion);
   const restanteDias = diasEntre(hoy, venceEl);
   const antes = hoy < tomaDePosesion;
-  const estado = sinSistemaEl(sistemas, linea, antes ? tomaDePosesion : hoy);
+  const estado = sinSistemaEl(sistemas, linea, antes ? tomaDePosesion : hoy, hoy);
   if (!estado) return [];
   if (!antes) return calendario.esHabil(hoy) ? [{ ...estado, venceEl, umbralDias: null, restanteDias }] : [];
   return UMBRALES_ANTES_DE_LA_TDP.filter((umbralDias) => restanteDias <= umbralDias).map((umbralDias) => ({

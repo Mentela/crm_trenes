@@ -1,6 +1,7 @@
 -- Avisos de una línea que no puede operar con su sistema conectado (REQ-STC-002, T1-387): la que tiene vencida la
--- licencia o el contrato (contrato 7.7.2), y la que llega a la TdP con el simulador o sin sistema (contrato 5.2.1
--- inc. 7; anexo IV 5.5). La tabla es nueva: los avisos ya emitidos (`avisos_de_licencia`, a 90 y 30 días) no se tocan.
+-- licencia o el contrato (contrato 7.7.2), y la que llega a la TdP con el simulador, sin sistema o con uno cuya licencia
+-- o contrato no está vigente (contrato 5.2.1 inc. 7; anexo IV 5.5). La tabla es nueva: los avisos ya
+-- emitidos (`avisos_de_licencia`, a 90 y 30 días) no se tocan.
 --
 -- Dos clases de aviso, cada una con su clave para no repetirlo, tampoco con dos corridas a la vez:
 -- - con `umbral_dias` (30 o 7 días antes de la TdP): uno por línea, fecha límite y umbral. Si la TdP cambia, avisa de nuevo;
@@ -11,8 +12,8 @@ create table avisos_de_linea (
   empresa_id text not null check (empresa_id <> ''),
   -- Sin la lista de líneas: salen de la configuración de la concesión, y una que falte acá no puede frenar los avisos.
   linea text not null check (linea <> ''),
-  motivo text not null check (motivo in ('instrumento-vencido', 'sin-sistema', 'simulador')),
-  -- El sistema del instrumento vencido o el simulador; nulo si la línea no tiene ninguno.
+  motivo text not null check (motivo in ('instrumento-vencido', 'instrumento-no-vigente', 'sin-sistema', 'simulador')),
+  -- El sistema del instrumento vencido, el que no tiene uno vigente o el simulador; nulo si la línea no tiene ninguno.
   sistema_id text references sistemas_conectados (id),
   instrumento_referencia text,
   -- Último día del plazo: el de vigencia del instrumento, o el anterior a la TdP.
@@ -25,10 +26,10 @@ create table avisos_de_linea (
   -- fecha límite (la base no deja borrar ningún aviso).
   conservar_hasta date,
   constraint datos_segun_el_motivo check (
-    case motivo
-      when 'instrumento-vencido'
+    case
+      when motivo = 'instrumento-vencido'
         then num_nulls(sistema_id, instrumento_referencia, conservar_hasta) = 0 and umbral_dias is null
-      when 'simulador'
+      when motivo in ('simulador', 'instrumento-no-vigente')
         then num_nulls(sistema_id, conservar_hasta) = 0 and instrumento_referencia is null
       else num_nonnulls(sistema_id, instrumento_referencia, conservar_hasta) = 0
     end

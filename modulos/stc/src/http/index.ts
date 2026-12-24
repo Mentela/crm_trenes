@@ -95,7 +95,7 @@ export function crearPluginDeStc(dependencias: DependenciasDeStc): FastifyPlugin
             "Avisos del sistema conectado de las líneas de la empresa, los que siguen sin resolver primero (REQ-STC-002)",
           description:
             "La licencia o el contrato que vence en 90 o 30 días, el vencido (uno por día hábil) y la línea que llega a " +
-            "la toma de posesión con el simulador o sin sistema. Solo el concesionario, y solo los de su empresa.",
+            "la toma de posesión con el simulador, sin sistema o sin una licencia vigente. Solo el concesionario, y solo los de su empresa.",
           tags: TAGS,
           querystring: filtroDeAvisos,
           response: { 200: paginaDeAvisos, ...erroresDeAvisos },

@@ -54,7 +54,7 @@ export type TablasDeStc = {
     avisado_en: Instante;
     conservar_hasta: Fecha;
   };
-  /** Avisos de una línea que no puede operar: licencia vencida, simulador o sin sistema (migración 0005). */
+  /** Avisos de una línea que no puede operar: licencia vencida o sin empezar, simulador o sin sistema (migración 0005). */
   "stc.avisos_de_linea": {
     id: string;
     empresa_id: string;

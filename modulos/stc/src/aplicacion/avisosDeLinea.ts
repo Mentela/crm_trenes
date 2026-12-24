@@ -1,7 +1,7 @@
 // Avisos de una línea que no puede operar con su sistema conectado (REQ-STC-002, T1-387; dominio/avisosDeLinea.ts):
 // - la que tiene la licencia o el contrato vencido (contrato 7.7.2), uno por día hábil mientras siga así;
-// - la línea de la concesión con el simulador o sin sistema (contrato 5.2.1 inc. 7; anexo IV 5.5), desde 30 y desde 7
-//   días antes de la TdP y, desde la TdP, uno por día hábil.
+// - la línea de la concesión con el simulador, sin sistema o con uno sin instrumento vigente (contrato 5.2.1 inc. 7 y
+//   7.7.2; anexo IV 5.5), desde 30 y desde 7 días antes de la TdP y, desde la TdP, uno por día hábil.
 // Los emite la tarea programada (`src/worker.ts`) y es idempotente: la base guarda uno por umbral y uno por día hábil, y
 // solo quien lo guardó lo audita y lo publica, en la misma transacción.
 import { auditar } from "@crm/auditoria";
@@ -106,7 +106,7 @@ function emitir(
 /**
  * Emite los avisos que correspondan en `ahora` y todavía no se emitieron; devuelve los que emitió. La licencia vencida
  * se avisa en toda línea con un sistema cargado, de cualquier empresa (lo corre el sistema, no un usuario), como los
- * avisos de 90 y 30 días; la falta de sistema, en las líneas de la concesión.
+ * avisos de 90 y 30 días; la falta de un sistema que pueda operar, en las líneas de la concesión.
  */
 export async function avisarLineasQueNoPuedenOperar(
   db: Db,

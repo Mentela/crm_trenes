@@ -222,8 +222,9 @@ export const paginaDeAvisos = {
           sinResolver: { type: "boolean", description: "La línea sigue hoy en la situación que se avisó" },
           motivo: {
             type: ["string", "null"],
-            enum: ["sin-sistema", "simulador", null],
-            description: "Solo en `linea-sin-sistema`: no tiene ninguno, o tiene el simulador",
+            enum: ["sin-sistema", "simulador", "instrumento-no-vigente", null],
+            description:
+              "Solo en `linea-sin-sistema`: no tiene ninguno, tiene el simulador, o tiene uno real sin una licencia o un contrato vigente",
           },
           sistemaId: { type: ["string", "null"], description: "null si la línea no tenía ningún sistema conectado" },
           referencia: {

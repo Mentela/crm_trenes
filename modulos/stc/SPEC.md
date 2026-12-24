@@ -1,6 +1,6 @@
 # Módulo de integración con el control de trenes (STC)
 
-Paquete `@crm/stc`, esquema `stc`. Registra qué sistema de control de tráfico está conectado en cada línea (el STC de Belgrano Cargas y Logística, un sistema alternativo o el simulador), con la licencia o el contrato que lo respalda, su vigencia y la fecha desde la que rige; avisa la licencia que vence, la vencida y la línea que llega a la TdP sin un sistema real, y dice si la configuración permite operar cada línea en producción. Más adelante suma el adaptador con interfaz propia (REQ-STC-001), el simulador (REQ-STC-003) y la frontera con la seguridad vital (REQ-STC-004). Requisitos: [plan/requisitos/STC.md](../../plan/requisitos/STC.md). Fuentes: contrato 5.2.1 inc. 7 y 7.7.2; PBCP Belgrano anexo 4; anexo IV 5.5; contrato 24.3.3.
+Paquete `@crm/stc`, esquema `stc`. Registra qué sistema de control de tráfico está conectado en cada línea (el STC de Belgrano Cargas y Logística, un sistema alternativo o el simulador), con la licencia o el contrato que lo respalda, su vigencia y la fecha desde la que rige; avisa la licencia que vence, la vencida y la línea que llega a la TdP sin un sistema real con su licencia vigente, y dice si la configuración permite operar cada línea en producción. Más adelante suma el adaptador con interfaz propia (REQ-STC-001), el simulador (REQ-STC-003) y la frontera con la seguridad vital (REQ-STC-004). Requisitos: [plan/requisitos/STC.md](../../plan/requisitos/STC.md). Fuentes: contrato 5.2.1 inc. 7 y 7.7.2; PBCP Belgrano anexo 4; anexo IV 5.5; contrato 24.3.3.
 
 Todo lo del STC lo aprueba una persona (`requiere_humano`): las PR del módulo llevan la etiqueta `requiere-humano`.
 
@@ -18,7 +18,7 @@ Todo lo del STC lo aprueba una persona (`requiere_humano`): las PR del módulo l
 ## Montaje
 
 - `crearPluginDeStc({ db, concesion })` (`@crm/stc/http`): `db` es el Kysely de la base única; `concesion` es `{ finDeConcesion }` (`AAAA-MM-DD`), de la configuración de la app.
-- `suscriptores` y `crearTareasDeStc({ empresa, lineas, tomaDePosesion })` (`@crm/stc/worker`): la tarea `stc.avisos-de-licencia`, que corre todos los días a las 6:17 de Buenos Aires y emite todos los avisos. `tomaDePosesion` es la fecha civil argentina `AAAA-MM-DD`; admite también `firmaDelContrato`, que no usa, para pasar el mismo objeto que a tráfico.
+- `suscriptores` y `crearTareasDeStc({ empresa, lineas, tomaDePosesion, reloj?, calendario? })` (`@crm/stc/worker`): la tarea `stc.avisos-de-licencia`, que corre todos los días a las 6:17 de Buenos Aires y emite todos los avisos. `tomaDePosesion` es la fecha civil argentina `AAAA-MM-DD`; admite también `firmaDelContrato`, que no usa, para pasar el mismo objeto que a tráfico. `calendario` son los días hábiles de los avisos diarios (por omisión, `calendarioAdministrativo()`); lleva la misma forma y el mismo valor que en `crearTareasDeTrafico`: pasales el mismo a los dos.
 - `tareas` (`@crm/stc/worker`): la misma tarea sin los datos de la concesión. Solo emite los avisos de 90 y 30 días. **Es la que corre hoy `apps/worker`**, hasta que T1-389 use `crearTareasDeStc`; se registra una de las dos, nunca las dos.
 - `evaluarConfiguracionDeArranque(db, { empresa, ahora, lineas? })` (`@crm/stc/arranque`): lo que `apps/api` usa en producción para saber qué líneas no pueden operar (T1-84; ADR 0019). Devuelve `{ permite, problemas[] }`, con la línea, el motivo (`sin-sistema`, `simulador`, `instrumento-vencido`, `instrumento-no-vigente`, `renovacion-en-otra-configuracion`) y un detalle para el mensaje.
 
@@ -42,12 +42,12 @@ Con el reloj de `@crm/plazos` (días corridos, hora argentina), la licencia o el
 ### Avisos de una línea que no puede operar (T1-387)
 
 - **Licencia o contrato vencido**: desde el día siguiente al vencimiento, si ningún otro instrumento cubre la línea, un aviso por día hábil administrativo (calendario de `@crm/plazos`) mientras siga así. Deja de avisar el día que rige una renovación o un sistema nuevo con su instrumento; cargarlos con una fecha futura no lo calla. Una renovación cargada en otra configuración no cubre la línea, así que tampoco lo calla. Avisa en toda línea con un sistema cargado, de cualquier empresa, como los de 90 y 30 días.
-- **Simulador o sin sistema**: cada línea de la concesión avisa desde 30 y desde 7 días antes de la TdP, una vez por umbral, y desde la TdP una vez por día hábil mientras siga así (contrato 5.2.1 inc. 7; anexo IV 5.5). Antes de la TdP se mira qué va a regir ese día: un sistema real ya cargado que rige desde la TdP resuelve la línea. Los 30 y 7 días son un umbral propio, con el mismo valor y la misma cuenta que en tráfico (REQ-TRA-002): días civiles hasta el último día antes de la TdP. Si la TdP cambia, los umbrales vuelven a avisar.
+- **Simulador, sin sistema o sin instrumento vigente**: cada línea de la concesión avisa desde 30 y desde 7 días antes de la TdP, una vez por umbral, y desde la TdP una vez por día hábil mientras siga así (contrato 5.2.1 inc. 7; anexo IV 5.5). Antes de la TdP se mira qué va a regir ese día: un sistema real ya cargado que rige desde la TdP, con su licencia o su contrato vigente ese día, resuelve la línea. Los 30 y 7 días son un umbral propio, con el mismo valor y la misma cuenta que en tráfico (REQ-TRA-002): días civiles hasta el último día antes de la TdP. Si la TdP cambia, los umbrales vuelven a avisar.
 - Cada aviso se guarda en `stc.avisos_de_linea`, se audita y publica `stc.licencia-vencida` o `stc.linea-sin-sistema` en la misma transacción. La base admite uno por umbral y uno por línea y día, así que correr la tarea de nuevo, o dos a la vez, no lo repite.
 - El calendario tiene los feriados nacionales que calcula `@crm/plazos`; los puentes y asuetos que se fijan cada año no están cargados: esos días avisa igual.
-- **No avisa** una línea cuyo único instrumento todavía no empezó (`instrumento-no-vigente`) si ninguno venció antes, aunque desde esa configuración responda 503: no es ni un vencimiento ni la falta de sistema.
+- **Un aviso por situación**: decide `problemaDeLinea`, la misma regla por la que la API responde 503, así que desde la TdP toda línea de la concesión que no puede operar tiene exactamente un aviso por día hábil. Si algún instrumento venció, el de vencimiento. Si no, el de línea sin sistema, con su motivo: `sin-sistema`, `simulador` o `instrumento-no-vigente` (el sistema es real, pero su licencia o su contrato no empezó, o la renovación vigente está cargada en otra configuración). Antes de la TdP, un instrumento que vence antes de esa fecha no suma los de 30 y 7 días: ya tiene los de vencimiento. La excepción es el que vence antes de que su configuración empiece a regir, que no tendría ningún otro aviso: sale con `instrumento-no-vigente`.
 
-**Sin resolver** (`GET …/avisos`): un aviso es una constancia y no cambia; si sigue sin resolver se calcula al leer. Uno de vencimiento sigue sin resolver mientras ese vencimiento sea el que hay que cubrir (vence y nada sigue, o venció y nada lo reemplazó). Uno de falta de sistema, mientras la línea no tenga un sistema real desde entonces (antes de la TdP, para ese día). Si la TdP cambia, los de la TdP anterior quedan resueltos: la lectura los distingue cuando la app le pasa la TdP vigente (`tomaDePosesion` en las dependencias). Volver a la misma situación más adelante emite avisos nuevos y no reabre los viejos.
+**Sin resolver** (`GET …/avisos`): un aviso es una constancia y no cambia; si sigue sin resolver se calcula al leer. Uno de vencimiento sigue sin resolver mientras ese vencimiento sea el que hay que cubrir (vence y nada sigue, o venció y nada lo reemplazó). Uno de línea sin sistema, mientras la línea no haya tenido desde entonces un sistema real con su instrumento vigente (antes de la TdP, para ese día); cargar un sistema cuya licencia no empezó no lo resuelve. Si pasa a ser un vencimiento, sigue el aviso de vencimiento. Si la TdP cambia, los de la TdP anterior quedan resueltos: la lectura los distingue cuando la app le pasa la TdP vigente (`tomaDePosesion` en las dependencias). Volver a la misma situación más adelante emite avisos nuevos y no reabre los viejos.
 
 ### Control del arranque
 
@@ -163,15 +163,15 @@ Reservados: ninguno.
 
 ### `stc.linea-sin-sistema` · versión 1
 
-Lo publica la tarea `stc.avisos-de-licencia` cuando una línea de la concesión llega a 30 y a 7 días de la TdP con el simulador o sin sistema, y cada día hábil desde la TdP mientras siga así (REQ-STC-002, contrato 5.2.1 inc. 7; anexo IV 5.5). Datos:
+Lo publica la tarea `stc.avisos-de-licencia` cuando una línea de la concesión llega a 30 y a 7 días de la TdP con el simulador, sin sistema o con uno sin licencia ni contrato vigente, y cada día hábil desde la TdP mientras siga así (REQ-STC-002, contrato 5.2.1 inc. 7; anexo IV 5.5). Datos:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
 | `avisoId` | string | Id del aviso (`avs_…`) |
 | `empresaId` | string | Empresa concesionaria |
 | `linea` | string | Línea |
-| `motivo` | `sin-sistema` \| `simulador` | No tiene ningún sistema conectado, o tiene el simulador |
-| `sistemaId` | string \| null | El simulador conectado; `null` si no hay ninguno |
+| `motivo` | `sin-sistema` \| `simulador` \| `instrumento-no-vigente` | No tiene ningún sistema conectado, tiene el simulador, o tiene uno real sin una licencia o un contrato vigente |
+| `sistemaId` | string \| null | El simulador o el sistema sin instrumento vigente; `null` si no hay ninguno |
 | `tomaDePosesion` | string | TdP (`AAAA-MM-DD`) |
 | `venceEl` | string | Último día del plazo, el anterior a la TdP (`AAAA-MM-DD`) |
 | `umbralDias` | number \| null | 30 o 7; `null` en el aviso de cada día hábil |

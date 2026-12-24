@@ -1,9 +1,9 @@
 // Avisos de una línea que no puede operar (REQ-STC-002, T1-387) contra PostgreSQL real (ADR 0006): la licencia vencida,
-// uno por día hábil; la línea con el simulador o sin sistema, 30 y 7 días antes de la TdP y cada día hábil desde la TdP;
+// uno por día hábil; la línea con el simulador, sin sistema o sin licencia vigente, 30 y 7 días antes de la TdP y cada día hábil desde la TdP;
 // y la ruta que los lista, por rol y por empresa.
 import type { Kysely } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
-import { fechaCivilAR } from "@crm/plazos";
+import { calendarioAdministrativo, fechaCivilAR } from "@crm/plazos";
 import { beforeEach, describe, expect, it } from "vitest";
 import { avisarVencimientosDeLicencias } from "../aplicacion/avisos.ts";
 import {
@@ -273,7 +273,71 @@ describe("línea con el simulador o sin sistema", () => {
   });
 });
 
+describe("línea con una licencia que todavía no empezó", () => {
+  it("REQ-STC-002: avisa antes y después de la TdP, y queda resuelta el día que la licencia empieza", async () => {
+    const concesion = { ...CON_TDP, lineas: ["belgrano"] };
+    const { id } = await crear({
+      instrumento: { tipo: "licencia", referencia: "LIC-9", vigenteDesde: "2027-03-04", venceEl: "2031-12-31" },
+    });
+    const listado = async (hoy: string) => {
+      entorno.dependencias.reloj = { ahora: () => el(hoy) };
+      const respuesta = await pedir(USUARIOS.concesionario, "GET", AVISOS);
+      expect(respuesta.statusCode, respuesta.body).toBe(200);
+      const { avisos } = respuesta.json() as { avisos: Record<string, unknown>[] };
+      return avisos.map((a) => [a.tipo, a.motivo, a.umbralDias, a.avisadoEl, a.sinResolver]);
+    };
+
+    const [a30, ...otros] = await avisar("2027-01-29", concesion);
+    expect(otros).toEqual([]);
+    expect(a30).toEqual({
+      tipo: "linea-sin-sistema",
+      datos: {
+        avisoId: expect.stringMatching(/^avs_/),
+        empresaId: "concesionaria",
+        linea: "belgrano",
+        motivo: "instrumento-no-vigente",
+        sistemaId: id,
+        tomaDePosesion: "2027-03-01",
+        venceEl: "2027-02-28",
+        umbralDias: 30,
+        restanteDias: 30,
+      },
+    });
+    expect(await listado("2027-01-29")).toEqual([
+      ["linea-sin-sistema", "instrumento-no-vigente", 30, "2027-01-29", true],
+    ]);
+    expect(resumen(await avisar("2027-02-21", concesion))).toEqual([["belgrano", "instrumento-no-vigente", 7]]);
+    const corridas = await Promise.all([avisar("2027-03-01", concesion), avisar("2027-03-01", concesion)]);
+    expect(resumen(corridas.flat())).toEqual([["belgrano", "instrumento-no-vigente", null]]);
+    expect(await avisar("2027-03-03", concesion)).toHaveLength(1);
+    expect((await listado("2027-03-03")).map((a) => a.at(-1))).toEqual([true, true, true, true]);
+
+    expect(await avisar("2027-03-04", concesion)).toEqual([]);
+    expect((await listado("2027-03-04")).map((a) => a.at(-1))).toEqual([false, false, false, false]);
+  });
+});
+
 describe("tarea programada con los datos de la concesión", () => {
+  it("REQ-STC-002: cuenta los días hábiles con el calendario que recibe y, sin uno, con el administrativo", async () => {
+    // Lunes 8 de marzo de 2027.
+    const concesion = { ...CON_TDP, lineas: ["urquiza"], reloj: { ahora: () => el("2027-03-08") } };
+    const conAsueto = calendarioAdministrativo([
+      { anio: 2027, inhabilesAdministrativos: [{ fecha: "2027-03-08", nombre: "Asueto administrativo" }] },
+    ]);
+    const correr = async (configuracion: Parameters<typeof crearTareasDeStc>[0]) => {
+      for (const tarea of crearTareasDeStc(configuracion)) {
+        await tarea.manejar({
+          trabajoId: "t-1",
+          db: entorno.db as unknown as Kysely<object>,
+          senal: new AbortController().signal,
+        });
+      }
+      return cuantos("stc.avisos_de_linea");
+    };
+    expect(await correr({ ...concesion, calendario: conAsueto })).toBe(0);
+    expect(await correr(concesion)).toBe(1);
+  });
+
   it("REQ-STC-002: emite los tres avisos con la hora del sistema y una segunda corrida no suma ninguno", async () => {
     const hoy = fechaCivilAR(new Date());
     const dentroDe = (dias: number) =>
