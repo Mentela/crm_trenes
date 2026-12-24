@@ -138,7 +138,7 @@ test("REQ-PLA-006: la CNRT ve las tres líneas y, sin el listado de la red, el m
   await sinViolacionesDeAxe(page);
 });
 
-test("REQ-PLA-006: el subcontratista solo ve Belgrano y su ramal C3", async ({ page }) => {
+test("REQ-PLA-006: el subcontratista solo ve Belgrano y su ramal c3", async ({ page }) => {
   await ingresarComo(page, "subcontratista");
   await page.goto("/modulos/erp");
   const boton = disparador(await barra(page));
