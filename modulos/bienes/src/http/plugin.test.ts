@@ -60,6 +60,7 @@ describe("montaje del módulo", () => {
       `GET /bienes/cierres-de-fotos/:id ${permisoDe("leer", "bienes.observacion")}`,
       `POST /bienes/cierres-de-fotos/:id/confirmacion ${permisoDe("escribir", "bienes.observacion")}`,
       `POST /bienes/cierres-de-fotos/:id/rechazo ${permisoDe("escribir", "bienes.observacion")}`,
+      `POST /bienes/cierres-de-fotos/:id/retiro ${permisoDe("escribir", "bienes.observacion")}`,
       `GET /bienes/informes-conjuntos ${permisoDe("leer", "bienes.informe-conjunto")}`,
       `POST /bienes/informes-conjuntos ${JSON.stringify({ rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" })}`,
       `GET /bienes/informes-conjuntos/:id ${permisoDe("leer", "bienes.informe-conjunto")}`,

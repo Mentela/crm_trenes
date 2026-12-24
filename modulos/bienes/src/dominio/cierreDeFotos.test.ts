@@ -4,9 +4,11 @@ import {
   exigirConcesionario,
   exigirMismoHallazgo,
   exigirOtraPersona,
+  exigirQuienPidio,
   MAXIMO_DE_FOTOS_POR_CIERRE,
   MOTIVO_DEL_CIERRE_MAXIMO,
   validarMotivoDelRechazo,
+  validarMotivoDelRetiro,
   validarPedidoDeCierre,
 } from "./cierreDeFotos.ts";
 
@@ -66,6 +68,21 @@ describe("el pedido de cierre de fotos perdidas (T1-398)", () => {
         expect.objectContaining({ codigo: "separacion-de-funciones", estado: 403 }),
       );
     }
+  });
+});
+
+describe("el retiro del pedido (T1-417)", () => {
+  it("REQ-BIE-005: lleva su motivo, y lo retira solo quien pidió, sin contar mayúsculas", () => {
+    expect(validarMotivoDelRetiro(" Apareció la copia ")).toBe("Apareció la copia");
+    for (const motivo of [undefined, null, "", " \n", "x".repeat(MOTIVO_DEL_CIERRE_MAXIMO + 1)]) {
+      expect(campos(() => validarMotivoDelRetiro(motivo))).toEqual(["motivo"]);
+    }
+    for (const actor of ["usuario:ana", "usuario:Ana", " usuario:ana "]) {
+      expect(() => exigirQuienPidio("usuario:ana", actor)).not.toThrow();
+    }
+    expect(() => exigirQuienPidio("usuario:ana", "usuario:beto")).toThrow(
+      expect.objectContaining({ codigo: "no-es-quien-pidio", estado: 403 }),
+    );
   });
 });
 
