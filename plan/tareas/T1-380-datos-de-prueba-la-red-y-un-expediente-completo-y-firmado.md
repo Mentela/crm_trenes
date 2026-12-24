@@ -57,7 +57,7 @@ Con el comando del README, sobre una base nueva y la máquina compartida: **22 s
 
 ### Sin cumplir, sin probar o de otro módulo
 
-- No se registra el Acta de TdP de la red: ninguna ruta lo hace (T1-421).
+- No se registra el Acta de TdP de la red: ninguna ruta lo hace (T1-421). El inventario inicial de Belgrano queda congelado con la fecha y la referencia de un acta inventada: cuando existan T1-421 y T1-432, esta carga va a tener que usar la misma en las dos.
 - `modulos/sucesos/src/aplicacion/sucesos.ts` guarda «fuera de la concesión» al registrar el suceso y no lo revisa cuando la red se carga después. Tarea propuesta: «Sucesos: revisar los que se registraron antes de cargar la red».
 - Ninguna ruta lee una línea sin ramales ni los límites de la concesión. Si la carga se corta justo ahí, los vuelve a pedir y acepta el 409. Si en ese momento una persona había dado de alta la misma línea, todavía sin ramales, la carga la completa como propia. Tarea propuesta: «Red ferroviaria: leer las líneas sin ramales y los límites».
 - La carga no pone clase de vía, velocidades, zonas ni jurisdicciones, porque la carga inicial no tiene rutas para eso: la ficha dice «sin dato». Tarea propuesta: «Red ferroviaria: cargar las capas y la jurisdicción por una ruta».
