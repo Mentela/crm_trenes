@@ -182,6 +182,8 @@ describe("esquema bienes", () => {
       { table_name: "comunicaciones_de_la_huella", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "comunicaciones_de_la_huella", column_name: "linea", is_nullable: "NO" },
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
+      // T1-398: las fotos de un pedido de cierre se autorizan a través de su bien.
+      { table_name: "fotos_de_pedido_de_cierre", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
       // T1-217: la intención de cada PDF del acta es de la línea, como el acta.
@@ -195,6 +197,9 @@ describe("esquema bienes", () => {
       { table_name: "ocupaciones", column_name: "linea", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "ramal", is_nullable: "YES" },
       { table_name: "ocupantes", column_name: "empresa_id", is_nullable: "NO" },
+      // T1-398: un pedido de cierre de fotos es de una línea.
+      { table_name: "pedidos_de_cierre_de_fotos", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "pedidos_de_cierre_de_fotos", column_name: "linea", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "linea", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "ramal", is_nullable: "YES" },
@@ -873,5 +878,107 @@ describe("bienes de un informe conjunto cerrado (T1-133)", () => {
     await expect(base.poolApp.query(`update ${tabla} set linea = linea`)).rejects.toMatchObject({ code: "42501" });
     const { rows } = await base.poolApp.query(`select count(*)::int as n from ${tabla}`);
     expect(rows).toEqual([{ n: 1 }]);
+  });
+});
+
+describe("el cierre manual de fotos perdidas (T1-398)", () => {
+  const n36 = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const [cdf, fob, obs] = [(n: number) => `cdf_${n36(n)}`, (n: number) => `fob_${n36(n)}`, `obs_${n36(98)}`];
+  const PEDIDOS = "bienes.pedidos_de_cierre_de_fotos";
+  const ITEMS = "bienes.fotos_de_pedido_de_cierre";
+
+  const foto = (n: number) =>
+    base.pool.query(
+      `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+         registrada_por, registrada_en, archivo_clave, tipo, tamano)
+       values ($1, $2, 'concesionaria', $3, 'a.jpg', 'Ana', now(), 'usuario:u', now(), $4, 'image/jpeg', 10)`,
+      [fob(n), obs, String(n).padStart(64, "0"), `bienes/cierre/${n}.jpg`],
+    );
+  const pedido = (n: number, cantidad = 1, empresa = "concesionaria") =>
+    base.poolApp.query(
+      `insert into ${PEDIDOS} (id, empresa_id, linea, motivo, cantidad, pedido_por, pedido_en)
+       values ($1, $2, 'belgrano', 'Se perdieron', $3, 'usuario:ana', now())`,
+      [cdf(n), empresa, cantidad],
+    );
+  const item = (p: number, f: number, empresa = "concesionaria") =>
+    base.poolApp.query(
+      `insert into ${ITEMS} (pedido_id, foto_id, empresa_id, hallazgo) values ($1, $2, $3, 'archivo-ausente')`,
+      [cdf(p), fob(f), empresa],
+    );
+  const responder = (p: number, estado: string, por: string | null, motivo: string | null = null) =>
+    base.poolApp.query(
+      `update ${PEDIDOS} set estado = $2, respondido_por = $3, respondido_en = now(), motivo_del_rechazo = $4
+        where id = $1`,
+      [cdf(p), estado, por, motivo],
+    );
+  const cerrar = (f: number) =>
+    base.poolApp.query("update bienes.fotos_de_observacion set estado = 'fallida' where id = $1", [fob(f)]);
+
+  beforeAll(async () => {
+    await bien(98);
+    await base.pool.query(
+      `insert into bienes.observaciones (id, bien_id, empresa_id, texto, anexo_campo, anexo_valor, registrada_por,
+         registrada_en)
+       values ($1, $2, 'concesionaria', 'Techo caído', 'estado', 'Bueno', 'usuario:u', now())`,
+      [obs, id(98)],
+    );
+    for (const n of [981, 982, 983]) await foto(n);
+  });
+
+  it("REQ-BIE-005: la base no deja que confirme o rechace quien pidió, ni con otras mayúsculas, ni que cambie quién pidió", async () => {
+    await pedido(1);
+    await item(1, 981);
+    for (const por of ["usuario:ana", "usuario:Ana", " usuario:ana "]) {
+      await expect(responder(1, "confirmado", por)).rejects.toMatchObject({ code: "23514" });
+      await expect(responder(1, "rechazado", por, "No")).rejects.toMatchObject({ constraint: "responde_otra_persona" });
+    }
+    await expect(
+      base.poolApp.query(`update ${PEDIDOS} set pedido_por = 'usuario:otra' where id = $1`, [cdf(1)]),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(responder(1, "confirmado", null)).rejects.toMatchObject({ code: "23514" });
+    await expect(responder(1, "rechazado", "usuario:beto")).rejects.toMatchObject({ constraint: "respuesta_completa" });
+  });
+
+  it("REQ-BIE-005: un pedido se confirma solo con todas sus fotos cerradas, y se responde una sola vez", async () => {
+    await expect(responder(1, "confirmado", "usuario:beto")).rejects.toMatchObject({ code: "23514" });
+    await cerrar(981);
+    await responder(1, "confirmado", "usuario:beto");
+    await expect(responder(1, "rechazado", "usuario:beto", "No")).rejects.toMatchObject({ code: "42501" });
+    // Nace abierto: no se inserta ya respondido.
+    await expect(
+      base.poolApp.query(
+        `insert into ${PEDIDOS} (id, empresa_id, linea, motivo, cantidad, pedido_por, pedido_en, estado, respondido_por,
+           respondido_en)
+         values ($1, 'concesionaria', 'belgrano', 'x', 1, 'usuario:ana', now(), 'confirmado', 'usuario:beto', now())`,
+        [cdf(9)],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("REQ-BIE-005: una foto está en un solo pedido abierto, solo si está pendiente, y el pedido no pasa su cantidad ni el tope", async () => {
+    await pedido(2);
+    await item(2, 982);
+    await expect(item(2, 983)).rejects.toMatchObject({ code: "23514" });
+    await pedido(3, 2);
+    await expect(item(3, 982)).rejects.toMatchObject({ constraint: "un_pedido_abierto_por_foto" });
+    await expect(item(3, 981)).rejects.toMatchObject({ code: "23514" });
+    // Con el otro rechazado, la foto se puede volver a pedir.
+    await responder(2, "rechazado", "usuario:beto", "Falta buscarla");
+    await item(3, 982);
+    await expect(pedido(4, 21)).rejects.toMatchObject({ code: "23514" });
+    await expect(pedido(4, 0)).rejects.toMatchObject({ code: "23514" });
+    await pedido(5, 1, "otra");
+    await expect(item(5, 983, "otra")).rejects.toMatchObject({ code: "23503" });
+  });
+
+  it("REQ-BIE-005: el pedido y sus fotos no se borran, y las fotos del pedido no cambian", async () => {
+    for (const tabla of [PEDIDOS, ITEMS]) {
+      await expect(base.pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.pool.query(`truncate ${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      await expect(base.poolApp.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+    }
+    await expect(base.pool.query(`update ${ITEMS} set hallazgo = 'sin-retencion-compliance'`)).rejects.toMatchObject({
+      code: "42501",
+    });
   });
 });

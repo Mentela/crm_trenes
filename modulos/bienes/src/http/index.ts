@@ -75,6 +75,7 @@ import {
   verificarInventarioInicial,
   versionesDeBien,
 } from "../aplicacion/index.ts";
+import { registrarRutasDelCierreDeFotos } from "./cierreDeFotos.ts";
 import {
   bien,
   cambiosDeBien,
@@ -608,6 +609,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         }
       },
     );
+
+    // T1-398: el cierre manual de las fotos perdidas, que pide una persona y confirma otra (REQ-BIE-005).
+    registrarRutasDelCierreDeFotos(app, dependencias);
 
     // Cierre del informe conjunto (REQ-BIE-003; contrato 6.1). Cerrarlo y generar su documento leen la identidad de
     // los ocupantes por T1-88: exigen el rol `datos_reservados` por nombre (el plugin de identidad responde 403 y

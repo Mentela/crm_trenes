@@ -1,0 +1,789 @@
+// El cierre manual de las fotos perdidas de las observaciones (T1-398; REQ-BIE-005; contrato 6.1.5, 6.3.5 y 9.6.7; ADR
+// 0002). La conciliación no da por perdidas solas más de 10 fotos de una línea en una corrida (T1-393) y, con el informe
+// inicial cerrado, ya no se pueden reenviar: un usuario del concesionario pide cerrarlas, con motivo escrito, y otro lo
+// confirma o lo rechaza (`plan/decisiones.md`, 2026-12-24). Confirmado, las fotos quedan `fallida`, que no vuelve atrás.
+//
+// Autorización (contrato 7.2.10.2): solo el rol concesionario (403), sobre fotos de su empresa y a través del bien actual
+// de cada una (404 fuera del alcance). Quien responde necesita alcance sobre el bien de todas las fotos del pedido.
+//
+// El almacén se comprueba al pedir y de nuevo al confirmar, con lo mismo que usa la conciliación: primero
+// `comprobarElAlmacen` y después `mirarLaFoto` por cada una. Esa E/S va antes de la transacción, sin filas ni candados
+// tomados: un almacén que no responde no frena a la conciliación ni a las cargas. Lo que se vio sigue valiendo adentro
+// porque, con la fila de la foto bloqueada, se vuelve a exigir que siga `pendiente` y que su último intento sea más viejo
+// que `ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS`: una subida empezada después de mirar habría adelantado esa marca.
+//
+// Orden de los candados: el pedido, los bienes `FOR SHARE` y las fotos `FOR UPDATE`, por id; bien y foto van en el orden
+// de `agregarFotos` y del reintento de la conciliación.
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, sql } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { type Accion, exigir, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { type DatosCierreDeFotos, EVENTOS_DE_BIENES } from "../contratos.ts";
+import type { EstadoDeFoto, TablasDeBienes } from "../db/esquema.ts";
+import {
+  type EntradaDePedidoDeCierre,
+  type EstadoDePedidoDeCierre,
+  exigirConcesionario,
+  exigirOtraPersona,
+  type HallazgoDeFotoPerdida,
+  validarMotivoDelRechazo,
+  validarPedidoDeCierre,
+} from "../dominio/cierreDeFotos.ts";
+import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
+import {
+  AlmacenSinComprobar,
+  alLogDeError,
+  codigoDelErrorDelAlmacen,
+  comprobarElAlmacen,
+  detalleDelError,
+  type FotoMirada,
+  mirarLaFoto,
+} from "./comprobacionDelAlmacen.ts";
+import { alcanceDeLectura, type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
+import {
+  ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS,
+  conRetencionMinima,
+  type LogDeLaConciliacion,
+} from "./conciliacionDeFotos.ts";
+import { almacenDeFotos } from "./fotos.ts";
+import { recursoDeObservacion } from "./observaciones.ts";
+import { esCandadoVencido, esperaDelCandado } from "./reclamos.ts";
+
+/** Acciones de la auditoría: ninguna es `marcar-foto-fallida`, la del worker. */
+export const ACCIONES_DEL_CIERRE_DE_FOTOS = {
+  pedir: "pedir-cierre-de-fotos",
+  confirmar: "confirmar-cierre-de-fotos",
+  rechazar: "rechazar-cierre-de-fotos",
+  /** En el recurso de cada observación, con las fotos que la confirmación cerró. */
+  cerrar: "cerrar-fotos-perdidas",
+} as const;
+
+/**
+ * Desde cuándo una pendiente cuenta como «la conciliación ya no la resuelve sola»: la antigüedad mínima más una hora, el
+ * período de la tarea. Para entonces ya hubo una corrida que la podía tomar, y sigue pendiente.
+ */
+export const ESPERA_DE_LA_CONCILIACION_MS = ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS + 60 * 60 * 1000;
+
+const TIPO = "PedidoDeCierreDeFotos";
+const TIPO_DE_FOTO = "FotoDeObservacion";
+const recurso = (id: string) => `bienes.cierre-de-fotos/${id}`;
+
+/** Un pedido de cierre tal como lo devuelven las rutas. */
+export type PedidoDeCierreDeFotos = {
+  id: string;
+  empresaId: string;
+  linea: string;
+  estado: EstadoDePedidoDeCierre;
+  motivo: string;
+  fotos: {
+    fotoId: string;
+    observacionId: string;
+    bienId: string;
+    nombre: string;
+    /** El estado actual de la foto: si ya no está `pendiente`, el pedido no se puede confirmar. */
+    estado: EstadoDeFoto;
+    /** Lo que respondió el almacén al pedir. */
+    hallazgo: HallazgoDeFotoPerdida;
+  }[];
+  pedidoPor: string;
+  pedidoEn: string;
+  respondidoPor: string | null;
+  respondidoEn: string | null;
+  motivoDelRechazo: string | null;
+};
+
+export type FiltroDeCierresDeFotos = {
+  estado?: EstadoDePedidoDeCierre;
+  linea?: string;
+  despuesDe?: string;
+  limite?: number;
+};
+
+/** Una foto `pendiente` que la conciliación ya no resuelve sola. */
+export type FotoSinConciliar = {
+  fotoId: string;
+  observacionId: string;
+  bien: { id: string; tipo: string; descripcion: string };
+  linea: string;
+  ramal: string | null;
+  nombre: string;
+  huella: string;
+  registradaEn: string;
+  /** Desde cuándo espera: el último intento de subirla. */
+  pendienteDesde: string;
+  /** El pedido de cierre abierto que la incluye, si hay uno. */
+  pedidoDeCierreId: string | null;
+};
+
+export type FiltroDeFotosSinConciliar = { linea?: string; bienId?: string; despuesDe?: string; limite?: number };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Las fotos: autorización y si se pueden cerrar
+
+type FotoDelCierre = {
+  id: string;
+  observacionId: string;
+  bienId: string;
+  empresaId: string;
+  linea: string;
+  ramal: string | null;
+  nombre: string;
+  huella: string;
+  clave: string;
+  estado: EstadoDeFoto;
+  intentadaEn: Date;
+};
+
+/** Las fotos de la empresa por id, en el orden pedido, con el bien actual de su observación. Las que no están, faltan. */
+async function fotosDeLaEmpresa(db: Db | Trx, empresa: string, ids: readonly string[]): Promise<FotoDelCierre[]> {
+  const filas = await db
+    .selectFrom("bienes.fotos_de_observacion as f")
+    .innerJoin("bienes.observaciones as o", (j) =>
+      j.onRef("o.id", "=", "f.observacion_id").onRef("o.empresa_id", "=", "f.empresa_id"),
+    )
+    .innerJoin("bienes.bienes as b", (j) =>
+      j.onRef("b.id", "=", "o.bien_id").onRef("b.empresa_id", "=", "o.empresa_id"),
+    )
+    .select(["f.id", "f.observacion_id", "f.empresa_id", "f.nombre", "f.huella", "f.archivo_clave", "f.estado"])
+    .select(["f.intentada_en", "b.id as bien_id", "b.linea", "b.ramal"])
+    .where("f.id", "in", [...ids])
+    .where("f.empresa_id", "=", empresa)
+    .execute();
+  return ids.flatMap((id) => {
+    const f = filas.find((fila) => fila.id === id);
+    if (!f) return [];
+    return [
+      {
+        id: f.id,
+        observacionId: f.observacion_id,
+        bienId: f.bien_id,
+        empresaId: f.empresa_id,
+        linea: f.linea,
+        ramal: f.ramal,
+        nombre: f.nombre,
+        huella: f.huella,
+        // Una pendiente siempre tiene clave (`pendiente_sin_version`, migración 0008).
+        clave: String(f.archivo_clave),
+        estado: f.estado,
+        intentadaEn: new Date(f.intentada_en),
+      },
+    ];
+  });
+}
+
+/** Exige la acción sobre el bien de la foto; fuera del alcance, el 404 que da `noEsta`. */
+function exigirSobreLaFoto(usuario: Usuario, accion: Accion, foto: FotoDelCierre, noEsta: () => ErrorDeDominio) {
+  try {
+    exigir(usuario, accion, recursoDe(foto.bienId, foto.empresaId, foto));
+  } catch (error) {
+    if (error instanceof ErrorDeDominio && error.estado === 404) throw noEsta();
+    throw error;
+  }
+}
+
+/** Las fotos pedidas, todas de la empresa y del alcance del usuario; si no, 404 que nombra la primera que falta. */
+async function fotosParaPedir(db: Db | Trx, usuario: Usuario, ids: readonly string[]): Promise<FotoDelCierre[]> {
+  const fotos = await fotosDeLaEmpresa(db, usuario.empresa, ids);
+  for (const id of ids) {
+    const noEsta = () => noEncontrado(TIPO_DE_FOTO, id);
+    const foto = fotos.find((f) => f.id === id);
+    if (!foto) throw noEsta();
+    exigirSobreLaFoto(usuario, "escribir", foto, noEsta);
+  }
+  return fotos;
+}
+
+const porFoto = (fotos: readonly { id: string }[], mensaje: string) =>
+  fotos.map((f) => ({ campo: `fotos/${f.id}`, mensaje }));
+
+/**
+ * Que las fotos se puedan cerrar: siguen `pendiente`, sin una subida que pueda estar en curso (el mismo plazo que usa la
+ * conciliación) y sin otro pedido abierto. Cada falta es un 409 que nombra las fotos.
+ */
+async function exigirCerrables(
+  db: Db | Trx,
+  deps: DependenciasDeBienes,
+  fotos: readonly FotoDelCierre[],
+  pedidoId: string | null,
+): Promise<void> {
+  const cerradas = fotos.filter((f) => f.estado !== "pendiente");
+  if (cerradas.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "foto-no-pendiente",
+      titulo: "Una foto ya no está pendiente",
+      estado: 409,
+      detalle: "Solo se cierra a mano una foto pendiente: si ya se guardó o ya se cerró, no hay nada que cerrar",
+      errores: porFoto(cerradas, "Ya no está pendiente"),
+    });
+  }
+  const limite = ahoraDe(deps).getTime() - ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS;
+  const enCurso = fotos.filter((f) => f.intentadaEn.getTime() >= limite);
+  if (enCurso.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "foto-con-carga-en-curso",
+      titulo: "Una foto puede tener la subida en curso",
+      estado: 409,
+      detalle: `Hay que esperar ${ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS / 60_000} min desde su último intento`,
+      errores: porFoto(enCurso, "Subida intentada hace poco"),
+    });
+  }
+  let abiertos = db
+    .selectFrom("bienes.fotos_de_pedido_de_cierre as i")
+    .innerJoin("bienes.pedidos_de_cierre_de_fotos as p", "p.id", "i.pedido_id")
+    .select("i.foto_id as id")
+    .where("p.estado", "=", "abierto")
+    .where(
+      "i.foto_id",
+      "in",
+      fotos.map((f) => f.id),
+    );
+  if (pedidoId !== null) abiertos = abiertos.where("p.id", "<>", pedidoId);
+  const pedidas = await abiertos.execute();
+  if (pedidas.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "foto-con-pedido-abierto",
+      titulo: "Una foto ya está en un pedido de cierre abierto",
+      estado: 409,
+      detalle: "Primero hay que confirmar o rechazar ese pedido",
+      errores: porFoto(pedidas, "Ya está en un pedido abierto"),
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// El almacén
+
+const almacenSinComprobar = (detalle: string, causa?: unknown) => {
+  const error = new ErrorDeDominio({
+    codigo: "almacen-sin-comprobar",
+    titulo: "No se pudo comprobar el almacén de las fotos",
+    estado: 503,
+    detalle: `${detalle}: no se cerró ninguna foto`,
+  });
+  error.cause = causa;
+  return error;
+};
+
+/** Una foto que el almacén da por perdida, con lo que respondió. */
+type Perdida = { foto: FotoDelCierre; respuesta: Extract<FotoMirada, { tipo: HallazgoDeFotoPerdida }> };
+
+/**
+ * Comprueba el almacén y después cada foto (REQ-BIE-005; ADR 0002). 503 si el almacén no se pudo comprobar (también si
+ * todavía no hay ninguna foto guardada) o no respondió por alguna; 422 `foto-en-el-almacen` si alguna está y cumple la
+ * retención, con cualquier contenido: esa la resuelve la conciliación. No escribe nada.
+ */
+async function consultarLasPerdidas(
+  deps: DependenciasDeBienes,
+  fotos: readonly FotoDelCierre[],
+  log?: LogDeLaConciliacion,
+): Promise<Perdida[]> {
+  const almacen = almacenDeFotos(deps);
+  if (!conRetencionMinima(almacen)) throw almacenSinComprobar("El almacén no permite consultar la retención");
+  let comprobado: boolean;
+  try {
+    comprobado = await comprobarElAlmacen({ db: deps.db, almacen, ...(log ? { log } : {}) });
+  } catch (error) {
+    if (!(error instanceof AlmacenSinComprobar)) throw error;
+    // Sin el id de la foto con que se comprobó: puede ser de otra empresa (contrato 7.2.10.2). Está en el log.
+    throw almacenSinComprobar(`La última foto guardada no se pudo comprobar en el almacén (${error.motivo})`, error);
+  }
+  if (!comprobado) throw almacenSinComprobar("Todavía no hay ninguna foto guardada con la que comprobar el almacén");
+  const perdidas: Perdida[] = [];
+  const estan: FotoDelCierre[] = [];
+  for (const foto of fotos) {
+    const respuesta = await mirarLaFoto(almacen, foto.clave);
+    if (respuesta.tipo === "error") {
+      const { error } = respuesta;
+      // El archivo está, aunque no lo subió la API: no es una falla del almacén.
+      if (error instanceof ErrorDeDominio && error.codigo === "archivo-sin-huella") {
+        estan.push(foto);
+        continue;
+      }
+      const objeto = { fotoId: foto.id, codigo: codigoDelErrorDelAlmacen(error), error: detalleDelError(error) };
+      alLogDeError(log, objeto, "El almacén no respondió por una foto del cierre manual: no se cierra ninguna");
+      throw almacenSinComprobar("El almacén no respondió por una de las fotos", error);
+    }
+    if (respuesta.tipo === "esta") estan.push(foto);
+    else perdidas.push({ foto, respuesta });
+  }
+  if (estan.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "foto-en-el-almacen",
+      titulo: "Una foto está en el almacén",
+      estado: 422,
+      detalle: "Solo se cierra a mano una foto perdida: la que está en el almacén sigue pendiente para la conciliación",
+      errores: porFoto(estan, "Está en el almacén: la resuelve la conciliación"),
+    });
+  }
+  return perdidas;
+}
+
+/** Lo que queda en la auditoría de cada foto: qué respondió el almacén, con la clave, la versión y la retención. */
+const auditadas = (perdidas: readonly Perdida[]) =>
+  perdidas.map(({ foto, respuesta: { tipo, ...detalle } }) => ({
+    id: foto.id,
+    observacionId: foto.observacionId,
+    bienId: foto.bienId,
+    clave: foto.clave,
+    huella: foto.huella,
+    respuestaDelAlmacen: { motivo: tipo, ...detalle },
+  }));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// El pedido
+
+type FilaDelPedido = Omit<PedidoDeCierreDeFotos, "fotos">;
+
+/** Los pedidos por id, en ese orden, con sus fotos. */
+async function pedidosPorId(db: Db | Trx, ids: readonly string[]): Promise<PedidoDeCierreDeFotos[]> {
+  if (ids.length === 0) return [];
+  const filas = await db
+    .selectFrom("bienes.pedidos_de_cierre_de_fotos")
+    .selectAll()
+    .where("id", "in", [...ids])
+    .execute();
+  const fotos = await db
+    .selectFrom("bienes.fotos_de_pedido_de_cierre as i")
+    .innerJoin("bienes.fotos_de_observacion as f", "f.id", "i.foto_id")
+    .innerJoin("bienes.observaciones as o", "o.id", "f.observacion_id")
+    .select(["i.pedido_id", "i.hallazgo", "f.id", "f.observacion_id", "f.nombre", "f.estado", "o.bien_id"])
+    .where("i.pedido_id", "in", [...ids])
+    .orderBy("f.secuencia")
+    .execute();
+  return ids.flatMap((id) => {
+    const p = filas.find((fila) => fila.id === id);
+    if (!p) return [];
+    const fila: FilaDelPedido = {
+      id: p.id,
+      empresaId: p.empresa_id,
+      linea: p.linea,
+      estado: p.estado,
+      motivo: p.motivo,
+      pedidoPor: p.pedido_por,
+      pedidoEn: instante(p.pedido_en),
+      respondidoPor: p.respondido_por,
+      respondidoEn: p.respondido_en === null ? null : instante(p.respondido_en),
+      motivoDelRechazo: p.motivo_del_rechazo,
+    };
+    return [
+      {
+        ...fila,
+        fotos: fotos
+          .filter((f) => f.pedido_id === id)
+          .map((f) => ({
+            fotoId: f.id,
+            observacionId: f.observacion_id,
+            bienId: f.bien_id,
+            nombre: f.nombre,
+            estado: f.estado,
+            hallazgo: f.hallazgo,
+          })),
+      },
+    ];
+  });
+}
+
+/**
+ * El pedido de la empresa del usuario, con alcance sobre el bien actual de cada una de sus fotos; si no, 404 que nombra
+ * el pedido.
+ */
+async function pedidoAutorizado(db: Db | Trx, usuario: Usuario, accion: Accion, id: string) {
+  const noEsta = () => noEncontrado(TIPO, id);
+  const [pedido] = await pedidosPorId(db, [id]);
+  if (!pedido || pedido.empresaId !== usuario.empresa) throw noEsta();
+  const fotos = await fotosDeLaEmpresa(
+    db,
+    usuario.empresa,
+    pedido.fotos.map((f) => f.fotoId),
+  );
+  if (fotos.length !== pedido.fotos.length) throw noEsta();
+  for (const foto of fotos) exigirSobreLaFoto(usuario, accion, foto, noEsta);
+  return { pedido, fotos };
+}
+
+function exigirAbierto(pedido: PedidoDeCierreDeFotos): void {
+  if (pedido.estado === "abierto") return;
+  throw new ErrorDeDominio({
+    codigo: "cierre-ya-respondido",
+    titulo: "El pedido de cierre ya se respondió",
+    estado: 409,
+    detalle: `El pedido ${pedido.id} ya está ${pedido.estado}: se responde una sola vez`,
+  });
+}
+
+/** El pedido para responderlo: abierto y pedido por otra persona. */
+async function pedidoParaResponder(db: Db | Trx, usuario: Usuario, id: string) {
+  const encontrado = await pedidoAutorizado(db, usuario, "escribir", id);
+  exigirOtraPersona(encontrado.pedido.pedidoPor, actorDe(usuario));
+  exigirAbierto(encontrado.pedido);
+  return encontrado;
+}
+
+/**
+ * Toma filas esperando a lo sumo `esperaDelCandado` (`lock_timeout` local, solo para esta toma): la conciliación tiene la
+ * fila de una foto mientras consulta el almacén. Si vence, 409 `foto-ocupada`.
+ */
+async function conEspera(trx: Trx, deps: DependenciasDeBienes, tomar: () => Promise<unknown>): Promise<void> {
+  const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
+  await sql`select set_config('lock_timeout', ${`${esperaDelCandado(deps)}ms`}, true)`.execute(trx);
+  try {
+    await tomar();
+  } catch (error) {
+    if (!esCandadoVencido(error)) throw error;
+    const ocupada = new ErrorDeDominio({
+      codigo: "foto-ocupada",
+      titulo: "Otra operación está usando las fotos o el pedido",
+      estado: 409,
+      detalle: "La conciliación, una carga u otro pedido las tiene tomadas: volvé a intentarlo",
+    });
+    ocupada.cause = error;
+    throw ocupada;
+  }
+  await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
+}
+
+const tomarPedido = (trx: Trx, id: string) =>
+  trx.selectFrom("bienes.pedidos_de_cierre_de_fotos").select("id").where("id", "=", id).forUpdate().execute();
+
+/** Los bienes `FOR SHARE` (no cambian de línea) y después las fotos `FOR UPDATE`, por id (ver la cabecera). */
+async function tomarFotos(trx: Trx, fotos: readonly FotoDelCierre[]): Promise<void> {
+  const bienes = [...new Set(fotos.map((f) => f.bienId))];
+  await trx.selectFrom("bienes.bienes").select("id").where("id", "in", bienes).orderBy("id").forShare().execute();
+  await trx
+    .selectFrom("bienes.fotos_de_observacion")
+    .select("id")
+    .where(
+      "id",
+      "in",
+      fotos.map((f) => f.id),
+    )
+    .orderBy("id")
+    .forUpdate()
+    .execute();
+}
+
+const publicado = (pedido: PedidoDeCierreDeFotos, autor: string, en: string): DatosCierreDeFotos => ({
+  cierreId: pedido.id,
+  empresaId: pedido.empresaId,
+  linea: pedido.linea,
+  estado: pedido.estado,
+  fotos: pedido.fotos.map(({ fotoId, observacionId, bienId, hallazgo }) => ({
+    fotoId,
+    observacionId,
+    bienId,
+    hallazgo,
+  })),
+  pedidoPor: pedido.pedidoPor,
+  en,
+  autor,
+});
+
+async function releer(trx: Trx, id: string): Promise<PedidoDeCierreDeFotos> {
+  const [pedido] = await pedidosPorId(trx, [id]);
+  if (!pedido) throw noEncontrado(TIPO, id);
+  return pedido;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Escritura
+
+/**
+ * Pide cerrar fotos perdidas, elegidas una por una, con motivo escrito (REQ-BIE-005; contrato 6.3.5). Todas de la misma
+ * línea (422), hasta `MAXIMO_DE_FOTOS_POR_CIERRE`. No cambia el estado de ninguna: queda abierto hasta que otra persona
+ * lo responda, y mientras tanto se pueden reenviar y la conciliación las puede asentar.
+ */
+export async function pedirCierreDeFotos(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  entrada: EntradaDePedidoDeCierre,
+  log?: LogDeLaConciliacion,
+): Promise<PedidoDeCierreDeFotos> {
+  exigirConcesionario(usuario);
+  const { motivo, fotos: ids } = validarPedidoDeCierre(entrada);
+  const pedidas = await fotosParaPedir(deps.db, usuario, ids);
+  exigirUnaLinea(pedidas);
+  await exigirCerrables(deps.db, deps, pedidas, null);
+  const perdidas = await consultarLasPerdidas(deps, pedidas, log);
+  return enTransaccion(deps.db, async (trx) => {
+    await conEspera(trx, deps, () => tomarFotos(trx, pedidas));
+    const fotos = await fotosParaPedir(trx, usuario, ids);
+    await exigirCerrables(trx, deps, fotos, null);
+    const linea = exigirUnaLinea(fotos);
+    const id = nuevoId("cdf");
+    const pedidoPor = actorDe(usuario);
+    const pedidoEn = ahoraDe(deps);
+    await trx
+      .insertInto("bienes.pedidos_de_cierre_de_fotos")
+      .values({
+        id,
+        empresa_id: usuario.empresa,
+        linea,
+        motivo,
+        cantidad: fotos.length,
+        pedido_por: pedidoPor,
+        pedido_en: pedidoEn,
+      })
+      .execute();
+    await trx
+      .insertInto("bienes.fotos_de_pedido_de_cierre")
+      .values(
+        perdidas.map(({ foto, respuesta }) => ({
+          pedido_id: id,
+          foto_id: foto.id,
+          empresa_id: usuario.empresa,
+          hallazgo: respuesta.tipo,
+        })),
+      )
+      .execute();
+    const pedido = await releer(trx, id);
+    await auditar<TablasDeBienes>(trx, {
+      actor: pedidoPor,
+      accion: ACCIONES_DEL_CIERRE_DE_FOTOS.pedir,
+      recurso: recurso(id),
+      despues: { ...pedido, fotos: auditadas(perdidas) },
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_BIENES.cierreDeFotosPedido,
+      datos: publicado(pedido, pedidoPor, pedido.pedidoEn),
+    });
+    return pedido;
+  });
+}
+
+/** La línea de las fotos; 422 si son de más de una: el pedido lo confirma alguien con alcance sobre esa línea. */
+function exigirUnaLinea(fotos: readonly FotoDelCierre[]): string {
+  const [linea, ...otras] = new Set(fotos.map((f) => f.linea));
+  if (linea !== undefined && otras.length === 0) return linea;
+  throw new ErrorDeDominio({
+    codigo: "cierre-de-varias-lineas",
+    titulo: "Las fotos son de más de una línea",
+    estado: 422,
+    detalle: "Un pedido de cierre es de una sola línea: hacé uno por línea",
+    errores: [{ campo: "fotos", mensaje: "Todas de bienes de la misma línea" }],
+  });
+}
+
+/**
+ * Confirma el pedido otra persona del concesionario (REQ-BIE-005): comprueba de nuevo el almacén y cada foto, y las deja
+ * todas `fallida`, que no vuelve atrás. Todo o nada: si una ya no está pendiente (409), está en el almacén (422) o el
+ * almacén no respondió (503), no cierra ninguna y el pedido sigue abierto. Si lo pidió el mismo usuario, 403.
+ */
+export async function confirmarCierreDeFotos(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+  log?: LogDeLaConciliacion,
+): Promise<PedidoDeCierreDeFotos> {
+  exigirConcesionario(usuario);
+  const { fotos: delPedido } = await pedidoParaResponder(deps.db, usuario, id);
+  await exigirCerrables(deps.db, deps, delPedido, id);
+  const perdidas = await consultarLasPerdidas(deps, delPedido, log);
+  return enTransaccion(deps.db, async (trx) => {
+    await conEspera(trx, deps, async () => {
+      await tomarPedido(trx, id);
+      await tomarFotos(trx, delPedido);
+    });
+    const { pedido: anterior, fotos } = await pedidoParaResponder(trx, usuario, id);
+    await exigirCerrables(trx, deps, fotos, id);
+    const actor = actorDe(usuario);
+    const ahora = ahoraDe(deps);
+    // Las fotos antes que el pedido: la base no lo deja confirmado si alguna no quedó `fallida`.
+    await trx
+      .updateTable("bienes.fotos_de_observacion")
+      .set({ estado: "fallida" })
+      .where(
+        "id",
+        "in",
+        fotos.map((f) => f.id),
+      )
+      .where("estado", "=", "pendiente")
+      .execute();
+    await trx
+      .updateTable("bienes.pedidos_de_cierre_de_fotos")
+      .set({ estado: "confirmado", respondido_por: actor, respondido_en: ahora })
+      .where("id", "=", id)
+      .execute();
+    const pedido = await releer(trx, id);
+    const cerradas = auditadas(perdidas);
+    await auditar<TablasDeBienes>(trx, {
+      actor,
+      accion: ACCIONES_DEL_CIERRE_DE_FOTOS.confirmar,
+      recurso: recurso(id),
+      antes: anterior,
+      despues: { ...pedido, fotos: cerradas },
+    });
+    // El cambio de estado queda también en la historia de cada observación, como el que marca el worker.
+    for (const observacionId of new Set(cerradas.map((f) => f.observacionId))) {
+      await auditar<TablasDeBienes>(trx, {
+        actor,
+        accion: ACCIONES_DEL_CIERRE_DE_FOTOS.cerrar,
+        recurso: recursoDeObservacion(observacionId),
+        despues: {
+          cierreId: id,
+          motivo: pedido.motivo,
+          pedidoPor: pedido.pedidoPor,
+          confirmadoPor: actor,
+          fotos: cerradas.filter((f) => f.observacionId === observacionId),
+        },
+      });
+    }
+    await publicar(trx, {
+      ...EVENTOS_DE_BIENES.cierreDeFotosConfirmado,
+      datos: publicado(pedido, actor, instante(ahora)),
+    });
+    return pedido;
+  });
+}
+
+/**
+ * Rechaza el pedido otra persona del concesionario, con su motivo (REQ-BIE-005). No cambia ninguna foto ni consulta el
+ * almacén: también sirve para soltar un pedido que ya no se puede confirmar. En la auditoría queda lo que el almacén
+ * respondió al pedir.
+ */
+export async function rechazarCierreDeFotos(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+  entrada: { motivo?: string | null },
+): Promise<PedidoDeCierreDeFotos> {
+  exigirConcesionario(usuario);
+  await pedidoParaResponder(deps.db, usuario, id);
+  const motivo = validarMotivoDelRechazo(entrada.motivo);
+  return enTransaccion(deps.db, async (trx) => {
+    await conEspera(trx, deps, () => tomarPedido(trx, id));
+    const { pedido: anterior } = await pedidoParaResponder(trx, usuario, id);
+    const actor = actorDe(usuario);
+    const ahora = ahoraDe(deps);
+    await trx
+      .updateTable("bienes.pedidos_de_cierre_de_fotos")
+      .set({ estado: "rechazado", respondido_por: actor, respondido_en: ahora, motivo_del_rechazo: motivo })
+      .where("id", "=", id)
+      .execute();
+    const pedido = await releer(trx, id);
+    await auditar<TablasDeBienes>(trx, {
+      actor,
+      accion: ACCIONES_DEL_CIERRE_DE_FOTOS.rechazar,
+      recurso: recurso(id),
+      antes: anterior,
+      despues: pedido,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_BIENES.cierreDeFotosRechazado,
+      datos: publicado(pedido, actor, instante(ahora)),
+    });
+    return pedido;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Lectura
+
+/** Un pedido de cierre, con el motivo que lee quien lo responde; 404 si es de otra empresa o de otro alcance. */
+export async function leerCierreDeFotos(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+): Promise<PedidoDeCierreDeFotos> {
+  exigirConcesionario(usuario);
+  return (await pedidoAutorizado(deps.db, usuario, "leer", id)).pedido;
+}
+
+/**
+ * Los pedidos de cierre de la empresa del usuario, filtrados en SQL: solo los que tienen todas sus fotos en bienes de su
+ * alcance, como `leerCierreDeFotos`. Paginados por id.
+ */
+export async function listarCierresDeFotos(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  filtro: FiltroDeCierresDeFotos = {},
+): Promise<{ cierres: PedidoDeCierreDeFotos[]; siguiente: string | null }> {
+  exigirConcesionario(usuario);
+  const limite = limiteDeListado(filtro.limite);
+  let consulta = deps.db
+    .selectFrom("bienes.pedidos_de_cierre_de_fotos as p")
+    .select("p.id")
+    .where("p.empresa_id", "=", usuario.empresa)
+    .where("p.cantidad", "=", (eb) =>
+      eb
+        .selectFrom("bienes.fotos_de_pedido_de_cierre as i")
+        .innerJoin("bienes.fotos_de_observacion as f", "f.id", "i.foto_id")
+        .innerJoin("bienes.observaciones as o", "o.id", "f.observacion_id")
+        .innerJoin("bienes.bienes as b", "b.id", "o.bien_id")
+        .select(sql<number>`count(*)::int`.as("visibles"))
+        .whereRef("i.pedido_id", "=", "p.id")
+        .where(alcanceDeLectura(usuario).enAlias("b")),
+    )
+    .orderBy("p.id")
+    .limit(limite + 1);
+  if (filtro.estado) consulta = consulta.where("p.estado", "=", filtro.estado);
+  if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
+  if (filtro.despuesDe) consulta = consulta.where("p.id", ">", filtro.despuesDe);
+  const ids = (await consulta.execute()).map((f) => f.id);
+  const pagina = ids.slice(0, limite);
+  return {
+    cierres: await pedidosPorId(deps.db, pagina),
+    siguiente: ids.length > limite ? (pagina.at(-1) ?? null) : null,
+  };
+}
+
+/**
+ * Las fotos `pendiente` de la empresa del usuario que la conciliación ya no resuelve sola: su último intento tiene más de
+ * `ESPERA_DE_LA_CONCILIACION_MS`. No consulta el almacén, así que puede haber sanas: las que esperan porque su línea está
+ * frenada. Filtradas por el alcance en SQL sobre el bien y paginadas por id.
+ */
+export async function listarFotosSinConciliar(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  filtro: FiltroDeFotosSinConciliar = {},
+): Promise<{ fotos: FotoSinConciliar[]; siguiente: string | null }> {
+  exigirConcesionario(usuario);
+  const limite = limiteDeListado(filtro.limite);
+  let consulta = deps.db
+    .selectFrom("bienes.fotos_de_observacion as f")
+    .innerJoin("bienes.observaciones as o", "o.id", "f.observacion_id")
+    .innerJoin("bienes.bienes as b", (j) =>
+      j.onRef("b.id", "=", "o.bien_id").onRef("b.empresa_id", "=", "f.empresa_id"),
+    )
+    .innerJoin("bienes.versiones_bien as v", (j) =>
+      j.onRef("v.bien_id", "=", "b.id").on(sql<boolean>`v.vigente_hasta is null`),
+    )
+    .select(["f.id", "f.observacion_id", "f.nombre", "f.huella", "f.registrada_en", "f.intentada_en"])
+    .select(["b.id as bien_id", "b.linea", "b.ramal", "v.tipo as tipo_del_bien", "v.descripcion"])
+    .select((eb) =>
+      eb
+        .selectFrom("bienes.fotos_de_pedido_de_cierre as i")
+        .innerJoin("bienes.pedidos_de_cierre_de_fotos as p", "p.id", "i.pedido_id")
+        .select("p.id")
+        .whereRef("i.foto_id", "=", "f.id")
+        .where("p.estado", "=", "abierto")
+        .limit(1)
+        .as("pedido_id"),
+    )
+    .where("f.empresa_id", "=", usuario.empresa)
+    .where("f.estado", "=", "pendiente")
+    .where("f.intentada_en", "<", new Date(ahoraDe(deps).getTime() - ESPERA_DE_LA_CONCILIACION_MS))
+    .where(alcanceDeLectura(usuario).enAlias("b"))
+    .orderBy("f.id")
+    .limit(limite + 1);
+  if (filtro.linea) consulta = consulta.where("b.linea", "=", filtro.linea);
+  if (filtro.bienId) consulta = consulta.where("b.id", "=", filtro.bienId);
+  if (filtro.despuesDe) consulta = consulta.where("f.id", ">", filtro.despuesDe);
+  const filas = await consulta.execute();
+  const pagina = filas.slice(0, limite);
+  return {
+    fotos: pagina.map((f) => ({
+      fotoId: f.id,
+      observacionId: f.observacion_id,
+      bien: { id: f.bien_id, tipo: f.tipo_del_bien, descripcion: f.descripcion },
+      linea: f.linea,
+      ramal: f.ramal,
+      nombre: f.nombre,
+      huella: f.huella,
+      registradaEn: instante(f.registrada_en),
+      pendienteDesde: instante(f.intentada_en),
+      pedidoDeCierreId: f.pedido_id,
+    })),
+    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+  };
+}

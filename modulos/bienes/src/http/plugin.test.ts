@@ -53,6 +53,13 @@ describe("montaje del módulo", () => {
       `POST /bienes/observaciones ${permisoDe("escribir", "bienes.observacion")}`,
       `GET /bienes/observaciones/:id ${permisoDe("leer", "bienes.observacion")}`,
       `POST /bienes/observaciones/:id/fotos ${permisoDe("escribir", "bienes.observacion")}`,
+      // T1-398: el cierre manual de las fotos perdidas (REQ-BIE-005).
+      `GET /bienes/fotos-sin-conciliar ${permisoDe("leer", "bienes.observacion")}`,
+      `GET /bienes/cierres-de-fotos ${permisoDe("leer", "bienes.observacion")}`,
+      `POST /bienes/cierres-de-fotos ${permisoDe("escribir", "bienes.observacion")}`,
+      `GET /bienes/cierres-de-fotos/:id ${permisoDe("leer", "bienes.observacion")}`,
+      `POST /bienes/cierres-de-fotos/:id/confirmacion ${permisoDe("escribir", "bienes.observacion")}`,
+      `POST /bienes/cierres-de-fotos/:id/rechazo ${permisoDe("escribir", "bienes.observacion")}`,
       `GET /bienes/informes-conjuntos ${permisoDe("leer", "bienes.informe-conjunto")}`,
       `POST /bienes/informes-conjuntos ${JSON.stringify({ rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" })}`,
       `GET /bienes/informes-conjuntos/:id ${permisoDe("leer", "bienes.informe-conjunto")}`,
