@@ -326,6 +326,18 @@ describe("responder el acta", () => {
     await descartar(e, actaId);
   });
 
+  it("REQ-RED-022: repetir una importación que no cambia nada no invalida el acta ni cuenta dos veces sus filas observadas", async () => {
+    const { actaId } = await registrar(e, "urquiza");
+    expect(await e.escribir(`${CARGA}/listados-de-ramales`, RAMAL_OBSERVADO)).toMatchObject({ nuevos: 0 });
+    expect(await e.escribir(`${CARGA}/pasos-a-nivel`, PASOS_DE_URQUIZA)).toMatchObject({ nuevos: 0 });
+    const { seCongela } = await e.leer(`${ACTAS}/${actaId}`, cnrt);
+    expect(seCongela).toMatchObject({ cambioLaRed: false, filas: { observadas: 1, rechazadas: 0 } });
+    // Las dos veces quedan en la lista de importaciones.
+    const huellas = seCongela.importaciones.map((i: { huella: string }) => i.huella);
+    expect(huellas).toHaveLength(new Set(huellas).size + 2);
+    await descartar(e, actaId);
+  });
+
   it("REQ-RED-022: el PDF lo abre quien confirma con un enlace de vida corta; los que solo leen, no", async () => {
     const { actaId } = await registrar(e, "urquiza");
     const r = await e.pedir("GET", otroConcesionario, `${ACTAS}/${actaId}/pdf`);
@@ -574,6 +586,8 @@ describe("si cambió la red desde el registro", () => {
 
   it("REQ-RED-022: lo que cambia en otra línea, o rige desde después del acta, no frena la confirmación", async () => {
     const { actaId } = await registrar(e, "urquiza", { fechaDelActa: "2026-06-01" });
+    // Un archivo ya cargado que se importa otra vez no cambia nada (REQ-RED-004).
+    await e.escribir(`${CARGA}/listados-de-ramales`, RAMALES_DE_URQUIZA);
     await e.escribir(`${CARGA}/ramales`, { id: "c9", linea: "belgrano", nombre: "Ramal C9" });
     await e.escribir(`${CORRIGE}/km-de-estaciones`, {
       estacionId: federal,

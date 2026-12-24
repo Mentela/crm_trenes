@@ -53,8 +53,9 @@ El Acta de TdP congela la red de la línea y cierra su carga inicial ([T1-379](T
 - **Correcciones de la revisión de la PR #456 (2026-12-24):**
   - Si el worker daba de baja un paso a nivel entre las dos lecturas de la confirmación, la base rechazaba congelar y salía un 500. Ahora la huella se compara antes de insertar y responde 409 `red-cambiada`; no se congela nada y el acta sigue pendiente. El trigger no cambió.
   - Pedir el enlace al PDF del acta queda en la auditoría (quién, qué archivo y hasta cuándo vale; nunca el enlace). Si no se puede auditar, no se entrega. Mirar el acta o el listado, que no traen nombres, no se audita.
+  - Repetir una importación que no cambia nada invalidaba el acta pendiente y contaba dos veces sus filas observadas en lo que se muestra antes de confirmar. Ahora cada archivo cuenta una vez, por su última importación, y el total no depende de la página de 500.
 - **Tests existentes que cambiaron:** ver «Para la revisión final».
-- **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio.
+- **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio. La sesión principal corrió después los revisores del plugin en contexto limpio, dos veces: ningún hallazgo crítico ni alto, y los medios quedaron corregidos (son las correcciones de arriba).
 
 ## Para la revisión final
 

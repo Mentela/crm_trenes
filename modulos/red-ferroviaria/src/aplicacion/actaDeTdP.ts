@@ -165,9 +165,18 @@ async function leerPendiente(trx: Trx, id: string): Promise<FilaDelActa> {
 // Qué cuenta como cambio de la red
 
 /**
+ * De cada archivo importado en la línea, el informe de su última importación. Importarlo otra vez guarda otra fila aunque
+ * no cargue nada (REQ-RED-004): por archivo, repetirlo no cambia la red ni cuenta dos veces la misma fila observada.
+ */
+const informesPorArchivo = (linea: string) => sql`(
+  select distinct on (listado, huella) listado, huella, informe
+    from red_ferroviaria.importaciones where linea = ${linea}
+   order by listado, huella, id desc) i`;
+
+/**
  * Lo que cierra la carga inicial y no entra en el inventario congelado: los nombres de la línea, los ramales y las
  * estaciones; el km, los atributos y las coordenadas de las estaciones; los límites, los responsables, los ejes con sus
- * puntos fijos y la versión de cada situación (su causa y su acto); y las importaciones. De lo que tiene vigencia, lo que
+ * puntos fijos y la versión de cada situación (su causa y su acto); y los archivos importados con su informe. De lo que tiene vigencia, lo que
  * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. Lo que no tiene ruta de
  * carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no cuenta.
  */
@@ -190,7 +199,8 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
       'ejes', ${ids("red.ejes", sql`${deSusRamales} and ${rige}`)},
       'puntosFijos', ${ids("red.puntos_fijos", sql`${deSusRamales} and ${rige}`)},
       'situaciones', ${ids("red_ferroviaria.situaciones", sql`${deLaLinea} and ${rige}`)},
-      'importaciones', ${ids("red_ferroviaria.importaciones", deLaLinea)}
+      'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
+                          from ${informesPorArchivo(linea)})
     ) as resto`.execute(conexion);
   return huellaDeContenido(rows[0]?.resto);
 }
@@ -407,7 +417,7 @@ export type LoQueSeCongela = {
   cantidades: CantidadesDelInventario;
   /** La red ya no es la que se registró: confirmar respondería 409. */
   cambioLaRed: boolean;
-  /** Filas de los listados del pliego que se cargaron observadas o no se cargaron. */
+  /** Filas de los listados del pliego que se cargaron observadas o no se cargaron: cada archivo cuenta una sola vez. */
   filas: { observadas: number; rechazadas: number };
   importaciones: ResumenDeImportacion[];
   /** Lo que el pliego dejó sin dato el día del acta: km de superestructura, PaN y OdA. */
@@ -462,13 +472,16 @@ export async function actaDelUsuario(
   const foto = await fotoDeLaRed(deps.db, datosDe(fila));
   const { importaciones } = await importacionesDelUsuario(deps.db, usuario, { linea, limite: 500 });
   const sinDato = await sinDatoParaRelevar(deps.db, usuario, { fecha, linea });
-  const sumar = (cual: string) => importaciones.reduce((suma, i) => suma + (i.filas[cual] ?? 0), 0);
+  const { rows } = await sql<{ observadas: number; rechazadas: number }>`
+    select coalesce(sum((informe->'filas'->>'observadas')::int), 0)::int as observadas,
+           coalesce(sum((informe->'filas'->>'rechazadas')::int), 0)::int as rechazadas
+      from ${informesPorArchivo(linea)}`.execute(deps.db);
   return {
     ...acta,
     seCongela: {
       cantidades: foto.cantidades,
       cambioLaRed: !esLaRegistrada(foto, fila),
-      filas: { observadas: sumar("observadas"), rechazadas: sumar("rechazadas") },
+      filas: rows[0] ?? { observadas: 0, rechazadas: 0 },
       importaciones,
       sinDato: {
         kmDeSuperestructura: sinDato.superestructura.find((s) => s.linea === linea)?.km ?? 0,
