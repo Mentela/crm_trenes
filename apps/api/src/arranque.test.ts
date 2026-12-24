@@ -17,7 +17,7 @@ import { componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
-import { identidadDePrueba } from "./pruebas.test-utils.ts";
+import { identidadDePrueba, marcarBase } from "./pruebas.test-utils.ts";
 
 const carpeta = path.resolve(import.meta.dirname, "..");
 let base: BaseDePrueba | undefined;
@@ -136,6 +136,7 @@ describe("proceso de la API", () => {
 
   it("REQ-PLA-003: en producción, contra una base sin migrar, el proceso sale con 1 y explica cómo migrar", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     const { proceso, salida } = lanzar({
       NODE_ENV: "production",
       DATABASE_URL: base.urlApp,
@@ -313,6 +314,7 @@ describe("proceso de la API y la empresa concesionaria", () => {
 describe("iniciarApi y las migraciones (ADR 0011)", () => {
   it("REQ-PLA-003: en producción, con la base al día, arranca como crm_app sin migrar", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const { verificar } = await identidadDePrueba();
     const { log, lineas } = logCapturado();
@@ -329,6 +331,7 @@ describe("iniciarApi y las migraciones (ADR 0011)", () => {
 
   it("REQ-PLA-003: en producción, con migraciones pendientes, no arranca, no migra y dice cuáles faltan", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     // La base queda atrasada en una migración: la última aplicada de la auditoría se olvida.
     const { rows } = await base.pool.query<{ nombre: string }>(
@@ -361,6 +364,7 @@ describe("iniciarApi y las migraciones (ADR 0011)", () => {
 
   it("REQ-PLA-003: en producción, contra una base sin migrar, no arranca ni crea nada", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     const { verificar } = await identidadDePrueba();
 
     await expect(
@@ -453,6 +457,7 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
   /** Base al día (como en producción) con los sistemas conectados cargados por la API, con el concesionario. */
   async function baseConSistemas(sistemas: object[]) {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const { verificar, emisor } = await identidadDePrueba();
     const app = crearApp({
@@ -705,6 +710,7 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
 
   it("REQ-STC-002: el proceso en producción, antes de la TdP y sin sistema conectado en las líneas, arranca sin degradarlas", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const { salida } = lanzar({
       NODE_ENV: "production",
@@ -732,6 +738,7 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
 
   it("REQ-STC-002: el proceso en producción, desde la TdP y sin sistema conectado en las líneas, arranca degradado y nombra cada una", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const { salida } = lanzar({
       NODE_ENV: "production",
@@ -757,6 +764,131 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
       momento: "arranque",
       lineasDegradadas: ["belgrano", "san-martin", "urquiza"].map((linea) => ({ linea, motivo: "sin-sistema" })),
     });
+  }, 60_000);
+});
+
+// La marca de la base (T1-385): producción arranca solo sobre una base marcada `entorno=produccion`. Es del despliegue,
+// así que frena el arranque; la configuración del STC, no (ADR 0019).
+describe("proceso de la API y la marca de producción", () => {
+  const enProduccion = (databaseUrl: string) =>
+    lanzar({
+      NODE_ENV: "production",
+      DATABASE_URL: databaseUrl,
+      PUERTO_API: "0",
+      HOST_API: "127.0.0.1",
+      LOG_LEVEL: "info",
+      ...OIDC_DE_PRODUCCION,
+      ...CONCESION_DE_PRODUCCION,
+    });
+
+  /** El proceso sale con 1 sin escuchar ni mostrar la clave de la conexión. Devuelve el mensaje del error. */
+  async function noArranca(databaseUrl: string, clave?: string): Promise<string> {
+    const { proceso, salida } = enProduccion(databaseUrl);
+    const [codigo] = await once(proceso, "close");
+    expect(codigo).toBe(1);
+    expect(salida.stdout).not.toContain("api escuchando");
+    expect(salida.stdout + salida.stderr).not.toContain(databaseUrl);
+    if (clave) expect(salida.stdout + salida.stderr).not.toContain(clave);
+    const linea = salida.stdout.split("\n").find((l) => l.includes("la api no pudo arrancar"));
+    return (JSON.parse(linea ?? "{}") as { err: { message: string } }).err.message;
+  }
+
+  /** Lo que el arranque escribe en la base: la evaluación del STC. Si la marca lo frena, no llega a escribirla. */
+  async function auditoriaDelArranque() {
+    const { rows } = await (base as BaseDePrueba).pool.query("select 1 from auditoria.registro");
+    return rows.length;
+  }
+
+  it("REQ-PLA-003: en producción, sobre una base migrada sin la marca, no arranca y dice qué crear y qué permisos dar", async () => {
+    base = await crearBaseDePrueba();
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const mensaje = await noArranca(base.urlApp);
+    expect(mensaje).toContain("la base no tiene la marca datos_de_prueba.marca");
+    expect(mensaje).toMatch(/crm_app .*USAGE del esquema datos_de_prueba y SELECT de la tabla/);
+    expect(mensaje).toContain("apps/api/README.md");
+    expect(await auditoriaDelArranque()).toBe(0);
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, sin migrar y sin la marca, pide la marca antes que la migración", async () => {
+    base = await crearBaseDePrueba();
+    const mensaje = await noArranca(base.urlApp);
+    expect(mensaje).toContain("la base no tiene la marca datos_de_prueba.marca");
+    expect(mensaje).not.toContain("db:migrar");
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, sobre una base con la marca vacía, no arranca", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base);
+    await base.pool.query("delete from datos_de_prueba.marca");
+    expect(await noArranca(base.urlApp)).toContain("la marca datos_de_prueba.marca está vacía");
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, sobre una base marcada entorno=pruebas, no arranca ni escribe en la auditoría", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base, "pruebas");
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    expect(await noArranca(base.urlApp)).toContain("la base está marcada como entorno=pruebas");
+    expect(await auditoriaDelArranque()).toBe(0);
+  }, 60_000);
+
+  it.each([
+    ["USAGE del esquema", `revoke usage on schema datos_de_prueba from ${ROLES.app}`],
+    ["SELECT de la tabla", `revoke select on table datos_de_prueba.marca from ${ROLES.app}`],
+  ])(
+    "REQ-PLA-003: en producción, si crm_app no tiene %s, no arranca y dice qué permisos faltan",
+    async (_, revocar) => {
+      base = await crearBaseDePrueba();
+      await marcarBase(base);
+      await base.pool.query(revocar);
+      const mensaje = await noArranca(base.urlApp);
+      expect(mensaje).toContain("crm_app no tiene permiso para leer la marca");
+      expect(mensaje).toContain("USAGE del esquema datos_de_prueba y SELECT de la tabla");
+    },
+    60_000,
+  );
+
+  it("REQ-PLA-003: en producción, si la base no responde, no arranca y el error no muestra la clave", async () => {
+    // Puerto sin nadie escuchando: la marca no se puede leer.
+    const mensaje = await noArranca(
+      "postgres://crm_app:clave-que-no-se-muestra@127.0.0.1:1/crm",
+      "clave-que-no-se-muestra",
+    );
+    expect(mensaje).toContain("no se pudo leer la marca datos_de_prueba.marca (ECONNREFUSED)");
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, con una clave sin escapar en DATABASE_URL, no arranca y el error no la muestra", async () => {
+    // `pg` lanza al armar el cliente, antes de conectarse.
+    const mensaje = await noArranca("postgres://crm_app:mal/clave-sin-escapar@127.0.0.1:1/crm", "clave-sin-escapar");
+    expect(mensaje).toContain("no se pudo leer la marca datos_de_prueba.marca (ERR_INVALID_URL)");
+  }, 60_000);
+
+  it("REQ-PLA-003: en producción, marcada entorno=produccion antes de migrar, arranca y responde la salud", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base);
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    const { salida } = enProduccion(base.urlApp);
+    await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+      timeout: 45_000,
+      interval: 200,
+    });
+    const linea = salida.stdout.split("\n").find((l) => l.includes("api escuchando"));
+    const { url } = JSON.parse(linea ?? "{}") as { url: string };
+    expect((await fetch(`${url}/salud`)).status).toBe(200);
+  }, 60_000);
+
+  it("REQ-PLA-003: fuera de producción no mira la marca: arranca sin avisar aunque no la pueda leer", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base, "pruebas");
+    await base.pool.query(`revoke usage on schema datos_de_prueba from ${ROLES.app}`);
+    const { verificar } = await identidadDePrueba();
+    const { log, lineas } = logCapturado();
+    api = await iniciarApi({
+      configuracion: configuracionDePrueba(base.urlApp, { DATABASE_URL_MIGRACION: base.urlMigrador }),
+      log,
+      verificar,
+    });
+    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    expect(lineas.filter((l) => /marca/i.test(l.msg))).toEqual([]);
   }, 60_000);
 });
 

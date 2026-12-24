@@ -6,6 +6,9 @@
 // (`pnpm --filter @crm/db db:migrar` con DATABASE_URL_MIGRACION). En desarrollo `pnpm dev` levanta API y web sin el
 // worker, así que la API migra con la credencial del migrador o, si falta, con la de desarrollo y lo avisa.
 //
+// Antes que nada, en producción exige la marca `entorno=produccion` de la base (marcaDeProduccion.ts, T1-385): sobre una
+// base sin marcar o con datos de prueba no arranca, no pide migrarla y no escribe nada.
+//
 // En producción, con la base al día y antes de escuchar, evalúa la configuración del STC (contrato 7.7.2, REQ-STC-002)
 // y audita y loguea qué líneas quedan en modo degradado y por qué (ADR 0019). Nunca impide arrancar: las rutas de
 // operación de STC y tráfico de esas líneas responden 503 y la configuración del STC se corrige desde la propia API.
@@ -24,6 +27,7 @@ import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
+import { exigirMarcaDeProduccion } from "./marcaDeProduccion.ts";
 import { crearModoDegradado, type EvaluacionDelStc, TOPE_DE_CIERRE_MS } from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -46,9 +50,14 @@ export class BaseDesactualizada extends Error {
   }
 }
 
-/** Producción: solo pregunta, con la credencial de la aplicación. Desarrollo: migra (ver el encabezado). */
+/**
+ * Producción: exige la marca y solo pregunta si la base está al día, con la credencial de la aplicación. Desarrollo:
+ * migra (ver el encabezado).
+ */
 async function prepararEsquema(pool: ReturnType<typeof crearPool>, configuracion: Configuracion, log: Logger) {
   if (configuracion.produccion) {
+    // Primero la marca: con la base equivocada, el mensaje de las migraciones diría que la migren.
+    await exigirMarcaDeProduccion(pool);
     const pendientes = await migracionesPendientes(pool, RAIZ_DEL_MONOREPO);
     if (pendientes.length) throw new BaseDesactualizada(pendientes);
     return;
@@ -173,8 +182,9 @@ export async function iniciarApi({
   });
 
   try {
-    // Primero las rutas (una sin permiso falla acá, antes de tocar la base), después el esquema y, en producción, la
-    // evaluación del STC (modo degradado, ADR 0019: audita y loguea, no impide arrancar); al final el puerto.
+    // Primero las rutas (una sin permiso falla acá, antes de tocar la base); después, en producción la marca, y el
+    // esquema; en producción, la evaluación del STC (modo degradado, ADR 0019: audita y loguea, no impide arrancar); al
+    // final el puerto.
     await app.ready();
     await prepararEsquema(pool, configuracion, log);
     await modoDegradado?.iniciar();
