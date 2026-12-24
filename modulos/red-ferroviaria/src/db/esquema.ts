@@ -344,6 +344,17 @@ export type TablasDeRedFerroviaria = {
     actor: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /** Nombres corregidos de líneas, ramales y estaciones (T1-379): reconocen un elemento por su nombre anterior. */
+  "red_ferroviaria.correcciones_de_nombres": {
+    id: GeneratedAlways<string>;
+    de: ColumnType<"linea" | "ramal" | "estacion", "linea" | "ramal" | "estacion", never>;
+    elemento_id: ColumnType<string, string, never>;
+    anterior: ColumnType<string, string, never>;
+    nombre: ColumnType<string, string, never>;
+    motivo: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   "red_ferroviaria.senales_colocadas_en_pasos": {
     id: GeneratedAlways<string>;
     paso_a_nivel_id: ColumnType<string, string, never>;

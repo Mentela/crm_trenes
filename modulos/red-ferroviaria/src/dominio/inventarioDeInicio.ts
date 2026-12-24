@@ -472,7 +472,12 @@ function textoQueLaBaseNoAdmite(t: string): string | null {
  * anidada a más de `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA` niveles se rechaza en lugar de quedar sin revisar (revisión de
  * la PR #215).
  */
-function camposQueLaBaseNoAdmite(valor: unknown, camino: string, errores: ErrorDeCampo[], profundidad = 0): void {
+export function camposQueLaBaseNoAdmite(
+  valor: unknown,
+  camino: string,
+  errores: ErrorDeCampo[],
+  profundidad = 0,
+): void {
   const campo = camino === "" ? "entrada" : camino;
   if (typeof valor === "string") {
     const motivo = textoQueLaBaseNoAdmite(valor);
