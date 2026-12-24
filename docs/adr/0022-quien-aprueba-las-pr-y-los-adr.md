@@ -1,6 +1,6 @@
 # 0022. Quién aprueba las PR a `desarrollo` y quién decide los ADR
 
-Estado: Propuesta · Fecha: 2026-12-23 · Decide: Lorenzo · Enmienda: [ADR 0007](0007-construccion-multiagente.md), en los dos puntos de «Decisión» · Origen: [T1-373](../../plan/tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), PR #407
+Estado: Aceptada (Lorenzo, 2026-12-24) · Fecha: 2026-12-23 · Decide: Lorenzo · Enmienda: [ADR 0007](0007-construccion-multiagente.md), en los dos puntos de «Decisión» · Origen: [T1-373](../../plan/tareas/T1-373-plan-lo-sensible-se-integra-y-se-anota-para-la-revision-final.md), PR #407
 
 ## Contexto
 
