@@ -6,7 +6,7 @@
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import { conflicto, ErrorDeDominio, noEncontrado } from "@crm/nucleo";
 import { registrarEstacion, type TablasDeRed } from "@crm/red";
 import type { RawBuilder } from "kysely";
 import {
@@ -29,6 +29,7 @@ import {
 } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import { limitesALaFecha } from "./limites.ts";
+import { estacionConNombreAnterior } from "./nombresAnteriores.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
@@ -44,7 +45,8 @@ export const fechaInvalida = () =>
 
 /**
  * Registra una estación, apeadero, puerto o patio (REQ-RED-012). Rechaza un punto inválido (`punto-invalido`, 422), un
- * ramal que no está en la red (404) y otra estación con el mismo nombre en el ramal (409, de `plataforma/red`).
+ * ramal que no está en la red (404), otra estación con el mismo nombre en el ramal (409, de `plataforma/red`) y la que
+ * ya está cargada en ese km con el nombre corregido (409): repetir la carga con el nombre viejo no la duplica.
  */
 export async function registrarPunto<E>(
   db: Kysely<E> | Transaction<E>,
@@ -55,6 +57,13 @@ export async function registrarPunto<E>(
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
     const ramal = await trx.selectFrom("red.ramales").select("linea").where("id", "=", punto.ramal).executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", punto.ramal);
+    const corregida = await estacionConNombreAnterior(trx, punto);
+    if (corregida) {
+      throw conflicto(
+        `${punto.nombre} ya está cargada en el km ${punto.km} del ramal ${punto.ramal}: es la estación ${corregida.id}, ` +
+          `que ahora se llama ${corregida.nombre} por una corrección`,
+      );
+    }
     // ADR 0009 §1: la estación como punto es de plataforma/red; acá van solo sus atributos con su id.
     const { id: estacionId } = await registrarEstacion(trx, {
       ramal: punto.ramal,

@@ -1,9 +1,10 @@
 // Importación de las coordenadas de las estaciones del anexo 2 de cada línea (REQ-RED-012), con el informe de carga de
 // los listados (REQ-RED-004). En una sola transacción, con el candado de importación de la línea: lee la planilla,
 // convierte cada coordenada de grados, minutos y segundos a decimales con el dominio, busca la estación por ramal y
-// nombre entre las de `plataforma/red` (el anexo 2 no trae km), agrega los rechazos que salen de la base (ramal que no
-// está en la red o es de otra línea, estación desconocida, estación con posición de otra fila, fila ya cargada con
-// otros datos), guarda la importación con su informe y cada posición junto a su texto original, audita y publica
+// nombre entre las de `plataforma/red` (el anexo 2 no trae km; también por el nombre anterior a una corrección),
+// agrega los rechazos que salen de la base (ramal que no está en la red o es de otra línea, estación desconocida,
+// estación con posición de otra fila, fila ya cargada con otros datos), guarda la importación con su
+// informe y cada posición junto a su texto original, audita y publica
 // `red-ferroviaria.coordenadas-del-anexo-2-importadas`.
 //
 // Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del anexo es una sola por línea, página y fila;
@@ -26,6 +27,7 @@ import {
 import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { canonico } from "./anexoIII.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
+import { nombresAnterioresDeEstaciones } from "./nombresAnteriores.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas" | "red.estaciones">;
@@ -89,6 +91,7 @@ export async function importarCoordenadasDelAnexo2<E>(
         estacionesDelRamal.set(e.ramal, [...(estacionesDelRamal.get(e.ramal) ?? []), e]);
       }
     }
+    const anteriores = await nombresAnterioresDeEstaciones(trx, ramales);
     const yaCargadas = await filasYaCargadas(trx, linea);
     const conPosicion = await estacionesConPosicion(trx, ramales);
 
@@ -96,6 +99,7 @@ export async function importarCoordenadasDelAnexo2<E>(
     const rechazar = (f: FilaDelAnexo2, motivo: RechazoPosterior["motivo"], detalle: string) =>
       posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
     const nuevas = new Map<number, string>();
+    const nombradas = new Set(analizado.filas.map((f) => `${f.ramal}/${nombreComparable(f.nombre)}`));
     for (const f of analizado.filas) {
       const lineaDelRamal = lineaDeRamal.get(f.ramal);
       if (lineaDelRamal === undefined) {
@@ -124,18 +128,41 @@ export async function importarCoordenadasDelAnexo2<E>(
       }
       // El anexo 2 no trae km: la estación se busca por su nombre entre las del ramal, sin adivinar entre dos.
       const buscado = nombreComparable(f.nombre);
-      const candidatas = (estacionesDelRamal.get(f.ramal) ?? []).filter((e) => nombreComparable(e.nombre) === buscado);
+      const delRamal = estacionesDelRamal.get(f.ramal) ?? [];
+      const conEseNombre = delRamal.filter((e) => nombreComparable(e.nombre) === buscado);
+      // El anexo sigue imprimiendo el nombre que tenía antes de una corrección (T1-379): si ninguna se llama así hoy, se
+      // busca entre los nombres anteriores.
+      const candidatas =
+        conEseNombre.length > 0
+          ? conEseNombre
+          : delRamal.filter((e) => anteriores.get(e.id)?.some((n) => nombreComparable(n) === buscado));
       if (candidatas.length !== 1) {
         rechazar(
           f,
           "punto-desconocido",
           candidatas.length === 0
-            ? `La estación ${f.nombre} no está cargada en el ramal ${f.codigoDeRamal}: se carga primero con su km`
-            : `Hay ${candidatas.length} estaciones del ramal ${f.codigoDeRamal} que se llaman como ${f.nombre}`,
+            ? `La estación ${f.nombre} no está cargada en el ramal ${f.codigoDeRamal}, ni con ese nombre ni con uno ` +
+                "anterior a una corrección: se carga primero con su km"
+            : `Hay ${candidatas.length} estaciones del ramal ${f.codigoDeRamal} que se llaman o se llamaban como ` +
+                f.nombre,
         );
         continue;
       }
-      const estacion = candidatas[0] as { id: string };
+      const estacion = candidatas[0] as { id: string; nombre: string };
+      // Por el nombre anterior no se adivina: si otra fila trae la estación con su nombre de hoy, o ya la trajo con otro
+      // nombre anterior, esta puede ser de una estación que todavía no se cargó.
+      if (
+        conEseNombre.length === 0 &&
+        (nombradas.has(`${f.ramal}/${nombreComparable(estacion.nombre)}`) || [...nuevas.values()].includes(estacion.id))
+      ) {
+        rechazar(
+          f,
+          "duplicado",
+          `${f.nombre} es un nombre anterior de la estación ${estacion.nombre}, que el archivo trae en otra fila: si es ` +
+            "otra estación, se carga primero con su km",
+        );
+        continue;
+      }
       const anterior = conPosicion.get(estacion.id);
       if (anterior) {
         rechazar(
