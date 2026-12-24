@@ -18,9 +18,18 @@ import type { Db, Trx } from "./comun.ts";
 /** Técnico 8.3.6: el informe conjunto lo firman el concesionario y el operador. */
 const FIRMAS_DEL_CONJUNTO = DOCUMENTOS_DEL_EXPEDIENTE.informe_conjunto_final.firmas;
 
+/** Técnico 8.3.6: identifica causas, responsables y medidas. Los mismos campos que pide `faltantesDelExpediente`. */
+const CONJUNTO_COMPLETO = sql.join(
+  DOCUMENTOS_DEL_EXPEDIENTE.informe_conjunto_final.campos.map(
+    ({ clave }) => sql`(v.contenido ->> ${sql.lit(clave)}) ~ '\\S'`,
+  ),
+  sql` and `,
+);
+
 /**
  * Cuándo quedó firmada por las dos partes la versión vigente de cada informe conjunto final de `s`. Una versión
- * corregida se firma de nuevo: las firmas de la anterior no la cierran (como en `faltantesDelExpediente`).
+ * corregida se firma de nuevo: las firmas de la anterior no la cierran. Firmarla no exige que esté completa: si le
+ * faltan causas, responsables o medidas, tampoco cierra (las dos cosas, como en `faltantesDelExpediente`).
  */
 const conjuntosFirmados = sql`
   select max(f.firmado_en) as firmado_en
@@ -29,6 +38,7 @@ const conjuntosFirmados = sql`
      and v.numero = (select max(u.numero) from sucesos.versiones_de_documento u where u.documento_id = d.id)
     join sucesos.firmas_de_documento f on f.version_id = v.id
    where d.suceso_id = s.id and d.tipo = 'informe_conjunto_final' and f.firmante in (${sql.join(FIRMAS_DEL_CONJUNTO)})
+     and ${CONJUNTO_COMPLETO}
    group by v.id
   having count(distinct f.firmante) = ${FIRMAS_DEL_CONJUNTO.length}`;
 

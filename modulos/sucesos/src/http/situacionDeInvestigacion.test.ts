@@ -222,6 +222,19 @@ describe("la investigación, aparte del estado", () => {
     expect((await situacion(usuario, otro.id)).investigacion).toBe("en_curso");
   });
 
+  it.each([
+    ["sin responsables ni medidas", { causas: "Lámpara quemada" }],
+    ["con las medidas en blanco", { causas: "Lámpara quemada", responsables: "Vía y Obras", medidas: " \n\t" }],
+  ])(
+    "REQ-SUC-012: un informe conjunto %s no concluye la investigación aunque esté firmado y presentado",
+    async (_caso, contenido) => {
+      const usuario = conCargos(concesionarioDe("emp-sit-incompleto"), { cargo: "responsable_concesionario" });
+      const operador = conCargos(operadorDe("op-sit"), { cargo: "responsable_operador" });
+      const incompleto = await presentadoDespuesDeFirmar(usuario, operador, contenido);
+      expect(incompleto.despues).toBe("en_curso");
+    },
+  );
+
   it("REQ-SUC-012: un suceso vinculado a un convenio de pasajeros tiene operador aunque el expediente no lo diga", async () => {
     const usuario = concesionarioDe("emp-sit-convenio");
     const id = await alta(usuario);
@@ -239,14 +252,22 @@ describe("la investigación, aparte del estado", () => {
 });
 
 /** Un suceso con operador y su informe conjunto firmado por las dos partes; después se envía a la CNRT. */
-async function presentadoDespuesDeFirmar(usuario: Usuario, operador: Usuario) {
+async function presentadoDespuesDeFirmar(
+  usuario: Usuario,
+  operador: Usuario,
+  contenido: Record<string, string> = {
+    causas: "Lámpara quemada",
+    responsables: "Vía y Obras",
+    medidas: "Reemplazo",
+  },
+) {
   const id = await alta(usuario, { km: 220 });
   await abrirExpediente(usuario, id, true, "op-sit");
   await abrirInforme(usuario, id);
   const documento = await ok(
     pedir(usuario, "POST", `/sucesos/${id}/expediente/documentos`, {
       tipo: "informe_conjunto_final",
-      contenido: { causas: "Lámpara quemada", responsables: "Vía y Obras", medidas: "Reemplazo" },
+      contenido,
     }),
     201,
   );

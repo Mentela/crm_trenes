@@ -234,8 +234,9 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
 
   // Lo que se ve filtrado, en palabras: «con la investigación en curso».
   const filtrado = investigacion && INVESTIGACION_DEL_SUCESO[investigacion].texto.toLowerCase();
-  const selector = (
-    <>
+  // En su propio renglón y no en el encabezado: dos selectores al costado dejaban al título sin ancho en una tableta.
+  const opciones = (
+    <search className="sucesos-opciones" aria-label="Qué muestra el tablero">
       <CampoDeSeleccion
         etiqueta="Investigación"
         ayuda="Muestra solo los sucesos en esa situación."
@@ -252,7 +253,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
         value={escenario}
         onChange={(evento) => setEscenario(evento.target.value)}
       />
-    </>
+    </search>
   );
 
   // Al reintentar una primera lectura que falló, la consulta vuelve a «pendiente» y olvida el error: se guarda para
@@ -335,7 +336,8 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   if (sinPrimera) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} refDelTitulo={titulo} />
+        {opciones}
         <EstadoError
           titulo="No pudimos traer el tablero"
           accion={
@@ -361,7 +363,8 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   if (!tablero.data) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} refDelTitulo={titulo} />
+        {opciones}
         <Cargando etiqueta="Cargando el tablero…" lineas={6} />
         <Consultas />
       </>
@@ -400,9 +403,9 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
               : "se actualiza solo."}
           </>,
         )}
-        extra={selector}
         refDelTitulo={titulo}
       />
+      {opciones}
       <div className="sucesos-detalle">
         <div className="sucesos-detalle__principal">
           <Panel
