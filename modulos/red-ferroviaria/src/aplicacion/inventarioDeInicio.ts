@@ -201,7 +201,7 @@ export async function exigirLinea(trx: Kysely<Tablas>, linea: string) {
   if (!existe) throw noEncontrado("Línea", linea);
 }
 
-function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario {
+export function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario {
   const cantidades = Object.fromEntries(TIPOS_DE_ELEMENTO.map((t) => [t, 0])) as CantidadesDelInventario;
   for (const e of elementos) cantidades[e.tipo] += 1;
   return cantidades;
@@ -242,6 +242,7 @@ const aInventario = (f: FilaDeInventario): InventarioDeInicio => ({
  * 6.1.6 y 9.6.7). Uno por línea. Rechaza una entrada inválida o una TdP posterior a hoy (`inventario-de-inicio-invalido`,
  * 422), una línea que no existe (404), una línea que ya tiene su inventario (`inventario-de-inicio-registrado`, 409) y
  * una línea sin red ese día (`inventario-de-inicio-vacio`, 422). La huella queda en la auditoría y en el evento.
+ * Por HTTP solo se llega confirmando un acta que registró otra persona (`actaDeTdP.ts`, T1-421).
  */
 export async function registrarActaDeTdP<E>(
   db: Kysely<E> | Transaction<E>,
@@ -286,7 +287,8 @@ export async function registrarActaDeTdP<E>(
       recurso: `red-ferroviaria.inventario-de-inicio/${inventario.inventarioId}`,
       despues: inventario,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: inventario });
+    const { autor: _autor, ...datosDelEvento } = inventario;
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: datosDelEvento });
     return inventario;
   });
 }

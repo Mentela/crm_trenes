@@ -39,13 +39,13 @@ export const erroresDeLectura = {
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
 const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "AAAA-MM-DD" } as const;
 const fechaONulo = { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" } as const;
-const limite = { type: "integer", minimum: 1, maximum: 500, description: "Por omisión, 100" } as const;
-const cursor = {
+export const limite = { type: "integer", minimum: 1, maximum: 500, description: "Por omisión, 100" } as const;
+export const cursor = {
   type: "string",
   maxLength: 400,
   description: "El `siguiente` de la página anterior",
 } as const;
-const siguiente = {
+export const siguiente = {
   type: ["string", "null"],
   description: "Cursor de la página siguiente; `null` si no hay más",
 } as const;
@@ -223,7 +223,7 @@ export const filtroDeImportaciones = {
   properties: { linea: codigo, listado: { type: "string", enum: LISTADOS }, limite, cursor },
 } as const;
 
-const camposDeImportacion = {
+export const camposDeImportacion = {
   importacionId: { type: "string" },
   linea: { type: "string" },
   listado: { type: "string", enum: LISTADOS },

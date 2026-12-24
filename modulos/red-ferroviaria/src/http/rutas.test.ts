@@ -592,6 +592,9 @@ describe("OpenAPI", () => {
     // Las que escriben (`post`) las cubren `cargaInicial.test.ts` y `correcciones.test.ts`.
     const rutas = Object.keys(documento.paths).filter((r) => r.startsWith("/red/") && documento.paths[r]?.get);
     expect(rutas.sort()).toEqual([
+      "/red/actas-de-tdp",
+      "/red/actas-de-tdp/{actaId}",
+      "/red/actas-de-tdp/{actaId}/pdf",
       "/red/capa",
       "/red/ficha",
       "/red/importaciones",

@@ -15,7 +15,7 @@ import { esquemaDeProblema } from "./esquemas.ts";
  */
 export const validarSinConvertirTipos = AjvCompiler()({}, { customOptions: { coerceTypes: false } });
 
-const problema = (description: string) => ({ description, ...esquemaDeProblema });
+export const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
 export const erroresDeEscritura = {
   400: problema("Entrada mal formada: falta un campo o tiene otra forma"),
@@ -26,10 +26,14 @@ export const erroresDeEscritura = {
   422: problema("No cumple una regla del pliego; en una corrección, también si falta el motivo"),
 } as const;
 
-const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+export const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
 // Sin ceros adelante: «003» es el tramo 3, y su historia no puede quedar en `tramo/003` (REQ-RED-033).
-const id = { type: "string", pattern: "^[1-9]\\d{0,17}$" } as const;
-const fecha = { type: "string", pattern: "^(19|20|21)\\d{2}-\\d{2}-\\d{2}$", description: "AAAA-MM-DD" } as const;
+export const id = { type: "string", pattern: "^[1-9]\\d{0,17}$" } as const;
+export const fecha = {
+  type: "string",
+  pattern: "^(19|20|21)\\d{2}-\\d{2}-\\d{2}$",
+  description: "AAAA-MM-DD",
+} as const;
 const texto = (maxLength: number, description?: string) =>
   ({ type: "string", minLength: 1, maxLength, ...(description ? { description } : {}) }) as const;
 const nombre = texto(200);
@@ -44,14 +48,14 @@ const fundamento = { type: ["string", "null"], maxLength: 1000 } as const;
 const fechaONulo = { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" } as const;
 const abierto = { type: "object", additionalProperties: true } as const;
 
-const objeto = <P extends Record<string, unknown>>(required: (keyof P & string)[], properties: P) => ({
+export const objeto = <P extends Record<string, unknown>>(required: (keyof P & string)[], properties: P) => ({
   type: "object",
   required,
   additionalProperties: false,
   properties,
 });
 
-const respuesta = (description: string, properties: Record<string, unknown>) => ({
+export const respuesta = (description: string, properties: Record<string, unknown>) => ({
   description,
   type: "object",
   properties,
