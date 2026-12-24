@@ -9,7 +9,7 @@ import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { expect } from "vitest";
-import { crearPluginDeRedFerroviaria } from "./index.ts";
+import { crearPluginDeRedFerroviaria, type DependenciasDeRedFerroviaria } from "./index.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
 export const HOY = "2026-06-15";
@@ -29,6 +29,11 @@ const usuario = (
 
 export const USUARIOS = {
   concesionario: usuario("u-concesionario", ["concesionario"]),
+  /** Otros dos con el mismo rol y alcance: los que confirman lo que registró el primero (T1-421). */
+  otroConcesionario: usuario("u-otro", ["concesionario"]),
+  tercerConcesionario: usuario("u-tercero", ["concesionario"]),
+  /** El primero, con el id escrito de otra manera: no es otra persona. */
+  concesionarioEnMayusculas: usuario(" U-Concesionario ", ["concesionario"]),
   soloBelgrano: usuario("u-belgrano", ["concesionario"], { lineas: ["belgrano"] }),
   /** Concesionario con alcance sobre un solo ramal de Urquiza. */
   soloU2: usuario("u-u2", ["concesionario"], { lineas: ["urquiza"], ramales: ["u2"] }),
@@ -58,7 +63,7 @@ function normalizar(error: unknown): unknown {
 
 export type Entorno = Awaited<ReturnType<typeof crearEntorno>>;
 
-export async function crearEntorno() {
+export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerroviaria> = {}) {
   const base: BaseDePrueba = await crearBaseDePrueba();
   await base.migrar(RAIZ);
   const emisor = await crearEmisorDePrueba();
@@ -77,6 +82,7 @@ export async function crearEntorno() {
       db: crearDb(base.poolApp),
       tomaDePosesion: "2027-03-01",
       reloj: relojFijo(`${HOY}T15:00:00Z`),
+      ...dependencias,
     }),
   );
   await app.ready();

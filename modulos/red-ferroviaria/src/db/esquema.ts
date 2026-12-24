@@ -2,6 +2,7 @@
 // `../aplicacion/`, en la transacción del caso de uso que audita y publica. Las fechas (`date`) se leen como texto con
 // `::text` y los km (`numeric`) llegan como texto: se pasan a número al salir.
 import type { ColumnType, Generated, GeneratedAlways } from "kysely";
+import type { EstadoDelActa } from "../dominio/actaDeTdP.ts";
 
 /** `numeric(9, 3)`: pg lo devuelve como texto. */
 type Km = ColumnType<string, string | number, never>;
@@ -440,5 +441,25 @@ export type TablasDeRedFerroviaria = {
     motivo: ColumnType<string, string, never>;
     errores: ColumnType<{ campo: string; mensaje: string }[], string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Actas de TdP registradas por una persona y confirmadas por otra, o descartadas (REQ-RED-022; T1-421). */
+  "red_ferroviaria.actas_de_tdp": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    fecha_del_acta: ColumnType<Date | string, string, never>;
+    referencia_del_acta: ColumnType<string, string, never>;
+    archivo_clave: ColumnType<string, string, never>;
+    archivo_version: ColumnType<string, string, never>;
+    archivo_huella: ColumnType<string, string, never>;
+    archivo_tamano: ColumnType<string, number, never>;
+    huella_del_inventario: ColumnType<string, string, never>;
+    huella_del_resto: ColumnType<string, string, never>;
+    registrada_por: ColumnType<string, string, never>;
+    registrada_en: ColumnType<Date, Date, never>;
+    estado: ColumnType<EstadoDelActa, never, EstadoDelActa>;
+    respondida_por: ColumnType<string | null, never, string>;
+    respondida_en: ColumnType<Date | null, never, Date>;
+    motivo_del_descarte: ColumnType<string | null, never, string>;
+    inventario_id: ColumnType<string | null, never, string>;
   };
 };

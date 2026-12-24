@@ -11,8 +11,10 @@ const HUELLA = "b".repeat(64);
 
 let base: BaseDePrueba;
 
+// Congelan con el dueño de la base: desde T1-421 la aplicación no congela una línea sin un acta pendiente de otra persona
+// (lo prueba `actaDeTdP.test.ts`).
 const insertarInventario = (linea: string, huella = HUELLA) =>
-  base.poolApp.query<{ id: string }>(
+  base.pool.query<{ id: string }>(
     `insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
      values ($1, '2027-03-01', 'Acta TdP 1/2027', '{"elementos": []}', $2, 'usuario:x') returning id::text as id`,
     [linea, huella],
@@ -21,7 +23,7 @@ const insertarInventario = (linea: string, huella = HUELLA) =>
 // El inventario de inicio de una línea, si todavía no lo tiene: la base exige el de la línea antes de asentar una
 // discrepancia o cerrar su informe inicial (REQ-RED-023; contrato 6.1.1 y 6.3.5).
 const asegurarInventario = (linea: string, fechaDeTdP = "2027-03-01") =>
-  base.poolApp.query(
+  base.pool.query(
     `insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
      values ($1, $2, 'Acta TdP 1/2027', '{"elementos": []}', $3, 'usuario:x') on conflict (linea) do nothing`,
     [linea, fechaDeTdP, HUELLA],

@@ -36,6 +36,7 @@ import {
   type VersionDeTramo,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import { redCambiada } from "../dominio/actaDeTdP.ts";
 import { huellaDeContenido, jsonCanonico } from "../dominio/huella.ts";
 import {
   CAPAS_DEL_INVENTARIO,
@@ -201,7 +202,7 @@ export async function exigirLinea(trx: Kysely<Tablas>, linea: string) {
   if (!existe) throw noEncontrado("Línea", linea);
 }
 
-function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario {
+export function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario {
   const cantidades = Object.fromEntries(TIPOS_DE_ELEMENTO.map((t) => [t, 0])) as CantidadesDelInventario;
   for (const e of elementos) cantidades[e.tipo] += 1;
   return cantidades;
@@ -242,10 +243,12 @@ const aInventario = (f: FilaDeInventario): InventarioDeInicio => ({
  * 6.1.6 y 9.6.7). Uno por línea. Rechaza una entrada inválida o una TdP posterior a hoy (`inventario-de-inicio-invalido`,
  * 422), una línea que no existe (404), una línea que ya tiene su inventario (`inventario-de-inicio-registrado`, 409) y
  * una línea sin red ese día (`inventario-de-inicio-vacio`, 422). La huella queda en la auditoría y en el evento.
+ * Con `huellaEsperada` congela solo esa red: si la que lee para congelar es otra, 409 `red-cambiada` sin insertar nada.
+ * Por HTTP solo se llega confirmando un acta que registró otra persona (`actaDeTdP.ts`, T1-421).
  */
 export async function registrarActaDeTdP<E>(
   db: Kysely<E> | Transaction<E>,
-  entrada: { linea: string; fechaDeTdP: FechaCivil; acta: string },
+  entrada: { linea: string; fechaDeTdP: FechaCivil; acta: string; huellaEsperada?: string },
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
 ): Promise<InventarioDeInicio> {
@@ -260,11 +263,13 @@ export async function registrarActaDeTdP<E>(
       );
     }
     const elementos = await elementosDeLaRedALaFecha(trx, { linea: datos.linea, fecha: datos.fechaDeTdP });
+    const contenido: ContenidoDelInventarioDeInicio = { ...datos, elementos };
+    const huella = huellaDeContenido(contenido);
+    // Antes de insertar: con la credencial de la aplicación, la base rechaza otra huella con un 42501 (0020).
+    if (entrada.huellaEsperada !== undefined && huella !== entrada.huellaEsperada) throw redCambiada(datos.linea);
     if (elementos.length === 0) {
       throw inventarioDeInicioVacio(`${datos.linea} no tiene red que rija el ${datos.fechaDeTdP}`);
     }
-    const contenido: ContenidoDelInventarioDeInicio = { ...datos, elementos };
-    const huella = huellaDeContenido(contenido);
     const { rows } = await sql<{ id: string; registrado_en: Date }>`
       insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
       values (${datos.linea}, ${datos.fechaDeTdP}::date, ${datos.acta}, ${jsonCanonico(contenido)}::jsonb, ${huella},
@@ -286,7 +291,8 @@ export async function registrarActaDeTdP<E>(
       recurso: `red-ferroviaria.inventario-de-inicio/${inventario.inventarioId}`,
       despues: inventario,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: inventario });
+    const { autor: _autor, ...datosDelEvento } = inventario;
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: datosDelEvento });
     return inventario;
   });
 }
