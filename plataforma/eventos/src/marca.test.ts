@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { COLA_WEBHOOKS, crearDespachador, type OpcionesDeDespachador, type TrabajoDeWebhook } from "./despachador.ts";
 import { crearReceptor, desarrollo } from "./pruebas.test-utils.ts";
 import { publicar } from "./publicar.ts";
-import { crearSuscripcion } from "./suscripciones.ts";
+import { cambiarActividad, crearSuscripcion } from "./suscripciones.ts";
 import type { TablasDeEventos } from "./tablas.ts";
 
 const carpeta = path.resolve(import.meta.dirname, "../db/migraciones");
@@ -450,6 +450,39 @@ describe("entregas retenidas", () => {
       { estado: "fallida", intentos: 5, reintentar: false },
     ]);
     receptor.recibidos.length = 0;
+  });
+
+  it("REQ-PLA-004: las de una suscripción pausada mientras esperaban no salen, ni ya reencoladas, hasta reactivarla", async () => {
+    await marcar();
+    const despachador = despachadorComoWorker();
+    const id = await entregaRetenida(despachador);
+    const { suscripcion_id } = await base.db
+      .selectFrom("eventos.entregas")
+      .select("suscripcion_id")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    try {
+      await cambiarActividad(base.db, suscripcion_id, false);
+      await corregirMarca();
+      expect(await despachador.reencolarRetenidas()).toBe(0);
+      expect(await guardada(id)).toMatchObject({ estado: "retenida" });
+
+      // La pausa llega después de reencolar: el trabajo ya encolado tampoco la manda.
+      await cambiarActividad(base.db, suscripcion_id, true);
+      expect(await despachador.reencolarRetenidas()).toBe(1);
+      await cambiarActividad(base.db, suscripcion_id, false);
+      expect(await correrEncolados(despachador)).toEqual([RETENIDA]);
+      expect(await guardada(id)).toMatchObject({
+        estado: "retenida",
+        ultimo_error: "No se envió: la suscripción está pausada",
+      });
+      expect(receptor.recibidos).toHaveLength(0);
+    } finally {
+      await cambiarActividad(base.db, suscripcion_id, true);
+    }
+    expect(await despachador.reencolarRetenidas()).toBe(1);
+    expect(await correrEncolados(despachador)).toMatchObject([{ estado: "entregada" }]);
+    expect(receptor.recibidos).toHaveLength(1);
   });
 
   it("REQ-PLA-004: dos despachadores a la vez reencolan cada una una sola vez y sale un solo envío", async () => {

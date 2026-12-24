@@ -373,8 +373,11 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       const retenidas = await trx
         .selectFrom("eventos.entregas as e")
         .innerJoin("eventos.outbox as o", "o.id", "e.evento_id")
+        .innerJoin("eventos.suscripciones as s", "s.id", "e.suscripcion_id")
         .select(["e.id", "e.intentos"])
         .where("e.estado", "=", "retenida")
+        // Las de una suscripción pausada mientras esperaban siguen retenidas hasta que se reactive.
+        .where("s.activa", "=", true)
         .orderBy("o.seq")
         .orderBy("e.id")
         .limit(lote)
@@ -412,6 +415,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         "s.id as suscripcion_id",
         "s.url",
         "s.secreto",
+        "s.activa",
         "o.id as evento_id",
         "o.tipo",
         "o.version",
@@ -447,6 +451,10 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       const decision = await decidirEnvio(fila.estado === "reencolada");
       if (decision.accion !== "enviar") {
         throw new EnvioFrenado(decision.accion === "retener" ? "retenida" : "no_realizada", decision.motivo);
+      }
+      // La pausaron después de reencolarla: la espera no tiene límite, así que el receptor puede estar dado de baja.
+      if (fila.estado === "reencolada" && !fila.activa) {
+        throw new EnvioFrenado("retenida", "la suscripción está pausada");
       }
       const url = new URL(fila.url);
       if (url.protocol !== "https:" && !(permitirHttp && url.protocol === "http:")) {
