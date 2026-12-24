@@ -54,4 +54,21 @@ export type TablasDeStc = {
     avisado_en: Instante;
     conservar_hasta: Fecha;
   };
+  /** Avisos de una línea que no puede operar: licencia vencida, simulador o sin sistema (migración 0005). */
+  "stc.avisos_de_linea": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    motivo: string;
+    sistema_id: string | null;
+    instrumento_referencia: string | null;
+    vence_el: Fecha;
+    /** 30 o 7 antes de la TdP; nulo en los de cada día hábil. */
+    umbral_dias: number | null;
+    /** Fecha civil argentina en que se emitió. */
+    dia: Fecha;
+    avisado_en: Instante;
+    /** Nula si no hay un sistema del que tomarla: se conserva sin fecha límite. */
+    conservar_hasta: Fecha | null;
+  };
 };

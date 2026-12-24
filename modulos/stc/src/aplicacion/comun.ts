@@ -1,7 +1,7 @@
 // Piezas que comparten los casos de uso del STC: dependencias, filtro de alcance en SQL y conflictos.
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, SIN_RESTRICCION, tieneRol, type Usuario } from "@crm/identidad";
-import { conflicto, prohibido } from "@crm/nucleo";
+import { conflicto, prohibido, type Reloj } from "@crm/nucleo";
 import type { TablasDeStc } from "../db/esquema.ts";
 
 export type Db = Kysely<TablasDeStc>;
@@ -11,6 +11,8 @@ export type DependenciasDeStc = {
   db: Db;
   /** Fin de la concesión (`AAAA-MM-DD`), de la configuración de la app: de él sale `conservar_hasta`. */
   concesion: { finDeConcesion: string };
+  /** Hora actual (`relojDelSistema` si no se pasa): fija en los tests. */
+  reloj?: Reloj;
 };
 
 export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;

@@ -137,6 +137,24 @@ export async function configuracionesConRenovaciones(
   }));
 }
 
+export type ConfiguracionesDeLinea = {
+  empresa: string;
+  linea: string;
+  configuraciones: ConfiguracionConRenovaciones[];
+};
+
+/** Las configuraciones agrupadas por empresa y línea, en orden estable. */
+export function porLinea(configuraciones: readonly ConfiguracionConRenovaciones[]): ConfiguracionesDeLinea[] {
+  const grupos = new Map<string, ConfiguracionesDeLinea>();
+  for (const c of configuraciones) {
+    const clave = `${c.empresaId}\u0000${c.linea}`;
+    const grupo = grupos.get(clave) ?? { empresa: c.empresaId, linea: c.linea, configuraciones: [] };
+    grupo.configuraciones.push(c);
+    grupos.set(clave, grupo);
+  }
+  return [...grupos.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, grupo]) => grupo);
+}
+
 /** Arma los sistemas con su historial de renovaciones, en una sola consulta más. */
 async function armarConRenovaciones(db: Db | Trx, filas: readonly Fila[]): Promise<SistemaConectado[]> {
   const renovaciones = await renovacionesPorSistema(

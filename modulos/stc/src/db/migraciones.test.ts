@@ -94,7 +94,12 @@ describe("esquema stc", () => {
     const { rows } = await base.pool.query(
       `select tablename, indexdef from pg_indexes where schemaname = 'stc' and indexdef like '%(empresa_id, linea)%'`,
     );
-    expect(rows.map((r) => r.tablename).sort()).toEqual(["avisos_de_licencia", "renovaciones", "sistemas_conectados"]);
+    expect(rows.map((r) => r.tablename).sort()).toEqual([
+      "avisos_de_licencia",
+      "avisos_de_linea",
+      "renovaciones",
+      "sistemas_conectados",
+    ]);
   });
 
   it("la empresa de un sistema conectado no cambia nunca", async () => {
@@ -212,5 +217,57 @@ describe("esquema stc", () => {
     await base.poolApp.query(`update stc.sistemas_conectados set linea = 'urquiza' where id = '${SISTEMA}'`);
     const { rows } = await base.pool.query(`select linea from stc.renovaciones where id = '${RENOVACION}'`);
     expect(rows).toEqual([{ linea: "urquiza" }]);
+  });
+
+  describe("avisos de una línea que no puede operar (migración 0005)", () => {
+    const insertarAviso = (n: number, valores: string) =>
+      base.poolApp.query(`
+        insert into stc.avisos_de_linea
+          (id, empresa_id, linea, motivo, sistema_id, instrumento_referencia, vence_el, umbral_dias, dia, conservar_hasta)
+        values ('avs_00000000-0000-4000-8000-00000000000${n}', 'concesionaria', ${valores})`);
+    const vencida = (dia: string) =>
+      `'belgrano', 'instrumento-vencido', '${SISTEMA}', 'LIC-1', '2028-01-01', null, '${dia}', '2087-02-28'`;
+    const sinSistema = (umbral: number | null, dia: string) =>
+      `'urquiza', 'sin-sistema', null, null, '2027-02-28', ${umbral}, '${dia}', null`;
+
+    it("REQ-STC-002: guarda uno por día y uno por umbral: el segundo choca", async () => {
+      await insertarAviso(1, vencida("2028-01-03"));
+      await insertarAviso(2, vencida("2028-01-04"));
+      await expect(insertarAviso(3, vencida("2028-01-03"))).rejects.toMatchObject({ code: "23505" });
+      await insertarAviso(4, sinSistema(30, "2027-01-29"));
+      await insertarAviso(5, sinSistema(7, "2027-02-21"));
+      await expect(insertarAviso(6, sinSistema(30, "2027-01-30"))).rejects.toMatchObject({ code: "23505" });
+    });
+
+    it("REQ-STC-002: el aviso es una constancia: no se cambia ni se borra, y la aplicación no tiene el permiso", async () => {
+      await expect(base.pool.query("update stc.avisos_de_linea set dia = '2028-02-01'")).rejects.toMatchObject({
+        code: "42501",
+        message: expect.stringContaining("no admite UPDATE"),
+      });
+      await expect(base.pool.query("delete from stc.avisos_de_linea")).rejects.toMatchObject({
+        code: "42501",
+        message: expect.stringContaining("no admite DELETE"),
+      });
+      await expect(base.pool.query("truncate stc.avisos_de_linea")).rejects.toMatchObject({
+        code: "42501",
+        message: expect.stringContaining("no admite TRUNCATE"),
+      });
+      await expect(base.poolApp.query("delete from stc.avisos_de_linea")).rejects.toMatchObject({
+        code: "42501",
+        message: expect.stringContaining("permission denied"),
+      });
+    });
+
+    it("REQ-STC-002: solo un aviso sin sistema puede quedar sin fecha de conservación (contrato 24.3.3), y cada motivo lleva sus datos", async () => {
+      for (const valores of [
+        `'belgrano', 'instrumento-vencido', '${SISTEMA}', 'LIC-1', '2028-01-01', null, '2028-01-05', null`,
+        `'belgrano', 'instrumento-vencido', '${SISTEMA}', null, '2028-01-01', null, '2028-01-05', '2087-02-28'`,
+        `'san-martin', 'simulador', '${SIMULADOR}', null, '2027-02-28', 30, '2027-01-29', null`,
+        `'urquiza', 'sin-sistema', '${SIMULADOR}', null, '2027-02-28', null, '2027-03-01', null`,
+        `'urquiza', 'sin-sistema', null, null, '2027-02-28', 90, '2027-01-29', null`,
+      ]) {
+        await expect(insertarAviso(7, valores), valores).rejects.toMatchObject({ code: "23514" });
+      }
+    });
   });
 });

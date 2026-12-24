@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SistemaParaArranque } from "./arranque.ts";
+import { avisoDeLicenciaVencida } from "./avisosDeLinea.ts";
 import { avisosDebidos, avisosDeLaLinea, diaSiguiente, diasEntre, relojesDeAviso } from "./licencia.ts";
 import type { Instrumento } from "./sistemaConectado.ts";
 
@@ -49,7 +50,22 @@ describe("avisos de vencimiento de la licencia", () => {
     ]);
   });
 
-  it("REQ-STC-002: una licencia vencida ya no avisa: la frena el control del arranque", () => {
+  it("REQ-STC-002: una licencia vencida sigue avisando, una vez por día hábil: ya no por umbral", () => {
+    // ADR 0019: la API arranca y las rutas de operación de esa línea responden 503 `stc-no-habilitado`.
+    const sistema: SistemaParaArranque = {
+      linea: "belgrano",
+      tipo: "stc_bcyl",
+      instrumento: licencia,
+      rigeDesde: "2027-03-01",
+    };
+    expect(avisoDeLicenciaVencida([sistema], "belgrano", el("2028-03-01"))).toEqual({
+      motivo: "instrumento-vencido",
+      sistema,
+      instrumento: licencia,
+      venceEl: "2028-02-29",
+      umbralDias: null,
+      restanteDias: -1,
+    });
     expect(avisosDebidos(licencia, el("2028-03-01"))).toEqual([]);
   });
 
@@ -112,7 +128,7 @@ describe("avisos de la línea con el historial de instrumentos", () => {
     ]);
   });
 
-  it("REQ-STC-002: sin sistema que rija, con el simulador o sin instrumento vigente, no hay nada que avisar", () => {
+  it("REQ-STC-002: sin sistema que rija, con el simulador o sin instrumento vigente, no hay un vencimiento por venir que avisar", () => {
     expect(avisosDeLaLinea([vigenteHasta2028], "belgrano", el("2027-02-01"))).toBeNull();
     expect(avisosDeLaLinea([vigenteHasta2028], "urquiza", el("2028-12-01"))).toBeNull();
     expect(

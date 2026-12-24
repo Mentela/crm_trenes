@@ -12,7 +12,10 @@ import {
 } from "./arranque.ts";
 import type { Instrumento } from "./sistemaConectado.ts";
 
-/** Días de anticipación con los que avisa el vencimiento (REQ-STC-002). */
+/**
+ * Días de anticipación con los que avisa el vencimiento (REQ-STC-002). Umbral propio: el pliego pide la licencia vigente
+ * (contrato 7.7.2), no la anticipación del aviso.
+ */
 export const UMBRALES_DE_AVISO = [90, 30] as const;
 
 export type UmbralDeAviso = (typeof UMBRALES_DE_AVISO)[number];
@@ -47,8 +50,9 @@ export function relojesDeAviso(instrumento: Instrumento): RelojDeAviso[] {
 
 /**
  * El aviso que corresponde en este instante: el del umbral más chico cuyo reloj está por vencer. Si la licencia se ve
- * por primera vez con 30 días o menos, sale solo el de 30 (el de 90 ya no informa nada). Una licencia ya vencida no
- * avisa (la frena el control del arranque). Quien lo emite lo guarda para no repetirlo.
+ * por primera vez con 30 días o menos, sale solo el de 30 (el de 90 ya no informa nada). Una licencia ya vencida la
+ * avisa `avisoDeLicenciaVencida` (avisosDeLinea.ts), una vez por día hábil: la API arranca igual y las rutas de
+ * operación de esa línea responden 503 `stc-no-habilitado` (ADR 0019). Quien lo emite lo guarda para no repetirlo.
  */
 export function avisosDebidos(instrumento: Instrumento, ahora: Date): AvisoDebido[] {
   const restanteDias = diasEntre(fechaCivilAR(ahora), instrumento.venceEl);

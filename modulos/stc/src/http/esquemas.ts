@@ -114,6 +114,22 @@ export const filtroDeSistemas = {
   },
 } as const;
 
+export const filtroDeAvisos = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    despuesDe: { type: "string", maxLength: 200, description: "`siguiente` de la página anterior" },
+    limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+  },
+} as const;
+
+export const erroresDeAvisos = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Solo el concesionario ve los avisos"),
+  422: problema("`despuesDe` no es el `siguiente` de una página anterior"),
+} as const;
+
 export const nuevoSistema = {
   type: "object",
   required: ["linea", "tipo", "nombre", "instrumento", "rigeDesde"],
@@ -184,6 +200,54 @@ export const paginaDeSistemas = {
   type: "object",
   properties: {
     sistemas: { type: "array", items: sistema },
+    siguiente: { type: ["string", "null"], description: "`despuesDe` de la página siguiente; null si no hay" },
+  },
+} as const;
+
+export const paginaDeAvisos = {
+  type: "object",
+  properties: {
+    avisos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          tipo: {
+            type: "string",
+            enum: ["licencia-por-vencer", "licencia-vencida", "linea-sin-sistema"],
+            description: "`licencia-…` es la licencia o el contrato de la línea",
+          },
+          empresaId: { type: "string" },
+          linea: { type: "string" },
+          sinResolver: { type: "boolean", description: "La línea sigue hoy en la situación que se avisó" },
+          motivo: {
+            type: ["string", "null"],
+            enum: ["sin-sistema", "simulador", null],
+            description: "Solo en `linea-sin-sistema`: no tiene ninguno, o tiene el simulador",
+          },
+          sistemaId: { type: ["string", "null"], description: "null si la línea no tenía ningún sistema conectado" },
+          referencia: {
+            type: ["string", "null"],
+            description: "Referencia de la licencia o el contrato; null en `linea-sin-sistema`",
+          },
+          venceEl: {
+            type: "string",
+            format: "date",
+            description: "Último día del plazo: el de vigencia del instrumento, o el anterior a la toma de posesión",
+          },
+          restanteDias: {
+            type: "integer",
+            description: "Días civiles que faltan hoy para `venceEl`; negativo, los que pasaron",
+          },
+          umbralDias: {
+            type: ["integer", "null"],
+            description: "Anticipación del aviso (90 o 30; 30 o 7 antes de la TdP); null en el de cada día hábil",
+          },
+          avisadoEl: { type: "string", format: "date", description: "Fecha argentina en que se emitió" },
+        },
+      },
+    },
     siguiente: { type: ["string", "null"], description: "`despuesDe` de la página siguiente; null si no hay" },
   },
 } as const;

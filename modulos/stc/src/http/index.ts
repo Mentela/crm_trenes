@@ -12,8 +12,10 @@ import {
   type DependenciasDeStc,
   editarRenovacion,
   editarSistema,
+  type FiltroDeAvisos,
   type FiltroDeSistemas,
   leerSistema,
+  listarAvisos,
   listarSistemas,
   type NuevaRenovacion,
   type NuevoSistema,
@@ -23,11 +25,14 @@ import {
 import {
   cambiosDeRenovacion,
   cambiosDeSistema,
+  erroresDeAvisos,
   erroresDeEscritura,
   erroresDeLectura,
+  filtroDeAvisos,
   filtroDeSistemas,
   nuevaRenovacion,
   nuevoSistema,
+  paginaDeAvisos,
   paginaDeSistemas,
   parametroId,
   parametrosDeRenovacion,
@@ -77,6 +82,26 @@ export function crearPluginDeStc(dependencias: DependenciasDeStc): FastifyPlugin
         const creado = await registrarSistema(dependencias, usuarioDe(request), request.body);
         return reply.status(201).header("location", `${SISTEMAS}/${creado.id}`).send(creado);
       },
+    );
+
+    // Bajo la configuración, y no en `/stc/avisos`: las rutas de operación de `/stc` responden 503 en la línea que no
+    // puede operar (ADR 0019), que es la que tiene avisos.
+    app.get<{ Querystring: FiltroDeAvisos }>(
+      `${SISTEMAS}/avisos`,
+      {
+        config: { permiso: leer },
+        schema: {
+          summary:
+            "Avisos del sistema conectado de las líneas de la empresa, los que siguen sin resolver primero (REQ-STC-002)",
+          description:
+            "La licencia o el contrato que vence en 90 o 30 días, el vencido (uno por día hábil) y la línea que llega a " +
+            "la toma de posesión con el simulador o sin sistema. Solo el concesionario, y solo los de su empresa.",
+          tags: TAGS,
+          querystring: filtroDeAvisos,
+          response: { 200: paginaDeAvisos, ...erroresDeAvisos },
+        },
+      },
+      (request) => listarAvisos(dependencias, usuarioDe(request), request.query),
     );
 
     app.get<{ Params: { id: string } }>(

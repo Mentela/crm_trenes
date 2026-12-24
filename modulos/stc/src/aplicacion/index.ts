@@ -3,7 +3,9 @@
 // SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual.
 export * from "./arranque.ts";
 export * from "./avisos.ts";
+export * from "./avisosDeLinea.ts";
 export type { DependenciasDeStc } from "./comun.ts";
+export { type AvisoDeStc, type FiltroDeAvisos, listarAvisos, type TipoDeAviso } from "./lecturaDeAvisos.ts";
 export {
   type CambiosDeRenovacion,
   editarRenovacion,
