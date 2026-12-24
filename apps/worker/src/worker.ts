@@ -43,6 +43,8 @@ export type OpcionesDeWorker = {
   tareas?: readonly TareaProgramada[];
   /** Trabajos a demanda con payload; los que tienen `encoladoPor` suman su suscriptor al despachador. */
   trabajos?: readonly TrabajoADemanda[];
+  /** Recibe el pg-boss ya iniciado, antes de atender ninguna cola: el de `componerModulos`, que lo da a las tareas. */
+  alIniciarPgBoss?: (boss: PgBoss) => void;
   log: Log;
   /** Solo para los tests: el reloj de las vueltas de mantenimiento. */
   temporizador?: Temporizador;
@@ -82,6 +84,7 @@ export function crearWorker({
   suscriptores = [],
   tareas = [],
   trabajos = [],
+  alIniciarPgBoss,
   log,
   temporizador = temporizadorDelSistema,
 }: OpcionesDeWorker): Worker {
@@ -130,6 +133,7 @@ export function crearWorker({
       throw configuracion.produccion ? comoPgBossDesactualizado(error) : error;
     }
 
+    alIniciarPgBoss?.(boss);
     // Antes de atender ninguna cola.
     mantenimiento = crearMantenimiento({ trabajos, boss, db, log, temporizador });
     await mantenimiento.iniciar();
