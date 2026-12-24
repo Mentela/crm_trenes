@@ -8,9 +8,11 @@ import { crearPdf } from "./pdf.ts";
 
 /** Una ruta rechazó un pedido de la carga. */
 export class ErrorDeCarga extends Error {
+  readonly estado: number;
   constructor({ metodo, url, usuario }: Pedido, estado: number, cuerpo: unknown) {
     super(`${metodo} ${url} como ${usuario}: ${estado} ${JSON.stringify(cuerpo)}`);
     this.name = "ErrorDeCarga";
+    this.estado = estado;
   }
 }
 
@@ -225,6 +227,8 @@ async function cargarExpediente(cliente: Cliente, caso: Caso, url: string): Prom
         tipo,
         contenido,
       }));
+    // Una versión nueva es la corrección de una persona, y firmarla es cosa de ella.
+    if (documento.version > 1) continue;
     for (const { usuario, firmante } of firmas) {
       if (documento.firmas.some((f) => f.firmante === firmante)) continue;
       await cliente.hacer(usuario, `/sucesos/documentos/${documento.id}/firmas`, {

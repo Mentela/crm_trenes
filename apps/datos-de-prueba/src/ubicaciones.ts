@@ -1,5 +1,5 @@
-// Dónde pasan los sucesos: ramales y progresivas de docs/fuentes/hallazgos (cada uno con su cita). La red todavía no
-// se puede cargar (README, «Lo que falta»): estos lugares no tienen tramo y el sistema los marca fuera de la concesión.
+// Dónde pasan los sucesos: ramales y progresivas de docs/fuentes/hallazgos (cada uno con su cita). Todos caen en un
+// tramo de la red de prueba (lugaresDeLaRed.ts), así que quedan dentro de la concesión.
 //
 // Los ramales `prueba-…` son inventados: para San Martín las fuentes dan las progresivas por división, sin el código
 // del ramal. El resto son códigos del pliego.
