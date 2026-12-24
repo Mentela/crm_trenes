@@ -16,7 +16,7 @@ Protege la auditoría que lee la CNRT de los accidentes ficticios de [apps/datos
 
 **Cuándo se crea:** una sola vez, al crear la base de producción y sus roles, **antes de la primera migración**. Hasta ese momento, el comando de datos de prueba no la distingue de una base local. Si una base de producción ya está migrada y no tiene la marca, se crea con el mismo SQL antes de desplegar.
 
-**Quién:** el administrador de la base, no `crm_app` ni `crm_migrador`. Quien la crea da también los permisos para leerla: ninguna migración los otorga. `crm_worker` la lee con esos mismos permisos, porque es miembro de `crm_app` ([ADR 0018](../../docs/adr/0018-rol-de-base-del-worker-y-esquema-de-pg-boss.md)): no necesita un `grant` propio. Al arrancar, el worker aplica las mismas reglas que la API.
+**Quién:** el administrador de la base, no `crm_app` ni `crm_migrador`. Quien la crea da también los permisos para leerla: ninguna migración los otorga.
 
 <!-- Los tests de la API crean la marca con este bloque (marcarBase en src/pruebas.test-utils.ts). -->
 
