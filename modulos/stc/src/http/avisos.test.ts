@@ -277,7 +277,7 @@ describe("línea con una licencia que todavía no empezó", () => {
   it("REQ-STC-002: avisa antes y después de la TdP, y queda resuelta el día que la licencia empieza", async () => {
     const concesion = { ...CON_TDP, lineas: ["belgrano"] };
     const { id } = await crear({
-      instrumento: { tipo: "licencia", referencia: "LIC-9", vigenteDesde: "2027-03-04", venceEl: "2031-12-31" },
+      instrumento: { tipo: "licencia", referencia: "LIC-9", vigenteDesde: "2027-03-04", venceEl: "9999-12-31" },
     });
     const listado = async (hoy: string) => {
       entorno.dependencias.reloj = { ahora: () => el(hoy) };

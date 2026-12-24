@@ -114,9 +114,13 @@ export function sinSistemaDesde(
 ): string | null {
   if (!sinSistemaEl(sistemas, linea, fecha, hoy)) return null;
   // La situación solo cambia el día en que empieza una configuración o un instrumento, o el siguiente a un vencimiento.
+  // Un vencimiento desde `fecha` no cuenta: el 9999-12-31 de un contrato sin plazo no tiene día siguiente.
   const cambios = sistemas
     .filter((s) => s.linea === linea)
-    .flatMap((s) => [s.rigeDesde, ...instrumentosDe(s).flatMap((i) => [i.vigenteDesde, diaSiguiente(i.venceEl)])])
+    .flatMap((s) => [
+      s.rigeDesde,
+      ...instrumentosDe(s).flatMap((i) => [i.vigenteDesde, ...(i.venceEl < fecha ? [diaSiguiente(i.venceEl)] : [])]),
+    ])
     .filter((dia) => dia <= fecha)
     .sort((a, b) => b.localeCompare(a));
   return cambios.find((dia) => !sinSistemaEl(sistemas, linea, sumarDias(dia, -1))) ?? DESDE_SIEMPRE;

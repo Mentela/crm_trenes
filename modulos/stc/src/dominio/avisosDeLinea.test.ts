@@ -254,4 +254,14 @@ describe("qué sigue sin resolver", () => {
     expect(sinSistemaDesde([sinEmpezar], "belgrano", "2027-03-10")).toBeNull();
     expect(sinSistemaDesde([sinEmpezar, simulador("2027-04-01")], "belgrano", "2027-04-05")).toBe("2027-04-01");
   });
+
+  it("REQ-STC-002: un contrato cargado sin plazo (9999-12-31) que todavía no empezó no rompe la cuenta", () => {
+    const sinPlazo = {
+      ...real,
+      instrumento: licencia("LIC-9", "2027-03-10", "9999-12-31"),
+      rigeDesde: "2027-03-04",
+    };
+    expect(sinSistemaDesde([sinPlazo], "belgrano", "2027-03-09")).toBe("0001-01-01");
+    expect(sinSistemaDesde([sinPlazo], "belgrano", "2027-03-10")).toBeNull();
+  });
 });
