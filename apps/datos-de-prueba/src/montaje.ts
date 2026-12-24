@@ -5,15 +5,21 @@
 // La identidad sale del emisor de prueba de `@crm/identidad/pruebas`: firma en memoria tokens de los mismos usuarios
 // del realm de desarrollo y pasan por el verificador real. No es otro modo de autenticación: ninguna API en marcha
 // acepta esos tokens. Por eso este paquete es solo para una base de pruebas (entorno.ts y base.ts).
+import { crearPluginDeAcceso } from "@crm/acceso/http";
+import { crearPluginDeAmbiente } from "@crm/ambiente/http";
 import type { Almacen } from "@crm/archivos";
 import { auditarConsulta } from "@crm/auditoria";
+import { crearPluginDeBienes } from "@crm/bienes/http";
 import { crearDb, type crearPool } from "@crm/db";
 import { crearVerificador, identidad } from "@crm/identidad";
 import { crearEmisorDePrueba, USUARIOS_CON_CARGO, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { crearPluginDePeaje } from "@crm/peaje/http";
 import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
+import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
+import { crearPluginDeTrafico } from "@crm/trafico/http";
 import Fastify, { type FastifyError } from "fastify";
 import type { NombreDeUsuario } from "./casos.ts";
 import type { EntornoDeCarga } from "./entorno.ts";
@@ -52,6 +58,7 @@ export async function montarAplicacion(opciones: {
     tomaDePosesion: FECHA_CIVIL.format(concesion.tomaDePosesion),
     empresaConcesionaria: concesion.empresa,
   };
+  const consultasDeRed = crearConsultasDeRed(deLaRed);
   const emisor = await crearEmisorDePrueba();
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
@@ -82,9 +89,15 @@ export async function montarAplicacion(opciones: {
       almacen,
       tamanoMaximoDeArchivo,
       concesion,
-      consultasDeRed: crearConsultasDeRed(deLaRed),
+      consultasDeRed,
     }),
   );
+  await app.register(crearPluginDeBienes({ db: crearDb(pool), almacen, tamanoMaximoDeArchivo, consultasDeRed }));
+  await app.register(crearPluginDeAmbiente({ db: crearDb(pool), almacen, concesion }));
+  await app.register(crearPluginDePeaje({ db: crearDb(pool) }));
+  await app.register(crearPluginDeAcceso({ db: crearDb(pool), concesion }));
+  await app.register(crearPluginDeStc({ db: crearDb(pool), concesion }));
+  await app.register(crearPluginDeTrafico({ db: crearDb(pool), almacen }));
   await app.ready();
   return {
     async pedir({ usuario, metodo, url, cuerpo }) {

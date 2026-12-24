@@ -6,6 +6,15 @@ export const PREFIJO = "DATO DE PRUEBA";
 
 export const texto = (contenido: string) => `${PREFIJO}: ${contenido}`;
 
+/** Un texto con la clave que identifica a su registro: así la carga lo reconoce si se repite. */
+export const textoConClave = (clave: string, contenido: string) => `${PREFIJO} [${clave}]: ${contenido}`;
+
+/** La clave de un texto de `textoConClave`, o `null` si lo escribió una persona. */
+export function claveDelTexto(valor: string | null | undefined): string | null {
+  const [, prefijo, clave] = /^(.+?) \[([^\]]+)\]: /.exec(valor ?? "") ?? [];
+  return prefijo === PREFIJO ? (clave ?? null) : null;
+}
+
 /** Nombres inventados para este paquete: el apellido dice que la persona no existe. */
 export const NOMBRES = [
   "Ámbar Ficticia",

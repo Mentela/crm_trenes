@@ -35,7 +35,7 @@ Opciones, después de `cargar`:
 - `--referencia 2026-12-22T12:00:00-03:00`: la fecha desde la que se cuentan hacia atrás todas las demás. Por omisión, ahora. No puede ser futura. Con una fecha vieja, los relojes de 24 h ya vencieron.
 - `--semilla otra`: otros kilómetros, trenes y horas.
 
-Repetir la carga no duplica nada, y una carga cortada se completa. Cada suceso se reconoce por la clave de «Otra información útil» o, si alguien la editó, por quién lo registró y la hora en que se lo conoció. Solo si se editaron las dos cosas se vuelve a registrar. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
+Repetir la carga no duplica nada, y una carga cortada se completa. Cada suceso se reconoce por la clave de «Otra información útil» o, si alguien la editó, por quién lo registró y la hora en que se lo conoció. Solo si se editaron las dos cosas se vuelve a registrar. Los registros de los demás módulos se reconocen por su clave o, los que son únicos por línea, por la línea. Lo que cargó una persona no se toca: donde ya hay versiones del SGAS o del acceso, o valores del peaje, que no son de esta carga, no se agregan los de prueba. Al final, el comando dice qué quedó sin cargar y por qué; repetirlo lo completa cuando se pueda. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
 
 ## Volver a empezar
 
@@ -70,10 +70,10 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 
 | Usuario | Qué ve |
 | --- | --- |
-| `concesionario` | Todo. Registró casi todos los sucesos |
-| `jefe-via-belgrano` | Belgrano. Presentó, firmó y cerró los `CERRADO-*`, y firmó el informe de `EXPEDIENTE-DESCARRILAMIENTO` |
+| `concesionario` | Todo. Registró casi todos los sucesos y casi todo lo de los demás módulos |
+| `jefe-via-belgrano` | Belgrano. Presentó, firmó y cerró los `CERRADO-*`, y firmó el informe de `EXPEDIENTE-DESCARRILAMIENTO`. Con la red, confirmó el acta de `RECLAMO-ACTA-CONFIRMADA` y el alta de la concesionaria como operador |
 | `responsable-operador` | `OPERADOR-1` y `OPERADOR-2`. Firmó por el operador el acta de `EXPEDIENTE-OPERADOR`, que es un suceso de la concesionaria |
-| `operador` | `OPERADOR-1` y `OPERADOR-2`, de su empresa |
+| `operador` | `OPERADOR-1` y `OPERADOR-2`, de su empresa. Con la red, las solicitudes de acceso, que presentó él, y su convenio |
 | `cnrt` | Todo, en solo lectura. Cada consulta queda en la auditoría |
 | `subcontratista` | Nada: ver «Lo que falta» |
 
@@ -90,6 +90,19 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 | `RESERVADOS` | Una víctima y dos testigos (Ley 25.326) |
 | `S01` a `S31` | Un suceso cada once o doce días, de todos los tipos |
 
+Los demás módulos se ven con `concesionario`. Lo marcado con «red» solo se carga si la red de su línea está cargada, y hoy no hay cómo cargarla (ver «Lo que falta»):
+
+| Módulo | Qué hay | Con la red |
+| --- | --- | --- |
+| Bienes | Nada | 66 bienes (`BIEN-<línea>-01` a `-22`), su relevamiento, 9 observaciones con foto, 7 ocupaciones y los reclamos `RECLAMO-SIN-ESTADO`, `-SIN-ACTA`, `-ACTA-SIN-CONFIRMAR` y `-ACTA-CONFIRMADA` |
+| Ambiente | `SGAS-PRESENTADO`, `SGAS-SIN-PRESENTAR`, `PEDIDO-RESPONDIDO`, `PEDIDO-EN-CURSO` y `PEDIDO-VENCIDO` | La línea de base de Belgrano, presentada, y `PASIVO-PREEXISTENTE`, comunicado a la AC |
+| Acceso | El procedimiento y el convenio modelo, con versiones en borrador, presentada, aprobada, observada, rechazada y reemplazada | 4 operadores, `SOLICITUD-RECIBIDA`, `-RECHAZADA`, `-APROBADA` y `-CON-CONVENIO` |
+| Peaje | El peaje máximo de adjudicación de cada línea, una actualización anual, una suba OO y una recomposición | El incremento de un tramo y el del ramal C-14 |
+| Tráfico | La decisión de Belgrano comunicada, la de San Martín sin comunicar y la de Urquiza sin tomar | |
+| STC | El simulador en las tres líneas. Nunca un sistema real | |
+
+`PASIVO-PREEXISTENTE` necesita además que la toma de posesión haya pasado: un pasivo se detecta después de ella (contrato 19.5.1). Se prueba con `CONCESION_TOMA_DE_POSESION` en una fecha de hace más de 10 días, al cargar y en `pnpm dev`.
+
 ## Nadie es real
 
 - **Nombres:** de una lista inventada (`src/ficticios.ts`), con apellidos como «Ficticia» o «Inventado».
@@ -98,15 +111,20 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 - **Correos:** siempre `example.org`.
 - **Legajos, patentes, vagones y boletines:** empiezan con `PRUEBA-`.
 - **CUIT:** ninguna de las rutas que se usan lo pide, así que no hay ninguno.
+- **Fotos:** un PNG de franjas grises, con «DATO DE PRUEBA» en los metadatos. No son de ningún lugar.
 - **Textos libres y PDF:** empiezan con «DATO DE PRUEBA». En el nombre de una persona no va, porque el sistema busca ese nombre dentro de las comunicaciones para no filtrarlo.
 - **Lugares:** los ramales y las progresivas salen de `docs/fuentes/hallazgos` (la cita está en `src/ubicaciones.ts`). Los ramales `prueba-…` son inventados: las fuentes dan las progresivas de San Martín por división, sin el código del ramal.
 
 ## Lo que falta
 
-Los módulos o el realm todavía no lo permiten. Tres puntos son criterios de T1-375 **sin cumplir**: la red y el expediente firmado, que cierra T1-380, y los sucesos «en investigación». No se esquivó ninguna regla: se cargó lo más cercano.
+Los módulos o el realm todavía no lo permiten. Hay criterios **sin cumplir**. De T1-375, tres: la red y el expediente firmado, que cierra T1-380, y los sucesos «en investigación». De T1-376, todo lo que depende de la red en una carga de verdad, el informe conjunto cerrado con el inventario inicial y su acta, y la licencia del simulador. No se esquivó ninguna regla: se cargó lo más cercano.
 
 - **La red (tramos, estaciones, pasos a nivel y obras de arte).** `@crm/red-ferroviaria/http` solo tiene lecturas, y `crm_app` solo puede leer el esquema `red`. Por eso las pantallas de la red están vacías y todos los sucesos figuran fuera de la concesión. Necesita rutas de escritura en `modulos/red-ferroviaria` (T1-379) y los permisos en `plataforma/red` (T1-378).
 - **Un expediente completo con todas sus firmas.** Los que están completos (`CERRADO-*`) son de accidentes que no exigen documentos: no llevan ninguno, y lo único firmado es la investigación. En el realm faltan usuarios con los cargos `jefe_up`, `jefe_transporte`, `jefe_mecanica`, `referente_so` y `responsable_concesionario` (T1-377).
+- **Todo lo que se ubica en la red, de los demás módulos** (T1-376). Bienes, línea de base, pasivos, operadores, solicitudes, convenios e incrementos por tramo piden una línea, un ramal o un tramo cargados. La carga ya los incluye, y un test los prueba con una red sembrada. Aparecen al repetirla cuando la red esté (T1-380).
+- **El informe conjunto cerrado, el inventario inicial y su acta.** El informe lo cierra el rol `datos_reservados`, que ningún usuario del realm tiene (T1-377); el inventario inicial necesita ese informe, y el acta, el inventario. Sin él, todos los reclamos figuran sin línea de base.
+- **La licencia del STC.** El módulo solo la admite en un sistema real (contrato 7.7.2) y rechaza ponérsela al simulador.
+- **La adenda de un convenio.** Hace falta un convenio modelo aprobado después de la firma, y la firma es del día de la carga.
 - **Leer los datos reservados.** Se cargan, pero ningún usuario del realm tiene el rol `datos_reservados`.
 - **El subcontratista.** El realm le da el ramal `C3`, y los ramales de los módulos van en minúscula (`c3`).
 - **Sucesos «en investigación».** El estado está en el catálogo de sucesos, pero ninguna ruta lo asigna.

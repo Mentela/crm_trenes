@@ -1,5 +1,5 @@
-// Producción arranca con una base nueva: sin sucesos y con líneas que pueden quedar sin cargar (T1-375). Ninguna lista
-// principal de red ni de sucesos falla sobre una base recién migrada, para ningún rol.
+// Producción arranca con una base nueva: sin sucesos y con líneas que pueden quedar sin cargar (T1-375 y T1-376). Ninguna lista
+// principal falla sobre una base recién migrada, para ningún rol.
 import path from "node:path";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -36,6 +36,41 @@ const LISTAS = [
   "/sucesos/contactos-de-emergencia",
   "/sucesos/recursos-de-auxilio",
   "/sucesos/registro-semestral/semestres",
+  "/bienes/inventario",
+  "/bienes/relevamientos",
+  "/bienes/ocupaciones",
+  "/bienes/observaciones",
+  "/bienes/informes-conjuntos",
+  "/bienes/inventarios-iniciales",
+  "/bienes/reclamos",
+  "/bienes/capa",
+  "/ambiente/linea-de-base/puntos",
+  "/ambiente/linea-de-base/pasivos",
+  "/ambiente/linea-de-base/versiones",
+  "/ambiente/sgas/versiones",
+  "/ambiente/licencias",
+  "/ambiente/licencias/tablero",
+  "/ambiente/legajos",
+  "/ambiente/pasivos-detectados",
+  "/ambiente/remediaciones",
+  "/ambiente/inspecciones",
+  "/ambiente/inspecciones/aspectos",
+  "/ambiente/desvios",
+  "/ambiente/acciones-correctivas",
+  "/ambiente/incidentes",
+  "/ambiente/residuos/retiros",
+  "/ambiente/residuos/tipos",
+  "/ambiente/gestion-social/registros",
+  "/ambiente/gestion-social/reclamos",
+  "/ambiente/pedidos-de-informacion",
+  "/acceso/procedimiento/versiones",
+  "/acceso/convenio-modelo/versiones",
+  "/acceso/operadores",
+  "/acceso/solicitudes",
+  "/acceso/convenios",
+  "/peaje/peaje-maximo",
+  "/trafico/decisiones-de-sistema",
+  "/stc/sistemas-conectados",
 ];
 const USUARIOS: NombreDeUsuario[] = ["concesionario", "subcontratista", "operador", "cnrt"];
 
@@ -73,12 +108,29 @@ describe("arranque vacío", () => {
     }
   });
 
+  it("los pendientes de la transición responden al concesionario, el único que los ve", async () => {
+    const { estado } = await aplicacion.pedir({
+      usuario: "concesionario",
+      metodo: "GET",
+      url: "/acceso/pendientes-de-transicion",
+    });
+    expect(estado).toBe(200);
+  });
+
   it.each(["belgrano", "san-martin", "urquiza"])("la línea %s puede quedar sin cargar", async (linea) => {
     for (const url of [
       `/red/tramos?fecha=2027-03-01&linea=${linea}`,
       `/red/capa?fecha=2027-03-01&linea=${linea}`,
       `/sucesos?linea=${linea}`,
       `/sucesos/plan-de-respuesta/situacion?linea=${linea}`,
+      `/bienes/inventario?linea=${linea}`,
+      `/bienes/capa?linea=${linea}`,
+      `/ambiente/linea-de-base/puntos?linea=${linea}`,
+      `/ambiente/remediaciones/pasivos-abiertos?linea=${linea}`,
+      `/acceso/solicitudes?linea=${linea}`,
+      `/peaje/peaje-maximo?linea=${linea}`,
+      `/trafico/decisiones-de-sistema?linea=${linea}`,
+      `/stc/sistemas-conectados?linea=${linea}`,
     ]) {
       for (const usuario of ["concesionario", "cnrt"] as const) {
         const { estado, cuerpo } = await aplicacion.pedir({ usuario, metodo: "GET", url });
@@ -95,6 +147,15 @@ describe("arranque vacío", () => {
     ["/sucesos/medidas", "medidas"],
     ["/red/tramos?fecha=2027-03-01", "tramos"],
     ["/red/importaciones", "importaciones"],
+    ["/bienes/inventario", "bienes"],
+    ["/bienes/reclamos", "reclamos"],
+    ["/ambiente/pedidos-de-informacion", "pedidos"],
+    ["/ambiente/linea-de-base/versiones", "versiones"],
+    ["/acceso/solicitudes", "solicitudes"],
+    ["/acceso/operadores", "operadores"],
+    ["/peaje/peaje-maximo", "valores"],
+    ["/trafico/decisiones-de-sistema", "decisiones"],
+    ["/stc/sistemas-conectados", "sistemas"],
   ])("%s no trae ninguna fila", async (url, lista) => {
     const { cuerpo } = await aplicacion.pedir({ usuario: "concesionario", metodo: "GET", url });
     expect(cuerpo).toMatchObject({ [lista]: [] });

@@ -14,8 +14,21 @@ import { cargar, type Resumen } from "./cargar.ts";
 import { generarCasos } from "./casos.ts";
 import { levantarDesvio } from "./desvio.test-utils.ts";
 import { NegativaDeCarga } from "./entorno.ts";
-import { esCuilValido, NOMBRES, PREFIJO } from "./ficticios.ts";
+import { esCuilValido } from "./ficticios.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
+import {
+  codigo,
+  con,
+  conSuClave,
+  exigirSinDatosDePersonas,
+  fecha,
+  instante,
+  libre,
+  nombre,
+  pdf,
+  type Regla,
+  textosPorCampo,
+} from "./reglas.test-utils.ts";
 import { claveDe, crearCliente, listarSucesos, type Suceso } from "./sucesos.ts";
 
 let base: BaseDePrueba;
@@ -199,6 +212,37 @@ describe("carga", () => {
     for (const grupo of ["Por estado", "Por gravedad", "Hecho relevante (24 h)", "Red ferroviaria"]) {
       expect(salida).toContain(`${grupo}: `);
     }
+    expect(salida).toContain("STC: simulador 3");
+    for (const { pendientes } of Object.values(primera.modulos)) {
+      for (const pendiente of pendientes) expect(salida).toContain(pendiente);
+    }
+  });
+
+  it("sin la red cargada, los demás módulos dejan lo que no depende de ella y dicen qué les falta y por qué", () => {
+    const { Bienes, Ambiente, Acceso, Peaje, Tráfico, STC } = primera.modulos;
+    expect(Bienes?.cuenta).toEqual({});
+    expect(Bienes?.pendientes).toHaveLength(4);
+    expect(Ambiente?.cuenta).toEqual({
+      "SGAS presentado": 1,
+      "SGAS sin presentar": 1,
+      "pedido cumplido": 1,
+      "pedido en_curso": 1,
+      "pedido vencido": 1,
+    });
+    expect(Ambiente?.pendientes.join()).toMatch(/línea de base.*pasivo preexistente/);
+    expect(Acceso?.cuenta).toEqual({
+      "versión aprobada": 2,
+      "versión borrador": 1,
+      "versión observada": 1,
+      "versión presentada": 1,
+      "versión rechazada": 1,
+      "versión reemplazada": 1,
+    });
+    expect(Peaje?.cuenta).toEqual({ adjudicacion: 3, actualizacion_anual: 1, recomposicion: 1, suba_oo: 1 });
+    expect(Tráfico?.cuenta).toEqual({ comunicada: 1, "decidida sin comunicar": 1, "sin decidir": 1 });
+    // Contrato 7.7.2: el módulo no le admite licencia al simulador, y un sistema real no se carga nunca.
+    expect(STC?.cuenta).toEqual({ simulador: 3 });
+    expect(STC?.pendientes.join()).toContain("licencia");
   });
 
   it("deja al menos 40 sucesos en las tres líneas, de los últimos 12 meses, en todos los estados que se alcanzan", () => {
@@ -374,17 +418,6 @@ describe("carga", () => {
   });
 
   describe("nadie es real (Ley 25.326, arts. 2 y 4)", () => {
-    type Regla = (valor: string) => boolean;
-    const con =
-      (patron: RegExp): Regla =>
-      (valor) =>
-        patron.test(valor);
-    const libre = con(/^DATO DE PRUEBA: \S/);
-    const codigo = con(/^[a-z][a-z0-9_-]*$/);
-    const instante = con(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    const fecha = con(/^\d{4}-\d{2}-\d{2}$/);
-    const nombre: Regla = (valor) => (NOMBRES as readonly string[]).includes(valor);
-
     /** Una regla por campo de cada ruta. Un campo sin regla hace fallar el test: hay que decidir qué puede llevar. */
     const REGLAS: Record<string, Regla> = {
       "/sucesos linea": codigo,
@@ -409,7 +442,7 @@ describe("carga", () => {
       "/sucesos magnitud.detalle": libre,
       "/sucesos clima": libre,
       // La entidad raíz: cada suceso se reconoce como dato de prueba en el listado.
-      "/sucesos otrosDatos": con(/^DATO DE PRUEBA \[[^\]]+\]: \S/),
+      "/sucesos otrosDatos": conSuClave,
       "/sucesos/:id/inicio-de-trabajos inicioTrabajos": instante,
       "/sucesos/:id/normalizacion normalizadoEn": instante,
       "/sucesos/:id/normalizacion boletinDePrecaucion": con(/^PRUEBA-BP-\d{3}$/),
@@ -429,11 +462,7 @@ describe("carga", () => {
       "/sucesos/:id/personas contacto": con(/^\(000\) 000-\d{4}$/),
       "/sucesos/:id/personas lesiones": libre,
       "/sucesos/:id/evidencias archivo.tipo": con(/^application\/pdf$/),
-      "/sucesos/:id/evidencias archivo.contenido": (valor) => {
-        const pdf = Buffer.from(valor, "base64").toString("latin1");
-        const textos = [...pdf.matchAll(/^\((.*)\) Tj/gm)].map((m) => m[1]);
-        return pdf.startsWith("%PDF-") && textos[0] === PREFIJO;
-      },
+      "/sucesos/:id/evidencias archivo.contenido": pdf,
       "/sucesos/:id/evidencias capturadaEn": instante,
       "/sucesos/:id/evidencias origenDeCaptura": codigo,
       "/sucesos/:id/evidencias nombreDeArchivo": con(/^DATO DE PRUEBA .+\.pdf$/),
@@ -458,48 +487,89 @@ describe("carga", () => {
       "/sucesos/:id/medidas descripcion": libre,
       "/sucesos/:id/medidas responsable": libre,
       "/sucesos/:id/medidas vence": fecha,
+      // Los módulos de la etapa 1 (T1-376): lo que se carga sin la red. El resto, en `cargarConRed.test.ts`.
+      "/ambiente/sgas/versiones vigenteDesde": fecha,
+      "/ambiente/sgas/versiones responsable": conSuClave,
+      "/ambiente/sgas/versiones normasDeReferencia": con(/^(Ley 25\.675|Normas de desempeño de la IFC)$/),
+      "/ambiente/sgas/versiones documento.tipo": con(/^application\/pdf$/),
+      "/ambiente/sgas/versiones documento.contenido": pdf,
+      "/ambiente/sgas/versiones/:id/presentacion presentadaEn": instante,
+      "/ambiente/sgas/versiones/:id/presentacion medio": codigo,
+      "/ambiente/sgas/versiones/:id/presentacion referencia": libre,
+      "/ambiente/pedidos-de-informacion recibidoEn": instante,
+      "/ambiente/pedidos-de-informacion requirente": conSuClave,
+      "/ambiente/pedidos-de-informacion referencia": libre,
+      "/ambiente/pedidos-de-informacion asunto": conSuClave,
+      "/ambiente/pedidos-de-informacion plazo.unidad": codigo,
+      "/ambiente/pedidos-de-informacion/:id/documentos origen": codigo,
+      "/ambiente/pedidos-de-informacion/:id/documentos clase": codigo,
+      "/ambiente/pedidos-de-informacion/:id/documentos descripcion": libre,
+      "/ambiente/pedidos-de-informacion/:id/documentos documento.tipo": con(/^application\/pdf$/),
+      "/ambiente/pedidos-de-informacion/:id/documentos documento.contenido": pdf,
+      "/ambiente/pedidos-de-informacion/:id/respuesta texto": libre,
+      "/ambiente/pedidos-de-informacion/:id/respuesta enviadaEn": instante,
+      "/ambiente/pedidos-de-informacion/:id/respuesta medio": codigo,
+      "/ambiente/pedidos-de-informacion/:id/respuesta referencia": libre,
+      "/acceso/procedimiento/versiones titulo": conSuClave,
+      "/acceso/procedimiento/versiones referencia": libre,
+      "/acceso/procedimiento/versiones cambios": libre,
+      "/acceso/procedimiento/versiones/:id/presentacion presentadaEl": fecha,
+      "/acceso/procedimiento/versiones/:id/presentacion constancia": libre,
+      "/acceso/procedimiento/versiones/:id/aprobacion aprobadaEl": fecha,
+      "/acceso/procedimiento/versiones/:id/aprobacion acto": libre,
+      "/acceso/procedimiento/versiones/:id/respuesta resultado": codigo,
+      "/acceso/procedimiento/versiones/:id/respuesta respondidaEl": fecha,
+      "/acceso/procedimiento/versiones/:id/respuesta constancia": libre,
+      "/acceso/convenio-modelo/versiones titulo": conSuClave,
+      "/acceso/convenio-modelo/versiones referencia": libre,
+      "/acceso/convenio-modelo/versiones cambios": libre,
+      "/acceso/convenio-modelo/versiones/:id/presentacion presentadaEl": fecha,
+      "/acceso/convenio-modelo/versiones/:id/presentacion constancia": libre,
+      "/acceso/convenio-modelo/versiones/:id/aprobacion aprobadaEl": fecha,
+      "/acceso/convenio-modelo/versiones/:id/aprobacion acto": libre,
+      "/acceso/convenio-modelo/versiones/:id/respuesta resultado": codigo,
+      "/acceso/convenio-modelo/versiones/:id/respuesta respondidaEl": fecha,
+      "/acceso/convenio-modelo/versiones/:id/respuesta constancia": libre,
+      "/peaje/peaje-maximo linea": codigo,
+      "/peaje/peaje-maximo causa": codigo,
+      "/peaje/peaje-maximo valor": con(/^0\.\d{5}$/),
+      "/peaje/peaje-maximo componenteRecomposicion": con(/^0\.\d{5}$/),
+      "/peaje/peaje-maximo acto.descripcion": conSuClave,
+      "/peaje/peaje-maximo acto.fecha": fecha,
+      "/peaje/peaje-maximo vigenteDesde": fecha,
+      "/trafico/decisiones-de-sistema linea": codigo,
+      "/trafico/decisiones-de-sistema firmaDelContrato": fecha,
+      "/trafico/decisiones-de-sistema tomaDePosesion": fecha,
+      "/trafico/decisiones-de-sistema decision": codigo,
+      "/trafico/decisiones-de-sistema decididaEl": fecha,
+      "/trafico/decisiones-de-sistema sistema": libre,
+      "/trafico/decisiones-de-sistema fundamento": libre,
+      "/trafico/decisiones-de-sistema/:id/comunicaciones comunicadaEl": fecha,
+      "/trafico/decisiones-de-sistema/:id/comunicaciones referencia": libre,
+      "/trafico/decisiones-de-sistema/:id/comunicaciones constancia.tipo": con(/^application\/pdf$/),
+      "/trafico/decisiones-de-sistema/:id/comunicaciones constancia.contenido": pdf,
+      "/stc/sistemas-conectados linea": codigo,
+      // Nunca un sistema de control de trenes real.
+      "/stc/sistemas-conectados tipo": con(/^simulador$/),
+      "/stc/sistemas-conectados nombre": libre,
+      "/stc/sistemas-conectados rigeDesde": fecha,
     };
 
-    /** Cada texto de un cuerpo con la ruta de su campo (sin los índices de las listas). */
-    function textosDe(valor: unknown, campo = ""): [campo: string, texto: string][] {
-      if (typeof valor === "string") return [[campo, valor]];
-      if (Array.isArray(valor)) return valor.flatMap((v) => textosDe(v, campo));
-      if (valor === null || typeof valor !== "object") return [];
-      return Object.entries(valor).flatMap(([clave, v]) => textosDe(v, campo ? `${campo}.${clave}` : clave));
-    }
-    const textosPorCampo = () => {
-      const textos = new Map<string, Set<string>>();
-      for (const { url, cuerpo } of enviados) {
-        const ruta = url.replace(/[a-z]{3}_[0-9a-f-]{36}/, ":id");
-        for (const [campo, valor] of textosDe(cuerpo)) {
-          const clave = `${ruta} ${campo}`;
-          textos.set(clave, (textos.get(clave) ?? new Set()).add(valor));
-        }
-      }
-      return textos;
-    };
+    const textos = () => textosPorCampo(enviados);
 
     it("todo campo cargado tiene su regla, y toda regla se ejercita", () => {
-      expect([...textosPorCampo().keys()].sort()).toEqual(Object.keys(REGLAS).sort());
+      expect([...textos().keys()].sort()).toEqual(Object.keys(REGLAS).sort());
     });
 
     it.each(Object.keys(REGLAS))("%s", (campo) => {
-      const valores = [...(textosPorCampo().get(campo) ?? [])];
+      const valores = [...(textos().get(campo) ?? [])];
       expect(valores.length).toBeGreaterThan(0);
       expect(valores.filter((v) => !REGLAS[campo]?.(v))).toEqual([]);
     });
 
     it("ningún texto lleva un DNI, un CUIT o CUIL que valide, un correo fuera de example.org ni una patente que pueda ser de alguien", () => {
-      for (const [campo, valores] of textosPorCampo()) {
-        if (campo.endsWith("huella") || campo.endsWith("archivo.contenido")) continue;
-        for (const valor of valores) {
-          for (const [cuil] of valor.matchAll(/\b\d{2}-?\d{8}-?\d\b/g)) expect(esCuilValido(cuil), campo).toBe(false);
-          expect(valor, campo).not.toMatch(/\bDNI\b|\b\d{1,2}\.\d{3}\.\d{3}\b/);
-          expect(valor.replaceAll("@example.org", ""), campo).not.toContain("@");
-          expect(valor, campo).not.toMatch(/\b([A-Z]{3} ?\d{3}|[A-Z]{2} ?\d{3} ?[A-Z]{2})\b/);
-        }
-      }
-      expect([...(textosPorCampo().get("/sucesos otrosDatos") ?? [])].join()).toMatch(/patente PRUEBA-\d{3}/);
+      exigirSinDatosDePersonas(textos());
+      expect([...(textos().get("/sucesos otrosDatos") ?? [])].join()).toMatch(/patente PRUEBA-\d{3}/);
     });
   });
 });

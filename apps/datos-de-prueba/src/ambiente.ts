@@ -1,0 +1,224 @@
+// Ambiente (contrato 19): el SGAS, los pedidos de información de la AC, la línea de base y los pasivos detectados. Los
+// dos primeros no dependen de la red; el resto va por ramal y km, así que espera a que esté cargada.
+import { type CargaDeModulo, type Contexto, conLaClave, contar, diaDeHace, haceDias, listar, pdf } from "./contexto.ts";
+import { claveDelTexto, texto, textoConClave } from "./ficticios.ts";
+import { crearFoto } from "./foto.ts";
+import type { Cliente } from "./sucesos.ts";
+
+const mesaDeEntradas = (enviadaEn: Date) => ({
+  enviadaEn: enviadaEn.toISOString(),
+  medio: "mesa_de_entradas",
+  referencia: texto("cargo inventado de mesa de entradas"),
+});
+
+type VersionDelSgas = { id: string; responsable: string; presentadaEn: string | null; version: number };
+const SGAS = "/ambiente/sgas/versiones";
+
+/** Contrato 19.1: la primera versión presentada a la AC; la segunda, todavía no. */
+async function cargarSgas(cliente: Cliente, { referencia }: Contexto, pendientes: string[]) {
+  const existentes = await listar<VersionDelSgas>(cliente, SGAS, "versiones");
+  // Una versión no rige antes que la anterior: donde ya hay de una persona, estas no entran.
+  if (existentes.some((v) => claveDelTexto(v.responsable) === null)) {
+    pendientes.push("Ambiente, SGAS: ya tiene versiones que cargó una persona");
+    return;
+  }
+  for (const { clave, hace, presentada } of [
+    { clave: "SGAS-PRESENTADO", hace: 200, presentada: 190 },
+    { clave: "SGAS-SIN-PRESENTAR", hace: 20, presentada: null },
+  ]) {
+    const version =
+      conLaClave(existentes, clave, (v) => [v.responsable]) ??
+      (await cliente.hacer<VersionDelSgas>("concesionario", SGAS, {
+        vigenteDesde: diaDeHace(referencia, hace),
+        responsable: textoConClave(clave, "área ambiental inventada"),
+        normasDeReferencia: ["Ley 25.675", "Normas de desempeño de la IFC"],
+        documento: pdf(`Sistema de gestión ambiental y social ${clave}`),
+      }));
+    if (presentada === null || version.presentadaEn) continue;
+    const { enviadaEn, ...envio } = mesaDeEntradas(haceDias(referencia, presentada));
+    await cliente.hacer("concesionario", `${SGAS}/${version.id}/presentacion`, {
+      presentadaEn: enviadaEn,
+      ...envio,
+      version: version.version,
+    });
+  }
+}
+
+type Pedido = {
+  id: string;
+  asunto: string;
+  requirente: string;
+  documentos: unknown[];
+  respuesta: object | null;
+  reloj: { estado: string };
+  version: number;
+};
+const PEDIDOS = "/ambiente/pedidos-de-informacion";
+const CASOS_DE_PEDIDO = [
+  { clave: "PEDIDO-RESPONDIDO", hace: 30, dias: 20, respondido: 12 },
+  { clave: "PEDIDO-EN-CURSO", hace: 2, dias: 60, respondido: null },
+  { clave: "PEDIDO-VENCIDO", hace: 40, dias: 10, respondido: null },
+];
+
+async function cargarPedidos(cliente: Cliente, { referencia }: Contexto) {
+  const existentes = await listar<Pedido>(cliente, PEDIDOS, "pedidos");
+  for (const { clave, hace, dias, respondido } of CASOS_DE_PEDIDO) {
+    let pedido =
+      conLaClave(existentes, clave, (p) => [p.asunto, p.requirente]) ??
+      (await cliente.hacer<Pedido>("concesionario", PEDIDOS, {
+        recibidoEn: haceDias(referencia, hace).toISOString(),
+        requirente: textoConClave(clave, "área inventada de la AC"),
+        referencia: texto("nota inventada de la AC"),
+        asunto: textoConClave(clave, "información ambiental inventada"),
+        plazo: { cantidad: dias, unidad: "dias_corridos" },
+      }));
+    if (respondido === null || pedido.respuesta) continue;
+    if (!pedido.documentos.length) {
+      await cliente.hacer("concesionario", `${PEDIDOS}/${pedido.id}/documentos`, {
+        origen: "subido",
+        clase: "mapa",
+        descripcion: texto("mapa inventado"),
+        documento: pdf(`Mapa del pedido ${clave}`),
+      });
+      pedido = await cliente.leer<Pedido>("concesionario", `${PEDIDOS}/${pedido.id}`);
+    }
+    await cliente.hacer("concesionario", `${PEDIDOS}/${pedido.id}/respuesta`, {
+      texto: texto("respuesta inventada a la AC"),
+      ...mesaDeEntradas(haceDias(referencia, respondido)),
+      version: pedido.version,
+    });
+  }
+}
+
+type DeLaLineaDeBase = { descripcion: string | null };
+type VersionDeLineaDeBase = { id: string; linea: string; presentadaEn: string | null; estado: string; version: number };
+const LINEA_DE_BASE = "/ambiente/linea-de-base";
+
+/** Contrato 19.4: la línea de base de Belgrano, relevada antes de la toma de posesión, congelada y presentada. */
+async function cargarLineaDeBase(cliente: Cliente, { conEje, relevado }: Contexto, pendientes: string[]) {
+  const [tramo] = conEje.belgrano;
+  if (!tramo) {
+    pendientes.push(`Ambiente, línea de base: Belgrano no tenía en la red ningún eje calibrado el ${relevado}`);
+    return;
+  }
+  const { ramal, kmDesde, inicio } = tramo;
+  const comun = (clave: string) => ({
+    linea: "belgrano",
+    ramal,
+    descripcion: textoConClave(clave, "relevamiento inventado"),
+    relevadoEl: relevado,
+    fotos: [
+      {
+        tipo: "image/png",
+        contenido: crearFoto(clave).toString("base64"),
+        dispositivo: { tomadaEn: `${relevado}T12:00:00-03:00`, posicion: inicio },
+      },
+    ],
+  });
+  const versiones = await listar<VersionDeLineaDeBase>(
+    cliente,
+    `${LINEA_DE_BASE}/versiones?linea=belgrano`,
+    "versiones",
+  );
+  let version = versiones.at(-1);
+  if (!version) {
+    const puntos = await listar<DeLaLineaDeBase>(cliente, `${LINEA_DE_BASE}/puntos?linea=belgrano`, "puntos");
+    const pasivos = await listar<DeLaLineaDeBase>(cliente, `${LINEA_DE_BASE}/pasivos?linea=belgrano`, "pasivos");
+    if (!conLaClave(puntos, "BASE-PUNTO", (p) => [p.descripcion])) {
+      await cliente.hacer("concesionario", `${LINEA_DE_BASE}/puntos`, { ...comun("BASE-PUNTO"), km: kmDesde });
+    }
+    if (!conLaClave(pasivos, "BASE-PASIVO", (p) => [p.descripcion])) {
+      await cliente.hacer("concesionario", `${LINEA_DE_BASE}/pasivos`, {
+        ...comun("BASE-PASIVO"),
+        kmInicio: kmDesde,
+        kmFin: kmDesde,
+        tipo: "basural",
+        extensionEstimadaM: 20,
+      });
+    }
+    version = await cliente.hacer<VersionDeLineaDeBase>("concesionario", `${LINEA_DE_BASE}/versiones`, {
+      linea: "belgrano",
+    });
+  }
+  if (version.presentadaEn) return;
+  // No se presenta lo que todavía no existía: la versión se congela el día de la carga.
+  const { enviadaEn, ...envio } = mesaDeEntradas(new Date());
+  await cliente.hacer("concesionario", `${LINEA_DE_BASE}/versiones/${version.id}/presentacion`, {
+    presentadaEn: enviadaEn,
+    ...envio,
+    version: version.version,
+  });
+}
+
+type PasivoDetectado = {
+  id: string;
+  descripcion: string;
+  clasificacion: string | null;
+  comunicacion: object | null;
+  version: number;
+};
+const DETECTADOS = "/ambiente/pasivos-detectados";
+
+/** Contrato 19.5.1: el preexistente que no se conocía se detecta después de la toma de posesión y se avisa a la AC. */
+async function cargarPasivoDetectado(cliente: Cliente, contexto: Contexto, pendientes: string[]) {
+  const { referencia, tomaDePosesion, tramos } = contexto;
+  const existentes = await listar<PasivoDetectado>(cliente, DETECTADOS, "pasivos");
+  const [tramo] = tramos.belgrano;
+  const detectado = haceDias(referencia, 10);
+  if (detectado < tomaDePosesion) {
+    pendientes.push("Ambiente, pasivo preexistente: solo se detecta después de la toma de posesión, que no pasó");
+    return;
+  }
+  if (!tramo) {
+    pendientes.push("Ambiente, pasivo preexistente: la red de Belgrano no está cargada");
+    return;
+  }
+  const clave = "PASIVO-PREEXISTENTE";
+  let pasivo =
+    conLaClave(existentes, clave, (p) => [p.descripcion]) ??
+    (await cliente.hacer<PasivoDetectado>("concesionario", DETECTADOS, {
+      linea: "belgrano",
+      ramal: tramo.ramal,
+      kmInicio: tramo.kmDesde,
+      kmFin: tramo.kmDesde,
+      tipo: "derrame",
+      descripcion: textoConClave(clave, "derrame inventado"),
+      detectadoEn: detectado.toISOString(),
+    }));
+  if (!pasivo.clasificacion) {
+    pasivo = await cliente.hacer<PasivoDetectado>("concesionario", `${DETECTADOS}/${pasivo.id}/clasificacion`, {
+      clasificacion: "preexistente_no_conocido",
+      fundamento: texto("fundamento inventado"),
+      version: pasivo.version,
+    });
+  }
+  // Si una persona lo clasificó de otra manera, no hay aviso que mandar.
+  if (pasivo.clasificacion !== "preexistente_no_conocido" || pasivo.comunicacion) return;
+  await cliente.hacer("concesionario", `${DETECTADOS}/${pasivo.id}/comunicacion`, {
+    texto: texto("aviso inventado a la AC"),
+    ...mesaDeEntradas(haceDias(referencia, 5)),
+    version: pasivo.version,
+  });
+}
+
+export async function cargarAmbiente(cliente: Cliente, contexto: Contexto): Promise<CargaDeModulo> {
+  const pendientes: string[] = [];
+  await cargarSgas(cliente, contexto, pendientes);
+  await cargarPedidos(cliente, contexto);
+  await cargarLineaDeBase(cliente, contexto, pendientes);
+  await cargarPasivoDetectado(cliente, contexto, pendientes);
+
+  const sgas = await listar<VersionDelSgas>(cliente, SGAS, "versiones");
+  const pedidos = await listar<Pedido>(cliente, PEDIDOS, "pedidos");
+  const base = await listar<VersionDeLineaDeBase>(cliente, `${LINEA_DE_BASE}/versiones`, "versiones");
+  const detectados = await listar<PasivoDetectado>(cliente, DETECTADOS, "pasivos");
+  return {
+    cuenta: {
+      ...contar(sgas, (v) => `SGAS ${v.presentadaEn ? "presentado" : "sin presentar"}`),
+      ...contar(pedidos, (p) => `pedido ${p.reloj.estado}`),
+      ...contar(base, (v) => `línea de base ${v.estado}`),
+      ...contar(detectados, (p) => `pasivo ${p.comunicacion ? "comunicado" : "detectado"}`),
+    },
+    pendientes,
+  };
+}

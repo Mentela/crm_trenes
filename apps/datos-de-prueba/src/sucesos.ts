@@ -2,7 +2,7 @@
 // mira qué está hecho: repetir la carga no duplica nada y una carga cortada se completa. Las horas que pone el
 // sistema (la comunicación, la firma, la presentación, el cierre) son las reales: ninguna regla se esquiva.
 import type { Caso, NombreDeUsuario } from "./casos.ts";
-import { correo, PREFIJO, texto } from "./ficticios.ts";
+import { claveDelTexto, correo, texto } from "./ficticios.ts";
 import { type Pedido, type Pedir, USUARIOS } from "./montaje.ts";
 import { crearPdf } from "./pdf.ts";
 
@@ -72,10 +72,7 @@ export async function listarSucesos(cliente: Cliente): Promise<Suceso[]> {
 }
 
 /** La clave con la que se cargó un suceso, o `null` si lo registró una persona. */
-export function claveDe(suceso: Pick<Suceso, "otrosDatos">): string | null {
-  const [, prefijo, clave] = /^(.+?) \[([^\]]+)\]: /.exec(suceso.otrosDatos ?? "") ?? [];
-  return prefijo === PREFIJO ? (clave ?? null) : null;
-}
+export const claveDe = (suceso: Pick<Suceso, "otrosDatos">): string | null => claveDelTexto(suceso.otrosDatos);
 
 /**
  * Qué suceso de la base es cada caso, por la clave del caso. La clave de «Otra información útil» no alcanza, porque

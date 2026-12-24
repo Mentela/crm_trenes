@@ -99,12 +99,21 @@ importers:
 
   apps/datos-de-prueba:
     dependencies:
+      '@crm/acceso':
+        specifier: workspace:*
+        version: link:../../modulos/acceso
+      '@crm/ambiente':
+        specifier: workspace:*
+        version: link:../../modulos/ambiente
       '@crm/archivos':
         specifier: workspace:*
         version: link:../../plataforma/archivos
       '@crm/auditoria':
         specifier: workspace:*
         version: link:../../plataforma/auditoria
+      '@crm/bienes':
+        specifier: workspace:*
+        version: link:../../modulos/bienes
       '@crm/db':
         specifier: workspace:*
         version: link:../../plataforma/db
@@ -114,12 +123,21 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/peaje':
+        specifier: workspace:*
+        version: link:../../modulos/peaje
       '@crm/red-ferroviaria':
         specifier: workspace:*
         version: link:../../modulos/red-ferroviaria
+      '@crm/stc':
+        specifier: workspace:*
+        version: link:../../modulos/stc
       '@crm/sucesos':
         specifier: workspace:*
         version: link:../../modulos/sucesos
+      '@crm/trafico':
+        specifier: workspace:*
+        version: link:../../modulos/trafico
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -127,6 +145,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1166.0
         version: 3.1166.0
+      '@crm/red':
+        specifier: workspace:*
+        version: link:../../plataforma/red
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
