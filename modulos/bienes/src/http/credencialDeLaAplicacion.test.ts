@@ -394,6 +394,26 @@ describe("las rutas que escriben, como crm_app", () => {
     );
   });
 
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos/:id/retiro escribe el retiro, lo audita y publica en una sola transacción", async () => {
+    const otro = await pedir(USUARIOS.concesionario, "POST", CIERRES, {
+      motivo: "Se perdieron con el teléfono",
+      fotos: [await fotoPerdida("c")],
+    });
+    expect(otro.statusCode, otro.body).toBe(201);
+    const { id } = otro.json<Cuerpo>();
+    await escribir(
+      "POST",
+      `${CIERRES}/${id}/retiro`,
+      { motivo: "Se pidió por error" },
+      {
+        estado: 200,
+        tabla: "pedidos_de_cierre_de_fotos",
+        recurso: `bienes.cierre-de-fotos/${id}`,
+        evento: "bienes.cierre-de-fotos-retirado",
+      },
+    );
+  });
+
   it("REQ-PLA-004, REQ-BIE-003: POST /bienes/informes-conjuntos escribe el informe cerrado, lo audita y publica en una sola transacción", async () => {
     await escribir(
       "POST",

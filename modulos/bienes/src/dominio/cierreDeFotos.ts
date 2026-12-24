@@ -13,11 +13,11 @@ import type { ErrorDeCampo } from "./bienes.ts";
  */
 export const MAXIMO_DE_FOTOS_POR_CIERRE = 20;
 
-/** Largo máximo del motivo del pedido y del motivo del rechazo. */
+/** Largo máximo del motivo del pedido, del rechazo y del retiro. */
 export const MOTIVO_DEL_CIERRE_MAXIMO = 1000;
 
-/** Un pedido nace `abierto` y otra persona lo confirma o lo rechaza, una sola vez. */
-export const ESTADOS_DE_PEDIDO_DE_CIERRE = ["abierto", "confirmado", "rechazado"] as const;
+/** Un pedido nace `abierto` y, una sola vez, otra persona lo confirma o lo rechaza, o quien lo pidió lo retira (T1-417). */
+export const ESTADOS_DE_PEDIDO_DE_CIERRE = ["abierto", "confirmado", "rechazado", "retirado"] as const;
 export type EstadoDePedidoDeCierre = (typeof ESTADOS_DE_PEDIDO_DE_CIERRE)[number];
 
 /** Por qué el almacén da por perdida una foto: las únicas dos respuestas con las que se cierra a mano. */
@@ -53,20 +53,29 @@ export function validarPedidoDeCierre(entrada: EntradaDePedidoDeCierre): { motiv
   return { motivo: String(entrada.motivo).trim(), fotos };
 }
 
-/** El motivo de quien rechaza; 422 `cierre-incompleto` si falta. */
-export function validarMotivoDelRechazo(motivo: string | null | undefined): string {
+function motivoObligatorio(motivo: string | null | undefined, titulo: string, detalle: string): string {
   const errores = faltaElMotivo(motivo);
   if (errores.length > 0) {
-    throw new ErrorDeDominio({
-      codigo: "cierre-incompleto",
-      titulo: "Falta el motivo del rechazo",
-      estado: 422,
-      detalle: "Quien rechaza un pedido de cierre de fotos dice por qué (queda en la auditoría)",
-      errores,
-    });
+    throw new ErrorDeDominio({ codigo: "cierre-incompleto", titulo, estado: 422, detalle, errores });
   }
   return String(motivo).trim();
 }
+
+/** El motivo de quien rechaza; 422 `cierre-incompleto` si falta. */
+export const validarMotivoDelRechazo = (motivo: string | null | undefined): string =>
+  motivoObligatorio(
+    motivo,
+    "Falta el motivo del rechazo",
+    "Quien rechaza un pedido de cierre de fotos dice por qué (queda en la auditoría)",
+  );
+
+/** El motivo de quien retira su pedido (T1-417); 422 `cierre-incompleto` si falta. */
+export const validarMotivoDelRetiro = (motivo: string | null | undefined): string =>
+  motivoObligatorio(
+    motivo,
+    "Falta el motivo del retiro",
+    "Quien retira su pedido de cierre de fotos dice por qué (queda en la auditoría)",
+  );
 
 /**
  * El cierre de las fotos es del concesionario: el subcontratista y el operador también escriben en bienes, así que
@@ -83,7 +92,7 @@ export function exigirConcesionario(usuario: Usuario): void {
 }
 
 /** El actor sin variantes de escritura: el mismo id con otras mayúsculas no es otra persona. */
-const normalizado = (actor: string) => actor.trim().toLowerCase();
+export const normalizado = (actor: string) => actor.trim().toLowerCase();
 
 /**
  * Separación de funciones: responde (confirma o rechaza) otro usuario que el que pidió. La base lo exige también
@@ -96,6 +105,17 @@ export function exigirOtraPersona(pedidoPor: string, actor: string): void {
     titulo: "Quien pidió el cierre no lo responde",
     estado: 403,
     detalle: "El cierre de las fotos perdidas lo confirma o lo rechaza otro usuario del concesionario",
+  });
+}
+
+/** Un pedido lo retira solo quien lo pidió (T1-417). La base lo exige también (`retira_quien_pidio`, migración 0018). */
+export function exigirQuienPidio(pedidoPor: string, actor: string): void {
+  if (normalizado(pedidoPor) === normalizado(actor)) return;
+  throw new ErrorDeDominio({
+    codigo: "no-es-quien-pidio",
+    titulo: "El pedido de cierre lo retira quien lo pidió",
+    estado: 403,
+    detalle: "Otro usuario del concesionario no lo retira: lo confirma o lo rechaza",
   });
 }
 
