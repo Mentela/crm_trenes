@@ -847,6 +847,18 @@ describe("proceso de la API y la marca de producción", () => {
     60_000,
   );
 
+  it("REQ-PLA-003: en producción, sobre una base con datos de prueba, que crm_app no puede leer, manda a revisar DATABASE_URL y no a crear la marca", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base, "pruebas");
+    // La marca que crea apps/datos-de-prueba no le da ningún permiso a crm_app.
+    await base.pool.query(`revoke all on table datos_de_prueba.marca from ${ROLES.app}`);
+    await base.pool.query(`revoke all on schema datos_de_prueba from ${ROLES.app}`);
+    const mensaje = await noArranca(base.urlApp);
+    expect(mensaje).toContain("Así queda una base con datos de prueba: revisá primero DATABASE_URL");
+    expect(mensaje).toContain("Si dice pruebas, no cambies la marca ni le des permisos: usá otra base");
+    expect(mensaje).not.toContain("La crea el administrador");
+  }, 60_000);
+
   it("REQ-PLA-003: en producción, si la base no responde, no arranca y el error no muestra la clave", async () => {
     // Puerto sin nadie escuchando: la marca no se puede leer.
     const mensaje = await noArranca(

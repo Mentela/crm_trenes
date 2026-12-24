@@ -36,7 +36,7 @@ El comando de datos de prueba ([T1-375](T1-375-datos-de-prueba-paquete-y-carga-d
 - **Tests existentes:** los de `arranque.test.ts` que arrancan en modo producción ahora crean la marca en su base. Ningún assert cambió. Ningún test de otro paquete arranca la API en modo producción: `apps/api/src/exportacionDePuntaAPunta.test.ts:115` arranca el worker, no la API, y lo va a tener que mirar T1-386.
 - **Sin control:** la definición de la tabla está en `apps/datos-de-prueba/src/base.ts` y en el README de la API; ningún test compara las dos. La API solo usa la columna `entorno`.
 - **Pendiente, fuera de esta tarea:** nadie crea la marca todavía. Hasta que el despliegue la cree, la API de producción no abre.
-- **Revisión:** la hizo el mismo agente que implementó, con los roles de código y de seguridad del plugin, porque en la sesión no se podían lanzar subagentes. Encontró un problema, corregido con su test: con la clave sin escapar en `DATABASE_URL`, el arranque salía con «Invalid URL» a secas. Falta una revisión independiente.
+- **Revisión:** la hizo el mismo agente que implementó, con los roles de código y de seguridad del plugin, porque en la sesión no se podían lanzar subagentes. Encontró un problema, corregido con su test: con la clave sin escapar en `DATABASE_URL`, el arranque salía con «Invalid URL» a secas. Una revisión independiente posterior encontró que, contra una base con datos de prueba real, el mensaje mandaba a dar permisos en vez de avisar que podía ser esa base: la carga crea la marca sin permisos para `crm_app`. Corregido con su test.
 
 ## Para la revisión final
 

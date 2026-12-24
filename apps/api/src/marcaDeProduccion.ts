@@ -45,6 +45,14 @@ function motivoDeLectura({ code, message }: { code?: string; message?: string })
   // undefined_table e invalid_schema_name
   if (code === "42P01" || code === "3F000") return `la base no tiene la marca datos_de_prueba.marca. ${COMO_SE_CREA}`;
   // insufficient_privilege
-  if (code === "42501") return `crm_app no tiene permiso para leer la marca datos_de_prueba.marca. ${COMO_SE_CREA}`;
+  if (code === "42501") {
+    // La carga de datos de prueba (apps/datos-de-prueba) crea la marca sin permisos para crm_app: es el caso peligroso.
+    return (
+      "crm_app no tiene permiso para leer la marca datos_de_prueba.marca. Así queda una base con datos de prueba: " +
+      "revisá primero DATABASE_URL y, como administrador, el valor de entorno. Si dice pruebas, no cambies la marca " +
+      "ni le des permisos: usá otra base. Si dice produccion, dale a crm_app USAGE del esquema datos_de_prueba y SELECT de la tabla: " +
+      "el SQL está en apps/api/README.md."
+    );
+  }
   return `no se pudo leer la marca datos_de_prueba.marca (${code ?? message}). Revisá la conexión a la base (DATABASE_URL).`;
 }
