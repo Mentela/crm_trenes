@@ -25,7 +25,8 @@
 // En el último intento no hay quien lo retome: ninguna falla, ni el apagado ni la carga del pedido, relanza sin pasar
 // antes el pedido a `fallido` (T1-221).
 // La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos. Si el proceso muere sin correrlo,
-// la borra un worker al arrancar, cuando ya es más vieja que el vencimiento del trabajo (restos.ts).
+// la borra el worker de esa máquina, al arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento
+// del trabajo (restos.ts, T1-411).
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -64,7 +65,12 @@ import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
-import { borrarRestosDeExportacion, PREFIJO_DE_LA_CARPETA_DEL_INTENTO } from "./restos.ts";
+import {
+  borrarRestosDeExportacion,
+  INTERVALO_DE_LA_LIMPIEZA_MS,
+  PREFIJO_DE_LA_CARPETA_DEL_INTENTO,
+  RestosSinBorrar,
+} from "./restos.ts";
 
 /**
  * `expireInSeconds` del trabajo: 6 h. Por omisión pg-boss vence un trabajo activo a los 900 s, y la exportación de toda
@@ -154,6 +160,8 @@ export type DependenciasDeExportacionCompleta = {
   reloj?: Reloj;
   /** Dónde se crea la carpeta temporal de cada intento; por omisión, la del sistema. */
   carpetaTemporal?: string;
+  /** Solo para los tests: cómo borra un resto la limpieza (restos.ts). */
+  borrarResto?: (carpeta: string) => Promise<void>;
   /** Solo para los tests: cambia la política de reintentos y el vencimiento (nunca la política `exclusive`). */
   cola?: Partial<Pick<ColaDeTrabajo<DatosPedidoAprobado>, "vencimientoSegundos" | "reintentos" | "esperaSegundos">>;
   /** Solo para los tests: se llaman con la carpeta del intento ya creada y con la foto ya abierta. */
@@ -421,8 +429,21 @@ export function crearTrabajoDeExportacionCompleta(
       version: EVENTOS_DE_EXPORTACION.pedidoAprobado.version,
     },
     // Ley 25.326, art. 9 (seguridad de los datos): los CSV en claro de un proceso que murió no quedan en el disco.
-    alArrancar: ({ log }) =>
-      borrarRestosDeExportacion({ temporales, antiguedadMs: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS * 1000, log }),
+    // Cada worker limpia su disco, al arrancar y cada media hora (T1-411).
+    enCadaProceso: {
+      proposito: "limpiar-restos",
+      cadaMs: INTERVALO_DE_LA_LIMPIEZA_MS,
+      async correr({ log }) {
+        const fallas = await borrarRestosDeExportacion({
+          temporales,
+          antiguedadMs: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS * 1000,
+          log,
+          ahora: reloj.ahora(),
+          ...(dependencias.borrarResto ? { borrar: dependencias.borrarResto } : {}),
+        });
+        if (fallas.length) throw new RestosSinBorrar(fallas);
+      },
+    },
     manejar,
   };
 }
