@@ -90,6 +90,27 @@ describe("registro del worker (ADR 0009 §2)", () => {
     );
   });
 
+  it("REQ-STC-002 y REQ-TRA-002: STC y tráfico conservan el nombre y el horario de su tarea, una sola cada uno", () => {
+    const { tareas } = componerModulos({ configuracion });
+    const deLosDos = tareas.filter((t) => /^(stc|trafico)\./.test(t.nombre));
+    expect(deLosDos.map(({ nombre, cron, zonaHoraria }) => ({ nombre, cron, zonaHoraria }))).toEqual([
+      { nombre: "stc.avisos-de-licencia", cron: "17 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
+      { nombre: "trafico.avisos-de-comunicacion", cron: "23 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
+    ]);
+  });
+
+  it("REQ-TRA-002: sin una TdP posterior a la firma en hora argentina, o con otra línea, el worker no se compone y dice por qué", () => {
+    const con = (entorno: Record<string, string>) => () =>
+      componerModulos({ configuracion: leerConfiguracionDeLosModulos(entorno) });
+    // Contrato 5.2.1: la transición va de la firma a la TdP. A la 1 de la mañana UTC del 1 de marzo, acá es 28.
+    const delMismoDia = {
+      CONCESION_TOMA_DE_POSESION: "2027-03-01T01:00:00Z",
+      CONCESION_FIRMA_DEL_CONTRATO: "2027-02-28",
+    };
+    expect(con(delMismoDia)).toThrow("tomaDePosesion: tiene que ser posterior a la firma del contrato");
+    expect(con({ CONCESION_LINEAS: "belgrano,mitre" })).toThrow("lineas: mitre no es de la concesión");
+  });
+
   it("REQ-BIE-005: bienes registra la conciliación de las fotos pendientes, sin reintentos", () => {
     const { tareas } = componerModulos({ configuracion });
     // Contrato 6.3.5: corre cada hora en el minuto 23; la corrida siguiente es el reintento.

@@ -1,5 +1,5 @@
 // Configuración que el worker inyecta a los módulos desde su punto de composición (composicion.ts), solo del entorno
-// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos, bienes y ambiente, y el almacén de
+// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos, bienes, ambiente, STC y tráfico, y el almacén de
 // evidencias que concilian las tareas (`@crm/archivos`, T1-207). Son las mismas variables que lee la API
 // (`apps/api/src/configuracionDeLosModulos.ts`), y las ARCHIVOS_* tienen que valer lo mismo en las dos: con otro bucket o
 // con más ARCHIVOS_RETENCION_DIAS que la API, la conciliación daría por fallida una foto que sí se subió. Va aparte de

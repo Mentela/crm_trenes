@@ -1,7 +1,9 @@
 // Los relojes de STC y de tráfico en el worker (T1-85): el worker real, compuesto como en principal.ts, corre las dos
 // tareas por su cola de pg-boss con la credencial de producción (crm_worker, ADR 0018) contra una base efímera migrada
 // con todo el monorepo. Se siembra y se lee con la dueña de la base (la única que lee `eventos.outbox`); nunca mocks.
-// Las tareas leen el reloj del sistema, así que las fechas de los datos son relativas a hoy en Argentina.
+// Las tareas leen el reloj del sistema, así que las fechas de los datos son relativas a hoy en Argentina. La concesión
+// configurada es de otra empresa y está recién firmada, lejos de todo aviso: acá se prueban los sistemas y las decisiones
+// cargadas, con sus propias fechas. Los avisos que salen de los datos de la concesión: avisosDeLaConcesion.test.ts.
 import { sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { nuevoId } from "@crm/nucleo";
@@ -84,6 +86,7 @@ async function auditados(actor: string) {
 }
 
 beforeAll(async () => {
+  hoy = FECHA_CIVIL.format(new Date());
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
   worker = crearWorker({
@@ -96,7 +99,13 @@ beforeAll(async () => {
       apagadoMaxMs: 10_000,
       nivelDeLog: "silent",
     },
-    ...componerModulos({ configuracion: leerConfiguracionDeLosModulos({}) }),
+    ...componerModulos({
+      configuracion: leerConfiguracionDeLosModulos({
+        CONCESION_EMPRESA: "otra-concesionaria",
+        CONCESION_FIRMA_DEL_CONTRATO: hoy,
+        CONCESION_TOMA_DE_POSESION: `${dentroDe(365)}T00:00:00-03:00`,
+      }),
+    }),
     log: pino({ level: "silent" }),
   });
   await worker.iniciar();
