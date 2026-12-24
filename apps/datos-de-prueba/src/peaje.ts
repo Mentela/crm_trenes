@@ -66,7 +66,8 @@ export async function cargarPeaje(cliente: Cliente, { referencia, tramos }: Cont
     if (deUnaPersona(linea)) pendientes.push(`Peaje, línea ${linea}: ya tiene valores que cargó una persona`);
     else for (const caso of CASOS[linea]) await registrar(linea, caso);
   }
-  if (deUnaPersona("belgrano")) return { cuenta: contar(existentes, (v) => v.causa), pendientes };
+  const cuenta = async () => contar(await listar<Valor>(cliente, RUTA, "valores"), (v) => v.causa);
+  if (deUnaPersona("belgrano")) return { cuenta: await cuenta(), pendientes };
 
   const [algunTramo] = tramos.belgrano.filter((t) => t.ramal !== RAMAL_C14);
   const c14 = tramos.belgrano.find((t) => t.ramal === RAMAL_C14);
@@ -76,5 +77,5 @@ export async function cargarPeaje(cliente: Cliente, { referencia, tramos }: Cont
   } else pendientes.push("Peaje, incremento de un tramo: la red de Belgrano no está cargada");
   if (c14) await registrar("belgrano", { causa: "ramal_c14", hace: 30, valor: "0.01800", tramo: c14, dias: 5 * 365 });
   else pendientes.push("Peaje, aumento del ramal C-14: ese ramal no está en la red");
-  return { cuenta: contar(await listar<Valor>(cliente, RUTA, "valores"), (v) => v.causa), pendientes };
+  return { cuenta: await cuenta(), pendientes };
 }

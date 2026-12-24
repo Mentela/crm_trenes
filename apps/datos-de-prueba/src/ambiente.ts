@@ -14,6 +14,7 @@ import {
 } from "./contexto.ts";
 import { claveDelTexto, texto, textoConClave } from "./ficticios.ts";
 import { crearFoto } from "./foto.ts";
+import { USUARIOS } from "./montaje.ts";
 import type { Cliente } from "./sucesos.ts";
 
 const mesaDeEntradas = (enviadaEn: Date) => ({
@@ -101,10 +102,11 @@ async function cargarPedidos(cliente: Cliente, { referencia }: Contexto) {
   }
 }
 
-type DeLaLineaDeBase = { descripcion: string | null };
+type DeLaLineaDeBase = { descripcion: string | null; version: number };
 type VersionDeLineaDeBase = {
   id: string;
   numero: number;
+  congeladaPor: string;
   presentadaEn: string | null;
   estado: string;
   version: number;
@@ -121,8 +123,16 @@ async function cargarLineaDeBase(cliente: Cliente, { ancla }: Contexto, pendient
   const puntos = await leer<DeLaLineaDeBase>("puntos");
   const pasivos = await leer<DeLaLineaDeBase>("pasivos");
   // La versión congela todo lo de la línea, y presentarla no se deshace: con algo de una persona, no se toca.
-  if ([...puntos, ...pasivos].some((r) => claveDelTexto(r.descripcion) === null)) {
-    pendientes.push("Ambiente, línea de base: la de Belgrano ya tiene registros que cargó una persona");
+  if ([...puntos, ...pasivos].some((r) => claveDelTexto(r.descripcion) === null || r.version > 1)) {
+    pendientes.push(
+      "Ambiente, línea de base: la de Belgrano ya tiene registros que cargó una persona o que alguien cambió",
+    );
+    return;
+  }
+  // Esta carga congela con su usuario y recién cuando están los dos registros.
+  const deEstaCarga = version?.congeladaPor === `usuario:${USUARIOS.concesionario.id}`;
+  if (version && !(deEstaCarga && puntos.length && pasivos.length)) {
+    pendientes.push("Ambiente, línea de base: la versión de Belgrano sin presentar la congeló una persona");
     return;
   }
   const relevado = diaDeHace(ancla, 10);
@@ -187,7 +197,9 @@ async function cargarPasivoDetectado(cliente: Cliente, contexto: Contexto, pendi
   const existentes = await listar<PasivoDetectado>(cliente, DETECTADOS, "pasivos");
   const detectado = haceDias(referencia, 10);
   if (detectado < tomaDePosesion) {
-    pendientes.push("Ambiente, pasivo preexistente: solo se detecta después de la toma de posesión, que no pasó");
+    pendientes.push(
+      "Ambiente, pasivo preexistente: solo se detecta después de la toma de posesión, que no pasó 10 días antes de la referencia de la base",
+    );
     return;
   }
   const [tramo] = await tramosConEje(cliente, "belgrano", fechaCivil(detectado));

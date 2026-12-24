@@ -323,6 +323,80 @@ describe("con la red cargada", () => {
     }
   });
 
+  it("si se cortó antes de presentar la línea de base y una persona la corrigió y la congeló, no la presenta", async () => {
+    const otra = await crearBaseDePrueba();
+    try {
+      const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
+      const cargarla = (alPedir?: (pedido: Pedido) => void) =>
+        cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, alPedir });
+      await cargarla();
+      await sembrarRed(otra);
+      await expect(
+        cargarla(({ metodo, url }) => {
+          if (metodo === "POST" && url === "/ambiente/linea-de-base/versiones") throw new Error("se cortó");
+        }),
+      ).rejects.toThrow("se cortó");
+      const suya = await montar(otra);
+      const pedir = (metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: object) =>
+        suya.pedir({ usuario: "concesionario", metodo, url: `/ambiente/linea-de-base/${url}`, cuerpo });
+      try {
+        const { puntos } = (await pedir("GET", "puntos")).cuerpo as { puntos: { id: string; version: number }[] };
+        const correccion = await pedir("PATCH", `puntos/${puntos[0]?.id}`, { version: puntos[0]?.version, km: 3 });
+        expect(correccion.estado).toBe(200);
+        expect((await pedir("POST", "versiones", { linea: "belgrano" })).estado).toBe(201);
+
+        const { modulos } = await cargarla();
+
+        expect(modulos.Ambiente?.pendientes).toEqual([expect.stringContaining("o que alguien cambió")]);
+        expect((await pedir("GET", "versiones")).cuerpo).toMatchObject({ versiones: [{ presentadaEn: null }] });
+      } finally {
+        await suya.cerrar();
+      }
+    } finally {
+      await otra.cerrar();
+    }
+  });
+
+  it("si una persona ya cargó el peaje de Belgrano, el resumen cuenta también lo que agregó en las otras líneas", async () => {
+    const otra = await crearBaseDePrueba();
+    try {
+      const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
+      let valor: object | undefined;
+      const cortada = cargar({
+        entorno: { ...entorno(), ...urls },
+        referencia: REFERENCIA,
+        alPedir: ({ metodo, url, cuerpo }) => {
+          if (metodo !== "POST" || url !== "/peaje/peaje-maximo") return;
+          valor = cuerpo as object;
+          throw new Error("se cortó");
+        },
+      });
+      await expect(cortada).rejects.toThrow("se cortó");
+      const suya = await montar(otra);
+      const { estado } = await suya
+        .pedir({
+          usuario: "concesionario",
+          metodo: "POST",
+          url: "/peaje/peaje-maximo",
+          cuerpo: {
+            ...valor,
+            linea: "belgrano",
+            acto: { descripcion: "lo escribió una persona", fecha: "2020-01-01" },
+          },
+        })
+        .finally(() => suya.cerrar());
+      expect(estado).toBe(201);
+
+      const primera = await cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA });
+      const segunda = await cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA });
+
+      expect(primera.modulos.Peaje?.cuenta).toMatchObject({ adjudicacion: 3 });
+      expect(primera.modulos.Peaje?.cuenta).toEqual(segunda.modulos.Peaje?.cuenta);
+    } finally {
+      await otra.cerrar();
+    }
+  });
+
   describe("nadie es real (Ley 25.326, arts. 2 y 4)", () => {
     const pdfDeclarado = con(/^application\/pdf$/);
     const fotoDeclarada = con(/^image\/png$/);

@@ -35,7 +35,7 @@ Opciones, después de `cargar`:
 - `--referencia 2026-12-22T12:00:00-03:00`: la fecha desde la que se cuentan hacia atrás todas las demás. Por omisión, ahora. No puede ser futura. Con una fecha vieja, los relojes de 24 h ya vencieron.
 - `--semilla otra`: otros kilómetros, trenes y horas.
 
-Repetir la carga no duplica nada, y una carga cortada se completa. Cada suceso se reconoce por la clave de «Otra información útil» o, si alguien la editó, por quién lo registró y la hora en que se lo conoció. Solo si se editaron las dos cosas se vuelve a registrar. Los registros de los demás módulos se reconocen por su clave o, los que son únicos por línea, por la línea. Si alguien edita todos los textos que llevan la clave, un pedido o un reclamo se vuelve a cargar. Lo que cargó una persona no se toca: donde ya hay versiones del SGAS o del acceso, registros de la línea de base o valores del peaje que no son de esta carga, no se agregan los de prueba. Al final, el comando dice qué quedó sin cargar y por qué; repetirlo lo completa cuando se pueda. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
+Repetir la carga no duplica nada, y una carga cortada se completa. Cada suceso se reconoce por la clave de «Otra información útil» o, si alguien la editó, por quién lo registró y la hora en que se lo conoció. Solo si se editaron las dos cosas se vuelve a registrar. Los registros de los demás módulos se reconocen por su clave o, los que son únicos por línea, por la línea. Si alguien edita todos los textos que llevan la clave, un pedido se vuelve a cargar. Lo que cargó una persona no se toca: donde ya hay versiones del SGAS o del acceso, registros de la línea de base o valores del peaje que no son de esta carga, no se agregan los de prueba. Al final, el comando dice qué quedó sin cargar y por qué; repetirlo lo completa cuando se pueda. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
 
 ## Volver a empezar
 
@@ -72,10 +72,10 @@ La contraseña de todos es `crm-desarrollo`. Cada suceso tiene su clave entre co
 | --- | --- |
 | `concesionario` | Todo. Registró casi todos los sucesos y casi todo lo de los demás módulos |
 | `jefe-via-belgrano` | Belgrano. Presentó, firmó y cerró los `CERRADO-*`, y firmó el informe de `EXPEDIENTE-DESCARRILAMIENTO`. Con la red, confirmó el acta de `RECLAMO-ACTA-CONFIRMADA` y el alta de la concesionaria como operador |
-| `responsable-operador` | `OPERADOR-1` y `OPERADOR-2`. Firmó por el operador el acta de `EXPEDIENTE-OPERADOR`, que es un suceso de la concesionaria |
+| `responsable-operador` | Lo mismo que `operador`, que es de su empresa. Firmó por el operador el acta de `EXPEDIENTE-OPERADOR`, que es un suceso de la concesionaria |
 | `operador` | `OPERADOR-1` y `OPERADOR-2`, de su empresa. Con la red, las solicitudes de acceso, que presentó él, y su convenio |
-| `cnrt` | Todo, en solo lectura. Cada consulta queda en la auditoría |
-| `subcontratista` | Nada: ver «Lo que falta» |
+| `cnrt` | Todo, en solo lectura, salvo el procedimiento de acceso y el convenio modelo: de esos, solo la versión aprobada vigente. Cada consulta queda en la auditoría |
+| `subcontratista` | Solo la versión aprobada vigente del procedimiento de acceso y del convenio modelo, que ven todos los usuarios. Para lo demás, ver «Lo que falta» |
 
 | Clave | Qué muestra |
 | --- | --- |
@@ -101,7 +101,7 @@ Los demás módulos se ven con `concesionario`. Lo marcado con «red» solo se c
 | Tráfico | La decisión de Belgrano comunicada, la de San Martín sin comunicar y la de Urquiza sin tomar | |
 | STC | El simulador en las tres líneas. Nunca un sistema real | |
 
-`PASIVO-PREEXISTENTE` necesita además que la toma de posesión haya pasado: un pasivo se detecta después de ella (contrato 19.5.1). Se prueba con `CONCESION_TOMA_DE_POSESION` en una fecha de hace más de 10 días, al cargar y en `pnpm dev`.
+`PASIVO-PREEXISTENTE` necesita además que la toma de posesión haya pasado: un pasivo se detecta después de ella (contrato 19.5.1). Se prueba con `CONCESION_TOMA_DE_POSESION`, al cargar y en `pnpm dev`, al menos 10 días antes de la fecha de referencia de la base. Una base ya cargada conserva su referencia: aunque la toma de posesión pase, hay que empezar con una base nueva.
 
 ## Nadie es real
 
