@@ -146,7 +146,7 @@ function exigirConcesionario(usuario: Usuario) {
   }
 }
 
-function almacenDeLasConformidades(deps: DependenciasDeConformidad): Almacen {
+export function almacenDeLasActas(deps: Pick<DependenciasDeConformidad, "almacen">): Almacen {
   if (!deps.almacen) {
     throw new ErrorDeDominio({
       codigo: "almacen-no-configurado",
@@ -164,8 +164,8 @@ type PdfValidado = { contenido: Uint8Array; huella: string };
  * Valida un PDF sin tocar el almacén: solo `application/pdf` (415), hasta el tamaño máximo (413) y con la firma del
  * formato (415). Si no vino, la falta va al 422 con las demás.
  */
-function validarPdf(
-  deps: DependenciasDeConformidad,
+export function validarPdf(
+  deps: Pick<DependenciasDeConformidad, "tamanoMaximoDeArchivo">,
   archivo: PdfNuevo | null | undefined,
   campo: string,
   errores: ErrorDeCampo[],
@@ -196,7 +196,7 @@ function validarPdf(
  * Sube el PDF a su clave y comprueba que el almacén guardó el mismo archivo; si no, 502 y nada en la base. Lo que el
  * almacén guardó se anota en `subidos` apenas responde, aunque no coincida, para auditarlo si el pedido falla.
  */
-async function subirPdf(
+export async function subirPdf(
   almacen: Almacen,
   clave: string,
   pdf: PdfValidado,
@@ -525,7 +525,7 @@ export async function registrarConformidadDeCorrecciones<E>(
   const confirmados = datos;
   return conLaCargaDeLaLinea(deps.db as unknown as Kysely<Tablas>, datos.linea, async (db) => {
     await revisar(db, usuario, confirmados, hoy);
-    const almacen = almacenDeLasConformidades(deps as DependenciasDeConformidad);
+    const almacen = almacenDeLasActas(deps as DependenciasDeConformidad);
     const id = nuevoId("cdc");
     const carpeta = `red-ferroviaria/informe-inicial/${confirmados.linea}/conformidades/${id}`;
     const subidos: ArchivoDelAlmacen[] = [];

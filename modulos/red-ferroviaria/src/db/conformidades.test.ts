@@ -45,8 +45,9 @@ beforeAll(async () => {
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ);
   // La base exige el inventario de inicio de la línea, con la TdP no posterior al relevamiento (REQ-RED-023).
+  // Lo congela el dueño de la base: la aplicación necesita un acta pendiente de otra persona (T1-421).
   for (const linea of ["belgrano", "urquiza"]) {
-    await base.poolApp.query(
+    await base.pool.query(
       `insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
        values ($1, '2027-03-01', 'Acta TdP 1/2027', '{"elementos": []}', $2, 'usuario:x')`,
       [linea, H("e")],

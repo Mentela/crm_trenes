@@ -227,6 +227,8 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   desafectacionRespondida: { tipo: "red-ferroviaria.desafectacion-respondida", version: 1 },
   tramoDesafectado: { tipo: "red-ferroviaria.tramo-desafectado", version: 1 },
   inventarioDeInicioCongelado: { tipo: "red-ferroviaria.inventario-de-inicio-congelado", version: 1 },
+  actaDeTdPRegistrada: { tipo: "red-ferroviaria.acta-de-tdp-registrada", version: 1 },
+  actaDeTdPDescartada: { tipo: "red-ferroviaria.acta-de-tdp-descartada", version: 1 },
   discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 1 },
   informeInicialCerrado: { tipo: "red-ferroviaria.informe-inicial-cerrado", version: 1 },
   conformidadDeCorreccionesRegistrada: {
@@ -1133,12 +1135,40 @@ export type InventarioDeInicioCompleto = InventarioDeInicio & {
   verificacion: { huellaRecalculada: string; coincide: boolean };
 };
 
-export type DatosInventarioDeInicioCongelado = InventarioDeInicio;
+/** Sin el usuario que lo congeló: queda en la auditoría y no sale en el evento (T1-421). */
+export type DatosInventarioDeInicioCongelado = Omit<InventarioDeInicio, "autor">;
 
 export type EventoInventarioDeInicioCongelado = Evento<
   "red-ferroviaria.inventario-de-inicio-congelado",
   DatosInventarioDeInicioCongelado
 >;
+
+/**
+ * El Acta de TdP de una línea que registró una persona y espera la confirmación de otra, o la que se descartó (T1-421).
+ * Sin el usuario ni lo que figura en el PDF. La confirmación la avisa `inventario-de-inicio-congelado`.
+ */
+export type DatosActaDeTdP = {
+  actaId: string;
+  linea: string;
+  fechaDelActa: FechaCivil;
+  referenciaDelActa: string;
+  /** SHA-256 del PDF del acta firmada. */
+  huellaDelPdf: string;
+};
+
+export type EventoActaDeTdPRegistrada = Evento<"red-ferroviaria.acta-de-tdp-registrada", DatosActaDeTdP>;
+export type EventoActaDeTdPDescartada = Evento<"red-ferroviaria.acta-de-tdp-descartada", DatosActaDeTdP>;
+
+/**
+ * Puerto que la red necesita y no puede importar: bienes ya depende de la red, y al revés sería un ciclo (ADR 0009 §2).
+ * Lo implementa la composición con lo que exporte bienes. Da la fecha y la referencia del acta con que se congeló el
+ * inventario inicial de bienes de la línea, o `null` si todavía no se congeló. Lee con la conexión que recibe: la
+ * confirmación lo llama dentro de su transacción.
+ */
+export type LeerActaDeBienes = (
+  conexion: Conexion,
+  consulta: { empresa: string; linea: string },
+) => Promise<{ fechaDelActa: FechaCivil; referenciaDelActa: string } | null>;
 
 /** Dónde está un elemento: su tipo, su id, su clave y su ubicación por ramal y km. */
 export type UbicacionDelElemento = {

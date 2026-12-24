@@ -1,0 +1,525 @@
+// El Acta de Toma de Posesión de una línea por HTTP (T1-421; REQ-RED-022; PBCG 2.1.1.1; contrato 5.4.1, 5.4.2, 6.1.4 a
+// 6.1.6 y 9.6.7; plan/decisiones.md, 2026-12-24): la registra un usuario del concesionario con alcance sobre la línea
+// entera y la confirma otro con el mismo alcance. Pendiente, no congela nada ni cierra la carga inicial. Confirmarla
+// llama a `registrarActaDeTdP`, que congela la red, y no tiene vuelta atrás.
+//
+// Se congela exactamente lo que se registró. Al registrar se guardan dos huellas de la red que rige el día del acta: la
+// del inventario que se va a congelar y la de lo demás que cierra la carga inicial (`huellaDelResto`). Al confirmar se
+// vuelven a tomar con el candado que comparten la carga inicial y las correcciones; si alguna es otra, 409.
+import type { Almacen } from "@crm/archivos";
+import { auditar } from "@crm/auditoria";
+import { condicionDeAlcance, type Kysely, sql, type Transaction } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import type { Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
+import {
+  type CantidadesDelInventario,
+  type Conexion,
+  type DatosActaDeTdP,
+  EVENTOS_DE_RED_FERROVIARIA,
+  type LeerActaDeBienes,
+} from "../contratos.ts";
+import {
+  actaIncompleta,
+  actaPendiente,
+  actaYaRespondida,
+  almacenSinRespuesta,
+  contraBienes,
+  type DatosDelActa,
+  type EntradaDelActa,
+  type EstadoDelActa,
+  esLaMismaPersona,
+  exigirLaDeBienes,
+  exigirOtraPersona,
+  motivoDelDescarte,
+  pdfAlterado,
+  redCambiada,
+  sinControlDeBienes,
+  validarActa,
+} from "../dominio/actaDeTdP.ts";
+import { huellaDeContenido } from "../dominio/huella.ts";
+import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
+import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { almacenDeLasActas, type PdfNuevo, subirPdf, validarPdf } from "./conformidades.ts";
+import {
+  contextoDe,
+  type DependenciasDeEscritura,
+  exigirConcesionarioDeLaRed,
+  exigirEscrituraDeLaRed,
+  exigirTextosAdmitidos,
+  type TablasDeEscritura,
+} from "./escrituraDelUsuario.ts";
+import {
+  candadoDe,
+  contar,
+  elementosDeLaRedALaFecha,
+  exigirLinea,
+  leerInventario,
+  registrarActaDeTdP,
+} from "./inventarioDeInicio.ts";
+import {
+  aCursor,
+  alcanceDeLaRed,
+  idDelCursor,
+  importacionesDelUsuario,
+  limiteDeListado,
+  type ResumenDeImportacion,
+  sinDatoParaRelevar,
+} from "./lecturas.ts";
+
+type Trx = Transaction<TablasDeEscritura>;
+
+export type DependenciasDelActa = DependenciasDeEscritura & {
+  /** Almacén con bloqueo de objetos para el PDF del acta. Sin él, registrar y confirmar responden 503. */
+  almacen?: Almacen;
+  tamanoMaximoDeArchivo?: number;
+  /** El acta con que se congeló el inventario inicial de bienes. Sin él, confirmar responde 503 y no congela nada. */
+  actaDeBienes?: LeerActaDeBienes;
+};
+
+export const recursoDelActa = (id: string) => `red-ferroviaria.acta-de-tdp/${id}`;
+
+const ahoraDe = (deps: DependenciasDelActa) => (deps.reloj ?? relojDelSistema).ahora();
+
+/** El Acta de TdP como sale por HTTP: sin los usuarios, que quedan en la base y en la auditoría. */
+export type ActaDeTdP = DatosDelActa & {
+  actaId: string;
+  estado: EstadoDelActa;
+  /** SHA-256 y tamaño del PDF firmado. */
+  pdf: { huella: string; tamano: number };
+  /** La huella del inventario que se congela al confirmarla. */
+  huellaDelInventario: string;
+  registradaEn: string;
+  /** Si la registró quien pregunta: entonces la confirma otro. */
+  registradaPorVos: boolean;
+  respondidaEn: string | null;
+  motivoDelDescarte: string | null;
+  inventarioId: string | null;
+};
+
+type FilaDelActa = {
+  id: string;
+  linea: string;
+  fecha: FechaCivil;
+  referencia: string;
+  clave: string;
+  version: string;
+  huella: string;
+  tamano: string;
+  huella_del_inventario: string;
+  huella_del_resto: string;
+  registrada_por: string;
+  registrada_en: Date;
+  estado: EstadoDelActa;
+  respondida_en: Date | null;
+  motivo_del_descarte: string | null;
+  inventario_id: string | null;
+};
+
+const COLUMNAS = sql`
+  a.id::text as id, a.linea, a.fecha_del_acta::text as fecha, a.referencia_del_acta as referencia,
+  a.archivo_clave as clave, a.archivo_version as version, a.archivo_huella as huella, a.archivo_tamano::text as tamano,
+  a.huella_del_inventario, a.huella_del_resto, a.registrada_por, a.registrada_en, a.estado, a.respondida_en,
+  a.motivo_del_descarte, a.inventario_id::text as inventario_id`;
+
+const datosDe = (f: FilaDelActa): DatosDelActa => ({
+  linea: f.linea,
+  fechaDelActa: f.fecha,
+  referenciaDelActa: f.referencia,
+});
+
+const aActa = (f: FilaDelActa, usuario: Usuario): ActaDeTdP => ({
+  actaId: f.id,
+  ...datosDe(f),
+  estado: f.estado,
+  pdf: { huella: f.huella, tamano: Number(f.tamano) },
+  huellaDelInventario: f.huella_del_inventario,
+  registradaEn: f.registrada_en.toISOString(),
+  registradaPorVos: esLaMismaPersona(f.registrada_por, contextoDe(usuario).actor),
+  respondidaEn: f.respondida_en?.toISOString() ?? null,
+  motivoDelDescarte: f.motivo_del_descarte,
+  inventarioId: f.inventario_id,
+});
+
+const datosDelEvento = (f: FilaDelActa): DatosActaDeTdP => ({
+  actaId: f.id,
+  ...datosDe(f),
+  huellaDelPdf: f.huella,
+});
+
+async function leerActa(conexion: Conexion, id: string): Promise<FilaDelActa> {
+  const { rows } = await sql<FilaDelActa>`
+    select ${COLUMNAS} from red_ferroviaria.actas_de_tdp a where a.id = ${id}::bigint`.execute(conexion);
+  if (!rows[0]) throw noEncontrado("Acta de Toma de Posesión", id);
+  return rows[0];
+}
+
+/** El acta sigue pendiente; se llama con el candado de la línea tomado. */
+async function leerPendiente(trx: Trx, id: string): Promise<FilaDelActa> {
+  const acta = await leerActa(trx, id);
+  if (acta.estado !== "pendiente") throw actaYaRespondida(acta.estado);
+  return acta;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Qué cuenta como cambio de la red
+
+/**
+ * De cada archivo importado en la línea, el informe de su última importación. Importarlo otra vez guarda otra fila aunque
+ * no cargue nada (REQ-RED-004): por archivo, repetirlo no cambia la red ni cuenta dos veces la misma fila observada.
+ */
+const informesPorArchivo = (linea: string) => sql`(
+  select distinct on (listado, huella) listado, huella, informe
+    from red_ferroviaria.importaciones where linea = ${linea}
+   order by listado, huella, id desc) i`;
+
+/**
+ * Lo que cierra la carga inicial y no entra en el inventario congelado: los nombres de la línea, los ramales y las
+ * estaciones; el km, los atributos y las coordenadas de las estaciones; los límites, los responsables, los ejes con sus
+ * puntos fijos y la versión de cada situación (su causa y su acto); y los archivos importados con su informe. De lo que tiene vigencia, lo que
+ * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. Lo que no tiene ruta de
+ * carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no cuenta.
+ */
+async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCivil): Promise<string> {
+  const rige = sql`vigente_desde <= ${fecha}::date and (vigente_hasta is null or vigente_hasta > ${fecha}::date)`;
+  const deLaLinea = sql`linea = ${linea}`;
+  const deSusRamales = sql`ramal in (select id from red.ramales where linea = ${linea})`;
+  const ids = (tabla: string, donde: ReturnType<typeof sql>) =>
+    sql`(select jsonb_agg(id order by id) from ${sql.table(tabla)} where ${donde})`;
+  const { rows } = await sql<{ resto: unknown }>`
+    select jsonb_build_object(
+      'linea', (select nombre from red.lineas where codigo = ${linea}),
+      'ramales', (select jsonb_agg(jsonb_build_array(id, nombre) order by id) from red.ramales where ${deLaLinea}),
+      'estaciones', (select jsonb_agg(jsonb_build_array(id, nombre) order by id) from red.estaciones where ${deSusRamales}),
+      'kmDeEstaciones', ${ids("red.km_de_estaciones", sql`${deSusRamales} and ${rige}`)},
+      'puntos', ${ids("red_ferroviaria.puntos_de_la_red", deLaLinea)},
+      'coordenadas', ${ids("red_ferroviaria.coordenadas_de_puntos", deLaLinea)},
+      'limites', ${ids("red_ferroviaria.limites", sql`${deLaLinea} and ${rige}`)},
+      'responsables', ${ids("red_ferroviaria.responsables", sql`${deLaLinea} and ${rige}`)},
+      'ejes', ${ids("red.ejes", sql`${deSusRamales} and ${rige}`)},
+      'puntosFijos', ${ids("red.puntos_fijos", sql`${deSusRamales} and ${rige}`)},
+      'situaciones', ${ids("red_ferroviaria.situaciones", sql`${deLaLinea} and ${rige}`)},
+      'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
+                          from ${informesPorArchivo(linea)})
+    ) as resto`.execute(conexion);
+  return huellaDeContenido(rows[0]?.resto);
+}
+
+type FotoDeLaRed = { cantidades: CantidadesDelInventario; vacia: boolean; delInventario: string; delResto: string };
+
+/** La red que rige el día del acta: cuántos elementos se congelan y las dos huellas que se comparan al confirmar. */
+async function fotoDeLaRed(conexion: Conexion, acta: DatosDelActa): Promise<FotoDeLaRed> {
+  const { linea, fechaDelActa: fecha } = acta;
+  const elementos = await elementosDeLaRedALaFecha(conexion, { linea, fecha });
+  return {
+    cantidades: contar(elementos),
+    vacia: elementos.length === 0,
+    // El mismo contenido que congela `registrarActaDeTdP`: la confirmación comprueba que la huella sea la misma.
+    delInventario: huellaDeContenido({ linea, fechaDeTdP: fecha, acta: acta.referenciaDelActa, elementos }),
+    delResto: await huellaDelResto(conexion, linea, fecha),
+  };
+}
+
+const esLaRegistrada = (foto: FotoDeLaRed, acta: FilaDelActa) =>
+  foto.delInventario === acta.huella_del_inventario && foto.delResto === acta.huella_del_resto;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Registrar
+
+const leerBienes = (conexion: Conexion, deps: DependenciasDelActa, linea: string) =>
+  deps.actaDeBienes?.(conexion, { empresa: deps.empresaConcesionaria, linea }) ?? Promise.resolve(null);
+
+/** Lo que se controla antes de subir el PDF y otra vez al guardar: la línea, que no tenga acta y que haya red. */
+async function exigirSinActa(conexion: Kysely<TablasDeEscritura>, deps: DependenciasDelActa, acta: DatosDelActa) {
+  await exigirLinea(conexion, acta.linea);
+  const inventario = await leerInventario(conexion, acta.linea);
+  if (inventario) {
+    throw inventarioDeInicioRegistrado(
+      `${acta.linea} ya tiene su inventario de inicio (${inventario.acta}, TdP del ${inventario.fecha_de_tdp}): no se cambia`,
+    );
+  }
+  const { rows } = await sql`
+    select 1 from red_ferroviaria.actas_de_tdp where linea = ${acta.linea} and estado = 'pendiente'`.execute(conexion);
+  if (rows.length > 0) throw actaPendiente(acta.linea);
+  exigirLaDeBienes(acta, await leerBienes(conexion, deps, acta.linea));
+  const foto = await fotoDeLaRed(conexion, acta);
+  if (foto.vacia) throw inventarioDeInicioVacio(`${acta.linea} no tiene red que rija el ${acta.fechaDelActa}`);
+  return foto;
+}
+
+/**
+ * Registra el Acta de TdP de una línea y la deja pendiente de otra persona. El PDF entra en COMPLIANCE y no se borra:
+ * todo se controla antes de subirlo, y su clave y su huella quedan auditadas antes, en una transacción aparte. Así, si
+ * el pedido falla después, el archivo huérfano se encuentra en la auditoría (ADR 0002).
+ */
+export async function registrarActa(
+  deps: DependenciasDelActa,
+  usuario: Usuario,
+  entrada: EntradaDelActa & { archivo?: PdfNuevo | null },
+): Promise<ActaDeTdP> {
+  const { archivo, ...delActa } = entrada;
+  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  exigirTextosAdmitidos(delActa);
+  exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, { linea: entrada.linea });
+  const { datos, errores } = validarActa(delActa, fechaCivilEnArgentina(ahoraDe(deps)));
+  const pdf = validarPdf(deps, archivo, "archivo", errores);
+  if (!datos || !pdf || errores.length > 0) throw actaIncompleta(errores);
+  await exigirSinActa(deps.db, deps, datos);
+  const almacen = almacenDeLasActas(deps);
+
+  const { actor } = contextoDe(usuario);
+  const clave = `red-ferroviaria/actas-de-tdp/${datos.linea}/${nuevoId("atp")}.pdf`;
+  await deps.db.transaction().execute((trx) =>
+    auditar<TablasDeEscritura>(trx, {
+      actor,
+      accion: "subir-pdf-del-acta-de-tdp",
+      recurso: `red-ferroviaria.pdf-del-acta-de-tdp/${clave}`,
+      despues: { linea: datos.linea, clave, huella: pdf.huella, tamano: pdf.contenido.length },
+    }),
+  );
+  const guardado = await subirPdf(almacen, clave, pdf, []);
+
+  return deps.db.transaction().execute(async (trx) => {
+    await candadoDe("inventario-de-inicio", datos.linea).execute(trx);
+    const foto = await exigirSinActa(trx, deps, datos);
+    const { rows } = await sql<FilaDelActa>`
+      insert into red_ferroviaria.actas_de_tdp as a
+             (linea, fecha_del_acta, referencia_del_acta, archivo_clave, archivo_version, archivo_huella, archivo_tamano,
+              huella_del_inventario, huella_del_resto, registrada_por, registrada_en)
+      values (${datos.linea}, ${datos.fechaDelActa}::date, ${datos.referenciaDelActa}, ${guardado.clave},
+              ${guardado.version}, ${guardado.huella}, ${guardado.tamano}, ${foto.delInventario}, ${foto.delResto},
+              ${actor}, ${ahoraDe(deps)})
+      returning ${COLUMNAS}`.execute(trx);
+    const fila = rows[0] as FilaDelActa;
+    const { cantidades, delInventario, delResto } = foto;
+    await auditar<TablasDeEscritura>(trx, {
+      actor,
+      accion: "registrar-acta-de-tdp",
+      recurso: recursoDelActa(fila.id),
+      despues: { ...datosDelEvento(fila), pdf: guardado, cantidades, delInventario, delResto },
+    });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.actaDeTdPRegistrada, datos: datosDelEvento(fila) });
+    return aActa(fila, usuario);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Confirmar y descartar
+
+/** El acta y que el usuario sea del concesionario con alcance sobre su línea entera. */
+async function actaParaResponder(deps: DependenciasDelActa, usuario: Usuario, id: string): Promise<FilaDelActa> {
+  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  const acta = await leerActa(deps.db, id);
+  exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, { linea: acta.linea });
+  if (acta.estado !== "pendiente") throw actaYaRespondida(acta.estado);
+  return acta;
+}
+
+/** El PDF sigue en el almacén, en la versión registrada y con su huella. */
+async function exigirPdfIntacto(almacen: Almacen, { clave, version, huella }: FilaDelActa): Promise<void> {
+  const leido = await almacen.leer({ clave, version }).catch((error: unknown) => {
+    // El almacén dice algo del archivo (no está, no da su huella) con un error de dominio; lo demás es que no respondió.
+    throw error instanceof ErrorDeDominio ? pdfAlterado() : almacenSinRespuesta(error);
+  });
+  if (leido.huella !== huella) throw pdfAlterado();
+}
+
+/**
+ * Confirma el acta y congela la red de la línea, sin vuelta atrás. Lo hace otra persona que la que la registró (403), con
+ * el PDF intacto en el almacén, la red igual a la registrada y el acta igual a la del inventario inicial de bienes, si
+ * ya se congeló (409). Desde ahí la carga inicial de la línea está cerrada.
+ */
+export async function confirmarActa(deps: DependenciasDelActa, usuario: Usuario, id: string): Promise<ActaDeTdP> {
+  const registrada = await actaParaResponder(deps, usuario, id);
+  const contexto = contextoDe(usuario);
+  exigirOtraPersona(registrada.registrada_por, contexto.actor);
+  if (!deps.actaDeBienes) throw sinControlDeBienes();
+  await exigirPdfIntacto(almacenDeLasActas(deps), registrada);
+
+  return deps.db.transaction().execute(async (trx) => {
+    await candadoDe("inventario-de-inicio", registrada.linea).execute(trx);
+    const acta = await leerPendiente(trx, id);
+    const datos = datosDe(acta);
+    exigirLaDeBienes(datos, await leerBienes(trx, deps, acta.linea));
+    if (!esLaRegistrada(await fotoDeLaRed(trx, datos), acta)) throw redCambiada(acta.linea);
+    // El worker da de baja un paso a nivel sin este candado: si entra entre esta lectura y la que se congela, la huella
+    // esperada tampoco lo deja congelar.
+    const inventario = await registrarActaDeTdP(
+      trx,
+      {
+        linea: acta.linea,
+        fechaDeTdP: acta.fecha,
+        acta: acta.referencia,
+        huellaEsperada: acta.huella_del_inventario,
+      },
+      contexto,
+      deps.reloj ?? relojDelSistema,
+    );
+    return responder(deps, trx, usuario, acta, { estado: "confirmada", inventarioId: inventario.inventarioId });
+  });
+}
+
+/**
+ * Descarta un acta pendiente con motivo: la rechaza otra persona o la retira quien la registró. No se borra, y la línea
+ * puede registrar otra.
+ */
+export async function descartarActa(
+  deps: DependenciasDelActa,
+  usuario: Usuario,
+  id: string,
+  entrada: { motivo?: unknown },
+): Promise<ActaDeTdP> {
+  const { linea } = await actaParaResponder(deps, usuario, id);
+  exigirTextosAdmitidos(entrada);
+  const motivo = motivoDelDescarte(entrada.motivo);
+  return deps.db.transaction().execute(async (trx) => {
+    await candadoDe("inventario-de-inicio", linea).execute(trx);
+    const acta = await leerPendiente(trx, id);
+    const descartada = await responder(deps, trx, usuario, acta, { estado: "descartada", motivo });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.actaDeTdPDescartada, datos: datosDelEvento(acta) });
+    return descartada;
+  });
+}
+
+type Respuesta = { estado: "confirmada"; inventarioId: string } | { estado: "descartada"; motivo: string };
+
+async function responder(
+  deps: DependenciasDelActa,
+  trx: Trx,
+  usuario: Usuario,
+  acta: FilaDelActa,
+  respuesta: Respuesta,
+): Promise<ActaDeTdP> {
+  const { actor } = contextoDe(usuario);
+  const inventarioId = respuesta.estado === "confirmada" ? respuesta.inventarioId : null;
+  const motivo = respuesta.estado === "descartada" ? respuesta.motivo : null;
+  const { rows } = await sql<FilaDelActa>`
+    update red_ferroviaria.actas_de_tdp a
+       set estado = ${respuesta.estado}, respondida_por = ${actor}, respondida_en = ${ahoraDe(deps)},
+           inventario_id = ${inventarioId}::bigint, motivo_del_descarte = ${motivo}
+     where a.id = ${acta.id}::bigint
+    returning ${COLUMNAS}`.execute(trx);
+  await auditar<TablasDeEscritura>(trx, {
+    actor,
+    accion: respuesta.estado === "confirmada" ? "confirmar-acta-de-tdp" : "descartar-acta-de-tdp",
+    recurso: recursoDelActa(acta.id),
+    antes: { estado: acta.estado },
+    despues: { ...respuesta, linea: acta.linea },
+  });
+  return aActa(rows[0] as FilaDelActa, usuario);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Lecturas
+
+/** Lo que se congelaría al confirmar un acta pendiente, para mirarlo antes. */
+export type LoQueSeCongela = {
+  cantidades: CantidadesDelInventario;
+  /** La red ya no es la que se registró: confirmar respondería 409. */
+  cambioLaRed: boolean;
+  /** Filas de los listados del pliego que se cargaron observadas o no se cargaron: cada archivo cuenta una sola vez. */
+  filas: { observadas: number; rechazadas: number };
+  importaciones: ResumenDeImportacion[];
+  /** Lo que el pliego dejó sin dato el día del acta: km de superestructura, PaN y OdA. */
+  sinDato: { kmDeSuperestructura: number; pasosANivel: number; obrasDeArte: number };
+  /** Contra el inventario inicial de bienes; `sin-conexion` si la API no lo puede leer: confirmar respondería 503. */
+  actaDeBienes: ReturnType<typeof contraBienes> | "sin-conexion";
+};
+
+export type FiltroDeActas = { linea?: string; estado?: EstadoDelActa; limite?: number; cursor?: string };
+
+/** Un acta es de una línea entera: la ve quien la tiene en su alcance sin restricción de ramal. */
+const visibles = (usuario: Usuario) => condicionDeAlcance(alcanceDeLaRed(usuario), { linea: "linea" }).enAlias("a");
+
+/** Las actas de TdP de las líneas que el usuario ve, de la más nueva a la más vieja, también las descartadas. */
+export async function actasDelUsuario(
+  conexion: Conexion,
+  usuario: Usuario,
+  filtro: FiltroDeActas,
+): Promise<{ actas: ActaDeTdP[]; siguiente: string | null }> {
+  const limite = limiteDeListado(filtro.limite);
+  const { rows } = await sql<FilaDelActa>`
+    select ${COLUMNAS} from red_ferroviaria.actas_de_tdp a
+     where ${visibles(usuario)}
+       and ${filtro.linea === undefined ? sql`true` : sql`a.linea = ${filtro.linea}`}
+       and ${filtro.estado === undefined ? sql`true` : sql`a.estado = ${filtro.estado}`}
+       and ${filtro.cursor === undefined ? sql`true` : sql`a.id < ${idDelCursor(filtro.cursor)}::bigint`}
+     order by a.id desc
+     limit ${limite + 1}`.execute(conexion);
+  const actas = rows.slice(0, limite).map((f) => aActa(f, usuario));
+  const ultima = actas.at(-1);
+  return { actas, siguiente: rows.length > limite && ultima ? aCursor([ultima.actaId]) : null };
+}
+
+async function actaVisible(conexion: Conexion, usuario: Usuario, id: string): Promise<FilaDelActa> {
+  const { rows } = await sql<FilaDelActa>`
+    select ${COLUMNAS} from red_ferroviaria.actas_de_tdp a
+     where a.id = ${id}::bigint and ${visibles(usuario)}`.execute(conexion);
+  if (!rows[0]) throw noEncontrado("Acta de Toma de Posesión", id);
+  return rows[0];
+}
+
+/** Un acta y, si está pendiente, lo que se va a congelar. */
+export async function actaDelUsuario(
+  deps: DependenciasDelActa,
+  usuario: Usuario,
+  id: string,
+): Promise<ActaDeTdP & { seCongela: LoQueSeCongela | null }> {
+  const fila = await actaVisible(deps.db, usuario, id);
+  const acta = aActa(fila, usuario);
+  if (fila.estado !== "pendiente") return { ...acta, seCongela: null };
+  const { linea, fecha } = fila;
+  const foto = await fotoDeLaRed(deps.db, datosDe(fila));
+  const { importaciones } = await importacionesDelUsuario(deps.db, usuario, { linea, limite: 500 });
+  const sinDato = await sinDatoParaRelevar(deps.db, usuario, { fecha, linea });
+  const { rows } = await sql<{ observadas: number; rechazadas: number }>`
+    select coalesce(sum((informe->'filas'->>'observadas')::int), 0)::int as observadas,
+           coalesce(sum((informe->'filas'->>'rechazadas')::int), 0)::int as rechazadas
+      from ${informesPorArchivo(linea)}`.execute(deps.db);
+  return {
+    ...acta,
+    seCongela: {
+      cantidades: foto.cantidades,
+      cambioLaRed: !esLaRegistrada(foto, fila),
+      filas: rows[0] ?? { observadas: 0, rechazadas: 0 },
+      importaciones,
+      sinDato: {
+        kmDeSuperestructura: sinDato.superestructura.find((s) => s.linea === linea)?.km ?? 0,
+        pasosANivel: sinDato.pasosANivel.length,
+        obrasDeArte: sinDato.obrasDeArte.length,
+      },
+      actaDeBienes: deps.actaDeBienes
+        ? contraBienes(datosDe(fila), await leerBienes(deps.db, deps, linea))
+        : "sin-conexion",
+    },
+  };
+}
+
+/** Cuánto vale el enlace al PDF del acta. */
+const SEGUNDOS_DEL_ENLACE = 300;
+
+/**
+ * Un enlace de vida corta al PDF del acta, para que lo mire quien la confirma. El PDF nombra a quienes firmaron: es solo
+ * para el concesionario con alcance sobre la línea entera, y cada enlace queda auditado antes de entregarlo (Ley 25.326):
+ * quién lo pidió y qué archivo, nunca la URL. Si la auditoría falla, no se entrega.
+ */
+export async function pdfDelActa(
+  deps: DependenciasDelActa,
+  usuario: Usuario,
+  id: string,
+): Promise<{ url: string; expiraEnSegundos: number }> {
+  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  const { id: actaId, clave, version } = await actaVisible(deps.db, usuario, id);
+  const almacen = almacenDeLasActas(deps);
+  const url = await almacen.urlFirmada({ clave, version, expiraEnSegundos: SEGUNDOS_DEL_ENLACE });
+  const urlVenceEn = new Date(ahoraDe(deps).getTime() + SEGUNDOS_DEL_ENLACE * 1000).toISOString();
+  await deps.db.transaction().execute((trx) =>
+    auditar<TablasDeEscritura>(trx, {
+      actor: contextoDe(usuario).actor,
+      accion: "pedir-enlace-al-pdf-del-acta-de-tdp",
+      recurso: recursoDelActa(actaId),
+      despues: { clave, version, urlVenceEn },
+    }),
+  );
+  return { url, expiraEnSegundos: SEGUNDOS_DEL_ENLACE };
+}

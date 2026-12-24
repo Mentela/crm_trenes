@@ -48,6 +48,7 @@ import {
   exigirTextosAdmitidos,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
+import { candadoDe } from "./inventarioDeInicio.ts";
 import type { TramoPublico } from "./lecturas.ts";
 import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { cambiarProgresivas } from "./progresivas.ts";
@@ -75,6 +76,9 @@ async function corregir<T, D extends Donde>(
     exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
     const motivo = exigirMotivo(entrada.motivo);
     exigirVigenciaHastaHoy(entrada.vigenteDesde, hoyEnArgentina(deps));
+    // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
+    // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
+    await candadoDe("inventario-de-inicio", donde.linea).execute(trx);
     return trabajo(trx, donde, motivo);
   });
 }
