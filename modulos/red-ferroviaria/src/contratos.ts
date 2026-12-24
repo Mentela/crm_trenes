@@ -1387,6 +1387,9 @@ export type ConsultaDeCercania = ConsultaDeUbicacion & {
   distanciaKm: number;
 };
 
+/** Cuántas ubicaciones recibe como mucho un pedido en lote del puerto: la página más grande de un listado. */
+export const MAXIMO_DE_UBICACIONES_POR_CONSULTA = 200;
+
 /**
  * Una estación (o apeadero, puerto o patio) del ramal cerca de la ubicación consultada (REQ-RED-012), con su km a la
  * fecha y su distancia sobre las progresivas. `tipo` es `null` si la estación está en la red sin sus atributos.
@@ -1559,6 +1562,18 @@ export interface ConsultasDeRed {
    * siempre lo trae. Rechaza una fecha, un km o una distancia inválidos (`ubicacion-invalida` o `km-invalido`).
    */
   pasosANivelCercanos?(conexion: Conexion, consulta: ConsultaDeCercania): Promise<SoloLectura<PasoANivelCercano[]>>;
+  /**
+   * Los pasos a nivel cercanos de varias ubicaciones, cada una con su ramal, km, fecha y distancia: una lista por
+   * ubicación, en el mismo orden, igual a la que da `pasosANivelCercanos` de a una, con una sola consulta a la base
+   * (REQ-RED-013; para los listados que hoy preguntan por fila). Una lista vacía da una lista vacía. Opcional en la
+   * interfaz por la misma razón que `estacionesCercanas`; la de `crearConsultasDeRed()` siempre lo trae. Si una
+   * ubicación es inválida se rechaza todo el pedido con su código (`ubicacion-invalida` o `km-invalido`) y su lugar en
+   * el campo del error (`ubicaciones/3/km`, desde 0); también con más de `MAXIMO_DE_UBICACIONES_POR_CONSULTA`.
+   */
+  pasosANivelCercanosDeVarias?(
+    conexion: Conexion,
+    ubicaciones: readonly ConsultaDeCercania[],
+  ): Promise<SoloLectura<PasoANivelCercano[][]>>;
   /**
    * Un paso a nivel por su id: su línea, ramal y km, y si regía en la fecha (REQ-RED-013 y REQ-RED-014; SUC lo usa
    * para validar el cruce antes de publicar el cierre), o `null` si no existe (también si el id no tiene forma de id).
