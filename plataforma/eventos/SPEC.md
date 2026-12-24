@@ -37,12 +37,22 @@ Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y
 
 | Marca | Qué pasa con el envío |
 | --- | --- |
-| No está | Se envía. Producción siempre tiene la suya (T1-385) |
+| No está | Se envía, salvo una entrega que estuvo retenida, que vuelve a quedar `retenida`. Producción siempre tiene la suya (T1-385) |
 | Una fila, `produccion` | Se envía |
-| `pruebas` | No se envía |
-| Existe y no se puede leer, está vacía, tiene más de una fila u otro valor | No se envía, y se avisa por `alFallar` una vez por motivo |
+| `pruebas` | No se envía: `no_realizada`, final |
+| Existe y no se puede leer, está vacía, tiene más de una fila u otro valor | No se envía: `retenida` hasta que la marca diga `produccion`. Se avisa por `alFallar` una vez por motivo |
 | La lectura falla por otra causa o pasa de 3 s, por ejemplo con la tabla bloqueada | No se envía. Cuenta como un intento con falla transitoria: se reintenta y, al agotar los intentos, queda `fallida` con ese motivo |
 
-- **Lo que no se envió** queda en `eventos.entregas` con `estado = 'no_realizada'` y el motivo en `ultimo_error`. Es final: no se reintenta y no sale aunque la marca cambie después. Volver a enviarlo no tiene herramienta.
+El motivo queda en `ultimo_error`. Ni `retenida` ni `no_realizada` suman un intento, y su trabajo de pg-boss termina sin error.
+
+| Estado en `eventos.entregas` | Qué significa | Cómo sigue |
+| --- | --- | --- |
+| `no_realizada` | La base es de pruebas | Final: no sale aunque la marca cambie después |
+| `retenida` | No se sabe de qué base es. No tiene trabajo en pg-boss | `reencolada` al leer `produccion`; `no_realizada` al leer `pruebas` |
+| `reencolada` | Estuvo retenida y tiene un trabajo nuevo | Como una `pendiente`, pero solo sale si se lee `produccion`; si no, vuelve a `retenida` |
+
 - **Se lee en cada envío**, no al arrancar: alcanza a las suscripciones que ya existían, a las entregas y reintentos ya encolados y a una marca puesta con el worker andando. Un pedido que ya había salido cuando aparece la marca no se puede frenar.
-- **Un cambio que habilita no alcanza.** Si el proceso leyó `pruebas`, no envía más hasta reiniciarlo, aunque la marca se borre o pase a `produccion`. Si leyó una marca dudosa, vuelve a enviar solo cuando lee `produccion`. Es memoria de cada proceso: después de reiniciar, una base sin la marca vuelve a enviar.
+- **Las retenidas salen solas.** `reencolarRetenidas`, que `iniciar` corre con el mismo período que el despacho, las encola por lotes y en el orden de los eventos cuando la marca dice `produccion`. El estado y el trabajo se confirman en la misma transacción, con `for update skip locked`: dos workers no encolan la misma y un corte no la pierde. Sin retenidas no lee la marca. Salen tarde y todas juntas.
+- **Los intentos** ya hechos se conservan en la fila, pero no cuentan para agotar la política: al reencolar arranca completa. El trabajo lleva en `intentosPrevios` los que había.
+- **Una retenida nunca sale con la marca ausente**, tampoco en un proceso nuevo: lo dice su estado, no la memoria del proceso. Si la marca de producción se borró, hay que volver a ponerla.
+- **Un cambio que habilita no alcanza.** Si el proceso leyó `pruebas`, no envía más hasta reiniciarlo, aunque la marca se borre o cambie: lo nuevo y las retenidas que encuentre quedan `no_realizada`. Si leyó una marca dudosa, vuelve a enviar solo cuando lee `produccion`. Es memoria de cada proceso: después de reiniciar, una base sin la marca vuelve a enviar lo que nunca se retuvo.

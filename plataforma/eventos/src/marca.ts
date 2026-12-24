@@ -48,37 +48,61 @@ async function leerMarca<Esquema>(db: Kysely<Esquema>): Promise<Lectura> {
 }
 
 /**
- * Devuelve la función que dice, antes de cada envío, por qué no se puede enviar, o `null` si se puede. Lee la marca cada
- * vez: puede aparecer o cambiar con el proceso andando. Recuerda lo que vio para no confiar en un cambio que habilita:
- * si vio `pruebas`, no se envía nada más hasta reiniciar; si vio una marca dudosa, hace falta leer `produccion`.
- * Lanza `MarcaSinRespuesta` si la base no contesta. `alDudar` recibe cada motivo dudoso una vez mientras no cambie: perder entregas por una marca mal puesta se tiene que ver.
+ * Qué hacer con un envío. `retener`: no se sabe de qué base es, y la entrega espera a que la marca diga `produccion`.
+ * `descartar`: la base es de pruebas y la entrega no sale nunca.
+ */
+export type Decision = { accion: "enviar" } | { accion: "retener" | "descartar"; motivo: string };
+
+/**
+ * Devuelve la función que decide cada envío. Lee la marca cada vez: puede aparecer o cambiar con el proceso andando.
+ * Recuerda lo que vio para no confiar en un cambio que habilita: si vio `pruebas`, no se envía nada más hasta reiniciar;
+ * si vio una marca dudosa, hace falta leer `produccion`. Con `exigeProduccion` (una entrega que estuvo retenida) la marca
+ * ausente tampoco alcanza, aunque el proceso sea nuevo. Lanza `MarcaSinRespuesta` si la base no contesta. `alDudar`
+ * recibe cada decisión dudosa una vez mientras no cambie el motivo: una marca mal puesta se tiene que ver.
  */
 export function crearControlDeEnvio<Esquema>(
   db: Kysely<Esquema>,
-  alDudar: (motivo: string) => void,
-): () => Promise<string | null> {
+  alDudar: (decision: Exclude<Decision, { accion: "enviar" }>) => void,
+): (exigeProduccion: boolean) => Promise<Decision> {
   let vista: "pruebas" | "dudosa" | undefined;
   let avisado: string | undefined;
 
-  const evaluar = (lectura: Lectura): Lectura => {
-    if (lectura.marca === "pruebas") vista = "pruebas";
-    else if (lectura.marca === "dudosa") vista ??= "dudosa";
-    else if (vista && lectura.marca === "ausente") return dudosa("la marca de la base desapareció");
-    else if (vista === "pruebas") return dudosa("la base estaba marcada entorno=pruebas y la marca cambió");
-    else vista = undefined;
-    return lectura;
+  const evaluar = (lectura: Lectura, exigeProduccion: boolean): Decision => {
+    if (lectura.marca === "pruebas") {
+      vista = "pruebas";
+      return { accion: "descartar", motivo: lectura.motivo };
+    }
+    if (vista === "pruebas") {
+      const cambio =
+        lectura.marca === "ausente"
+          ? "la marca de la base desapareció"
+          : `la marca cambió${lectura.marca === "dudosa" ? ` (${lectura.motivo})` : ""}`;
+      return { accion: "descartar", motivo: `la base estaba marcada entorno=pruebas y ${cambio}` };
+    }
+    if (lectura.marca === "dudosa") {
+      vista = "dudosa";
+      return { accion: "retener", motivo: lectura.motivo };
+    }
+    if (lectura.marca === "ausente") {
+      if (vista === "dudosa") return { accion: "retener", motivo: "la marca de la base desapareció" };
+      if (exigeProduccion) {
+        return { accion: "retener", motivo: "la marca de la base no está y hay entregas que estuvieron retenidas" };
+      }
+      return { accion: "enviar" };
+    }
+    vista = undefined;
+    avisado = undefined;
+    return { accion: "enviar" };
   };
 
-  return async () => {
-    const lectura = evaluar(await leerMarca(db));
-    if (!("motivo" in lectura)) {
-      avisado = undefined;
-      return null;
+  return async (exigeProduccion) => {
+    const lectura = await leerMarca(db);
+    const decision = evaluar(lectura, exigeProduccion);
+    // La base marcada como de pruebas es lo normal ahí: no se avisa.
+    if (decision.accion !== "enviar" && lectura.marca !== "pruebas" && decision.motivo !== avisado) {
+      avisado = decision.motivo;
+      alDudar(decision);
     }
-    if (lectura.marca === "dudosa" && lectura.motivo !== avisado) {
-      avisado = lectura.motivo;
-      alDudar(lectura.motivo);
-    }
-    return lectura.motivo;
+    return decision;
   };
 }

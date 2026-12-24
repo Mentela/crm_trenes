@@ -41,5 +41,11 @@ export type TablasDeEventos = {
   };
 };
 
-/** `no_realizada`: no se envió porque la base es de pruebas o su marca es dudosa (marca.ts). Es final. */
-export type EstadoDeEntrega = "pendiente" | "entregada" | "fallida" | "no_realizada";
+/**
+ * Los tres últimos los decide la marca de la base (marca.ts):
+ * - `retenida`: la marca es dudosa. Sin trabajo en pg-boss: espera a que diga `produccion`.
+ * - `reencolada`: estuvo retenida y tiene otra vez su trabajo. Es una pendiente que solo sale si la marca dice
+ *   `produccion`, también después de reiniciar.
+ * - `no_realizada`: la base es de pruebas. Es final.
+ */
+export type EstadoDeEntrega = "pendiente" | "entregada" | "fallida" | "retenida" | "reencolada" | "no_realizada";
