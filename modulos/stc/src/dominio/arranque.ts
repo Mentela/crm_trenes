@@ -1,7 +1,8 @@
-// ¿La configuración del STC permite arrancar en producción? (REQ-STC-002). Contrato 7.7.2: cada línea opera con el
+// ¿La configuración del STC permite operar cada línea en producción? (REQ-STC-002). Contrato 7.7.2: cada línea opera con el
 // sistema de BCyL con licencias vigentes o con un sistema alternativo con sus licencias; el simulador (REQ-STC-003)
 // es para construir, probar y capacitar. Anexo IV 5.5: 1.000 UP por día de atraso si falta para la TdP. El control
-// lo hace `apps/api` al arrancar (T1-84); acá solo está la regla, pura.
+// lo hace `apps/api` (T1-84): arranca igual y las rutas de operación de la línea que falla responden 503
+// `stc-no-habilitado` (ADR 0019); acá solo está la regla, pura.
 import { fechaCivilAR } from "@crm/plazos";
 import { LINEAS_DE_LA_CONCESION } from "./catalogos.ts";
 import type { DatosDeSistema, Instrumento } from "./sistemaConectado.ts";

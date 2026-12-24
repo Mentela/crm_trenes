@@ -17,7 +17,7 @@ describe("configuración del STC para arrancar en producción", () => {
     expect(evaluarArranque(TRES, ahora)).toEqual({ permite: true, problemas: [] });
   });
 
-  it("REQ-STC-002: una línea con el simulador impide arrancar y dice cuál", () => {
+  it("REQ-STC-002: una línea con el simulador no puede operar y dice cuál (ADR 0019: la API arranca y esa línea responde 503 stc-no-habilitado)", () => {
     const resultado = evaluarArranque(
       [vigente("belgrano"), vigente("san-martin"), vigente("urquiza", { tipo: "simulador", instrumento: null })],
       ahora,
@@ -28,7 +28,7 @@ describe("configuración del STC para arrancar en producción", () => {
     ]);
   });
 
-  it("REQ-STC-002: una licencia vencida impide arrancar (contrato 7.7.2: licencias vigentes)", () => {
+  it("REQ-STC-002: una línea con la licencia vencida no puede operar (contrato 7.7.2: licencias vigentes; ADR 0019: responde 503 stc-no-habilitado)", () => {
     const vencida = vigente("belgrano", {
       instrumento: { tipo: "licencia", referencia: "LIC-1", vigenteDesde: "2026-01-01", venceEl: "2027-05-31" },
     });
