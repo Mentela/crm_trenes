@@ -4,7 +4,7 @@ titulo: Web: prioridad alta: los avisos de STC y tráfico le llegan a una person
 etapa: 1
 modulo: apps/web
 estado: lista
-depende: [T1-389]
+depende: [T1-389, T1-396, T1-397]
 requisitos: [REQ-STC-002, REQ-TRA-002]
 requiere_humano: true
 ---
@@ -30,4 +30,5 @@ Los avisos de STC y de tráfico quedan guardados y auditados, pero nadie los ve:
 ## Notas
 
 - **Sensible, prioridad alta:** es el último paso para que un vencimiento de STC no pase inadvertido.
+- Depende de [T1-396](T1-396-api-prioridad-alta-pasa-la-toma-de-posesion-a-los-avisos-de-stc.md), para que una TdP postergada no deje avisos viejos sin resolver, y de [T1-397](T1-397-api-la-decision-y-los-avisos-de-trafico-siguen-disponibles-en-modo-degradado.md), para poder leer los avisos de tráfico de una línea degradada. Si el ADR 0023 se rechaza, se saca esa dependencia y la pantalla dice que esos avisos no se pueden leer.
 - Mandar los avisos por correo o por otro medio no entra acá: necesita decidir el medio y los destinatarios.
