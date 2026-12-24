@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CARGOS, CLAIM_CARGOS } from "./cargos.ts";
-import { ROLES } from "./permisos.ts";
-import { USUARIOS_CON_CARGO, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
-import { CLAIMS_DE_ALCANCE, usuarioDesdeClaims } from "./verificador.ts";
+import { CARGOS, type Cargo, CLAIM_CARGOS, ocupaCargo } from "./cargos.ts";
+import { puede, ROLES } from "./permisos.ts";
+import { USUARIOS_CON_CARGO, USUARIOS_CON_DATOS_RESERVADOS, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
+import { CLAIMS_DE_ALCANCE, rolesReservadosValidos, usuarioDesdeClaims } from "./verificador.ts";
 
 // El realm de desarrollo (keycloak/realm-crm.json) es lo que importa Keycloak en `docker compose`. Este test lo
 // contrasta con el código: mismos roles, mappers que emiten los claims que lee el verificador y usuarios de
@@ -113,5 +113,71 @@ describe("realm de desarrollo crm", () => {
       expect(delRealm, `falta el usuario ${nombre} en el realm`).toBeDefined();
       if (delRealm) expect(usuarioDesdeClaims(claimsDe(delRealm))).toEqual(esperado);
     }
+  });
+
+  // Desde acá, los usuarios que hacen falta para completar un expediente con firmas (T1-377).
+  const CONCESIONARIA = USUARIOS_DE_EJEMPLO.concesionario.empresa;
+  const usuarios = realm.users.map((u) => ({ username: u.username, usuario: usuarioDesdeClaims(claimsDe(u)) }));
+
+  /** Quién del concesionario firma por el cargo en la línea: lo ocupa, es de la empresa y su alcance la cubre. */
+  const quienesFirman = (cargo: Cargo, linea: string) =>
+    usuarios
+      .filter(
+        ({ usuario }) =>
+          usuario.roles.includes("concesionario") &&
+          ocupaCargo(usuario, cargo, { linea, ramal: "r1" }) &&
+          puede(usuario, "escribir", { tipo: "suceso", empresa: CONCESIONARIA, linea, ramal: "r1" }),
+      )
+      .map(({ username }) => username);
+
+  // SO-PE-001 V.1.6 a V.1.10, V.2.5, V.3.7 y V.5; SO-001 IV.4.5. Un usuario por cargo: una persona no firma dos.
+  it("en Belgrano hay un usuario distinto del concesionario para cada cargo que firma el expediente", () => {
+    expect({
+      jefe_via_y_obras: quienesFirman("jefe_via_y_obras", "belgrano"),
+      jefe_transporte: quienesFirman("jefe_transporte", "belgrano"),
+      jefe_mecanica: quienesFirman("jefe_mecanica", "belgrano"),
+      jefe_up: quienesFirman("jefe_up", "belgrano"),
+      referente_so: quienesFirman("referente_so", "belgrano"),
+      responsable_concesionario: quienesFirman("responsable_concesionario", "belgrano"),
+    }).toEqual({
+      jefe_via_y_obras: ["jefe-via-belgrano"],
+      jefe_transporte: ["jefe-transporte-belgrano"],
+      jefe_mecanica: ["jefe-mecanica-belgrano"],
+      jefe_up: ["jefe-up-belgrano"],
+      referente_so: ["referente-so-belgrano"],
+      responsable_concesionario: ["responsable-concesionario-belgrano"],
+    });
+  });
+
+  it("San Martín y Urquiza tienen su Jefe de Vía y Obras y su Jefe de UP, que no firman por Belgrano", () => {
+    for (const linea of ["san-martin", "urquiza"]) {
+      expect(quienesFirman("jefe_via_y_obras", linea), linea).toEqual(["jefe-via-san-martin-urquiza"]);
+      expect(quienesFirman("jefe_up", linea), linea).toEqual(["jefe-up-san-martin-urquiza"]);
+    }
+  });
+
+  it("ningún usuario con cargo tiene un rol reservado", () => {
+    const conCargo = realm.users.filter((u) => u.attributes.cargos?.length);
+    // Los mismos que declara el código: si el atributo cambia de nombre, el test no pasa por no mirar a nadie.
+    expect(conCargo.map((u) => u.username).sort()).toEqual(Object.keys(USUARIOS_CON_CARGO).sort());
+    for (const usuario of conCargo) {
+      expect(usuario.realmRoles, usuario.username).not.toContain("administracion");
+      expect(usuario.realmRoles, usuario.username).not.toContain("datos_reservados");
+    }
+  });
+
+  // Ley 25.326: la lectura de datos personales protegidos va en un usuario del concesionario aparte.
+  it("un solo usuario lee los datos reservados: es del concesionario, no ocupa cargos y el verificador lo admite", () => {
+    const lectores = usuarios.filter(({ usuario }) => usuario.roles.includes("datos_reservados"));
+    expect(Object.fromEntries(lectores.map((l) => [l.username, l.usuario]))).toEqual(USUARIOS_CON_DATOS_RESERVADOS);
+    for (const { usuario } of lectores) {
+      expect(rolesReservadosValidos(usuario, CONCESIONARIA)).toBe(true);
+      expect(usuario.cargos).toEqual([]);
+    }
+  });
+
+  it("ningún usuario repite el id ni el nombre de otro", () => {
+    expect(new Set(realm.users.map((u) => u.id)).size).toBe(realm.users.length);
+    expect(new Set(realm.users.map((u) => u.username)).size).toBe(realm.users.length);
   });
 });

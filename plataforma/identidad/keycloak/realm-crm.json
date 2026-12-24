@@ -256,6 +256,141 @@
       },
       "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
       "realmRoles": ["operador"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a07",
+      "username": "jefe-transporte-belgrano",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jefe de Transporte",
+      "lastName": "Belgrano",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["belgrano"],
+        "ramales": ["*"],
+        "cargos": ["jefe_transporte@belgrano"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a08",
+      "username": "jefe-mecanica-belgrano",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jefe de Mecánica",
+      "lastName": "Belgrano",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["belgrano"],
+        "ramales": ["*"],
+        "cargos": ["jefe_mecanica@belgrano"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a09",
+      "username": "jefe-up-belgrano",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jefe de UP",
+      "lastName": "Belgrano",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["belgrano"],
+        "ramales": ["*"],
+        "cargos": ["jefe_up@belgrano"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a10",
+      "username": "referente-so-belgrano",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Referente de Seguridad Operacional",
+      "lastName": "Belgrano",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["belgrano"],
+        "ramales": ["*"],
+        "cargos": ["referente_so@belgrano"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a11",
+      "username": "responsable-concesionario-belgrano",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Responsable del Concesionario",
+      "lastName": "Belgrano",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["belgrano"],
+        "ramales": ["*"],
+        "cargos": ["responsable_concesionario@belgrano"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a12",
+      "username": "jefe-via-san-martin-urquiza",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jefe de Vía y Obras",
+      "lastName": "San Martín y Urquiza",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["san-martin", "urquiza"],
+        "ramales": ["*"],
+        "cargos": ["jefe_via_y_obras@san-martin", "jefe_via_y_obras@urquiza"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a13",
+      "username": "jefe-up-san-martin-urquiza",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jefe de UP",
+      "lastName": "San Martín y Urquiza",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["concesionaria"],
+        "lineas": ["san-martin", "urquiza"],
+        "ramales": ["*"],
+        "cargos": ["jefe_up@san-martin", "jefe_up@urquiza"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario"]
+    },
+    {
+      "id": "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7a14",
+      "username": "lector-datos-reservados",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lector de",
+      "lastName": "Datos Reservados",
+      "attributes": {
+        "empresa": ["concesionaria"],
+        "empresas": ["*"],
+        "lineas": ["*"],
+        "ramales": ["*"]
+      },
+      "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
+      "realmRoles": ["concesionario", "datos_reservados"]
     }
   ]
 }
