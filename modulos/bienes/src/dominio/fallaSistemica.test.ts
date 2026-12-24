@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { esFallaSistemica, MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA as MINIMO } from "./fallaSistemica.ts";
+import {
+  esFallaSistemica,
+  MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA as MINIMO,
+  superaElMaximoPorLinea,
+} from "./fallaSistemica.ts";
 import { MAXIMO_DE_FOTOS_POR_PEDIDO } from "./observacion.ts";
 
 describe("la falla sistémica de una corrida de la conciliación de fotos (T1-393)", () => {
@@ -16,5 +20,10 @@ describe("la falla sistémica de una corrida de la conciliación de fotos (T1-39
     expect(esFallaSistemica({ sospechosas: MINIMO, respondidas: 2 * MINIMO - 1 })).toBe(true);
     // Justo la mitad no es la mayoría.
     expect(esFallaSistemica({ sospechosas: MINIMO, respondidas: 2 * MINIMO })).toBe(false);
+  });
+
+  it("REQ-BIE-005: de una línea se cierran a lo sumo las de un pedido por corrida, aunque no sean la mayoría", () => {
+    expect(superaElMaximoPorLinea(MAXIMO_DE_FOTOS_POR_PEDIDO)).toBe(false);
+    expect(superaElMaximoPorLinea(MAXIMO_DE_FOTOS_POR_PEDIDO + 1)).toBe(true);
   });
 });

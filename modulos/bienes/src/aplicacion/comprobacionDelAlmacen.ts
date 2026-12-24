@@ -9,7 +9,7 @@
 // Los errores de este archivo los guarda pg-boss (`pgboss.job.output`): llevan el motivo, el id de la foto y cuentas,
 // nunca el error crudo del almacén (su mensaje va al log).
 import type { ArchivoConsultado } from "@crm/archivos";
-import { esFallaSistemica } from "../dominio/fallaSistemica.ts";
+import { esFallaSistemica, superaElMaximoPorLinea } from "../dominio/fallaSistemica.ts";
 import { retencionSuficiente } from "../dominio/retencionDeLaFoto.ts";
 import type { Db } from "./comun.ts";
 import type {
@@ -87,7 +87,14 @@ export type CuentasDelTope = {
   respondidas: number;
   sinRespuesta: number;
 };
-export type CuentasDeLaLinea = CuentasDelTope & { empresaId: string; linea: string; superaElTope: boolean };
+export type CuentasDeLaLinea = CuentasDelTope & {
+  empresaId: string;
+  linea: string;
+  /** Las ausentes o sin retención son la mayoría, desde el mínimo: la corrida no toca ninguna foto de la línea. */
+  superaElTope: boolean;
+  /** Son más de las que se cierran por corrida: no se marca ninguna de esas, y las sanas se concilian. */
+  superaElMaximo: boolean;
+};
 
 /** Lo que se vio al mirar el lote, antes de escribir. */
 export type LoteMirado = {
@@ -95,6 +102,8 @@ export type LoteMirado = {
   sospechosas: ReadonlySet<string>;
   /** Las fotos de las líneas que superaron su tope: la corrida no las toca. */
   frenadas: ReadonlySet<string>;
+  /** Las sospechosas que no se marcan por ningún motivo: su línea superó el máximo, o el lote entero, el tope. */
+  protegidas: ReadonlySet<string>;
   /** Si el lote entero supera el tope: en ninguna línea se marca una ausente o sin retención. */
   loteEntero: boolean;
   cuentas: CuentasDelTope;
@@ -102,7 +111,7 @@ export type LoteMirado = {
 };
 
 export const superoAlgunTope = ({ loteEntero, lineas }: LoteMirado): boolean =>
-  loteEntero || lineas.some((l) => l.superaElTope);
+  loteEntero || lineas.some((l) => l.superaElTope || l.superaElMaximo);
 
 /**
  * Una línea, o el lote entero, superó el tope (`esFallaSistemica`). Se lanza al terminar la corrida, con las cuentas por
@@ -122,7 +131,9 @@ export class FallaSistemicaDelAlmacen extends AggregateError {
     readonly total: number,
     readonly resultado: ResultadoDeLaConciliacion,
   ) {
-    const superadas = lineas.filter((l) => l.superaElTope).map((l) => `${l.linea} de ${l.empresaId}`);
+    const superadas = lineas
+      .filter((l) => l.superaElTope || l.superaElMaximo)
+      .map((l) => `${l.linea} de ${l.empresaId}`);
     const donde = [...superadas, ...(loteEntero ? ["el lote entero"] : [])].join(", ");
     super(
       errores,
@@ -199,7 +210,8 @@ export async function comprobarElAlmacen({
  * Consulta las claves del lote sin escribir nada y sin ninguna fila ni candado tomados, y aplica el tope
  * (`esFallaSistemica`) dos veces: a cada línea de cada empresa, para que las perdidas de una no frenen a las demás
  * (contrato 6.3.5: una foto sana que espera puede encontrar cerrado el informe de su línea), y al lote entero, que
- * detecta un almacén equivocado aunque las perdidas estén repartidas. Lo superado va al log de error; el error lo lanza
+ * detecta un almacén equivocado aunque las perdidas estén repartidas. Además, de cada línea se cierran a lo sumo
+ * `MAXIMO_DE_PERDIDAS_POR_LINEA`: con más, aunque no sean la mayoría, no se marca ninguna. Lo superado va al log de error; el error lo lanza
  * la corrida al terminar. `null` si se abortó a mitad de camino (con el lote a medias no se sabe si la falla es
  * sistémica).
  *
@@ -219,7 +231,16 @@ export async function mirarElLote(
     const respuesta = await mirarUna(almacen, clave);
     const grupo = JSON.stringify([empresaId, linea]);
     const deLaLinea = porLinea.get(grupo) ?? {
-      cuentas: { empresaId, linea, ausentes: 0, sinRetencion: 0, respondidas: 0, sinRespuesta: 0, superaElTope: false },
+      cuentas: {
+        empresaId,
+        linea,
+        ausentes: 0,
+        sinRetencion: 0,
+        respondidas: 0,
+        sinRespuesta: 0,
+        superaElTope: false,
+        superaElMaximo: false,
+      },
       ids: [],
     };
     porLinea.set(grupo, deLaLinea);
@@ -232,27 +253,36 @@ export async function mirarElLote(
   }
   if (senal?.aborted) return null;
   const frenadas = new Set<string>();
+  const protegidas = new Set<string>();
   for (const { cuentas: deLaLinea, ids } of porLinea.values()) {
     deLaLinea.superaElTope = superaElTope(deLaLinea);
-    if (!deLaLinea.superaElTope) continue;
-    for (const id of ids) frenadas.add(id);
+    deLaLinea.superaElMaximo = superaElMaximoPorLinea(deLaLinea.ausentes + deLaLinea.sinRetencion);
+    if (!deLaLinea.superaElTope && !deLaLinea.superaElMaximo) continue;
+    for (const id of ids) {
+      if (deLaLinea.superaElTope) frenadas.add(id);
+      if (sospechosas.has(id)) protegidas.add(id);
+    }
+    const donde = `de la línea ${deLaLinea.linea} de ${deLaLinea.empresaId}`;
     alLogDeError(
       log,
       deLaLinea,
-      `La mayoría de las fotos de la línea ${deLaLinea.linea} de ${deLaLinea.empresaId} no está en el almacén o no tiene retención COMPLIANCE: no se marca ninguna de esa línea`,
+      deLaLinea.superaElTope
+        ? `La mayoría de las fotos ${donde} no está en el almacén o no tiene retención COMPLIANCE: no se marca ninguna de esa línea`
+        : `Demasiadas fotos ${donde} no están en el almacén o no tienen retención COMPLIANCE: no se marca fallida ninguna de esas, y las sanas se concilian`,
     );
   }
   const loteEntero = superaElTope(cuentas);
   const lineas = [...porLinea.values()].map((l) => l.cuentas);
-  // Si todas las sospechosas son de líneas ya frenadas, el tope del lote no cambia nada: alcanza con el error de cada una.
-  if (loteEntero && [...sospechosas].some((id) => !frenadas.has(id))) {
+  // Si todas las sospechosas ya están protegidas por su línea, el tope del lote no cambia nada: alcanza con esos errores.
+  if (loteEntero && protegidas.size < sospechosas.size) {
+    for (const id of sospechosas) protegidas.add(id);
     alLogDeError(
       log,
       { ...cuentas, lineas },
       "La mayoría de las fotos de la corrida no está en el almacén o no tiene retención COMPLIANCE: ninguna de esas se marca fallida, en ninguna línea",
     );
   }
-  return { sospechosas, frenadas, loteEntero, cuentas, lineas };
+  return { sospechosas, frenadas, protegidas, loteEntero, cuentas, lineas };
 }
 
 const superaElTope = ({ ausentes, sinRetencion, respondidas }: CuentasDelTope) =>

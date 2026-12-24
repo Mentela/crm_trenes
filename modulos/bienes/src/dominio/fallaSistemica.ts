@@ -20,3 +20,12 @@ export const MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA = MAXIMO_DE_FOTOS_POR
 export function esFallaSistemica({ sospechosas, respondidas }: { sospechosas: number; respondidas: number }): boolean {
   return sospechosas >= MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA && sospechosas * 2 > respondidas;
 }
+
+/**
+ * Cuántas fotos sospechosas de una línea se pueden cerrar en una corrida, sean o no la mayoría: las de un pedido entero.
+ * Con más, no se marca ninguna de esa línea: un almacén equivocado solo en parte (un prefijo o un bucket migrado a
+ * medias) puede tener bien la mayoría, y `fallida` no vuelve atrás. Una pérdida real así de grande la mira una persona.
+ */
+export const MAXIMO_DE_PERDIDAS_POR_LINEA = MAXIMO_DE_FOTOS_POR_PEDIDO;
+
+export const superaElMaximoPorLinea = (sospechosas: number): boolean => sospechosas > MAXIMO_DE_PERDIDAS_POR_LINEA;

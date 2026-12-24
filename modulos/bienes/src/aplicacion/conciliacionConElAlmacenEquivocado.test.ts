@@ -394,7 +394,7 @@ describe("el tope de falla sistémica (T1-393)", () => {
     const deBelgrano = { empresaId: "concesionaria", linea: "belgrano", ausentes: perdidas.length, sinRetencion: 0 };
     expect(cuentas).toEqual(
       expect.arrayContaining([
-        { ...deBelgrano, respondidas: perdidas.length + 1, sinRespuesta: 0, superaElTope: true },
+        { ...deBelgrano, respondidas: perdidas.length + 1, sinRespuesta: 0, superaElTope: true, superaElMaximo: true },
         ...[URQUIZA, BELGRANO_DE_OTRA_EMPRESA].map(({ empresaId, linea }) => ({
           empresaId,
           linea,
@@ -403,6 +403,7 @@ describe("el tope de falla sistémica (T1-393)", () => {
           respondidas: 1,
           sinRespuesta: 0,
           superaElTope: false,
+          superaElMaximo: false,
         })),
       ]),
     );
@@ -477,6 +478,42 @@ describe("el tope de falla sistémica (T1-393)", () => {
     expect((error as FallaSistemicaDelAlmacen).lineas.map((l) => l.superaElTope)).toEqual([false, false, false]);
     expect(await estados(perdidas)).toEqual(perdidas.map(() => "pendiente"));
     expect(await estados(sanas)).toEqual(["guardada", "guardada", "guardada"]);
+  });
+
+  it("REQ-BIE-005: una línea con más perdidas que las de un pedido, aunque no sean la mayoría, no marca ninguna, guarda las sanas y la corrida termina con error", async () => {
+    await cargarUna("real", "guardada");
+    const letras = Array.from({ length: 12 }, (_, i) => `perdida-${i}`);
+    const perdidas = [
+      ...(await cargar("caida", ...letras.slice(0, MAXIMO_DE_FOTOS_POR_PEDIDO))),
+      ...(await cargar("caida", ...letras.slice(MAXIMO_DE_FOTOS_POR_PEDIDO))),
+    ];
+    const perdidaDeUrquiza = await cargarUna("caida", "perdida-urquiza", URQUIZA);
+    // 100 respondidas en la línea: las 12 perdidas y 88 sanas, que carga otro usuario por el límite de cargas por hora.
+    const sanas: { id: string }[] = [];
+    for (let i = 0; i < 88; i++)
+      sanas.push(await cargarUna("cortada", `sana-${i}`, { ...BELGRANO, usuario: "colega" }));
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    expect(error).toMatchObject({ loteEntero: false, ausentes: 13, respondidas: 101 });
+    expect((error as FallaSistemicaDelAlmacen).resultado.fallidas).toEqual([perdidaDeUrquiza.id]);
+    expect((error as FallaSistemicaDelAlmacen).resultado.guardadas).toHaveLength(sanas.length);
+    expect((error as FallaSistemicaDelAlmacen).resultado.pendientes).toHaveLength(perdidas.length);
+    expect((error as Error).message).toContain("Superó el tope: belgrano de concesionaria");
+    expect((error as FallaSistemicaDelAlmacen).lineas).toContainEqual({
+      empresaId: "concesionaria",
+      linea: "belgrano",
+      ausentes: 12,
+      sinRetencion: 0,
+      respondidas: 100,
+      sinRespuesta: 0,
+      superaElTope: false,
+      superaElMaximo: true,
+    });
+    expect(new Set(await estados(perdidas))).toEqual(new Set(["pendiente"]));
+    expect(new Set(await estados(sanas))).toEqual(new Set(["guardada"]));
+    // Otra línea, con una sola perdida, la cierra.
+    expect(await estados([perdidaDeUrquiza])).toEqual(["fallida"]);
+    expect(log.error).toHaveLength(1);
   });
 
   it("REQ-BIE-005: el error del tope lleva también los errores no transitorios de las fotos de las otras líneas, sin el mensaje original", async () => {

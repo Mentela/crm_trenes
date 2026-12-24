@@ -397,8 +397,8 @@ async function marcarFallida(trx: Trx, foto: Pendiente, detalle: Record<string, 
 
 /**
  * `fallida` con su auditoría, o `pendiente` si el almacén no se pudo comprobar con ninguna foto guardada (T1-393: el
- * aviso con la cantidad ya fue al log al empezar la corrida). Con el tope del lote entero superado tampoco se marca una
- * sospechosa, por ningún motivo: una sin retención puede tener además otra huella. El error ya fue al log.
+ * aviso con la cantidad ya fue al log al empezar la corrida). Tampoco se marca una `protegida` (su línea superó el máximo
+ * o el lote entero, el tope), por ningún motivo: una sin retención puede tener además otra huella. El error ya fue al log.
  */
 async function darPorFallida(
   trx: Trx,
@@ -406,8 +406,7 @@ async function darPorFallida(
   foto: Pendiente,
   detalle: Record<string, unknown>,
 ): Promise<"fallida" | "pendiente"> {
-  const { sospechosas, loteEntero } = corrida.mirado;
-  if (!corrida.almacenComprobado || (loteEntero && sospechosas.has(foto.id))) return "pendiente";
+  if (!corrida.almacenComprobado || corrida.mirado.protegidas.has(foto.id)) return "pendiente";
   await marcarFallida(trx, foto, detalle);
   return "fallida";
 }
