@@ -195,7 +195,9 @@ export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa
       config: { permiso: leer },
       schema: {
         summary: "Un enlace de vida corta al PDF del acta firmada (REQ-RED-022)",
-        description: "Solo el concesionario con alcance sobre la línea entera: el PDF nombra a quienes firmaron.",
+        description:
+          "Solo el concesionario con alcance sobre la línea entera: el PDF nombra a quienes firmaron. Cada pedido queda " +
+          "en la auditoría, con quién lo hizo.",
         tags,
         params,
         response: {

@@ -50,6 +50,9 @@ El Acta de TdP congela la red de la línea y cierra su carga inicial ([T1-379](T
   - Un PDF que se subió y quedó sin acta (falló la base después) no se borra ni se concilia solo: se encuentra en la auditoría por `subir-pdf-del-acta-de-tdp`.
   - No hay pantalla: son solo rutas.
   - REQ-RED-022 ya estaba en `hecho` y no se tocó; por HTTP no se cumple entero hasta la tarea de arriba.
+- **Correcciones de la revisión de la PR #456 (2026-12-24):**
+  - Si el worker daba de baja un paso a nivel entre las dos lecturas de la confirmación, la base rechazaba congelar y salía un 500. Ahora la huella se compara antes de insertar y responde 409 `red-cambiada`; no se congela nada y el acta sigue pendiente. El trigger no cambió.
+  - Pedir el enlace al PDF del acta queda en la auditoría (quién, qué archivo y hasta cuándo vale; nunca el enlace). Si no se puede auditar, no se entrega. Mirar el acta o el listado, que no traen nombres, no se audita.
 - **Tests existentes que cambiaron:** ver «Para la revisión final».
 - **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio.
 
@@ -57,7 +60,7 @@ El Acta de TdP congela la red de la línea y cierra su carga inicial ([T1-379](T
 
 - **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
 - **Prioridad:** alta
-- **Qué cambió:** el Acta de Toma de Posesión de una línea se registra con su fecha, su referencia y el PDF firmado, y queda pendiente hasta que la confirma otra persona del concesionario. Al confirmarla se congela la red de la línea y se cierra su carga inicial. Hoy la confirmación responde 503 en la aplicación, porque falta conectar la lectura del acta de bienes, y el PDF no puede pasar de unos 750 KB.
+- **Qué cambió:** el Acta de Toma de Posesión de una línea se registra con su fecha, su referencia y el PDF firmado, y queda pendiente hasta que la confirma otra persona del concesionario. Al confirmarla se congela la red de la línea y se cierra su carga inicial. Cada vez que alguien del concesionario pide el enlace al PDF firmado, que nombra a quienes firmaron, queda registrado quién fue. Hoy la confirmación responde 503 en la aplicación, porque falta conectar la lectura del acta de bienes, y el PDF no puede pasar de unos 750 KB.
   Tests existentes que cambiaron: en `modulos/red-ferroviaria/src/http/cargaInicial.test.ts`, el test del OpenAPI exigía la lista exacta de rutas que escriben y siete respuestas en cada una; ahora exige la misma lista más las tres rutas del acta, y en el registro y la confirmación, además, las respuestas del PDF y del almacén, sin mirar el orden. En `modulos/red-ferroviaria/src/http/rutas.test.ts`, la lista exacta de rutas de lectura pasa de once a catorce.
   En `modulos/red-ferroviaria/src/db/inventarioDeInicio.test.ts` y `modulos/red-ferroviaria/src/db/conformidades.test.ts` no cambió ningún assert: los inventarios de ejemplo los inserta el dueño de la base y no la aplicación, que ya no puede congelar sin un acta pendiente.
 - **Por qué es sensible:** congela la línea de base de los dos primeros años, contra la que se mide si algo empeoró, y no tiene vuelta atrás (contrato 5.4.2, 6.1.4 a 6.1.6 y 9.6.7).

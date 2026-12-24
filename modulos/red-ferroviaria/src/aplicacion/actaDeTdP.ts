@@ -332,14 +332,19 @@ export async function confirmarActa(deps: DependenciasDelActa, usuario: Usuario,
     const datos = datosDe(acta);
     exigirLaDeBienes(datos, await leerBienes(trx, deps, acta.linea));
     if (!esLaRegistrada(await fotoDeLaRed(trx, datos), acta)) throw redCambiada(acta.linea);
+    // El worker da de baja un paso a nivel sin este candado: si entra entre esta lectura y la que se congela, la huella
+    // esperada tampoco lo deja congelar.
     const inventario = await registrarActaDeTdP(
       trx,
-      { linea: acta.linea, fechaDeTdP: acta.fecha, acta: acta.referencia },
+      {
+        linea: acta.linea,
+        fechaDeTdP: acta.fecha,
+        acta: acta.referencia,
+        huellaEsperada: acta.huella_del_inventario,
+      },
       contexto,
       deps.reloj ?? relojDelSistema,
     );
-    // El worker da de baja un paso a nivel sin este candado: si entró entre las dos lecturas, tampoco se congela.
-    if (inventario.huella !== acta.huella_del_inventario) throw redCambiada(acta.linea);
     return responder(deps, trx, usuario, acta, { estado: "confirmada", inventarioId: inventario.inventarioId });
   });
 }
@@ -482,7 +487,8 @@ const SEGUNDOS_DEL_ENLACE = 300;
 
 /**
  * Un enlace de vida corta al PDF del acta, para que lo mire quien la confirma. El PDF nombra a quienes firmaron: es solo
- * para el concesionario con alcance sobre la línea entera.
+ * para el concesionario con alcance sobre la línea entera, y cada enlace queda auditado antes de entregarlo (Ley 25.326):
+ * quién lo pidió y qué archivo, nunca la URL. Si la auditoría falla, no se entrega.
  */
 export async function pdfDelActa(
   deps: DependenciasDelActa,
@@ -490,8 +496,17 @@ export async function pdfDelActa(
   id: string,
 ): Promise<{ url: string; expiraEnSegundos: number }> {
   exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
-  const { clave, version } = await actaVisible(deps.db, usuario, id);
+  const { id: actaId, clave, version } = await actaVisible(deps.db, usuario, id);
   const almacen = almacenDeLasActas(deps);
   const url = await almacen.urlFirmada({ clave, version, expiraEnSegundos: SEGUNDOS_DEL_ENLACE });
+  const urlVenceEn = new Date(ahoraDe(deps).getTime() + SEGUNDOS_DEL_ENLACE * 1000).toISOString();
+  await deps.db.transaction().execute((trx) =>
+    auditar<TablasDeEscritura>(trx, {
+      actor: contextoDe(usuario).actor,
+      accion: "pedir-enlace-al-pdf-del-acta-de-tdp",
+      recurso: recursoDelActa(actaId),
+      despues: { clave, version, urlVenceEn },
+    }),
+  );
   return { url, expiraEnSegundos: SEGUNDOS_DEL_ENLACE };
 }

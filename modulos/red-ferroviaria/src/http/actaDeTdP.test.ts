@@ -5,8 +5,10 @@ import { type Almacen, type AlmacenS3, configuracionDesdeEntorno, crearAlmacen, 
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
+import type { KyselyPlugin } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { confirmarActa, type DependenciasDelActa } from "../aplicacion/actaDeTdP.ts";
+import { darDeBajaPasoANivel } from "../aplicacion/bajaDePasoANivel.ts";
 import { candadoDe, inventarioDeInicio, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
 import { pasosANivelALaFecha } from "../aplicacion/pasosANivel.ts";
 import type { LeerActaDeBienes } from "../contratos.ts";
@@ -334,6 +336,38 @@ describe("responder el acta", () => {
     await descartar(e, actaId);
   });
 
+  it("REQ-RED-022: cada enlace al PDF queda auditado, sin el enlace; sin auditoría no se entrega", async () => {
+    const { actaId } = await registrar(e, "urquiza");
+    const suPdf = subidas.at(-1) as { clave: string; version: string };
+    const recurso = `red-ferroviaria.acta-de-tdp/${actaId}`;
+    const pedirPdf = (quien: Usuario) => e.pedir("GET", quien, `${ACTAS}/${actaId}/pdf`);
+    const r = await pedirPdf(otroConcesionario);
+    expect(r.statusCode, r.body).toBe(200);
+    const [, delPdf, ...resto] = await e.auditoriaDe(recurso);
+    expect(resto).toEqual([]);
+    // Ley 25.326: queda quién lo pidió y qué archivo, no el enlace ni lo que figura en el PDF.
+    expect(delPdf).toEqual({
+      actor: "usuario:u-otro",
+      accion: "pedir-enlace-al-pdf-del-acta-de-tdp",
+      antes: null,
+      despues: { clave: suPdf.clave, version: suPdf.version, urlVenceEn: `${HOY}T15:05:00.000Z` },
+    });
+
+    const antes = await e.asentados();
+    expect((await pedirPdf(cnrt)).statusCode).toBe(403);
+    expect((await pedirPdf(USUARIOS.soloU2)).statusCode).toBe(404);
+    await e.base.pool.query("revoke insert on auditoria.registro from crm_app");
+    try {
+      const sinAuditar = await pedirPdf(otroConcesionario);
+      expect(sinAuditar.statusCode).toBe(500);
+      expect(sinAuditar.body).not.toContain("X-Amz-Signature");
+    } finally {
+      await e.base.pool.query("grant insert on auditoria.registro to crm_app");
+    }
+    expect(await e.asentados()).toEqual(antes);
+    await descartar(e, actaId);
+  });
+
   it("REQ-RED-022: con el PDF perdido o reemplazado en el almacén responde 409, y caído, 502: no congela nada", async () => {
     const { actaId } = await registrar(e, "urquiza");
     const suPdf = subidas.at(-1) as { clave: string; version: string };
@@ -504,6 +538,38 @@ describe("si cambió la red desde el registro", () => {
       await descartar(e, actaId);
     }
     expect(await congelada(e, "urquiza")).toBe(false);
+  });
+
+  it("REQ-RED-022: un paso a nivel dado de baja entre las dos lecturas de la confirmación responde 409 y no congela nada", async () => {
+    const { actaId } = await registrar(e, "urquiza");
+    const [paso] = await pasosANivelALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" });
+    // El worker da de baja un paso sin el candado de la línea: acá, justo después de que la confirmación los leyó.
+    let bajas = 0;
+    const bajaTrasLaPrimeraLectura: KyselyPlugin = {
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        if (bajas === 0 && result.rows.some((fila) => "proteccion" in fila && fila.id === paso?.pasoANivelId)) {
+          bajas++;
+          await darDeBajaPasoANivel(
+            e.base.db,
+            { pasoANivelId: paso?.pasoANivelId as string, vigenteDesde: HOY, fundamento: "Cierre del paso" },
+            { actor: "sistema:worker" },
+            reloj,
+          );
+        }
+        return result;
+      },
+    };
+    const db = crearDb(e.base.poolApp).withPlugin(bajaTrasLaPrimeraLectura) as unknown as DependenciasDelActa["db"];
+    const deps = { db, empresaConcesionaria: "concesionaria", reloj, almacen, actaDeBienes };
+    await expect(confirmarActa(deps, otroConcesionario, actaId)).rejects.toMatchObject({
+      estado: 409,
+      codigo: "red-cambiada",
+    });
+    expect(bajas).toBe(1);
+    expect(await congelada(e, "urquiza")).toBe(false);
+    expect(await e.leer(`${ACTAS}/${actaId}`)).toMatchObject({ estado: "pendiente", inventarioId: null });
+    await descartar(e, actaId);
   });
 
   it("REQ-RED-022: lo que cambia en otra línea, o rige desde después del acta, no frena la confirmación", async () => {
