@@ -2,10 +2,11 @@
 // implementación de cada puerto de consulta (por ahora `crearConsultasDeRed()` de red ferroviaria), una sola vez, y se
 // la pasa con la concesión a las fábricas de registro.ts. La red recibe de la concesión la toma de posesión (para la
 // clase meta, técnico 26.2.6) y la empresa concesionaria (responsable por defecto de cada km), igual que en la API.
-// También arma el almacén de exportaciones de @crm/archivos (T1-125) para el trabajo `exportacion.completa` (T1-126).
+// También arma, una sola vez, el almacén de evidencias de @crm/archivos (T1-207), que el worker solo consulta y lee, y el
+// de exportaciones (T1-125) para el trabajo `exportacion.completa` (T1-126).
 // Devuelve los suscriptores, las tareas y los trabajos de todos los módulos, listos para `crearWorker`, y no deja
 // arrancar si un nombre se repite o no es del módulo que lo registra.
-import { crearAlmacenDeExportaciones } from "@crm/archivos";
+import { type Almacen, crearAlmacen, crearAlmacenDeExportaciones } from "@crm/archivos";
 import type { Suscriptor } from "@crm/eventos";
 import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import type { ConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
@@ -38,6 +39,8 @@ export type OpcionesDeComposicion = {
   configuracion: ConfiguracionDeLosModulos;
   /** La del trabajo `exportacion.completa`; sin ella (`null`, solo fuera de producción) el trabajo no se registra. */
   exportacion?: ConfiguracionDeExportacion | null;
+  /** El almacén de evidencias: por omisión, el de la configuración. Los tests pasan uno de prueba. */
+  almacen?: Almacen;
   /** Los módulos a componer: por omisión, los de registro.ts. */
   modulos?: readonly ModuloDelWorker[];
 };
@@ -70,6 +73,7 @@ function exigirDelModulo(modulo: string, que: "La tarea" | "El suscriptor" | "El
 export function componerModulos({
   configuracion,
   exportacion,
+  almacen = crearAlmacen(configuracion.archivos),
   modulos = registrados,
 }: OpcionesDeComposicion): ModulosCompuestos {
   const puertos: Puertos = {
@@ -78,6 +82,7 @@ export function componerModulos({
       tomaDePosesion: fechaCivilDeLaTomaDePosesion(configuracion.concesion.tomaDePosesion),
       empresaConcesionaria: configuracion.concesion.empresa,
     }),
+    almacen,
     exportacion: dependenciasDeExportacion(exportacion),
   };
   const suscriptores: Suscriptor[] = [];

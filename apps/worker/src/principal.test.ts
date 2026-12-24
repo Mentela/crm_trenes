@@ -108,6 +108,20 @@ describe("proceso del worker", () => {
     expect(salida.stderr).toContain("CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción");
   }, 30_000);
 
+  it("REQ-BIE-005: en producción, sin el almacén de archivos, el worker no arranca y nombra la variable que falta", async () => {
+    const { ARCHIVOS_S3_BUCKET: _, ...sinBucket } = EXPORTACION_DE_PRODUCCION;
+    const { proceso, salida } = lanzar({
+      ...CONCESION_DE_PRODUCCION,
+      ...sinBucket,
+      DATABASE_URL_WORKER: "postgres://crm_worker:clave@localhost:5432/crm",
+      NODE_ENV: "production",
+    });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr).toContain("  - ARCHIVOS_S3_BUCKET: obligatoria en producción\n");
+    expect(salida.stderr).not.toContain("DATABASE_URL");
+  }, 30_000);
+
   it("REQ-PLA-004: en producción, sin DATABASE_URL_WORKER, no arranca con la de crm_app y la nombra sin mostrarla", async () => {
     const { proceso, salida } = lanzar({
       ...CONCESION_DE_PRODUCCION,

@@ -6,7 +6,12 @@
 // Un módulo se registra una vez.
 import { suscriptores as suscriptoresDeAcceso, tareas as tareasDeAcceso } from "@crm/acceso/worker";
 import { crearSuscriptoresDeAmbiente, crearTareasDeAmbiente, tareas as tareasDeAmbiente } from "@crm/ambiente/worker";
-import { crearTareasDeBienes, suscriptores as suscriptoresDeBienes } from "@crm/bienes/worker";
+import type { Almacen } from "@crm/archivos";
+import {
+  crearTareaDeConciliarFotos,
+  crearTareasDeBienes,
+  suscriptores as suscriptoresDeBienes,
+} from "@crm/bienes/worker";
 import type { Suscriptor } from "@crm/eventos";
 import { suscriptores as suscriptoresDeExportacion, tareas as tareasDeExportacion } from "@crm/exportacion/worker";
 import { suscriptores as suscriptoresDePeaje, tareas as tareasDePeaje } from "@crm/peaje/worker";
@@ -40,6 +45,11 @@ export type Puertos = {
   concesion: ConcesionDelWorker;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
+  /**
+   * El almacén de evidencias (ADR 0002), el mismo bucket que usa la API. El worker lo usa solo para consultar y leer lo
+   * que la API subió (conciliar las cargas que quedaron pendientes): nunca sube ni borra.
+   */
+  almacen: Almacen;
   /**
    * Lo que necesita el trabajo `exportacion.completa` (ADR 0015): la credencial de `crm_exportacion` y el almacén de
    * exportaciones. `null` fuera de producción si falta su configuración: el trabajo no se registra.
@@ -90,7 +100,12 @@ export const modulos: readonly ModuloDelWorker[] = [
     suscriptores: () => suscriptoresDeBienes,
     // `crearTareasDeBienes` ya incluye las `tareas` del módulo. Contrato 5.2.1 inc. 1 y PBCG 3.2.2.2: el informe
     // conjunto vence a los 120 días de la firma del contrato y avisa 30 días antes (REQ-BIE-003; T1-208).
-    tareas: ({ concesion }) => crearTareasDeBienes({ firmaDelContrato: concesion.firmaDelContrato }),
+    tareas: ({ concesion, almacen }) => [
+      ...crearTareasDeBienes({ firmaDelContrato: concesion.firmaDelContrato }),
+      // Contrato 6.3.5: cada hora cierra las fotos de observaciones cuya subida se cortó (REQ-BIE-005; T1-207). Sin
+      // reintentos: si alguna foto falla, la corrida termina `failed` y el reintento es la de la hora siguiente.
+      { ...crearTareaDeConciliarFotos({ almacen }), reintentos: 0 },
+    ],
   },
   {
     nombre: "ambiente",

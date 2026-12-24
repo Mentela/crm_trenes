@@ -14,7 +14,7 @@ import { PgBoss } from "pg-boss";
 import type { Configuracion } from "./configuracion.ts";
 import { comoPgBossDesactualizado, prepararEsquema } from "./esquema.ts";
 import type { Log } from "./log.ts";
-import { registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
+import { opcionesDeEnvioDe, registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
 import {
   encolarTrabajo,
   registrarTrabajos,
@@ -69,7 +69,7 @@ export function crearWorker({
 }: OpcionesDeWorker): Worker {
   validarTareas(tareas);
   validarTrabajos(trabajos, tareas);
-  const porNombre = new Set(tareas.map((t) => t.nombre));
+  const porNombre = new Map(tareas.map((t) => [t.nombre, t]));
   const trabajosPorNombre = new Map(trabajos.map((t) => [t.nombre, t]));
   const deLosTrabajos = suscriptoresDeTrabajos(trabajos, () => {
     if (!boss) throw new Error("El worker no está iniciado");
@@ -143,9 +143,10 @@ export function crearWorker({
   }
 
   async function ejecutarAhora(nombre: string): Promise<string> {
-    if (!porNombre.has(nombre)) throw new Error(`La tarea ${nombre} no está registrada en este worker`);
+    const tarea = porNombre.get(nombre);
+    if (!tarea) throw new Error(`La tarea ${nombre} no está registrada en este worker`);
     if (!boss || deteniendo) throw new Error("El worker no está iniciado");
-    const id = await boss.send(nombre, null);
+    const id = await boss.send(nombre, null, opcionesDeEnvioDe(tarea));
     if (!id) throw new Error(`pg-boss no encoló la tarea ${nombre}`);
     return id;
   }
@@ -168,7 +169,8 @@ export function crearWorker({
       log.warn("el despachador no terminó a tiempo: pg-boss devuelve sus trabajos a la cola");
     }
     // 2. pg-boss deja de tomar trabajos y espera las tareas en curso; lo que no termine a tiempo vuelve a la
-    //    cola para otro worker (por eso todo handler es idempotente).
+    //    cola para otro worker (por eso todo handler es idempotente). Una tarea sin reintentos queda fallida, y la
+    //    retoma la corrida siguiente de su cron.
     await boss?.stop({ graceful: true, timeout: restante(), close: true });
     await pool?.end();
   }

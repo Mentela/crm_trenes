@@ -1,7 +1,10 @@
 // Configuración que el worker inyecta a los módulos desde su punto de composición (composicion.ts), solo del entorno
-// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos, bienes y ambiente. Son las mismas variables
-// que lee la API (`apps/api/src/configuracionDeLosModulos.ts`); el worker no usa el almacén de evidencias. Va aparte de
+// (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos, bienes y ambiente, y el almacén de
+// evidencias que concilian las tareas (`@crm/archivos`, T1-207). Son las mismas variables que lee la API
+// (`apps/api/src/configuracionDeLosModulos.ts`), y las ARCHIVOS_* tienen que valer lo mismo en las dos: con otro bucket o
+// con más ARCHIVOS_RETENCION_DIAS que la API, la conciliación daría por fallida una foto que sí se subió. Va aparte de
 // configuracion.ts porque es de los módulos, no del proceso; principal.ts nombra juntos los problemas de las dos.
+import { type ConfiguracionArchivos, configuracionDesdeEntorno } from "@crm/archivos";
 import { ErrorDeConfiguracion } from "./configuracion.ts";
 
 /** Datos de la concesión que usan las tareas y los suscriptores de los módulos. */
@@ -21,13 +24,24 @@ export type ConcesionDelWorker = {
   firmaDelContrato: string;
 };
 
-export type ConfiguracionDeLosModulos = { concesion: ConcesionDelWorker };
+export type ConfiguracionDeLosModulos = {
+  concesion: ConcesionDelWorker;
+  /** El almacén de evidencias, el mismo que usa la API. Obligatorio en producción. */
+  archivos: ConfiguracionArchivos;
+};
 
 /** Valores de desarrollo, nunca de producción: la concesión de ejemplo que usan los tests de los módulos. */
 const CONCESION_DE_DESARROLLO = {
   CONCESION_EMPRESA: "concesionaria",
   CONCESION_TOMA_DE_POSESION: "2027-03-01T00:00:00-03:00",
   CONCESION_FIN: "2077-02-28",
+};
+
+/** El MinIO de `pnpm infra --profile archivos` (docker-compose.yml), como en la API; nunca en producción. */
+const ARCHIVOS_DE_DESARROLLO = { ARCHIVOS_S3_ENDPOINT: "http://localhost:9000", ARCHIVOS_S3_BUCKET: "crm-evidencias" };
+const CREDENCIALES_DE_DESARROLLO = {
+  ARCHIVOS_S3_ACCESS_KEY_ID: "crm",
+  ARCHIVOS_S3_SECRET_ACCESS_KEY: "crm-desarrollo",
 };
 
 /**
@@ -46,6 +60,7 @@ const OBLIGATORIAS_EN_PRODUCCION = [
   "CONCESION_TOMA_DE_POSESION",
   "CONCESION_FIN",
   "CONCESION_FIRMA_DEL_CONTRATO",
+  "ARCHIVOS_S3_BUCKET",
 ] as const;
 
 const INSTANTE_CON_ZONA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -67,6 +82,28 @@ const vacia = (valor: string | undefined) => valor === undefined || valor === ""
 function diasAntes(fecha: string, dias: number): string {
   const [anio, mes, dia] = fecha.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(anio, mes - 1, dia - dias)).toISOString().slice(0, 10);
+}
+
+/** El almacén de evidencias, con la misma regla que la API. Los mensajes nombran la variable, nunca su valor. */
+function leerArchivos(
+  entorno: Record<string, string | undefined>,
+  produccion: boolean,
+  problemas: string[],
+): ConfiguracionArchivos | undefined {
+  // En producción, la falta del bucket ya la nombró OBLIGATORIAS_EN_PRODUCCION.
+  if (produccion && vacia(entorno.ARCHIVOS_S3_BUCKET)) return undefined;
+  const sinCredenciales = vacia(entorno.ARCHIVOS_S3_ACCESS_KEY_ID) && vacia(entorno.ARCHIVOS_S3_SECRET_ACCESS_KEY);
+  const defectos = {
+    ...(produccion ? {} : ARCHIVOS_DE_DESARROLLO),
+    ...(produccion || !sinCredenciales ? {} : CREDENCIALES_DE_DESARROLLO),
+  };
+  const faltantes = Object.fromEntries(Object.entries(defectos).filter(([variable]) => vacia(entorno[variable])));
+  try {
+    return configuracionDesdeEntorno({ ...entorno, ...faltantes });
+  } catch (error) {
+    problemas.push(error instanceof Error ? error.message : String(error));
+    return undefined;
+  }
 }
 
 export function leerConfiguracionDeLosModulos(entorno: Record<string, string | undefined>): ConfiguracionDeLosModulos {
@@ -123,10 +160,13 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
     problemas.push("CONCESION_LINEAS: códigos de línea separados por coma (belgrano,san-martin,urquiza)");
   }
 
-  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !firmaDelContrato) {
+  const archivos = leerArchivos(entorno, produccion, problemas);
+
+  if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !firmaDelContrato || !archivos) {
     throw new ErrorDeConfiguracion(problemas);
   }
   return {
     concesion: { empresa, tomaDePosesion, finDeConcesion, lineas: [...new Set(lineas)], firmaDelContrato },
+    archivos,
   };
 }

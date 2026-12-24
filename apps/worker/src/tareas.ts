@@ -5,9 +5,11 @@
 //    ocurrencia encolan un solo trabajo.
 //  - Cada tarea es una cola con política `singleton`: nunca dos ejecuciones a la vez, aunque una tarea dure más
 //    que su intervalo o se encole a mano con `ejecutarAhora`.
-// Como todo handler, una tarea es idempotente: pg-boss la reintenta si falla.
+// Como todo handler, una tarea es idempotente: pg-boss la reintenta si falla, dos veces enseguida (su valor por
+// omisión) o las que diga `reintentos`. Con 0, la que falla queda `failed` y el próximo intento es la corrida siguiente
+// del cron: un trabajo fallido no ocupa la cola `singleton`.
 import type { Kysely } from "@crm/db";
-import { PgBoss } from "pg-boss";
+import { PgBoss, type SendOptions } from "pg-boss";
 import type { Log } from "./log.ts";
 
 export const ZONA_HORARIA_POR_DEFECTO = "America/Argentina/Buenos_Aires";
@@ -28,6 +30,8 @@ export type TareaProgramada = {
   cron: string;
   /** Zona horaria en la que se lee el cron. Por defecto, America/Argentina/Buenos_Aires. */
   zonaHoraria?: string;
+  /** Reintentos después del primer intento (`retryLimit`). Por defecto, los de pg-boss (2, sin espera). */
+  reintentos?: number;
   manejar(contexto: ContextoDeTarea): Promise<void>;
 };
 
@@ -45,6 +49,10 @@ export function validarTareas(tareas: readonly TareaProgramada[]) {
     }
     if (nombres.has(tarea.nombre)) throw new Error(`Tarea repetida: ${tarea.nombre}`);
     nombres.add(tarea.nombre);
+    const { reintentos } = tarea;
+    if (reintentos !== undefined && (!Number.isInteger(reintentos) || reintentos < 0)) {
+      throw new Error(`La tarea ${tarea.nombre} tiene una cantidad de reintentos inválida: ${reintentos}`);
+    }
     const zona = tarea.zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO;
     try {
       new Intl.DateTimeFormat("es-AR", { timeZone: zona });
@@ -61,6 +69,14 @@ export function validarTareas(tareas: readonly TareaProgramada[]) {
       throw new Error(`La tarea ${tarea.nombre} tiene un cron que no se puede leer ("${tarea.cron}"): ${motivo}`);
     }
   }
+}
+
+/**
+ * Opciones de cada envío de una tarea, por su cron o a mano. Van en el envío y no en la cola porque `createQueue` no
+ * cambia una cola que ya existe: un cambio de `reintentos` rige desde el próximo arranque.
+ */
+export function opcionesDeEnvioDe({ reintentos }: TareaProgramada): SendOptions {
+  return reintentos === undefined ? {} : { retryLimit: reintentos };
 }
 
 export type OpcionesDeRegistro = {
@@ -85,7 +101,10 @@ export async function registrarTareas(
   for (const tarea of tareas) {
     // createQueue no cambia una cola que ya existe: la política queda la del primer arranque.
     await boss.createQueue(tarea.nombre, { policy: "singleton" });
-    await boss.schedule(tarea.nombre, tarea.cron, null, { tz: tarea.zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO });
+    await boss.schedule(tarea.nombre, tarea.cron, null, {
+      ...opcionesDeEnvioDe(tarea),
+      tz: tarea.zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO,
+    });
     await boss.work(tarea.nombre, { pollingIntervalSeconds: sondeoSegundos }, async (trabajos) => {
       for (const trabajo of trabajos) {
         const inicio = Date.now();
