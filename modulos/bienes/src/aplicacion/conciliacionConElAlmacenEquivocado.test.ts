@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type Almacen, type AlmacenS3, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { relojFijo } from "@crm/nucleo";
+import type { KyselyPlugin } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA } from "../dominio/fallaSistemica.ts";
 import { MAXIMO_DE_FOTOS_POR_PEDIDO } from "../dominio/observacion.ts";
@@ -26,11 +27,14 @@ let entorno: Entorno;
 let subida: "real" | "caida" | "cortada" = "real";
 const elReal = () => real as NonNullable<typeof real>;
 
+/** El almacén al que sube la API: el real o, con la configuración equivocada, el de otro bucket (T1-400). */
+let destino: AlmacenS3;
+
 const almacenDeLaApi: Almacen = {
   prepararBucket: () => elReal().almacen.prepararBucket(),
   async subir(entrada) {
     if (subida === "caida") throw new Error("El S3 no responde");
-    const guardado = await elReal().almacen.subir(entrada);
+    const guardado = await destino.subir(entrada);
     if (subida === "cortada") throw new Error("Se cortó la conexión");
     return guardado;
   },
@@ -43,6 +47,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   subida = "real";
+  destino = elReal().almacen;
   entorno = await prepararEntorno(INICIO, { almacen: almacenDeLaApi });
 });
 afterEach(async () => {
@@ -189,7 +194,7 @@ async function auditadas() {
   return rows.map((r) => r.accion);
 }
 
-function correr(almacen: AlmacenDeLaConciliacionDeFotos, opciones: { senal?: AbortSignal } = {}) {
+function correr(almacen: AlmacenDeLaConciliacionDeFotos, opciones: { senal?: AbortSignal; db?: Entorno["db"] } = {}) {
   const log = { warn: [] as unknown[][], error: [] as unknown[][] };
   const corrida = conciliarFotosPendientes({
     db: entorno.db,
@@ -202,6 +207,20 @@ function correr(almacen: AlmacenDeLaConciliacionDeFotos, opciones: { senal?: Abo
     (error: unknown) => ({ resultado: null, error }),
   );
   return corrida.then((r) => ({ ...r, log }));
+}
+
+/** Como `correr`, y cuenta las consultas SQL que buscan guardadas de control (las únicas con `cross join lateral`). */
+async function correrContando(almacen: AlmacenDeLaConciliacionDeFotos) {
+  let consultasDeControles = 0;
+  const contar: KyselyPlugin = {
+    transformQuery({ node }) {
+      if (JSON.stringify(node).includes("cross join lateral")) consultasDeControles++;
+      return node;
+    },
+    transformResult: async ({ result }) => result,
+  };
+  const corrida = await correr(almacen, { db: entorno.db.withPlugin(contar) });
+  return { ...corrida, consultasDeControles };
 }
 
 describe("la comprobación previa del almacén con una foto guardada (T1-393)", () => {
@@ -246,16 +265,22 @@ describe("la comprobación previa del almacén con una foto guardada (T1-393)", 
     expect(await auditadas()).toEqual([]);
   });
 
-  it("REQ-BIE-005: con más días de retención en el worker que los que usó la API, la corrida no marca ninguna y termina con error", async () => {
+  it("REQ-BIE-005: con más días de retención que los que tenía la foto guardada, la comprobación pasa igual (T1-400); a la pendiente sí se le exigen", async () => {
     await cargarUna("real", "guardada");
+    const perdida = await cargarUna("caida", "perdida");
     const cortada = await cargarUna("cortada", "cortada");
     const { almacen: conMasDias } = await otroBucket("30");
-    const { error } = await correr({
+    const { resultado, error } = await correr({
       ...elReal().almacen,
       retencionMinimaDesde: (desde) => conMasDias.retencionMinimaDesde(desde),
     });
-    expect(error).toMatchObject({ name: "AlmacenSinComprobar", motivo: "sin-retencion-compliance" });
-    expect(await estados([cortada])).toEqual(["pendiente"]);
+    expect(error).toBeNull();
+    expect(new Set(resultado?.fallidas)).toEqual(new Set([perdida.id, cortada.id]));
+    const { rows } = await entorno.base.pool.query<{ motivo: string }>(
+      "select despues->>'motivo' as motivo from auditoria.registro where actor = $1",
+      [ACTOR_DE_LA_CONCILIACION_DE_FOTOS],
+    );
+    expect(rows.map((r) => r.motivo).sort()).toEqual(["archivo-ausente", "sin-retencion-compliance"]);
   });
 
   it("REQ-BIE-005: un almacén que no responde la comprobación termina la corrida con error; el error que guarda pg-boss no lleva el mensaje del almacén", async () => {
@@ -305,6 +330,75 @@ describe("la comprobación previa del almacén con una foto guardada (T1-393)", 
         senal: new AbortController().signal,
       }),
     ).rejects.toBeInstanceOf(AlmacenSinComprobar);
+  });
+});
+
+describe("el almacén cambió de bucket y ya se guardó otra foto (T1-400)", () => {
+  /** Un minuto después, para que el orden de los últimos intentos sea el de las cargas. */
+  const despues = () => entorno.reloj.avanzar(60_000);
+
+  it("REQ-BIE-005: la última guardada está en el bucket nuevo y la anterior a la ausente no: la corrida no marca ninguna y termina con error", async () => {
+    const anterior = await cargarUna("real", "anterior");
+    despues();
+    // Dos que sí se subieron, al bucket de siempre: desde el nuevo parecen perdidas.
+    const subidas = [await cargarUna("cortada", "subida-1"), await cargarUna("cortada", "subida-2", URQUIZA)];
+    despues();
+    destino = (await otroBucket()).almacen;
+    const posterior = await cargarUna("real", "posterior");
+    const sana = await cargarUna("cortada", "sana");
+    const consultadas: string[] = [];
+    const { error, log } = await correr({
+      ...destino,
+      async consultar(clave) {
+        consultadas.push(clave);
+        return destino.consultar(clave);
+      },
+    });
+    expect(error).toBeInstanceOf(AlmacenSinComprobar);
+    expect(error).toMatchObject({ motivo: "archivo-ausente", fotoId: anterior.id });
+    expect(await estados([...subidas, sana])).toEqual(["pendiente", "pendiente", "pendiente"]);
+    expect(await auditadas()).toEqual([]);
+    expect(log.error[0]?.[0]).toMatchObject({ motivo: "archivo-ausente", fotoId: anterior.id });
+    // La anterior es la más cercana de las dos: se consulta una sola vez.
+    expect(consultadas.filter((c) => c === posterior.clave)).toHaveLength(1);
+    expect(consultadas.filter((c) => c === anterior.clave)).toHaveLength(1);
+    // Siguen en su bucket.
+    for (const { clave } of subidas) expect(await elReal().almacen.consultar(clave)).not.toBeNull();
+  });
+
+  it("REQ-BIE-005: sin ninguna guardada anterior a la ausente, comprueba con la más cercana posterior", async () => {
+    const subida = await cargarUna("cortada", "subida");
+    despues();
+    const enseguida = await cargarUna("real", "enseguida");
+    despues();
+    destino = (await otroBucket()).almacen;
+    await cargarUna("real", "ultima");
+    expect((await correr(destino)).error).toMatchObject({ name: "AlmacenSinComprobar", fotoId: enseguida.id });
+    expect(await estados([subida])).toEqual(["pendiente"]);
+  });
+
+  it("REQ-BIE-005: una pendiente que está en el bucket nuevo se guarda, aunque la guardada anterior a ella esté en el otro", async () => {
+    await cargarUna("real", "anterior");
+    despues();
+    destino = (await otroBucket()).almacen;
+    const sana = await cargarUna("cortada", "sana");
+    despues();
+    await cargarUna("real", "ultima");
+    const { resultado, error } = await correr(destino);
+    expect(error).toBeNull();
+    expect(resultado).toEqual({ guardadas: [sana.id], fallidas: [], pendientes: [] });
+  });
+
+  it("REQ-BIE-005: busca las guardadas más cercanas de todas las ausentes en una sola consulta SQL", async () => {
+    await cargarUna("real", "anterior");
+    despues();
+    const perdidas = await cargar("caida", "perdida-1", "perdida-2", "perdida-3");
+    despues();
+    await cargarUna("real", "ultima");
+    const { resultado, error, consultasDeControles } = await correrContando(elReal().almacen);
+    expect(error).toBeNull();
+    expect(new Set(resultado?.fallidas)).toEqual(new Set(perdidas.map((f) => f.id)));
+    expect(consultasDeControles).toBe(1);
   });
 });
 

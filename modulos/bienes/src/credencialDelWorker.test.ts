@@ -298,7 +298,7 @@ describe("las tareas del worker, como crm_worker", () => {
     ]);
   });
 
-  it("REQ-PLA-004, REQ-BIE-006: la tarea de conciliar los PDF del acta marca la intención huérfana o fallida y la audita en la misma transacción", async () => {
+  it("REQ-PLA-004, REQ-BIE-006: la tarea de conciliar los PDF del acta marca la intención huérfana o fallida, la audita y publica su evento en la misma transacción", async () => {
     const comunicar = (modo: "caida" | "cortada", texto: string) =>
       conSubida(modo, () =>
         pedir(USUARIOS.concesionario, `/bienes/inventarios-iniciales/${inventarioId}/comunicaciones`, {
@@ -347,13 +347,25 @@ describe("las tareas del worker, como crm_worker", () => {
     expect(huerfana, JSON.stringify(estados)).toBeDefined();
     expect(fallida, JSON.stringify(estados)).toBeDefined();
     const { eventos, auditoria } = await nuevosDesde(antes);
-    // La conciliación de los PDF no publica (T1-217): escribe la marca y la audita.
-    expect(eventos).toEqual([]);
-    for (const [intencion, accion] of [
-      [huerfana, "marcar-pdf-huerfano"],
-      [fallida, "marcar-pdf-fallido"],
+    for (const [intencion, accion, estado] of [
+      [huerfana, "marcar-pdf-huerfano", "huerfana"],
+      [fallida, "marcar-pdf-fallido", "fallida"],
     ] as const) {
       const id = intencion?.id ?? "";
+      expect(eventos).toContainEqual({
+        xmin: await transaccionDe("intenciones_de_pdf_del_acta", id),
+        tipo: "bienes.pdf-del-acta-conciliado",
+        datos: expect.objectContaining({
+          intencionId: id,
+          inventarioId,
+          empresaId: "concesionaria",
+          linea: "belgrano",
+          tipo: "constancia-de-envio",
+          estadoAnterior: "pendiente",
+          estado,
+          autor: ACTOR_DE_LA_CONCILIACION_DE_PDFS_DEL_ACTA,
+        }),
+      });
       expect(auditoria).toContainEqual({
         xmin: await transaccionDe("intenciones_de_pdf_del_acta", id),
         recurso: `bienes.pdf-del-acta/${id}`,
@@ -361,6 +373,7 @@ describe("las tareas del worker, como crm_worker", () => {
         accion,
       });
     }
+    expect(eventos).toHaveLength(2);
     expect(auditoria).toHaveLength(2);
   });
 });

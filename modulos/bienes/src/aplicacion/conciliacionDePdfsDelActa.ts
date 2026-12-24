@@ -41,19 +41,53 @@
 // `@crm/archivos` rechaza un objeto cuyo contenido no coincide con su metadato (o sin metadato) sin devolver la huella
 // recalculada, que es justo lo que hace falta acá (Notas de T1-299).
 //
-// Cada intención va en su propia transacción, que la elige y la bloquea en la misma consulta (`for update skip
-// locked`): no pisa una carga en curso (que la bloquea al asentarla) ni otra corrida. La marca y la auditoría van en esa
-// misma transacción. Un PDF huérfano no es parte del acta: la verificación del inventario no lo mira.
+// Antes de escribir, la corrida comprueba el almacén (T1-400), con lo mismo que la de las fotos
+// (`comprobacionDelAlmacen.ts`): cada marca queda en la auditoría encadenada y a los 30 días es final.
+//   1. El PDF `asentada` más reciente (`pdfsDeControl.ts`) tiene que estar en el almacén de este proceso, con la versión
+//      que registró su documento y en COMPLIANCE. Sin ninguno no se marca `fallida` ninguna, con un aviso en el log; las
+//      que están se resuelven igual, porque su contenido dice por sí solo qué son.
+//   2. Se elige el lote y se consultan todas las pendientes sin escribir (`mirarElLote`), con los topes de las fotos: por
+//      línea, el máximo por línea y el lote entero. Superado alguno, la corrida lanza `FallaSistemicaDelAlmacen` al
+//      terminar. Las `fallida` que se vuelven a mirar no cuentan: si siguen sin estar no se marcan de nuevo, y contarlas
+//      frenaría su línea 30 días.
+//   3. Por cada ausente o sin retención que no frenó un tope, el `asentada` más cercano pasa el mismo control que el más
+//      reciente.
+// Si falla un control (1 o 3), la corrida no marca ninguna intención, tampoco las que están, y lanza
+// `AlmacenSinComprobar`.
+//
+// Cada intención va en su propia transacción, que la vuelve a elegir por id y la bloquea en la misma consulta (`for
+// update skip locked`): no pisa una carga en curso (que la bloquea al asentarla) ni otra corrida. La marca, la auditoría
+// y el evento van en esa misma transacción. Un error de la base en una intención no corta la corrida: su transacción se
+// deshace, va al log y las demás siguen; si no es transitorio, la corrida lanza `ConciliacionConErrores` al terminar.
+// Un PDF huérfano no es parte del acta: la verificación del inventario no lo mira.
 import { createHash } from "node:crypto";
 import type { AlmacenS3, ArchivoConsultado, VersionDeClave } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
+import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { type DatosPdfDelActaConciliado, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { EstadoDeIntencionDePdf, TablasDeBienes, TipoDePdfDelActa } from "../db/esquema.ts";
+import {
+  type ComprobacionDeLaCorrida,
+  comprobarElAlmacen,
+  comprobarLosControles,
+  FallaSistemicaDelAlmacen,
+  type LoteMirado,
+  mirarElLote,
+  superoAlgunTope,
+} from "./comprobacionDelAlmacen.ts";
 import type { Db, Trx } from "./comun.ts";
-import type { AlmacenConConsulta, LogDeLaConciliacion } from "./conciliacionDeFotos.ts";
+import {
+  type AlmacenDeLaConciliacionDeFotos,
+  ConciliacionConErrores,
+  type ErroresDeLaCorrida,
+  type LogDeLaConciliacion,
+  registrarError,
+} from "./conciliacionDeFotos.ts";
 import { TAMANO_MAXIMO_PREDETERMINADO } from "./fotos.ts";
 import { recursoDeIntencionDePdf } from "./intencionesDePdfDelActa.ts";
+import { PDFS_DEL_ACTA, TEXTOS_DE_LOS_PDF } from "./pdfsDeControl.ts";
 
 /** Quién escribe la conciliación en la auditoría. */
 export const ACTOR_DE_LA_CONCILIACION_DE_PDFS_DEL_ACTA = "sistema:bienes.conciliar-pdfs-del-acta";
@@ -95,8 +129,11 @@ export const LECTURAS_VENCIDAS_PARA_ALERTAR = 3;
 /** Cuántas intenciones mira una corrida como mucho: el resto queda para la próxima (la tarea corre cada hora). */
 export const LOTE_DE_LA_CONCILIACION_DE_PDFS = 500;
 
-/** El almacén de la conciliación de PDF: con `consultar` y `versionesDe` (T1-298), para ver una marca de borrado. */
-export type AlmacenDeLaConciliacionDePdfs = AlmacenConConsulta & Pick<AlmacenS3, "versionesDe">;
+/**
+ * El almacén de la conciliación de PDF: con `consultar`, `versionesDe` (T1-298), para ver una marca de borrado, y
+ * `retencionMinimaDesde`, para el tope de falla sistémica (T1-400).
+ */
+export type AlmacenDeLaConciliacionDePdfs = AlmacenDeLaConciliacionDeFotos & Pick<AlmacenS3, "versionesDe">;
 
 /** El log de la corrida (pino): `error` para las alertas (si falta, van con `warn`). */
 export type LogDeLaConciliacionDePdfs = LogDeLaConciliacion & { error?(objeto: object, mensaje?: string): void };
@@ -138,8 +175,20 @@ export type EstadoDeLaConciliacionDePdf = EstadoDeIntencionDePdf | "borrada-con-
 
 type Marca = Exclude<EstadoDeLaConciliacionDePdf, "pendiente">;
 
+/** Lo que la corrida sabe antes de escribir (T1-400). */
+type Corrida = DependenciasDeLaConciliacionDePdfs & {
+  ahora: Date;
+  /** Si hay un PDF asentado que confirmó el almacén: sin eso, no se marca `fallida` ninguna. */
+  almacenComprobado: boolean;
+  /** Lo que se vio al mirar el lote: solo se marcan `fallida` las que ya faltaban. */
+  mirado: LoteMirado;
+};
+
 type Examinada = {
   id: string;
+  inventarioId: string;
+  empresaId: string;
+  linea: string;
   tipo: TipoDePdfDelActa;
   /** El acta (`aii_…`) o la comunicación (`chi_…`) que la va a nombrar. */
   documentoId: string;
@@ -325,10 +374,16 @@ const ACCIONES: Record<Marca, string> = {
 };
 
 /**
- * La marca y su auditoría, con lo que se encontró. Con SQL porque el tipo de la columna en `db/esquema.ts` todavía no
- * nombra los estados de T1-299; la base acota el cambio (trigger `intencion_de_pdf_se_concilia`, 0014).
+ * La marca, su auditoría con lo que se encontró y su evento (outbox, ADR 0003). Con SQL porque el tipo de la columna en
+ * `db/esquema.ts` todavía no nombra los estados de T1-299; la base acota el cambio (trigger `intencion_de_pdf_se_concilia`, 0014).
  */
-async function marcar(trx: Trx, intencion: Examinada, estado: Marca, detalle: Record<string, unknown>): Promise<void> {
+async function marcar(
+  trx: Trx,
+  { ahora }: Corrida,
+  intencion: Examinada,
+  estado: Marca,
+  detalle: Record<string, unknown>,
+): Promise<void> {
   await sql`update bienes.intenciones_de_pdf_del_acta set estado = ${estado}
              where id = ${intencion.id} and estado = ${intencion.estado}`.execute(trx);
   await auditar<TablasDeBienes>(trx, {
@@ -342,6 +397,22 @@ async function marcar(trx: Trx, intencion: Examinada, estado: Marca, detalle: Re
       ...detalle,
     },
   });
+  await publicar(trx, {
+    ...EVENTOS_DE_BIENES.pdfDelActaConciliado,
+    datos: {
+      intencionId: intencion.id,
+      inventarioId: intencion.inventarioId,
+      empresaId: intencion.empresaId,
+      linea: intencion.linea,
+      tipo: intencion.tipo,
+      documentoId: intencion.documentoId,
+      estadoAnterior: intencion.estado,
+      estado,
+      huella: intencion.huella,
+      en: ahora.toISOString(),
+      autor: ACTOR_DE_LA_CONCILIACION_DE_PDFS_DEL_ACTA,
+    } satisfies DatosPdfDelActaConciliado,
+  });
 }
 
 /** Una alerta de manipulación del almacén: nivel `error` (o `warn` si el log no lo tiene), nunca con el contenido. */
@@ -351,56 +422,67 @@ function alertar(log: LogDeLaConciliacionDePdfs | undefined, objeto: object, men
 }
 
 /**
- * Elige y bloquea en la misma consulta la próxima intención a mirar que no esté bloqueada ni vista en esta corrida: las
- * pendientes viejas primero, después las fallidas más nuevas que el tope.
+ * El lote de la corrida: las pendientes viejas primero, después las fallidas más nuevas que el tope. Deja afuera las que
+ * tiene una carga u otra corrida; las suelta al terminar la consulta y cada una se vuelve a elegir al conciliarla.
  */
-async function proximaIntencion(
-  trx: Trx,
-  limite: Date,
-  topeDeLasFallidas: Date,
-  vistas: ReadonlySet<string>,
-): Promise<Examinada | null> {
-  let consulta = trx
+async function elegirLote(db: Db, limite: Date, topeDeLasFallidas: Date, lote: number): Promise<Examinada[]> {
+  const filas = await db
     .selectFrom("bienes.intenciones_de_pdf_del_acta")
-    .select(["id", "tipo", "documento_id", "archivo_clave", "huella", "tamano", "estado", "lecturas_vencidas"])
+    .select(["id", "inventario_id", "empresa_id", "linea", "tipo", "documento_id", "archivo_clave", "huella"])
+    .select(["tamano", "estado", "lecturas_vencidas"])
     .where((eb) =>
       eb.or([
         eb.and([eb("estado", "=", "pendiente"), eb("registrada_en", "<", limite)]),
         eb.and([eb("estado", "=", "fallida"), eb("registrada_en", ">=", topeDeLasFallidas)]),
       ]),
-    );
-  if (vistas.size > 0) consulta = consulta.where("id", "not in", [...vistas]);
-  const fila = await consulta
+    )
     .orderBy(sql`estado = 'fallida'`)
     .orderBy("registrada_en")
     .orderBy("id")
-    .limit(1)
+    .limit(lote)
     .forUpdate()
     .skipLocked()
-    .executeTakeFirst();
-  if (!fila || (fila.estado !== "pendiente" && fila.estado !== "fallida")) return null;
-  return {
+    .execute();
+  return filas.map((fila) => ({
     id: fila.id,
+    inventarioId: fila.inventario_id,
+    empresaId: fila.empresa_id,
+    linea: fila.linea,
     tipo: fila.tipo,
     documentoId: fila.documento_id,
     clave: fila.archivo_clave,
     huella: fila.huella,
     tamano: Number(fila.tamano),
-    estado: fila.estado,
+    estado: fila.estado === "fallida" ? "fallida" : "pendiente",
     lecturasVencidas: Number(fila.lecturas_vencidas),
-  };
+  }));
+}
+
+/** Elige y bloquea en la misma consulta esa intención si sigue en su estado; `false` si otra la cerró o la tiene. */
+async function tomarIntencion(trx: Trx, { id, estado }: Examinada): Promise<boolean> {
+  const fila = await trx
+    .selectFrom("bienes.intenciones_de_pdf_del_acta")
+    .select("id")
+    .where("id", "=", id)
+    .where("estado", "=", estado)
+    .forUpdate()
+    .skipLocked()
+    .executeTakeFirst();
+  return fila !== undefined;
 }
 
 /** Concilia una intención con la fila ya bloqueada. Devuelve cómo quedó, o `null` si una fallida siguió igual. */
 async function conciliarUna(
   trx: Trx,
-  deps: DependenciasDeLaConciliacionDePdfs,
+  deps: Corrida,
   intencion: Examinada,
 ): Promise<EstadoDeLaConciliacionDePdf | null> {
   const plazoMs = deps.plazoDeLectura ?? PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS;
   const tamanoMaximo = deps.tamanoMaximoDeArchivo ?? TAMANO_MAXIMO_PREDETERMINADO;
   const hallazgo = await buscarEnElAlmacen(deps.almacen, intencion, deps.senal, plazoMs, tamanoMaximo);
   const sinCambios = intencion.estado === "pendiente" ? "pendiente" : null;
+  // Su línea superó el máximo, o el lote entero el tope: no se marca por ningún motivo. El error ya fue al log (T1-400).
+  if (hallazgo.tipo !== "error" && deps.mirado.protegidas.has(intencion.id)) return sinCambios;
   switch (hallazgo.tipo) {
     case "error": {
       // Red, credenciales, bucket, plazo: queda como estaba para la próxima corrida. En el log, nunca el contenido.
@@ -452,7 +534,7 @@ async function conciliarUna(
         tamano: hallazgo.tamano,
         huellaDelMetadato: hallazgo.huellaDelMetadato,
       };
-      await marcar(trx, intencion, "huella-distinta", {
+      await marcar(trx, deps, intencion, "huella-distinta", {
         motivo: "tamano-distinto",
         tamanoDeLaIntencion: intencion.tamano,
         encontrado,
@@ -473,11 +555,23 @@ async function conciliarUna(
     case "ausente":
       // Una fallida que sigue sin estar no deja rastro: ni auditoría ni log (revisión de la PR #309).
       if (intencion.estado === "fallida") return null;
-      await marcar(trx, intencion, "fallida", { motivo: "archivo-ausente" });
+      // T1-400: sin un PDF asentado que confirme el almacén no se da por perdida ninguna (el aviso ya fue al log).
+      if (!deps.almacenComprobado) return sinCambios;
+      if (!deps.mirado.sospechosas.has(intencion.id)) {
+        deps.log?.warn(
+          { intencionId: intencion.id, motivo: "archivo-ausente" },
+          "El PDF del acta cambió en el almacén durante la corrida: sigue pendiente para la próxima",
+        );
+        return sinCambios;
+      }
+      await marcar(trx, deps, intencion, "fallida", { motivo: "archivo-ausente" });
       return "fallida";
     case "borrada": {
       const retenida = { version: hallazgo.version, huella: hallazgo.huella };
-      await marcar(trx, intencion, "borrada-con-retencion", { retenida, marcaDeBorrado: hallazgo.marcaDeBorrado });
+      await marcar(trx, deps, intencion, "borrada-con-retencion", {
+        retenida,
+        marcaDeBorrado: hallazgo.marcaDeBorrado,
+      });
       alertar(
         deps.log,
         { intencionId: intencion.id, clave: intencion.clave, versionRetenida: hallazgo.version, ...retenida },
@@ -492,7 +586,7 @@ async function conciliarUna(
         huellaDelMetadato: hallazgo.huellaDelMetadato,
       };
       if (hallazgo.huella !== intencion.huella) {
-        await marcar(trx, intencion, "huella-distinta", { encontrado });
+        await marcar(trx, deps, intencion, "huella-distinta", { encontrado });
         alertar(
           deps.log,
           {
@@ -512,7 +606,7 @@ async function conciliarUna(
         const conMarca = hallazgo.historial.some((v) => v.marcaDeBorrado);
         const estado = conMarca ? "borrada-con-retencion" : "huella-distinta";
         const motivo = conMarca ? "re-subida-despues-de-un-borrado" : "otras-versiones-en-la-clave";
-        await marcar(trx, intencion, estado, { motivo, encontrado, historial: hallazgo.historial });
+        await marcar(trx, deps, intencion, estado, { motivo, encontrado, historial: hallazgo.historial });
         alertar(
           deps.log,
           {
@@ -530,7 +624,7 @@ async function conciliarUna(
       if (documento && (documento.id !== intencion.documentoId || documento.version !== hallazgo.version)) {
         // T1-354: la fila que nombra la clave registró otra versión (u otro documento): lo vigente no es lo registrado.
         const registrado = { documentoId: documento.id, version: documento.version };
-        await marcar(trx, intencion, "huella-distinta", {
+        await marcar(trx, deps, intencion, "huella-distinta", {
           motivo: "no-es-la-version-registrada",
           registrado,
           encontrado,
@@ -543,11 +637,11 @@ async function conciliarUna(
         return "huella-distinta";
       }
       if (documento) {
-        await marcar(trx, intencion, "asentada", { documentoId: documento.id, encontrado });
+        await marcar(trx, deps, intencion, "asentada", { documentoId: documento.id, encontrado });
         return "asentada";
       }
       // ADR 0002: el archivo queda en el almacén; la marca y la auditoría lo dejan a la vista.
-      await marcar(trx, intencion, "huerfana", {
+      await marcar(trx, deps, intencion, "huerfana", {
         motivo: hallazgo.huellaDelMetadato === null ? "archivo-sin-huella" : "sin-fila-que-lo-nombre",
         encontrado,
       });
@@ -557,9 +651,22 @@ async function conciliarUna(
 }
 
 /**
+ * Sin ningún PDF asentado con el que comprobar el almacén, avisa cuántas pendientes hay en el lote: la corrida puede
+ * terminar en verde y, sin este aviso, las que faltan quedarían paradas sin que nadie lo vea (T1-400).
+ */
+function avisarSinComprobar(log: LogDeLaConciliacionDePdfs | undefined, pendientes: number): void {
+  if (pendientes === 0) return;
+  log?.warn(
+    { pendientes },
+    "No hay ningún PDF asentado con el que comprobar el almacén: la corrida no marca fallida ninguna de las pendientes",
+  );
+}
+
+/**
  * Concilia las intenciones `pendiente` de los PDF del acta registradas antes de la antigüedad mínima y vuelve a mirar
- * las `fallida` más nuevas que el tope (REQ-BIE-006; ADR 0002): una por transacción, hasta el lote o hasta que no quede
- * ninguna. Idempotente: una corrida que se corta deja cada intención como estaba o ya conciliada.
+ * las `fallida` más nuevas que el tope (REQ-BIE-006; ADR 0002): comprueba el almacén y mira el lote (T1-400, ver la
+ * cabecera) y después, una por transacción. Idempotente: una corrida que se corta deja cada intención como estaba o ya
+ * conciliada.
  */
 export async function conciliarPdfsDelActa(
   deps: DependenciasDeLaConciliacionDePdfs,
@@ -567,7 +674,6 @@ export async function conciliarPdfsDelActa(
   const ahora = (deps.reloj ?? relojDelSistema).ahora();
   const limite = new Date(ahora.getTime() - ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS);
   const topeDeLasFallidas = new Date(ahora.getTime() - TOPE_PARA_REEXAMINAR_UNA_FALLIDA_MS);
-  const lote = deps.lote ?? LOTE_DE_LA_CONCILIACION_DE_PDFS;
   const resultado: ResultadoDeLaConciliacionDePdfs = { asentadas: [], huerfanas: [], fallidas: [], pendientes: [] };
   const anotar = (estado: EstadoDeLaConciliacionDePdf, id: string) => {
     switch (estado) {
@@ -587,15 +693,49 @@ export async function conciliarPdfsDelActa(
         return resultado.huellasDistintas.push(id);
     }
   };
-  const vistas = new Set<string>();
-  while (vistas.size < lote && !deps.senal?.aborted) {
-    const conciliada = await deps.db.transaction().execute(async (trx) => {
-      const intencion = await proximaIntencion(trx, limite, topeDeLasFallidas, vistas);
-      return intencion ? { intencion, estado: await conciliarUna(trx, deps, intencion) } : null;
-    });
-    if (!conciliada) break;
-    vistas.add(conciliada.intencion.id);
-    if (conciliada.estado) anotar(conciliada.estado, conciliada.intencion.id);
+  const comprobacion: ComprobacionDeLaCorrida = { ...deps, origen: PDFS_DEL_ACTA, textos: TEXTOS_DE_LOS_PDF };
+  const ultimo = await comprobarElAlmacen(comprobacion);
+  const lote = await elegirLote(deps.db, limite, topeDeLasFallidas, deps.lote ?? LOTE_DE_LA_CONCILIACION_DE_PDFS);
+  const pendientes = lote.filter((i) => i.estado === "pendiente");
+  if (!ultimo) avisarSinComprobar(deps.log, pendientes.length);
+  const mirado = await mirarElLote(
+    deps,
+    pendientes.map((i) => ({ ...i, empresaDelBien: i.empresaId })),
+    TEXTOS_DE_LOS_PDF,
+  );
+  if (mirado === null) return resultado;
+  if (ultimo && !(await comprobarLosControles(comprobacion, ultimo, mirado))) return resultado;
+  const corrida: Corrida = { ...deps, ahora, almacenComprobado: ultimo !== null, mirado };
+  /** Las fallidas de una línea que superó su tope tampoco se tocan. */
+  const lineaFrenada = (i: Examinada) =>
+    mirado.lineas.some((l) => l.superaElTope && l.linea === i.linea && l.empresaId === i.empresaId);
+  const errores: ErroresDeLaCorrida = { primeros: [], total: 0 };
+  for (const intencion of lote) {
+    if (deps.senal?.aborted) break;
+    if (lineaFrenada(intencion)) {
+      if (intencion.estado === "pendiente") anotar("pendiente", intencion.id);
+      continue;
+    }
+    /** Si la transacción llegó a tomar la intención; sin eso, el error es de la base y no hay con qué seguir. */
+    let tomada = false;
+    let estado: EstadoDeLaConciliacionDePdf | null;
+    try {
+      estado = await deps.db.transaction().execute(async (trx) => {
+        tomada = await tomarIntencion(trx, intencion);
+        return tomada ? conciliarUna(trx, corrida, intencion) : null;
+      });
+    } catch (error) {
+      if (!tomada) throw error;
+      registrarError(deps.log, intencion.id, error, errores, TEXTOS_DE_LOS_PDF);
+      estado = intencion.estado === "pendiente" ? "pendiente" : null;
+    }
+    if (estado) anotar(estado, intencion.id);
+  }
+  if (superoAlgunTope(mirado)) {
+    throw new FallaSistemicaDelAlmacen(mirado, errores.primeros, errores.total, resultado, TEXTOS_DE_LOS_PDF);
+  }
+  if (errores.total > 0) {
+    throw new ConciliacionConErrores(errores.primeros, errores.total, resultado, TEXTOS_DE_LOS_PDF);
   }
   return resultado;
 }

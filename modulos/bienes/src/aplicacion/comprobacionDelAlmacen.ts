@@ -1,20 +1,23 @@
-// Los dos controles de la conciliación de fotos antes de escribir (T1-393; REQ-BIE-005; contrato 6.1.5 y 6.3.5; ADR
-// 0002): `fallida` es un estado final, así que una corrida con el almacén equivocado (otro bucket que la API, sin
-// retención COMPLIANCE, o con más días de retención) marcaría como perdidas hasta un lote por hora de fotos que sí se
-// subieron.
+// Los controles de las conciliaciones de fotos y de PDF del acta antes de escribir (T1-393, T1-400; REQ-BIE-005 y
+// REQ-BIE-006; contrato 5.4.2, 6.1.5 y 6.3.5; ADR 0002): una marca es final, así que una corrida con el almacén
+// equivocado (otro bucket que la API, o sin retención COMPLIANCE) daría por perdidos hasta un lote por hora de archivos
+// que sí se subieron. Lo de acá habla de fotos; de los PDF, `pdfsDeControl.ts` trae de dónde salen y los textos.
 //   1. `comprobarElAlmacen`: la foto `guardada` más reciente tiene que estar en el almacén de este proceso.
 //   2. `mirarElLote`: se consultan todas las pendientes de la corrida, sin escribir nada; si en una línea la mayoría
 //      falta o no está retenida (`esFallaSistemica`), no se toca ninguna de esa línea; si pasa en el lote entero, no se
 //      marca ninguna de esas en ninguna línea.
+//   3. `comprobarLosControles`: también la `guardada` más cercana a cada una que se va a dar por perdida: si el proceso
+//      pasó por error a otro bucket y ya guardó algo ahí, la más reciente está y lo del anterior parece perdido.
 // Los errores de este archivo los guarda pg-boss (`pgboss.job.output`): llevan el motivo, el id de la foto y cuentas,
 // nunca el error crudo del almacén (su mensaje va al log).
 import type { ArchivoConsultado } from "@crm/archivos";
+import { sql } from "@crm/db";
 import { esFallaSistemica, superaElMaximoPorLinea } from "../dominio/fallaSistemica.ts";
 import { retencionSuficiente } from "../dominio/retencionDeLaFoto.ts";
 import type { Db } from "./comun.ts";
 import type {
+  AlmacenConConsulta,
   AlmacenDeLaConciliacionDeFotos,
-  ErrorDeUnaFoto,
   LogDeLaConciliacion,
   ResultadoDeLaConciliacion,
 } from "./conciliacionDeFotos.ts";
@@ -61,21 +64,46 @@ export function retencionInsuficiente(
   };
 }
 
+/** Cómo nombran los avisos y los errores lo que se concilia. */
+export type Textos = {
+  /** El campo del log y del error con el id. */
+  campo: "fotoId" | "intencionId";
+  laGuardada: string;
+  ninguna: string;
+  todas: string;
+  unidad: string;
+};
+
+export const TEXTOS_DE_LAS_FOTOS: Textos = {
+  campo: "fotoId",
+  laGuardada: "La foto guardada",
+  ninguna: "ninguna foto",
+  todas: "las fotos",
+  unidad: "foto(s)",
+};
+
 /** Por qué la foto `guardada` de la comprobación previa no confirma el almacén. */
 export type MotivoSinComprobar = "archivo-ausente" | "otra-version" | "sin-retencion-compliance" | "error-del-almacen";
 
-/** La foto `guardada` de la comprobación previa no está bien en el almacén de este proceso: no se marca ninguna. */
+/**
+ * Una foto `guardada` (o un PDF asentado) de control no está bien en el almacén de este proceso: no se marca
+ * ninguna. Lleva el id en `fotoId` o en `intencionId`.
+ */
 export class AlmacenSinComprobar extends Error {
   override name = "AlmacenSinComprobar";
+  declare readonly fotoId?: string;
+  declare readonly intencionId?: string;
   constructor(
     readonly motivo: MotivoSinComprobar,
-    readonly fotoId: string,
+    id: string,
     /** El código o el nombre del error del almacén, si lo hubo. */
     readonly codigo: string | null = null,
+    textos: Textos = TEXTOS_DE_LAS_FOTOS,
   ) {
     super(
-      `La foto guardada ${fotoId} no se pudo comprobar en el almacén (${codigo ? `${motivo}: ${codigo}` : motivo}): la corrida no marcó ninguna foto`,
+      `${textos.laGuardada} ${id} no se pudo comprobar en el almacén (${codigo ? `${motivo}: ${codigo}` : motivo}): la corrida no marcó ${textos.ninguna}`,
     );
+    Object.assign(this, { [textos.campo]: id });
   }
 }
 
@@ -118,7 +146,7 @@ export const superoAlgunTope = ({ loteEntero, lineas }: LoteMirado): boolean =>
  * línea, cómo quedó cada foto (`resultado`) y, en `errors` y `total`, los mismos errores no transitorios de otras fotos
  * que llevaría `ConciliacionConErrores` (resumidos: pg-boss guarda este error).
  */
-export class FallaSistemicaDelAlmacen extends AggregateError {
+export class FallaSistemicaDelAlmacen<Resultado = ResultadoDeLaConciliacion> extends AggregateError {
   override name = "FallaSistemicaDelAlmacen";
   readonly ausentes: number;
   readonly sinRetencion: number;
@@ -127,9 +155,10 @@ export class FallaSistemicaDelAlmacen extends AggregateError {
   readonly lineas: CuentasDeLaLinea[];
   constructor(
     { cuentas, loteEntero, lineas }: LoteMirado,
-    errores: ErrorDeUnaFoto[],
+    errores: Error[],
     readonly total: number,
-    readonly resultado: ResultadoDeLaConciliacion,
+    readonly resultado: Resultado,
+    { unidad }: Textos = TEXTOS_DE_LAS_FOTOS,
   ) {
     const superadas = lineas
       .filter((l) => l.superaElTope || l.superaElMaximo)
@@ -137,7 +166,7 @@ export class FallaSistemicaDelAlmacen extends AggregateError {
     const donde = [...superadas, ...(loteEntero ? ["el lote entero"] : [])].join(", ");
     super(
       errores,
-      `De ${cuentas.respondidas} foto(s), ${cuentas.ausentes} no están en el almacén y ${cuentas.sinRetencion} no tienen la retención COMPLIANCE exigida. Superó el tope: ${donde}${total > 0 ? `. Además, ${total} foto(s) con un error no transitorio` : ""}`,
+      `De ${cuentas.respondidas} ${unidad}, ${cuentas.ausentes} no están en el almacén y ${cuentas.sinRetencion} no tienen la retención COMPLIANCE exigida. Superó el tope: ${donde}${total > 0 ? `. Además, ${total} ${unidad} con un error no transitorio` : ""}`,
     );
     this.ausentes = cuentas.ausentes;
     this.sinRetencion = cuentas.sinRetencion;
@@ -153,73 +182,152 @@ export function alLogDeError(log: LogDeLaConciliacion | undefined, objeto: objec
   else log?.warn(objeto, mensaje);
 }
 
-/** Una foto `guardada` con archivo, con la que se comprueba el almacén. */
+/** Una foto `guardada` con archivo (o un PDF asentado), con la que se comprueba el almacén. */
 export type FotoGuardada = { id: string; clave: string; version: string };
 
-/** La `guardada` con archivo con el último intento más reciente, de cualquier empresa. */
-export async function ultimaGuardada(db: Db): Promise<FotoGuardada | null> {
-  const fila = await db
-    .selectFrom("bienes.fotos_de_observacion")
-    .select(["id", "archivo_clave", "archivo_version"])
-    .where("estado", "=", "guardada")
-    .where("archivo_version", "is not", null)
-    .orderBy("intentada_en", "desc")
-    .orderBy("id", "desc")
-    .limit(1)
-    .executeTakeFirst();
-  return fila ? { id: fila.id, clave: String(fila.archivo_clave), version: String(fila.archivo_version) } : null;
+type Fragmento = ReturnType<typeof sql>;
+
+/** De dónde salen las guardadas (`id`, `clave`, `version`, `momento`) y las pendientes (`id`, `momento`). */
+export type OrigenDeLosControles = { guardadas: Fragmento; pendientes: Fragmento };
+
+/** Las fotos, por su último intento. El índice parcial `fotos_de_observacion_guardadas` (0017) es para esto. */
+const FOTOS: OrigenDeLosControles = {
+  guardadas: sql`(select id, archivo_clave as clave, archivo_version as version, intentada_en as momento
+                    from bienes.fotos_de_observacion where estado = 'guardada' and archivo_version is not null)`,
+  pendientes: sql`(select id, intentada_en as momento from bienes.fotos_de_observacion)`,
+};
+
+/** La guardada más reciente de ese origen, de cualquier empresa. */
+export async function ultimaDe(db: Db, { guardadas }: OrigenDeLosControles): Promise<FotoGuardada | null> {
+  const { rows } = await sql<FotoGuardada>`
+    select g.id, g.clave, g.version from ${guardadas} as g order by g.momento desc, g.id desc limit 1`.execute(db);
+  return rows[0] ?? null;
 }
+
+/** La `guardada` con archivo con el último intento más reciente, de cualquier empresa. */
+export const ultimaGuardada = (db: Db): Promise<FotoGuardada | null> => ultimaDe(db, FOTOS);
+
+/** Una `guardada` con la que se comprueba el almacén, y las pendientes de las que es la más cercana. */
+export type FotoDeControl = FotoGuardada & { ultimaGuardada: boolean; fotos: string[] };
+
+/**
+ * Las guardadas con las que se comprueba el almacén, de cualquier empresa y sin repetir: `ultima` y, por cada pendiente,
+ * la más cercana anterior a su último intento (o del mismo instante) o, si no hay, la más cercana posterior. La última
+ * sola no alcanza: si la API pasó por error a otro bucket y ya guardó ahí, está bien, y una pendiente que quedó en el
+ * bucket anterior parece perdida. Una consulta SQL para todas.
+ */
+export async function controlesDe(
+  db: Db,
+  { guardadas, pendientes }: OrigenDeLosControles,
+  ultima: FotoGuardada,
+  ids: readonly string[],
+): Promise<FotoDeControl[]> {
+  const controles = new Map<string, FotoDeControl>([[ultima.id, { ...ultima, ultimaGuardada: true, fotos: [] }]]);
+  if (ids.length === 0) return [...controles.values()];
+  const { rows } = await sql<FotoGuardada & { foto_id: string }>`
+    select p.id as foto_id, c.id, c.clave, c.version
+      from ${pendientes} as p
+      cross join lateral (
+        select * from (
+          (select g.id, g.clave, g.version, 1 as orden from ${guardadas} as g
+            where g.momento <= p.momento order by g.momento desc, g.id desc limit 1)
+          union all
+          (select g.id, g.clave, g.version, 2 from ${guardadas} as g
+            where g.momento > p.momento order by g.momento, g.id limit 1)
+        ) as cercanas
+        order by orden
+        limit 1
+      ) as c
+     where p.id in (${sql.join([...ids])})
+     order by p.id`.execute(db);
+  for (const { foto_id, id, clave, version } of rows) {
+    const control = controles.get(id) ?? { id, clave, version, ultimaGuardada: false, fotos: [] };
+    control.fotos.push(foto_id);
+    controles.set(id, control);
+  }
+  return [...controles.values()];
+}
+
+/** `controlesDe` las fotos, con la última: las del cierre manual (T1-398). Vacía si no hay ninguna `guardada`. */
+export async function fotosDeControl(db: Db, ids: readonly string[]): Promise<FotoDeControl[]> {
+  const ultima = await ultimaGuardada(db);
+  return ultima ? controlesDe(db, FOTOS, ultima, ids) : [];
+}
+
+/** Con qué se comprueba el almacén de una corrida. */
+export type ComprobacionDeLaCorrida = {
+  db: Db;
+  almacen: AlmacenConConsulta;
+  log?: LogDeLaConciliacion;
+  senal?: AbortSignal;
+  /** Por omisión, las fotos. */
+  origen?: OrigenDeLosControles;
+  textos?: Textos;
+};
+
+const avisoDeLaCorrida = ({ laGuardada, ninguna }: Textos) =>
+  `${laGuardada} de control no se pudo comprobar en el almacén: la corrida no marca ${ninguna}. Revisá que las ARCHIVOS_* del worker sean las de la API`;
 
 /**
  * Comprueba que el almacén de este proceso es el de las fotos: la `guardada` con el último intento más reciente tiene
- * que estar en su clave, con la versión registrada y retenida en COMPLIANCE hasta la mínima de este almacén. Va en toda
- * corrida, aunque no haya pendientes: una configuración equivocada se ve antes de que haya una foto que marcar. Una
- * sola foto y no varias: si le falta el archivo, es una evidencia perdida y alguien tiene que mirarla.
+ * que pasar `comprobarLaGuardada`. Va en toda corrida, aunque no haya pendientes: una configuración equivocada se ve
+ * antes de que haya una foto que marcar. Una sola foto y no varias: si le falta el archivo, es una evidencia perdida y
+ * alguien tiene que mirarla.
  *
- * `false` si no hay ninguna `guardada` con archivo (las de antes de T1-135 eran solo metadatos). Si la foto no confirma
- * el almacén, o el almacén da error, lo deja en el log y lanza `AlmacenSinComprobar`.
+ * Devuelve la comprobada, o `null` si no hay ninguna `guardada` con archivo (las de antes de T1-135 eran solo
+ * metadatos). Si la foto no confirma el almacén, o el almacén da error, lo deja en el log y lanza `AlmacenSinComprobar`.
  */
-export async function comprobarElAlmacen({
-  db,
-  almacen,
-  log,
-}: {
-  db: Db;
-  almacen: AlmacenDeLaConciliacionDeFotos;
-  log?: LogDeLaConciliacion;
-}): Promise<boolean> {
-  const guardada = await ultimaGuardada(db);
-  if (!guardada) return false;
-  await comprobarLaGuardada({
-    almacen,
-    guardada,
-    aviso:
-      "La foto guardada más reciente no se pudo comprobar en el almacén: la corrida no marca ninguna foto. Revisá que las ARCHIVOS_* del worker sean las de la API",
-    ...(log ? { log } : {}),
-  });
-  return true;
+export async function comprobarElAlmacen(corrida: ComprobacionDeLaCorrida): Promise<FotoGuardada | null> {
+  const { db, almacen, log, origen = FOTOS, textos = TEXTOS_DE_LAS_FOTOS } = corrida;
+  const guardada = await ultimaDe(db, origen);
+  if (!guardada) return null;
+  await comprobarLaGuardada({ almacen, guardada, aviso: avisoDeLaCorrida(textos), textos, ...(log ? { log } : {}) });
+  return guardada;
 }
 
 /**
- * Exige que una `guardada` esté en su clave, con la versión registrada y la retención mínima de este almacén. Si no, o si
- * el almacén da error, deja `aviso` en el log con el motivo y lanza `AlmacenSinComprobar`. La usan la conciliación y el
- * cierre manual (T1-398).
+ * Comprueba la guardada más cercana a cada una que la corrida va a dar por perdida (`controlesDe`): las sospechosas que
+ * no frenó ningún tope. No vuelve a consultar `ultima`, que ya pasó (T1-400). Lanza `AlmacenSinComprobar` con la primera
+ * que falle. `false` si la corrida se abortó antes de terminar.
+ */
+export async function comprobarLosControles(
+  corrida: ComprobacionDeLaCorrida,
+  ultima: FotoGuardada,
+  { sospechosas, protegidas }: LoteMirado,
+): Promise<boolean> {
+  const { db, almacen, log, senal, origen = FOTOS, textos = TEXTOS_DE_LAS_FOTOS } = corrida;
+  const perdidas = [...sospechosas].filter((id) => !protegidas.has(id));
+  for (const guardada of await controlesDe(db, origen, ultima, perdidas)) {
+    if (guardada.ultimaGuardada) continue;
+    if (senal?.aborted) return false;
+    await comprobarLaGuardada({ almacen, guardada, aviso: avisoDeLaCorrida(textos), textos, ...(log ? { log } : {}) });
+  }
+  return !senal?.aborted;
+}
+
+/**
+ * Exige que una `guardada` esté en su clave, con la versión registrada y en modo COMPLIANCE. No le exige el plazo
+ * configurado (T1-400): si se sube `ARCHIVOS_RETENCION_DIAS`, las de antes no lo cumplen y siguen probando que el almacén
+ * es el correcto. Si no, o si el almacén da error, deja `aviso` en el log con el motivo y lanza `AlmacenSinComprobar`.
+ * La usan las dos conciliaciones y el cierre manual (T1-398).
  */
 export async function comprobarLaGuardada({
   almacen,
   guardada,
   aviso,
   log,
+  textos = TEXTOS_DE_LAS_FOTOS,
 }: {
-  almacen: AlmacenDeLaConciliacionDeFotos;
+  almacen: AlmacenConConsulta;
   guardada: FotoGuardada;
   aviso: string;
   log?: LogDeLaConciliacion;
+  textos?: Textos;
 }): Promise<void> {
-  const { clave } = guardada;
+  const { id, clave } = guardada;
   const falla = (motivo: MotivoSinComprobar, detalle: object, codigo: string | null = null) => {
-    alLogDeError(log, { motivo, fotoId: guardada.id, clave, ...detalle }, aviso);
-    return new AlmacenSinComprobar(motivo, guardada.id, codigo);
+    alLogDeError(log, { motivo, [textos.campo]: id, clave, ...detalle }, aviso);
+    return new AlmacenSinComprobar(motivo, id, codigo, textos);
   };
   let consultado: ArchivoConsultado | null;
   try {
@@ -232,8 +340,11 @@ export async function comprobarLaGuardada({
   if (consultado.version !== guardada.version) {
     throw falla("otra-version", { registrada: guardada.version, encontrada: consultado.version });
   }
-  const retencion = retencionInsuficiente(almacen, consultado);
-  if (retencion) throw falla("sin-retencion-compliance", { retencion });
+  const { modoBloqueo: modo, bloqueadoHasta } = consultado;
+  if (modo !== "COMPLIANCE") {
+    const retencion = { modo, bloqueadoHasta: bloqueadoHasta?.toISOString() ?? null };
+    throw falla("sin-retencion-compliance", { retencion });
+  }
 }
 
 /**
@@ -252,6 +363,7 @@ export async function comprobarLaGuardada({
 export async function mirarElLote(
   { almacen, log, senal }: { almacen: AlmacenDeLaConciliacionDeFotos; log?: LogDeLaConciliacion; senal?: AbortSignal },
   fotos: readonly { id: string; clave: string; empresaDelBien: string; linea: string }[],
+  { todas, ninguna }: Textos = TEXTOS_DE_LAS_FOTOS,
 ): Promise<LoteMirado | null> {
   const sospechosas = new Set<string>();
   const porLinea = new Map<string, { cuentas: CuentasDeLaLinea; ids: string[] }>();
@@ -297,8 +409,8 @@ export async function mirarElLote(
       log,
       deLaLinea,
       deLaLinea.superaElTope
-        ? `La mayoría de las fotos ${donde} no está en el almacén o no tiene retención COMPLIANCE: no se marca ninguna de esa línea`
-        : `Demasiadas fotos ${donde} no están en el almacén o no tienen retención COMPLIANCE: no se marca fallida ninguna de esas, y las sanas se concilian`,
+        ? `La mayoría de ${todas} ${donde} no está en el almacén o no tiene retención COMPLIANCE: no se marca ${ninguna} de esa línea`
+        : `De ${todas} ${donde}, más del máximo por corrida no está en el almacén o no tiene retención COMPLIANCE: no se da por perdida ${ninguna} de la línea, y lo que está bien se concilia`,
     );
   }
   const loteEntero = superaElTope(cuentas);
@@ -309,7 +421,7 @@ export async function mirarElLote(
     alLogDeError(
       log,
       { ...cuentas, lineas },
-      "La mayoría de las fotos de la corrida no está en el almacén o no tiene retención COMPLIANCE: ninguna de esas se marca fallida, en ninguna línea",
+      `La mayoría de ${todas} de la corrida no está en el almacén o no tiene retención COMPLIANCE: no se da por perdida ${ninguna}, en ninguna línea`,
     );
   }
   return { sospechosas, frenadas, protegidas, loteEntero, cuentas, lineas };

@@ -23,6 +23,8 @@ let subida: "real" | "caida" | "cortada" = "real";
 let consultar: AlmacenS3["consultar"] | null = null;
 /** El almacén que usa la API: el real o, con la configuración equivocada, el de otro bucket. */
 let deLaConfiguracion: AlmacenS3;
+/** `ARCHIVOS_RETENCION_DIAS` de la API, si no es la de siempre (T1-400). */
+let diasDeRetencion: number | null = null;
 const elReal = () => real as NonNullable<typeof real>;
 
 beforeAll(async () => {
@@ -31,11 +33,16 @@ beforeAll(async () => {
 beforeEach(async () => {
   subida = "real";
   consultar = null;
+  diasDeRetencion = null;
   const { almacen } = elReal();
   deLaConfiguracion = almacen;
   const deLaApi: AlmacenS3 = {
     ...almacen,
     consultar: (clave) => (consultar ?? deLaConfiguracion.consultar)(clave),
+    retencionMinimaDesde: (desde) =>
+      diasDeRetencion === null
+        ? almacen.retencionMinimaDesde(desde)
+        : new Date(desde.getTime() + diasDeRetencion * 24 * HORA),
     async subir(entrada) {
       if (subida === "caida") throw new Error("El S3 no responde");
       const guardado = await deLaConfiguracion.subir(entrada);
@@ -468,6 +475,36 @@ describe("lo que dice el almacén al pedir y al confirmar (T1-398)", () => {
     falla(await pedirCierre([perdida]), 503, "almacen-sin-comprobar");
     expect(await estados([perdida])).toEqual(["pendiente"]);
     expect((await auditoria()).map((r) => r.accion)).toEqual(["pedir-cierre-de-fotos", "rechazar-cierre-de-fotos"]);
+  });
+
+  it("REQ-BIE-005: si se suben los días de retención, la foto de control de antes sigue sirviendo y a la pedida se le exigen los nuevos (T1-400)", async () => {
+    await cargarUna("real", "guardada");
+    const cortada = await cargarUna("cortada", "cortada");
+    const perdida = await cargarUna("caida", "perdida");
+    entorno.reloj.avanzar(2 * HORA);
+    falla(await pedirCierre([cortada]), 422, "foto-en-el-almacen");
+    diasDeRetencion = 30;
+    const creado = await pedido([cortada, perdida]);
+    expect(creado.fotos).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ fotoId: cortada.id, hallazgo: "sin-retencion-compliance" }),
+        expect.objectContaining({ fotoId: perdida.id, hallazgo: "archivo-ausente" }),
+      ]),
+    );
+    falla(await confirmar(creado.id), 200);
+    expect(await estados([cortada, perdida])).toEqual(["fallida", "fallida"]);
+  });
+
+  it("REQ-BIE-005: una foto de control que está pero sin COMPLIANCE no sirve para comprobar el almacén (T1-400)", async () => {
+    const guardada = await cargarUna("real", "guardada");
+    const perdida = await cargarUna("caida", "perdida");
+    entorno.reloj.avanzar(2 * HORA);
+    consultar = async (clave) => {
+      const visto = await elReal().almacen.consultar(clave);
+      return visto && clave === guardada.clave ? { ...visto, modoBloqueo: "GOVERNANCE" } : visto;
+    };
+    falla(await pedirCierre([perdida]), 503, "almacen-sin-comprobar");
+    expect(await cuantosPedidos()).toBe(0);
   });
 
   it("REQ-BIE-005: sin ninguna foto guardada con la que comprobar el almacén, no se pide", async () => {
