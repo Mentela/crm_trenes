@@ -2,7 +2,8 @@
 // el punto de composición (ADR 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara
 // `config.permiso` (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance del usuario (línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe. Las lecturas van a una fecha explícita: la red no tiene «ahora».
-// Las que escriben (carga inicial y corrección de atributos, T1-379) están en `escrituras.ts`.
+// Las que escriben (carga inicial y corrección de atributos, T1-379) están en `escrituras.ts`, y las del Acta de TdP
+// (T1-421), en `actaDeTdP.ts`.
 import type { Almacen } from "@crm/archivos";
 import { usuarioDe } from "@crm/identidad";
 import type { Reloj } from "@crm/nucleo";
@@ -31,8 +32,9 @@ import {
   versionesDelTramoDelUsuario,
 } from "../aplicacion/lecturas.ts";
 import { crearConsultasDeRed } from "../consultas.ts";
-import type { Conexion } from "../contratos.ts";
+import type { Conexion, LeerActaDeBienes } from "../contratos.ts";
 import { EMPRESA_CONCESIONARIA } from "../dominio/responsables.ts";
+import { montarActasDeTdP } from "./actaDeTdP.ts";
 import { montarEscrituras } from "./escrituras.ts";
 import * as esquemas from "./esquemas.ts";
 
@@ -52,10 +54,20 @@ export type DependenciasDeRedFerroviaria = {
   /**
    * Almacén con bloqueo de objetos donde quedan las actas de conformidad de las correcciones del informe inicial y sus
    * constancias de envío (`crearAlmacen` de @crm/archivos; ADR 0017, A + D; T1-210). Sin él, cargar una conformidad
-   * responde 503 `almacen-no-configurado` (`registrarConformidadDeCorrecciones`). Pasárselo desde `apps/api` es otra
-   * tarea; las rutas del informe inicial todavía no existen.
+   * responde 503 `almacen-no-configurado` (`registrarConformidadDeCorrecciones`). También guarda el PDF del Acta de TdP
+   * (T1-421). Las rutas del informe inicial todavía no existen.
    */
   almacen?: Almacen;
+  /**
+   * Tamaño máximo del PDF del Acta de TdP. Sin él, la ruta que lo recibe queda con el cuerpo de omisión de la app (1 MiB:
+   * un PDF de unos 750 KB); con él, admite uno de ese tamaño.
+   */
+  tamanoMaximoDeArchivo?: number;
+  /**
+   * El acta con que se congeló el inventario inicial de bienes (contrato 5.4.2; T1-421). La implementa la composición:
+   * bienes ya depende de la red. Sin ella, confirmar un Acta de TdP responde 503 y no congela nada.
+   */
+  actaDeBienes?: LeerActaDeBienes;
 };
 
 const TAGS_DE_LA_RED = ["Red ferroviaria · red a una fecha"];
@@ -72,11 +84,19 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         ? {}
         : { empresaConcesionaria: dependencias.empresaConcesionaria }),
     });
-    montarEscrituras(app, {
+    const { almacen, tamanoMaximoDeArchivo, actaDeBienes, reloj } = dependencias;
+    const deEscritura: DependenciasDeEscritura = {
       // `db` es el `Kysely` de la app; el puerto de lectura lo tipa solo como ejecutor.
       db: db as unknown as DependenciasDeEscritura["db"],
       empresaConcesionaria: dependencias.empresaConcesionaria ?? EMPRESA_CONCESIONARIA,
-      ...(dependencias.reloj === undefined ? {} : { reloj: dependencias.reloj }),
+      ...(reloj === undefined ? {} : { reloj }),
+    };
+    montarEscrituras(app, deEscritura);
+    montarActasDeTdP(app, {
+      ...deEscritura,
+      ...(almacen === undefined ? {} : { almacen }),
+      ...(tamanoMaximoDeArchivo === undefined ? {} : { tamanoMaximoDeArchivo }),
+      ...(actaDeBienes === undefined ? {} : { actaDeBienes }),
     });
     const leer = { accion: "leer", recurso: "red-ferroviaria.red" } as const;
 

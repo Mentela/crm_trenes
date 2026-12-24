@@ -367,6 +367,9 @@ describe("nada se borra", () => {
         .map(([metodo, operacion]) => [`${metodo} ${ruta}`, operacion] as const),
     );
     expect(escrituras.map(([ruta]) => ruta).sort()).toEqual([
+      "post /red/actas-de-tdp",
+      "post /red/actas-de-tdp/{actaId}/confirmacion",
+      "post /red/actas-de-tdp/{actaId}/descarte",
       "post /red/carga-inicial/coordenadas-de-estaciones",
       "post /red/carga-inicial/ejes",
       "post /red/carga-inicial/estaciones",
@@ -386,8 +389,14 @@ describe("nada se borra", () => {
       "post /red/correcciones/pasos-a-nivel",
       "post /red/correcciones/progresivas",
     ]);
+    // Las del Acta de TdP suben o leen un PDF del almacén, y el registro lo recibe en el cuerpo (T1-421).
+    const delPdf: Record<string, string[]> = {
+      "post /red/actas-de-tdp": ["413", "415", "502", "503"],
+      "post /red/actas-de-tdp/{actaId}/confirmacion": ["502", "503"],
+    };
     for (const [ruta, { responses }] of escrituras) {
-      expect(Object.keys(responses), ruta).toEqual(["201", "400", "401", "403", "404", "409", "422"]);
+      const esperadas = ["201", "400", "401", "403", "404", "409", "422", ...(delPdf[ruta] ?? [])].sort();
+      expect(Object.keys(responses).sort(), ruta).toEqual(esperadas);
     }
     expect(paths["/red/correcciones/nombres"]?.post?.description).toMatch(
       /nombre mal escrito.*cambio de nombre real, con su acto y su fecha, no va por acá/,
