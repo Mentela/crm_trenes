@@ -9,6 +9,7 @@ import { crearSuscriptoresDeAmbiente, crearTareasDeAmbiente, tareas as tareasDeA
 import type { Almacen } from "@crm/archivos";
 import {
   crearTareaDeConciliarFotos,
+  crearTareaDeConciliarPdfsDelActa,
   crearTareasDeBienes,
   suscriptores as suscriptoresDeBienes,
 } from "@crm/bienes/worker";
@@ -105,6 +106,10 @@ export const modulos: readonly ModuloDelWorker[] = [
       // Contrato 6.3.5: cada hora cierra las fotos de observaciones cuya subida se cortó (REQ-BIE-005; T1-207). Sin
       // reintentos: si alguna foto falla, la corrida termina `failed` y el reintento es la de la hora siguiente.
       { ...crearTareaDeConciliarFotos({ almacen }), reintentos: 0 },
+      // Contrato 5.4.2: cada hora marca los PDF del acta del inventario inicial cuya carga se cortó (REQ-BIE-006;
+      // T1-218). Sin reintentos: cada corrida suma las lecturas vencidas de un PDF y alerta a la tercera, y un
+      // reintento en el acto las contaría dentro de la misma hora.
+      { ...crearTareaDeConciliarPdfsDelActa({ almacen }), reintentos: 0 },
     ],
   },
   {

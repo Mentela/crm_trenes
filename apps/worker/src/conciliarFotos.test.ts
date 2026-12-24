@@ -36,6 +36,8 @@ const almacen = {
     return null;
   },
   retencionMinimaDesde: (desde: Date) => desde,
+  // La exige al armarse la conciliación de los PDF del acta (T1-218), que comparte el almacén y acá no corre.
+  versionesDe: noSeUsa,
 };
 
 /** Una foto `pendiente` desde hace dos horas (la conciliación toma las de más de una hora), con su clave. */

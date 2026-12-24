@@ -43,6 +43,7 @@ const TAREAS_DE_LA_ETAPA_1 = [
   "sucesos.remision-del-registro-semestral",
   "bienes.reloj-del-informe-conjunto",
   "bienes.conciliar-fotos",
+  "bienes.conciliar-pdfs-del-acta",
   "ambiente.reloj-de-la-linea-de-base",
   "ambiente.reloj-del-sgas",
   "ambiente.vencimiento-de-documentos",
@@ -94,6 +95,16 @@ describe("registro del worker (ADR 0009 §2)", () => {
     // Contrato 6.3.5: corre cada hora en el minuto 23; la corrida siguiente es el reintento.
     expect(tareas.find((t) => t.nombre === "bienes.conciliar-fotos")).toMatchObject({
       cron: "23 * * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      reintentos: 0,
+    });
+  });
+
+  it("REQ-BIE-006: bienes registra la conciliación de los PDF del acta del inventario inicial, sin reintentos", () => {
+    const { tareas } = componerModulos({ configuracion });
+    // Contrato 5.4.2: corre cada hora en el minuto 37; la corrida siguiente es el reintento.
+    expect(tareas.find((t) => t.nombre === "bienes.conciliar-pdfs-del-acta")).toMatchObject({
+      cron: "37 * * * *",
       zonaHoraria: "America/Argentina/Buenos_Aires",
       reintentos: 0,
     });
