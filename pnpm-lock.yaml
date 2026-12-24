@@ -854,6 +854,10 @@ importers:
       kysely:
         specifier: 0.29.9
         version: 0.29.9
+    devDependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../auditoria
 
   plataforma/ui:
     dependencies:
