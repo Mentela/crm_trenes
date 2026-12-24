@@ -55,4 +55,22 @@ describe("exigirMismoLadoDelLimite", () => {
     expect(mover([limite(595, "2026-09-01")])).toBe("cambio-de-extension");
     expect(mover([limite(595, "2026-01-01", "2026-06-01")])).toBeNull();
   });
+
+  it("REQ-RED-007: con dos límites, la que ya estaba más allá de uno tampoco pasa el otro, en ningún sentido", () => {
+    const mover = (kmAnterior: number, km: number) =>
+      codigoDe(() =>
+        exigirMismoLadoDelLimite([limite(582.4), limite(598.199)], {
+          ramal: "uc",
+          kmAnterior,
+          km,
+          vigenteDesde: "2026-06-01",
+        }),
+      );
+    expect(mover(590, 610)).toBe("cambio-de-extension");
+    expect(mover(610, 590)).toBe("cambio-de-extension");
+    expect(mover(590, 595)).toBeNull();
+    // Justo en el límite sigue del lado de adentro.
+    expect(mover(590, 598.199)).toBeNull();
+    expect(mover(598.199, 598.2)).toBe("cambio-de-extension");
+  });
 });

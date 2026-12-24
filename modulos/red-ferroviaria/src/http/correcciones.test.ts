@@ -265,6 +265,29 @@ describe("POST /red/correcciones/nombres", () => {
       { fila: 3, motivo: "punto-desconocido", detalle: expect.stringContaining("anterior a una corrección") },
     ]);
   });
+
+  it("REQ-RED-004: con dos nombres anteriores de la misma estación, repetir el archivo da el mismo informe", async () => {
+    const { estaciones } = await e.escribir(`${CARGA}/estaciones`, {
+      linea: "urquiza",
+      estaciones: [estacion("Chajary", 400)],
+    });
+    const id = estaciones[0].estacionId;
+    await e.escribir(`${CORRIGE}/nombres`, { de: "estacion", id, nombre: "Chajari", motivo });
+    await e.escribir(`${CORRIGE}/nombres`, { de: "estacion", id, nombre: "Chajarí Norte", motivo });
+    const contenido = [
+      "pagina;fila;nombre;ramal;latitud;longitud",
+      `57;1;CHAJARY;UC;30°45'00" S;57°59'00" O`,
+      `57;2;CHAJARI;UC;30°46'00" S;57°58'00" O`,
+      "",
+    ].join("\n");
+    const archivo = importacion("urquiza", "urquiza-anexo2-p57.csv", contenido);
+    const primera = await e.escribir(`${CARGA}/coordenadas-de-estaciones`, archivo);
+    expect(primera).toMatchObject({ nuevos: 1, informe: { filas: { cargadas: 1, observadas: 1, rechazadas: 1 } } });
+    expect(await e.escribir(`${CARGA}/coordenadas-de-estaciones`, archivo)).toMatchObject({
+      nuevos: 0,
+      informe: primera.informe,
+    });
+  });
 });
 
 describe("POST /red/correcciones/km-de-estaciones", () => {

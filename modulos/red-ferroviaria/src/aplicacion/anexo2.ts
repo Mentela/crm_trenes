@@ -100,6 +100,8 @@ export async function importarCoordenadasDelAnexo2<E>(
     const rechazar = (f: FilaDelAnexo2, motivo: RechazoPosterior["motivo"], detalle: string) =>
       posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
     const nuevas = new Map<number, string>();
+    // Las estaciones que ya trajo otra fila de este archivo, en esta importación o en una anterior.
+    const traidas = new Set<string>();
     const porNombreAnterior = new Map<number, string>();
     const nombradas = new Set(analizado.filas.map((f) => `${f.ramal}/${nombreComparable(f.nombre)}`));
     for (const f of analizado.filas) {
@@ -118,6 +120,7 @@ export async function importarCoordenadasDelAnexo2<E>(
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
       if (cargada) {
+        traidas.add(cargada.estacion_id);
         if (cargada.datos !== canonico(datosDeLaFila(f))) {
           rechazar(
             f,
@@ -158,7 +161,7 @@ export async function importarCoordenadasDelAnexo2<E>(
       // nombre anterior, esta puede ser de una estación que todavía no se cargó.
       if (
         conEseNombre.length === 0 &&
-        (nombradas.has(`${f.ramal}/${nombreComparable(estacion.nombre)}`) || [...nuevas.values()].includes(estacion.id))
+        (nombradas.has(`${f.ramal}/${nombreComparable(estacion.nombre)}`) || traidas.has(estacion.id))
       ) {
         rechazar(
           f,
@@ -178,6 +181,7 @@ export async function importarCoordenadasDelAnexo2<E>(
         continue;
       }
       nuevas.set(f.lineaDelArchivo, estacion.id);
+      traidas.add(estacion.id);
       if (conEseNombre.length === 0) {
         porNombreAnterior.set(
           f.lineaDelArchivo,
@@ -239,7 +243,7 @@ export async function importarCoordenadasDelAnexo2<E>(
   });
 }
 
-type FilaCargada = { importacion_id: string; nombre_anterior: string | null };
+type FilaCargada = { importacion_id: string; estacion_id: string; nombre_anterior: string | null };
 
 /** Las filas ya cargadas de la línea, con lo que observó su importación si las reconoció por un nombre anterior. */
 async function filasYaCargadas(
@@ -247,7 +251,7 @@ async function filasYaCargadas(
   linea: string,
 ): Promise<Map<string, FilaCargada & { datos: string }>> {
   const { rows } = await sql<FilaCargada & { pagina: number; fila: number; datos: unknown }>`
-    select c.pagina, c.fila, c.datos, c.importacion_id::text as importacion_id,
+    select c.pagina, c.fila, c.datos, c.estacion_id::text as estacion_id, c.importacion_id::text as importacion_id,
            (select e->>'detalle' from jsonb_array_elements(i.informe->'entradas') e
              where e->>'motivo' = 'nombre-anterior'
                and e->'pagina' = to_jsonb(c.pagina) and e->'fila' = to_jsonb(c.fila)

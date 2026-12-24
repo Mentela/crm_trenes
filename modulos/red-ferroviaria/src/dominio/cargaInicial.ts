@@ -108,8 +108,14 @@ export function exigirMismoLadoDelLimite(
   limites: readonly ExtensionDeLimite[],
   estacion: { ramal: string; kmAnterior: number; km: number; vigenteDesde: FechaCivil },
 ): void {
-  const vigentes = queRigenDesde(limites, estacion.vigenteDesde);
-  const fuera = (km: number) => limiteSuperado(vigentes, { ramal: estacion.ramal, km }) !== undefined;
-  if (fuera(estacion.kmAnterior) === fuera(estacion.km)) return;
-  throw cambioDeExtension("km", `El km ${estacion.km} queda del otro lado de un límite de la concesión`);
+  // Límite por límite: con dos en el ramal, la que ya estaba más allá del primero tampoco pasa el segundo.
+  const pasado = queRigenDesde(limites, estacion.vigenteDesde).find((l) => {
+    const masAlla = (km: number) => limiteSuperado([l], { ramal: estacion.ramal, km }) !== undefined;
+    return masAlla(estacion.kmAnterior) !== masAlla(estacion.km);
+  });
+  if (!pasado) return;
+  throw cambioDeExtension(
+    "km",
+    `El km ${estacion.km} queda del otro lado del límite de la concesión del km ${pasado.km}`,
+  );
 }

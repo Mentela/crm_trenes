@@ -315,7 +315,7 @@ T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `P
 | Ruta (`/red/correcciones/…`) | Qué corrige |
 | --- | --- |
 | `nombres` | Un error de tipeo en el nombre de una línea, un ramal o una estación (`corregirNombre` de `@crm/red`). No guarda versiones: el anterior y el motivo quedan en la auditoría. Un cambio de nombre real, con acto y fecha, no va por acá |
-| `km-de-estaciones` | El km de una estación desde una fecha; no la pasa al otro lado de un límite (422 `cambio-de-extension`), ni saca un patio de los suyos, ni repone una dada de baja (422) |
+| `km-de-estaciones` | El km de una estación desde una fecha; no la pasa al otro lado de ningún límite (422 `cambio-de-extension`), ni saca un patio de los suyos, ni repone una dada de baja (422) |
 | `progresivas` | Las progresivas de un tramo sin cambiarle el largo, con el acto de la AC (`cambiarProgresivas`); otro largo, o pasar entero o en parte al otro lado de un límite de la concesión, 422 `cambio-de-extension` |
 | `pasos-a-nivel` | Protección, zona urbana, P.1 y P.3 desde una fecha (`cambiarAtributosDePasoANivel`) |
 | `datos-sin-dato-de-pasos-a-nivel` | Denominación, provincia, tipo y carácter que el anexo dejó sin dato, una sola vez (`completarDatosFijosDePasoANivel`) |
