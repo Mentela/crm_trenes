@@ -143,12 +143,19 @@ describe("selector de alcance con los ramales de la red", () => {
 
   it("REQ-PLA-006: el subcontratista ve solo su ramal aunque el listado trajera otro de su línea", async () => {
     // La API ya filtra por el token; si igual llegara F1, el selector no lo ofrece: los permisos salen del token.
-    const { cliente } = api({ estado: 200, cuerpo: RED });
+    const ramales = [
+      { id: "c3", nombre: "c3" }, // el ramal del usuario de prueba, en minúscula como lo guarda la red
+      { id: "F1", nombre: "F1" },
+    ];
+    const [, urquiza] = RED.lineas;
+    const lineas = [{ codigo: "belgrano", nombre: "Belgrano", ramales }, ...(urquiza ? [urquiza] : [])];
+    const cuerpo: RamalesDeLaRed = { lineas };
+    const { cliente } = api({ estado: 200, cuerpo });
     montar(USUARIOS_DE_EJEMPLO.subcontratista, cliente);
     await userEvent.click(disparador());
     await waitFor(() => expect(screen.queryByText(/Cargando los ramales/)).toBeNull());
-    expect(textos()).toEqual(["Belgrano · Ramal C3"]);
-    expect(migas().textContent).toBe("Belgrano · Ramal C3");
+    expect(textos()).toEqual(["Belgrano · Ramal c3"]);
+    expect(migas().textContent).toBe("Belgrano · Ramal c3");
   });
 
   it("REQ-PLA-006: el alcance elegido es solo un filtro de vista: el listado se pide sin línea ni ramal, una vez", async () => {

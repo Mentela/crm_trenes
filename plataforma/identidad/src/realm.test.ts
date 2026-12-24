@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CARGOS, type Cargo, CLAIM_CARGOS, ocupaCargo } from "./cargos.ts";
-import { puede, ROLES } from "./permisos.ts";
+import { filtroDeAlcance, puede, ROLES } from "./permisos.ts";
 import { USUARIOS_CON_CARGO, USUARIOS_CON_DATOS_RESERVADOS, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { CLAIMS_DE_ALCANCE, rolesReservadosValidos, usuarioDesdeClaims } from "./verificador.ts";
 
@@ -89,6 +89,27 @@ describe("realm de desarrollo crm", () => {
       expect(delRealm, `falta el usuario ${nombre} en el realm`).toBeDefined();
       if (delRealm) expect(usuarioDesdeClaims(claimsDe(delRealm))).toEqual(esperado);
     }
+  });
+
+  // Contrato 7.2.10.2: el subcontratista ve solo lo de su ramal. Los módulos lo guardan en minúscula (`c3`) y el alcance
+  // se compara tal cual: con el realm en `C3` no veía nada, y que no viera otro ramal no probaba su aislamiento (T1-404).
+  it("REQ-PLA-006: el subcontratista del realm ve lo del ramal c3, como lo escriben los módulos, y nada de otro ramal", () => {
+    const delRealm = realm.users.find((u) => u.username === "subcontratista");
+    if (!delRealm) throw new Error("falta el usuario subcontratista en el realm");
+    const usuario = usuarioDesdeClaims(claimsDe(delRealm));
+    const de = (ramal?: string, linea = "belgrano") =>
+      ({ tipo: "suceso", empresa: "concesionaria", linea, ...(ramal ? { ramal } : {}) }) as const;
+
+    for (const accion of ["leer", "escribir"] as const) {
+      expect(puede(usuario, accion, de("c3")), accion).toBe(true);
+      // Otros ramales de Belgrano, incluidos los que empiezan igual, y lo que es de toda la línea.
+      for (const otro of ["c", "c12", "c14", "c30", "f1", undefined]) {
+        expect(puede(usuario, accion, de(otro)), `${accion} ${otro ?? "sin ramal"}`).toBe(false);
+      }
+      expect(puede(usuario, accion, de("c3", "urquiza")), `${accion} c3 de otra línea`).toBe(false);
+    }
+    // El filtro de los listados lleva el mismo código que las tablas de los módulos.
+    expect(filtroDeAlcance(usuario, "leer")?.ramales).toEqual(["c3"]);
   });
 
   it("el cliente web emite los cargos en un claim multivaluado propio, que lee el verificador (ADR 0013)", () => {

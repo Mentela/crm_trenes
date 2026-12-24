@@ -153,11 +153,11 @@ describe("selector de alcance", () => {
   it("REQ-PLA-006: el subcontratista solo ve su línea y su ramal", async () => {
     montar(USUARIOS_DE_EJEMPLO.subcontratista);
     expect(disparador().textContent).toContain("Belgrano");
-    expect(disparador().textContent).toContain("Ramal C3");
+    expect(disparador().textContent).toContain("Ramal c3");
     await userEvent.click(disparador());
-    expect(opciones().map((o) => o.textContent)).toEqual([expect.stringMatching(/Belgrano.*Ramal C3/)]);
+    expect(opciones().map((o) => o.textContent)).toEqual([expect.stringMatching(/Belgrano.*Ramal c3/)]);
     expect(screen.queryByText(/red ferroviaria/)).toBeNull();
-    expect(migas().textContent).toBe("Belgrano · Ramal C3");
+    expect(migas().textContent).toBe("Belgrano · Ramal c3");
   });
 
   it("REQ-PLA-006: el operador solo ve sus líneas, sin San Martín", async () => {
