@@ -48,6 +48,7 @@ Seguimiento de T1-375 (datos de prueba), 2026-12-22. Con los usuarios del realm 
 - **Qué no se probó:** importar el realm en un Keycloak real y entrar con los usuarios nuevos. Un Keycloak que ya importó el realm no toma los cambios: hay que recrear su contenedor.
 - **Revisión:** la sesión no tenía subagentes. La hizo el mismo agente que implementó, así que **no hubo revisión independiente**.
 - **Quedó desactualizado, fuera del alcance:** el comentario de `apps/web/e2e/oidc-falso.ts:30` dice que el realm no le asigna a nadie `datos_reservados`, y «Lo que falta» de `apps/datos-de-prueba/README.md` todavía nombra los cargos y el lector que ya están (lo actualiza T1-380).
+- **Criterio que pasó a otra tarea** (T1-399, 2026-12-24): el ramal del subcontratista en minúscula pasó a [T1-404](T1-404-identidad-el-subcontratista-de-desarrollo-ve-el-ramal-c3.md).
 
 ## Para la revisión final
 

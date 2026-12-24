@@ -23,3 +23,4 @@ Los listados del plan de respuesta (T1-155, PR #418) responden 422 a un cursor m
 
 - Cambian los asserts que hoy esperan 422 en los listados de T1-155. La PR los lista.
 - `modulos/red-ferroviaria` ya responde 400: no se toca.
+- Los avisos de STC y de tráfico (T1-387 y T1-388) ya responden 400 `cursor-invalido`: tampoco se tocan.

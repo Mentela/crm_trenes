@@ -4,7 +4,7 @@ titulo: Red ferroviaria: rutas para la carga inicial de la red y la corrección 
 etapa: 1
 modulo: modulos/red-ferroviaria
 estado: lista
-depende: [T1-378]
+depende: [T1-378, T1-401]
 requisitos: [REQ-RED-001, REQ-RED-004]
 requiere_humano: true
 ---
@@ -33,3 +33,4 @@ Los casos de uso que cargan la red existen y tienen tests, pero ninguna ruta los
 - **Sensible:** decide quién escribe el inventario de la concesión.
 - El corte es el Acta de TdP de la línea porque ahí se congela el inventario inicial (contrato 5.4.2). Aceptado por la sesión de revisión, 2026-12-22.
 - Si no entra en una PR, se parte por tipo de activo, con una tarea por parte.
+- Corregir el nombre de una línea, un ramal o una estación usa lo que agrega [T1-401](T1-401-red-corregir-el-nombre-de-una-linea-un-ramal-o-una-estacion.md): desde T1-378 `crm_app` puede agregar y dar de baja, pero no cambiar un nombre.

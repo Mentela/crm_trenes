@@ -23,6 +23,9 @@ Presentaciones que fijan o hacen caducar derechos: el informe conjunto final con
 - Pasa REQ-SUC-030 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19), con al menos un test que lo nombra en el título.
 - Pasa REQ-SUC-031 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T1-19), con al menos un test que lo nombra en el título.
 
+- La presentación del informe conjunto se guarda en `comunicaciones_del_suceso`, con tipo `informe_conjunto`, destino `cnrt` y `enviada_en` igual o posterior a la última firma. Es lo que lee la investigación del suceso (T1-384): un test comprueba que pasa a `concluida`.
+- El cierre no exige esa presentación (decisión del 2026-12-24, `plan/decisiones.md`).
+
 ## Fuentes
 
 - [plan/requisitos/SUC.md](../requisitos/SUC.md)
@@ -32,3 +35,5 @@ Presentaciones que fijan o hacen caducar derechos: el informe conjunto final con
 
 - Creada por T0-30 (planificación de la etapa 1). `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+- **Va por delante** en sucesos, después de T1-72: hasta que esté, ninguna investigación con operador puede figurar concluida (revisión de la PR #425).
+- Presentar una versión corregida es otra tarea: [T1-406](T1-406-sucesos-presentar-a-la-cnrt-una-version-corregida-del-informe-conjunto.md). El índice de hoy admite una sola comunicación por destino.
