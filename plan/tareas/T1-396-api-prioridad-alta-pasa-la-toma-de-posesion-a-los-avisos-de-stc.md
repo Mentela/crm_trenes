@@ -35,6 +35,7 @@ La lectura de avisos de STC ([T1-387](T1-387-stc-prioridad-alta-avisa-lo-vencido
 - **Para T1-389:** la API y el worker leen `CONCESION_TOMA_DE_POSESION` cada uno de su entorno. Si se posterga la TdP y se cambia en uno solo, los avisos de falta de sistema que emita el worker figuran resueltos en la API. Hay que cambiarla en los dos y reiniciarlos.
 - **Sin cumplir:** el worker todavía no emite los avisos de línea sin sistema (T1-389) y ninguna pantalla los muestra (T1-390). REQ-STC-002 sigue `en-curso` hasta T1-390.
 - **Revisión:** la sesión que implementó no tenía subagentes, así que la hizo ella misma con el rol del revisor de código. **No hubo revisión independiente en contexto limpio.**
+- **Actualización (2026-12-24):** la revisión independiente se hizo después, sobre `eedbc22`. El commit `83d8a38`, posterior, corrige solo un tipo en el test; lo miró la sesión de revisión.
 - **Verificación:** lint, tipos, límites y trazabilidad en verde. En la corrida completa de tests, con la máquina compartida con otros agentes, pasaron 6397 y fallaron 7, en dos archivos que esta tarea no toca: seis por el tope de 60 s en `apps/datos-de-prueba/src/cargarConRed.test.ts` y uno en `modulos/sucesos/src/web/TableroDeSucesos.test.tsx`. Los dos archivos pasan enteros al correrlos solos. No hubo una corrida completa sin fallas en esta sesión, y los umbrales de cobertura no se comprobaron: falta verlo en CI.
 
 ## Para la revisión final

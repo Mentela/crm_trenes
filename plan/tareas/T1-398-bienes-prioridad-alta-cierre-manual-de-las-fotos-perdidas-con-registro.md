@@ -47,6 +47,7 @@ Spec: una foto `pendiente` que se perdió de verdad se cierra a mano solo si dos
 - Decisiones de esta tarea: tope de 20 fotos por pedido, todas de una línea; confirmar es todo o nada; quien pidió tampoco puede rechazar su pedido; «ya no la resuelve sola» es más de 2 horas desde el último intento de subida.
 - Cambiaron asserts de tests existentes, solo para sumar lo nuevo: la lista exacta de rutas en `modulos/bienes/src/http/plugin.test.ts` y la de columnas de empresa y línea en `modulos/bienes/src/db/migraciones.test.ts`.
 - La revisión independiente se hizo sobre `860388a`: código, seguridad y UI en contexto limpio, más la sesión de revisión. La corrección que sigue es posterior a esa revisión.
+- La corrección, `42a8720`, también pasó la revisión en contexto limpio, sin hallazgos, y la de la sesión de revisión.
 
 ### Corrección de la revisión (2026-12-24)
 
@@ -63,6 +64,7 @@ Spec: una foto `pendiente` que se perdió de verdad se cierra a mano solo si dos
 - Una foto cuyo archivo está con la retención exigida, pero con otro contenido, no se cierra a mano; una cuyo archivo no tiene huella tampoco, cumpla o no la retención. Quedan para la conciliación.
 - Un pedido abierto que ya no se puede confirmar traba un pedido nuevo sobre esas fotos hasta que otra persona lo rechace. Los pedidos abiertos no vencen.
 - La base impide confirmar un pedido propio, pero no que la aplicación marque `fallida` una foto sin pedido: `crm_app`, el usuario de la API, puede hacer ese cambio desde la migración 0008 de bienes. En producción el worker, que las marca al conciliar, usa otro usuario, `crm_worker`, con `DATABASE_URL_WORKER` (ADR 0018).
+- Los seguimientos de estos límites son [T1-416](T1-416-bienes-la-base-exige-un-pedido-abierto-para-que-la-aplicacion-de-por-perdida-una-foto.md) (la base exige el pedido) y [T1-417](T1-417-bienes-el-pedido-de-cierre-de-fotos-le-llega-a-quien-lo-confirma-y-se-puede-retirar.md) (aviso y retiro).
 - No hay aviso a la segunda persona cuando se abre un pedido: se publica el evento y se ve en el listado.
 - No se probó contra S3 de AWS, solo contra MinIO.
 
