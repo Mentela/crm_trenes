@@ -56,6 +56,7 @@ const VALORES: Record<string, Record<string, unknown>> = {
   danos_de_terceros: { descripcion: texto("dano") },
   bienes_afectados_del_dano: { descripcion: texto("bien") },
   medidas_del_suceso: {
+    autoridad: texto("autoridad de la medida"),
     descripcion: texto("medida"),
     responsable: texto("responsable"),
     evaluacion_de_eficacia: texto("eficacia"),
@@ -198,6 +199,10 @@ async function escribirValores() {
   const cliente = await entorno.base.pool.connect();
   try {
     await cliente.query("set session_replication_role = replica");
+    // La base solo acepta `autoridad` en una medida que ordenó otra autoridad; el informe necesita una de la investigación.
+    await cliente.query(
+      "update sucesos.medidas_del_suceso set origen = 'otra_autoridad', autoridad = 'Juzgado', informe_id = null",
+    );
     for (const [tabla, columnas] of Object.entries(VALORES)) {
       const nombres = Object.keys(columnas);
       const { rowCount } = await cliente.query(

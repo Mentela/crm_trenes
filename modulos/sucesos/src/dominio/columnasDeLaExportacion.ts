@@ -80,7 +80,7 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   // De un documento no reservado: su contenido sale en `contenidos_de_documentos.json`, y la huella es la de él.
   firmas_de_documento: ["firmante", "huella", "cargo_ocupado"],
   versiones_de_documento: ["huella", "archivo_clave", "archivo_version"],
-  medidas_del_suceso: ["origen", "autoridad", "estado"],
+  medidas_del_suceso: ["origen", "estado"],
   normalizaciones_del_suceso: ["boletin_de_precaucion"],
   ordenes_de_paso_del_suceso: ["orden"],
   recursos_de_auxilio: ["tipo", "estado"],

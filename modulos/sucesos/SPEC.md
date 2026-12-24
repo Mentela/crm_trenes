@@ -531,7 +531,7 @@ La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
 | `validaciones_de_difusion` | `huella` |
 | `evidencias_del_suceso` | `descripcion`, `nombre_de_archivo` |
 | `danos_de_terceros`, `bienes_afectados_del_dano` | `descripcion` |
-| `medidas_del_suceso` | `descripcion`, `responsable`, `evaluacion_de_eficacia` |
+| `medidas_del_suceso` | `autoridad`, `descripcion`, `responsable`, `evaluacion_de_eficacia` |
 | `normalizaciones_del_suceso` | `fundamento_sin_precaucion` |
 | `informes_de_investigacion` | `causas[]`, `conclusiones`, `fundamento_sin_medidas`, `huella` |
 | `demandas_del_suceso` | `copia_nombre`, `aviso_destinatario`, `constancia_referencia` |

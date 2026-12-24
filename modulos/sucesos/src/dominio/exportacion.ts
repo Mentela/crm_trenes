@@ -38,7 +38,8 @@ export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   danos_de_terceros: ["descripcion"],
   bienes_afectados_del_dano: ["descripcion"],
   // El responsable es texto libre: puede ser un cargo o el nombre de una persona (por eso tampoco va en los eventos).
-  medidas_del_suceso: ["descripcion", "responsable", "evaluacion_de_eficacia"],
+  // La autoridad que la ordenó también se escribe a mano y puede nombrar a un juez o a un fiscal.
+  medidas_del_suceso: ["autoridad", "descripcion", "responsable", "evaluacion_de_eficacia"],
   normalizaciones_del_suceso: ["fundamento_sin_precaucion"],
   informes_de_investigacion: ["causas[]", "conclusiones", "fundamento_sin_medidas"],
   demandas_del_suceso: ["copia_nombre", "aviso_destinatario", "constancia_referencia"],
