@@ -17,7 +17,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
-import type { TablasDeRed } from "@crm/red";
+import { type TablasDeRed, ubicacionInvalida } from "@crm/red";
 import type { RawBuilder } from "kysely";
 import {
   type Conexion,
@@ -25,6 +25,7 @@ import {
   type DatosAtributosDePasoANivelCambiados,
   type DatosPasosANivelImportados,
   EVENTOS_DE_RED_FERROVIARIA,
+  MAXIMO_DE_UBICACIONES_POR_CONSULTA,
   type PasoANivelCercano,
   type PasoANivelDeLaRed,
   type PasoANivelPorId,
@@ -446,6 +447,27 @@ type FilaDePaso = FilaDeVersion & {
   fila: number;
 };
 
+const COLUMNAS_DE_PASO = sql`
+  p.id::text as id, p.linea, p.ramal, p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter, p.sin_dato,
+  p.archivo, p.pagina, p.fila, ${COLUMNAS_DE_VERSION}`;
+
+const aPaso = (f: FilaDePaso): PasoANivelDeLaRed => ({
+  pasoANivelId: f.id,
+  linea: f.linea,
+  ramal: f.ramal,
+  km: Number(f.km),
+  denominacion: campo(f.denominacion, f.sin_dato, "denominacion"),
+  provincia: campo(
+    f.provincia as Exclude<DatosFijosDelPaso["provincia"], CampoSinDato> | null,
+    f.sin_dato,
+    "provincia",
+  ),
+  tipo: campo(f.tipo as Exclude<DatosFijosDelPaso["tipo"], CampoSinDato> | null, f.sin_dato, "tipo"),
+  caracter: campo(f.caracter as Exclude<DatosFijosDelPaso["caracter"], CampoSinDato> | null, f.sin_dato, "caracter"),
+  origen: { linea: f.linea, archivo: f.archivo, pagina: f.pagina, fila: f.fila },
+  atributos: aVersion(f),
+});
+
 /** Los PaN con la versión de sus atributos que rige en `fecha`, que cumplen `donde` (alias `p`), por ramal y km. */
 async function leerPasos(
   conexion: Conexion,
@@ -453,30 +475,14 @@ async function leerPasos(
   donde: RawBuilder<boolean>,
 ): Promise<PasoANivelDeLaRed[]> {
   const { rows } = await sql<FilaDePaso>`
-    select p.id::text as id, p.linea, p.ramal, p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter,
-           p.sin_dato, p.archivo, p.pagina, p.fila, ${COLUMNAS_DE_VERSION}
+    select ${COLUMNAS_DE_PASO}
       from red_ferroviaria.pasos_a_nivel p
       join red_ferroviaria.atributos_de_pasos_a_nivel a
         on a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${fecha}::date
       join red_ferroviaria.cambios c on c.id = a.cambio_id
      where ${donde}
      order by p.linea, p.ramal, p.km, p.id`.execute(conexion);
-  return rows.map((f) => ({
-    pasoANivelId: f.id,
-    linea: f.linea,
-    ramal: f.ramal,
-    km: Number(f.km),
-    denominacion: campo(f.denominacion, f.sin_dato, "denominacion"),
-    provincia: campo(
-      f.provincia as Exclude<DatosFijosDelPaso["provincia"], CampoSinDato> | null,
-      f.sin_dato,
-      "provincia",
-    ),
-    tipo: campo(f.tipo as Exclude<DatosFijosDelPaso["tipo"], CampoSinDato> | null, f.sin_dato, "tipo"),
-    caracter: campo(f.caracter as Exclude<DatosFijosDelPaso["caracter"], CampoSinDato> | null, f.sin_dato, "caracter"),
-    origen: { linea: f.linea, archivo: f.archivo, pagina: f.pagina, fila: f.fila },
-    atributos: aVersion(f),
-  }));
+  return rows.map(aPaso);
 }
 
 /**
@@ -536,6 +542,55 @@ export async function pasosANivelSinDato(
   });
 }
 
+/** La ubicación con el km normalizado; rechaza una fecha, un km o una distancia inválidos. */
+function validarCercania(consulta: ConsultaDeCercania): ConsultaDeCercania {
+  const ramal = String(consulta?.ramal ?? "");
+  const km = normalizarKm(consulta?.km);
+  if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
+  const distanciaKm = consulta.distanciaKm;
+  if (typeof distanciaKm !== "number" || !Number.isFinite(distanciaKm) || distanciaKm < 0) throw distanciaInvalida();
+  if (distanciaKm > DISTANCIA_MAXIMA_KM) throw distanciaInvalida();
+  return { ramal, km, fecha: consulta.fecha, distanciaKm };
+}
+
+/** Los PaN cercanos de cada ubicación ya validada, en el mismo orden, con una sola consulta a la base para todas. */
+async function leerCercanos(
+  conexion: Conexion,
+  ubicaciones: readonly ConsultaDeCercania[],
+): Promise<PasoANivelCercano[][]> {
+  // La base trae los del ramal en el rango, con su índice por ramal y km; el dominio mide y ordena a la milésima.
+  const { rows } = await sql<FilaDePaso & { lugar: number }>`
+    select u.lugar::int as lugar, ${COLUMNAS_DE_PASO}
+      from unnest(
+             ${ubicaciones.map((u) => u.ramal)}::text[],
+             ${ubicaciones.map((u) => u.km - u.distanciaKm - 0.001)}::numeric[],
+             ${ubicaciones.map((u) => u.km + u.distanciaKm + 0.001)}::numeric[],
+             ${ubicaciones.map((u) => u.fecha)}::date[]
+           ) with ordinality as u (ramal, km_desde, km_hasta, fecha, lugar)
+      join red_ferroviaria.pasos_a_nivel p on p.ramal = u.ramal and p.km between u.km_desde and u.km_hasta
+      join red_ferroviaria.atributos_de_pasos_a_nivel a
+        on a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> u.fecha
+      join red_ferroviaria.cambios c on c.id = a.cambio_id
+     order by u.lugar, p.linea, p.ramal, p.km, p.id`.execute(conexion);
+  const candidatos = ubicaciones.map((): PasoANivelDeLaRed[] => []);
+  // `with ordinality` cuenta desde 1.
+  for (const f of rows) candidatos[f.lugar - 1]?.push(aPaso(f));
+  return ubicaciones.map((u, i) =>
+    puntosAMenosDe(candidatos[i] ?? [], u).map((p) => ({
+      pasoANivelId: p.pasoANivelId,
+      linea: p.linea,
+      ramal: p.ramal,
+      km: p.km,
+      distanciaKm: p.distanciaKm,
+      denominacion: p.denominacion,
+      tipo: p.tipo,
+      caracter: p.caracter,
+      proteccion: p.atributos.proteccion,
+      zonaUrbana: p.atributos.zonaUrbana,
+    })),
+  );
+}
+
 /**
  * Los PaN del ramal a menos de `distanciaKm` del km en `fecha` (la distancia justa cuenta), del más cercano al más
  * lejano, con su distancia sobre las progresivas y los atributos de ese día (REQ-RED-013; la usa el puerto
@@ -546,29 +601,42 @@ export async function pasosANivelCercanos(
   conexion: Conexion,
   consulta: ConsultaDeCercania,
 ): Promise<PasoANivelCercano[]> {
-  const ramal = String(consulta?.ramal ?? "");
-  const km = normalizarKm(consulta?.km);
-  if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
-  const distanciaKm = consulta.distanciaKm;
-  if (typeof distanciaKm !== "number" || !Number.isFinite(distanciaKm) || distanciaKm < 0) throw distanciaInvalida();
-  if (distanciaKm > DISTANCIA_MAXIMA_KM) throw distanciaInvalida();
-  const candidatos = await leerPasos(
-    conexion,
-    consulta.fecha,
-    sql<boolean>`p.ramal = ${ramal} and p.km between ${km - distanciaKm - 0.001} and ${km + distanciaKm + 0.001}`,
-  );
-  return puntosAMenosDe(candidatos, { ramal, km, distanciaKm }).map((p) => ({
-    pasoANivelId: p.pasoANivelId,
-    linea: p.linea,
-    ramal: p.ramal,
-    km: p.km,
-    distanciaKm: p.distanciaKm,
-    denominacion: p.denominacion,
-    tipo: p.tipo,
-    caracter: p.caracter,
-    proteccion: p.atributos.proteccion,
-    zonaUrbana: p.atributos.zonaUrbana,
-  }));
+  const [pasos] = await leerCercanos(conexion, [validarCercania(consulta)]);
+  return pasos ?? [];
+}
+
+/**
+ * Lo mismo que `pasosANivelCercanos` para cada ubicación, en el mismo orden y con una sola consulta a la base
+ * (REQ-RED-013). Una ubicación inválida rechaza todo el pedido con su mismo código y su lugar en la lista (`campo`:
+ * `ubicaciones/3/km`, desde 0); lo que no es una lista o pasa `MAXIMO_DE_UBICACIONES_POR_CONSULTA`, con
+ * `ubicacion-invalida` (400).
+ */
+export async function pasosANivelCercanosDeVarias(
+  conexion: Conexion,
+  ubicaciones: readonly ConsultaDeCercania[],
+): Promise<PasoANivelCercano[][]> {
+  if (!Array.isArray(ubicaciones) || ubicaciones.length > MAXIMO_DE_UBICACIONES_POR_CONSULTA) {
+    const mensaje = `Las ubicaciones van en una lista de hasta ${MAXIMO_DE_UBICACIONES_POR_CONSULTA}`;
+    throw ubicacionInvalida(mensaje, [{ campo: "ubicaciones", mensaje }]);
+  }
+  const validadas = Array.from(ubicaciones, (u, i) => enSuLugar(i, () => validarCercania(u)));
+  return validadas.length === 0 ? [] : leerCercanos(conexion, validadas);
+}
+
+/** Corre `validar` y, si rechaza la ubicación, dice en el error cuál de la lista es. */
+function enSuLugar<T>(lugar: number, validar: () => T): T {
+  try {
+    return validar();
+  } catch (error) {
+    if (!(error instanceof ErrorDeDominio)) throw error;
+    throw new ErrorDeDominio({
+      codigo: error.codigo,
+      titulo: error.titulo,
+      estado: error.estado,
+      detalle: `ubicaciones/${lugar}: ${error.message}`,
+      errores: error.errores?.map((e) => ({ ...e, campo: `ubicaciones/${lugar}/${e.campo}` })),
+    });
+  }
 }
 
 /**
