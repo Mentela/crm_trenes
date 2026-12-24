@@ -322,6 +322,29 @@ describe("permisos de crm_app sobre la marca (T1-402)", () => {
     await (await admitir()).soltar();
   });
 
+  it("si la marca es de otro dueño avisa quién tiene que dar el permiso, y deja de avisar cuando lo da", async () => {
+    const avisos = async () => {
+      const admitida = await admitir();
+      await admitida.soltar();
+      return admitida.avisos;
+    };
+    expect(await avisos()).toEqual([]);
+    await quitarPermisos();
+    const { rows } = await base.pool.query<{ dueno: string }>("select current_user::text as dueno");
+    await base.pool.query(
+      `alter schema datos_de_prueba owner to current_user;
+       alter table datos_de_prueba.marca owner to current_user;
+       grant usage on schema datos_de_prueba to ${ROLES.migrador};
+       grant select on datos_de_prueba.marca to ${ROLES.migrador}`,
+    );
+    const [aviso, ...otros] = await avisos();
+    expect(otros).toEqual([]);
+    expect(aviso).toContain(`lo tiene que dar ${rows[0]?.dueno}: `);
+    // Lo que dice el aviso alcanza.
+    await base.pool.query(aviso?.match(/`(.+)`/)?.[1] as string);
+    expect(await avisos()).toEqual([]);
+  });
+
   it("REQ-PLA-011: la marca sigue fuera de la exportación completa: ni entre sus esquemas ni legible para su rol", async () => {
     await (await admitir()).soltar();
     await base.migrar(RAIZ);
