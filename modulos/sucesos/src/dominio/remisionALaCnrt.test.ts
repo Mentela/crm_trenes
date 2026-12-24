@@ -2,6 +2,7 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import type { FilaDelRegistro } from "./parteYRegistro.ts";
+import type { DatosDePersona } from "./personas.ts";
 import {
   cumplimientoDeLaRemision,
   datosDelRegistroEmitido,
@@ -139,24 +140,76 @@ describe("textos del registro con datos personales", () => {
       })),
       informeConjunto: null,
     }) as unknown as FilaDelRegistro;
-  const emitir = (f: FilaDelRegistro, reservados: (string | null)[]) =>
+  const emitir = (f: FilaDelRegistro, personas: DatosDePersona[]) =>
     datosDelRegistroEmitido([f], {
       empresa: "e",
       linea: "belgrano",
       corte: new Date("2027-09-10T00:00:00Z"),
       leidoEn: new Date("2027-09-10T00:00:00Z"),
       semestre: { numero: 1, desde: "2027-03-01", hasta: "2027-08-31" },
-      reservadosDe: new Map([["suc_1", reservados]]),
+      personasDe: new Map([["suc_1", personas]]),
     });
 
   it("REQ-SUC-014: una causa o una medida que nombra a una persona del suceso sale «[reservado]» y se informa cuál", () => {
     const f = fila(["Riel fisurado", "Omisión de JUANA pérez"], ["Reemplazo del riel", "Suspender al legajo L-1234"]);
-    const { datos, reservados } = emitir(f, ["Juana Perez", null, "L-1234"]);
+    const { datos, reservados } = emitir(f, [{ nombre: "Juana Perez", documento: null, legajo: "L-1234" }]);
     expect(datos.filas[0]?.causas).toEqual(["Riel fisurado", "[reservado]"]);
     expect(datos.filas[0]?.medidas.map((m) => m.descripcion)).toEqual(["Reemplazo del riel", "[reservado]"]);
     expect(reservados).toEqual([
       { numero: "BEL-2027-0042", campo: "causas" },
       { numero: "BEL-2027-0042", campo: "medidas" },
+    ]);
+  });
+
+  it("REQ-SUC-014: reserva el dato cargado aunque esté escrito de otra forma, y no lo que solo se le parece", () => {
+    const persona = {
+      nombre: "Juana Pérez",
+      documento: "30123456",
+      legajo: "L-1234",
+      contacto: "011 4567-8901 / juana@correo.ar",
+      domicilio: "Av. San Martín 742, piso 3, Quilmes",
+    };
+    const causasCon = (persona: DatosDePersona, causas: string[]) =>
+      emitir(fila(causas, []), [persona]).datos.filas[0]?.causas;
+    const llevan = [
+      "Omisión de Pérez, Juana",
+      "Omisión del conductor Pérez",
+      "Omisión de PEREZ",
+      "DNI 30.123.456",
+      "DNI30123456",
+      "CUIL 20-30123456-3",
+      "legajo L1234",
+      "legajo 1234",
+      "legajo 01234",
+      "Llamar al 4567 8901",
+      "Escribir a Juana@correo.ar",
+      "Vive en San Martín al 742",
+    ];
+    for (const texto of llevan) expect([texto, causasCon(persona, [texto])]).toEqual([texto, ["[reservado]"]]);
+    const noLlevan = [
+      "Riel fisurado en el km 210,500 (BEL-2027-0042)",
+      "Falta de 742 bulones",
+      "Reemplazo de 11.234 durmientes",
+      "Legajo L-12345",
+      "Error del conductor",
+      "Perezoso accionamiento del freno",
+    ];
+    expect(causasCon(persona, noLlevan)).toEqual(noLlevan);
+  });
+
+  it("REQ-SUC-014: un legajo igual a parte del número del suceso o del km no los reserva, pero sí donde se lo nombra", () => {
+    const f = fila(["Falla de BEL-2027-0042 en el km 210,500", "Omisión del legajo 0042"], []);
+    expect(emitir(f, [{ legajo: "0042" }, { legajo: "500" }]).datos.filas[0]?.causas).toEqual([
+      "Falla de BEL-2027-0042 en el km 210,500",
+      "[reservado]",
+    ]);
+  });
+
+  it("REQ-SUC-014: una persona cargada sin identificar no reserva cada causa que nombra su función", () => {
+    const f = fila(["Omisión del conductor", "Omisión del conductor no identificado"], []);
+    expect(emitir(f, [{ nombre: "Conductor no identificado" }]).datos.filas[0]?.causas).toEqual([
+      "Omisión del conductor",
+      "[reservado]",
     ]);
   });
 

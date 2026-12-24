@@ -41,6 +41,7 @@ import {
   type TipoDeAviso,
 } from "../dominio/derivacion.ts";
 import { contactosParaLaUbicacion, type TipoDeContacto } from "../dominio/emergencias.ts";
+import type { DatosDePersona } from "../dominio/personas.ts";
 import {
   actorDe,
   ahoraDe,
@@ -348,9 +349,21 @@ export async function datosReservados(trx: Trx, sucesoId: string): Promise<(stri
   return (await datosReservadosDe(trx, [sucesoId])).get(sucesoId) ?? [];
 }
 
-/** Lo mismo para varios sucesos a la vez (T1-72: los textos del registro semestral), por el id de cada uno. */
+/** Lo mismo para varios sucesos a la vez, por el id de cada uno. */
 export async function datosReservadosDe(trx: Trx, sucesoIds: readonly string[]) {
   const datos = new Map<string, (string | null)[]>();
+  for (const [id, personas] of await personasReservadasDe(trx, sucesoIds)) {
+    datos.set(
+      id,
+      personas.flatMap((p) => [p.nombre, p.documento, p.legajo, p.contacto, p.domicilio].map((d) => d ?? null)),
+    );
+  }
+  return datos;
+}
+
+/** Las personas de cada suceso y los agentes de sus pedidos de informe (T1-72: los textos del registro semestral). */
+export async function personasReservadasDe(trx: Trx, sucesoIds: readonly string[]) {
+  const deCada = new Map<string, DatosDePersona[]>();
   // Un solo parámetro, sean cuantos sean: un registro no tiene tope de sucesos y la base admite 65.535 parámetros.
   const deLosSucesos = sql<boolean>`suceso_id = any(${[...sucesoIds]}::text[])`;
   const personas = await trx
@@ -363,10 +376,14 @@ export async function datosReservadosDe(trx: Trx, sucesoIds: readonly string[]) 
     .select(["suceso_id", "agente_nombre", "agente_legajo"])
     .where(deLosSucesos)
     .execute();
-  const agregar = (id: string, valores: (string | null)[]) => datos.set(id, [...(datos.get(id) ?? []), ...valores]);
-  for (const p of personas) agregar(p.suceso_id, [p.nombre, p.documento, p.legajo, p.contacto, p.domicilio]);
-  for (const a of agentes) agregar(a.suceso_id, [a.agente_nombre, a.agente_legajo]);
-  return datos;
+  const agregar = (id: string, persona: DatosDePersona) => {
+    const previas = deCada.get(id);
+    if (previas) previas.push(persona);
+    else deCada.set(id, [persona]);
+  };
+  for (const { suceso_id, ...persona } of personas) agregar(suceso_id, persona);
+  for (const a of agentes) agregar(a.suceso_id, { nombre: a.agente_nombre, legajo: a.agente_legajo });
+  return deCada;
 }
 
 /** SO-001 IV.3.1.4: los datos de terceros y empleados lesionados no salen a quien no es autoridad. */

@@ -12,12 +12,13 @@ import { gravedad, nombreDeTipologia } from "./catalogos.ts";
 import {
   CANALES_DE_COMUNICACION,
   type CanalDeComunicacion,
-  contieneDatosReservadosEnLaComunicacion,
   esEnvioRetroactivo,
   MARGEN_DE_REGISTRO_MS,
 } from "./comunicaciones.ts";
 import { MARCA_DE_RESERVADO } from "./exportacion.ts";
 import type { FilaDelRegistro, NovedadDelParte, ParteDiario, TipoDeAmpliacion } from "./parteYRegistro.ts";
+import type { DatosDePersona } from "./personas.ts";
+import { nombraAUnaPersona } from "./personasEnTextos.ts";
 import type {
   DatosDelParteEmitido,
   DatosDelRegistroEmitido,
@@ -93,23 +94,22 @@ export type TextoReservado = { numero: string; campo: "causas" | "medidas" };
  * Lo que lleva el registro (técnico 8.4.1; contrato 7.6.5.1): los siete campos de cada suceso. Las causas y las medidas son
  * texto libre: el que nombra a una persona del suceso, o trae su documento, legajo, contacto o domicilio, sale como
  * «[reservado]» (Ley 25.326, arts. 4 y 10; SO-001 IV.3.1.4) y queda en `reservados`, para que quien emite lo sepa antes de
- * enviarlo: incompleto cuenta como no presentado (contrato 24). Reconoce los datos cargados como personas del suceso, no
- * un nombre que nadie cargó.
+ * enviarlo: incompleto cuenta como no presentado (contrato 24). Qué reconoce y qué no, en `personasEnTextos.ts`.
  */
 export function datosDelRegistroEmitido(
   filas: readonly FilaDelRegistro[],
   e: Encabezado & {
     semestre: { numero: number; desde: string; hasta: string };
-    reservadosDe: ReadonlyMap<string, readonly (string | null)[]>;
+    personasDe: ReadonlyMap<string, readonly DatosDePersona[]>;
   },
 ): { datos: DatosDelRegistroEmitido; reservados: TextoReservado[] } {
   const reservados: TextoReservado[] = [];
   const emitida = (f: FilaDelRegistro): FilaEmitida => {
-    const personales = e.reservadosDe.get(f.sucesoId) ?? [];
+    const personas = e.personasDe.get(f.sucesoId) ?? [];
     // El número y el km los cita el propio registro: un legajo igual a ellos no los reserva.
     const publicos = [f.numero, decimalArgentino(f.lugar.km, 3)];
     const texto = (valor: string, campo: TextoReservado["campo"]) => {
-      if (!contieneDatosReservadosEnLaComunicacion(valor, personales, publicos)) return valor;
+      if (!nombraAUnaPersona(valor, personas, publicos)) return valor;
       if (!reservados.some((r) => r.numero === f.numero && r.campo === campo))
         reservados.push({ numero: f.numero, campo });
       return MARCA_DE_RESERVADO;

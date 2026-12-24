@@ -47,7 +47,7 @@ import {
   validarFundamentoDeLaDecision,
   veElFundamento,
 } from "../dominio/validacionDeEnvio.ts";
-import { datosReservadosDe } from "./avisos.ts";
+import { datosReservadosDe, personasReservadasDe } from "./avisos.ts";
 import {
   actorDe,
   ahoraDe,
@@ -498,7 +498,7 @@ const leerContenido = (
       ...datosDelRegistroEmitido(filas, {
         ...encabezado,
         semestre: { numero, desde, hasta },
-        reservadosDe: await datosReservadosDe(trx, sucesos),
+        personasDe: await personasReservadasDe(trx, sucesos),
       }),
       sucesos,
     };
