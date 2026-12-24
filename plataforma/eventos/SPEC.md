@@ -41,7 +41,7 @@ Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y
 | Una fila, `produccion` | Se envía |
 | `pruebas` | No se envía |
 | Existe y no se puede leer, está vacía, tiene más de una fila u otro valor | No se envía, y se avisa por `alFallar` una vez por motivo |
-| La base no contesta o agota el tiempo al leerla | No se envía. Cuenta como un intento con falla transitoria: se reintenta y, al agotar los intentos, queda `fallida` con ese motivo |
+| La lectura falla por otra causa o pasa de 3 s, por ejemplo con la tabla bloqueada | No se envía. Cuenta como un intento con falla transitoria: se reintenta y, al agotar los intentos, queda `fallida` con ese motivo |
 
 - **Lo que no se envió** queda en `eventos.entregas` con `estado = 'no_realizada'` y el motivo en `ultimo_error`. Es final: no se reintenta y no sale aunque la marca cambie después. Volver a enviarlo no tiene herramienta.
 - **Se lee en cada envío**, no al arrancar: alcanza a las suscripciones que ya existían, a las entregas y reintentos ya encolados y a una marca puesta con el worker andando. Un pedido que ya había salido cuando aparece la marca no se puede frenar.

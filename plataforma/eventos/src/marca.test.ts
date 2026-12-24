@@ -27,8 +27,7 @@ let avisos: string[] = [];
 beforeAll(async () => {
   base = await crearBaseDePrueba<TablasDeEventos>();
   await base.migrar([{ esquema: "eventos", carpeta }]);
-  // Con un tope por sentencia, una marca bloqueada es una lectura que falla sin que falte ningún permiso.
-  poolWorker = crearPool({ url: base.urlWorker, max: 3, statement_timeout: 1000 });
+  poolWorker = crearPool({ url: base.urlWorker, max: 3 });
   poolMigrador = crearPool({ url: base.urlMigrador, max: 1 });
   boss = new PgBoss({ connectionString: base.urlWorker, max: 4, migrate: false, schedule: false, supervise: false });
   boss.on("error", () => {});
@@ -216,7 +215,7 @@ describe("una base de pruebas no entrega webhooks", () => {
     expect(receptor.recibidos).toEqual([]);
 
     expect(await despachador.entregar(id)).toMatchObject({ estado: "entregada" });
-  });
+  }, 20_000);
 
   it.each([
     ["se borra", "drop schema datos_de_prueba cascade", "desapareció"],

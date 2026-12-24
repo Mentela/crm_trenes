@@ -2,7 +2,7 @@
 // REQ-PLA-003). Lo dice la marca `datos_de_prueba.marca`, la tabla que define apps/datos-de-prueba/src/base.ts. La
 // consulta se escribe acá porque ningún proceso depende de ese paquete. crm_worker la lee por ser miembro de crm_app
 // (ADR 0018).
-import { type Kysely, sql } from "@crm/db";
+import { enTransaccion, type Kysely, sql } from "@crm/db";
 
 type Lectura = { marca: "ausente" | "produccion" } | { marca: "pruebas" | "dudosa"; motivo: string };
 
@@ -17,10 +17,16 @@ export class MarcaSinRespuesta extends Error {
 
 const dudosa = (motivo: string): Lectura => ({ marca: "dudosa", motivo });
 
+/** Tope de la lectura: una marca bloqueada no puede dejar parada la cola de webhooks. */
+const TIEMPO_LIMITE_MS = 3000;
+
 async function leerMarca<Esquema>(db: Kysely<Esquema>): Promise<Lectura> {
   let filas: { entorno: string }[];
   try {
-    ({ rows: filas } = await sql<{ entorno: string }>`select entorno from datos_de_prueba.marca`.execute(db));
+    filas = await enTransaccion(db, async (trx) => {
+      await sql`select set_config('statement_timeout', ${String(TIEMPO_LIMITE_MS)}, true)`.execute(trx);
+      return (await sql<{ entorno: string }>`select entorno from datos_de_prueba.marca`.execute(trx)).rows;
+    });
   } catch (error) {
     const codigo = (error as { code?: unknown }).code;
     if (codigo === "42P01" || codigo === "3F000") return { marca: "ausente" };
