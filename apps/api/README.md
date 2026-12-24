@@ -1,0 +1,35 @@
+# API
+
+Proceso HTTP del CRM: monta las rutas de cada módulo sobre la plataforma común. Cómo está armado: [docs/arquitectura.md](../../docs/arquitectura.md).
+
+## La marca de producción
+
+Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba.marca`) antes de mirar las migraciones, evaluar el STC o escuchar. Arranca solo si `entorno` es `produccion`. Sin la marca, con `entorno` en `pruebas` o si no la puede leer, sale con 1 y dice qué falta. Fuera de producción, si la marca dice `produccion`, tampoco arranca ni migra: así un `NODE_ENV` ausente o mal escrito no migra la base de producción ni la abre con la configuración de desarrollo. Sin la marca, con `pruebas` o si `crm_app` no la puede leer (así queda una base con datos de prueba), sigue.
+
+Protege la auditoría que lee la CNRT de los accidentes ficticios de [apps/datos-de-prueba](../datos-de-prueba/README.md): ese comando no carga en una base marcada `produccion`, y la API de producción no abre una que esté marcada `pruebas`.
+
+**Cuándo se crea:** una sola vez, al crear la base de producción y sus roles, **antes de la primera migración**. Hasta ese momento, el comando de datos de prueba no la distingue de una base local. Si una base de producción ya está migrada y no tiene la marca, se crea con el mismo SQL antes de desplegar.
+
+**Quién:** el administrador de la base, no `crm_app` ni `crm_migrador`. Quien la crea da también los permisos para leerla: ninguna migración los otorga.
+
+<!-- Los tests de la API crean la marca con este bloque (marcarBase en src/pruebas.test-utils.ts). -->
+
+```sql
+begin;
+create schema datos_de_prueba;
+create table datos_de_prueba.marca (
+  unica boolean primary key default true check (unica),
+  entorno text not null check (entorno in ('pruebas', 'produccion')),
+  semilla text not null,
+  referencia timestamptz not null,
+  creada_en timestamptz not null default now()
+);
+insert into datos_de_prueba.marca (entorno, semilla, referencia) values ('produccion', 'ninguna', now());
+grant usage on schema datos_de_prueba to crm_app;
+grant select on table datos_de_prueba.marca to crm_app;
+commit;
+```
+
+La tabla es la que define `apps/datos-de-prueba/src/base.ts`. `semilla` y `referencia` son de la carga de prueba y en producción no se usan.
+
+**Una base marcada `pruebas` no se convierte en producción cambiando la marca:** tiene sucesos ficticios en una auditoría de la que no se pueden borrar. Se usa otra base.
