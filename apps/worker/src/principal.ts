@@ -4,7 +4,7 @@ import { instalarApagado } from "./apagado.ts";
 import { componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
-import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { type ConfiguracionDeLosModulos, leerConfiguracionDelArranque } from "./configuracionDeLosModulos.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
 import { crearLog } from "./log.ts";
 import { crearWorker } from "./worker.ts";
@@ -22,7 +22,7 @@ function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
 
 const problemas: string[] = [];
 const leida = leer(() => leerConfiguracion(process.env), problemas);
-const deLosModulos = leer(() => leerConfiguracionDeLosModulos(process.env), problemas);
+const deLosModulos = leer(() => leerConfiguracionDelArranque(process.env), problemas);
 // DATABASE_URL_EXPORTACION y el almacén: obligatorios en producción (ADR 0015); fuera, sin ellos, solo un aviso.
 const deExportacion = leer(() => leerConfiguracionDeExportacion(process.env), problemas);
 if (problemas.length || !leida || !deLosModulos || !deExportacion) {
