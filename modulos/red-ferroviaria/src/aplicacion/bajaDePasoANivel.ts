@@ -41,7 +41,7 @@ export async function darDeBajaPasoANivel<E>(
   const pasoANivelId = idDePaso(entrada);
   const baja = validarCambio(entrada, { autor: contexto.actor, hoy });
   return enTransaccion(db as unknown as Kysely<TablasDeRedFerroviaria>, async (trx) => {
-    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
+    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true, fecha: baja.vigenteDesde });
     for (const tabla of VERSIONADAS) {
       const { rows } = await sql<{ vigente_desde: string }>`
         select vigente_desde::text as vigente_desde from ${sql.table(`red_ferroviaria.${tabla}`)}
@@ -55,6 +55,14 @@ export async function darDeBajaPasoANivel<E>(
           },
         ]);
       }
+    }
+    // Un dato que cambió con fecha (T1-419) también es historia del PaN: la baja no puede dejarlo después de su fin.
+    const { rows: corregidos } = await sql<{ desde: string | null }>`
+      select max(vigente_desde)::text as desde from red_ferroviaria.correcciones_de_pasos_a_nivel
+       where paso_a_nivel_id = ${pasoANivelId}::bigint and vigente_desde >= ${baja.vigenteDesde}::date`.execute(trx);
+    if (corregidos[0]?.desde) {
+      const mensaje = `La baja tiene que ser posterior al inicio de los datos vigentes del paso a nivel (${corregidos[0].desde})`;
+      throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
     }
     // Contrato 24.3.3: lo registrado se conserva y sigue teniendo sentido; ningún hecho del PaN queda después de su baja.
     const { rows: hechos } = await sql<{ hecho: string; fecha: string }>`

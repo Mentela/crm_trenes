@@ -286,6 +286,21 @@ export type TablasDeRedFerroviaria = {
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /**
+   * Correcciones del km y de los datos del anexo de un PaN (T1-419). Solo se agregan. `pasos_a_nivel` guarda lo cargado:
+   * para leer un PaN a una fecha se usa `pasosConSusDatos` (`aplicacion/pasosANivel.ts`).
+   */
+  "red_ferroviaria.correcciones_de_pasos_a_nivel": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    anterior: ColumnType<string, string, never>;
+    valor: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   /** Protección, zona urbana y señales P.1 y P.3 de cada PaN, versionadas (REQ-RED-013). */
   "red_ferroviaria.atributos_de_pasos_a_nivel": {
     id: GeneratedAlways<string>;

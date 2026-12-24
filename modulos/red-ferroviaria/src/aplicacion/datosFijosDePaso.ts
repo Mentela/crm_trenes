@@ -27,6 +27,7 @@ import {
   validarCompletadoDeDatosFijos,
 } from "../dominio/pasosANivel.ts";
 import { idDePaso, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
+import { pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type FilaDeFijos = {
@@ -37,12 +38,12 @@ type FilaDeFijos = {
   sin_dato: Record<string, string>;
 };
 
-/** Los campos fijos del PaN como están en la base: el valor o «sin dato» con el texto del anexo. */
+/** Los campos fijos del PaN, con sus correcciones: el valor o «sin dato» con el texto del anexo. */
 async function datosFijos(trx: Conexion, pasoANivelId: string): Promise<DatosFijosDelPaso> {
   const fila = (
     await sql<FilaDeFijos>`
       select denominacion, provincia, tipo, caracter, sin_dato
-        from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx)
+        from ${pasosConSusDatos(SIN_FECHA, sql<boolean>`b.id = ${pasoANivelId}::bigint`)} p`.execute(trx)
   ).rows[0] as FilaDeFijos;
   const campo = (nombre: CampoFijoDePaso): string | CampoSinDato =>
     fila[nombre] ?? { sinDato: true, texto: fila.sin_dato[nombre] ?? "" };

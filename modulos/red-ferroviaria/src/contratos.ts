@@ -237,6 +237,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   ramalRegistrado: { tipo: "red-ferroviaria.ramal-registrado", version: 1 },
   nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
+  datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
 } as const;
 
 /** El alta de una línea de la concesión en la carga inicial (T1-379). */
@@ -851,6 +852,35 @@ export type DatosFijosDePasoANivelCompletados = {
 export type EventoDatosFijosDePasoANivelCompletados = Evento<
   "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
   DatosFijosDePasoANivelCompletados
+>;
+
+/** Un dato corregido de un PaN: qué decía, qué dice y los días en que vale (`vigenteHasta` exclusive). */
+export type DatoDePasoCorregido = {
+  campo: "km" | CampoFijoDePaso;
+  /** El km va como número; los demás, como texto (la provincia, por su código ISO). */
+  anterior: string | number;
+  valor: string | number;
+  vigenteDesde: FechaCivil;
+  /** El día en que empieza el valor siguiente, si ya había uno; `null` si es el último. */
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * La corrección del km o de los datos del anexo de un PaN (T1-419; REQ-RED-013 y REQ-RED-033). Con `mal-cargado` el
+ * valor anterior nunca fue cierto y el nuevo vale desde el principio; con `cambio`, vale desde `vigenteDesde`.
+ */
+export type DatosDePasoANivelCorregidos = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  caso: "mal-cargado" | "cambio";
+  corregidos: DatoDePasoCorregido[];
+  motivo: string;
+};
+
+export type EventoDatosDePasoANivelCorregidos = Evento<
+  "red-ferroviaria.datos-de-paso-a-nivel-corregidos",
+  DatosDePasoANivelCorregidos
 >;
 
 /**

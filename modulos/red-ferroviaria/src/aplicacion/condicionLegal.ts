@@ -40,7 +40,7 @@ import {
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
-import { pasosANivelALaFecha } from "./pasosANivel.ts";
+import { pasosANivelALaFecha, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
@@ -66,12 +66,13 @@ export function idDePaso(entrada: { pasoANivelId?: unknown } | undefined): strin
 
 /**
  * Toma el candado del PaN (el mismo que `cambiarAtributosDePasoANivel`: dos escrituras del mismo PaN se ordenan) y lo
- * lee. Rechaza un PaN que no existe (404) y, con `vivo`, uno que ya tiene su baja (`cambio-invalido`, 422).
+ * lee, con el km y el tipo que regían en `fecha` (sin ella, los que rigen después de todas las correcciones). Rechaza
+ * un PaN que no existe (404) y, con `vivo`, uno que ya tiene su baja (`cambio-invalido`, 422).
  */
 export async function pasoParaCambiar(
   trx: Conexion,
   pasoANivelId: string,
-  opciones: { vivo: boolean },
+  opciones: { vivo: boolean; fecha?: FechaCivil },
 ): Promise<PasoParaCambiar> {
   await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recursoDePaso(pasoANivelId)}`}, 0))`.execute(
     trx,
@@ -79,7 +80,10 @@ export async function pasoParaCambiar(
   const fila = (
     await sql<{ linea: string; ramal: string; km: string; tipo: string | null; vigente_hasta: string | null }>`
       select linea, ramal, km::text as km, tipo, vigente_hasta::text as vigente_hasta
-        from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx)
+        from ${pasosConSusDatos(
+          opciones.fecha === undefined ? SIN_FECHA : sql`${opciones.fecha}`,
+          sql<boolean>`b.id = ${pasoANivelId}::bigint`,
+        )} p`.execute(trx)
   ).rows[0];
   if (!fila) throw noEncontrado("Paso a nivel", pasoANivelId);
   if (opciones.vivo && fila.vigente_hasta !== null) {

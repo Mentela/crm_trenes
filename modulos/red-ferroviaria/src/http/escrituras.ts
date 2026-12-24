@@ -26,6 +26,7 @@ import {
   corregirNombreDeLaRed,
   corregirProgresivas,
 } from "../aplicacion/correcciones.ts";
+import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import { tramo } from "./esquemas.ts";
 import * as esquemas from "./esquemasDeEscritura.ts";
@@ -212,9 +213,34 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   corregir({
     url: "/red/correcciones/datos-sin-dato-de-pasos-a-nivel",
     summary: "Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013)",
-    description: `Cada dato se completa una sola vez; el que ya tiene valor responde 422. ${CORRECCION}`,
+    description:
+      "Cada dato se completa una sola vez; el que ya tiene valor responde 422 y se cambia con " +
+      `\`datos-de-pasos-a-nivel\`. ${CORRECCION}`,
     body: esquemas.completadoDePaso,
     respuesta: esquemas.datosCompletados,
     ejecutar: completarDatosDePaso,
+  });
+  corregir({
+    url: "/red/correcciones/datos-de-pasos-a-nivel",
+    summary: "Corrige el km, la denominación, la provincia, el tipo o el carácter de un paso a nivel (REQ-RED-013)",
+    description:
+      "También lo que se completó a mano. Con `mal-cargado` el valor nuevo vale desde el principio del equivocado; con " +
+      "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). El tipo decide si el paso se " +
+      "expone a la multa del anexo IV 5.3.3. Un km del otro lado de un límite responde 422 `cambio-de-extension`. " +
+      CORRECCION,
+    body: esquemas.correccionDeDatosDePaso,
+    respuesta: esquemas.datosDePasoCorregidos,
+    ejecutar: corregirDatosDePaso,
+  });
+  corregir({
+    url: "/red/correcciones/condicion-legal-de-pasos-a-nivel",
+    summary: "Registra o corrige desde una fecha la condición legal de un paso a nivel (REQ-RED-014)",
+    description:
+      "Autorizado, con su antecedente, o no autorizado; sin registrar es «sin dato». Rige desde después del inicio de la " +
+      "condición vigente. Un paso vehicular no autorizado y sin acciones legales iniciadas se expone a 10.000 UP (anexo " +
+      `IV 5.3.3). ${CORRECCION}`,
+    body: esquemas.correccionDeCondicionLegal,
+    respuesta: esquemas.condicionLegalCorregida,
+    ejecutar: corregirCondicionLegalDePaso,
   });
 }
