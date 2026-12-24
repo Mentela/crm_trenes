@@ -397,7 +397,8 @@ async function marcarFallida(trx: Trx, foto: Pendiente, detalle: Record<string, 
 
 /**
  * `fallida` con su auditoría, o `pendiente` si el almacén no se pudo comprobar con ninguna foto guardada (T1-393: el
- * aviso con la cantidad ya fue al log al empezar la corrida).
+ * aviso con la cantidad ya fue al log al empezar la corrida). Con el tope del lote entero superado tampoco se marca una
+ * sospechosa, por ningún motivo: una sin retención puede tener además otra huella. El error ya fue al log.
  */
 async function darPorFallida(
   trx: Trx,
@@ -405,7 +406,8 @@ async function darPorFallida(
   foto: Pendiente,
   detalle: Record<string, unknown>,
 ): Promise<"fallida" | "pendiente"> {
-  if (!corrida.almacenComprobado) return "pendiente";
+  const { sospechosas, loteEntero } = corrida.mirado;
+  if (!corrida.almacenComprobado || (loteEntero && sospechosas.has(foto.id))) return "pendiente";
   await marcarFallida(trx, foto, detalle);
   return "fallida";
 }
@@ -413,7 +415,6 @@ async function darPorFallida(
 /**
  * `fallida` por un motivo que cuenta para el tope de falla sistémica (ausente o sin retención): solo si ya estaba así
  * al mirar el lote. Si no, el almacén cambió durante la corrida y el tope no la contó: sigue `pendiente` (T1-393).
- * Con el tope del lote entero superado tampoco se marca (el error ya fue al log al mirar el lote).
  */
 async function darPorPerdida(
   trx: Trx,
@@ -421,8 +422,7 @@ async function darPorPerdida(
   foto: Pendiente,
   detalle: { motivo: "archivo-ausente" | "sin-retencion-compliance" } & Record<string, unknown>,
 ): Promise<"fallida" | "pendiente"> {
-  const { sospechosas, loteEntero } = corrida.mirado;
-  if (sospechosas.has(foto.id)) return loteEntero ? "pendiente" : darPorFallida(trx, corrida, foto, detalle);
+  if (corrida.mirado.sospechosas.has(foto.id)) return darPorFallida(trx, corrida, foto, detalle);
   corrida.log?.warn(
     { fotoId: foto.id, motivo: detalle.motivo },
     "La foto cambió en el almacén durante la corrida: sigue pendiente para la próxima",

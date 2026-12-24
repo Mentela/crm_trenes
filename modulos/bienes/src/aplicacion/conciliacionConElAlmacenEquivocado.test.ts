@@ -434,9 +434,11 @@ describe("el tope de falla sistémica (T1-393)", () => {
       ...(await cargarEn(URQUIZA, "caida", ...letras.slice(4, 8))),
       ...(await cargarEn(BELGRANO_DE_OTRA_EMPRESA, "caida", ...letras.slice(8))),
     ];
-    // Una de las perdidas está, pero sin retención COMPLIANCE: tampoco se marca.
-    const [sinRetencion] = perdidas;
-    if (!sinRetencion) throw new Error("faltan fotos");
+    // Dos de las perdidas están, pero sin retención COMPLIANCE, y una de esas con otro contenido: tampoco se marcan.
+    const [sinRetencion, conOtraHuella] = perdidas;
+    if (!sinRetencion || !conOtraHuella) throw new Error("faltan fotos");
+    const otro = contenido("otro");
+    await escribirDirecto(elReal().directo, conOtraHuella.clave, otro, { sha256: huella(otro) });
     await escribirDirecto(elReal().directo, sinRetencion.clave, sinRetencion.contenido, {
       sha256: sinRetencion.huella,
     });
@@ -445,8 +447,8 @@ describe("el tope de falla sistémica (T1-393)", () => {
     expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
     expect(error).toMatchObject({
       loteEntero: true,
-      ausentes: perdidas.length - 1,
-      sinRetencion: 1,
+      ausentes: perdidas.length - 2,
+      sinRetencion: 2,
       respondidas: perdidas.length + sanas.length,
     });
     expect((error as FallaSistemicaDelAlmacen).lineas.map((l) => l.superaElTope)).toEqual([false, false, false]);
@@ -454,9 +456,27 @@ describe("el tope de falla sistémica (T1-393)", () => {
     expect(await estados(sanas)).toEqual(["guardada", "guardada"]);
     expect(await auditadas()).toEqual(["guardar-fotos", "guardar-fotos"]);
     expect(log.error).toHaveLength(1);
-    expect(log.error[0]?.[0]).toMatchObject({ ausentes: perdidas.length - 1, sinRetencion: 1 });
+    expect(log.error[0]?.[0]).toMatchObject({ ausentes: perdidas.length - 2, sinRetencion: 2 });
     // No cambiaron durante la corrida: no va el aviso de una foto que cambió.
     expect(log.warn).toEqual([]);
+  });
+
+  it("REQ-BIE-005: con tres líneas que pierden diez fotos cada una, ninguna queda fallida, las sanas se guardan y la corrida termina con error", async () => {
+    await cargarUna("real", "guardada");
+    const lugares = [BELGRANO, URQUIZA, BELGRANO_DE_OTRA_EMPRESA];
+    const perdidas = [];
+    const sanas = [];
+    for (const [i, lugar] of lugares.entries()) {
+      const letras = Array.from({ length: MAXIMO_DE_FOTOS_POR_PEDIDO }, (_, n) => `perdida-${i}-${n}`);
+      perdidas.push(...(await cargarEn(lugar, "caida", ...letras)));
+      sanas.push(await cargarUna("cortada", `sana-${i}`, lugar));
+    }
+    const { error } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    expect(error).toMatchObject({ loteEntero: true, ausentes: 30, respondidas: 33 });
+    expect((error as FallaSistemicaDelAlmacen).lineas.map((l) => l.superaElTope)).toEqual([false, false, false]);
+    expect(await estados(perdidas)).toEqual(perdidas.map(() => "pendiente"));
+    expect(await estados(sanas)).toEqual(["guardada", "guardada", "guardada"]);
   });
 
   it("REQ-BIE-005: el error del tope lleva también los errores no transitorios de las fotos de las otras líneas, sin el mensaje original", async () => {
