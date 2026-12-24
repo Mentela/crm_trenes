@@ -176,7 +176,8 @@ const informesPorArchivo = (linea: string) => sql`(
 /**
  * Lo que cierra la carga inicial y no entra en el inventario congelado: los nombres de la línea, los ramales y las
  * estaciones; el km, los atributos y las coordenadas de las estaciones; los límites, los responsables, los ejes con sus
- * puntos fijos y la versión de cada situación (su causa y su acto); y los archivos importados con su informe. De lo que tiene vigencia, lo que
+ * puntos fijos, la versión de cada situación (su causa y su acto) y la condición legal de cada paso a nivel, que decide
+ * si se expone a la multa (anexo IV 5.3.3); y los archivos importados con su informe. De lo que tiene vigencia, lo que
  * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. Lo que no tiene ruta de
  * carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no cuenta.
  */
@@ -199,6 +200,10 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
       'ejes', ${ids("red.ejes", sql`${deSusRamales} and ${rige}`)},
       'puntosFijos', ${ids("red.puntos_fijos", sql`${deSusRamales} and ${rige}`)},
       'situaciones', ${ids("red_ferroviaria.situaciones", sql`${deLaLinea} and ${rige}`)},
+      'condicionesLegales', ${ids(
+        "red_ferroviaria.condiciones_legales_de_pasos",
+        sql`paso_a_nivel_id in (select id from red_ferroviaria.pasos_a_nivel where ${deLaLinea}) and ${rige}`,
+      )},
       'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
                           from ${informesPorArchivo(linea)})
     ) as resto`.execute(conexion);

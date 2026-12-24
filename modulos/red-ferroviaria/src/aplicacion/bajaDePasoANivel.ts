@@ -16,6 +16,7 @@ import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { cambioInvalido, type DatosDelCambio, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { idDePaso, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
+import { datosDelPasoEnElTiempo } from "./pasosANivel.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 /** Las tablas versionadas de un PaN: la baja cierra la versión abierta de cada una. */
@@ -41,7 +42,7 @@ export async function darDeBajaPasoANivel<E>(
   const pasoANivelId = idDePaso(entrada);
   const baja = validarCambio(entrada, { autor: contexto.actor, hoy });
   return enTransaccion(db as unknown as Kysely<TablasDeRedFerroviaria>, async (trx) => {
-    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
+    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true, fecha: baja.vigenteDesde });
     for (const tabla of VERSIONADAS) {
       const { rows } = await sql<{ vigente_desde: string }>`
         select vigente_desde::text as vigente_desde from ${sql.table(`red_ferroviaria.${tabla}`)}
@@ -55,6 +56,15 @@ export async function darDeBajaPasoANivel<E>(
           },
         ]);
       }
+    }
+    // Un dato que cambió con fecha (T1-419) también es historia del PaN: la baja no puede dejarlo después de su fin. Un
+    // cambio que se deshizo no cuenta: ahí no empieza ningún valor distinto.
+    const datosEnElTiempo = await datosDelPasoEnElTiempo(trx, pasoANivelId);
+    const inicios = Object.values(datosEnElTiempo).flatMap((tramos) => tramos.at(-1)?.vigenteDesde ?? []);
+    const ultimo = inicios.sort().at(-1);
+    if (ultimo && baja.vigenteDesde <= ultimo) {
+      const mensaje = `La baja tiene que ser posterior al inicio de los datos vigentes del paso a nivel (${ultimo})`;
+      throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
     }
     // Contrato 24.3.3: lo registrado se conserva y sigue teniendo sentido; ningún hecho del PaN queda después de su baja.
     const { rows: hechos } = await sql<{ hecho: string; fecha: string }>`

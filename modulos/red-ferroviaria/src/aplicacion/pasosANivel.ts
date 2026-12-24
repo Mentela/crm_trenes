@@ -34,6 +34,13 @@ import {
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import type { CampoSinDato } from "../dominio/capas.ts";
+import {
+  CAMPOS_CORREGIBLES_DE_PASO,
+  type CampoCorregibleDePaso,
+  type CorreccionRegistrada,
+  type TramoDeValor,
+  valoresEnElTiempo,
+} from "../dominio/datosDePaso.ts";
 import { jurisdiccionEn } from "../dominio/jurisdiccion.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
@@ -432,6 +439,72 @@ export async function versionesDelPasoANivel(
   return rows.map(aVersion);
 }
 
+/** Los PaN con el km corregido: buscarlos por el km cargado no alcanza. */
+const CON_KM_CORREGIDO = sql`
+  select paso_a_nivel_id from red_ferroviaria.correcciones_de_pasos_a_nivel where campo = 'km'`;
+
+/** «La última registrada»: los datos que rigen después de todas las correcciones. */
+export const SIN_FECHA = sql`'infinity'`;
+
+/**
+ * Los PaN que cumplen `cuales` (alias `b`, la fila como se cargó), con el km y los datos del anexo que regían en
+ * `fecha` (REQ-RED-033; T1-419). Es la única forma de leerlos: la fila cargada no tiene las correcciones. Por campo vale
+ * la corrección con el inicio más cercano a la fecha y, con el mismo inicio, la última registrada
+ * (`0021-correcciones-de-pasos-a-nivel.sql`).
+ */
+export const pasosConSusDatos = (fecha: RawBuilder<unknown>, cuales: RawBuilder<boolean>) => sql`(
+  select b.id, b.linea, b.ramal, coalesce(d.km, b.km) as km, coalesce(d.denominacion, b.denominacion) as denominacion,
+         coalesce(d.provincia, b.provincia) as provincia, coalesce(d.tipo, b.tipo) as tipo,
+         coalesce(d.caracter, b.caracter) as caracter, b.sin_dato, b.archivo, b.pagina, b.fila, b.vigente_hasta
+    from red_ferroviaria.pasos_a_nivel b
+    cross join lateral (
+      select (max(v.valor) filter (where v.campo = 'km'))::numeric(9, 3) as km,
+             max(v.valor) filter (where v.campo = 'denominacion') as denominacion,
+             max(v.valor) filter (where v.campo = 'provincia') as provincia,
+             max(v.valor) filter (where v.campo = 'tipo') as tipo,
+             max(v.valor) filter (where v.campo = 'caracter') as caracter
+        from (
+          select distinct on (c.campo) c.campo, c.valor
+            from red_ferroviaria.correcciones_de_pasos_a_nivel c
+           where c.paso_a_nivel_id = b.id and c.vigente_desde <= ${fecha}::date
+           order by c.campo, c.vigente_desde desc, c.id desc
+        ) v
+    ) d
+   where ${cuales}
+)`;
+
+/**
+ * El km y los datos del anexo de un PaN en todo el tiempo, por campo, desde que el paso rige. Quien escribe la lee con el
+ * candado del PaN tomado.
+ */
+export async function datosDelPasoEnElTiempo(
+  trx: Conexion,
+  pasoANivelId: string,
+): Promise<Record<CampoCorregibleDePaso, TramoDeValor[]>> {
+  const { rows } = await sql<Record<CampoCorregibleDePaso, string | null> & { desde: FechaCivil }>`
+    select p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter,
+           (select min(a.vigente_desde)::text from red_ferroviaria.atributos_de_pasos_a_nivel a
+             where a.paso_a_nivel_id = p.id) as desde
+      from red_ferroviaria.pasos_a_nivel p
+     where p.id = ${pasoANivelId}::bigint`.execute(trx);
+  const cargado = rows[0];
+  if (!cargado) throw noEncontrado("Paso a nivel", pasoANivelId);
+  const { rows: registradas } = await sql<CorreccionRegistrada>`
+    select campo, valor, vigente_desde::text as "vigenteDesde"
+      from red_ferroviaria.correcciones_de_pasos_a_nivel
+     where paso_a_nivel_id = ${pasoANivelId}::bigint
+     order by id`.execute(trx);
+  return Object.fromEntries(
+    CAMPOS_CORREGIBLES_DE_PASO.map((c) => [
+      c,
+      valoresEnElTiempo(
+        { valor: cargado[c], vigenteDesde: cargado.desde },
+        registradas.filter((r) => r.campo === c),
+      ),
+    ]),
+  ) as Record<CampoCorregibleDePaso, TramoDeValor[]>;
+}
+
 type FilaDePaso = FilaDeVersion & {
   id: string;
   linea: string;
@@ -476,7 +549,7 @@ async function leerPasos(
 ): Promise<PasoANivelDeLaRed[]> {
   const { rows } = await sql<FilaDePaso>`
     select ${COLUMNAS_DE_PASO}
-      from red_ferroviaria.pasos_a_nivel p
+      from ${pasosConSusDatos(sql`${fecha}`, sql<boolean>`true`)} p
       join red_ferroviaria.atributos_de_pasos_a_nivel a
         on a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${fecha}::date
       join red_ferroviaria.cambios c on c.id = a.cambio_id
@@ -512,7 +585,7 @@ export async function pasosANivelALaFecha(
     sql<boolean>`p.km between ${Math.min(kmDesde, kmHasta).toFixed(3)}::numeric and ${Math.max(kmDesde, kmHasta).toFixed(3)}::numeric`,
   );
   const pasos = await leerPasos(conexion, consulta.fecha, sql.join(condiciones, sql` and `));
-  // La base filtra con su índice por ramal y km; el dominio fija la regla de los extremos.
+  // La base filtra por el km que regía ese día; el dominio fija la regla de los extremos.
   return consulta.ramal === undefined ? pasos : pasosANivelEntre(pasos, { ramal: consulta.ramal, kmDesde, kmHasta });
 }
 
@@ -558,7 +631,8 @@ async function leerCercanos(
   conexion: Conexion,
   ubicaciones: readonly ConsultaDeCercania[],
 ): Promise<PasoANivelCercano[][]> {
-  // La base trae los del ramal en el rango, con su índice por ramal y km; el dominio mide y ordena a la milésima.
+  // La base trae los del ramal en el rango, con su índice por ramal y km, y los de km corregido, que pueden haber
+  // entrado o salido del rango; el dominio mide con el km que regía ese día, descarta los de afuera y ordena.
   const { rows } = await sql<FilaDePaso & { lugar: number }>`
     select u.lugar::int as lugar, ${COLUMNAS_DE_PASO}
       from unnest(
@@ -567,7 +641,10 @@ async function leerCercanos(
              ${ubicaciones.map((u) => u.km + u.distanciaKm + 0.001)}::numeric[],
              ${ubicaciones.map((u) => u.fecha)}::date[]
            ) with ordinality as u (ramal, km_desde, km_hasta, fecha, lugar)
-      join red_ferroviaria.pasos_a_nivel p on p.ramal = u.ramal and p.km between u.km_desde and u.km_hasta
+      join lateral ${pasosConSusDatos(
+        sql`u.fecha`,
+        sql<boolean>`b.ramal = u.ramal and (b.km between u.km_desde and u.km_hasta or b.id in (${CON_KM_CORREGIDO}))`,
+      )} p on true
       join red_ferroviaria.atributos_de_pasos_a_nivel a
         on a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> u.fecha
       join red_ferroviaria.cambios c on c.id = a.cambio_id
@@ -641,8 +718,8 @@ function enSuLugar<T>(lugar: number, validar: () => T): T {
 
 /**
  * Un PaN por su id (la usa el puerto `ConsultasDeRed` para que SUC valide el cruce antes de publicar el cierre): su
- * línea, ramal y km, y si rige en `fecha`, o `null` si no existe (también si el id no tiene forma de id). Rige si una
- * versión de sus atributos cubre la fecha y no tiene su baja para entonces (REQ-RED-033; contrato 24.3.3: el PaN dado
+ * línea, ramal y el km que regía en `fecha`, y si rige ese día, o `null` si no existe (también si el id no tiene forma de
+ * id). Rige si una versión de sus atributos cubre la fecha y no tiene su baja para entonces (REQ-RED-033; contrato 24.3.3: el PaN dado
  * de baja se conserva, así que sigue existiendo con `vigente: false`). Rechaza una fecha inválida (`ubicacion-invalida`,
  * 400).
  */
@@ -658,8 +735,9 @@ export async function pasoANivelPorId(
              select 1 from red_ferroviaria.atributos_de_pasos_a_nivel a
               where a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${consulta.fecha}::date
            ) as vigente
-      from red_ferroviaria.pasos_a_nivel p
-     where p.id = ${consulta.id}::bigint`.execute(conexion);
+      from ${pasosConSusDatos(sql`${consulta.fecha}`, sql<boolean>`b.id = ${consulta.id}::bigint`)} p`.execute(
+    conexion,
+  );
   const fila = rows[0];
   if (!fila) return null;
   return { id: fila.id, linea: fila.linea, ramal: fila.ramal, km: Number(fila.km), vigente: fila.vigente };
@@ -678,37 +756,53 @@ async function filasYaCargadas(
   );
 }
 
-/** Los PaN ya cargados de esos ramales, por su clave (ramal, km y denominación), con la fila de la que salen. */
+/**
+ * Los PaN ya cargados de esos ramales, por su clave (ramal, km y denominación), con la fila de la que salen: como los
+ * imprimió el anexo y, si se completaron o corrigieron, con cada km y cada denominación que tuvieron, en todas las
+ * combinaciones. Así ningún listado, con lo viejo, lo nuevo o una mezcla, carga el mismo paso dos veces: un duplicado
+ * quedaría en el inventario congelado (REQ-RED-004; T1-419).
+ */
 async function pasosCargados(
   trx: Transaction<Tablas>,
   ramales: readonly string[],
 ): Promise<Map<string, { pagina: number; fila: number; importacion_id: string }>> {
   if (ramales.length === 0) return new Map();
+  // La denominación del anexo es la que imprimió, no la completada después (T1-162): así una nueva carga del mismo anexo
+  // sigue reconociendo el PaN aunque se haya relevado su denominación (contrato 24.3.3).
   const { rows } = await sql<{
     ramal: string;
     km: string;
-    denominacion: string | null;
-    sin_dato: Record<string, string>;
+    denominacion: string;
+    kms: string[];
+    denominaciones: string[];
     pagina: number;
     fila: number;
     importacion_id: string;
   }>`
-    select p.ramal, p.km::text as km, coalesce(d.texto_del_anexo, p.denominacion) as denominacion, p.sin_dato,
+    select p.ramal, p.km::text as km,
+           coalesce(d.texto_del_anexo, p.denominacion, p.sin_dato ->> 'denominacion', '') as denominacion,
+           array(select c.valor from red_ferroviaria.correcciones_de_pasos_a_nivel c
+                  where c.paso_a_nivel_id = p.id and c.campo = 'km' order by c.id) as kms,
+           array_remove(p.denominacion || array(
+             select c.valor from red_ferroviaria.correcciones_de_pasos_a_nivel c
+              where c.paso_a_nivel_id = p.id and c.campo = 'denominacion' order by c.id), null) as denominaciones,
            p.pagina, p.fila, p.importacion_id::text as importacion_id
       from red_ferroviaria.pasos_a_nivel p
       left join red_ferroviaria.datos_fijos_completados_de_pasos d
         on d.paso_a_nivel_id = p.id and d.campo = 'denominacion'
-     where p.ramal in (${sql.join(ramales)})`.execute(trx);
-  return new Map(
-    rows.map((f) => [
-      // La clave lleva la denominación que imprimió el anexo, no la completada después (T1-162): así una nueva carga
-      // del mismo anexo sigue reconociendo el PaN aunque se haya relevado su denominación (contrato 24.3.3).
-      claveDePaso({
-        ramal: f.ramal,
-        km: Number(f.km),
-        denominacion: campo(f.denominacion, f.sin_dato, "denominacion"),
-      }),
-      { pagina: f.pagina, fila: f.fila, importacion_id: f.importacion_id },
-    ]),
-  );
+     where p.ramal in (${sql.join(ramales)})
+     order by p.id`.execute(trx);
+  const porClave = new Map<string, { pagina: number; fila: number; importacion_id: string }>();
+  const agregar = (f: (typeof rows)[number], km: string, denominacion: string) => {
+    const clave = claveDePaso({ ramal: f.ramal, km: Number(km), denominacion });
+    if (!porClave.has(clave)) porClave.set(clave, f);
+  };
+  // Primero lo que imprimió el anexo de todos: ante dos PaN con la misma clave, manda el que la trae de origen.
+  for (const f of rows) agregar(f, f.km, f.denominacion);
+  for (const f of rows) {
+    for (const km of [f.km, ...f.kms]) {
+      for (const denominacion of [f.denominacion, ...f.denominaciones]) agregar(f, km, denominacion);
+    }
+  }
+  return porClave;
 }
