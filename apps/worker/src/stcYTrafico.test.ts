@@ -11,6 +11,7 @@ import pino from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { marcarBase } from "./pruebas.test-utils.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const EMPRESA = "concesionaria";
@@ -89,6 +90,7 @@ beforeAll(async () => {
   hoy = FECHA_CIVIL.format(new Date());
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
+  await marcarBase(base);
   worker = crearWorker({
     configuracion: {
       produccion: true,
