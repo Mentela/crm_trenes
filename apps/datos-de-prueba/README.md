@@ -37,6 +37,8 @@ Opciones, después de `cargar`:
 
 Repetir la carga no duplica nada, y una carga cortada se completa. Cada suceso se reconoce por la clave de «Otra información útil» o, si alguien la editó, por quién lo registró y la hora en que se lo conoció. Solo si se editaron las dos cosas se vuelve a registrar. Los registros de los demás módulos se reconocen por su clave o, los que son únicos por línea, por la línea. Si alguien edita todos los textos que llevan la clave, un pedido se vuelve a cargar. Lo que cargó una persona no se toca: donde ya hay versiones del SGAS o del acceso, registros de la línea de base o valores del peaje que no son de esta carga, no se agregan los de prueba. Si la carga se cortó y una persona cambió un registro antes de que se comunicara a la AC, a la CNRT o al concedente, no se comunica por ella. Al final, el comando dice qué quedó sin cargar y por qué; repetirlo lo completa cuando se pueda. La base recuerda su semilla y su referencia: para cambiarlas, o para volver a tener relojes corriendo, hay que empezar de nuevo.
 
+La carga le da a `crm_app` permiso para leer la marca (`USAGE` del esquema `datos_de_prueba` y `SELECT` de la tabla), no para cambiarla ni borrarla. Una base cargada antes de que existiera ese permiso lo recibe al repetir la carga con la misma semilla.
+
 ## Volver a empezar
 
 ```sh

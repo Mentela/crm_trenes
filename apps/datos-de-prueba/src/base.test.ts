@@ -1,8 +1,8 @@
 // La base solo se admite con su marca `entorno=pruebas`, que se crea únicamente si ningún módulo tiene datos (T1-375).
 // Contra PostgreSQL real (ADR 0006), con las credenciales separadas del ADR 0011.
 import path from "node:path";
-import { migracionesPendientes, migrarMonorepo } from "@crm/db";
-import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { descubrirFuentes, migracionesPendientes, migrarMonorepo } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { admitirBase } from "./base.ts";
 import { type Desvio, levantarDesvio } from "./desvio.test-utils.ts";
@@ -200,6 +200,151 @@ describe("admisión de la base", () => {
     const url = new URL(base.urlMigrador);
     url.password = "otra";
     await expect(admitir(PEDIDO, { urlMigracion: url.toString() })).rejects.toMatchObject({ code: "28P01" });
+  });
+});
+
+/** Los permisos sobre la marca y su esquema que no son de su dueño, como están en el catálogo. */
+async function permisosDeLaMarca() {
+  const { rows } = await base.pool.query<{ permiso: string }>(
+    `select o.objeto || ': ' || a.privilege_type || ' a ' || coalesce(r.rolname, 'public') ||
+            case when a.is_grantable then ' con grant option' else '' end as permiso
+       from (select 'esquema' as objeto, nspowner as dueno, nspacl as acl from pg_namespace
+              where nspname = 'datos_de_prueba'
+              union all
+             select 'tabla', relowner, relacl from pg_class where oid = to_regclass('datos_de_prueba.marca')
+              union all
+             select 'columna ' || attname, 0, attacl from pg_attribute
+              where attrelid = to_regclass('datos_de_prueba.marca')) o
+      cross join aclexplode(o.acl) a
+       left join pg_roles r on r.oid = a.grantee
+      where a.grantee <> o.dueno
+      order by 1`,
+  );
+  return rows.map((f) => f.permiso);
+}
+
+/** Como la dejaba la carga antes de T1-402. */
+const quitarPermisos = () =>
+  base.pool.query(
+    `revoke all on table datos_de_prueba.marca from ${ROLES.app}; revoke all on schema datos_de_prueba from ${ROLES.app}`,
+  );
+
+const SOLO_LEER = ["esquema: USAGE a crm_app", "tabla: SELECT a crm_app"];
+
+describe("permisos de crm_app sobre la marca (T1-402)", () => {
+  it("al crearla, en la misma transacción, le da USAGE del esquema y SELECT de la tabla, y nada más", async () => {
+    await (await admitir()).soltar();
+    expect(await permisosDeLaMarca()).toEqual(SOLO_LEER);
+    // Un GRANT reescribe la fila del catálogo: su xmin es la transacción que lo hizo, y la de la marca, la que la creó.
+    const { rows } = await base.pool.query(
+      `select (select xmin::text from pg_namespace where nspname = 'datos_de_prueba') = m.xmin::text as esquema,
+              (select xmin::text from pg_class where oid = 'datos_de_prueba.marca'::regclass) = m.xmin::text as tabla
+         from datos_de_prueba.marca m`,
+    );
+    expect(rows).toEqual([{ esquema: true, tabla: true }]);
+  });
+
+  it("crm_app la lee y no la puede escribir ni borrar", async () => {
+    await (await admitir()).soltar();
+    const { poolApp } = base;
+    const leer = async () => (await poolApp.query("select entorno, semilla from datos_de_prueba.marca")).rows;
+    expect(await leer()).toEqual([{ entorno: "pruebas", semilla: "crm" }]);
+    for (const sentencia of [
+      "update datos_de_prueba.marca set entorno = 'produccion'",
+      "delete from datos_de_prueba.marca",
+      "truncate datos_de_prueba.marca",
+      "insert into datos_de_prueba.marca (unica, entorno, semilla, referencia) values (null, 'pruebas', 'x', now())",
+      "alter table datos_de_prueba.marca add column otra int",
+      "drop table datos_de_prueba.marca",
+      "drop schema datos_de_prueba cascade",
+      "create table datos_de_prueba.otra (id int)",
+      "grant select on datos_de_prueba.marca to public",
+    ]) {
+      // Con SELECT y sin la opción de otorgar, PostgreSQL contesta el GRANT con un aviso y no otorga nada.
+      if (sentencia.startsWith("grant")) await poolApp.query(sentencia);
+      else await expect(poolApp.query(sentencia), sentencia).rejects.toMatchObject({ code: "42501" });
+    }
+    expect(await leer()).toEqual([{ entorno: "pruebas", semilla: "crm" }]);
+    expect(await permisosDeLaMarca()).toEqual(SOLO_LEER);
+  });
+
+  it("una base cargada antes, sin el permiso, lo recibe al repetir la carga", async () => {
+    await (await admitir()).soltar();
+    await base.migrar(RAIZ);
+    await quitarPermisos();
+    await expect(base.poolApp.query("select from datos_de_prueba.marca")).rejects.toMatchObject({ code: "42501" });
+    await (await admitir({ semilla: "crm" })).soltar();
+    expect(await permisosDeLaMarca()).toEqual(SOLO_LEER);
+    expect((await base.poolApp.query("select entorno from datos_de_prueba.marca")).rows).toEqual([
+      { entorno: "pruebas" },
+    ]);
+  });
+
+  it("si no la admite, o falla el almacén, no da el permiso", async () => {
+    await (await admitir()).soltar();
+    await quitarPermisos();
+    await negativa({ semilla: "otra" });
+    expect(await permisosDeLaMarca()).toEqual([]);
+    const caido = async () => {
+      throw new Error("almacén caído");
+    };
+    await expect(admitir(PEDIDO, {}, caido)).rejects.toThrow("almacén caído");
+    expect(await permisosDeLaMarca()).toEqual([]);
+    await base.pool.query("update datos_de_prueba.marca set entorno = 'produccion'");
+    expect(await negativa()).toContain("entorno=produccion");
+    expect(await permisosDeLaMarca()).toEqual([]);
+  });
+
+  it("con el permiso ya dado, la admisión decide igual: niega la de producción y admite la de pruebas que puso otro", async () => {
+    // La del despliegue (apps/api/README.md): crm_app la lee, crm_migrador no.
+    await base.pool.query(
+      `create schema datos_de_prueba;
+       create table datos_de_prueba.marca (entorno text, semilla text, referencia timestamptz);
+       insert into datos_de_prueba.marca values ('produccion', 'crm', '${PEDIDO.referencia.toISOString()}');
+       grant usage on schema datos_de_prueba to ${ROLES.app};
+       grant select on datos_de_prueba.marca to ${ROLES.app}`,
+    );
+    expect(await negativa()).toContain("no puso esta carga");
+    // Del administrador y legible para el migrador: se admitía antes, y no poder otorgar sobre ella no la rechaza.
+    await quitarPermisos();
+    await base.pool.query(
+      `update datos_de_prueba.marca set entorno = 'pruebas';
+       grant usage on schema datos_de_prueba to ${ROLES.migrador};
+       grant select on datos_de_prueba.marca to ${ROLES.migrador}`,
+    );
+    await (await admitir()).soltar();
+    expect(await permisosDeLaMarca()).toEqual(["esquema: USAGE a crm_migrador", "tabla: SELECT a crm_migrador"]);
+    // Con permiso solo por columnas, PostgreSQL contesta el GRANT sobre la tabla con un error y no con un aviso.
+    await base.pool.query(
+      `revoke select on datos_de_prueba.marca from ${ROLES.migrador};
+       grant select (entorno, semilla, referencia) on datos_de_prueba.marca to ${ROLES.migrador}`,
+    );
+    await (await admitir()).soltar();
+  });
+
+  it("REQ-PLA-011: la marca sigue fuera de la exportación completa: ni entre sus esquemas ni legible para su rol", async () => {
+    await (await admitir()).soltar();
+    await base.migrar(RAIZ);
+    expect((await descubrirFuentes(RAIZ)).map((f) => f.esquema)).not.toContain("datos_de_prueba");
+    const { rows } = await base.pool.query(
+      `select has_schema_privilege($1, 'sucesos', 'USAGE') as sucesos,
+              has_schema_privilege($1, 'datos_de_prueba', 'USAGE') as esquema,
+              has_table_privilege($1, 'datos_de_prueba.marca', 'SELECT') as marca`,
+      [ROLES.exportacion],
+    );
+    expect(rows).toEqual([{ sucesos: true, esquema: false, marca: false }]);
+  });
+
+  it("crm_worker la lee porque es miembro de crm_app (ADR 0018), sin un permiso propio, y no la escribe", async () => {
+    await (await admitir()).soltar();
+    const { rows } = await base.pool.query(
+      `select has_schema_privilege($1, 'datos_de_prueba', 'USAGE') as usa,
+              has_schema_privilege($1, 'datos_de_prueba', 'CREATE') as crea,
+              has_table_privilege($1, 'datos_de_prueba.marca', 'SELECT') as lee,
+              has_table_privilege($1, 'datos_de_prueba.marca', 'INSERT, UPDATE, DELETE, TRUNCATE') as escribe`,
+      [ROLES.worker],
+    );
+    expect(rows).toEqual([{ usa: true, crea: false, lee: true, escribe: false }]);
   });
 });
 
