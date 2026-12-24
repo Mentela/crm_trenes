@@ -11,6 +11,7 @@ import { convertirDms } from "./coordenadas.ts";
 import {
   type EntradaDelInforme,
   type EntradaSinArchivo,
+  observacion,
   ordenarEntradas,
   rechazo,
   type UbicacionEnElArchivo,
@@ -121,10 +122,14 @@ export function analizarAnexo2(entrada: { linea: string; archivo: string; conten
   return { archivo: entrada.archivo, linea: entrada.linea, leidas: leidas.length + rechazos.length, filas, entradas };
 }
 
-/** Cierra el informe: saca las filas que la aplicación rechazó con datos de la base y cuenta las filas. */
+/**
+ * Cierra el informe: saca las filas que la aplicación rechazó con datos de la base, observa las que cargó por un nombre
+ * anterior a una corrección (`nombresAnteriores`: el detalle, por línea del archivo) y cuenta las filas.
+ */
 export function cerrarInformeDelAnexo2(
   analizado: Anexo2Analizado,
   posteriores: readonly RechazoPosterior[],
+  nombresAnteriores: ReadonlyMap<number, string> = new Map(),
 ): { filas: FilaDelAnexo2[]; informe: InformeDelAnexo2 } {
   const porLinea = new Map(posteriores.map((r) => [r.lineaDelArchivo, r]));
   const filas = analizado.filas.filter((f) => !porLinea.has(f.lineaDelArchivo));
@@ -132,6 +137,10 @@ export function cerrarInformeDelAnexo2(
   for (const f of analizado.filas) {
     const posterior = porLinea.get(f.lineaDelArchivo);
     if (posterior) entradas.push(rechazo(f, posterior.motivo, posterior.detalle));
+  }
+  const observadas = filas.filter((f) => nombresAnteriores.has(f.lineaDelArchivo));
+  for (const f of observadas) {
+    entradas.push(observacion(f, "nombre-anterior", nombresAnteriores.get(f.lineaDelArchivo) as string));
   }
   const ordenadas = ordenarEntradas(entradas).map((e) => ({ archivo: analizado.archivo, ...e }));
   return {
@@ -142,7 +151,7 @@ export function cerrarInformeDelAnexo2(
       filas: {
         leidas: analizado.leidas,
         cargadas: filas.length,
-        observadas: 0,
+        observadas: observadas.length,
         rechazadas: new Set(ordenadas.filter((e) => e.estado === "rechazada").map((e) => e.lineaDelArchivo)).size,
       },
       entradas: ordenadas,

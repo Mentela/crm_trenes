@@ -1,0 +1,220 @@
+// Rutas que escriben en la red (T1-379): la carga inicial y la corrección de atributos. Ninguna borra: no hay `DELETE`, y
+// la base también lo rechaza (contrato 24.3.3). El permiso de la ruta solo mira el rol; que sea el concesionario, su
+// alcance, el Acta de TdP y el motivo los controla `../aplicacion/`.
+
+import type { Usuario } from "@crm/identidad";
+import { usuarioDe } from "@crm/identidad";
+import type {} from "@fastify/swagger";
+import type { FastifyInstance } from "fastify";
+import {
+  cargarCoordenadasDeEstaciones,
+  cargarEje,
+  cargarEstaciones,
+  cargarLimite,
+  cargarLinea,
+  cargarListadoDeRamales,
+  cargarObrasDeArte,
+  cargarPasosANivel,
+  cargarRamal,
+  cargarResponsable,
+  cargarSituacion,
+} from "../aplicacion/cargaInicial.ts";
+import {
+  completarDatosDePaso,
+  corregirAtributosDePaso,
+  corregirKmDeEstacion,
+  corregirNombreDeLaRed,
+  corregirProgresivas,
+} from "../aplicacion/correcciones.ts";
+import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
+import { tramo } from "./esquemas.ts";
+import * as esquemas from "./esquemasDeEscritura.ts";
+
+const CORTE =
+  "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
+  "409, porque lo que se agrega es un cambio de extensión.";
+const CORRECCION =
+  "Solo el concesionario, con motivo obligatorio (422 si falta). No cambia la extensión de la concesión ni lo ya " +
+  "congelado en el inventario inicial.";
+const LISTADO =
+  "La planilla lleva la página y la fila del PDF. Nada se corrige en silencio: cada fila rechazada u observada queda en " +
+  "el informe con su motivo (contrato 5.2.7). Repetir el mismo archivo da el mismo informe y no duplica (REQ-RED-004).";
+
+type Ruta<E> = {
+  url: string;
+  summary: string;
+  description: string;
+  body: object;
+  respuesta: object;
+  ejecutar: (deps: DependenciasDeEscritura, usuario: Usuario, entrada: E) => Promise<unknown>;
+};
+
+export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscritura): void {
+  const montar =
+    (tag: string) =>
+    <E>({ url, summary, description, body, respuesta, ejecutar }: Ruta<E>) => {
+      app.post<{ Body: E }>(
+        url,
+        {
+          config: { permiso: { accion: "escribir", recurso: "red-ferroviaria.red" } },
+          validatorCompiler: esquemas.validarSinConvertirTipos,
+          schema: {
+            summary,
+            description,
+            tags: [tag],
+            body,
+            response: { 201: respuesta, ...esquemas.erroresDeEscritura },
+          },
+        },
+        async (request, reply) => reply.status(201).send(await ejecutar(deps, usuarioDe(request), request.body as E)),
+      );
+    };
+  const cargar = montar("Red ferroviaria · carga inicial");
+  const corregir = montar("Red ferroviaria · corrección de atributos");
+
+  cargar({
+    url: "/red/carga-inicial/lineas",
+    summary: "Da de alta una línea de la concesión",
+    description: `Belgrano, San Martín o Urquiza. ${CORTE}`,
+    body: esquemas.altaDeLinea,
+    respuesta: esquemas.linea,
+    ejecutar: cargarLinea,
+  });
+  cargar({
+    url: "/red/carga-inicial/ramales",
+    summary: "Da de alta un ramal sin tramos",
+    description:
+      "Hace falta solo para registrar un límite antes de importar el listado, que da de alta los ramales que le " +
+      `faltan. Un ramal sin tramos no forma parte de la concesión (REQ-RED-001). ${CORTE}`,
+    body: esquemas.altaDeRamal,
+    respuesta: esquemas.ramal,
+    ejecutar: cargarRamal,
+  });
+  cargar({
+    url: "/red/carga-inicial/limites",
+    summary: "Registra un límite de la concesión (REQ-RED-007)",
+    description:
+      "Va antes que el listado de ramales y que las obras de arte: lo que está más allá de un límite se carga marcado " +
+      `«fuera de la concesión» (circular 5, C62). ${CORTE}`,
+    body: esquemas.altaDeLimite,
+    respuesta: esquemas.limiteCargado,
+    ejecutar: cargarLimite,
+  });
+  cargar({
+    url: "/red/carga-inicial/listados-de-ramales",
+    summary: "Importa el listado de ramales del anexo 1 de una línea (REQ-RED-002 y REQ-RED-004)",
+    description:
+      `Carga los ramales que falten, los tramos con su origen y la situación que imprime cada fila. ${LISTADO} Pide ` +
+      `alcance sobre la línea entera. ${CORTE}`,
+    body: esquemas.importacion,
+    respuesta: esquemas.importacionCargada,
+    ejecutar: cargarListadoDeRamales,
+  });
+  cargar({
+    url: "/red/carga-inicial/estaciones",
+    summary: "Carga un lote de estaciones, apeaderos, puertos y patios de una línea (REQ-RED-012)",
+    description:
+      "Entran todas o ninguna, hasta 500 por pedido; el error dice cuál falló. Una estación ya cargada, también si se " +
+      `corrigió su nombre, responde 409. ${CORTE}`,
+    body: esquemas.altaDeEstaciones,
+    respuesta: esquemas.estaciones,
+    ejecutar: cargarEstaciones,
+  });
+  cargar({
+    url: "/red/carga-inicial/coordenadas-de-estaciones",
+    summary: "Importa las coordenadas de las estaciones del anexo 2 de una línea (REQ-RED-012)",
+    description:
+      "Busca cada estación por ramal y nombre, también por el que tenía antes de una corrección: esa fila se " +
+      "carga y sale observada en el informe. " +
+      `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    body: esquemas.importacion,
+    respuesta: esquemas.importacionCargada,
+    ejecutar: cargarCoordenadasDeEstaciones,
+  });
+  cargar({
+    url: "/red/carga-inicial/pasos-a-nivel",
+    summary: "Importa el listado de pasos a nivel del anexo 1 de una línea (REQ-RED-013)",
+    description: `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    body: esquemas.importacion,
+    respuesta: esquemas.importacionCargada,
+    ejecutar: cargarPasosANivel,
+  });
+  cargar({
+    url: "/red/carga-inicial/obras-de-arte",
+    summary: "Importa el listado de obras de arte del anexo 1 de una línea (REQ-RED-017)",
+    description: `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    body: esquemas.importacion,
+    respuesta: esquemas.importacionCargada,
+    ejecutar: cargarObrasDeArte,
+  });
+  cargar({
+    url: "/red/carga-inicial/ejes",
+    summary: "Registra el eje georreferenciado de un ramal (REQ-RED-024)",
+    description: `Con el km de su primer y su último vértice, y el acto o el fundamento que lo respalda. ${CORTE}`,
+    body: esquemas.altaDeEje,
+    respuesta: esquemas.eje,
+    ejecutar: cargarEje,
+  });
+  cargar({
+    url: "/red/carga-inicial/situaciones",
+    summary: "Registra la situación de un tramo distinta de la que imprime el listado (REQ-RED-005)",
+    description: `Con la causa y el acto. El listado de ramales ya carga la primera. ${CORTE}`,
+    body: esquemas.altaDeSituacion,
+    respuesta: esquemas.situacionCargada,
+    ejecutar: cargarSituacion,
+  });
+  cargar({
+    url: "/red/carga-inicial/responsables",
+    summary: "Asigna un responsable de mantenimiento o de circulación (REQ-RED-006)",
+    description: `Los km sin asignación son del concesionario. ${CORTE}`,
+    body: esquemas.altaDeResponsable,
+    respuesta: esquemas.responsableCargado,
+    ejecutar: cargarResponsable,
+  });
+
+  corregir({
+    url: "/red/correcciones/nombres",
+    summary: "Corrige un error de tipeo en el nombre de una línea, un ramal o una estación",
+    description:
+      "Es solo para un nombre mal escrito: un cambio de nombre real, con su acto y su fecha, no va por acá. El nombre no " +
+      "guarda versiones: las lecturas a fechas anteriores muestran el corregido, y el anterior queda en la auditoría con " +
+      `el motivo. El código o el id no cambia. El de una línea pide alcance sobre la línea entera. ${CORRECCION}`,
+    body: esquemas.correccionDeNombre,
+    respuesta: esquemas.nombreCorregido,
+    ejecutar: corregirNombreDeLaRed,
+  });
+  corregir({
+    url: "/red/correcciones/km-de-estaciones",
+    summary: "Corrige el km de una estación desde una fecha",
+    description: `A una fecha anterior se sigue leyendo el km que regía ese día (REQ-RED-033). ${CORRECCION}`,
+    body: esquemas.correccionDeKm,
+    respuesta: esquemas.kmCorregido,
+    ejecutar: corregirKmDeEstacion,
+  });
+  corregir({
+    url: "/red/correcciones/progresivas",
+    summary: "Corrige las progresivas de un tramo sin cambiarle el largo (REQ-RED-003)",
+    description:
+      "Lleva el acto de la AC que las fija y su fecha, además del motivo (técnico 24.1.3). Si cambia el largo, " +
+      `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ${CORRECCION}`,
+    body: esquemas.correccionDeProgresivas,
+    respuesta: { description: "La versión nueva del tramo", ...tramo },
+    ejecutar: corregirProgresivas,
+  });
+  corregir({
+    url: "/red/correcciones/pasos-a-nivel",
+    summary: "Corrige la protección, la zona urbana o las señales de un paso a nivel desde una fecha (REQ-RED-013)",
+    description: `A una fecha anterior se sigue leyendo lo que regía ese día (REQ-RED-033). ${CORRECCION}`,
+    body: esquemas.correccionDePaso,
+    respuesta: esquemas.pasoCorregido,
+    ejecutar: corregirAtributosDePaso,
+  });
+  corregir({
+    url: "/red/correcciones/datos-sin-dato-de-pasos-a-nivel",
+    summary: "Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013)",
+    description: `Cada dato se completa una sola vez; el que ya tiene valor responde 422. ${CORRECCION}`,
+    body: esquemas.completadoDePaso,
+    respuesta: esquemas.datosCompletados,
+    ejecutar: completarDatosDePaso,
+  });
+}

@@ -97,7 +97,7 @@ const cambio = {
   },
 } as const;
 
-const tramo = {
+export const tramo = {
   type: "object",
   required: ["tramoId", "versionId", "linea", "ramal", "kmDesde", "kmHasta", "origen", "vigenteDesde"],
   properties: {

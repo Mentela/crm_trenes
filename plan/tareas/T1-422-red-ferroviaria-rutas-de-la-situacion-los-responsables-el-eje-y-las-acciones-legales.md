@@ -1,6 +1,6 @@
 ---
 id: T1-422
-titulo: Red ferroviaria: rutas para cambiar la situación, los responsables y el eje, y registrar acciones legales
+titulo: Red ferroviaria: prioridad alta: rutas para cambiar la situación, los responsables y el eje, y registrar acciones legales
 etapa: 1
 modulo: modulos/red-ferroviaria
 estado: lista
@@ -11,7 +11,7 @@ requiere_humano: true
 
 ## Objetivo
 
-La situación de un tramo, su responsable de mantenimiento o circulación y el eje de un ramal solo se cargan por la carga inicial ([T1-379](T1-379-red-ferroviaria-rutas-de-carga-inicial-y-correccion-de-atributos.md)), que se cierra con el Acta de TdP. Las acciones legales contra un paso no autorizado no tienen ninguna ruta. Son cosas que cambian durante toda la concesión: sin rutas, un tramo no se puede clausurar ni asignar a un subcontratista, y un paso no autorizado sigue expuesto a la multa aunque la acción legal se haya iniciado.
+La situación de un tramo, su responsable de mantenimiento o circulación y el eje de un ramal solo se cargan por la carga inicial ([T1-379](T1-379-red-ferroviaria-rutas-de-carga-inicial-y-correccion-de-atributos.md)), que se cierra con el Acta de TdP. Las acciones legales contra un paso no autorizado no tienen ninguna ruta. Son cosas que cambian durante toda la concesión: sin rutas, un tramo no se puede clausurar ni asignar a un subcontratista, y un paso no autorizado sigue expuesto a la multa aunque la acción legal se haya iniciado. **Tiene que estar antes de la primera toma de posesión** (condición de la sesión de revisión para la PR #443).
 
 ## Criterio de aceptación
 
@@ -28,5 +28,5 @@ La situación de un tramo, su responsable de mantenimiento o circulación y el e
 
 ## Notas
 
-- **Sensible:** quién es responsable de un tramo decide qué ve un subcontratista (contrato 7.2.10.2).
+- **Sensible, prioridad alta:** quién es responsable de un tramo decide qué ve un subcontratista (contrato 7.2.10.2).
 - Seguimiento de la PR #442. La baja de un paso a nivel y la afectación de tramos van en [T1-382](T1-382-red-ferroviaria-rutas-de-los-cambios-de-extension-con-acto-y-confirmacion.md).

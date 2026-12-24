@@ -283,7 +283,7 @@ async function insertarVersion(
   }
 }
 
-const CAMPOS_VERSIONADOS = ["proteccion", "zonaUrbana", "senalP1", "senalP3"] as const;
+export const CAMPOS_VERSIONADOS = ["proteccion", "zonaUrbana", "senalP1", "senalP3"] as const;
 
 /**
  * Cambia la protección, la zona urbana o la presencia de las señales P.1 y P.3 de un PaN desde `vigenteDesde` (o la

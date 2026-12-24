@@ -10,7 +10,7 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 | --- | --- |
 | `src/dominio/` | Reglas puras con tests, cada una con su artículo: tramos y alcance de la concesión (`tramos.ts`), km y progresivas descendentes (`km.ts`), patrón de vigencia de los cambios (`vigencia.ts`), cambio de progresivas (`progresivas.ts`), límites de la concesión (`limites.ts`), jurisdicción (`jurisdiccion.ts`), situación de los tramos (`situacion.ts`), responsables de mantenimiento y circulación (`responsables.ts`), lectura de planillas (`planilla.ts`), informe de carga (`informeDeCarga.ts`), listados de ramales (`listadoDeRamales.ts`), capas de atributos (`capas.ts`), clase de vía, meta y brecha (`claseDeVia.ts`), tablas del anexo III (`anexoIII.ts`), activos lineales y superestructura sin dato (`activosLineales.ts`), zonas de vía (`zonas.ts`), puntos de la red y desvíos particulares (`puntos.ts`), coordenadas en grados, minutos y segundos (`coordenadas.ts`), lectura del anexo 2 (`anexo2.ts`), pasos a nivel (`pasosANivel.ts`), condición legal de los cruces (`condicionLegal.ts`), autoridad vial (`autoridadVial.ts`), desafectación de tramos con el reloj del Concedente (`desafectacion.ts`), inventario de inicio, qué empeoró y discrepancias del informe inicial (`inventarioDeInicio.ts`) y la huella del inventario (`huella.ts`) |
 | `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento. Hoy: `registrarTramo`, `cambiarProgresivas`, `registrarLimite`, `registrarJurisdiccion`, `importarListadoDeRamales`, `cambiarSituacion`, `asignarResponsable`, `darDeBajaResponsable`, `registrarSegmentoDeCapa`, `cambiarClaseDeVia`, `importarAnexoIII`, `importarActivosLineales`, `registrarZona`, `cambiarLimitesDeZona`, `cerrarCargaDeZonas`, `registrarPunto`, `importarCoordenadasDelAnexo2`, `registrarDesvioParticular`, `darDeBajaDesvioParticular`, `importarPasosANivel`, `cambiarAtributosDePasoANivel`, `completarDatosFijosDePasoANivel`, `cambiarCondicionLegalDePasoANivel`, `registrarAccionLegalDePaso`, `darDeBajaPasoANivel`, `asignarAutoridadVialDePaso`, `registrarSenalColocada`, `importarObrasDeArte`, `calificarObraDeArte`, `registrarActivo`, `pedirDesafectacion`, `responderPedidoDeDesafectacion`, `desafectarTramo` y `afectarTramo`; las lecturas de la red a una fecha (`tramosALaFecha`, `versionesDelTramo`, `traducirUbicacion`) en `redALaFecha.ts`, `limitesALaFecha`, `jurisdiccionesALaFecha`, `huecosDeJurisdiccion`, `situacionesALaFecha`, `situacionesDelTramo`, `responsablesALaFecha`, `ramalesAsignados`, `segmentosDeCapaALaFecha`, `versionesDelSegmento`, `atributosALaFecha`, `huecosDeCapasALaFecha`, `brechaDeClaseDeVia`, `superestructuraSinDato`, `zonasALaFecha`, `versionesDeZona`, `kmSinZonaALaFecha`, `puntosALaFecha`, `estacionesCercanas`, `desviosParticularesHabilitados`, `pasosANivelALaFecha`, `versionesDelPasoANivel`, `pasosANivelSinDato`, `pasosANivelCercanos`, `pasosANivelCercanosDeVarias`, `condicionesLegalesALaFecha`, `pasosNoAutorizadosExpuestos`, `historiaLegalDelPasoANivel`, `autoridadesVialesALaFecha`, `versionesDeAutoridadVial`, `reclamoPorAutoridadVial`, `obrasDeArteALaFecha`, `obrasDeArteParaRelevar`, `calificacionesDeObraDeArte`, `obrasDeArteCercanas`, `ubicacionDeLaFicha` (la ubicación de la ficha, por km o por coordenada proyectada al eje, en `ficha.ts`), `activosALaFecha`, `tableroDeLaCarga`, `pedidosDeDesafectacion`, `kmConcesionadosALaFecha` (`desafectacion.ts`), `inventarioDeInicio`, `compararConElInventarioDeInicio`, `elementosDeLaRedALaFecha` y `discrepanciasDelInformeInicial` (`inventarioDeInicio.ts`), la red operativa a una fecha (`tramosOperativosALaFecha`, `redOperativa.ts`) y las lecturas de las rutas HTTP con el alcance del usuario (`lecturas.ts`) |
-| `src/http/` | `crearPluginDeRedFerroviaria({ db, tomaDePosesion?, empresaConcesionaria? })`: el plugin de Fastify que monta `apps/api`, con las rutas de lectura de la sección «Rutas HTTP» (sin `db` no monta ninguna) |
+| `src/http/` | `crearPluginDeRedFerroviaria({ db, tomaDePosesion?, empresaConcesionaria?, reloj? })`: el plugin de Fastify que monta `apps/api`, con las rutas de lectura, de carga inicial y de corrección de la sección «Rutas HTTP» (sin `db` no monta ninguna) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` (sin páginas hasta T1-16) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` |
@@ -40,6 +40,7 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 - `bajas_por_cierre_de_cruce` y `mensajes_rechazados` (`0013-bajas-por-cierre-de-cruce.sql`, REQ-RED-014; T1-41): la referencia del suceso que dio de baja un PaN (una por suceso) y el registro de errores de los suscriptores del módulo (una fila por suscriptor y evento, con motivo y errores por campo, sin los datos del evento). Solo se agregan.
 - `condiciones_legales_de_pasos`, `acciones_legales_de_pasos`, `autoridades_viales_de_pasos` y `senales_colocadas_en_pasos` (`0011-condicion-legal-y-autoridad-vial.sql`, REQ-RED-014 y REQ-RED-015): las versiones de la condición legal de cada cruce (`autorizado`, que la base exige con su antecedente, o `no-autorizado`) y de la autoridad vial de cada PaN (`nacional`, `provincial` o `municipal`, con su nombre), cada una con el cambio que la respalda (recurso `paso-a-nivel/<id>`, tipos `condicion-legal` y `autoridad-vial`) y su vigencia; una sola versión de cada una rige cada día (exclusión) y sin versión es «sin dato». Las acciones legales (fecha, tipo y constancia) y las señales colocadas por el concesionario (`p1` o `p3`, fecha y constancia; una por PaN, señal y fecha) solo se agregan. `pasos_a_nivel.vigente_hasta` es la baja del PaN, que se pone una vez (su cambio: tipo `baja`).
 - `obras_de_arte`, `calificaciones_de_obras_de_arte` y `activos` (`0012-obras-de-arte-y-activos.sql`, REQ-RED-017 a REQ-RED-019): cada OdA con lo que fija el anexo (línea, ramal, km, tipo, tablero, longitud y luz en m, material, provincia ISO 3166-2:AR, estados por componente con sus códigos y su significado, observaciones), su alcance (`concesion` o `fuera-de-la-concesion`, REQ-RED-007), la vigencia de la carga y su fila de origen (una sola por línea, página y fila); las calificaciones (`bueno`, `regular`, `malo`, con el valor original, la fecha, el origen `inventario-inicial` o `inspeccion` y el inspector, que la base exige en la inspección), que solo se agregan y con una sola de inventario inicial por OdA (índice único parcial); y los activos de la taxonomía del técnico 26.1.1 con su ubicación puntual (`km`) o lineal (`km_desde` < `km_hasta`; la base exige una de las dos) y su vínculo opcional (`vinculo_tipo` y `vinculo_id`). Nada se pisa ni se borra. `importaciones.listado` suma `obras-de-arte`.
+- `correcciones_de_nombres` (`0019-correcciones-de-nombres.sql`, REQ-RED-004; T1-379): cada nombre corregido de una línea, un ramal o una estación, con el anterior, el motivo y el actor. Solo se agregan. No son versiones: ninguna lectura a una fecha las usa. Sirven para reconocer una estación por el nombre que tenía antes (anexo 2 y carga repetida).
 - REQ-RED-001 no pide una fecha de conservación propia: un tramo se conserva como todo registro y nunca se borra.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - La red no guarda datos personales reservados; ningún evento ni puerto los expone.
@@ -133,7 +134,8 @@ REQ-RED-012; PBCP Urquiza anexo 1, p. 27–28 (estaciones, puertos y apeaderos c
 - **La estación es de `plataforma/red`** (ADR 0009 §1): `red.estaciones` (ramal y nombre, únicos en el ramal) y `red.km_de_estaciones` (su km con vigencia). El módulo guarda solo los atributos, con el id de `red.estaciones` (`estacionId`); no hay una segunda tabla de estaciones.
 - **Alta** (`registrarPunto(db, { tipo, nombre, ramal, km, fuente, vigenteDesde, limitesDePatio? }, { actor })`): registra la estación con `registrarEstacion` de `@crm/red` y sus atributos en la misma transacción, la audita y publica `red-ferroviaria.punto-registrado`. El tipo es `estacion`, `apeadero`, `puerto` o `patio` (`TIPOS_DE_PUNTO`); un patio lleva `limitesDePatio: { kmInicio, kmFin }` (distintos, con el km del patio entre ellos) y los demás no. Rechaza un punto inválido (`punto-invalido`, 422), un ramal que no está en la red (404) y otra estación con el mismo nombre en el ramal (409).
 - **Lectura** (`puntosALaFecha(conexion, { fecha, ramal?, linea?, tipo? })`): los puntos con atributos que rigen en la fecha, con el km de ese día (si `plataforma/red` lo cambió, la versión que regía), por ramal y km, con su posición del anexo 2 si está (`coordenadas: { latitud, longitud, latitudOriginal, longitudOriginal, origen }` o `null`).
-- **Coordenadas del anexo 2** (`importarCoordenadasDelAnexo2(db, { linea, archivo, contenido, vigenteDesde }, { actor })`): la planilla es `pagina;fila;nombre;ramal;latitud;longitud`, con el código del ramal como lo imprime el anexo y las coordenadas tal como vienen. Cada coordenada se convierte de grados, minutos y segundos a grados decimales (`convertirDms` de `src/dominio/coordenadas.ts`: seis decimales; acepta `°`/`º`, `'`/`’`/`′`, `"`/`''`/`”`/`″`, coma o punto decimal en el último componente, el hemisferio adelante o atrás o el signo menos; sin hemisferio toma el de la columna, latitud sur y longitud oeste) y se guarda junto al texto original. El anexo 2 no trae km: la estación se busca por ramal y nombre (sin tildes, mayúsculas ni puntos) entre las ya cargadas. Van al informe de carga (rechazadas): la coordenada que no se puede convertir (`coordenada-invalida`: no es DMS, minutos o segundos de 60 o más, hemisferio norte o este, fuera de la zona de la concesión), la estación que no está cargada o es ambigua (`punto-desconocido`), la que ya vino en el archivo o ya tiene posición de otra fila (`duplicado`), el ramal que no está en la red o es de otra línea, la fila sin nombre o sin ramal y la ya cargada con otros datos. Idempotente como las demás importaciones. Publica `red-ferroviaria.coordenadas-del-anexo-2-importadas`.
+- **Coordenadas del anexo 2** (`importarCoordenadasDelAnexo2(db, { linea, archivo, contenido, vigenteDesde }, { actor })`): la planilla es `pagina;fila;nombre;ramal;latitud;longitud`, con el código del ramal como lo imprime el anexo y las coordenadas tal como vienen. Cada coordenada se convierte de grados, minutos y segundos a grados decimales (`convertirDms` de `src/dominio/coordenadas.ts`: seis decimales; acepta `°`/`º`, `'`/`’`/`′`, `"`/`''`/`”`/`″`, coma o punto decimal en el último componente, el hemisferio adelante o atrás o el signo menos; sin hemisferio toma el de la columna, latitud sur y longitud oeste) y se guarda junto al texto original. El anexo 2 no trae km: la estación se busca por ramal y nombre (sin tildes, mayúsculas ni puntos) entre las ya cargadas. Van al informe de carga (rechazadas): la coordenada que no se puede convertir (`coordenada-invalida`: no es DMS, minutos o segundos de 60 o más, hemisferio norte o este, fuera de la zona de la concesión), la estación que no está cargada o es ambigua (`punto-desconocido`), la que ya vino en el archivo o ya tiene posición de otra fila (`duplicado`), el ramal que no está en la red o es de otra línea, la fila sin nombre o sin ramal y la ya cargada con otros datos. La fila que coincide solo con un nombre anterior a una corrección se carga y sale observada (`nombre-anterior`), con el nombre del archivo y el de la estación, y cuenta en `observadas`: puede ser de otra estación todavía sin cargar. Repetir el archivo da la misma observación. Idempotente como las demás importaciones. Publica `red-ferroviaria.coordenadas-del-anexo-2-importadas`.
+- **Nombre corregido** (T1-379): el anexo sigue imprimiendo el nombre viejo. La importación busca primero por el nombre de hoy y, si ninguna estación del ramal lo tiene, por uno anterior a una corrección; así reimportar no pierde ni duplica nada. Si el archivo trae además la estación con otro nombre, la fila del nombre anterior se rechaza (`duplicado`) y el informe lo dice. `registrarPunto` rechaza (409) la estación que ya está en ese km con el nombre corregido. Los demás importadores no comparan nombres que se puedan corregir: los ramales van por su código, y los PaN y las OdA por la página y la fila del anexo.
 - **Desvíos particulares** (`registrarDesvioParticular(db, { ramal, km, titular, descripcion?, acto, actoFecha, vigenteDesde?, fundamento? }, { actor }, reloj?)`): el empalme con la red (ramal y km), el titular y la habilitación con su acto (patrón de vigencia, REQ-RED-033, con el acto obligatorio; rige desde `vigenteDesde` o la fecha del acto). `darDeBajaDesvioParticular(db, { desvioId, acto, actoFecha, vigenteDesde?, fundamento? }, { actor }, reloj?)` le pone la baja una sola vez, posterior a la habilitación. Rechazan un desvío inválido (`desvio-invalido`, 422), un acto inválido o una baja que no corresponde (`cambio-invalido`, 422) y un ramal o un desvío que no existen (404). No se controla que el empalme caiga dentro de un tramo concesionado vigente («Interpretación: validar con el asesor»: los desvíos del inventario pueden ser anteriores al alcance).
 - **Habilitados a una fecha** (`desviosParticularesHabilitados(conexion, { fecha, linea?, ramal? })`): solo los vigentes ese día (habilitación inclusive, baja exclusive), por ramal y km, con su habilitación y su baja. La publicación de esta lista es de WEB.
 - **Cercanía** (`estacionesCercanas(conexion, { ramal, km, fecha, distanciaKm })`, la del puerto): ver abajo.
@@ -267,7 +269,9 @@ Desde T1-14 suma la **ficha de una ubicación** (REQ-RED-035 y REQ-RED-033; téc
 
 ## Rutas HTTP
 
-Todas `GET`, con `config.permiso` `{ accion: "leer", recurso: "red-ferroviaria.red" }`, la entrada validada con esquema, errores problem+json (RFC 9457) y su entrada en el OpenAPI. Leen a una fecha explícita y nunca devuelven el autor de un cambio ni el actor de una importación. El alcance del usuario (`filtroDeAlcance` de `@crm/identidad`) se aplica en la consulta por línea y ramal; la empresa no restringe la red, que son datos maestros no reservados (ADR 0009 §2), salvo un alcance sin ninguna empresa, que no ve nada. Pedir una línea, un ramal, un tramo o una importación fuera del alcance responde 404.
+### Lecturas
+
+Son `GET`, con `config.permiso` `{ accion: "leer", recurso: "red-ferroviaria.red" }`, la entrada validada con esquema, errores problem+json (RFC 9457) y su entrada en el OpenAPI. Leen a una fecha explícita y nunca devuelven el autor de un cambio ni el actor de una importación. El alcance del usuario (`filtroDeAlcance` de `@crm/identidad`) se aplica en la consulta por línea y ramal; la empresa no restringe la red, que son datos maestros no reservados (ADR 0009 §2), salvo un alcance sin ninguna empresa, que no ve nada. Pedir una línea, un ramal, un tramo o una importación fuera del alcance responde 404.
 
 | Ruta | Qué devuelve |
 | --- | --- |
@@ -281,6 +285,45 @@ Todas `GET`, con `config.permiso` `{ accion: "leer", recurso: "red-ferroviaria.r
 | `/red/relevar/calibracion?fecha&umbralM&linea&ramal` | El control del eje contra las estaciones del anexo 2 (REQ-RED-024) |
 
 En los listados para relevar, con el ramal restringido el total de km de cada línea se recalcula con lo que el usuario ve.
+
+### Carga inicial y correcciones
+
+T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `POST`, responden 201, con `config.permiso` `{ accion: "escribir", recurso: "red-ferroviaria.red" }`, y no hay ninguna `DELETE`: la base también rechaza el borrado. Cada una audita y publica en la misma transacción que escribe.
+
+- **Quién:** el rol `concesionario` de la empresa concesionaria, con alcance sobre la línea y el ramal; los demás, 403. Un listado, una línea, un ramal nuevo y el nombre de una línea piden la línea entera: quien tiene el ramal restringido recibe 403. Lo que está fuera del alcance responde 403 y no 404 como en las lecturas; lo que no existe, 404.
+- **Códigos:** 400 entrada mal formada (también un texto con U+0000 o un surrogate suelto, o un id con ceros adelante), 409 si ya está cargado, 422 si no cumple una regla del pliego.
+- **Sin conversión de tipos:** a diferencia de las lecturas, el cuerpo se valida con `coerceTypes: false` (`validarSinConvertirTipos`): un `null` donde va un número o un sí/no, o un número mandado como texto, responde 400. Con la conversión de Fastify, un `km: null` se guardaría como 0.
+
+| Ruta (`/red/carga-inicial/…`) | Qué carga |
+| --- | --- |
+| `lineas` | Una línea: `belgrano`, `san-martin` o `urquiza` (otra, 422 `linea-fuera-de-la-concesion`) |
+| `ramales` | Un ramal sin tramos, para poder registrar sus límites antes del listado |
+| `limites` | Un límite de la concesión (`registrarLimite`) |
+| `listados-de-ramales` | El listado de ramales: ramales que falten, tramos y su primera situación (`importarListadoDeRamales`) |
+| `estaciones` | Un lote de hasta 500 puntos de una línea, todos o ninguno (`registrarPunto`); el error dice cuál falló (`estaciones/3/km`, desde 0) |
+| `coordenadas-de-estaciones` | El anexo 2 (`importarCoordenadasDelAnexo2`) |
+| `pasos-a-nivel`, `obras-de-arte` | Los listados del anexo 1 (`importarPasosANivel`, `importarObrasDeArte`) |
+| `ejes` | El eje de un ramal (`registrarEjeDeRamal`) |
+| `situaciones` | La situación de un tramo distinta de la del listado (`cambiarSituacion`) |
+| `responsables` | Un responsable de mantenimiento o de circulación (`asignarResponsable`) |
+
+- **Orden desde una base recién migrada:** líneas, ramales con límite, límites, listados de ramales, estaciones, coordenadas, PaN y OdA; ejes, situaciones y responsables, después del listado.
+- **Hasta cuándo:** la carga de una línea vale mientras no tenga su Acta de TdP (`inventarios_de_inicio`). Después, toda la carga inicial de esa línea responde 409 `carga-inicial-cerrada`: lo que se agrega es un cambio de extensión (T1-382). El control toma el mismo candado que `registrarActaDeTdP`.
+- **Repetir una importación** no responde 409: da 201 con el mismo informe y `nuevos: 0` (REQ-RED-004). Las demás cargas repetidas responden 409.
+- Un cambio que rige desde antes de hoy (`ejes`, `situaciones`, `responsables`) exige `fundamento` (REQ-RED-033). El cuerpo tiene el límite de Fastify, 1 MiB.
+
+| Ruta (`/red/correcciones/…`) | Qué corrige |
+| --- | --- |
+| `nombres` | Un error de tipeo en el nombre de una línea, un ramal o una estación (`corregirNombre` de `@crm/red`). No guarda versiones: el anterior y el motivo quedan en la auditoría. Un cambio de nombre real, con acto y fecha, no va por acá |
+| `km-de-estaciones` | El km de una estación desde una fecha; no la pasa al otro lado de ningún límite (422 `cambio-de-extension`), ni saca un patio de los suyos, ni repone una dada de baja (422) |
+| `progresivas` | Las progresivas de un tramo sin cambiarle el largo, con el acto de la AC (`cambiarProgresivas`); otro largo, o pasar entero o en parte al otro lado de un límite de la concesión, 422 `cambio-de-extension` |
+| `pasos-a-nivel` | Protección, zona urbana, P.1 y P.3 desde una fecha (`cambiarAtributosDePasoANivel`) |
+| `datos-sin-dato-de-pasos-a-nivel` | Denominación, provincia, tipo y carácter que el anexo dejó sin dato, una sola vez (`completarDatosFijosDePasoANivel`) |
+
+- Toda corrección lleva `motivo` (sin él, 422 `motivo-obligatorio`), que queda como fundamento del cambio. Valen también después del Acta de TdP: el inventario congelado guarda su propia copia y no cambia.
+- La `vigenteDesde` de una corrección no puede ser posterior a hoy (fecha civil argentina; 422 `cambio-invalido`).
+- **Qué se deshace:** el nombre, con otra corrección. El km, las progresivas y los atributos de un PaN, solo desde una fecha posterior a la de la corrección: para las fechas ya cubiertas queda el valor equivocado. Lo completado en un PaN no se deshace.
+- **Sin ruta todavía:** corregir el km o un dato ya cargado de un PaN y cualquier dato de una OdA (T1-419), y el tipo o los límites de patio de una estación (T1-420). No guardan versiones, y pisarlos perdería la lectura a una fecha anterior. Tampoco la tienen registrar el Acta de TdP (T1-421) ni cambiar la situación, los responsables y el eje después del acta (T1-422).
 
 ## Eventos que publica
 
@@ -622,5 +665,29 @@ Reservados: ninguno.
 ### `red-ferroviaria.conformidad-de-correcciones-registrada` · versión 1
 
 Lo publica `registrarConformidadDeCorrecciones` (REQ-RED-022 y REQ-RED-023, T1-210; ADR 0017, A + D): las correcciones que cubre pasan a `conforme` y entran en la línea de base. Datos (`DatosConformidadDeCorreccionesRegistrada`): `conformidadId`, `linea`, `discrepancias` (ids), `parte` (`bcyl` o `cnrt`), `fechaDeLaConformidad`, `huellaDelContenido`, `huellaDelActa` (SHA-256 del PDF), `medio`, `destinatarios`, `fechaDeEnvio`, `huellaDeLaConstanciaDeEnvio`, `registro` (`{ secuencia, huella }` de la auditoría), `cargadaEn` y `autor`. El representante y su cargo quedan en la auditoría y en el módulo, no en el evento.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.linea-registrada` · versión 1
+
+Lo publica el alta de una línea en la carga inicial (T1-379). Datos: `codigo` y `nombre` (string).
+
+Reservados: ninguno.
+
+### `red-ferroviaria.ramal-registrado` · versión 1
+
+Lo publica el alta de un ramal sin tramos en la carga inicial (T1-379); los que da de alta `importarListadoDeRamales` van en `red-ferroviaria.listado-importado`. Datos: `id`, `linea` y `nombre` (string).
+
+Reservados: ninguno.
+
+### `red-ferroviaria.nombre-corregido` · versión 1
+
+Lo publica la corrección del nombre de una línea, un ramal o una estación (T1-379). Lo usa quien guarda una copia del nombre para mostrarlo; lo ya emitido no se reescribe. Datos: `de` (`linea`, `ramal` o `estacion`), `id` (el código o el id, que no cambia), `linea`, `ramal` (`null` si es una línea), `anterior`, `nombre` y `motivo`.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.km-de-estacion-corregido` · versión 1
+
+Lo publica la corrección del km de una estación (T1-379; REQ-RED-033). Datos: `estacionId`, `linea`, `ramal`, `kmAnterior`, `km`, `vigenteDesde` y `cambio` (como en los demás cambios con vigencia).
 
 Reservados: ninguno.
