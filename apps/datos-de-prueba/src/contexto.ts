@@ -2,6 +2,7 @@
 // cómo se listan los registros. La red se lee por sus rutas y nunca se escribe acá: si a una línea le falta, lo que la
 // necesita queda pendiente y se informa.
 import { claveDelTexto } from "./ficticios.ts";
+import { USUARIOS } from "./montaje.ts";
 import { crearPdf } from "./pdf.ts";
 import type { Cliente } from "./sucesos.ts";
 import type { Linea } from "./ubicaciones.ts";
@@ -58,6 +59,9 @@ export async function listar<T>(cliente: Cliente, ruta: string, lista: string): 
 /** El registro con esa clave en alguno de sus textos: alcanza con que nadie haya editado todos. */
 export const conLaClave = <T>(registros: readonly T[], clave: string, textos: (registro: T) => (string | null)[]) =>
   registros.find((r) => textos(r).some((t) => claveDelTexto(t) === clave));
+
+/** Si lo hizo el usuario con el que carga este paquete. Lo de otro no se confirma, no se presenta ni se comunica. */
+export const deEstaCarga = (autor: string | null | undefined) => autor === `usuario:${USUARIOS.concesionario.id}`;
 
 export const contar = <T>(cosas: readonly T[], clave: (cosa: T) => string | null): Record<string, number> => {
   const cuenta: Record<string, number> = {};

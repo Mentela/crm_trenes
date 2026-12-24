@@ -323,39 +323,157 @@ describe("con la red cargada", () => {
     }
   });
 
-  it("si se cortó antes de presentar la línea de base y una persona la corrigió y la congeló, no la presenta", async () => {
+  /** Una base aparte cuya carga se corta donde se pida, para meter en el medio lo que haría una persona. */
+  async function conOtraBase(
+    probar: (otra: {
+      cargarla(pedidos?: Pedido[]): Promise<Resumen>;
+      cortarla(donde: RegExp | ((pedido: Pedido) => boolean)): Promise<Pedido>;
+      sembrar(): Promise<void>;
+      hacer<T = unknown>(
+        usuario: Pedido["usuario"],
+        metodo: Pedido["metodo"],
+        url: string,
+        cuerpo?: object,
+      ): Promise<T>;
+    }) => Promise<void>,
+  ) {
     const otra = await crearBaseDePrueba();
+    let suya: Aplicacion | undefined;
+    const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
+    const correr = (alPedir: (pedido: Pedido) => void) =>
+      cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, alPedir });
     try {
-      const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
-      const cargarla = (alPedir?: (pedido: Pedido) => void) =>
-        cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, alPedir });
-      await cargarla();
-      await sembrarRed(otra);
-      await expect(
-        cargarla(({ metodo, url }) => {
-          if (metodo === "POST" && url === "/ambiente/linea-de-base/versiones") throw new Error("se cortó");
-        }),
-      ).rejects.toThrow("se cortó");
-      const suya = await montar(otra);
-      const pedir = (metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: object) =>
-        suya.pedir({ usuario: "concesionario", metodo, url: `/ambiente/linea-de-base/${url}`, cuerpo });
-      try {
-        const { puntos } = (await pedir("GET", "puntos")).cuerpo as { puntos: { id: string; version: number }[] };
-        const correccion = await pedir("PATCH", `puntos/${puntos[0]?.id}`, { version: puntos[0]?.version, km: 3 });
-        expect(correccion.estado).toBe(200);
-        expect((await pedir("POST", "versiones", { linea: "belgrano" })).estado).toBe(201);
-
-        const { modulos } = await cargarla();
-
-        expect(modulos.Ambiente?.pendientes).toEqual([expect.stringContaining("o que alguien cambió")]);
-        expect((await pedir("GET", "versiones")).cuerpo).toMatchObject({ versiones: [{ presentadaEn: null }] });
-      } finally {
-        await suya.cerrar();
-      }
+      await probar({
+        cargarla: (pedidos = []) =>
+          correr((pedido) => {
+            if (pedido.metodo !== "GET") pedidos.push(pedido);
+          }),
+        async cortarla(donde) {
+          let ultimo: Pedido | undefined;
+          const carga = correr((pedido) => {
+            if (pedido.metodo !== "POST") return;
+            if (!(donde instanceof RegExp ? donde.test(pedido.url) : donde(pedido))) return;
+            ultimo = pedido;
+            throw new Error("se cortó");
+          });
+          await expect(carga).rejects.toThrow("se cortó");
+          return ultimo as unknown as Pedido;
+        },
+        sembrar: () => sembrarRed(otra),
+        async hacer<T>(usuario: Pedido["usuario"], metodo: Pedido["metodo"], url: string, cuerpo?: object) {
+          suya ??= await montar(otra);
+          const respuesta = await suya.pedir({ usuario, metodo, url, ...(cuerpo ? { cuerpo } : {}) });
+          expect(respuesta.estado, `${url}: ${JSON.stringify(respuesta.cuerpo)}`).toBeLessThan(300);
+          return respuesta.cuerpo as T;
+        },
+      });
     } finally {
+      await suya?.cerrar();
       await otra.cerrar();
     }
-  });
+  }
+
+  const BASE = "/ambiente/linea-de-base";
+  it.each<{ caso: string; corte: RegExp; congela: Pedido["usuario"]; corrige?: true; aviso: string }>([
+    {
+      caso: "corrigió un registro",
+      corte: /linea-de-base\/versiones$/,
+      congela: "concesionario",
+      corrige: true,
+      aviso: "o que alguien cambió",
+    },
+    {
+      caso: "la congeló con otro usuario, sin cambiar nada",
+      corte: /linea-de-base\/versiones$/,
+      congela: "jefe-via-belgrano",
+      aviso: "la congeló una persona",
+    },
+    {
+      caso: "la congeló cuando todavía faltaba el pasivo",
+      corte: /linea-de-base\/pasivos$/,
+      congela: "concesionario",
+      aviso: "la congeló una persona",
+    },
+  ])("no presenta la línea de base de una carga cortada si una persona $caso", ({ corte, congela, corrige, aviso }) =>
+    conOtraBase(async ({ cargarla, cortarla, sembrar, hacer }) => {
+      await cargarla();
+      await sembrar();
+      await cortarla(corte);
+      if (corrige) {
+        type Punto = { id: string; version: number };
+        const { puntos } = await hacer<{ puntos: Punto[] }>("concesionario", "GET", `${BASE}/puntos`);
+        await hacer("concesionario", "PATCH", `${BASE}/puntos/${puntos[0]?.id}`, {
+          version: puntos[0]?.version,
+          km: 3,
+        });
+      }
+      await hacer(congela, "POST", `${BASE}/versiones`, { linea: "belgrano" });
+
+      const { modulos } = await cargarla();
+
+      expect(modulos.Ambiente?.pendientes).toEqual([expect.stringContaining(aviso)]);
+      expect(await hacer("concesionario", "GET", `${BASE}/versiones`)).toMatchObject({
+        versiones: [{ presentadaEn: null }],
+      });
+    }),
+  );
+
+  it("lo que una persona cambió o cargó en una carga cortada no se comunica a la AC, a la CNRT ni al concedente", () =>
+    conOtraBase(async ({ cargarla, cortarla, sembrar, hacer }) => {
+      /** Cambia el registro sobre el que la carga iba a comunicar. */
+      const cambiar = async ({ url }: Pedido, cambios: object) => {
+        const registro = url.replace(/\/[a-z]+$/, "");
+        const { version } = await hacer<{ version: number }>("concesionario", "GET", registro);
+        await hacer("concesionario", "PATCH", registro, { version, ...cambios });
+      };
+      await cambiar(await cortarla(/pedidos-de-informacion\/[^/]+\/respuesta$/), { asunto: "lo cambió una persona" });
+      const trafico = await cortarla(/decisiones-de-sistema\/[^/]+\/comunicaciones$/);
+      const { decididaEl } = await hacer<{ decididaEl: string }>(
+        "concesionario",
+        "GET",
+        trafico.url.replace(/\/comunicaciones$/, ""),
+      );
+      const unDiaAntes = new Date(Date.parse(decididaEl) - DIA).toISOString().slice(0, 10);
+      await cambiar(trafico, { decididaEl: unDiaAntes });
+      await sembrar();
+      // La misma acta que iba a cargar, pero de otra persona: la primera es la de RECLAMO-ACTA-SIN-CONFIRMAR.
+      const confirmacion = await cortarla(/constatacion\/confirmacion$/);
+      const reclamo = confirmacion.url.replace(/\/constatacion\/confirmacion$/, "");
+      await cambiar({ ...confirmacion, url: `${reclamo}/constatacion` }, { descripcion: "lo cambió una persona" });
+      await cambiar(await cortarla(/pasivos-detectados\/[^/]+\/comunicacion$/), {
+        descripcion: "lo cambió una persona",
+      });
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      const comunicadas = escrituras.filter((p) =>
+        /respuesta$|decisiones-de-sistema.*comunicaciones$|constatacion|pasivos-detectados/.test(p.url),
+      );
+      expect(comunicadas).toEqual([]);
+      expect(modulos.Ambiente?.pendientes).toEqual([
+        expect.stringContaining("respuesta de PEDIDO-RESPONDIDO"),
+        expect.stringContaining("aviso del pasivo preexistente"),
+      ]);
+      expect(modulos.Bienes?.pendientes).toContainEqual(expect.stringContaining("acta de RECLAMO-ACTA-CONFIRMADA"));
+      expect(modulos.Tráfico?.pendientes).toEqual([expect.stringContaining("comunicación de la decisión de belgrano")]);
+    }));
+
+  it("no confirma ni comunica el acta de constatación que cargó otra persona", () =>
+    conOtraBase(async ({ cargarla, cortarla, sembrar, hacer }) => {
+      await cargarla();
+      await sembrar();
+      // La primera acta es la de RECLAMO-ACTA-SIN-CONFIRMAR; la segunda, la que la carga confirma y comunica.
+      let actas = 0;
+      const acta = await cortarla(({ url }) => /\/constatacion$/.test(url) && ++actas === 2);
+      await hacer("jefe-via-belgrano", "POST", acta.url, acta.cuerpo);
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      expect(escrituras.filter((p) => p.url.includes("/constatacion"))).toEqual([]);
+      expect(modulos.Bienes?.pendientes).toContainEqual(expect.stringContaining("acta de RECLAMO-ACTA-CONFIRMADA"));
+    }));
 
   it("si una persona ya cargó el peaje de Belgrano, el resumen cuenta también lo que agregó en las otras líneas", async () => {
     const otra = await crearBaseDePrueba();

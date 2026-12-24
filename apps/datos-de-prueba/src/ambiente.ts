@@ -5,6 +5,7 @@ import {
   type Contexto,
   conLaClave,
   contar,
+  deEstaCarga,
   diaDeHace,
   fechaCivil,
   haceDias,
@@ -14,7 +15,6 @@ import {
 } from "./contexto.ts";
 import { claveDelTexto, texto, textoConClave } from "./ficticios.ts";
 import { crearFoto } from "./foto.ts";
-import { USUARIOS } from "./montaje.ts";
 import type { Cliente } from "./sucesos.ts";
 
 const mesaDeEntradas = (enviadaEn: Date) => ({
@@ -60,19 +60,21 @@ type Pedido = {
   id: string;
   asunto: string;
   requirente: string;
-  documentos: unknown[];
+  documentos: { descripcion: string; vinculadoPor: string }[];
   respuesta: object | null;
   reloj: { estado: string };
+  registradoPor: string;
   version: number;
 };
 const PEDIDOS = "/ambiente/pedidos-de-informacion";
+const DOCUMENTO_DEL_PEDIDO = texto("mapa inventado");
 const CASOS_DE_PEDIDO = [
   { clave: "PEDIDO-RESPONDIDO", hace: 30, dias: 20, respondido: 12 },
   { clave: "PEDIDO-EN-CURSO", hace: 2, dias: 60, respondido: null },
   { clave: "PEDIDO-VENCIDO", hace: 40, dias: 10, respondido: null },
 ];
 
-async function cargarPedidos(cliente: Cliente, { referencia }: Contexto) {
+async function cargarPedidos(cliente: Cliente, { referencia }: Contexto, pendientes: string[]) {
   const existentes = await listar<Pedido>(cliente, PEDIDOS, "pedidos");
   for (const { clave, hace, dias, respondido } of CASOS_DE_PEDIDO) {
     let pedido =
@@ -85,11 +87,19 @@ async function cargarPedidos(cliente: Cliente, { referencia }: Contexto) {
         plazo: { cantidad: dias, unidad: "dias_corridos" },
       }));
     if (respondido === null || pedido.respuesta) continue;
+    // La respuesta sale a la AC: si una persona cambió el pedido o le sumó un documento, contesta ella.
+    const documentosPropios = pedido.documentos.every(
+      (d) => deEstaCarga(d.vinculadoPor) && d.descripcion === DOCUMENTO_DEL_PEDIDO,
+    );
+    if (pedido.version > 1 || !deEstaCarga(pedido.registradoPor) || !documentosPropios) {
+      pendientes.push(`Ambiente, respuesta de ${clave}: lo cambió una persona`);
+      continue;
+    }
     if (!pedido.documentos.length) {
       await cliente.hacer("concesionario", `${PEDIDOS}/${pedido.id}/documentos`, {
         origen: "subido",
         clase: "mapa",
-        descripcion: texto("mapa inventado"),
+        descripcion: DOCUMENTO_DEL_PEDIDO,
         documento: pdf(`Mapa del pedido ${clave}`),
       });
       pedido = await cliente.leer<Pedido>("concesionario", `${PEDIDOS}/${pedido.id}`);
@@ -130,8 +140,7 @@ async function cargarLineaDeBase(cliente: Cliente, { ancla }: Contexto, pendient
     return;
   }
   // Esta carga congela con su usuario y recién cuando están los dos registros.
-  const deEstaCarga = version?.congeladaPor === `usuario:${USUARIOS.concesionario.id}`;
-  if (version && !(deEstaCarga && puntos.length && pasivos.length)) {
+  if (version && !(deEstaCarga(version.congeladaPor) && puntos.length && pasivos.length)) {
     pendientes.push("Ambiente, línea de base: la versión de Belgrano sin presentar la congeló una persona");
     return;
   }
@@ -186,10 +195,24 @@ type PasivoDetectado = {
   descripcion: string;
   detectadoEn: string;
   clasificacion: string | null;
+  fundamento: string | null;
+  clasificadoPor: string | null;
   comunicacion: object | null;
+  registradoPor: string;
   version: number;
 };
 const DETECTADOS = "/ambiente/pasivos-detectados";
+const FUNDAMENTO_DEL_PASIVO = texto("fundamento inventado");
+
+/** El pasivo tal como lo deja la carga: registrado y, a lo sumo, clasificado por ella. */
+const sinCambiosDeOtro = (p: PasivoDetectado) =>
+  deEstaCarga(p.registradoPor) &&
+  (p.clasificacion === null
+    ? p.version === 1
+    : p.version === 2 &&
+      deEstaCarga(p.clasificadoPor) &&
+      p.clasificacion === "preexistente_no_conocido" &&
+      p.fundamento === FUNDAMENTO_DEL_PASIVO);
 
 /** Contrato 19.5.1: el preexistente que no se conocía se detecta después de la toma de posesión y se avisa a la AC. */
 async function cargarPasivoDetectado(cliente: Cliente, contexto: Contexto, pendientes: string[]) {
@@ -221,15 +244,19 @@ async function cargarPasivoDetectado(cliente: Cliente, contexto: Contexto, pendi
       descripcion: textoConClave(clave, "derrame inventado"),
       detectadoEn: detectado.toISOString(),
     }));
+  if (pasivo.comunicacion) return;
+  // El aviso sale a la AC: si una persona lo cambió o lo clasificó, avisa ella.
+  if (!sinCambiosDeOtro(pasivo)) {
+    pendientes.push("Ambiente, aviso del pasivo preexistente: lo cambió o lo clasificó una persona");
+    return;
+  }
   if (!pasivo.clasificacion) {
     pasivo = await cliente.hacer<PasivoDetectado>("concesionario", `${DETECTADOS}/${pasivo.id}/clasificacion`, {
       clasificacion: "preexistente_no_conocido",
-      fundamento: texto("fundamento inventado"),
+      fundamento: FUNDAMENTO_DEL_PASIVO,
       version: pasivo.version,
     });
   }
-  // Si una persona lo clasificó de otra manera, no hay aviso que mandar.
-  if (pasivo.clasificacion !== "preexistente_no_conocido" || pasivo.comunicacion) return;
   await cliente.hacer("concesionario", `${DETECTADOS}/${pasivo.id}/comunicacion`, {
     texto: texto("aviso inventado a la AC"),
     ...mesaDeEntradas(haceDias(referencia, 5)),
@@ -240,7 +267,7 @@ async function cargarPasivoDetectado(cliente: Cliente, contexto: Contexto, pendi
 export async function cargarAmbiente(cliente: Cliente, contexto: Contexto): Promise<CargaDeModulo> {
   const pendientes: string[] = [];
   await cargarSgas(cliente, contexto, pendientes);
-  await cargarPedidos(cliente, contexto);
+  await cargarPedidos(cliente, contexto, pendientes);
   await cargarLineaDeBase(cliente, contexto, pendientes);
   await cargarPasivoDetectado(cliente, contexto, pendientes);
 

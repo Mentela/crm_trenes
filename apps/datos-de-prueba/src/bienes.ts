@@ -6,6 +6,7 @@ import {
   type Contexto,
   conLaClave,
   contar,
+  deEstaCarga,
   diaDeHace,
   haceDias,
   LINEAS,
@@ -15,6 +16,7 @@ import {
 } from "./contexto.ts";
 import { claveDelTexto, NOMBRES, texto, textoConClave } from "./ficticios.ts";
 import { crearFoto } from "./foto.ts";
+import { USUARIOS } from "./montaje.ts";
 import type { Cliente } from "./sucesos.ts";
 import type { Linea } from "./ubicaciones.ts";
 
@@ -204,10 +206,27 @@ type Reclamo = {
   id: string;
   referencia: string;
   descripcion: string;
-  constatacion: { confirmacion: object | null; comunicaciones: unknown[] } | null;
+  registradoPor: string;
+  version: number;
+  constatacion: {
+    constatadaPor: { cargo: string };
+    cargadaPor: string;
+    confirmacion: { confirmadaPor: string } | null;
+    comunicaciones: unknown[];
+  } | null;
   evaluacion: { calificacion: string; constatacion: { apoyo: string } };
 };
 const RECLAMOS = "/bienes/reclamos";
+const CARGO_EN_LA_AC = texto("cargo inventado en la AC");
+/** El reclamo tal como lo deja la carga: con su acta o sin ella, y confirmada solo por el usuario que usa la carga. */
+const sinCambiosDeOtro = ({ registradoPor, version, constatacion }: Reclamo) =>
+  deEstaCarga(registradoPor) &&
+  version === 1 &&
+  (!constatacion ||
+    (deEstaCarga(constatacion.cargadaPor) &&
+      constatacion.constatadaPor.cargo === CARGO_EN_LA_AC &&
+      (!constatacion.confirmacion ||
+        constatacion.confirmacion.confirmadaPor === `usuario:${USUARIOS["jefe-via-belgrano"].id}`)));
 type CasoDeReclamo = { clave: string; estado?: string; acta?: true; confirmar?: true };
 const CASOS_DE_RECLAMO: readonly CasoDeReclamo[] = [
   { clave: "RECLAMO-SIN-ESTADO" },
@@ -217,7 +236,7 @@ const CASOS_DE_RECLAMO: readonly CasoDeReclamo[] = [
 ];
 
 /** Contrato 9.6.7: en Belgrano, la única línea con un segundo usuario que confirme el acta de constatación. */
-async function reclamar(cliente: Cliente, { referencia }: Contexto, bienes: readonly Bien[]) {
+async function reclamar(cliente: Cliente, { referencia }: Contexto, bienes: readonly Bien[], pendientes: string[]) {
   const existentes = await listar<Reclamo>(cliente, RECLAMOS, "reclamos");
   for (const [i, { clave, estado, acta, confirmar }] of CASOS_DE_RECLAMO.entries()) {
     const bien = bienes[i];
@@ -231,12 +250,18 @@ async function reclamar(cliente: Cliente, { referencia }: Contexto, bienes: read
         descripcion: textoConClave(clave, "reclamo inventado"),
         ...(estado ? { estadoConstatado: estado } : {}),
       }));
-    if (!acta) continue;
+    const completo = confirmar ? reclamo.constatacion?.comunicaciones.length : reclamo.constatacion;
+    if (!acta || completo) continue;
+    // El acta da el escudo del 9.6.7 y sale a la CNRT y al concedente: con algo de una persona, sigue ella.
+    if (!sinCambiosDeOtro(reclamo)) {
+      pendientes.push(`Bienes, acta de ${clave}: el reclamo o su acta los cargó, cambió o confirmó una persona`);
+      continue;
+    }
     const url = `${RECLAMOS}/${reclamo.id}/constatacion`;
     if (!reclamo.constatacion) {
       await cliente.hacer("concesionario", url, {
         estadoConstatado: "regular",
-        constatadaPor: { nombre: NOMBRES[i], cargo: texto("cargo inventado en la AC") },
+        constatadaPor: { nombre: NOMBRES[i], cargo: CARGO_EN_LA_AC },
         fechaDeConstatacion: diaDeHace(referencia, 15),
         archivo: pdf(`Acta de constatación ${clave}`),
       });
@@ -245,7 +270,6 @@ async function reclamar(cliente: Cliente, { referencia }: Contexto, bienes: read
     if (!confirmar) continue;
     // La confirma una persona distinta de la que cargó el acta.
     if (!reclamo.constatacion?.confirmacion) await cliente.hacer("jefe-via-belgrano", `${url}/confirmacion`, {});
-    if (reclamo.constatacion?.comunicaciones.length) continue;
     await cliente.hacer("concesionario", `${url}/comunicaciones`, {
       medio: "nota_con_cargo",
       destinatarios: ["cnrt", "concedente"],
@@ -266,7 +290,7 @@ export async function cargarBienes(cliente: Cliente, contexto: Contexto): Promis
     await relevar(cliente, contexto, linea, bienes);
     await observar(cliente, contexto, linea, bienes);
     await ocupar(cliente, contexto, linea, bienes);
-    if (linea === "belgrano") await reclamar(cliente, contexto, bienes);
+    if (linea === "belgrano") await reclamar(cliente, contexto, bienes, pendientes);
   }
   pendientes.push(
     "Bienes, cierre del informe conjunto, inventario inicial y su acta: los cierra el rol datos_reservados, que " +

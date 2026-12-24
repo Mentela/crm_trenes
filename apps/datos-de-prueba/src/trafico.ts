@@ -1,6 +1,15 @@
 // La decisión del sistema de tráfico de cada línea (REQ-TRA-002; PBCG 3.2.11: se comunica dentro de los 120 días de la
 // firma del contrato). Una línea en cada estado: comunicada, decidida sin comunicar y sin decidir.
-import { type CargaDeModulo, type Contexto, contar, diaDeHace, fechaCivil, listar, pdf } from "./contexto.ts";
+import {
+  type CargaDeModulo,
+  type Contexto,
+  contar,
+  deEstaCarga,
+  diaDeHace,
+  fechaCivil,
+  listar,
+  pdf,
+} from "./contexto.ts";
 import { texto } from "./ficticios.ts";
 import type { Cliente } from "./sucesos.ts";
 import type { Linea } from "./ubicaciones.ts";
@@ -31,6 +40,7 @@ const CASOS: readonly Caso[] = [
 ];
 
 export async function cargarTrafico(cliente: Cliente, { ancla, tomaDePosesion }: Contexto): Promise<CargaDeModulo> {
+  const pendientes: string[] = [];
   const existentes = await listar<Decision>(cliente, RUTA, "decisiones");
   for (const caso of CASOS) {
     const { linea, firmadoHace, decision, sistema } = caso;
@@ -45,8 +55,16 @@ export async function cargarTrafico(cliente: Cliente, { ancla, tomaDePosesion }:
         sistema: sistema ? texto(sistema) : null,
         fundamento: decision && FUNDAMENTO,
       }));
+    if (!caso.comunicar || registrada.cantidadDeComunicaciones) continue;
     // Una decisión que cargó o cambió una persona no se comunica por ella.
-    if (!caso.comunicar || registrada.cantidadDeComunicaciones || registrada.fundamento !== FUNDAMENTO) continue;
+    const { registradoPor } = await cliente.leer<{ registradoPor: string }>(
+      "concesionario",
+      `${RUTA}/${registrada.id}`,
+    );
+    if (registrada.fundamento !== FUNDAMENTO || registrada.version > 1 || !deEstaCarga(registradoPor)) {
+      pendientes.push(`Tráfico, comunicación de la decisión de ${linea}: la cargó o la cambió una persona`);
+      continue;
+    }
     await cliente.hacer("concesionario", `${RUTA}/${registrada.id}/comunicaciones`, {
       version: registrada.version,
       comunicadaEl: diaDeHace(ancla, firmadoHace - 60),
@@ -57,5 +75,5 @@ export async function cargarTrafico(cliente: Cliente, { ancla, tomaDePosesion }:
   const decisiones = await listar<Decision>(cliente, RUTA, "decisiones");
   const estado = (d: Decision) =>
     d.cantidadDeComunicaciones ? "comunicada" : d.decision ? "decidida sin comunicar" : "sin decidir";
-  return { cuenta: contar(decisiones, estado), pendientes: [] };
+  return { cuenta: contar(decisiones, estado), pendientes };
 }
