@@ -27,7 +27,7 @@ Seguimiento de T1-375 (datos de prueba), 2026-12-22. La red no se puede cargar p
 ## Notas
 
 - **Humana:** abre a la aplicación la historia de la red, que esa decisión dejó cerrada hasta que hubiera rutas.
-- **Plan (2026-12-24).** 1) Tests en `plataforma/red/src/permisos.test.ts`: cada función de `src/escritura.ts` como `crm_app`, lo que sigue prohibido y el catálogo; en rojo contra las tres migraciones anteriores (14 casos). 2) Migración `0004-app-escribe-la-red.sql`. 3) Verde, `pnpm verificar`, revisión.
+- **Plan (2026-12-24).** 1) Tests en `plataforma/red/src/permisos.test.ts`: cada función de `src/escritura.ts` como `crm_app`, lo que sigue prohibido y el catálogo; en rojo contra las tres migraciones anteriores (15 casos). 2) Migración `0004-app-escribe-la-red.sql`. 3) Verde, `pnpm verificar`, revisión.
 - **Hecho.** `plataforma/red/db/migraciones/0004-app-escribe-la-red.sql` otorga a `crm_app` INSERT en las siete tablas (con `plataforma.otorgar_a_app`; en `calibracion`, por los triggers) y UPDATE solo de la columna `vigente_hasta` en `ejes`, `puntos_fijos` y `km_de_estaciones`. Sin DELETE, TRUNCATE, secuencias ni privilegios por defecto.
 - **Desvío a favor de menos permiso.** El criterio pide `plataforma.otorgar_a_app`, que otorga la tabla entera. El UPDATE va con `grant update (vigente_hasta) … to crm_app` porque es la única columna que cambian `cerrarUltimaVersion` y las bajas, y alcanza para su `for update`. Así pisar el km, el eje o el inicio de una versión sigue dando 42501. El INSERT es por tabla.
 - **Asserts que cambian en `permisos.test.ts`, uno por uno:**
@@ -38,7 +38,7 @@ Seguimiento de T1-375 (datos de prueba), 2026-12-22. La red no se puede cargar p
   - Sin cambios: update, delete y truncate con 42501 en las siete tablas; `update`, `delete`, `truncate`, `references` y `trigger` en falso; esquema, secuencias y privilegios por defecto.
 - **No se otorgó, y T1-379 lo va a necesitar:** corregir el **nombre** de una línea, un ramal o una estación. Ninguna función de `src/escritura.ts` lo hace y `crm_app` no tiene UPDATE en esas tablas. Pide antes una tarea de `plataforma/red` con la función (el nombre hoy no guarda historia) y su permiso. El km de una estación sí se corrige, con `cambiarKmDeEstacion`.
 - **Límites conocidos.** La base no distingue quién es el usuario: el rol, el alcance, el acto y la confirmación los controlan las rutas. `crm_worker` hereda de `crm_app` (ADR 0018), así que también recibe estos permisos. `crm_app` puede insertar en `calibracion` sin pasar por el trigger, pero no reemplazar una fracción que ya está (clave primaria, con test).
-- **Queda viejo:** un comentario de `modulos/bienes/src/entorno.test-utils.ts` dice que `crm_app` solo lee la red; es de otro módulo y no se tocó.
+- **Queda viejo:** dicen que `crm_app` solo lee la red los comentarios de `src/entorno.test-utils.ts` en `modulos/acceso`, `modulos/ambiente`, `modulos/bienes` y `modulos/peaje`, y el README de `apps/datos-de-prueba`. Son de otros módulos y no se tocaron: se corrigen en T1-379 y T1-380 o en una tarea aparte.
 - **Revisión.** La sesión no tenía herramienta de subagentes: los roles `revisor-codigo` y `revisor-seguridad` se aplicaron en el mismo contexto, no en uno limpio; sin hallazgos críticos ni altos.
 
 ## Para la revisión final
