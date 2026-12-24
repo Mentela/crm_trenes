@@ -3,7 +3,7 @@ id: T1-359
 titulo: Sucesos: el expediente para la autoridad reserva, salvo con incluirReservados, los textos libres y los datos personales que todavía salen completos
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-189]
 requisitos: [REQ-SUC-016, REQ-SUC-017]
 requiere_humano: true
@@ -44,3 +44,29 @@ Son textos libres que pueden llevar nombres, documentos o datos de salud de las 
 - Depende de T1-189 (PR #389, abierta), que trae los límites del expediente y la reserva de la exportación general. Las Notas de T1-189 no se editan desde este plan (su PR está abierta): esta tarea es la que cubre lo que T1-189 deja para después.
 - **Requisitos:** REQ-SUC-017 es el que gobierna qué datos reservados salen en el expediente para una autoridad (autoridad y motivo registrados, auditado); REQ-SUC-016 (conservación con huellas verificables) se mantiene como en T1-189, que lleva los dos. REQ-SUC-024 (campos reservados de testigos y víctimas, consulta auditada) se evaluó y no se suma: lo cierra otra tarea y esta no cambia quién ve esos campos en la pantalla, solo lo que sale en el paquete.
 - **Revisión de la #390 (2026-12-18), resuelta por delegación:** la regla es la de la decisión de la PR #205 (reservado salvo `incluirReservados`, que exige rol, autoridad y motivo, y queda auditado), así que no contradice la fila del 2026-12-01: la precisa (anotado en `plan/decisiones.md`). Se sacó el caso «con el rol, sin autoridad o motivo», que no se puede dar (`validarPedido` responde 422), y se completó la lista de campos.
+- **Implementada (2026-12-24), solo en `modulos/sucesos`.** Plan seguido, con TDD: tests con un valor conocido en cada campo (en rojo), la lista única con rutas de jsonb, el expediente sin `incluirReservados` pasando por la misma reserva que la general, la clasificación de columnas y la documentación.
+  1. Los nombres de la lista se verificaron contra la base migrada: existen todos (`informes_de_investigacion`, `demandas_del_suceso`, `normalizaciones_del_suceso.fundamento_sin_precaucion` y los demás). Todos quedan reservados en las dos exportaciones, igual que los que T1-189 ya reservaba solo en la general.
+  2. `COLUMNAS_RESERVADAS` (`src/dominio/exportacion.ts`) es la única lista. Un jsonb cuyo valor no tiene la forma de la ruta se reserva entero.
+  3. Con el rol `datos_reservados` pero sin `incluirReservados`, el expediente también sale reservado, como pide el criterio.
+- **Campo agregado que no estaba en la lista:** `medidas_del_suceso.responsable`. Es texto libre, y el módulo ya no lo publica en los eventos si no es un cargo del catálogo porque puede ser el nombre de una persona (T1-129). Se reserva entero, también cuando es un cargo.
+- **Dudosas, sin cambiar** (salen completas, para que alguien decida):
+  - En el expediente: `demandas_del_suceso.referencia` (la ruta la pide sin datos personales); quién hizo cada cosa (`registrado_por`, `firmado_por`, `evidencias_del_suceso.autor` y las demás de `QUIEN_LO_HIZO`: ids `usuario:<id>`, no nombres); y los textos cortos `sucesos.tren`, `locomotora`, `origen`, `destino`, `clima` y `magnitud.vagones[].estado`, y `costos_del_dano.rubro`, que se clasificaron como datos operativos.
+  - En el expediente, fuera de las tablas: el contenido de los documentos no reservados (`contenidos_de_documentos.json`), que es texto libre y en la constancia de escribano lleva su nombre, y los archivos de las evidencias. Salen sin `incluirReservados` desde T1-75, y los tests existentes lo exigen.
+  - Solo en la exportación general (plan de respuesta): las demás de `COLUMNAS_POR_DECIDIR`, entre ellas `capacitaciones_del_pre.instructor`, `contactos_de_emergencia.telefono` y `simulacros_del_pre.participantes`.
+- **Excepción que sigue vigente:** con `incluirReservados`, el fundamento de la validación de un envío, quién la decidió y su cargo salen como «[reservado]» si quien exporta no los puede ver (T1-358, decisión del 2026-12-22). No se tocó.
+- **Cruce con T1-72 (PR #454, abierta):** agrega columnas de texto a la exportación general. Cuando las dos estén juntas, el test de clasificación va a fallar hasta clasificar las que no llevan el comentario `reservado`: en `documentos_a_la_cnrt`, `tipo`, `periodo`, `plantilla`, `huella`, `sucesos` y `textos_reservados`; en `envios_a_la_cnrt`, `huella`, `canal`, `archivo_clave`, `archivo_version`, `archivo_huella` y `archivo_tipo`; en `validaciones_de_envio_a_la_cnrt`, `decision` y `envio_id`. La que se integre segunda las suma a `COLUMNAS_PUBLICAS` y a `UBICACION_E_IDS` de `src/dominio/columnasDeLaExportacion.ts`. Además, git puede marcar conflicto en el final de `docs/arquitectura.md`: van las dos entradas.
+- **Asserts existentes que cambiaron:**
+  - `src/dominio/exportacion.test.ts`: las listas exactas de `TEXTOS_LIBRES`, de `HUELLAS_DE_TEXTOS_RESERVADOS` y de lo reservado en `comunicaciones_del_suceso` exigían los campos de T1-189; ahora exigen esos y los nuevos.
+  - `src/http/exportacion.test.ts`, expediente sin `incluirReservados`: exigía el texto de las comunicaciones y el destinatario del aviso completos; ahora exige «[reservado]» y que el destinatario no aparezca en ningún archivo. Lo que exigía antes pasó al test con `incluirReservados: true`.
+- **Requisitos:** REQ-SUC-017 sigue `en-curso` (falta el historial de auditoría, T1-188). REQ-SUC-016 ya estaba `hecho`.
+- **Verificación:** con la base real, por separado y con código de salida 0: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest sobre `modulos/sucesos` y `modulos/exportacion` (115 archivos, 1501 tests). La corrida completa con cobertura queda para el CI. Sin pantallas tocadas, no se corrió Playwright.
+- **Revisión:** la sesión no tenía herramienta de subagentes; la revisión de código y de seguridad la hizo el mismo agente sobre el diff, así que no es independiente.
+
+## Para la revisión final
+
+- **Tema:** 3. Datos personales y reservados
+- **Prioridad:** alta
+- **Qué cambió:** el expediente que se entrega a una autoridad (JST u otra) sale con los textos escritos a mano como «[reservado]», salvo que se pidan los datos reservados. Antes salían completos. La exportación general reserva ahora los mismos campos. Cambiaron asserts en dos archivos de tests: `src/dominio/exportacion.test.ts` exigía la lista de campos de T1-189 y ahora exige esa más los nuevos; `src/http/exportacion.test.ts` exigía los textos completos en el expediente sin pedir los reservados y ahora los exige reservados ahí, y completos cuando se piden.
+- **Por qué es sensible:** es lo que recibe la autoridad. Si se reserva de más, el expediente puede parecer incompleto (técnico 8.4.2 y contrato 7.6.4.2: colaborar sin omisiones); si se reserva de menos, salen datos personales sin registro de que se pidieron (Ley 25.326).
+- **Qué mirar:** ¿está bien que, sin pedir los datos reservados, la autoridad reciba tapadas también las causas y conclusiones de la investigación y el responsable de cada medida, y que en cambio el contenido de los documentos no reservados y los archivos de las evidencias salgan completos?
+- **Si está mal:** se saca o se agrega el campo en `TEXTOS_LIBRES` de `modulos/sucesos/src/dominio/exportacion.ts`. No hay datos que migrar: lo guardado no cambia, y un expediente ya entregado se puede volver a exportar.
