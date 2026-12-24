@@ -47,6 +47,8 @@ export type TrabajoADemanda<P = unknown> = {
   cola: ColaDeTrabajo<P>;
   /** El evento que lo encola: un suscriptor `suscriptor` del despachador, solo para `tipo` en su `version`. */
   encoladoPor?: { suscriptor: string; tipo: string; version: number };
+  /** Corre una vez en cada arranque del worker, antes de atender la cola. Si lanza, el worker no arranca. */
+  alArrancar?(contexto: { log: Log }): Promise<void>;
   manejar(payload: P, contexto: ContextoDeTrabajo): Promise<void>;
 };
 
@@ -143,6 +145,8 @@ export type OpcionesDeRegistroDeTrabajos = {
   log: Log;
   sondeoSegundos: number;
   apagando(): boolean;
+  /** Los `manejar` que están corriendo: el apagado espera a los que pg-boss abandona antes de cerrar la base. */
+  enCurso: Set<Promise<void>>;
 };
 
 /** La política de una cola existente no coincide con la del trabajo: el worker no arranca. */
@@ -159,7 +163,7 @@ export class PoliticaDeColaDistinta extends Error {
 /** Crea la cola de cada trabajo, verifica su política y la atiende. */
 export async function registrarTrabajos(
   trabajos: readonly TrabajoADemanda[],
-  { boss, db, log, sondeoSegundos, apagando }: OpcionesDeRegistroDeTrabajos,
+  { boss, db, log, sondeoSegundos, apagando, enCurso }: OpcionesDeRegistroDeTrabajos,
 ) {
   for (const trabajo of trabajos) {
     await boss.createQueue(trabajo.nombre, opcionesDeCola(trabajo as TrabajoADemanda<never>));
@@ -168,6 +172,7 @@ export async function registrarTrabajos(
       throw new PoliticaDeColaDistinta(trabajo.nombre, String(cola?.policy), String(trabajo.cola.politica));
     }
   }
+  for (const trabajo of trabajos) await trabajo.alArrancar?.({ log });
   for (const trabajo of trabajos) {
     await boss.work(
       trabajo.nombre,
@@ -187,7 +192,7 @@ export async function registrarTrabajos(
             continue;
           }
           const inicio = Date.now();
-          await trabajo.manejar(payload, {
+          const manejando = trabajo.manejar(payload, {
             trabajoId: job.id,
             db,
             log,
@@ -196,6 +201,12 @@ export async function registrarTrabajos(
             ultimoIntento: job.retryCount >= job.retryLimit,
             apagando,
           });
+          enCurso.add(manejando);
+          try {
+            await manejando;
+          } finally {
+            enCurso.delete(manejando);
+          }
           log.info({ trabajo: trabajo.nombre, trabajoId: job.id, ms: Date.now() - inicio }, "trabajo terminado");
         }
       },

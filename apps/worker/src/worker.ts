@@ -25,6 +25,13 @@ import {
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
+/**
+ * Lo que el apagado espera, después de `apagadoMaxMs`, a los trabajos que pg-boss abandonó: ya tienen la señal abortada
+ * y solo les queda dejar escrito cómo terminaron y borrar sus archivos temporales. El orquestador tiene que dar al
+ * proceso más que la suma de los dos antes de matarlo.
+ */
+const CIERRE_DE_TRABAJOS_ABANDONADOS_MS = 5000;
+
 export type OpcionesDeWorker = {
   configuracion: Configuracion;
   suscriptores?: readonly Suscriptor[];
@@ -43,7 +50,10 @@ export type Worker = {
    * su cola no lo dejó entrar (ya hay uno con la misma `singletonKey`).
    */
   encolar(nombre: string, payload: unknown): Promise<string | null>;
-  /** Apagado prolijo: deja de tomar trabajo, espera el que está en curso (hasta `apagadoMaxMs`) y cierra. */
+  /**
+   * Apagado prolijo: deja de tomar trabajo, espera el que está en curso (hasta `apagadoMaxMs`, más el cierre de los
+   * trabajos abandonados) y cierra.
+   */
   detener(): Promise<void>;
 };
 
@@ -81,6 +91,7 @@ export function crearWorker({
   let despachador: Despachador | undefined;
   let arranque: Promise<void> | undefined;
   let deteniendo: Promise<void> | undefined;
+  const trabajosEnCurso = new Set<Promise<void>>();
 
   async function arrancar() {
     pool = crearPool({ url: configuracion.databaseUrl, max: 5 });
@@ -115,6 +126,7 @@ export function crearWorker({
       log,
       sondeoSegundos: configuracion.sondeoSegundos,
       apagando: () => deteniendo !== undefined,
+      enCurso: trabajosEnCurso,
     });
     despachador = crearDespachador({
       db,
@@ -172,6 +184,15 @@ export function crearWorker({
     //    cola para otro worker (por eso todo handler es idempotente). Una tarea sin reintentos queda fallida, y la
     //    retoma la corrida siguiente de su cron.
     await boss?.stop({ graceful: true, timeout: restante(), close: true });
+    // 3. pg-boss aborta los trabajos a demanda que no terminaron y no los espera. Con la base cerrada (o el proceso
+    //    terminado) no podrían registrar su falla ni borrar sus temporales: `exportacion.completa` dejaría el pedido en
+    //    curso y los CSV en claro (T1-221).
+    if (
+      trabajosEnCurso.size &&
+      !(await conTope(Promise.allSettled([...trabajosEnCurso]), CIERRE_DE_TRABAJOS_ABANDONADOS_MS))
+    ) {
+      log.warn({ trabajos: trabajosEnCurso.size }, "el apagado no esperó más a los trabajos abandonados");
+    }
     await pool?.end();
   }
 

@@ -17,6 +17,8 @@ import {
   type DependenciasDeExportacionCompleta,
   type ManifiestoDelPaquete,
   type ManifiestoDelPedido,
+  MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO,
+  MOTIVO_CARGA_FALLIDA,
   VENCIMIENTO_DEL_TRABAJO_SEGUNDOS,
 } from "./exportacionCompleta.ts";
 import {
@@ -421,6 +423,105 @@ describe("fallas del trabajo", () => {
     expect(fila.motivo_de_falla).toBe("venció el trabajo");
     await expect(stat(carpeta)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await clavesDelPedido(entorno, pedidoId)).toEqual([]);
+  });
+});
+
+describe("último intento: el pedido no queda colgado (T1-221)", () => {
+  /** Corre el trabajo y apaga el worker con la foto abierta; devuelve la promesa de `manejar`. */
+  function correrYApagar(pedidoId: string, cambios: Partial<ContextoDeTrabajo>) {
+    const control = new AbortController();
+    const { ctx } = contexto({ senal: control.signal, apagando: () => true, ...cambios });
+    return trabajo({
+      observar: {
+        async alAbrirFoto() {
+          control.abort(new Error("pg-boss shut down while active"));
+        },
+      },
+    }).manejar({ pedidoId }, ctx);
+  }
+
+  it("REQ-PLA-011: si el worker se apaga en el último intento, el pedido queda fallido con su motivo y relanza", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+
+    await expect(correrYApagar(pedidoId, { intento: 3, ultimoIntento: true })).rejects.toThrow(
+      "pg-boss shut down while active",
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("fallido");
+    expect(fila.motivo_de_falla).toBe(MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
+    expect(MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO).toBe("el worker se apagó en el último intento");
+    expect((await auditoriaDelPedido(entorno.base, pedidoId)).at(-1)?.accion).toBe("fallar");
+    expect(await clavesDelPedido(entorno, pedidoId)).toEqual([]);
+    expect(await carpetasTemporales(entorno)).toEqual([]);
+  });
+
+  it("REQ-PLA-011: si el worker se apaga y queda un reintento, el pedido sigue en curso y relanza", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+
+    await expect(correrYApagar(pedidoId, { intento: 2, ultimoIntento: false })).rejects.toThrow(
+      "pg-boss shut down while active",
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("en-curso");
+    expect(fila.motivo_de_falla).toBeNull();
+  });
+
+  /** La base rechaza la carga del pedido (el registro de auditoría de `cargarPedidoParaExportar`) mientras corre. */
+  async function conLaCargaRota(correrlo: () => Promise<void>) {
+    await sql`create function auditoria.romper_carga_t1_221() returns trigger language plpgsql as $$
+              begin raise exception 'corte de la base al cargar el pedido de u-ana'; end $$`.execute(entorno.base.db);
+    await sql`create trigger romper_carga_t1_221 before insert on auditoria.registro for each row
+              when (new.accion = 'cargar-para-exportar') execute function auditoria.romper_carga_t1_221()`.execute(
+      entorno.base.db,
+    );
+    try {
+      await correrlo();
+    } finally {
+      await sql`drop trigger romper_carga_t1_221 on auditoria.registro`.execute(entorno.base.db);
+      await sql`drop function auditoria.romper_carga_t1_221()`.execute(entorno.base.db);
+    }
+  }
+
+  it("REQ-PLA-011: si la base no deja cargar el pedido en el último intento, queda fallido sin el texto del error", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { ctx } = contexto({ intento: 3, ultimoIntento: true });
+
+    await conLaCargaRota(() =>
+      expect(trabajo().manejar({ pedidoId }, ctx)).rejects.toThrow("corte de la base al cargar el pedido"),
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("fallido");
+    expect(fila.motivo_de_falla).toBe(MOTIVO_CARGA_FALLIDA);
+    expect(MOTIVO_CARGA_FALLIDA).toBe("reintentos agotados: no se pudo cargar el pedido");
+    expect(fila.intentos).toBe(0);
+  });
+
+  it("REQ-PLA-011: si la base no deja cargar el pedido y queda un reintento, sigue aprobado y relanza", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { ctx } = contexto();
+
+    await conLaCargaRota(() =>
+      expect(trabajo().manejar({ pedidoId }, ctx)).rejects.toThrow("corte de la base al cargar el pedido"),
+    );
+
+    expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("aprobado");
+  });
+
+  it("REQ-PLA-011: si la base sigue caída en el último intento, relanza el error de la carga y lo deja en el log", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const pool = crearPool({ url: entorno.base.urlApp, max: 1 });
+    await pool.end();
+    const { ctx, lineas } = contexto({ db: crearDb<object>(pool), intento: 3, ultimoIntento: true });
+
+    await expect(trabajo().manejar({ pedidoId }, ctx)).rejects.toThrow(/pool/);
+
+    expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("aprobado");
+    expect(lineas).toContainEqual(
+      expect.objectContaining({ msg: "la exportación falló y el pedido no se pudo pasar a fallido", pedidoId }),
+    );
   });
 });
 

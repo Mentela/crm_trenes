@@ -22,7 +22,10 @@
 // Fallas: la cadena rota y el vencimiento del trabajo pasan el pedido a `fallido` con su motivo, sin reintento; otra
 // falla (almacén, base) se reintenta y, en el último intento, deja el pedido `fallido`. Un aborto por apagado del worker
 // no es una falla del pedido: pg-boss devuelve el trabajo a la cola y el reintento lo retoma (`en-curso` → `en-curso`).
-// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos.
+// En el último intento no hay quien lo retome: ninguna falla, ni el apagado ni la carga del pedido, relanza sin pasar
+// antes el pedido a `fallido` (T1-221).
+// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos. Si el proceso muere sin correrlo,
+// la borra un worker al arrancar, cuando ya es más vieja que el vencimiento del trabajo (restos.ts).
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -61,6 +64,7 @@ import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
+import { borrarRestosDeExportacion, PREFIJO_DE_LA_CARPETA_DEL_INTENTO } from "./restos.ts";
 
 /**
  * `expireInSeconds` del trabajo: 6 h. Por omisión pg-boss vence un trabajo activo a los 900 s, y la exportación de toda
@@ -95,6 +99,15 @@ export const COLUMNAS_PERMITIDAS: Readonly<Record<string, string>> = {};
 
 /** Motivo de la falla cuando el trabajo vence (`expireInSeconds`). */
 export const MOTIVO_VENCIMIENTO = "venció el trabajo";
+
+/** Motivo de la falla cuando el worker se apaga y no queda un reintento que retome el pedido (T1-221). */
+export const MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO = "el worker se apagó en el último intento";
+
+/**
+ * Motivo de la falla cuando el último intento no pudo ni cargar el pedido (T1-221). Sin el texto del error, que puede
+ * traer datos del pedido: queda en la salida del trabajo de pg-boss.
+ */
+export const MOTIVO_CARGA_FALLIDA = "reintentos agotados: no se pudo cargar el pedido";
 
 export const TIPO_DEL_PAQUETE = "application/x-tar";
 export const ARCHIVO_DEL_MANIFIESTO = "manifiesto.json";
@@ -195,6 +208,7 @@ export function crearTrabajoDeExportacionCompleta(
 ): TrabajoADemanda<DatosPedidoAprobado> {
   const reloj = dependencias.reloj ?? relojDelSistema;
   const esquemas = dependencias.esquemas ?? esquemasDelMonorepo;
+  const temporales = dependencias.carpetaTemporal ?? tmpdir();
 
   /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
   async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
@@ -320,6 +334,8 @@ export function crearTrabajoDeExportacionCompleta(
         log.warn({ pedidoId, trabajoId: contexto.trabajoId }, "pedido de exportación inexistente: no se exporta");
         return;
       }
+      // Sin otro intento, el pedido quedaría `aprobado` y nadie lo volvería a encolar.
+      if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, MOTIVO_CARGA_FALLIDA);
       throw error;
     }
 
@@ -345,7 +361,7 @@ export function crearTrabajoDeExportacionCompleta(
         return enCurso;
       });
 
-      carpeta = await mkdtemp(path.join(dependencias.carpetaTemporal ?? tmpdir(), "crm-exportacion-"));
+      carpeta = await mkdtemp(path.join(temporales, PREFIJO_DE_LA_CARPETA_DEL_INTENTO));
       await chmod(carpeta, 0o700);
       await dependencias.observar?.alCrearCarpeta?.(carpeta);
 
@@ -374,7 +390,11 @@ export function crearTrabajoDeExportacionCompleta(
       if (error instanceof CadenaRota) return fallar(db, contexto, pedidoId, error.message);
       if (senal.aborted) {
         // Un corte (apagado del worker): pg-boss lo devuelve a la cola y el reintento lo retoma.
-        if (contexto.apagando()) throw error;
+        if (contexto.apagando()) {
+          // Sin otro intento, el pedido quedaría `en-curso` y nadie lo retomaría.
+          if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
+          throw error;
+        }
         return fallar(db, contexto, pedidoId, MOTIVO_VENCIMIENTO);
       }
       if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, `reintentos agotados: ${motivoDe(error)}`);
@@ -400,6 +420,9 @@ export function crearTrabajoDeExportacionCompleta(
       tipo: EVENTOS_DE_EXPORTACION.pedidoAprobado.tipo,
       version: EVENTOS_DE_EXPORTACION.pedidoAprobado.version,
     },
+    // Ley 25.326, art. 9 (seguridad de los datos): los CSV en claro de un proceso que murió no quedan en el disco.
+    alArrancar: ({ log }) =>
+      borrarRestosDeExportacion({ temporales, antiguedadMs: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS * 1000, log }),
     manejar,
   };
 }
