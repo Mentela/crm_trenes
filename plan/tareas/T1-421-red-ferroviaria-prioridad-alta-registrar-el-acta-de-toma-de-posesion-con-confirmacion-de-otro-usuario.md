@@ -33,4 +33,4 @@ El Acta de TdP congela la red de la línea y cierra su carga inicial ([T1-379](T
 
 - **Sensible, prioridad alta:** congela la línea de base de los dos primeros años y no tiene vuelta atrás.
 - Pedida por la sesión de revisión en la PR #442, 2026-12-24. Lleva la misma separación de funciones que [T1-382](T1-382-red-ferroviaria-rutas-de-los-cambios-de-extension-con-acto-y-confirmacion.md).
-- El caso inverso, `bienes` congelado después con otra fecha u otra referencia, es de ese módulo: si no lo controla, se anota para otra tarea.
+- El caso inverso, `bienes` congelado después con otra fecha u otra referencia, es de ese módulo: va en [T1-432](T1-432-bienes-prioridad-alta-el-inventario-inicial-no-se-congela-con-otra-acta-que-la-de-la-red.md).
