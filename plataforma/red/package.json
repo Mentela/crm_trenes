@@ -14,5 +14,8 @@
     "@crm/db": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@crm/auditoria": "workspace:*"
   }
 }
