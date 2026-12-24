@@ -399,6 +399,8 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   const reencolarPausadas = () => devolverALaCola("pausada", "reanudada");
 
   let marcaLeidaEn = Number.NEGATIVE_INFINITY;
+  /** La base no contestó la última vez que el barrido leyó la marca: ya se avisó. */
+  let marcaMuda = false;
 
   async function reencolarRetenidas(): Promise<number> {
     const esperan = await db
@@ -409,13 +411,17 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       .groupBy(["e.estado", "s.activa"])
       .execute();
     // Sin nada que espere, que es lo normal, no se lee la marca.
-    if (!esperan.length) return 0;
+    if (!esperan.length) {
+      marcaMuda = false;
+      return 0;
+    }
     // Lo que espera por una pausa no puede salir: la marca se mira de vez en cuando, solo por si dice `pruebas`.
     const ahora = reloj.ahora().getTime();
     const puedeSalir = esperan.some((e) => e.estado === "retenida" && e.activa);
     if (!puedeSalir && ahora - marcaLeidaEn < LECTURA_EN_PAUSA_MS) return 0;
     marcaLeidaEn = ahora;
     const decision = await decidirEnvio(esperan.some((e) => e.estado === "retenida"));
+    marcaMuda = false;
     if (decision.accion === "descartar") {
       await db
         .updateTable("eventos.entregas")
@@ -594,16 +600,10 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     });
     // Aparte del despacho: una marca bloqueada tarda 3 s en cada lectura y no puede demorar los eventos internos. Si la
     // base no contesta al leerla se avisa una vez, no en cada pasada.
-    let marcaMuda = false;
-    const reencolar = async () => {
-      const cantidad = await reencolarRetenidas();
-      marcaMuda = false;
-      return cantidad;
-    };
     temporizadores = [
       barrer(despacharOutbox, cadaMs, alFallar),
       barrer(reencolarPausadas, cadaMs, alFallar),
-      barrer(reencolar, cadaMs, (error) => {
+      barrer(reencolarRetenidas, cadaMs, (error) => {
         if (error instanceof MarcaSinRespuesta) {
           if (marcaMuda) return;
           marcaMuda = true;

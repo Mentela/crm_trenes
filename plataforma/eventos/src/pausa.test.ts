@@ -332,6 +332,37 @@ describe("la pausa y la marca de la base a la vez", () => {
     },
   );
 
+  it("REQ-PLA-003: con solo entregas en pausa, si la base no contesta al leer la marca se avisa una vez y no cada minuto", async () => {
+    await entregaPausada(crear());
+    await marcar("produccion");
+    let ahora = Date.parse("2027-03-01T12:00:00Z");
+    const despachador = crear({ reloj: { ahora: () => new Date(ahora) } });
+    const leyendo = async () =>
+      (
+        await base.pool.query(
+          "select 1 from pg_locks where not granted and relation = 'datos_de_prueba.marca'::regclass and database = (select oid from pg_database where datname = current_database())",
+        )
+      ).rowCount;
+    const bloqueo = await base.pool.connect();
+    try {
+      await bloqueo.query("begin; lock table datos_de_prueba.marca in access exclusive mode");
+      await despachador.iniciar({ cadaMs: 100, sondeoSegundos: 0.5 });
+      await vi.waitFor(() => expect(avisos).toHaveLength(1), 15_000);
+
+      // Varias pasadas dentro del minuto: no leen la marca y no pueden olvidar que ya se avisó.
+      await new Promise((listo) => setTimeout(listo, 500));
+      ahora += 60_000;
+      await vi.waitFor(async () => expect(await leyendo()).toBe(1), 15_000);
+      await vi.waitFor(async () => expect(await leyendo()).toBe(0), 15_000);
+      await new Promise((listo) => setTimeout(listo, 500));
+      expect(avisos).toHaveLength(1);
+    } finally {
+      await bloqueo.query("rollback");
+      bloqueo.release();
+      await despachador.detener();
+    }
+  }, 45_000);
+
   it("REQ-PLA-003: la espera de un minuto no demora a las retenidas de una suscripción activa", async () => {
     await marcar();
     const despachador = crear();
