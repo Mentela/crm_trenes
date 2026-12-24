@@ -146,6 +146,13 @@ export type AlmacenConConsulta = Almacen & Pick<AlmacenS3, "consultar">;
  */
 export type AlmacenDeLaConciliacionDeFotos = AlmacenConConsulta & Pick<AlmacenS3, "retencionMinimaDesde">;
 
+export const conConsulta = (almacen: Almacen): almacen is AlmacenConConsulta => typeof almacen.consultar === "function";
+
+/** Con `consultar` y `retencionMinimaDesde`, que la conciliación de fotos exige a la versión encontrada (T1-285). */
+export const conRetencionMinima = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDeFotos =>
+  conConsulta(almacen) &&
+  typeof (almacen as Partial<AlmacenDeLaConciliacionDeFotos>).retencionMinimaDesde === "function";
+
 /** El log de la corrida (el `log` del contexto del worker, pino). Sin `error`, los errores van a `warn`. */
 export type LogDeLaConciliacion = {
   warn(objeto: object, mensaje?: string): void;

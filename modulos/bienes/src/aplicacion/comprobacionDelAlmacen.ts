@@ -228,7 +228,7 @@ export async function mirarElLote(
   const cuentas: CuentasDelTope = { ausentes: 0, sinRetencion: 0, respondidas: 0, sinRespuesta: 0 };
   for (const { id, clave, empresaDelBien: empresaId, linea } of fotos) {
     if (senal?.aborted) return null;
-    const respuesta = await mirarUna(almacen, clave);
+    const respuesta = CUENTA_DE[(await mirarLaFoto(almacen, clave)).tipo];
     const grupo = JSON.stringify([empresaId, linea]);
     const deLaLinea = porLinea.get(grupo) ?? {
       cuentas: {
@@ -288,16 +288,33 @@ export async function mirarElLote(
 const superaElTope = ({ ausentes, sinRetencion, respondidas }: CuentasDelTope) =>
   esFallaSistemica({ sospechosas: ausentes + sinRetencion, respondidas });
 
-/** Dónde cuenta una foto al mirar el lote. */
-async function mirarUna(
-  almacen: AlmacenDeLaConciliacionDeFotos,
-  clave: string,
-): Promise<"sana" | "ausentes" | "sinRetencion" | "sinRespuesta"> {
+/** Lo que el almacén responde por la clave de una foto: si no está, si no cumple la retención o si está. */
+export type FotoMirada =
+  | { tipo: "archivo-ausente" }
+  | { tipo: "sin-retencion-compliance"; version: string; retencion: RetencionDelHallazgo }
+  | { tipo: "esta"; version: string }
+  | { tipo: "error"; error: unknown };
+
+/**
+ * Mira una foto en el almacén con `consultar`, sin escribir nada. Lo usan el tope de la conciliación y el cierre manual
+ * (T1-398), para que «no está» y «sin retención» quieran decir lo mismo en los dos.
+ */
+export async function mirarLaFoto(almacen: AlmacenDeLaConciliacionDeFotos, clave: string): Promise<FotoMirada> {
   try {
     const consultado = await almacen.consultar(clave);
-    if (consultado === null) return "ausentes";
-    return retencionInsuficiente(almacen, consultado) ? "sinRetencion" : "sana";
-  } catch {
-    return "sinRespuesta";
+    if (consultado === null) return { tipo: "archivo-ausente" };
+    const { version } = consultado;
+    const retencion = retencionInsuficiente(almacen, consultado);
+    return retencion ? { tipo: "sin-retencion-compliance", version, retencion } : { tipo: "esta", version };
+  } catch (error) {
+    return { tipo: "error", error };
   }
 }
+
+/** Dónde cuenta una foto al mirar el lote. */
+const CUENTA_DE = {
+  "archivo-ausente": "ausentes",
+  "sin-retencion-compliance": "sinRetencion",
+  esta: "sana",
+  error: "sinRespuesta",
+} as const satisfies Record<FotoMirada["tipo"], string>;
