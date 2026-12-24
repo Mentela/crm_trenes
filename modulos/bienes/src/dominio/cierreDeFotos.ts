@@ -1,0 +1,125 @@
+// Reglas del cierre manual de las fotos perdidas (T1-398; REQ-BIE-005; contrato 6.1.5, 6.3.5 y 9.6.7; ADR 0002). El
+// pliego no prevé este cierre: la regla es del sistema (`plan/decisiones.md`, 2026-12-24). Una foto `fallida` no vuelve
+// atrás y respalda el estado de los bienes recibidos, así que un usuario del concesionario lo pide, con motivo escrito,
+// y otro lo confirma o lo rechaza.
+import type { Usuario } from "@crm/identidad";
+import { ErrorDeDominio } from "@crm/nucleo";
+import type { ErrorDeCampo } from "./bienes.ts";
+
+/**
+ * Tope de fotos de un pedido: 20. Alcanza para destrabar una línea (la conciliación se frena desde 11) y es una lista que
+ * quien confirma puede mirar foto por foto. Además acota las consultas al almacén de un pedido. Con más perdidas, van en
+ * varios pedidos. La base lleva el mismo tope (`cantidad`, migración 0017).
+ */
+export const MAXIMO_DE_FOTOS_POR_CIERRE = 20;
+
+/** Largo máximo del motivo del pedido y del motivo del rechazo. */
+export const MOTIVO_DEL_CIERRE_MAXIMO = 1000;
+
+/** Un pedido nace `abierto` y otra persona lo confirma o lo rechaza, una sola vez. */
+export const ESTADOS_DE_PEDIDO_DE_CIERRE = ["abierto", "confirmado", "rechazado"] as const;
+export type EstadoDePedidoDeCierre = (typeof ESTADOS_DE_PEDIDO_DE_CIERRE)[number];
+
+/** Por qué el almacén da por perdida una foto: las únicas dos respuestas con las que se cierra a mano. */
+export const HALLAZGOS_DE_FOTO_PERDIDA = ["archivo-ausente", "sin-retencion-compliance"] as const;
+export type HallazgoDeFotoPerdida = (typeof HALLAZGOS_DE_FOTO_PERDIDA)[number];
+
+export type EntradaDePedidoDeCierre = { motivo?: string | null; fotos?: readonly string[] | null };
+
+const faltaElMotivo = (motivo: string | null | undefined): ErrorDeCampo[] => {
+  const largo = motivo?.trim().length ?? 0;
+  if (largo > 0 && largo <= MOTIVO_DEL_CIERRE_MAXIMO) return [];
+  return [{ campo: "motivo", mensaje: `Motivo escrito, hasta ${MOTIVO_DEL_CIERRE_MAXIMO} caracteres` }];
+};
+
+/** El pedido con su motivo y sus fotos, elegidas una por una; 422 `cierre-incompleto` con todas las faltas. */
+export function validarPedidoDeCierre(entrada: EntradaDePedidoDeCierre): { motivo: string; fotos: string[] } {
+  const errores = faltaElMotivo(entrada.motivo);
+  const fotos = [...(entrada.fotos ?? [])];
+  if (fotos.length === 0) errores.push({ campo: "fotos", mensaje: "Al menos una foto, elegida por su id" });
+  if (fotos.length > MAXIMO_DE_FOTOS_POR_CIERRE) {
+    errores.push({ campo: "fotos", mensaje: `Hasta ${MAXIMO_DE_FOTOS_POR_CIERRE} fotos por pedido` });
+  }
+  if (new Set(fotos).size !== fotos.length) errores.push({ campo: "fotos", mensaje: "Una foto está repetida" });
+  if (errores.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "cierre-incompleto",
+      titulo: "El pedido de cierre está incompleto",
+      estado: 422,
+      detalle: "El cierre de fotos perdidas lleva el motivo escrito y las fotos elegidas una por una",
+      errores,
+    });
+  }
+  return { motivo: String(entrada.motivo).trim(), fotos };
+}
+
+/** El motivo de quien rechaza; 422 `cierre-incompleto` si falta. */
+export function validarMotivoDelRechazo(motivo: string | null | undefined): string {
+  const errores = faltaElMotivo(motivo);
+  if (errores.length > 0) {
+    throw new ErrorDeDominio({
+      codigo: "cierre-incompleto",
+      titulo: "Falta el motivo del rechazo",
+      estado: 422,
+      detalle: "Quien rechaza un pedido de cierre de fotos dice por qué (queda en la auditoría)",
+      errores,
+    });
+  }
+  return String(motivo).trim();
+}
+
+/**
+ * El cierre de las fotos es del concesionario: el subcontratista y el operador también escriben en bienes, así que
+ * `config.permiso` y `exigir` no alcanzan (contrato 7.2.10.2).
+ */
+export function exigirConcesionario(usuario: Usuario): void {
+  if (usuario.roles.includes("concesionario")) return;
+  throw new ErrorDeDominio({
+    codigo: "prohibido",
+    titulo: "Acción no permitida",
+    estado: 403,
+    detalle: "El cierre de las fotos perdidas lo pide, lo confirma y lo consulta solo el concesionario",
+  });
+}
+
+/** El actor sin variantes de escritura: el mismo id con otras mayúsculas no es otra persona. */
+const normalizado = (actor: string) => actor.trim().toLowerCase();
+
+/**
+ * Separación de funciones: responde (confirma o rechaza) otro usuario que el que pidió. La base lo exige también
+ * (`responde_otra_persona`, migración 0017).
+ */
+export function exigirOtraPersona(pedidoPor: string, actor: string): void {
+  if (normalizado(pedidoPor) !== normalizado(actor)) return;
+  throw new ErrorDeDominio({
+    codigo: "separacion-de-funciones",
+    titulo: "Quien pidió el cierre no lo responde",
+    estado: 403,
+    detalle: "El cierre de las fotos perdidas lo confirma o lo rechaza otro usuario del concesionario",
+  });
+}
+
+type HallazgoDeUnaFoto = { fotoId: string; hallazgo: HallazgoDeFotoPerdida };
+
+/**
+ * Quien confirma aprueba lo que el pedido dice de cada foto. Si el almacén ahora responde otra cosa (un archivo ausente
+ * que apareció sin la retención exigida, o al revés), 409 que nombra las que cambiaron: se rechaza y se pide de nuevo.
+ */
+export function exigirMismoHallazgo(
+  delPedido: readonly HallazgoDeUnaFoto[],
+  alConfirmar: readonly HallazgoDeUnaFoto[],
+): void {
+  const antes = new Map(delPedido.map((f) => [f.fotoId, f.hallazgo]));
+  const cambiadas = alConfirmar.filter((f) => antes.get(f.fotoId) !== f.hallazgo);
+  if (cambiadas.length === 0) return;
+  throw new ErrorDeDominio({
+    codigo: "foto-con-otro-hallazgo",
+    titulo: "El almacén responde otra cosa que al pedir el cierre",
+    estado: 409,
+    detalle: "No se cerró ninguna foto: hay que rechazar el pedido y pedirlo de nuevo",
+    errores: cambiadas.map((f) => ({
+      campo: `fotos/${f.fotoId}`,
+      mensaje: `Al pedir, ${antes.get(f.fotoId)}; ahora, ${f.hallazgo}`,
+    })),
+  });
+}

@@ -1,6 +1,7 @@
 // Tipos de Kysely de las tablas del esquema `bienes` (db/migraciones). `numeric` llega de pg como texto (así no pasa
 // por coma flotante) y las columnas que no cambian nunca no se pueden escribir en un UPDATE.
 import type { ColumnType } from "kysely";
+import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "../dominio/cierreDeFotos.ts";
 
 type Fija<T> = ColumnType<T, T, never>;
 
@@ -334,5 +335,26 @@ export type TablasDeBienes = {
     id: ColumnType<string, never, never>;
     actor: Fija<string>;
     rechazado_en: Fija<Date | string>;
+  };
+  /** T1-398: el pedido de cerrar a mano fotos perdidas. Su único cambio es la respuesta de otra persona, una vez. */
+  "bienes.pedidos_de_cierre_de_fotos": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    motivo: Fija<string>;
+    cantidad: Fija<number>;
+    pedido_por: Fija<string>;
+    pedido_en: Fija<Date | string>;
+    estado: ColumnType<EstadoDePedidoDeCierre, never, EstadoDePedidoDeCierre>;
+    respondido_por: ColumnType<string | null, never, string>;
+    respondido_en: ColumnType<Date | string | null, never, Date | string>;
+    motivo_del_rechazo: ColumnType<string | null, never, string>;
+  };
+  /** T1-398: cada foto de un pedido de cierre, con lo que respondió el almacén al pedir. No cambia. */
+  "bienes.fotos_de_pedido_de_cierre": {
+    pedido_id: Fija<string>;
+    foto_id: Fija<string>;
+    empresa_id: Fija<string>;
+    hallazgo: Fija<HallazgoDeFotoPerdida>;
   };
 };

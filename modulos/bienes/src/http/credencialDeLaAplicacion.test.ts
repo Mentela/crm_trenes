@@ -6,6 +6,7 @@
 // (REQ-PLA-004, ADR 0003). Los tests van en orden y se apoyan en lo que escribió el anterior, como un recorrido: el
 // maestro, la importación, el relevamiento, la ocupación y las observaciones antes del cierre del informe conjunto; el
 // inventario inicial, su acta y los reclamos de la AC después. El almacén es el MinIO real de `@crm/archivos/pruebas`.
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "@crm/db";
@@ -32,6 +33,7 @@ const IMPORTACIONES = "/bienes/importaciones";
 const RELEVAMIENTOS = "/bienes/relevamientos";
 const OCUPACIONES = "/bienes/ocupaciones";
 const OBSERVACIONES = "/bienes/observaciones";
+const CIERRES = "/bienes/cierres-de-fotos";
 const INFORMES = "/bienes/informes-conjuntos";
 const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
 const RECLAMOS = "/bienes/reclamos";
@@ -328,6 +330,66 @@ describe("las rutas que escriben, como crm_app", () => {
         tabla: "fotos_de_observacion",
         recurso: `bienes.observacion/${observacion.id}`,
         evento: "bienes.observacion-ampliada",
+      },
+    );
+  });
+
+  /** Una foto pendiente desde hace dos horas cuyo archivo nunca llegó al almacén (T1-398). */
+  async function fotoPerdida(letra: string) {
+    const id = `fob_${randomUUID()}`;
+    await entorno.base.pool.query(
+      `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+         registrada_por, registrada_en, archivo_clave, tipo, tamano)
+       values ($1, $2, 'concesionaria', $3, 'perdida.jpg', 'Ana Pérez', $4, 'usuario:u-concesionario', $4, $5,
+         'image/jpeg', 10)`,
+      [id, observacion.id, letra.repeat(64), new Date(entorno.reloj.ahora().getTime() - 2 * 60 * 60 * 1000), `p/${id}`],
+    );
+    return id;
+  }
+  let cierre: Cuerpo;
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos escribe el pedido, lo audita y publica en una sola transacción", async () => {
+    cierre = await escribir(
+      "POST",
+      CIERRES,
+      { motivo: "Se perdieron con el teléfono", fotos: [await fotoPerdida("a")] },
+      {
+        estado: 201,
+        tabla: "pedidos_de_cierre_de_fotos",
+        recurso: (c) => `bienes.cierre-de-fotos/${c.id}`,
+        evento: "bienes.cierre-de-fotos-pedido",
+      },
+    );
+  });
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos/:id/confirmacion cierra las fotos, lo audita y publica en una sola transacción", async () => {
+    await escribir("POST", `${CIERRES}/${cierre.id}/confirmacion`, undefined, {
+      estado: 200,
+      tabla: "fotos_de_observacion",
+      recurso: `bienes.cierre-de-fotos/${cierre.id}`,
+      evento: "bienes.cierre-de-fotos-confirmado",
+      // Separación de funciones: confirma otra persona que la que pidió.
+      usuario: USUARIOS.colega,
+    });
+  });
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos/:id/rechazo escribe el rechazo, lo audita y publica en una sola transacción", async () => {
+    const otro = await pedir(USUARIOS.concesionario, "POST", CIERRES, {
+      motivo: "Se perdieron con el teléfono",
+      fotos: [await fotoPerdida("b")],
+    });
+    expect(otro.statusCode, otro.body).toBe(201);
+    const { id } = otro.json<Cuerpo>();
+    await escribir(
+      "POST",
+      `${CIERRES}/${id}/rechazo`,
+      { motivo: "Falta buscarla en la copia del teléfono" },
+      {
+        estado: 200,
+        tabla: "pedidos_de_cierre_de_fotos",
+        recurso: `bienes.cierre-de-fotos/${id}`,
+        evento: "bienes.cierre-de-fotos-rechazado",
+        usuario: USUARIOS.colega,
       },
     );
   });
