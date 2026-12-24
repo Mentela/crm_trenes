@@ -253,6 +253,8 @@ function normalizar(error: unknown): unknown {
 export async function levantarAlmacenDePrueba(): Promise<{
   almacen: AlmacenS3;
   directo: S3Directo;
+  /** Otro almacén, en otro bucket del mismo MinIO (T1-398): el que usa un proceso con `ARCHIVOS_S3_BUCKET` equivocado. */
+  enOtroBucket(bucket: string): Promise<AlmacenS3>;
   detener(): Promise<void>;
 }> {
   const s3 = await levantarS3DePrueba();
@@ -262,17 +264,21 @@ export async function levantarAlmacenDePrueba(): Promise<{
     secretAccessKey: s3.secretAccessKey,
     bucket: "crm-pruebas-bienes",
   };
-  const almacen = crearAlmacen(
-    configuracionDesdeEntorno({
-      ARCHIVOS_S3_ENDPOINT: s3.endpoint,
-      ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
-      ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
-      ARCHIVOS_S3_BUCKET: directo.bucket,
-      ARCHIVOS_RETENCION_DIAS: "1",
-    }),
-  );
-  await almacen.prepararBucket();
-  return { almacen, directo, detener: () => s3.detener() };
+  const enOtroBucket = async (bucket: string) => {
+    const almacen = crearAlmacen(
+      configuracionDesdeEntorno({
+        ARCHIVOS_S3_ENDPOINT: s3.endpoint,
+        ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
+        ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
+        ARCHIVOS_S3_BUCKET: bucket,
+        ARCHIVOS_RETENCION_DIAS: "1",
+      }),
+    );
+    await almacen.prepararBucket();
+    return almacen;
+  };
+  const almacen = await enOtroBucket(directo.bucket);
+  return { almacen, directo, enOtroBucket, detener: () => s3.detener() };
 }
 
 /**

@@ -43,17 +43,26 @@ Spec: una foto `pendiente` que se perdió de verdad se cierra a mano solo si dos
 ### Hecho (2026-12-24)
 
 - Pedir, confirmar, rechazar, leer y listar pedidos de cierre, y listar las fotos que la conciliación ya no resuelve sola: seis rutas. El detalle está en `modulos/bienes/SPEC.md`, «Cierre manual de las fotos perdidas».
-- La comprobación del almacén es `comprobarElAlmacen`, sin duplicarla. De `comprobacionDelAlmacen.ts` se exporta además la consulta de una foto (`mirarLaFoto`), que ya usaba el tope de la conciliación; su resultado ahí no cambió y sus tests pasan sin tocarlos.
+- La comprobación del almacén usa los mismos controles que la conciliación, sin duplicarlos: de `comprobacionDelAlmacen.ts` se exportan la última guardada (`ultimaGuardada`), el control de una guardada (`comprobarLaGuardada`) y la consulta de una foto (`mirarLaFoto`). Lo que hace la conciliación no cambió y sus tests pasan sin tocarlos.
 - Decisiones de esta tarea: tope de 20 fotos por pedido, todas de una línea; confirmar es todo o nada; quien pidió tampoco puede rechazar su pedido; «ya no la resuelve sola» es más de 2 horas desde el último intento de subida.
 - Cambiaron asserts de tests existentes, solo para sumar lo nuevo: la lista exacta de rutas en `modulos/bienes/src/http/plugin.test.ts` y la de columnas de empresa y línea en `modulos/bienes/src/db/migraciones.test.ts`.
-- La revisión del diff la hizo quien implementó, con los criterios de `revisor-codigo` y `revisor-seguridad`: en la sesión no había forma de lanzar subagentes. **Falta la revisión independiente.**
+- La revisión independiente se hizo sobre `860388a`: código, seguridad y UI en contexto limpio, más la sesión de revisión. La corrección que sigue es posterior a esa revisión.
+
+### Corrección de la revisión (2026-12-24)
+
+- Se podía dar por perdida una foto que existe: la comprobación miraba solo la última guardada, y si la API había pasado por error a otro bucket y ya guardado ahí, daba bien. Ahora se comprueba además, por cada foto pedida, la guardada más cercana anterior a su último intento o, si no hay, la más cercana posterior. Los tests recorren esa secuencia con dos buckets reales de MinIO, al pedir y al confirmar, y se vieron en rojo antes. La auditoría guarda qué fotos de control se usaron (`fotosDeControl`); la respuesta no las nombra ni dice qué falló. La migración 0017 suma el índice de esa consulta.
+- Si al confirmar el almacén responde por una foto otra cosa que al pedir, 409 `foto-con-otro-hallazgo` y no se cierra ninguna. También se vio en rojo antes.
+- Tests nuevos de concurrencia y transacción: confirmar y rechazar a la vez, en los dos órdenes (cada uno queda en rojo si se saca `tomarPedido` de la segunda respuesta), y la falla del outbox al confirmar, que no cierra ninguna foto.
+- La conciliación del worker sigue mirando solo la última guardada: eso lo cambia T1-400.
 
 ### Límites conocidos
 
-- Sin ninguna foto `guardada`, o si a la última guardada le falta el archivo, el almacén no se puede comprobar y tampoco se cierra a mano (503).
-- Una foto cuyo archivo está con la retención exigida, pero con otro contenido o sin huella, no se cierra a mano: queda para la conciliación.
+- Sin ninguna foto `guardada`, o si a una de las de control (la última guardada o la más cercana a una pedida) le falta el archivo, el almacén no se puede comprobar y tampoco se cierra a mano (503).
+- **Sin ninguna foto guardada anterior a la pedida**, se comprueba con la más cercana posterior. Si para entonces la API ya usaba el almacén equivocado, la comprobación da bien y se puede cerrar una foto que existe en el otro.
+- Lo mismo pasa si el almacén cambió entre la guardada anterior y el último intento de la pedida. Cuenta el último intento: si el primero dejó el archivo en un almacén y el reenvío falló contra otro donde ya había fotos guardadas, tampoco se detecta.
+- Una foto cuyo archivo está con la retención exigida, pero con otro contenido, no se cierra a mano; una cuyo archivo no tiene huella tampoco, cumpla o no la retención. Quedan para la conciliación.
 - Un pedido abierto que ya no se puede confirmar traba un pedido nuevo sobre esas fotos hasta que otra persona lo rechace. Los pedidos abiertos no vencen.
-- La base impide confirmar un pedido propio, pero no que la aplicación marque `fallida` una foto sin pedido: el worker lo hace con el mismo usuario de la base.
+- La base impide confirmar un pedido propio, pero no que la aplicación marque `fallida` una foto sin pedido: `crm_app`, el usuario de la API, puede hacer ese cambio desde la migración 0008 de bienes. En producción el worker, que las marca al conciliar, usa otro usuario, `crm_worker`, con `DATABASE_URL_WORKER` (ADR 0018).
 - No hay aviso a la segunda persona cuando se abre un pedido: se publica el evento y se ve en el listado.
 - No se probó contra S3 de AWS, solo contra MinIO.
 
@@ -61,9 +70,10 @@ Spec: una foto `pendiente` que se perdió de verdad se cierra a mano solo si dos
 
 - **Tema:** 9. Evidencias que no se pueden borrar
 - **Prioridad:** alta
-- **Qué cambió:** un usuario del concesionario puede pedir, con un motivo escrito, que se den por perdidas hasta 20 fotos pendientes de una línea, elegidas una por una. Otro usuario del concesionario lo confirma o lo rechaza; el que pidió no puede hacer ninguna de las dos cosas, y la base también lo impide. Al pedir y al confirmar, el sistema comprueba el almacén y cada foto: solo cierra las que no están o no tienen la retención exigida. Si una no se puede cerrar, no cierra ninguna del pedido. El pedido, la confirmación y el rechazo quedan en la auditoría con las dos personas, la fecha, los motivos y lo que respondió el almacén.
+- **Qué cambió:** un usuario del concesionario puede pedir, con un motivo escrito, que se den por perdidas hasta 20 fotos pendientes de una línea, elegidas una por una. Otro usuario del concesionario lo confirma o lo rechaza; el que pidió no puede hacer ninguna de las dos cosas, y la base también lo impide. Al pedir y al confirmar, el sistema comprueba el almacén y cada foto: solo cierra las que no están o no tienen la retención exigida. Para saber que el almacén es el correcto busca en él la última foto guardada y, por cada foto pedida, la guardada más cercana en el tiempo, primero la anterior. Si una no se puede cerrar, o el almacén responde al confirmar otra cosa que al pedir, no cierra ninguna del pedido. El pedido, la confirmación y el rechazo quedan en la auditoría con las dos personas, la fecha, los motivos y lo que respondió el almacén; en los dos primeros, también con qué fotos se lo comprobó.
+  Queda un caso sin cubrir: si no hay ninguna foto guardada anterior a la pedida, o el almacén configurado cambió entre las dos, se puede cerrar una foto que existe en el otro almacén.
   En `modulos/bienes/src/http/plugin.test.ts` cambió la lista exacta de rutas del módulo: antes exigía las que había y ahora exige esas más las seis nuevas, con su permiso.
   En `modulos/bienes/src/db/migraciones.test.ts` cambió la lista exacta de columnas de empresa, línea y ramal: antes exigía las que había y ahora exige esas más las tres de las dos tablas nuevas.
 - **Por qué es sensible:** las fotos respaldan las observaciones sobre el estado de los bienes recibidos, que solo se pueden hacer hasta cerrar el informe inicial (contrato 6.3.5). Una foto cerrada queda fallida y no vuelve a pendiente.
-- **Qué mirar:** ¿alcanza con que confirmen dos usuarios del concesionario, sin que intervenga la CNRT ni se le avise, para cerrar hasta 20 fotos en cada pedido?
-- **Si está mal:** se pueden dar por perdidas fotos que todavía se podían conseguir por otro medio, y con el informe inicial cerrado ya no se vuelven a cargar. El registro de quién las cerró y por qué se conserva. Para frenarlo hay que quitar la ruta de confirmación; las fotos ya cerradas siguen fallidas.
+- **Qué mirar:** ¿alcanza con que confirmen dos usuarios del concesionario, sin que intervenga la CNRT ni se le avise, para cerrar hasta 20 fotos en cada pedido? ¿Se acepta el caso sin cubrir?
+- **Si está mal:** se pueden dar por perdidas fotos que están en otro almacén o que todavía se podían conseguir por otro medio, y con el informe inicial cerrado ya no se vuelven a cargar. El registro de quién las cerró y por qué se conserva. Para frenarlo hay que quitar la ruta de confirmación; las fotos ya cerradas siguen fallidas.

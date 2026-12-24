@@ -287,8 +287,8 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
       schema: {
         summary: "Confirma el cierre otro usuario del concesionario: las fotos quedan fallidas (REQ-BIE-005)",
         description:
-          "No vuelve atrás. Comprueba de nuevo el almacén y cada foto; todo o nada: si una no se puede cerrar, no se " +
-          "cierra ninguna y el pedido sigue abierto.",
+          "No vuelve atrás. Comprueba de nuevo el almacén y cada foto; todo o nada: si una no se puede cerrar, o el " +
+          "almacén responde por ella otra cosa que al pedir, no se cierra ninguna y el pedido sigue abierto.",
         tags: TAGS,
         params: parametroId,
         response: {
@@ -296,7 +296,11 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           ...errores,
           403: problema("El rol no es concesionario, o es quien pidió el cierre (`separacion-de-funciones`)"),
           404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
-          409: problema(`No se puede confirmar: ya se respondió (\`cierre-ya-respondido\`), ${noCerrables}`),
+          409: problema(
+            "No se puede confirmar: ya se respondió (`cierre-ya-respondido`), el almacén responde por una foto otra cosa " +
+              "que al pedir (`foto-con-otro-hallazgo`, que nombra cuáles: se rechaza y se pide de nuevo), " +
+              noCerrables,
+          ),
           422: problema("Una foto está en el almacén (`foto-en-el-almacen`): sigue pendiente para la conciliación"),
           ...erroresDelAlmacen,
         },

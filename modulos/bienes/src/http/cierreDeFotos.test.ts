@@ -21,6 +21,8 @@ let entorno: Entorno;
 let subida: "real" | "caida" | "cortada" = "real";
 /** Reemplaza `consultar` del almacén de la API mientras no es nulo. */
 let consultar: AlmacenS3["consultar"] | null = null;
+/** El almacén que usa la API: el real o, con la configuración equivocada, el de otro bucket. */
+let deLaConfiguracion: AlmacenS3;
 const elReal = () => real as NonNullable<typeof real>;
 
 beforeAll(async () => {
@@ -30,12 +32,13 @@ beforeEach(async () => {
   subida = "real";
   consultar = null;
   const { almacen } = elReal();
+  deLaConfiguracion = almacen;
   const deLaApi: AlmacenS3 = {
     ...almacen,
-    consultar: (clave) => (consultar ?? almacen.consultar)(clave),
+    consultar: (clave) => (consultar ?? deLaConfiguracion.consultar)(clave),
     async subir(entrada) {
       if (subida === "caida") throw new Error("El S3 no responde");
-      const guardado = await almacen.subir(entrada);
+      const guardado = await deLaConfiguracion.subir(entrada);
       if (subida === "cortada") throw new Error("Se cortó la conexión");
       return guardado;
     },
@@ -502,7 +505,182 @@ describe("lo que dice el almacén al pedir y al confirmar (T1-398)", () => {
   });
 });
 
+describe("el almacén equivocado al subir otra foto (T1-398)", () => {
+  /** Los ids de las fotos de control que quedaron en la auditoría de esa acción. */
+  const deControl = async (accion: string) => {
+    const registro = (await auditoria()).find((r) => r.accion === accion);
+    return (registro?.despues as { fotosDeControl?: unknown } | undefined)?.fotosDeControl;
+  };
+  const otroBucket = async () => {
+    deLaConfiguracion = await elReal().enOtroBucket("crm-pruebas-bienes-equivocado");
+  };
+
+  it("REQ-BIE-005: una foto que quedó en el bucket anterior no se pide ni se confirma aunque la última guardada esté en el de ahora, y no se dice de qué foto ajena se supo", async () => {
+    const { otraEmpresa, concesionario } = USUARIOS;
+    const anterior = await cargarUna("real", "anterior", { usuario: otraEmpresa });
+    entorno.reloj.avanzar(60_000);
+    const existe = await cargarUna("cortada", "existe");
+    const perdida = await cargarUna("caida", "perdida");
+    entorno.reloj.avanzar(2 * HORA);
+    // Con el almacén correcto se puede pedir la perdida: queda para confirmar con el equivocado.
+    const { id } = await pedido([perdida]);
+
+    await otroBucket();
+    const posterior = await cargarUna("real", "posterior", { usuario: otraEmpresa });
+    const alPedir = await pedirCierre([existe], concesionario);
+    falla(alPedir, 503, "almacen-sin-comprobar");
+    const alConfirmar = await confirmar(id);
+    falla(alConfirmar, 503, "almacen-sin-comprobar");
+    for (const { body } of [alPedir, alConfirmar]) {
+      for (const dato of [anterior.id, anterior.clave, posterior.id, "otra-concesionaria", "archivo-ausente"]) {
+        expect(body).not.toContain(dato);
+      }
+    }
+    expect(await estados([existe, perdida])).toEqual(["pendiente", "pendiente"]);
+    expect(await cuantosPedidos()).toBe(1);
+
+    // El archivo sigue en su bucket: con la configuración corregida, lo resuelve la conciliación.
+    deLaConfiguracion = elReal().almacen;
+    expect(await elReal().almacen.consultar(existe.clave)).not.toBeNull();
+  });
+
+  it("REQ-BIE-005: sin ninguna guardada anterior a la foto, se comprueba con la más cercana posterior", async () => {
+    const existe = await cargarUna("cortada", "existe");
+    entorno.reloj.avanzar(60_000);
+    await cargarUna("real", "enseguida");
+    entorno.reloj.avanzar(2 * HORA);
+    await otroBucket();
+    await cargarUna("real", "ultima");
+    falla(await pedirCierre([existe]), 503, "almacen-sin-comprobar");
+    expect(await estados([existe])).toEqual(["pendiente"]);
+  });
+
+  it("REQ-BIE-005: cada foto de control se consulta una sola vez, y la auditoría del pedido y de la confirmación dice cuáles se usaron", async () => {
+    const lejana = await cargarUna("real", "lejana");
+    entorno.reloj.avanzar(60_000);
+    const anterior = await cargarUna("real", "anterior", { usuario: USUARIOS.otraEmpresa });
+    entorno.reloj.avanzar(60_000);
+    const perdidas = await cargar("caida", ["a", "b", "c"]);
+    entorno.reloj.avanzar(60_000);
+    const ultima = await cargarUna("real", "ultima");
+    entorno.reloj.avanzar(2 * HORA);
+    const consultadas: string[] = [];
+    consultar = (clave) => {
+      consultadas.push(clave);
+      return elReal().almacen.consultar(clave);
+    };
+    const creado = await pedido(perdidas);
+    expect([...consultadas].sort()).toEqual([ultima, anterior, ...perdidas].map((f) => f.clave).sort());
+    expect(consultadas).not.toContain(lejana.clave);
+    const confirmado = await confirmar(creado.id);
+    falla(confirmado, 200);
+    const esperadas = [
+      { id: ultima.id, clave: ultima.clave, ultimaGuardada: true, fotos: [] },
+      { id: anterior.id, clave: anterior.clave, ultimaGuardada: false, fotos: perdidas.map((f) => f.id).sort() },
+    ].map((c) => ({ ...c, version: expect.any(String) }));
+    expect(await deControl("pedir-cierre-de-fotos")).toEqual(esperadas);
+    expect(await deControl("confirmar-cierre-de-fotos")).toEqual(esperadas);
+    // La anterior es de otra empresa: no sale en las respuestas ni en los eventos.
+    for (const publico of [creado, confirmado.json(), await eventos()]) {
+      expect(JSON.stringify(publico)).not.toContain(anterior.id);
+    }
+  });
+});
+
+describe("el almacén responde otra cosa al confirmar (T1-398)", () => {
+  it("REQ-BIE-005: si un archivo ausente al pedir aparece sin la retención exigida, 409 que nombra esa foto y no se cierra ninguna", async () => {
+    await cargarUna("real", "guardada");
+    const [cambia, igual] = await cargar("caida", ["cambia", "igual"]);
+    if (!cambia || !igual) throw new Error("faltan fotos");
+    entorno.reloj.avanzar(2 * HORA);
+    const { id } = await pedido([cambia, igual]);
+    await escribirDirecto(elReal().directo, cambia.clave, cambia.contenido, { sha256: cambia.huella });
+    const respuesta = await confirmar(id);
+    falla(respuesta, 409, "foto-con-otro-hallazgo");
+    expect(respuesta.json<{ errores: { campo: string }[] }>().errores.map((e) => e.campo)).toEqual([
+      `fotos/${cambia.id}`,
+    ]);
+    expect(await estados([cambia, igual])).toEqual(["pendiente", "pendiente"]);
+    // Se rechaza y se pide de nuevo: el pedido nuevo ya dice lo que hay.
+    falla(await rechazar(id), 200);
+    const nuevo = await pedido([cambia, igual]);
+    falla(await confirmar(nuevo.id), 200);
+    expect((await eventos()).at(-1)?.datos).toMatchObject({
+      fotos: expect.arrayContaining([
+        expect.objectContaining({ fotoId: cambia.id, hallazgo: "sin-retencion-compliance" }),
+      ]),
+    });
+  });
+});
+
 describe("dos pedidos o dos confirmaciones a la vez (T1-398)", () => {
+  /** La barrera: consulta la base (sin temporizadores) hasta que `cuantas` sesiones esperan un candado. */
+  async function esperarBloqueadas(cuantas: number) {
+    const tope = Date.now() + 10_000;
+    for (;;) {
+      const { rows } = await entorno.base.pool.query<{ n: number }>(
+        `select count(*)::int as n from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      if (rows[0]?.n === cuantas) return;
+      if (Date.now() > tope) throw new Error(`Esperan un candado ${rows[0]?.n} sesiones, no ${cuantas}`);
+    }
+  }
+
+  // Los dos órdenes: cada uno queda en rojo si la segunda respuesta no toma el pedido antes de leerlo.
+  it.each([
+    { primera: "confirmar", segunda: "rechazar", final: "confirmado", foto: "fallida" },
+    { primera: "rechazar", segunda: "confirmar", final: "rechazado", foto: "pendiente" },
+  ] as const)(
+    "REQ-BIE-005: $primera y $segunda a la vez: gana la primera y la otra da 409",
+    async ({ primera, segunda, final, foto }) => {
+      entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 30_000 };
+      const perdida = await conUnaPerdida();
+      const { id } = await pedido([perdida]);
+      const responder = { confirmar: () => confirmar(id), rechazar: () => rechazar(id, USUARIOS.reservado) };
+      const enCurso: Promise<Respuesta>[] = [];
+      await entorno.dbAdmin.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("bienes.pedidos_de_cierre_de_fotos")
+          .select("id")
+          .where("id", "=", id)
+          .forUpdate()
+          .execute();
+        enCurso.push(responder[primera]());
+        await esperarBloqueadas(1);
+        enCurso.push(responder[segunda]());
+        await esperarBloqueadas(2);
+      });
+      const [gana, pierde] = await Promise.all(enCurso);
+      falla(gana as Respuesta, 200);
+      falla(pierde as Respuesta, 409, "cierre-ya-respondido");
+      expect((await pedir(USUARIOS.colega, "GET", `${CIERRES}/${id}`)).json()).toMatchObject({ estado: final });
+      expect(await estados([perdida])).toEqual([foto]);
+      expect(await eventos()).toHaveLength(2);
+    },
+  );
+
+  it("REQ-BIE-005: si falla la publicación del evento al confirmar, no se cierra ninguna foto y el pedido sigue abierto", async () => {
+    const perdida = await conUnaPerdida();
+    const otra = await cargarUna("caida", "otra");
+    entorno.reloj.avanzar(2 * HORA);
+    const { id } = await pedido([perdida, otra]);
+    await entorno.base.pool.query(`
+      create function public.outbox_roto() returns trigger language plpgsql as
+        $$ begin raise exception 'outbox roto a propósito'; end $$;
+      create trigger outbox_roto before insert on eventos.outbox
+        for each row when (new.tipo = 'bienes.cierre-de-fotos-confirmado') execute function public.outbox_roto();`);
+    falla(await confirmar(id), 500);
+    expect(await estados([perdida, otra])).toEqual(["pendiente", "pendiente"]);
+    expect((await pedir(USUARIOS.colega, "GET", `${CIERRES}/${id}`)).json()).toMatchObject({
+      estado: "abierto",
+      respondidoPor: null,
+    });
+    expect((await auditoria()).map((r) => r.accion)).toEqual(["pedir-cierre-de-fotos"]);
+    await entorno.base.pool.query("drop trigger outbox_roto on eventos.outbox");
+    falla(await confirmar(id), 200);
+  });
+
   it("REQ-BIE-005: dos pedidos a la vez sobre la misma foto dejan uno solo abierto", async () => {
     const perdida = await conUnaPerdida();
     const respuestas = await Promise.all([pedirCierre([perdida]), pedirCierre([perdida], USUARIOS.colega)]);

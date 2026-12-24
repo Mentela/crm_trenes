@@ -98,3 +98,28 @@ export function exigirOtraPersona(pedidoPor: string, actor: string): void {
     detalle: "El cierre de las fotos perdidas lo confirma o lo rechaza otro usuario del concesionario",
   });
 }
+
+type HallazgoDeUnaFoto = { fotoId: string; hallazgo: HallazgoDeFotoPerdida };
+
+/**
+ * Quien confirma aprueba lo que el pedido dice de cada foto. Si el almacén ahora responde otra cosa (un archivo ausente
+ * que apareció sin la retención exigida, o al revés), 409 que nombra las que cambiaron: se rechaza y se pide de nuevo.
+ */
+export function exigirMismoHallazgo(
+  delPedido: readonly HallazgoDeUnaFoto[],
+  alConfirmar: readonly HallazgoDeUnaFoto[],
+): void {
+  const antes = new Map(delPedido.map((f) => [f.fotoId, f.hallazgo]));
+  const cambiadas = alConfirmar.filter((f) => antes.get(f.fotoId) !== f.hallazgo);
+  if (cambiadas.length === 0) return;
+  throw new ErrorDeDominio({
+    codigo: "foto-con-otro-hallazgo",
+    titulo: "El almacén responde otra cosa que al pedir el cierre",
+    estado: 409,
+    detalle: "No se cerró ninguna foto: hay que rechazar el pedido y pedirlo de nuevo",
+    errores: cambiadas.map((f) => ({
+      campo: `fotos/${f.fotoId}`,
+      mensaje: `Al pedir, ${antes.get(f.fotoId)}; ahora, ${f.hallazgo}`,
+    })),
+  });
+}

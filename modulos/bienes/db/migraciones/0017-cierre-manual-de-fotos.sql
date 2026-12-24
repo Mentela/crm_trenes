@@ -39,6 +39,10 @@ create index pedidos_de_cierre_de_fotos_por_linea on pedidos_de_cierre_de_fotos 
 
 alter table fotos_de_observacion add constraint foto_de_la_empresa unique (id, empresa_id);
 
+-- Las fotos con las que se comprueba el almacén: la `guardada` más reciente y la más cercana a cada foto pedida.
+create index fotos_de_observacion_guardadas on fotos_de_observacion (intentada_en, id)
+  where estado = 'guardada' and archivo_version is not null;
+
 create table fotos_de_pedido_de_cierre (
   pedido_id text not null,
   foto_id text not null,

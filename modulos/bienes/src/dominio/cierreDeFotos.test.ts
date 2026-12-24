@@ -2,6 +2,7 @@ import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { describe, expect, it } from "vitest";
 import {
   exigirConcesionario,
+  exigirMismoHallazgo,
   exigirOtraPersona,
   MAXIMO_DE_FOTOS_POR_CIERRE,
   MOTIVO_DEL_CIERRE_MAXIMO,
@@ -65,5 +66,24 @@ describe("el pedido de cierre de fotos perdidas (T1-398)", () => {
         expect.objectContaining({ codigo: "separacion-de-funciones", estado: 403 }),
       );
     }
+  });
+});
+
+describe("lo que responde el almacén al confirmar (T1-398)", () => {
+  it("REQ-BIE-005: con otro hallazgo que el del pedido se rechaza y nombra solo las fotos que cambiaron", () => {
+    const delPedido = [
+      { fotoId: "fob_1", hallazgo: "archivo-ausente" },
+      { fotoId: "fob_2", hallazgo: "sin-retencion-compliance" },
+      { fotoId: "fob_3", hallazgo: "archivo-ausente" },
+    ] as const;
+    expect(() => exigirMismoHallazgo(delPedido, [...delPedido].reverse())).not.toThrow();
+    const cambio = () =>
+      exigirMismoHallazgo(delPedido, [
+        { fotoId: "fob_1", hallazgo: "sin-retencion-compliance" },
+        { fotoId: "fob_2", hallazgo: "archivo-ausente" },
+        { fotoId: "fob_3", hallazgo: "archivo-ausente" },
+      ]);
+    expect(cambio).toThrow(expect.objectContaining({ codigo: "foto-con-otro-hallazgo", estado: 409 }));
+    expect(campos(cambio)).toEqual(["fotos/fob_1", "fotos/fob_2"]);
   });
 });
