@@ -47,7 +47,7 @@ Cargar lo que dejó la revisión de las PR #422 a #429: diez tareas nuevas, camb
 
 - **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
 - **Prioridad:** media
-- **Qué cambió:** queda escrita la regla de cuándo concluye la investigación de un suceso con operador: con los dos informes, el interno firmado y el conjunto firmado y presentado. El cierre del suceso no exige esa presentación. Se cargan diez tareas y se ajustan cinco. No cambia código.
+- **Qué cambió:** queda escrita la regla de cuándo concluye la investigación de un suceso con operador: con los dos informes, el interno firmado y el conjunto firmado y presentado. El cierre del suceso no exige esa presentación. No cambia código. Se cargan diez tareas y se ajustan cinco. En tres cambia el criterio: T1-74 dice dónde se guarda la presentación del informe conjunto; T1-380 suma el relevamiento cerrado, el inventario inicial con su acta y los bienes con la red cargada; y T1-386 hace que el worker rechace también, fuera de producción, una base de producción o una marca que no se puede leer.
 - **Por qué es sensible:** la CNRT lee si una investigación obligatoria concluyó (contrato 7.6.4.1 a 7.6.4.3; técnico 8.3.6). La decisión la tomó la sesión de revisión, por delegación.
 - **Qué mirar:** ¿está bien que un suceso cerrado pueda mostrar su investigación en curso hasta que se presente el informe conjunto?
 - **Si está mal:** se corrige la regla en `plan/decisiones.md` y en una sola función del módulo; no hay datos guardados que cambiar.
