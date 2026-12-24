@@ -3,7 +3,7 @@ id: T1-375
 titulo: Datos de prueba: paquete que carga por las rutas de los módulos una concesión ficticia, con la red y los sucesos
 etapa: 1
 modulo: apps/datos-de-prueba
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: true
@@ -46,3 +46,26 @@ Pedido de Lorenzo, 2026-12-22: los datos reales van a venir de la operación de 
 - Los PDF van al MinIO local, donde quedan retenidos. No apuntar nunca a un almacén que no sea local.
 - No se agrega un comando al `package.json` de la raíz: es un archivo de control.
 - Fecha de referencia por omisión: hoy. Si un módulo no acepta una fecha pasada, se respeta su regla y se anota; no se la esquiva.
+- **Hecha, con tres criterios sin cumplir enteros** (2026-12-23). No se esquivó ninguna regla de los módulos: se cargó lo más cercano. El detalle está en el `README.md` del paquete, «Lo que falta».
+  - **La red no se carga:** ni tramos, ni estaciones, ni pasos a nivel, ni obras de arte. `@crm/red-ferroviaria/http` solo tiene lecturas y `crm_app` solo puede leer el esquema `red`. El resumen dice «0 ramales», las pantallas de la red quedan vacías y todos los sucesos figuran fuera de la concesión. Los ramales y las progresivas de los sucesos sí salen de `docs/fuentes/`, salvo los `prueba-…` de San Martín.
+  - **No hay un expediente completo y firmado.** Los tres completos (`CERRADO-*`) son de accidentes que no exigen documentos: lo único firmado es la investigación. Los dos expedientes con firmas tienen solo una cada uno, porque al realm le faltan los otros cargos.
+  - **Ningún suceso queda «en investigación».** El estado está en el catálogo, pero ninguna ruta de sucesos lo asigna. Los otros cuatro estados están.
+  - La red y el expediente van a la futura T1-380, que depende de T1-377 (cargos en el realm), T1-378 (permisos sobre `red`) y T1-379 (rutas de escritura de la red). Las cuatro todavía no están en `plan/tareas/`: las crea una PR de plan. El estado «en investigación» no tiene tarea.
+- **La admisión es más estricta que lo pedido,** con acuerdo de la sesión de revisión. El criterio pedía comparar la base con una recién migrada, tabla por tabla. Sin la marca se acepta solo una base **sin migrar**, sin nada fuera de PostgreSQL y PostGIS. Esa comparación no existe: una base migrada se rechaza aunque esté vacía, porque así arranca producción. Quien ya migró su base `crm` de desarrollo tiene que crear otra con los pasos del README. T1-376 todavía define «dato» con la comparación: hay que ajustarla.
+- **DNI:** no se carga ninguno. El criterio pedía un rango que no se asigna, y no hay fuente que lo asegure para ninguno. El documento de las personas es un CUIL con el dígito verificador inválido, que no puede ser de nadie (revisión de la PR #412).
+- **Límite conocido:** una base de producción creada y todavía sin migrar, vista por un túnel, no se distingue de una local si se llama `crm` o `crm_*` y tiene los mismos roles. Se cierra creando la marca `entorno=produccion` en el despliegue, antes de migrar. La carga ya la rechaza, pero nada del repo la crea todavía.
+- **Carga real** (2026-12-23), con los pasos del README sobre una base nueva, después borrada: la primera registró 51 sucesos (Belgrano 20, San Martín 14, Urquiza 17) y las repeticiones, 0. Entre la segunda y la tercera, ninguna tabla cambió de cantidad de filas. La cadena de auditoría quedó íntegra, con 277 registros.
+- **Qué no se probó:**
+  - entrar a la web con los usuarios de Keycloak y ver lo cargado: la tabla de usuarios del README sale de los permisos y de los datos, no de mirar las pantallas;
+  - un túnel de verdad: el test usa un proxy TCP local que cambia de base a mitad de la carga;
+  - conectarse por un socket unix: el test solo controla que la URL se acepte;
+  - la imagen de producción, que no está en el repo: el test mira que ningún `package.json` dependa del paquete.
+
+## Para la revisión final
+
+- **Tema:** 6. Auditoría encadenada y anclas. Es el más cercano: no hay un tema para los datos de prueba, y lo que no se podría deshacer es que lleguen a la auditoría de producción.
+- **Prioridad:** alta
+- **Qué cambió:** hay un comando, solo de desarrollo, que carga 51 sucesos ficticios en una base local. Se niega si la base no está marcada como de pruebas o sin migrar.
+- **Por qué es sensible:** escribe en la auditoría encadenada y en un almacén del que no se puede borrar hasta que vence la retención (REQ-PLA-003 y REQ-PLA-008). En producción quedarían accidentes falsos, con víctimas, en el registro que lee la CNRT.
+- **Qué mirar:** ¿el despliegue de producción va a crear la marca `entorno=produccion` antes de migrar la base? Hasta que esté migrada o marcada, este comando no la distingue de una local si la ve por un túnel. Está en el README del paquete, «Límite conocido».
+- **Si está mal:** se suma la marca al procedimiento de despliegue, antes de la primera migración. Si ya se cargó algo en producción antes de la puesta en marcha, se descarta esa base y se crea otra; después, los registros de la auditoría no se pueden borrar.

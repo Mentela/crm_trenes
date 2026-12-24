@@ -97,6 +97,40 @@ importers:
         specifier: workspace:*
         version: link:../../plataforma/red
 
+  apps/datos-de-prueba:
+    dependencies:
+      '@crm/archivos':
+        specifier: workspace:*
+        version: link:../../plataforma/archivos
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../../plataforma/auditoria
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../../plataforma/db
+      '@crm/identidad':
+        specifier: workspace:*
+        version: link:../../plataforma/identidad
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../../plataforma/nucleo
+      '@crm/red-ferroviaria':
+        specifier: workspace:*
+        version: link:../../modulos/red-ferroviaria
+      '@crm/sucesos':
+        specifier: workspace:*
+        version: link:../../modulos/sucesos
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+    devDependencies:
+      '@aws-sdk/client-s3':
+        specifier: 3.1166.0
+        version: 3.1166.0
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+
   apps/web:
     dependencies:
       '@crm/ambiente':

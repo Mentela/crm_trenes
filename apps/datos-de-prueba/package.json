@@ -1,0 +1,25 @@
+{
+  "name": "@crm/datos-de-prueba",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Solo desarrollo: carga una concesión ficticia por las rutas de los módulos. Nunca en producción",
+  "scripts": {
+    "cargar": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/archivos": "workspace:*",
+    "@crm/auditoria": "workspace:*",
+    "@crm/db": "workspace:*",
+    "@crm/identidad": "workspace:*",
+    "@crm/nucleo": "workspace:*",
+    "@crm/red-ferroviaria": "workspace:*",
+    "@crm/sucesos": "workspace:*",
+    "fastify": "^5.12.8"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "3.1166.0",
+    "@types/pg": "8.23.1"
+  }
+}
