@@ -465,7 +465,7 @@ export function validarCambioDeAtributos(entrada: CambioDeAtributos): CambioDeAt
   return cambio;
 }
 
-/** Los campos fijos de un PaN (lo que imprime el anexo y no cambia con el tiempo). */
+/** Los campos fijos de un PaN: lo que imprime el anexo. Cambian solo con una corrección (T1-419). */
 export const CAMPOS_FIJOS_DE_PASO = ["denominacion", "provincia", "tipo", "caracter"] as const;
 export type CampoFijoDePaso = (typeof CAMPOS_FIJOS_DE_PASO)[number];
 
@@ -485,16 +485,9 @@ export type EntradaDeDatosFijos = Partial<{
   caracter: CaracterDePaso;
 }> & { fundamento: string };
 
-/**
- * Valida el completado de campos fijos de un PaN (REQ-RED-013: lo que el anexo no trae se releva): al menos uno, cada
- * uno con un valor del pliego (la provincia por su nombre o su código ISO), y un fundamento. Lanza
- * `paso-a-nivel-invalido` (422) con todos los problemas juntos.
- */
-export function validarCompletadoDeDatosFijos(entrada: EntradaDeDatosFijos): {
-  campos: ValoresDeDatosFijos;
-  fundamento: string;
-} {
-  const e = (typeof entrada === "object" && entrada !== null ? entrada : {}) as Record<string, unknown>;
+/** Lee los campos fijos que vengan, cada uno con un valor del pliego (la provincia, por su nombre o su código ISO). */
+export function validarDatosFijos(entrada: object): { campos: ValoresDeDatosFijos; errores: ErrorDeCampo[] } {
+  const e = entrada as Record<string, unknown>;
   const errores: ErrorDeCampo[] = [];
   const campos: ValoresDeDatosFijos = {};
   if (e.denominacion !== undefined) {
@@ -514,6 +507,20 @@ export function validarCompletadoDeDatosFijos(entrada: EntradaDeDatosFijos): {
     if (CARACTERES_DE_PASO.includes(e.caracter as CaracterDePaso)) campos.caracter = e.caracter as CaracterDePaso;
     else errores.push({ campo: "caracter", mensaje: `El carácter es uno de ${CARACTERES_DE_PASO.join(", ")}` });
   }
+  return { campos, errores };
+}
+
+/**
+ * Valida el completado de campos fijos de un PaN (REQ-RED-013: lo que el anexo no trae se releva): al menos uno, cada
+ * uno con un valor del pliego (la provincia por su nombre o su código ISO), y un fundamento. Lanza
+ * `paso-a-nivel-invalido` (422) con todos los problemas juntos.
+ */
+export function validarCompletadoDeDatosFijos(entrada: EntradaDeDatosFijos): {
+  campos: ValoresDeDatosFijos;
+  fundamento: string;
+} {
+  const e = (typeof entrada === "object" && entrada !== null ? entrada : {}) as Record<string, unknown>;
+  const { campos, errores } = validarDatosFijos(e);
   const fundamento = typeof e.fundamento === "string" ? e.fundamento.trim() : "";
   if (fundamento === "") {
     errores.push({
