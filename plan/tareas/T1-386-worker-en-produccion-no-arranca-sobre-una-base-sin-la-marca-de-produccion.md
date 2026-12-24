@@ -4,7 +4,7 @@ titulo: Worker: en producción no arranca sobre una base sin la marca de producc
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-385, T1-85, T1-402]
+depende: [T1-385, T1-85, T1-402, T1-430]
 requisitos: []
 requiere_humano: true
 ---
@@ -24,5 +24,5 @@ Lo mismo que [T1-385](T1-385-api-en-produccion-no-arranca-sobre-una-base-sin-la-
 
 - **Sensible:** cambia el arranque en producción. La marca la crea el despliegue: [handoff](../handoff-cierre.md), sección c.
 - Depende de [T1-85](T1-85-worker-registrar-stc-y-trafico.md) solo por orden: tocan el mismo paquete.
-- `apps/api/src/exportacionDePuntaAPunta.test.ts:115` arranca el worker en modo producción: hay que mirar si su base necesita la marca. Si hace falta tocarlo, va en una tarea de `apps/api` antes de ésta.
+- `apps/api/src/exportacionDePuntaAPunta.test.ts:115` arranca el worker en modo producción sobre una base sin la marca. La pone [T1-430](T1-430-api-la-prueba-de-la-exportacion-arranca-el-worker-con-la-marca-de-produccion.md), que va antes.
 - Fuera de producción espera a [T1-402](T1-402-datos-de-prueba-la-aplicacion-puede-leer-la-marca-de-pruebas.md), que da permiso para leer la marca de pruebas.

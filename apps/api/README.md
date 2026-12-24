@@ -4,7 +4,13 @@ Proceso HTTP del CRM: monta las rutas de cada módulo sobre la plataforma común
 
 ## La marca de producción
 
-Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba.marca`) antes de mirar las migraciones, evaluar el STC o escuchar. Arranca solo si `entorno` es `produccion`. Sin la marca, con `entorno` en `pruebas` o si no la puede leer, sale con 1 y dice qué falta. Fuera de producción, si la marca dice `produccion`, tampoco arranca ni migra: así un `NODE_ENV` ausente o mal escrito no migra la base de producción ni la abre con la configuración de desarrollo. Sin la marca, con `pruebas` o si `crm_app` no la puede leer (así queda una base con datos de prueba), sigue.
+Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba.marca`) antes de mirar las migraciones, evaluar el STC o escuchar. Arranca solo si `entorno` es `produccion`. Sin la marca, con `entorno` en `pruebas` o si no la puede leer, sale con 1 y dice qué falta. Fuera de producción, si la marca dice `produccion`, tampoco arranca ni migra: así un `NODE_ENV` ausente o mal escrito no migra la base de producción ni la abre con la configuración de desarrollo. Sin la marca, con la marca vacía o con `pruebas`, sigue.
+
+**Una marca que `crm_app` no puede leer frena el arranque en cualquier modo.** Fuera de producción tampoco migra: podría ser la base de producción, con la marca creada sin los permisos. Qué hacer, después de revisar `DATABASE_URL`:
+
+- **Base con datos de prueba:** repetir la carga con la misma semilla ([apps/datos-de-prueba](../datos-de-prueba/README.md)), que le da a `crm_app` los dos permisos. Las bases cargadas antes de T1-402 no los tienen: hay que repetir la carga **antes** de actualizar la API.
+- **Marca de otro dueño:** la carga no los puede dar. Los da el dueño: `USAGE` del esquema `datos_de_prueba` y `SELECT` de la tabla, con los dos `grant` del SQL de abajo.
+- **`NODE_ENV=production` y `entorno` en `pruebas`:** no se dan permisos ni se cambia la marca; se usa otra base.
 
 Protege la auditoría que lee la CNRT de los accidentes ficticios de [apps/datos-de-prueba](../datos-de-prueba/README.md): ese comando no carga en una base marcada `produccion`, y la API de producción no abre una que esté marcada `pruebas`.
 
