@@ -268,7 +268,7 @@ export function consecuenciasDe({ consecuencias: c }: Pick<FilaDelRegistro, "con
 // --- Plan de respuesta (REQ-SUC-019 a REQ-SUC-022) --------------------------------------------------------------
 
 const RUTA_DEL_PLAN = `${RUTA_DE_SUCESOS}/plan-de-respuesta`;
-/** Lo que entra en una página de consulta; si hay más, se avisa. */
+/** Lo que entra en una página de cada listado; lo demás se pide con «Ver más» (T1-155). */
 export const LIMITE_DEL_PLAN = 50;
 
 type RelojAnual = { base: string; vence: string; avisoDesde: string; estado: "en_curso" | "por_vencer" | "vencido" };
@@ -329,6 +329,11 @@ export type Simulacro = {
   }[];
 };
 
+/** Una página de un listado del plan: sus filas y el cursor de la siguiente, o null si es la última. */
+export type PaginaDeListado<F> = { filas: F[]; siguiente: string | null };
+
+export type PaginaDeVersiones = { versiones: VersionDelPre[]; siguiente: string | null };
+
 export type PaginaDeSimulacros = { simulacros: Simulacro[]; siguiente: string | null };
 
 export type Capacitacion = {
@@ -370,12 +375,13 @@ export const etiquetaDe = (catalogo: Record<string, string>, clave: string) => c
 // demás secciones piden siempre la empresa de esa situación, para que la cabecera y las tablas hablen del mismo plan.
 export const rutaDeSituacion = (linea: string, empresa?: string | null) =>
   conConsulta(`${RUTA_DEL_PLAN}/situacion`, { linea, empresa });
-export const rutaDeVersiones = (linea: string, empresa?: string) =>
-  conConsulta(`${RUTA_DEL_PLAN}/versiones`, { linea, empresa, limite: LIMITE_DEL_PLAN });
-export const rutaDeSimulacros = (linea: string, empresa?: string) =>
-  conConsulta(`${RUTA_DEL_PLAN}/simulacros`, { linea, empresa, limite: LIMITE_DEL_PLAN });
-export const rutaDeCapacitaciones = (linea: string, anio: number, empresa?: string) =>
-  conConsulta(`${RUTA_DEL_PLAN}/capacitaciones`, { linea, empresa, anio, limite: LIMITE_DEL_PLAN });
+// `despuesDe` es el `siguiente` de la página anterior; sin él, la primera.
+export const rutaDeVersiones = (linea: string, empresa?: string, despuesDe?: string | null) =>
+  conConsulta(`${RUTA_DEL_PLAN}/versiones`, { linea, empresa, limite: LIMITE_DEL_PLAN, despuesDe });
+export const rutaDeSimulacros = (linea: string, empresa?: string, despuesDe?: string | null) =>
+  conConsulta(`${RUTA_DEL_PLAN}/simulacros`, { linea, empresa, limite: LIMITE_DEL_PLAN, despuesDe });
+export const rutaDeCapacitaciones = (linea: string, anio: number, empresa?: string, despuesDe?: string | null) =>
+  conConsulta(`${RUTA_DEL_PLAN}/capacitaciones`, { linea, empresa, anio, limite: LIMITE_DEL_PLAN, despuesDe });
 export const rutaDeFaltantes = (linea: string, anio: number, empresa?: string) =>
   conConsulta(`${RUTA_DEL_PLAN}/capacitaciones/faltantes`, { anio, linea, empresa });
 
@@ -388,6 +394,18 @@ export const relojAnual = (reloj: Pick<RelojAnual, "base" | "vence">) => ({
 export const accionesPendientes = (s: Pick<Simulacro, "acciones">) =>
   s.acciones.filter((a) => a.estado === "pendiente").length;
 
-/** La API pagina por orden de alta: en pantalla, el de fecha más reciente primero (a igual fecha, como vinieron). */
+/**
+ * Las filas de las páginas cargadas, sin repetir. Una puede venir dos veces si se corrigió su fecha entre una página y
+ * otra: vale la última que se leyó.
+ */
+export const filasDe = <F extends { id: string }>(paginas: readonly PaginaDeListado<F>[]): F[] => [
+  ...new Map(paginas.flatMap((p) => p.filas).map((f) => [f.id, f])).values(),
+];
+
+/** Cuántas filas de un listado se ven y si hay más. */
+export const resumenDeListado = (n: number, hayMas: boolean, uno: string, varios: string) =>
+  `${plural(n, uno, varios)} a la vista${hayMas ? ", lo más reciente primero; hay más." : "; no hay más."}`;
+
+/** La API ya ordena por fecha: reacomoda la fila que se corrigió entre dos páginas (a igual fecha, como vinieron). */
 export const masRecientesPrimero = <T extends { fecha: string }>(filas: readonly T[]): T[] =>
   [...filas].sort((a, b) => b.fecha.localeCompare(a.fecha));

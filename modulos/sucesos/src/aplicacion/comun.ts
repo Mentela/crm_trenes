@@ -2,8 +2,8 @@
 // alcance en SQL y errores comunes.
 import { condicionDeAlcance, type Kysely, sql, type Transaction } from "@crm/db";
 import { type Accion, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
-import { fechaCivilAR } from "@crm/plazos";
+import { ErrorDeDominio, esIdDe, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { esFechaCivil, fechaCivilAR } from "@crm/plazos";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 
@@ -97,6 +97,38 @@ export function condicionDe(usuario: Usuario, accion: Accion, alias: string, col
 
 /** Límite de un listado: 50 por omisión, hasta 200. */
 export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 50), 1), 200);
+
+/**
+ * Cursor de un listado por fecha descendente y, a igual fecha, por id descendente (T1-155): la fecha y el id del
+ * último de la página, opacos para quien los recibe. Lleva los valores y no solo el id para que la página siguiente
+ * empiece en el mismo lugar aunque entre medio se cargue otro registro o se corrija la fecha de ese.
+ */
+export const cursorPorFecha = (fecha: string, id: string) => Buffer.from(`${fecha}|${id}`).toString("base64url");
+
+/** El `siguiente` de un listado por fecha; 422 si no es el de una página anterior de registros con ese prefijo. */
+export function leerCursorPorFecha(cursor: string, prefijo: string): { fecha: string; id: string } {
+  const [fecha = "", id = "", ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  // La base no tiene año 0. Rearmarlo descarta lo que `Buffer` ignora al decodificar (un signo de más).
+  const valido =
+    resto.length === 0 &&
+    esIdDe(prefijo, id) &&
+    esFechaCivil(fecha) &&
+    !fecha.startsWith("0000") &&
+    cursorPorFecha(fecha, id) === cursor;
+  if (!valido) {
+    throw new ErrorDeDominio({
+      codigo: "cursor-invalido",
+      titulo: "Cursor inválido",
+      estado: 422,
+      errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior" }],
+    });
+  }
+  return { fecha, id };
+}
+
+/** `(fecha, id)` menor que el cursor: lo que sigue en un listado por fecha e id descendentes. */
+export const despuesDelCursor = (alias: string, columna: string, cursor: { fecha: string; id: string }) =>
+  sql<boolean>`(${sql.ref(`${alias}.${columna}`)}, ${sql.ref(`${alias}.id`)}) < (${cursor.fecha}::date, ${cursor.id})`;
 
 export const versionCambiada = () =>
   new ErrorDeDominio({

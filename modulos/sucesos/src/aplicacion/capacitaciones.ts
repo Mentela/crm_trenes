@@ -27,13 +27,16 @@ import {
   comoTexto,
   condicionDe,
   conservarDe,
+  cursorPorFecha,
   type Db,
   type DependenciasDelPlan,
   definidos,
   deLaLinea,
+  despuesDelCursor,
   exigirAlta,
   hoyDe,
   iso,
+  leerCursorPorFecha,
   limiteDeListado,
   sinDuplicado,
   type Trx,
@@ -360,6 +363,7 @@ export type FiltroDeCapacitaciones = {
 const delAnio = (alias: string, anio: number) =>
   sql<boolean>`${sql.ref(`${alias}.fecha`)} between ${`${anio}-01-01`}::date and ${`${anio}-12-31`}::date`;
 
+/** Las capacitaciones que el usuario puede ver, de la más reciente a la más vieja por su fecha, de a páginas (T1-155). */
 export async function listarCapacitaciones(
   deps: DependenciasDelPlan,
   usuario: Usuario,
@@ -368,17 +372,21 @@ export async function listarCapacitaciones(
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeCapacitaciones(deps.db)
     .where(condicionDe(usuario, "leer", "c"))
-    .orderBy("c.id")
+    .orderBy("c.fecha", "desc")
+    .orderBy("c.id", "desc")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("c.linea", "=", filtro.linea);
   if (filtro.empresa) consulta = consulta.where("c.empresa_id", "=", filtro.empresa);
   if (filtro.anio) consulta = consulta.where(delAnio("c", filtro.anio));
-  if (filtro.despuesDe) consulta = consulta.where("c.id", ">", filtro.despuesDe);
+  if (filtro.despuesDe !== undefined) {
+    consulta = consulta.where(despuesDelCursor("c", "fecha", leerCursorPorFecha(filtro.despuesDe, "cap")));
+  }
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
+  const ultima = pagina.at(-1);
   return {
     capacitaciones: pagina.map(capacitacionDe),
-    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+    siguiente: filas.length > limite && ultima ? cursorPorFecha(ultima.fecha, ultima.id) : null,
   };
 }
 

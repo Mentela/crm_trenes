@@ -33,12 +33,15 @@ import {
   comoTextoOpcional,
   condicionDe,
   conservarDe,
+  cursorPorFecha,
   type Db,
   type DependenciasDelPlan,
   deLaLinea,
+  despuesDelCursor,
   exigirAlta,
   hoyDe,
   iso,
+  leerCursorPorFecha,
   limiteDeListado,
   sinDuplicado,
   type Trx,
@@ -248,7 +251,10 @@ export async function leerVersion(deps: DependenciasDelPlan, usuario: Usuario, i
 
 export type FiltroDeVersiones = { linea?: string; empresa?: string; despuesDe?: string; limite?: number };
 
-/** Versiones que el usuario puede ver, filtradas por su alcance en la consulta, por id y de a páginas. */
+/**
+ * Versiones que el usuario puede ver, filtradas por su alcance en la consulta, de a páginas y por la fecha desde la que
+ * rigen, de la más reciente a la más vieja (T1-155; la tabla no tiene una columna `fecha`).
+ */
 export async function listarVersiones(
   deps: DependenciasDelPlan,
   usuario: Usuario,
@@ -257,16 +263,20 @@ export async function listarVersiones(
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeVersiones(deps.db)
     .where(condicionDe(usuario, "leer", "v"))
-    .orderBy("v.id")
+    .orderBy("v.vigente_desde", "desc")
+    .orderBy("v.id", "desc")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("v.linea", "=", filtro.linea);
   if (filtro.empresa) consulta = consulta.where("v.empresa_id", "=", filtro.empresa);
-  if (filtro.despuesDe) consulta = consulta.where("v.id", ">", filtro.despuesDe);
+  if (filtro.despuesDe !== undefined) {
+    consulta = consulta.where(despuesDelCursor("v", "vigente_desde", leerCursorPorFecha(filtro.despuesDe, "pre")));
+  }
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
+  const ultima = pagina.at(-1);
   return {
     versiones: await armar(deps.db, pagina),
-    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+    siguiente: filas.length > limite && ultima ? cursorPorFecha(ultima.vigente_desde, ultima.id) : null,
   };
 }
 

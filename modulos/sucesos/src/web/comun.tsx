@@ -11,6 +11,8 @@ import {
   type TextareaHTMLAttributes,
   useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
 } from "react";
 import "./sucesos.css";
 
@@ -92,6 +94,20 @@ export function IconoDeReintentar() {
       <path d="M21 3v5h-5" />
     </svg>
   );
+}
+
+/** Avisa si lo que envuelve desaparece con el foco adentro: el navegador lo dejaría en el body (WCAG 2.4.3). */
+export function AlSalirConFoco({ avisar, children }: { avisar: () => void; children: ReactNode }) {
+  const caja = useRef<HTMLSpanElement>(null);
+  const ultimo = useRef(avisar);
+  ultimo.current = avisar;
+  useLayoutEffect(() => {
+    const nodo = caja.current;
+    return () => {
+      if (nodo?.contains(document.activeElement)) ultimo.current();
+    };
+  }, []);
+  return <span ref={caja}>{children}</span>;
 }
 
 /** El alcance elegido en la barra: la línea y el ramal con que arranca un formulario (o `null`). */

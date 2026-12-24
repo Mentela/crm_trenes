@@ -33,11 +33,11 @@ import {
   diaLegible,
   diaOficial,
   etiquetaDe,
-  LIMITE_DEL_PLAN,
   masRecientesPrimero,
   PARTICIPANTES,
   type PaginaDeCapacitaciones,
   type PaginaDeSimulacros,
+  type PaginaDeVersiones,
   relojAnual,
   rutaDeCapacitaciones,
   rutaDeFaltantes,
@@ -50,6 +50,7 @@ import {
   TIPOS_DE_CAMBIO,
   type VersionDelPre,
 } from "./informes.ts";
+import { ListadoPorPaginas, useListado } from "./Listado.tsx";
 import { estadoDeTabla, Fila, mensajeDe, sePuedeReintentar } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
@@ -165,6 +166,8 @@ export default function PlanDeRespuesta({ ahora, cliente = pedir }: Props) {
   const empresa = datos.empresaId;
   // Si el plan no es del propio usuario (la CNRT) o puede elegir entre varios, la cabecera dice de quién es.
   const deQuien = empresas.length > 1 || empresa !== usuario?.empresa ? `, para ${empresa},` : "";
+  // Los listados empiezan de cero con otro plan: ni el error ni el aviso de uno quedan en el otro.
+  const plan = JSON.stringify([linea, empresa]);
   return (
     <>
       <Encabezado
@@ -188,11 +191,11 @@ export default function PlanDeRespuesta({ ahora, cliente = pedir }: Props) {
         <div className="sucesos-detalle__principal">
           <Vigente situacion={datos} />
           <Relojes situacion={datos} ahora={instante} />
-          <Simulacros linea={linea} empresa={empresa} cliente={cliente} />
+          <Simulacros key={plan} linea={linea} empresa={empresa} cliente={cliente} />
           <Capacitaciones linea={linea} empresa={empresa} anioActual={anioActual} cliente={cliente} />
         </div>
         <div className="sucesos-detalle__lateral">
-          <Versiones linea={linea} empresa={empresa} cliente={cliente} />
+          <Versiones key={plan} linea={linea} empresa={empresa} cliente={cliente} />
         </div>
       </div>
     </>
@@ -328,28 +331,27 @@ const COLUMNAS_DE_SIMULACROS: readonly Columna<Simulacro>[] = [
 type DeLaSituacion = { linea: string; empresa: string; cliente: Pedir };
 
 function Simulacros({ linea, empresa, cliente }: DeLaSituacion) {
-  const consulta = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "simulacros", linea, empresa],
-    queryFn: ({ signal }) => leer<PaginaDeSimulacros>(rutaDeSimulacros(linea, empresa), { senal: signal, cliente }),
-    staleTime: DIEZ_MINUTOS,
+  const listado = useListado<Simulacro>({
+    clave: ["sucesos", "plan-de-respuesta", "simulacros", linea, empresa],
+    pedirPagina: async (despuesDe, senal) => {
+      const p = await leer<PaginaDeSimulacros>(rutaDeSimulacros(linea, empresa, despuesDe), { senal, cliente });
+      return { filas: p.simulacros, siguiente: p.siguiente };
+    },
+    enOrden: masRecientesPrimero,
   });
   return (
-    <Panel titulo="Simulacros" detalle="Contrato 7.6.2.4" alRas={(consulta.data?.simulacros.length ?? 0) > 0}>
-      <Tabla
+    <Panel titulo="Simulacros" detalle="Contrato 7.6.2.4" alRas={listado.filas.length > 0}>
+      <ListadoPorPaginas
+        listado={listado}
         titulo="Simulacros de la línea"
         columnas={COLUMNAS_DE_SIMULACROS}
-        claveDeFila={(s) => s.id}
-        estado={estadoDeTabla(consulta, (d) => masRecientesPrimero(d.simulacros))}
         vacio={{
           titulo: "Sin simulacros registrados",
           texto: "Los simulacros con los operadores y los organismos públicos aparecen acá, el más reciente primero.",
         }}
+        uno="simulacro"
+        varios="simulacros"
       />
-      {consulta.data?.siguiente && (
-        <p className="sucesos-detalle__nota">
-          Se ven los primeros {LIMITE_DEL_PLAN} registrados; hay más simulacros en el sistema.
-        </p>
-      )}
     </Panel>
   );
 }
@@ -372,12 +374,6 @@ const COLUMNAS_DE_FALTANTES: readonly Columna<SinCapacitacion["personal"][number
 
 function Capacitaciones({ linea, empresa, anioActual, cliente }: DeLaSituacion & { anioActual: number }) {
   const [anio, setAnio] = useState(anioActual);
-  const capacitaciones = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "capacitaciones", linea, empresa, anio],
-    queryFn: ({ signal }) =>
-      leer<PaginaDeCapacitaciones>(rutaDeCapacitaciones(linea, anio, empresa), { senal: signal, cliente }),
-    staleTime: DIEZ_MINUTOS,
-  });
   const faltantes = useQuery({
     queryKey: ["sucesos", "plan-de-respuesta", "faltantes", linea, empresa, anio],
     queryFn: ({ signal }) => leer<SinCapacitacion>(rutaDeFaltantes(linea, anio, empresa), { senal: signal, cliente }),
@@ -399,22 +395,13 @@ function Capacitaciones({ linea, empresa, anioActual, cliente }: DeLaSituacion &
       }
     >
       <div className="sucesos-detalle__pila">
-        <Tabla
-          titulo={`Capacitaciones de ${anio}`}
-          tituloVisible
-          columnas={COLUMNAS_DE_CAPACITACIONES}
-          claveDeFila={(c) => c.id}
-          estado={estadoDeTabla(capacitaciones, (d) => masRecientesPrimero(d.capacitaciones))}
-          vacio={{
-            titulo: `Sin capacitaciones en ${anio}`,
-            texto: "Cada capacitación en el PRE aparece acá con su contenido, instructor, asistentes y constancia.",
-          }}
+        <CapacitacionesDelAnio
+          key={JSON.stringify([linea, empresa, anio])}
+          linea={linea}
+          empresa={empresa}
+          anio={anio}
+          cliente={cliente}
         />
-        {capacitaciones.data?.siguiente && (
-          <p className="sucesos-detalle__nota">
-            Se ven las primeras {LIMITE_DEL_PLAN} registradas; hay más capacitaciones en el año.
-          </p>
-        )}
         <Tabla
           titulo={`Personal sin capacitación en ${anio}`}
           tituloVisible
@@ -431,14 +418,41 @@ function Capacitaciones({ linea, empresa, anioActual, cliente }: DeLaSituacion &
   );
 }
 
+function CapacitacionesDelAnio({ linea, empresa, anio, cliente }: DeLaSituacion & { anio: number }) {
+  const listado = useListado<Capacitacion>({
+    clave: ["sucesos", "plan-de-respuesta", "capacitaciones", linea, empresa, anio],
+    pedirPagina: async (despuesDe, senal) => {
+      const ruta = rutaDeCapacitaciones(linea, anio, empresa, despuesDe);
+      const p = await leer<PaginaDeCapacitaciones>(ruta, { senal, cliente });
+      return { filas: p.capacitaciones, siguiente: p.siguiente };
+    },
+    enOrden: masRecientesPrimero,
+  });
+  return (
+    <ListadoPorPaginas
+      listado={listado}
+      titulo={`Capacitaciones de ${anio}`}
+      tituloVisible
+      columnas={COLUMNAS_DE_CAPACITACIONES}
+      vacio={{
+        titulo: `Sin capacitaciones en ${anio}`,
+        texto: "Cada capacitación en el PRE aparece acá con su contenido, instructor, asistentes y constancia.",
+      }}
+      uno="capacitación"
+      varios="capacitaciones"
+    />
+  );
+}
+
 // --- Versiones ----------------------------------------------------------------------------------------------------
 
 const COLUMNAS_DE_VERSIONES: readonly Columna<VersionDelPre>[] = [
   { clave: "numero", titulo: "Versión", celda: (v) => v.numero, numerica: true },
+  // La fecha por la que van ordenadas: una revisión anterior puede regir desde más tarde.
   {
-    clave: "revisada",
-    titulo: "Revisada",
-    celda: (v) => <span className="sucesos-mono">{diaLegible(v.revisadaEl)}</span>,
+    clave: "vigente",
+    titulo: "Rige desde",
+    celda: (v) => <span className="sucesos-mono">{diaLegible(v.vigenteDesde)}</span>,
   },
   {
     clave: "comunicada",
@@ -446,29 +460,33 @@ const COLUMNAS_DE_VERSIONES: readonly Columna<VersionDelPre>[] = [
     celda: (v) =>
       v.comunicadaEl ? <span className="sucesos-mono">{diaLegible(v.comunicadaEl)}</span> : "Sin comunicar",
   },
+  {
+    clave: "revisada",
+    titulo: "Revisada",
+    celda: (v) => <span className="sucesos-mono">{diaLegible(v.revisadaEl)}</span>,
+  },
 ];
 
 function Versiones({ linea, empresa, cliente }: DeLaSituacion) {
-  const consulta = useQuery({
-    queryKey: ["sucesos", "plan-de-respuesta", "versiones", linea, empresa],
-    queryFn: ({ signal }) =>
-      leer<{ versiones: VersionDelPre[]; siguiente: string | null }>(rutaDeVersiones(linea, empresa), {
-        senal: signal,
-        cliente,
-      }),
-    staleTime: DIEZ_MINUTOS,
+  const listado = useListado<VersionDelPre>({
+    clave: ["sucesos", "plan-de-respuesta", "versiones", linea, empresa],
+    pedirPagina: async (despuesDe, senal) => {
+      const p = await leer<PaginaDeVersiones>(rutaDeVersiones(linea, empresa, despuesDe), { senal, cliente });
+      return { filas: p.versiones, siguiente: p.siguiente };
+    },
   });
   return (
-    <Panel titulo="Versiones" detalle="Contrato 7.6.2.3" alRas={(consulta.data?.versiones.length ?? 0) > 0}>
-      <Tabla
+    <Panel titulo="Versiones" detalle="Contrato 7.6.2.3" alRas={listado.filas.length > 0}>
+      <ListadoPorPaginas
+        listado={listado}
         titulo="Versiones del PRE"
         columnas={COLUMNAS_DE_VERSIONES}
-        claveDeFila={(v) => v.id}
-        estado={estadoDeTabla(consulta, (d) => [...d.versiones].sort((a, b) => b.numero - a.numero))}
         vacio={{
           titulo: "Sin versiones propias",
           texto: "Cada revisión del PRE propio aparece acá con su fecha y su comunicación a la CNRT.",
         }}
+        uno="versión"
+        varios="versiones"
       />
     </Panel>
   );
