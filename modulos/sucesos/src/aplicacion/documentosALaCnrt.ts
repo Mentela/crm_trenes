@@ -658,6 +658,27 @@ export async function emitirDocumentoALaCnrt(
 const bloquearPeriodo = (trx: Trx, p: Periodo) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`sucesos.a-la-cnrt:${claveDelPeriodo(p)}`}, 0))`.execute(trx);
 
+async function exigirEnvioNuevo(
+  db: Db | Trx,
+  envio: { documentoId: string; enviadoEn: Date; canal: string; destinatario: string },
+) {
+  const repetido = await db
+    .selectFrom("sucesos.envios_a_la_cnrt")
+    .select("id")
+    .where("documento_id", "=", envio.documentoId)
+    .where("enviado_en", "=", envio.enviadoEn)
+    .where("canal", "=", envio.canal)
+    .where("destinatario", "=", envio.destinatario)
+    .executeTakeFirst();
+  if (repetido) {
+    throw conflicto(
+      "envio-ya-registrado",
+      "Ese envío ya está registrado",
+      "El mismo documento, a la misma hora, por el mismo canal y al mismo destinatario",
+    );
+  }
+}
+
 async function exigirCupo(db: Db | Trx, documentoId: string) {
   const { cantidad } = await db
     .selectFrom("sucesos.envios_a_la_cnrt")
@@ -707,7 +728,10 @@ export async function registrarEnvioALaCnrt(
     { ...entrada, enviadoEn },
     { emitidoEn: new Date(documento.emitido_en), ahora },
   );
+  const envio = { documentoId, enviadoEn, canal: valido.canal, destinatario: valido.destinatario };
+  // Antes de subir el archivo, que queda en un almacén que no se puede vaciar; dentro de la transacción, por si entran dos.
   await exigirCupo(deps.db, documentoId);
+  await exigirEnvioNuevo(deps.db, envio);
 
   const id = nuevoId("env");
   let archivo: { clave: string; version: string; huella: string; tipo: string } | null = null;
@@ -721,21 +745,7 @@ export async function registrarEnvioALaCnrt(
   return enTransaccion(deps.db, async (trx) => {
     await bloquearPeriodo(trx, documento);
     await exigirCupo(trx, documentoId);
-    const repetido = await trx
-      .selectFrom("sucesos.envios_a_la_cnrt")
-      .select("id")
-      .where("documento_id", "=", documentoId)
-      .where("enviado_en", "=", enviadoEn)
-      .where("canal", "=", valido.canal)
-      .where("destinatario", "=", valido.destinatario)
-      .executeTakeFirst();
-    if (repetido) {
-      throw conflicto(
-        "envio-ya-registrado",
-        "Ese envío ya está registrado",
-        "El mismo documento, a la misma hora, por el mismo canal y al mismo destinatario",
-      );
-    }
+    await exigirEnvioNuevo(trx, envio);
     await trx
       .insertInto("sucesos.envios_a_la_cnrt")
       .values({

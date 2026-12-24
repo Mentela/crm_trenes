@@ -370,6 +370,16 @@ describe("línea y tope de la emisión", () => {
       where empresa_id = 'emp-doc-cupo-carrera'`.execute(entorno.db);
     expect(rows[0]?.n).toBe(DOCUMENTOS_MAXIMOS_POR_PERIODO);
   });
+
+  it("REQ-SUC-018: repetir un envío ya registrado responde 409 sin subir otro archivo, que no se podría borrar", async () => {
+    const usuario = concesionarioDe("emp-doc-repetido");
+    const parte = await emitir(usuario, PARTE);
+    const subidos = await subidas(async () => {
+      await ok(enviar(usuario, parte, { archivo: acuse() }), 201);
+      await rechaza(enviar(usuario, parte, { archivo: acuse() }), 409, "envio-ya-registrado");
+    });
+    expect(subidos).toBe(1);
+  });
 });
 
 describe("emisión del registro semestral", () => {

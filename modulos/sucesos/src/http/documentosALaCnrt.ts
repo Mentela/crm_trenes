@@ -77,7 +77,7 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "Con todos los sucesos del período cargados hasta el corte, sin topes. Guarda los datos y el PDF con su huella: " +
           "pedirlo otra vez con el mismo corte devuelve el ya emitido (200, `nuevo: false`) aunque los sucesos hayan " +
           "cambiado; una corrección se emite con otro corte, hasta el tope de documentos del período (409). Emitir no lo envía. `textosReservados` dice qué causas o " +
-          "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un " +
+          "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un legajo de uno o dos dígitos sin la palabra «legajo», un " +
           "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo.",
         tags: TAGS,
         body: pedidoDeDocumento,

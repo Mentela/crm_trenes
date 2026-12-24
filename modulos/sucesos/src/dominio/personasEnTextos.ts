@@ -2,7 +2,8 @@
 // IV.3.1.4): las causas y las medidas del registro semestral. A diferencia de una comunicación, que redacta alguien a quien
 // se le puede pedir que la corrija, acá la búsqueda es el único filtro automático antes de un documento inalterable: ante la
 // duda reserva, y quien emite recibe el aviso. No reconoce un error de tipeo, un apodo, un apellido solo de dos letras o
-// de la lista `NO_IDENTIFICAN` ni a quien no está cargado en el suceso.
+// de la lista `NO_IDENTIFICAN`, un legajo de uno o dos dígitos sin la palabra «legajo» ni a quien no está cargado en el
+// suceso.
 
 import { contieneDatosReservadosEnLaComunicacion } from "./comunicaciones.ts";
 import type { DatosDePersona } from "./personas.ts";
@@ -52,7 +53,28 @@ function tieneCodigo(normal: string, codigo: string): boolean {
   const junto = [...codigo.replace(/[^\p{L}\p{N}]/gu, "")];
   if (junto.length < 3 || !/\d/.test(codigo)) return false;
   if (junto.every((c) => /\d/.test(c))) return tieneNumero(normal, junto.join(""));
-  return new RegExp(`(?<![\\p{L}\\p{N}])${junto.join("[^\\p{L}\\p{N}\\s]*")}(?![\\p{L}\\p{N}])`, "u").test(normal);
+  // Con letras que no son una palabra («L 123») también vale un espacio; «a 123» no nombra al «A-123».
+  const entre = /[aeiouy]/.test(codigo) ? "[^\\p{L}\\p{N}\\s]*" : "[^\\p{L}\\p{N}]*";
+  return new RegExp(`(?<![\\p{L}\\p{N}])${junto.join(entre)}(?![\\p{L}\\p{N}])`, "u").test(normal);
+}
+
+/**
+ * Un legajo de menos de cuatro dígitos es también una cantidad cualquiera: se reconoce solo detrás de la palabra
+ * «legajo», con su «n.º», sus letras o ceros delante, o dentro de una lista («legajos 12, 7 y 45»).
+ */
+function tieneLegajoCorto(normal: string, legajo: string): boolean {
+  const letras = "(?:\\p{L}{1,3}[^\\p{L}\\p{N}]*)?";
+  const anteriores = `(?:${letras}\\d+(?:\\s*[,;/]\\s*|\\s+[yeo]\\s+))*`;
+  return (legajo.match(/\d+/g) ?? [])
+    .map((n) => n.replace(/^0+(?=\d)/, ""))
+    .filter((n) => n.length < 4)
+    .some((n) =>
+      new RegExp(
+        `(?<!\\p{L})(?:legajos?|legs?)(?!\\p{L})[^\\p{L}\\p{N}]*(?:(?:n|nº|no|nro|num|numero)(?!\\p{L})[^\\p{L}\\p{N}]*º?[^\\p{L}\\p{N}]*)?` +
+          `${anteriores}${letras}0*${n}(?!\\d|[.,]\\d)`,
+        "u",
+      ).test(normal),
+    );
 }
 
 /** De un CUIL (once dígitos), el documento; de un teléfono con característica, el final, que es como se lo escribe. */
@@ -76,7 +98,7 @@ function tieneDomicilio(normal: string, domicilio: string): boolean {
     const esNumero = /^\d/.test(parte);
     if (!esNumero && palabrasQueIdentifican(parte).length === 0) continue;
     partes.push(parte);
-    if (esNumero && parte.length >= 2 && partes.length >= 2) break;
+    if (esNumero && partes.length >= 2) break;
   }
   if (partes.length < 2) return false;
   return partes.every((p) => (/^\d/.test(p) ? tieneNumero(normal, p) : tienePalabra(normal, p)));
@@ -115,6 +137,7 @@ export function nombraAUnaPersona(
       ) ||
       palabrasQueIdentifican(nombre).some((palabra) => tienePalabra(normal, palabra)) ||
       [...partesDelDocumento(documento), legajo, ...partesDelContacto(contacto)].some((c) => tieneCodigo(normal, c)) ||
+      tieneLegajoCorto(normal, legajo) ||
       (contacto.match(/[^\s/;,()<>]+@[^\s/;,()<>]+/g) ?? []).some((correo) => normal.includes(correo)) ||
       tieneDomicilio(normal, domicilio)
     );
