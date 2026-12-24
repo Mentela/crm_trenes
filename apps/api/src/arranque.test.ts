@@ -455,9 +455,9 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
   });
 
   /** Base al día (como en producción) con los sistemas conectados cargados por la API, con el concesionario. */
-  async function baseConSistemas(sistemas: object[]) {
+  async function baseConSistemas(sistemas: object[], entorno: "produccion" | "pruebas" = "produccion") {
     base = await crearBaseDePrueba();
-    await marcarBase(base);
+    await marcarBase(base, entorno);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const { verificar, emisor } = await identidadDePrueba();
     const app = crearApp({
@@ -695,7 +695,7 @@ describe("control del STC en el arranque (REQ-STC-002, ADR 0019)", () => {
   }, 60_000);
 
   it("REQ-STC-002: en desarrollo no se controla el STC: arranca aunque una línea tenga el simulador", async () => {
-    const { verificar } = await baseConSistemas([simulador("belgrano")]);
+    const { verificar } = await baseConSistemas([simulador("belgrano")], "pruebas");
 
     api = await iniciarApi({
       configuracion: configuracionDePrueba(base?.urlApp ?? "", { DATABASE_URL_MIGRACION: base?.urlMigrador }),
