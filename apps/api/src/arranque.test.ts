@@ -851,11 +851,11 @@ describe("proceso de la API y la marca de producción", () => {
   it("REQ-PLA-003: en producción, sobre una base con datos de prueba, que crm_app no puede leer, manda a revisar DATABASE_URL y no a crear la marca", async () => {
     base = await crearBaseDePrueba();
     await marcarBase(base, "pruebas");
-    // La marca que crea apps/datos-de-prueba no le da ningún permiso a crm_app.
+    // Así quedó una base cargada antes de T1-402: la marca no le daba ningún permiso a crm_app.
     await base.pool.query(`revoke all on table datos_de_prueba.marca from ${ROLES.app}`);
     await base.pool.query(`revoke all on schema datos_de_prueba from ${ROLES.app}`);
     const mensaje = await noArranca(base.urlApp);
-    expect(mensaje).toContain("Así queda una base con datos de prueba: revisá primero DATABASE_URL");
+    expect(mensaje).toContain("Puede ser una base con datos de prueba: revisá primero DATABASE_URL");
     expect(mensaje).toContain("Si dice pruebas, no cambies la marca ni le des permisos: usá otra base");
     expect(mensaje).not.toContain("La crea el administrador");
   }, 60_000);
@@ -934,19 +934,87 @@ describe("proceso de la API y la marca de producción", () => {
     }
   }, 60_000);
 
-  it("REQ-PLA-003: fuera de producción, una base de pruebas arranca sin avisar aunque crm_app no pueda leer la marca", async () => {
-    base = await crearBaseDePrueba();
-    await marcarBase(base, "pruebas");
-    await base.pool.query(`revoke usage on schema datos_de_prueba from ${ROLES.app}`);
+  /** Como la deja la carga de datos de prueba: la marca es del migrador, y crm_app la puede leer (T1-402). */
+  async function basePruebasCargada() {
+    const nueva = await crearBaseDePrueba();
+    base = nueva;
+    await marcarBase(nueva, "pruebas");
+    await nueva.pool.query(`alter schema datos_de_prueba owner to ${ROLES.migrador}`);
+    await nueva.pool.query(`alter table datos_de_prueba.marca owner to ${ROLES.migrador}`);
+    return nueva;
+  }
+
+  /** Arranca fuera de producción con la credencial del migrador a mano: si nada la frena, migra. */
+  async function iniciarFueraDeProduccion(enUso: BaseDePrueba, nodeEnv?: string) {
     const { verificar } = await identidadDePrueba();
     const { log, lineas } = logCapturado();
-    api = await iniciarApi({
-      configuracion: configuracionDePrueba(base.urlApp, { DATABASE_URL_MIGRACION: base.urlMigrador }),
-      log,
-      verificar,
+    const configuracion = configuracionDePrueba(enUso.urlApp, {
+      NODE_ENV: nodeEnv,
+      DATABASE_URL_MIGRACION: enUso.urlMigrador,
     });
-    expect((await fetch(`${api.url}/salud`)).status).toBe(200);
+    api = await iniciarApi({ configuracion, log, verificar });
+    return { url: api.url, lineas };
+  }
+
+  it("REQ-PLA-003: fuera de producción, una base con datos de prueba, con la marca legible, migra y arranca sin avisar", async () => {
+    const { url, lineas } = await iniciarFueraDeProduccion(await basePruebasCargada());
+    expect((await fetch(`${url}/salud`)).status).toBe(200);
+    expect(await esquemaYDueño((base as BaseDePrueba).pool, "plataforma")).toBe(ROLES.migrador);
     expect(lineas.filter((l) => /marca/i.test(l.msg))).toEqual([]);
+  }, 60_000);
+
+  it("REQ-PLA-003: fuera de producción, sin la marca, migra y arranca sin avisar", async () => {
+    base = await crearBaseDePrueba();
+    const { url, lineas } = await iniciarFueraDeProduccion(base);
+    expect((await fetch(`${url}/salud`)).status).toBe(200);
+    expect(await esquemaYDueño(base.pool, "plataforma")).toBe(ROLES.migrador);
+    expect(lineas.filter((l) => /marca/i.test(l.msg))).toEqual([]);
+  }, 60_000);
+
+  const SIN_USAGE = `revoke usage on schema datos_de_prueba from ${ROLES.app}`;
+  const SIN_SELECT = `revoke select on table datos_de_prueba.marca from ${ROLES.app}`;
+  it.each([
+    ["produccion", "USAGE del esquema", undefined, SIN_USAGE],
+    ["produccion", "SELECT de la tabla", "Production", SIN_SELECT],
+    ["pruebas", "USAGE del esquema", undefined, SIN_USAGE],
+    ["pruebas", "SELECT de la tabla", "development", SIN_SELECT],
+  ] as const)(
+    "REQ-PLA-003: fuera de producción, con la marca entorno=%s y crm_app sin %s (NODE_ENV %s), no arranca ni migra y dice cómo dar los permisos",
+    async (entorno, _, nodeEnv, revocar) => {
+      base = await crearBaseDePrueba();
+      await marcarBase(base, entorno);
+      await base.pool.query(revocar);
+      const error = await iniciarFueraDeProduccion(base, nodeEnv).then(
+        () => undefined,
+        (e: unknown) => e as Error,
+      );
+      expect(error?.name).toBe("MarcaIlegibleFueraDeProduccion");
+      const mensaje = error?.message ?? "";
+      expect(mensaje).toContain("crm_app no tiene permiso para leer la marca datos_de_prueba.marca");
+      expect(mensaje).toContain("USAGE del esquema datos_de_prueba y SELECT de la tabla");
+      expect(mensaje).toContain("repetí la carga con la misma semilla");
+      expect(mensaje).toContain("Si la marca es de otro dueño, los da él");
+      expect(mensaje).toContain("NODE_ENV=production");
+      expect(await esquemaYDueño(base.pool, "plataforma")).toBeUndefined();
+      expect(await esquemaYDueño(base.pool, "auditoria")).toBeUndefined();
+    },
+    60_000,
+  );
+
+  it("REQ-PLA-003: fuera de producción, los permisos que nombra el error alcanzan para arrancar una base cargada antes", async () => {
+    const cargada = await basePruebasCargada();
+    await cargada.pool.query(SIN_USAGE);
+    await cargada.pool.query(SIN_SELECT);
+    const mensaje = await iniciarFueraDeProduccion(cargada).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    const permisos = [...mensaje.matchAll(/`(grant [^`]+)`/g)].map((m) => m[1] as string);
+    expect(permisos).toHaveLength(2);
+    // Los da el dueño de la marca, sin ser superusuario.
+    await cargada.pool.query(`begin; set local role ${ROLES.migrador}; ${permisos.join("; ")}; commit`);
+    const { url } = await iniciarFueraDeProduccion(cargada);
+    expect((await fetch(`${url}/salud`)).status).toBe(200);
   }, 60_000);
 });
 
