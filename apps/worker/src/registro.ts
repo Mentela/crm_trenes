@@ -15,13 +15,14 @@ import {
 } from "@crm/bienes/worker";
 import type { Suscriptor } from "@crm/eventos";
 import { suscriptores as suscriptoresDeExportacion, tareas as tareasDeExportacion } from "@crm/exportacion/worker";
+import type { Reloj } from "@crm/nucleo";
 import { suscriptores as suscriptoresDePeaje, tareas as tareasDePeaje } from "@crm/peaje/worker";
 import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
 import {
   suscriptores as suscriptoresDeRedFerroviaria,
   tareas as tareasDeRedFerroviaria,
 } from "@crm/red-ferroviaria/worker";
-import { suscriptores as suscriptoresDeStc, tareas as tareasDeStc } from "@crm/stc/worker";
+import { crearTareasDeStc, suscriptores as suscriptoresDeStc } from "@crm/stc/worker";
 import {
   type ConfiguracionDeTareas as ConfiguracionDeTareasDeSucesos,
   crearTareaDeMedidasVencidas,
@@ -32,7 +33,7 @@ import {
   suscriptores as suscriptoresDeSucesos,
   tareas as tareasDeSucesos,
 } from "@crm/sucesos/worker";
-import { suscriptores as suscriptoresDeTrafico, tareas as tareasDeTrafico } from "@crm/trafico/worker";
+import { crearTareasDeTrafico, suscriptores as suscriptoresDeTrafico } from "@crm/trafico/worker";
 import type { ConcesionDelWorker } from "./configuracionDeLosModulos.ts";
 import {
   crearTrabajoDeExportacionCompleta,
@@ -44,6 +45,10 @@ import type { TrabajoADemanda } from "./trabajos.ts";
 /** Lo que el punto de composición pone a disposición de las fábricas. */
 export type Puertos = {
   concesion: ConcesionDelWorker;
+  /** `AAAA-MM-DD`: el día de la toma de posesión en la Argentina, para los módulos que cuentan en fechas civiles. */
+  diaDeLaTomaDePosesion: string;
+  /** La hora con la que corren las tareas de STC y de tráfico; las de los demás módulos leen el reloj del sistema. */
+  reloj: Reloj;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
   /**
@@ -134,13 +139,33 @@ export const modulos: readonly ModuloDelWorker[] = [
     trabajos: ({ exportacion }) => (exportacion ? [crearTrabajoDeExportacionCompleta(exportacion)] : []),
   },
   // REQ-STC-002 (los 90 y 30 días son un umbral propio): avisa antes de que venza la licencia o el contrato del sistema
-  // conectado. Contrato 7.7.2: licencias vigentes (T1-85).
-  { nombre: "stc", suscriptores: () => suscriptoresDeStc, tareas: () => tareasDeStc },
+  // conectado y, vencido, cada día hábil. Con los datos de la concesión, también la línea que llega a la TdP sin un
+  // sistema que pueda operar (umbral propio de 30 y 7 días). Contrato 7.7.2: licencias vigentes; 5.2.1 inc. 7: el
+  // sistema de cada línea se decide en la transición (T1-85, T1-389).
+  {
+    nombre: "stc",
+    suscriptores: () => suscriptoresDeStc,
+    tareas: (puertos) => crearTareasDeStc(concesionDeLosAvisos(puertos)),
+  },
   // REQ-TRA-002 (los 30 y 7 días son un umbral propio): avisa antes del día 120 y de la TdP si falta la comunicación a
-  // la AC. Contrato 5.2.2 inc. 2: comunicarla; PBCG 3.2.11: transición de hasta 120 días. Las
-  // fechas de la transición son de cada decisión, no de la configuración de la concesión (T1-85).
-  { nombre: "trafico", suscriptores: () => suscriptoresDeTrafico, tareas: () => tareasDeTrafico },
+  // la AC. Contrato 5.2.2 inc. 2: comunicarla; PBCG 3.2.11: transición de hasta 120 días. Cada
+  // línea de la concesión avisa aunque no haya cargado su decisión, con las fechas de la configuración (T1-389); las
+  // decisiones de otra empresa siguen con las suyas.
+  {
+    nombre: "trafico",
+    suscriptores: () => suscriptoresDeTrafico,
+    tareas: (puertos) => crearTareasDeTrafico(concesionDeLosAvisos(puertos)),
+  },
 ];
+
+/**
+ * Lo que reciben las fábricas de STC y de tráfico: lo mismo las dos, para que los avisos de una línea cuenten desde las
+ * mismas fechas. Tampoco se les pasa un calendario: las dos usan los días hábiles administrativos de `@crm/plazos`.
+ */
+function concesionDeLosAvisos({ concesion, diaDeLaTomaDePosesion, reloj }: Puertos) {
+  const { empresa, lineas, firmaDelContrato } = concesion;
+  return { empresa, lineas, firmaDelContrato, tomaDePosesion: diaDeLaTomaDePosesion, reloj };
+}
 
 /** La configuración de la concesión que reciben todas las fábricas de tareas de sucesos: la misma para cada una. */
 function configuracionDeTareasDeSucesos(concesion: ConcesionDelWorker): ConfiguracionDeTareasDeSucesos {
