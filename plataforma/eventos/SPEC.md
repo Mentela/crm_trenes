@@ -30,3 +30,19 @@ En producción el esquema siempre lo instala el migrador, así que esta recupera
 Actualizar pg-boss: subir la versión en `package.json`, generar el SQL con `pnpm --filter @crm/eventos exec pg-boss plans migrate`, quitarle el `BEGIN` y el `COMMIT` y sumarlo en una migración nueva con el chequeo de la versión de partida y los grants de lo que agregue (y sus listas en `permisosDelWorker.test.ts`). No se usan colas con `partition` ni `persistQueueStats`: crean tablas en tiempo de ejecución y `crm_worker` no tiene CREATE.
 
 El rol `crm_worker` lo crea quien administra la base (en las pruebas, `@crm/db/pruebas`): sin él, `0003-worker-despacha.sql` falla y lo dice.
+
+## Una base de pruebas no entrega webhooks
+
+Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y comunicaciones que no existieron. Antes de cada envío, `entregar` lee la marca `datos_de_prueba.marca` (`src/marca.ts`, T1-408; REQ-PLA-003). Los suscriptores internos no cambian: reciben los eventos siempre.
+
+| Marca | Qué pasa con el envío |
+| --- | --- |
+| No está | Se envía. Producción siempre tiene la suya (T1-385) |
+| Una fila, `produccion` | Se envía |
+| `pruebas` | No se envía |
+| Existe y no se puede leer, está vacía, tiene más de una fila u otro valor | No se envía, y se avisa por `alFallar` una vez por motivo |
+| La base no contesta o agota el tiempo al leerla | No se envía. Cuenta como un intento con falla transitoria: se reintenta y, al agotar los intentos, queda `fallida` con ese motivo |
+
+- **Lo que no se envió** queda en `eventos.entregas` con `estado = 'no_realizada'` y el motivo en `ultimo_error`. Es final: no se reintenta y no sale aunque la marca cambie después. Volver a enviarlo no tiene herramienta.
+- **Se lee en cada envío**, no al arrancar: alcanza a las suscripciones que ya existían, a las entregas y reintentos ya encolados y a una marca puesta con el worker andando. Un pedido que ya había salido cuando aparece la marca no se puede frenar.
+- **Un cambio que habilita no alcanza.** Si el proceso leyó `pruebas`, no envía más hasta reiniciarlo, aunque la marca se borre o pase a `produccion`. Si leyó una marca dudosa, vuelve a enviar solo cuando lee `produccion`. Es memoria de cada proceso: después de reiniciar, una base sin la marca vuelve a enviar.

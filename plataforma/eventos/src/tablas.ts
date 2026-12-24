@@ -41,4 +41,5 @@ export type TablasDeEventos = {
   };
 };
 
-export type EstadoDeEntrega = "pendiente" | "entregada" | "fallida";
+/** `no_realizada`: no se envió porque la base es de pruebas o su marca es dudosa (marca.ts). Es final. */
+export type EstadoDeEntrega = "pendiente" | "entregada" | "fallida" | "no_realizada";

@@ -7,6 +7,7 @@
 //  3. `entregar()` manda el webhook firmado fuera de toda transacción; ante 5xx, 408, 429 o error de red pide
 //     reintento y pg-boss lo reprograma con backoff exponencial. Solo a https y a direcciones públicas: el host
 //     se resuelve en cada envío y la conexión va a la dirección verificada (SSRF y rebinding de DNS).
+//     Sobre una base de pruebas, o si no se sabe, no manda nada y la entrega queda `no_realizada` (marca.ts).
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -18,6 +19,7 @@ import { opcionDeDesarrollo } from "./desarrollo.ts";
 import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
 import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
+import { crearControlDeEnvio, MarcaSinRespuesta } from "./marca.ts";
 import { quitarReservados } from "./reservados.ts";
 import type { EstadoDeEntrega, TablasDeEventos } from "./tablas.ts";
 import type { Evento } from "./tipos.ts";
@@ -65,7 +67,7 @@ export type OpcionesDeDespachador<Esquema = TablasDeEventos> = {
   tiempoLimiteMs?: number;
   /** Eventos por pasada del despacho. Por defecto, 100. */
   lote?: number;
-  /** Errores del barrido periódico (el worker los manda al log). */
+  /** Errores del barrido periódico y avisos de una marca de la base dudosa (el worker los manda al log). */
   alFallar?: (error: unknown) => void;
 };
 
@@ -129,6 +131,14 @@ class DestinoNoPermitido extends Error {
   }
 }
 
+/** La base es de pruebas o su marca es dudosa: la entrega no se realiza ni se reintenta. */
+class EnvioFrenado extends Error {
+  constructor(motivo: string) {
+    super(`No se envió: ${motivo}`);
+    this.name = "EnvioFrenado";
+  }
+}
+
 const RED_NO_PERMITIDA = "el receptor resuelve a una dirección privada o reservada";
 
 /**
@@ -167,7 +177,7 @@ function lookupVerificado(resolver: Resolver, permitirRedPrivada: boolean): Look
 
 /** Motivo para `ultimo_error`, sin direcciones ni detalles de la red interna (solo el código del error). */
 function motivoDeFalla(falla: unknown): string {
-  if (falla instanceof DestinoNoPermitido) return falla.message;
+  if (falla instanceof DestinoNoPermitido || falla instanceof MarcaSinRespuesta) return falla.message;
   if (falla instanceof Error && (falla.name === "TimeoutError" || falla.name === "AbortError")) {
     return "Tiempo agotado";
   }
@@ -221,6 +231,9 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   const tiempoLimiteMs = opciones.tiempoLimiteMs ?? 10_000;
   const lote = opciones.lote ?? 100;
   const alFallar = opciones.alFallar ?? ((error: unknown) => console.error("Despachador de eventos:", error));
+  const motivoParaNoEnviar = crearControlDeEnvio(db, (motivo) =>
+    alFallar(new Error(`Los webhooks no se envían: ${motivo}. Las entregas quedan no realizadas y no se reintentan`)),
+  );
   // Cada trabajo lleva su política de reintentos: no depende de cómo se haya creado la cola.
   const reintentos: Pick<JobInsert, "retryLimit" | "retryDelay" | "retryBackoff" | "retryDelayMax"> = {
     retryLimit: maxIntentos,
@@ -318,6 +331,21 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     });
   }
 
+  /** La entrega que no se intenta: estado final con su motivo, sin contar un intento. */
+  async function noRealizar(
+    id: string,
+    { intentos, ultimo_codigo }: { intentos: number; ultimo_codigo: number | null },
+    motivo: string,
+  ): Promise<ResultadoDeEntrega> {
+    await db
+      .updateTable("eventos.entregas")
+      .set({ estado: "no_realizada", ultimo_error: motivo, actualizada_en: sql<Date>`now()` })
+      .where("id", "=", id)
+      .where("estado", "=", "pendiente")
+      .execute();
+    return { estado: "no_realizada", intentos, codigo: ultimo_codigo, reintentar: false };
+  }
+
   async function entregar(entregaId: string): Promise<ResultadoDeEntrega> {
     const fila = await db
       .selectFrom("eventos.entregas as e")
@@ -357,6 +385,10 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     let error: string | null = null;
     let bloqueado = false;
     try {
+      // Acá y no al despachar: pasan por acá también las entregas y los reintentos que ya estaban encolados. Si la
+      // base no contesta, cuenta como un intento con falla transitoria.
+      const motivo = await motivoParaNoEnviar();
+      if (motivo) throw new EnvioFrenado(motivo);
       const url = new URL(fila.url);
       if (url.protocol !== "https:" && !(permitirHttp && url.protocol === "http:")) {
         throw new DestinoNoPermitido("la URL del receptor no es https");
@@ -384,6 +416,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       );
       if (codigo < 200 || codigo >= 300) error = `HTTP ${codigo}`;
     } catch (falla) {
+      if (falla instanceof EnvioFrenado) return noRealizar(entregaId, fila, falla.message);
       bloqueado = falla instanceof DestinoNoPermitido;
       error = motivoDeFalla(falla);
     }
