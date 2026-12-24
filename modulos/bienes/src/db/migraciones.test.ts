@@ -971,6 +971,44 @@ describe("el cierre manual de fotos perdidas (T1-398)", () => {
     await expect(item(5, 983, "otra")).rejects.toMatchObject({ code: "23503" });
   });
 
+  it("REQ-BIE-005: un pedido abierto lo retira solo quien pidió, con motivo y una vez, y su foto queda libre (T1-417)", async () => {
+    await foto(984);
+    await pedido(6);
+    await item(6, 984);
+    const retirar = (por: string | null, motivo: string | null, en: string | null = "now") =>
+      base.poolApp.query(
+        `update ${PEDIDOS} set estado = 'retirado', retirado_por = $2, retirado_en = $4::timestamptz,
+           motivo_del_retiro = $3
+          where id = $1`,
+        [cdf(6), por, motivo, en],
+      );
+    await expect(retirar("usuario:beto", "Era de otro")).rejects.toMatchObject({ constraint: "retira_quien_pidio" });
+    await expect(retirar(null, "x")).rejects.toMatchObject({ constraint: "retiro_completo" });
+    await expect(retirar("usuario:ana", null)).rejects.toMatchObject({ constraint: "retiro_completo" });
+    await expect(retirar("usuario:ana", "x", null)).rejects.toMatchObject({ constraint: "retiro_completo" });
+    for (const motivo of ["", "  ", "\n\t", "x".repeat(1001)]) {
+      await expect(retirar("usuario:ana", motivo)).rejects.toMatchObject({ code: "23514" });
+    }
+    // Un pedido retirado no lleva una respuesta, ni uno respondido un retiro.
+    await expect(responder(6, "retirado", "usuario:beto")).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      base.poolApp.query(
+        `update ${PEDIDOS} set estado = 'rechazado', respondido_por = 'usuario:beto', respondido_en = now(),
+           motivo_del_rechazo = 'No', retirado_por = 'usuario:ana', retirado_en = now(), motivo_del_retiro = 'x'
+          where id = $1`,
+        [cdf(6)],
+      ),
+    ).rejects.toMatchObject({ constraint: "retiro_completo" });
+
+    await retirar("usuario:ana", "Apareció la copia");
+    const { rows } = await base.pool.query("select estado from bienes.fotos_de_observacion where id = $1", [fob(984)]);
+    expect(rows).toEqual([{ estado: "pendiente" }]);
+    await expect(retirar("usuario:ana", "Otra vez")).rejects.toMatchObject({ code: "42501" });
+    await expect(responder(6, "rechazado", "usuario:beto", "No")).rejects.toMatchObject({ code: "42501" });
+    await pedido(7);
+    await item(7, 984);
+  });
+
   it("REQ-BIE-005: el pedido y sus fotos no se borran, y las fotos del pedido no cambian", async () => {
     for (const tabla of [PEDIDOS, ITEMS]) {
       await expect(base.pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });

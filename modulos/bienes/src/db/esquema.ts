@@ -336,7 +336,7 @@ export type TablasDeBienes = {
     actor: Fija<string>;
     rechazado_en: Fija<Date | string>;
   };
-  /** T1-398: el pedido de cerrar a mano fotos perdidas. Su único cambio es la respuesta de otra persona, una vez. */
+  /** T1-398: el pedido de cerrar a mano fotos perdidas. Su único cambio, una vez, es la respuesta de otra persona o el retiro. */
   "bienes.pedidos_de_cierre_de_fotos": {
     id: Fija<string>;
     empresa_id: Fija<string>;
@@ -349,6 +349,10 @@ export type TablasDeBienes = {
     respondido_por: ColumnType<string | null, never, string>;
     respondido_en: ColumnType<Date | string | null, never, Date | string>;
     motivo_del_rechazo: ColumnType<string | null, never, string>;
+    /** T1-417: lo retira quien lo pidió, con su motivo. */
+    retirado_por: ColumnType<string | null, never, string>;
+    retirado_en: ColumnType<Date | string | null, never, Date | string>;
+    motivo_del_retiro: ColumnType<string | null, never, string>;
   };
   /** T1-398: cada foto de un pedido de cierre, con lo que respondió el almacén al pedir. No cambia. */
   "bienes.fotos_de_pedido_de_cierre": {

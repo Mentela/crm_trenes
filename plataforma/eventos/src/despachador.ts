@@ -7,6 +7,9 @@
 //  3. `entregar()` manda el webhook firmado fuera de toda transacción; ante 5xx, 408, 429 o error de red pide
 //     reintento y pg-boss lo reprograma con backoff exponencial. Solo a https y a direcciones públicas: el host
 //     se resuelve en cada envío y la conexión va a la dirección verificada (SSRF y rebinding de DNS).
+//     Sobre una base de pruebas no manda nada y la entrega queda `no_realizada`; si no se sabe de qué base es, queda
+//     `retenida` (marca.ts).
+//  4. `reencolarRetenidas()` vuelve a encolar las retenidas cuando la marca dice `produccion`.
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -18,6 +21,7 @@ import { opcionDeDesarrollo } from "./desarrollo.ts";
 import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
 import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
+import { crearControlDeEnvio, MarcaSinRespuesta } from "./marca.ts";
 import { quitarReservados } from "./reservados.ts";
 import type { EstadoDeEntrega, TablasDeEventos } from "./tablas.ts";
 import type { Evento } from "./tipos.ts";
@@ -26,7 +30,8 @@ export const COLA_INTERNA = "eventos-internos";
 export const COLA_WEBHOOKS = "eventos-webhooks";
 
 export type TrabajoInterno = { suscriptor: string; eventoId: string };
-export type TrabajoDeWebhook = { entregaId: string };
+/** `intentosPrevios`: solo al reencolar una retenida, los intentos que ya tenía y no cuentan para agotarla. */
+export type TrabajoDeWebhook = { entregaId: string; intentosPrevios?: number };
 
 /**
  * Handler de otro módulo. `manejar` recibe la transacción donde se marca la recepción: lo que escriba ahí se
@@ -63,9 +68,9 @@ export type OpcionesDeDespachador<Esquema = TablasDeEventos> = {
   esperaMaximaSegundos?: number;
   /** Tiempo máximo de una entrega HTTP. Por defecto, 10 s. */
   tiempoLimiteMs?: number;
-  /** Eventos por pasada del despacho. Por defecto, 100. */
+  /** Eventos por pasada del despacho y entregas por pasada del reencolado. Por defecto, 100. */
   lote?: number;
-  /** Errores del barrido periódico (el worker los manda al log). */
+  /** Errores del barrido periódico y avisos de una marca de la base dudosa (el worker los manda al log). */
   alFallar?: (error: unknown) => void;
 };
 
@@ -73,14 +78,16 @@ export type ResultadoDeEntrega = {
   estado: EstadoDeEntrega;
   intentos: number;
   codigo: number | null;
-  /** true si la entrega sigue pendiente y hay que volver a intentarla. */
+  /** true si la entrega sigue sin terminar y hay que volver a intentarla. */
   reintentar: boolean;
 };
 
 export type Despachador = {
   despacharOutbox(): Promise<number>;
   procesarInterno(trabajo: TrabajoInterno): Promise<boolean>;
-  entregar(entregaId: string): Promise<ResultadoDeEntrega>;
+  entregar(entregaId: string, intentosPrevios?: number): Promise<ResultadoDeEntrega>;
+  /** Un lote de retenidas vuelve a la cola si la marca dice `produccion`; devuelve cuántas. */
+  reencolarRetenidas(): Promise<number>;
   iniciar(opciones?: { cadaMs?: number; sondeoSegundos?: number }): Promise<void>;
   detener(): Promise<void>;
 };
@@ -129,6 +136,16 @@ class DestinoNoPermitido extends Error {
   }
 }
 
+/** La marca de la base no deja enviar: la entrega queda en `estado` y no se reintenta. */
+class EnvioFrenado extends Error {
+  readonly estado: "retenida" | "no_realizada";
+  constructor(estado: "retenida" | "no_realizada", motivo: string) {
+    super(motivo);
+    this.name = "EnvioFrenado";
+    this.estado = estado;
+  }
+}
+
 const RED_NO_PERMITIDA = "el receptor resuelve a una dirección privada o reservada";
 
 /**
@@ -167,7 +184,7 @@ function lookupVerificado(resolver: Resolver, permitirRedPrivada: boolean): Look
 
 /** Motivo para `ultimo_error`, sin direcciones ni detalles de la red interna (solo el código del error). */
 function motivoDeFalla(falla: unknown): string {
-  if (falla instanceof DestinoNoPermitido) return falla.message;
+  if (falla instanceof DestinoNoPermitido || falla instanceof MarcaSinRespuesta) return falla.message;
   if (falla instanceof Error && (falla.name === "TimeoutError" || falla.name === "AbortError")) {
     return "Tiempo agotado";
   }
@@ -221,6 +238,13 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   const tiempoLimiteMs = opciones.tiempoLimiteMs ?? 10_000;
   const lote = opciones.lote ?? 100;
   const alFallar = opciones.alFallar ?? ((error: unknown) => console.error("Despachador de eventos:", error));
+  const decidirEnvio = crearControlDeEnvio(db, ({ accion, motivo }) => {
+    const destino =
+      accion === "retener"
+        ? "Las entregas quedan retenidas y salen cuando la marca vuelva a decir produccion"
+        : "Las entregas quedan no realizadas y no salen después; este proceso no envía más hasta reiniciarlo";
+    alFallar(new Error(`Los webhooks no se envían: ${motivo}. ${destino}`));
+  });
   // Cada trabajo lleva su política de reintentos: no depende de cómo se haya creado la cola.
   const reintentos: Pick<JobInsert, "retryLimit" | "retryDelay" | "retryBackoff" | "retryDelayMax"> = {
     retryLimit: maxIntentos,
@@ -318,7 +342,68 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     });
   }
 
-  async function entregar(entregaId: string): Promise<ResultadoDeEntrega> {
+  const frenada = (estado: "retenida" | "no_realizada", motivo: string) => ({
+    estado,
+    ultimo_error: `No se envió: ${motivo}`,
+    actualizada_en: sql<Date>`now()`,
+  });
+
+  async function reencolarRetenidas(): Promise<number> {
+    // Sin retenidas, que es lo normal, no se lee la marca.
+    const alguna = await db
+      .selectFrom("eventos.entregas")
+      .select("id")
+      .where("estado", "=", "retenida")
+      .limit(1)
+      .executeTakeFirst();
+    if (!alguna) return 0;
+    const decision = await decidirEnvio(true);
+    if (decision.accion === "descartar") {
+      await db
+        .updateTable("eventos.entregas")
+        .set(frenada("no_realizada", decision.motivo))
+        .where("estado", "=", "retenida")
+        .execute();
+    }
+    if (decision.accion !== "enviar") return 0;
+
+    await asegurarColas();
+    // El estado y el trabajo se confirman juntos: si el proceso se corta, la entrega sigue retenida.
+    return enTransaccion(db, async (trx) => {
+      const retenidas = await trx
+        .selectFrom("eventos.entregas as e")
+        .innerJoin("eventos.outbox as o", "o.id", "e.evento_id")
+        .innerJoin("eventos.suscripciones as s", "s.id", "e.suscripcion_id")
+        .select(["e.id", "e.intentos"])
+        .where("e.estado", "=", "retenida")
+        // Las de una suscripción pausada mientras esperaban siguen retenidas hasta que se reactive.
+        .where("s.activa", "=", true)
+        .orderBy("o.seq")
+        .orderBy("e.id")
+        .limit(lote)
+        .forUpdate("e")
+        .skipLocked()
+        .execute();
+      if (!retenidas.length) return 0;
+      await trx
+        .updateTable("eventos.entregas")
+        .set({ estado: "reencolada", actualizada_en: sql<Date>`now()` })
+        .where(
+          "id",
+          "in",
+          retenidas.map((e) => e.id),
+        )
+        .execute();
+      const trabajos: JobInsert<TrabajoDeWebhook>[] = retenidas.map((e) => ({
+        data: { entregaId: e.id, intentosPrevios: e.intentos },
+        ...reintentos,
+      }));
+      await boss.insert(COLA_WEBHOOKS, trabajos, { db: adaptadorDe(trx) });
+      return retenidas.length;
+    });
+  }
+
+  async function entregar(entregaId: string, intentosPrevios?: number): Promise<ResultadoDeEntrega> {
     const fila = await db
       .selectFrom("eventos.entregas as e")
       .innerJoin("eventos.suscripciones as s", "s.id", "e.suscripcion_id")
@@ -330,6 +415,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         "s.id as suscripcion_id",
         "s.url",
         "s.secreto",
+        "s.activa",
         "o.id as evento_id",
         "o.tipo",
         "o.version",
@@ -340,7 +426,10 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       .where("e.id", "=", entregaId)
       .executeTakeFirst();
     if (!fila) throw noEncontrado("Entrega", entregaId);
-    if (fila.estado !== "pendiente") {
+    // Una reencolada solo la atiende el trabajo que creó el reencolado. El de antes de retenerla puede seguir vivo si el
+    // proceso se cortó sin darlo por terminado: enviaría por segunda vez.
+    const vigente = fila.estado === "pendiente" || (fila.estado === "reencolada" && intentosPrevios !== undefined);
+    if (!vigente) {
       return { estado: fila.estado, intentos: fila.intentos, codigo: fila.ultimo_codigo, reintentar: false };
     }
 
@@ -357,6 +446,16 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     let error: string | null = null;
     let bloqueado = false;
     try {
+      // Acá y no al despachar: pasan por acá también las entregas y los reintentos que ya estaban encolados. Si la
+      // base no contesta, cuenta como un intento con falla transitoria.
+      const decision = await decidirEnvio(fila.estado === "reencolada");
+      if (decision.accion !== "enviar") {
+        throw new EnvioFrenado(decision.accion === "retener" ? "retenida" : "no_realizada", decision.motivo);
+      }
+      // La pausaron después de reencolarla: la espera no tiene límite, así que el receptor puede estar dado de baja.
+      if (fila.estado === "reencolada" && !fila.activa) {
+        throw new EnvioFrenado("retenida", "la suscripción está pausada");
+      }
       const url = new URL(fila.url);
       if (url.protocol !== "https:" && !(permitirHttp && url.protocol === "http:")) {
         throw new DestinoNoPermitido("la URL del receptor no es https");
@@ -384,29 +483,55 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       );
       if (codigo < 200 || codigo >= 300) error = `HTTP ${codigo}`;
     } catch (falla) {
+      if (falla instanceof EnvioFrenado) {
+        // No cuenta como intento, y el trabajo de pg-boss termina sin error.
+        const { estado, message: motivo } = falla;
+        await db
+          .updateTable("eventos.entregas")
+          .set(frenada(estado, motivo))
+          .where("id", "=", entregaId)
+          .where("estado", "=", fila.estado)
+          .execute();
+        return { estado, intentos: fila.intentos, codigo: fila.ultimo_codigo, reintentar: false };
+      }
       bloqueado = falla instanceof DestinoNoPermitido;
       error = motivoDeFalla(falla);
     }
 
     const intentos = fila.intentos + 1;
     const exito = codigo !== null && codigo >= 200 && codigo < 300;
-    const estado: EstadoDeEntrega = exito
-      ? "entregada"
-      : !bloqueado && transitorio(codigo) && intentos < maxIntentos
-        ? "pendiente"
-        : "fallida";
+    const reintentar = !exito && !bloqueado && transitorio(codigo) && intentos - (intentosPrevios ?? 0) < maxIntentos;
+    // Una reencolada que se reintenta sigue reencolada: no puede olvidar que estuvo retenida.
+    const estado: EstadoDeEntrega = exito ? "entregada" : reintentar ? fila.estado : "fallida";
     await db
       .updateTable("eventos.entregas")
       .set({ estado, intentos, ultimo_codigo: codigo, ultimo_error: error, actualizada_en: sql<Date>`now()` })
       .where("id", "=", entregaId)
-      .where("estado", "=", "pendiente")
+      .where("estado", "=", fila.estado)
       .execute();
-    return { estado, intentos, codigo, reintentar: estado === "pendiente" };
+    return { estado, intentos, codigo, reintentar };
   }
 
-  let temporizador: ReturnType<typeof setInterval> | undefined;
-  let barriendo = false;
+  let temporizadores: ReturnType<typeof setInterval>[] = [];
   let trabajando = false;
+
+  /** Corre `pasada` cada `cadaMs`, sin superponerla, y la repite sin esperar mientras el lote salga completo. */
+  function barrer(pasada: () => Promise<number>, cadaMs: number, alFallarLaPasada: (error: unknown) => void) {
+    let barriendo = false;
+    return setInterval(async () => {
+      if (barriendo) return;
+      barriendo = true;
+      try {
+        while ((await pasada()) === lote) {
+          // quedan más: sigue sin esperar al próximo tic
+        }
+      } catch (error) {
+        alFallarLaPasada(error);
+      } finally {
+        barriendo = false;
+      }
+    }, cadaMs);
+  }
 
   async function iniciar({ cadaMs = 1000, sondeoSegundos = 2 } = {}) {
     if (trabajando) return;
@@ -423,35 +548,40 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     });
     await boss.work<TrabajoDeWebhook>(COLA_WEBHOOKS, sondeo, async (trabajos) => {
       for (const t of trabajos) {
-        const resultado = await entregar(t.data.entregaId);
+        const resultado = await entregar(t.data.entregaId, t.data.intentosPrevios);
         if (resultado.reintentar) {
           throw new ErrorDeEntrega(`Entrega ${t.data.entregaId}: ${resultado.codigo ?? "sin respuesta"}`);
         }
       }
     });
-    temporizador ??= setInterval(async () => {
-      if (barriendo) return;
-      barriendo = true;
-      try {
-        while ((await despacharOutbox()) === lote) {
-          // quedan más pendientes: sigue sin esperar al próximo tic
+    // Aparte del despacho: una marca bloqueada tarda 3 s en cada lectura y no puede demorar los eventos internos. Si la
+    // base no contesta al leerla se avisa una vez, no en cada pasada.
+    let marcaMuda = false;
+    const reencolar = async () => {
+      const cantidad = await reencolarRetenidas();
+      marcaMuda = false;
+      return cantidad;
+    };
+    temporizadores = [
+      barrer(despacharOutbox, cadaMs, alFallar),
+      barrer(reencolar, cadaMs, (error) => {
+        if (error instanceof MarcaSinRespuesta) {
+          if (marcaMuda) return;
+          marcaMuda = true;
         }
-      } catch (error) {
         alFallar(error);
-      } finally {
-        barriendo = false;
-      }
-    }, cadaMs);
+      }),
+    ];
   }
 
   async function detener() {
-    clearInterval(temporizador);
-    temporizador = undefined;
+    for (const t of temporizadores) clearInterval(t);
+    temporizadores = [];
     if (!trabajando) return;
     trabajando = false;
     await boss.offWork(COLA_INTERNA, { wait: true });
     await boss.offWork(COLA_WEBHOOKS, { wait: true });
   }
 
-  return { despacharOutbox, procesarInterno, entregar, iniciar, detener };
+  return { despacharOutbox, procesarInterno, entregar, reencolarRetenidas, iniciar, detener };
 }
