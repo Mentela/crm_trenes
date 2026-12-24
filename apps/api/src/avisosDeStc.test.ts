@@ -1,6 +1,7 @@
 // La toma de posesión vigente en la lectura de los avisos de STC (T1-396): registro.ts se la pasa a `crearPluginDeStc`
 // como fecha civil argentina. La API se compone como en el arranque (`crearApp` + `componerModulos`) contra una base
 // efímera migrada, y los avisos los emite la tarea real del módulo con un reloj fijo; nunca mocks de la base.
+import type { Kysely } from "@crm/db";
 import type { BaseDePrueba } from "@crm/db/pruebas";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
 import { crearTareasDeStc } from "@crm/stc/worker";
@@ -27,7 +28,11 @@ async function avisar({ tomaDePosesion, avisadoEl }: typeof VIGENTE) {
     reloj: { ahora: () => new Date(`${avisadoEl}T12:00:00-03:00`) },
   });
   for (const tarea of tareas) {
-    await tarea.manejar({ trabajoId: "t-1", db: base.db, senal: new AbortController().signal });
+    await tarea.manejar({
+      trabajoId: "t-1",
+      db: base.db as unknown as Kysely<object>,
+      senal: new AbortController().signal,
+    });
   }
 }
 
