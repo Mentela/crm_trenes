@@ -2,11 +2,18 @@
 import path from "node:path";
 import { crearAlmacen } from "@crm/archivos";
 import { migrarMonorepo } from "@crm/db";
+import { cargarAcceso } from "./acceso.ts";
+import { cargarAmbiente } from "./ambiente.ts";
 import { admitirBase } from "./base.ts";
+import { cargarBienes } from "./bienes.ts";
 import { generarCasos } from "./casos.ts";
+import { type CargaDeModulo, type Contexto, contar, leerContexto } from "./contexto.ts";
 import { leerEntorno } from "./entorno.ts";
 import { montarAplicacion, type Pedir } from "./montaje.ts";
-import { cargarCaso, crearCliente, listarSucesos, reconocer, type Suceso } from "./sucesos.ts";
+import { cargarPeaje } from "./peaje.ts";
+import { cargarStc } from "./stc.ts";
+import { type Cliente, cargarCaso, crearCliente, listarSucesos, reconocer, type Suceso } from "./sucesos.ts";
+import { cargarTrafico } from "./trafico.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../..");
 
@@ -24,7 +31,19 @@ export type Resumen = {
   hechoRelevante: Record<string, number>;
   /** Los ramales que devuelve la red ferroviaria: hoy, ninguno (README). */
   ramales: number;
+  /** Los demás módulos: qué hay en cada uno, por estado, y qué no se pudo cargar y por qué. */
+  modulos: Record<string, CargaDeModulo>;
 };
+
+/** Van después de los sucesos. Cada uno mira lo que ya hay y agrega lo que falta. */
+const MODULOS: readonly [string, (cliente: Cliente, contexto: Contexto) => Promise<CargaDeModulo>][] = [
+  ["Bienes", cargarBienes],
+  ["Ambiente", cargarAmbiente],
+  ["Acceso", cargarAcceso],
+  ["Peaje", cargarPeaje],
+  ["Tráfico", cargarTrafico],
+  ["STC", cargarStc],
+];
 
 export type OpcionesDeCarga = {
   entorno: Record<string, string | undefined>;
@@ -32,15 +51,6 @@ export type OpcionesDeCarga = {
   referencia?: Date;
   /** Para mirar cada pedido (los tests recorren todo lo que se envía). */
   alPedir?: (pedido: Parameters<Pedir>[0]) => void | Promise<void>;
-};
-
-const contar = <T>(cosas: readonly T[], clave: (cosa: T) => string | null): Record<string, number> => {
-  const cuenta: Record<string, number> = {};
-  for (const cosa of cosas) {
-    const c = clave(cosa);
-    if (c !== null) cuenta[c] = (cuenta[c] ?? 0) + 1;
-  }
-  return Object.fromEntries(Object.entries(cuenta).sort(([a], [b]) => a.localeCompare(b)));
 };
 
 function relojDelHechoRelevante(suceso: Suceso, ahora: Date): string | null {
@@ -89,6 +99,10 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
       for (const caso of casos) {
         if (await cargarCaso(cliente, caso, existentes.get(caso.clave))) registrados += 1;
       }
+      const { tomaDePosesion } = entorno.concesion;
+      const contexto = await leerContexto(cliente, { referencia: base.referencia, tomaDePosesion });
+      const modulos: Resumen["modulos"] = {};
+      for (const [nombre, cargarModulo] of MODULOS) modulos[nombre] = await cargarModulo(cliente, contexto);
 
       const sucesos: Suceso[] = [];
       for (const { id } of await listarSucesos(cliente)) {
@@ -105,6 +119,7 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
         porGravedad: contar(sucesos, (s) => s.gravedad),
         hechoRelevante: contar(sucesos, (s) => relojDelHechoRelevante(s, ahora)),
         ramales: red.lineas.reduce((total, l) => total + l.ramales.length, 0),
+        modulos,
       };
     } finally {
       await aplicacion.cerrar();
