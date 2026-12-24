@@ -4,7 +4,7 @@ titulo: Tráfico: circulaciones con una máquina de estados única, fuentes, hor
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: []
+depende: [T1-388]
 requisitos: [REQ-TRA-004, REQ-TRA-036, REQ-TRA-001]
 requiere_humano: false
 ---
