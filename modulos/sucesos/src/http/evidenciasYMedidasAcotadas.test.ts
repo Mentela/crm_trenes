@@ -570,6 +570,24 @@ describe("verificación del expediente: candado, auditoría y topes (revisión p
 
   const esperar = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
 
+  /**
+   * Espera, consultando la base, a que alguien haya tomado el candado de la verificación del suceso hace más de
+   * `desdeHaceMs`, con el reloj de la base (el mismo que decide si venció): `tomada_en` no cambia al renovarlo.
+   */
+  async function candadoTomado(sucesoId: string, desdeHaceMs = 0) {
+    const limite = Date.now() + desdeHaceMs + 15_000;
+    while (Date.now() < limite) {
+      const { rows } = await sql`
+        select 1 from sucesos.verificaciones_del_expediente
+        where suceso_id = ${sucesoId} and clock_timestamp() > tomada_en + ${desdeHaceMs} * interval '1 millisecond'`.execute(
+        entorno.db,
+      );
+      if (rows.length > 0) return;
+      await esperar(25);
+    }
+    throw new Error(`nadie tomó el candado de ${sucesoId} hace más de ${desdeHaceMs} ms`);
+  }
+
   const verificacionesAuditadas = async (sucesoId: string) =>
     (await entorno.auditados(`sucesos.suceso/${sucesoId}`)).filter((r) => r.accion === "verificar-integridad");
 
@@ -643,11 +661,19 @@ describe("verificación del expediente: candado, auditoría y topes (revisión p
     const usuario = concesionarioDe("emp-aco-renueva");
     const id = await suceso(usuario);
     for (let i = 0; i < LIMITES.archivosPorVerificacion; i++) await ok(cargar(usuario, id), 201);
+    // Las dos primeras lecturas duran algo más de un tercio del vencimiento, así que la segunda y la tercera renuevan
+    // el candado; la tercera no termina hasta que el test la suelta, después del vencimiento original. Entre una
+    // renovación y la siguiente, y entre la última y la segunda verificación, queda más de medio vencimiento
+    // (unos 3 s) para lo que se demore una máquina cargada.
+    const VENCIMIENTO = 5000;
+    const ultima = compuerta();
     const real = almacenReal();
+    let lecturas = 0;
     const lento: Almacen = {
       ...real,
       async leer(referencia) {
-        await esperar(250);
+        lecturas++;
+        await (lecturas < LIMITES.archivosPorVerificacion ? esperar(VENCIMIENTO * 0.35) : ultima.abierta);
         return real.leer(referencia);
       },
     };
@@ -655,21 +681,26 @@ describe("verificación del expediente: candado, auditoría y topes (revisión p
       {
         ...entorno.dependencias,
         almacen: lento,
-        limitesDeEvidencias: { ...LIMITES, vencimientoDeVerificacionMs: 400 },
+        limitesDeEvidencias: { ...LIMITES, vencimientoDeVerificacionMs: VENCIMIENTO },
       },
       usuario,
       id,
     );
     verificacion.catch(() => {});
-    // Pasado el vencimiento, la verificación sigue leyendo y el candado sigue siendo suyo.
-    await esperar(550);
-    await expect(verificarExpediente(entorno.dependencias, CNRT, id)).rejects.toMatchObject({
-      estado: 409,
-      codigo: "verificacion-en-curso",
-    });
+    try {
+      await candadoTomado(id);
+      // Pasado el vencimiento, la verificación sigue leyendo y el candado sigue siendo suyo.
+      await candadoTomado(id, VENCIMIENTO);
+      await expect(verificarExpediente(entorno.dependencias, CNRT, id)).rejects.toMatchObject({
+        estado: 409,
+        codigo: "verificacion-en-curso",
+      });
+    } finally {
+      ultima.abrir();
+    }
     expect((await verificacion).integro).toBe(true);
     expect(await verificacionesAuditadas(id)).toHaveLength(1);
-  }, 15_000);
+  }, 45_000);
 
   it("REQ-SUC-010: la auditoría de la verificación queda siempre: con más no íntegros de los que entran, resume con conteos y los primeros ids, marcada como truncada", async () => {
     const usuario = concesionarioDe("emp-aco-muchas-faltan");
