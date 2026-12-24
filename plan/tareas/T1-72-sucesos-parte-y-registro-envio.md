@@ -3,7 +3,7 @@ id: T1-72
 titulo: Sucesos: plantillas versionadas del parte diario y del registro semestral y su envío con constancia a la CNRT
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-37, T1-38, T1-39, T1-40, T1-142, T1-145, T1-349]
 requisitos: [REQ-SUC-014, REQ-SUC-015, REQ-SUC-018]
 requiere_humano: true
@@ -37,3 +37,35 @@ Emitir el parte diario y el registro semestral con plantillas versionadas de `@c
 - Ajustada por T1-139 (revisión de la PR #162): depende de T1-142 (contenido del parte sin tope, fila del registro al corte, plazo de remisión) y de T1-145 (el worker corre la alerta del día sin parte y el reloj de remisión), para que el cierre de REQ-SUC-014 y REQ-SUC-018 quede en la última tarea.
 - Ajustada por [T1-371](T1-371-plan-seguimientos-de-la-391-la-404-y-la-tanda-10.md) (2026-12-22): depende de [T1-349](T1-349-sucesos-el-cursor-del-parte-diario-respeta-el-alcance-y-no-depende-de-la-fila-actual.md). El parte que se envía a la CNRT se arma sobre el parte paginado, y hoy su cursor puede repetir u omitir un suceso y revelar uno fuera del alcance (revisión de la PR #364).
 - Ajustada por la revisión de la PR #40: autorización por recurso (`config.permiso` solo mira el rol; el alcance sobre el recurso lo aplica el caso de uso, `plataforma/identidad/src/plugin.ts`).
+
+### Qué se hizo (2026-12-24)
+
+- **Emisión.** `POST /sucesos/documentos-a-la-cnrt` emite el parte de un día o el registro de un semestre ya terminados, de una línea entera, con dos plantillas versionadas propias del módulo (`parte-diario-de-novedades` y `registro-semestral-de-sucesos`, versión 1). No se usó `parte-diario` de `plataforma/informes`: es un ejemplo con campos de texto libre que el parte de T1-142 no tiene. Todo el período se lee en una sola transacción de lectura, sin páginas ni topes (probado con 1.005 sucesos en cada documento).
+- **Qué se guarda: las dos cosas.** El contenido emitido (JSON canónico, en `informes.emitidos`) y el PDF (almacén con bloqueo de objetos). El PDF es lo que se mandó. El contenido hace falta para regenerarlo y probar que la huella es la misma aunque después cambien los sucesos: con el archivo solo no se podría regenerar, y con el contenido solo dependería de que la biblioteca que arma el PDF no cambie. La verificación no relee los sucesos.
+- **Una corrección sale con otro corte.** Con el mismo corte y la misma versión de plantilla se devuelve el documento ya emitido. El corte decide qué sucesos entran (los cargados hasta esa hora); un campo corregido entre el corte y la emisión sale con el valor de la hora de emisión, que el documento muestra como «Fecha de emisión». Para fotos de cada campo al corte haría falta historial de ediciones del suceso, que hoy no existe.
+- **Envío.** Anota que una persona lo mandó; el sistema no manda nada (el criterio pide hora y constancia, no el envío automático). Exige la huella del documento, un canal escrito, a quién, la constancia y una hora con zona entre la emisión y ahora. El envío, su auditoría y su evento van en la misma transacción.
+- **Hora declarada.** Se trata como el hecho relevante (T1-172 y T1-358; decisiones del 2026-12-18 y del 2026-12-22): cargado hasta 15 minutos después cumple a la hora declarada; más tarde, a la del registro. Si por eso queda fuera de plazo, trae el archivo que lo prueba y la hora declarada estaba en plazo, queda a validar por un Jefe de UP de la línea que no lo registró. Esas decisiones hablan del contrato 24.3.1; acá se aplican por analogía, porque la demora del registro también se multa por día (anexo IV 5.5) y el parte es diario (SO-PE-001 V.1.12). Va a la revisión final.
+- **Datos personales (Ley 25.326; SO-001 IV.3.1.4).** El parte no lleva textos libres ni personas, solo cantidades de víctimas. Del registro, la causa o la medida que contiene un nombre, documento, legajo, contacto o domicilio cargado como persona de ese suceso sale «[reservado]», y la emisión dice cuáles en `textosReservados` para revisarlo antes de enviarlo. No reconoce a alguien que no esté cargado en el suceso.
+- **Quién.** Emite, registra el envío y ve a quién se mandó, la constancia y su archivo solo el concesionario de esa empresa, sin otro rol incompatible (contrato 7.6.5.1 y 7.2.10.2). La CNRT y quien vea la línea entera leen el documento y el estado. Otra empresa, o un usuario limitado a unos ramales, recibe 404.
+- **Alertas.** No cambiaron: ya leían `envios_a_la_cnrt`. Un envío registrado apaga la alerta aunque haya cumplido tarde; si cumplió se ve en `remision`.
+- **Asserts cambiados en tests existentes.** Uno: la lista exacta de rutas de `src/http/plugin.test.ts` suma las ocho nuevas. En `src/http/parteYRegistro.test.ts` y `src/db/parteYRegistro.test.ts` cambian solo los datos que insertan envíos con SQL (ahora un envío exige su documento y su constancia); sus asserts quedan iguales.
+- La migración 0031 agrega columnas obligatorias a `envios_a_la_cnrt`. Nada escribía esa tabla; si alguna base tuviera filas, la migración falla en lugar de inventarles una constancia.
+
+### Qué queda sin cumplir o sin probar
+
+- **Pantalla.** Esta PR es solo de API: las pantallas del parte y del registro todavía no emiten ni registran el envío. Se propone una tarea «Sucesos: emitir, enviar y validar desde las pantallas del parte diario y del registro semestral».
+- **Archivo del acuse de hasta 700 KiB.** Entra en el cuerpo común de la API (1 MiB). Aceptar más exige sumar la ruta a la lista de cuerpos grandes de `apps/api/src/topeDeCuerposGrandes.test.ts`, que es de otro módulo: se propone como tarea aparte.
+- **Envío a las áreas.** La obligación de REQ-SUC-018 nombra también a las áreas internas; su criterio de aceptación no, y esta tarea no lo registra.
+- **Plazo del registro.** Sigue en 30 días corridos; lo cambia T1-275.
+- REQ-SUC-030 (el reloj de la aseguradora corre desde el primer parte enviado) es de T1-74, que puede leer `envios_a_la_cnrt` y los sucesos de cada documento.
+- Un archivo subido cuyo registro falla después queda en el almacén sin fila que lo nombre, como el PDF de un informe.
+- La revisión de código y de seguridad se hizo en la misma sesión, con los roles de `delta4c-dev`, porque no había herramienta para lanzar subagentes: no fue en contexto limpio. Encontró y se corrigió que la búsqueda de datos reservados usaba un parámetro por suceso y fallaba pasados los 65.535.
+
+## Para la revisión final
+
+- **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
+- **Prioridad:** alta
+- **Qué cambió:** el sistema emite el parte diario y el registro semestral en PDF con plantilla versionada, y guarda la constancia de que una persona los envió a la CNRT.
+- **Por qué es sensible:** son presentaciones ante la autoridad. La demora del registro cuesta 100 UP por día y uno incompleto cuenta como no presentado (anexo IV 5.5; contrato 24), y el registro lleva textos libres que pueden nombrar personas.
+- **Qué mirar:** ¿se acepta que un envío cargado después del plazo, con un archivo que lo prueba y una hora declarada en plazo, lo apruebe o rechace un Jefe de UP de la línea que no lo registró, como ya se decidió para el hecho relevante, y que una causa o una medida con datos personales salga como «[reservado]» en el registro?
+- **Si está mal:** se pide una tarea que cambie quién valida o qué texto sale, con una versión nueva de la plantilla; lo ya emitido no se modifica y se corrige emitiendo otro documento con otra fecha de corte.
