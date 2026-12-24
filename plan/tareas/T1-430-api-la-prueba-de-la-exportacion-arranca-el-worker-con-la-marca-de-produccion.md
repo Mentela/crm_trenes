@@ -3,7 +3,7 @@ id: T1-430
 titulo: API: la prueba de la exportación arranca el worker con la marca de producción
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-402]
 requisitos: []
 requiere_humano: true
@@ -23,3 +23,13 @@ requiere_humano: true
 
 - **Humana** solo porque T1-386, que la espera, es humana y toca el arranque en producción.
 - Salió de las Notas de T1-386: va antes, en su propia tarea.
+- **Hecho (2026-12-24):** el test marca su base con `marcarBase`, el SQL de `apps/api/README.md`, antes de levantar el worker. Ningún assert cambió. El worker todavía no exige la marca: eso es T1-386.
+
+## Para la revisión final
+
+- **Tema:** 7. Exportación completa
+- **Prioridad:** baja
+- **Qué cambió:** la prueba de la exportación completa marca su base como de producción antes de arrancar el worker, igual que lo hace el despliegue. Es solo preparación del test: ningún assert ni código de la aplicación cambia.
+- **Por qué es sensible:** la tarea está marcada como humana porque de ella depende T1-386, que cambia el arranque en producción.
+- **Qué mirar:** ¿la base del test se marca con el mismo SQL que documenta `apps/api/README.md`?
+- **Si está mal:** se quita la línea del test; la aplicación no se ve afectada.
