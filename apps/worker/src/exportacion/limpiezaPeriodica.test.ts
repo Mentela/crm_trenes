@@ -10,6 +10,7 @@ import { relojFijo } from "@crm/nucleo";
 import { PgBoss } from "pg-boss";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Temporizador, temporizadorDelSistema } from "../mantenimiento.ts";
+import { marcarBase } from "../pruebas.test-utils.ts";
 import { type TrabajoADemanda, validarTrabajos } from "../trabajos.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "../worker.ts";
 import { crearTrabajoDeExportacionCompleta } from "./exportacionCompleta.ts";
@@ -28,6 +29,7 @@ const workers: Worker[] = [];
 beforeAll(async () => {
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
+  await marcarBase(base);
 }, 120_000);
 
 beforeEach(async () => {

@@ -1,5 +1,7 @@
 // El worker (ADR 0003 y 0008): un proceso aparte de la API, del mismo código y sobre la misma base, con su propio rol
 // (crm_worker, DATABASE_URL_WORKER, ADR 0018), que
+//  - antes que nada, comprueba la marca de la base (marcaDeProduccion.ts, T1-386): en producción exige
+//    `entorno=produccion`, y fuera de producción la rechaza,
 //  - deja la base lista al arrancar (esquema.ts, ADR 0011): en producción solo comprueba que el despliegue ya
 //    migró; en desarrollo migra (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
 //  - levanta pg-boss con su cron y su mantenimiento (en producción sin instalar ni migrar su esquema, ADR 0018),
@@ -16,6 +18,7 @@ import type { Configuracion } from "./configuracion.ts";
 import { comoPgBossDesactualizado, prepararEsquema } from "./esquema.ts";
 import type { Log } from "./log.ts";
 import { crearMantenimiento, type Mantenimiento, type Temporizador, temporizadorDelSistema } from "./mantenimiento.ts";
+import { comprobarMarca } from "./marcaDeProduccion.ts";
 import { opcionesDeEnvioDe, registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
 import {
   encolarTrabajo,
@@ -100,6 +103,8 @@ export function crearWorker({
   const trabajosEnCurso = new Set<Promise<void>>();
 
   async function arrancar() {
+    // Antes que nada: sobre la base equivocada no se migra, no arranca pg-boss y no se registra ninguna tarea (T1-386).
+    await comprobarMarca(configuracion);
     pool = crearPool({ url: configuracion.databaseUrl, max: 5 });
     pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
     const db = crearDb<object>(pool);
