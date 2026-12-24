@@ -15,7 +15,7 @@
 //     no lo subió `subir`), sin retención COMPLIANCE suficiente (`sin-retencion-compliance`: escrito directo en S3, se
 //     podría borrar) o con otro tipo (`otro-tipo`: se serviría con un tipo que la carga no validó), o no está (incluida
 //     una marca de borrado): `fallida`. El archivo queda en el almacén como esté;
-//   - cualquier otro error del almacén: sigue `pendiente` para la próxima corrida, y la corrida termina sin error. Es
+//   - cualquier otro error del almacén al conciliar una foto (no en la comprobación previa de T1-393, más abajo): sigue `pendiente` para la próxima corrida, y la corrida termina sin error. Es
 //     una excepción explícita a la regla de los errores no transitorios de más abajo (revisión de la PR #402): un
 //     almacén caído o mal configurado afecta a todas las fotos y la corrida siguiente lo vuelve a probar sin que nadie
 //     tenga que reintentar el trabajo. Para que no pase inadvertido, el que no es de red ni de timeout
@@ -23,10 +23,22 @@
 //     `error`, con el id de la foto, el código y el mensaje de S3 (no trae datos de la fila); el de red, de timeout, un
 //     5xx o un 429 va a `warn`.
 //
-// Cada foto va en su propia transacción, que la elige y la bloquea en la misma consulta (`for update skip locked`): no
-// pisa un reintento en curso de T1-204 ni otra corrida, y una pendiente cuyo reintento acaba de empezar no tiene la
-// antigüedad. La fila queda bloqueada mientras se consulta el almacén; la escritura, la auditoría y el evento van en esa
-// misma transacción (outbox, ADR 0003).
+// `fallida` es final, así que antes de escribir la corrida comprueba el almacén (T1-393, `comprobacionDelAlmacen.ts`):
+//   1. la foto `guardada` más reciente tiene que estar en el almacén de este proceso, con su versión y retenida. Si no
+//      (otro bucket, sin COMPLIANCE, el almacén caído), no se marca ninguna y la corrida lanza `AlmacenSinComprobar`.
+//      Sin ninguna `guardada` no hay con qué comprobar: avisa en el log cuántas pendientes hay y no marca `fallida`
+//      ninguna. Las que están en el almacén y pasan todos los controles sí quedan `guardada`: su huella recalculada y su
+//      retención prueban por sí solas que ese archivo es el de la foto, y la corrida siguiente ya tiene con qué comprobar;
+//   2. elige el lote y consulta todas sus claves sin escribir nada: si la mayoría falta o no tiene retención COMPLIANCE
+//      (`esFallaSistemica`), no se marca ninguna y la corrida lanza `FallaSistemicaDelAlmacen`.
+// Recién después concilia cada foto del lote, y vuelve a mirar el almacén con la fila bloqueada: lo que decide es eso y
+// no lo que se vio al mirar el lote, que ya puede ser viejo. Una que falta ahí y no faltaba al mirar el lote (o que dio
+// error) no pasó por el tope: queda `pendiente`.
+//
+// Cada foto va en su propia transacción, que la vuelve a elegir por id y la bloquea en la misma consulta (`for update
+// skip locked`, con las mismas condiciones del lote): no pisa un reintento en curso de T1-204 ni otra corrida, y una
+// pendiente cuyo reintento acaba de empezar no tiene la antigüedad. La fila queda bloqueada mientras se consulta el
+// almacén; la escritura, la auditoría y el evento van en esa misma transacción (outbox, ADR 0003).
 //
 // Ocupado → se reintenta una vez: el bien `FOR SHARE`, el candado esperado con `lock_timeout` y después la fila (T1-300).
 // La primera vez el candado del informe de la línea se pide sin esperar (`candadoDelInformeSinEsperar`), porque la
@@ -67,7 +79,16 @@ import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
-import { retencionSuficiente } from "../dominio/retencionDeLaFoto.ts";
+import {
+  alLogDeError,
+  codigoDelError,
+  codigoDelErrorDelAlmacen,
+  comprobarElAlmacen,
+  detalleDelError,
+  mirarElLote,
+  type RetencionDelHallazgo,
+  retencionInsuficiente,
+} from "./comprobacionDelAlmacen.ts";
 import type { BienDeReferencia, Db, Trx } from "./comun.ts";
 import {
   candadoDelInforme,
@@ -168,14 +189,6 @@ const CORTES_DE_RED = new Set(["ECONNRESET", "ECONNREFUSED"]);
 /** SQLSTATE que se resuelven solos reintentando (ver la cabecera). */
 const SQLSTATE_TRANSITORIOS = new Set(["55P03", "40001", "40P01"]);
 
-/** El código del error: el SQLSTATE de PostgreSQL, el de Node (`ECONNRESET`) o el de un `ErrorDeDominio`. */
-const codigoDelError = (error: unknown): string | null => {
-  const codigo = typeof error === "object" && error !== null ? (error as { code?: unknown; codigo?: unknown }) : {};
-  if (typeof codigo.code === "string") return codigo.code;
-  if (typeof codigo.codigo === "string") return codigo.codigo;
-  return null;
-};
-
 /** Si el error de una foto se resuelve solo en la próxima corrida (ver la cabecera). */
 export function esErrorTransitorio(error: unknown): boolean {
   const codigo = codigoDelError(error);
@@ -216,12 +229,14 @@ type Pendiente = {
   tipo: string;
 };
 
-/** Lo que se encontró de la retención de la versión, con la mínima exigida (fechas ISO, para la auditoría). */
-type RetencionDelHallazgo = {
-  modo: "COMPLIANCE" | "GOVERNANCE" | null;
-  bloqueadoHasta: string | null;
-  modificadoEn: string;
-  minimaExigida: string;
+/** Lo que la corrida sabe antes de escribir (T1-393). */
+type Corrida = DependenciasDeLaConciliacion & {
+  /** Se concilian las pendientes con el último intento anterior a esta hora. */
+  limite: Date;
+  /** Si una foto `guardada` confirmó el almacén: sin eso, no se marca `fallida` ninguna. */
+  almacenComprobado: boolean;
+  /** Las que al mirar el lote faltaban o no estaban retenidas: las únicas que se marcan por eso. */
+  sospechosas: ReadonlySet<string>;
 };
 
 /** Lo que dice el almacén de la clave de una pendiente. */
@@ -277,19 +292,8 @@ async function buscarEnElAlmacen(almacen: AlmacenDeLaConciliacionDeFotos, foto: 
   // en el bucket, no se pierde, pero la foto no se asienta. Por eso `ARCHIVOS_RETENCION_DIAS` tiene que ser igual en la
   // API y en el worker, y no se sube mientras haya fotos `pendiente` (bajarlo no tiene este efecto). Revisión de la
   // PR #346.
-  const minimaExigida = almacen.retencionMinimaDesde(consultado.modificadoEn);
-  if (!retencionSuficiente(consultado, minimaExigida)) {
-    return {
-      tipo: "sin-retencion-compliance",
-      version,
-      retencion: {
-        modo: consultado.modoBloqueo,
-        bloqueadoHasta: consultado.bloqueadoHasta?.toISOString() ?? null,
-        modificadoEn: consultado.modificadoEn.toISOString(),
-        minimaExigida: minimaExigida.toISOString(),
-      },
-    };
-  }
+  const retencion = retencionInsuficiente(almacen, consultado);
+  if (retencion) return { tipo: "sin-retencion-compliance", version, retencion };
   if (consultado.tipo !== foto.tipo) return { tipo: "otro-tipo", version, encontrado: consultado.tipo };
   return { tipo: "esta", version };
 }
@@ -382,24 +386,58 @@ async function marcarFallida(trx: Trx, foto: Pendiente, detalle: Record<string, 
   });
 }
 
-/** Elige y bloquea en la misma consulta la próxima pendiente vieja que no esté bloqueada ni vista en esta corrida. */
-async function proximaPendiente(trx: Trx, limite: Date, vistas: ReadonlySet<string>): Promise<Pendiente | null> {
-  let consulta = trx
-    .selectFrom("bienes.fotos_de_observacion")
+/**
+ * `fallida` con su auditoría, o `pendiente` si el almacén no se pudo comprobar con ninguna foto guardada (T1-393: el
+ * aviso con la cantidad ya fue al log al empezar la corrida).
+ */
+async function darPorFallida(
+  trx: Trx,
+  corrida: Corrida,
+  foto: Pendiente,
+  detalle: Record<string, unknown>,
+): Promise<"fallida" | "pendiente"> {
+  if (!corrida.almacenComprobado) return "pendiente";
+  await marcarFallida(trx, foto, detalle);
+  return "fallida";
+}
+
+/**
+ * `fallida` por un motivo que cuenta para el tope de falla sistémica (ausente o sin retención): solo si ya estaba así
+ * al mirar el lote. Si no, el almacén cambió durante la corrida y el tope no la contó: sigue `pendiente` (T1-393).
+ */
+async function darPorPerdida(
+  trx: Trx,
+  corrida: Corrida,
+  foto: Pendiente,
+  detalle: { motivo: "archivo-ausente" | "sin-retencion-compliance" } & Record<string, unknown>,
+): Promise<"fallida" | "pendiente"> {
+  if (corrida.sospechosas.has(foto.id)) return darPorFallida(trx, corrida, foto, detalle);
+  corrida.log?.warn(
+    { fotoId: foto.id, motivo: detalle.motivo },
+    "La foto cambió en el almacén durante la corrida: sigue pendiente para la próxima",
+  );
+  return "pendiente";
+}
+
+/** Las pendientes viejas desde su último intento (T1-204), no desde el registro: una recién reintentada no lo es. */
+const pendientesViejas = (db: Db | Trx, limite: Date) =>
+  db.selectFrom("bienes.fotos_de_observacion").where("estado", "=", "pendiente").where("intentada_en", "<", limite);
+
+/**
+ * El lote de la corrida, de la más vieja a la más nueva. Con `skip locked` deja afuera las que tiene un reintento en
+ * curso u otra corrida; las suelta al terminar la consulta (no hay transacción abierta) y cada una se vuelve a elegir y
+ * bloquear al conciliarla.
+ */
+async function elegirLote(db: Db, limite: Date, lote: number): Promise<Pendiente[]> {
+  const filas = await pendientesViejas(db, limite)
     .select(["id", "observacion_id", "empresa_id", "huella", "archivo_clave", "tipo"])
-    .where("estado", "=", "pendiente")
-    // Desde el último intento (T1-204), no desde el registro: un reintento recién empezado no es viejo.
-    .where("intentada_en", "<", limite);
-  if (vistas.size > 0) consulta = consulta.where("id", "not in", [...vistas]);
-  const fila = await consulta
     .orderBy("intentada_en")
     .orderBy("id")
-    .limit(1)
+    .limit(lote)
     .forUpdate()
     .skipLocked()
-    .executeTakeFirst();
-  if (!fila) return null;
-  return {
+    .execute();
+  return filas.map((fila) => ({
     id: fila.id,
     observacionId: fila.observacion_id,
     empresaId: fila.empresa_id,
@@ -408,28 +446,38 @@ async function proximaPendiente(trx: Trx, limite: Date, vistas: ReadonlySet<stri
     clave: String(fila.archivo_clave),
     // Y tipo: clave, tipo y tamaño van juntos (`archivo_completo`, migración 0008).
     tipo: String(fila.tipo),
-  };
+  }));
+}
+
+/** Elige y bloquea en la misma consulta esa pendiente; `false` si otra la cerró o la tiene, o si la están reintentando. */
+async function tomarPendiente(trx: Trx, foto: Pendiente, limite: Date): Promise<boolean> {
+  const fila = await pendientesViejas(trx, limite)
+    .select("id")
+    .where("id", "=", foto.id)
+    .forUpdate()
+    .skipLocked()
+    .executeTakeFirst();
+  return fila !== undefined;
 }
 
 /** Cómo quedó una foto en una transacción; `ocupada` lleva la versión encontrada, para asentarla en el reintento. */
 type Conciliada = "guardada" | "fallida" | "pendiente" | { ocupada: string };
 
 /** Asienta la versión encontrada si la observación lo permite (contrato 6.3.5), con la fila de la foto bloqueada. */
-async function asentar(trx: Trx, foto: Pendiente, version: string): Promise<Conciliada> {
+async function asentar(trx: Trx, corrida: Corrida, foto: Pendiente, version: string): Promise<Conciliada> {
   const motivo = await motivoParaNoAsentar(trx, foto);
   if (motivo === "ocupado") return { ocupada: version };
   if (motivo !== null) {
     // Contrato 6.3.5: cerrado el informe no se asienta nada nuevo.
-    await marcarFallida(trx, foto, { motivo, version });
-    return "fallida";
+    return darPorFallida(trx, corrida, foto, { motivo, version });
   }
   await guardar(trx, foto, version);
   return "guardada";
 }
 
 /** Concilia una pendiente con la fila ya bloqueada. Devuelve cómo quedó. */
-async function conciliarUna(trx: Trx, deps: DependenciasDeLaConciliacion, foto: Pendiente): Promise<Conciliada> {
-  const hallazgo = await buscarEnElAlmacen(deps.almacen, foto);
+async function conciliarUna(trx: Trx, corrida: Corrida, foto: Pendiente): Promise<Conciliada> {
+  const hallazgo = await buscarEnElAlmacen(corrida.almacen, foto);
   switch (hallazgo.tipo) {
     case "error": {
       // Red, credenciales, bucket: queda para la próxima corrida, sin error en la corrida (excepción explícita, ver la
@@ -438,63 +486,43 @@ async function conciliarUna(trx: Trx, deps: DependenciasDeLaConciliacion, foto: 
       const objeto = {
         fotoId: foto.id,
         clave: foto.clave,
-        codigo: codigoDelError(error) ?? (error instanceof Error ? error.name : null),
+        codigo: codigoDelErrorDelAlmacen(error),
         error: detalleDelError(error),
       };
       if (esErrorTransitorioDelAlmacen(error)) {
-        deps.log?.warn(objeto, "No se pudo conciliar la foto con el almacén: sigue pendiente");
+        corrida.log?.warn(objeto, "No se pudo conciliar la foto con el almacén: sigue pendiente");
       } else {
         const mensaje = "El almacén rechazó la consulta de la foto (no es de red ni de timeout): sigue pendiente";
-        if (deps.log?.error) deps.log.error(objeto, mensaje);
-        else deps.log?.warn(objeto, mensaje);
+        alLogDeError(corrida.log, objeto, mensaje);
       }
       return "pendiente";
     }
     case "ausente":
       // Incluye la marca de borrado: `consultar` da null aunque la versión bloqueada siga en el bucket.
-      await marcarFallida(trx, foto, { motivo: "archivo-ausente" });
-      return "fallida";
+      return darPorPerdida(trx, corrida, foto, { motivo: "archivo-ausente" });
     case "sin-huella":
-      await marcarFallida(trx, foto, { motivo: "archivo-sin-huella" });
-      return "fallida";
+      return darPorFallida(trx, corrida, foto, { motivo: "archivo-sin-huella" });
     case "otra-huella":
-      await marcarFallida(trx, foto, {
+      return darPorFallida(trx, corrida, foto, {
         motivo: "otra-huella",
         version: hallazgo.version,
         huellas: { intencion: foto.huella, metadato: hallazgo.metadato, recalculada: hallazgo.recalculada },
       });
-      return "fallida";
     case "sin-retencion-compliance":
-      await marcarFallida(trx, foto, {
+      return darPorPerdida(trx, corrida, foto, {
         motivo: "sin-retencion-compliance",
         version: hallazgo.version,
         retencion: hallazgo.retencion,
       });
-      return "fallida";
     case "otro-tipo":
-      await marcarFallida(trx, foto, {
+      return darPorFallida(trx, corrida, foto, {
         motivo: "otro-tipo",
         version: hallazgo.version,
         tipos: { intencion: foto.tipo, encontrado: hallazgo.encontrado },
       });
-      return "fallida";
     case "esta":
-      return asentar(trx, foto, hallazgo.version);
+      return asentar(trx, corrida, foto, hallazgo.version);
   }
-}
-
-/** Vuelve a elegir y bloquear ESA foto, si sigue pendiente y con la antigüedad; `null` si otra la cerró o la tiene. */
-async function laMismaPendiente(trx: Trx, foto: Pendiente, limite: Date): Promise<boolean> {
-  const fila = await trx
-    .selectFrom("bienes.fotos_de_observacion")
-    .select("id")
-    .where("id", "=", foto.id)
-    .where("estado", "=", "pendiente")
-    .where("intentada_en", "<", limite)
-    .forUpdate()
-    .skipLocked()
-    .executeTakeFirst();
-  return fila !== undefined;
 }
 
 /**
@@ -503,22 +531,17 @@ async function laMismaPendiente(trx: Trx, foto: Pendiente, limite: Date): Promis
  * id. Asienta la versión que encontró la primera vez, sin volver al almacén. Si vence la espera (55P03) o la foto ya no
  * está pendiente o la tiene otra transacción, sigue `pendiente`.
  */
-async function reintentarOcupada(
-  deps: DependenciasDeLaConciliacion,
-  foto: Pendiente,
-  version: string,
-  limite: Date,
-): Promise<Conciliada> {
+async function reintentarOcupada(corrida: Corrida, foto: Pendiente, version: string): Promise<Conciliada> {
   try {
-    return await deps.db.transaction().execute(async (trx) => {
+    return await corrida.db.transaction().execute(async (trx) => {
       const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
       await sql`select set_config('lock_timeout', ${`${ESPERA_DEL_CANDADO_DE_LA_LINEA_MS}ms`}, true)`.execute(trx);
       const bien = await bienDeLaObservacion(trx, foto.observacionId, foto.empresaId);
       await candadoDelInforme(trx, bien.empresaId, bien.linea);
       // Con el candado tomado, el resto de la transacción como la primera vez: vuelve el tope que tenía.
       await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
-      if (!(await laMismaPendiente(trx, foto, limite))) return "pendiente";
-      return asentar(trx, foto, version);
+      if (!(await tomarPendiente(trx, foto, corrida.limite))) return "pendiente";
+      return asentar(trx, corrida, foto, version);
     });
   } catch (error) {
     if (esCandadoVencido(error)) return { ocupada: version };
@@ -526,20 +549,16 @@ async function reintentarOcupada(
   }
 }
 
-const detalleDelError = (error: unknown) =>
-  error instanceof Error ? { nombre: error.name, mensaje: error.message } : String(error);
-
 /** Reintenta una foto `ocupada` hasta `REINTENTOS_DE_UNA_FOTO_OCUPADA` veces; si sigue ocupada, al log. */
 async function reintentar(
-  deps: DependenciasDeLaConciliacion,
+  corrida: Corrida,
   { foto, estado }: { foto: Pendiente; estado: Conciliada },
-  limite: Date,
 ): Promise<Conciliada> {
   let actual = estado;
   for (let reintento = 1; typeof actual === "object" && reintento <= REINTENTOS_DE_UNA_FOTO_OCUPADA; reintento++) {
-    actual = await reintentarOcupada(deps, foto, actual.ocupada, limite);
+    actual = await reintentarOcupada(corrida, foto, actual.ocupada);
     if (typeof actual === "object") {
-      deps.log?.warn(
+      corrida.log?.warn(
         { fotoId: foto.id, reintentos: reintento },
         "El candado del informe de la línea siguió ocupado: la foto sigue pendiente",
       );
@@ -549,45 +568,63 @@ async function reintentar(
 }
 
 /**
- * Concilia las fotos `pendiente` cuyo último intento pasó la antigüedad mínima (REQ-BIE-005; contrato 6.3.5): una por
- * transacción, hasta el lote o hasta que no quede ninguna. Idempotente: una corrida que se corta deja cada foto como
- * estaba o ya conciliada.
+ * Concilia las fotos `pendiente` cuyo último intento pasó la antigüedad mínima (REQ-BIE-005; contrato 6.3.5): comprueba
+ * el almacén y mira el lote entero (T1-393, ver la cabecera) y después, una por transacción, hasta el lote. Idempotente:
+ * una corrida que se corta deja cada foto como estaba o ya conciliada.
  */
 export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacion): Promise<ResultadoDeLaConciliacion> {
   const ahora = (deps.reloj ?? relojDelSistema).ahora();
   const limite = new Date(ahora.getTime() - ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS);
-  const lote = deps.lote ?? LOTE_DE_LA_CONCILIACION;
   const resultado: ResultadoDeLaConciliacion = { guardadas: [], fallidas: [], pendientes: [] };
-  /** Las que ya tienen resultado en esta corrida. */
-  const vistas = new Set<string>();
+  const almacenComprobado = await comprobarElAlmacen(deps);
+  if (!almacenComprobado) await avisarSinComprobar(deps, limite);
+  const lote = await elegirLote(deps.db, limite, deps.lote ?? LOTE_DE_LA_CONCILIACION);
+  const sospechosas = await mirarElLote(deps, lote);
+  if (sospechosas === null) return resultado;
+  const corrida: Corrida = { ...deps, limite, almacenComprobado, sospechosas };
   /** Los errores no transitorios (su resumen): se lanzan al terminar, después de seguir con las demás fotos. */
   const errores: { primeros: ErrorDeUnaFoto[]; total: number } = { primeros: [], total: 0 };
-  while (vistas.size < lote && !deps.senal?.aborted) {
-    /** La foto que eligió la transacción, para no perderla si después sale un error. */
-    const tomada: { foto: Pendiente | null } = { foto: null };
-    let conciliada: { foto: Pendiente; estado: Conciliada } | null;
+  for (const foto of lote) {
+    if (deps.senal?.aborted) break;
+    /** Si la transacción llegó a tomar la foto, para no perderla si después sale un error. */
+    let tomada = false;
+    let estado: Conciliada | null;
     try {
-      conciliada = await deps.db.transaction().execute(async (trx) => {
-        const foto = await proximaPendiente(trx, limite, vistas);
-        tomada.foto = foto;
-        return foto ? { foto, estado: await conciliarUna(trx, deps, foto) } : null;
+      estado = await deps.db.transaction().execute(async (trx) => {
+        tomada = await tomarPendiente(trx, foto, limite);
+        return tomada ? conciliarUna(trx, corrida, foto) : null;
       });
-      if (conciliada) conciliada = { ...conciliada, estado: await reintentar(deps, conciliada, limite) };
+      if (estado !== null) estado = await reintentar(corrida, { foto, estado });
     } catch (error) {
-      // Sin foto elegida, el error es de la base: no hay con qué seguir.
-      if (tomada.foto === null) throw error;
-      registrarError(deps.log, tomada.foto.id, error, errores);
-      conciliada = { foto: tomada.foto, estado: "pendiente" };
+      // Sin la foto tomada, el error es de la base: no hay con qué seguir.
+      if (!tomada) throw error;
+      registrarError(deps.log, foto.id, error, errores);
+      estado = "pendiente";
     }
-    if (!conciliada) break;
-    const { foto, estado } = conciliada;
-    vistas.add(foto.id);
+    // La cerró o la tiene otra corrida, o la están reintentando.
+    if (estado === null) continue;
     if (estado === "guardada") resultado.guardadas.push(foto.id);
     else if (estado === "fallida") resultado.fallidas.push(foto.id);
     else resultado.pendientes.push(foto.id);
   }
   if (errores.total > 0) throw new ConciliacionConErrores(errores.primeros, errores.total, resultado);
   return resultado;
+}
+
+/**
+ * Sin ninguna foto guardada con la que comprobar el almacén, avisa cuántas pendientes hay (todas, no solo el lote): la
+ * corrida termina en verde y, sin este aviso, quedarían paradas sin que nadie lo vea (T1-393).
+ */
+async function avisarSinComprobar({ db, log }: DependenciasDeLaConciliacion, limite: Date): Promise<void> {
+  const { cantidad } = await pendientesViejas(db, limite)
+    .select((eb) => eb.fn.countAll<string>().as("cantidad"))
+    .executeTakeFirstOrThrow();
+  const pendientes = Number(cantidad);
+  if (pendientes === 0) return;
+  log?.warn(
+    { pendientes },
+    "No hay ninguna foto guardada con la que comprobar el almacén: la corrida no marca fallida ninguna de las pendientes",
+  );
 }
 
 /**
@@ -612,6 +649,5 @@ function registrarError(
     errores.primeros.push(Object.assign(resumen, { name: objeto.nombre, code: objeto.codigo, fotoId }));
   }
   const mensaje = "Error inesperado al conciliar la foto: sigue pendiente y la corrida termina con error";
-  if (log?.error) log.error(objeto, mensaje);
-  else log?.warn(objeto, mensaje);
+  alLogDeError(log, objeto, mensaje);
 }
