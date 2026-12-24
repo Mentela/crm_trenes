@@ -8,11 +8,7 @@ import type { Almacen } from "@crm/archivos";
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
-import {
-  type AlmacenConConsulta,
-  type AlmacenDeLaConciliacionDeFotos,
-  conciliarFotosPendientes,
-} from "./aplicacion/conciliacionDeFotos.ts";
+import { conConsulta, conciliarFotosPendientes, conRetencionMinima } from "./aplicacion/conciliacionDeFotos.ts";
 import { type AlmacenDeLaConciliacionDePdfs, conciliarPdfsDelActa } from "./aplicacion/conciliacionDePdfsDelActa.ts";
 import { avisarInformeConjunto } from "./aplicacion/informeConjunto.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
@@ -93,13 +89,6 @@ export type ConfiguracionDeLaConciliacion = {
   almacen: Almacen;
   reloj?: Reloj;
 };
-
-const conConsulta = (almacen: Almacen): almacen is AlmacenConConsulta => typeof almacen.consultar === "function";
-
-/** Con `consultar` y `retencionMinimaDesde`, que la conciliación de fotos exige a la versión encontrada (T1-285). */
-const conRetencionMinima = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDeFotos =>
-  conConsulta(almacen) &&
-  typeof (almacen as Partial<AlmacenDeLaConciliacionDeFotos>).retencionMinimaDesde === "function";
 
 /** Con `consultar` y `versionesDe` (T1-298), para ver una marca de borrado encima de la versión retenida (T1-299). */
 const conVersiones = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDePdfs =>

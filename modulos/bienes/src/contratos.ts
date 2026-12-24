@@ -6,6 +6,7 @@ import type { Evento } from "@crm/eventos";
 import type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
+import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
 import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
@@ -24,6 +25,7 @@ export type {
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
 export { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
 export type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBase.ts";
 export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
@@ -54,6 +56,9 @@ export const EVENTOS_DE_BIENES = {
   constatacionDelReclamoAdjuntada: { tipo: "bienes.constatacion-del-reclamo-adjuntada", version: 1 },
   constatacionDelReclamoConfirmada: { tipo: "bienes.constatacion-del-reclamo-confirmada", version: 1 },
   huellaDeLaConstatacionComunicada: { tipo: "bienes.huella-de-la-constatacion-comunicada", version: 1 },
+  cierreDeFotosPedido: { tipo: "bienes.cierre-de-fotos-pedido", version: 1 },
+  cierreDeFotosConfirmado: { tipo: "bienes.cierre-de-fotos-confirmado", version: 1 },
+  cierreDeFotosRechazado: { tipo: "bienes.cierre-de-fotos-rechazado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -339,6 +344,26 @@ export type DatosHuellaDeLaConstatacionComunicada = {
   autor: string;
 };
 
+/**
+ * El pedido de cerrar a mano fotos perdidas de las observaciones, su confirmación o su rechazo por otra persona
+ * (REQ-BIE-005; T1-398). Sin los motivos escritos: están en el pedido y en la auditoría.
+ */
+export type DatosCierreDeFotos = {
+  cierreId: string;
+  empresaId: string;
+  /** La línea de los bienes de las fotos al pedir. */
+  linea: string;
+  estado: EstadoDePedidoDeCierre;
+  /** Cada foto, con lo que el almacén respondió al pedir. Con `confirmado`, quedaron `fallida`: no se recuperan. */
+  fotos: { fotoId: string; observacionId: string; bienId: string; hallazgo: HallazgoDeFotoPerdida }[];
+  /** `usuario:<id>` de quien lo pidió. */
+  pedidoPor: string;
+  /** ISO 8601 del pedido o de la respuesta. */
+  en: string;
+  /** `usuario:<id>` de quien lo pidió, lo confirmó o lo rechazó. */
+  autor: string;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -377,6 +402,9 @@ export type EventoHuellaDeLaConstatacionComunicada = Evento<
   "bienes.huella-de-la-constatacion-comunicada",
   DatosHuellaDeLaConstatacionComunicada
 >;
+export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", DatosCierreDeFotos>;
+export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;
+export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de
