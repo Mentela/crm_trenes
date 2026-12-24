@@ -432,6 +432,18 @@ Lo publica la decisión de otro usuario, con el cargo de Jefe de UP, sobre la ho
 
 Lo publica la emisión de un estado de situación nuevo de una línea a una fecha de corte (T1-144; REQ-SUC-034, SO-001 IV.4.8), una vez por informe y junto con su auditoría: emitir otra vez el mismo corte con el mismo contenido (`nuevo: false`) no lo publica. Es de toda la línea, así que no lleva los campos comunes del recurso. Datos: `informeId`, `empresaId`, `linea`, `corte`, `plantilla`, `version`, `huella` (SHA-256 del PDF), `huellaDatos` (SHA-256 del JSON canónico de los datos) y `emitidoEn`. Reservados: ninguno.
 
+### `sucesos.documento-para-la-cnrt-emitido` · versión 1
+
+Lo publica la emisión de un parte diario o un registro semestral nuevo (T1-72; REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018; técnico 8.4.1; SO-PE-001 V.1.12), una vez por empresa, línea, período, versión de plantilla y corte, en la transacción que lo registra y lo audita. Emitir no es enviar. Es de la línea entera, sin los campos comunes del recurso. Datos: `documentoId`, `empresaId`, `linea`, `documento` (`parte_diario` \| `registro_semestral`), `periodo` (el día `AAAA-MM-DD` o el número del semestre, como texto), `plantilla`, `version`, `corte`, `huella` (SHA-256 del PDF), `sucesos` (cuántos lleva) y `emitidoEn`. Reservados: ninguno.
+
+### `sucesos.documento-enviado-a-la-cnrt` · versión 1
+
+Lo publica el registro de que una persona mandó el documento (T1-72; el sistema no lo manda), junto con su auditoría. Datos: `envioId`, `documentoId`, `empresaId`, `linea`, `documento`, `periodo`, `huella`, `canal`, `enviadoEn` (la hora declarada), `registradoEn` y `remision`, cómo quedó el período: `vence`, `estado` (`pendiente` \| `vencida` \| `a_validar` \| `cumplida` \| `cumplida_tarde`), `cumplidaEn` y `aValidarEn`. Reservados: a quién se mandó, la constancia y quién lo registró (Ley 25.326) no van en los datos.
+
+### `sucesos.envio-a-la-cnrt-validado` · versión 1
+
+Lo publica la decisión de otra persona, con el cargo de Jefe de UP, sobre la hora declarada de un envío cargado después del plazo (T1-72), una vez por envío y junto con su auditoría. Datos: `envioId`, `documentoId`, `empresaId`, `linea`, `documento`, `periodo`, `decision` (`aprobada` \| `rechazada`), `decididaEn` y `remision`. Reservados: el fundamento y quién decidió no van en los datos.
+
 ## Emisión transaccional de informes
 
 Contrato que sucesos fija para `emitir` de `@crm/informes` (T1-144; ADR 0012 §1 aplicado por analogía; lo cumple T1-143 en `plataforma/informes`). El tipo es `EmisionTransaccional` de `src/aplicacion/informes.ts`:
@@ -483,6 +495,27 @@ Bajo `/sucesos` (T1-35, `src/http/indicadores.ts` y `src/http/tablero.ts`; REQ-S
 ## Rutas del parte diario y el registro semestral
 
 Bajo `/sucesos` (T1-36, `src/http/parteYRegistro.ts`; REQ-SUC-018 y REQ-SUC-014), con `config.permiso` de lectura de `sucesos.parte-diario` y `sucesos.registro-semestral`; son lecturas: no auditan ni publican eventos. `GET /sucesos/parte-diario?dia=&linea=&despuesDe=` (el contenido del parte del día, por páginas de 1.000 sucesos en el orden del parte: cada página trae las novedades, ampliaciones y cortes de vía de sus sucesos, y `siguiente`, el cursor de la página siguiente con el corte de la primera, así el parte de hoy pedido por páginas es uno solo aunque después se cargue otro suceso; el cursor lleva también la hora con microsegundos, el número y el id del último suceso de la página, y el servidor no lee su fila: un id inexistente o fuera del alcance responde lo mismo, T1-349; un cursor de otro día o mal formado, 400 `cursor-invalido`; un día futuro o inválido, 422; T1-142), `GET /sucesos/registro-semestral?semestre=&corte=&linea=` (el contenido del registro del semestre a la fecha de corte, con la huella y la fecha de remisión; un corte futuro o anterior al semestre, 422; sin zona horaria, 400) y `GET /sucesos/:id/registro-semestral?corte=` (la fila de un suceso y su semestre; carga el suceso y llama `exigir`: fuera del alcance, 404; del SGSO, 422; cargado después del corte, 422 `fuera-del-registro-al-corte`, como en el contenido del registro). El parte y el registro filtran en SQL por la empresa, la línea y el ramal del alcance (`filtroDeAlcance`): nadie ve sucesos ajenos en el contenido. Más de 5.000 sucesos en el registro responden 422: se pide por línea. El parte nunca se rechaza por cantidad: va por páginas. La emisión con plantilla y el envío con constancia son de T1-72.
+
+## Rutas de los documentos para la CNRT
+
+El parte diario y el registro semestral emitidos y su envío (T1-72, `src/http/documentosALaCnrt.ts`; REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018; técnico 8.4.1; contrato 7.6.5.1; SO-PE-001 V.1.5, V.1.12 y formulario /01), con `config.permiso` `sucesos.documento-a-la-cnrt`. Casos de uso en `src/aplicacion/documentosALaCnrt.ts`, reglas en `src/dominio/remisionALaCnrt.ts`, plantillas en `src/dominio/plantillasALaCnrt.ts`, tablas en `0031-documentos-a-la-cnrt.sql`.
+
+| Ruta | Qué hace |
+| --- | --- |
+| `POST /sucesos/documentos-a-la-cnrt` | Emite (`tipo`, `linea`, `periodo`, `corte`). 201, o 200 con `nuevo: false` si ya estaba con ese corte y la versión vigente de la plantilla. 422 si el período no terminó al corte |
+| `GET /sucesos/documentos-a-la-cnrt` | Listado de lo emitido (`tipo`, `linea`, `periodo`, `limite`, `despuesDe`), cada uno con cómo está la remisión de su período |
+| `GET /sucesos/documentos-a-la-cnrt/:id`, `/pdf` y `/verificacion` | El documento con sus envíos; el PDF guardado; lo regenera con su versión y su corte y compara las huellas |
+| `POST /sucesos/documentos-a-la-cnrt/:id/envios` | Registra que una persona lo mandó: `huella` (409 si no es la del documento), `enviadoEn` con zona, `canal` escrito, `destinatario`, `constancia` y, si lo hay, el `archivo` que lo prueba (PDF, JPEG o PNG, de hasta 700 KiB: entra en el cuerpo común de 1 MiB; más grande, 413) |
+| `POST /sucesos/envios-a-la-cnrt/:id/validacion` | Aprueba o rechaza (`decision`, `fundamento`) la hora declarada de un envío a validar |
+| `GET /sucesos/envios-a-la-cnrt/:id/archivo` | El archivo que prueba el envío; la descarga se audita |
+
+Emisión. Se lee todo el período en una sola transacción de lectura (`enFoto`: repeatable read), sin páginas ni topes, con los sucesos cargados hasta el corte. Se guardan las dos cosas: el contenido emitido (JSON canónico en `informes.emitidos`) y el PDF (almacén con bloqueo de objetos). El PDF es lo que se mandó; el contenido permite regenerarlo y demostrar que la huella es la misma aunque después cambien los sucesos, que la verificación no relee. Un documento por empresa, línea, período, versión y corte: una corrección se emite con otro corte y las dos quedan. El corte decide qué sucesos entran; un campo corregido entre el corte y la emisión sale con el valor de la hora de emisión, que el documento muestra.
+
+Datos personales (Ley 25.326; SO-001 IV.3.1.4). El parte lleva tipologías, lugares, horas y cantidades de víctimas, sin textos libres. El registro lleva además las causas presuntas y las medidas, que son texto libre: el que contiene un nombre, documento, legajo, contacto o domicilio cargado como persona de ese suceso sale «[reservado]» y la emisión lo lista en `textosReservados`, para revisarlo antes de enviarlo. No reconoce a alguien que no esté cargado en el suceso.
+
+Quién. El documento es de la línea entera de una empresa: quien no la ve entera (otra empresa, o limitado a unos ramales) recibe 404. Emite, registra el envío y ve el destinatario, la constancia, el archivo y quién intervino solo el `concesionario` de esa empresa sin otro rol incompatible, que es el obligado (contrato 7.6.5.1); los demás con la línea entera, incluida la CNRT, leen el documento, la fecha, el canal y el estado. El fundamento de una validación, con la regla `veElFundamento`.
+
+Relojes. El parte del día D vence al terminar D+1 (decisión del 2026-11-30) y el registro, con `relojDeRemision` (T1-275 cambia su plazo). La hora declarada se trata como la del hecho relevante, por analogía (decisiones del 2026-12-18 y del 2026-12-22; anexo IV 5.5): registrado hasta 15 minutos después, cumple a la hora declarada; más tarde, a la del registro, salvo que con eso quede fuera de plazo, la declarada esté en plazo y haya archivo: ahí queda `a_validar` hasta que lo decida un `jefe_up` de la línea que no lo registró. Con un rechazo, ningún otro envío del período queda a validar. La alerta del día sin parte y la del registro miran que haya algún envío registrado, sin importar si cumplió en plazo.
 
 ## Rutas del plan de respuesta
 

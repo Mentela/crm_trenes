@@ -45,7 +45,7 @@ import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { COLUMNAS_RESERVADAS, reservarTextosLibres } from "../dominio/exportacion.ts";
 import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
-import { actorDe, type Trx } from "./comun.ts";
+import { actorDe, enFoto, type Trx } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
 import { almacenDeEvidencias, tamanoMaximoDeArchivoDe } from "./evidencias.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
@@ -110,10 +110,14 @@ const DE_LINEA = [
   "cambios_significativos_del_pre",
   "capacitaciones_del_pre",
   "coordinaciones_del_pre",
+  // Lo emitido para la CNRT, su envío y la decisión sobre un envío a validar (0031, T1-72). El destinatario, la constancia
+  // y quién registró el envío, y el fundamento de la decisión y quién la tomó, son `reservado` en la migración.
+  "documentos_a_la_cnrt",
   "envios_a_la_cnrt",
   // Qué informes emitidos ya se auditaron y publicaron (0023, T1-144): solo ids, empresa, línea y horas.
   "informes_registrados",
   "personal_del_pre",
+  "validaciones_de_envio_a_la_cnrt",
   "versiones_del_pre",
 ] as const;
 
@@ -392,10 +396,6 @@ async function escribirManifiesto(
   await writeFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), `${JSON.stringify(completo, null, 2)}\n`, "utf8");
   return completo;
 }
-
-/** Una sola foto de la base para todo lo que se exporta. */
-const enFoto = <T>(deps: DependenciasDeSucesos, trabajo: (trx: Trx) => Promise<T>) =>
-  deps.db.transaction().setIsolationLevel("repeatable read").setAccessMode("read only").execute(trabajo);
 
 /** Quien tiene el rol de datos reservados (T1-86) junto a uno que permita leer. */
 const conRolDeDatosReservados = (usuario: Usuario) =>

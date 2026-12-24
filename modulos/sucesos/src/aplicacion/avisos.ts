@@ -15,7 +15,7 @@
 // Autorización por recurso (contrato 7.2.10.2): toda operación carga el suceso (por su id, o el del aviso) y llama
 // `exigir`; el listado filtra el alcance en la consulta. Lo que no se ve responde 404.
 import { auditar } from "@crm/auditoria";
-import { enTransaccion } from "@crm/db";
+import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
@@ -345,20 +345,28 @@ export async function listarAvisos(
  */
 /** Los datos personales reservados del suceso que ningún texto saliente lleva (Ley 25.326; también T1-172). */
 export async function datosReservados(trx: Trx, sucesoId: string): Promise<(string | null)[]> {
+  return (await datosReservadosDe(trx, [sucesoId])).get(sucesoId) ?? [];
+}
+
+/** Lo mismo para varios sucesos a la vez (T1-72: los textos del registro semestral), por el id de cada uno. */
+export async function datosReservadosDe(trx: Trx, sucesoIds: readonly string[]) {
+  const datos = new Map<string, (string | null)[]>();
+  // Un solo parámetro, sean cuantos sean: un registro no tiene tope de sucesos y la base admite 65.535 parámetros.
+  const deLosSucesos = sql<boolean>`suceso_id = any(${[...sucesoIds]}::text[])`;
   const personas = await trx
     .selectFrom("sucesos.personas_del_suceso")
-    .select(["nombre", "documento", "legajo", "contacto", "domicilio"])
-    .where("suceso_id", "=", sucesoId)
+    .select(["suceso_id", "nombre", "documento", "legajo", "contacto", "domicilio"])
+    .where(deLosSucesos)
     .execute();
   const agentes = await trx
     .selectFrom("sucesos.pedidos_de_informe_reservados")
-    .select(["agente_nombre", "agente_legajo"])
-    .where("suceso_id", "=", sucesoId)
+    .select(["suceso_id", "agente_nombre", "agente_legajo"])
+    .where(deLosSucesos)
     .execute();
-  return [
-    ...personas.flatMap((p) => [p.nombre, p.documento, p.legajo, p.contacto, p.domicilio]),
-    ...agentes.flatMap((a) => [a.agente_nombre, a.agente_legajo]),
-  ];
+  const agregar = (id: string, valores: (string | null)[]) => datos.set(id, [...(datos.get(id) ?? []), ...valores]);
+  for (const p of personas) agregar(p.suceso_id, [p.nombre, p.documento, p.legajo, p.contacto, p.domicilio]);
+  for (const a of agentes) agregar(a.suceso_id, [a.agente_nombre, a.agente_legajo]);
+  return datos;
 }
 
 /** SO-001 IV.3.1.4: los datos de terceros y empleados lesionados no salen a quien no es autoridad. */

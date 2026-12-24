@@ -46,6 +46,7 @@ describe("montaje del módulo", () => {
     const situacion = "sucesos.estado-de-situacion";
     const parte = "sucesos.parte-diario";
     const registro = "sucesos.registro-semestral";
+    const aLaCnrt = "sucesos.documento-a-la-cnrt";
     const comunicacion = "sucesos.comunicacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
@@ -73,6 +74,15 @@ describe("montaje del módulo", () => {
       `GET /sucesos/registro-semestral ${permiso("leer", registro)}`,
       `GET /sucesos/registro-semestral/semestres ${permiso("leer", registro)}`,
       `GET /sucesos/:id/registro-semestral ${permiso("leer", registro)}`,
+      // T1-72: el parte y el registro emitidos y su envío a la CNRT.
+      `GET /sucesos/documentos-a-la-cnrt ${permiso("leer", aLaCnrt)}`,
+      `POST /sucesos/documentos-a-la-cnrt ${permiso("escribir", aLaCnrt)}`,
+      `GET /sucesos/documentos-a-la-cnrt/:id ${permiso("leer", aLaCnrt)}`,
+      `GET /sucesos/documentos-a-la-cnrt/:id/pdf ${permiso("leer", aLaCnrt)}`,
+      `GET /sucesos/documentos-a-la-cnrt/:id/verificacion ${permiso("leer", aLaCnrt)}`,
+      `POST /sucesos/documentos-a-la-cnrt/:id/envios ${permiso("escribir", aLaCnrt)}`,
+      `POST /sucesos/envios-a-la-cnrt/:id/validacion ${permiso("escribir", aLaCnrt)}`,
+      `GET /sucesos/envios-a-la-cnrt/:id/archivo ${permiso("leer", aLaCnrt)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,

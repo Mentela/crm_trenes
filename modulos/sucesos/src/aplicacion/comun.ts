@@ -44,6 +44,10 @@ export type DependenciasDelPlan = {
   avisoDiasAntes?: number;
 };
 
+/** Una sola foto de la base para leer todo lo de un documento: nada de lo que se cargue mientras tanto entra a medias. */
+export const enFoto = <T>(deps: { db: Db }, trabajo: (trx: Trx) => Promise<T>) =>
+  deps.db.transaction().setIsolationLevel("repeatable read").setAccessMode("read only").execute(trabajo);
+
 export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
 
 export const ahoraDe = (deps: DependenciasDelPlan) => (deps.reloj ?? relojDelSistema).ahora();

@@ -1,0 +1,166 @@
+// Reglas de la remisión a la CNRT (T1-72): qué se exige al registrar un envío, a qué hora cumple y qué sale reservado.
+import { ErrorDeDominio } from "@crm/nucleo";
+import { describe, expect, it } from "vitest";
+import type { FilaDelRegistro } from "./parteYRegistro.ts";
+import {
+  cumplimientoDeLaRemision,
+  datosDelRegistroEmitido,
+  type EnvioRegistrado,
+  validarEnvioDelDocumento,
+} from "./remisionALaCnrt.ts";
+
+const VENCE = new Date("2027-09-09T23:59:59.999-03:00");
+const LUEGO = new Date("2027-09-20T12:00:00-03:00");
+const envio = (enviadoEn: string, registradoEn: string, cambios: Partial<EnvioRegistrado> = {}): EnvioRegistrado => ({
+  enviadoEn: new Date(enviadoEn),
+  registradoEn: new Date(registradoEn),
+  conArchivo: true,
+  decision: null,
+  ...cambios,
+});
+const estado = (...envios: EnvioRegistrado[]) => {
+  const c = cumplimientoDeLaRemision(envios, VENCE, LUEGO);
+  return [c.estado, c.cumplidaEn?.toISOString() ?? null, c.aValidarEn?.toISOString() ?? null];
+};
+const iso = (t: string) => new Date(t).toISOString();
+
+const EN_PLAZO = "2027-09-09T09:00:00-03:00";
+const TARDE = "2027-09-10T09:00:00-03:00";
+
+describe("cumplimiento de la remisión", () => {
+  it("REQ-SUC-018: sin envíos está pendiente hasta el vencimiento, inclusive, y después vencida", () => {
+    expect(cumplimientoDeLaRemision([], VENCE, VENCE).estado).toBe("pendiente");
+    expect(cumplimientoDeLaRemision([], VENCE, new Date(VENCE.getTime() + 1)).estado).toBe("vencida");
+  });
+
+  it("REQ-SUC-018: el envío registrado en el momento, hasta 15 minutos después, cumple a la hora declarada", () => {
+    const enElLimite = envio("2027-09-09T23:55:00-03:00", "2027-09-10T00:10:00-03:00", { conArchivo: false });
+    expect(estado(enElLimite)).toEqual(["cumplida", iso("2027-09-09T23:55:00-03:00"), null]);
+    const unSegundoDespues = envio("2027-09-09T23:55:00-03:00", "2027-09-10T00:10:01-03:00", { conArchivo: false });
+    expect(estado(unSegundoDespues)).toEqual(["cumplida_tarde", iso("2027-09-10T00:10:01-03:00"), null]);
+  });
+
+  it("REQ-SUC-014: cargado después del plazo con hora en plazo, queda a validar solo si trae el archivo que lo prueba", () => {
+    expect(estado(envio(EN_PLAZO, TARDE))).toEqual(["a_validar", null, iso(EN_PLAZO)]);
+    expect(estado(envio(EN_PLAZO, TARDE, { conArchivo: false }))).toEqual(["cumplida_tarde", iso(TARDE), null]);
+  });
+
+  it("REQ-SUC-014: aprobado cumple a la hora declarada; rechazado, a la del registro", () => {
+    expect(estado(envio(EN_PLAZO, TARDE, { decision: "aprobada" }))).toEqual(["cumplida", iso(EN_PLAZO), null]);
+    expect(estado(envio(EN_PLAZO, TARDE, { decision: "rechazada" }))).toEqual(["cumplida_tarde", iso(TARDE), null]);
+  });
+
+  it("REQ-SUC-014: después de un rechazo, otro envío cargado tarde del mismo período no queda a validar", () => {
+    const rechazado = envio(EN_PLAZO, TARDE, { decision: "rechazada" });
+    const otro = envio("2027-09-09T08:00:00-03:00", "2027-09-11T09:00:00-03:00");
+    expect(estado(rechazado, otro)).toEqual(["cumplida_tarde", iso(TARDE), null]);
+  });
+
+  it("REQ-SUC-018: un reenvío tardío no empeora el envío que ya cumplió en plazo", () => {
+    const enPlazo = envio(EN_PLAZO, EN_PLAZO);
+    expect(estado(enPlazo, envio(TARDE, TARDE))).toEqual(["cumplida", iso(EN_PLAZO), null]);
+  });
+
+  it("REQ-SUC-018: cargado tarde pero dentro del plazo, cumple a la hora del registro sin validar nada", () => {
+    expect(estado(envio(EN_PLAZO, "2027-09-09T18:00:00-03:00"))).toEqual([
+      "cumplida",
+      iso("2027-09-09T18:00:00-03:00"),
+      null,
+    ]);
+  });
+});
+
+describe("envío del documento", () => {
+  const emitidoEn = new Date("2027-09-09T08:30:40-03:00");
+  const ahora = new Date("2027-09-09T09:00:00-03:00");
+  const bueno = {
+    enviadoEn: new Date("2027-09-09T08:45:00-03:00"),
+    canal: "correo_electronico",
+    destinatario: " partes@cnrt.example ",
+    constancia: " Acuse 123 ",
+  };
+  const campos = (cambios: Partial<typeof bueno>) => {
+    try {
+      validarEnvioDelDocumento({ ...bueno, ...cambios }, { emitidoEn, ahora });
+      return [];
+    } catch (error) {
+      expect(error).toBeInstanceOf(ErrorDeDominio);
+      expect((error as ErrorDeDominio).estado).toBe(422);
+      return (error as ErrorDeDominio).errores?.map((e) => e.campo);
+    }
+  };
+
+  it("REQ-SUC-014: exige canal escrito, destinatario, constancia y una hora entre la emisión y ahora", () => {
+    expect(validarEnvioDelDocumento(bueno, { emitidoEn, ahora })).toEqual({
+      canal: "correo_electronico",
+      destinatario: "partes@cnrt.example",
+      constancia: "Acuse 123",
+    });
+    expect(campos({ canal: "telefono", destinatario: " ", constancia: " " })).toEqual([
+      "canal",
+      "destinatario",
+      "constancia",
+    ]);
+    // El mismo minuto de la emisión vale: un correo muestra la hora al minuto.
+    expect(campos({ enviadoEn: new Date("2027-09-09T08:30:00-03:00") })).toEqual([]);
+    expect(campos({ enviadoEn: new Date("2027-09-09T08:29:59-03:00") })).toEqual(["enviadoEn"]);
+    expect(campos({ enviadoEn: new Date("2027-09-09T09:15:00-03:00") })).toEqual([]);
+    expect(campos({ enviadoEn: new Date("2027-09-09T09:15:01-03:00") })).toEqual(["enviadoEn"]);
+  });
+});
+
+describe("textos del registro con datos personales", () => {
+  const fila = (causas: string[] | null, medidas: string[]): FilaDelRegistro =>
+    ({
+      sucesoId: "suc_1",
+      numero: "BEL-2027-0042",
+      fecha: "2027-05-10T13:00:00.000Z",
+      lugar: { linea: "belgrano", ramal: "c3", km: 210.5 },
+      tipologia: {
+        registro: "accidentes",
+        clase: "accidente",
+        categoria: "descarrilamiento",
+        subtipo: null,
+        gravedad: "grave",
+      },
+      causasPresuntas: causas,
+      consecuencias: {
+        victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 0 },
+        conTerceros: false,
+        interrumpe: false,
+        interrupcionMinutos: null,
+        danosViaM: null,
+        marcas: { incendio: false, derrame: false, danoAmbiental: false },
+      },
+      medidasAdoptadas: medidas.map((descripcion) => ({
+        descripcion,
+        cumplidaEn: "2027-05-20T13:00:00.000Z",
+        verificadaEn: null,
+      })),
+      informeConjunto: null,
+    }) as unknown as FilaDelRegistro;
+  const emitir = (f: FilaDelRegistro, reservados: (string | null)[]) =>
+    datosDelRegistroEmitido([f], {
+      empresa: "e",
+      linea: "belgrano",
+      corte: new Date("2027-09-10T00:00:00Z"),
+      leidoEn: new Date("2027-09-10T00:00:00Z"),
+      semestre: { numero: 1, desde: "2027-03-01", hasta: "2027-08-31" },
+      reservadosDe: new Map([["suc_1", reservados]]),
+    });
+
+  it("REQ-SUC-014: una causa o una medida que nombra a una persona del suceso sale «[reservado]» y se informa cuál", () => {
+    const f = fila(["Riel fisurado", "Omisión de JUANA pérez"], ["Reemplazo del riel", "Suspender al legajo L-1234"]);
+    const { datos, reservados } = emitir(f, ["Juana Perez", null, "L-1234"]);
+    expect(datos.filas[0]?.causas).toEqual(["Riel fisurado", "[reservado]"]);
+    expect(datos.filas[0]?.medidas.map((m) => m.descripcion)).toEqual(["Reemplazo del riel", "[reservado]"]);
+    expect(reservados).toEqual([
+      { numero: "BEL-2027-0042", campo: "causas" },
+      { numero: "BEL-2027-0042", campo: "medidas" },
+    ]);
+  });
+
+  it("REQ-SUC-014: la investigación sin concluir va como tal, no como una lista vacía", () => {
+    expect(emitir(fila(null, []), []).datos.filas[0]?.causas).toBeNull();
+  });
+});

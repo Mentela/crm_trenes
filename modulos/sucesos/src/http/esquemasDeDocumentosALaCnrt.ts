@@ -1,0 +1,218 @@
+// Esquemas JSON de las rutas del parte diario y del registro semestral emitidos y de su envío a la CNRT (T1-72): validan la
+// entrada (ajv de Fastify) y alimentan el OpenAPI que publica `apps/api`. Las respuestas declaran todas sus propiedades.
+import { CANALES_DE_COMUNICACION } from "../dominio/comunicaciones.ts";
+import { DECISIONES_SOBRE_EL_ENVIO } from "../dominio/validacionDeEnvio.ts";
+import { esquemaDeProblema } from "./esquemas.ts";
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+
+const comunes = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+  404: problema("No existe, o el usuario no ve entera la línea de esa empresa"),
+} as const;
+const sinAlmacen = { 503: problema("El almacén de archivos no está configurado") } as const;
+
+export const erroresDeLectura = { ...comunes, 403: problema("Ningún rol permite leer") } as const;
+export const erroresDelArchivo = {
+  ...comunes,
+  ...sinAlmacen,
+  403: problema("Ningún rol permite leer, o la constancia es solo del concesionario de la empresa"),
+} as const;
+export const erroresDeEmision = {
+  ...comunes,
+  ...sinAlmacen,
+  403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
+  422: problema("Período inválido o sin terminar a la fecha de corte, o corte futuro"),
+} as const;
+export const erroresDeEnvio = {
+  ...comunes,
+  ...sinAlmacen,
+  403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
+  409: problema("La huella no es la del documento, el envío ya está registrado o el documento llegó al tope de envíos"),
+  413: problema("El archivo supera el tamaño máximo"),
+  415: problema("El archivo no es un PDF, JPEG o PNG, o su contenido no es del tipo declarado"),
+  422: problema("Envío inválido: hora anterior a la emisión o futura, canal no escrito, sin destinatario o constancia"),
+} as const;
+export const erroresDeValidacion = {
+  ...comunes,
+  403: problema("Sin el cargo de Jefe de UP de la línea, o es quien registró el envío"),
+  409: problema("El envío ya se validó o no está a validar"),
+  422: problema("Fundamento muy corto o con datos personales reservados"),
+} as const;
+
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const instante = { type: "string", description: "ISO 8601 con zona horaria" } as const;
+const instanteONulo = { type: ["string", "null"], description: "ISO 8601 con zona horaria" } as const;
+const texto = { type: "string" } as const;
+const huella = { type: "string", pattern: "^[0-9a-f]{64}$", description: "SHA-256 del PDF, en hexadecimal" } as const;
+const tipo = { type: "string", enum: ["parte_diario", "registro_semestral"] } as const;
+const periodo = {
+  type: "string",
+  maxLength: 10,
+  pattern: "^(\\d{4}-\\d{2}-\\d{2}|[1-9]\\d{0,2})$",
+  description: "El día del parte (AAAA-MM-DD, hora argentina) o el número del semestre de la concesión",
+} as const;
+
+const deId = (prefijo: string) =>
+  ({
+    type: "object",
+    required: ["id"],
+    properties: { id: { type: "string", pattern: `^${prefijo}_[0-9a-f-]{36}$` } },
+  }) as const;
+export const parametroDeDocumento = deId("inf");
+export const parametroDeEnvio = deId("env");
+
+export const filtroDeDocumentos = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    tipo,
+    linea: codigo,
+    periodo,
+    despuesDe: { type: "string", maxLength: 200, description: "El `siguiente` de la página anterior" },
+    limite: { type: "integer", minimum: 1, maximum: 200 },
+  },
+} as const;
+
+export const pedidoDeDocumento = {
+  type: "object",
+  required: ["tipo", "linea", "periodo", "corte"],
+  additionalProperties: false,
+  properties: {
+    tipo,
+    linea: codigo,
+    periodo,
+    corte: {
+      type: "string",
+      maxLength: 40,
+      pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      description: "Lo cargado hasta esta hora: desde el fin del período y no posterior a ahora",
+    },
+  },
+} as const;
+
+export const nuevoEnvio = {
+  type: "object",
+  required: ["huella", "enviadoEn", "canal", "destinatario", "constancia"],
+  additionalProperties: false,
+  properties: {
+    huella,
+    enviadoEn: { type: "string", maxLength: 40, description: "ISO 8601 con zona horaria: cuándo se mandó" },
+    canal: { type: "string", enum: Object.keys(CANALES_DE_COMUNICACION) },
+    destinatario: { type: "string", minLength: 1, maxLength: 500, description: "La dirección o mesa de la CNRT" },
+    constancia: {
+      type: "string",
+      minLength: 1,
+      maxLength: 1000,
+      description: "El acuse, el identificador del correo o el número de trámite o de nota",
+    },
+    archivo: {
+      type: ["object", "null"],
+      required: ["tipo", "contenido"],
+      additionalProperties: false,
+      description:
+        "Lo que prueba el envío (el acuse, el correo enviado), de hasta 700 KiB. Sin él, un envío cargado después del plazo cumple a la hora del registro",
+      properties: {
+        tipo: { type: "string", maxLength: 100, description: "image/jpeg, image/png o application/pdf" },
+        contenido: { type: "string", minLength: 4, pattern: "^[A-Za-z0-9+/]+={0,2}$", description: "Base64" },
+      },
+    },
+  },
+} as const;
+
+export const nuevaValidacion = {
+  type: "object",
+  required: ["decision", "fundamento"],
+  additionalProperties: false,
+  properties: {
+    decision: { type: "string", enum: DECISIONES_SOBRE_EL_ENVIO },
+    fundamento: { type: "string", minLength: 1, maxLength: 2000, description: "Lo lee la CNRT: sin datos personales" },
+  },
+} as const;
+
+const remision = {
+  type: "object",
+  properties: {
+    vence: instante,
+    estado: { type: "string", enum: ["pendiente", "vencida", "a_validar", "cumplida", "cumplida_tarde"] },
+    cumplidaEn: instanteONulo,
+    aValidarEn: instanteONulo,
+  },
+} as const;
+
+const soloDelConcesionario = { type: ["string", "null"], description: "Null si no es del concesionario" } as const;
+
+const propiedadesDelEnvio = {
+  id: texto,
+  documentoId: texto,
+  huella,
+  enviadoEn: instante,
+  registradoEn: instante,
+  canal: texto,
+  destinatario: soloDelConcesionario,
+  constancia: soloDelConcesionario,
+  registradoPor: soloDelConcesionario,
+  archivo: { type: ["object", "null"], properties: { huella: texto, tipo: texto } },
+  aValidar: { type: "boolean", description: "La hora declarada en plazo la tiene que decidir otra persona" },
+  validacion: {
+    type: ["object", "null"],
+    properties: {
+      id: texto,
+      decision: { type: "string", enum: DECISIONES_SOBRE_EL_ENVIO },
+      decididaEn: instante,
+      fundamento: { type: ["string", "null"], description: "Null para quien no lo puede ver" },
+    },
+  },
+} as const;
+
+const propiedadesDelDocumento = {
+  id: texto,
+  empresa: texto,
+  linea: texto,
+  tipo,
+  periodo: texto,
+  plantilla: texto,
+  version: { type: "integer" },
+  corte: instante,
+  huella,
+  sucesos: { type: "integer", description: "Cuántos sucesos lleva" },
+  textosReservados: {
+    type: "array",
+    description: "Los textos que salieron «[reservado]» por llevar datos personales (Ley 25.326)",
+    items: { type: "object", properties: { numero: texto, campo: { type: "string", enum: ["causas", "medidas"] } } },
+  },
+  emitidoEn: instante,
+  emitidoPor: soloDelConcesionario,
+  remision,
+} as const;
+
+export const envioRegistrado = { type: "object", properties: { ...propiedadesDelEnvio, remision } } as const;
+
+const conEnvios = {
+  ...propiedadesDelDocumento,
+  envios: { type: "array", items: { type: "object", properties: propiedadesDelEnvio } },
+} as const;
+export const documentoConEnvios = { type: "object", properties: conEnvios } as const;
+export const documentoEmitido = {
+  type: "object",
+  properties: { ...conEnvios, nuevo: { type: "boolean", description: "Falso si ya estaba emitido" } },
+} as const;
+
+export const paginaDeDocumentos = {
+  type: "object",
+  properties: {
+    documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
+    siguiente: { type: ["string", "null"] },
+  },
+} as const;
+
+export const verificacion = {
+  type: "object",
+  properties: {
+    coincide: { type: "boolean", description: "El PDF guardado, el registrado y el regenerado son el mismo" },
+    huellaRegistrada: texto,
+    huellaArchivo: texto,
+    huellaRegenerada: texto,
+  },
+} as const;

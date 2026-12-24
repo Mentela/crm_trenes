@@ -86,6 +86,9 @@ export const EVENTOS_DE_SUCESOS = {
   constanciaDeComunicacionAsociada: { tipo: "sucesos.constancia-de-comunicacion-asociada", version: 1 },
   comunicacionValidada: { tipo: "sucesos.comunicacion-validada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
+  documentoParaLaCnrtEmitido: { tipo: "sucesos.documento-para-la-cnrt-emitido", version: 1 },
+  documentoEnviadoALaCnrt: { tipo: "sucesos.documento-enviado-a-la-cnrt", version: 1 },
+  envioALaCnrtValidado: { tipo: "sucesos.envio-a-la-cnrt-validado", version: 1 },
 } as const;
 
 /**
@@ -746,3 +749,71 @@ export type EventoEstadoDeSituacionEmitido = Evento<
   "sucesos.estado-de-situacion-emitido",
   DatosEstadoDeSituacionEmitido
 >;
+
+/** Un parte diario o un registro semestral de la línea entera de una empresa: sin ramal ni suceso. */
+type DocumentoDeLaCnrt = {
+  documentoId: string;
+  empresaId: string;
+  linea: string;
+  documento: "parte_diario" | "registro_semestral";
+  /** El día del parte (`AAAA-MM-DD`) o el número del semestre de la concesión, como texto. */
+  periodo: string;
+};
+
+/** Cómo quedó la remisión del período con todos sus envíos. Las horas, ISO 8601. */
+export type RemisionALaCnrt = {
+  vence: string;
+  estado: "pendiente" | "vencida" | "a_validar" | "cumplida" | "cumplida_tarde";
+  cumplidaEn: string | null;
+  /** La hora declarada en plazo que otra persona tiene que validar; mientras tanto `cumplidaEn` va null. */
+  aValidarEn: string | null;
+};
+
+/**
+ * `sucesos.documento-para-la-cnrt-emitido` (T1-72; REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018): se emitió un parte diario o un
+ * registro semestral. Una sola vez por período, versión de plantilla y corte. Emitir no es enviar.
+ */
+export type DatosDocumentoParaLaCnrtEmitido = DocumentoDeLaCnrt & {
+  plantilla: string;
+  version: number;
+  corte: string;
+  /** SHA-256 del PDF. */
+  huella: string;
+  /** Cuántos sucesos lleva. */
+  sucesos: number;
+  emitidoEn: string;
+};
+
+export type EventoDocumentoParaLaCnrtEmitido = Evento<
+  "sucesos.documento-para-la-cnrt-emitido",
+  DatosDocumentoParaLaCnrtEmitido
+>;
+
+/**
+ * `sucesos.documento-enviado-a-la-cnrt` (T1-72; técnico 8.4.1; SO-PE-001 V.1.12): una persona registró que mandó el
+ * documento. Sin a quién, la constancia ni quién lo registró (Ley 25.326).
+ */
+export type DatosDocumentoEnviadoALaCnrt = DocumentoDeLaCnrt & {
+  envioId: string;
+  huella: string;
+  canal: CanalDeComunicacion;
+  /** La hora declarada del envío y la de su registro. */
+  enviadoEn: string;
+  registradoEn: string;
+  remision: RemisionALaCnrt;
+};
+
+export type EventoDocumentoEnviadoALaCnrt = Evento<"sucesos.documento-enviado-a-la-cnrt", DatosDocumentoEnviadoALaCnrt>;
+
+/**
+ * `sucesos.envio-a-la-cnrt-validado` (T1-72): otra persona, con el cargo de Jefe de UP, aprobó o rechazó la hora declarada
+ * de un envío cargado después del plazo. Sin el fundamento ni quién decidió (reservados).
+ */
+export type DatosEnvioALaCnrtValidado = DocumentoDeLaCnrt & {
+  envioId: string;
+  decision: DecisionSobreElEnvio;
+  decididaEn: string;
+  remision: RemisionALaCnrt;
+};
+
+export type EventoEnvioALaCnrtValidado = Evento<"sucesos.envio-a-la-cnrt-validado", DatosEnvioALaCnrtValidado>;
