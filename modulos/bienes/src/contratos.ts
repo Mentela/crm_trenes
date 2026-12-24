@@ -59,6 +59,7 @@ export const EVENTOS_DE_BIENES = {
   cierreDeFotosPedido: { tipo: "bienes.cierre-de-fotos-pedido", version: 1 },
   cierreDeFotosConfirmado: { tipo: "bienes.cierre-de-fotos-confirmado", version: 1 },
   cierreDeFotosRechazado: { tipo: "bienes.cierre-de-fotos-rechazado", version: 1 },
+  cierreDeFotosRetirado: { tipo: "bienes.cierre-de-fotos-retirado", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -345,8 +346,8 @@ export type DatosHuellaDeLaConstatacionComunicada = {
 };
 
 /**
- * El pedido de cerrar a mano fotos perdidas de las observaciones, su confirmación o su rechazo por otra persona
- * (REQ-BIE-005; T1-398). Sin los motivos escritos: están en el pedido y en la auditoría.
+ * El pedido de cerrar a mano fotos perdidas de las observaciones, su confirmación o su rechazo por otra persona, o su
+ * retiro por quien lo pidió (REQ-BIE-005; T1-398 y T1-417). Sin los motivos escritos: están en el pedido y en la auditoría.
  */
 export type DatosCierreDeFotos = {
   cierreId: string;
@@ -358,9 +359,9 @@ export type DatosCierreDeFotos = {
   fotos: { fotoId: string; observacionId: string; bienId: string; hallazgo: HallazgoDeFotoPerdida }[];
   /** `usuario:<id>` de quien lo pidió. */
   pedidoPor: string;
-  /** ISO 8601 del pedido o de la respuesta. */
+  /** ISO 8601 del pedido, de la respuesta o del retiro. */
   en: string;
-  /** `usuario:<id>` de quien lo pidió, lo confirmó o lo rechazó. */
+  /** `usuario:<id>` de quien lo pidió, lo confirmó, lo rechazó o lo retiró. */
   autor: string;
 };
 
@@ -405,6 +406,7 @@ export type EventoHuellaDeLaConstatacionComunicada = Evento<
 export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", DatosCierreDeFotos>;
 export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
+export type EventoCierreDeFotosRetirado = Evento<"bienes.cierre-de-fotos-retirado", DatosCierreDeFotos>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de
