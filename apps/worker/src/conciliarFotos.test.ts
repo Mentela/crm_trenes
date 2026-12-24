@@ -1,6 +1,7 @@
 // La conciliación de las fotos pendientes de bienes en el worker real (T1-207; REQ-BIE-005): `componerModulos()` con un
 // almacén de prueba (sin MinIO), pg-boss y las migraciones del monorepo sobre una base efímera de `pnpm infra`, en modo
 // producción y como `crm_worker` (ADR 0018), igual que stcYTrafico.test.ts.
+import type { ArchivoConsultado } from "@crm/archivos";
 import { CONCILIAR_FOTOS } from "@crm/bienes/worker";
 import { sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -18,10 +19,14 @@ let worker: Worker;
 
 /** Las claves que la tarea le consultó al almacén del punto de composición. */
 let consultadas: string[];
+/** Las fotos guardadas que están en el almacén de prueba, por su clave. */
+let enElAlmacen: Map<string, ArchivoConsultado>;
+/** Lo que el worker escribió en su log. */
+let lineasDelLog: { level: number; msg: string; pendientes?: number }[];
 
 /**
- * Un almacén en el que ninguna clave llegó: la conciliación consulta y, si no hay archivo, no lee (leer solo hace falta
- * para comprobar uno que está). Subir o firmar no lo hace nunca. Acá cualquiera de esas operaciones es un error.
+ * Un almacén que solo tiene lo que siembra `sembrarFotoGuardada`: la conciliación consulta y, si no hay archivo, no lee
+ * (leer solo hace falta para comprobar uno que está). Subir o firmar no lo hace nunca. Acá cualquiera de esas operaciones es un error.
  */
 const noSeUsa = async (): Promise<never> => {
   throw new Error("El worker no usa esta operación del almacén");
@@ -33,7 +38,7 @@ const almacen = {
   urlFirmada: noSeUsa,
   async consultar(clave: string) {
     consultadas.push(clave);
-    return null;
+    return enElAlmacen.get(clave) ?? null;
   },
   retencionMinimaDesde: (desde: Date) => desde,
 };
@@ -57,6 +62,29 @@ async function sembrarFotoPendiente() {
     values (${foto}, ${observacion}, ${EMPRESA}, ${"a".repeat(64)}, 'anden.jpg', 'Ana Pérez', ${hace2h},
             'usuario:prueba', ${hace2h}, ${clave}, 'image/jpeg', 100)`.execute(base.db);
   return { id: foto, clave };
+}
+
+/**
+ * Una foto `guardada` que está en el almacén con su versión y en COMPLIANCE: con ella la corrida comprueba que el
+ * almacén es el correcto antes de marcar ninguna (T1-393). La base solo admite la alta como `pendiente`.
+ */
+async function sembrarFotoGuardada() {
+  const foto = await sembrarFotoPendiente();
+  const version = `version-de-${foto.id}`;
+  await sql`
+    update bienes.fotos_de_observacion set estado = 'guardada', archivo_version = ${version}
+     where id = ${foto.id}`.execute(base.db);
+  enElAlmacen.set(foto.clave, {
+    clave: foto.clave,
+    version,
+    huella: "a".repeat(64),
+    tipo: "image/jpeg",
+    tamano: 100,
+    modoBloqueo: "COMPLIANCE",
+    bloqueadoHasta: new Date("2100-01-01T00:00:00Z"),
+    modificadoEn: new Date(Date.now() - 2 * 60 * 60 * 1000),
+  });
+  return foto;
 }
 
 async function estadoDeLaFoto(id: string) {
@@ -100,13 +128,15 @@ async function iniciarWorker(cron?: string) {
     },
     ...compuestos,
     tareas: compuestos.tareas.map((t) => (cron && t.nombre === CONCILIAR_FOTOS ? { ...t, cron } : t)),
-    log: pino({ level: "silent" }),
+    log: pino({ level: "warn" }, { write: (linea: string) => void lineasDelLog.push(JSON.parse(linea)) }),
   });
   await worker.iniciar();
 }
 
 beforeEach(async () => {
   consultadas = [];
+  enElAlmacen = new Map();
+  lineasDelLog = [];
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
 }, 60_000);
@@ -118,18 +148,36 @@ afterEach(async () => {
 
 describe("conciliación de las fotos pendientes en el worker (T1-207)", () => {
   it("REQ-BIE-005: la tarea consulta en el almacén del punto de composición la clave de la foto pendiente y la cierra", async () => {
+    const guardada = await sembrarFotoGuardada();
     const foto = await sembrarFotoPendiente();
     await iniciarWorker();
 
     await worker.ejecutarAhora(CONCILIAR_FOTOS);
 
     await expect.poll(async () => (await trabajos()).map((t) => t.state), { timeout: 20_000 }).toEqual(["completed"]);
-    expect(consultadas).toEqual([foto.clave]);
+    // Primero la guardada, que comprueba el almacén; la pendiente, al mirar el lote y al conciliarla (T1-393).
+    expect(consultadas).toEqual([guardada.clave, foto.clave, foto.clave]);
     // Contrato 6.3.5: el archivo no llegó al almacén, así que la foto deja de ocupar su lugar.
     expect(await estadoDeLaFoto(foto.id)).toBe("fallida");
   }, 60_000);
 
+  it("REQ-BIE-005: sin ninguna foto guardada para comprobar el almacén, la pendiente que no está sigue pendiente y queda un aviso en el log", async () => {
+    const foto = await sembrarFotoPendiente();
+    await iniciarWorker();
+
+    await worker.ejecutarAhora(CONCILIAR_FOTOS);
+
+    await expect.poll(async () => (await trabajos()).map((t) => t.state), { timeout: 20_000 }).toEqual(["completed"]);
+    // La consultó y no estaba: no la marca porque el almacén puede ser el equivocado (contrato 6.3.5).
+    expect(new Set(consultadas)).toEqual(new Set([foto.clave]));
+    expect(await estadoDeLaFoto(foto.id)).toBe("pendiente");
+    expect(lineasDelLog.filter((l) => l.msg.startsWith("No hay ninguna foto guardada"))).toMatchObject([
+      { level: pino.levels.values.warn, pendientes: 1 },
+    ]);
+  }, 60_000);
+
   it("REQ-BIE-005: una corrida del cron con errores queda failed, no se reintenta en el acto y la siguiente corre", async () => {
+    const guardada = await sembrarFotoGuardada();
     const foto = await sembrarFotoPendiente();
     await romperLaEscrituraDeFotos();
     // Una sola ocurrencia por hora, unos segundos adelante: todo trabajo de más es un reintento.
@@ -150,7 +198,7 @@ describe("conciliación de las fotos pendientes en el worker (T1-207)", () => {
       error: "ConciliacionConErrores",
     });
     expect(otros).toEqual([]);
-    expect(consultadas).toEqual([foto.clave]);
+    expect(consultadas).toEqual([guardada.clave, foto.clave, foto.clave]);
     expect(await estadoDeLaFoto(foto.id)).toBe("pendiente");
 
     // El trabajo fallido no traba la cola `singleton`: la corrida siguiente también falla si nada cambió…
