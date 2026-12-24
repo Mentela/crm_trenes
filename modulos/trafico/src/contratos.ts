@@ -3,10 +3,10 @@
 // La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por nombre con su
 // propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
-import type { DecisionDeSistema } from "./dominio/catalogos.ts";
+import type { DecisionDeSistema, FaltaDelAviso } from "./dominio/catalogos.ts";
 import type { Hito } from "./dominio/reloj.ts";
 
-export type { DecisionDeSistema, LineaDeLaConcesion } from "./dominio/catalogos.ts";
+export type { DecisionDeSistema, FaltaDelAviso, LineaDeLaConcesion } from "./dominio/catalogos.ts";
 export type { Hito } from "./dominio/reloj.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -14,7 +14,7 @@ export const EVENTOS_DE_TRAFICO = {
   decisionDelSistemaRegistrada: { tipo: "trafico.decision-del-sistema-registrada", version: 1 },
   decisionDelSistemaActualizada: { tipo: "trafico.decision-del-sistema-actualizada", version: 1 },
   sistemaComunicadoALaAc: { tipo: "trafico.sistema-comunicado-a-la-ac", version: 1 },
-  comunicacionDelSistemaPendiente: { tipo: "trafico.comunicacion-del-sistema-pendiente", version: 1 },
+  comunicacionDelSistemaPendiente: { tipo: "trafico.comunicacion-del-sistema-pendiente", version: 2 },
 } as const;
 
 /** Empresa y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). La decisión no tiene ramal. */
@@ -57,12 +57,16 @@ export type DatosSistemaComunicado = Alcance & {
 
 export type DatosComunicacionPendiente = Alcance & {
   avisoId: string;
-  decisionId: string;
+  /** `null` si la línea no tiene cargada la transición ni la decisión. */
+  decisionId: string | null;
+  /** Si falta tomar la decisión o solo comunicarla a la AC. */
+  falta: FaltaDelAviso;
   hito: Hito;
-  /** Días de anticipación del aviso (30 o 7). */
-  umbralDias: number;
+  /** Días de anticipación del aviso (30 o 7); `null` si el hito ya venció. */
+  umbralDias: number | null;
   /** `AAAA-MM-DD`: último día para comunicar por este hito. */
   venceEl: string;
+  /** Días civiles que faltan al emitir el aviso; negativo si el hito ya venció. */
   restanteDias: number;
 };
 

@@ -1,7 +1,8 @@
 // Reloj de la comunicación del sistema de tráfico (REQ-TRA-002): desde la firma del contrato, avisa antes del día 120
 // de la transición y antes de la TdP si la línea todavía no comunicó a la AC el sistema que va a regir.
+import { calendarioAdministrativo } from "@crm/plazos";
 import { describe, expect, it } from "vitest";
-import { avisosDebidos, diasEntre, estadoDeLosHitos, relojDeHito } from "./reloj.ts";
+import { avisosDebidos, avisosDeLoVencido, diasEntre, estadoDeLosHitos, relojDeHito } from "./reloj.ts";
 
 // Firma el 2 de noviembre de 2026: el día 120 es el 2 de marzo de 2027. TdP el 1 de marzo de 2027.
 const transicion = { firmaDelContrato: "2026-11-02", tomaDePosesion: "2027-03-01" };
@@ -53,6 +54,36 @@ describe("avisos debidos", () => {
       { hito: "dia-120", umbralDias: 7, venceEl: "2027-03-02", restanteDias: 1 },
     ]);
     expect(avisosDebidos(transicion, a("2027-03-03T08:00:00"))).toEqual([]);
+  });
+});
+
+describe("avisos de lo vencido", () => {
+  const calendario = calendarioAdministrativo();
+
+  it("REQ-TRA-002: hasta el último día del plazo no hay nada vencido", () => {
+    expect(avisosDeLoVencido(transicion, a("2027-02-26T23:59:00"), calendario)).toEqual([]);
+    // Martes 2 de marzo, último minuto del día 120: solo está vencida la TdP, que fue el lunes.
+    expect(avisosDeLoVencido(transicion, a("2027-03-02T23:59:00"), calendario).map((v) => v.hito)).toEqual([
+      "toma-de-posesion",
+    ]);
+  });
+
+  it("REQ-TRA-002: vencido un hito, avisa sin umbral y con los días que pasaron", () => {
+    expect(avisosDeLoVencido(transicion, a("2027-03-01T06:23:00"), calendario)).toEqual([
+      { hito: "toma-de-posesion", umbralDias: null, venceEl: "2027-02-28", restanteDias: -1 },
+    ]);
+    expect(avisosDeLoVencido(transicion, a("2027-03-03T06:23:00"), calendario)).toEqual([
+      { hito: "dia-120", umbralDias: null, venceEl: "2027-03-02", restanteDias: -1 },
+      { hito: "toma-de-posesion", umbralDias: null, venceEl: "2027-02-28", restanteDias: -3 },
+    ]);
+  });
+
+  it("REQ-TRA-002: en sábado, domingo o feriado no avisa lo vencido", () => {
+    // 6 y 7 de marzo de 2027, fin de semana; 24, Día de la Memoria; 26, Viernes Santo.
+    for (const dia of ["2027-03-06", "2027-03-07", "2027-03-24", "2027-03-26"]) {
+      expect(avisosDeLoVencido(transicion, a(`${dia}T06:23:00`), calendario), dia).toEqual([]);
+    }
+    expect(avisosDeLoVencido(transicion, a("2027-03-25T06:23:00"), calendario)).toHaveLength(2);
   });
 });
 

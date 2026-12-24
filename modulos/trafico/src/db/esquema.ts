@@ -1,7 +1,7 @@
 // Tipos de Kysely de las tablas del esquema `trafico` (db/migraciones). `date` se lee con `::text` para no pasar por
 // la zona horaria del proceso; los casos de uso lo convierten.
 import type { ColumnType, Generated } from "kysely";
-import type { DecisionDeSistema } from "../dominio/catalogos.ts";
+import type { DecisionDeSistema, FaltaDelAviso } from "../dominio/catalogos.ts";
 import type { Hito } from "../dominio/reloj.ts";
 
 type Fecha = ColumnType<Date | string, string, string>;
@@ -44,10 +44,16 @@ export type TablasDeTrafico = {
     id: string;
     empresa_id: string;
     linea: string;
-    decision_id: string;
+    /** `null` si la línea no tenía cargada la transición ni la decisión. */
+    decision_id: string | null;
     hito: Hito;
-    umbral_dias: number;
+    /** `null` en el aviso de un hito vencido. */
+    umbral_dias: number | null;
     vence_el: Fecha;
+    /** `null` solo en los avisos emitidos antes de la migración 0003. */
+    falta: FaltaDelAviso | null;
+    /** El día hábil en que se avisó un hito vencido; `null` en los avisos anticipados. */
+    avisado_el: Fecha | null;
     emitido_en: Instante;
   };
 };

@@ -22,14 +22,21 @@ Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la tr
 - `almacen`: el almacén de `@crm/archivos` (S3 con bloqueo de objetos) donde quedan las constancias.
 - `reloj` (opcional): de dónde sale «hoy»; por defecto, el del sistema.
 
-Las fechas de la transición no son configuración de la app: se cargan por línea con la decisión, así el reloj del worker no necesita nada más que la base.
+En el worker, `crearTareasDeTrafico({ firmaDelContrato, tomaDePosesion, empresa, lineas, reloj?, calendario? })` (`@crm/trafico/worker`) arma las tareas con los datos de la concesión: las dos fechas son civiles (`AAAA-MM-DD`), la TdP posterior a la firma, y las líneas, del catálogo; con datos que no sirven, falla al armarlas. La lista `tareas`, sin esos datos, queda hasta que `apps/worker` use la función (T1-389): vigila solo las líneas con la transición cargada, con las fechas de ese registro.
+
+La transición también se carga por línea con la decisión. Esas fechas son las que muestran las rutas de la decisión (`hitos`); los avisos usan las de la concesión.
 
 ## Decisión y comunicación (REQ-TRA-002)
 
 - **Decisión de la línea**: una por línea y empresa (`belgrano`, `san-martin` o `urquiza`). Lleva la firma del contrato y la TdP (posterior a la firma), y cuando se toma, la decisión (`mantener_bcyl` o `sistema_alternativo`) con su fecha (no anterior a la firma), el nombre del sistema (obligatorio para el alternativo, contrato 7.7.2) y el fundamento (licencias, certificaciones y adecuaciones; qué «certificaciones» pide el 7.7.2 no está definido y queda como texto, «Interpretación: validar con el asesor»). Las faltas salen todas juntas en un 422 `decision-invalida`.
 - **Comunicación a la AC**: la nota (fecha, no anterior a la decisión ni posterior a hoy, y número de nota o expediente) con su constancia en PDF, JPEG o PNG de hasta 20 MB, que tiene que ser del tipo declarado. La constancia se sube al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo en modo compliance (REQ-PLA-008); el registro guarda clave, versión, huella, tamaño y lo que se comunicó (decisión y sistema). Se comunica la versión de la decisión que vio la persona: si cambió, 409.
 - **Comunicación vigente**: la última comunicación (por fecha de la nota, y a igual fecha por orden de registro) informó la decisión y el sistema actuales; los hitos se cumplen con la primera de la racha final de comunicaciones que los informaron. Si la línea cambia de decisión o de sistema después de comunicar, o vuelve a una que ya había comunicado antes de otra, hace falta comunicar de nuevo (contrato 5.2.2 inc. 2).
-- **Reloj** (`@crm/plazos`, hora argentina): desde la firma, el día 120 (PBCG 3.2.11) vence al final de ese día y la TdP, al final del día anterior. Cada respuesta trae el estado de los dos hitos (`en_curso`, `por_vencer` desde 30 días antes, `vencido` o `cumplido` con la comunicación vigente). La tarea `trafico.avisos-de-comunicacion` corre todos los días a las 6:23 y avisa 30 y 7 días antes de cada hito a las líneas sin comunicación vigente; cada aviso queda una sola vez en `trafico.avisos_de_comunicacion`.
+- **Reloj** (`@crm/plazos`, hora argentina): desde la firma, el día 120 (PBCG 3.2.11) vence al final de ese día y la TdP, al final del día anterior. Cada respuesta trae el estado de los dos hitos (`en_curso`, `por_vencer` desde 30 días antes, `vencido` o `cumplido` con la comunicación vigente). La tarea `trafico.avisos-de-comunicacion` corre todos los días a las 6:23.
+- **Avisos** (`trafico.avisos_de_comunicacion`), a cada línea sin comunicación vigente:
+  - **Antes de cada hito**, 30 y 7 días, un aviso por umbral. Es un **umbral propio**: el pliego fija el plazo, no la anticipación. Son días civiles hasta el último día para comunicar (para la TdP, el anterior a ella); T1-387 fija los mismos para STC.
+  - **Vencido cada hito** (desde el día 121 y desde el día de la TdP), uno por hito cada día hábil administrativo (`calendarioAdministrativo` de `@crm/plazos`; sin los feriados puente ni los asuetos, que se cargan por año) mientras siga así.
+  - **Toda línea de la concesión avisa**, tenga o no la decisión cargada, con la firma y la TdP de la concesión. `falta` dice `decision` (no hay registro, o hay uno sin decisión tomada) o `comunicacion`. Si las fechas del registro de la línea son otras, se usan las de la concesión y la diferencia queda en el log del worker (`warn`). Una decisión de otra empresa o de una línea que no se pasó sigue avisando con sus propias fechas.
+  - Cada aviso se guarda una sola vez por línea (índices únicos: hito, umbral y vencimiento, o hito y día), también con dos corridas a la vez, y se audita y se publica en la misma transacción. Con otras fechas, el hito nuevo vuelve a avisar.
 
 ## Matriz del técnico 9.2 y 9.3
 
@@ -44,6 +51,7 @@ Las fechas de la transición no son configuración de la app: se cargan por lín
 | `GET /trafico/decisiones-de-sistema/:id` | leer `trafico.decision-de-sistema` | Detalle con comunicaciones y reloj; 404 si no existe o es de otro alcance |
 | `PATCH /trafico/decisiones-de-sistema/:id` | escribir `trafico.decision-de-sistema` | Edición con `version` (409 si es vieja); la empresa no cambia y la línea nueva también pasa por `exigir`; una decisión ya comunicada a la AC no cambia de línea (409) |
 | `POST /trafico/decisiones-de-sistema/:id/comunicaciones` | escribir `trafico.decision-de-sistema` | Comunicación a la AC con la constancia en base64; una nota con fecha anterior a la de la última comunicación de la decisión, 422 |
+| `GET /trafico/avisos-de-comunicacion` | leer `trafico.decision-de-sistema` | Avisos de la empresa del usuario, dentro de su alcance de líneas; solo su concesionario (los demás roles, 403), por `linea`, paginado (`despuesDe` es el `siguiente` opaco de la página anterior, 400 si no; `limite` hasta 200). Primero los de las líneas que hoy no tienen comunicación vigente (`resuelto: false`) y, en cada grupo, los últimos emitidos. `restanteDias` se cuenta a hoy: negativo si el hito ya pasó |
 
 Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edición y la comunicación a la AC exigen además, en el caso de uso, que el usuario sea el concesionario dueño de la decisión (`exigirConcesionario` en `aplicacion/comun.ts`, después de `exigir`): rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la misma empresa que la decisión. Un operador o un subcontratista que ve la decisión, aun en su propia empresa, un usuario que suma alguno de esos roles al de concesionario y un concesionario de otra empresa con la decisión en su alcance reciben 403; fuera de su alcance sigue siendo 404. En el alta, el alcance y el rol se controlan antes que el cuerpo (`preValidation` con `exigirPermisoDeAlta`): quien no puede registrar recibe 404 o 403, nunca un 400 o un 422.
 
@@ -51,6 +59,7 @@ Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edi
 
 - Todo registro del esquema rechaza `DELETE` y `TRUNCATE` en la base (`trafico.rechazar_borrado()`, migración `0001-inalterabilidad.sql`): los registros del sistema de tráfico se conservan todo el plazo (técnico 9.2.5). REQ-TRA-002 no pide una fecha de conservación propia, así que las tablas no llevan `conservar_hasta`.
 - Cada tabla lleva `empresa_id` y, decisiones y avisos, `linea`, con índice (contrato 7.2.10.2); ninguna lleva ramal: la decisión es de la línea entera. La base rechaza el cambio de `empresa_id` de una decisión (`trafico.empresa_inmutable()`) y cualquier `UPDATE` de una comunicación o un aviso (`trafico.rechazar_cambio()`).
+- La migración `0003-avisos-de-lo-vencido-y-sin-decision.sql` admite el aviso sin decisión (`decision_id` nulo) y el de lo vencido (`umbral_dias` nulo y `avisado_el`), y pasa la unicidad de la decisión a la línea. Los avisos anteriores quedan como estaban, con `falta` nulo; un umbral que ya avisaron no se repite.
 - `crm_app` tiene `select`, `insert` y `update` sobre decisiones, y `select` e `insert` sobre comunicaciones y avisos.
 
 ## Eventos que publica
@@ -104,16 +113,17 @@ Lo publica cada comunicación a la AC (REQ-TRA-002; contrato 5.2.2 inc. 2). Dato
 
 Reservados: ninguno.
 
-### `trafico.comunicacion-del-sistema-pendiente` · versión 1
+### `trafico.comunicacion-del-sistema-pendiente` · versión 2
 
-Lo publica la tarea `trafico.avisos-de-comunicacion` cuando una línea sin comunicación vigente llega a 30 o 7 días de un hito (REQ-TRA-002). Lo usan las notificaciones. Datos: los campos comunes más:
+Lo publica la tarea `trafico.avisos-de-comunicacion` cuando una línea sin comunicación vigente llega a 30 o 7 días de un hito y, vencido el hito, una vez por día hábil (REQ-TRA-002). Lo usan las notificaciones. La versión 2 (T1-388) suma `falta` y admite `decisionId` y `umbralDias` nulos; la versión 1 ya no se publica (no tenía suscriptores). Datos: los campos comunes, con `decisionId` nulo si la línea no tiene nada cargado, más:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
 | `avisoId` | string | Id del aviso (`avt_…`) |
 | `hito` | `dia-120` \| `toma-de-posesion` | Qué vence |
-| `umbralDias` | number | 30 o 7 |
+| `falta` | `decision` \| `comunicacion` | Si falta tomar la decisión o solo comunicarla |
+| `umbralDias` | number \| null | 30 o 7; `null` si el hito ya venció |
 | `venceEl` | string | Último día para comunicar por este hito |
-| `restanteDias` | number | Días civiles que faltan al emitir el aviso |
+| `restanteDias` | number | Días civiles que faltan al emitir el aviso; negativo si el hito ya venció |
 
 Reservados: ninguno.
