@@ -28,4 +28,4 @@ Con [T1-398](T1-398-bienes-prioridad-alta-cierre-manual-de-las-fotos-perdidas-co
 ## Notas
 
 - **Sensible:** es evidencia del estado de los bienes recibidos.
-- Pedida por la sesión de revisión en la PR #435. Mostrarlo en pantalla va en otra tarea, de `apps/web`.
+- Pedida por la sesión de revisión en la PR #435. Mostrarlo en pantalla va en [T1-424](T1-424-web-ver-responder-y-retirar-los-pedidos-de-cierre-de-fotos-perdidas.md).
