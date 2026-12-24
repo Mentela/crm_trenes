@@ -5,6 +5,8 @@ import { once } from "node:events";
 import path from "node:path";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { marcarBase } from "./pruebas.test-utils.ts";
+import { RAIZ_DEL_MONOREPO } from "./worker.ts";
 
 const carpeta = path.resolve(import.meta.dirname, "..");
 let base: BaseDePrueba | undefined;
@@ -170,6 +172,7 @@ describe("proceso del worker", () => {
 
   it("REQ-PLA-003: en producción, con migraciones pendientes, no migra, sale con 1 y dice cómo migrar", async () => {
     base = await crearBaseDePrueba();
+    await marcarBase(base);
     const { proceso, salida } = lanzar({
       ...CONCESION_DE_PRODUCCION,
       // Obligatorias en producción desde T1-126: sin ellas no se llega a comprobar el esquema.
@@ -189,4 +192,50 @@ describe("proceso del worker", () => {
     const { rows } = await base.pool.query("select to_regnamespace('eventos') as esquema");
     expect(rows).toEqual([{ esquema: null }]);
   }, 60_000);
+
+  // Los demás casos, con el worker sin proceso aparte, en marcaDeProduccion.test.ts.
+  it.each([
+    ["sin la marca", async () => {}, "la base no tiene la marca datos_de_prueba.marca"],
+    [
+      "con entorno=pruebas",
+      (nueva: BaseDePrueba) => marcarBase(nueva, "pruebas"),
+      "la base está marcada como entorno=pruebas",
+    ],
+    [
+      "con la marca ilegible",
+      async (nueva: BaseDePrueba) => {
+        await marcarBase(nueva);
+        await nueva.pool.query("revoke select on table datos_de_prueba.marca from crm_app");
+      },
+      "no tiene permiso para leer la marca datos_de_prueba.marca",
+    ],
+  ])(
+    "REQ-PLA-003: en producción, %s, el proceso sale con 1, lo dice y no corre ninguna tarea",
+    async (_, preparar, mensaje) => {
+      base = await crearBaseDePrueba();
+      await base.migrar(RAIZ_DEL_MONOREPO);
+      await preparar(base);
+      const { proceso, salida } = lanzar({
+        ...CONCESION_DE_PRODUCCION,
+        ...EXPORTACION_DE_PRODUCCION,
+        DATABASE_URL_WORKER: base.urlWorker,
+        NODE_ENV: "production",
+        LOG_LEVEL: "info",
+      });
+
+      const [codigo] = await once(proceso, "close");
+
+      expect(codigo).toBe(1);
+      const linea = salida.stdout.split("\n").find((l) => l.includes("El worker no arranca"));
+      expect(JSON.parse(linea ?? "{}")).toMatchObject({ proceso: "worker", level: 50 });
+      expect(linea).toContain(mensaje);
+      expect(salida.stdout).not.toContain("worker iniciado");
+      expect(salida.stdout + salida.stderr).not.toContain(base.urlWorker);
+      const { rows } = await base.pool.query(
+        "select (select count(*)::int from pgboss.schedule) as cron, (select count(*)::int from pgboss.job) as trabajos",
+      );
+      expect(rows).toEqual([{ cron: 0, trabajos: 0 }]);
+    },
+    60_000,
+  );
 });

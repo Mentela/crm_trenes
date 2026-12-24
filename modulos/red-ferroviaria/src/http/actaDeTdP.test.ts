@@ -539,6 +539,19 @@ describe("si cambió la red desde el registro", () => {
         `${CORRIGE}/datos-sin-dato-de-pasos-a-nivel`,
         { pasoANivelId: paso(241.5), denominacion: "Calle Rural 3", motivo },
       ],
+      [
+        `${CORRIGE}/datos-de-pasos-a-nivel`,
+        { pasoANivelId: paso(240.5), caso: "mal-cargado", tipo: "peatonal", motivo },
+      ],
+      [
+        `${CORRIGE}/datos-de-pasos-a-nivel`,
+        { pasoANivelId: paso(240.5), caso: "cambio", vigenteDesde: "2026-05-01", km: 240.6, motivo },
+      ],
+      // No va en el inventario congelado, pero decide si el paso se expone a la multa (anexo IV 5.3.3).
+      [
+        `${CORRIGE}/condicion-legal-de-pasos-a-nivel`,
+        { pasoANivelId: paso(241.5), condicion: "no-autorizado", vigenteDesde: "2026-02-01", motivo },
+      ],
     ];
     for (const [ruta, cuerpo] of cambios) {
       const { actaId } = await registrar(e, "urquiza");

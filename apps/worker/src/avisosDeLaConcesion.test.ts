@@ -9,6 +9,7 @@ import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { marcarBase } from "./pruebas.test-utils.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const CONCESION = {
@@ -26,6 +27,7 @@ let worker: Worker | undefined;
 beforeEach(async () => {
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
+  await marcarBase(base);
 }, 60_000);
 
 afterEach(async () => {
