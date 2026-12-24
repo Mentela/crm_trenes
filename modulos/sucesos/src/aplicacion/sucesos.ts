@@ -48,6 +48,7 @@ import { type SucesoParaExpediente, type TipoDeDocumento, validarCambioDelExpedi
 import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
+import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
 import {
   exigirArrollamientoVigente,
   exigirLegajoDelArrollamiento,
@@ -72,6 +73,12 @@ import {
 import { actualizarDatosDelVinculo, exigirConvenioEnLaLinea } from "./convenios.ts";
 import { exigirSinBienesAfectados } from "./danos.ts";
 import { emitirOrdenesDePaso } from "./pasoANivel.ts";
+import {
+  conInvestigacion,
+  conLaInvestigacion,
+  hechosDeInvestigacion,
+  investigacionDe,
+} from "./situacionDeInvestigacion.ts";
 
 const TIPO = "Suceso";
 const recurso = (id: string) => `sucesos.suceso/${id}`;
@@ -197,7 +204,13 @@ export type Suceso = {
   actualizadoEn: string;
 };
 
-export type SucesoConRelojes = Suceso & { relojes: RelojRegistrado[] };
+/**
+ * El suceso como lo devuelven las rutas: con su investigación, aparte de su `estado` (T1-384; REQ-SUC-009 y
+ * REQ-SUC-012). Se deduce al leerlo, así que no va en la auditoría, en los eventos ni en lo que compara la edición.
+ */
+export type SucesoConInvestigacion = Suceso & { investigacion: Investigacion };
+
+export type SucesoConRelojes = SucesoConInvestigacion & { relojes: RelojRegistrado[] };
 
 export function consultaDeSucesos(db: Db | Trx) {
   return db
@@ -296,6 +309,11 @@ export const sucesoDe = (f: Fila): Suceso => ({
   registradoPor: f.registrado_por,
   registradoEn: iso(f.registrado_en),
   actualizadoEn: iso(f.actualizado_en),
+});
+
+const conInvestigacionDe = (f: Fila & { hechos_de_investigacion: number }): SucesoConInvestigacion => ({
+  ...sucesoDe(f),
+  investigacion: investigacionDe(f.hechos_de_investigacion),
 });
 
 const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: string }) => ({
@@ -657,7 +675,7 @@ export async function registrarSuceso(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   entrada: DatosDeSuceso,
-): Promise<Suceso> {
+): Promise<SucesoConInvestigacion> {
   const datos = normalizar(entrada);
   const conductor = personaONula(entrada.conductor);
   const jefeTren = personaONula(entrada.jefeTren);
@@ -700,22 +718,23 @@ export async function registrarSuceso(
     await emitirOrdenesDePaso(deps, trx, usuario, id);
     // CCT LF art. 34: un arrollamiento con el conductor identificado abre su seguimiento en personal (REQ-SUC-026).
     await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
-    return suceso;
+    return conInvestigacion(trx, suceso);
   });
 }
 
 /** Un suceso por id, con sus relojes, si el usuario lo puede ver; si no existe o es de otro alcance, 404. */
 export async function leerSuceso(deps: DependenciasDeSucesos, usuario: Usuario, id: string): Promise<SucesoConRelojes> {
-  const fila = await consultaDeSucesos(deps.db).where("s.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeSucesos(deps.db).select(hechosDeInvestigacion).where("s.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
-  return { ...sucesoDe(fila), relojes: await relojesDe(deps.db, id) };
+  return { ...conInvestigacionDe(fila), relojes: await relojesDe(deps.db, id) };
 }
 
 export type FiltroDeSucesos = {
   linea?: string;
   ramal?: string;
   estado?: EstadoDelSuceso;
+  investigacion?: Investigacion;
   despuesDe?: string;
   limite?: number;
 };
@@ -725,20 +744,22 @@ export async function listarSucesos(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   filtro: FiltroDeSucesos = {},
-): Promise<{ sucesos: Suceso[]; siguiente: string | null }> {
+): Promise<{ sucesos: SucesoConInvestigacion[]; siguiente: string | null }> {
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeSucesos(deps.db)
+    .select(hechosDeInvestigacion)
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .orderBy("s.id")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
   if (filtro.ramal) consulta = consulta.where("s.ramal", "=", filtro.ramal);
   if (filtro.estado) consulta = consulta.where("s.estado", "=", filtro.estado);
+  if (filtro.investigacion) consulta = consulta.where(conLaInvestigacion(filtro.investigacion));
   if (filtro.despuesDe) consulta = consulta.where("s.id", ">", filtro.despuesDe);
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    sucesos: pagina.map(sucesoDe),
+    sucesos: pagina.map(conInvestigacionDe),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
@@ -796,7 +817,7 @@ export async function buscarAltaPropia(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   { alta, transcurridoMs }: AltaPorVerificar,
-): Promise<{ sucesos: Suceso[] }> {
+): Promise<{ sucesos: SucesoConInvestigacion[] }> {
   const datos = normalizar(alta);
   const conductor = personaONula(alta.conductor);
   const jefeTren = personaONula(alta.jefeTren);
@@ -815,6 +836,7 @@ export async function buscarAltaPropia(
   const igual = (columna: string, valor: unknown, tipo: string) =>
     sql<boolean>`${sql.ref(`s.${columna}`)} is not distinct from cast(${valor} as ${sql.raw(tipo)})`;
   const filas = await consultaDeSucesos(deps.db)
+    .select(hechosDeInvestigacion)
     .where(condicionDe(usuario, "escribir", "s", { ramal: true }))
     .where("s.empresa_id", "=", usuario.empresa)
     .where("s.registrado_por", "=", actorDe(usuario))
@@ -859,7 +881,7 @@ export async function buscarAltaPropia(
     .orderBy("s.id")
     .limit(5)
     .execute();
-  return { sucesos: filas.map(sucesoDe) };
+  return { sucesos: filas.map(conInvestigacionDe) };
 }
 
 /** Los datos de entrada que representan a un suceso guardado, para fusionarlos con lo que pide la edición. */
@@ -961,7 +983,7 @@ export async function editarSuceso(
   usuario: Usuario,
   id: string,
   cambios: CambiosDeSuceso,
-): Promise<Suceso> {
+): Promise<SucesoConInvestigacion> {
   return enTransaccion(deps.db, async (trx) => {
     // T1-223 (contrato 7.2.10.2; ley 25.326 art. 9): primero autoriza sin bloquear, así quien no ve el suceso recibe
     // 404 sin esperar el bloqueo de otra transacción; después lo bloquea y vuelve a autorizar, porque el alcance pudo
@@ -1037,7 +1059,7 @@ export async function editarSuceso(
       ...(conductor ? ["conductor"] : []),
       ...(jefeTren ? ["jefeTren"] : []),
     ];
-    if (cambiados.length === 0) return anterior;
+    if (cambiados.length === 0) return conInvestigacion(trx, anterior);
 
     await trx
       .updateTable("sucesos.sucesos")
@@ -1064,7 +1086,7 @@ export async function editarSuceso(
     await emitirOrdenesDePaso(deps, trx, usuario, id);
     // O un arrollamiento, o completar el legajo del conductor (REQ-SUC-026).
     await registrarArrollamientoSiCorresponde(deps, trx, usuario, id);
-    return suceso;
+    return conInvestigacion(trx, suceso);
   });
 }
 
@@ -1077,7 +1099,7 @@ export async function informarSuceso(
   usuario: Usuario,
   id: string,
   pedido: { version: number },
-): Promise<Suceso> {
+): Promise<SucesoConInvestigacion> {
   return enTransaccion(deps.db, async (trx) => {
     const fila = await consultaDeSucesos(trx).where("s.id", "=", id).forUpdate().executeTakeFirst();
     if (!fila) throw noEncontrado(TIPO, id);
@@ -1112,6 +1134,6 @@ export async function informarSuceso(
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,
       datos: { ...fotoDe(suceso), cambios: ["estado"] },
     });
-    return suceso;
+    return conInvestigacion(trx, suceso);
   });
 }

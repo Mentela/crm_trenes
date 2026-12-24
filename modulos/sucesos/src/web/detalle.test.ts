@@ -3,13 +3,17 @@ import { describe, expect, it } from "vitest";
 import { CANALES as CANALES_DEL_DOMINIO } from "../dominio/avisos.ts";
 import { TIPOS_DE_CONTACTO as CONTACTOS_DEL_DOMINIO } from "../dominio/emergencias.ts";
 import { relojesDelSuceso } from "../dominio/relojes.ts";
+import { INVESTIGACIONES } from "../dominio/situacionDeInvestigacion.ts";
 import { sucesoDeEjemplo } from "./detalle.test-utils.ts";
 import {
   CANALES,
   clasificacionDe,
+  ESTADOS_DEL_SUCESO,
   faltantesDe,
   fechaHora,
   filasDelSuceso,
+  INVESTIGACION_DEL_SUCESO,
+  investigacionDelSuceso,
   ordenarRelojes,
   RELOJES,
   type RelojDelDetalle,
@@ -138,5 +142,19 @@ describe("detalle del suceso: datos", () => {
   it("REQ-SUC-003: los canales y los tipos de contacto se leen como en el dominio", () => {
     expect(CANALES).toEqual(CANALES_DEL_DOMINIO);
     expect(TIPOS_DE_CONTACTO).toEqual(CONTACTOS_DEL_DOMINIO);
+  });
+});
+
+describe("detalle del suceso: el estado y la investigación", () => {
+  it("REQ-SUC-009: la investigación se dice en palabras y aparte del estado, y «en investigación» no se ofrece como estado", () => {
+    expect(INVESTIGACIONES.map((i) => investigacionDelSuceso(i).texto)).toEqual([
+      "Investigación sin abrir",
+      "Investigación en curso",
+      "Investigación concluida",
+    ]);
+    expect(Object.keys(INVESTIGACION_DEL_SUCESO)).toEqual([...INVESTIGACIONES]);
+    expect(Object.keys(ESTADOS_DEL_SUCESO)).toEqual(["registrado", "informado", "normalizado", "cerrado"]);
+    // Una API anterior no la manda: se dice que no hay dato, nunca que está sin abrir.
+    expect(investigacionDelSuceso(undefined).texto).toBe("Investigación sin datos");
   });
 });

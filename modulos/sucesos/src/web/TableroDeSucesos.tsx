@@ -35,6 +35,7 @@ import {
 } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { gravedad as gravedadDe } from "../dominio/catalogos.ts";
+import { INVESTIGACIONES, type Investigacion } from "../dominio/situacionDeInvestigacion.ts";
 import { leer } from "./api.ts";
 import {
   AlSalirConFoco,
@@ -45,7 +46,13 @@ import {
   RAIZ_DEL_MODULO,
   useAlcanceDeLaVista,
 } from "./comun.tsx";
-import { estadoDelSuceso, fechaHora, ubicacionDe } from "./detalle.ts";
+import {
+  estadoDelSuceso,
+  fechaHora,
+  INVESTIGACION_DEL_SUCESO,
+  investigacionDelSuceso,
+  ubicacionDe,
+} from "./detalle.ts";
 import {
   conPrimeraPagina,
   ESTADOS_DE_RELOJ,
@@ -107,6 +114,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   const instante = ahora ?? vivo;
   const alcance = useAlcanceDeLaVista();
   const [escenario, setEscenario] = useState("");
+  const [investigacion, setInvestigacion] = useState<Investigacion | "">("");
 
   const escenarios = useQuery({
     queryKey: ["sucesos", "escenarios-de-peaje"],
@@ -116,7 +124,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
 
   const consultas = useQueryClient();
   const leerPagina = async (despuesDe: string | null, senal: AbortSignal): Promise<PaginaLeida> => ({
-    ...(await leer<PaginaDelTablero>(rutaDelTablero({ ...alcance, escenario, despuesDe }), {
+    ...(await leer<PaginaDelTablero>(rutaDelTablero({ ...alcance, escenario, investigacion, despuesDe }), {
       senal,
       cliente,
       prohibido: PROHIBIDO,
@@ -124,7 +132,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     leidaEn: Date.now(),
   });
 
-  const claveDelTablero = ["sucesos", "tablero", alcance.linea, alcance.ramal, escenario];
+  const claveDelTablero = ["sucesos", "tablero", alcance.linea, alcance.ramal, investigacion, escenario];
   const tablero = useInfiniteQuery({
     queryKey: claveDelTablero,
     queryFn: ({ signal, pageParam }) => leerPagina(pageParam, signal),
@@ -139,8 +147,11 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     refetchOnReconnect: ({ state }) => !state.data,
     // Al cambiar de escenario se sigue viendo el tablero anterior hasta que llega el nuevo (cada exposición nombra su
     // escenario). Al cambiar de línea o de ramal, no: ningún suceso queda bajo el nombre de otra línea (T1-153).
+    // Tampoco al filtrar por investigación: ninguno queda bajo un filtro que no cumple (T1-384).
     placeholderData: (previos, anterior) =>
-      anterior?.queryKey[2] === alcance.linea && anterior.queryKey[3] === alcance.ramal
+      anterior?.queryKey[2] === alcance.linea &&
+      anterior.queryKey[3] === alcance.ramal &&
+      anterior.queryKey[4] === investigacion
         ? keepPreviousData(previos)
         : undefined,
   });
@@ -148,7 +159,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
 
   // El refresco: solo la primera página, desde lo que ya se leyó (REQ-SUC-034).
   const primera = useQuery({
-    queryKey: ["sucesos", "tablero-primera-pagina", alcance.linea, alcance.ramal, escenario],
+    queryKey: ["sucesos", "tablero-primera-pagina", alcance.linea, alcance.ramal, investigacion, escenario],
     queryFn: ({ signal }) => leerPagina(null, signal),
     enabled: cargadas !== undefined,
     initialData: () => cargadas?.[0],
@@ -221,15 +232,28 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
     if (primero) setFoco({ tablero: esteTablero, suceso: primero.id });
   }
 
-  const selector = (
-    <CampoDeSeleccion
-      etiqueta="Escenario de peaje"
-      ayuda="Valúa en US$ la exposición de referencia (anexo IV 3)."
-      vacia="Tope de la línea de cada suceso"
-      opciones={(escenarios.data?.escenarios ?? []).map((e) => ({ valor: e.id, texto: `${e.nombre} (${e.norma})` }))}
-      value={escenario}
-      onChange={(evento) => setEscenario(evento.target.value)}
-    />
+  // Lo que se ve filtrado, en palabras: «con la investigación en curso».
+  const filtrado = investigacion && INVESTIGACION_DEL_SUCESO[investigacion].texto.toLowerCase();
+  // En su propio renglón y no en el encabezado: dos selectores al costado dejaban al título sin ancho en una tableta.
+  const opciones = (
+    <search className="sucesos-opciones" aria-label="Qué muestra el tablero">
+      <CampoDeSeleccion
+        etiqueta="Investigación"
+        ayuda="Muestra solo los sucesos en esa situación."
+        vacia="Todas"
+        opciones={INVESTIGACIONES.map((i) => ({ valor: i, texto: INVESTIGACION_DEL_SUCESO[i].texto }))}
+        value={investigacion}
+        onChange={(evento) => setInvestigacion(evento.target.value as Investigacion | "")}
+      />
+      <CampoDeSeleccion
+        etiqueta="Escenario de peaje"
+        ayuda="Valúa en US$ la exposición de referencia (anexo IV 3)."
+        vacia="Tope de la línea de cada suceso"
+        opciones={(escenarios.data?.escenarios ?? []).map((e) => ({ valor: e.id, texto: `${e.nombre} (${e.norma})` }))}
+        value={escenario}
+        onChange={(evento) => setEscenario(evento.target.value)}
+      />
+    </search>
   );
 
   // Al reintentar una primera lectura que falló, la consulta vuelve a «pendiente» y olvida el error: se guarda para
@@ -290,7 +314,12 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
       ? reintento.estado === "pidiendo"
         ? "Volviendo a pedir el tablero…"
         : "Seguimos sin poder traer el tablero."
-      : novedad || (recuperadoEn !== null && recuperadoEn === leidaEn ? "Tablero actualizado." : "");
+      : novedad ||
+        (recuperadoEn !== null && recuperadoEn === leidaEn
+          ? "Tablero actualizado."
+          : filtrado && tablero.data
+            ? `Se ven solo los sucesos con la ${filtrado}.`
+            : "");
   // La región de estado va siempre, en el mismo lugar en los tres estados de la página y vacía si no hay novedad: un
   // lector de pantalla solo anuncia los cambios de una región que ya estaba (WCAG 4.1.3).
   const bajadaCon = (texto: ReactNode) => (
@@ -307,7 +336,8 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   if (sinPrimera) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} refDelTitulo={titulo} />
+        {opciones}
         <EstadoError
           titulo="No pudimos traer el tablero"
           accion={
@@ -333,7 +363,8 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
   if (!tablero.data) {
     return (
       <>
-        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} extra={selector} refDelTitulo={titulo} />
+        <Encabezado titulo="Tablero de sucesos" bajada={bajadaCon(BAJADA)} refDelTitulo={titulo} />
+        {opciones}
         <Cargando etiqueta="Cargando el tablero…" lineas={6} />
         <Consultas />
       </>
@@ -358,6 +389,7 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
             <b>{plural(resumen.sucesos, "suceso abierto", "sucesos abiertos")}</b>
             {tablero.hasNextPage ? " a la vista (hay más)" : cambioLaLista && " a la vista (puede haber más)"}
             {donde}
+            {filtrado && ` (solo con la ${filtrado})`}
             {resumen.sucesos > 0 && (
               <>
                 {" "}
@@ -371,9 +403,9 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
               : "se actualiza solo."}
           </>,
         )}
-        extra={selector}
         refDelTitulo={titulo}
       />
+      {opciones}
       <div className="sucesos-detalle">
         <div className="sucesos-detalle__principal">
           <Panel
@@ -381,7 +413,18 @@ export default function TableroDeSucesos({ ahora, cliente = pedir, refresco = UN
             detalle="Por el vencimiento más próximo · SO-PE-001 V.7"
             alRas={sucesos.length > 0}
           >
-            {sucesos.length === 0 ? (
+            {sucesos.length === 0 && filtrado ? (
+              <EstadoVacio
+                titulo={`Ningún suceso abierto con la ${filtrado}`}
+                accion={
+                  <AlSalirConFoco avisar={() => (focoAlTitulo.current = true)}>
+                    <Boton onClick={() => setInvestigacion("")}>Ver todos los sucesos abiertos</Boton>
+                  </AlSalirConFoco>
+                }
+              >
+                No hay sucesos abiertos en esa situación en tu alcance. Quitá el filtro para ver los demás.
+              </EstadoVacio>
+            ) : sucesos.length === 0 ? (
               <EstadoVacio
                 titulo="No hay sucesos abiertos"
                 accion={
@@ -472,6 +515,7 @@ const nombreDeClase = (clase: string) =>
 function Suceso({ suceso, ahora }: { suceso: SucesoDelTablero; ahora: Date }) {
   const idTitulo = useId();
   const estado = estadoDelSuceso(suceso.estado);
+  const investigacion = investigacionDelSuceso(suceso.investigacion);
   const relojes = relojesPorUrgencia(suceso.relojes, ahora);
   return (
     <article
@@ -490,6 +534,7 @@ function Suceso({ suceso, ahora }: { suceso: SucesoDelTablero; ahora: Date }) {
         <Insignia tono={estado.tono} punto>
           {estado.texto}
         </Insignia>
+        <Insignia tono={investigacion.tono}>{investigacion.texto}</Insignia>
         <Recurrencia suceso={suceso} />
       </header>
       <p className="sucesos-tablero__lugar">

@@ -38,6 +38,7 @@ import {
   faltantesDe,
   fechaHora,
   filasDelSuceso,
+  investigacionDelSuceso,
   type NormalizacionDelSuceso,
   ordenarRelojes,
   type SucesoDelDetalle,
@@ -101,6 +102,7 @@ type PropsDelDetalle = { suceso: SucesoDelDetalle; ruta: string; ahora: Date | u
 
 function Detalle({ suceso, ruta, ahora, cliente }: PropsDelDetalle) {
   const estado = estadoDelSuceso(suceso.estado);
+  const investigacion = investigacionDelSuceso(suceso.investigacion);
   return (
     <>
       <Encabezado
@@ -110,7 +112,8 @@ function Detalle({ suceso, ruta, ahora, cliente }: PropsDelDetalle) {
             <Insignia tono={estado.tono} punto>
               {estado.texto}
             </Insignia>{" "}
-            <b>{clasificacionDe(suceso)}</b>, en <b>{ubicacionDe(suceso)}</b>, ocurrido el{" "}
+            <Insignia tono={investigacion.tono}>{investigacion.texto}</Insignia> <b>{clasificacionDe(suceso)}</b>, en{" "}
+            <b>{ubicacionDe(suceso)}</b>, ocurrido el{" "}
             <time dateTime={suceso.horaSuceso}>{fechaHora(suceso.horaSuceso)}</time>.
             {suceso.fueraDeLaConcesion && " La ubicación cae fuera de la concesión."}
           </>

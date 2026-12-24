@@ -171,6 +171,9 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
         config: { permiso: leerSucesos },
         schema: {
           summary: "Sucesos que el usuario puede ver (su empresa, línea y ramal)",
+          description:
+            "Cada suceso trae su `estado` (la operación) y, aparte, su `investigacion`: sin abrir, en curso o concluida " +
+            "(REQ-SUC-009 y REQ-SUC-012). Los dos sirven de filtro. Paginado con `despuesDe`.",
           tags: TAGS_DEL_SUCESO,
           querystring: filtroDeSucesos,
           response: { 200: paginaDeSucesos, ...erroresDeLecturaDeSucesos },

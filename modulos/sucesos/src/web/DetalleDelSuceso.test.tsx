@@ -234,6 +234,13 @@ describe("detalle del suceso: estados de la página", () => {
 });
 
 describe("detalle del suceso: éxito", () => {
+  it("REQ-SUC-012: el encabezado dice la investigación en palabras, al lado del estado y sin cambiarlo", async () => {
+    abrir(responder({ [BASE]: () => json({ ...SUCESO, estado: "normalizado", investigacion: "en_curso" }) }));
+    const encabezado = (await titulo()).closest("header") as HTMLElement;
+    expect(within(encabezado).getByText("Normalizado")).toBeTruthy();
+    expect(within(encabezado).getByText("Investigación en curso")).toBeTruthy();
+  });
+
   it("REQ-SUC-002: el encabezado dice el estado, la clasificación y el lugar por ramal y km", async () => {
     abrir();
     const h1 = await titulo();

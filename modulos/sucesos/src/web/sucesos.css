@@ -706,7 +706,15 @@
 
 /* ---------- Tablero de sucesos ---------- */
 
-/* Cada suceso es un renglón del informe con filete: número, estado y recurrencia arriba; lugar debajo; y sus relojes
+/* El filtro y el escenario de peaje, en un renglón debajo del encabezado. */
+.sucesos-opciones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--ancho-ficha), 1fr));
+  gap: var(--esp-4);
+  align-items: start;
+}
+
+/* Cada suceso es un renglón del informe con filete: número, estado, investigación y recurrencia arriba; lugar debajo; y sus relojes
    como renglones compactos, cada uno con su estado en palabras e ícono a la izquierda. */
 .sucesos-tablero {
   display: grid;

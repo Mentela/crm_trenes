@@ -3,6 +3,7 @@
 // entran, pero nunca salen: son datos reservados, Ley 25.326).
 import { DATOS_MINIMOS } from "../dominio/avisoInicial.ts";
 import { CATEGORIAS, GRAVEDADES, NO_CONFORMIDADES } from "../dominio/catalogos.ts";
+import { INVESTIGACIONES } from "../dominio/situacionDeInvestigacion.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -32,7 +33,27 @@ const instante = { type: "string", maxLength: 40, description: "ISO 8601 con zon
 const textoONulo = (maxLength: number) => ({ type: ["string", "null"], maxLength }) as const;
 const booleanoONulo = { type: ["boolean", "null"] } as const;
 const DATOS = DATOS_MINIMOS.map((d) => d.id);
-const ESTADOS = ["registrado", "informado", "normalizado", "en_investigacion", "cerrado"] as const;
+/**
+ * Los estados que asigna alguna ruta. `en_investigacion` sigue en `contratos.ts` y en la restricción de la base, pero no
+ * se ofrece: la investigación es un dato aparte (T1-384; contrato 7.6.4.1).
+ */
+const ESTADOS = ["registrado", "informado", "normalizado", "cerrado"] as const;
+
+/** La investigación del suceso, en las respuestas y en los filtros del listado y del tablero (T1-384). */
+export const investigacion = {
+  type: "string",
+  enum: INVESTIGACIONES,
+  description:
+    "Aparte del `estado`, y no lo cambia. `en_curso` desde que se abre el informe de investigación interna (contrato " +
+    "7.6.4.1). `concluida`: sin operador, con el informe interno firmado (7.6.4.3); con operador, con el informe " +
+    "conjunto firmado por las dos partes y presentado a la Autoridad de Control (técnico 8.3.6). Sin expediente " +
+    "todavía no consta si hubo un operador: no concluye",
+} as const;
+export const filtroDeInvestigacion = {
+  type: "string",
+  enum: INVESTIGACIONES,
+  description: "Solo los sucesos con esa investigación",
+} as const;
 
 /**
  * Topes de las columnas de `sucesos.sucesos` (0002-suceso.sql): un valor que no entra tiene que ser un 400 del esquema y
@@ -198,6 +219,7 @@ export const suceso = {
     fueraDeLaConcesion: { type: "boolean", description: "La ubicación cae fuera de la concesión (REQ-RED-001)" },
     tramoId: tiposDeRespuesta.textoONulo,
     estado: { type: "string", enum: ESTADOS },
+    investigacion,
     clase: { type: "string" },
     categoria: { type: "string" },
     subtipo: tiposDeRespuesta.textoONulo,
@@ -300,6 +322,7 @@ export const filtroDeSucesos = {
     linea: codigo,
     ramal: codigo,
     estado: { type: "string", enum: ESTADOS },
+    investigacion: filtroDeInvestigacion,
     despuesDe: { type: "string", maxLength: 60, description: "Id del último de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200 },
   },
