@@ -8,6 +8,7 @@ import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  DOCUMENTOS_MAXIMOS_POR_PERIODO,
   ENVIOS_MAXIMOS_POR_DOCUMENTO,
   emitirDocumentoALaCnrt,
   TAMANO_MAXIMO_DEL_ACUSE,
@@ -235,6 +236,139 @@ describe("emisión del parte diario", () => {
     await rechaza(pedir(usuario, "POST", DOCUMENTOS, { ...PARTE, corte: "2027-09-10T11:00:00" }), 400);
     await rechaza(pedir(usuario, "POST", DOCUMENTOS, { ...REGISTRO, periodo: "2" }), 422, "periodo-sin-terminar");
     await rechaza(pedir(usuario, "POST", DOCUMENTOS, { ...REGISTRO, periodo: "2027-09-09" }), 422, "semestre-invalido");
+  });
+});
+
+describe("línea y tope de la emisión", () => {
+  const documentosDe = async (empresa: string) => {
+    const { rows } = await sql<{ id: string }>`select id from informes.emitidos where empresa = ${empresa}
+      union all select id from sucesos.documentos_a_la_cnrt where empresa_id = ${empresa}`.execute(entorno.db);
+    return rows.length;
+  };
+  /** Cuántos PDF se subieron al almacén mientras corría `trabajo`. */
+  async function subidas(trabajo: () => Promise<unknown>) {
+    const almacen = entorno.almacen;
+    if (!almacen) throw new Error("El entorno no tiene almacén");
+    let cantidad = 0;
+    entorno.dependencias.almacen = {
+      ...almacen,
+      subir: (entrada) => {
+        cantidad += 1;
+        return almacen.subir(entrada);
+      },
+    };
+    try {
+      await trabajo();
+    } finally {
+      entorno.dependencias.almacen = almacen;
+    }
+    return cantidad;
+  }
+
+  it("REQ-SUC-014 y REQ-SUC-018: los dos documentos salen con el nombre de la línea, guardado al emitir, y no con su identificador", async () => {
+    const usuario = concesionarioDe("emp-doc-nombre");
+    const corte = new Date(PARTE.corte);
+    for (const [linea, nombre] of [
+      ["san-martin", "San Martín"],
+      ["urquiza", "Urquiza"],
+    ] as const) {
+      const [parte, registro] = [
+        await emitir(usuario, { ...PARTE, linea }),
+        await emitir(usuario, { ...REGISTRO, linea }),
+      ];
+      expect([parte.linea, registro.linea]).toEqual([linea, linea]);
+      const [datosDelParte, datosDelRegistro] = [await datosEmitidos(parte.id), await datosEmitidos(registro.id)];
+      expect([datosDelParte.linea, datosDelRegistro.linea]).toEqual([nombre, nombre]);
+      const subtitulos = [`Línea ${nombre} · Seguridad Operacional`];
+      expect(parteDiarioDeNovedadesV1.componer(datosDelParte, { corte }).subtitulos).toEqual(subtitulos);
+      expect(registroSemestralDeSucesosV1.componer(datosDelRegistro, { corte }).subtitulos).toEqual(subtitulos);
+    }
+  });
+
+  it("REQ-SUC-014 y REQ-SUC-018: una línea que no es de la concesión da 422 y no deja documento ni PDF", async () => {
+    const empresa = "emp-doc-linea";
+    const usuario = concesionarioDe(empresa);
+    const subidos = await subidas(async () => {
+      for (const linea of ["san-martn", "sanmartin", "mitre"]) {
+        for (const pedido of [PARTE, REGISTRO]) {
+          const r = await rechaza(
+            pedir(usuario, "POST", DOCUMENTOS, { ...pedido, linea }),
+            422,
+            "linea-fuera-de-la-concesion",
+          );
+          expect(r.json().errores).toEqual([expect.objectContaining({ campo: "linea" })]);
+        }
+      }
+    });
+    expect(subidos).toBe(0);
+    expect(await documentosDe(empresa)).toBe(0);
+    // Quien no la tiene en su alcance sigue recibiendo el 404 de siempre.
+    const limitado: Usuario = { ...usuario, alcance: { ...usuario.alcance, lineas: ["belgrano"] } };
+    await rechaza(pedir(limitado, "POST", DOCUMENTOS, { ...PARTE, linea: "mitre" }), 404);
+  });
+
+  /** Deja el período de `documento` con `cantidad` documentos, copiándolo con otros cortes. */
+  const llenarHasta = (documento: { id: string }, cantidad: number) =>
+    sql`insert into sucesos.documentos_a_la_cnrt
+      select (jsonb_populate_record(d, jsonb_build_object(
+        'id', 'inf_' || gen_random_uuid(), 'corte', d.corte + n * interval '1 millisecond'))).*
+        from sucesos.documentos_a_la_cnrt d, generate_series(2, ${cantidad}::int) n
+       where d.id = ${documento.id}`.execute(entorno.db);
+
+  it("REQ-SUC-014 y REQ-SUC-018: un período no admite documentos sin límite; el corte ya emitido se sigue devolviendo", async () => {
+    const empresa = "emp-doc-cupo";
+    const usuario = concesionarioDe(empresa);
+    const primero = await emitir(usuario, PARTE);
+    await llenarHasta(primero, DOCUMENTOS_MAXIMOS_POR_PERIODO);
+    const antes = await documentosDe(empresa);
+    const subidos = await subidas(async () => {
+      await rechaza(pedir(usuario, "POST", DOCUMENTOS, { ...PARTE, corte: HOY }), 409, "demasiados-documentos");
+      expect(await emitir(usuario, PARTE, 200)).toMatchObject({ id: primero.id, nuevo: false });
+    });
+    expect(subidos).toBe(0);
+    expect(await documentosDe(empresa)).toBe(antes);
+
+    // El tope es de ese período: otro día, otra línea, el registro y otra empresa siguen.
+    await emitir(usuario, { ...PARTE, periodo: "2027-09-08" });
+    await emitir(usuario, { ...PARTE, linea: "urquiza" });
+    await emitir(usuario, REGISTRO);
+    await emitir(concesionarioDe("emp-doc-cupo-otra"), PARTE);
+  });
+
+  it("REQ-SUC-014 y REQ-SUC-018: dos emisiones a la vez con un solo lugar no pasan el tope", async () => {
+    const usuario = concesionarioDe("emp-doc-cupo-carrera");
+    await llenarHasta(await emitir(usuario, PARTE), DOCUMENTOS_MAXIMOS_POR_PERIODO - 1);
+    // Las dos llegan a subir su PDF, así que las dos pasaron la comprobación previa: decide la de la transacción.
+    const almacen = entorno.almacen;
+    if (!almacen) throw new Error("El entorno no tiene almacén");
+    let llegadas = 0;
+    let abrir = () => {};
+    const lasDos = new Promise<void>((resolver) => {
+      abrir = resolver;
+    });
+    entorno.dependencias.almacen = {
+      ...almacen,
+      subir: async (entrada) => {
+        llegadas += 1;
+        if (llegadas === 2) abrir();
+        await lasDos;
+        return almacen.subir(entrada);
+      },
+    };
+    try {
+      const respuestas = await Promise.all(
+        ["2027-09-10T09:00:00-03:00", "2027-09-10T10:00:00-03:00"].map((corte) =>
+          pedir(usuario, "POST", DOCUMENTOS, { ...PARTE, corte }),
+        ),
+      );
+      expect(respuestas.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+      expect(respuestas.find((r) => r.statusCode === 409)?.json().codigo).toBe("demasiados-documentos");
+    } finally {
+      entorno.dependencias.almacen = almacen;
+    }
+    const { rows } = await sql<{ n: number }>`select count(*)::int as n from sucesos.documentos_a_la_cnrt
+      where empresa_id = 'emp-doc-cupo-carrera'`.execute(entorno.db);
+    expect(rows[0]?.n).toBe(DOCUMENTOS_MAXIMOS_POR_PERIODO);
   });
 });
 

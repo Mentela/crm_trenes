@@ -23,7 +23,8 @@ export const erroresDeEmision = {
   ...comunes,
   ...sinAlmacen,
   403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
-  422: problema("Período inválido o sin terminar a la fecha de corte, o corte futuro"),
+  409: problema("El período llegó al tope de documentos emitidos"),
+  422: problema("Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, o corte futuro"),
 } as const;
 export const erroresDeEnvio = {
   ...comunes,

@@ -29,6 +29,7 @@ import {
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { contieneDatosReservadosEnLaComunicacion, exigirInstanteConZona } from "../dominio/comunicaciones.ts";
 import { validarQuienFirma } from "../dominio/expediente.ts";
+import { LINEAS_DE_LA_CONCESION, type LineaDeLaConcesion, lineaDeLaConcesion } from "../dominio/lineas.ts";
 import type { DocumentoRemitido } from "../dominio/parteYRegistro.ts";
 import { PLANTILLA_DEL_DOCUMENTO, PLANTILLAS_A_LA_CNRT } from "../dominio/plantillasALaCnrt.ts";
 import {
@@ -145,6 +146,13 @@ export type NuevoEnvioDelDocumento = {
   constancia: string;
   archivo?: { tipo: string; contenido: Uint8Array } | null;
 };
+
+/**
+ * Documentos de una empresa, línea, tipo y período, con todas sus versiones y cortes. Es de operación (el pliego no fija
+ * número) y holgado: cada rectificación es uno. Corta al cliente que reintenta con el corte en «ahora», porque cada corte
+ * distinto deja otro PDF en un almacén que no se vacía.
+ */
+export const DOCUMENTOS_MAXIMOS_POR_PERIODO = 50;
 
 /** Envíos de un documento. Es de operación (el pliego no fija número): el almacén con bloqueo no se vacía. */
 export const ENVIOS_MAXIMOS_POR_DOCUMENTO = 50;
@@ -475,16 +483,44 @@ function periodoPedido(deps: DependenciasDeSucesos, pedido: PedidoDeDocumento): 
   return { tipo: pedido.tipo, periodo: String(semestre.numero), fin: semestre.fin, semestre };
 }
 
+/** Un documento inalterable no puede nombrar una línea que no existe: diría «Sin novedades» de ella (contrato 24). */
+function lineaPedida(id: string): LineaDeLaConcesion {
+  const linea = lineaDeLaConcesion(id);
+  if (linea) return linea;
+  const validas = LINEAS_DE_LA_CONCESION.map((l) => l.id).join(", ");
+  throw invalido("linea-fuera-de-la-concesion", "La línea no es de la concesión", "linea", `Son: ${validas}`);
+}
+
+async function documentosDelPeriodo(db: Db | Trx, p: Periodo): Promise<number> {
+  const { cantidad } = await db
+    .selectFrom("sucesos.documentos_a_la_cnrt")
+    .select(sql<number>`count(*)::int`.as("cantidad"))
+    .where("empresa_id", "=", p.empresa_id)
+    .where("linea", "=", p.linea)
+    .where("tipo", "=", p.tipo)
+    .where("periodo", "=", p.periodo)
+    .executeTakeFirstOrThrow();
+  return cantidad;
+}
+
+const demasiadosDocumentos = () =>
+  conflicto(
+    "demasiados-documentos",
+    "El período ya tiene demasiados documentos emitidos",
+    `El tope es ${DOCUMENTOS_MAXIMOS_POR_PERIODO} por línea, tipo y período: usá uno de los ya emitidos`,
+  );
+
 /** Lo que lleva el documento, leído de una sola foto de la base. */
 const leerContenido = (
   deps: DependenciasDeSucesos,
   usuario: Usuario,
-  { empresa, linea }: DeUnaLinea,
+  empresa: string,
+  { id: linea, nombre }: LineaDeLaConcesion,
   periodo: PeriodoPedido,
   corte: Date,
 ) =>
   enFoto(deps, async (trx) => {
-    const encabezado = { empresa, linea, corte, leidoEn: ahoraDe(deps) };
+    const encabezado = { empresa, linea: nombre, corte, leidoEn: ahoraDe(deps) };
     if (periodo.tipo === "parte_diario") {
       const parte = await parteParaEmitir(trx, usuario, { dia: periodo.periodo, empresa, linea, cargadoHasta: corte });
       const sucesos = [...parte.novedadesDelDia, ...parte.novedadesAnteriores].map((n) => n.sucesoId);
@@ -517,6 +553,7 @@ export async function emitirDocumentoALaCnrt(
 ): Promise<DocumentoConEnvios & { nuevo: boolean }> {
   const deLaLinea = { empresa: usuario.empresa, linea: pedido.linea };
   exigirConcesionario(usuario, { tipo: DOCUMENTO, id: pedido.linea, ...deLaLinea });
+  const linea = lineaPedida(pedido.linea);
   const periodo = periodoPedido(deps, pedido);
   const corte = corteDelRegistro(deps, pedido.corte);
   if (corte.getTime() < periodo.fin.getTime()) {
@@ -529,6 +566,12 @@ export async function emitirDocumentoALaCnrt(
   }
   const plantilla = PLANTILLA_DEL_DOCUMENTO[periodo.tipo];
   const { version } = plantillas.obtener(plantilla);
+  const delPeriodo = {
+    empresa_id: deLaLinea.empresa,
+    linea: deLaLinea.linea,
+    tipo: periodo.tipo,
+    periodo: periodo.periodo,
+  };
   const yaEmitido = () =>
     deps.db
       .selectFrom("sucesos.documentos_a_la_cnrt")
@@ -540,25 +583,26 @@ export async function emitirDocumentoALaCnrt(
       .where("version_plantilla", "=", version)
       .where("corte", "=", corte)
       .executeTakeFirst();
+  // Se cuenta antes de buscar el ya emitido: si otra emisión de este corte ocupa ahora el último lugar, se devuelve esa.
+  const lleno = (await documentosDelPeriodo(deps.db, delPeriodo)) >= DOCUMENTOS_MAXIMOS_POR_PERIODO;
   const existente = await yaEmitido();
   if (existente) return { ...(await leerDocumentoALaCnrt(deps, usuario, existente.id)), nuevo: false };
+  if (lleno) throw demasiadosDocumentos();
 
   const informes = informesDe(deps, plantillas);
-  const { datos, sucesos, reservados } = await leerContenido(deps, usuario, deLaLinea, periodo, corte);
+  const { datos, sucesos, reservados } = await leerContenido(deps, usuario, deLaLinea.empresa, linea, periodo, corte);
   try {
     const { id, nuevo } = await emitirConRegistro(
       { db: deps.db, conservarHasta: conservarDe(deps) },
       informes,
       { ...deLaLinea, plantilla, version, corte, datos },
       async (trx, informe) => {
+        await bloquearPeriodo(trx, delPeriodo);
         const fila = await trx
           .insertInto("sucesos.documentos_a_la_cnrt")
           .values({
             id: informe.id,
-            empresa_id: deLaLinea.empresa,
-            linea: deLaLinea.linea,
-            tipo: periodo.tipo,
-            periodo: periodo.periodo,
+            ...delPeriodo,
             plantilla,
             version_plantilla: version,
             corte,
@@ -573,6 +617,9 @@ export async function emitirDocumentoALaCnrt(
           .returning("id")
           .executeTakeFirst();
         if (!fila) throw new YaEmitido();
+        // Con el período bloqueado y esta fila ya contada: dos emisiones a la vez no pasan el tope.
+        if ((await documentosDelPeriodo(trx, delPeriodo)) > DOCUMENTOS_MAXIMOS_POR_PERIODO)
+          throw demasiadosDocumentos();
         const evento: DatosDocumentoParaLaCnrtEmitido = {
           documentoId: informe.id,
           empresaId: deLaLinea.empresa,
@@ -607,11 +654,9 @@ export async function emitirDocumentoALaCnrt(
 
 // --- Envío ----------------------------------------------------------------------------------------------------------
 
-/** Serializa los envíos y las validaciones de un período: cada uno decide con todos los anteriores a la vista. */
+/** Serializa las emisiones, los envíos y las validaciones de un período: cada uno decide con los anteriores a la vista. */
 const bloquearPeriodo = (trx: Trx, p: Periodo) =>
-  sql`select pg_advisory_xact_lock(hashtextextended(${`sucesos.envios-a-la-cnrt:${claveDelPeriodo(p)}`}, 0))`.execute(
-    trx,
-  );
+  sql`select pg_advisory_xact_lock(hashtextextended(${`sucesos.a-la-cnrt:${claveDelPeriodo(p)}`}, 0))`.execute(trx);
 
 async function exigirCupo(db: Db | Trx, documentoId: string) {
   const { cantidad } = await db

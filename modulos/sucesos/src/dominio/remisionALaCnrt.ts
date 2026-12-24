@@ -39,6 +39,7 @@ const NOMBRES_DE_AMPLIACION: Record<TipoDeAmpliacion, string> = {
   cierre: "Cierre del suceso",
 };
 
+/** `linea` es el nombre de la línea, no su identificador: sale en el encabezado del documento. */
 type Encabezado = { empresa: string; linea: string; corte: Date; leidoEn: Date };
 
 const encabezado = (e: Encabezado) => ({

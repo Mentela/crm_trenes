@@ -35,6 +35,7 @@ export const PLANTILLA_DEL_DOCUMENTO: Record<DocumentoRemitido, string> = {
 
 type Encabezado = {
   empresa: string;
+  /** El nombre («San Martín»), escrito al emitir como los de catálogo: si cambia, lo ya emitido se regenera igual. */
   linea: string;
   /** Lo cargado hasta acá. */
   corte: string;
