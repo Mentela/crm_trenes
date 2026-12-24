@@ -48,11 +48,12 @@ requiere_humano: true
   - Sin la configuración de la exportación (solo fuera de producción) el trabajo no se registra y no hay limpieza.
 - Verificación: lint, tipos, límites y trazabilidad en verde. La corrida completa de tests con cobertura dio 6415 de 6422 en verde; los 7 rojos fueron de `apps/datos-de-prueba/src/cargarConRed.test.ts`, por el tope de 60 s con la máquina compartida cargada, y ese archivo solo pasó entero (130 de 130). Se corrió con Node 22; el repo pide 24.
 - La revisión de `delta4c-dev:revision` (código y seguridad) se hizo leyendo los roles en esta misma sesión, no en contexto limpio: no había herramienta para lanzar subagentes.
+- Revisión independiente en contexto limpio (código y seguridad), hecha después sobre `78d43f9`: sin hallazgos en el código. Un hallazgo en esta nota, ya corregido: la prioridad para la revisión final es alta y no media, porque si está mal quedan datos personales expuestos (`docs/automatizacion.md`, «Cómo se anota»).
 
 ## Para la revisión final
 
 - **Tema:** 7. Exportación completa
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** un pedido de exportación cuyo último intento se corta por el apagado del worker, o que no se puede cargar, queda `fallido` con su motivo. Al arrancar, el worker borra las carpetas de exportaciones cortadas que tienen más de 6 horas.
 - **Por qué es sensible:** esas carpetas pueden tener en claro los datos reservados de toda la concesión (Ley 25.326, art. 9), y el borrado es recursivo y no se deshace.
 - **Qué mirar:** ¿se acepta que una carpeta de una exportación cortada quede en el disco del worker hasta el primer arranque posterior a las 6 horas, o hace falta borrarla antes?
