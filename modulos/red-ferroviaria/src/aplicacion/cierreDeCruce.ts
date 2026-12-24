@@ -24,6 +24,7 @@ import {
 import { cambioInvalido, type ErrorDeCampo, type FechaCivil } from "../dominio/vigencia.ts";
 import { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
 import { idDePaso, pasoParaCambiar } from "./condicionLegal.ts";
+import { pasosConSusDatos } from "./pasosANivel.ts";
 
 /** Nombre del suscriptor (único en el sistema; cambiarlo reprocesa los eventos ya recibidos). */
 export const BAJA_POR_CIERRE_DE_CRUCE = "red-ferroviaria.baja-por-cierre-de-cruce";
@@ -103,10 +104,13 @@ async function condicionLegalALaFecha(trx: Trx, pasoANivelId: string, fecha: Fec
 async function pasosEnElKm(trx: Trx, cierre: CierreDeCruce): Promise<{ id: string; condicion: string | null }[]> {
   const { rows } = await sql<{ id: string; condicion: string | null }>`
     select p.id::text as id, c.condicion
-      from red_ferroviaria.pasos_a_nivel p
+      from ${pasosConSusDatos(
+        sql`${diaDelCierre(cierre)}`,
+        sql<boolean>`b.linea = ${cierre.linea} and b.ramal = ${cierre.ramal}`,
+      )} p
       left join red_ferroviaria.condiciones_legales_de_pasos c
         on c.paso_a_nivel_id = p.id and daterange(c.vigente_desde, c.vigente_hasta) @> ${diaDelCierre(cierre)}::date
-     where p.linea = ${cierre.linea} and p.ramal = ${cierre.ramal} and p.km = ${String(cierre.km)}::numeric
+     where p.km = ${String(cierre.km)}::numeric
        and p.vigente_hasta is null
      order by p.id`.execute(trx);
   return rows;
@@ -125,7 +129,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
   await sql`savepoint baja_por_cierre_de_cruce`.execute(trx);
   try {
     const pasoANivelId = idDePaso({ pasoANivelId: cruceId });
-    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: false });
+    // El km es el que regía el día del cierre, el mismo que sucesos comparó antes de publicar.
+    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: false, fecha: diaDelCierre(cierre) });
     if (paso.linea !== cierre.linea || paso.ramal !== cierre.ramal) {
       await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
       return rechazar(trx, evento, "cruce-de-otro-ramal", [

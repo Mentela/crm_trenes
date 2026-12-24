@@ -3,6 +3,8 @@
 // falta responde 422 `motivo-obligatorio`, con lo que tiene que hacer quien corrige, y no un 400 genérico.
 import AjvCompiler from "@fastify/ajv-compiler";
 import { TIPOS_DE_LIMITE } from "../contratos.ts";
+import { CONDICIONES_LEGALES } from "../dominio/condicionLegal.ts";
+import { CASOS_DE_CORRECCION } from "../dominio/datosDePaso.ts";
 import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../dominio/pasosANivel.ts";
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
@@ -289,14 +291,13 @@ export const pasoCorregido = respuesta("La versión nueva: cada atributo con su 
   vigenteHasta: fechaONulo,
 });
 
-export const completadoDePaso = objeto(["pasoANivelId"], {
-  pasoANivelId: id,
+const datosDelAnexo = {
   denominacion: nombre,
   provincia: texto(60, "Nombre o código ISO 3166-2:AR"),
   tipo: { type: "string", enum: TIPOS_DE_PASO },
   caracter: { type: "string", enum: CARACTERES_DE_PASO },
-  motivo,
-});
+};
+export const completadoDePaso = objeto(["pasoANivelId"], { pasoANivelId: id, ...datosDelAnexo, motivo });
 export const datosCompletados = respuesta("Los datos completados, con lo que imprimía el anexo", {
   pasoANivelId: id,
   linea: codigo,
@@ -304,4 +305,71 @@ export const datosCompletados = respuesta("Los datos completados, con lo que imp
   km,
   completados: { type: "array", items: abierto },
   fundamento: { type: "string" },
+});
+
+const caso = {
+  type: "string",
+  enum: CASOS_DE_CORRECCION,
+  description: "`mal-cargado`: nunca fue ese valor. `cambio`: era ese valor hasta un día",
+} as const;
+export const correccionDeDatosDePaso = objeto(["pasoANivelId", "caso"], {
+  pasoANivelId: id,
+  caso,
+  vigenteDesde: { ...fecha, description: "Con `cambio`, y obligatoria: el día desde el que vale (AAAA-MM-DD)" },
+  enFecha: {
+    ...fecha,
+    description: "Solo con `mal-cargado`: un día en que regía el valor equivocado (AAAA-MM-DD). Sin ella, el último",
+  },
+  km,
+  ...datosDelAnexo,
+  motivo,
+});
+const valorDeUnDato = { type: ["string", "number"] } as const;
+export const datosDePasoCorregidos = respuesta(
+  "Cada dato corregido, con lo que decía y los días en que vale el nuevo",
+  {
+    pasoANivelId: id,
+    linea: codigo,
+    ramal: codigo,
+    caso,
+    corregidos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          campo: { type: "string" },
+          anterior: valorDeUnDato,
+          valor: valorDeUnDato,
+          vigenteDesde: fecha,
+          vigenteHasta: {
+            type: ["string", "null"],
+            description: "Si ya había un valor posterior, el día en que empieza",
+          },
+        },
+      },
+    },
+    motivo: { type: "string" },
+  },
+);
+
+const condicionLegal = {
+  condicion: { type: "string", enum: CONDICIONES_LEGALES },
+  antecedente: {
+    type: ["string", "null"],
+    maxLength: 500,
+    description: "El acto, expediente o convenio que lo habilita; obligatorio si está autorizado (técnico 25.3.10.4)",
+  },
+} as const;
+export const correccionDeCondicionLegal = objeto(["pasoANivelId", "condicion", "vigenteDesde"], {
+  pasoANivelId: id,
+  ...condicionLegal,
+  vigenteDesde: fecha,
+  motivo,
+});
+export const condicionLegalCorregida = respuesta("La condición legal que pasa a regir", {
+  pasoANivelId: id,
+  versionId: id,
+  ...condicionLegal,
+  vigenteDesde: fecha,
+  vigenteHasta: fechaONulo,
 });

@@ -54,15 +54,16 @@ import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANive
 import { cambiarProgresivas } from "./progresivas.ts";
 import { leerVersiones } from "./redALaFecha.ts";
 
-type Trx = Transaction<TablasDeEscritura>;
+export type TrxDeCorreccion = Transaction<TablasDeEscritura>;
+type Trx = TrxDeCorreccion;
 type Donde = { linea: string; ramal?: string };
 type ConMotivo = { motivo: string };
 
-const hoyEnArgentina = (deps: DependenciasDeEscritura) =>
+export const hoyEnArgentina = (deps: DependenciasDeEscritura) =>
   fechaCivilEnArgentina((deps.reloj ?? relojDelSistema).ahora());
 
 /** Corre `trabajo` con el motivo, si el usuario puede escribir donde dice `ubicar` y la corrección no es a futuro. */
-async function corregir<T, D extends Donde>(
+export async function corregir<T, D extends Donde>(
   deps: DependenciasDeEscritura,
   usuario: Usuario,
   entrada: { motivo?: string; vigenteDesde?: FechaCivil },
@@ -91,7 +92,7 @@ async function ubicarEstacion(trx: Trx, estacionId: string): Promise<{ linea: st
   return rows[0];
 }
 
-async function ubicarPaso(trx: Trx, pasoANivelId: string): Promise<{ linea: string; ramal: string }> {
+export async function ubicarPaso(trx: Trx, pasoANivelId: string): Promise<{ linea: string; ramal: string }> {
   const { rows } = await sql<{ linea: string; ramal: string }>`
     select linea, ramal from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx);
   if (!rows[0]) throw noEncontrado("Paso a nivel", pasoANivelId);
@@ -313,7 +314,7 @@ export type EntradaDeCompletado = Omit<EntradaDeDatosFijos, "fundamento"> & { pa
 
 /**
  * Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013; T1-100). Un
- * valor que el anexo sí trae no se cambia por acá: no guarda versiones.
+ * valor ya cargado no se cambia por acá: se corrige con `corregirDatosDePaso` (`correccionesDePaso.ts`).
  */
 export const completarDatosDePaso = (
   deps: DependenciasDeEscritura,
