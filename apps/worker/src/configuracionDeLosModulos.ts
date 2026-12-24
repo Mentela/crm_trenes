@@ -5,6 +5,8 @@
 // con más ARCHIVOS_RETENCION_DIAS que la API, la conciliación daría por fallida una foto que sí se subió. Va aparte de
 // configuracion.ts porque es de los módulos, no del proceso; principal.ts nombra juntos los problemas de las dos.
 import { type ConfiguracionArchivos, configuracionDesdeEntorno } from "@crm/archivos";
+import { ConfiguracionInvalida, crearTareasDeTrafico } from "@crm/trafico/worker";
+import { fechaCivilDeLaTomaDePosesion } from "./composicion.ts";
 import { ErrorDeConfiguracion } from "./configuracion.ts";
 
 /** Datos de la concesión que usan las tareas y los suscriptores de los módulos. */
@@ -112,7 +114,16 @@ function leerArchivos(
   }
 }
 
-export function leerConfiguracionDeLosModulos(entorno: Record<string, string | undefined>): ConfiguracionDeLosModulos {
+type Lectura = {
+  problemas: string[];
+  /** Solo si no hay problemas. */
+  configuracion?: ConfiguracionDeLosModulos;
+  /** Los datos de la concesión que ya se sabe que están bien escritos, aunque otra variable tenga problemas. */
+  transicion?: { firmaDelContrato: string; tomaDePosesion: Date };
+  lineas?: readonly string[];
+};
+
+function leer(entorno: Record<string, string | undefined>): Lectura {
   const produccion = entorno.NODE_ENV === "production";
   const problemas: string[] = [];
 
@@ -144,6 +155,7 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
   }
 
   // Contrato 5.2.1: la transición corre desde la firma del contrato hasta la TdP; la firma no puede ser posterior.
+  let transicion: Lectura["transicion"];
   const firmaDelContrato = vacia(entorno.CONCESION_FIRMA_DEL_CONTRATO)
     ? produccion || !tdpValida
       ? undefined
@@ -153,6 +165,8 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
     problemas.push("CONCESION_FIRMA_DEL_CONTRATO: tiene que ser una fecha AAAA-MM-DD");
   } else if (firmaDelContrato !== undefined && tdpValida && firmaDelContrato > textoTdp.slice(0, 10)) {
     problemas.push("CONCESION_FIRMA_DEL_CONTRATO: no puede ser posterior a la toma de posesión");
+  } else if (firmaDelContrato !== undefined && tomaDePosesion && tdpValida && !Number.isNaN(tomaDePosesion.getTime())) {
+    transicion = { firmaDelContrato, tomaDePosesion };
   }
 
   // Las líneas tienen valor por defecto también en producción: son las del pliego, no un dato de ejemplo.
@@ -162,7 +176,8 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
         .split(",")
         .map((linea) => linea.trim())
         .filter(Boolean);
-  if (!lineas.length || !lineas.every((linea) => CODIGO_DE_LINEA.test(linea))) {
+  const lineasBienEscritas = lineas.length > 0 && lineas.every((linea) => CODIGO_DE_LINEA.test(linea));
+  if (!lineasBienEscritas) {
     problemas.push("CONCESION_LINEAS: códigos de línea separados por coma (belgrano,san-martin,urquiza)");
   }
 
@@ -174,11 +189,69 @@ export function leerConfiguracionDeLosModulos(entorno: Record<string, string | u
     );
   }
 
+  const parciales = { problemas, ...(transicion ? { transicion } : {}), ...(lineasBienEscritas ? { lineas } : {}) };
   if (problemas.length || !empresa || !tomaDePosesion || !finDeConcesion || !firmaDelContrato || !archivos) {
-    throw new ErrorDeConfiguracion(problemas);
+    return parciales;
   }
   return {
-    concesion: { empresa, tomaDePosesion, finDeConcesion, lineas: [...new Set(lineas)], firmaDelContrato },
-    archivos,
+    ...parciales,
+    configuracion: {
+      concesion: { empresa, tomaDePosesion, finDeConcesion, lineas: [...new Set(lineas)], firmaDelContrato },
+      archivos,
+    },
   };
+}
+
+/**
+ * La configuración con la regla común a todos los módulos: la firma puede ser el mismo día que la TdP (REQ-BIE-003). El
+ * proceso arranca con `leerConfiguracionDelArranque`, que además exige lo que piden los avisos de tráfico.
+ */
+export function leerConfiguracionDeLosModulos(entorno: Record<string, string | undefined>): ConfiguracionDeLosModulos {
+  const { configuracion, problemas } = leer(entorno);
+  if (!configuracion) throw new ErrorDeConfiguracion(problemas);
+  return configuracion;
+}
+
+/** Datos que tráfico siempre acepta: en cada pregunta se cambia solo el que se está comprobando. */
+const DATOS_QUE_TRAFICO_ACEPTA = {
+  empresa: "concesionaria",
+  firmaDelContrato: "2026-11-01",
+  tomaDePosesion: "2027-03-01",
+  lineas: LINEAS_DE_LA_CONCESION,
+};
+
+/** Le pregunta a la fábrica de tráfico, que solo valida y arma objetos: así la regla no se copia acá. */
+function traficoAcepta(datos: Partial<typeof DATOS_QUE_TRAFICO_ACEPTA>): boolean {
+  try {
+    crearTareasDeTrafico({ ...DATOS_QUE_TRAFICO_ACEPTA, ...datos });
+    return true;
+  } catch (error) {
+    if (error instanceof ConfiguracionInvalida) return false;
+    throw error;
+  }
+}
+
+/**
+ * La configuración con la que arranca el proceso (T1-414). Suma, junto con los demás problemas, los dos que
+ * `crearTareasDeTrafico` rechazaría después al componer: una TdP que en hora argentina no es posterior a la firma y una
+ * línea que no es de la concesión. Contrato 5.2.1 inc. 1 y 7; 5.2.2 inc. 2.
+ */
+export function leerConfiguracionDelArranque(entorno: Record<string, string | undefined>): ConfiguracionDeLosModulos {
+  const { configuracion, problemas, transicion, lineas } = leer(entorno);
+  if (
+    transicion &&
+    !traficoAcepta({
+      firmaDelContrato: transicion.firmaDelContrato,
+      tomaDePosesion: fechaCivilDeLaTomaDePosesion(transicion.tomaDePosesion),
+    })
+  ) {
+    problemas.push(
+      "CONCESION_TOMA_DE_POSESION: el día, en hora argentina, tiene que ser posterior al de CONCESION_FIRMA_DEL_CONTRATO",
+    );
+  }
+  if (lineas && !traficoAcepta({ lineas: [...lineas] })) {
+    problemas.push(`CONCESION_LINEAS: solo admite líneas de la concesión (${LINEAS_DE_LA_CONCESION.join(",")})`);
+  }
+  if (!configuracion || problemas.length) throw new ErrorDeConfiguracion(problemas);
+  return configuracion;
 }

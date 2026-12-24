@@ -108,6 +108,24 @@ describe("proceso del worker", () => {
     expect(salida.stderr).toContain("CONCESION_FIRMA_DEL_CONTRATO: obligatoria en producción");
   }, 30_000);
 
+  it("REQ-TRA-002: con la TdP el día de la firma y otra línea, el worker no arranca y lo dice junto con lo demás", async () => {
+    const { proceso, salida } = lanzar({
+      ...CONCESION_DE_PRODUCCION,
+      ...EXPORTACION_DE_PRODUCCION,
+      CONCESION_FIRMA_DEL_CONTRATO: "2027-03-01",
+      CONCESION_LINEAS: "belgrano,mitre",
+      NODE_ENV: "production",
+    });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr.match(/Configuración inválida del worker/g)).toHaveLength(1);
+    expect(salida.stderr).toContain("  - DATABASE_URL_WORKER: obligatoria en producción\n");
+    expect(salida.stderr).toContain(
+      "  - CONCESION_TOMA_DE_POSESION: el día, en hora argentina, tiene que ser posterior",
+    );
+    expect(salida.stderr).toContain("  - CONCESION_LINEAS: solo admite líneas de la concesión");
+  }, 30_000);
+
   it("REQ-BIE-005: en producción, sin el almacén de archivos, el worker no arranca y nombra la variable que falta", async () => {
     const { ARCHIVOS_S3_BUCKET: _, ...sinBucket } = EXPORTACION_DE_PRODUCCION;
     const { proceso, salida } = lanzar({
