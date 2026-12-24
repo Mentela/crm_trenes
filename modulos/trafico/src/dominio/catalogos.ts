@@ -14,6 +14,11 @@ export const DECISIONES_DE_SISTEMA = ["mantener_bcyl", "sistema_alternativo"] as
 
 export type DecisionDeSistema = (typeof DECISIONES_DE_SISTEMA)[number];
 
+/** Qué le falta a la línea que recibe un aviso: tomar la decisión, o solo comunicarla a la AC (contrato 5.2.2 inc. 2). */
+export const FALTAS_DEL_AVISO = ["decision", "comunicacion"] as const;
+
+export type FaltaDelAviso = (typeof FALTAS_DEL_AVISO)[number];
+
 /** Tipos de archivo admitidos para la constancia de la comunicación a la AC. */
 export const TIPOS_DE_CONSTANCIA = ["application/pdf", "image/jpeg", "image/png"] as const;
 

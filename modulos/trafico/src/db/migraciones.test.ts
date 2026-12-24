@@ -98,6 +98,36 @@ describe("esquema trafico", () => {
     ).rejects.toMatchObject({ code: "23505" });
   });
 
+  const insertarAviso = (n: number, columnas: string, valores: string) =>
+    base.pool.query(`
+      insert into trafico.avisos_de_comunicacion (id, empresa_id, linea, vence_el, ${columnas})
+      values ('avt_00000000-0000-4000-8000-0000000001${n}', 'concesionaria', 'urquiza', '2027-03-02', ${valores})`);
+
+  it("REQ-TRA-002: un aviso sin decisión se registra una vez por línea y umbral, y lo vencido, una vez por día", async () => {
+    const anticipado = "'dia-120', 30, 'decision'";
+    await insertarAviso(10, "hito, umbral_dias, falta", anticipado);
+    await expect(insertarAviso(11, "hito, umbral_dias, falta", anticipado)).rejects.toMatchObject({ code: "23505" });
+    const vencido = (dia: string) => `'dia-120', '${dia}', 'decision'`;
+    await insertarAviso(12, "hito, avisado_el, falta", vencido("2027-03-03"));
+    await insertarAviso(13, "hito, avisado_el, falta", vencido("2027-03-04"));
+    await expect(insertarAviso(14, "hito, avisado_el, falta", vencido("2027-03-04"))).rejects.toMatchObject({
+      code: "23505",
+    });
+  });
+
+  it("REQ-TRA-002: la base rechaza un aviso que no dice qué falta, sin umbral ni día, o vencido antes del plazo", async () => {
+    for (const [columnas, valores] of [
+      ["hito, avisado_el", "'dia-120', '2027-03-05'"],
+      ["hito, umbral_dias", "'dia-120', 7"],
+      ["hito, umbral_dias, falta", "'dia-120', 7, 'comunicacion'"],
+      ["hito, falta", "'dia-120', 'decision'"],
+      ["hito, umbral_dias, avisado_el, falta", "'dia-120', 7, '2027-03-05', 'decision'"],
+      ["hito, avisado_el, falta", "'dia-120', '2027-03-02', 'decision'"],
+    ] as const) {
+      await expect(insertarAviso(20, columnas, valores), valores).rejects.toMatchObject({ code: "23514" });
+    }
+  });
+
   it("REQ-TRA-002: una sola decisión por línea y empresa", async () => {
     await expect(
       insertarDecision(

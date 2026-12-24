@@ -4,7 +4,7 @@ import type { Kysely } from "@crm/db";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { TablasDeTrafico } from "../db/esquema.ts";
-import { suscriptores, tareas } from "../worker.ts";
+import { crearTareasDeTrafico, suscriptores, tareas } from "../worker.ts";
 import { crearPluginDeTrafico, type DependenciasDeTrafico } from "./index.ts";
 
 // El montaje no toca la base ni el almacén: solo registra las rutas.
@@ -27,6 +27,7 @@ describe("montaje del módulo", () => {
       `GET ${base}/:id ${permiso("leer")}`,
       `PATCH ${base}/:id ${permiso("escribir")}`,
       `POST ${base}/:id/comunicaciones ${permiso("escribir")}`,
+      `GET /trafico/avisos-de-comunicacion ${permiso("leer")}`,
     ]);
     await app.close();
   });
@@ -40,5 +41,28 @@ describe("montaje del módulo", () => {
     expect(tareas.map(({ nombre, cron, zonaHoraria }) => ({ nombre, cron, zonaHoraria }))).toEqual([
       { nombre: "trafico.avisos-de-comunicacion", cron: "23 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
     ]);
+  });
+
+  const concesion = {
+    firmaDelContrato: "2026-11-02",
+    tomaDePosesion: "2027-03-01",
+    empresa: "concesionaria",
+    lineas: ["belgrano", "san-martin", "urquiza"],
+  };
+
+  it("REQ-TRA-002: las tareas armadas con la concesión tienen el nombre y el horario de las de siempre", () => {
+    const formaDe = ({ nombre, cron, zonaHoraria }: (typeof tareas)[number]) => ({ nombre, cron, zonaHoraria });
+    expect(crearTareasDeTrafico(concesion).map(formaDe)).toEqual(tareas.map(formaDe));
+  });
+
+  it.each([
+    ["una firma que no existe", { firmaDelContrato: "2026-02-30" }, "firmaDelContrato"],
+    ["una TdP con hora", { tomaDePosesion: "2027-03-01T00:00:00-03:00" }, "tomaDePosesion"],
+    ["una TdP que no es posterior a la firma", { tomaDePosesion: "2026-11-02" }, "tomaDePosesion"],
+    ["sin empresa", { empresa: " " }, "empresa"],
+    ["sin líneas", { lineas: [] }, "lineas"],
+    ["una línea que no es de la concesión", { lineas: ["belgrano", "roca"] }, "roca"],
+  ])("REQ-TRA-002: con %s, las tareas fallan al armarse y no en cada corrida", (_, cambios, nombrado) => {
+    expect(() => crearTareasDeTrafico({ ...concesion, ...cambios })).toThrow(nombrado);
   });
 });

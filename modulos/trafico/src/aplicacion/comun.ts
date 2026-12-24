@@ -42,13 +42,15 @@ const ROLES_AJENOS_AL_CONCESIONARIO = ["subcontratista", "operador"] as const;
  * empresa aunque la decisión esté en su alcance (contrato 7.2.10.2: cada empresa responde solo por lo suyo). Va
  * después de `exigir`: fuera del alcance sigue siendo 404.
  */
-export function exigirConcesionario(usuario: Usuario, empresaDelRecurso: string): void {
+export function exigirConcesionario(
+  usuario: Usuario,
+  empresaDelRecurso: string,
+  detalle = "La decisión del sistema de tráfico y su comunicación a la AC las registra el concesionario de la línea",
+): void {
   const esConcesionario =
     tieneRol(usuario, "concesionario") && !ROLES_AJENOS_AL_CONCESIONARIO.some((rol) => tieneRol(usuario, rol));
   if (!esConcesionario || usuario.empresa !== empresaDelRecurso) {
-    throw prohibido(
-      "La decisión del sistema de tráfico y su comunicación a la AC las registra el concesionario de la línea",
-    );
+    throw prohibido(detalle);
   }
 }
 

@@ -11,8 +11,10 @@ import {
   type DependenciasDeTrafico,
   editarDecision,
   exigirPermisoDeAlta,
+  type FiltroDeAvisos,
   type FiltroDeDecisiones,
   leerDecision,
+  listarAvisos,
   listarDecisiones,
   type NuevaComunicacion,
   type NuevaDecision,
@@ -26,9 +28,12 @@ import {
   erroresDeComunicacion,
   erroresDeEscritura,
   erroresDeLectura,
+  erroresDeListadoDeAvisos,
+  filtroDeAvisos,
   filtroDeDecisiones,
   nuevaComunicacion,
   nuevaDecision,
+  paginaDeAvisos,
   paginaDeDecisiones,
   parametroId,
 } from "./esquemas.ts";
@@ -36,6 +41,7 @@ import {
 export type { DependenciasDeTrafico } from "../aplicacion/index.ts";
 
 const DECISIONES = "/trafico/decisiones-de-sistema";
+const AVISOS = "/trafico/avisos-de-comunicacion";
 const TAGS = ["Tráfico · sistema de tráfico en la transición"];
 
 /** La constancia en base64 (un tercio más que los bytes) y el resto del cuerpo. */
@@ -139,6 +145,26 @@ export function crearPluginDeTrafico(dependencias: DependenciasDeTrafico): Fasti
         });
         return reply.status(201).send(decision);
       },
+    );
+
+    app.get<{ Querystring: FiltroDeAvisos }>(
+      AVISOS,
+      {
+        // El permiso es el de la decisión, de la que habla cada aviso; el rol lo exige el caso de uso.
+        config: { permiso: leer },
+        schema: {
+          summary:
+            "Avisos de la comunicación pendiente del sistema de tráfico, de la empresa del usuario (REQ-TRA-002)",
+          description:
+            "Solo el concesionario. Primero los de las líneas que siguen sin comunicación vigente a la AC (contrato " +
+            "5.2.2 inc. 2) y, en cada grupo, los últimos emitidos. Avisa 30 y 7 días antes del día 120 y de la TdP " +
+            "(umbral propio) y, vencido el hito, una vez por día hábil.",
+          tags: TAGS,
+          querystring: filtroDeAvisos,
+          response: { 200: paginaDeAvisos, ...erroresDeListadoDeAvisos },
+        },
+      },
+      (request) => listarAvisos(dependencias, usuarioDe(request), request.query),
     );
   };
 }

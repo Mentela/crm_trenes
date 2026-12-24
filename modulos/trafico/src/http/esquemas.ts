@@ -1,7 +1,7 @@
 // Esquemas JSON de las rutas de la decisión del sistema de tráfico: validan la entrada (ajv de Fastify) y alimentan el
 // OpenAPI que publica `apps/api` en `/api/openapi.json`. Las reglas de negocio (fechas, decisión con su fecha, sistema
 // alternativo con nombre) las aplica el dominio, con todas las faltas juntas en un 422.
-import { DECISIONES_DE_SISTEMA, LINEAS_DE_LA_CONCESION } from "../dominio/catalogos.ts";
+import { DECISIONES_DE_SISTEMA, FALTAS_DEL_AVISO, LINEAS_DE_LA_CONCESION } from "../dominio/catalogos.ts";
 import {
   LARGO_MAXIMO_DE_LA_REFERENCIA,
   LARGO_MAXIMO_DEL_FUNDAMENTO,
@@ -38,6 +38,13 @@ export const erroresDeLectura = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer"),
   404: problema("No existe o es de otra empresa o línea"),
+} as const;
+
+export const erroresDeListadoDeAvisos = {
+  400: problema("Filtro mal formado"),
+  401: problema("Sin token o token inválido"),
+  403: problema("El usuario no es el concesionario"),
+  422: problema("`despuesDe` no es el `siguiente` de una página anterior"),
 } as const;
 
 export const erroresDeEscritura = {
@@ -92,6 +99,16 @@ export const filtroDeDecisiones = {
   properties: {
     linea,
     despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
+    limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+  },
+} as const;
+
+export const filtroDeAvisos = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    linea,
+    despuesDe: { type: "string", maxLength: 200, description: "El `siguiente` de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
   },
 } as const;
@@ -218,4 +235,32 @@ export const paginaDeDecisiones = {
     },
     siguiente: { type: ["string", "null"] },
   },
+} as const;
+
+const aviso = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    empresaId: { type: "string" },
+    linea: { type: "string" },
+    decisionId: { type: ["string", "null"], description: "`null` si la línea no tenía nada cargado" },
+    falta: {
+      type: ["string", "null"],
+      enum: [...FALTAS_DEL_AVISO, null],
+      description:
+        "Qué faltaba al emitirlo: la decisión o solo la comunicación a la AC; `null` en un aviso anterior a que se guardara",
+    },
+    hito: { type: "string", enum: HITOS },
+    umbralDias: { type: ["integer", "null"], description: "30 o 7; `null` si el hito ya estaba vencido" },
+    vencido: { type: "boolean", description: "Se emitió con el hito ya vencido" },
+    venceEl: { type: "string", format: "date", description: "Último día para comunicar por este hito" },
+    restanteDias: { type: "integer", description: "Días que faltan hoy; negativo si ya pasaron" },
+    emitidoEn: { type: "string", format: "date-time" },
+    resuelto: { type: "boolean", description: "La línea hoy tiene la comunicación vigente" },
+  },
+} as const;
+
+export const paginaDeAvisos = {
+  type: "object",
+  properties: { avisos: { type: "array", items: aviso }, siguiente: { type: ["string", "null"] } },
 } as const;
