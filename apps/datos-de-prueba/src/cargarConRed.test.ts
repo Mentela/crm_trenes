@@ -723,7 +723,7 @@ describe("con la toma de posesión por delante, como en desarrollo", () => {
       const { resultado: resumen, cortes } = await repetirHastaElFinal(() => {
         let pedidos = 0;
         return cargarEn(otra, ({ metodo }) => {
-          if (metodo !== "GET" && ++pedidos > 28) throw new Error("corte");
+          if (metodo !== "GET" && ++pedidos > 23) throw new Error("corte");
         });
       });
       expect(cortes).toBeGreaterThan(5);

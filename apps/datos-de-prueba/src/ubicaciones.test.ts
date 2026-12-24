@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { LINEAS_DE_LA_RED } from "./lugaresDeLaRed.ts";
+import { LINEAS_DE_LA_RED, OBRAS_DE_LAS_FUENTES, PASOS_DE_LAS_FUENTES } from "./lugaresDeLaRed.ts";
 import { type Linea, UBICACIONES } from "./ubicaciones.ts";
 
 const HALLAZGOS = path.resolve(import.meta.dirname, "../../../docs/fuentes/hallazgos");
@@ -54,6 +54,11 @@ describe("la red de prueba", () => {
       ...tramos.flatMap((t) => [t.desde, t.hasta].map((km) => ({ codigo, km, fuentes: t.fuentes }))),
       ...[...estaciones, ...(limite ? [limite] : [])].map(({ km, fuente }) => ({ codigo, km, fuentes: [fuente] })),
     ]);
+    const puntos = [...Object.values(PASOS_DE_LAS_FUENTES), ...Object.values(OBRAS_DE_LAS_FUENTES)]
+      .flat()
+      .map(([codigo, km, , , , fuente]) => ({ codigo, km, fuentes: [fuente] }));
+    expect(puntos.filter((c) => c.fuentes[0] !== "inventado")).toHaveLength(6);
+    citadas.push(...puntos);
     const deFuentes = citadas.filter((c) => c.fuentes.every((f) => f.endsWith(".md")));
     expect(deFuentes.length).toBeGreaterThan(40);
     expect(deFuentes.filter((c) => !c.fuentes.some((f) => figura(f, c.km)))).toEqual([]);

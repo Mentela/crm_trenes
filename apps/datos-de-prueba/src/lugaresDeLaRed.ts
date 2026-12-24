@@ -334,33 +334,45 @@ export const LINEAS_DE_LA_RED: Record<Linea, { nombre: string; ramales: readonly
   },
 };
 
-/** Los pasos a nivel que nombran las fuentes; los demás son inventados (red.ts). */
+/**
+ * Los pasos a nivel que nombran las fuentes, con el archivo que da la progresiva; los demás son inventados (red.ts). Un
+ * test busca cada una en su archivo.
+ */
 export const PASOS_DE_LAS_FUENTES: Record<
   Linea,
-  readonly (readonly [ramal: string, km: number, nombre: string, provincia: string, proteccion: string])[]
+  readonly (readonly [
+    ramal: string,
+    km: number,
+    nombre: string,
+    provincia: string,
+    proteccion: string,
+    fuente: string,
+  ])[]
 > = {
   belgrano: [],
   "san-martin": [
-    // 19_OCR_PBCP_LSM_LU.md, acuerdo de explotación, condiciones 4 y 5. La barrera de Ceballos es semiautomática, que no es un valor de la red: va vacía.
-    ["PRUEBA-DIV30", 56.135, "Cruce Pilar", "Buenos Aires", "Barrera manual"],
-    ["PRUEBA-DIV30", 56.26, "Calle Ceballos", "Buenos Aires", ""],
-    ["PRUEBA-DIV30", 56.98, "Calle Néstor Kirchner", "Buenos Aires", "Barrera automática"],
+    // Acuerdo de explotación, condiciones 4 y 5. La barrera de Ceballos es semiautomática, que no es un valor de la red: va vacía.
+    ["PRUEBA-DIV30", 56.135, "Cruce Pilar", "Buenos Aires", "Barrera manual", "19_OCR_PBCP_LSM_LU.md"],
+    ["PRUEBA-DIV30", 56.26, "Calle Ceballos", "Buenos Aires", "", "19_OCR_PBCP_LSM_LU.md"],
+    ["PRUEBA-DIV30", 56.98, "Calle Néstor Kirchner", "Buenos Aires", "Barrera automática", "19_OCR_PBCP_LSM_LU.md"],
   ],
   // El lugar de los sucesos `PAN-RECURRENTE-*` (casos.ts).
-  urquiza: [["UC", 251.6, "Paso inventado de los sucesos recurrentes", "Corrientes", "Señalización pasiva"]],
+  urquiza: [
+    ["UC", 251.6, "Paso inventado de los sucesos recurrentes", "Corrientes", "Señalización pasiva", "inventado"],
+  ],
 };
 
-/** Las obras de arte que nombran las fuentes; las demás son inventadas (red.ts). */
+/** Las obras de arte que nombran las fuentes, con su archivo; las demás son inventadas (red.ts). */
 export const OBRAS_DE_LAS_FUENTES: Record<
   Linea,
-  readonly (readonly [ramal: string, km: number, tipo: string, provincia: string, detalle: string])[]
+  readonly (readonly [ramal: string, km: number, tipo: string, provincia: string, detalle: string, fuente: string])[]
 > = {
   belgrano: [],
   "san-martin": [],
-  // 13_PBCP_LU.md: la obra LGU 2 y los hallazgos I3 e I6. El último queda más allá del límite.
+  // La obra LGU 2 y los hallazgos I3 e I6. El último queda más allá del límite.
   urquiza: [
-    ["UC", 22.1, "Alcantarilla", "Entre Ríos", "caños de hormigón"],
-    ["PRUEBA-PUENTE", 251.4, "Puente metálico", "Corrientes", "Puente Internacional con Brasil"],
-    ["UC", 598.199, "Puente metálico", "Misiones", "Puente con Paraguay"],
+    ["UC", 22.1, "Alcantarilla", "Entre Ríos", "caños de hormigón", "13_PBCP_LU.md"],
+    ["PRUEBA-PUENTE", 251.4, "Puente metálico", "Corrientes", "Puente Internacional con Brasil", "13_PBCP_LU.md"],
+    ["UC", 598.199, "Puente metálico", "Misiones", "Puente con Paraguay", "13_PBCP_LU.md"],
   ],
 };

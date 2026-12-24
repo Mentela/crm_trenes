@@ -35,7 +35,7 @@ Cerrar los dos criterios de T1-375 que quedaron **sin cumplir** porque los módu
 
 Plan: la red en un módulo propio de la carga (`src/red.ts`, con sus lugares en `src/lugaresDeLaRed.ts`), antes que los sucesos; las firmas que faltaban; el cierre de Belgrano en `src/bienes.ts`; el aviso de la marca en `src/base.ts`; y los tests sobre la red de esta carga, sin sembrar ninguna.
 
-- **Red:** 3 líneas, 15 ramales, 21 tramos, 31 estaciones con su posición, 48 pasos a nivel, 25 obras de arte y un eje por ramal. Las estaciones se cargan antes que el anexo 2 y con su nombre: no hizo falta ninguna corrección. Un test busca en `docs/fuentes/hallazgos` cada progresiva que cita una fuente. Lo inventado lo dice: los ramales `PRUEBA-…`, los «camino inventado» y las «obra inventada». Las coordenadas son las aproximadas de cada localidad.
+- **Red:** 3 líneas, 15 ramales, 21 tramos, 31 estaciones con su posición, 48 pasos a nivel, 25 obras de arte y un eje por ramal. Las estaciones se cargan antes que el anexo 2 y con su nombre: no hizo falta ninguna corrección. Un test busca en `docs/fuentes/hallazgos` cada progresiva que cita una fuente: tramos, estaciones, límites, pasos a nivel y obras. Lo inventado lo dice: los ramales `PRUEBA-…`, los «camino inventado» y las «obra inventada». Las coordenadas son las aproximadas de cada localidad.
 - **Subcontratista:** `via-norte` mantiene el C3 entre el km 964 y el 986,4, con la autorización inventada del Concedente. El test entra con el ramal `c3`, sin depender de la PR #440. **Para verlo entrando por Keycloak hace falta que se integre la PR #440 (T1-404).**
 - **Expediente:** `EXPEDIENTE-DESCARRILAMIENTO` queda completo, con las firmas de cuatro personas distintas de quien registró. No se presenta a la CNRT.
 - **Bienes:** el informe conjunto de Belgrano lo cierra `lector-datos-reservados`. El inventario inicial se congela por su propia ruta, con su acta y su comunicación. Si Belgrano tiene algo de una persona, la carga no cierra ni congela y lo dice.
@@ -74,12 +74,14 @@ Con el comando del README, sobre una base nueva y la máquina compartida: **22 s
   - Los pendientes eran tres y ahora son dos: se fue el del rol `datos_reservados`.
   - Los reclamos eran todos «sin línea de base». Ahora cada uno tiene su calificación, y solo `RECLAMO-SIN-ESTADO` sigue así.
   - El tramo del peaje era el del ramal sembrado (`a-prueba`, 0 a 11) y ahora es el del C (0 a 38,5). El caso de progresivas al revés se comprueba en los bienes del F1, no en el peaje.
-  - El de los cortes se separó en dos, la red y los módulos. Los casos con una persona parten de una copia de la base con la red y los sucesos ya cargados, y no cargan todo de nuevo. No se subió ningún tope.
+  - El de los cortes se separó en dos, la red y los módulos. Los casos con una persona parten de una copia de la base con la red y los sucesos ya cargados, y no cargan todo de nuevo. No se subió ningún tiempo máximo, y la carga se corta cada 23 pedidos, como antes.
 
 ### Verificación y revisión
 
 - Se corrió la suite de `apps/datos-de-prueba` y, por separado, lint, tipos, límites y trazabilidad. La suite completa y la cobertura quedan para el CI.
 - La revisión de código y la de seguridad se hicieron en el mismo contexto, con la lista de cada rol: no había herramienta para lanzar subagentes, así que **no hubo una mirada independiente**. Corrigió un comentario falso sobre el alcance del subcontratista y sacó un cambio del lockfile que se salía del alcance.
+
+- **Segunda revisión, 2026-12-24:** código y seguridad, en contexto aparte, sobre 83d1304. Sin hallazgos críticos ni altos. Se corrigieron los dos que marcó: el test de los cortes había pasado de 23 a 28 pedidos sin decirlo y volvió a 23, y el de las progresivas no miraba los pasos a nivel ni las obras de las fuentes. Con la máquina cargada, el de los cortes tarda unos 45 s de los 60 que tiene.
 
 ## Para la revisión final
 
