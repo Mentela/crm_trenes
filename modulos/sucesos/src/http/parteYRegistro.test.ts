@@ -351,6 +351,147 @@ describe("parte diario por páginas", () => {
   );
 });
 
+describe("cursor del parte diario con su propia cota", () => {
+  // T1-349: el cursor lleva la cota (hora con microsegundos, id y número) y la consulta no lee la fila del suceso.
+  const dia = "2027-09-08";
+  type Parte = { novedadesDelDia: { sucesoId: string }[]; siguiente: string | null };
+  const token = (campos: string[]) => Buffer.from(campos.join("|")).toString("base64url");
+  const camposDe = (cursor: string | null) =>
+    Buffer.from(cursor ?? "", "base64url")
+      .toString("utf8")
+      .split("|");
+  const pedirParte = (u: Usuario, despuesDe?: string | null) =>
+    pedir(
+      u,
+      "GET",
+      `/sucesos/parte-diario?dia=${dia}${despuesDe ? `&despuesDe=${encodeURIComponent(despuesDe)}` : ""}`,
+    );
+  const parte = (u: Usuario, despuesDe?: string | null) => ok(pedirParte(u, despuesDe)) as Promise<Parte>;
+  const altaALas = async (u: Usuario, hora: string, cambios: Record<string, unknown> = {}) =>
+    (
+      await alta(
+        u,
+        incidente(dia, { horaSuceso: `${dia}T${hora}-03:00`, horaConocimiento: `${dia}T23:00:00-03:00`, ...cambios }),
+      )
+    ).id;
+
+  async function conPaginasDe<T>(sucesosPorPaginaDelParte: number, f: () => Promise<T>) {
+    entorno.dependencias.limitesDeLectura = { sucesosPorPaginaDelParte };
+    try {
+      return await f();
+    } finally {
+      delete entorno.dependencias.limitesDeLectura;
+    }
+  }
+
+  it("REQ-SUC-018: un cursor con el id de un suceso fuera del alcance responde lo mismo que uno con un id inexistente", async () => {
+    const empresa = "emp-cursor-alcance";
+    const usuario = concesionarioDe(empresa);
+    const sub = subcontratistaDe(empresa, ["c14"]);
+    const enC14 = { ramal: "c14", km: 40 };
+    const propios: string[] = [];
+    for (const hora of ["08:00:00", "10:00:00", "12:00:00"]) propios.push(await altaALas(usuario, hora, enC14));
+    const otroRamal = await altaALas(usuario, "09:00:00");
+    const otraEmpresa = await altaALas(concesionarioDe("emp-cursor-alcance-otra"), "09:00:00");
+
+    await conPaginasDe(1, async () => {
+      const primera = await parte(sub);
+      expect(ids(primera.novedadesDelDia)).toEqual([propios[0]]);
+      const [corte = "", , , numero = ""] = camposDe(primera.siguiente);
+      const conId = (id: string) => pedirParte(sub, token([corte, `${dia}T12:00:00.000000Z`, id, numero]));
+
+      const inexistente = await conId(nuevoId("suc"));
+      expect(inexistente.statusCode, inexistente.body).toBe(200);
+      // La página de la cota (las 9.00): lo que sigue, dentro del alcance.
+      expect(ids(inexistente.json().novedadesDelDia)).toEqual([propios[1]]);
+      for (const ajeno of [otroRamal, otraEmpresa]) {
+        const respuesta = await conId(ajeno);
+        expect(respuesta.statusCode).toBe(inexistente.statusCode);
+        expect(respuesta.body).toBe(inexistente.body);
+      }
+    });
+  });
+
+  it.each([
+    ["más tarde", "11:00:00"],
+    ["más temprano", "07:00:00"],
+  ])(
+    "REQ-SUC-018: editar la hora del suceso del cursor a %s entre dos páginas no repite ni omite sucesos",
+    async (caso, hora) => {
+      const usuario = concesionarioDe(`emp-cursor-edicion-${caso.replace(/\W/g, "")}`);
+      const cargados: string[] = [];
+      for (const h of ["08:00:00", "09:00:00", "10:00:00", "12:00:00"]) cargados.push(await altaALas(usuario, h));
+      await conPaginasDe(2, async () => {
+        const primera = await parte(usuario);
+        expect(ids(primera.novedadesDelDia)).toEqual(cargados.slice(0, 2));
+        await ok(
+          pedir(usuario, "PATCH", `/sucesos/${cargados[1]}`, { version: 1, horaSuceso: `${dia}T${hora}-03:00` }),
+        );
+        const segunda = await parte(usuario, primera.siguiente);
+        expect(ids([...primera.novedadesDelDia, ...segunda.novedadesDelDia])).toEqual(cargados);
+        expect(segunda.siguiente).toBeNull();
+      });
+    },
+  );
+
+  it("REQ-SUC-018: dos sucesos del mismo milisegundo y distinto microsegundo no se repiten ni se omiten", async () => {
+    const usuario = concesionarioDe("emp-cursor-microsegundos");
+    const cargados: string[] = [];
+    // Una cota redondeada al milisegundo repetiría el primero (hacia abajo) u omitiría el segundo (hacia arriba).
+    for (const h of ["08:00:00.123400", "08:00:00.123900", "08:00:00.124000"]) {
+      cargados.push(await altaALas(usuario, h));
+    }
+    const { rows } = await sql<{ us: string }>`select to_char(hora_suceso, 'US') as us from sucesos.sucesos
+      where id = any(${cargados}) order by hora_suceso`.execute(entorno.db);
+    expect(rows.map((r) => r.us)).toEqual(["123400", "123900", "124000"]);
+
+    await conPaginasDe(1, async () => {
+      const vistos: string[] = [];
+      let siguiente: string | null = null;
+      for (let i = 0; i < cargados.length; i++) {
+        const pagina: Parte = await parte(usuario, siguiente);
+        vistos.push(...ids(pagina.novedadesDelDia));
+        siguiente = pagina.siguiente;
+      }
+      expect(vistos).toEqual(cargados);
+      expect(siguiente).toBeNull();
+    });
+  });
+
+  it("REQ-SUC-018: un cursor que no se decodifica, del formato anterior o con un campo inválido responde 400", async () => {
+    const usuario = concesionarioDe("emp-cursor-formato");
+    for (const h of ["08:00:00", "09:00:00"]) await altaALas(usuario, h);
+    const bueno = await conPaginasDe(1, async () => (await parte(usuario)).siguiente ?? "");
+    const [corte = "", hora = "", id = "", numero = ""] = camposDe(bueno);
+    expect((await pedirParte(usuario, bueno)).statusCode).toBe(200);
+
+    const malos = {
+      "no se decodifica": "%%%",
+      "con un signo de más": `${bueno}!`,
+      "formato anterior (corte e id)": token([corte, id]),
+      "sin número": token([corte, hora, id]),
+      "número vacío": token([corte, hora, id, ""]),
+      "número con un carácter nulo": token([corte, hora, id, "BEL\0"]),
+      "número más largo que los del módulo": token([corte, hora, id, "x".repeat(41)]),
+      "hora con milisegundos": token([corte, `${dia}T11:00:00.000Z`, id, numero]),
+      "hora que no es hora": token([corte, "infinity", id, numero]),
+      "día inexistente": token([corte, "2027-02-31T11:00:00.000000Z", id, numero]),
+      "mes inexistente": token([corte, "2027-13-01T11:00:00.000000Z", id, numero]),
+      "hora 24": token([corte, `${dia}T24:00:00.000000Z`, id, numero]),
+      "año cero": token([corte, "0000-01-01T11:00:00.000000Z", id, numero]),
+      "id de otro tipo": token([corte, hora, nuevoId("evi"), numero]),
+      "id sin forma de id": token([corte, hora, "suc_1", numero]),
+      "id con un salto de línea": token([corte, hora, `${id}\n`, numero]),
+      "corte inválido": token(["ayer", hora, id, numero]),
+    };
+    for (const [caso, malo] of Object.entries(malos)) {
+      const r = await pedirParte(usuario, malo);
+      expect(r.statusCode, `${caso}: ${r.body}`).toBe(400);
+      expect(r.json().codigo, caso).toBe("cursor-invalido");
+    }
+  });
+});
+
 describe("contenido del registro semestral", () => {
   const empresa = "emp-registro";
   const usuario = concesionarioDe(empresa);

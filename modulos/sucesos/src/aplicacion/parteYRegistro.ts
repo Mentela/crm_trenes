@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
-import { ErrorDeDominio } from "@crm/nucleo";
+import { ErrorDeDominio, esIdDe } from "@crm/nucleo";
 import { fechaCivilAR, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
 import type { Marcas } from "../dominio/catalogos.ts";
 import {
@@ -152,24 +152,49 @@ export type ContenidoDelParte = ParteDiario & {
   siguiente: string | null;
 };
 
-/** Solo la forma de `toISOString`: otra cadena podría no ser un `timestamptz` válido para la base. */
-const INSTANTE_DEL_CURSOR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/**
+ * El último suceso de una página, en el orden del parte: su hora, su número y su id. La hora va como texto UTC con
+ * microsegundos, que es lo que guarda la base: un `Date` la corta al milisegundo y la página siguiente repetiría sucesos.
+ */
+type CotaDelParte = { hora: string; numero: string; id: string };
+
+/** La hora del suceso con la precisión de la base, sin depender de la zona horaria de la conexión. */
+const HORA_DE_LA_COTA = sql<string>`to_char(s.hora_suceso at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** Un instante UTC que existe, con esa cantidad de decimales: otra cadena podría no ser un `timestamptz` para la base. */
+function esInstante(texto: string, decimales: 3 | 6): boolean {
+  const partes = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})(\d*)Z$/.exec(texto);
+  // La base no tiene año 0. Rearmarlo descarta los que `Date` corre (31 de febrero, hora 24).
+  if (!partes || partes[2]?.length !== decimales - 3 || texto.startsWith("0000")) return false;
+  const instante = new Date(`${partes[1]}Z`);
+  return !Number.isNaN(instante.getTime()) && instante.toISOString() === `${partes[1]}Z`;
+}
+
+/** El número del suceso admite hasta 40 caracteres (`0002-suceso.sql`) y la base no guarda el carácter nulo. */
+const esNumeroDeSuceso = (texto: string) => texto !== "" && [...texto].length <= 40 && !texto.includes("\0");
 
 /**
- * El cursor del parte lleva el corte de la primera página y el último suceso de la anterior: las páginas siguientes
+ * El cursor del parte lleva el corte de la primera página y la cota de la anterior. Con el corte, las páginas siguientes
  * del parte de hoy miran hasta el mismo instante, así unidas son un solo parte aunque después se cargue otro suceso.
+ * Con la cota, el servidor no lee la fila del último suceso: que exista, que el usuario la vea o que le cambien la hora
+ * no mueve la página (T1-349). Por eso no se firma: uno armado a mano solo elige desde dónde sigue lo que el usuario
+ * ya puede ver (contrato 7.2.10.2). El número va último porque es el único campo de texto libre.
  */
-const cursorDelParte = (corte: Date, sucesoId: string) =>
-  Buffer.from(`${corte.toISOString()}|${sucesoId}`).toString("base64url");
+const cursorDelParte = (corte: Date, cota: CotaDelParte) =>
+  Buffer.from([corte.toISOString(), cota.hora, cota.id, cota.numero].join("|")).toString("base64url");
 
-function leerCursorDelParte(cursor: string, dia: string, ahora: Date): { corte: Date; sucesoId: string } {
-  const [instante, sucesoId, ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
-  const corte = new Date(instante ?? "");
+/** El corte y la cota de un cursor; 400 si no tiene la forma de los que da el parte de ese día. */
+function leerCursorDelParte(cursor: string, dia: string, ahora: Date): { corte: Date; cota: CotaDelParte } {
+  const [instante = "", hora = "", id = "", ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const corte = new Date(instante);
+  const cota = { hora, id, numero: resto.join("|") };
   const valido =
-    resto.length === 0 &&
-    typeof sucesoId === "string" &&
-    /^suc_[0-9a-f-]{36}$/.test(sucesoId) &&
-    INSTANTE_DEL_CURSOR.test(instante ?? "") &&
+    esInstante(instante, 3) &&
+    esInstante(hora, 6) &&
+    esIdDe("suc", id) &&
+    esNumeroDeSuceso(cota.numero) &&
+    // Rearmarlo descarta lo que `Buffer` ignora al decodificar (un signo de más).
+    cursorDelParte(corte, cota) === cursor &&
     // De este día y ya pasado: un cursor de otro día no es de este parte.
     corte.getTime() >= inicioDelDiaAR(dia).getTime() &&
     corte.getTime() <= finDelDiaAR(dia).getTime() &&
@@ -182,7 +207,7 @@ function leerCursorDelParte(cursor: string, dia: string, ahora: Date): { corte: 
       errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior del parte del mismo día" }],
     });
   }
-  return { corte, sucesoId: sucesoId as string };
+  return { corte, cota };
 }
 
 function diaDelParte(deps: DependenciasDeSucesos, dia: string) {
@@ -236,6 +261,7 @@ export async function contenidoDelParte(
   // El número en orden binario, como lo compara el dominio (`porHora`): así el orden de las páginas es el del parte.
   const numero = sql`s.numero collate "C"`;
   let consulta = consultaDeSucesos(deps.db)
+    .select(HORA_DE_LA_COTA.as("hora_de_la_cota"))
     .where(condicionDe(usuario, "leer", "s", { ramal: true }))
     .where("s.hora_suceso", "<=", corte)
     .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">=", inicio)]))
@@ -245,12 +271,15 @@ export async function contenidoDelParte(
     .limit(porPagina + 1);
   if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
   if (cursor) {
-    consulta = consulta.where(
-      sql<boolean>`(s.hora_suceso, ${numero}, s.id) > (
-        select x.hora_suceso, x.numero collate "C", x.id from sucesos.sucesos x where x.id = ${cursor.sucesoId})`,
-    );
+    const { cota } = cursor;
+    consulta = consulta
+      .where(
+        sql<boolean>`(s.hora_suceso, ${numero}, s.id) > (${cota.hora}::timestamptz, ${cota.numero}::text, ${cota.id}::text)`,
+      )
+      // El último de la página anterior ya salió: si entre medio le corrigen la hora a una posterior, no vuelve a salir.
+      .where("s.id", "<>", cota.id);
   }
-  const filas: FilaDeSuceso[] = await consulta.execute();
+  const filas: (FilaDeSuceso & { hora_de_la_cota: string })[] = await consulta.execute();
   const pagina = filas.slice(0, porPagina);
   const sucesos = pagina.map(delParte);
   const hitos = await hitosDelDia(
@@ -263,7 +292,10 @@ export async function contenidoDelParte(
   return {
     ...parteDiario({ dia, ahora: corte, sucesos, hitos }),
     filtro: { linea: pedido.linea ?? null },
-    siguiente: filas.length > porPagina && ultimo ? cursorDelParte(corte, ultimo.id) : null,
+    siguiente:
+      filas.length > porPagina && ultimo
+        ? cursorDelParte(corte, { hora: ultimo.hora_de_la_cota, numero: ultimo.numero, id: ultimo.id })
+        : null,
   };
 }
 
