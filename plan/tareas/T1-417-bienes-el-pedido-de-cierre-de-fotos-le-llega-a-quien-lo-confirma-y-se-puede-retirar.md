@@ -42,14 +42,15 @@ Con [T1-398](T1-398-bienes-prioridad-alta-cierre-manual-de-las-fotos-perdidas-co
 - No depende de la PR #441 (T1-400) ni la incluye.
 - **Verificación:** lint, tipos, límites y trazabilidad en verde; `vitest run modulos/bienes apps/api apps/worker`, 982 de 982. La corrida completa con cobertura no se hizo acá (máquina compartida): queda para el CI. Se corrió con Node 22; el repo pide 24.
 - La revisión (código y seguridad, con los roles de `delta4c-dev:revision`) se hizo en esta misma sesión, no en contexto limpio: no había herramienta para lanzar subagentes. Sin problemas pendientes.
+- **Segunda revisión, 2026-12-24:** código y seguridad, en contexto aparte, sobre ca287b4. Sin problemas en el código; la prioridad de la nota final pasó a alta porque la migración toca un control de la base.
 
 ## Para la revisión final
 
 - **Tema:** 9. Evidencias que no se pueden borrar
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** quien pidió dar por perdidas unas fotos puede retirar su pedido mientras nadie lo haya respondido, con un motivo escrito. Retirarlo no cambia ninguna foto y permite volver a pedirlas. Otra persona no lo puede retirar, y la base también lo impide. El retiro queda en la auditoría con quién, cuándo y por qué, y el pedido retirado no se borra. Además, cada usuario del concesionario puede consultar los pedidos abiertos que le toca responder a él: los que hizo otra persona, de su empresa y su alcance.
   En `modulos/bienes/src/http/cierreDeFotos.test.ts` cambiaron dos asserts: el pedido leído exigía once campos y ahora exige esos más la fecha y el motivo del retiro vacíos; las rutas publicadas eran seis y ahora son esas más la del retiro.
   En `modulos/bienes/src/http/plugin.test.ts` la lista exacta de rutas exigía las que había y ahora exige esas más la del retiro.
-- **Por qué es sensible:** las fotos respaldan el estado de los bienes recibidos (contrato 6.3.5), y el pedido es el paso previo a darlas por perdidas, que no vuelve atrás.
+- **Por qué es sensible:** las fotos respaldan el estado de los bienes recibidos (contrato 6.3.5), y el pedido es el paso previo a darlas por perdidas, que no vuelve atrás. Además, la migración 0018 cambia las restricciones de los pedidos y la función del control de la base que impide modificar uno ya respondido; conserva todas sus condiciones y cambia el mensaje.
 - **Qué mirar:** ¿alcanza con que quien confirma vea los pedidos cuando consulta la lista, sin que el sistema le mande un aviso?
 - **Si está mal:** un pedido puede quedar abierto sin que nadie lo responda; las fotos siguen pendientes y no se pierde nada. Se pide una tarea que mande el aviso a partir del evento del pedido.
