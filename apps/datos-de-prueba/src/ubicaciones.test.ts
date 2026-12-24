@@ -46,8 +46,8 @@ describe("la red de prueba", () => {
     const cortos = metros.replace(/0+$/, "");
     return [`${enteros},${metros}`, `${enteros}+${metros}`, cortos ? `${enteros},${cortos}` : enteros];
   };
-  const figura = (archivo: string, km: number) =>
-    formas(km).some((f) => new RegExp(`(?<![\\d,.])${f.replace("+", "\\+")}(?![\\d]|,\\d)`).test(leida(archivo)));
+  const figura = (donde: string, km: number) =>
+    formas(km).some((f) => new RegExp(`(?<![\\d,.])${f.replace("+", "\\+")}(?![\\d]|,\\d)`).test(donde));
 
   it("cada progresiva que cita una fuente figura en ella", () => {
     const citadas = ramales.flatMap(({ codigo, tramos, estaciones, limite }) => [
@@ -61,7 +61,18 @@ describe("la red de prueba", () => {
     citadas.push(...puntos);
     const deFuentes = citadas.filter((c) => c.fuentes.every((f) => f.endsWith(".md")));
     expect(deFuentes.length).toBeGreaterThan(40);
-    expect(deFuentes.filter((c) => !c.fuentes.some((f) => figura(f, c.km)))).toEqual([]);
+    expect(deFuentes.filter((c) => !c.fuentes.some((f) => figura(leida(f), c.km)))).toEqual([]);
+  });
+
+  it("una estación cita una fuente solo si esa fuente la nombra en el renglón de su km", () => {
+    const simple = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const citan = ramales.flatMap((r) => r.estaciones).filter((e) => e.fuente.endsWith(".md"));
+    expect(citan.length).toBeGreaterThan(10);
+    const laNombra = ({ nombre, km, fuente }: (typeof citan)[number]) =>
+      leida(fuente)
+        .split("\n")
+        .some((renglon) => figura(renglon, km) && simple(renglon).includes(simple(nombre.split(" ").at(-1) as string)));
+    expect(citan.filter((e) => !laNombra(e)).map((e) => e.nombre)).toEqual([]);
   });
 
   it("un código de ramal que no está en las fuentes lo dice", () => {

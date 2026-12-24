@@ -8,6 +8,7 @@ import { type CargaDeModulo, diaDeHace, fechaCivil, LINEAS } from "./contexto.ts
 import { PREFIJO, texto } from "./ficticios.ts";
 import {
   type EstacionDePrueba,
+  INVENTADA,
   LINEAS_DE_LA_RED,
   OBRAS_DE_LAS_FUENTES,
   PASOS_DE_LAS_FUENTES,
@@ -65,9 +66,9 @@ const LISTADOS: Record<Listado, { ruta: string; contenido(linea: Linea): string 
     contenido: (linea) =>
       planilla(
         "ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion",
-        conTramos(linea).map(({ ramal, tramo: { desde, hasta, entre, longitud } }) => [
+        conTramos(linea).map(({ ramal, tramo: { desde, hasta, entre, longitud, fuentes } }) => [
           ramal.codigo,
-          marcado(entre),
+          marcado(entre, fuentes.includes(INVENTADA) ? ", progresivas inventadas" : ""),
           kmDelPliego(desde),
           kmDelPliego(hasta),
           longitud ?? kmDelPliego(Math.abs(hasta - desde)),

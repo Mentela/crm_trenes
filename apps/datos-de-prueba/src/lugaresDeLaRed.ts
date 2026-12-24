@@ -15,7 +15,7 @@ export type TramoDePrueba = {
   hasta: number;
   entre: string;
   provincia: string;
-  /** Los archivos de docs/fuentes/hallazgos que dan las progresivas. */
+  /** Los archivos de docs/fuentes/hallazgos que dan las progresivas, o `INVENTADA`. */
   fuentes: readonly string[];
   /** La que imprime el listado, si no es la diferencia de progresivas. */
   longitud?: string;
@@ -24,7 +24,7 @@ export type EstacionDePrueba = {
   nombre: string;
   km: number;
   posicion: Posicion;
-  /** De dónde sale el km. */
+  /** El archivo que pone la estación en ese km, `APROXIMADA` o `INVENTADA`. */
   fuente: string;
   tipo?: "patio";
 };
@@ -47,7 +47,9 @@ const F13 = "13_PBCP_LU.md";
 const F17 = "17_OCR_PBCP_LB_p007-170.md";
 const F18 = "18_OCR_PBCP_LB_p171-245.md";
 const F19 = "19_OCR_PBCP_LSM_LU.md";
+/** El km cae cerca, pero ninguna fuente dice que el lugar esté ahí: casi siempre es el extremo de una obra. */
 const APROXIMADA = "progresiva aproximada";
+export const INVENTADA = "progresiva inventada";
 
 const SANTA_FE: Posicion = [-60.697, -31.611];
 const SAN_JUSTO: Posicion = [-60.592, -30.789];
@@ -95,18 +97,18 @@ export const LINEAS_DE_LA_RED: Record<Linea, { nombre: string; ramales: readonly
             provincia: "Salta",
             fuentes: [F10],
           },
-          { desde: 976.203, hasta: 1057.2, entre: "Metán – General Güemes", provincia: "Salta", fuentes: [F09] },
+          { desde: 976.203, hasta: 1086, entre: "Metán – General Güemes", provincia: "Salta", fuentes: [F09, F10] },
         ],
         estaciones: [
           { nombre: "Santa Fe", km: 0, posicion: SANTA_FE, fuente: F09 },
-          { nombre: "San Justo", km: 38.5, posicion: SAN_JUSTO, fuente: F09 },
-          { nombre: "Rosario de la Frontera", km: 973.14, posicion: ROSARIO_DE_LA_FRONTERA, fuente: F10 },
+          { nombre: "San Justo", km: 38.5, posicion: SAN_JUSTO, fuente: APROXIMADA },
+          { nombre: "Rosario de la Frontera", km: 973.14, posicion: ROSARIO_DE_LA_FRONTERA, fuente: APROXIMADA },
           { nombre: "Metán", km: 976.203, posicion: METAN, fuente: F09 },
-          { nombre: "General Güemes", km: 1057.2, posicion: GUEMES, fuente: F09 },
+          { nombre: "General Güemes", km: 1086, posicion: GUEMES, fuente: F10 },
         ],
         eje: {
           kmInicial: 0,
-          kmFinal: 1057.2,
+          kmFinal: 1086,
           vertices: [SANTA_FE, SAN_JUSTO, ROSARIO_DE_LA_FRONTERA, METAN, GUEMES],
         },
       },
@@ -125,18 +127,18 @@ export const LINEAS_DE_LA_RED: Record<Linea, { nombre: string; ramales: readonly
       {
         codigo: "C14",
         tramos: [
-          // Las progresivas son las de los pasos a nivel de los ramales C13 y C14.
+          // El tramo del peaje (contrato 13.3.1). Ninguna fuente da sus progresivas.
           {
             desde: 1087.01,
             hasta: 1172.295,
             entre: "Cerrillos – San Antonio de los Cobres",
             provincia: "Salta",
-            fuentes: [F17],
+            fuentes: [INVENTADA],
           },
         ],
         estaciones: [
-          { nombre: "Cerrillos", km: 1087.01, posicion: CERRILLOS, fuente: APROXIMADA },
-          { nombre: "San Antonio de los Cobres", km: 1172.295, posicion: SAN_ANTONIO, fuente: APROXIMADA },
+          { nombre: "Cerrillos", km: 1087.01, posicion: CERRILLOS, fuente: INVENTADA },
+          { nombre: "San Antonio de los Cobres", km: 1172.295, posicion: SAN_ANTONIO, fuente: INVENTADA },
         ],
         eje: { kmInicial: 1087.01, kmFinal: 1172.295, vertices: [CERRILLOS, [-65.64, -24.912], SAN_ANTONIO] },
       },
@@ -151,25 +153,32 @@ export const LINEAS_DE_LA_RED: Record<Linea, { nombre: string; ramales: readonly
             provincia: "Córdoba",
             fuentes: [F17],
           },
-          { desde: 906, hasta: 920, entre: "Deán Funes – Recreo", provincia: "Córdoba", fuentes: [F10] },
+          { desde: 906, hasta: 987.769, entre: "Deán Funes – Recreo", provincia: "Córdoba", fuentes: [F10] },
         ],
         estaciones: [
-          { nombre: "San Francisco", km: 537.5, posicion: SAN_FRANCISCO, fuente: F10 },
-          { nombre: "Río Primero", km: 600, posicion: RIO_PRIMERO, fuente: F10 },
+          { nombre: "San Francisco", km: 537.5, posicion: SAN_FRANCISCO, fuente: APROXIMADA },
+          { nombre: "Río Primero", km: 600, posicion: RIO_PRIMERO, fuente: APROXIMADA },
           { nombre: "Alta Córdoba", km: 723.805, posicion: ALTA_CORDOBA, fuente: F17 },
-          { nombre: "Deán Funes", km: 906, posicion: DEAN_FUNES, fuente: F10 },
-          { nombre: "Recreo", km: 920, posicion: RECREO, fuente: F10 },
+          { nombre: "Deán Funes", km: 906, posicion: DEAN_FUNES, fuente: APROXIMADA },
+          { nombre: "Recreo", km: 987.769, posicion: RECREO, fuente: APROXIMADA },
         ],
         eje: {
           kmInicial: 537.5,
-          kmFinal: 920,
+          kmFinal: 987.769,
           vertices: [SAN_FRANCISCO, RIO_PRIMERO, ALTA_CORDOBA, DEAN_FUNES, RECREO],
         },
       },
       {
         codigo: "CC7",
         tramos: [
-          { desde: 0, hasta: 4.445, entre: "Alta Córdoba – Córdoba Mitre", provincia: "Córdoba", fuentes: [F17] },
+          // La fuente lo da desde Boulevard Los Granaderos, en el km 648,952 del CC: el km 0 y esa cabecera son inventados.
+          {
+            desde: 0,
+            hasta: 4.445,
+            entre: "Alta Córdoba – Córdoba Mitre",
+            provincia: "Córdoba",
+            fuentes: [INVENTADA],
+          },
         ],
         estaciones: [{ nombre: "Córdoba Mitre", km: 4.445, posicion: CORDOBA_MITRE, fuente: F17 }],
         eje: { kmInicial: 0, kmFinal: 4.445, vertices: [ALTA_CORDOBA, CORDOBA_MITRE] },
@@ -218,15 +227,15 @@ export const LINEAS_DE_LA_RED: Record<Linea, { nombre: string; ramales: readonly
             fuentes: [F09],
           },
         ],
-        estaciones: [{ nombre: "Membrillar", km: 223.023, posicion: MEMBRILLAR, fuente: F09 }],
+        estaciones: [{ nombre: "Membrillar", km: 223.023, posicion: MEMBRILLAR, fuente: APROXIMADA }],
         eje: { kmInicial: 112.5, kmFinal: 223.023, vertices: [[-59.43, -34.65], MEMBRILLAR] },
       },
       {
         codigo: "PRUEBA-DIV32",
         codigoInventado: true,
-        tramos: [{ desde: 310, hasta: 367.012, entre: "Membrillar – Rufino", provincia: "Santa Fe", fuentes: [F09] }],
-        estaciones: [{ nombre: "Rufino", km: 367.012, posicion: RUFINO, fuente: F09 }],
-        eje: { kmInicial: 310, kmFinal: 367.012, vertices: [[-62.1, -34.42], RUFINO] },
+        tramos: [{ desde: 310, hasta: 421.066, entre: "Membrillar – Rufino", provincia: "Santa Fe", fuentes: [F09] }],
+        estaciones: [{ nombre: "Rufino", km: 421.066, posicion: RUFINO, fuente: F09 }],
+        eje: { kmInicial: 310, kmFinal: 421.066, vertices: [[-62.1, -34.42], RUFINO] },
       },
       {
         codigo: "PRUEBA-DIV35",
@@ -274,8 +283,8 @@ export const LINEAS_DE_LA_RED: Record<Linea, { nombre: string; ramales: readonly
         ],
         estaciones: [
           { nombre: "Concordia", km: 22.1, posicion: CONCORDIA, fuente: APROXIMADA },
-          { nombre: "La Criolla", km: 31.1, posicion: LA_CRIOLLA, fuente: F09 },
-          { nombre: "Chajarí", km: 60.8, posicion: CHAJARI, fuente: F09 },
+          { nombre: "La Criolla", km: 31.1, posicion: LA_CRIOLLA, fuente: APROXIMADA },
+          { nombre: "Chajarí", km: 60.8, posicion: CHAJARI, fuente: APROXIMADA },
           { nombre: "Paso de los Libres", km: 251.412, posicion: PASO_DE_LOS_LIBRES, fuente: F19 },
           { nombre: "Garupá", km: 581.555, posicion: GARUPA, fuente: F19 },
         ],

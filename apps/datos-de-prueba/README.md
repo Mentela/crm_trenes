@@ -124,7 +124,7 @@ El Acta de TdP de la red no se registra: ninguna ruta lo hace (T1-421). Por eso 
 - **CUIT:** ninguna de las rutas que se usan lo pide, así que no hay ninguno.
 - **Fotos:** un PNG de franjas grises, con «DATO DE PRUEBA» en los metadatos. No son de ningún lugar.
 - **Textos libres y PDF:** empiezan con «DATO DE PRUEBA». En el nombre de una persona no va, porque el sistema busca ese nombre dentro de las comunicaciones para no filtrarlo.
-- **Lugares:** los ramales, las estaciones y las progresivas salen de `docs/fuentes/hallazgos` (la cita está en `src/ubicaciones.ts` y `src/lugaresDeLaRed.ts`). Es una parte de cada línea. Los ramales `prueba-…` son inventados: las fuentes dan esas progresivas sin el código del ramal. El km de algunas estaciones es aproximado, y su fuente lo dice.
+- **Lugares:** los ramales, las estaciones y las progresivas salen de `docs/fuentes/hallazgos` (la cita está en `src/ubicaciones.ts` y `src/lugaresDeLaRed.ts`). Es una parte de cada línea. Los ramales `prueba-…` son inventados: las fuentes dan esas progresivas sin el código del ramal. El km de varias estaciones es aproximado y las progresivas del C14 y del CC7 son inventadas: lo dice la fuente de cada estación y, en esos dos ramales, el nombre del tramo.
 - **La red:** las líneas, los ramales y los pasos a nivel llevan la marca al final del nombre. Las estaciones no, porque el anexo 2 las busca por su nombre: la llevan en la fuente. Los pasos a nivel «camino inventado» y las obras de arte «obra inventada» no existen. Las coordenadas son las aproximadas de cada localidad, y el eje las une en línea recta: el mapa no sirve para medir, y el control de calibración muestra las diferencias.
 - **El acta del inventario inicial:** nadie firmó nada. Los representantes son de la lista inventada, y el PDF dice que no tiene ningún valor.
 
@@ -132,6 +132,7 @@ El Acta de TdP de la red no se registra: ninguna ruta lo hace (T1-421). Por eso 
 
 Los módulos o el realm todavía no lo permiten. Hay criterios **sin cumplir**: de T1-375, los sucesos «en investigación»; de T1-376, la licencia del simulador. No se esquivó ninguna regla: se cargó lo más cercano.
 
+- **La ficha de la red no muestra todas las marcas.** No trae las observaciones de las obras de arte ni la fuente de las estaciones, que es donde está el «DATO DE PRUEBA», y presenta el origen de cada tramo como «Anexo I del PBCP» aunque la planilla sea inventada.
 - **Lo que la red no tiene cómo cargar por una ruta:** clase de vía, velocidades, carga por eje, zonas y jurisdicciones. En la ficha salen «sin dato».
 - **La licencia del STC.** El módulo solo la admite en un sistema real (contrato 7.7.2) y rechaza ponérsela al simulador.
 - **La adenda de un convenio.** Hace falta un convenio modelo aprobado después de la firma, y la firma es del día de la carga.

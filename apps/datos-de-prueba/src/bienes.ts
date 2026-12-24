@@ -106,7 +106,7 @@ async function cargarInventario(cliente: Cliente, { referencia, tramos }: Contex
   return bienes;
 }
 
-type Relevado = { bienId: string; existencia: string; relevamiento: { registradoPor: string } | null };
+type Relevado = { bienId: string; existencia: string; relevamiento: { registradoPor: string; version: number } | null };
 const RELEVAMIENTOS = "/bienes/relevamientos";
 
 /** Contrato 6.1.1: Belgrano queda relevada entera; de las otras líneas falta uno de cada tres. */
@@ -141,7 +141,13 @@ async function relevar(cliente: Cliente, { referencia }: Contexto, linea: Linea,
   }
 }
 
-type Observacion = { id: string; bienId: string; texto: string; fotos: unknown[]; registradaPor: string };
+type Observacion = {
+  id: string;
+  bienId: string;
+  texto: string;
+  fotos: { registradaPor: string }[];
+  registradaPor: string;
+};
 const OBSERVACIONES = "/bienes/observaciones";
 
 /** Contrato 6.1.3: tres observaciones por línea sobre bienes transferidos, cada una con su foto. */
@@ -216,8 +222,8 @@ const INICIALES = "/bienes/inventarios-iniciales";
 type Inicial = { id: string; congeladoPor: string; huella: string };
 type InicialCompleto = Inicial & { acta: { cargadaPor: string } | null; comunicaciones: unknown[] };
 
-/** Lo que el informe se llevaría y no es de esta carga. */
-async function hayAlgoDeUnaPersona(cliente: Cliente): Promise<boolean> {
+/** Lo que el informe y el inventario inicial se llevarían y no es de esta carga. */
+export async function hayAlgoDeUnaPersona(cliente: Cliente): Promise<boolean> {
   const deLaLinea = <T>(ruta: string, lista: string) => listar<T>(cliente, `${ruta}?linea=belgrano`, lista);
   const bienes = await deLaLinea<Bien>(INVENTARIO, "bienes");
   const relevados = await deLaLinea<Relevado>(RELEVAMIENTOS, "bienes");
@@ -225,8 +231,15 @@ async function hayAlgoDeUnaPersona(cliente: Cliente): Promise<boolean> {
   const ocupaciones = await deLaLinea<Ocupacion>(OCUPACIONES, "ocupaciones");
   return (
     bienes.some((b) => claveDelTexto(b.descripcion) === null || b.version > 1) ||
-    relevados.some((r) => r.relevamiento && !deEstaCarga(r.relevamiento.registradoPor)) ||
-    observaciones.some((o) => claveDelTexto(o.texto) === null || !deEstaCarga(o.registradaPor)) ||
+    relevados.some(
+      (r) => r.relevamiento && (!deEstaCarga(r.relevamiento.registradoPor) || r.relevamiento.version > 1),
+    ) ||
+    observaciones.some(
+      (o) =>
+        claveDelTexto(o.texto) === null ||
+        !deEstaCarga(o.registradaPor) ||
+        o.fotos.some((f) => !deEstaCarga(f.registradaPor)),
+    ) ||
     ocupaciones.some((o) => !deEstaCarga(o.registradaPor) || o.version > 1)
   );
 }
@@ -235,22 +248,25 @@ async function hayAlgoDeUnaPersona(cliente: Cliente): Promise<boolean> {
  * Contrato 5.4.2 y 6.1: el informe conjunto de Belgrano cerrado y el inventario inicial congelado con su acta. Ninguno
  * de los dos pasos se deshace: con algo de una persona en el medio, sigue ella.
  */
-async function congelar(cliente: Cliente, { referencia }: Contexto, pendientes: string[]): Promise<void> {
+export async function congelar(cliente: Cliente, { referencia }: Contexto, pendientes: string[]): Promise<void> {
   const [informe] = await listar<{ cerradoPor: string }>(cliente, `${INFORMES}?linea=belgrano`, "informes");
-  if (!informe) {
-    if (await hayAlgoDeUnaPersona(cliente)) {
-      pendientes.push("Bienes, cierre del informe conjunto: Belgrano tiene bienes o relevamientos de una persona");
-      return;
-    }
-    await cliente.hacer(QUIEN_CIERRA, INFORMES, { linea: "belgrano", motivo: texto("cierre inventado del informe") });
-  } else if (informe.cerradoPor !== `usuario:${USUARIOS[QUIEN_CIERRA].id}`) {
+  if (informe && informe.cerradoPor !== `usuario:${USUARIOS[QUIEN_CIERRA].id}`) {
     pendientes.push("Bienes, inventario inicial: el informe conjunto de Belgrano lo cerró una persona");
     return;
+  }
+  const [existente] = await listar<Inicial>(cliente, `${INICIALES}?linea=belgrano`, "inventarios");
+  // También con el informe ya cerrado: una persona lo puede haber cerrado con el mismo usuario, el único que puede.
+  if (!existente && (await hayAlgoDeUnaPersona(cliente))) {
+    const paso = informe ? "inventario inicial" : "cierre del informe conjunto";
+    pendientes.push(`Bienes, ${paso}: Belgrano tiene bienes o relevamientos de una persona`);
+    return;
+  }
+  if (!informe) {
+    await cliente.hacer(QUIEN_CIERRA, INFORMES, { linea: "belgrano", motivo: texto("cierre inventado del informe") });
   }
 
   // Después del relevamiento y antes de los reclamos: rige la línea de base de los 2 años (contrato 9.6.7).
   const fechaDelActa = diaDeHace(referencia, 25);
-  const [existente] = await listar<Inicial>(cliente, `${INICIALES}?linea=belgrano`, "inventarios");
   const { id, congeladoPor, huella } =
     existente ??
     (await cliente.hacer<Inicial>("concesionario", INICIALES, {
