@@ -1,44 +1,60 @@
-// Textos libres en la exportación general del módulo (REQ-SUC-016; técnico 8.4.1.1; contrato 7.6.5.2; Ley 25.326,
-// arts. 2, 4 y 10). El asunto y el texto de las comunicaciones, el destinatario de los avisos, la descripción y el
-// nombre de archivo de las evidencias, los otros datos del suceso, el fundamento del descarte de su hecho relevante (en
-// el suceso y en su reloj) y la descripción del daño y de cada bien afectado se escriben a mano y pueden nombrar a una
-// persona (el conductor, un herido, un vecino). La migración no los marca `reservado` porque son del trabajo diario,
-// así que la exportación de @crm/db los deja pasar: sin el rol `datos_reservados`, la exportación general los reemplaza
-// por «[reservado]» (el nulo queda nulo: no había texto). En el expediente para una autoridad salen completos: ya exige
-// autoridad y motivo y queda auditado. La excepción es el fundamento de la validación de un envío (contrato 24.3.1,
-// T1-358): sale solo si quien exporta lo puede ver (`veElFundamento`), aunque tenga el rol `datos_reservados`.
+// Textos libres en las exportaciones del módulo (REQ-SUC-016 y REQ-SUC-017; técnico 8.4.1.1 y 8.4.2; contrato 7.6.4.2 y
+// 7.6.5.2; Ley 25.326, arts. 2, 4 y 10). El asunto y el texto de las comunicaciones, sus destinatarios, las causas de una
+// investigación o la descripción de un daño se escriben a mano y pueden nombrar a una persona (el conductor, un herido,
+// un vecino) o llevar sus datos de contacto. La migración no los marca `reservado` porque son del trabajo diario, así
+// que la exportación de @crm/db los deja pasar y acá se reemplazan por «[reservado]» (el nulo queda nulo: no había
+// texto). La lista es una sola para las dos exportaciones: la general los reserva sin el rol `datos_reservados`, y el
+// expediente para una autoridad, salvo con `incluirReservados` (T1-359; `plan/decisiones.md`, 2026-12-18), que exige el
+// rol, la autoridad y el motivo, queda auditado y lo entrega «sin omisiones». La excepción es el fundamento de la
+// validación de un envío (contrato 24.3.1, T1-358): sale solo si quien exporta lo puede ver (`veElFundamento`), aunque
+// tenga el rol `datos_reservados`.
+//
+// Toda otra columna de texto que sale está clasificada en `columnasDeLaExportacion.ts`, y un test falla si falta una.
 //
 // Huellas de textos reservados (decidido por delegación, `plan/decisiones.md`, 2026-12-01; T1-189): la huella SHA-256
 // de un texto de plantilla con un nombre adentro se recupera probando candidatos (el texto del hecho relevante sale del
-// suceso; falta adivinar el nombre). Así que, sin el rol, la huella individual de cada texto reservado también sale como
-// «[reservado]»: la de las comunicaciones (de su texto), la de los avisos (del texto enviado, que no se guarda) y la de
-// la validación de la difusión (del mismo texto que el aviso). La integridad de lo exportado se verifica con la huella
+// suceso; falta adivinar el nombre). Así que la huella individual de cada texto reservado también sale como
+// «[reservado]»: la de las comunicaciones (de su texto), la de los avisos (del texto enviado, que no se guarda), la de
+// la validación de la difusión (del mismo texto que el aviso) y la del informe de investigación (de sus causas,
+// conclusiones y medidas). La integridad de lo exportado se verifica con la huella
 // de la tabla ya redactada en `manifiesto.json`. La huella de una evidencia es la de su archivo, no la de un texto, y
 // sigue saliendo: es la que permite verificar el archivo que entrega el expediente (REQ-SUC-016 y REQ-SUC-017).
 
-/** Lo que sale en lugar de un texto libre sin el rol de datos reservados. */
+/** Lo que sale en lugar de un texto libre reservado. */
 export const MARCA_DE_RESERVADO = "[reservado]";
 
-/** Las columnas de texto libre de cada tabla que se reservan en la exportación general. */
+/**
+ * Los textos libres de cada tabla que se reservan en las dos exportaciones (Ley 25.326, arts. 2, 4 y 10). Un campo es una
+ * columna o, en un jsonb, una ruta desde la columna: `magnitud.detalle` es una clave, `causas[]` cada elemento y
+ * `no_aplica[].fundamento` esa clave de cada elemento; el resto del jsonb sale igual.
+ */
 export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
-  comunicaciones_del_suceso: ["asunto", "texto"],
+  comunicaciones_del_suceso: ["asunto", "texto", "destinatario", "constancia"],
   avisos_del_suceso: ["destinatario"],
   evidencias_del_suceso: ["descripcion", "nombre_de_archivo"],
-  sucesos: ["otros_datos", "descarte_de_hecho_relevante"],
+  sucesos: ["otros_datos", "descarte_de_hecho_relevante", "magnitud.detalle", "no_aplica[].fundamento"],
   // El mismo fundamento del descarte queda también en el reloj de 24 h del hecho relevante (`hechoRelevante.ts`).
   relojes_del_suceso: ["fundamento_del_descarte"],
   danos_de_terceros: ["descripcion"],
   bienes_afectados_del_dano: ["descripcion"],
+  // El responsable es texto libre: puede ser un cargo o el nombre de una persona (por eso tampoco va en los eventos).
+  medidas_del_suceso: ["descripcion", "responsable", "evaluacion_de_eficacia"],
+  normalizaciones_del_suceso: ["fundamento_sin_precaucion"],
+  informes_de_investigacion: ["causas[]", "conclusiones", "fundamento_sin_medidas"],
+  demandas_del_suceso: ["copia_nombre", "aviso_destinatario", "constancia_referencia"],
+  // Las versiones de los documentos reservados ni salen; el motivo de la corrección de los demás es texto libre.
+  versiones_de_documento: ["motivo"],
 };
 
-/** Las columnas con la huella de un texto reservado, que se reservan igual que el texto en la exportación general. */
+/** Las columnas con la huella de un texto reservado, que se reservan igual que el texto. */
 export const HUELLAS_DE_TEXTOS_RESERVADOS: Readonly<Record<string, readonly string[]>> = {
   comunicaciones_del_suceso: ["huella"],
   avisos_del_suceso: ["huella"],
   validaciones_de_difusion: ["huella"],
+  informes_de_investigacion: ["huella"],
 };
 
-/** Todo lo que la exportación general reserva de cada tabla sin el rol: sus textos libres y sus huellas. */
+/** Todo lo que las exportaciones reservan de cada tabla: sus textos libres y sus huellas. */
 export const COLUMNAS_RESERVADAS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   [...new Set([...Object.keys(TEXTOS_LIBRES), ...Object.keys(HUELLAS_DE_TEXTOS_RESERVADOS)])].map((tabla) => [
     tabla,
@@ -46,8 +62,54 @@ export const COLUMNAS_RESERVADAS: Readonly<Record<string, readonly string[]>> = 
   ]),
 );
 
+/** La columna de un campo reservado y, si es de un jsonb, los pasos de su ruta (`[]` es «cada elemento»). */
+export function partesDelCampo(campo: string): { columna: string; pasos: string[] } {
+  const partes = /^([a-z0-9_]+)((?:\[\]|\.[a-z0-9_]+)*)$/i.exec(campo);
+  if (!partes?.[1]) throw new Error(`Campo reservado mal escrito: ${campo}`);
+  return { columna: partes[1], pasos: partes[2]?.match(/\[\]|[a-z0-9_]+/gi) ?? [] };
+}
+
+/** `valor` con lo que hay en la ruta reservado. Si no tiene la forma de la ruta, se reserva entero: nunca pasa. */
+function reservarEnRuta(valor: unknown, pasos: readonly string[]): unknown {
+  if (valor === null) return null;
+  const [paso, ...resto] = pasos;
+  if (paso === undefined) return MARCA_DE_RESERVADO;
+  if (paso === "[]") {
+    return Array.isArray(valor) ? valor.map((elemento) => reservarEnRuta(elemento, resto)) : MARCA_DE_RESERVADO;
+  }
+  if (typeof valor !== "object" || Array.isArray(valor)) return MARCA_DE_RESERVADO;
+  return Object.fromEntries(
+    Object.entries(valor).map(([clave, v]) => [clave, clave === paso ? reservarEnRuta(v, resto) : v]),
+  );
+}
+
+/** El texto exportado de cada columna con algo reservado: la marca o, en un jsonb, el mismo objeto con sus rutas. */
+function redactoresDe(campos: readonly string[]): ReadonlyMap<string, (texto: string) => string> {
+  const rutas = new Map<string, string[][]>();
+  for (const campo of campos) {
+    const { columna, pasos } = partesDelCampo(campo);
+    rutas.set(columna, [...(rutas.get(columna) ?? []), pasos]);
+  }
+  return new Map(
+    [...rutas].map(([columna, deLaColumna]) => [
+      columna,
+      (texto: string) =>
+        deLaColumna.some((pasos) => pasos.length === 0)
+          ? MARCA_DE_RESERVADO
+          : JSON.stringify(deLaColumna.reduce<unknown>(reservarEnRuta, JSON.parse(texto))),
+    ]),
+  );
+}
+
 /** Un campo CSV tal como está en el archivo (con sus comillas) y si es el nulo (vacío sin comillas). */
 type Campo = { crudo: string; nulo: boolean };
+
+/** El valor de un campo CSV sin sus comillas. */
+const valorDe = ({ crudo }: Campo) => (crudo.startsWith('"') ? crudo.slice(1, -1).replaceAll('""', '"') : crudo);
+
+/** Un valor como campo CSV, entre comillas con la misma regla que @crm/db. */
+const crudoDe = (valor: string) =>
+  valor === "" || /[",\r\n]/.test(valor) ? `"${valor.replaceAll('"', '""')}"` : valor;
 
 /** Las filas de un CSV en RFC 4180, con fin de línea `\n`, como lo escribe @crm/db. */
 function leerCsv(contenido: string): Campo[][] {
@@ -83,43 +145,45 @@ function leerCsv(contenido: string): Campo[][] {
 }
 
 /**
- * El archivo de una tabla con cada valor de `columnas` reemplazado por «[reservado]», en el mismo formato y orden en
- * que lo escribió la exportación de @crm/db (su huella se recalcula después). Con `soloIds`, solo en las filas con ese
- * `id`; las demás quedan como están.
+ * El archivo de una tabla con cada campo de `campos` (una columna o una ruta de un jsonb, como en `TEXTOS_LIBRES`)
+ * reemplazado por «[reservado]», en el mismo formato y orden en que lo escribió la exportación de @crm/db (su huella se
+ * recalcula después). Con `soloIds`, solo en las filas con ese `id`; las demás quedan como están.
  */
 export function reservarTextosLibres(
   contenido: string,
   formato: "csv" | "json",
-  columnas: readonly string[],
+  campos: readonly string[],
   soloIds?: ReadonlySet<string>,
 ): string {
+  const redactores = redactoresDe(campos);
   const seReserva = (id: string | null | undefined) => !soloIds || soloIds.has(id ?? "");
   if (formato === "json") {
     const filas = JSON.parse(contenido) as Record<string, string | null>[];
     if (filas.length === 0) return contenido;
     const reservadas = filas.map((fila) =>
       Object.fromEntries(
-        Object.entries(fila).map(([c, v]) => [
-          c,
-          columnas.includes(c) && v !== null && seReserva(fila.id) ? MARCA_DE_RESERVADO : v,
-        ]),
+        Object.entries(fila).map(([c, v]) => {
+          const redactar = redactores.get(c);
+          return [c, redactar && v !== null && seReserva(fila.id) ? redactar(v) : v];
+        }),
       ),
     );
     return `[${reservadas.map((f, i) => `${i === 0 ? "\n" : ",\n"}${JSON.stringify(f)}`).join("")}\n]\n`;
   }
   const [encabezado, ...filas] = leerCsv(contenido);
   if (!encabezado) return contenido;
-  const indices = encabezado.flatMap((campo, i) => (columnas.includes(campo.crudo) ? [i] : []));
-  if (indices.length === 0) return contenido;
+  const porIndice = encabezado.map((campo) => redactores.get(campo.crudo));
+  if (!porIndice.some(Boolean)) return contenido;
   const columnaDelId = encabezado.findIndex((campo) => campo.crudo === "id");
   if (soloIds && columnaDelId < 0) throw new Error("La tabla no tiene la columna id: no se sabe qué filas reservar");
   const idDe = (fila: Campo[]) => fila[columnaDelId]?.crudo.replace(/^"|"$/g, "");
   const linea = (fila: Campo[]) => fila.map((c) => c.crudo).join(",");
   const reservadas = filas.map((fila) =>
     seReserva(idDe(fila))
-      ? fila.map((campo, i) =>
-          indices.includes(i) && !campo.nulo ? { crudo: MARCA_DE_RESERVADO, nulo: false } : campo,
-        )
+      ? fila.map((campo, i) => {
+          const redactar = porIndice[i];
+          return redactar && !campo.nulo ? { crudo: crudoDe(redactar(valorDe(campo))), nulo: false } : campo;
+        })
       : fila,
   );
   return [encabezado, ...reservadas].map((f) => `${linea(f)}\n`).join("");

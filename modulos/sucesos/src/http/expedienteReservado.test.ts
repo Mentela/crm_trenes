@@ -1,0 +1,446 @@
+// Lo que el expediente para una autoridad y la exportación general dejan reservado (T1-359; REQ-SUC-017 y REQ-SUC-016;
+// técnico 8.4.2; contrato 7.6.4.2; Ley 25.326, arts. 2, 4 y 10), contra PostgreSQL y S3 reales (ADR 0006): un suceso con
+// un valor conocido en cada campo reservado. Sin `incluirReservados` ninguno aparece en ningún archivo del paquete, con
+// el rol `datos_reservados` o sin él; con `incluirReservados` salen todos y queda auditado. Y toda columna de texto que
+// sale en la exportación está clasificada: una nueva sin clasificar hace fallar el último bloque.
+import { createHash, randomBytes } from "node:crypto";
+import { sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
+import { relojFijo } from "@crm/nucleo";
+import type { LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  COLUMNAS_POR_DECIDIR,
+  COLUMNAS_PUBLICAS,
+  QUIEN_LO_HIZO,
+  UBICACION_E_IDS,
+} from "../dominio/columnasDeLaExportacion.ts";
+import { COLUMNAS_RESERVADAS } from "../dominio/exportacion.ts";
+import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
+
+let entorno: Entorno;
+
+const HOY = "2027-07-08T12:00:00-03:00";
+const RESERVADO = "[reservado]";
+const A = concesionarioDe("exp-tot-a");
+const A_RESERVADOS: Usuario = { ...A, id: "u-exp-tot-a-res", roles: ["concesionario", "datos_reservados"] };
+
+const PEDIDO = { autoridad: "Junta de Seguridad en el Transporte", motivo: "Nota JST 2027-359", formato: "json" };
+
+/** Un texto distinto por campo, con coma, comillas y salto de línea: tienen que pasar por el CSV y el JSON. */
+const texto = (campo: string) => `Ramón Ortiz "el Tano", DNI 20.111.222\n(${campo})`;
+
+/** Lo que se escribe en cada columna reservada; las huellas quedan como las guardó la API. */
+const VALORES: Record<string, Record<string, unknown>> = {
+  sucesos: {
+    otros_datos: texto("otros_datos"),
+    descarte_de_hecho_relevante: texto("descarte"),
+    magnitud: {
+      vagones: [{ numero: "V-101", posicion: 3, estado: "Volcado" }],
+      detalle: texto("magnitud.detalle"),
+    },
+    no_aplica: [
+      { dato: "clima", fundamento: texto("no_aplica 0") },
+      { dato: "locomotora", fundamento: texto("no_aplica 1") },
+    ],
+  },
+  relojes_del_suceso: { fundamento_del_descarte: texto("reloj") },
+  comunicaciones_del_suceso: {
+    asunto: texto("asunto"),
+    texto: texto("texto"),
+    destinatario: texto("comunicacion.destinatario"),
+    constancia: texto("comunicacion.constancia"),
+  },
+  avisos_del_suceso: { destinatario: texto("aviso.destinatario") },
+  evidencias_del_suceso: { descripcion: texto("evidencia"), nombre_de_archivo: texto("nombre_de_archivo") },
+  danos_de_terceros: { descripcion: texto("dano") },
+  bienes_afectados_del_dano: { descripcion: texto("bien") },
+  medidas_del_suceso: {
+    descripcion: texto("medida"),
+    responsable: texto("responsable"),
+    evaluacion_de_eficacia: texto("eficacia"),
+  },
+  normalizaciones_del_suceso: { fundamento_sin_precaucion: texto("sin precaucion") },
+  informes_de_investigacion: {
+    causas: [texto("causa 0"), texto("causa 1")],
+    conclusiones: texto("conclusiones"),
+    fundamento_sin_medidas: texto("sin medidas"),
+  },
+  demandas_del_suceso: {
+    copia_nombre: texto("copia_nombre"),
+    aviso_destinatario: texto("aviso_destinatario"),
+    constancia_referencia: texto("constancia_referencia"),
+  },
+  versiones_de_documento: { motivo: texto("motivo") },
+};
+
+/** Las huellas de los textos reservados, que tampoco salen (`plan/decisiones.md`, 2026-12-01). */
+const HUELLAS = [
+  "comunicaciones_del_suceso",
+  "avisos_del_suceso",
+  "validaciones_de_difusion",
+  "informes_de_investigacion",
+];
+
+/** Todos los textos que hay adentro de un valor, también en un jsonb. */
+const textosDe = (valor: unknown): string[] => {
+  if (typeof valor === "string") return valor.includes("Ramón") ? [valor] : [];
+  return valor && typeof valor === "object" ? Object.values(valor).flatMap(textosDe) : [];
+};
+const TEXTOS = textosDe(VALORES);
+
+const pedir = (...args: Parameters<Entorno["pedir"]>) => entorno.pedir(...args);
+const sha256 = (dato: string) => createHash("sha256").update(dato).digest("hex");
+
+async function ok(respuesta: Promise<LightMyRequestResponse>, estado = 200) {
+  const r = await respuesta;
+  expect(r.statusCode, r.body).toBe(estado);
+  return r.json();
+}
+
+/** El suceso con una fila en cada tabla que tiene algo reservado, cargado por la API. */
+async function cargar(): Promise<string> {
+  const crear = (url: string, cuerpo: unknown) => ok(pedir(A, "POST", url, cuerpo), 201);
+  const { id } = await crear("/sucesos", {
+    linea: "belgrano",
+    ramal: "c3",
+    km: 210.5,
+    horaSuceso: "2027-07-08T06:00:00-03:00",
+    horaConocimiento: "2027-07-08T06:10:00-03:00",
+    clase: "accidente",
+    categoria: "otros",
+    subtipo: "vandalismo_hurto",
+    gravedad: "accidente_leve",
+    victimas: { fatales: 0, heridosGraves: 0, heridosLeves: 1 },
+    conTerceros: true,
+    interrumpe: false,
+    afectaViaPrincipal: true,
+    marcas: { incendio: false, derrame: false, danoAmbiental: false },
+    tren: "Tren 2045",
+    locomotora: "GT22 9015",
+    conductor: { legajo: "L-1234" },
+    jefeTren: { legajo: "L-5678" },
+    origen: "Tucumán",
+    destino: "Rosario",
+    magnitud: { vagones: [], detalle: "Pedrada al parabrisas" },
+    danosViaM: 0,
+    clima: "Despejado",
+    accesoVehicular: true,
+    otrosDatos: "Sin pérdida de carga",
+  });
+  await crear(`/sucesos/${id}/expediente`, { conOperador: false, conDanos: false, pasoANivel: null });
+  const documento = await crear(`/sucesos/${id}/expediente/documentos`, {
+    tipo: "acta_conjunta",
+    contenido: { hecho: "Pedrada" },
+  });
+  await crear(`/sucesos/documentos/${documento.id}/versiones`, { contenido: { hecho: "Apedreo" }, motivo: "Corrige" });
+  await crear(`/sucesos/${id}/evidencias`, {
+    archivo: {
+      tipo: "application/pdf",
+      contenido: Buffer.concat([Buffer.from("%PDF-1.7\n"), randomBytes(64)]).toString("base64"),
+    },
+    capturadaEn: "2027-07-08T06:30:00-03:00",
+    descripcion: "Acta",
+  });
+  const dano = await crear(`/sucesos/${id}/dano`, { descripcion: "Cerco roto" });
+  await crear(`/sucesos/danos/${dano.id}/bienes`, { tipo: "cerco", descripcion: "Cerco", km: 210.5 });
+  const { comunicaciones } = await ok(pedir(A, "GET", `/sucesos/${id}/comunicaciones`));
+  await crear(`/sucesos/${id}/comunicaciones`, {
+    tipo: "hecho_relevante",
+    huella: comunicaciones.find((c: { tipo: string }) => c.tipo === "hecho_relevante").huella,
+    canal: "correo_electronico",
+    enviadaEn: "2027-07-08T11:30:00-03:00",
+    envios: [
+      { destino: "concedente", destinatario: "mesa@concedente.gob.ar" },
+      { destino: "cnrt", destinatario: "seguridad@cnrt.gob.ar" },
+    ],
+  });
+  await crear(`/sucesos/${id}/avisos`, {
+    tipo: "derivacion",
+    destino: "policia",
+    destinatario: "Comisaría 3ra",
+    canal: "telefono",
+    enviadoEn: "2027-07-08T06:20:00-03:00",
+    texto: "Pedrada al tren",
+  });
+  await crear(`/sucesos/${id}/validaciones-de-difusion`, { destino: "operadores_ramal", texto: "Pedrada al tren" });
+  await crear(`/sucesos/${id}/convenio-de-pasajeros`, { convenio: "salta-2025", tren: "Tren 101" });
+  const demanda = await crear(`/sucesos/${id}/demandas`, {
+    tipo: "reclamo",
+    referencia: "Reclamo 1234/2027",
+    recibidaEn: "2027-07-08T09:00:00-03:00",
+  });
+  await crear(`/sucesos/demandas/${demanda.id}/aviso`, {
+    enviadoEn: "2027-07-08T10:00:00-03:00",
+    medio: "carta_documento",
+    destinatario: "SOFSE",
+    copia: { nombre: "reclamo.pdf", huella: "a".repeat(64) },
+    constancia: { referencia: "CD 1", huella: "b".repeat(64) },
+  });
+  const informe = await crear(`/sucesos/${id}/investigacion`, { causas: ["Apedreo"], conclusiones: "Tercero" });
+  await crear(`/sucesos/${id}/medidas`, {
+    origen: "investigacion",
+    descripcion: "Alambrar",
+    responsable: "Jefe de Vía y Obras",
+    vence: "2027-08-31",
+  });
+  await ok(pedir(A, "POST", `/sucesos/investigaciones/${informe.id}/firma`, { version: 1 }));
+  const informado = await ok(pedir(A, "POST", `/sucesos/${id}/informar`, { version: 1 }));
+  await crear(`/sucesos/${id}/normalizacion`, {
+    normalizadoEn: "2027-07-08T08:00:00-03:00",
+    version: informado.version,
+  });
+  return id;
+}
+
+/** Escribe `VALORES` en todas las filas del escenario, saltando los triggers de inalterabilidad. */
+async function escribirValores() {
+  const cliente = await entorno.base.pool.connect();
+  try {
+    await cliente.query("set session_replication_role = replica");
+    for (const [tabla, columnas] of Object.entries(VALORES)) {
+      const nombres = Object.keys(columnas);
+      const { rowCount } = await cliente.query(
+        `update sucesos.${tabla} set ${nombres.map((c, i) => `${c} = $${i + 1}`).join(", ")}`,
+        Object.values(columnas).map((v) => (typeof v === "string" ? v : JSON.stringify(v))),
+      );
+      expect(rowCount, tabla).toBeGreaterThan(0);
+    }
+  } finally {
+    await cliente.query("reset session_replication_role");
+    cliente.release();
+  }
+}
+
+type Fila = Record<string, string | null>;
+type Archivo = { archivo: string; contenido: string; codificacion: "utf8" | "base64" };
+type Exportacion = {
+  manifiesto: {
+    tablas: { tabla: string; archivo: string; huella: string; columnas: string[] }[];
+    archivos: { archivo: string; huella: string }[];
+  };
+  archivos: Archivo[];
+};
+
+const contenidoDe = (exportacion: Exportacion, archivo: string) => {
+  const encontrado = exportacion.archivos.find((a) => a.archivo === archivo);
+  if (!encontrado) throw new Error(`La exportación no tiene ${archivo}`);
+  return encontrado.contenido;
+};
+const filas = (exportacion: Exportacion, tabla: string): Fila[] =>
+  JSON.parse(contenidoDe(exportacion, `${tabla}.json`));
+const expediente = (usuario: Usuario, cambios: Record<string, unknown> = {}): Promise<Exportacion> =>
+  ok(pedir(usuario, "POST", `/sucesos/${suceso}/exportacion`, { ...PEDIDO, ...cambios }));
+
+const auditadas = async () =>
+  (
+    await sql<{ actor: string; despues: Record<string, unknown> }>`
+      select actor, despues from auditoria.registro
+      where recurso = ${`sucesos.suceso/${suceso}`} and accion = 'exportar' order by secuencia`.execute(entorno.db)
+  ).rows;
+
+let suceso: string;
+let huellas: string[];
+
+beforeAll(async () => {
+  entorno = await prepararEntorno({ reloj: relojFijo(HOY), conAlmacen: true, empresaConcesionaria: A.empresa });
+  suceso = await cargar();
+  await escribirValores();
+  huellas = [];
+  for (const tabla of HUELLAS) {
+    const { rows } = await sql<{ huella: string }>`
+      select huella from ${sql.table(`sucesos.${tabla}`)} where huella is not null`.execute(entorno.db);
+    expect(rows.length, tabla).toBeGreaterThan(0);
+    huellas.push(...rows.map((r) => r.huella));
+  }
+}, 120_000);
+
+afterAll(() => entorno?.cerrar());
+
+/** Ningún archivo del paquete lleva un texto reservado ni su huella, tampoco el manifiesto. */
+function nadaReservado(exportacion: Exportacion) {
+  for (const { archivo, contenido, codificacion } of exportacion.archivos) {
+    const crudo = codificacion === "base64" ? Buffer.from(contenido, "base64").toString("latin1") : contenido;
+    // Los tres están en todos los valores y no hace falta escaparlos para buscarlos.
+    for (const parte of ["Ramón", "Ortiz", "20.111.222", ...huellas]) expect(crudo, archivo).not.toContain(parte);
+  }
+}
+
+/** Cada campo reservado salió como «[reservado]», con los jsonb redactados por ruta. */
+function todoMarcado(exportacion: Exportacion) {
+  for (const [tabla, columnas] of Object.entries(VALORES)) {
+    const recibidas = filas(exportacion, tabla);
+    expect(recibidas.length, tabla).toBeGreaterThan(0);
+    for (const fila of recibidas) {
+      for (const [columna, valor] of Object.entries(columnas)) {
+        if (typeof valor === "string") expect(fila[columna], `${tabla}.${columna}`).toBe(RESERVADO);
+      }
+    }
+  }
+  const [s] = filas(exportacion, "sucesos");
+  // El resto del objeto sale igual: solo cambia la ruta reservada.
+  expect(JSON.parse(s?.magnitud ?? "")).toEqual({
+    vagones: [{ numero: "V-101", posicion: 3, estado: "Volcado" }],
+    detalle: RESERVADO,
+  });
+  expect(JSON.parse(s?.no_aplica ?? "")).toEqual([
+    { dato: "clima", fundamento: RESERVADO },
+    { dato: "locomotora", fundamento: RESERVADO },
+  ]);
+  const [informe] = filas(exportacion, "informes_de_investigacion");
+  expect(JSON.parse(informe?.causas ?? "")).toEqual([RESERVADO, RESERVADO]);
+  for (const tabla of HUELLAS) {
+    const conHuella = filas(exportacion, tabla).filter((f) => f.huella !== null);
+    expect(conHuella.length, tabla).toBeGreaterThan(0);
+    for (const fila of conHuella) expect(fila.huella, tabla).toBe(RESERVADO);
+  }
+}
+
+/** La integridad se verifica con la huella de cada archivo ya redactado. */
+function huellasDelManifiesto(exportacion: Exportacion) {
+  for (const { archivo, huella } of [...exportacion.manifiesto.tablas, ...exportacion.manifiesto.archivos]) {
+    const recibido = exportacion.archivos.find((a) => a.archivo === archivo);
+    if (recibido?.codificacion !== "utf8") continue;
+    expect(sha256(recibido.contenido), archivo).toBe(huella);
+  }
+}
+
+describe("expediente para una autoridad: campos reservados", () => {
+  it("REQ-SUC-017: el escenario tiene un valor en cada campo reservado", () => {
+    const esperadas = Object.fromEntries(
+      Object.entries(COLUMNAS_RESERVADAS).map(([tabla, campos]) => [
+        tabla,
+        campos.map((c) => c.split(/[.[]/)[0]).sort(),
+      ]),
+    );
+    const delEscenario: Record<string, string[]> = Object.fromEntries(
+      Object.entries(VALORES).map(([tabla, columnas]) => [tabla, Object.keys(columnas)]),
+    );
+    for (const tabla of HUELLAS) delEscenario[tabla] = [...(delEscenario[tabla] ?? []), "huella"];
+    for (const columnas of Object.values(delEscenario)) columnas.sort();
+    expect(delEscenario).toEqual(esperadas);
+  });
+
+  it("REQ-SUC-017: sin incluirReservados, con el rol de datos reservados o sin él, cada campo sale como «[reservado]», su huella tampoco sale y la del manifiesto verifica", async () => {
+    for (const usuario of [A, A_RESERVADOS]) {
+      for (const cambios of [{}, { incluirReservados: false }]) {
+        const exportacion = await expediente(usuario, cambios);
+        todoMarcado(exportacion);
+        nadaReservado(exportacion);
+        huellasDelManifiesto(exportacion);
+      }
+      expect((await auditadas()).at(-1)).toMatchObject({
+        actor: `usuario:${usuario.id}`,
+        despues: { autoridad: PEDIDO.autoridad, motivo: PEDIDO.motivo, incluyeReservados: false },
+      });
+    }
+  });
+
+  it("REQ-SUC-017: en CSV, sin incluirReservados, tampoco sale ninguno y las huellas verifican", async () => {
+    const exportacion = await expediente(A_RESERVADOS, { formato: "csv" });
+    nadaReservado(exportacion);
+    huellasDelManifiesto(exportacion);
+    const informes = contenidoDe(exportacion, "informes_de_investigacion.csv");
+    expect(informes).toContain('"[""[reservado]"",""[reservado]""]"');
+    expect(contenidoDe(exportacion, "sucesos.csv")).toContain('""detalle"":""[reservado]""');
+  });
+
+  it("REQ-SUC-017: con incluirReservados salen todos completos, sin omisiones, y queda auditado con la autoridad y el motivo", async () => {
+    const antes = (await auditadas()).length;
+    const exportacion = await expediente(A_RESERVADOS, { incluirReservados: true });
+    for (const [tabla, columnas] of Object.entries(VALORES)) {
+      const recibidas = filas(exportacion, tabla);
+      expect(recibidas.length, tabla).toBeGreaterThan(0);
+      for (const fila of recibidas) {
+        for (const [columna, valor] of Object.entries(columnas)) {
+          const recibido = fila[columna] ?? "";
+          expect(typeof valor === "string" ? recibido : JSON.parse(recibido), `${tabla}.${columna}`).toEqual(valor);
+        }
+      }
+    }
+    const todo = exportacion.archivos.map((a) => a.contenido).join("\n");
+    expect(todo).not.toContain(RESERVADO);
+    for (const huella of huellas) expect(todo).toContain(huella);
+    huellasDelManifiesto(exportacion);
+
+    const registros = await auditadas();
+    expect(registros).toHaveLength(antes + 1);
+    expect(registros.at(-1)).toMatchObject({
+      actor: `usuario:${A_RESERVADOS.id}`,
+      despues: { autoridad: PEDIDO.autoridad, motivo: PEDIDO.motivo, incluyeReservados: true },
+    });
+    // La auditoría dice qué se entregó, nunca los valores (Ley 25.326).
+    expect(JSON.stringify(registros.at(-1))).not.toContain("Ramón");
+  });
+
+  it("REQ-SUC-017: incluirReservados sin el rol responde 403, y sin el motivo 422, sin paquete", async () => {
+    const sinRol = await pedir(A, "POST", `/sucesos/${suceso}/exportacion`, { ...PEDIDO, incluirReservados: true });
+    expect(sinRol.statusCode, sinRol.body).toBe(403);
+    const sinMotivo = await pedir(A_RESERVADOS, "POST", `/sucesos/${suceso}/exportacion`, {
+      ...PEDIDO,
+      motivo: "  ",
+      incluirReservados: true,
+    });
+    expect(sinMotivo.statusCode, sinMotivo.body).toBe(422);
+    for (const r of [sinRol, sinMotivo]) expect(r.json()).not.toHaveProperty("archivos");
+  });
+});
+
+describe("exportación general: los mismos campos reservados", () => {
+  it("REQ-SUC-016: sin el rol, los mismos campos que en el expediente salen como «[reservado]»; con el rol, completos", async () => {
+    const sinRol: Exportacion = await ok(pedir(A, "GET", "/sucesos/exportacion?formato=json"));
+    todoMarcado(sinRol);
+    nadaReservado(sinRol);
+    huellasDelManifiesto(sinRol);
+
+    const conRol: Exportacion = await ok(pedir(A_RESERVADOS, "GET", "/sucesos/exportacion?formato=json"));
+    const recibidos = Object.entries(VALORES).flatMap(([tabla, columnas]) =>
+      filas(conRol, tabla).flatMap((fila) =>
+        Object.entries(columnas).flatMap(([columna, valor]) =>
+          textosDe(typeof valor === "string" ? fila[columna] : JSON.parse(fila[columna] ?? "null")),
+        ),
+      ),
+    );
+    for (const esperado of TEXTOS) expect(recibidos).toContain(esperado);
+  });
+});
+
+describe("clasificación de las columnas de texto de la exportación", () => {
+  /** Tipos que no pueden llevar un texto escrito a mano; cualquier otro (text, text[], jsonb, un enum…) se clasifica. */
+  const SIN_TEXTO = new Set(["timestamptz", "date", "bool", "int2", "int4", "int8", "numeric", "float8"]);
+
+  /** Las columnas de texto que salen de verdad: las del manifiesto con todo, con su tipo en el catálogo. */
+  async function columnasDeTexto() {
+    const { manifiesto } = await expediente(A);
+    const { rows } = await sql<{ tabla: string; columna: string; tipo: string }>`
+      select c.relname as tabla, a.attname as columna, t.typname as tipo
+      from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_type t on t.oid = a.atttypid
+      where c.relnamespace = 'sucesos'::regnamespace and a.attnum > 0 and not a.attisdropped`.execute(entorno.db);
+    const tipos = new Map(rows.map((r) => [`${r.tabla}.${r.columna}`, r.tipo]));
+    return manifiesto.tablas
+      .flatMap((t) => t.columnas.map((c) => `${t.tabla}.${c}`))
+      .filter((c) => !SIN_TEXTO.has(tipos.get(c) ?? ""));
+  }
+  const nombres = (porTabla: Readonly<Record<string, readonly string[]>>) =>
+    Object.entries(porTabla).flatMap(([tabla, campos]) => campos.map((c) => `${tabla}.${c.split(/[.[]/)[0]}`));
+  const comun = (columna: string) => {
+    const nombre = columna.split(".")[1] ?? "";
+    return UBICACION_E_IDS.includes(nombre) || QUIEN_LO_HIZO.includes(nombre);
+  };
+
+  it("REQ-SUC-017: toda columna de texto que sale está clasificada como reservada, pública o por decidir, en una sola lista: una nueva sin clasificar falla acá", async () => {
+    const clasificadas = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS, COLUMNAS_POR_DECIDIR].flatMap(nombres);
+    expect(clasificadas.filter((c, i) => clasificadas.indexOf(c) !== i)).toEqual([]);
+    expect(clasificadas.filter(comun)).toEqual([]);
+    const sinClasificar = (await columnasDeTexto()).filter((c) => !comun(c) && !clasificadas.includes(c));
+    expect(sinClasificar).toEqual([]);
+  });
+
+  it("REQ-SUC-017: las listas nombran columnas que existen y salen: ninguna quedó vieja ni con un nombre mal escrito", async () => {
+    const deTexto = await columnasDeTexto();
+    const inexistentes = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS, COLUMNAS_POR_DECIDIR]
+      .flatMap(nombres)
+      .filter((c) => !deTexto.includes(c));
+    expect(inexistentes).toEqual([]);
+  });
+});
