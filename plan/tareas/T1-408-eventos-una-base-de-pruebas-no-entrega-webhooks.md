@@ -24,4 +24,5 @@ Los datos de prueba publican sus eventos en el outbox como cualquier otro. Si al
 ## Notas
 
 - **Sensible:** decide qué sale del sistema. Lo pidió la sesión de revisión en la PR #429, 2026-12-24.
+- «Sin la marca, entrega como hoy» se acepta porque producción siempre tiene su marca: sin ella no arrancan la API (T1-385) ni el worker (T1-386).
 - Si el permiso de `crm_worker` obliga a tocar `apps/datos-de-prueba`, va antes, en su propia tarea.
