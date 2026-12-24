@@ -28,7 +28,7 @@ requiere_humano: true
 ## Para la revisión final
 
 - **Tema:** 7. Exportación completa
-- **Prioridad:** baja
+- **Prioridad:** media
 - **Qué cambió:** la prueba de la exportación completa marca su base como de producción antes de arrancar el worker, igual que lo hace el despliegue. Es solo preparación del test: ningún assert ni código de la aplicación cambia.
 - **Por qué es sensible:** la tarea está marcada como humana porque de ella depende T1-386, que cambia el arranque en producción.
 - **Qué mirar:** ¿la base del test se marca con el mismo SQL que documenta `apps/api/README.md`?
