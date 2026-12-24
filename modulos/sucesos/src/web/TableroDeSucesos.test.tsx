@@ -162,6 +162,21 @@ const encabezado = () => screen.getByRole("heading", { level: 1 }).closest("head
 const lista = () => screen.findByRole("list", { name: "Sucesos abiertos" });
 const tablero = (pedidos: Pedido[]) => pedidos.filter((p) => p.ruta.startsWith(TABLERO));
 
+/** Una respuesta que el test suelta cuando quiere. */
+function demorada() {
+  let soltar: (r: Response) => void = () => {};
+  const respuesta = new Promise<Response>((listo) => {
+    soltar = listo;
+  });
+  return { respuesta, soltar: (r: Response) => act(async () => soltar(r)) };
+}
+
+/**
+ * La primera lectura del tablero que solo puede pedir el refresco periódico. La segunda no alcanza: con la máquina
+ * cargada, lo recién leído ya venció (`staleTime`) al dibujarse y se vuelve a pedir una vez aunque no haya refresco.
+ */
+const LECTURA_PERIODICA = 3;
+
 /** Una página cuya hora fija el test, como la que corre sola cada 30 s. */
 let fijarAhora: (d: Date) => void = () => {};
 function ConHora({ cliente }: { cliente: Pedir }) {
@@ -297,15 +312,23 @@ describe("tablero de sucesos: los sucesos y sus relojes", () => {
   });
 
   it("REQ-SUC-034: vuelve a leer el tablero solo cada tanto y muestra lo nuevo sin recargar", async () => {
+    const conLoNuevo = demorada();
     let lecturas = 0;
     abrir(
       responder({
         ...comunes,
-        [TABLERO]: () => json(pagina(++lecturas === 1 ? [PRIMERO] : [PRIMERO, SEGUNDO])),
+        [TABLERO]: () => {
+          if (++lecturas === LECTURA_PERIODICA) return conLoNuevo.respuesta;
+          return json(pagina(lecturas < LECTURA_PERIODICA ? [PRIMERO] : [PRIMERO, SEGUNDO]));
+        },
       }),
       { refresco: 30 },
     );
     expect(within(await lista()).getAllByRole("article")).toHaveLength(1);
+    // Lo nuevo se pide solo y no llega hasta que el test miró lo de antes: no depende de la carga de la máquina (T1-415).
+    await waitFor(() => expect(lecturas).toBe(LECTURA_PERIODICA));
+    expect(within(await lista()).getAllByRole("article")).toHaveLength(1);
+    await conLoNuevo.soltar(json(pagina([PRIMERO, SEGUNDO])));
     await waitFor(() =>
       expect(within(screen.getByRole("list", { name: "Sucesos abiertos" })).getAllByRole("article")).toHaveLength(2),
     );
@@ -316,7 +339,8 @@ describe("tablero de sucesos: los sucesos y sus relojes", () => {
     abrir(
       responder({
         ...comunes,
-        [TABLERO]: () => (++lecturas === 1 ? json(pagina([PRIMERO])) : json({ title: "Error interno" }, 503)),
+        [TABLERO]: () =>
+          ++lecturas < LECTURA_PERIODICA ? json(pagina([PRIMERO])) : json({ title: "Error interno" }, 503),
       }),
       { refresco: 30 },
     );
@@ -565,15 +589,6 @@ describe("tablero de sucesos: enlaces a las consultas del módulo (T1-159)", () 
 });
 
 describe("tablero de sucesos: cambio de alcance, páginas y anuncios (T1-153)", () => {
-  /** Una respuesta que el test suelta cuando quiere. */
-  function demorada() {
-    let soltar: (r: Response) => void = () => {};
-    const respuesta = new Promise<Response>((listo) => {
-      soltar = listo;
-    });
-    return { respuesta, soltar: (r: Response) => act(async () => soltar(r)) };
-  }
-
   const novedad = () => document.querySelector(".encabezado [role=status]") as HTMLElement;
   const numerosDe = (l: HTMLElement) =>
     within(l)
