@@ -41,10 +41,9 @@ export const erroresDeLectura = {
 } as const;
 
 export const erroresDeListadoDeAvisos = {
-  400: problema("Filtro mal formado"),
+  400: problema("Filtro mal formado, o `cursor-invalido` si `despuesDe` no es el `siguiente` de una página anterior"),
   401: problema("Sin token o token inválido"),
   403: problema("El usuario no es el concesionario"),
-  422: problema("`despuesDe` no es el `siguiente` de una página anterior"),
 } as const;
 
 export const erroresDeEscritura = {

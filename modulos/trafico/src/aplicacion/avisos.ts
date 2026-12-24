@@ -233,7 +233,8 @@ type CursorDeAvisos = { resuelto: boolean; emitidoEn: string; id: string };
 
 /**
  * Cursor opaco: los valores del último de la página y no solo su id, porque el orden depende de si la línea sigue sin
- * comunicar. Si eso cambia entre dos páginas, la siguiente retoma del mismo lugar.
+ * comunicar. Si una línea comunica entre dos páginas, no se saltea ninguno. Si una vuelve a quedar sin comunicación
+ * vigente, sus avisos más nuevos que el cursor se ven al volver a pedir la primera página.
  */
 const cursorDe = ({ resuelto, emitidoEn, id }: CursorDeAvisos) =>
   Buffer.from(`${resuelto ? 1 : 0}|${emitidoEn}|${id}`).toString("base64url");
@@ -256,7 +257,7 @@ function leerCursor(cursor: string): CursorDeAvisos {
     throw new ErrorDeDominio({
       codigo: "cursor-invalido",
       titulo: "Cursor inválido",
-      estado: 422,
+      estado: 400,
       errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior" }],
     });
   }

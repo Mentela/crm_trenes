@@ -152,7 +152,7 @@ describe("lectura de los avisos", () => {
     expect(segunda.avisos.map((v) => v.linea)).toEqual(["urquiza"]);
   });
 
-  it("REQ-TRA-002: un filtro mal formado es un 400 y un cursor que no es de este listado, un 422", async () => {
+  it("REQ-TRA-002: un filtro mal formado y un cursor que no es de este listado son un 400", async () => {
     for (const consulta of ["?limite=0", "?limite=201", "?linea=roca"]) {
       expect((await pedir(USUARIOS.concesionario, consulta)).statusCode, consulta).toBe(400);
     }
@@ -165,7 +165,7 @@ describe("lectura de los avisos", () => {
       ),
     ]) {
       const respuesta = await pedir(USUARIOS.concesionario, `?despuesDe=${cursor}`);
-      expect(respuesta.statusCode, cursor).toBe(422);
+      expect(respuesta.statusCode, cursor).toBe(400);
       expect(respuesta.json().codigo).toBe("cursor-invalido");
     }
   });
@@ -176,6 +176,6 @@ describe("lectura de los avisos", () => {
     };
     const ruta = paths[AVISOS]?.get;
     expect(ruta?.summary).toContain("REQ-TRA-002");
-    expect(Object.keys(ruta?.responses ?? {})).toEqual(["200", "400", "401", "403", "422"]);
+    expect(Object.keys(ruta?.responses ?? {})).toEqual(["200", "400", "401", "403"]);
   });
 });

@@ -62,7 +62,7 @@ describe("avisos de lo vencido", () => {
 
   it("REQ-TRA-002: hasta el último día del plazo no hay nada vencido", () => {
     expect(avisosDeLoVencido(transicion, a("2027-02-26T23:59:00"), calendario)).toEqual([]);
-    // Lunes 1 de marzo, día de la TdP: vencido ese hito; el día 120 es mañana.
+    // Martes 2 de marzo, último minuto del día 120: solo está vencida la TdP, que fue el lunes.
     expect(avisosDeLoVencido(transicion, a("2027-03-02T23:59:00"), calendario).map((v) => v.hito)).toEqual([
       "toma-de-posesion",
     ]);

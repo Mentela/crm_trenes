@@ -52,8 +52,9 @@ El reloj de la comunicación del sistema de tráfico tiene dos huecos: pasado el
   - Los feriados puente y los asuetos no están cargados en el calendario: en esos días avisa igual.
   - Las rutas de la decisión siguen mostrando los hitos con las fechas de la decisión, no con las de la concesión.
   - La migración quita la restricción `un_aviso_por_umbral`, que usa el código anterior del worker: se despliegan juntos.
-  - No se comparó con el código de T1-387, que se hacía a la vez: que las dos cuentas de 30 y 7 días coincidan hay que mirarlo al integrar.
-- **Revisión:** la sesión no tenía herramienta para lanzar subagentes, así que no hubo revisores independientes. La hizo el mismo agente con los criterios de código y de seguridad, y probó quitar cinco controles (día hábil, aviso anterior, rol, empresa y orden): en cada caso falló al menos un test.
+- Un cursor mal formado responde 400 `cursor-invalido`, como se unifica en T1-394.
+- La cuenta de 30 y 7 días es la misma que en T1-387: hasta el último día antes de la TdP, con ese día incluido.
+- **Revisión:** la hicieron dos revisores en contexto limpio (código y seguridad), sin hallazgos críticos, altos ni medios. Antes, quien implementó probó quitar cinco controles (día hábil, aviso anterior, rol, empresa y orden): en cada caso falló al menos un test.
 - El código se escribió antes que sus tests, no al revés como pide el flujo.
 
 ## Para la revisión final
