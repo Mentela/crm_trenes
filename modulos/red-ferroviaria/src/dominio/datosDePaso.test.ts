@@ -1,7 +1,13 @@
 // Reglas puras de la corrección del km y los datos del anexo de un paso a nivel (T1-419).
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { decidirCorreccion, seSuperponen, validarPedidoDeCorreccion, valoresEnElTiempo } from "./datosDePaso.ts";
+import {
+  decidirCorreccion,
+  iniciosQueReemplaza,
+  seSuperponen,
+  validarPedidoDeCorreccion,
+  valoresEnElTiempo,
+} from "./datosDePaso.ts";
 
 const errorDe = (f: () => unknown) => {
   try {
@@ -46,6 +52,25 @@ describe("valoresEnElTiempo", () => {
         { valor: "c", vigenteDesde: "2026-01-01" },
       ]),
     ).toEqual([{ valor: "c", vigenteDesde: "2026-01-01", vigenteHasta: null }]);
+  });
+
+  it("REQ-RED-033: dos tramos seguidos con el mismo valor son uno solo, que recuerda los inicios del medio", () => {
+    expect(
+      valoresEnElTiempo(inicial, [
+        { valor: "b", vigenteDesde: "2026-03-01" },
+        { valor: "a", vigenteDesde: "2026-03-01" },
+        { valor: "a", vigenteDesde: "2026-04-01" },
+        { valor: "b", vigenteDesde: "2026-05-01" },
+      ]),
+    ).toEqual([
+      {
+        valor: "a",
+        vigenteDesde: "2026-01-01",
+        vigenteHasta: "2026-05-01",
+        iniciosDelMedio: ["2026-03-01", "2026-04-01"],
+      },
+      { valor: "b", vigenteDesde: "2026-05-01", vigenteHasta: null },
+    ]);
   });
 });
 
@@ -119,6 +144,20 @@ describe("decidirCorreccion", () => {
     expect(decidir({ caso: "mal-cargado", km: 240.5, caracter: "particular" }).map((c) => c.campo)).toEqual([
       "caracter",
     ]);
+  });
+});
+
+describe("iniciosQueReemplaza", () => {
+  const tramos = valoresEnElTiempo(inicial, [
+    { valor: "a", vigenteDesde: "2026-03-01" },
+    { valor: "a", vigenteDesde: "2026-04-01" },
+  ]);
+
+  it("REQ-RED-033: la corrección vale también en los inicios del medio que quedan después del suyo", () => {
+    expect(iniciosQueReemplaza("2026-01-01", tramos)).toEqual(["2026-01-01", "2026-03-01", "2026-04-01"]);
+    expect(iniciosQueReemplaza("2026-03-01", tramos)).toEqual(["2026-03-01", "2026-04-01"]);
+    expect(iniciosQueReemplaza("2026-03-15", tramos)).toEqual(["2026-03-15", "2026-04-01"]);
+    expect(iniciosQueReemplaza("2026-05-01", tramos)).toEqual(["2026-05-01"]);
   });
 });
 

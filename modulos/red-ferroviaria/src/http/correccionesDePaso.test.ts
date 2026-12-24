@@ -45,6 +45,10 @@ const PASOS = listado("urquiza-pan.csv", [
   fila(11, "330,000", "Calle Once"),
   fila(12, "340,000", "Calle Doce"),
   fila(13, "350,000", "Calle Trece"),
+  fila(14, "360,000", "Calle Catorce"),
+  fila(15, "370,000", "Calle Quince"),
+  fila(16, "380,000", "Calle Dieciséis"),
+  fila(17, "390,000", ""),
 ]);
 
 let e: Entorno;
@@ -58,7 +62,36 @@ const paso = (km: number) => {
 const leer = async (pasoANivelId: string, fecha: string) =>
   (await pasosANivelALaFecha(e.base.db, { fecha, linea: "urquiza" })).find((p) => p.pasoANivelId === pasoANivelId);
 const corregir = (km: number, datos: object) => e.escribir(DATOS, { pasoANivelId: paso(km), motivo, ...datos });
+const expuesto = async (km: number, fecha: string) =>
+  (await pasosNoAutorizadosExpuestos(e.base.db, { fecha, linea: "urquiza" })).some((p) => p.pasoANivelId === paso(km));
 const cuantos = async () => (await pasosANivelALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" })).length;
+
+/** El cierre de un cruce irregular el 2026-05-01, como llega de sucesos. */
+const cerrarCruce = (cruceId: string, km: number, evento: string) =>
+  e.base.db.transaction().execute((trx) =>
+    bajaPorCierreDeCruce(
+      trx as never,
+      {
+        id: evento,
+        tipo: "sucesos.cruce-irregular-cerrado",
+        version: 1,
+        ocurrido: new Date("2026-05-01T13:00:00Z"),
+        datos: {
+          sucesoId: `suc_${evento}`,
+          numero: "SUC-2026-000001",
+          empresaId: "emp",
+          linea: "urquiza",
+          ramal: "uc",
+          km,
+          cruceId,
+          cerradoEn: "2026-05-01T10:00:00-03:00",
+          actaDeCierre: "doc_1",
+        },
+        reservados: [],
+      },
+      reloj,
+    ),
+  );
 
 beforeAll(async () => {
   e = await crearEntorno();
@@ -310,35 +343,27 @@ describe("POST /red/correcciones/datos-de-pasos-a-nivel", () => {
     expect((await leer(paso(240.5), HOY))?.km).toBe(km);
   });
 
+  it("REQ-RED-004: con el km y la denominación corregidos, ninguna mezcla de lo viejo y lo nuevo duplica el paso", async () => {
+    await corregir(380, { caso: "mal-cargado", km: 381, denominacion: "Calle Mal Leída" });
+    await corregir(380, { caso: "mal-cargado", km: 382, denominacion: "Calle Sáenz" });
+    await e.escribir(COMPLETAR, { pasoANivelId: paso(390), denominacion: "Calle Rural 5", motivo });
+    await corregir(390, { caso: "mal-cargado", km: 391, denominacion: "Calle Rural 6" });
+    const total = await cuantos();
+    const mezclas = (kms: string[], nombres: string[]) => kms.flatMap((km) => nombres.map((n) => [km, n] as const));
+    const filas = [
+      ...mezclas(["380,000", "381,000", "382,000"], ["Calle Dieciséis", "Calle Mal Leída", "Calle Sáenz"]),
+      ...mezclas(["390,000", "391,000"], ["", "Calle Rural 5", "Calle Rural 6"]),
+    ].map(([km, nombre], i) => fila(101 + i, km, nombre));
+    const r = await e.escribir(`${CARGA}/pasos-a-nivel`, listado("urquiza-pan-4.csv", filas));
+    expect(r.nuevos, JSON.stringify(r)).toBe(0);
+    expect(await cuantos()).toBe(total);
+  });
+
   it("REQ-RED-014: el cierre de un cruce irregular busca el paso en el km que regía ese día", async () => {
     const pasoANivelId = paso(310);
     await corregir(310, { caso: "cambio", km: 312, vigenteDesde: "2026-04-01" });
     await e.escribir(CONDICION, { pasoANivelId, condicion: "no-autorizado", vigenteDesde: "2026-02-01", motivo });
-    const cerrar = (km: number, evento: string) =>
-      e.base.db.transaction().execute((trx) =>
-        bajaPorCierreDeCruce(
-          trx as never,
-          {
-            id: evento,
-            tipo: "sucesos.cruce-irregular-cerrado",
-            version: 1,
-            ocurrido: new Date("2026-05-01T13:00:00Z"),
-            datos: {
-              sucesoId: `suc_${evento}`,
-              numero: "SUC-2026-000001",
-              empresaId: "emp",
-              linea: "urquiza",
-              ramal: "uc",
-              km,
-              cruceId: pasoANivelId,
-              cerradoEn: "2026-05-01T10:00:00-03:00",
-              actaDeCierre: "doc_1",
-            },
-            reservados: [],
-          },
-          reloj,
-        ),
-      );
+    const cerrar = (km: number, evento: string) => cerrarCruce(pasoANivelId, km, evento);
     await cerrar(310, "evt_viejo");
     expect(await mensajesRechazados(e.base.db)).toHaveLength(1);
     expect(await leer(pasoANivelId, HOY)).toBeDefined();
@@ -355,6 +380,18 @@ describe("POST /red/correcciones/datos-de-pasos-a-nivel", () => {
       darDeBajaPasoANivel(e.base.db, { pasoANivelId, vigenteDesde, fundamento: "Cierre" }, ACTOR, reloj);
     await expect(baja("2026-05-01")).rejects.toMatchObject({ estado: 422 });
     await expect(baja("2026-05-02")).resolves.toMatchObject({ vigenteHasta: "2026-05-02" });
+  });
+
+  it("REQ-RED-014: un cambio que se deshizo no frena la baja por un cierre anterior, y el paso deja de estar expuesto", async () => {
+    const pasoANivelId = paso(370);
+    await e.escribir(CONDICION, { pasoANivelId, condicion: "no-autorizado", vigenteDesde: "2026-02-01", motivo });
+    await corregir(370, { caso: "cambio", km: 372, vigenteDesde: "2026-06-01" });
+    await corregir(370, { caso: "mal-cargado", km: 370 });
+    expect(await expuesto(370, HOY)).toBe(true);
+    const rechazados = (await mensajesRechazados(e.base.db)).length;
+    await cerrarCruce(pasoANivelId, 370, "evt_deshecho");
+    expect(await mensajesRechazados(e.base.db)).toHaveLength(rechazados);
+    expect([await expuesto(370, "2026-04-30"), await expuesto(370, HOY)]).toEqual([true, false]);
   });
 
   it("REQ-RED-013: un paso con autoridad vial no puede ser peatonal en esos días, ni al revés (422)", async () => {
@@ -378,11 +415,6 @@ describe("POST /red/correcciones/datos-de-pasos-a-nivel", () => {
 });
 
 describe("POST /red/correcciones/condicion-legal-de-pasos-a-nivel", () => {
-  const expuesto = async (km: number, fecha: string) =>
-    (await pasosNoAutorizadosExpuestos(e.base.db, { fecha, linea: "urquiza" })).some(
-      (p) => p.pasoANivelId === paso(km),
-    );
-
   it("REQ-RED-014: registra la condición desde una fecha y la cambia después; la exposición sigue lo que regía cada día", async () => {
     const pasoANivelId = paso(320);
     const base = { pasoANivelId, motivo };
@@ -417,6 +449,38 @@ describe("POST /red/correcciones/condicion-legal-de-pasos-a-nivel", () => {
     expect([await expuesto(300, "2026-04-30"), await expuesto(300, "2026-05-01")]).toEqual([true, false]);
     await corregir(300, { caso: "mal-cargado", tipo: "vehicular" });
     expect(await expuesto(300, "2026-05-01")).toBe(true);
+  });
+
+  it("REQ-RED-033: después de deshacer un cambio, lo mal cargado se corrige desde el principio y un cambio llega hasta el final", async () => {
+    const pasoANivelId = paso(360);
+    await e.escribir(CONDICION, { pasoANivelId, condicion: "no-autorizado", vigenteDesde: "2026-01-01", motivo });
+    const FECHAS = ["2026-01-01", "2026-02-15", "2026-03-01", HOY];
+    // El tipo que se lee cada día y si ese día se expone a la multa del anexo IV 5.3.3.
+    const enCadaFecha = () =>
+      Promise.all(FECHAS.map(async (f) => [(await leer(pasoANivelId, f))?.tipo, await expuesto(360, f)]));
+    const [vehicular, peatonal] = [
+      ["vehicular", true],
+      ["peatonal", false],
+    ];
+    await corregir(360, { caso: "cambio", tipo: "peatonal", vigenteDesde: "2026-03-01" });
+    await corregir(360, { caso: "mal-cargado", tipo: "vehicular" });
+    expect(await enCadaFecha()).toEqual([vehicular, vehicular, vehicular, vehicular]);
+
+    const corregido = await corregir(360, { caso: "mal-cargado", tipo: "peatonal" });
+    const desdeElPrincipio = { vigenteDesde: "2026-01-01", vigenteHasta: null };
+    expect(corregido.corregidos).toEqual([
+      { campo: "tipo", anterior: "vehicular", valor: "peatonal", ...desdeElPrincipio },
+    ]);
+    expect(await enCadaFecha()).toEqual([peatonal, peatonal, peatonal, peatonal]);
+
+    // El 1 de marzo ya no empieza ningún valor distinto: un cambio real de ese día se admite.
+    await corregir(360, { caso: "cambio", tipo: "vehicular", vigenteDesde: "2026-03-01" });
+    expect(await enCadaFecha()).toEqual([peatonal, peatonal, vehicular, vehicular]);
+
+    // Deshecho ese, un cambio de antes tampoco se corta el 1 de marzo.
+    await corregir(360, { caso: "mal-cargado", tipo: "peatonal" });
+    await corregir(360, { caso: "cambio", tipo: "vehicular", vigenteDesde: "2026-02-01" });
+    expect(await enCadaFecha()).toEqual([peatonal, vehicular, vehicular, vehicular]);
   });
 });
 

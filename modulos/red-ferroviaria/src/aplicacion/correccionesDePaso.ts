@@ -19,6 +19,7 @@ import { type CondicionLegal, validarCondicionLegal } from "../dominio/condicion
 import {
   type CampoCorregido,
   decidirCorreccion,
+  iniciosQueReemplaza,
   type PedidoDeCorreccion,
   seSuperponen,
   validarPedidoDeCorreccion,
@@ -63,9 +64,10 @@ async function rechazarSiQuedaRepetido(trx: TrxDeCorreccion, id: string, ramal: 
 
 /**
  * Corrige el km, la denominación, la provincia, el tipo o el carácter de un PaN, del anexo o completados a mano. Agrega
- * una corrección por dato y no toca lo cargado, así reimportar el listado reconoce la misma fila (REQ-RED-004). Rechaza
- * lo que dice `decidirCorreccion`, un km al otro lado de un límite de la concesión (`cambio-de-extension`, 422), el tipo
- * «peatonal» con autoridad vial (422), un PaN dado de baja (422) y el que queda igual a otro (409).
+ * una corrección por dato (y una más por cada inicio que dejó un cambio deshecho) y no toca lo cargado, así reimportar
+ * el listado reconoce la misma fila (REQ-RED-004). Rechaza lo que dice `decidirCorreccion`, un km al otro lado de un
+ * límite de la concesión (`cambio-de-extension`, 422), el tipo «peatonal» con autoridad vial (422), un PaN dado de baja
+ * (422) y el que queda igual a otro (409).
  */
 export const corregirDatosDePaso = (
   deps: DependenciasDeEscritura,
@@ -86,7 +88,8 @@ export const corregirDatosDePaso = (
       // la segunda ve lo que dejó la primera.
       await candadoDeImportacion(linea).execute(trx);
       await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
-      const corregidos = decidirCorreccion(pedida, await datosDelPasoEnElTiempo(trx, pasoANivelId));
+      const enElTiempo = await datosDelPasoEnElTiempo(trx, pasoANivelId);
+      const corregidos = decidirCorreccion(pedida, enElTiempo);
 
       for (const c of corregidos) {
         if (c.campo === "km") {
@@ -99,13 +102,15 @@ export const corregirDatosDePaso = (
           });
         }
         if (c.valor === "peatonal" && c.campo === "tipo") await rechazarPeatonalConAutoridadVial(trx, pasoANivelId, c);
-        const cambio = validarCambio({ vigenteDesde: c.vigenteDesde, fundamento: motivo }, { autor: actor, hoy });
-        const cambioId = await insertarCambio(trx, recursoDePaso(pasoANivelId), "datos-de-paso-a-nivel", cambio);
-        await sql`
-          insert into red_ferroviaria.correcciones_de_pasos_a_nivel (paso_a_nivel_id, campo, caso, anterior, valor,
-                 vigente_desde, cambio_id)
-          values (${pasoANivelId}::bigint, ${c.campo}, ${pedida.caso}, ${c.anterior}, ${c.valor},
-                  ${c.vigenteDesde}::date, ${cambioId}::bigint)`.execute(trx);
+        for (const vigenteDesde of iniciosQueReemplaza(c.vigenteDesde, enElTiempo[c.campo])) {
+          const cambio = validarCambio({ vigenteDesde, fundamento: motivo }, { autor: actor, hoy });
+          const cambioId = await insertarCambio(trx, recursoDePaso(pasoANivelId), "datos-de-paso-a-nivel", cambio);
+          await sql`
+            insert into red_ferroviaria.correcciones_de_pasos_a_nivel (paso_a_nivel_id, campo, caso, anterior, valor,
+                   vigente_desde, cambio_id)
+            values (${pasoANivelId}::bigint, ${c.campo}, ${pedida.caso}, ${c.anterior}, ${c.valor},
+                    ${vigenteDesde}::date, ${cambioId}::bigint)`.execute(trx);
+        }
       }
       const queIdentifican = corregidos.filter((c) => c.campo === "km" || c.campo === "denominacion");
       if (queIdentifican.length > 0) {

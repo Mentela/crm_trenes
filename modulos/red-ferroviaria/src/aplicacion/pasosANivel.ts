@@ -758,51 +758,51 @@ async function filasYaCargadas(
 
 /**
  * Los PaN ya cargados de esos ramales, por su clave (ramal, km y denominación), con la fila de la que salen: como los
- * imprimió el anexo y, si se corrigieron, también como están ahora. Así ni el listado viejo ni uno nuevo con los datos
- * buenos cargan el mismo paso dos veces (REQ-RED-004; T1-419).
+ * imprimió el anexo y, si se completaron o corrigieron, con cada km y cada denominación que tuvieron, en todas las
+ * combinaciones. Así ningún listado, con lo viejo, lo nuevo o una mezcla, carga el mismo paso dos veces: un duplicado
+ * quedaría en el inventario congelado (REQ-RED-004; T1-419).
  */
 async function pasosCargados(
   trx: Transaction<Tablas>,
   ramales: readonly string[],
 ): Promise<Map<string, { pagina: number; fila: number; importacion_id: string }>> {
   if (ramales.length === 0) return new Map();
+  // La denominación del anexo es la que imprimió, no la completada después (T1-162): así una nueva carga del mismo anexo
+  // sigue reconociendo el PaN aunque se haya relevado su denominación (contrato 24.3.3).
   const { rows } = await sql<{
     ramal: string;
     km: string;
-    denominacion: string | null;
-    sin_dato: Record<string, string>;
-    corregido: boolean;
-    km_actual: string;
-    denominacion_actual: string | null;
+    denominacion: string;
+    kms: string[];
+    denominaciones: string[];
     pagina: number;
     fila: number;
     importacion_id: string;
   }>`
-    select p.ramal, p.km::text as km, coalesce(d.texto_del_anexo, p.denominacion) as denominacion, p.sin_dato,
-           (a.km, a.denominacion) is distinct from (p.km, p.denominacion) as corregido, a.km::text as km_actual,
-           a.denominacion as denominacion_actual, p.pagina, p.fila, p.importacion_id::text as importacion_id
+    select p.ramal, p.km::text as km,
+           coalesce(d.texto_del_anexo, p.denominacion, p.sin_dato ->> 'denominacion', '') as denominacion,
+           array(select c.valor from red_ferroviaria.correcciones_de_pasos_a_nivel c
+                  where c.paso_a_nivel_id = p.id and c.campo = 'km' order by c.id) as kms,
+           array_remove(p.denominacion || array(
+             select c.valor from red_ferroviaria.correcciones_de_pasos_a_nivel c
+              where c.paso_a_nivel_id = p.id and c.campo = 'denominacion' order by c.id), null) as denominaciones,
+           p.pagina, p.fila, p.importacion_id::text as importacion_id
       from red_ferroviaria.pasos_a_nivel p
-      join ${pasosConSusDatos(SIN_FECHA, sql<boolean>`b.ramal in (${sql.join(ramales)})`)} a on a.id = p.id
       left join red_ferroviaria.datos_fijos_completados_de_pasos d
         on d.paso_a_nivel_id = p.id and d.campo = 'denominacion'
      where p.ramal in (${sql.join(ramales)})
      order by p.id`.execute(trx);
   const porClave = new Map<string, { pagina: number; fila: number; importacion_id: string }>();
-  const agregar = (f: (typeof rows)[number], km: string, denominacion: string | null) => {
-    const clave = claveDePaso({
-      ramal: f.ramal,
-      km: Number(km),
-      denominacion: campo(denominacion, f.sin_dato, "denominacion"),
-    });
+  const agregar = (f: (typeof rows)[number], km: string, denominacion: string) => {
+    const clave = claveDePaso({ ramal: f.ramal, km: Number(km), denominacion });
     if (!porClave.has(clave)) porClave.set(clave, f);
   };
-  // La denominación es la que imprimió el anexo, no la completada después (T1-162): así una nueva carga del mismo anexo
-  // sigue reconociendo el PaN aunque se haya relevado su denominación (contrato 24.3.3).
+  // Primero lo que imprimió el anexo de todos: ante dos PaN con la misma clave, manda el que la trae de origen.
   for (const f of rows) agregar(f, f.km, f.denominacion);
   for (const f of rows) {
-    if (!f.corregido) continue;
-    agregar(f, f.km_actual, f.denominacion);
-    agregar(f, f.km_actual, f.denominacion_actual);
+    for (const km of [f.km, ...f.kms]) {
+      for (const denominacion of [f.denominacion, ...f.denominaciones]) agregar(f, km, denominacion);
+    }
   }
   return porClave;
 }

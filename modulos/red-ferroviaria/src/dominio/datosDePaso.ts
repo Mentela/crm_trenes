@@ -19,11 +19,18 @@ export type CampoCorregibleDePaso = "km" | CampoFijoDePaso;
 export type CorreccionRegistrada = { campo: CampoCorregibleDePaso; valor: string; vigenteDesde: FechaCivil };
 
 /** El valor de un campo y los días en que rige; `null` es «sin dato». */
-export type TramoDeValor = { valor: string | null; vigenteDesde: FechaCivil; vigenteHasta: FechaCivil | null };
+export type TramoDeValor = {
+  valor: string | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  /** Los días del medio en que hay registrado un inicio con este mismo valor: lo que deja un cambio que se deshizo. */
+  iniciosDelMedio?: FechaCivil[];
+};
 
 /**
  * Los valores de un campo en el tiempo. `registradas` va en el orden en que se registraron: entre dos con el mismo
- * inicio vale la última. La misma regla, en SQL, está en `pasosConSusDatos` (`aplicacion/pasosANivel.ts`).
+ * inicio vale la última. Dos seguidos con el mismo valor son un solo tramo: después de deshacer un cambio, el valor de
+ * antes nunca dejó de regir. La misma regla, en SQL, está en `pasosConSusDatos` (`aplicacion/pasosANivel.ts`).
  */
 export function valoresEnElTiempo(
   inicial: { valor: string | null; vigenteDesde: FechaCivil },
@@ -31,12 +38,26 @@ export function valoresEnElTiempo(
 ): TramoDeValor[] {
   const porInicio = new Map([[inicial.vigenteDesde, inicial.valor]]);
   for (const c of registradas) porInicio.set(c.vigenteDesde, c.valor);
-  const inicios = [...porInicio].sort(([a], [b]) => (a < b ? -1 : 1));
-  return inicios.map(([vigenteDesde, valor], i) => ({
-    valor,
-    vigenteDesde,
-    vigenteHasta: inicios[i + 1]?.[0] ?? null,
-  }));
+  const tramos: TramoDeValor[] = [];
+  for (const [vigenteDesde, valor] of [...porInicio].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const anterior = tramos.at(-1);
+    if (anterior && anterior.valor === valor) {
+      anterior.iniciosDelMedio = [...(anterior.iniciosDelMedio ?? []), vigenteDesde];
+      continue;
+    }
+    if (anterior) anterior.vigenteHasta = vigenteDesde;
+    tramos.push({ valor, vigenteDesde, vigenteHasta: null });
+  }
+  return tramos;
+}
+
+/**
+ * Los días en que hay que registrar una corrección que vale desde `desde`: ese y los inicios del medio que siguen en su
+ * tramo. Las filas viejas no se borran (contrato 24.3.3) y, sin la nueva encima, volverían a valer desde su día.
+ */
+export function iniciosQueReemplaza(desde: FechaCivil, tramos: readonly TramoDeValor[]): FechaCivil[] {
+  const delMedio = tramos.find((t) => rigeEn(t, desde))?.iniciosDelMedio ?? [];
+  return [desde, ...delMedio.filter((inicio) => inicio > desde)];
 }
 
 /** Lo que pide una corrección: el caso, su fecha y los valores nuevos. */
