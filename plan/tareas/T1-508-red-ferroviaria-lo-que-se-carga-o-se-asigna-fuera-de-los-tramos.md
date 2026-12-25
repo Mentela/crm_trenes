@@ -39,7 +39,7 @@ requiere_humano: true
 ### Qué se hizo
 
 - **Asignar un responsable:** se miran todos los días en que rige, también los de un cambio ya registrado que rige más adelante. Si algún día una parte de los km no es de ningún tramo, 422 `responsable-fuera-de-la-concesion` con el primero de esos días y los km, sin guardar nada. A plazo fijo, el día en que termina no cuenta.
-- **Cargar una estación, un paso o una obra:** entra igual y la respuesta trae `fueraDeTramo`, con el tipo, el id, la línea, el ramal, el km y el primer día en que queda afuera. Repetir el archivo avisa igual.
+- **Cargar una estación, un paso o una obra:** entra igual y la respuesta trae `fueraDeTramo`, con el tipo, el id, la línea, el ramal, el km y el primer día en que queda afuera. Avisa por todas las filas cargadas del archivo, las haya cargado esta importación u otra: repetirlo, o volver a subirlo con correcciones, avisa igual.
 - **La lista completa:** `GET /red/relevar/fuera-de-los-tramos?fecha&linea`, que se puede mirar antes de preparar el acta, y `fueraDeTramo` en el acta pendiente. Se calcula al leer, así cuenta lo que quedó afuera al sacar un tramo, dar de baja un límite o desafectar. Suma los responsables y los segmentos de capa, con los km sin tramo. Lo que está más allá de un límite sale marcado.
 - **Qué fecha usa la lista del acta:** la del acta y no la de hoy, porque es la red de ese día la que se congela. Lo que queda afuera por un cambio posterior se ve en la otra ruta, pidiendo la fecha de hoy.
 - **El acta no cambia:** el aviso va fuera del informe de la importación, que entra en la huella del acta, y fuera de lo que se congela. Repetir una importación con el acta pendiente no la invalida, y confirmarla no se frena por el aviso. Los eventos y la auditoría son los de antes.
@@ -53,7 +53,8 @@ requiere_humano: true
 - Las asignaciones ya guardadas que tienen km sin tramo no se rechazan ni se corrigen: salen en la lista.
 - No se miran las zonas, la jurisdicción, los desvíos particulares ni los otros activos.
 - La lista no se pagina, como los otros listados para relevar.
-- La revisión la hizo el mismo agente que escribió el cambio, con los criterios de revisor-codigo y revisor-seguridad: en esta sesión no había forma de lanzar revisores aparte.
+- La primera revisión la hizo quien escribió el cambio. Después lo leyeron revisores en contexto limpio: los del plugin, sobre `5a6a243`, sin hallazgos, y los de la sesión de revisión, que lo compararon con un cálculo independiente en 210 redes al azar. De ahí salieron dos arreglos: volver a subir una planilla con una fila más dejaba sin aviso las que ya estaban cargadas, y faltaba un test del primer día en un lote con fechas distintas.
+- Una fila rechazada no se avisa: el informe ya dice por qué no entró. Si estaba cargada con otros datos, lo cargado sigue en la lista completa.
 - `pnpm verificar` se corrió por partes: lint, tipos, límites, trazabilidad y los tests del módulo y de quienes usan la red. La corrida completa queda para el CI.
 
 ## Para la revisión final

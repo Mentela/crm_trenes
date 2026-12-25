@@ -268,6 +268,47 @@ describe("cargar fuera de los tramos avisa y guarda", () => {
     expect(resumen(await fuera("b3"))).toEqual(["obra-de-arte 60 60"]);
   });
 
+  it("REQ-RED-003: volver a subir la planilla corregida avisa por todas sus filas cargadas, también las de antes", async () => {
+    await importar(deRamales("b6", 16, [[10, 50]]));
+    for (const [ruta, planilla, pagina] of [
+      ["pasos-a-nivel", dePasos, 116],
+      ["obras-de-arte", deObras, 126],
+    ] as const) {
+      const cargar = (cuerpo: object) => e.escribir(`${CARGA}/${ruta}`, cuerpo);
+      const primera = await cargar(planilla("b6", pagina, [60]));
+      expect(primera.fueraDeTramo).toHaveLength(1);
+      // Con una fila más: las dos están cargadas y las dos se avisan.
+      const conOtra = await cargar(planilla("b6", pagina, [60, 70]));
+      expect(conOtra).toMatchObject({ nuevos: 1, informe: { filas: { cargadas: 2, rechazadas: 0 } } });
+      expect(conOtra.fueraDeTramo.map((f: Fuera) => f.kmDesde)).toEqual([60, 70]);
+      expect(conOtra.fueraDeTramo[0]).toEqual(primera.fueraDeTramo[0]);
+      // Con una línea vacía de más es otro archivo con las mismas filas.
+      const archivo = planilla("b6", pagina, [60, 70]) as { contenido: string };
+      const conVacia = await cargar({ ...archivo, contenido: `${archivo.contenido}\n` });
+      expect(conVacia).toMatchObject({ nuevos: 0, fueraDeTramo: conOtra.fueraDeTramo });
+      // Y sin la segunda fila avisa solo de la que trae.
+      expect((await cargar(planilla("b6", pagina, [60]))).fueraDeTramo).toEqual(primera.fueraDeTramo);
+    }
+  });
+
+  it("REQ-RED-003: en un lote con fechas distintas, cada una avisa desde su primer día afuera", async () => {
+    await importar(deRamales("b7", 17, [[50, 90]]));
+    const r = await e.escribir(`${CARGA}/estaciones`, {
+      linea: "urquiza",
+      estaciones: (
+        [
+          [95, DESDE],
+          [96, "2026-04-01"],
+          [60, "2026-05-01"],
+        ] as const
+      ).map(([n, vigenteDesde]) => estacion(`Parada b7 ${n}`, n, "b7", { vigenteDesde })),
+    });
+    expect(r.fueraDeTramo.map((f: Fuera) => [f.kmDesde, f.desde])).toEqual([
+      [95, DESDE],
+      [96, "2026-04-01"],
+    ]);
+  });
+
   it("REQ-RED-003: lo que queda afuera desde un cambio posterior también se avisa, con ese día", async () => {
     await importar(deRamales("b4", 14, [[50, 90]]));
     await correr("b4", 50, [60, 100], "2026-03-01");

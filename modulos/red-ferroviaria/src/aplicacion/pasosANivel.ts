@@ -70,6 +70,7 @@ import {
 } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
 import { insertarCambio } from "./capas.ts";
+import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { DISTANCIA_MAXIMA_KM, distanciaInvalida, fechaInvalida } from "./puntos.ts";
@@ -87,6 +88,8 @@ export type ResultadoDePasosANivel = {
   informe: InformeDePasosANivel;
   /** PaN cargados por esta importación (0 si el archivo ya estaba cargado). */
   pasosNuevos: number;
+  /** Dónde está cada fila cargada del archivo, la haya cargado esta importación u otra anterior. */
+  filasCargadas: FilaDelListado[];
 };
 
 /** Lo que identifica a una fila cargada: con esto se reconoce la misma fila en otra importación. */
@@ -256,7 +259,7 @@ export async function importarPasosANivel<E>(
       despues: datos,
     });
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.pasosANivelImportados, datos });
-    return { importacionId, huella, informe, pasosNuevos };
+    return { importacionId, huella, informe, pasosNuevos, filasCargadas: filas.map((f) => f.origen) };
   });
 }
 

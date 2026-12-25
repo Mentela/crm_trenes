@@ -49,19 +49,26 @@ export async function avisoDeCarga(
 }
 
 const TABLA = { "paso-a-nivel": "pasos_a_nivel", "obra-de-arte": "obras_de_arte" } as const;
-const LISTADO = { "paso-a-nivel": "pasos-a-nivel", "obra-de-arte": "obras-de-arte" } as const;
 
-/** El aviso de lo que cargó un archivo, en esta importación o en una anterior del mismo: repetirlo avisa igual. */
+/** Una fila de un listado de los anexos: en su línea, identifica lo que se cargó de ella. */
+export type FilaDelListado = { pagina: number; fila: number };
+
+/**
+ * El aviso de todas las filas cargadas de un archivo, las haya cargado esta importación u otra: quien corrige una planilla y
+ * la vuelve a subir ve también lo que ya estaba.
+ */
 export async function avisoDeImportacion(
   conexion: Conexion,
   tipo: keyof typeof TABLA,
-  { linea, huella }: { linea: string; huella: string },
+  { linea, filas }: { linea: string; filas: readonly FilaDelListado[] },
 ): Promise<AvisoDeCarga[]> {
   const { rows } = await sql<{ id: string; ramal: string; desde: FechaCivil }>`
     select e.id::text as id, e.ramal, i.vigente_desde::text as desde
       from ${sql.table(`red_ferroviaria.${TABLA[tipo]}`)} e
       join red_ferroviaria.importaciones i on i.id = e.importacion_id
-     where i.linea = ${linea} and i.listado = ${LISTADO[tipo]} and i.huella = ${huella}
+      join unnest(${filas.map((f) => f.pagina)}::int[], ${filas.map((f) => f.fila)}::int[]) as a (pagina, fila)
+        on a.pagina = e.pagina and a.fila = e.fila
+     where e.linea = ${linea}
      order by e.pagina, e.fila`.execute(conexion);
   const desde = rows.map((f) => f.desde).sort()[0];
   return desde === undefined ? [] : avisoDeCarga(conexion, tipo, { linea, desde, elementos: rows });

@@ -155,14 +155,18 @@ export const cargarCoordenadasDeEstaciones = importar(async (trx, entrada, conte
 });
 
 export const cargarPasosANivel = importar(async (trx, entrada, contexto, reloj) => {
-  const { pasosNuevos: nuevos, ...resto } = await importarPasosANivel(trx, entrada, contexto, reloj);
-  const fueraDeTramo = await avisoDeImportacion(trx, "paso-a-nivel", { linea: entrada.linea, huella: resto.huella });
+  const {
+    pasosNuevos: nuevos,
+    filasCargadas: filas,
+    ...resto
+  } = await importarPasosANivel(trx, entrada, contexto, reloj);
+  const fueraDeTramo = await avisoDeImportacion(trx, "paso-a-nivel", { linea: entrada.linea, filas });
   return { ...resto, nuevos, fueraDeTramo };
 });
 
 export const cargarObrasDeArte = importar(async (trx, entrada, contexto) => {
-  const { obrasNuevas: nuevos, ...resto } = await importarObrasDeArte(trx, entrada, contexto);
-  const fueraDeTramo = await avisoDeImportacion(trx, "obra-de-arte", { linea: entrada.linea, huella: resto.huella });
+  const { obrasNuevas: nuevos, filasCargadas: filas, ...resto } = await importarObrasDeArte(trx, entrada, contexto);
+  const fueraDeTramo = await avisoDeImportacion(trx, "obra-de-arte", { linea: entrada.linea, filas });
   return { ...resto, nuevos, fueraDeTramo };
 });
 
