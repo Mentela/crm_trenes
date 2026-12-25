@@ -7,12 +7,13 @@
 // - Enviar: el sistema no manda nada. Una persona anota que lo mandó, con la hora, el canal, a quién y la constancia.
 // - Validar: un envío cargado tarde con una hora declarada en plazo la aprueba o rechaza otra persona, como el hecho
 //   relevante (`plan/decisiones.md`, 2026-12-18; T1-358).
+// - Anular: un envío cargado por error, o que rebotó, deja de contar con un motivo y queda en el historial (T1-452).
 //
 // Autorización (contrato 7.2.10.2): el documento lleva todos los sucesos de la línea, sea cual sea la empresa que los cargó
 // (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
-// reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío y
-// validarlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, sin a quién se
-// mandó, la constancia ni quién lo hizo (Ley 25.326, art. 4).
+// reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío,
+// validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, sin a quién se
+// mandó, la constancia, por qué se anuló ni quién lo hizo (Ley 25.326, art. 4).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -32,6 +33,7 @@ import { fechaCivilAR, finDelDiaAR, sumarDias } from "@crm/plazos";
 import {
   type DatosDocumentoEnviadoALaCnrt,
   type DatosDocumentoParaLaCnrtEmitido,
+  type DatosEnvioALaCnrtAnulado,
   type DatosEnvioALaCnrtValidado,
   EVENTOS_DE_SUCESOS,
 } from "../contratos.ts";
@@ -50,6 +52,7 @@ import {
   esEnvioAValidar,
   type TextoReservado,
   validarEnvioDelDocumento,
+  validarMotivoDeLaAnulacion,
 } from "../dominio/remisionALaCnrt.ts";
 import {
   type DecisionSobreElEnvio,
@@ -108,6 +111,8 @@ export type EnvioDelDocumentoALaCnrt = {
   /** La hora declarada en plazo la tiene que decidir otra persona. */
   aValidar: boolean;
   validacion: { id: string; decision: DecisionSobreElEnvio; decididaEn: string; fundamento: string | null } | null;
+  /** Si se anuló: no cuenta para la remisión. Por qué y quién, null para quien no es del concesionario de la empresa. */
+  anulacion: { id: string; anuladoEn: string; anuladoPor: string | null; motivo: string | null } | null;
 };
 
 export type RemisionDelPeriodo = {
@@ -259,6 +264,7 @@ const consultaDeEnvios = (db: Db | Trx) =>
   db
     .selectFrom("sucesos.envios_a_la_cnrt as e")
     .leftJoin("sucesos.validaciones_de_envio_a_la_cnrt as v", "v.envio_id", "e.id")
+    .leftJoin("sucesos.anulaciones_de_envio_a_la_cnrt as a", "a.envio_id", "e.id")
     .select([
       "e.id",
       "e.empresa_id",
@@ -282,6 +288,10 @@ const consultaDeEnvios = (db: Db | Trx) =>
       "v.fundamento",
       "v.decidida_por",
       "v.decidida_en",
+      "a.id as anulacion_id",
+      "a.motivo",
+      "a.anulado_por",
+      "a.anulado_en",
     ])
     .orderBy("e.registrado_en")
     .orderBy("e.id");
@@ -305,6 +315,7 @@ const registrado = (e: FilaDeEnvio): EnvioRegistrado => ({
   registradoEn: new Date(e.registrado_en),
   conArchivo: e.archivo_clave !== null,
   decision: e.decision,
+  anulado: e.anulacion_id !== null,
 });
 
 /** SO-PE-001 V.1.12: el parte del día D vence al terminar D+1, como en `diasSinParte`; el registro, con su reloj. */
@@ -379,6 +390,15 @@ function envioDe(
             decision: e.decision,
             decididaEn: iso(e.decidida_en),
             fundamento: veFundamento ? e.fundamento : null,
+          }
+        : null,
+    anulacion:
+      e.anulacion_id && e.anulado_en
+        ? {
+            id: e.anulacion_id,
+            anuladoEn: iso(e.anulado_en),
+            anuladoPor: propio ? e.anulado_por : null,
+            motivo: propio ? e.motivo : null,
           }
         : null,
   };
@@ -690,21 +710,24 @@ export async function emitirDocumentoALaCnrt(
 
 // --- Envío ----------------------------------------------------------------------------------------------------------
 
-/** Serializa las emisiones, los envíos y las validaciones de un período: cada uno decide con los anteriores a la vista. */
+/** Serializa las emisiones, los envíos, las validaciones y las anulaciones de un período: cada uno decide con los anteriores a la vista. */
 const bloquearPeriodo = (trx: Trx, p: Periodo) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`sucesos.a-la-cnrt:${claveDelPeriodo(p)}`}, 0))`.execute(trx);
 
+/** Uno anulado no cuenta: el mismo envío se puede volver a registrar bien. */
 async function exigirEnvioNuevo(
   db: Db | Trx,
   envio: { documentoId: string; enviadoEn: Date; canal: string; destinatario: string },
 ) {
   const repetido = await db
-    .selectFrom("sucesos.envios_a_la_cnrt")
-    .select("id")
-    .where("documento_id", "=", envio.documentoId)
-    .where("enviado_en", "=", envio.enviadoEn)
-    .where("canal", "=", envio.canal)
-    .where("destinatario", "=", envio.destinatario)
+    .selectFrom("sucesos.envios_a_la_cnrt as e")
+    .leftJoin("sucesos.anulaciones_de_envio_a_la_cnrt as a", "a.envio_id", "e.id")
+    .select("e.id")
+    .where("e.documento_id", "=", envio.documentoId)
+    .where("e.enviado_en", "=", envio.enviadoEn)
+    .where("e.canal", "=", envio.canal)
+    .where("e.destinatario", "=", envio.destinatario)
+    .where("a.id", "is", null)
     .executeTakeFirst();
   if (repetido) {
     throw conflicto(
@@ -715,6 +738,7 @@ async function exigirEnvioNuevo(
   }
 }
 
+/** Cuenta también los anulados: su archivo sigue en el almacén. */
 async function exigirCupo(db: Db | Trx, documentoId: string) {
   const { cantidad } = await db
     .selectFrom("sucesos.envios_a_la_cnrt")
@@ -907,6 +931,9 @@ export async function validarEnvioALaCnrt(
     await bloquearPeriodo(trx, visto);
     const antes = await enviosDelPeriodo(trx, visto);
     const envio = antes.find((e) => e.id === envioId) as FilaDeEnvio;
+    if (envio.anulacion_id) {
+      throw conflicto("envio-anulado", "El envío está anulado", "Un envío anulado no cuenta: no hay nada que validar");
+    }
     if (envio.decision) {
       throw conflicto("envio-ya-validado", "El envío ya se validó", "Se decide una sola vez: lo validado no cambia");
     }
@@ -958,6 +985,84 @@ export async function validarEnvioALaCnrt(
       despues: evento,
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.envioALaCnrtValidado, datos: evento });
+    return { ...envioDe(deps, usuario, despues.find((e) => e.id === envioId) as FilaDeEnvio, despues), remision };
+  });
+}
+
+// --- Anulación de un envío mal registrado ---------------------------------------------------------------------------
+
+/**
+ * Anula un envío cargado por error o que rebotó (T1-452; contrato 24; anexo IV 5.5): queda en el historial con quién, cuándo
+ * y por qué, y la remisión del período se calcula sin él. Lo hace el concesionario que puede emitir, también quien lo
+ * registró: anular nunca mejora el cumplimiento, porque ni quita un rechazo. Una sola vez y sin vuelta atrás. Si el envío
+ * tiene una decisión, hay que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación
+ * que entró mientras tanto lo frena con 409.
+ */
+export async function anularEnvioALaCnrt(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  envioId: string,
+  entrada: { motivo?: string; validacionId?: string | null },
+): Promise<EnvioDelDocumentoALaCnrt & { remision: RemisionDelPeriodo }> {
+  return enTransaccion(deps.db, async (trx) => {
+    const visto = await envioVisible(trx, usuario, envioId);
+    const { empresa_id: empresa, linea } = visto;
+    exigirConcesionario(usuario, { tipo: ENVIO, id: envioId, empresa, linea });
+    const motivo = validarMotivoDeLaAnulacion(entrada.motivo);
+
+    // El mismo candado, y en el mismo lugar, que el registro y la validación: lo de abajo ve lo que dejó el anterior.
+    await bloquearPeriodo(trx, visto);
+    const antes = await enviosDelPeriodo(trx, visto);
+    const envio = antes.find((e) => e.id === envioId) as FilaDeEnvio;
+    if (envio.anulacion_id) {
+      throw conflicto("envio-ya-anulado", "El envío ya está anulado", "Se anula una sola vez: la anulación no cambia");
+    }
+    if (envio.validacion_id !== (entrada.validacionId ?? null)) {
+      throw conflicto(
+        "validacion-distinta",
+        "La decisión sobre el envío no es la que indicaste",
+        "Mirá el envío: si está validado e igual no vale, anulalo con el id de su validación en `validacionId`",
+      );
+    }
+    const id = nuevoId("ane");
+    const actor = actorDe(usuario);
+    const ahora = ahoraDe(deps);
+    await trx
+      .insertInto("sucesos.anulaciones_de_envio_a_la_cnrt")
+      .values({
+        id,
+        envio_id: envioId,
+        validacion_id: envio.validacion_id,
+        empresa_id: empresa,
+        linea,
+        motivo,
+        anulado_por: actor,
+        anulado_en: ahora,
+        conservar_hasta: conservarDe(deps),
+      })
+      .execute();
+    const despues = await enviosDelPeriodo(trx, visto);
+    const remision = remisionDe(deps, visto, despues);
+    const evento: DatosEnvioALaCnrtAnulado = {
+      envioId,
+      anulacionId: id,
+      documentoId: visto.documento_id,
+      empresaId: empresa,
+      linea,
+      documento: visto.tipo,
+      periodo: visto.periodo,
+      anuladoEn: iso(ahora),
+      remision: aEventoDeRemision(remision),
+    };
+    await auditar<TablasDeSucesos>(trx, {
+      actor,
+      accion: "anular-envio",
+      recurso: recursoDelEnvio(envioId),
+      antes: { anulacion: null, validacion: envio.validacion_id, remision: remisionDe(deps, visto, antes) },
+      // Ley 25.326: el motivo puede nombrar a una persona; en la auditoría, solo su largo.
+      despues: { ...evento, largoDeMotivo: motivo.length },
+    });
+    await publicar(trx, { ...EVENTOS_DE_SUCESOS.envioALaCnrtAnulado, datos: evento });
     return { ...envioDe(deps, usuario, despues.find((e) => e.id === envioId) as FilaDeEnvio, despues), remision };
   });
 }

@@ -18,6 +18,7 @@ export const UBICACION_E_IDS: readonly string[] = [
   "ramal",
   "tramo_id",
   "suceso_id",
+  "anulacion_id",
   "carga_id",
   "comunicacion_id",
   "cruce_id",

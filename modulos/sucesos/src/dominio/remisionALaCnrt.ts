@@ -16,6 +16,7 @@ import {
   MARGEN_DE_REGISTRO_MS,
 } from "./comunicaciones.ts";
 import { MARCA_DE_RESERVADO } from "./exportacion.ts";
+import { LARGO_MINIMO_DEL_FUNDAMENTO } from "./hechoRelevante.ts";
 import type { FilaDelRegistro, NovedadDelParte, ParteDiario, TipoDeAmpliacion } from "./parteYRegistro.ts";
 import type { DatosDePersona } from "./personas.ts";
 import { nombraAUnaPersona } from "./personasEnTextos.ts";
@@ -215,7 +216,31 @@ export type EnvioRegistrado = {
   /** Trae el archivo que prueba el envío (el acuse, el correo enviado). */
   conArchivo: boolean;
   decision: DecisionSobreElEnvio | null;
+  /** Se anuló: queda en el historial y no cumple nada. */
+  anulado: boolean;
 };
+
+/**
+ * Por qué se anula un envío (T1-452; contrato 24): sin él, el período figuraría como presentado y después no, sin que nadie
+ * sepa por qué. 422 si falta o no explica nada.
+ */
+export function validarMotivoDeLaAnulacion(motivo: string | undefined): string {
+  const limpio = motivo?.trim() ?? "";
+  if (limpio.length < LARGO_MINIMO_DEL_FUNDAMENTO) {
+    throw new ErrorDeDominio({
+      codigo: "anulacion-sin-motivo",
+      titulo: "Anular el envío exige un motivo",
+      estado: 422,
+      errores: [
+        {
+          campo: "motivo",
+          mensaje: `Explicá por qué el envío no vale (al menos ${LARGO_MINIMO_DEL_FUNDAMENTO} caracteres)`,
+        },
+      ],
+    });
+  }
+  return limpio;
+}
 
 /**
  * `pendiente`: sin enviar; `a_validar`: enviado y registrado, pero la hora declarada en plazo la tiene que aprobar otra
@@ -229,8 +254,9 @@ export type CumplimientoDeLaRemision = { estado: EstadoDeLaRemision; cumplidaEn:
 const horaComprobada = (e: EnvioRegistrado) =>
   !esEnvioRetroactivo(e.enviadoEn, e.registradoEn) || e.decision === "aprobada" ? e.enviadoEn : e.registradoEn;
 
-/** Validarlo cambia algo: se cargó después del plazo, con archivo y una hora declarada en plazo, y nadie decidió. */
+/** Validarlo cambia algo: no está anulado, se cargó después del plazo, con archivo y una hora declarada en plazo, y nadie decidió. */
 export const esEnvioAValidar = (e: EnvioRegistrado, vence: Date) =>
+  !e.anulado &&
   e.decision === null &&
   e.conArchivo &&
   e.enviadoEn.getTime() <= vence.getTime() &&
@@ -239,20 +265,22 @@ export const esEnvioAValidar = (e: EnvioRegistrado, vence: Date) =>
 /**
  * Cómo está la remisión de un período con todos sus envíos (técnico 8.4.1; contrato 7.6.5.1; anexo IV 5.5; SO-PE-001
  * V.1.12): cumple el primero, a su hora comprobada; un reenvío no la empeora. Con un rechazo, ningún otro envío cargado
- * tarde del mismo período queda a validar: no se prueba con otra persona hasta que alguien apruebe.
+ * tarde del mismo período queda a validar: no se prueba con otra persona hasta que alguien apruebe. Un envío anulado no
+ * cumple nada, pero su rechazo sigue contando: así anular nunca mejora cómo está el período.
  */
 export function cumplimientoDeLaRemision(
   envios: readonly EnvioRegistrado[],
   vence: Date,
   ahora: Date,
 ): CumplimientoDeLaRemision {
-  if (envios.length === 0) {
+  const vigentes = envios.filter((e) => !e.anulado);
+  if (vigentes.length === 0) {
     return { estado: ahora.getTime() > vence.getTime() ? "vencida" : "pendiente", cumplidaEn: null, aValidarEn: null };
   }
-  const cumplidaEn = new Date(Math.min(...envios.map((e) => horaComprobada(e).getTime())));
+  const cumplidaEn = new Date(Math.min(...vigentes.map((e) => horaComprobada(e).getTime())));
   if (cumplidaEn.getTime() <= vence.getTime()) return { estado: "cumplida", cumplidaEn, aValidarEn: null };
   const rechazada = envios.some((e) => e.decision === "rechazada");
-  const aValidar = rechazada ? [] : envios.filter((e) => esEnvioAValidar(e, vence));
+  const aValidar = rechazada ? [] : vigentes.filter((e) => esEnvioAValidar(e, vence));
   if (aValidar.length === 0) return { estado: "cumplida_tarde", cumplidaEn, aValidarEn: null };
   return {
     estado: "a_validar",

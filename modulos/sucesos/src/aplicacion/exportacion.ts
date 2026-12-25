@@ -117,11 +117,17 @@ const DE_LINEA = [
 ] as const;
 
 /**
- * Lo emitido para la CNRT, su envío y la decisión sobre un envío a validar (0031, T1-72): llevan sucesos de todas las
+ * Lo emitido para la CNRT, su envío, la decisión sobre un envío a validar (0031, T1-72) y su anulación (0032, T1-452): llevan sucesos de todas las
  * empresas de la línea, así que salen solo para quien las ve todas, como en la lectura. El destinatario, la constancia y
- * quién registró el envío, y el fundamento de la decisión y quién la tomó, son `reservado` en la migración.
+ * quién registró el envío, el fundamento de la decisión y quién la tomó, y el motivo de la anulación y quién anuló, son
+ * `reservado` en la migración.
  */
-const DE_TODAS_LAS_EMPRESAS = ["documentos_a_la_cnrt", "envios_a_la_cnrt", "validaciones_de_envio_a_la_cnrt"] as const;
+const DE_TODAS_LAS_EMPRESAS = [
+  "documentos_a_la_cnrt",
+  "envios_a_la_cnrt",
+  "validaciones_de_envio_a_la_cnrt",
+  "anulaciones_de_envio_a_la_cnrt",
+] as const;
 
 const NADA: CondicionDeAlcance = condicionDeAlcance(null, {});
 
