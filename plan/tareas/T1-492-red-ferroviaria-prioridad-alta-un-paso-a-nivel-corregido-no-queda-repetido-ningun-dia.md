@@ -37,7 +37,7 @@ Al corregir el km o la denominación de un paso a nivel ([T1-419](T1-419-red-fer
 - **Asserts que cambian en tests existentes:** ninguno. El mensaje del 409 de los pasos decía «El 2026-03-01 el paso…» y ahora «Desde el 2026-03-01 el paso…»; ningún test existente lo miraba.
 - **Límites:** no busca pares repetidos que ya estuvieran guardados antes de este cambio. Al importar, un paso o una obra real puede salir como `duplicado`, y no cargarse, si otro del mismo nombre o tipo se corrigió desde ese km: quedó en `SPEC.md`, pendiente de la PR #506. Dos pasos con la denominación «sin dato» y el mismo texto del anexo cuentan como iguales, como antes.
 - **Verificación:** `src/http/pasosRepetidos.test.ts`, por ruta y con `crm_app`, se vio en rojo antes del código: 8 de 10. Los otros dos comprueban lo que se tiene que seguir aceptando. En verde, por separado: lint, tipos, límites, trazabilidad y `modulos/red-ferroviaria` completo, ya con la PR #513 integrada (114 archivos, 1065 tests). La corrida completa con cobertura queda para el CI.
-- **Revisión:** en esta sesión no hay subagentes, así que la revisión independiente de código y de seguridad no se hizo; el diff lo repasó solo quien lo escribió.
+- **Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre 0c9f601: sin hallazgos. Después solo cambió este párrafo.
 
 ## Para la revisión final
 
