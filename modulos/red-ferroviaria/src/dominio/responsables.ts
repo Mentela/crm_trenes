@@ -98,7 +98,7 @@ export const responsableSuperpuesto = (detalle: string) =>
     detalle,
   });
 
-/** La asignación sale de la red concesionada que rige desde su fecha. */
+/** La asignación sale de la red concesionada algún día en que rige. */
 export const responsableFueraDeLaConcesion = (detalle: string) =>
   new ErrorDeDominio({
     codigo: "responsable-fuera-de-la-concesion",
@@ -225,6 +225,23 @@ export function kmFueraDeLaConcesion(
   return huecosDeJurisdiccion([{ ...asignacion, tramoId: "asignacion" }], tramos, asignacion.vigenteDesde).map(
     ({ kmDesde, kmHasta }) => ({ kmDesde, kmHasta }),
   );
+}
+
+/**
+ * El primer día en que rige la asignación y una parte de sus km no cae en ningún tramo, con esos km; `null` si caen todos
+ * los días (T1-508; contrato 7.2.10.2 y 21.1: el responsable de un tramo decide qué ve un subcontratista). `tramos` son
+ * todas las versiones del ramal: un hueco solo puede empezar el día en que empieza la asignación o en que termina una.
+ */
+export function primerDiaFueraDeLaConcesion(
+  asignacion: ExtensionDeJurisdiccion,
+  tramos: readonly ExtensionDeTramo[],
+): { desde: FechaCivil; fuera: { kmDesde: number; kmHasta: number }[] } | null {
+  const bajas = tramos.flatMap((t) => t.vigenteHasta ?? []).filter((dia) => rigeEn(asignacion, dia));
+  for (const desde of [asignacion.vigenteDesde, ...bajas].sort()) {
+    const fuera = kmFueraDeLaConcesion({ ...asignacion, vigenteDesde: desde }, tramos);
+    if (fuera.length > 0) return { desde, fuera };
+  }
+  return null;
 }
 
 /**
