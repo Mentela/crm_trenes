@@ -23,6 +23,7 @@ export const UBICACION_E_IDS: readonly string[] = [
   "cruce_id",
   "dano_id",
   "documento_id",
+  "envio_id",
   "evidencia_id",
   "informe_id",
   "medida_id",
@@ -72,8 +73,20 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   datos_del_vinculo: ["clase", "gravedad"],
   // Las dos huellas son de archivos (la copia de la demanda y la constancia del aviso), no de los textos reservados.
   demandas_del_suceso: ["tipo", "plazo", "aviso_medio", "copia_huella", "constancia_huella"],
+  // `sucesos` lleva los ids de los que entran, y `textos_reservados`, el número del suceso y el campo que se tapó, sin su
+  // texto. La huella es la del PDF, que ya se emite con esos textos reservados.
+  documentos_a_la_cnrt: ["tipo", "periodo", "plantilla", "huella", "sucesos", "textos_reservados"],
   documentos_del_suceso: ["tipo"],
-  envios_a_la_cnrt: ["tipo", "periodo"],
+  envios_a_la_cnrt: [
+    "tipo",
+    "periodo",
+    "huella",
+    "canal",
+    "archivo_clave",
+    "archivo_version",
+    "archivo_huella",
+    "archivo_tipo",
+  ],
   evidencias_del_suceso: ["clave", "version_archivo", "huella", "tipo", "origen_de_captura"],
   expedientes_del_suceso: ["paso_a_nivel", "empresa_operadora"],
   // De un documento no reservado. Su huella y la de sus firmas se reservan con el contenido (T1-455): en
@@ -105,6 +118,7 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   ],
   validaciones_de_comunicacion: ["decision"],
   validaciones_de_difusion: ["destino"],
+  validaciones_de_envio_a_la_cnrt: ["decision"],
   verificaciones_del_expediente: ["verificacion"],
   versiones_del_pre: ["titulo", "referencia_documento", "cambios_atendidos"],
   vinculos_con_convenio: ["convenio", "tren"],
