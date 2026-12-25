@@ -54,6 +54,7 @@ const DONDE: Record<string, Record<string, [RegistroAuditado, string] | string>>
     huella: "`documentoAuditado` lleva solo ids y claves",
   },
   firmas_de_documento: { huella: "`firmarDocumento` no la audita" },
+  textos_de_la_auditoria: { texto: "La auditoría lleva el id de la fila (`textosGuardados`), nunca el texto (T1-473)" },
 };
 
 describe("textos que la auditoría no copia", () => {
@@ -94,8 +95,8 @@ describe("textos que la auditoría no copia", () => {
     expect(auditado("demanda", { id: "dem_1" })).toEqual({ id: "dem_1" });
   });
 
-  it("REQ-SUC-016: en un cambio, el valor que se pisa queda en claro en `antes` y el que sigue guardado, no", () => {
-    const { antes, despues } = cambioAuditado(
+  it("REQ-SUC-016: en un cambio, `antes` y `despues` no llevan ningún texto, y el valor que se pisa sale aparte con su ruta; el que sigue guardado, no", () => {
+    const { antes, despues, pisados } = cambioAuditado(
       "suceso",
       {
         version: 1,
@@ -115,13 +116,17 @@ describe("textos que la auditoría no copia", () => {
     );
     expect(antes).toEqual({
       version: 1,
-      otrosDatos: "Lo vio Ana",
+      otrosDatos: MARCA_DE_RESERVADO,
       magnitud: { vagones: [1], detalle: MARCA_DE_RESERVADO },
       noAplica: [
-        { dato: "clima", fundamento: "Según Eva" },
+        { dato: "clima", fundamento: MARCA_DE_RESERVADO },
         { dato: "tren", fundamento: MARCA_DE_RESERVADO },
       ],
     });
+    expect(pisados).toEqual([
+      { campo: "otrosDatos", texto: "Lo vio Ana" },
+      { campo: "noAplica[0].fundamento", texto: "Según Eva" },
+    ]);
     expect(despues).toEqual({
       version: 2,
       otrosDatos: MARCA_DE_RESERVADO,
@@ -130,89 +135,107 @@ describe("textos que la auditoría no copia", () => {
     });
   });
 
-  it("REQ-SUC-016: un texto que se borra queda en `antes`, y uno que se agrega no queda en ninguno", () => {
+  it("REQ-SUC-016: un texto que se borra sale como pisado, y uno que se agrega no", () => {
     expect(cambioAuditado("suceso", { otrosDatos: "Lo vio Ana" }, { otrosDatos: null })).toEqual({
-      antes: { otrosDatos: "Lo vio Ana" },
+      antes: { otrosDatos: MARCA_DE_RESERVADO },
       despues: { otrosDatos: null },
+      pisados: [{ campo: "otrosDatos", texto: "Lo vio Ana" }],
     });
     expect(cambioAuditado("suceso", { otrosDatos: null }, { otrosDatos: "Lo vio Ana" })).toEqual({
       antes: { otrosDatos: null },
       despues: { otrosDatos: MARCA_DE_RESERVADO },
+      pisados: [],
     });
   });
 
   // Cada caso perdía la única copia si «sigue guardado» se buscara en toda la lista y no en el mismo elemento.
   const no = (dato: string, fundamento: string) => ({ dato, fundamento });
   const R = MARCA_DE_RESERVADO;
+  const pisado = (campo: string, texto: string) => ({ campo, texto });
   it.each([
     [
       "dos fundamentos iguales y uno editado",
       [no("clima", "No corresponde"), no("tren", "No corresponde")],
       [no("clima", "No corresponde"), no("tren", "Lo dijo Ana")],
-      [no("clima", R), no("tren", "No corresponde")],
+      [pisado("noAplica[1].fundamento", "No corresponde")],
     ],
     [
       "dos fundamentos iguales y editados los dos",
       [no("clima", "No corresponde"), no("tren", "No corresponde")],
       [no("clima", "Según Eva"), no("tren", "Lo dijo Ana")],
-      [no("clima", "No corresponde"), no("tren", "No corresponde")],
+      [pisado("noAplica[0].fundamento", "No corresponde"), pisado("noAplica[1].fundamento", "No corresponde")],
     ],
     [
       "dos fundamentos intercambiados",
       [no("clima", "Según Eva"), no("tren", "Según Raúl")],
       [no("clima", "Según Raúl"), no("tren", "Según Eva")],
-      [no("clima", "Según Eva"), no("tren", "Según Raúl")],
+      [pisado("noAplica[0].fundamento", "Según Eva"), pisado("noAplica[1].fundamento", "Según Raúl")],
     ],
     [
       "un dato quitado con el mismo fundamento que otro",
       [no("clima", "No corresponde"), no("tren", "No corresponde")],
       [no("tren", "No corresponde")],
-      [no("clima", "No corresponde"), no("tren", R)],
+      [pisado("noAplica[0].fundamento", "No corresponde")],
     ],
     [
       "los mismos datos en otro orden",
       [no("clima", "Según Eva"), no("tren", "Según Raúl")],
       [no("tren", "Según Raúl"), no("clima", "Según Eva")],
-      [no("clima", R), no("tren", R)],
+      [],
     ],
   ])("REQ-SUC-016: los «no aplica» se comparan por su dato: %s", (_, noAplica, nuevos, esperado) => {
-    const { antes, despues } = cambioAuditado("suceso", { noAplica }, { noAplica: nuevos });
-    expect(antes).toEqual({ noAplica: esperado });
+    const { antes, despues, pisados } = cambioAuditado("suceso", { noAplica }, { noAplica: nuevos });
+    expect(pisados).toEqual(esperado);
+    expect(antes).toEqual({ noAplica: noAplica.map(({ dato }) => no(dato, R)) });
     expect(despues).toEqual({ noAplica: nuevos.map(({ dato }) => no(dato, R)) });
   });
 
   it.each([
-    ["una agregada al final", ["Eva", "Raúl"], ["Eva", "Raúl", "Ana"], [R, R]],
-    ["dos iguales y una editada", ["Eva", "Eva"], ["Eva", "Ana"], [R, "Eva"]],
-    ["dos intercambiadas", ["Eva", "Raúl"], ["Raúl", "Eva"], ["Eva", "Raúl"]],
-    ["una quitada: la que se corrió queda en claro, ante la duda", ["Eva", "Raúl"], ["Raúl"], ["Eva", "Raúl"]],
+    ["una agregada al final", ["Eva", "Raúl"], ["Eva", "Raúl", "Ana"], []],
+    ["dos iguales y una editada", ["Eva", "Eva"], ["Eva", "Ana"], [pisado("causas[1]", "Eva")]],
+    ["dos intercambiadas", ["Eva", "Raúl"], ["Raúl", "Eva"], [pisado("causas[0]", "Eva"), pisado("causas[1]", "Raúl")]],
+    [
+      "una quitada: la que se corrió también se guarda, ante la duda",
+      ["Eva", "Raúl"],
+      ["Raúl"],
+      [pisado("causas[0]", "Eva"), pisado("causas[1]", "Raúl")],
+    ],
   ])("REQ-SUC-016: las causas del informe se comparan por su lugar en la lista: %s", (_, causas, nuevas, esperado) => {
-    const { antes, despues } = cambioAuditado("informeDeInvestigacion", { causas }, { causas: nuevas });
-    expect(antes).toEqual({ causas: esperado });
+    const { antes, despues, pisados } = cambioAuditado("informeDeInvestigacion", { causas }, { causas: nuevas });
+    expect(pisados).toEqual(esperado);
+    expect(antes).toEqual({ causas: causas.map(() => R) });
     expect(despues).toEqual({ causas: nuevas.map(() => R) });
   });
 
   it("REQ-SUC-016: las medidas del cronograma se comparan por su id", () => {
     const m = (id: string, descripcion: string, responsable: string) => ({ id, descripcion, responsable });
-    const { antes } = cambioAuditado(
+    const { antes, pisados } = cambioAuditado(
       "informeDeInvestigacion",
       { cronograma: [m("a", "Cambiar riel", "Eva"), m("b", "Cambiar riel", "Raúl"), m("c", "Podar", "Eva")] },
       { cronograma: [m("b", "Cambiar riel", "Eva"), m("a", "Cambiar riel", "Eva")] },
     );
-    expect(antes).toEqual({ cronograma: [m("a", R, R), m("b", R, "Raúl"), m("c", "Podar", "Eva")] });
+    expect(antes).toEqual({ cronograma: [m("a", R, R), m("b", R, R), m("c", R, R)] });
+    expect(pisados).toEqual([
+      pisado("cronograma[2].descripcion", "Podar"),
+      pisado("cronograma[1].responsable", "Raúl"),
+      pisado("cronograma[2].responsable", "Eva"),
+    ]);
   });
 
-  it("REQ-SUC-022: el legajo identifica al asistente: el que se quita queda en `antes` y el que cambia de lugar, no", () => {
-    const { antes } = cambioAuditado(
+  it("REQ-SUC-022: el legajo identifica al asistente: el que se quita sale como pisado y el que cambia de lugar, no", () => {
+    const { antes, pisados } = cambioAuditado(
       "capacitacion",
       { asistentes: ["L-1", "L-2", "L-3"] },
       { asistentes: ["L-3", "L-1"] },
     );
-    expect(antes).toEqual({ asistentes: [R, "L-2", R] });
+    expect(antes).toEqual({ asistentes: [R, R, R] });
+    expect(pisados).toEqual([pisado("asistentes[1]", "L-2")]);
   });
 
-  it("REQ-SUC-016: un elemento sin lo que lo identifica queda en claro en `antes`, porque no se sabe si sigue guardado", () => {
+  it("REQ-SUC-016: un elemento sin lo que lo identifica se guarda como pisado, porque no se sabe si sigue en su tabla", () => {
     const noAplica = [{ fundamento: "Según Eva" }];
-    expect(cambioAuditado("suceso", { noAplica }, { noAplica }).antes).toEqual({ noAplica });
+    const { antes, pisados } = cambioAuditado("suceso", { noAplica }, { noAplica });
+    expect(antes).toEqual({ noAplica: [{ fundamento: R }] });
+    expect(pisados).toEqual([pisado("noAplica[0].fundamento", "Según Eva")]);
   });
 });

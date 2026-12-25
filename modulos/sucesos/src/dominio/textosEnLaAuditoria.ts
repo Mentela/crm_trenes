@@ -4,8 +4,9 @@
 // (`HUELLAS_DE_TEXTOS_RESERVADOS`) y las columnas que la migración comenta como `reservado` van como «[reservado]»: el
 // registro dice que había un dato y cuál es la fila, y el valor está en su tabla.
 //
-// Hay una excepción: el valor anterior de un texto que se pisa. Su tabla ya no lo tiene y la auditoría es la única copia,
-// así que queda en `antes` (lo pidió la sesión de revisión; si tiene que salir lo decide una persona).
+// El valor anterior de un texto que se pisa ya no está en su tabla: va a `sucesos.textos_de_la_auditoria` (T1-473), que
+// tampoco se borra ni se cambia, y el registro lleva en `textosGuardados` el id de esa fila y qué dato era. Lo mismo la
+// autoridad y el motivo de un acceso. Los escribe `aplicacion/textosDeLaAuditoria.ts`, que es lo que usa cada caso de uso.
 //
 // Los documentos del expediente no pasan por acá: `documentoAuditado` lleva solo ids y claves. El fundamento del descarte
 // del hecho relevante sigue en la auditoría porque REQ-SUC-006 lo pide así.
@@ -63,59 +64,65 @@ const IDENTIDAD_EN_LA_LISTA: Readonly<Record<RutaDeLista, (elemento: unknown, lu
   "bienes[].descripcion": delElemento("id"),
   "cronograma[].descripcion": delElemento("id"),
   "cronograma[].responsable": delElemento("id"),
-  // Una causa es un texto sin id: vale su lugar. Si se quita una, las que se corren quedan en claro en `antes`: no se sabe
-  // cuál es cuál, y perder la única copia no se puede deshacer.
+  // Una causa es un texto sin id: vale su lugar. Si se quita una, las que se corren también se guardan como valor anterior:
+  // no se sabe cuál es cuál, y perder la única copia no se puede deshacer.
   "causas[]": (_, lugar) => lugar,
   // El legajo identifica al asistente, y va una sola vez (`erroresDeCapacitacion`): si está en la lista nueva, sigue guardado.
   "asistentes[]": (legajo) => legajo,
 };
 
-/** `valor` con cada texto de la ruta cambiado por `transformar`, que recibe también qué elemento de la lista lo lleva. */
+/**
+ * `valor` con cada texto de la ruta cambiado por `transformar`, que recibe también qué elemento de la lista lo lleva y la
+ * ruta exacta del texto, con el lugar en la lista (`noAplica[0].fundamento`).
+ */
 function transformarTextos(
   campo: string,
   valor: unknown,
   pasos: readonly string[],
-  transformar: (texto: unknown, elemento: unknown) => unknown,
+  transformar: (texto: unknown, elemento: unknown, ruta: string) => unknown,
 ) {
   const lista = pasos.indexOf("[]");
   // Un campo simple es uno solo: lo identifica su ruta.
-  if (lista < 0) return transformarEnRuta(valor, pasos, (texto) => transformar(texto, campo));
+  if (lista < 0) return transformarEnRuta(valor, pasos, (texto) => transformar(texto, campo, campo));
   const identidadDe = IDENTIDAD_EN_LA_LISTA[campo as RutaDeLista];
   return transformarEnRuta(valor, pasos.slice(0, lista), (elementos) =>
     Array.isArray(elementos)
       ? elementos.map((elemento, lugar) =>
           transformarEnRuta(elemento, pasos.slice(lista + 1), (texto) =>
-            transformar(texto, identidadDe(elemento, lugar)),
+            transformar(texto, identidadDe(elemento, lugar), campo.replace("[]", `[${lugar}]`)),
           ),
         )
       : MARCA_DE_RESERVADO,
   );
 }
 
-/** `registro` con cada ruta reservada; `conservar` dice qué textos de esa ruta quedan como están. */
+/** `registro` con cada texto de sus rutas reservadas como «[reservado]»; `alReservar` recibe cada uno. */
 function reservar(
   de: RegistroAuditado,
   registro: object,
-  conservar: (campo: string, texto: unknown, elemento: unknown) => boolean,
+  alReservar: (campo: string, texto: unknown, elemento: unknown, ruta: string) => void = () => {},
 ) {
   const resultado: Auditado = { ...registro };
   for (const campo of RESERVADOS_EN_LA_AUDITORIA[de]) {
     const { columna, pasos } = partesDelCampo(campo);
     if (resultado[columna] === undefined) continue;
-    resultado[columna] = transformarTextos(campo, resultado[columna], pasos, (texto, elemento) =>
-      conservar(campo, texto, elemento) ? texto : MARCA_DE_RESERVADO,
-    );
+    resultado[columna] = transformarTextos(campo, resultado[columna], pasos, (texto, elemento, ruta) => {
+      alReservar(campo, texto, elemento, ruta);
+      return MARCA_DE_RESERVADO;
+    });
   }
   return resultado;
 }
 
 /** Lo que se audita de un registro recién guardado: sus textos reservados están en su tabla, acá va la marca. */
-export const auditado = (de: RegistroAuditado, registro: object): Auditado => reservar(de, registro, () => false);
+export const auditado = (de: RegistroAuditado, registro: object): Auditado => reservar(de, registro);
+
+/** Un texto que la auditoría no copia y no está en otra tabla: dónde estaba en el registro auditado y qué decía. */
+export type TextoSuelto = { campo: string; texto: string };
 
 /**
- * El `antes` y el `despues` de un cambio. `despues` es lo guardado y va reservado. De `antes` queda en claro solo el valor
- * que el cambio pisó, que ya no está en su tabla; el que sigue guardado en el mismo elemento, reservado. Ante la duda queda
- * en claro.
+ * El `antes` y el `despues` de un cambio, los dos sin ningún texto, y `pisados`: los valores que ya no están en su tabla,
+ * cada uno con su ruta en `antes`. El que sigue guardado en el mismo elemento no va; ante la duda, sí.
  */
 export function cambioAuditado(de: RegistroAuditado, antes: object, despues: object) {
   const siguen = new Set<string>();
@@ -123,10 +130,11 @@ export function cambioAuditado(de: RegistroAuditado, antes: object, despues: obj
   // Recorre `despues` igual que `antes`: lo que junta son los textos guardados, cada uno con su elemento.
   const guardado = reservar(de, despues, (campo, texto, elemento) => {
     if (elemento !== undefined && elemento !== null) siguen.add(clave(campo, texto, elemento));
-    return false;
   });
-  return {
-    antes: reservar(de, antes, (campo, texto, elemento) => !siguen.has(clave(campo, texto, elemento))),
-    despues: guardado,
-  };
+  const pisados: TextoSuelto[] = [];
+  const anterior = reservar(de, antes, (campo, texto, elemento, ruta) => {
+    if (siguen.has(clave(campo, texto, elemento))) return;
+    pisados.push({ campo: ruta, texto: typeof texto === "string" ? texto : JSON.stringify(texto) });
+  });
+  return { antes: anterior, despues: guardado, pisados };
 }

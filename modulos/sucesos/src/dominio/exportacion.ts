@@ -52,6 +52,9 @@ export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   demandas_del_suceso: ["referencia", "copia_nombre", "aviso_destinatario", "constancia_referencia"],
   // Las versiones de los documentos reservados ni salen; el motivo de la corrección de los demás es texto libre.
   versiones_de_documento: ["motivo"],
+  // El valor anterior de un texto editado y el motivo de un acceso (T1-473). La migración además lo marca `reservado`: sin los
+  // reservados la columna ni sale.
+  textos_de_la_auditoria: ["texto"],
 };
 
 /** Las columnas con la huella de un texto reservado, que se reservan igual que el texto. */

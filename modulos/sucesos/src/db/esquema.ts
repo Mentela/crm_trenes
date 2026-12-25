@@ -787,4 +787,24 @@ export type TablasDeSucesos = {
     decidida_por: string;
     decidida_en: Instante;
   };
+  /**
+   * Los textos que la auditoría referencia por su id sin copiarlos: el valor anterior de uno que se editó y el motivo de un
+   * acceso (0033, T1-473; Ley 25.326). Del suceso, o de una empresa y una línea. Inalterable.
+   */
+  "sucesos.textos_de_la_auditoria": Conservacion & {
+    id: string;
+    tipo: "valor_anterior" | "acceso";
+    /** El recurso del registro de auditoría que nombra la fila. */
+    recurso: string;
+    /** Dónde estaba el texto en ese registro: su ruta en `antes`, o el campo del pedido. */
+    campo: string;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    texto: string;
+    suceso_id: Opcional<string>;
+    empresa_id: Opcional<string>;
+    linea: Opcional<string>;
+    ramal: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Generated<Date>;
+  };
 };

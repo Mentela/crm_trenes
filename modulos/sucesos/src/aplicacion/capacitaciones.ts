@@ -21,7 +21,7 @@ import {
   exigirSinErrores,
   faltantesDeCapacitacion,
 } from "../dominio/planDeRespuesta.ts";
-import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   camposCambiados,
@@ -43,6 +43,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Padrón del personal alcanzado
@@ -196,11 +197,15 @@ export async function editarPersonal(
       .where("id", "=", id)
       .execute();
     const persona = personalDe(await consultaDePersonal(trx).where("p.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: `sucesos.personal-del-pre/${id}`,
-      ...cambioAuditado("personalDelPre", personalDe(fila), persona),
+      de: "personalDelPre",
+      origen: { tabla: "personal_del_pre", id },
+      dueno: { empresaId: persona.empresaId, linea: persona.linea },
+      antes: personalDe(fila),
+      despues: persona,
     });
     await publicarPersonal(trx, persona);
     return persona;
@@ -429,11 +434,15 @@ export async function editarCapacitacion(
     const capacitacion = capacitacionDe(
       await consultaDeCapacitaciones(trx).where("c.id", "=", id).executeTakeFirstOrThrow(),
     );
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
-      ...cambioAuditado("capacitacion", anterior, capacitacion),
+      de: "capacitacion",
+      origen: { tabla: "capacitaciones_del_pre", id },
+      dueno: { empresaId: capacitacion.empresaId, linea: capacitacion.linea },
+      antes: anterior,
+      despues: capacitacion,
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.capacitacionActualizada,
