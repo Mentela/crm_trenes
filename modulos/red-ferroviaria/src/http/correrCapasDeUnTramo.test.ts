@@ -57,6 +57,8 @@ const RAMALES = {
   "choca-despues": [[10, 20]],
   "cruza-un-hueco": CON_HUECO,
   "sale-del-borde": CON_HUECO,
+  "intervencion-en-un-hueco": CON_HUECO,
+  "falla-despues": DOS_SEGUIDOS,
   "todo-junto": [[10, 20]],
   "a-la-vez": [[10, 20]],
   "a-la-vez-2": [[10, 20]],
@@ -580,6 +582,28 @@ describe("lo que no se puede mover", () => {
     await sinNadaSuelto("cruza-un-hueco");
   });
 
+  it("REQ-RED-003 y REQ-RED-004: si es de intervención, el rechazo no promete corregirle los km, porque esa capa no se corrige", async () => {
+    await e.escribir(
+      `${CARGA}/anexo-iii`,
+      importacion(
+        "urquiza",
+        "urquiza-anexo3-hueco.csv",
+        planilla(
+          "pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;clase_minima",
+          ["528;2;intervencion-en-un-hueco;A – B;;10,000;50,000;40,000;;;;ML;"],
+        ),
+      ),
+    );
+    const segmentos = await leer("intervencion-en-un-hueco", DIA);
+    expect(segmentos.map((s) => s.capa)).toEqual(["intervencion"]);
+    const [{ segmentoId, versionId }] = segmentos as [SegmentoPublico];
+    const problema = await rechazar(pedido("intervencion-en-un-hueco", [5, 15]), "intervencion-en-un-hueco", [
+      segmentoId,
+    ]);
+    expect(problema.detail).toContain("Uno de intervención o de régimen todavía no se puede corregir ni dar de baja");
+    await e.rechazar(404, CORRIGE, { versionId, caso: "mal-cargado", kmHasta: 20, motivo });
+  });
+
   it("REQ-RED-003: el que termina justo donde empieza el tramo, si ahí no queda ninguno", async () => {
     const { segmentoId } = await cargar("sale-del-borde", "clase", 20, 50);
     await rechazar(pedido("sale-del-borde", [5, 15]), "sale-del-borde", [segmentoId]);
@@ -662,6 +686,39 @@ describe("la auditoría y el evento", () => {
       ]),
     });
     expect(JSON.stringify(rows[0].datos)).not.toMatch(/remidió|usuario:|u-concesionario|autor|motivo|fundamento/);
+
+    // Quien los consume en orden ya conoce los km nuevos del tramo cuando le llegan los de sus capas.
+    const enOrden = await e.base.pool.query(
+      "select tipo from eventos.outbox where datos ->> 'tramoId' = $1 and tipo ~ '(progresivas-cambiadas|capa-corridos)$' order by seq",
+      [tramos.get("dos-tramos/10")],
+    );
+    expect(enOrden.rows.map((r) => r.tipo)).toEqual([
+      "red-ferroviaria.progresivas-cambiadas",
+      "red-ferroviaria.segmentos-de-capa-corridos",
+    ]);
+  });
+
+  it("REQ-RED-033: si falla la auditoría o el evento de las capas, no queda nada guardado, tampoco el tramo corrido", async () => {
+    await cargar("falla-despues", "clase", 10, 30);
+    const antes = await guardado("falla-despues");
+    for (const [tabla, condicion] of [
+      ["auditoria.registro", "new.accion = 'correr-con-su-tramo'"],
+      ["eventos.outbox", "new.tipo = 'red-ferroviaria.segmentos-de-capa-corridos'"],
+    ] as const) {
+      await e.base.pool.query(`
+        create function prueba_falla() returns trigger language plpgsql as $$ begin raise exception 'falla de prueba'; end $$;
+        create trigger falla_de_prueba before insert on ${tabla} for each row when (${condicion}) execute function prueba_falla()`);
+      try {
+        const respuesta = await e.pedir("POST", USUARIOS.concesionario, PROGRESIVAS, pedido("falla-despues", [5, 15]));
+        expect(respuesta.statusCode, tabla).toBe(500);
+      } finally {
+        await e.base.pool.query(`drop trigger falla_de_prueba on ${tabla}; drop function prueba_falla()`);
+      }
+      expect(await guardado("falla-despues"), tabla).toEqual(antes);
+    }
+    // Sin la falla, el mismo pedido entra.
+    await correr("falla-despues", [5, 15]);
+    await sinNadaSuelto("falla-despues");
   });
 });
 

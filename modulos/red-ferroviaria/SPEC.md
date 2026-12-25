@@ -329,9 +329,21 @@ Desde T1-14 suma la **ficha de una ubicación** (REQ-RED-035 y REQ-RED-033; téc
   - **Qué conserva:** cada dato sigue con su acto, su fundamento y su autor (`respaldos`), y el segmento con la fila del listado de la que salió. Los km quedan respaldados por el acto que corre el tramo. Nada se borra.
   - **Cuándo frena** (409 `tramo-con-elementos-encima`, junto con lo demás, sin guardar nada):
     - _Un segmento que no es del tramo ocupa sus km nuevos_, de cualquier capa y vía. En la misma capa se encimarían; en otra, pasaría a valer para una vía de la que nadie lo dijo.
-    - _Un segmento cruza un hueco entre tramos_ y la parte que no se mueve quedaría empezando en un km sin tramo. Antes se le corrigen los km para que termine donde termina el tramo, y se carga el resto aparte. Vale solo hasta el Acta de TdP: después el resto no se puede cargar y esa vía quedaría sin el dato, así que no hay que recortarlo.
+    - _Un segmento cruza un hueco entre tramos_ y la parte que no se mueve quedaría empezando en un km sin tramo. A uno de clase, velocidad, carga por eje o superestructura antes se le corrigen los km para que termine donde termina el tramo, y se carga el resto aparte. A uno de intervención o de régimen no: esas capas no tienen ruta de corrección ni de baja (T1-514), y ese tramo no se corre. Lo de corregir los km vale solo hasta el Acta de TdP: después el resto no se puede cargar y esa vía quedaría sin el dato, así que no hay que recortarlo.
     - _Hay que partir uno de los que congela el acta, y la línea ya la tiene confirmada_: lo congelado se compara por el id de cada segmento, y la parte nueva quedaría afuera (contrato 9.6.7). Es la misma regla de T1-468. El que cabe entero en el tramo se corre también después del acta. Tampoco hay que recortarlo para destrabar el tramo, por lo mismo que en el caso anterior: el 409 lo dice.
   - **Lo congelado no cambia:** el acta guarda su propia copia. Un acta pendiente responde 409 `red-cambiada` al confirmarla si cambió lo que rige ese día, y también si se partió un segmento.
+  - **Lo que se hace después de correr todavía no traduce los km.** Un segmento corrido tiene versiones con dos numeraciones, y las demás operaciones comparan los números tal como están guardados. Hasta que se corrija, en otra tarea y antes de la primera toma de posesión, pasa esto:
+
+    | Qué se hace después de correr | Qué pasa |
+    | --- | --- |
+    | Partir el segmento y cargar la recibida de una parte | Los días anteriores al corrimiento quedan con la clase de otra vía. Un acta con una fecha anterior al corrimiento la congela |
+    | Corregir el inicio de un segmento que empezaba después del corrimiento, para que empiece antes | Los días anteriores reciben los km nuevos, o responde 422 |
+    | Cargar una capa con vigencia anterior al corrimiento | Queda en los km viejos también después |
+    | Cargar una velocidad mayor donde hubo una menor, recortada como mal cargada | Entra sin el acto del anexo IV 5.2 |
+    | Corregir un extremo como `mal-cargado` | No llega a la otra numeración o, si el número coincide, la cambia mal |
+    | Cargar en km que antes eran de otro tramo, o corregir un inicio hacia adelante | Pide un acto que no corresponde |
+
+    Mientras tanto: partir los segmentos y cargar la clase recibida **antes** de correr el tramo. Si ya se corrió, cargar con vigencia desde el corrimiento, y no registrar un acta con una fecha anterior sin revisar las clases de ese día.
   - **Sin salida todavía:** un segmento no se da de baja. Si se desafectó un tramo y otro se quiere correr a esos km, el segmento que quedó ahí lo frena, y solo se le pueden corregir los km a los de algún tramo.
   - **Queda escrito:** un registro de auditoría por segmento (`correr-con-su-tramo`), con sus km de antes y de después y, si es una parte nueva, de cuál salió; y un solo evento, `segmentos-de-capa-corridos`.
 - **Patrón de vigencia** (REQ-RED-033): `validarCambio` (`src/dominio/vigencia.ts`) es la regla que siguen todos los cambios del módulo: fecha de vigencia, acto con fecha o fundamento, autor y, si rige desde antes de hoy, fundamento obligatorio y marca `retroactivo`. «Hoy» es la fecha de Argentina del `Reloj` inyectado. El cambio queda en `cambios`, en la versión que crea y en la auditoría de la plataforma (`antes` y `despues`).

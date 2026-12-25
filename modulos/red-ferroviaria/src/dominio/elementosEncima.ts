@@ -77,8 +77,10 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
       "varios tramos seguidos, va uno por vez, empezando por el que está del lado hacia el que se corren. Si algo no se " +
       "puede corregir desde ese día, hay que correr el tramo desde uno posterior. Las capas de la vía se corren con el tramo; " +
       "el segmento que está en la lista ocupa los km nuevos, cruza un hueco entre tramos o no se puede partir. Antes del Acta " +
-      "de TdP se le corrigen los km y, si se lo recorta, el resto se carga aparte. Con el Acta de TdP confirmada, no hay que " +
-      "recortar ninguno: el resto ya no se puede cargar y esa vía quedaría sin el dato. Ese tramo todavía no se puede correr",
+      "de TdP, a uno de clase, velocidad, carga por eje o superestructura se le corrigen los km y, si se lo recorta, el resto " +
+      "se carga aparte. Uno de intervención o de régimen todavía no se puede corregir ni dar de baja: ese tramo no se corre. " +
+      "Con el Acta de TdP confirmada, no hay que recortar ninguno: el resto ya no se puede cargar y esa vía quedaría sin el " +
+      "dato. Ese tramo todavía no se puede correr",
     errores: elementos,
   });
 
