@@ -18,6 +18,8 @@ import { MARCA_DE_RESERVADO, partesDelCampo, transformarEnRuta } from "./exporta
  */
 export const RESERVADOS_EN_LA_AUDITORIA = {
   suceso: ["otrosDatos", "magnitud.detalle", "noAplica[].fundamento"],
+  // El conductor o el jefe de tren (T1-485): su tabla entera es reservada en la migración 0002.
+  personaDelAviso: ["nombre", "legajo"],
   comunicacion: ["destinatario", "asunto", "texto", "constancia", "huella"],
   aviso: ["destinatario", "huella"],
   validacionDeDifusion: ["huella"],

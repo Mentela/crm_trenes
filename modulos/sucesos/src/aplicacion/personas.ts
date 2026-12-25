@@ -16,7 +16,7 @@ import { nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { type DatosDePersona, type RolDePersona, validarPersona } from "../dominio/personas.ts";
-import { actorDe, ahoraDe, conservarDe, type DependenciasDelPlan, iso } from "./comun.ts";
+import { actorDe, ahoraDe, conservarDe, type DependenciasDelPlan, iso, textoONulo } from "./comun.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 
 export type NuevaPersona = DatosDePersona & { rol: RolDePersona };
@@ -26,8 +26,6 @@ export type PersonaRegistrada = { id: string; sucesoId: string; rol: RolDePerson
 
 /** Cuántas personas hay, sin nada más (la usa la pantalla del expediente, T1-37). */
 export type CantidadDePersonas = { sucesoId: string; testigos: number; victimas: number; lesiones: number };
-
-const textoONulo = (valor: string | null | undefined) => (typeof valor === "string" && valor.trim()) || null;
 
 /** Registra una persona del suceso en la tabla reservada. La respuesta, la auditoría y el evento llevan solo ids. */
 export async function registrarPersona(

@@ -177,3 +177,6 @@ export async function sinDuplicado<T>(trabajo: Promise<T>, detalle: string): Pro
 /** Lo pedido en una edición, sin los campos que no vinieron. */
 export const definidos = <T extends Record<string, unknown>>(pedidos: T): Partial<T> =>
   Object.fromEntries(Object.entries(pedidos).filter(([, valor]) => valor !== undefined)) as Partial<T>;
+
+/** Un texto sin espacios sueltos; vacío o ausente, null. */
+export const textoONulo = (valor: string | null | undefined) => (typeof valor === "string" && valor.trim()) || null;
