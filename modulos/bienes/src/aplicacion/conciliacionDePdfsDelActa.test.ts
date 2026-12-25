@@ -159,6 +159,9 @@ async function intenciones(): Promise<Intencion[]> {
 
 const intencion = async (id: string) => (await intenciones()).find((i) => i.id === id);
 
+/** La clave del PDF asentado con el que se comprueba el almacén (T1-400): el último registrado. */
+const ultimaAsentada = async () => (await intenciones()).filter((i) => i.estado === "asentada").at(-1)?.archivo_clave;
+
 async function auditados(intencionId: string) {
   const { rows } = await sql<{ accion: string; actor: string; despues: Record<string, unknown> }>`
     select accion, actor, despues from auditoria.registro where recurso = ${`bienes.pdf-del-acta/${intencionId}`}
@@ -333,12 +336,16 @@ describe("PDF huérfanos del acta del inventario inicial (T1-217)", () => {
     consultadas.length = 0;
     const temprano = await conciliar(ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS - MINUTO);
     expect(temprano).toEqual({ asentadas: [], huerfanas: [], fallidas: [], pendientes: [] });
-    expect(consultadas).toEqual([]);
+    // Solo la comprobación previa del almacén, con el último PDF asentado (T1-400): por la cortada no se consulta nada.
+    const control = await ultimaAsentada();
+    expect(consultadas).toEqual([control]);
     expect((await intencion(cortada.id))?.estado).toBe("pendiente");
     // Pasada la antigüedad, la constancia que llegó y nadie nombra queda huérfana.
+    consultadas.length = 0;
     const tarde = await conciliar();
     expect(tarde.huerfanas).toEqual([cortada.id]);
-    expect(consultadas).toEqual([cortada.archivo_clave]);
+    // El control, la cortada al mirar el lote y la cortada al conciliarla.
+    expect(consultadas).toEqual([control, cortada.archivo_clave, cortada.archivo_clave]);
   });
 
   it("REQ-BIE-006: el archivo no está: la intención pasa a fallida", async () => {

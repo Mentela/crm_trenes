@@ -26,6 +26,7 @@
 // `fallida` es final, así que antes de escribir la corrida comprueba el almacén (T1-393, `comprobacionDelAlmacen.ts`):
 //   1. la foto `guardada` más reciente tiene que estar en el almacén de este proceso, con su versión y retenida. Si no
 //      (otro bucket, sin COMPLIANCE, el almacén caído), no se marca ninguna y la corrida lanza `AlmacenSinComprobar`.
+//      No se le exige el plazo de retención configurado: solo que esté en COMPLIANCE (T1-400).
 //      Sin ninguna `guardada` no hay con qué comprobar: avisa en el log cuántas pendientes hay y no marca `fallida`
 //      ninguna. Las que están en el almacén y pasan todos los controles sí quedan `guardada`: su huella recalculada y su
 //      retención prueban por sí solas que ese archivo es el de la foto, y la corrida siguiente ya tiene con qué comprobar;
@@ -34,6 +35,13 @@
 //      que sus fotos sanas no esperen hasta encontrar cerrado su informe (contrato 6.3.5). Si es la mayoría del lote
 //      entero, ninguna ausente o sin retención se marca, en ninguna línea, y las sanas se asientan igual. Si se superó
 //      algún tope, la corrida lanza al terminar `FallaSistemicaDelAlmacen`, que lleva también los errores de las fotos.
+//   3. por cada pendiente del lote, la `guardada` más cercana a su último intento tiene que pasar el mismo control que la
+//      más reciente (T1-400): si la API o el worker pasaron por error a otro bucket y ya se guardó algo ahí, la más
+//      reciente está bien y lo que quedó en el anterior parece perdido. Si una falla, solo quedan trabadas sus
+//      pendientes: la que está bien se asienta (su propio archivo prueba que ese es su bucket) y la que no, sigue
+//      `pendiente` sin ninguna marca. Las demás se concilian, para que una evidencia perdida no frene a todas las líneas
+//      (contrato 6.3.5; revisión de la PR #441), y la corrida lanza al terminar `ControlesCercanosSinComprobar`. Las
+//      trabadas que faltan cuentan para los topes de 2, y si se superó alguno se lanza ese error.
 // Recién después concilia cada foto del lote, y vuelve a mirar el almacén con la fila bloqueada: lo que decide es eso y
 // no lo que se vio al mirar el lote, que ya puede ser viejo. Una que falta ahí y no faltaba al mirar el lote (o que dio
 // error) no pasó por el tope: queda `pendiente`.
@@ -84,16 +92,21 @@ import { EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
   alLogDeError,
+  ControlesCercanosSinComprobar,
   codigoDelError,
   codigoDelErrorDelAlmacen,
   comprobarElAlmacen,
+  comprobarLosControles,
   detalleDelError,
   FallaSistemicaDelAlmacen,
   type LoteMirado,
   mirarElLote,
   type RetencionDelHallazgo,
   retencionInsuficiente,
+  SIN_CONTROLES,
   superoAlgunTope,
+  TEXTOS_DE_LAS_FOTOS,
+  type Textos,
 } from "./comprobacionDelAlmacen.ts";
 import type { BienDeReferencia, Db, Trx } from "./comun.ts";
 import {
@@ -176,8 +189,14 @@ export type ResultadoDeLaConciliacion = { guardadas: string[]; fallidas: string[
 /** Cuántos errores lleva como mucho `ConciliacionConErrores` en `errors` (el total va en `total`). */
 export const TOPE_DE_ERRORES_EN_EL_AGREGADO = 20;
 
-/** El resumen de un error no transitorio de una foto: sin el mensaje ni las demás propiedades del error original. */
-export type ErrorDeUnaFoto = Error & { fotoId: string; code: string | null };
+/**
+ * El resumen de un error no transitorio de una foto o de un PDF, con su id: sin el mensaje ni las demás propiedades del
+ * error original.
+ */
+export type ErrorDeUnaFoto = Error & { fotoId?: string; intencionId?: string; code: string | null };
+
+/** Los errores no transitorios de una corrida: el resumen de los primeros y cuántos fueron. */
+export type ErroresDeLaCorrida = { primeros: ErrorDeUnaFoto[]; total: number };
 
 /**
  * La corrida terminó, pero alguna foto falló con un error que no es transitorio (ver la cabecera): `errors`, el resumen
@@ -185,14 +204,15 @@ export type ErrorDeUnaFoto = Error & { fotoId: string; code: string | null };
  * guarda); `total`, cuántas fotos fallaron; `resultado`, cómo quedó cada foto (las que fallaron, en `pendientes`). La
  * lanza al final, no en la foto.
  */
-export class ConciliacionConErrores extends AggregateError {
+export class ConciliacionConErrores<Resultado = ResultadoDeLaConciliacion> extends AggregateError {
   override name = "ConciliacionConErrores";
   constructor(
     errores: ErrorDeUnaFoto[],
     readonly total: number,
-    readonly resultado: ResultadoDeLaConciliacion,
+    readonly resultado: Resultado,
+    { todas, unidad }: Textos = TEXTOS_DE_LAS_FOTOS,
   ) {
-    super(errores, `La conciliación de fotos terminó con ${total} foto(s) con un error no transitorio`);
+    super(errores, `La conciliación de ${todas} terminó con ${total} ${unidad} con un error no transitorio`);
   }
 }
 
@@ -249,10 +269,12 @@ type Pendiente = {
 type Corrida = DependenciasDeLaConciliacion & {
   /** Se concilian las pendientes con el último intento anterior a esta hora. */
   limite: Date;
-  /** Si una foto `guardada` confirmó el almacén: sin eso, no se marca `fallida` ninguna. */
+  /** Si hay una foto `guardada` que confirmó el almacén: sin eso, no se marca `fallida` ninguna. */
   almacenComprobado: boolean;
   /** Lo que se vio al mirar el lote: solo se marcan por ausentes o sin retención las que ya estaban así. */
   mirado: LoteMirado;
+  /** Las que tienen su control más cercano fallido: se asientan si están bien, pero no se marcan `fallida` (T1-400). */
+  trabadas: ReadonlySet<string>;
 };
 
 /** Lo que dice el almacén de la clave de una pendiente. */
@@ -406,6 +428,7 @@ async function marcarFallida(trx: Trx, foto: Pendiente, detalle: Record<string, 
  * `fallida` con su auditoría, o `pendiente` si el almacén no se pudo comprobar con ninguna foto guardada (T1-393: el
  * aviso con la cantidad ya fue al log al empezar la corrida). Tampoco se marca una `protegida` (su línea superó el máximo
  * o el lote entero, el tope), por ningún motivo: una sin retención puede tener además otra huella. El error ya fue al log.
+ * Ni una `trabada`: si está pero no se pudo asentar, lo que se encontró va al log, porque la auditoría no lo lleva.
  */
 async function darPorFallida(
   trx: Trx,
@@ -414,6 +437,16 @@ async function darPorFallida(
   detalle: Record<string, unknown>,
 ): Promise<"fallida" | "pendiente"> {
   if (!corrida.almacenComprobado || corrida.mirado.protegidas.has(foto.id)) return "pendiente";
+  if (corrida.trabadas.has(foto.id)) {
+    if (detalle.motivo !== "archivo-ausente") {
+      alLogDeError(
+        corrida.log,
+        { trabada: true, fotoId: foto.id, clave: foto.clave, ...detalle },
+        "La foto no se puede asentar, y no se marca fallida porque no se pudo comprobar la guardada más cercana: sigue pendiente",
+      );
+    }
+    return "pendiente";
+  }
   await marcarFallida(trx, foto, detalle);
   return "fallida";
 }
@@ -601,14 +634,23 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   const ahora = (deps.reloj ?? relojDelSistema).ahora();
   const limite = new Date(ahora.getTime() - ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS);
   const resultado: ResultadoDeLaConciliacion = { guardadas: [], fallidas: [], pendientes: [] };
-  const almacenComprobado = await comprobarElAlmacen(deps);
-  if (!almacenComprobado) await avisarSinComprobar(deps, limite);
+  const ultima = await comprobarElAlmacen(deps);
+  if (!ultima) await avisarSinComprobar(deps, limite);
   const lote = await elegirLote(deps.db, limite, deps.lote ?? LOTE_DE_LA_CONCILIACION);
   const mirado = await mirarElLote(deps, lote);
   if (mirado === null) return resultado;
-  const corrida: Corrida = { ...deps, limite, almacenComprobado, mirado };
+  const controles = ultima
+    ? await comprobarLosControles(
+        deps,
+        ultima,
+        lote.map((f) => f.id),
+      )
+    : SIN_CONTROLES;
+  if (controles === null) return resultado;
+  const { fallidos, trabadas } = controles;
+  const corrida: Corrida = { ...deps, limite, almacenComprobado: ultima !== null, mirado, trabadas };
   /** Los errores no transitorios (su resumen): se lanzan al terminar, después de seguir con las demás fotos. */
-  const errores: { primeros: ErrorDeUnaFoto[]; total: number } = { primeros: [], total: 0 };
+  const errores: ErroresDeLaCorrida = { primeros: [], total: 0 };
   for (const foto of lote) {
     if (deps.senal?.aborted) break;
     if (mirado.frenadas.has(foto.id)) {
@@ -627,7 +669,7 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
     } catch (error) {
       // Sin la foto tomada, el error es de la base: no hay con qué seguir.
       if (!tomada) throw error;
-      registrarError(deps.log, foto.id, error, errores);
+      registrarError(deps.log, foto.id, error, errores, TEXTOS_DE_LAS_FOTOS);
       estado = "pendiente";
     }
     // La cerró o la tiene otra corrida, o la están reintentando.
@@ -638,6 +680,9 @@ export async function conciliarFotosPendientes(deps: DependenciasDeLaConciliacio
   }
   if (superoAlgunTope(mirado)) {
     throw new FallaSistemicaDelAlmacen(mirado, errores.primeros, errores.total, resultado);
+  }
+  if (fallidos[0]) {
+    throw new ControlesCercanosSinComprobar(fallidos[0], fallidos, errores.primeros, errores.total, resultado);
   }
   if (errores.total > 0) throw new ConciliacionConErrores(errores.primeros, errores.total, resultado);
   return resultado;
@@ -660,26 +705,31 @@ async function avisarSinComprobar({ db, log }: DependenciasDeLaConciliacion, lim
 }
 
 /**
- * Al log el error de una foto, sin el contenido ni el mensaje (puede traer datos): el id de la foto, el nombre y el
+ * Al log el error de una foto o de un PDF, sin el contenido ni el mensaje (puede traer datos): el id, el nombre y el
  * código. Transitorio, `warn`; si no, `error` y su resumen a `errores` (nunca el error crudo: ver la cabecera), para
  * lanzarlo al terminar la corrida.
  */
-function registrarError(
+export function registrarError(
   log: LogDeLaConciliacion | undefined,
-  fotoId: string,
+  id: string,
   error: unknown,
-  errores: { primeros: ErrorDeUnaFoto[]; total: number },
+  errores: ErroresDeLaCorrida,
+  { campo, todas }: Textos,
 ) {
-  const objeto = { fotoId, codigo: codigoDelError(error), nombre: error instanceof Error ? error.name : typeof error };
+  const objeto = {
+    [campo]: id,
+    codigo: codigoDelError(error),
+    nombre: error instanceof Error ? error.name : typeof error,
+  };
+  const { codigo, nombre } = objeto as { codigo: string | null; nombre: string };
   if (esErrorTransitorio(error)) {
-    log?.warn(objeto, "Error transitorio al conciliar la foto: sigue pendiente para la próxima corrida");
+    log?.warn(objeto, `Error transitorio al conciliar ${todas}: sigue pendiente para la próxima corrida`);
     return;
   }
   errores.total++;
   if (errores.primeros.length < TOPE_DE_ERRORES_EN_EL_AGREGADO) {
-    const resumen = new Error(`foto ${fotoId}: ${objeto.codigo ?? objeto.nombre}`);
-    errores.primeros.push(Object.assign(resumen, { name: objeto.nombre, code: objeto.codigo, fotoId }));
+    const resumen = new Error(`${campo === "fotoId" ? "foto" : "intención"} ${id}: ${codigo ?? nombre}`);
+    errores.primeros.push(Object.assign(resumen, { name: nombre, code: codigo, [campo]: id }));
   }
-  const mensaje = "Error inesperado al conciliar la foto: sigue pendiente y la corrida termina con error";
-  alLogDeError(log, objeto, mensaje);
+  alLogDeError(log, objeto, `Error inesperado al conciliar ${todas}: sigue como estaba y la corrida termina con error`);
 }

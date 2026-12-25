@@ -54,6 +54,7 @@ export const EVENTOS_DE_BIENES = {
   inventarioInicialCongelado: { tipo: "bienes.inventario-inicial-congelado", version: 2 },
   actaDelInventarioCargada: { tipo: "bienes.acta-del-inventario-cargada", version: 1 },
   huellaDelInventarioComunicada: { tipo: "bienes.huella-del-inventario-comunicada", version: 1 },
+  pdfDelActaConciliado: { tipo: "bienes.pdf-del-acta-conciliado", version: 1 },
   reclamoRegistrado: { tipo: "bienes.reclamo-registrado", version: 1 },
   reclamoModificado: { tipo: "bienes.reclamo-modificado", version: 1 },
   constatacionDelReclamoAdjuntada: { tipo: "bienes.constatacion-del-reclamo-adjuntada", version: 1 },
@@ -289,6 +290,28 @@ export type DatosHuellaDelInventarioComunicada = {
   autor: string;
 };
 
+/**
+ * Lo que la conciliación decidió de un PDF del acta del inventario inicial o de una comunicación cuya carga se cortó
+ * (REQ-BIE-006; contrato 5.4.2; T1-400). Lo que encontró en el almacén está en la auditoría.
+ */
+export type DatosPdfDelActaConciliado = {
+  /** La intención de la carga (`ipa_…`). */
+  intencionId: string;
+  inventarioId: string;
+  empresaId: string;
+  linea: string;
+  tipo: "acta" | "constancia-de-envio";
+  /** El acta (`aii_…`) o la comunicación (`chi_…`) que lo iba a nombrar: solo existe con `asentada`. */
+  documentoId: string;
+  estadoAnterior: "pendiente" | "fallida";
+  estado: "asentada" | "huerfana" | "fallida" | "borrada-con-retencion" | "huella-distinta";
+  /** SHA-256 del PDF que se quiso cargar. */
+  huella: string;
+  /** ISO 8601 de la corrida. */
+  en: string;
+  autor: string;
+};
+
 /** Un reclamo de la AC sobre un bien, con su calificación en la línea de base (REQ-BIE-007), tal como se publica. */
 export type DatosReclamo = {
   reclamoId: string;
@@ -425,6 +448,7 @@ export type EventoHuellaDelInventarioComunicada = Evento<
   "bienes.huella-del-inventario-comunicada",
   DatosHuellaDelInventarioComunicada
 >;
+export type EventoPdfDelActaConciliado = Evento<"bienes.pdf-del-acta-conciliado", DatosPdfDelActaConciliado>;
 export type EventoReclamoRegistrado = Evento<"bienes.reclamo-registrado", DatosReclamo>;
 export type EventoReclamoModificado = Evento<"bienes.reclamo-modificado", DatosReclamoModificado>;
 export type EventoConstatacionDelReclamoAdjuntada = Evento<
