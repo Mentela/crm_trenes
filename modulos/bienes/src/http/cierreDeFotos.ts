@@ -22,6 +22,7 @@ import {
   MAXIMO_DE_FOTOS_POR_CIERRE,
   MOTIVO_DEL_CIERRE_MAXIMO,
 } from "../dominio/cierreDeFotos.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema, parametroId } from "./esquemas.ts";
 
 const SIN_CONCILIAR = "/bienes/fotos-sin-conciliar";
@@ -38,7 +39,10 @@ const paginado = {
 } as const;
 const siguiente = { type: ["string", "null"], description: "`despuesDe` de la página siguiente" } as const;
 const motivo = (description: string) =>
-  ({ type: ["string", "null"], description: `${description}, hasta ${MOTIVO_DEL_CIERRE_MAXIMO} caracteres` }) as const;
+  ({
+    type: ["string", "null"],
+    description: `${description}, hasta ${MOTIVO_DEL_CIERRE_MAXIMO} caracteres. ${AYUDA_SIN_PERSONAS}`,
+  }) as const;
 
 const pedidoDeCierre = {
   type: "object",

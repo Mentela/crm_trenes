@@ -6,6 +6,8 @@
 // contra la red (`ConsultasDeRed`, a la fecha argentina de hoy), marca los duplicados contra el mismo archivo y lo ya
 // cargado, y da de alta cada bien con su origen (`darDeAltaEnLaTransaccion`: audita y publica
 // `bienes.bien-registrado`). Al final audita la importación y publica `bienes.anexo-importado` con el resumen.
+// El nombre del archivo va una sola vez a la tabla reservada, con la importación; cada bien lleva el id de la importación
+// (T1-499; Ley 25.326). El texto de las filas es la transcripción de los anexos públicos del PBCP: queda en claro.
 //
 // Contrato 5.2.7: nada se descarta en silencio. Lo que no se puede ubicar entra por línea, marcado; lo que repite otra
 // fila entra con `duplicado_de`; lo que no se puede leer, lo ya cargado con otros datos y lo que no es un bien
@@ -16,7 +18,6 @@
 // importar a una línea fuera de su alcance da 404 (`exigir` sobre la línea, sin ramal: quien está restringido a
 // algunos ramales no importa un anexo entero).
 import { createHash } from "node:crypto";
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
@@ -33,6 +34,7 @@ import {
   ordenar,
 } from "../dominio/anexos.ts";
 import { type DatosDeBien, fechaArgentina, validarBien } from "../dominio/bienes.ts";
+import { esTextoGuardable, MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -41,6 +43,7 @@ import {
   exigirLineaDeLaRed,
   recursoDe,
 } from "./bienes.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 type Trx = Transaction<TablasDeBienes>;
 
@@ -95,7 +98,7 @@ function validar(entrada: DatosDeImportacionDeAnexo): DatosDeImportacionDeAnexo 
     errores.push({ campo: "anexo", mensaje: "El anexo 1, 2 o 3 del PBCP" });
   }
   const archivo = typeof e.archivo === "string" ? e.archivo.trim() : "";
-  if (archivo === "" || archivo.length > 200) {
+  if (archivo === "" || archivo.length > 200 || !esTextoGuardable(archivo)) {
     errores.push({ campo: "archivo", mensaje: "De qué archivo sale la transcripción (hasta 200 caracteres)" });
   }
   if (typeof e.contenido !== "string" || e.contenido.length > LARGO_MAXIMO) {
@@ -230,6 +233,7 @@ export async function importarAnexo(
         datos,
         tramoId,
         ahora,
+        importacionId,
         origen: {
           origen_linea: linea,
           origen_anexo: anexo,
@@ -265,14 +269,17 @@ export async function importarAnexo(
       empresaId: empresa,
       linea,
       anexo,
-      archivo,
+      // T1-499 (Ley 25.326): el nombre lo escribe quien importa y puede nombrar a una persona.
+      archivo: MARCA_DE_RESERVADO,
       huella,
       filas: resumen,
       bienesNuevos: bienes.filter((b) => b.nuevo).map((b) => b.bienId),
       autor: actorDe(usuario),
     };
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "importacion",
       actor: actorDe(usuario),
+      empresaId: empresa,
       accion: "crear",
       recurso: `bienes.importacion/${importacionId}`,
       despues: informe,

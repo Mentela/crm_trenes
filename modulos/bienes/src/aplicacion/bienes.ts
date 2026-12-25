@@ -29,6 +29,7 @@ import {
   validarBien,
 } from "../dominio/bienes.ts";
 import type { LimiteDeCargasDeFotos } from "../dominio/limiteDeCargasDeFotos.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 
 type Db = Kysely<TablasDeBienes>;
 type Trx = Transaction<TablasDeBienes>;
@@ -41,7 +42,7 @@ export type DependenciasDeBienes = {
   consultasDeRed: ConsultasDeRed;
   /**
    * El Acta de TdP confirmada de la red (T1-432; contrato 5.4.2), para no congelar el inventario inicial con otra. Sin
-   * ella, congelarlo, pedirlo y confirmar el pedido responden 503 `acta-de-la-red-sin-conexion` y no guardan nada
+   * ella, pedir el congelamiento y confirmar el pedido responden 503 `acta-de-la-red-sin-conexion` y no guardan nada
    * (T1-458).
    */
   actaDeLaRed?: LeerActaConfirmadaDeLaRed;
@@ -347,6 +348,8 @@ export async function darDeAltaEnLaTransaccion(
     datos: DatosDeBien;
     tramoId: string | null;
     ahora: Date;
+    /** De una importación: su id y la fila del anexo. */
+    importacionId?: string;
     origen?: OrigenEnElAnexo;
   },
 ): Promise<Bien> {
@@ -373,7 +376,14 @@ export async function darDeAltaEnLaTransaccion(
     actor: actorDe(usuario),
     accion: "crear",
     recurso: recurso(id),
-    despues: alta.origen ? { ...bien, origen: alta.origen } : bien,
+    // T1-499 (Ley 25.326): el nombre del archivo está en la tabla reservada, por la auditoría de la importación.
+    despues: alta.origen
+      ? {
+          ...bien,
+          importacionId: alta.importacionId,
+          origen: { ...alta.origen, origen_archivo: MARCA_DE_RESERVADO },
+        }
+      : bien,
   });
   await publicar(trx, { ...EVENTOS_DE_BIENES.bienRegistrado, datos: publicado(bien) });
   return bien;

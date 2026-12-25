@@ -49,14 +49,14 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Consulta 111** (circular 5, solo Belgrano): rige lo que lista el anexo III, y el Concedente no confirma el guinche de Güemes, las zorras, los vagones vivienda o para trasladar maquinaria ni las casillas del personal. Lo que el anexo 3 lista se transfiere, así que ninguna fila del anexo se excluye por nombrar uno de esos equipos (contrato 5.2.7: nada se descarta): en Belgrano se carga como transferido y queda observada (`consulta-111`) para conciliarla contra el anexo III con el inventario recibido; en San Martín y Urquiza no se observa. Lo que no figura en el anexo no está en la planilla, así que la importación no lo da de alta.
 - **Totales**: las filas de totales del anexo 1 no son bienes; quedan excluidas en el informe.
 - **Idempotencia**: una fila es un solo bien por empresa, línea, anexo, página y fila (índice único). Volver a importar el mismo archivo no carga nada nuevo y da las mismas observaciones; una fila ya cargada que llega con otro texto no pisa el bien: queda rechazada en el informe (un cambio se hace editando el bien). Un candado por empresa, línea y anexo ordena dos importaciones en paralelo.
-- **Informe**: el resumen (`leidas`, `cargadas`, `yaCargadas`, `sinUbicar`, `duplicadas`, `excluidas`, `rechazadas`), el bien de cada fila y las entradas rechazadas (fila desalineada, sin página o fila, repetida, rubro inválido, ya cargada con otros datos), excluidas (total) u observadas (celda vacía, sin ubicar, duplicado, consulta 111), con la línea del archivo, la página, la fila, el texto original, el motivo y el detalle. Queda en la auditoría de la importación (`bienes.importacion/<id>`).
+- **Informe**: el resumen (`leidas`, `cargadas`, `yaCargadas`, `sinUbicar`, `duplicadas`, `excluidas`, `rechazadas`), el bien de cada fila y las entradas rechazadas (fila desalineada, sin página o fila, repetida, rubro inválido, ya cargada con otros datos), excluidas (total) u observadas (celda vacía, sin ubicar, duplicado, consulta 111), con la línea del archivo, la página, la fila, el texto original, el motivo y el detalle. Queda en la auditoría de la importación (`bienes.importacion/<id>`), sin el nombre del archivo (T1-499).
 - **Autorización**: `exigir(usuario, "escribir", { tipo, empresa, linea })` sobre la línea, sin ramal: una línea fuera del alcance da 404, y quien está restringido a algunos ramales no importa un anexo entero. La línea tiene que estar en la red (`linea-inexistente`).
 
 ## Relevamiento para el informe conjunto (REQ-BIE-003)
 
 - Contrato 6.1.1, 6.1.4 a 6.1.6; 5.2.1 inc. 1; PBCG 3.2.2.2: durante la transición, el concesionario, la CNRT y BCyL relevan juntos la existencia y el estado de los bienes transferidos, con los contratos y gravámenes que pesan sobre ellos. El cierre del informe con efecto ante el Concedente es T1-76 (y es lo que pasa REQ-BIE-003 a hecho).
 - **Un relevamiento por bien transferido** (`registrarRelevamiento`, `POST /bienes/relevamientos`): existencia (`verificada`, `faltante` o `no_relevada`), estado físico y jurídico, contratos y gravámenes (`{ tipo: contrato | gravamen, descripcion, referencia }`), fecha (no futura) y responsable. Verificado: exige los dos estados; verificado o faltante: la fecha y el responsable. Todo junto en un 422 `relevamiento-invalido`; un bien de otra clase, 422 `bien-no-transferido`; un segundo relevamiento del mismo bien, 409.
-- **Edición** con `version` (409 si cambió): actualiza la fila y audita antes y después; la empresa y el bien no cambian (la base lo rechaza).
+- **Edición** con `version` (409 si cambió): actualiza la fila y audita antes y después (los textos que pueden nombrar a una persona, reservados: T1-499, abajo); la empresa y el bien no cambian (la base lo rechaza).
 - **Listado del informe**: `GET /bienes/relevamientos` devuelve cada bien transferido vigente que el usuario puede ver con su relevamiento, o `existencia: no_relevada` y `relevamiento: null` si no lo tiene; filtra por `linea`, `ramal` y `existencia`.
 - **Reloj**: vence al final del día 120 desde la firma del contrato (días corridos, hora argentina, `crearReloj` de `@crm/plazos`) y avisa desde 30 días antes. La tarea `bienes.reloj-del-informe-conjunto` de `crearTareasDeBienes({ firmaDelContrato })` (`src/worker.ts`) corre cada hora y deja, para cada empresa y línea con bienes transferidos, un aviso `por_vencer` y uno `vencido`, cada uno una sola vez (`bienes.avisos_informe_conjunto`), con cuántos siguen sin relevar; los audita y publica `bienes.informe-conjunto-avisado`. El cierre del informe de la línea (T1-76) lo cumple: una empresa y línea con el informe cerrado no recibe más avisos. Falta que `apps/worker` la registre con la fecha de su configuración.
 
@@ -67,7 +67,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Línea y ramal propios**: la línea del inmueble y el ramal del tramo de la zona o, si la zona es solo un polígono, el del inmueble. Se autoriza a través del inmueble y, además, por esa ubicación; mover la zona a otro ramal exige también escribir en el nuevo.
 - **Estado del inmueble** (`GET /bienes/inventario/:id/ocupacion`): `ocupado` si tiene alguna ocupación sin liberar; `libre` si no y su existencia está verificada o se liberaron todas; si no, `sin_relevar`.
 - **Identidad del ocupante (reservada, Ley 25.326)**: llega como `ocupante` en el alta o la edición (`null` la borra) y se guarda en `bienes.ocupantes`, tabla con el comentario `reservado` (la exportación la excluye, T1-56). Ninguna ruta de T1-44 la devuelve a ningún rol, tampoco al concesionario: las consultas y los listados no leen esa tabla y los esquemas de salida no tienen el campo. La auditoría guarda solo el id del registro (`bienes.ocupante/<ocupacionId>` con `{ ocupacionId }`), nunca el valor ni una huella suya; los eventos no la llevan (`cambios` dice `ocupante` cuando cambió). Solo la leen los casos de uso de T1-88, que siguen.
-- **Lectura auditada de la identidad del ocupante (T1-88; Ley 25.326)**: `leerOcupante` (`POST /bienes/ocupaciones/:id/ocupante/lecturas` con `{ motivo }`) e `identidadesDeOcupantes(deps, usuario, { empresa, linea, informeId?, bienIds, ocupacionIds?, motivo })` para el informe inicial (T1-76), que filtra en SQL por la empresa y los bienes del informe (y, si vienen, sus ocupaciones; T1-133, Ley 25.326 art. 4): sin `informeId`, los bienes pedidos que hoy están en la línea del informe (el cierre); con `informeId`, los que ese informe cerrado llevó (`bienes_de_informe_conjunto`). Exigen el rol `datos_reservados` por nombre (T1-86) además de un rol que lea (403; la ruta lo exige también en `config.permiso`, y el plugin de identidad audita su uso). `leerOcupante` autoriza la ocupación a través de su bien y por su propia línea y ramal (404 si es de otro alcance); `identidadesDeOcupantes` autoriza por el informe (alcance de lectura sobre su empresa y su línea; sin él devuelve `[]` sin leer ni auditar) y no por la línea ni el ramal de la ocupación, que no siguen al bien: el ocupante de un bien que cambió de línea antes del cierre entra al informe de la línea nueva (T1-199). Los dos piden un motivo (422 `motivo-obligatorio`, hasta 500 caracteres). Cada ocupación leída deja en la misma transacción un registro de auditoría `leer` sobre `bienes.ocupante/<ocupacionId>` con `{ ocupacionId, motivo }` y el usuario como actor, nunca con el valor leído. La respuesta es `{ ocupacionId, bienId, identidad }` (`null` si no se cargó) con `cache-control: no-store`.
+- **Lectura auditada de la identidad del ocupante (T1-88; Ley 25.326)**: `leerOcupante` (`POST /bienes/ocupaciones/:id/ocupante/lecturas` con `{ motivo }`) e `identidadesDeOcupantes(deps, usuario, { empresa, linea, informeId?, bienIds, ocupacionIds?, motivo })` para el informe inicial (T1-76), que filtra en SQL por la empresa y los bienes del informe (y, si vienen, sus ocupaciones; T1-133, Ley 25.326 art. 4): sin `informeId`, los bienes pedidos que hoy están en la línea del informe (el cierre); con `informeId`, los que ese informe cerrado llevó (`bienes_de_informe_conjunto`). Exigen el rol `datos_reservados` por nombre (T1-86) además de un rol que lea (403; la ruta lo exige también en `config.permiso`, y el plugin de identidad audita su uso). `leerOcupante` autoriza la ocupación a través de su bien y por su propia línea y ramal (404 si es de otro alcance); `identidadesDeOcupantes` autoriza por el informe (alcance de lectura sobre su empresa y su línea; sin él devuelve `[]` sin leer ni auditar) y no por la línea ni el ramal de la ocupación, que no siguen al bien: el ocupante de un bien que cambió de línea antes del cierre entra al informe de la línea nueva (T1-199). Los dos piden un motivo (422 `motivo-obligatorio`, hasta 500 caracteres). Cada ocupación leída deja en la misma transacción un registro de auditoría `leer` sobre `bienes.ocupante/<ocupacionId>` con `{ ocupacionId, motivo: "[reservado]", textosGuardados }` y el usuario como actor, nunca con el valor leído; el motivo está en `bienes.textos_de_la_auditoria` (T1-499, abajo). La respuesta es `{ ocupacionId, bienId, identidad }` (`null` si no se cargó) con `cache-control: no-store`.
 
 ## Observaciones y discrepancias (REQ-BIE-005)
 
@@ -84,7 +84,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
   - **Todo o nada**: con una sola foto que no se pueda cerrar no se cierra ninguna. 409 si ya no está pendiente (`foto-no-pendiente`), si su último intento de subida tiene una hora o menos (`foto-con-carga-en-curso`, `ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS`), si está en otro pedido abierto (`foto-con-pedido-abierto`) o si otra operación tiene la fila tomada (`foto-ocupada`). Un pedido que ya no se puede confirmar se suelta rechazándolo. Si mientras tanto otra persona respondió o retiró el pedido, la confirmación no informa un problema de la foto: antes de dar uno de esos tres primeros motivos vuelve a leer el pedido y, si ya no está abierto, responde `cierre-ya-respondido` o `cierre-retirado` (T1-463).
   - **Concurrencia**: en la transacción se toman el pedido, los bienes `FOR SHARE` y las fotos `FOR UPDATE`, por id y con `lock_timeout`, y se vuelve a exigir todo. Una subida que empezó después de mirar el almacén adelantó `intentada_en`, así que da 409.
   - **Dos personas**: quien pidió no confirma ni rechaza (403 `separacion-de-funciones`), y la base lo impide también (`responde_otra_persona`, sin contar mayúsculas ni espacios de los bordes).
-  - **Auditoría**: `pedir-cierre-de-fotos`, `confirmar-cierre-de-fotos` y `rechazar-cierre-de-fotos` sobre `bienes.cierre-de-fotos/<id>`, con las dos personas, cuándo, los motivos y lo que respondió el almacén por cada foto (en el rechazo, lo que respondió al pedir); y `cerrar-fotos-perdidas` sobre cada observación. El actor es `usuario:<id>`; lo que marca el worker es `marcar-foto-fallida`, con el actor `sistema:bienes.conciliar-fotos`.
+  - **Auditoría**: `pedir-cierre-de-fotos`, `confirmar-cierre-de-fotos` y `rechazar-cierre-de-fotos` sobre `bienes.cierre-de-fotos/<id>`, con las dos personas, cuándo, los motivos y lo que respondió el almacén por cada foto (en el rechazo, lo que respondió al pedir), sin el nombre del archivo, que figura `[reservado]` (T1-499); y `cerrar-fotos-perdidas` sobre cada observación. El actor es `usuario:<id>`; lo que marca el worker es `marcar-foto-fallida`, con el actor `sistema:bienes.conciliar-fotos`.
   - **Fotos sin conciliar** (`GET /bienes/fotos-sin-conciliar`): las `pendiente` con el último intento de hace más de `ESPERA_DE_LA_CONCILIACION_MS` (2 h: la hora mínima más el período de la tarea). No consulta el almacén, así que puede incluir fotos sanas que esperan a las perdidas de su línea.
   - **Por responder** (T1-417; `GET /bienes/cierres-de-fotos?porResponder=true`): los que el usuario puede confirmar o rechazar: abiertos, de su empresa, con todas sus fotos en su alcance y pedidos por otra persona (la misma comparación, sin mayúsculas ni espacios de los bordes, que da el 403 al responder). Cada uno con quién lo pidió, cuándo y el motivo. Paginados por id; el cursor es una cota y su fila no se lee, así que no dice si un pedido ajeno existe. No hay aviso: es una consulta.
   - **Retiro** (T1-417; `0018-retiro-del-pedido-de-cierre-de-fotos.sql`): quien pidió retira su pedido mientras esté abierto, con motivo escrito (422 `cierre-incompleto`). Queda `retirado`, que es final; ninguna foto cambia y todas quedan libres para otro pedido. Otra persona que lo ve recibe 403 `no-es-quien-pidio`; quien no lo ve, 404. Un pedido ya respondido, 409 `cierre-ya-respondido`; uno retirado no se responde ni se retira de nuevo (409 `cierre-retirado`). Responder y retirar toman la misma fila: a la vez gana una y la otra da 409. Se audita como `retirar-cierre-de-fotos` y publica su evento en la misma transacción. La base también exige que retire quien pidió (`retira_quien_pidio`) y con motivo (`retiro_completo`). Si quien pidió perdió el alcance sobre alguna de las fotos, no lo puede retirar (404): lo rechaza otra persona.
@@ -120,7 +120,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
   - **Orden, para que dos congelaciones a la vez no terminen distintas ni se traben:** el candado de bienes (el del informe conjunto de la empresa y la línea), después el de la red, que lo toma la lectura, y recién ahí auditar e insertar. Si la red está confirmando, bienes espera y lee el resultado; si bienes llegó primero, la red espera y ve el acta de bienes. La transacción tiene que ser READ COMMITTED: con otro nivel la lectura de la red lanza un error. Quien pase su propia transacción a `pedirCongelamiento` o a `confirmarCongelamiento` no puede haber auditado antes en ella.
 - **Huella**: SHA-256 del JSON canónico (claves ordenadas, `dominio/huella.ts`) del contenido: empresa, línea, informe conjunto, fecha y referencia del acta, y los bienes. El inventario no cambia ni se borra (la base lo rechaza); los cambios posteriores son versiones nuevas del inventario vivo.
 - **Encadenada** (ADR 0017, D): el congelamiento, la carga del acta y cada comunicación se auditan (`auditar`, en la misma transacción) con la huella del contenido (y la del PDF y la de la constancia), y el inventario, el acta y cada comunicación guardan la `secuencia` y la `huella` de ese registro (`registro` en la API).
-- **Acta firmada** (`cargarActaDelInventarioInicial`, `POST /bienes/inventarios-iniciales/:id/acta` con `{ archivo: { tipo, contenido }, constancias }`): el PDF del acta firmada (base64) va al almacén (`subir` de `@crm/archivos`: SHA-256 y bloqueo COMPLIANCE) en `bienes/<empresa>/inventarios-iniciales/<id>/actas/<aii>.pdf`, y el acta guarda clave, versión, huella y tamaño. Junto al PDF, la **constancia de quién firmó según el acta** de cada parte (`concesionario`, `concedente`, `bcyl`): representante, cargo y fecha que figuran en el acta (no antes del acta ni futura), con quién la cargó y cuándo. Ningún campo se llama «firma»: quién firmó lo verifica una persona mirando el PDF. Sin las tres partes o sin el PDF, 422 `acta-incompleta` con todas las faltas. Una sola por inventario (409); no se edita ni se borra (la base lo rechaza). El contenido tiene que seguir dando su huella (409 si no).
+- **Acta firmada** (`cargarActaDelInventarioInicial`, `POST /bienes/inventarios-iniciales/:id/acta` con `{ archivo: { tipo, contenido }, constancias }`): el PDF del acta firmada (base64) va al almacén (`subir` de `@crm/archivos`: SHA-256 y bloqueo COMPLIANCE) en `bienes/<empresa>/inventarios-iniciales/<id>/actas/<aii>.pdf`, y el acta guarda clave, versión, huella y tamaño. Junto al PDF, la **constancia de quién firmó según el acta** de cada parte (`concesionario`, `concedente`, `bcyl`): representante, cargo y fecha que figuran en el acta (no antes del acta ni futura) y, si se carga, su `documento`, que es un dato personal: va a la tabla reservada y ninguna ruta lo devuelve (T1-499, abajo), con quién la cargó y cuándo. Ningún campo se llama «firma»: quién firmó lo verifica una persona mirando el PDF. Sin las tres partes o sin el PDF, 422 `acta-incompleta` con todas las faltas. Una sola por inventario (409); no se edita ni se borra (la base lo rechaza). El contenido tiene que seguir dando su huella (409 si no).
 - **Comunicación de la huella** (`registrarComunicacionDeLaHuella`, `POST /bienes/inventarios-iniciales/:id/comunicaciones` con `{ medio, destinatarios, fechaDeEnvio, constanciaDeEnvio: { tipo, contenido } }`; contrato 34.3): medio (`carta_documento`, `nota_con_cargo` o `correo_electronico`), destinatarios (`cnrt`, `concedente`, `bcyl`, sin repetir), fecha de envío (no antes del acta ni futura) y la constancia de envío o recepción en PDF, al almacén con su huella en `…/comunicaciones/<chi>.pdf`. Se comunica la huella del contenido y la del PDF del acta: sin el acta cargada, 422 `acta-sin-cargar`; con faltas, 422 `comunicacion-incompleta`. Puede haber varias (una por destinatario o por medio), hasta `TOPE_DE_COMUNICACIONES` (30) por inventario: las tres partes del 34.3 con reenvíos de sobra, y cada una suma un PDF y un registro que la verificación lee y comprueba. Pasado el tope, 422 `tope-de-comunicaciones` sin subir nada (se controla antes de subir el PDF y otra vez con el candado del acta, en la transacción). No se editan ni se borran.
 - **Antes de subir nada** (lo que entra en COMPLIANCE no se borra), en los dos pasos: el inventario se busca con la empresa del usuario (nunca la del cuerpo) y se llama `exigir(usuario, "escribir", …)` con su empresa y línea (404 si es de otra empresa o está fuera del alcance; `cnrt`, 403 por el permiso de la ruta); solo `application/pdf` (415; el almacén acepta también JPEG y PNG), con la firma del formato (415); hasta `tamanoMaximoDeArchivo` (413); y el almacén configurado (503 `almacen-no-configurado`: `apps/api` todavía no se lo pasa, T1-136). Si el almacén falla o guarda otro archivo, 502 y no se registra nada.
 - **PDF huérfanos** (T1-217; ADR 0002): el PDF del acta y la constancia de envío se suben antes de la transacción que inserta el acta o la comunicación; si esa transacción falla (por ejemplo, dos cargas del acta a la vez: la segunda da 409), el archivo queda en el almacén COMPLIANCE y no se puede borrar. Por eso, antes de subir, una transacción corta registra la **intención** del PDF en `bienes.intenciones_de_pdf_del_acta` y la audita (`registrar-intencion-de-pdf`, recurso `bienes.pdf-del-acta/<id>`): inventario, empresa, línea, tipo (`acta` o `constancia-de-envio`), el acta o la comunicación que la va a nombrar, clave, huella, tamaño, quién y cuándo. Estados: `pendiente` (registrada, todavía sin asentar); `asentada` (la transacción que inserta el acta o la comunicación la marca así, con la fila bloqueada; si ya no estaba pendiente porque la carga tardó más que la antigüedad mínima, 409 y no se registra nada); `huerfana` (la conciliación encontró el archivo y ninguna fila lo nombra: queda en el almacén y la auditoría guarda la versión y la huella encontradas); `fallida` (la conciliación no encontró el archivo). Las tres últimas son finales. La conciliación (`conciliarPdfsDelActa`, tarea `bienes.conciliar-pdfs-del-acta` de `crearTareaDeConciliarPdfsDelActa({ almacen, reloj? })` en `src/worker.ts`, cada hora en el minuto 37, hora de Buenos Aires; exige `consultar` al armarse) toma en lotes de 500 las pendientes registradas hace más de una hora (`ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS`), una por transacción con `for update skip locked`, consulta cada clave con `almacen.consultar` y la marca `huerfana`, `asentada` (si una fila la nombra) o `fallida`, auditada con el actor `sistema:bienes.conciliar-pdfs-del-acta`; un error del almacén la deja pendiente para la próxima corrida, con un log sin contenido. Un PDF huérfano no es parte del acta: la verificación no lo mira. Falta que `apps/worker` registre la tarea (T1-218).
@@ -151,6 +151,45 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
   - **D**: la carga, la confirmación y cada comunicación fehaciente de la huella del acta (`POST /bienes/reclamos/:id/constatacion/comunicaciones`, contrato 34.3, con la constancia de envío en PDF) se encadenan en la auditoría (`adjuntar-constatacion`, `confirmar-constatacion`, `comunicar-huella-de-la-constatacion`) y guardan la secuencia y la huella del registro. `POST /bienes/reclamos/:id/verificacion` lee los PDF con `almacen.leer` y compara el acta, la confirmación y las comunicaciones con los registros encadenados (`comprobarRegistro`, T1-182); dice qué comprobó y contra qué, y deja el resultado en la auditoría (`verificar-constatacion`).
   - La `evaluacion` dice en qué se apoya la constatación (`constatacion.apoyo`: `sin_acta`, `acta_sin_confirmar` o `acta_confirmada`, con la huella) y no afirma una constatación que el sistema no comprobó: quién constató lo verifica una persona mirando el PDF. Los reclamos cargados antes de T1-175 no tienen acta: quedan pendientes (la migración `0010-constatacion-del-reclamo.sql` no inventa actas).
 - **Pendientes**: la clase de vía recibida (anexo III del PET) es la línea de base de las vías y todavía no está en el maestro; el escudo del 9.6.7 lo aprueba una persona (`requiere_humano`).
+
+## Textos que la auditoría no copia
+
+T1-499; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. La cadena de auditoría no se corrige ni se borra y sale entera en la exportación completa del final de la concesión, también sin los reservados. Por eso un texto que nombra a una persona, o que puede nombrarla, no se copia ahí:
+
+- Va a `bienes.textos_de_la_auditoria` (migración 0021), en la misma transacción que el cambio. En la auditoría el campo dice «[reservado]» y `textosGuardados`, dentro de `antes` y de `despues`, lleva su lugar y el id de la fila: `[{ "campo": "contratosYGravamenes[0].referencia", "id": "tau_…" }]`, nunca el valor ni su huella. La fila guarda el campo sin el número de la lista (`contratosYGravamenes[].referencia`), y si el recurso ya tiene ese campo con el mismo texto se usa su id en lugar de guardar otra.
+- Al editar, `antes` lleva el id de lo que decía: si el registro se cargó antes de la 0021, esa fila se crea con la edición. Lo que ya estaba en la auditoría no se toca.
+- El caso de uso es `auditarSinTextos` (`src/aplicacion/textosDeLaAuditoria.ts`) y los campos de cada registro están en `RESERVADOS_EN_LA_AUDITORIA` (`src/dominio/textosEnLaAuditoria.ts`). Un texto que la base no puede guardar da 422 `validacion`.
+
+| Registro | A la tabla | En claro, con la ayuda que pide no escribir datos de personas |
+| --- | --- | --- |
+| Relevamiento | `responsable`, `estadoJuridico`, `contratosYGravamenes[].descripcion` y `.referencia` | `estadoFisico` |
+| Observación | `fotos[].autor`, `fotos[].nombre` | `texto`, `datoDelAnexo` |
+| Ocupación | `detalle` | |
+| Lectura de la identidad de un ocupante | `motivo` (también el del cierre del informe conjunto) | |
+| Acta del inventario | el `documento` del representante (`constancias[].documento`) | nombre, cargo y parte que representa; `referenciaDelActa` |
+| Reclamo de la AC | `descripcion` | `referencia` |
+| Constatación | | nombre y cargo de quien constató |
+| Bien | | `descripcion`, referencia del acto de afectación |
+| Importación de anexos | `archivo` | `contenido`: el texto de las filas que quedan en el informe y el de cada bien (`origen_texto`), transcripción de los anexos 1 a 3 del PBCP, que son públicos |
+| Cierre de fotos | (el nombre de cada archivo figura «[reservado]»; está en la fila de la foto) | los motivos |
+
+- **Documento del representante**: `documento` es optativo en cada constancia. El acta y su registro encadenado llevan las mismas constancias, con `documentoId` si se cargó, así que la verificación las compara como antes. Las actas anteriores a T1-499 quedan como se cargaron.
+- **Nombre y cargo** de quien firma o constata: 422 si llevan un correo o un dato anunciado, o si el nombre lleva seis cifras o más. Se detectan «DNI», «CUIL», «CUIT», «tel.», «teléfono» o «celular» seguidos de una cifra; «documento», «doc.», «pasaporte», «L.E.», «L.C.» o «libreta» cívica o de enrolamiento seguidos de seis cifras o más. En el nombre las seis cifras se cuentan con lo que sea en el medio; en el cargo, con cualquier separador que no sea una letra ni la barra («documento 12/2027» pasa). Valen con puntos entre las letras, en plural y con «N.º», «N°», «nro.» o «número» en el medio. El CUIT de una empresa en el cargo también se rechaza, y el mensaje lo dice. Es una red para el error común, no una garantía: en el cargo pasa un número sin anunciar, porque puede ser el de una escritura o un poder, y no se detecta un domicilio ni un dato escrito de otra forma.
+- **Importación de anexos**: el nombre del archivo se guarda una vez, por la auditoría de la importación. La del alta de cada bien lleva `importacionId` y «[reservado]» en `origen.origen_archivo`. La respuesta de la importación lo sigue mostrando a quien importa.
+- **Los eventos** tampoco llevan los textos de la tabla: los de relevamiento, ocupación y observación, versión 2, salen sin el campo; los de reclamo y `bienes.anexo-importado` siguen en la versión 1, con `descripcion` y `archivo` siempre «[reservado]».
+- **Límites**: la tabla no está encadenada (su fila no se puede cambiar ni borrar, pero la cadena no lo detectaría si alguien con la dueña de la base lo hiciera); lo auditado y los eventos publicados antes de la 0021 quedan como estaban.
+
+Para reconstruir una edición, con el rol que lee la base:
+
+```sql
+select r.secuencia, lado.nombre as lado, g ->> 'campo' as campo, t.texto
+from auditoria.registro r
+cross join lateral (values ('antes', r.antes), ('despues', r.despues)) lado(nombre, datos)
+cross join lateral jsonb_array_elements(lado.datos -> 'textosGuardados') g
+join bienes.textos_de_la_auditoria t on t.id = g ->> 'id'
+where r.recurso = 'bienes.relevamiento/<id>'
+order by r.secuencia, lado, campo;
+```
 
 ## Autorización
 
@@ -244,6 +283,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - `bienes.pedidos_de_cierre_de_fotos` (migración `0017-cierre-manual-de-fotos.sql`, T1-398): `empresa_id` y `linea` con índice, el motivo, `cantidad` (1 a 20), quién y cuándo lo pidió, `estado` (`abierto`, `confirmado`, `rechazado` o `retirado`), la respuesta (quién, cuándo y el motivo del rechazo) y el retiro (`retirado_por`, `retirado_en` y `motivo_del_retiro`, migración `0018-retiro-del-pedido-de-cierre-de-fotos.sql`, T1-417). Nace abierto y su único cambio, una vez, es la respuesta de otra persona o el retiro de quien lo pidió; se confirma solo con todas sus fotos `fallida`. `crm_app` tiene `select`, `insert` y `update`. `bienes.fotos_de_pedido_de_cierre`: cada foto del pedido con su `empresa_id` (claves foráneas compuestas) y el hallazgo del almacén; entra solo una `pendiente` que no esté en otro pedido abierto (trigger `foto_en_un_solo_pedido_abierto`) y no cambia; `crm_app` solo tiene `select` e `insert`. Ninguna de las dos se borra. El índice parcial `fotos_de_observacion_guardadas` (por `intentada_en`) es para las fotos de control.
 - `bienes.reclamos_de_la_ac`: `empresa_id`, `linea` y `ramal` con índice (contrato 7.2.10.2) y clave foránea compuesta al bien; fecha, referencia, descripción, `estado_constatado` (opcional, de la escala) y `version`. La base rechaza `DELETE`, `TRUNCATE` y el cambio de empresa; `crm_app` tiene `select`, `insert` y `update`.
 - `bienes.constataciones_de_reclamo` (migración `0010-constatacion-del-reclamo.sql`, T1-175): una por reclamo (`una_constatacion_por_reclamo`), con el estado que figura en el acta, nombre y cargo de quien constató según el acta, la fecha de la constatación, el PDF (`archivo_clave`, `archivo_version`, `archivo_huella` única entre los reclamos de la empresa (trigger `huella_del_acta_unica_por_empresa`), `archivo_tamano`), quién y cuándo, y el registro de la auditoría. `bienes.confirmaciones_de_constatacion`: una por constatación y por reclamo, quién y cuándo y el registro de la auditoría; la base exige que confirme otra persona. `bienes.comunicaciones_de_constatacion`: como las del inventario, con la huella del acta de constatación. Se autorizan a través del reclamo (no llevan empresa, línea ni ramal propios). En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`. El trigger `reclamo_datos_de_la_ac_inmutables` rechaza también cambiar el bien de un reclamo con acta.
+- `bienes.textos_de_la_auditoria` (migración `0021-textos-de-la-auditoria.sql`, T1-499): `recurso`, `campo`, `texto` (reservado), `empresa_id`, quién y cuándo. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`. La misma migración marca `reservado` las columnas de origen: `relevamientos.responsable`, `.estado_juridico` y `.contratos_y_gravamenes`, `fotos_de_observacion.autor` y `.nombre`, `ocupaciones.detalle`, `reclamos_de_la_ac.descripcion`, `bienes.origen_archivo`, y las copias congeladas `informes_conjuntos.contenido` e `inventarios_iniciales.contenido`. La exportación sin los reservados las deja afuera enteras.
 - `crm_app` tiene `select`, `insert` y `update`; nunca `delete` (en los avisos, solo `select` e `insert`).
 - REQ-BIE-001 no pide fecha de conservación propia: ningún registro se borra y el inventario revierte al Estado con la concesión. Si un requisito de bienes la pide, su tabla lleva `conservar_hasta` como en `ambiente`.
 
@@ -298,7 +338,7 @@ Lo publica cada importación de un anexo del PBCP (REQ-BIE-002), después de los
 | `empresaId` | string | Empresa de quien importó: la de todos sus bienes |
 | `linea` | string | Línea del PBCP |
 | `anexo` | `1` \| `2` \| `3` | Anexo del PBCP |
-| `archivo` | string | De qué archivo sale la transcripción |
+| `archivo` | string | Siempre «[reservado]»: lo escribe quien importa y puede nombrar a una persona (T1-499) |
 | `huella` | string | SHA-256 del contenido |
 | `filas` | `{ leidas, cargadas, yaCargadas, sinUbicar, duplicadas, excluidas, rechazadas }` | El resumen del informe (números) |
 | `bienesNuevos` | string[] | Los bienes que dio de alta esta importación |
@@ -306,9 +346,9 @@ Lo publica cada importación de un anexo del PBCP (REQ-BIE-002), después de los
 
 Reservados: ninguno.
 
-### `bienes.relevamiento-registrado` · versión 1
+### `bienes.relevamiento-registrado` · versión 2
 
-Lo publica el alta del relevamiento de un bien transferido (REQ-BIE-003). Lo leen REG (informe conjunto, T1-76) y WEB. Datos:
+Lo publica el alta del relevamiento de un bien transferido (REQ-BIE-003). Lo leen REG (informe conjunto, T1-76) y WEB. La versión 2 (T1-499) quita el responsable, el estado jurídico y el texto de los contratos. Datos:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
@@ -318,23 +358,21 @@ Lo publica el alta del relevamiento de un bien transferido (REQ-BIE-003). Lo lee
 | `version` | number | 1 en el alta, uno más en cada cambio |
 | `existencia` | `verificada` \| `faltante` \| `no_relevada` | Contrato 6.1.1 |
 | `estadoFisico` | string \| null | Estado físico |
-| `estadoJuridico` | string \| null | Estado jurídico |
-| `contratosYGravamenes` | `{ tipo: contrato \| gravamen, descripcion, referencia }[]` | Contrato 6.1.6 |
+| `contratosYGravamenes` | `{ tipo: contrato \| gravamen }[]` | Contrato 6.1.6, solo qué son |
 | `fecha` | string \| null | AAAA-MM-DD del relevamiento |
-| `responsable` | string \| null | Quién relevó |
 | `autor` | string | `usuario:<id>` de quien lo cargó |
 
 Reservados: ninguno.
 
-### `bienes.relevamiento-modificado` · versión 1
+### `bienes.relevamiento-modificado` · versión 2
 
 Lo publica cada cambio de un relevamiento (REQ-BIE-003). Datos: los mismos de `bienes.relevamiento-registrado` con los valores nuevos, más `cambios` (string[]: los campos que cambiaron).
 
 Reservados: ninguno.
 
-### `bienes.ocupacion-registrada` · versión 1
+### `bienes.ocupacion-registrada` · versión 2
 
-Lo publica el alta de una ocupación de un inmueble (REQ-BIE-004). Lo leen REG y WEB (capa geográfica). Nunca lleva la identidad del ocupante. Datos:
+Lo publica el alta de una ocupación de un inmueble (REQ-BIE-004). Lo leen REG y WEB (capa geográfica). Nunca lleva la identidad del ocupante. La versión 2 (T1-499) quita el detalle. Datos:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
@@ -346,22 +384,21 @@ Lo publica el alta de una ocupación de un inmueble (REQ-BIE-004). Lo leen REG y
 | `version` | number | 1 en el alta, uno más en cada cambio |
 | `zona` | `{ poligono: { lat, lon }[] \| null, tramo: { ramal, kmDesde, kmHasta } \| null }` | Contrato 6.1.2 (i) |
 | `caracter` | string | Contrato 6.1.2 (ii): `usurpacion`, `intrusion`, `ocupacion_con_titulo`, `uso_operador_pasajeros`, `instalacion_municipal` u `otra` |
-| `detalle` | string \| null | Obligatorio con `otra` |
 | `desde` | string \| null | AAAA-MM-DD desde cuándo se conoce |
 | `liberadaEl` | string \| null | AAAA-MM-DD en que se liberó la zona |
 | `autor` | string | `usuario:<id>` de quien la cargó |
 
 Reservados: ninguno.
 
-### `bienes.ocupacion-modificada` · versión 1
+### `bienes.ocupacion-modificada` · versión 2
 
 Lo publica cada cambio de una ocupación (REQ-BIE-004). Datos: los mismos de `bienes.ocupacion-registrada` con los valores nuevos, más `cambios` (string[]: los campos que cambiaron; `ocupante` si cambió la identidad, sin su valor).
 
 Reservados: ninguno.
 
-### `bienes.observacion-registrada` · versión 1
+### `bienes.observacion-registrada` · versión 2
 
-Lo publica el alta de una observación sobre el estado de un bien transferido (REQ-BIE-005). Lo leen REG (inventario con las discrepancias) y NOT. Desde T1-135 sale en la transacción del alta, antes de subir las fotos, así que `fotos` va vacío: cada foto llega con `bienes.observacion-ampliada` cuando el almacén la guarda. Datos:
+Lo publica el alta de una observación sobre el estado de un bien transferido (REQ-BIE-005). Lo leen REG (inventario con las discrepancias) y NOT. Desde T1-135 sale en la transacción del alta, antes de subir las fotos, así que `fotos` va vacío: cada foto llega con `bienes.observacion-ampliada` cuando el almacén la guarda. La versión 2 (T1-499) quita el autor y el nombre del archivo de cada foto. Datos:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
@@ -371,12 +408,12 @@ Lo publica el alta de una observación sobre el estado de un bien transferido (R
 | `texto` | string | Qué se observa (contrato 6.1.3) |
 | `datoDelAnexo` | `{ campo: string, valor: string }` | El dato del anexo del PBCP que contradice |
 | `pideDesafectacion` | boolean | Si pide la desafectación del bien (contrato 6.1.3) |
-| `fotos` | `{ huella, nombre, autor, capturadaEn }[]` | Huella SHA-256, nombre del archivo, quién la tomó y la hora de captura (ISO 8601) |
+| `fotos` | `{ huella, capturadaEn }[]` | Huella SHA-256 y la hora de captura (ISO 8601) |
 | `autor` | string | `usuario:<id>` de quien la cargó |
 
 Reservados: ninguno.
 
-### `bienes.observacion-ampliada` · versión 1
+### `bienes.observacion-ampliada` · versión 2
 
 Lo publica cada vez que se suman fotos a una observación (REQ-BIE-005), también las del alta (T1-135), cuando el almacén las guardó. Datos: los mismos de `bienes.observacion-registrada`, con `fotos` solo las que se sumaron (la `huella` es la que calculó el servidor) y `autor` quien las sumó.
 
@@ -530,7 +567,7 @@ Lo publica el alta de un reclamo de la AC sobre un bien (REQ-BIE-007). Lo lee RE
 | `version` | number | 1 en el alta, uno más en cada cambio |
 | `fecha` | string | AAAA-MM-DD del reclamo |
 | `referencia` | string | Nota, acta o expediente de la AC |
-| `descripcion` | string | Qué reclama |
+| `descripcion` | string | Siempre «[reservado]»: puede nombrar a quien reclama (T1-499) |
 | `estadoConstatado` | `bueno` \| `regular` \| `malo` \| `fuera_de_servicio` \| null | El estado en que la AC constató el bien, si lo dijo |
 | `calificacion` | `no_sancionable` \| `deterioro_respecto_del_inicio` \| `pendiente_de_constatacion` \| `fuera_de_la_linea_de_base` \| `sin_linea_de_base` | La calificación al publicarse (contrato 9.6.7) |
 | `autor` | string | `usuario:<id>` de quien lo cargó |

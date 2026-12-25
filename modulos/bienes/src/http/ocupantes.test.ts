@@ -7,7 +7,7 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identidadesDeOcupantes } from "../aplicacion/index.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, idDeTexto, prepararEntorno, textosDelRegistro, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -91,9 +91,15 @@ describe("lectura de la identidad del ocupante por ruta", () => {
         actor: "usuario:u-reservado",
         accion: "leer",
         antes: null,
-        despues: { ocupacionId: ocupada.id, motivo: MOTIVO },
+        despues: {
+          ocupacionId: ocupada.id,
+          motivo: "[reservado]",
+          textosGuardados: [{ campo: "motivo", id: idDeTexto() }],
+        },
       },
     ]);
+    // T1-499: el motivo puede nombrar a una persona; está en la tabla reservada, con el id que lleva la auditoría.
+    expect(await textosDelRegistro(entorno.dbAdmin, registros[0]?.despues)).toEqual({ motivo: MOTIVO });
     const guardado = JSON.stringify(registros);
     const sha256 = createHash("sha256").update(IDENTIDAD).digest("hex");
     expect(guardado).not.toContain("Pereyra");
@@ -103,10 +109,8 @@ describe("lectura de la identidad del ocupante por ruta", () => {
     // Cada lectura queda en la auditoría, también la segunda.
     const otra = await pedir(USUARIOS.reservado, "POST", lectura(ocupada.id), { motivo: "Pedido del Concedente" });
     expect(otra.statusCode, otra.body).toBe(200);
-    expect((await auditoriaDe(ocupada.id)).map((r) => (r.despues as { motivo: string }).motivo)).toEqual([
-      MOTIVO,
-      "Pedido del Concedente",
-    ]);
+    const motivos = (await auditoriaDe(ocupada.id)).map((r) => textosDelRegistro(entorno.dbAdmin, r.despues));
+    expect(await Promise.all(motivos)).toEqual([{ motivo: MOTIVO }, { motivo: "Pedido del Concedente" }]);
   });
 
   it("REQ-BIE-004: una ocupación sin identidad cargada devuelve null, y la lectura también se audita", async () => {
@@ -196,9 +200,12 @@ describe("identidad de los ocupantes para el informe inicial (T1-76)", () => {
         esperadas.map(({ ocupacionId }) => ({
           actor: "usuario:u-reservado",
           recurso: `bienes.ocupante/${ocupacionId}`,
-          despues: { ocupacionId, motivo: MOTIVO },
+          despues: { ocupacionId, motivo: "[reservado]", textosGuardados: [{ campo: "motivo", id: idDeTexto() }] },
         })),
       );
+      for (const { despues } of rows) {
+        expect(await textosDelRegistro(informe.dbAdmin, despues)).toEqual({ motivo: MOTIVO });
+      }
       expect(JSON.stringify(rows)).not.toContain("Pereyra");
       expect(JSON.stringify(rows)).not.toContain(enUrquiza.id);
       expect(JSON.stringify(rows)).not.toContain(ajena.id);

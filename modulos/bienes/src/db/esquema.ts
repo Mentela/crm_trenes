@@ -358,6 +358,19 @@ export type TablasDeBienes = {
     actor: Fija<string>;
     rechazado_en: Fija<Date | string>;
   };
+  /**
+   * T1-499: los textos que pueden nombrar a una persona y que la auditoría referencia por id sin copiarlos (Ley 25.326;
+   * `reservado`). No cambian ni se borran.
+   */
+  "bienes.textos_de_la_auditoria": {
+    id: Fija<string>;
+    recurso: Fija<string>;
+    campo: Fija<string>;
+    texto: Fija<string>;
+    empresa_id: Fija<string>;
+    registrado_por: Fija<string>;
+    registrado_en: ColumnType<Date | string, never, never>;
+  };
   /** T1-398: el pedido de cerrar a mano fotos perdidas. Su único cambio, una vez, es la respuesta de otra persona o el retiro. */
   "bienes.pedidos_de_cierre_de_fotos": {
     id: Fija<string>;

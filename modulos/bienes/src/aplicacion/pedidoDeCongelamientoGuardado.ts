@@ -7,6 +7,7 @@ import { type DatosPedidoDeCongelamiento, EVENTOS_DE_BIENES } from "../contratos
 import type { TablasDeBienes } from "../db/esquema.ts";
 import { finDeLaLineaDeBase } from "../dominio/lineaDeBase.ts";
 import type { EstadoDePedidoDeCongelamiento } from "../dominio/pedidoDeCongelamiento.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { type Db, instante, type Trx } from "./comun.ts";
 
 /** Un pedido de congelar el inventario inicial de una línea, tal como lo devuelven las rutas. */
@@ -114,7 +115,7 @@ export async function asentarPedido(
     accion: ACCIONES_DEL_PEDIDO[estado],
     recurso: recursoDelPedidoGuardado(pedido.id),
     ...(estado === "abierto" ? {} : { antes: { estado: "abierto" } }),
-    despues: { ...resto, estado, motivo: motivo === null ? null : "[reservado]" },
+    despues: { ...resto, estado, motivo: motivo === null ? null : MARCA_DE_RESERVADO },
   });
   const datos: DatosPedidoDeCongelamiento = {
     pedidoId: pedido.id,

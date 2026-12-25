@@ -15,6 +15,7 @@ import {
   fechaValida,
 } from "./bienes.ts";
 import { type RespaldoDeLaConstatacion, texto } from "./lineaDeBase.ts";
+import { faltasDeLaPersona } from "./textosEnLaAuditoria.ts";
 
 export type { RespaldoDeLaConstatacion } from "./lineaDeBase.ts";
 
@@ -127,6 +128,10 @@ export function validarConstatacion(
       mensaje: "Cargo en la AC que figura en el acta, hasta 300 caracteres",
     });
   }
+  // T1-499 (Ley 25.326): quedan en claro en la auditoría, sin documento, teléfono ni correo.
+  errores.push(
+    ...faltasDeLaPersona({ nombre, cargo }, { nombre: "constatadaPor/nombre", cargo: "constatadaPor/cargo" }),
+  );
   const fecha = entrada.fechaDeConstatacion ?? null;
   if (fecha === null || !fechaValida(fecha) || fecha > hoy) {
     errores.push({

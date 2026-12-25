@@ -106,6 +106,7 @@ import {
   sinRegistro,
 } from "./observaciones.ts";
 import { esCandadoVencido } from "./reclamos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 /** Quién escribe la conciliación en la auditoría y en los eventos. */
 export const ACTOR_DE_LA_CONCILIACION_DE_FOTOS = "sistema:bienes.conciliar-fotos";
@@ -370,10 +371,12 @@ async function guardar(trx: Trx, foto: Pendiente, version: string): Promise<void
     .execute();
   const [observacion] = await observacionesPorId(trx, [foto.observacionId]);
   if (!anterior || !observacion) throw new Error(`La observación ${foto.observacionId} no existe`);
-  await auditar<TablasDeBienes>(trx, {
+  await auditarSinTextos(trx, {
+    de: "observacion",
     actor: ACTOR_DE_LA_CONCILIACION_DE_FOTOS,
     accion: "guardar-fotos",
     recurso: recursoDeObservacion(foto.observacionId),
+    empresaId: observacion.empresaId,
     antes: anterior,
     despues: { ...observacion, versiones: [{ id: foto.id, version }] },
   });

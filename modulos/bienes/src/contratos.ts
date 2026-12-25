@@ -42,13 +42,15 @@ export const EVENTOS_DE_BIENES = {
   bienRegistrado: { tipo: "bienes.bien-registrado", version: 1 },
   bienModificado: { tipo: "bienes.bien-modificado", version: 1 },
   anexoImportado: { tipo: "bienes.anexo-importado", version: 1 },
-  relevamientoRegistrado: { tipo: "bienes.relevamiento-registrado", version: 1 },
-  relevamientoModificado: { tipo: "bienes.relevamiento-modificado", version: 1 },
-  ocupacionRegistrada: { tipo: "bienes.ocupacion-registrada", version: 1 },
-  ocupacionModificada: { tipo: "bienes.ocupacion-modificada", version: 1 },
+  // v2 (T1-499; Ley 25.326): los relevamientos, las ocupaciones y las observaciones salen sin los textos que pueden nombrar
+  // a una persona. Quien los necesite los pide por la API, con su alcance.
+  relevamientoRegistrado: { tipo: "bienes.relevamiento-registrado", version: 2 },
+  relevamientoModificado: { tipo: "bienes.relevamiento-modificado", version: 2 },
+  ocupacionRegistrada: { tipo: "bienes.ocupacion-registrada", version: 2 },
+  ocupacionModificada: { tipo: "bienes.ocupacion-modificada", version: 2 },
   informeConjuntoAvisado: { tipo: "bienes.informe-conjunto-avisado", version: 1 },
-  observacionRegistrada: { tipo: "bienes.observacion-registrada", version: 1 },
-  observacionAmpliada: { tipo: "bienes.observacion-ampliada", version: 1 },
+  observacionRegistrada: { tipo: "bienes.observacion-registrada", version: 2 },
+  observacionAmpliada: { tipo: "bienes.observacion-ampliada", version: 2 },
   informeConjuntoCerrado: { tipo: "bienes.informe-conjunto-cerrado", version: 1 },
   // v2 (T1-167; ADR 0017): sin `partes`, el congelamiento ya no dice quién firmó.
   inventarioInicialCongelado: { tipo: "bienes.inventario-inicial-congelado", version: 2 },
@@ -133,6 +135,7 @@ export type DatosAnexoImportado = {
   empresaId: string;
   linea: string;
   anexo: Anexo;
+  /** Siempre «[reservado]»: lo escribe quien importa y puede nombrar a una persona (T1-499; Ley 25.326). */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -142,7 +145,10 @@ export type DatosAnexoImportado = {
   autor: string;
 };
 
-/** El relevamiento de un bien transferido para el informe conjunto (REQ-BIE-003), tal como se publica. */
+/**
+ * El relevamiento de un bien transferido para el informe conjunto (REQ-BIE-003), tal como se publica. Sin el responsable
+ * ni el estado jurídico, que pueden nombrar a una persona (v2, T1-499; Ley 25.326).
+ */
 export type DatosRelevamiento = {
   relevamientoId: string;
   bienId: string;
@@ -151,11 +157,10 @@ export type DatosRelevamiento = {
   version: number;
   existencia: Existencia;
   estadoFisico: string | null;
-  estadoJuridico: string | null;
-  contratosYGravamenes: ContratoOGravamen[];
+  /** Solo qué son: la descripción y la referencia pueden nombrar a la otra parte (v2, T1-499). */
+  contratosYGravamenes: Pick<ContratoOGravamen, "tipo">[];
   /** AAAA-MM-DD del relevamiento. */
   fecha: string | null;
-  responsable: string | null;
   /** `usuario:<id>` de quien hizo el cambio. */
   autor: string;
 };
@@ -164,7 +169,7 @@ export type DatosRelevamientoModificado = DatosRelevamiento & { cambios: string[
 
 /**
  * Una ocupación de un inmueble (REQ-BIE-004), tal como se publica. Nunca lleva la identidad del ocupante (dato
- * personal, Ley 25.326).
+ * personal, Ley 25.326) ni el detalle, que puede nombrarlo (v2, T1-499).
  */
 export type DatosOcupacion = {
   ocupacionId: string;
@@ -176,7 +181,6 @@ export type DatosOcupacion = {
   version: number;
   zona: ZonaDeOcupacion;
   caracter: CaracterDeOcupacion;
-  detalle: string | null;
   desde: string | null;
   liberadaEl: string | null;
   autor: string;
@@ -211,7 +215,8 @@ export type DatosObservacion = {
   datoDelAnexo: DatoDelAnexo;
   /** Contrato 6.1.3: si pide la desafectación del bien por no servir. */
   pideDesafectacion: boolean;
-  fotos: FotoDeObservacion[];
+  /** Cada foto con su huella y su hora de captura; sin su autor ni el nombre del archivo (v2, T1-499). */
+  fotos: Pick<FotoDeObservacion, "huella" | "capturadaEn">[];
   /** `usuario:<id>` de quien la cargó o sumó las fotos. */
   autor: string;
 };
@@ -300,6 +305,7 @@ export type DatosReclamo = {
   /** AAAA-MM-DD del reclamo. */
   fecha: string;
   referencia: string;
+  /** Siempre «[reservado]»: puede nombrar a quien reclama (T1-499; Ley 25.326). El texto se pide por la API. */
   descripcion: string;
   /** El estado en que la AC constató el bien, si lo dijo (escala del estado del bien). */
   estadoConstatado: EstadoDeBien | null;
@@ -460,7 +466,8 @@ export type LeerActaDelInventarioInicial = (
 ) => Promise<{ /** AAAA-MM-DD. */ fechaDelActa: string; referenciaDelActa: string } | null>;
 
 /**
- * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de
- * los ocupantes no se publica).
+ * Rutas reservadas de cada evento (`reservados` de `publicar`): ninguna, porque desde T1-499 ningún evento lleva un dato
+ * que nombre a una persona, salvo el id de usuario de quien hizo el cambio. Los textos en claro (la descripción de un
+ * bien, el estado físico, una observación) piden en su campo no escribir datos de personas.
  */
 export const RESERVADOS_DE_BIENES = {} as const;

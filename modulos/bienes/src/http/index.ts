@@ -491,7 +491,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           summary: "Lectura auditada de la identidad del ocupante (REQ-BIE-004; Ley 25.326)",
           description:
             "Solo con el rol de datos reservados y dentro del alcance de la ocupación (a través de su inmueble). El " +
-            "motivo es obligatorio y queda en la auditoría con el usuario y la ocupación, nunca con el valor leído.",
+            "motivo es obligatorio. La auditoría lleva el usuario, la ocupación y el id del motivo, que se guarda reservado; " +
+            "nunca el valor leído.",
           tags: TAGS_DE_OCUPACION,
           params: parametroId,
           body: pedidoDeLecturaDelOcupante,

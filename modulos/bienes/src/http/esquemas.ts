@@ -4,6 +4,7 @@
 import { ANEXOS, MOTIVOS_DEL_INFORME } from "../dominio/anexos.ts";
 import { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN } from "../dominio/bienes.ts";
 import { ESTADOS_DE_TRAMO } from "../dominio/capa.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -63,7 +64,11 @@ const acto = {
   additionalProperties: false,
   description: "Acto del Concedente que afecta el bien a la concesión fuera del anexo I (contrato 6.2.1)",
   properties: {
-    referencia: { type: "string", maxLength: 500, description: "Tipo, número y organismo del acto" },
+    referencia: {
+      type: "string",
+      maxLength: 500,
+      description: `Tipo, número y organismo del acto. ${AYUDA_SIN_PERSONAS}`,
+    },
     fecha,
   },
 } as const;
@@ -84,7 +89,7 @@ const camposDeBien = {
     enum: [...TIPOS_DE_BIEN, null],
     description: "vehiculo y maquina_vial van por línea; inmueble, por ramal y km o coordenadas; el resto, por km",
   },
-  descripcion: { type: ["string", "null"], maxLength: 4000 },
+  descripcion: { type: ["string", "null"], maxLength: 4000, description: `Qué bien es. ${AYUDA_SIN_PERSONAS}` },
   ramal: { ...codigo, type: ["string", "null"] },
   km: { type: ["number", "null"], description: "Progresiva del ramal, con resolución de un metro" },
   coordenadas: { ...coordenadas, type: ["object", "null"] },
@@ -232,7 +237,11 @@ export const nuevaImportacion = {
   properties: {
     linea: { ...codigo, description: "Línea del PBCP: belgrano, san-martin o urquiza" },
     anexo: { type: "integer", enum: ANEXOS, description: "1: vías; 2: inmuebles aledaños; 3: vehículos y máquinas" },
-    archivo: { type: "string", maxLength: 200, description: "De qué archivo sale la transcripción" },
+    archivo: {
+      type: "string",
+      maxLength: 200,
+      description: `De qué archivo sale la transcripción. ${AYUDA_RESERVADO}`,
+    },
     contenido: {
       type: "string",
       maxLength: 1_000_000,
@@ -240,7 +249,8 @@ export const nuevaImportacion = {
         "La planilla del anexo separada por punto y coma, con la página y la fila del PDF en las dos primeras " +
         "columnas. Anexo 1: pagina;fila;ramal;entre;km_desde;km_hasta;situacion. Anexo 2: " +
         "pagina;fila;nombre;ramal;provincia;estado;latitud;longitud;descripcion (coordenadas en grados, minutos y " +
-        "segundos). Anexo 3: pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad.",
+        "segundos). Anexo 3: pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad. Tiene que ser la transcripción " +
+        `del anexo público, sin nada agregado. ${AYUDA_SIN_PERSONAS}`,
     },
   },
 } as const;
