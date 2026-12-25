@@ -4,6 +4,7 @@
 import type { PermisoDeRuta } from "@crm/identidad";
 import swagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import { recibeEntradas } from "./controlDeTextos.ts";
 import { subeLaConstatacion } from "./limiteDeSubidasDeLaConstatacion.ts";
 import { subeUnActa } from "./limiteDeSubidasDeLasActas.ts";
 import { esquemaDeProblema } from "./problema.ts";
@@ -50,6 +51,14 @@ const respuestaDelTopeDeTamano = {
   content: { "application/problem+json": { schema: esquemaDeProblema } },
 };
 
+/** La 422 del control de textos (controlDeTextos.ts), en las rutas que no declaran una 422 propia. */
+const respuestaDeTextoNoAdmitido = {
+  description:
+    "Un campo tiene un carácter que no se puede guardar: U+0000 o un surrogate UTF-16 sin pareja (`texto-no-admitido`). " +
+    "`errores` nombra cada campo, sin repetir lo recibido.",
+  content: { "application/problem+json": { schema: esquemaDeProblema } },
+};
+
 const metodosDe = (metodo: string | string[]) => (Array.isArray(metodo) ? metodo : [metodo]);
 
 /**
@@ -84,15 +93,17 @@ export function registrarOpenApi(app: FastifyInstance): void {
       const conTope =
         constatacion || acta || metodos.some((metodo) => alcanzaElTopeDeCuerposGrandes({ metodo, url, bodyLimit }));
       const transformado = conSeguridad ? { ...schema, security: [{ bearer: [] }] } : schema;
-      if (!conTope) return { url, schema: transformado };
+      const declaradas = transformado?.response as Record<string, unknown> | undefined;
+      const conTextos = recibeEntradas(schema) && declaradas?.["422"] === undefined;
+      if (!conTope && !conTextos) return { url, schema: transformado };
       return {
         url,
         schema: {
           ...transformado,
           response: {
-            ...(transformado?.response as object | undefined),
-            413: respuestaDelTopeDeTamano,
-            429: respuestaDelTope({ constatacion, acta }),
+            ...declaradas,
+            ...(conTextos ? { 422: respuestaDeTextoNoAdmitido } : {}),
+            ...(conTope ? { 413: respuestaDelTopeDeTamano, 429: respuestaDelTope({ constatacion, acta }) } : {}),
           },
         },
       };
