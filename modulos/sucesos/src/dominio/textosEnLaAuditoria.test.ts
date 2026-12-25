@@ -152,6 +152,12 @@ describe("textos que la auditoría no copia", () => {
       [no("clima", R), no("tren", "No corresponde")],
     ],
     [
+      "dos fundamentos iguales y editados los dos",
+      [no("clima", "No corresponde"), no("tren", "No corresponde")],
+      [no("clima", "Según Eva"), no("tren", "Lo dijo Ana")],
+      [no("clima", "No corresponde"), no("tren", "No corresponde")],
+    ],
+    [
       "dos fundamentos intercambiados",
       [no("clima", "Según Eva"), no("tren", "Según Raúl")],
       [no("clima", "Según Raúl"), no("tren", "Según Eva")],
