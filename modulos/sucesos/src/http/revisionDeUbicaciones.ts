@@ -33,7 +33,7 @@ export function rutasDeRevisionDeUbicaciones(app: FastifyInstance, dependencias:
         description:
           "La vista previa para revisar los sucesos registrados antes de cargar la red de la línea. Vuelve a ubicar cada " +
           "uno a la fecha del suceso y muestra los que cambiarían, con el valor de ahora, el propuesto y en qué documentos " +
-          "presentados figura. No cambia nada: se corrige con el POST. Exige escritura sobre toda la línea.",
+          "presentados figura, de los que el usuario puede ver y sin los estados de situación. No cambia nada: se corrige con el POST. Exige escritura sobre toda la línea.",
         tags: TAGS,
         querystring: filtroDeLaRevision,
         response: { 200: paginaDeLaRevision, ...erroresDeLaRevision },

@@ -510,6 +510,10 @@ function exigirRolDeDatosReservados(usuario: Usuario) {
   }
 }
 
+/** Si es un `concesionario` de la empresa del suceso: el único que exporta su expediente para una autoridad. */
+export const esConcesionarioDelSuceso = (usuario: Usuario, empresaDelSuceso: string) =>
+  tieneRol(usuario, "concesionario") && usuario.empresa === empresaDelSuceso;
+
 /**
  * Contrato 7.6.4.2 y técnico 8.4.2: el expediente con las evidencias completas lo entrega el concesionario a la
  * autoridad. Lo arma solo un usuario `concesionario` de la empresa del suceso (como la validación de la difusión en
@@ -517,7 +521,7 @@ function exigirRolDeDatosReservados(usuario: Usuario) {
  * (revisión de la PR #199).
  */
 function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string) {
-  if (!tieneRol(usuario, "concesionario") || usuario.empresa !== empresaDelSuceso) {
+  if (!esConcesionarioDelSuceso(usuario, empresaDelSuceso)) {
     throw prohibido("El expediente para la autoridad lo exporta el concesionario del suceso (contrato 7.6.4.2)");
   }
 }

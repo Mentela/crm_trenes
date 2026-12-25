@@ -7,22 +7,26 @@
 // - Cada uno se ubica como en el alta: el puerto `ConsultasDeRed` (ADR 0009 §2), a la fecha del suceso.
 // - La corrección cambia la marca y el tramo, nada más. Los relojes, las órdenes de paso, los avisos y los textos de las
 //   comunicaciones no dependen de la marca y no se recalculan. Lo presentado queda como se presentó, y la vista previa dice
-//   en qué figura cada suceso.
+//   en qué figura cada suceso, de lo que el usuario ve en el resto del módulo.
 //
 // Autorización (contrato 7.2.10.2): permiso de escritura y alcance sobre toda la línea, además del suceso.
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import { fechaCivilAR } from "@crm/plazos";
+import type { TramoDeLaUbicacion } from "@crm/red-ferroviaria/contratos";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import {
+  DOCUMENTOS_EN_QUE_FIGURA,
   type DocumentoEnQueFigura,
   type ImpedimentoDeLaCorreccion,
   impedimentoDeLaCorreccion,
   SUCESOS_POR_REVISION,
   validarMotivoDeLaCorreccion,
 } from "../dominio/revisionDeUbicaciones.ts";
-import { actorDe, condicionDe, enFoto, exigirAlta, type Trx } from "./comun.ts";
+import { actorDe, condicionDe, enFoto, exigirAlta, type Trx, veTodasLasEmpresas } from "./comun.ts";
+import { esConcesionarioDelSuceso } from "./exportacion.ts";
 import {
   alcanceDe,
   consultaDeSucesos,
@@ -41,8 +45,11 @@ export type UbicacionRevisada = Pick<Suceso, "fueraDeLaConcesion" | "tramoId">;
 export type FiguraEn = {
   documento: DocumentoEnQueFigura;
   cantidad: number;
-  /** De esos, los que constan enviados: un parte o un registro emitido puede no tener un envío que valga. */
-  enviados: number;
+  /**
+   * De esos, los que constan enviados: un parte o un registro emitido puede no tener un envío que valga. Null en
+   * `pedido_de_autoridad`: la fila se guarda igual si una evidencia no coincidía con su huella y no se entregó nada.
+   */
+  enviados: number | null;
 };
 
 export type SucesoPorRevisar = Pick<
@@ -55,6 +62,8 @@ export type SucesoPorRevisar = Pick<
   /** Por qué se muestra y no se corrige, o null si se puede confirmar. */
   impedimento: ImpedimentoDeLaCorreccion | null;
   figuraEn: FiguraEn[];
+  /** Lo que el usuario no ve en el resto del módulo, haya o no documentos: `figuraEn` no dice nada de esos tipos. */
+  noSeMuestran: DocumentoEnQueFigura[];
 };
 
 export type PaginaDeLaRevision = {
@@ -70,23 +79,64 @@ const ubicacionDe = (s: Suceso): UbicacionRevisada => ({
   tramoId: s.tramoId,
 });
 
-/** El tramo que contiene hoy la ubicación del suceso a su fecha, o null si sigue fuera de la concesión. */
-async function tramoDelSuceso(deps: DependenciasDeSucesos, trx: Trx, suceso: Suceso) {
-  const ubicacion = await ubicacionEnLaRed(deps, trx, suceso);
-  return ubicacion.dentro ? ubicacion.tramo : null;
+/**
+ * Busca el tramo que contiene hoy la ubicación de un suceso a su fecha, o null si sigue fuera de la concesión. Vale para una
+ * transacción: a la red le pregunta una sola vez por cada ramal, km y fecha.
+ */
+function buscadorDeTramos(deps: DependenciasDeSucesos, trx: Trx) {
+  const vistos = new Map<string, TramoDeLaUbicacion | null>();
+  return async (suceso: Suceso): Promise<TramoDeLaUbicacion | null> => {
+    const lugar = JSON.stringify([suceso.ramal, suceso.km, fechaCivilAR(new Date(suceso.horaSuceso))]);
+    const visto = vistos.get(lugar);
+    if (visto !== undefined) return visto;
+    const ubicacion = await ubicacionEnLaRed(deps, trx, suceso);
+    const tramo = ubicacion.dentro ? ubicacion.tramo : null;
+    vistos.set(lugar, tramo);
+    return tramo;
+  };
 }
 
-/** En qué figura cada suceso, solo tipos y cantidades: ni a quién se envió, ni qué decía, ni quién lo pidió (Ley 25.326). */
-async function figuranEn(trx: Trx, ids: readonly string[]): Promise<Map<string, FiguraEn[]>> {
-  const figuran = new Map<string, FiguraEn[]>();
-  if (ids.length === 0) return figuran;
+/**
+ * Los tipos que el usuario no ve de ese suceso, con la regla de las demás rutas del módulo (contrato 7.2.10.2). Los demás los
+ * ve quien puede leer el suceso.
+ */
+function queNoVe(usuario: Usuario, suceso: Pick<Suceso, "empresaId">): DocumentoEnQueFigura[] {
+  const veLosDocumentosALaCnrt = veTodasLasEmpresas(usuario.alcance);
+  return DOCUMENTOS_EN_QUE_FIGURA.filter((documento) => {
+    // El parte y el registro llevan sucesos de todas las empresas de la línea: `documentosALaCnrt.ts`.
+    if (documento === "parte_diario" || documento === "registro_semestral") return !veLosDocumentosALaCnrt;
+    // Contrato 7.6.4.2: el expediente para la autoridad lo arma solo el concesionario del suceso (`exportacion.ts`).
+    if (documento === "pedido_de_autoridad") return !esConcesionarioDelSuceso(usuario, suceso.empresaId);
+    return false;
+  });
+}
+
+/** Un suceso de la vista previa, antes de buscar en qué figura. */
+type SinFigurar = Omit<SucesoPorRevisar, "figuraEn" | "noSeMuestran">;
+
+/**
+ * Suma a cada suceso en qué figura, solo tipos y cantidades: ni a quién se envió, ni qué decía, ni quién lo pidió (Ley
+ * 25.326). Lo que el usuario no ve no se consulta: va en `noSeMuestran`, con el mismo valor haya o no documentos.
+ */
+async function conLoQueLosLleva(
+  trx: Trx,
+  usuario: Usuario,
+  sucesos: readonly SinFigurar[],
+): Promise<SucesoPorRevisar[]> {
+  const completos = sucesos.map((s) => ({ ...s, figuraEn: [] as FiguraEn[], noSeMuestran: queNoVe(usuario, s) }));
+  if (completos.length === 0) return completos;
+  const ids = completos.map((s) => s.id);
+  const queVen = (documento: DocumentoEnQueFigura) =>
+    completos.filter((s) => !s.noSeMuestran.includes(documento)).map((s) => s.id);
   const { rows } = await sql<FiguraEn & { suceso_id: string }>`
-    select suceso_id, documento, count(*)::int as cantidad, (count(*) filter (where enviado))::int as enviados from (
+    select suceso_id, documento, count(*)::int as cantidad,
+      case when documento <> 'pedido_de_autoridad' then (count(*) filter (where enviado))::int end as enviados from (
       select e.id as suceso_id, d.tipo as documento, exists (
           select 1 from sucesos.envios_a_la_cnrt v where v.documento_id = d.id
             and not exists (select 1 from sucesos.anulaciones_de_envio_a_la_cnrt a where a.envio_id = v.id)) as enviado
         from sucesos.documentos_a_la_cnrt d cross join lateral jsonb_array_elements_text(d.sucesos) as e (id)
-        where e.id = any(${ids})
+        where (d.tipo = 'parte_diario' and e.id = any(${queVen("parte_diario")}))
+          or (d.tipo = 'registro_semestral' and e.id = any(${queVen("registro_semestral")}))
       union all select suceso_id, 'comunicacion', true from sucesos.comunicaciones_del_suceso
         where suceso_id = any(${ids}) and enviada_en is not null
       union all select suceso_id, 'aviso', true from sucesos.avisos_del_suceso
@@ -95,11 +145,12 @@ async function figuranEn(trx: Trx, ids: readonly string[]): Promise<Map<string, 
         where suceso_id = any(${ids}) and aviso_enviado_en is not null
       union all select suceso_id, 'expediente_presentado', true from sucesos.expedientes_del_suceso
         where suceso_id = any(${ids}) and presentado_en is not null
-      union all select suceso_id, 'pedido_de_autoridad', true from sucesos.textos_de_la_auditoria
-        where suceso_id = any(${ids}) and tipo = 'acceso' and campo = 'autoridad'
+      union all select suceso_id, 'pedido_de_autoridad', null from sucesos.textos_de_la_auditoria
+        where suceso_id = any(${queVen("pedido_de_autoridad")}) and tipo = 'acceso' and campo = 'autoridad'
     ) f group by suceso_id, documento order by suceso_id, documento collate "C"`.execute(trx);
-  for (const { suceso_id, ...figura } of rows) figuran.set(suceso_id, [...(figuran.get(suceso_id) ?? []), figura]);
-  return figuran;
+  const porId = new Map(completos.map((s) => [s.id, s]));
+  for (const { suceso_id, ...figura } of rows) porId.get(suceso_id)?.figuraEn.push(figura);
+  return completos;
 }
 
 /**
@@ -123,9 +174,10 @@ export async function revisarUbicaciones(
     if (pedido.despuesDe) consulta = consulta.where("s.id", ">", pedido.despuesDe);
     const filas = await consulta.execute();
     const pagina = filas.slice(0, limite).map(sucesoDe);
-    const cambian: Omit<SucesoPorRevisar, "figuraEn">[] = [];
+    const tramoDe = buscadorDeTramos(deps, trx);
+    const cambian: SinFigurar[] = [];
     for (const suceso of pagina) {
-      const tramo = await tramoDelSuceso(deps, trx, suceso);
+      const tramo = await tramoDe(suceso);
       if (!tramo) continue;
       const { id, numero, empresaId, linea, ramal, km, horaSuceso, estado, version } = suceso;
       cambian.push({
@@ -136,12 +188,8 @@ export async function revisarUbicaciones(
         impedimento: impedimentoDeLaCorreccion(suceso, tramo),
       });
     }
-    const figuran = await figuranEn(
-      trx,
-      cambian.map((s) => s.id),
-    );
     return {
-      sucesos: cambian.map((s) => ({ ...s, figuraEn: figuran.get(s.id) ?? [] })),
+      sucesos: await conLoQueLosLleva(trx, usuario, cambian),
       revisados: pagina.length,
       siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
     };
@@ -179,7 +227,7 @@ async function autorizados(trx: Trx, usuario: Usuario, ids: readonly string[], b
 }
 
 /** Por qué no se corrige lo que se confirmó, o null si sigue como se vio. */
-function porQueNo(suceso: Suceso, visto: SucesoVisto, tramo: Awaited<ReturnType<typeof tramoDelSuceso>>) {
+function porQueNo(suceso: Suceso, visto: SucesoVisto, tramo: TramoDeLaUbicacion | null) {
   if (suceso.version !== visto.version) return "Cambió desde la vista previa";
   if (!suceso.fueraDeLaConcesion) return "Ya no está marcado fuera de la concesión";
   if (tramo?.tramoId !== visto.tramoId) return "La red cambió desde la vista previa";
@@ -215,10 +263,11 @@ export async function corregirUbicaciones(
     // después los bloquea y vuelve a autorizar.
     await autorizados(trx, usuario, ids, false);
     const sucesos = await autorizados(trx, usuario, ids, true);
+    const tramoDe = buscadorDeTramos(deps, trx);
     const errores: { campo: string; mensaje: string }[] = [];
     for (const [i, visto] of pedido.sucesos.entries()) {
       const suceso = sucesos.get(visto.id) as Suceso;
-      const mensaje = porQueNo(suceso, visto, await tramoDelSuceso(deps, trx, suceso));
+      const mensaje = porQueNo(suceso, visto, await tramoDe(suceso));
       if (mensaje) errores.push({ campo: `sucesos/${i}`, mensaje });
     }
     if (errores.length > 0) {

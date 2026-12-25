@@ -40,27 +40,41 @@ Un suceso guarda si su ubicación cae fuera de la concesión según la red que h
 - **Cerrados:** no se corrigen (técnico 8.3; la base lo rechaza). Se muestran con su impedimento. Lo mismo un suceso cuyo ramal es de otra línea.
 - **Plazos:** ningún reloj depende de la marca. No se recalculan, y un test compara los relojes antes y después.
 - **Otros módulos:** `sucesos.suceso-actualizado` lo escucha `modulos/ambiente`, que no lee la marca ni el tramo.
+- **Qué ve cada rol en `figuraEn`:** lo mismo que en las demás rutas del módulo. Lo que no ve va en `noSeMuestran`, con el mismo valor haya o no documentos.
+
+  | Tipo | Quién lo ve |
+  | --- | --- |
+  | Parte diario y registro semestral | Quien tiene en su alcance todas las empresas y la línea entera (`veTodasLasEmpresas`). Un operador, un subcontratista o un concesionario limitado a su empresa, no |
+  | Pedido de una autoridad | Un `concesionario` de la empresa del suceso, el único que puede exportar ese expediente. Ninguna otra ruta dice que hubo un pedido: que él vea la cantidad es una decisión de esta tarea |
+  | Comunicación, aviso, aviso de demanda y expediente presentado | Quien puede leer el suceso, también un operador o un subcontratista |
+  | Lectura de datos reservados | Nadie: no se cuenta ni se dice |
+
+  La CNRT no entra a esta ruta: pide escritura (403).
+- **Pedido de una autoridad:** `enviados` es `null`, porque no se sabe si se entregó. El rechazado por una evidencia alterada deja la misma fila; la diferencia está solo en la auditoría, que es de otro esquema.
+- Dentro de un pedido no se repite la consulta a la red para el mismo ramal, km y fecha.
 - Repetir la confirmación responde 409 y no cambia nada: la versión que se vio ya no es la vigente.
 
 ### Qué falta o no se probó
 
 - Los bienes afectados de un daño guardan su propia marca y son inalterables: no se revisan acá. Hace falta decidir qué hacer con ellos en otra tarea.
-- La vista previa no dice en qué estados de situación ni exportaciones completas figuró un suceso: el módulo no guarda cuáles llevaron.
+- La vista previa no dice en qué estados de situación figuró un suceso. El dato está: cada informe emitido guarda en `informes.emitidos` el número de sus sucesos, y esta vista no lo consulta. Tampoco dice en qué exportaciones completas: de esas no se guarda qué sucesos llevaron.
+- A la red se le pregunta de a una ubicación, hasta 50 por página y unas 5 lecturas cada una; al confirmar, con los sucesos bloqueados. Una consulta por lote sería un método nuevo de `ConsultasDeRed`, que es de `red-ferroviaria`: queda para otra tarea.
 - Los que se marcaron dentro de la concesión no se revisan, aunque después se haya corregido la red.
 - No hay pantalla: es solo la API.
 - La red de los tests es la de memoria del módulo, no la tabla de `red-ferroviaria`.
 - La fila del procedimiento de `plan/handoff-cierre.md` (sección c) sigue como estaba: esta tarea no toca ese archivo.
-- Revisión: la hizo la misma sesión que escribió el código, sobre el diff, porque no tenía con qué lanzar revisores aparte. No es independiente.
+- **Revisión:** la hicieron dos revisores en contexto limpio sobre `59c6710`. Encontraron cinco problemas, tres de gravedad media y dos baja, y se corrigieron los cinco. Las correcciones no tuvieron otra revisión.
 
 ### Tests que cambian
 
-- `plugin.test.ts`: la lista exacta de rutas suma las dos nuevas. Ningún otro assert existente cambia.
+- `plugin.test.ts`: la lista exacta de rutas suma las dos nuevas. Ningún otro assert de otra tarea cambia.
+- `revisionDeUbicaciones.test.ts` (de esta tarea), por la revisión: el pedido de autoridad pasa de `enviados: 1` a `null`, porque el 1 afirmaba una entrega que no consta; el test de los siete tipos los pide con un usuario que ve todas las empresas, porque el de antes no puede ver los partes; y la respuesta suma `noSeMuestran`.
 
 ## Para la revisión final
 
 - **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
 - **Prioridad:** media
-- **Qué cambió:** quien puede escribir sucesos en toda la línea ve cuáles quedaron marcados «fuera de la concesión» porque la red se cargó después, y los corrige con un motivo. Antes de confirmar ve en qué documentos presentados figura cada uno. Nada se corrige solo.
+- **Qué cambió:** quien puede escribir sucesos en toda la línea ve cuáles quedaron marcados «fuera de la concesión» porque la red se cargó después, y los corrige con un motivo. Antes de confirmar ve en qué documentos presentados figura cada uno, con dos salvedades: no dice los estados de situación emitidos, que pueden llevarlo, y le avisa qué tipos no puede ver por su rol o su alcance. De los pedidos de una autoridad dice cuántos hubo, no si se entregaron. Nada se corrige solo.
 - **Por qué es sensible:** la marca sale en el expediente que se entrega a una autoridad y en la exportación completa. Uno que se pida después de corregir no dice lo mismo que uno entregado antes.
-- **Qué mirar:** ¿Está bien que se corrija un suceso ya informado, aunque figure en un parte presentado, y que uno cerrado quede con la marca vieja?
+- **Qué mirar:** ¿Está bien que se corrija un suceso ya informado, aunque figure en un parte presentado, y que uno cerrado quede con la marca vieja? ¿Alcanza con esas salvedades en la vista previa?
 - **Si está mal:** los estados que se corrigen se cambian en una sola regla. Lo ya corregido no vuelve atrás con esta ruta, pero el valor anterior, quién y cuándo quedan en la auditoría. Los plazos, los partes, los registros y las comunicaciones no cambian en ningún caso.

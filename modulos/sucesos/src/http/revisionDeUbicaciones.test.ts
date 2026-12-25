@@ -3,13 +3,20 @@
 // un tramo después de registrar los sucesos. Los nombres son inventados.
 import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
-import type { Usuario } from "@crm/identidad";
+import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import type { TramoDeLaUbicacion } from "@crm/red-ferroviaria/contratos";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { documentoDePrueba } from "../db/documentosALaCnrt.test-utils.ts";
-import { CNRT, concesionarioDe, type Entorno, prepararEntorno, subcontratistaDe } from "../entorno.test-utils.ts";
+import {
+  CNRT,
+  concesionarioDe,
+  type Entorno,
+  operadorDe,
+  prepararEntorno,
+  subcontratistaDe,
+} from "../entorno.test-utils.ts";
 import { crearRedEnMemoria, tramo } from "../redEnMemoria.test-utils.ts";
 
 const RUTA = "/sucesos/revision-de-ubicaciones";
@@ -29,6 +36,7 @@ beforeAll(async () => {
     reloj: relojFijo("2027-07-08T12:00:00-03:00"),
     red: crearRedEnMemoria(tramos),
     empresaConcesionaria: CONCESIONARIA,
+    conAlmacen: true,
   });
   // La API atiende con la credencial de la aplicación; las inspecciones van con la dueña (`entorno.db`).
   entorno.dependencias.db = entorno.base.dbApp;
@@ -65,6 +73,10 @@ const alta = async (cambios: Record<string, unknown> = {}, usuario = A) =>
     201,
   );
 
+/** Con las mismas líneas y todas las empresas a la vista: los documentos a la CNRT los ve solo quien las tiene todas. */
+const conTodasLasEmpresas = (usuario: Usuario) =>
+  como(usuario, { empresas: SIN_RESTRICCION }, `${usuario.id}-todas-las-empresas`);
+
 const revisar = (usuario = A, consulta = "linea=belgrano") => entorno.pedir(usuario, "GET", `${RUTA}?${consulta}`);
 type Visto = { id: string; version: number; tramoId: string };
 const visto = (s: { id: string; version: number }, tramoId = C3.tramoId): Visto => ({
@@ -92,6 +104,95 @@ async function foto() {
       (select count(*)::int from auditoria.registro) as auditados,
       (select count(*)::int from eventos.outbox) as eventos`.execute(entorno.db);
   return rows[0] as Record<string, unknown>;
+}
+
+/**
+ * Emite un documento a la CNRT que lleva el suceso. `documentoDePrueba` no lleva sucesos: el que lo lleva se inserta igual que
+ * ese, con el id adentro.
+ */
+async function emitir(
+  id: string,
+  tipo: "parte_diario" | "registro_semestral",
+  periodo: string,
+  envio: "vale" | "anulado" | null,
+) {
+  const base = await documentoDePrueba(entorno.db, {
+    empresa: A.empresa,
+    linea: "belgrano",
+    tipo,
+    periodo,
+    emitidoEn: "2027-07-09T08:00:00-03:00",
+  });
+  const nuevo = `inf_${crypto.randomUUID()}`;
+  await sql`insert into sucesos.documentos_a_la_cnrt
+    select (jsonb_populate_record(d, jsonb_build_object('id', ${nuevo}::text, 'version_plantilla', 2,
+      'sucesos', jsonb_build_array(${id}::text)))).* from sucesos.documentos_a_la_cnrt d
+    where d.id = ${base.documento_id}`.execute(entorno.db);
+  if (!envio) return;
+  const envioId = `env_${crypto.randomUUID()}`;
+  await entorno.db
+    .insertInto("sucesos.envios_a_la_cnrt")
+    .values({
+      id: envioId,
+      empresa_id: A.empresa,
+      linea: "belgrano",
+      tipo,
+      periodo,
+      ...base,
+      documento_id: nuevo,
+      enviado_en: "2027-07-09T09:00:00-03:00",
+      registrado_por: "usuario:so",
+      conservar_hasta: "2087-02-28",
+    })
+    .execute();
+  if (envio === "vale") return;
+  await entorno.db
+    .insertInto("sucesos.anulaciones_de_envio_a_la_cnrt")
+    .values({
+      id: `ane_${crypto.randomUUID()}`,
+      envio_id: envioId,
+      validacion_id: null,
+      empresa_id: A.empresa,
+      linea: "belgrano",
+      causa: "rebotado",
+      motivo: "El correo rebotó",
+      anulado_por: "usuario:so",
+      anulado_en: "2027-07-11T09:00:00-03:00",
+      conservar_hasta: "2087-02-28",
+    })
+    .execute();
+}
+
+/** Lo demás en lo que puede figurar un suceso, uno de cada uno, más una comunicación sin enviar. */
+async function presentarYComunicar(id: string) {
+  for (const [tipo, enviada] of [
+    ["hecho_relevante", "2027-07-08T10:00:00-03:00"],
+    ["aseguradora", null],
+  ] as const) {
+    await sql`insert into sucesos.comunicaciones_del_suceso
+      (id, suceso_id, tipo, destinatario, canal, asunto, texto, huella, enviada_en, conservar_hasta, registrado_por)
+      values (${`com_${crypto.randomUUID()}`}, ${id}, ${tipo}, 'Mesa de entradas', 'nota', 'Aviso', 'Texto',
+        ${"a".repeat(64)}, ${enviada}, '2087-02-28', 'usuario:so')`.execute(entorno.db);
+  }
+  await sql`insert into sucesos.avisos_del_suceso
+    (id, suceso_id, tipo, destino, motivo, norma, obligatorio, destinatario, canal, enviado_en, conservar_hasta, registrado_por)
+    values (${`avi_${crypto.randomUUID()}`}, ${id}, 'derivacion', 'cnrt', 'Accidente', 'SO-PE-001 V.2', true, 'Guardia',
+      'telefono', now(), '2087-02-28', 'usuario:so')`.execute(entorno.db);
+  const vinculo = `vcp_${crypto.randomUUID()}`;
+  await sql`insert into sucesos.vinculos_con_convenio (id, suceso_id, convenio, tren, conservar_hasta, registrado_por)
+    values (${vinculo}, ${id}, 'salta-2025', 'Tren 101', '2087-02-28', 'usuario:so')`.execute(entorno.db);
+  await sql`insert into sucesos.demandas_del_suceso
+    (id, suceso_id, vinculo_id, tipo, referencia, recibida_en, plazo, conservar_hasta, registrado_por, aviso_enviado_en,
+      aviso_medio, aviso_destinatario, copia_nombre, copia_huella, constancia_referencia, constancia_huella,
+      aviso_registrado_por, aviso_registrado_en)
+    values (${`dem_${crypto.randomUUID()}`}, ${id}, ${vinculo}, 'demanda', 'Expte. 1/2027', '2027-07-08T09:00:00-03:00',
+      '2_dias_habiles', '2087-02-28', 'usuario:legales', '2027-07-08T10:00:00-03:00', 'carta_documento', 'Mesa de entradas',
+      'demanda.pdf', ${"a".repeat(64)}, 'CD 1', ${"b".repeat(64)}, 'usuario:legales', now())`.execute(entorno.db);
+  await sql`insert into sucesos.expedientes_del_suceso
+    (id, suceso_id, presentado_en, presentado_por, conservar_hasta, registrado_por)
+    values (${`exp_${crypto.randomUUID()}`}, ${id}, now(), 'usuario:so', '2087-02-28', 'usuario:so')`.execute(
+    entorno.db,
+  );
 }
 
 const cerrar = (id: string) =>
@@ -134,6 +235,7 @@ describe("la vista previa", () => {
           tramo: { linea: "belgrano", ramal: "c3", kmDesde: 0, kmHasta: 600 },
           impedimento: null,
           figuraEn: [],
+          noSeMuestran: ["parte_diario", "registro_semestral"],
         },
       ],
       revisados: 2,
@@ -180,94 +282,16 @@ describe("la vista previa", () => {
   it("REQ-RED-001: dice en qué documentos presentados o comunicaciones figura cada suceso", async () => {
     const { id } = await alta();
     await alta();
-    // `documentoDePrueba` no lleva sucesos: el que lo lleva se inserta igual que ese, con el id adentro.
-    const emitir = async (
-      tipo: "parte_diario" | "registro_semestral",
-      periodo: string,
-      envio: "vale" | "anulado" | null,
-    ) => {
-      const base = await documentoDePrueba(entorno.db, {
-        empresa: A.empresa,
-        linea: "belgrano",
-        tipo,
-        periodo,
-        emitidoEn: "2027-07-09T08:00:00-03:00",
-      });
-      const nuevo = `inf_${crypto.randomUUID()}`;
-      await sql`insert into sucesos.documentos_a_la_cnrt
-        select (jsonb_populate_record(d, jsonb_build_object('id', ${nuevo}::text, 'version_plantilla', 2,
-          'sucesos', jsonb_build_array(${id}::text)))).* from sucesos.documentos_a_la_cnrt d
-        where d.id = ${base.documento_id}`.execute(entorno.db);
-      if (!envio) return;
-      const envioId = `env_${crypto.randomUUID()}`;
-      await entorno.db
-        .insertInto("sucesos.envios_a_la_cnrt")
-        .values({
-          id: envioId,
-          empresa_id: A.empresa,
-          linea: "belgrano",
-          tipo,
-          periodo,
-          ...base,
-          documento_id: nuevo,
-          enviado_en: "2027-07-09T09:00:00-03:00",
-          registrado_por: "usuario:so",
-          conservar_hasta: "2087-02-28",
-        })
-        .execute();
-      if (envio === "vale") return;
-      await entorno.db
-        .insertInto("sucesos.anulaciones_de_envio_a_la_cnrt")
-        .values({
-          id: `ane_${crypto.randomUUID()}`,
-          envio_id: envioId,
-          validacion_id: null,
-          empresa_id: A.empresa,
-          linea: "belgrano",
-          causa: "rebotado",
-          motivo: "El correo rebotó",
-          anulado_por: "usuario:so",
-          anulado_en: "2027-07-11T09:00:00-03:00",
-          conservar_hasta: "2087-02-28",
-        })
-        .execute();
-    };
-    await emitir("parte_diario", "2027-07-08", "vale");
-    await emitir("parte_diario", "2027-07-09", null);
-    await emitir("registro_semestral", "1", "anulado");
-    for (const [tipo, enviada] of [
-      ["hecho_relevante", "2027-07-08T10:00:00-03:00"],
-      ["aseguradora", null],
-    ] as const) {
-      await sql`insert into sucesos.comunicaciones_del_suceso
-        (id, suceso_id, tipo, destinatario, canal, asunto, texto, huella, enviada_en, conservar_hasta, registrado_por)
-        values (${`com_${crypto.randomUUID()}`}, ${id}, ${tipo}, 'Mesa de entradas', 'nota', 'Aviso', 'Texto',
-          ${"a".repeat(64)}, ${enviada}, '2087-02-28', 'usuario:so')`.execute(entorno.db);
-    }
-    await sql`insert into sucesos.avisos_del_suceso
-      (id, suceso_id, tipo, destino, motivo, norma, obligatorio, destinatario, canal, enviado_en, conservar_hasta, registrado_por)
-      values (${`avi_${crypto.randomUUID()}`}, ${id}, 'derivacion', 'cnrt', 'Accidente', 'SO-PE-001 V.2', true, 'Guardia',
-        'telefono', now(), '2087-02-28', 'usuario:so')`.execute(entorno.db);
-    const vinculo = `vcp_${crypto.randomUUID()}`;
-    await sql`insert into sucesos.vinculos_con_convenio (id, suceso_id, convenio, tren, conservar_hasta, registrado_por)
-      values (${vinculo}, ${id}, 'salta-2025', 'Tren 101', '2087-02-28', 'usuario:so')`.execute(entorno.db);
-    await sql`insert into sucesos.demandas_del_suceso
-      (id, suceso_id, vinculo_id, tipo, referencia, recibida_en, plazo, conservar_hasta, registrado_por, aviso_enviado_en,
-        aviso_medio, aviso_destinatario, copia_nombre, copia_huella, constancia_referencia, constancia_huella,
-        aviso_registrado_por, aviso_registrado_en)
-      values (${`dem_${crypto.randomUUID()}`}, ${id}, ${vinculo}, 'demanda', 'Expte. 1/2027', '2027-07-08T09:00:00-03:00',
-        '2_dias_habiles', '2087-02-28', 'usuario:legales', '2027-07-08T10:00:00-03:00', 'carta_documento', 'Mesa de entradas',
-        'demanda.pdf', ${"a".repeat(64)}, 'CD 1', ${"b".repeat(64)}, 'usuario:legales', now())`.execute(entorno.db);
-    await sql`insert into sucesos.expedientes_del_suceso
-      (id, suceso_id, presentado_en, presentado_por, conservar_hasta, registrado_por)
-      values (${`exp_${crypto.randomUUID()}`}, ${id}, now(), 'usuario:so', '2087-02-28', 'usuario:so')`.execute(
-      entorno.db,
-    );
+    await emitir(id, "parte_diario", "2027-07-08", "vale");
+    await emitir(id, "parte_diario", "2027-07-09", null);
+    await emitir(id, "registro_semestral", "1", "anulado");
+    await presentarYComunicar(id);
     await ok(
       entorno.pedir(A, "POST", `/sucesos/${id}/exportacion`, { autoridad: "Junta de Seguridad", motivo: "Nota 442" }),
     );
     tramos.push(C3);
-    const { sucesos } = await ok(revisar());
+    const { sucesos: deLaLinea } = await ok(revisar(conTodasLasEmpresas(A)));
+    const sucesos = deLaLinea.filter((s: { empresaId: string }) => s.empresaId === A.empresa);
     const figuraEn = Object.fromEntries(sucesos.map((s: { id: string; figuraEn: unknown }) => [s.id, s.figuraEn]));
     expect(Object.values(figuraEn)).toContainEqual([]);
     expect(figuraEn[id]).toEqual([
@@ -276,7 +300,7 @@ describe("la vista previa", () => {
       { documento: "comunicacion", cantidad: 1, enviados: 1 },
       { documento: "expediente_presentado", cantidad: 1, enviados: 1 },
       { documento: "parte_diario", cantidad: 2, enviados: 1 },
-      { documento: "pedido_de_autoridad", cantidad: 1, enviados: 1 },
+      { documento: "pedido_de_autoridad", cantidad: 1, enviados: null },
       { documento: "registro_semestral", cantidad: 1, enviados: 0 },
     ]);
     // Ni el destinatario, ni la autoridad, ni el motivo del pedido.
@@ -289,6 +313,168 @@ describe("la vista previa", () => {
     for (const que of ["comunicaciones", "documentos", "relojes"]) expect(despues[que], que).toEqual(antes[que]);
     expect(sucesos).toHaveLength(2);
   });
+});
+
+describe("lo que no se ve en el resto del módulo", () => {
+  const DOCUMENTOS_A_LA_CNRT = ["parte_diario", "registro_semestral"];
+  const LOS_QUE_VE_QUIEN_LEE_EL_SUCESO = [
+    { documento: "aviso", cantidad: 1, enviados: 1 },
+    { documento: "aviso_de_demanda", cantidad: 1, enviados: 1 },
+    { documento: "comunicacion", cantidad: 1, enviados: 1 },
+    { documento: "expediente_presentado", cantidad: 1, enviados: 1 },
+  ];
+  const subcontratista = (empresa: string) =>
+    como(subcontratistaDe(empresa, []), { ramales: SIN_RESTRICCION }, `u-sub-linea-${empresa}`);
+
+  it.each([
+    ["operador", operadorDe],
+    ["subcontratista", subcontratista],
+    ["concesionario limitado a su empresa", concesionarioDe],
+  ])(
+    "REQ-RED-001: a un %s no le dice si hay partes diarios o registros semestrales con su suceso: la respuesta es la misma con y sin ellos",
+    async (_rol, usuarioDe) => {
+      const usuario = usuarioDe(A.empresa);
+      const { id } = await alta({}, usuario);
+      tramos.push(C3);
+      const sin = await revisar(usuario);
+      expect((await ok(Promise.resolve(sin))).sucesos).toMatchObject([
+        { id, figuraEn: [], noSeMuestran: expect.arrayContaining(DOCUMENTOS_A_LA_CNRT) },
+      ]);
+      await emitir(id, "parte_diario", "2027-07-08", "vale");
+      await emitir(id, "parte_diario", "2027-07-09", null);
+      await emitir(id, "registro_semestral", "1", "anulado");
+      const con = await revisar(usuario);
+      expect(con.statusCode).toBe(200);
+      expect(con.body).toBe(sin.body);
+      // La misma regla que las rutas de esos documentos: un listado vacío.
+      expect(
+        (await ok(entorno.pedir(usuario, "GET", "/sucesos/documentos-a-la-cnrt?linea=belgrano"))).documentos,
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["operador", operadorDe],
+    ["subcontratista", subcontratista],
+    [
+      "concesionario de otra empresa con la línea entera",
+      (e: string) => conTodasLasEmpresas(concesionarioDe(`${e}-otra`)),
+    ],
+  ])(
+    "REQ-RED-001: a un %s no le dice si una autoridad pidió el expediente: la respuesta es la misma antes y después",
+    async (_rol, usuarioDe) => {
+      const usuario = usuarioDe(A.empresa);
+      const { id } = await alta();
+      tramos.push(C3);
+      const delSuceso = async () =>
+        (await ok(revisar(usuario))).sucesos.find((s: { id: string }) => s.id === id) as Record<string, unknown>;
+      const sin = await delSuceso();
+      expect(sin).toMatchObject({ figuraEn: [], noSeMuestran: expect.arrayContaining(["pedido_de_autoridad"]) });
+      const pedido = { autoridad: "Junta de Seguridad", motivo: "Nota 442" };
+      // Es la regla de la exportación: el expediente para la autoridad es del concesionario del suceso (contrato 7.6.4.2).
+      expect((await entorno.pedir(usuario, "POST", `/sucesos/${id}/exportacion`, pedido)).statusCode).toBe(403);
+      await ok(entorno.pedir(A, "POST", `/sucesos/${id}/exportacion`, pedido));
+      expect(await delSuceso()).toEqual(sin);
+      expect((await ok(revisar())).sucesos).toMatchObject([
+        { figuraEn: [{ documento: "pedido_de_autoridad", cantidad: 1, enviados: null }] },
+      ]);
+    },
+  );
+
+  it.each([
+    ["operador", operadorDe],
+    ["subcontratista", subcontratista],
+  ])(
+    "REQ-RED-001: un %s ve las comunicaciones, los avisos, los avisos de demanda y el expediente presentado, como en sus rutas",
+    async (_rol, usuarioDe) => {
+      const usuario = usuarioDe(A.empresa);
+      const { id } = await alta({}, usuario);
+      await presentarYComunicar(id);
+      tramos.push(C3);
+      const leer = async (ruta: string) => ok(entorno.pedir(usuario, "GET", ruta));
+      expect((await leer("/sucesos/comunicaciones")).comunicaciones).toHaveLength(2);
+      expect((await leer("/sucesos/avisos")).avisos).toHaveLength(1);
+      expect((await leer("/sucesos/demandas")).demandas).toHaveLength(1);
+      expect((await leer(`/sucesos/${id}/expediente`)).presentadoEn).not.toBeNull();
+      expect((await ok(revisar(usuario))).sucesos).toMatchObject([
+        {
+          figuraEn: LOS_QUE_VE_QUIEN_LEE_EL_SUCESO,
+          noSeMuestran: ["parte_diario", "pedido_de_autoridad", "registro_semestral"],
+        },
+      ]);
+    },
+  );
+
+  it("REQ-RED-001: una lectura de los datos reservados no se cuenta ni se dice, tampoco a quien los puede leer", async () => {
+    A = concesionarioDe(CONCESIONARIA);
+    const reservados: Usuario = { ...A, id: `${A.id}-res`, roles: ["concesionario", "datos_reservados"] };
+    const { id } = await alta({ km: 40 });
+    tramos.push(C3);
+    const antes = (await ok(revisar(reservados))).sucesos;
+    await ok(
+      entorno.pedir(reservados, "POST", `/sucesos/${id}/datos-reservados/lecturas`, { motivo: "Lo pidió Legales" }),
+    );
+    expect((await ok(revisar(reservados))).sucesos).toEqual(antes);
+  });
+
+  it("REQ-RED-001: de un pedido de autoridad no afirma que se entregó: uno entregado y uno rechazado salen igual, con `enviados` en null", async () => {
+    const [entregado, rechazado] = [await alta(), await alta({ km: 20 })];
+    for (const { id } of [entregado, rechazado]) {
+      await ok(
+        entorno.pedir(A, "POST", `/sucesos/${id}/evidencias`, {
+          archivo: {
+            tipo: "image/png",
+            contenido: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]).toString("base64"),
+          },
+          capturadaEn: "2027-07-08T06:30:00-03:00",
+          origenDeCaptura: "dispositivo",
+          autor: "dispositivo:camara-12",
+        }),
+        201,
+      );
+    }
+    // Alguien cambió la huella registrada saltando los triggers: la evidencia no coincide y no se entrega nada.
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("set session_replication_role = replica");
+      await cliente.query("update sucesos.evidencias_del_suceso set huella = $1 where suceso_id = $2", [
+        "0".repeat(64),
+        rechazado.id,
+      ]);
+    } finally {
+      await cliente.query("reset session_replication_role");
+      cliente.release();
+    }
+    const exportar = (id: string) =>
+      entorno.pedir(A, "POST", `/sucesos/${id}/exportacion`, { autoridad: "Junta de Seguridad", motivo: "Nota 442" });
+    await ok(exportar(entregado.id));
+    const r = await exportar(rechazado.id);
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json()).toMatchObject({ codigo: "evidencia-alterada" });
+    tramos.push(C3);
+    const { sucesos } = await ok(revisar());
+    expect(sucesos).toHaveLength(2);
+    for (const { figuraEn } of sucesos) {
+      expect(figuraEn).toEqual([{ documento: "pedido_de_autoridad", cantidad: 1, enviados: null }]);
+    }
+  });
+});
+
+it("REQ-RED-001: en un mismo pedido no pregunta dos veces por el mismo ramal, km y fecha, ni en la vista previa ni al confirmar", async () => {
+  const sucesos = [await alta(), await alta(), await alta({ km: 20 })];
+  sucesos.push(await alta({ horaSuceso: "2027-07-07T06:00:00-03:00", horaConocimiento: "2027-07-07T06:10:00-03:00" }));
+  tramos.push(C3);
+  const preguntas = () =>
+    entorno.red.consultas
+      .splice(0)
+      .map(({ ramal, km, fecha }) => `${ramal} ${km} ${fecha}`)
+      .sort();
+  const distintas = ["c3 20 2027-07-08", "c3 210.5 2027-07-07", "c3 210.5 2027-07-08"];
+  preguntas();
+  expect((await ok(revisar())).sucesos).toHaveLength(4);
+  expect(preguntas()).toEqual(distintas);
+  expect((await ok(confirmar(sucesos.map((s) => visto(s))))).corregidos).toHaveLength(4);
+  expect(preguntas()).toEqual(distintas);
 });
 
 describe("la confirmación", () => {
@@ -577,4 +763,8 @@ it("REQ-RED-001: el OpenAPI publica las dos operaciones con sus errores", () => 
   expect(Object.keys(ruta?.get?.responses ?? {})).toEqual(["200", "400", "401", "403", "404"]);
   expect(Object.keys(ruta?.post?.responses ?? {})).toEqual(["200", "400", "401", "403", "404", "409", "422"]);
   expect(ruta?.get?.description).toContain("No cambia nada");
+  // Lo que `figuraEn` no afirma o no mira se dice en el contrato.
+  const publicado = JSON.stringify(ruta?.get?.responses);
+  expect(publicado).toContain("no se sabe si se entregó");
+  expect(publicado).toContain("esta vista no lo consulta");
 });

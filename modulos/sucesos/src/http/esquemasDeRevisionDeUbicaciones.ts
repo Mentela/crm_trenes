@@ -77,7 +77,8 @@ export const paginaDeLaRevision = {
             type: "array",
             description:
               "Lo presentado o comunicado que lleva el suceso. La corrección no lo cambia. No incluye el estado de " +
-              "situación ni la exportación completa: el módulo no guarda qué sucesos llevaron",
+              "situación, que puede llevarlo: el dato está en cada informe emitido y esta vista no lo consulta. Tampoco " +
+              "la exportación completa, de la que no se guarda qué sucesos llevó. Los tipos de `noSeMuestran` no están acá",
             items: {
               type: "object",
               properties: {
@@ -85,16 +86,27 @@ export const paginaDeLaRevision = {
                   type: "string",
                   enum: DOCUMENTOS_EN_QUE_FIGURA,
                   description:
-                    "`pedido_de_autoridad`: el expediente que pidió una autoridad, que lleva el dato que se corrige; " +
-                    "también cuenta el que no se entregó porque una evidencia no coincidía con su huella",
+                    "`pedido_de_autoridad`: el expediente que pidió una autoridad, que lleva el dato que se corrige. Cuenta " +
+                    "los pedidos registrados, no las entregas: con una evidencia que no coincidía con su huella no se " +
+                    "entregó nada y el pedido quedó igual",
                 },
                 cantidad: { type: "integer" },
                 enviados: {
-                  type: "integer",
-                  description: "De esos, los que constan enviados. Un parte o un registro emitido puede no estarlo",
+                  type: ["integer", "null"],
+                  description:
+                    "De esos, los que constan enviados. Un parte o un registro emitido puede no estarlo. Null en " +
+                    "`pedido_de_autoridad`: no se sabe si se entregó",
                 },
               },
             },
+          },
+          noSeMuestran: {
+            type: "array",
+            description:
+              "Los tipos que no se muestran por el rol o el alcance del usuario. No dice si hay: el valor es el mismo " +
+              "haya o no documentos. El parte diario y el registro semestral los ve quien tiene todas las empresas y la " +
+              "línea entera; el pedido de una autoridad, el concesionario de la empresa del suceso",
+            items: { type: "string", enum: DOCUMENTOS_EN_QUE_FIGURA },
           },
         },
       },
