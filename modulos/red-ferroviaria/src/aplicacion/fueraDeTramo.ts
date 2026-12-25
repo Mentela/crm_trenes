@@ -12,6 +12,7 @@ import {
   type TipoFueraDeTramo,
 } from "../dominio/fueraDeTramo.ts";
 import type { FechaCivil } from "../dominio/vigencia.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { diasQueCambian, enLaVia } from "./elementosEncima.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
@@ -68,7 +69,7 @@ export async function avisoDeImportacion(
       join red_ferroviaria.importaciones i on i.id = e.importacion_id
       join unnest(${filas.map((f) => f.pagina)}::int[], ${filas.map((f) => f.fila)}::int[]) as a (pagina, fila)
         on a.pagina = e.pagina and a.fila = e.fila
-     where e.linea = ${linea}
+     where e.linea = ${linea} and ${noDadoDeBaja(tipo, sql`e.id`)}
      order by e.pagina, e.fila`.execute(conexion);
   const desde = rows.map((f) => f.desde).sort()[0];
   return desde === undefined ? [] : avisoDeCarga(conexion, tipo, { linea, desde, elementos: rows });

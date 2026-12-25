@@ -10,6 +10,7 @@ import type { Reloj } from "@crm/nucleo";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
+import { bajasYCorreccionesDelUsuario, type FiltroDeBajasYCorrecciones } from "../aplicacion/bajasYCorrecciones.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import {
   type ConsultaDeCalibracion,
@@ -257,6 +258,27 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => importacionDelUsuario(db, usuarioDe(request), request.params.importacionId),
+    );
+
+    app.get<{ Querystring: FiltroDeBajasYCorrecciones }>(
+      "/red/bajas-y-correcciones",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Lo que se dio de baja y lo que se corrigió de la carga de una línea (REQ-RED-004 y REQ-RED-007)",
+          description:
+            "Los tramos, los límites, las estaciones, los pasos a nivel, las obras de arte y los segmentos de capa dados de " +
+            "baja por mal cargados, y las filas corregidas del listado de ramales con lo que decían, de lo último a lo " +
+            "primero y paginado con cursor. Para verlo antes de confirmar el Acta de TdP, que congela la red (contrato " +
+            "5.4.2). El motivo y quién lo pidió salen solo si quien lee es del concesionario. Solo los ramales que el " +
+            "usuario ve.",
+          tags: TAGS_DE_LA_CARGA,
+          querystring: esquemas.filtroDeBajasYCorrecciones,
+          response: { 200: esquemas.paginaDeBajasYCorrecciones, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) =>
+        bajasYCorreccionesDelUsuario(db, usuarioDe(request), deEscritura.empresaConcesionaria, request.query),
     );
 
     app.get<{ Querystring: ConsultaParaRelevar }>(

@@ -25,6 +25,7 @@ import { limiteSuperado } from "../dominio/limites.ts";
 import type { ExtensionDeTramo } from "../dominio/tramos.ts";
 import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha } from "./capas.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { leerInventario } from "./inventarioDeInicio.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { obrasDeArteALaFecha } from "./obrasDeArte.ts";
@@ -65,21 +66,21 @@ export async function diasQueCambian(
       union
       select vigente_desde from red_ferroviaria.segmentos_de_capa where ramal = ${ramal} and reemplazada_por is null
       union
-      select vigente_desde from red.km_de_estaciones where ramal = ${ramal}
+      select k.vigente_desde from red.km_de_estaciones k where k.ramal = ${ramal} and ${noDadoDeBaja("estacion", sql`k.estacion`)}
       union
       select min(a.vigente_desde) from red_ferroviaria.atributos_de_pasos_a_nivel a
         join red_ferroviaria.pasos_a_nivel p on p.id = a.paso_a_nivel_id
-       where p.ramal = ${ramal} group by p.id
+       where p.ramal = ${ramal} and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)} group by p.id
       union
       select c.vigente_desde from red_ferroviaria.correcciones_de_pasos_a_nivel c
         join red_ferroviaria.pasos_a_nivel p on p.id = c.paso_a_nivel_id
-       where p.ramal = ${ramal} and c.campo = 'km'
+       where p.ramal = ${ramal} and c.campo = 'km' and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}
       union
-      select vigente_desde from red_ferroviaria.obras_de_arte where ramal = ${ramal}
+      select o.vigente_desde from red_ferroviaria.obras_de_arte o where o.ramal = ${ramal} and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
       union
       select c.vigente_desde from red_ferroviaria.correcciones_de_obras_de_arte c
         join red_ferroviaria.obras_de_arte o on o.id = c.obra_de_arte_id
-       where o.ramal = ${ramal} and c.campo = 'km'
+       where o.ramal = ${ramal} and c.campo = 'km' and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
     ) dias
      where dia > ${vigenteDesde}::date
      order by dia`.execute(trx);

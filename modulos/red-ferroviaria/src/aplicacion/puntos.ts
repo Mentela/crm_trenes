@@ -18,6 +18,7 @@ import {
   type PuntoDeLaRed,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import { nombreDeEstacionDadaDeBaja } from "../dominio/bajaDeElementos.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import { limiteSuperado } from "../dominio/limites.ts";
 import {
@@ -28,6 +29,7 @@ import {
   validarPunto,
 } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
+import { estaDadoDeBaja, noDadoDeBaja } from "./dadosDeBaja.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { estacionConNombreAnterior } from "./nombresAnteriores.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -46,7 +48,8 @@ export const fechaInvalida = () =>
 /**
  * Registra una estación, apeadero, puerto o patio (REQ-RED-012). Rechaza un punto inválido (`punto-invalido`, 422), un
  * ramal que no está en la red (404), otra estación con el mismo nombre en el ramal (409, de `plataforma/red`) y la que
- * ya está cargada en ese km con el nombre corregido (409): repetir la carga con el nombre viejo no la duplica.
+ * ya está cargada en ese km con el nombre corregido (409): repetir la carga con el nombre viejo no la duplica. Tampoco vuelve
+ * una que se dio de baja por mal cargada (409, T1-514).
  */
 export async function registrarPunto<E>(
   db: Kysely<E> | Transaction<E>,
@@ -63,6 +66,13 @@ export async function registrarPunto<E>(
         `${punto.nombre} ya está cargada en el km ${punto.km} del ramal ${punto.ramal}: es la estación ${corregida.id}, ` +
           `que ahora se llama ${corregida.nombre} por una corrección`,
       );
+    }
+    // El nombre de una dada de baja por mal cargada sigue ocupado (`red.estaciones` es única por ramal y nombre; T1-514).
+    const { rows: conEseNombre } = await sql<{ id: string }>`
+      select id::text as id from red.estaciones where ramal = ${punto.ramal} and nombre = ${punto.nombre}`.execute(trx);
+    const [mismoNombre] = conEseNombre;
+    if (mismoNombre && (await estaDadoDeBaja(trx, "estacion", mismoNombre.id))) {
+      throw nombreDeEstacionDadaDeBaja(punto.nombre, punto.ramal, mismoNombre.id);
     }
     // ADR 0009 §1: la estación como punto es de plataforma/red; acá van solo sus atributos con su id.
     const { id: estacionId } = await registrarEstacion(trx, {
@@ -132,7 +142,7 @@ type FilaDePunto = {
 /**
  * Las estaciones de `red.estaciones` con el km que regía en `fecha`, sus atributos y su posición del anexo 2, que
  * cumplen `donde` (alias `k` del km, `p` de los atributos), por ramal y km. Con `soloConAtributos`, solo las que tienen
- * tipo en el módulo.
+ * tipo en el módulo. Nunca una que se dio de baja por mal cargada (T1-514).
  */
 export async function leerPuntos(
   conexion: Conexion,
@@ -150,7 +160,8 @@ export async function leerPuntos(
       join red.estaciones e on e.id = k.estacion
       ${union} red_ferroviaria.puntos_de_la_red p on p.estacion_id = e.id
       left join red_ferroviaria.coordenadas_de_puntos c on c.estacion_id = e.id
-     where daterange(k.vigente_desde, k.vigente_hasta) @> ${fecha}::date and ${donde}
+     where daterange(k.vigente_desde, k.vigente_hasta) @> ${fecha}::date and ${noDadoDeBaja("estacion", sql`e.id`)}
+       and ${donde}
      order by k.ramal, k.km, e.id`.execute(conexion);
   return rows;
 }

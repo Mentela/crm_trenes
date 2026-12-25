@@ -25,8 +25,10 @@ import {
   type InformeDelAnexo2,
   nombreComparable,
 } from "../dominio/anexo2.ts";
+import { filaDadaDeBaja } from "../dominio/bajaDeElementos.ts";
 import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { canonico } from "./anexoIII.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { nombresAnterioresDeEstaciones } from "./nombresAnteriores.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -76,6 +78,8 @@ export async function importarCoordenadasDelAnexo2<E>(
     const ramales = [...new Set(analizado.filas.map((f) => f.ramal))].sort();
     const lineaDeRamal = new Map<string, string>();
     const estacionesDelRamal = new Map<string, { id: string; nombre: string }[]>();
+    // Las que se dieron de baja por mal cargadas no reciben posición; están para decirlo en el informe (T1-514).
+    const dadasDeBaja = new Map<string, { id: string; nombre: string }[]>();
     if (ramales.length > 0) {
       for (const r of await trx
         .selectFrom("red.ramales")
@@ -86,10 +90,16 @@ export async function importarCoordenadasDelAnexo2<E>(
       }
       for (const e of await trx
         .selectFrom("red.estaciones")
-        .select([sql<string>`id::text`.as("id"), "ramal", "nombre"])
+        .select([
+          sql<string>`id::text`.as("id"),
+          "ramal",
+          "nombre",
+          noDadoDeBaja("estacion", sql`red.estaciones.id`).as("vale"),
+        ])
         .where("ramal", "in", ramales)
         .execute()) {
-        estacionesDelRamal.set(e.ramal, [...(estacionesDelRamal.get(e.ramal) ?? []), e]);
+        const deLas = e.vale ? estacionesDelRamal : dadasDeBaja;
+        deLas.set(e.ramal, [...(deLas.get(e.ramal) ?? []), e]);
       }
     }
     const anteriores = await nombresAnterioresDeEstaciones(trx, ramales);
@@ -119,6 +129,10 @@ export async function importarCoordenadasDelAnexo2<E>(
         continue;
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (cargada?.dado_de_baja) {
+        rechazar(f, "dado-de-baja", filaDadaDeBaja("La estación", cargada.estacion_id));
+        continue;
+      }
       if (cargada) {
         traidas.add(cargada.estacion_id);
         if (cargada.datos !== canonico(datosDeLaFila(f))) {
@@ -144,6 +158,11 @@ export async function importarCoordenadasDelAnexo2<E>(
         conEseNombre.length > 0
           ? conEseNombre
           : delRamal.filter((e) => anteriores.get(e.id)?.some((n) => nombreComparable(n) === buscado));
+      const deBaja = (dadasDeBaja.get(f.ramal) ?? []).find((e) => nombreComparable(e.nombre) === buscado);
+      if (candidatas.length === 0 && deBaja) {
+        rechazar(f, "dado-de-baja", filaDadaDeBaja("La estación", deBaja.id));
+        continue;
+      }
       if (candidatas.length !== 1) {
         rechazar(
           f,
@@ -243,7 +262,12 @@ export async function importarCoordenadasDelAnexo2<E>(
   });
 }
 
-type FilaCargada = { importacion_id: string; estacion_id: string; nombre_anterior: string | null };
+type FilaCargada = {
+  importacion_id: string;
+  estacion_id: string;
+  nombre_anterior: string | null;
+  dado_de_baja: boolean;
+};
 
 /** Las filas ya cargadas de la línea, con lo que observó su importación si las reconoció por un nombre anterior. */
 async function filasYaCargadas(
@@ -255,7 +279,8 @@ async function filasYaCargadas(
            (select e->>'detalle' from jsonb_array_elements(i.informe->'entradas') e
              where e->>'motivo' = 'nombre-anterior'
                and e->'pagina' = to_jsonb(c.pagina) and e->'fila' = to_jsonb(c.fila)
-             limit 1) as nombre_anterior
+             limit 1) as nombre_anterior,
+           not ${noDadoDeBaja("estacion", sql`c.estacion_id`)} as dado_de_baja
       from red_ferroviaria.coordenadas_de_puntos c
       join red_ferroviaria.importaciones i on i.id = c.importacion_id
      where c.linea = ${linea}`.execute(trx);

@@ -26,6 +26,7 @@ import {
   type SuperestructuraSinDatoPorLinea,
   superestructuraSinDatoPorLinea,
 } from "../dominio/activosLineales.ts";
+import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { kmFueraDelRamal, seSuperponenSegmentos } from "../dominio/capas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
@@ -37,6 +38,7 @@ import {
   leerSegmentos,
   segmentosDeCapaALaFecha,
 } from "./capas.ts";
+import { filasConSegmentosDadosDeBaja } from "./dadosDeBaja.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { tramosPorRamal } from "./redALaFecha.ts";
 import { tramosOperativosALaFecha } from "./redOperativa.ts";
@@ -104,6 +106,7 @@ export async function importarActivosLineales<E>(
     // Los ramales de la línea se bloquean en orden (sin abrazo mortal con un alta de segmento en paralelo).
     for (const ramal of ramales) if (lineaDeRamal.get(ramal) === linea) await bloquearCapasDelRamal(trx, ramal);
     const yaCargadas = await filasYaCargadas(trx, linea);
+    const dadasDeBaja = await filasConSegmentosDadosDeBaja(trx, "activos_lineales", linea);
 
     const posteriores: RechazoPosterior[] = [];
     const rechazar = (f: FilaDeActivoLineal, motivo: RechazoPosterior["motivo"], detalle: string) =>
@@ -122,6 +125,12 @@ export async function importarActivosLineales<E>(
         continue;
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      // Cada fila de este listado da un solo segmento, que no se parte: si se dio de baja, sale entera.
+      const deBaja = dadasDeBaja.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (deBaja?.todos) {
+        rechazar(f, "dado-de-baja", segmentosDadosDeBaja(deBaja.segmentos, true));
+        continue;
+      }
       if (cargada) {
         if (cargada.datos !== canonico(datosDeLaFila(f))) {
           rechazar(

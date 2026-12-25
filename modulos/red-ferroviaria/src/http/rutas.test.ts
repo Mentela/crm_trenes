@@ -603,6 +603,7 @@ describe("OpenAPI", () => {
       "/red/actas-de-tdp",
       "/red/actas-de-tdp/{actaId}",
       "/red/actas-de-tdp/{actaId}/pdf",
+      "/red/bajas-y-correcciones",
       "/red/capa",
       "/red/ficha",
       "/red/importaciones",

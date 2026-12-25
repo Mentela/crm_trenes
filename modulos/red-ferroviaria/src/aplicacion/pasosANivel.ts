@@ -33,6 +33,7 @@ import {
   type VersionDeAtributosDePaso,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import { filaDadaDeBaja } from "../dominio/bajaDeElementos.ts";
 import type { CampoSinDato } from "../dominio/capas.ts";
 import {
   CAMPOS_CORREGIBLES_DE_PASO,
@@ -70,6 +71,7 @@ import {
 } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
 import { insertarCambio } from "./capas.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
@@ -179,6 +181,10 @@ export async function importarPasosANivel<E>(
         continue;
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (cargada?.dado_de_baja) {
+        rechazar("dado-de-baja", filaDadaDeBaja("El paso a nivel", cargada.id));
+        continue;
+      }
       if (cargada && cargada.datos !== canonico(datosDeLaFila(f))) {
         rechazar(
           "fila-ya-cargada-con-otros-datos",
@@ -314,15 +320,16 @@ export async function cambiarAtributosDePasoANivel<E>(
   const atributos = validarCambioDeAtributos(entrada);
   const cambio = validarCambio(entrada, { autor: contexto.actor, hoy });
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
-    const paso = (
-      await sql<{ linea: string; ramal: string }>`
-        select linea, ramal from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx)
-    ).rows[0];
-    if (!paso) throw noEncontrado("Paso a nivel", pasoANivelId);
-    // Dos cambios del mismo PaN se ordenan: el segundo lee la versión que dejó el primero.
+    // Dos cambios del mismo PaN se ordenan: el segundo lee la versión que dejó el primero, o su baja por mal cargado.
     await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso(pasoANivelId)}`}, 0))`.execute(
       trx,
     );
+    const paso = (
+      await sql<{ linea: string; ramal: string }>`
+        select p.linea, p.ramal from red_ferroviaria.pasos_a_nivel p
+         where p.id = ${pasoANivelId}::bigint and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}`.execute(trx)
+    ).rows[0];
+    if (!paso) throw noEncontrado("Paso a nivel", pasoANivelId);
     const vigente = (await versionesDelPasoANivel(trx, { pasoANivelId })).find((v) => v.vigenteHasta === null);
     if (!vigente) {
       throw cambioInvalido([
@@ -438,6 +445,7 @@ export async function versionesDelPasoANivel(
       from red_ferroviaria.atributos_de_pasos_a_nivel a
       join red_ferroviaria.cambios c on c.id = a.cambio_id
      where a.paso_a_nivel_id = ${consulta.pasoANivelId}::bigint
+       and ${noDadoDeBaja("paso-a-nivel", sql`a.paso_a_nivel_id`)}
      order by a.vigente_desde, a.id`.execute(conexion);
   return rows.map(aVersion);
 }
@@ -453,9 +461,13 @@ export const SIN_FECHA = sql`'infinity'`;
  * Los PaN que cumplen `cuales` (alias `b`, la fila como se cargó), con el km y los datos del anexo que regían en
  * `fecha` (REQ-RED-033; T1-419). Es la única forma de leerlos: la fila cargada no tiene las correcciones. Por campo vale
  * la corrección con el inicio más cercano a la fecha y, con el mismo inicio, la última registrada
- * (`0021-correcciones-de-pasos-a-nivel.sql`).
+ * (`0021-correcciones-de-pasos-a-nivel.sql`). El que se dio de baja por mal cargado no está, salvo que se pida (T1-514).
  */
-export const pasosConSusDatos = (fecha: RawBuilder<unknown>, cuales: RawBuilder<boolean>) => sql`(
+export const pasosConSusDatos = (
+  fecha: RawBuilder<unknown>,
+  cuales: RawBuilder<boolean>,
+  { conDadosDeBaja = false }: { conDadosDeBaja?: boolean } = {},
+) => sql`(
   select b.id, b.linea, b.ramal, coalesce(d.km, b.km) as km, coalesce(d.denominacion, b.denominacion) as denominacion,
          coalesce(d.provincia, b.provincia) as provincia, coalesce(d.tipo, b.tipo) as tipo,
          coalesce(d.caracter, b.caracter) as caracter, b.sin_dato, b.archivo, b.pagina, b.fila, b.vigente_hasta
@@ -473,7 +485,7 @@ export const pasosConSusDatos = (fecha: RawBuilder<unknown>, cuales: RawBuilder<
            order by c.campo, c.vigente_desde desc, c.id desc
         ) v
     ) d
-   where ${cuales}
+   where ${conDadosDeBaja ? sql`true` : noDadoDeBaja("paso-a-nivel", sql`b.id`)} and ${cuales}
 )`;
 
 /** El día desde el que rige un PaN: el de la primera versión de sus atributos. */
@@ -482,9 +494,8 @@ const INICIO_DEL_PASO = sql`
 
 export async function inicioDelPaso(conexion: Conexion, pasoANivelId: string): Promise<FechaCivil> {
   const { rows } = await sql<{ desde: FechaCivil }>`
-    select ${INICIO_DEL_PASO} as desde from red_ferroviaria.pasos_a_nivel p where p.id = ${pasoANivelId}::bigint`.execute(
-    conexion,
-  );
+    select ${INICIO_DEL_PASO} as desde from red_ferroviaria.pasos_a_nivel p
+     where p.id = ${pasoANivelId}::bigint and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}`.execute(conexion);
   if (!rows[0]) throw noEncontrado("Paso a nivel", pasoANivelId);
   return rows[0].desde;
 }
@@ -500,7 +511,7 @@ export async function datosDelPasoEnElTiempo(
   const { rows } = await sql<Record<CampoCorregibleDePaso, string | null> & { desde: FechaCivil }>`
     select p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter, ${INICIO_DEL_PASO} as desde
       from red_ferroviaria.pasos_a_nivel p
-     where p.id = ${pasoANivelId}::bigint`.execute(trx);
+     where p.id = ${pasoANivelId}::bigint and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}`.execute(trx);
   const cargado = rows[0];
   if (!cargado) throw noEncontrado("Paso a nivel", pasoANivelId);
   const { rows: registradas } = await sql<CorreccionRegistrada>`
@@ -734,7 +745,8 @@ function enSuLugar<T>(lugar: number, validar: () => T): T {
  * Un PaN por su id (la usa el puerto `ConsultasDeRed` para que SUC valide el cruce antes de publicar el cierre): su
  * línea, ramal y el km que regía en `fecha`, y si rige ese día, o `null` si no existe (también si el id no tiene forma de
  * id). Rige si una versión de sus atributos cubre la fecha y no tiene su baja para entonces (REQ-RED-033; contrato 24.3.3: el PaN dado
- * de baja se conserva, así que sigue existiendo con `vigente: false`). Rechaza una fecha inválida (`ubicacion-invalida`,
+ * de baja se conserva, así que sigue existiendo con `vigente: false`); el que se dio de baja por mal cargado, ningún día
+ * (T1-514). Rechaza una fecha inválida (`ubicacion-invalida`,
  * 400).
  */
 export async function pasoANivelPorId(
@@ -745,36 +757,36 @@ export async function pasoANivelPorId(
   if (typeof consulta.id !== "string" || !RE_ID.test(consulta.id)) return null;
   const { rows } = await sql<{ id: string; linea: string; ramal: string; km: string; vigente: boolean }>`
     select p.id::text as id, p.linea, p.ramal, p.km::text as km,
-           (p.vigente_hasta is null or ${consulta.fecha}::date < p.vigente_hasta) and exists (
+           (p.vigente_hasta is null or ${consulta.fecha}::date < p.vigente_hasta)
+             and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)} and exists (
              select 1 from red_ferroviaria.atributos_de_pasos_a_nivel a
               where a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${consulta.fecha}::date
            ) as vigente
-      from ${pasosConSusDatos(sql`${consulta.fecha}`, sql<boolean>`b.id = ${consulta.id}::bigint`)} p`.execute(
-    conexion,
-  );
+      from ${pasosConSusDatos(sql`${consulta.fecha}`, sql<boolean>`b.id = ${consulta.id}::bigint`, {
+        conDadosDeBaja: true,
+      })} p`.execute(conexion);
   const fila = rows[0];
   if (!fila) return null;
   return { id: fila.id, linea: fila.linea, ramal: fila.ramal, km: Number(fila.km), vigente: fila.vigente };
 }
 
-async function filasYaCargadas(
-  trx: Transaction<Tablas>,
-  linea: string,
-): Promise<Map<string, { datos: string; importacion_id: string }>> {
-  const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
-    select pagina, fila, datos, importacion_id::text as importacion_id
-      from red_ferroviaria.pasos_a_nivel
-     where linea = ${linea}`.execute(trx);
-  return new Map(
-    rows.map((f) => [`${f.pagina}/${f.fila}`, { datos: canonico(f.datos), importacion_id: f.importacion_id }]),
-  );
+type FilaCargada = { id: string; datos: string; importacion_id: string; dado_de_baja: boolean };
+
+async function filasYaCargadas(trx: Transaction<Tablas>, linea: string): Promise<Map<string, FilaCargada>> {
+  const { rows } = await sql<Omit<FilaCargada, "datos"> & { pagina: number; fila: number; datos: unknown }>`
+    select p.id::text as id, p.pagina, p.fila, p.datos, p.importacion_id::text as importacion_id,
+           not ${noDadoDeBaja("paso-a-nivel", sql`p.id`)} as dado_de_baja
+      from red_ferroviaria.pasos_a_nivel p
+     where p.linea = ${linea}`.execute(trx);
+  return new Map(rows.map((f) => [`${f.pagina}/${f.fila}`, { ...f, datos: canonico(f.datos) }]));
 }
 
 /**
  * Los PaN ya cargados de esos ramales, por su clave (ramal, km y denominación), con la fila de la que salen: como los
  * imprimió el anexo y, si se completaron o corrigieron, con cada km y cada denominación que tuvieron, en todas las
  * combinaciones. Así ningún listado, con lo viejo, lo nuevo o una mezcla, carga el mismo paso dos veces: un duplicado
- * quedaría en el inventario congelado (REQ-RED-004; T1-419).
+ * quedaría en el inventario congelado (REQ-RED-004; T1-419). El que se dio de baja por mal cargado no cuenta: otra fila puede
+ * traer el correcto (T1-514).
  */
 async function pasosCargados(
   trx: Transaction<Tablas>,
@@ -804,7 +816,7 @@ async function pasosCargados(
       from red_ferroviaria.pasos_a_nivel p
       left join red_ferroviaria.datos_fijos_completados_de_pasos d
         on d.paso_a_nivel_id = p.id and d.campo = 'denominacion'
-     where p.ramal in (${sql.join(ramales)})
+     where p.ramal in (${sql.join(ramales)}) and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}
      order by p.id`.execute(trx);
   const porClave = new Map<string, { pagina: number; fila: number; importacion_id: string }>();
   const agregar = (f: (typeof rows)[number], km: string, denominacion: string) => {

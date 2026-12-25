@@ -4,6 +4,7 @@
 import { sql } from "@crm/db";
 import type { Conexion } from "../contratos.ts";
 import { nombreComparable } from "../dominio/anexo2.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 
 /** Los nombres anteriores de cada estación corregida de esos ramales, por el id de la estación. */
 export async function nombresAnterioresDeEstaciones(
@@ -16,7 +17,7 @@ export async function nombresAnterioresDeEstaciones(
     select c.elemento_id as id, c.anterior
       from red_ferroviaria.correcciones_de_nombres c
       join red.estaciones e on e.id::text = c.elemento_id
-     where c.de = 'estacion' and e.ramal in (${sql.join([...ramales])})
+     where c.de = 'estacion' and e.ramal in (${sql.join([...ramales])}) and ${noDadoDeBaja("estacion", sql`e.id`)}
      order by c.id`.execute(conexion);
   for (const { id, anterior } of rows) anteriores.set(id, [...(anteriores.get(id) ?? []), anterior]);
   return anteriores;
@@ -34,7 +35,7 @@ export async function estacionConNombreAnterior(
     select e.id::text as id, e.nombre, c.anterior
       from red_ferroviaria.correcciones_de_nombres c
       join red.estaciones e on e.id::text = c.elemento_id
-     where c.de = 'estacion' and e.ramal = ${punto.ramal}
+     where c.de = 'estacion' and e.ramal = ${punto.ramal} and ${noDadoDeBaja("estacion", sql`e.id`)}
        and exists (select 1 from red.km_de_estaciones k
                     where k.estacion = e.id and k.km = ${punto.km.toFixed(3)}::numeric)
      order by c.id`.execute(conexion);

@@ -6,6 +6,12 @@ import type { Usuario } from "@crm/identidad";
 import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyInstance } from "fastify";
+import {
+  darDeBajaEstacion,
+  darDeBajaObraDeArte,
+  darDeBajaPasoMalCargado,
+  darDeBajaSegmentoDeCapa,
+} from "../aplicacion/bajaDeElementos.ts";
 import { darDeBajaLimite } from "../aplicacion/bajaDeLimite.ts";
 import {
   cargarClaseRecibida,
@@ -151,6 +157,56 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     respuesta: esquemas.tramoDadoDeBaja,
     ejecutar: darDeBajaTramo,
   });
+  for (const { url, que, ayuda, body, ejecutar } of [
+    {
+      ...{ url: "bajas-de-estaciones", que: "una estación mal cargada (REQ-RED-007)", body: esquemas.bajaDeEstacion },
+      ayuda: "Su nombre sigue ocupado en el ramal: no se puede cargar otra que se llame igual (409).",
+      ejecutar: darDeBajaEstacion as Ruta<never>["ejecutar"],
+    },
+    {
+      ...{
+        url: "bajas-de-pasos-a-nivel",
+        que: "un paso a nivel mal cargado (REQ-RED-004)",
+        body: esquemas.bajaDePasoANivel,
+      },
+      ayuda:
+        "No es la baja de un paso que existió y se cerró, que va por acto y sigue contando para los días de antes.",
+      ejecutar: darDeBajaPasoMalCargado as Ruta<never>["ejecutar"],
+    },
+    {
+      ...{
+        url: "bajas-de-obras-de-arte",
+        que: "una obra de arte mal cargada (REQ-RED-004)",
+        body: esquemas.bajaDeObraDeArte,
+      },
+      ayuda: "",
+      ejecutar: darDeBajaObraDeArte as Ruta<never>["ejecutar"],
+    },
+    {
+      url: "bajas-de-segmentos-de-capa",
+      que: "un segmento mal cargado de una capa de la vía (REQ-RED-004)",
+      body: esquemas.bajaDeSegmentoDeCapa,
+      ayuda:
+        "Vale para las seis capas, también la intervención y el régimen. Sale el segmento entero, con todas sus versiones. " +
+        "Si tiene la Clase de Vía exigida lleva el acto de la AC y su fecha (422 si faltan; contrato 9.6.7), y cargar después " +
+        "en esos km otra clase exigida, o más velocidad o carga por eje, también pide el acto.",
+      ejecutar: darDeBajaSegmentoDeCapa as Ruta<never>["ejecutar"],
+    },
+  ]) {
+    cargar({
+      url: `/red/carga-inicial/${url}`,
+      summary: `Da de baja ${que}`,
+      description:
+        "Con motivo (422 si falta), para lo que se cargó por error o está en km que no son de la concesión. No se borra: deja " +
+        "de contar a toda fecha, también anterior, y repetir la importación no lo trae de vuelta; el informe lo dice con " +
+        "`dado-de-baja`. No hay una ruta que lo deshaga. Si tiene un acto del Concedente o de él dependen otros registros " +
+        "responde 409 `elemento-con-dependencias` con lo que lo impide en `errores`. Primero sale el elemento y después el " +
+        `tramo que lo sostiene (\`bajas-de-tramos\`). ${ayuda} ${CORTE_CON_ACTA_PENDIENTE}`,
+      body,
+      respuesta: esquemas.elementoDadoDeBaja,
+      ejecutar,
+    });
+  }
   cargar({
     url: "/red/carga-inicial/incorporaciones-de-filas",
     summary: "Incorpora una fila del listado que quedó sin tramo, también en lugar de otra (REQ-RED-002 y REQ-RED-007)",

@@ -82,6 +82,7 @@ export const TEXTO_DE_MOTIVO: Record<MotivoDeCarga, string> = {
   "nombre-anterior": "Estación reconocida por un nombre anterior",
   "fila-corregida": "Fila corregida después de cargarla",
   "fila-sin-tramo": "Cargada sin tramo en la concesión",
+  "dado-de-baja": "Dado de baja por mal cargado",
 };
 
 export const textoDeMotivo = (motivo: string) => TEXTO_DE_MOTIVO[motivo as MotivoDeCarga] ?? motivo;

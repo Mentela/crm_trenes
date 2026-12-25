@@ -51,6 +51,7 @@ import {
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { inicioDelPaso, pasosANivelALaFecha, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -188,7 +189,7 @@ async function condicionesRegistradas(conexion: Conexion, ids: readonly string[]
       from ${CONDICIONES_REGISTRADAS} v
       join red_ferroviaria.cambios c on c.id = v.cambio_id
       join red_ferroviaria.pasos_a_nivel p on p.id = v.paso_a_nivel_id
-     where v.paso_a_nivel_id = any(${ids}::bigint[])
+     where v.paso_a_nivel_id = any(${ids}::bigint[]) and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}
      order by v.cambio_id`.execute(conexion);
   for (const f of rows) {
     const delPaso = porPaso.get(f.paso_a_nivel_id);
@@ -536,8 +537,8 @@ export async function historiaLegalDelPasoANivel(
   const pasoANivelId = idDePaso(consulta);
   const fila = (
     await sql<{ vigente_hasta: string | null }>`
-      select vigente_hasta::text as vigente_hasta from red_ferroviaria.pasos_a_nivel
-       where id = ${pasoANivelId}::bigint`.execute(conexion)
+      select p.vigente_hasta::text as vigente_hasta from red_ferroviaria.pasos_a_nivel p
+       where p.id = ${pasoANivelId}::bigint and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}`.execute(conexion)
   ).rows[0];
   if (!fila) throw noEncontrado("Paso a nivel", pasoANivelId);
   const baja = (

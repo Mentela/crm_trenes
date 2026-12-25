@@ -82,7 +82,7 @@ export type FilaIncorporada = Omit<DatosFilaDelListadoIncorporada, "enLugarDe"> 
 export type FilaCorregida = DatosFilaDelListadoCorregida & { motivo: string; limite: LimiteDeLaConcesion | null };
 
 /** El acta de la línea no puede estar registrada y sin confirmar. Se llama con el candado del acta, que toma `cargar`. */
-async function exigirSinActaPendiente(trx: Trx, linea: string): Promise<void> {
+export async function exigirSinActaPendiente(trx: Trx, linea: string): Promise<void> {
   const { rows } = await sql`
     select 1 from red_ferroviaria.actas_de_tdp where linea = ${linea} and estado = 'pendiente'`.execute(trx);
   if (rows.length > 0) throw actaPendienteQueFrena(linea);

@@ -30,6 +30,7 @@ import {
   validarActivo,
 } from "../dominio/activos.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
+import { candadoDelElemento, noDadoDeBaja } from "./dadosDeBaja.ts";
 import { fechaInvalida } from "./puntos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
@@ -57,9 +58,15 @@ async function ramalDelVinculo(trx: Conexion, vinculo: Vinculo): Promise<string 
   const id = sql`${vinculo.id}::bigint`;
   const consulta = {
     activo: sql<{ ramal: string }>`select ramal from red_ferroviaria.activos where id = ${id}`,
-    "paso-a-nivel": sql<{ ramal: string }>`select ramal from red_ferroviaria.pasos_a_nivel where id = ${id}`,
-    "obra-de-arte": sql<{ ramal: string }>`select ramal from red_ferroviaria.obras_de_arte where id = ${id}`,
-    punto: sql<{ ramal: string }>`select ramal from red_ferroviaria.puntos_de_la_red where estacion_id = ${id}`,
+    "paso-a-nivel": sql<{
+      ramal: string;
+    }>`select ramal from red_ferroviaria.pasos_a_nivel where id = ${id} and ${noDadoDeBaja("paso-a-nivel", id)}`,
+    "obra-de-arte": sql<{
+      ramal: string;
+    }>`select ramal from red_ferroviaria.obras_de_arte where id = ${id} and ${noDadoDeBaja("obra-de-arte", id)}`,
+    punto: sql<{
+      ramal: string;
+    }>`select ramal from red_ferroviaria.puntos_de_la_red where estacion_id = ${id} and ${noDadoDeBaja("estacion", id)}`,
   }[vinculo.tipo];
   return (await consulta.execute(trx)).rows[0]?.ramal;
 }
@@ -80,6 +87,9 @@ export async function registrarActivo<E>(
     const ramal = await trx.selectFrom("red.ramales").select("linea").where("id", "=", activo.ramal).executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", activo.ramal);
     if (activo.vinculo) {
+      // Ordenado con la baja por mal cargado de lo que vincula (T1-514).
+      const { tipo, id } = activo.vinculo;
+      if (tipo !== "activo") await candadoDelElemento(tipo === "punto" ? "estacion" : tipo, id).execute(trx);
       const ramalVinculado = await ramalDelVinculo(trx, activo.vinculo);
       const nombre = NOMBRE_DEL_VINCULO[activo.vinculo.tipo];
       if (ramalVinculado === undefined) throw vinculoInvalido(`${nombre} ${activo.vinculo.id} no existe`);
@@ -197,12 +207,13 @@ export async function tableroDeLaCarga(
      group by clase
     union all
     select 'obra-de-arte', count(*)::int
-      from red_ferroviaria.obras_de_arte
-     where vigente_desde <= ${fecha}::date and ${deLaLinea}
+      from red_ferroviaria.obras_de_arte o
+     where vigente_desde <= ${fecha}::date and ${deLaLinea} and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
     union all
     select 'paso-a-nivel', count(*)::int
       from red_ferroviaria.pasos_a_nivel p
      where ${deLaLinea} and (p.vigente_hasta is null or p.vigente_hasta > ${fecha}::date)
+       and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}
        and exists (select 1 from red_ferroviaria.atributos_de_pasos_a_nivel a
                     where a.paso_a_nivel_id = p.id and daterange(a.vigente_desde, a.vigente_hasta) @> ${fecha}::date)`.execute(
     conexion,

@@ -2,6 +2,7 @@
 // `../aplicacion/`, en la transacción del caso de uso que audita y publica. Las fechas (`date`) se leen como texto con
 // `::text` y los km (`numeric`) llegan como texto: se pasan a número al salir.
 import type { ColumnType, Generated, GeneratedAlways } from "kysely";
+import type { TipoDeElementoDadoDeBaja } from "../contratos.ts";
 import type { EstadoDelActa } from "../dominio/actaDeTdP.ts";
 
 /** `numeric(9, 3)`: pg lo devuelve como texto. */
@@ -499,6 +500,21 @@ export type TablasDeRedFerroviaria = {
     vinculo_id: ColumnType<string | null, string | null, never>;
     vigente_desde: Fecha;
     actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Estaciones, PaN, OdA y segmentos de capa mal cargados: no cuentan a ninguna fecha (T1-514). Solo se agregan. */
+  "red_ferroviaria.bajas_de_elementos": {
+    id: GeneratedAlways<string>;
+    tipo: ColumnType<TipoDeElementoDadoDeBaja, TipoDeElementoDadoDeBaja, never>;
+    elemento_id: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    capa: ColumnType<string | null, string | null, never>;
+    pagina: ColumnType<number | null, number | null, never>;
+    fila: ColumnType<number | null, number | null, never>;
+    cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Baja de un PaN por el cierre de un cruce irregular que informó sucesos (REQ-RED-014). Solo se agregan. */

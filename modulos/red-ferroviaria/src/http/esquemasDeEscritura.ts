@@ -284,6 +284,36 @@ export const filaIncorporada = respuesta("La fila con su tramo", {
   motivo: { type: "string" },
 });
 
+// Dar de baja un elemento mal cargado (T1-514)
+const motivoDeBaja = {
+  ...motivo,
+  description:
+    "Por qué se da de baja. Obligatorio: sin motivo responde 422. No escribas nombres ni datos de personas: queda guardado " +
+    "y no se puede borrar",
+} as const;
+export const bajaDeEstacion = objeto(["estacionId"], { estacionId: id, motivo: motivoDeBaja });
+export const bajaDePasoANivel = objeto(["pasoANivelId"], { pasoANivelId: id, motivo: motivoDeBaja });
+export const bajaDeObraDeArte = objeto(["obraDeArteId"], { obraDeArteId: id, motivo: motivoDeBaja });
+export const bajaDeSegmentoDeCapa = objeto(["segmentoId"], {
+  segmentoId: id,
+  acto: texto(500, "El acto de la AC, solo si el segmento tiene la Clase de Vía exigida"),
+  actoFecha: fecha,
+  motivo: motivoDeBaja,
+});
+export const elementoDadoDeBaja = respuesta("El elemento dado de baja", {
+  tipo: { type: "string", enum: ["estacion", "paso-a-nivel", "obra-de-arte", "segmento-de-capa"] },
+  elementoId: id,
+  linea: codigo,
+  ramal: codigo,
+  kmDesde: km,
+  kmHasta: km,
+  capa: { type: ["string", "null"], description: "La capa del segmento; `null` en los demás" },
+  vigenteDesde: fecha,
+  pagina: { type: ["integer", "null"] },
+  fila: { type: ["integer", "null"] },
+  motivo: { type: "string" },
+});
+
 const longitud = { type: "number", minimum: 0, maximum: 99_999, description: "Como está impresa, en km" } as const;
 const kmDeTramo = { ...km, minimum: -99_999, maximum: 99_999 } as const;
 const datosDeFila = {
