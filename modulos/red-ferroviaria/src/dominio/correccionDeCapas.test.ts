@@ -1,0 +1,252 @@
+// Reglas puras de la corrección de un segmento de las capas de la vía, y de los km que se congelarían sin dato (T1-444).
+import { ErrorDeDominio } from "@crm/nucleo";
+import { describe, expect, it } from "vitest";
+import { conLosQueFaltan } from "./activosLineales.ts";
+import { kmFueraDelRamal, kmSinDatoDeCapa, type Via } from "./capas.ts";
+import {
+  type CapaDelInventario,
+  decidirCorreccionDeSegmento,
+  exigirDatosDeLaCapa,
+  type PedidoDeCorreccionDeSegmento,
+  type VersionDeSegmento,
+} from "./correccionDeCapas.ts";
+
+const errorDe = (f: () => unknown) => {
+  try {
+    f();
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) return error;
+    throw error;
+  }
+  throw new Error("se esperaba un ErrorDeDominio");
+};
+const version = (
+  versionId: string,
+  valor: object,
+  vigenteDesde: string,
+  vigenteHasta: string | null = null,
+  mas: Partial<VersionDeSegmento> = {},
+): VersionDeSegmento => ({
+  versionId,
+  via: "unica",
+  kmDesde: 231,
+  kmHasta: 300,
+  valor: valor as Record<string, unknown>,
+  vigenteDesde,
+  vigenteHasta,
+  ...mas,
+});
+const decidir = (
+  versiones: VersionDeSegmento[],
+  pedido: PedidoDeCorreccionDeSegmento,
+  capa: CapaDelInventario = "clase",
+) => decidirCorreccionDeSegmento(versiones, pedido, { capa, linea: "urquiza" });
+/** Lo que se lee de las versiones nuevas: valor, vigencia y si se corrigió. */
+const nuevas = (plan: ReturnType<typeof decidir>) =>
+  plan.nuevas.map((n) => [n.valor, n.vigenteDesde, n.vigenteHasta, n.corregida]);
+
+const clase = (recibida: string | null, actual: string, exigida = "III") => ({ recibida, actual, exigida });
+/** Una clase cuya actual pasó de II a III el 1 de marzo. */
+const conHistoria = [
+  version("1", clase("II", "II"), "2026-01-01", "2026-03-01"),
+  version("2", clase("II", "III"), "2026-03-01"),
+];
+
+describe("decidirCorreccionDeSegmento", () => {
+  it("REQ-RED-009: la recibida mal cargada se corrige desde el principio en todas las versiones que la traían, sin tocar la actual", () => {
+    for (const versionId of ["1", "2"]) {
+      const plan = decidir(conHistoria, { versionId, caso: "mal-cargado", valor: { recibida: "I" } });
+      expect(plan.corregidos).toEqual([
+        { campo: "valor/recibida", anterior: "II", valor: "I", vigenteDesde: "2026-01-01", vigenteHasta: null },
+      ]);
+      expect(plan.baja).toBeNull();
+      expect(plan.reemplazadas).toEqual(["1", "2"]);
+      expect(nuevas(plan)).toEqual([
+        [clase("I", "II"), "2026-01-01", "2026-03-01", true],
+        [clase("I", "III"), "2026-03-01", null, true],
+      ]);
+    }
+  });
+
+  it("REQ-RED-033: lo mal cargado no pasa del día en que el dato cambió de verdad", () => {
+    const plan = decidir(conHistoria, { versionId: "2", caso: "mal-cargado", valor: { actual: "IV" } });
+    expect(plan.corregidos).toMatchObject([{ anterior: "III", vigenteDesde: "2026-03-01", vigenteHasta: null }]);
+    expect(plan.reemplazadas).toEqual(["2"]);
+    expect(nuevas(plan)).toEqual([[clase("II", "IV"), "2026-03-01", null, true]]);
+  });
+
+  it("REQ-RED-033: un cambio en la última versión le pone la baja y agrega la que sigue", () => {
+    const plan = decidir(conHistoria, {
+      versionId: "2",
+      caso: "cambio",
+      vigenteDesde: "2026-05-01",
+      valor: { actual: "II" },
+    });
+    expect(plan.baja).toEqual({ versionId: "2", vigenteHasta: "2026-05-01" });
+    expect(plan.reemplazadas).toEqual([]);
+    expect(nuevas(plan)).toEqual([[clase("II", "II"), "2026-05-01", null, true]]);
+  });
+
+  it("REQ-RED-033: un cambio en una versión que ya terminó la reemplaza por dos, y los días de antes no cambian", () => {
+    const plan = decidir(conHistoria, {
+      versionId: "1",
+      caso: "cambio",
+      vigenteDesde: "2026-02-01",
+      valor: { actual: "I" },
+    });
+    expect(plan.baja).toBeNull();
+    expect(plan.reemplazadas).toEqual(["1"]);
+    expect(nuevas(plan)).toEqual([
+      [clase("II", "II"), "2026-01-01", "2026-02-01", false],
+      [clase("II", "I"), "2026-02-01", "2026-03-01", true],
+    ]);
+  });
+
+  it("REQ-RED-033: un cambio de los km sigue en las versiones siguientes que los traían igual", () => {
+    const plan = decidir(conHistoria, { versionId: "1", caso: "cambio", vigenteDesde: "2026-02-01", kmHasta: 310 });
+    expect(plan.reemplazadas).toEqual(["1", "2"]);
+    expect(plan.nuevas.map((n) => [n.kmHasta, n.vigenteDesde, n.vigenteHasta, n.cambiaKm])).toEqual([
+      [300, "2026-01-01", "2026-02-01", false],
+      [310, "2026-02-01", "2026-03-01", true],
+      [310, "2026-03-01", null, true],
+    ]);
+  });
+
+  it("REQ-RED-033: un cambio el día en que otro dato cambió no corta la versión anterior", () => {
+    const plan = decidir(conHistoria, { versionId: "2", caso: "cambio", vigenteDesde: "2026-03-01", kmHasta: 310 });
+    expect(plan.reemplazadas).toEqual(["2"]);
+    expect(plan.nuevas.map((n) => [n.kmHasta, n.vigenteDesde])).toEqual([[310, "2026-03-01"]]);
+  });
+
+  it("REQ-RED-033: un «cambio» el día en que empieza el valor es «mal-cargado» (422), y sin cambios responde 409", () => {
+    const [primera] = [version("1", clase("II", "II"), "2026-01-01")];
+    const elMismoDia = { versionId: "1", caso: "cambio", vigenteDesde: "2026-01-01", valor: { actual: "I" } } as const;
+    expect(errorDe(() => decidir([primera as VersionDeSegmento], elMismoDia)).estado).toBe(422);
+    const igual = { versionId: "2", caso: "mal-cargado", valor: { actual: "III" }, kmDesde: 231 } as const;
+    expect(errorDe(() => decidir(conHistoria, igual)).estado).toBe(409);
+  });
+
+  it("REQ-RED-033: una versión que ya no vale, o que no rige ese día, responde 409", () => {
+    const valor = { actual: "I" };
+    expect(errorDe(() => decidir(conHistoria, { versionId: "9", caso: "mal-cargado", valor })).estado).toBe(409);
+    const otroDia = { versionId: "1", caso: "cambio", vigenteDesde: "2026-04-01", valor } as const;
+    expect(errorDe(() => decidir(conHistoria, otroDia)).estado).toBe(409);
+  });
+
+  it("REQ-RED-033: la fecha va con «cambio» y no con «mal-cargado», y algo se corrige (422)", () => {
+    for (const pedido of [
+      { versionId: "2", caso: "cambio", valor: { actual: "I" } },
+      { versionId: "2", caso: "mal-cargado", vigenteDesde: "2026-05-01", valor: { actual: "I" } },
+      { versionId: "2", caso: "cambio", vigenteDesde: "2026-02-30", valor: { actual: "I" } },
+      { versionId: "2", caso: "mal-cargado" },
+      { versionId: "2", caso: "mal-cargado", valor: {} },
+    ] as const) {
+      expect(errorDe(() => decidir(conHistoria, pedido)).estado, JSON.stringify(pedido)).toBe(422);
+    }
+  });
+
+  it("REQ-RED-009: la clase recibida no cambia con el tiempo: solo puede estar mal cargada (422)", () => {
+    const pedido = { versionId: "2", caso: "cambio", vigenteDesde: "2026-05-01", valor: { recibida: "I" } } as const;
+    expect(errorDe(() => decidir(conHistoria, pedido)).errores).toMatchObject([{ campo: "valor/recibida" }]);
+  });
+
+  it("REQ-RED-009: tocar la exigida pide el acto de la AC, también si estaba mal cargada; tocar las otras dos no", () => {
+    const conValor = (valor: object) =>
+      decidir(conHistoria, { versionId: "2", caso: "mal-cargado", valor: valor as Record<string, unknown> }).exigeActo;
+    expect(conValor({ exigida: "II" })).toContain("AC");
+    expect(conValor({ recibida: "I", actual: "I" })).toBeNull();
+  });
+
+  it("REQ-RED-010: subir la velocidad o la carga por eje desde un día pide el acto que lo autoriza; bajarla o corregirla no", () => {
+    const exige = (caso: "cambio" | "mal-cargado", kmPorHora: number) =>
+      decidir(
+        [version("1", { kmPorHora: 30 }, "2026-01-01")],
+        {
+          versionId: "1",
+          caso,
+          ...(caso === "cambio" ? { vigenteDesde: "2026-05-01" } : {}),
+          valor: { kmPorHora },
+        },
+        "velocidad",
+      ).exigeActo;
+    expect(exige("cambio", 40)).toContain("5.2");
+    expect(exige("cambio", 20)).toBeNull();
+    expect(exige("mal-cargado", 40)).toBeNull();
+  });
+
+  it("REQ-RED-011: un campo «sin dato» de la superestructura se completa sin tocar los demás", () => {
+    const sinDato = { sinDato: true, texto: "No Informa" };
+    const segmento = [version("1", { balasto: "Piedra", conservacion: sinDato }, "2026-01-01")];
+    const plan = decidir(
+      segmento,
+      { versionId: "1", caso: "mal-cargado", valor: { conservacion: " Bueno " } },
+      "superestructura",
+    );
+    expect(plan.corregidos).toMatchObject([{ campo: "valor/conservacion", anterior: sinDato, valor: "Bueno" }]);
+    expect(nuevas(plan)).toEqual([[{ balasto: "Piedra", conservacion: "Bueno" }, "2026-01-01", null, true]]);
+  });
+});
+
+describe("los datos de cada capa", () => {
+  it("REQ-RED-008: un dato que la capa no tiene, o que el listado de la línea no imprime, se rechaza (422)", () => {
+    for (const [capa, linea, valor] of [
+      ["clase", "urquiza", { actal: "II" }],
+      ["velocidad", "urquiza", { kmPorHora: 30, toneladas: 20 }],
+      ["superestructura", "urquiza", { fijaciones: "Clavo" }],
+      ["superestructura", "belgrano", { conservacion: "Bueno" }],
+      ["superestructura", "mitre", { balasto: "Piedra" }],
+      ["superestructura", "urquiza", { constructor: "x" }],
+    ] as const) {
+      expect(errorDe(() => exigirDatosDeLaCapa(capa, linea, valor)).estado, `${capa} ${linea}`).toBe(422);
+    }
+    exigirDatosDeLaCapa("superestructura", "belgrano", { fijaciones: "Clavo" });
+  });
+
+  it("REQ-RED-011: al cargar a mano, lo que imprime el listado de la línea y no vino queda «sin dato»", () => {
+    const valor = conLosQueFaltan("urquiza", { balasto: "Piedra" });
+    expect(valor.balasto).toBe("Piedra");
+    expect(valor.conservacion).toEqual({ sinDato: true, texto: "" });
+    expect(valor).not.toHaveProperty("fijaciones");
+  });
+});
+
+describe("kmFueraDelRamal", () => {
+  it("REQ-RED-008: da la progresiva que no cae en ningún tramo; un extremo vale y un hueco en el medio no molesta", () => {
+    const tramos = [
+      { kmDesde: 0, kmHasta: 10 },
+      { kmDesde: 30, kmHasta: 20 },
+    ];
+    expect(kmFueraDelRamal(tramos, { kmDesde: 0, kmHasta: 30 })).toBeUndefined();
+    expect(kmFueraDelRamal(tramos, { kmDesde: 5, kmHasta: 15 })).toBe(15);
+    expect(kmFueraDelRamal(tramos, { kmDesde: 30.001, kmHasta: 25 })).toBe(30.001);
+    expect(kmFueraDelRamal([], { kmDesde: 0, kmHasta: 1 })).toBe(0);
+  });
+});
+
+describe("kmSinDatoDeCapa", () => {
+  const tramos = [{ ramal: "uc", kmDesde: 0, kmHasta: 100 }];
+  const segmento = (kmDesde: number, kmHasta: number, via: Via = "unica", sirve = true) => ({
+    ramal: "uc",
+    via,
+    kmDesde,
+    kmHasta,
+    sirve,
+  });
+  const km = (...segmentos: ReturnType<typeof segmento>[]) => kmSinDatoDeCapa(tramos, segmentos, (s) => s.sirve);
+
+  it("REQ-RED-022: suma los km sin segmento y los del segmento que no trae el dato", () => {
+    expect(km()).toBe(100);
+    expect(km(segmento(0, 100))).toBe(0);
+    expect(km(segmento(20, 50))).toBe(70);
+    expect(km(segmento(100, 40), segmento(0, 40, "unica", false))).toBe(40);
+    expect(km(segmento(-10, 10), segmento(90, 120))).toBe(80);
+    expect(kmSinDatoDeCapa(tramos, [{ ...segmento(0, 100), ramal: "u2" }])).toBe(100);
+  });
+
+  it("REQ-RED-022: en doble vía cada vía cuenta sus km", () => {
+    expect(km(segmento(0, 100, "ascendente"))).toBe(100);
+    expect(km(segmento(0, 100, "ascendente"), segmento(100, 0, "descendente"))).toBe(0);
+    expect(km(segmento(0, 100, "ascendente"), segmento(100, 60, "descendente"))).toBe(60);
+    expect(km(segmento(0, 100, "ascendente", false), segmento(100, 0, "descendente", false))).toBe(200);
+  });
+});

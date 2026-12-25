@@ -117,7 +117,7 @@ const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed =>
 
 /**
  * Los segmentos que cumplen `donde` (alias `s`), con su cambio y la fila de la que salen (anexo III o activos lineales),
- * por ramal, capa y km.
+ * por ramal, capa y km. Nunca una versión reemplazada porque estaba mal cargada (T1-444): toda lectura pasa por acá.
  */
 export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolean>): Promise<SegmentoDeCapaDeLaRed[]> {
   const { rows } = await sql<FilaDeSegmento>`
@@ -134,7 +134,7 @@ export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolea
       join red_ferroviaria.cambios c on c.id = s.cambio_id
       left join red_ferroviaria.filas_del_anexo_iii f on f.id = s.fila_del_anexo_iii_id
       left join red_ferroviaria.filas_de_activos_lineales a on a.id = s.fila_de_activos_lineales_id
-     where ${donde}
+     where s.reemplazada_por is null and (${donde})
      order by s.ramal, s.capa, least(s.km_desde, s.km_hasta), s.via, s.vigente_desde, s.id`.execute(conexion);
   return rows.map(aSegmento);
 }
@@ -153,7 +153,7 @@ export async function bloquearCapasDelRamal(trx: Conexion, ramal: string) {
   await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.capas/${ramal}`}, 0))`.execute(trx);
 }
 
-const describir = (s: SegmentoDeCapaDeLaRed) =>
+export const describirSegmento = (s: SegmentoDeCapaDeLaRed) =>
   `el segmento ${s.segmentoId} de ${s.capa} del ramal ${s.ramal} (km ${s.kmDesde} a ${s.kmHasta}, vía ${s.via}, ` +
   `vigente desde el ${s.vigenteDesde}${s.vigenteHasta ? ` hasta el ${s.vigenteHasta}` : ""})`;
 
@@ -193,7 +193,7 @@ export async function registrarSegmentoDeCapa<E>(
       await leerSegmentos(trx, sql<boolean>`s.ramal = ${segmento.ramal} and s.capa = ${segmento.capa}`),
       segmento,
     );
-    if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describir(superpuesto)}`);
+    if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(superpuesto)}`);
 
     const cambioId = await insertarCambio(trx, `ramal/${segmento.ramal}`, "segmento-de-capa", cambio);
     let id: string;
@@ -282,13 +282,14 @@ export async function insertarSegmento(
   return (rows[0] as { id: string }).id;
 }
 
-/** La historia de un segmento, de la primera versión a la última (vacía si no existe). */
-export function versionesDelSegmento(
+/** La historia de un segmento, de la primera versión a la última, también si le cambió el km (vacía si no existe). */
+export async function versionesDelSegmento(
   conexion: Conexion,
   consulta: { segmentoId: string },
 ): Promise<SegmentoDeCapaDeLaRed[]> {
-  if (typeof consulta?.segmentoId !== "string" || !RE_ID.test(consulta.segmentoId)) return Promise.resolve([]);
-  return leerSegmentos(conexion, sql<boolean>`s.segmento_id = ${consulta.segmentoId}::bigint`);
+  if (typeof consulta?.segmentoId !== "string" || !RE_ID.test(consulta.segmentoId)) return [];
+  const versiones = await leerSegmentos(conexion, sql<boolean>`s.segmento_id = ${consulta.segmentoId}::bigint`);
+  return versiones.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
 }
 
 /**
@@ -385,7 +386,7 @@ export async function cambiarClaseDeVia<E>(
   });
 }
 
-const segmentoConcurrente = (segmentoId: string) =>
+export const segmentoConcurrente = (segmentoId: string) =>
   new ErrorDeDominio({
     codigo: "segmento-concurrente",
     titulo: "El segmento cambió al mismo tiempo",

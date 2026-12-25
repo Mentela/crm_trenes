@@ -174,6 +174,8 @@ export type TablasDeRedFerroviaria = {
     cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    /** El cambio que la reemplazó porque estaba mal cargada (T1-444): no se lee como parte de la red. */
+    reemplazada_por: ColumnType<string | null, never, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Filas cargadas de los listados de activos lineales del anexo 1 de cada línea (REQ-RED-011). */
