@@ -116,6 +116,8 @@ describe("el nombre y el cargo que quedan en claro", () => {
       "Apoderado, escritura 1234567",
       "Apoderado, poder N.º 1234567",
       "Apoderado según documento 12/2027",
+      "Apoderado según documento del 10.03.2027",
+      "Apoderado, doc. del 10.03.2027",
       "Gerente de Documentación",
       "Jefe de Documentación 2",
       "Docente, legajo 1234567",

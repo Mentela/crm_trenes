@@ -84,8 +84,9 @@ const DATO_ANUNCIADO = new RegExp(
  * puede llevar por otra cosa («documento 12/2027»), así que piden seis cifras juntas o separadas por puntos o espacios.
  */
 const DOCUMENTO_ANUNCIADO = new RegExp(
-  String.raw`(?<!\p{L})(?:doc(?:umentos?(?:\s(?:nacional\s)?de\sidentidad)?)?|pasaportes?|l\.?\s?[ec]|` +
-    String.raw`libreta\s(?:c[íi]vica|de\senrolamiento))${HASTA_LA_CIFRA}(?:[a-z]{1,3}\W{0,2})?\d(?:[.\s]?\d){5}`,
+  String.raw`(?<!\p{L})(?:(?:doc(?:umentos?(?:\s(?:nacional\s)?de\sidentidad)?)?|l\.?\s?[ec]|` +
+    String.raw`libreta\s(?:c[íi]vica|de\senrolamiento))${HASTA_LA_CIFRA}|` +
+    String.raw`pasaportes?${HASTA_LA_CIFRA}(?:[a-z]{1,3}\W{0,2})?)\d(?:[.\s]?\d){5}`,
   "iu",
 );
 /** Seis cifras o más, juntas o separadas como en un documento o un teléfono: ningún nombre las lleva. */

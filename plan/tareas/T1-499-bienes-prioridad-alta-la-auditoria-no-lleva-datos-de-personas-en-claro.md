@@ -123,6 +123,8 @@ Después de la revisión independiente se repitieron, con código de salida 0, l
 - La importación de anexos auditaba y publicaba el nombre del archivo, y esta nota decía que no llevaba textos. El nombre va a la tabla; el texto de las filas queda en claro, declarado.
 - La línea de `docs/arquitectura.md` chocaba con la de la PR #521. Se movió después de la de T1-456.
 
+La segunda pasada, sobre c76cbf9f, no encontró nada grave. Se corrigió un rechazo de más: «documento del 10.03.2027» en el cargo daba 422, porque las letras delante del número valían para todas las palabras; ahora valen solo para el pasaporte (test visto en rojo). Queda para después que leer las identidades de un informe guarda los motivos de a uno por ocupación, con la cabeza de la auditoría tomada: es una demora, no un error.
+
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
