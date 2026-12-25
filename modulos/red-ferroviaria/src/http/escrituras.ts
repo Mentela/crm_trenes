@@ -292,7 +292,14 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Corrige las progresivas de un tramo sin cambiarle el largo (REQ-RED-003)",
     description:
       "Lleva el acto de la AC que las fija y su fecha, además del motivo (técnico 24.1.3). Si cambia el largo, " +
-      `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ${CORRECCION}`,
+      `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ` +
+      "Lo que va por ramal y km no se mueve: si algún día desde la vigencia una asignación de responsable pasa a " +
+      "cubrir otra vía, o una estación, un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 " +
+      "`tramo-con-elementos-encima` con cada uno en `errores` (`estaciones/12`, y qué le pasa y desde cuándo). Antes se " +
+      "corrige, desde el mismo día, el km de cada estación, paso y obra de la lista, y solo de esos, y se da de baja cada " +
+      "asignación. Varios tramos seguidos se corren uno por vez, empezando por el que está del lado hacia el que se " +
+      "corren. Si algo no se puede corregir desde ese día, el tramo se corre desde uno posterior. " +
+      CORRECCION,
     body: esquemas.correccionDeProgresivas,
     respuesta: { description: "La versión nueva del tramo", ...tramo },
     ejecutar: corregirProgresivas,
