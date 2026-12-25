@@ -34,7 +34,7 @@ const cambio = async (
   const { rows } = await en.query(
     `insert into red_ferroviaria.cambios (recurso, tipo, vigente_desde, acto, acto_fecha, fundamento, autor, retroactivo)
      values ($1, $2, '2026-01-01', $3, $4, $5, 'usuario:x', $6) returning id`,
-    [recurso, tipo, acto, acto && "2026-01-01", motivo, motivo !== null],
+    [recurso, tipo, acto, acto === null ? null : "2026-01-01", motivo, motivo !== null],
   );
   return rows[0].id;
 };
@@ -153,6 +153,15 @@ describe("0028-baja-de-elementos-mal-cargados", () => {
     }
   });
 
+  it("REQ-RED-033: el acto, si está, no va en blanco", async () => {
+    for (const acto of ["", "   "]) {
+      const suyo = await cambio("paso-a-nivel/2", "baja-de-paso-a-nivel", { acto });
+      await expect(darDeBaja("paso-a-nivel", 2, suyo), `«${acto}»`).rejects.toMatchObject({
+        constraint: "baja_de_elemento_con_acto_en_blanco",
+      });
+    }
+  });
+
   it("REQ-RED-004: la baja de un segmento y la marca de sus versiones van juntas o no va ninguna", async () => {
     await expect(
       enTransaccion(async (c) => marcar(1, await cambio("segmento/1", "baja-de-segmento", {}, c), c)),
@@ -183,6 +192,9 @@ describe("0028-baja-de-elementos-mal-cargados", () => {
 
   it("REQ-RED-009: un segmento con la clase exigida no sale sin un acto", async () => {
     await expect(sacarSegmento(3, "clase")).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
+    for (const acto of ["", "   "]) {
+      await expect(sacarSegmento(3, "clase", { acto }), `«${acto}»`).rejects.toMatchObject({ code: "23514" });
+    }
     await sacarSegmento(3, "clase", { acto: "Nota AC 12/2026" });
   });
 });

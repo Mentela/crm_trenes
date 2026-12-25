@@ -32,7 +32,7 @@ import { type DependenciasDeEscritura, exigirMotivo, type TablasDeEscritura } fr
 import { obrasConSusDatos } from "./obrasDeArte.ts";
 import { inicioDelPaso, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import { exigirSinActaPendiente } from "./tramosMalCargados.ts";
-import { marcarReemplazadas, segmentoSinAutor } from "./versionesDeSegmento.ts";
+import { marcarReemplazadas, PARTICION_DE_SEGMENTO, segmentoSinAutor } from "./versionesDeSegmento.ts";
 
 type Trx = Transaction<TablasDeEscritura>;
 
@@ -166,16 +166,35 @@ async function leerSegmento(trx: Trx, id: string): Promise<QueSale> {
       left join red_ferroviaria.filas_de_activos_lineales l on l.id = s.fila_de_activos_lineales_id
      where s.segmento_id = ${id}::bigint and coalesce(a.id, l.id) is not null
      order by s.id limit 1`.execute(trx);
-  // Todo cambio que lo respalda o lo respaldó, también el de una versión ya reemplazada.
+  // Todo cambio que lo respalda o lo respaldó, también el de una versión ya reemplazada. Una parte además arrastra los del
+  // segmento del que nació, y los del que nació ese, hasta que se partió: el corte le cambia los km que respaldaba el acto,
+  // y sin esto dependería del orden en que se partió. Se corta por el id de la versión y no por el del cambio, porque el
+  // acto que corre un tramo se registra antes de partir (`correrCapas`): la parte que quedó en su km no cambió por él.
   const dependencias = await actosDe(
     trx,
     sql<boolean>`(c.recurso = ${`segmento/${id}`} or c.id in (
-      select x.cambio_id from red_ferroviaria.segmentos_de_capa s
+      with recursive origen (segmento_id, antes_de) as (
+        select ${id}::bigint, null::bigint
+        union all
+        -- El id de un segmento es el de su primera versión. La última partición que lo nombra es la que lo hizo nacer: las
+        -- anteriores vienen con las versiones que se copiaron enteras.
+        select n.de, o.segmento_id
+          from origen o
+         cross join lateral (
+           select split_part(p.recurso, '/', 2)::bigint as de
+             from red_ferroviaria.segmentos_de_capa s
+             join red_ferroviaria.cambios p on p.id = s.cambio_id and p.tipo = ${PARTICION_DE_SEGMENTO}
+            where s.segmento_id = o.segmento_id and p.recurso <> 'segmento/' || o.segmento_id
+            order by p.id desc limit 1
+         ) n
+      )
+      select x.cambio_id from origen o
+        join red_ferroviaria.segmentos_de_capa s
+          on s.segmento_id = o.segmento_id and (o.antes_de is null or s.id < o.antes_de)
        cross join lateral (
-         select s.cambio_id union all select s.reemplazada_por
+         select s.cambio_id union all select s.reemplazada_por where o.antes_de is null
          union all select r.value::bigint from jsonb_each_text(coalesce(s.respaldos, '{}')) r
-       ) x (cambio_id)
-       where s.segmento_id = ${id}::bigint))`,
+       ) x (cambio_id)))`,
   );
   return {
     ...{ kmDesde: ultima.kmDesde, kmHasta: ultima.kmHasta, capa: ultima.capa },

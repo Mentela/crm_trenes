@@ -94,7 +94,7 @@ export async function copiarVersion(
 }
 
 /** El tipo de cambio que mira la base: solo con él dos partes cubren a la vez una versión reemplazada (migración 0023). */
-const PARTICION_DE_SEGMENTO = "particion-de-segmento";
+export const PARTICION_DE_SEGMENTO = "particion-de-segmento";
 
 /** Guarda una partición ya decidida (`src/dominio/particionDeSegmento.ts`). Devuelve el id del segmento nuevo. */
 export async function guardarParticion(

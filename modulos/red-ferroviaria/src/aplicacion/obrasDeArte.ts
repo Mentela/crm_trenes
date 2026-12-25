@@ -71,7 +71,7 @@ import { provinciaDistinta } from "../dominio/pasosANivel.ts";
 import { puntosAMenosDe } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
-import { noDadoDeBaja } from "./dadosDeBaja.ts";
+import { avisosDeLugaresConBajas, noDadoDeBaja } from "./dadosDeBaja.ts";
 import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { limitesALaFecha } from "./limites.ts";
@@ -162,6 +162,7 @@ export async function importarObrasDeArte<E>(
     }
     const yaCargadas = await filasYaCargadas(trx, linea);
     const cargadas = await obrasCargadas(trx, ramales);
+    const avisos = await avisosDeLugaresConBajas(trx, "obra-de-arte", { linea, listado: "obras-de-arte" });
     // REQ-RED-020: la jurisdicción de cada km a la vigencia de la importación.
     const jurisdicciones = await jurisdiccionesALaFecha(trx, { fecha: vigenteDesde });
 
@@ -212,6 +213,12 @@ export async function importarObrasDeArte<E>(
       );
       if (detalle !== null) {
         observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "provincia-distinta", detalle });
+      }
+      const aviso = cargada
+        ? avisos.yaCargada({ importacionId: cargada.importacion_id, ...f.origen })
+        : avisos.alCargar(f);
+      if (aviso !== undefined) {
+        observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "dado-de-baja", detalle: aviso });
       }
     }
 

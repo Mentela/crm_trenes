@@ -56,6 +56,11 @@ begin
     raise exception using errcode = 'check_violation', constraint = 'baja_de_elemento_sin_motivo',
       message = format('red_ferroviaria.bajas_de_elementos: la baja de %s/%s necesita su motivo', del_elemento, new.elemento_id);
   end if;
+  if exists (select 1 from red_ferroviaria.cambios c where c.id = new.cambio_id and btrim(c.acto) = '') then
+    raise exception using errcode = 'check_violation', constraint = 'baja_de_elemento_con_acto_en_blanco',
+      message = format('red_ferroviaria.bajas_de_elementos: el acto de la baja de %s/%s está en blanco', del_elemento,
+                       new.elemento_id);
+  end if;
   case new.tipo
     when 'paso-a-nivel' then
       esta := exists (select 1 from red_ferroviaria.pasos_a_nivel p
@@ -145,7 +150,8 @@ begin
         message = format('red_ferroviaria.segmentos_de_capa: la baja del segmento %s no está asentada', new.segmento_id);
     end if;
     -- La exigida la cambia solo un acto de la AC, también cuando estaba mal cargada (contrato 9.6.7; 0022): sacarla igual.
-    if new.capa = 'clase' and new.valor ->> 'exigida' is not null and del_cambio.acto is null then
+    -- Uno en blanco no es un acto.
+    if new.capa = 'clase' and new.valor ->> 'exigida' is not null and coalesce(btrim(del_cambio.acto), '') = '' then
       raise exception using errcode = 'check_violation', constraint = 'clase_exigida_sin_acto',
         message = format('red_ferroviaria: el segmento %s tiene clase exigida y no se da de baja sin un acto de la AC',
                          new.segmento_id);

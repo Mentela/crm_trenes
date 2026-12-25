@@ -189,7 +189,12 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       ayuda:
         "Vale para las seis capas, también la intervención y el régimen. Sale el segmento entero, con todas sus versiones. " +
         "Si tiene la Clase de Vía exigida lleva el acto de la AC y su fecha (422 si faltan; contrato 9.6.7), y cargar después " +
-        "en esos km otra clase exigida, o más velocidad o carga por eje, también pide el acto.",
+        "en esos km otra clase exigida, o más velocidad o carga por eje, también pide el acto. Si la exigida se cargó " +
+        "distinta de lo que dice el anexo III no hace falta conseguir un acto nuevo: la clase que se mantiene es la del anexo " +
+        "(contrato 9.2.1.1) y corregir la planilla no la cambia. Se cita el acto que aprobó el pliego, con la página y la fila " +
+        "del anexo III, y su fecha. Si se quiere otra clase que la del anexo, sí hace falta un acto de la AC. Interpretación: " +
+        "validar con el asesor. El segmento que se vuelve a cargar con acto queda con ese acto: si tiene otro error se corrige, " +
+        "con acto, pero ya no se da de baja. Tampoco sale con el motivo la parte de un segmento que tenía un acto al partirse.",
       ejecutar: darDeBajaSegmentoDeCapa as Ruta<never>["ejecutar"],
     },
   ]) {

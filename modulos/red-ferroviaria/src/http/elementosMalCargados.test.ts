@@ -14,7 +14,7 @@ import {
   historiaLegalDelPasoANivel,
   registrarAccionLegalDePaso,
 } from "../aplicacion/condicionLegal.ts";
-import { elementosDeLaRedALaFecha, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
+import { candadoDelActaDeTdP, elementosDeLaRedALaFecha, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
 import { calificarObraDeArte, obrasDeArteALaFecha } from "../aplicacion/obrasDeArte.ts";
 import { cambiarAtributosDePasoANivel, pasoANivelPorId, pasosANivelALaFecha } from "../aplicacion/pasosANivel.ts";
 import { estacionesCercanas, puntosALaFecha } from "../aplicacion/puntos.ts";
@@ -252,6 +252,25 @@ describe("dar de baja una estación", () => {
       { estacionId: otra, nombre: "Federl", km: 45, coordenadas: { origen: { pagina: 63, fila: 1 } } },
     ]);
   });
+
+  it("REQ-RED-012: la posición de una estación dada de baja no va a otra que antes se llamaba como ella", async () => {
+    await ramalConTramo("a4", 4);
+    const central = await cargarEstacion("a4", 80, "Retiro");
+    await e.escribir("/red/correcciones/nombres", { de: "estacion", id: central, nombre: "Central", motivo: "Errata" });
+    const retiro = await cargarEstacion("a4", 5, "Retiro");
+    await e.escribir(ESTACIONES, { estacionId: retiro, motivo });
+    const anexo = planilla("a4.csv", "pagina;fila;nombre;ramal;latitud;longitud", [
+      `64;1;RETIRO;A4;31°23'30" S;58°01'12" O`,
+    ]);
+    const r = await importar("coordenadas-de-estaciones", anexo);
+    expect(r).toMatchObject({ nuevos: 0, informe: { filas: { cargadas: 0, rechazadas: 1 } } });
+    expect(r.informe.entradas).toMatchObject([{ estado: "rechazada", motivo: "dado-de-baja" }]);
+    expect(r.informe.entradas[0].detalle).toContain(retiro);
+    expect((await importar("coordenadas-de-estaciones", anexo)).informe).toEqual(r.informe);
+    expect(await puntosALaFecha(e.base.db, { fecha: HOY, ramal: "a4" })).toMatchObject([
+      { estacionId: central, nombre: "Central", coordenadas: null },
+    ]);
+  });
 });
 
 describe("dar de baja un paso a nivel y una obra de arte", () => {
@@ -347,6 +366,70 @@ describe("dar de baja un paso a nivel y una obra de arte", () => {
     await expect(calificarObraDeArte(e.base.db as never, inspeccion as never, ACTOR, reloj)).rejects.toMatchObject({
       estado: 404,
     });
+  });
+
+  it.each([
+    ["un paso a nivel", "b3", 13, "pasos-a-nivel", dePasos, pasosDe, PASOS, "pasoANivelId"],
+    ["una obra de arte", "b4", 14, "obras-de-arte", deObras, obrasDe, OBRAS, "obraDeArteId"],
+  ] as const)(
+    "REQ-RED-004: %s que vuelve por otro archivo entra observado: ahí hay uno dado de baja",
+    async (...caso) => {
+      const [, ramal, pagina, ruta, planillaDe, suyos, url, campo] = caso;
+      await ramalConTramo(ramal, pagina);
+      const [a, b] = [planillaDe(ramal, 10 * pagina, [10]), planillaDe(ramal, 10 * pagina + 1, [10, 30])];
+      await importar(ruta, a);
+      const conDuplicado = await importar(ruta, b);
+      const delMotivo = (i: { entradas: { motivo: string }[] }, m: string) => i.entradas.filter((x) => x.motivo === m);
+      expect(delMotivo(conDuplicado.informe, "duplicado")).toHaveLength(1);
+      expect(delMotivo(conDuplicado.informe, "dado-de-baja")).toEqual([]);
+      const primero = (await suyos(ramal))[0] as string;
+      await e.escribir(url, { [campo]: primero, motivo });
+
+      expect((await importar(ruta, a)).informe.filas).toMatchObject({ cargadas: 0, rechazadas: 1 });
+      const r = await importar(ruta, b);
+      expect(r).toMatchObject({ nuevos: 1, informe: { filas: { cargadas: 2, rechazadas: 0 } } });
+      const avisos = delMotivo(r.informe, "dado-de-baja");
+      expect(avisos).toMatchObject([{ estado: "observada", pagina: 10 * pagina + 1, fila: 1 }]);
+      expect(avisos[0]).toMatchObject({ detalle: expect.stringContaining(`(${primero})`) });
+      expect(JSON.stringify(avisos.map((x) => ({ ...x, texto: "" })))).not.toMatch(/lámina|concesionario|Juan|Pérez/);
+      // Las demás entradas de la fila que ya estaba son las de siempre.
+      const deLaOtra = (i: { entradas: { fila: number }[] }) => i.entradas.filter((x) => x.fila === 2);
+      expect(deLaOtra(r.informe)).toEqual(deLaOtra(conDuplicado.informe));
+      expect(await importar(ruta, b)).toMatchObject({ nuevos: 0, informe: r.informe });
+
+      // Otra baja después no cambia el informe de lo que ya estaba cargado.
+      const c = planillaDe(ramal, 10 * pagina + 2, [50]);
+      const deC = await importar(ruta, c);
+      const otro = (await suyos(ramal)).find((id) => id !== primero) as string;
+      await e.escribir(url, { [campo]: otro, motivo });
+      expect((await importar(ruta, c)).informe).toEqual(deC.informe);
+    },
+  );
+
+  it("REQ-RED-004: también avisa en el km que tuvo antes de una corrección, y no en otro ramal", async () => {
+    await ramalConTramo("b5", 15);
+    await ramalConTramo("b6", 16);
+    const pasoANivelId = await cargarPaso("b5", 151, 10);
+    await e.escribir("/red/correcciones/datos-de-pasos-a-nivel", { pasoANivelId, caso: "mal-cargado", km: 12, motivo });
+    await e.escribir(PASOS, { pasoANivelId, motivo });
+    const avisa = async (ramal: string, pagina: number, enKm: number) =>
+      (await importar("pasos-a-nivel", dePasos(ramal, pagina, [enKm]))).informe.entradas
+        .filter((x: { motivo: string }) => x.motivo === "dado-de-baja")
+        .map((x: { detalle: string }) => x.detalle.includes(`(${pasoANivelId})`));
+    expect(await avisa("b5", 152, 10)).toEqual([true]);
+    expect(await avisa("b5", 153, 12)).toEqual([true]);
+    expect(await avisa("b5", 154, 14)).toEqual([]);
+    expect(await avisa("b6", 161, 10)).toEqual([]);
+
+    // El que ya estaba en ese km, con otro nombre, da el mismo informe que antes de la baja del vecino.
+    const [uno, otro] = [dePasos("b6", 162, [40]), dePasos("b6", 163, [40])];
+    const vecino = { ...otro, contenido: otro.contenido.replace("Paso de Juan Pérez", "Paso del molino") };
+    await importar("pasos-a-nivel", uno);
+    const antes = (await importar("pasos-a-nivel", vecino)).informe;
+    expect(antes.filas).toMatchObject({ cargadas: 1 });
+    const sacado = (await pasosANivelALaFecha(e.base.db, { fecha: HOY, ramal: "b6" })).filter((p) => p.km === 40)[0];
+    await e.escribir(PASOS, { pasoANivelId: sacado?.pasoANivelId, motivo });
+    expect((await importar("pasos-a-nivel", vecino)).informe).toEqual(antes);
   });
 });
 
@@ -455,6 +538,92 @@ describe("dar de baja un segmento de capa", () => {
     expect(deBaja[0].detalle).not.toContain(motivo);
     expect((await importar("activos-lineales", lineales)).informe).toEqual(parte.informe);
     expect((await segmentosDe("c4")).map((s) => s.segmentoId)).toEqual([corrida]);
+  });
+
+  const PARTICIONES = `${CARGA}/particiones-de-segmentos-de-clase`;
+  const actoDeLaAC = { acto: "Nota AC 8/2026", actoFecha: "2026-05-01" };
+  /** Parte la clase del ramal en esos km, en ese orden, y devuelve las partes por km. */
+  const partirEn = async (ramal: string, cortes: readonly number[]) => {
+    const deClase = async () =>
+      ((await e.leer(`/red/segmentos-de-capa?ramal=${ramal}&fecha=${HOY}&capa=clase`)).segmentos as Rango[]).sort(
+        (a, b) => a.kmDesde - b.kmDesde,
+      );
+    type Rango = Segmento & { kmHasta: number };
+    for (const km of cortes) {
+      const entero = (await deClase()).find((s) => s.kmDesde < km && km < s.kmHasta);
+      await e.escribir(PARTICIONES, { versionId: entero?.versionId, km, motivo: "Dos clases recibidas" });
+    }
+    return deClase();
+  };
+
+  it.each([
+    ["c5", 25, [240, 220]],
+    ["c6", 26, [220, 240]],
+  ] as const)(
+    "REQ-RED-004: corrido con acto y partido, ninguna parte sale solo con el motivo (%s)",
+    async (...caso) => {
+      const [ramal, pagina, cortes] = caso;
+      await ramalConTramo(ramal, pagina, [[0, 50]]);
+      await cargarSegmento(ramal, "clase", { recibida: "II" });
+      await e.escribir("/red/correcciones/progresivas", {
+        ...{ tramoId: await tramoDe(ramal), kmDesde: 200, kmHasta: 250, motivo: "La AC remidió el ramal" },
+        ...actoDeLaAC,
+      });
+      const partes = await partirEn(ramal, cortes);
+      expect(partes.map((s) => [s.kmDesde, s.kmHasta])).toEqual([
+        [200, 220],
+        [220, 240],
+        [240, 250],
+      ]);
+      for (const { segmentoId, kmDesde } of partes) {
+        const r = await e.pedir("POST", USUARIOS.concesionario, SEGMENTOS, { segmentoId, motivo });
+        expect([r.statusCode, r.json().codigo], `km ${kmDesde}`).toEqual([409, "elemento-con-dependencias"]);
+        expect(campos(r.json()), `km ${kmDesde}`).toEqual([expect.stringMatching(/^cambios\/\d+$/)]);
+      }
+    },
+  );
+
+  it.each([
+    ["c7", 27, [30, 20]],
+    ["c8", 28, [20, 30]],
+  ] as const)("REQ-RED-004: con el km corregido con acto y partido, tampoco (%s)", async (...caso) => {
+    const [ramal, pagina, cortes] = caso;
+    await ramalConTramo(ramal, pagina, [[0, 50]]);
+    await cargarSegmento(ramal, "clase", { recibida: "II" });
+    const { versionId } = await segmentoDe(ramal, "clase");
+    await e.escribir("/red/correcciones/segmentos-de-capa", {
+      ...{ versionId, caso: "mal-cargado", kmDesde: 10, kmHasta: 40, motivo: "Errata", ...actoDeLaAC },
+    });
+    const partes = await partirEn(ramal, cortes);
+    expect(partes.map((s) => [s.kmDesde, s.kmHasta])).toEqual([
+      [10, 20],
+      [20, 30],
+      [30, 40],
+    ]);
+    for (const { segmentoId, kmDesde } of partes) {
+      const r = await e.pedir("POST", USUARIOS.concesionario, SEGMENTOS, { segmentoId, motivo });
+      expect([r.statusCode, r.json().codigo], `km ${kmDesde}`).toEqual([409, "elemento-con-dependencias"]);
+    }
+  });
+
+  it("REQ-RED-004: la parte nueva que el corrimiento dejó en su km sale con el motivo, aunque se parta después", async () => {
+    await ramalConTramo("c9", 29, [
+      [0, 20],
+      [20, 50],
+    ]);
+    await cargarSegmento("c9", "clase", { recibida: "II" });
+    const tramos: { tramoId: string; kmDesde: number }[] = (await e.leer(`/red/tramos?fecha=${HOY}&ramal=c9`)).tramos;
+    // El que se corre es el que conserva el id: el acto llegó al segmento del que nació la parte, después de partirlo.
+    await e.escribir("/red/correcciones/progresivas", {
+      ...{ tramoId: tramos.find((t) => t.kmDesde === 0)?.tramoId, kmDesde: 100, kmHasta: 120 },
+      ...{ ...actoDeLaAC, motivo: "La AC remidió el ramal" },
+    });
+    const partes = await partirEn("c9", [40]);
+    expect(partes.map((s) => s.kmDesde)).toEqual([20, 40, 100]);
+    const [una, otra, corrida] = partes.map((s) => s.segmentoId);
+    await rechazar(409, SEGMENTOS, { segmentoId: corrida, motivo }, "elemento-con-dependencias");
+    await e.escribir(SEGMENTOS, { segmentoId: otra, motivo });
+    await e.escribir(SEGMENTOS, { segmentoId: una, motivo });
   });
 
   it("REQ-RED-009: con la clase exigida pide el acto de la AC, y ya no se corrige, no se cambia ni se parte", async () => {
@@ -733,6 +902,27 @@ describe("quién escribe y quién lee", () => {
     expect(await estado("")).toBe(400);
     expect(await estado("?linea=urquiza&cursor=xyz")).toBe(400);
   });
+
+  it("REQ-RED-004: una fila corregida que cambió de ramal la ve quien tiene los dos", async () => {
+    await ramalConTramo("f3", 53);
+    await ramalConTramo("u2", 54);
+    const corregirA = async (pagina: number, de: string, corregida: object) => {
+      await e.escribir(TRAMOS, { tramoId: await tramoDe(de), motivo });
+      await e.escribir(`${CARGA}/correcciones-de-filas`, { linea: "urquiza", pagina, fila: 1, corregida, motivo });
+    };
+    await corregirA(54, "u2", { kmHasta: 90 });
+    await corregirA(53, "f3", { ramal: "u2", kmDesde: 200, kmHasta: 300 });
+    const vistos = async (quien?: Parameters<Entorno["leer"]>[1]) =>
+      (await bajas(quien, "&limite=4")).elementos.map((x: { que: string; pagina: number }) => [x.que, x.pagina]);
+    expect((await vistos()).slice(0, 2)).toEqual([
+      ["correccion", 53],
+      ["baja", 53],
+    ]);
+    expect(await vistos(USUARIOS.soloU2)).toEqual([
+      ["correccion", 54],
+      ["baja", 54],
+    ]);
+  });
 });
 
 describe("a la vez y con el Acta de Toma de Posesión", () => {
@@ -776,6 +966,35 @@ describe("a la vez y con el Acta de Toma de Posesión", () => {
     });
     expect((await pedido)?.json()).toMatchObject({ status: 409, errores: [{ campo: "activos" }] });
   });
+
+  it.each([
+    ["del km", "g3", 63, "km-de-estaciones", (id: string) => ({ estacionId: id, km: 41, vigenteDesde: HOY })],
+    ["del nombre", "g4", 64, "nombres", (id: string) => ({ de: "estacion", id, nombre: "Otra" })],
+  ] as const)(
+    "REQ-RED-004: la corrección %s que esperaba a la baja de la estación no escribe nada",
+    async (...caso) => {
+      const [, ramal, pagina, ruta, corregida] = caso;
+      await ramalConTramo(ramal, pagina);
+      const estacionId = await cargarEstacion(ramal, 40);
+      const pedidos: ReturnType<Entorno["pedir"]>[] = [];
+      const pedir = async (url: string, cuerpo: object) => {
+        const pedido = e.pedir("POST", USUARIOS.concesionario, url, cuerpo);
+        pedido.catch(() => {});
+        pedidos.push(pedido);
+        await esperandoUnCandado(pedidos.length);
+      };
+      // Los dos ya ubicaron la estación y esperan el candado del acta, en orden: primero la baja.
+      await e.base.db.transaction().execute(async (trx) => {
+        await candadoDelActaDeTdP("urquiza").execute(trx);
+        await pedir(ESTACIONES, { estacionId, motivo });
+        await pedir(`/red/correcciones/${ruta}`, { ...corregida(estacionId), motivo });
+      });
+      expect((await Promise.all(pedidos)).map((r) => r.statusCode)).toEqual([201, 404]);
+      const { rows } = await sql`select k.km::float8 as km, e.nombre from red.km_de_estaciones k
+      join red.estaciones e on e.id = k.estacion where e.id = ${estacionId}::bigint`.execute(e.base.db);
+      expect(rows).toEqual([{ km: 40, nombre: `Parada ${ramal} 40` }]);
+    },
+  );
 
   it("REQ-RED-022: con un acta pendiente, 409; en carrera con su registro, espera y 409; confirmada, 409", async () => {
     await ramalConTramo("g2", 62);
@@ -836,8 +1055,8 @@ describe("a la vez y con el Acta de Toma de Posesión", () => {
   });
 });
 
-/** Espera a que un pedido quede frenado en un candado, no un tiempo fijo. */
-async function esperandoUnCandado() {
+/** Espera a que un pedido, o `cuantos`, quede frenado en un candado, no un tiempo fijo. */
+async function esperandoUnCandado(cuantos = 1) {
   await expect
     .poll(
       async () =>
@@ -848,5 +1067,5 @@ async function esperandoUnCandado() {
         ).rowCount,
       { timeout: 10_000 },
     )
-    .toBe(1);
+    .toBe(cuantos);
 }

@@ -156,10 +156,13 @@ export async function importarCoordenadasDelAnexo2<E>(
       // busca entre los nombres anteriores.
       const seLlamabaAsi = (e: { id: string }) => anteriores.get(e.id)?.some((n) => nombreComparable(n) === buscado);
       const candidatas = conEseNombre.length > 0 ? conEseNombre : delRamal.filter(seLlamabaAsi);
+      // El nombre de hoy de una dada de baja va antes que el anterior de una que vale: si no, la posición iría a otra
+      // estación, que puede estar a muchos km (T1-514).
       const deBajaDelRamal = dadasDeBaja.get(f.ramal) ?? [];
       const deBaja =
-        deBajaDelRamal.find((e) => nombreComparable(e.nombre) === buscado) ?? deBajaDelRamal.find(seLlamabaAsi);
-      if (candidatas.length === 0 && deBaja) {
+        deBajaDelRamal.find((e) => nombreComparable(e.nombre) === buscado) ??
+        (candidatas.length === 0 ? deBajaDelRamal.find(seLlamabaAsi) : undefined);
+      if (conEseNombre.length === 0 && deBaja) {
         rechazar(f, "dado-de-baja", filaDadaDeBaja("La estación", deBaja.id));
         continue;
       }

@@ -91,9 +91,13 @@ export const estacionDadaDeBajaConOtroNombre = (
       `${deBaja.id}, que por una corrección se llamaba ${deBaja.nombre}): no se puede volver a cargar ahí con ese nombre`,
   );
 
+// Contrato 9.2.1.1: la clase que se mantiene es la del anexo III. Corregir la planilla para que diga lo que dice el anexo no
+// la cambia, y el acto que se cita es el que aprobó el pliego. Interpretación: validar con el asesor.
 export const EXIGIDA_SIN_ACTO: ErrorDeCampo = {
   campo: "acto",
-  mensaje: "El segmento tiene la Clase de Vía exigida: no se saca sin un acto de la AC, aunque esté mal cargado",
+  mensaje:
+    "El segmento tiene la Clase de Vía exigida: no se saca sin un acto de la AC, aunque esté mal cargado. Si se cargó " +
+    "distinto de lo que dice el anexo III, va el acto que aprobó el pliego, con la página y la fila del anexo, y su fecha",
 };
 
 /** El detalle de la fila de un listado de capas con segmentos dados de baja, todos o algunos. */
@@ -102,6 +106,18 @@ export const segmentosDadosDeBaja = (segmentos: readonly { segmentoId: string; c
   return (
     `${todos ? "Todos los segmentos" : "Una parte de los segmentos"} de esta fila se dieron de baja por mal cargados: ` +
     `${cuales}. Repetir la importación no los trae de vuelta`
+  );
+};
+
+/**
+ * El detalle de una fila que se carga donde se dio de baja uno: puede ser el correcto o el mismo error, que vuelve por otra
+ * fila. No lleva el motivo ni quién lo sacó.
+ */
+export const lugarConDadosDeBaja = (tipo: "paso-a-nivel" | "obra-de-arte", ids: readonly string[]) => {
+  const que = tipo === "paso-a-nivel" ? "un paso a nivel" : "una obra de arte";
+  return (
+    `En ese km del ramal se dio de baja ${que} por mal cargado (${ids.join(", ")}). Esta fila se cargó como otro ` +
+    "elemento: revisá que no sea el mismo error"
   );
 };
 

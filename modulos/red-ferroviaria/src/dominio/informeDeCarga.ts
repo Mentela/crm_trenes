@@ -7,7 +7,8 @@
 // `fila-corregida` y `fila-sin-tramo` (T1-497): la fila del listado de ramales que alguien corrigió, que vale como quedó, y
 // la que está cargada pero no tiene tramo en la concesión, porque se dio de baja o porque nadie pidió que entre.
 // `dado-de-baja` (T1-514): la fila de una estación, un paso, una obra o un segmento de capa que alguien dio de baja por mal
-// cargado: repetir la importación no lo trae de vuelta.
+// cargado: repetir la importación no lo trae de vuelta. También observa la fila de un paso o de una obra que se carga en el
+// km de uno dado de baja: puede ser el mismo error, que vuelve por otra fila.
 //
 // Contrato 5.2.7: la información de los bienes que entrega el Concedente es «completa, verificable y utilizable», sin
 // garantía de exactitud; hallazgos 09, 10, 12 y 13: los anexos tienen filas sin ramal, de longitud cero, con celdas

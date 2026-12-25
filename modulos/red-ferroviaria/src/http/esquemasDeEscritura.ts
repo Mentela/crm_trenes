@@ -296,7 +296,11 @@ export const bajaDePasoANivel = objeto(["pasoANivelId"], { pasoANivelId: id, mot
 export const bajaDeObraDeArte = objeto(["obraDeArteId"], { obraDeArteId: id, motivo: motivoDeBaja });
 export const bajaDeSegmentoDeCapa = objeto(["segmentoId"], {
   segmentoId: id,
-  acto: texto(500, "El acto de la AC, solo si el segmento tiene la Clase de Vía exigida"),
+  acto: texto(
+    500,
+    "El acto de la AC, solo si el segmento tiene la Clase de Vía exigida. Si se cargó distinto del anexo III, el que " +
+      "aprobó el pliego, con la página y la fila del anexo",
+  ),
   actoFecha: fecha,
   motivo: motivoDeBaja,
 });

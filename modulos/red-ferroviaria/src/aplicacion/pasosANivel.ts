@@ -71,7 +71,7 @@ import {
 } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
 import { insertarCambio } from "./capas.ts";
-import { noDadoDeBaja } from "./dadosDeBaja.ts";
+import { avisosDeLugaresConBajas, noDadoDeBaja } from "./dadosDeBaja.ts";
 import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
@@ -162,6 +162,7 @@ export async function importarPasosANivel<E>(
     }
     const yaCargadas = await filasYaCargadas(trx, linea);
     const cargados = await pasosCargados(trx, ramales);
+    const avisos = await avisosDeLugaresConBajas(trx, "paso-a-nivel", { linea, listado: "pasos-a-nivel" });
     // REQ-RED-020: la jurisdicción de cada km a la vigencia de la importación.
     const jurisdicciones = await jurisdiccionesALaFecha(trx, { fecha: vigenteDesde });
 
@@ -212,6 +213,12 @@ export async function importarPasosANivel<E>(
       );
       if (detalle !== null) {
         observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "provincia-distinta", detalle });
+      }
+      const aviso = cargada
+        ? avisos.yaCargada({ importacionId: cargada.importacion_id, ...f.origen })
+        : avisos.alCargar(f);
+      if (aviso !== undefined) {
+        observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "dado-de-baja", detalle: aviso });
       }
     }
 
