@@ -17,6 +17,10 @@ export const MOTIVO_ARCHIVO_NO_DISPONIBLE = "archivo-no-disponible";
  */
 export const MOTIVO_EN_CURSO_SIN_TERMINAR = "el trabajo no terminó en el tiempo máximo";
 
+/** Motivo de la falla cuando un pedido `aprobado` ya no tiene ningún trabajo que lo exporte (T1-462). */
+export const MOTIVO_APROBADO_SIN_TRABAJO =
+  "el trabajo que hacía la exportación ya no existe: hay que pedir la exportación de nuevo";
+
 const MINUTO_MS = 60 * 1000;
 const HORA_MS = 60 * MINUTO_MS;
 
@@ -39,9 +43,8 @@ const DIA_MS = 24 * HORA_MS;
  * 6 h 21 min es el piso sin cola. 13 h cubre un trabajo de otro pedido adelante en la cola (6 h + 1 min + 20 min + 6 h +
  * 1 min = 12 h 22 min; plan/decisiones.md, aceptada por delegación, T1-222). La espera en cola no tiene cota, y ningún
  * tiempo la acota: la solución es el puerto `TrabajosDeExportacion` (T1-263), con el que el barrido no falla un pedido
- * cuyo trabajo sigue vivo en la cola (`algunTrabajoVivo`). El tiempo máximo queda como respaldo para el proceso muerto
- * sin trabajo vivo. Con el puerto transitorio `SIN_TRABAJOS_EN_LA_COLA` (el que usa la composición hasta T1-267) el
- * barrido sigue sin esa protección. Un tiempo máximo menor que 13 h se rechaza.
+ * cuyo trabajo sigue vivo en la cola (`algunTrabajoVivo`); lo implementa `apps/worker` con pg-boss (T1-267). El tiempo
+ * máximo queda como respaldo para el proceso muerto sin trabajo vivo. Uno menor que 13 h se rechaza.
  */
 export const TIEMPO_MINIMO_EN_CURSO_MS = 13 * HORA_MS;
 
@@ -76,6 +79,21 @@ export const TIEMPO_TOPE_EN_CURSO_MS = 30 * DIA_MS;
  * reintenta con hasta tres trabajos de otros pedidos adelante en la cola (6 h 21 min por trabajo).
  */
 export const TIEMPO_MAXIMO_EN_CURSO_MS = 24 * HORA_MS;
+
+/**
+ * Técnico 9.2.6 (T1-462): cuánto puede estar un pedido `aprobado` sin ningún trabajo vivo antes de que el barrido lo pase
+ * a `fallido`, desde la aprobación (`resuelto_en`): 24 h.
+ *
+ * Cubre lo que tarda en encolarse. La aprobación publica el evento, el despachador lo pasa a la cola interna y el
+ * suscriptor de `apps/worker` encola `exportacion.completa`. Si el suscriptor falla, pg-boss lo reintenta 8 veces
+ * (`crearDespachador` de `@crm/eventos`: 30 s que se duplican, con tope de 1 h): las esperas suman hasta 3 h 3 min y los
+ * nueve intentos, de hasta 15 min cada uno, 2 h 15 min. Son menos de 6 h; agotadas, ya nadie lo encola. Las 24 h dejan
+ * margen y son las mismas del pedido `en-curso`.
+ *
+ * No cubre un worker parado más de 24 h desde la aprobación: si el barrido corre antes de que se encole lo atrasado, el
+ * pedido pasa a `fallido`. No se pierden datos: hay que pedir la exportación de nuevo.
+ */
+export const TIEMPO_MAXIMO_APROBADO_SIN_TRABAJO_MS = 24 * HORA_MS;
 
 /**
  * El tiempo máximo configurado: un número finito de milisegundos entre el mínimo (13 h) y el tope (30 días), ambos
