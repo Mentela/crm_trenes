@@ -331,11 +331,15 @@ describe("exportación del expediente para una autoridad", () => {
     expect(auditada).toMatchObject({
       actor: `usuario:${A.id}`,
       despues: {
-        autoridad: PEDIDO_DE_LA_JST.autoridad,
-        motivo: PEDIDO_DE_LA_JST.motivo,
+        autoridad: RESERVADO,
+        motivo: RESERVADO,
         incluyeReservados: false,
         archivos: expect.arrayContaining([{ archivo: evidencia?.archivo, huella: a3.evidencia.huella }]),
       },
+    });
+    expect(await entorno.textosGuardados(auditada?.despues)).toEqual({
+      autoridad: PEDIDO_DE_LA_JST.autoridad,
+      motivo: PEDIDO_DE_LA_JST.motivo,
     });
   });
 
@@ -373,12 +377,16 @@ describe("exportación del expediente para una autoridad", () => {
     expect(auditadas.at(-1)).toMatchObject({
       actor: `usuario:${A_RESERVADOS.id}`,
       despues: {
-        autoridad: PEDIDO_DE_LA_JST.autoridad,
-        motivo: "Oficio JST 2027-119: identidad del conductor",
+        autoridad: RESERVADO,
+        motivo: RESERVADO,
         incluyeReservados: true,
       },
     });
-    // La auditoría de la exportación guarda la autoridad, el motivo y las huellas, nunca los valores reservados.
+    expect(await entorno.textosGuardados(auditadas.at(-1)?.despues)).toEqual({
+      autoridad: PEDIDO_DE_LA_JST.autoridad,
+      motivo: "Oficio JST 2027-119: identidad del conductor",
+    });
+    // La auditoría de la exportación guarda los ids de la autoridad y del motivo y las huellas, nunca los valores reservados.
     expect(JSON.stringify(auditadas.at(-1))).not.toContain(CONDUCTOR);
   });
 

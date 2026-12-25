@@ -25,7 +25,7 @@ import {
   validarNuevaMedida,
   validarVerificacion,
 } from "../dominio/investigacion.ts";
-import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -42,6 +42,7 @@ import {
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 import { type Evidencia, type NuevaEvidencia, registrarEvidencia } from "./evidencias.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const MEDIDA = "Medida";
 const recursoDeLaMedida = (id: string) => `sucesos.medida/${id}`;
@@ -309,11 +310,15 @@ async function publicarCambio(
   anterior: Medida,
   medida: Medida,
 ) {
-  await auditar<TablasDeSucesos>(trx, {
+  await auditarCambio(trx, {
     actor: actorDe(usuario),
     accion,
     recurso: recursoDeLaMedida(medida.id),
-    ...cambioAuditado("medida", anterior, medida),
+    de: "medida",
+    origen: { tabla: "medidas_del_suceso", id: medida.id },
+    dueno: { sucesoId: suceso.id },
+    antes: anterior,
+    despues: medida,
   });
   await publicar(trx, {
     ...EVENTOS_DE_SUCESOS.medidaActualizada,
