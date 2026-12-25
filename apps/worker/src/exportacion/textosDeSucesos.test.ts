@@ -100,6 +100,20 @@ function filas({ archivos }: Paquete, archivo: string): Record<string, string>[]
   expect(encabezado.length, archivo).toBeGreaterThan(0);
   return resto.map((fila) => Object.fromEntries(encabezado.map((columna, i) => [columna, fila[i] ?? ""])));
 }
+/** El compromiso que lleva la auditoría, calculado como lo haría quien recibe, con el formato de modulos/sucesos/SPEC.md. */
+function compromisoDe({ sal, huellas }: { sal: string; huellas: Record<string, string> }): string {
+  const renglones = Object.keys(huellas)
+    .sort()
+    .map((nombre) => `${nombre}=${huellas[nombre]}`);
+  const texto = ["crm-compromiso-de-huellas-v1", sal, ...renglones].map((renglon) => `${renglon}\n`).join("");
+  return createHash("sha256").update(texto).digest("hex");
+}
+/** La sal y las huellas de una fila de la tabla reservada, que solo sale en el paquete con los reservados. */
+function guardadasEn(id: string): { sal: string; huellas: Record<string, string> } {
+  const fila = filas(conReservados, "sucesos/huellas_de_la_auditoria.csv").find((f) => f.id === id);
+  expect(fila?.sal).toMatch(/^[0-9a-f]{64}$/);
+  return { sal: fila?.sal ?? "", huellas: JSON.parse(fila?.huellas ?? "{}") };
+}
 const columnasDe = ({ manifiesto }: Paquete, esquema: string, tabla: string) =>
   manifiesto.esquemas.find((m) => m.esquema === esquema)?.tablas.find((t) => t.tabla === tabla)?.columnas ?? [];
 const excluidas = ({ manifiesto }: Paquete, esquema: string) =>
@@ -223,11 +237,29 @@ describe("las copias fuera de las tablas de sucesos", () => {
     expect(excluidas(sinReservados, "informes")).toEqual(["emitidos.datos", "emitidos.huella_datos"]);
     const emitidos = filas(conReservados, "informes/emitidos.csv");
     expect(emitidos).toHaveLength(2);
-    for (const { huella_datos: huella = "" } of emitidos) {
-      expect(huella).toMatch(/^[0-9a-f]{64}$/);
-      // La auditoría de la emisión también la lleva, y sale entera para que la cadena se pueda verificar.
-      expect(archivosCon(sinReservados, huella)).toEqual(["auditoria/registro.csv"]);
-    }
+    const documentos = filas(conReservados, "sucesos/documentos_a_la_cnrt.csv");
+    expect(documentos.map((d) => d.tipo).sort()).toEqual(["parte_diario", "registro_semestral"]);
+    const emitido = (tipo: string) => {
+      const id = documentos.find((d) => d.tipo === tipo)?.id ?? "";
+      const huella = emitidos.find((e) => e.id === id)?.huella_datos ?? "";
+      expect(huella, tipo).toMatch(/^[0-9a-f]{64}$/);
+      return { id, huella };
+    };
+    // El parte diario no lleva textos escritos a mano: la auditoría de la emisión también lleva su huella, y sale entera
+    // para que la cadena se pueda verificar.
+    expect(archivosCon(sinReservados, emitido("parte_diario").huella)).toEqual(["auditoria/registro.csv"]);
+    // El registro semestral sí: la auditoría lleva un compromiso, que se comprueba con la sal (T1-501).
+    const { id, huella } = emitido("registro_semestral");
+    expect(archivosCon(conReservados, huella)).toContain("informes/emitidos.csv");
+    expect(archivosCon(sinReservados, huella)).toEqual([]);
+    const emision = filas(sinReservados, "auditoria/registro.csv").find(
+      (r) => r.accion === "emitir" && r.recurso === `sucesos.documento-a-la-cnrt/${id}`,
+    );
+    const { huellasGuardadas } = JSON.parse(emision?.despues || "{}");
+    const { sal, huellas } = guardadasEn(huellasGuardadas.id);
+    expect(huellas).toEqual({ datos: huella });
+    expect(compromisoDe({ sal, huellas })).toBe(huellasGuardadas.compromiso);
+    expect(archivosCon(sinReservados, sal)).toEqual([]);
   });
 
   it("REQ-PLA-011: el manifiesto que guarda un pedido con los reservados no sale en una exportación sin ellos", () => {
@@ -257,8 +289,8 @@ describe("las copias fuera de las tablas de sucesos", () => {
     ]);
   });
 
-  // Lo declarado en la nota de T1-469: taparla rompería la cadena, y cambiar qué se audita es de sucesos.
-  it("REQ-PLA-011: la auditoría sigue llevando la huella de cada archivo de una exportación de sucesos hecha con los reservados", () => {
+  // Ley 25.326, art. 4: con la huella de un archivo que lleva datos de personas se puede probar un nombre (T1-501).
+  it("REQ-PLA-011: de una exportación de sucesos hecha con los reservados, la auditoría lleva un compromiso que se comprueba con la sal, y ni la sal ni la huella de un archivo salen sin ellos", () => {
     const exportaciones = filas(sinReservados, "auditoria/registro.csv")
       .filter((r) => r.accion === "exportar" && r.recurso?.startsWith("sucesos."))
       .map((r) => JSON.parse(r.despues ?? "{}"));
@@ -268,8 +300,19 @@ describe("las copias fuera de las tablas de sucesos", () => {
     ]);
     const versiones = conReservados.archivos.get("sucesos/versiones_de_documento.csv") ?? "";
     const huella = createHash("sha256").update(versiones).digest("hex");
-    expect(exportaciones[0].tablas).toContainEqual({ tabla: "versiones_de_documento", filas: 4, huella });
-    expect(archivosCon(sinReservados, huella)).toEqual(["auditoria/registro.csv"]);
+    expect(exportaciones[0].tablas).toContainEqual({ tabla: "versiones_de_documento", filas: 4 });
+    for (const { huellasGuardadas } of exportaciones) {
+      const { sal, huellas } = guardadasEn(huellasGuardadas.id);
+      expect(compromisoDe({ sal, huellas })).toBe(huellasGuardadas.compromiso);
+      const conOtra = { ...huellas, "versiones_de_documento.csv": "0".repeat(64) };
+      expect(compromisoDe({ sal, huellas: conOtra })).not.toBe(huellasGuardadas.compromiso);
+      expect(archivosCon(conReservados, sal)).toEqual(["sucesos/huellas_de_la_auditoria.csv"]);
+      expect(archivosCon(sinReservados, sal)).toEqual([]);
+    }
+    // La huella sale del archivo exportado, no de la tabla: es la que se comprometió.
+    expect(guardadasEn(exportaciones[0].huellasGuardadas.id).huellas["versiones_de_documento.csv"]).toBe(huella);
+    expect(archivosCon(conReservados, huella)).toContain("sucesos/huellas_de_la_auditoria.csv");
+    expect(archivosCon(sinReservados, huella)).toEqual([]);
   });
 });
 
