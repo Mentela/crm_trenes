@@ -112,6 +112,9 @@ describe("comparar dos días", () => {
     // El mismo número, otra vía.
     expect(enLaVia(DOS_VECES, km(15, 18), ENERO)).not.toEqual(enLaVia(DOS_VECES, km(15, 18), MAYO));
     expect(enLaVia(INVERTIDO, km(15, 25), ENERO)).toHaveLength(2);
+    // Y no depende del orden en que se leyeron los tramos.
+    const alReves = numeracionesDe([...INVERTIDO.flat()].reverse());
+    expect(enLaVia(alReves, km(15, 25), ENERO)).toEqual(enLaVia(INVERTIDO, km(15, 25), ENERO));
   });
 
   it("REQ-RED-010: volver a incorporar un tramo desafectado no borra lo que se había cargado en esa vía", () => {

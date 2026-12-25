@@ -24,7 +24,10 @@ export type Numeraciones = readonly (readonly VersionDeProgresivas[])[];
 export function numeracionesDe(versiones: readonly VersionDeProgresivas[]): Numeraciones {
   const porTramo = new Map<string, VersionDeProgresivas[]>();
   for (const v of versiones) porTramo.set(v.tramoId, [...(porTramo.get(v.tramoId) ?? []), v]);
-  return [...porTramo.values()].map((suyas) => suyas.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1)));
+  // Por id, y no en el orden en que llegan: el lugar de cada tramo en el eje de `enLaVia` no puede depender de la lectura.
+  return [...porTramo]
+    .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
+    .map(([, suyas]) => suyas.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1)));
 }
 
 type Tramo = Numeraciones[number];
