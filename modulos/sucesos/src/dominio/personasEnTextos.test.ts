@@ -225,3 +225,118 @@ describe("un nombre o una calle con apóstrofo (Ley 25.326, art. 10)", () => {
     expect(nombra("Se cortó la vía D y la vía O", { nombre: "D'Angelo O'Higgins" })).toBe(false);
   });
 });
+
+describe("lo que se tapaba de más o de menos (Ley 25.326, arts. 4 y 10; técnico 8.4.1)", () => {
+  const TRES_TELEFONOS = "341-555-0101 555 0202 555 0303";
+  it.each([
+    // Un teléfono entero, aunque los demás del campo admitan repartirse de otra forma.
+    ["Se llamó al 555-0101", { contacto: TRES_TELEFONOS }, true],
+    ["Se llamó al 555-0202", { contacto: TRES_TELEFONOS }, true],
+    ["Se llamó al 555-0303", { contacto: TRES_TELEFONOS }, true],
+    ["Se llamó al 555-0404", { contacto: TRES_TELEFONOS }, false],
+    ["Se llamó al 42-1235", { contacto: "3476 421234 421235 421236" }, true],
+    // El número de un tren, un km o una locomotora no es un código personal.
+    ["Demora del tren 3045", { nombre: "Conductor del tren 3045" }, false],
+    ["Demora del tren 3045", { nombre: "Conductor del tren N.º 3045" }, false],
+    ["Demora del tren 3045", { nombre: "Pérez, tren 3045" }, false],
+    ["Falla de la locomotora 9403", { nombre: "Conductor de la locomotora 9403" }, false],
+    ["Rotura de riel en el km 12", { nombre: "Guarda, km 12" }, false],
+    ["Rotura de riel en el km 210,500", { nombre: "Guardabarrera del km 210,500" }, false],
+    ["Rotura de riel en el kilómetro 210", { nombre: "Guardabarrera del kilómetro 210" }, false],
+    // Pero sí quién lo conduce, el que se dice como legajo y el que no sigue a «tren».
+    ["Recapacitar al conductor del tren 3045", { nombre: "Conductor del tren 3045" }, true],
+    ["Recapacitar al maquinista del tren N.º 3045", { nombre: "Conductor del tren 3045" }, true],
+    ["Recapacitar al maquinista del 3045", { nombre: "Conductor del tren 3045" }, true],
+    ["Recapacitar al legajo 3045", { nombre: "Conductor del tren 3045" }, true],
+    ["Omisión de Pérez en el tren 3045", { nombre: "Pérez, tren 3045" }, true],
+    ["Recapacitar al 1234", { nombre: "Conductor del tren 3045, 1234" }, true],
+    ["Recapacitar al 1234", { nombre: "Jefe de tren 1234" }, true],
+    ["Recapacitar al 1234", { nombre: "Jefe tren 1234" }, true],
+    ["Citar al 30.123.456", { nombre: "Conductor tren 30123456" }, true],
+    // «Legajo», «leg», «DNI» y «CUIL» no identifican; el número que llevan al lado, sí.
+    ["Archivar en el legajo de la vía", { nombre: "Legajo 1234" }, false],
+    ["Archivar en los legajos de la vía", { nombre: "Legajos 1234 y 1235" }, false],
+    ["Archivar en el leg. de la vía", { nombre: "Leg. 1234" }, false],
+    ["Verificar el DNI de los contratistas", { nombre: "Pérez DNI 30123456" }, false],
+    ["Verificar el CUIL de los contratistas", { nombre: "CUIL 20-30123456-3" }, false],
+    ["Recapacitar al legajo 1235", { nombre: "Legajo 1234" }, false],
+    ["Recapacitar al legajo 46", { nombre: "Legajo 45" }, false],
+    ["Citar al DNI 30.123.457", { nombre: "Pérez DNI 30123456" }, false],
+    ["Recapacitar al 1234", { nombre: "Legajo 1234" }, true],
+    ["Recapacitar al leg. 1234", { nombre: "Leg. 1234" }, true],
+    ["Citar al 30.123.456", { nombre: "Pérez DNI 30123456" }, true],
+    ["Citar al 30.123.456", { nombre: "CUIL 20-30123456-3" }, true],
+    // Un punto, una coma o un punto y coma detrás del cargo corta, si lo que sigue es una cantidad.
+    ["Revisar el legajo del maquinista; 45 días", { legajo: "45" }, false],
+    ["Revisar el legajo del maquinista, 45 días", { legajo: "45" }, false],
+    ["Revisar el legajo del maquinista. 45 días de plazo", { legajo: "45" }, false],
+    ["Revisar el legajo del maquinista, en 45 días", { legajo: "45" }, false],
+    ["Revisar el legajo del jefe de tren; 45 días", { legajo: "45" }, false],
+    ["Revisar el legajo del maquinista; 45 % de avance", { legajo: "45" }, false],
+    ["Revisar el legajo del maquinista, N.º 45 de la línea", { legajo: "45" }, true],
+    ["Revisar el legajo del maquinista, L-45 de la línea", { legajo: "45" }, true],
+    ["Revisar el legajo del maquinista.45 días de plazo", { legajo: "45" }, false],
+    ["Revisar el legajo del maquinista, L 45 de la línea", { legajo: "45" }, true],
+    ["Revisar el legajo del maquinista, 45.", { legajo: "45" }, true],
+    ["Revisar los legajos de los maquinistas, 12 y 45", { legajo: "45" }, true],
+    ["Revisar el legajo del maquinista: 45", { legajo: "45" }, true],
+    ["Revisar el legajo N.º, 45 días", { legajo: "45" }, true],
+  ])("REQ-SUC-014: «%s» con %j: %s", (texto, dato, esperado) => {
+    expect(nombra(texto, dato)).toBe(esperado);
+  });
+
+  const ENTRE_CALLES = "Mitre 742 entre 3 y 4";
+  it.each([
+    ["Reponer 3 durmientes en la estación Mitre", ENTRE_CALLES, false],
+    ["Reponer 4 durmientes en la estación Mitre", ENTRE_CALLES, false],
+    ["Reponer 3 durmientes en la estación Mitre", "Mitre 742 entre calles 3 y 4", false],
+    ["Reponer 3 durmientes en la estación Mitre", "Mitre 742, piso N° 3", false],
+    ["Reponer 3 durmientes en la estación Mitre", "Mitre 742, piso N.º 3", false],
+    ["Reponer 3 durmientes en la estación Mitre", "Piso N° 3 Mitre 742", false],
+    ["Reponer 2 durmientes en la estación Mitre", "Mitre 742 2 B", false],
+    // El domicilio, entero o sin la altura.
+    ["Vive en Mitre 742 entre 3 y 4", ENTRE_CALLES, true],
+    ["Vive en Mitre 742", ENTRE_CALLES, true],
+    ["Vive en Mitre 742, piso N° 3", "Mitre 742, piso N° 3", true],
+    ["Vive en Mitre 742", "Mitre 742, piso N° 3", true],
+    ["Vive en Mitre 742 2 B", "Mitre 742 2 B", true],
+    ["Vive en Mitre 742", "Mitre 742 2 B", true],
+    ["Vive en Mitre entre 3 y 4", ENTRE_CALLES, true],
+    ["Vive en Mitre e/ 3 y 4", ENTRE_CALLES, true],
+    ["Vive en Mitre, 3 y 4", ENTRE_CALLES, true],
+    ["Vive en 4 y Mitre", ENTRE_CALLES, true],
+    ["Vive en Mitre 2 B", "Mitre 742 2 B, 1878 Quilmes", true],
+    ["Vive en Mitre 2 E", "Mitre 742 2 E, 1878 Quilmes", true],
+    ["Vive en Mitre 3 B", "Mitre 742, piso N° 3, depto B", true],
+    ["Vive en Mitre y 4", ENTRE_CALLES, true],
+    ["Vive en Mitre, piso 3", "Mitre 742, piso N° 3", true],
+    ["Vive en Mitre, 3er piso", "Mitre 742, piso N° 3", true],
+    ["Vive en Mitre 2° B", "Mitre 742 2 B", true],
+    // Un número corto que sí puede ser la altura o parte del nombre de la calle.
+    ["Vive en Mitre 5", "Quilmes 1878 Mitre 5", true],
+    ["Vive en Mitre y 9 de Julio", "Mitre 742 esquina 9 de Julio", true],
+    ["Vive en el lote 5 del barrio Norte", "Barrio Norte manzana 120 5", true],
+    ["Vive en la casa 5 del barrio Norte", "Barrio Norte 1200 casa 5", true],
+  ])("REQ-SUC-014: «%s» con el domicilio «%s»: %s", (texto, domicilio, esperado) => {
+    expect(nombra(texto, { domicilio })).toBe(esperado);
+  });
+
+  it.each([
+    ["cargos con su legajo", "legajo del maquinista, "],
+    ["cargos y cantidades", "legajo del maquinista; 46 días "],
+    ["cargos sin número", "conductor del tren "],
+    ["preposiciones detrás de un cargo", "conductor de ", "de "],
+    ["pisos sin número", "piso n "],
+    ["calles sin número", "calles "],
+    ["espacios detrás de un piso", "mitre piso", " "],
+    ["el número del piso repetido", "3 "],
+    ["la calle repetida", "mitre "],
+    ["ceros detrás de un piso", "mitre piso ", "0"],
+  ])("REQ-SUC-014: %s en cien mil caracteres se revisan en menos de un segundo", (_, inicio, parte = inicio) => {
+    const texto = `${inicio}${parte.repeat(Math.ceil(100_000 / parte.length))}x`;
+    const persona = { nombre: "Conductor del tren 3045", legajo: "45", domicilio: "Mitre 742 entre 3 y 4, piso N° 2" };
+    const desde = performance.now();
+    expect(nombra(texto, persona)).toBe(false);
+    expect(performance.now() - desde).toBeLessThan(1000);
+  });
+});

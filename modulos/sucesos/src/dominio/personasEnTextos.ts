@@ -20,6 +20,14 @@ const NO_IDENTIFICAN = new Set(
   ).split(" "),
 );
 
+/**
+ * Las que rotulan un número dentro de un nombre («Legajo 1234», «Pérez DNI 30123456», «Conductor de la locomotora 9403»).
+ * Van aparte porque en un domicilio pueden ser lo único que hay («Kilómetro 5»).
+ */
+const ROTULOS_EN_UN_NOMBRE = new Set(
+  "legajo legajos leg legs dni cuil cuit nro trenes locomotora locomotoras kilometro kilometros".split(" "),
+);
+
 /** Lo que acompaña a la calle en un domicilio: solo no la identifica, porque «el pasaje» o «general» están en cualquier texto. */
 const NO_IDENTIFICAN_LA_CALLE = new Set(
   (
@@ -43,6 +51,9 @@ const formasDe = (texto: string): string[] => [
 
 const palabrasQueIdentifican = (normal: string) =>
   (normal.match(/\p{L}+/gu) ?? []).filter((p) => p.length >= 3 && !NO_IDENTIFICAN.has(p));
+
+const palabrasDelNombre = (normal: string) =>
+  palabrasQueIdentifican(normal).filter((p) => !ROTULOS_EN_UN_NOMBRE.has(p));
 
 const tienePalabra = (normal: string, palabra: string) =>
   new RegExp(`(?<!\\p{L})${palabra}(?!\\p{L})`, "u").test(normal);
@@ -136,42 +147,68 @@ function tieneCodigo(normal: string, codigo: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${junto.join(entre)}(?![\\p{L}\\p{N}])`, "u").test(normal);
 }
 
+/** Quién puede tener un legajo, para nombrarlo por su función. */
+const CARGO =
+  "agentes?|empleados?|empleadas?|conductor(?:a|as|es)?|maquinistas?|ayudantes?|guardas?|jef[ea]s?|choferes|chofer|operari[oa]s?|senaler[oa]s?|guardabarreras?";
+const ES_UN_CARGO = new RegExp(`^(?:${CARGO})$`);
 const PALABRA_LEGAJO = /^(?:legajos?|legs?)$/;
 /** Lo que puede ir entre la palabra «legajo» y su número. */
-const ANUNCIA_EL_NUMERO =
-  /^(?:n|nº|º|nros?|nums?|numeros?|no|personal(?:es)?|internos?|agentes?|empleados?|empleadas?|conductor(?:a|as|es)?|maquinistas?|ayudantes?|guardas?|jef[ea]s?|choferes|chofer|operari[oa]s?|senaler[oa]s?|guardabarreras?)$/;
+const ANUNCIA_EL_NUMERO = new RegExp(`^(?:n|nº|º|nros?|nums?|numeros?|no|personal(?:es)?|internos?|${CARGO})$`);
 /** Lo que une «legajo» con de quién es («legajo de la conductora 45»). Detrás no valen unas letras: «legajo de la vía 45». */
 const UNE_CON_DE_QUIEN_ES = /^(?:de|del|la|las|el|los)$/;
 /** Un número, con sus puntos de miles: «1.045» es uno solo. */
 const NUMERO = /\d+(?:\.\d{3}(?!\d))*/g;
 const PARTES_DEL_TEXTO = /\p{L}+|\d+(?:\.\d{3}(?!\d))*|[^\p{L}\d]+/gu;
+/** Lo que hace de un número una cantidad: la palabra que sigue («45 días», «45 %»). La «y» no: une dos legajos. */
+const CUENTA_ALGO = /[^\S\n]*(?:(?![yeo](?!\p{L}))\p{L}|%)/uy;
+const LETRAS_DE_UN_LEGAJO = /(?<!\p{L})(?:\p{L}{1,3}[-./]?|[b-df-hj-np-tv-z] )$/u;
 const sinPuntosNiCeros = (n: string) => n.replaceAll(".", "").replace(/^0+(?=\d)/, "");
 
 /**
  * Los números que siguen a la palabra «legajo» en un texto: con su «n.º», sus letras («L-7») o de quién es («legajo
  * personal 45»), y los de una lista («legajos 12, 7 y 45»; «legajos 12-45»). Con espacios, el guion es de una lista solo detrás del
- * plural: «legajo 88 - 45 días» nombra uno. Se recorre el texto una sola vez, así uno
- * largo no lo traba.
+ * plural: «legajo 88 - 45 días» nombra uno. Un punto, una coma o un punto y coma detrás del cargo corta si lo que sigue es
+ * una cantidad («legajo del maquinista; 45 días»); si no, se toma igual («legajo del maquinista, N.º 45»). Se recorre el
+ * texto una sola vez, así uno largo no lo traba.
  */
 function legajosNombrados(normal: string): Set<string> {
   const legajos = new Set<string>();
   let plural = false;
   // `numero`: espera uno; `union`: leyó «de», «del» o un artículo; `letras`: leyó las que pueden acompañarlo; `separador`: leyó uno y solo sigue si hay otro.
   let espera: "nada" | "numero" | "union" | "letras" | "separador" = "nada";
-  for (const [parte] of normal.replace(/(?<!\p{L})(jef[ea]s?) de tren(?!\p{L})/gu, "$1").matchAll(PARTES_DEL_TEXTO)) {
+  let trasUnCargo = false;
+  let cortado = false;
+  const texto = normal.replace(/(?<!\p{L})(jef[ea]s?) de tren(?!\p{L})/gu, "$1");
+  const cuentaAlgo = (desde: number) => {
+    CUENTA_ALGO.lastIndex = desde;
+    return CUENTA_ALGO.test(texto);
+  };
+  for (const { 0: parte, index } of texto.matchAll(PARTES_DEL_TEXTO)) {
+    if (/^\p{L}/u.test(parte)) trasUnCargo = ES_UN_CARGO.test(parte);
+    else if (trasUnCargo) {
+      cortado = /[.,;]/.test(parte);
+      trasUnCargo = false;
+    }
     if (PALABRA_LEGAJO.test(parte)) {
       espera = "numero";
       plural = parte.endsWith("s");
+      cortado = false;
     } else if (espera === "nada") continue;
     else if (/^\d/.test(parte)) {
-      if (espera !== "separador") legajos.add(sinPuntosNiCeros(parte));
-      espera = espera === "separador" ? "nada" : "separador";
+      // Las letras del legajo («L-45», «L 45») lo nombran; las de «en 45 días», no.
+      const conLetras = LETRAS_DE_UN_LEGAJO.test(texto.slice(Math.max(index - 5, 0), index));
+      const esCantidad = cortado && !conLetras && cuentaAlgo(index + parte.length);
+      if (espera !== "separador" && !esCantidad) legajos.add(sinPuntosNiCeros(parte));
+      espera = espera === "separador" || esCantidad ? "nada" : "separador";
+      cortado = false;
     } else if (/^\p{L}/u.test(parte)) {
       if (espera === "separador") espera = /^[yeo]$/.test(parte) ? "numero" : "nada";
       else if (espera === "letras") espera = "nada";
       else if (UNE_CON_DE_QUIEN_ES.test(parte)) espera = "union";
-      else if (ANUNCIA_EL_NUMERO.test(parte)) espera = "numero";
-      else espera = espera === "numero" && [...parte].length <= 3 ? "letras" : "nada";
+      else if (ANUNCIA_EL_NUMERO.test(parte)) {
+        espera = "numero";
+        cortado = false;
+      } else espera = espera === "numero" && [...parte].length <= 3 ? "letras" : "nada";
     } else if (espera === "separador" && (/[,;/]|^[–-]$/.test(parte) || (plural && /[–-]/.test(parte))))
       espera = "numero";
     else if (espera === "separador" && parte.trim() !== "") espera = "nada";
@@ -195,6 +232,33 @@ const codigosDelNombre = (nombre: string): string[] => [
   ...(nombre.match(/(?<![\p{L}\p{N}])(?:\p{L}{1,3}[^\p{L}\p{N}]*)?\d[\d./-]*/gu) ?? []),
 ];
 
+/**
+ * El número de un tren, un km o una locomotora no es un código personal (T1-465). «De tren» y «jefe tren» son la función,
+ * así que el número que sigue puede ser el legajo; y desde siete dígitos es un documento, esté donde esté. Si no es claro
+ * que es del tren («tren, 1234»; «tren 3045-1234»), queda como código.
+ */
+const NUMERO_DE_UN_TREN =
+  /(?<!\p{L})(?:(?<!(?<!\p{L})(?:de|jef[ea]s?) )tren(?:es)?|locomotoras?|kms?\.?|kilometros?) ?(?:(?:n|nº|º|nro|num|numero)[ .:°º]*)?(\d+(?:[.,+]\d+)*)(?![.,/+-]?\d)/gu;
+const DIGITOS_DE_UN_TREN = DIGITOS_DE_UN_DATO.minimo - 1;
+
+function numerosDeTrenes(nombre: string): { sinTrenes: string; trenes: string[] } {
+  const trenes: string[] = [];
+  const sinTrenes = nombre.replace(/\s+/g, " ").replace(NUMERO_DE_UN_TREN, (entero, numero: string) => {
+    const digitos = numero.replace(/\D/g, "");
+    if (digitos.length > DIGITOS_DE_UN_TREN) return entero;
+    trenes.push(digitos.replace(/^0+(?=\d)/, ""));
+    return " tren ";
+  });
+  return { sinTrenes: trenes.length === 0 ? nombre : sinTrenes, trenes };
+}
+
+/** «El maquinista del tren 3045» sí es una persona: la función con el tren que está en el nombre. */
+const nombraAQuienLoConduce = (normal: string, tren: string) =>
+  new RegExp(
+    `(?<!\\p{L})(?:${CARGO})(?:[^\\p{L}\\p{N}]+(?:de|del|la|el|en|al|tren|locomotora|km|kilometro|n|nº|º|nro|num|numero)(?!\\p{L})){0,5}[^\\p{L}\\p{N}]*0*${[...tren].join("[.,+]?")}(?!\\d|[.,]\\d)`,
+    "u",
+  ).test(normal);
+
 /** De un CUIL (once dígitos), el documento; de un teléfono con característica, el final, que es como se lo escribe. */
 const partesDelDocumento = (documento: string) => [
   documento,
@@ -207,6 +271,12 @@ const partesDelContacto = (contacto: string) => [
   ...[...tramosDe(contacto)]
     .filter(([n, termina]) => termina && n.length >= DIGITOS_CON_CARACTERISTICA)
     .map(([n]) => n.slice(-DIGITOS_DE_UN_NUMERO_LARGO)),
+  // Lo que se escribió sin espacios es un teléfono entero, se repartan como se repartan los demás: «341-555-0101 555 0202».
+  ...contacto
+    .split(/[\s/;|+,]+|\p{L}+/u)
+    .map((n) => n.replace(/\D/g, ""))
+    .filter((n) => n.length >= DIGITOS_DE_UN_NUMERO_LARGO && n.length <= DIGITOS_DE_UN_DATO.maximo)
+    .map((n) => n.slice(-DIGITOS_DE_UN_NUMERO_LARGO)),
 ];
 
 /** Lo que va delante del número de una calle que no tiene nombre («Calle 12 Nro. 742»). */
@@ -219,8 +289,14 @@ const MES = /^(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|o
 /** Desde acá un número de un domicilio puede ser la altura en cualquier lugar; uno más corto suele ser el piso. */
 const DIGITOS_DE_UNA_ALTURA = 3;
 
-/** Los números y alguna de las palabras («Mitre al 742»). */
-type Calle = { palabras: string[]; numeros: string[] };
+/** Va entre lo que anuncia un número y el número («piso N° 3»). */
+const ES_UN_NUMERAL = /^(?:n|nº|º|nro|num|numero)$/;
+
+/**
+ * Los números y alguna de las palabras («Mitre al 742»). Si el número es el piso o una de las calles que cruzan, solo donde
+ * el texto lo escribe como en un domicilio («Mitre entre 3 y 4»), con la `letra` que lo sigue («Mitre 2 B»).
+ */
+type Calle = { palabras: string[]; numeros: string[]; interior?: { letra: string | null } };
 
 /** Una palabra o un número de un domicilio, con el tramo entre comas en el que está. */
 type ParteDelDomicilio = { texto: string; esNumero: boolean; tramo: number; esOrdinal: boolean };
@@ -265,21 +341,47 @@ function callesDe(domicilio: string): Calle[] {
     const esLarga = numero.texto.length >= DIGITOS_DE_UNA_ALTURA;
     const delInterior = !esLarga && (numero.esOrdinal || ANUNCIA_EL_INTERIOR.test(previa));
 
-    const palabras = antes.filter(esDeLaCalle);
-    if (palabras.length > 0) {
-      const enSuTramo = !delInterior && palabras.some((p) => p.tramo === numero.tramo);
-      if (conNombre.length === 0 || esLarga || enSuTramo || ANUNCIA_LA_ALTURA.test(previa))
-        conNombre.push({ palabras: textos(palabras), numeros: [numero.texto] });
-    }
-
-    // La altura delante del nombre («742 Mitre»), que no es el día de una fecha («9 de Julio»).
     const siguiente = partes.findIndex((p, j) => j > i && p.esNumero);
     const despues = partes
       .slice(i + 1, siguiente === -1 ? undefined : siguiente)
       .filter((p) => p.tramo === numero.tramo);
     const empiezaUnaFecha = despues[0] !== undefined && (despues[0].texto === "de" || MES.test(despues[0].texto));
+
+    // «Piso N° 3», y el número corto que sigue a la altura sin otra calle en el medio («Mitre 742 entre 3 y 4»).
+    const anuncio = antes.findLast((p) => !ES_UN_NUMERAL.test(p.texto))?.texto ?? "";
+    const altura = antes.findLastIndex((p) => p.esNumero && p.texto.length >= DIGITOS_DE_UNA_ALTURA);
+    const antesDeLaAltura = partes[altura - 1]?.texto ?? "";
+    const trasLaAltura =
+      antes.slice(0, Math.max(altura, 0)).some(esDeLaCalle) &&
+      !antes.slice(altura).some((p) => esDeLaCalle(p) && p.texto !== "calles") &&
+      // «Manzana 120» o «calle 120» no son una altura: el que sigue todavía puede serlo.
+      !ANUNCIA_EL_INTERIOR.test(antesDeLaAltura) &&
+      !CALLE_CON_NUMERO.test(antesDeLaAltura) &&
+      !ANUNCIA_LA_ALTURA.test(previa) &&
+      !empiezaUnaFecha;
+    const enElInterior = !esLarga && (ANUNCIA_EL_INTERIOR.test(anuncio) || trasLaAltura);
+    // El departamento («2 B», «piso N° 3, depto B»), que no es la «y» de «3 y 4».
+    const [posible, queSigue] = partes.slice(i + 1).filter((p) => !ANUNCIA_EL_INTERIOR.test(p.texto));
+    const uneNumeros =
+      /^[yeo]$/.test(posible?.texto ?? "") && queSigue?.esNumero === true && queSigue.tramo === posible?.tramo;
+    const esUnDepto = posible?.texto.length === 1 && !posible.esNumero && !uneNumeros;
+    const letra = esUnDepto ? posible.texto : null;
+    const dondeVale = enElInterior ? { interior: { letra } } : {};
+
+    const palabras = antes.filter(esDeLaCalle);
+    if (palabras.length > 0) {
+      const enSuTramo = !delInterior && palabras.some((p) => p.tramo === numero.tramo);
+      if (conNombre.length === 0 || esLarga || enSuTramo || ANUNCIA_LA_ALTURA.test(previa))
+        conNombre.push({
+          palabras: textos(palabras),
+          numeros: [numero.texto],
+          ...(conNombre.length > 0 ? dondeVale : {}),
+        });
+    }
+
+    // La altura delante del nombre («742 Mitre»), que no es el día de una fecha («9 de Julio»).
     if (palabras.length === 0 && !delInterior && !empiezaUnaFecha && despues.some(esDeLaCalle))
-      conNombre.push({ palabras: textos(despues.filter(esDeLaCalle)), numeros: [numero.texto] });
+      conNombre.push({ palabras: textos(despues.filter(esDeLaCalle)), numeros: [numero.texto], ...dondeVale });
 
     // La calle con número: el anterior a este, si dice que es una calle o si a este lo anuncia un «N.º».
     const calle = antes.findLastIndex((p) => p.esNumero);
@@ -315,6 +417,24 @@ function comienzoDelDomicilio(domicilio: string): string[] {
   return partes.length < 2 ? [] : partes;
 }
 
+const ANTES_DEL_INTERIOR =
+  "entre|calles?|esquina|esq|piso|depto|departamento|dpto|dto|oficina|of|torre|block|manzana|mza|unidad|uf|pb";
+
+/** Si el texto escribe ese número como el piso, el departamento o una de las calles que cruzan. */
+function tieneInterior(normal: string, numero: string, palabras: readonly string[], letra: string | null): boolean {
+  const n = `0*${numero}(?!\\d|[.,]\\d)`;
+  const separa = "[^\\p{L}\\p{N}]";
+  const formas = [
+    `(?<!\\p{L})(?:${ANTES_DEL_INTERIOR})(?:${separa}+(?:n|nº|º|nro|num|numero|calles?|la|las|el)(?!\\p{L})){0,3}${separa}*${n}`,
+    `(?<!\\p{L})(?:e/|(?:${palabras.join("|")})${separa}+(?:y|e|con|al)(?!\\p{L}))${separa}*${n}`,
+    `(?<!\\p{L})(?:${palabras.join("|")})${separa}+${n}${separa}+(?:[ye]${separa}+)?\\d`,
+    `(?<!\\d|\\d[.,])${n}${separa}+[ye]${separa}+(?:${palabras.join("|")})(?!\\p{L})`,
+    `(?<!\\d|\\d[.,])${n}(?:\\s*[°º]|(?:er|ro|do|to|mo|vo|no)(?!\\p{L})|${separa}*piso(?!\\p{L}))`,
+    ...(letra ? [`(?<!\\d|\\d[.,])${n}${separa}*${letra}(?!\\p{L})`] : []),
+  ];
+  return new RegExp(formas.join("|"), "u").test(normal);
+}
+
 /** La altura con cualquiera de las palabras de la calle: con «Av. Bartolomé Mitre 742» cargado, «Mitre al 742». */
 function tieneDomicilio(normal: string, domicilio: string): boolean {
   const tieneParte = (p: string) => (/^\d/.test(p) ? tieneNumero(normal, p) : tienePalabra(normal, p));
@@ -322,7 +442,9 @@ function tieneDomicilio(normal: string, domicilio: string): boolean {
   return (
     (comienzo.length > 0 && comienzo.every(tieneParte)) ||
     callesDe(domicilio).some(
-      ({ palabras, numeros }) => numeros.every(tieneParte) && (palabras.length === 0 || palabras.some(tieneParte)),
+      ({ palabras, numeros, interior }) =>
+        numeros.every((n) => (interior ? tieneInterior(normal, n, palabras, interior.letra) : tieneParte(n))) &&
+        (palabras.length === 0 || palabras.some(tieneParte)),
     )
   );
 }
@@ -364,17 +486,17 @@ function llevaUnDato(normal: string, persona: DatosDePersona): boolean {
     normalizado(dato ?? ""),
   ) as [string, string, string];
   const nombres = formasDe(persona.nombre ?? "");
-  const delNombre = nombres.flatMap(codigosDelNombre);
+  const sinTrenes = nombres.map(numerosDeTrenes);
   return (
-    nombres.flatMap(palabrasQueIdentifican).some((palabra) => tienePalabra(normal, palabra)) ||
+    nombres.flatMap(palabrasDelNombre).some((palabra) => tienePalabra(normal, palabra)) ||
     [
       ...partesDelDocumento(documento),
       legajo,
       ...partesDelContacto(contacto),
-      ...nombres.flatMap(partesDelDocumento),
-      ...delNombre,
+      ...sinTrenes.flatMap((n) => [...partesDelDocumento(n.sinTrenes), ...codigosDelNombre(n.sinTrenes)]),
     ].some((c) => tieneCodigo(normal, c)) ||
-    [legajo, ...delNombre].some((l) => tieneLegajoNombrado(normal, l)) ||
+    sinTrenes.some((n) => n.trenes.some((tren) => nombraAQuienLoConduce(normal, tren))) ||
+    [legajo, ...nombres.flatMap(codigosDelNombre)].some((l) => tieneLegajoNombrado(normal, l)) ||
     (contacto.match(/[^\s/;,()<>]+@[^\s/;,()<>]+/g) ?? []).some((correo) => normal.includes(correo)) ||
     formasDe(persona.domicilio ?? "").some((domicilio) => tieneDomicilio(normal, domicilio))
   );
