@@ -31,10 +31,16 @@ export const esquemaDeProblema = {
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
-export const erroresDeLectura = {
+/** Los de una lectura que no recibe ningún texto. */
+export const erroresSinEntrada = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer"),
   404: problema("No existe o es de otro operador o línea"),
+} as const;
+
+export const erroresDeLectura = {
+  ...erroresSinEntrada,
+  422: problema("Un texto con un carácter que no se puede guardar (el campo, en `errores`)"),
 } as const;
 
 export const erroresDeEscritura = {
@@ -43,7 +49,9 @@ export const erroresDeEscritura = {
   403: problema("El rol no permite la acción (separación de funciones)"),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
   409: problema("Ya resuelto o ya registrado"),
-  422: problema("No cumple con el pliego (todas las faltas en `errores`)"),
+  422: problema(
+    "No cumple con el pliego, o un texto con un carácter que no se puede guardar (las faltas en `errores`)",
+  ),
 } as const;
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
