@@ -11,6 +11,7 @@ import {
   cargarSegmentoDeCapa,
   corregirInicioDeImportacion,
   corregirSegmentoDeCapa,
+  partirSegmentoDeClase,
 } from "../aplicacion/capasDelInventario.ts";
 import {
   cargarActivosLineales,
@@ -220,11 +221,28 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Carga la Clase de Vía recibida de un segmento, con su fundamento (REQ-RED-009)",
     description:
       "Es la que hay que mantener los dos primeros años (contrato 9.6.7; técnico 26.2.6) y el anexo III no la trae. Vale " +
-      "desde el principio del segmento y no toca la clase actual ni la exigida. Va para el segmento entero. Si ya está cargada responde 409 y se " +
+      "desde el principio del segmento y no toca la clase actual ni la exigida. Va para el segmento entero: si adentro hay " +
+      "dos, antes se parte con `particiones-de-segmentos-de-clase`. Si ya está cargada responde 409 y se " +
       `corrige con \`correcciones/segmentos-de-capa\`. ${CORTE}`,
     body: esquemas.altaDeClaseRecibida,
     respuesta: esquemas.segmentoCorregido,
     ejecutar: cargarClaseRecibida,
+  });
+  cargar({
+    url: "/red/carga-inicial/particiones-de-segmentos-de-clase",
+    summary: "Parte un segmento de clase de vía en un km, sin otro acto (REQ-RED-009)",
+    description:
+      "Para cargar después la Clase de Vía recibida de cada parte. Con motivo (422 si falta). Las dos partes conservan la " +
+      "recibida, la actual y la exigida, sus vigencias y el acto o el fundamento de cada una: ningún km cambia ningún día, y " +
+      "por eso no pide un acto de la AC (contrato 9.6.7). Si ya había una recibida, la de la parte que es otra se corrige con " +
+      "`correcciones/segmentos-de-capa`. Correr después el corte es mover los km de un segmento, y con exigida pide el acto. " +
+      "Un km en el borde, afuera del segmento o de los tramos del ramal se rechaza (422). Si la versión ya no vale, porque " +
+      "otro la corrigió o la partió antes, responde 409. " +
+      "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
+      "409, porque el inventario congelado se compara segmento por segmento.",
+    body: esquemas.particionDeSegmento,
+    respuesta: esquemas.segmentoPartido,
+    ejecutar: partirSegmentoDeClase,
   });
 
   corregir({
