@@ -78,7 +78,8 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
       "puede corregir desde ese día, hay que correr el tramo desde uno posterior. Las capas de la vía se corren con el tramo; " +
       "el segmento que está en la lista ocupa los km nuevos, cruza un hueco entre tramos o no se puede partir. Antes del Acta " +
       "de TdP, a uno de clase, velocidad, carga por eje o superestructura se le corrigen los km y, si se lo recorta, el resto " +
-      "se carga aparte. Uno de intervención o de régimen todavía no se puede corregir ni dar de baja: ese tramo no se corre. " +
+      "se carga aparte. Lo que se cargó por error, también un segmento de intervención o de régimen, que no se corrige, se da " +
+      "de baja con su motivo (`bajas-de-*` de la carga inicial). " +
       "Con el Acta de TdP confirmada, no hay que recortar ninguno: el resto ya no se puede cargar y esa vía quedaría sin el " +
       "dato. Ese tramo todavía no se puede correr",
     errores: elementos,
@@ -121,7 +122,7 @@ export const tramoQueSaleConElementos = (elementos: ElementoEncima[]) =>
     estado: 409,
     detalle:
       `Lo que quedaría sin tramo (${elementos.length} en total) va en \`errores\`. Antes hay que corregirle el km a cada ` +
-      "uno o darlo de baja. Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
+      "uno o, si se cargó por error, darlo de baja (`bajas-de-*` de la carga inicial). Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
       "en `limite` y quedan fuera de la concesión",
     errores: elementos,
   });

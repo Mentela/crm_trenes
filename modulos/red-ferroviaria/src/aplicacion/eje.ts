@@ -42,6 +42,7 @@ import {
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { fechaInvalida } from "./puntos.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { situacionesALaFecha } from "./situacion.ts";
@@ -304,7 +305,7 @@ export async function calibracionContraEstaciones(
   if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida();
   const umbralM = validarUmbralDeCalibracion(consulta.umbralM);
   const { fecha } = consulta;
-  const condiciones: RawBuilder<boolean>[] = [vigenteEn("k", fecha)];
+  const condiciones: RawBuilder<boolean>[] = [vigenteEn("k", fecha), noDadoDeBaja("estacion", sql`e.id`)];
   if (consulta.linea !== undefined) condiciones.push(sql<boolean>`r.linea = ${consulta.linea}`);
   if (consulta.ramal !== undefined) condiciones.push(sql<boolean>`k.ramal = ${consulta.ramal}`);
   const { rows } = await sql<FilaDeEstacion>`

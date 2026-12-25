@@ -47,6 +47,7 @@ import {
   recursoDePaso,
   resumir,
 } from "./condicionLegal.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { datosDelPasoEnElTiempo, pasosANivelALaFecha } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -92,6 +93,7 @@ export async function versionesDeAutoridadVial(
       from red_ferroviaria.autoridades_viales_de_pasos v
       join red_ferroviaria.cambios c on c.id = v.cambio_id
      where v.paso_a_nivel_id = ${pasoANivelId}::bigint
+       and ${noDadoDeBaja("paso-a-nivel", sql`v.paso_a_nivel_id`)}
      order by v.vigente_desde, v.id`.execute(conexion);
   return rows.map(aAutoridad);
 }

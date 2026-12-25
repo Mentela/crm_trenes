@@ -4,8 +4,12 @@
 import { sql } from "@crm/db";
 import type { Conexion } from "../contratos.ts";
 import { nombreComparable } from "../dominio/anexo2.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 
-/** Los nombres anteriores de cada estación corregida de esos ramales, por el id de la estación. */
+/**
+ * Los nombres anteriores de cada estación corregida de esos ramales, por el id de la estación. También los de las que se
+ * dieron de baja por mal cargadas: el anexo 2 las reconoce para no pedir que se carguen otra vez (T1-514).
+ */
 export async function nombresAnterioresDeEstaciones(
   conexion: Conexion,
   ramales: readonly string[],
@@ -24,14 +28,15 @@ export async function nombresAnterioresDeEstaciones(
 
 /**
  * La estación del ramal que se llamaba así antes de una corrección y que está, o estuvo, en ese km. El km distingue la
- * misma estación cargada otra vez de otra que de verdad lleva el nombre que se corrigió.
+ * misma estación cargada otra vez de otra que de verdad lleva el nombre que se corrigió. Primero una que vale; si no,
+ * una que se dio de baja por mal cargada (`dadaDeBaja`; T1-514).
  */
 export async function estacionConNombreAnterior(
   conexion: Conexion,
   punto: { ramal: string; nombre: string; km: number },
-): Promise<{ id: string; nombre: string } | undefined> {
-  const { rows } = await sql<{ id: string; nombre: string; anterior: string }>`
-    select e.id::text as id, e.nombre, c.anterior
+): Promise<{ id: string; nombre: string; dadaDeBaja: boolean } | undefined> {
+  const { rows } = await sql<{ id: string; nombre: string; anterior: string; vale: boolean }>`
+    select e.id::text as id, e.nombre, c.anterior, ${noDadoDeBaja("estacion", sql`e.id`)} as vale
       from red_ferroviaria.correcciones_de_nombres c
       join red.estaciones e on e.id::text = c.elemento_id
      where c.de = 'estacion' and e.ramal = ${punto.ramal}
@@ -39,5 +44,7 @@ export async function estacionConNombreAnterior(
                     where k.estacion = e.id and k.km = ${punto.km.toFixed(3)}::numeric)
      order by c.id`.execute(conexion);
   const buscado = nombreComparable(punto.nombre);
-  return rows.find((f) => nombreComparable(f.anterior) === buscado);
+  const seLlamaban = rows.filter((f) => nombreComparable(f.anterior) === buscado);
+  const estacion = seLlamaban.find((f) => f.vale) ?? seLlamaban[0];
+  return estacion && { id: estacion.id, nombre: estacion.nombre, dadaDeBaja: !estacion.vale };
 }

@@ -600,7 +600,7 @@ describe("lo que no se puede mover", () => {
     const problema = await rechazar(pedido("intervencion-en-un-hueco", [5, 15]), "intervencion-en-un-hueco", [
       segmentoId,
     ]);
-    expect(problema.detail).toContain("Uno de intervención o de régimen todavía no se puede corregir ni dar de baja");
+    expect(problema.detail).toContain("un segmento de intervención o de régimen, que no se corrige, se da de baja");
     await e.rechazar(404, CORRIGE, { versionId, caso: "mal-cargado", kmHasta: 20, motivo });
   });
 

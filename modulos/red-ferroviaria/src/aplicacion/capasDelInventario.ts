@@ -273,6 +273,8 @@ async function bloquearVersiones(
     trx,
   );
   const versiones = await versionesDelSegmento(trx, { segmentoId });
+  // Un segmento sin ninguna versión que valga se dio de baja por mal cargado (T1-514).
+  if (versiones.length === 0) throw noEncontrado("Segmento de una capa del inventario", versionId);
   if (!versiones.some((v) => v.versionId === versionId)) throw segmentoConcurrente(segmentoId);
   if (versiones.at(-1)?.vigenteHasta !== null) {
     throw cambioInvalido([{ campo: "versionId", mensaje: `El segmento ${segmentoId} está dado de baja` }]);
