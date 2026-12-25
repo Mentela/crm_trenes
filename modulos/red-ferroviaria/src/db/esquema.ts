@@ -57,6 +57,8 @@ export type TablasDeRedFerroviaria = {
     descripcion: ColumnType<string | null, string | null, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    /** El cambio que lo dio de baja por mal cargado: entonces no cuenta a ninguna fecha (T1-433). */
+    baja_cambio_id: ColumnType<string | null, never, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Jurisdicción por segmento ramal + km (REQ-RED-020): provincia ISO 3166-2:AR, departamento y municipio. */
@@ -108,6 +110,18 @@ export type TablasDeRedFerroviaria = {
     texto: ColumnType<string, string, never>;
     observaciones: ColumnType<string[], string[], never>;
     importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /**
+   * Qué pasó, al dar de baja un límite mal cargado, con cada fila que dejaba fuera de la concesión (T1-433): el tramo que
+   * se le dio de alta o el tramo con el que se superpone. Solo se agregan.
+   */
+  "red_ferroviaria.incorporaciones_del_listado": {
+    id: GeneratedAlways<string>;
+    fila_id: ColumnType<string, string, never>;
+    tramo_id: ColumnType<string | null, string | null, never>;
+    superpuesta_con: ColumnType<string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Situación de cada tramo con su causa y el cambio que la respalda (REQ-RED-005). */

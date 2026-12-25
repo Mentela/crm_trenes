@@ -46,6 +46,7 @@ import {
 import { type TramoDeValor, valoresEnElTiempo } from "../dominio/datosDePaso.ts";
 import { jurisdiccionEn } from "../dominio/jurisdiccion.ts";
 import { normalizarKm } from "../dominio/km.ts";
+import { limiteSuperado } from "../dominio/limites.ts";
 import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import {
   analizarObrasDeArte,
@@ -93,12 +94,14 @@ export type ResultadoDeObrasDeArte = {
   obrasNuevas: number;
 };
 
-/** Lo que identifica a una fila cargada: con esto se reconoce la misma fila en otra importación. */
+/**
+ * Lo que identifica a una fila cargada: con esto se reconoce la misma fila en otra importación. El alcance no va: sale de
+ * los límites, no del listado, y cambia si se da de baja uno mal cargado (T1-433).
+ */
 const datosDeLaFila = (f: FilaDeObraDeArte) => ({
   codigoDeRamal: f.codigoDeRamal,
   ramal: f.ramal,
   km: f.km,
-  alcance: f.alcance,
   datos: f.datos,
   calificacionInicial: f.calificacionInicial,
 });
@@ -445,7 +448,6 @@ type FilaDeObra = {
   provincia: string | null;
   estados: Record<string, EstadoDeComponente>;
   observaciones: string | null;
-  alcance: ObraDeArteDeLaRed["alcance"];
   sin_dato: Record<string, string>;
   vigente_desde: string;
   archivo: string;
@@ -471,7 +473,7 @@ const valoresCargados = (f: Omit<FilaDeObra, "corregidos">): ValoresDeObra => ({
 
 const COLUMNAS_DE_OBRA = sql`
   o.id::text as id, o.linea, o.ramal, o.km::text as km, o.tipo, o.tablero, o.longitud_m::text as longitud_m,
-  o.luz_m::text as luz_m, o.material, o.provincia, o.estados, o.observaciones, o.alcance, o.sin_dato,
+  o.luz_m::text as luz_m, o.material, o.provincia, o.estados, o.observaciones, o.sin_dato,
   o.vigente_desde::text as vigente_desde, o.archivo, o.pagina, o.fila`;
 
 /**
@@ -481,7 +483,7 @@ const COLUMNAS_DE_OBRA = sql`
  */
 const obrasConSusDatos = (fecha: FechaCivil) => sql`(
   select b.id, b.linea, b.ramal, coalesce((d.corregidos ->> 'km')::numeric(9, 3), b.km) as km, b.tipo, b.tablero,
-         b.longitud_m, b.luz_m, b.material, b.provincia, b.estados, b.observaciones, b.alcance, b.sin_dato,
+         b.longitud_m, b.luz_m, b.material, b.provincia, b.estados, b.observaciones, b.sin_dato,
          b.vigente_desde, b.archivo, b.pagina, b.fila, coalesce(d.corregidos, '{}') as corregidos
     from red_ferroviaria.obras_de_arte b
     cross join lateral (
@@ -549,13 +551,16 @@ async function leerObras(
     rows.map((f) => f.id),
     fecha,
   );
+  // REQ-RED-007: como en `puntosALaFecha`, el alcance sale de los límites que rigen ese día y no del que se guardó al
+  // cargar: así nunca los contradice, tampoco cuando se da de baja uno mal cargado (T1-433).
+  const limites = await limitesALaFecha(conexion, { fecha });
   return rows.map((f) => ({
     obraDeArteId: f.id,
     linea: f.linea,
     ramal: f.ramal,
     km: Number(f.km),
     ...datosDeObra({ ...valoresCargados(f), ...f.corregidos }, f.sin_dato),
-    alcance: f.alcance,
+    alcance: limiteSuperado(limites, { ramal: f.ramal, km: Number(f.km) }) ? "fuera-de-la-concesion" : "concesion",
     vigenteDesde: f.vigente_desde,
     origen: { linea: f.linea, archivo: f.archivo, pagina: f.pagina, fila: f.fila },
     calificacion: vigentes.get(f.id) ?? null,
@@ -657,7 +662,7 @@ async function filasYaCargadas(
   linea: string,
 ): Promise<Map<string, { datos: string; importacion_id: string }>> {
   const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
-    select pagina, fila, datos, importacion_id::text as importacion_id
+    select pagina, fila, datos - 'alcance' as datos, importacion_id::text as importacion_id
       from red_ferroviaria.obras_de_arte
      where linea = ${linea}`.execute(trx);
   return new Map(
