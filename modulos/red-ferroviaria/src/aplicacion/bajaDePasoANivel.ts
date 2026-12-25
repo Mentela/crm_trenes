@@ -15,7 +15,8 @@ import { type DatosPasoANivelDadoDeBaja, EVENTOS_DE_RED_FERROVIARIA } from "../c
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { cambioInvalido, type DatosDelCambio, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
-import { idDePaso, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
+import { condicionesDelPaso, idDePaso, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
+import { datosDelPasoEnElTiempo } from "./pasosANivel.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 /** Las tablas versionadas de un PaN: la baja cierra la versión abierta de cada una. */
@@ -41,8 +42,15 @@ export async function darDeBajaPasoANivel<E>(
   const pasoANivelId = idDePaso(entrada);
   const baja = validarCambio(entrada, { autor: contexto.actor, hoy });
   return enTransaccion(db as unknown as Kysely<TablasDeRedFerroviaria>, async (trx) => {
-    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
+    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true, fecha: baja.vigenteDesde });
+    // La condición legal se mira aparte, con sus correcciones: una versión mal cargada que se corrigió no cuenta (T1-446).
+    const ultimaCondicion = (await condicionesDelPaso(trx, pasoANivelId)).at(-1);
+    if (ultimaCondicion && baja.vigenteDesde <= ultimaCondicion.vigenteDesde) {
+      const mensaje = `La baja tiene que ser posterior al inicio de la condición legal vigente del paso a nivel (${ultimaCondicion.vigenteDesde})`;
+      throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
+    }
     for (const tabla of VERSIONADAS) {
+      if (tabla === "condiciones_legales_de_pasos") continue;
       const { rows } = await sql<{ vigente_desde: string }>`
         select vigente_desde::text as vigente_desde from ${sql.table(`red_ferroviaria.${tabla}`)}
          where paso_a_nivel_id = ${pasoANivelId}::bigint and vigente_hasta is null`.execute(trx);
@@ -55,6 +63,15 @@ export async function darDeBajaPasoANivel<E>(
           },
         ]);
       }
+    }
+    // Un dato que cambió con fecha (T1-419) también es historia del PaN: la baja no puede dejarlo después de su fin. Un
+    // cambio que se deshizo no cuenta: ahí no empieza ningún valor distinto.
+    const datosEnElTiempo = await datosDelPasoEnElTiempo(trx, pasoANivelId);
+    const inicios = Object.values(datosEnElTiempo).flatMap((tramos) => tramos.at(-1)?.vigenteDesde ?? []);
+    const ultimo = inicios.sort().at(-1);
+    if (ultimo && baja.vigenteDesde <= ultimo) {
+      const mensaje = `La baja tiene que ser posterior al inicio de los datos vigentes del paso a nivel (${ultimo})`;
+      throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
     }
     // Contrato 24.3.3: lo registrado se conserva y sigue teniendo sentido; ningún hecho del PaN queda después de su baja.
     const { rows: hechos } = await sql<{ hecho: string; fecha: string }>`
@@ -77,7 +94,9 @@ export async function darDeBajaPasoANivel<E>(
     for (const tabla of VERSIONADAS) {
       await sql`
         update ${sql.table(`red_ferroviaria.${tabla}`)} set vigente_hasta = ${baja.vigenteDesde}::date
-         where paso_a_nivel_id = ${pasoANivelId}::bigint and vigente_hasta is null`.execute(trx);
+         where paso_a_nivel_id = ${pasoANivelId}::bigint and vigente_hasta is null
+           -- Una condición legal corregida puede empezar después de la baja: queda como está y no se lee.
+           and vigente_desde < ${baja.vigenteDesde}::date`.execute(trx);
     }
     await sql`
       update red_ferroviaria.pasos_a_nivel set vigente_hasta = ${baja.vigenteDesde}::date

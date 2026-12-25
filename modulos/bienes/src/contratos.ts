@@ -1,14 +1,17 @@
 // Lo único que otro módulo puede importar de bienes (ADR 0001 y 0009): los eventos que publica, con su nombre, versión
-// y forma, y los tipos públicos del maestro. Solo tipos, constantes y funciones puras de `dominio/`: nada de
-// implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
+// y forma, los tipos públicos del maestro y la interfaz de la lectura del acta. Solo tipos, constantes y funciones puras
+// de `dominio/`: nada de implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import type { Conexion } from "@crm/red";
 import type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
+import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
 import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
+import type { EstadoDePedidoDeCongelamiento } from "./dominio/pedidoDeCongelamiento.ts";
 import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 
 export type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
@@ -24,11 +27,13 @@ export type {
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
 export { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
+export type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
 export type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBase.ts";
 export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 export type { CaracterDeOcupacion, EstadoDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 export { CARACTERES_DE_OCUPACION } from "./dominio/ocupacion.ts";
+export type { EstadoDePedidoDeCongelamiento } from "./dominio/pedidoDeCongelamiento.ts";
 export type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 export { EXISTENCIAS } from "./dominio/relevamiento.ts";
 
@@ -54,6 +59,17 @@ export const EVENTOS_DE_BIENES = {
   constatacionDelReclamoAdjuntada: { tipo: "bienes.constatacion-del-reclamo-adjuntada", version: 1 },
   constatacionDelReclamoConfirmada: { tipo: "bienes.constatacion-del-reclamo-confirmada", version: 1 },
   huellaDeLaConstatacionComunicada: { tipo: "bienes.huella-de-la-constatacion-comunicada", version: 1 },
+  cierreDeFotosPedido: { tipo: "bienes.cierre-de-fotos-pedido", version: 1 },
+  cierreDeFotosConfirmado: { tipo: "bienes.cierre-de-fotos-confirmado", version: 1 },
+  cierreDeFotosRechazado: { tipo: "bienes.cierre-de-fotos-rechazado", version: 1 },
+  cierreDeFotosRetirado: { tipo: "bienes.cierre-de-fotos-retirado", version: 1 },
+  // T1-476: el inventario inicial lo pide congelar una persona y lo confirma otra.
+  congelamientoPedido: { tipo: "bienes.congelamiento-pedido", version: 1 },
+  congelamientoConfirmado: { tipo: "bienes.congelamiento-confirmado", version: 1 },
+  congelamientoRechazado: { tipo: "bienes.congelamiento-rechazado", version: 1 },
+  congelamientoRetirado: { tipo: "bienes.congelamiento-retirado", version: 1 },
+  /** Ya no se publica (T1-478): sigue acá para leer los guardados. */
+  congelamientoSinEfecto: { tipo: "bienes.congelamiento-sin-efecto", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -339,6 +355,52 @@ export type DatosHuellaDeLaConstatacionComunicada = {
   autor: string;
 };
 
+/**
+ * El pedido de cerrar a mano fotos perdidas de las observaciones, su confirmación o su rechazo por otra persona, o su
+ * retiro por quien lo pidió (REQ-BIE-005; T1-398 y T1-417). Sin los motivos escritos: están en el pedido y en la auditoría.
+ */
+export type DatosCierreDeFotos = {
+  cierreId: string;
+  empresaId: string;
+  /** La línea de los bienes de las fotos al pedir. */
+  linea: string;
+  estado: EstadoDePedidoDeCierre;
+  /** Cada foto, con lo que el almacén respondió al pedir. Con `confirmado`, quedaron `fallida`: no se recuperan. */
+  fotos: { fotoId: string; observacionId: string; bienId: string; hallazgo: HallazgoDeFotoPerdida }[];
+  /** `usuario:<id>` de quien lo pidió. */
+  pedidoPor: string;
+  /** ISO 8601 del pedido, de la respuesta o del retiro. */
+  en: string;
+  /** `usuario:<id>` de quien lo pidió, lo confirmó, lo rechazó o lo retiró. */
+  autor: string;
+};
+
+/**
+ * El pedido de congelar el inventario inicial de una línea, y cómo terminó: confirmado o rechazado por otra persona, o
+ * retirado por quien lo pidió (REQ-BIE-006; T1-476). Sin efecto, porque la línea se congeló en un solo paso, solo en los
+ * guardados antes de T1-478. Sin el motivo, que es texto libre reservado. Confirmado, sale también
+ * `bienes.inventario-inicial-congelado`.
+ */
+export type DatosPedidoDeCongelamiento = {
+  pedidoId: string;
+  empresaId: string;
+  linea: string;
+  estado: EstadoDePedidoDeCongelamiento;
+  /** AAAA-MM-DD del Acta de TdP. */
+  fechaDelActa: string;
+  referenciaDelActa: string;
+  /** SHA-256 de lo que se pidió congelar. */
+  huella: string;
+  /** `usuario:<id>` de quien lo pidió. */
+  pedidoPor: string;
+  /** El inventario congelado, con `confirmado` o `sin_efecto`; si no, `null`. */
+  inventarioId: string | null;
+  /** ISO 8601 del cambio. */
+  en: string;
+  /** `usuario:<id>` de quien lo pidió o lo respondió; con `sin_efecto`, de quien congeló. */
+  autor: string;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -377,6 +439,25 @@ export type EventoHuellaDeLaConstatacionComunicada = Evento<
   "bienes.huella-de-la-constatacion-comunicada",
   DatosHuellaDeLaConstatacionComunicada
 >;
+export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", DatosCierreDeFotos>;
+export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;
+export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
+export type EventoCierreDeFotosRetirado = Evento<"bienes.cierre-de-fotos-retirado", DatosCierreDeFotos>;
+export type EventoCongelamientoPedido = Evento<"bienes.congelamiento-pedido", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoConfirmado = Evento<"bienes.congelamiento-confirmado", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoRechazado = Evento<"bienes.congelamiento-rechazado", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoRetirado = Evento<"bienes.congelamiento-retirado", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoSinEfecto = Evento<"bienes.congelamiento-sin-efecto", DatosPedidoDeCongelamiento>;
+
+/**
+ * Lectura del Acta de TdP con que se congeló el inventario inicial de una línea de una empresa (REQ-BIE-006; contrato
+ * 5.4.2; ADR 0009 §2), o `null` si todavía no se congeló. Lee con la conexión o la transacción que recibe. La implementa
+ * `leerActaDelInventarioInicial` de `@crm/bienes/consultas`, que las apps le pasan a quien la necesite.
+ */
+export type LeerActaDelInventarioInicial = (
+  conexion: Conexion,
+  consulta: { empresa: string; linea: string },
+) => Promise<{ /** AAAA-MM-DD. */ fechaDelActa: string; referenciaDelActa: string } | null>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de

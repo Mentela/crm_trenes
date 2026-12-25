@@ -84,7 +84,7 @@ export const USUARIOS_CON_CARGO = {
     nombre: "Jefe de UP Belgrano",
     empresa: "concesionaria",
     roles: ["concesionario"],
-    alcance: { empresas: ["concesionaria"], lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+    alcance: { empresas: SIN_RESTRICCION, lineas: ["belgrano"], ramales: SIN_RESTRICCION },
     cargos: [{ cargo: "jefe_up", linea: "belgrano" }],
   },
   "referente-so-belgrano": {
@@ -119,7 +119,7 @@ export const USUARIOS_CON_CARGO = {
     nombre: "Jefe de UP San Martín y Urquiza",
     empresa: "concesionaria",
     roles: ["concesionario"],
-    alcance: { empresas: ["concesionaria"], lineas: ["san-martin", "urquiza"], ramales: SIN_RESTRICCION },
+    alcance: { empresas: SIN_RESTRICCION, lineas: ["san-martin", "urquiza"], ramales: SIN_RESTRICCION },
     cargos: [
       { cargo: "jefe_up", linea: "san-martin" },
       { cargo: "jefe_up", linea: "urquiza" },

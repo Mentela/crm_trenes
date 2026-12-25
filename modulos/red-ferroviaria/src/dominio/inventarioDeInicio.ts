@@ -10,7 +10,13 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { CLASES_DE_VIA, type ClaseDeVia } from "./capas.ts";
 import { ordenDeClase } from "./claseDeVia.ts";
 import { normalizarKm } from "./km.ts";
-import { type ErrorDeCampo, esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "./vigencia.ts";
+import {
+  type ErrorDeCampo,
+  esFechaCivil,
+  type FechaCivil,
+  fechaCivilEnArgentina,
+  type RespaldoDeDatos,
+} from "./vigencia.ts";
 
 /** Los elementos de la red que entran en el inventario de inicio. */
 export const TIPOS_DE_ELEMENTO = ["tramo", "segmento-de-capa", "paso-a-nivel", "obra-de-arte"] as const;
@@ -33,6 +39,8 @@ export type ElementoDeLaRed = {
   kmDesde: number;
   kmHasta: number;
   atributos: Record<string, unknown>;
+  /** En un segmento de capa, el acto o el fundamento que respalda cada dato. No es un atributo: no se compara. */
+  respaldos?: readonly RespaldoDeDatos[];
 };
 
 export const claveDeElemento = (tipo: TipoDeElemento, id: string) => `${tipo}/${id}`;
@@ -472,7 +480,12 @@ function textoQueLaBaseNoAdmite(t: string): string | null {
  * anidada a más de `PROFUNDIDAD_MAXIMA_DE_LA_ENTRADA` niveles se rechaza en lugar de quedar sin revisar (revisión de
  * la PR #215).
  */
-function camposQueLaBaseNoAdmite(valor: unknown, camino: string, errores: ErrorDeCampo[], profundidad = 0): void {
+export function camposQueLaBaseNoAdmite(
+  valor: unknown,
+  camino: string,
+  errores: ErrorDeCampo[],
+  profundidad = 0,
+): void {
   const campo = camino === "" ? "entrada" : camino;
   if (typeof valor === "string") {
     const motivo = textoQueLaBaseNoAdmite(valor);

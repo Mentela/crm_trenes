@@ -39,14 +39,18 @@ export const pedidoDeAutoridad = {
       type: "string",
       minLength: 1,
       maxLength: 2000,
-      description: "Motivo del pedido (nota, oficio o expediente de la autoridad); queda en la auditoría",
+      description:
+        "Motivo del pedido (nota, oficio o expediente de la autoridad); queda guardado con el usuario y no se puede cambiar",
     },
     incluirReservados: {
       type: "boolean",
       default: false,
       description:
-        "Incluir los datos personales reservados (Ley 25.326): exige el rol `datos_reservados`. El fundamento de la " +
-        "validación de un envío sale como «[reservado]» si quien exporta no lo puede ver (contrato 24.3.1)",
+        "Incluir los datos personales reservados y los textos libres completos (Ley 25.326): exige el rol " +
+        "`datos_reservados`. El expediente lleva también lo que decía cada texto del suceso antes de cada corrección, no " +
+        "solo lo vigente. Sin esto, los textos libres y los valores del contenido de los documentos salen como " +
+        "«[reservado]». El fundamento de la validación de un envío sale como «[reservado]» si quien exporta no lo " +
+        "puede ver (contrato 24.3.1)",
     },
     formato,
   },
@@ -113,8 +117,10 @@ const archivos = {
 const contenidos = {
   type: "object",
   description:
-    "El contenido de las versiones de los documentos que salen (sin el rol de datos reservados, solo las de los " +
-    "documentos no reservados): su archivo, cuántas versiones lleva y su huella SHA-256",
+    "El contenido de las versiones de los documentos que salen (las de los reservados, solo en el expediente con " +
+    "`incluirReservados`): su archivo, cuántas versiones lleva y la huella SHA-256 del archivo. Los valores salen como " +
+    "«[reservado]», con sus claves, salvo en el expediente con `incluirReservados` o en la exportación general con el " +
+    "rol `datos_reservados`",
   properties: { archivo: { type: "string" }, versiones: { type: "integer" }, huella: { type: "string" } },
 } as const;
 
@@ -130,7 +136,8 @@ export const exportacionDelModulo = {
       type: "string",
       enum: ["completos", "reservados"],
       description:
-        "Los textos libres y las huellas de los textos reservados: completos con el rol `datos_reservados`; si no, «[reservado]»",
+        "Los textos libres, los valores del contenido de los documentos y las huellas de los dos: completos con el rol " +
+        "`datos_reservados`; si no, «[reservado]»",
     },
     archivos,
   },

@@ -153,6 +153,23 @@ export function alLogDeError(log: LogDeLaConciliacion | undefined, objeto: objec
   else log?.warn(objeto, mensaje);
 }
 
+/** Una foto `guardada` con archivo, con la que se comprueba el almacén. */
+export type FotoGuardada = { id: string; clave: string; version: string };
+
+/** La `guardada` con archivo con el último intento más reciente, de cualquier empresa. */
+export async function ultimaGuardada(db: Db): Promise<FotoGuardada | null> {
+  const fila = await db
+    .selectFrom("bienes.fotos_de_observacion")
+    .select(["id", "archivo_clave", "archivo_version"])
+    .where("estado", "=", "guardada")
+    .where("archivo_version", "is not", null)
+    .orderBy("intentada_en", "desc")
+    .orderBy("id", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  return fila ? { id: fila.id, clave: String(fila.archivo_clave), version: String(fila.archivo_version) } : null;
+}
+
 /**
  * Comprueba que el almacén de este proceso es el de las fotos: la `guardada` con el último intento más reciente tiene
  * que estar en su clave, con la versión registrada y retenida en COMPLIANCE hasta la mínima de este almacén. Va en toda
@@ -171,23 +188,37 @@ export async function comprobarElAlmacen({
   almacen: AlmacenDeLaConciliacionDeFotos;
   log?: LogDeLaConciliacion;
 }): Promise<boolean> {
-  const guardada = await db
-    .selectFrom("bienes.fotos_de_observacion")
-    .select(["id", "archivo_clave", "archivo_version"])
-    .where("estado", "=", "guardada")
-    .where("archivo_version", "is not", null)
-    .orderBy("intentada_en", "desc")
-    .orderBy("id", "desc")
-    .limit(1)
-    .executeTakeFirst();
+  const guardada = await ultimaGuardada(db);
   if (!guardada) return false;
-  const clave = String(guardada.archivo_clave);
-  const falla = (motivo: MotivoSinComprobar, detalle: object, codigo: string | null = null) => {
-    alLogDeError(
-      log,
-      { motivo, fotoId: guardada.id, clave, ...detalle },
+  await comprobarLaGuardada({
+    almacen,
+    guardada,
+    aviso:
       "La foto guardada más reciente no se pudo comprobar en el almacén: la corrida no marca ninguna foto. Revisá que las ARCHIVOS_* del worker sean las de la API",
-    );
+    ...(log ? { log } : {}),
+  });
+  return true;
+}
+
+/**
+ * Exige que una `guardada` esté en su clave, con la versión registrada y la retención mínima de este almacén. Si no, o si
+ * el almacén da error, deja `aviso` en el log con el motivo y lanza `AlmacenSinComprobar`. La usan la conciliación y el
+ * cierre manual (T1-398).
+ */
+export async function comprobarLaGuardada({
+  almacen,
+  guardada,
+  aviso,
+  log,
+}: {
+  almacen: AlmacenDeLaConciliacionDeFotos;
+  guardada: FotoGuardada;
+  aviso: string;
+  log?: LogDeLaConciliacion;
+}): Promise<void> {
+  const { clave } = guardada;
+  const falla = (motivo: MotivoSinComprobar, detalle: object, codigo: string | null = null) => {
+    alLogDeError(log, { motivo, fotoId: guardada.id, clave, ...detalle }, aviso);
     return new AlmacenSinComprobar(motivo, guardada.id, codigo);
   };
   let consultado: ArchivoConsultado | null;
@@ -198,12 +229,11 @@ export async function comprobarElAlmacen({
     throw falla("error-del-almacen", { codigo, error: detalleDelError(error) }, codigo);
   }
   if (consultado === null) throw falla("archivo-ausente", {});
-  if (consultado.version !== guardada.archivo_version) {
-    throw falla("otra-version", { registrada: guardada.archivo_version, encontrada: consultado.version });
+  if (consultado.version !== guardada.version) {
+    throw falla("otra-version", { registrada: guardada.version, encontrada: consultado.version });
   }
   const retencion = retencionInsuficiente(almacen, consultado);
   if (retencion) throw falla("sin-retencion-compliance", { retencion });
-  return true;
 }
 
 /**
@@ -228,7 +258,7 @@ export async function mirarElLote(
   const cuentas: CuentasDelTope = { ausentes: 0, sinRetencion: 0, respondidas: 0, sinRespuesta: 0 };
   for (const { id, clave, empresaDelBien: empresaId, linea } of fotos) {
     if (senal?.aborted) return null;
-    const respuesta = await mirarUna(almacen, clave);
+    const respuesta = CUENTA_DE[(await mirarLaFoto(almacen, clave)).tipo];
     const grupo = JSON.stringify([empresaId, linea]);
     const deLaLinea = porLinea.get(grupo) ?? {
       cuentas: {
@@ -288,16 +318,33 @@ export async function mirarElLote(
 const superaElTope = ({ ausentes, sinRetencion, respondidas }: CuentasDelTope) =>
   esFallaSistemica({ sospechosas: ausentes + sinRetencion, respondidas });
 
-/** Dónde cuenta una foto al mirar el lote. */
-async function mirarUna(
-  almacen: AlmacenDeLaConciliacionDeFotos,
-  clave: string,
-): Promise<"sana" | "ausentes" | "sinRetencion" | "sinRespuesta"> {
+/** Lo que el almacén responde por la clave de una foto: si no está, si no cumple la retención o si está. */
+export type FotoMirada =
+  | { tipo: "archivo-ausente" }
+  | { tipo: "sin-retencion-compliance"; version: string; retencion: RetencionDelHallazgo }
+  | { tipo: "esta"; version: string }
+  | { tipo: "error"; error: unknown };
+
+/**
+ * Mira una foto en el almacén con `consultar`, sin escribir nada. Lo usan el tope de la conciliación y el cierre manual
+ * (T1-398), para que «no está» y «sin retención» quieran decir lo mismo en los dos.
+ */
+export async function mirarLaFoto(almacen: AlmacenDeLaConciliacionDeFotos, clave: string): Promise<FotoMirada> {
   try {
     const consultado = await almacen.consultar(clave);
-    if (consultado === null) return "ausentes";
-    return retencionInsuficiente(almacen, consultado) ? "sinRetencion" : "sana";
-  } catch {
-    return "sinRespuesta";
+    if (consultado === null) return { tipo: "archivo-ausente" };
+    const { version } = consultado;
+    const retencion = retencionInsuficiente(almacen, consultado);
+    return retencion ? { tipo: "sin-retencion-compliance", version, retencion } : { tipo: "esta", version };
+  } catch (error) {
+    return { tipo: "error", error };
   }
 }
+
+/** Dónde cuenta una foto al mirar el lote. */
+const CUENTA_DE = {
+  "archivo-ausente": "ausentes",
+  "sin-retencion-compliance": "sinRetencion",
+  esta: "sana",
+  error: "sinRespuesta",
+} as const satisfies Record<FotoMirada["tipo"], string>;

@@ -40,6 +40,7 @@ import {
   type ObraComprometida,
   validarCambioDeClase,
 } from "../dominio/claseDeVia.ts";
+import type { LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import {
   type CambioConVigencia,
@@ -48,12 +49,16 @@ import {
   esFechaCivil,
   type FechaCivil,
   fechaCivilEnArgentina,
+  type RespaldoDeDatos,
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
+
+/** El tipo de cambio que mira la base: solo con él se deja sin versión lo que iba antes del inicio (migración 0022). */
+export const CORRECCION_DEL_INICIO = "correccion-del-inicio";
 
 const RE_ID = /^\d{1,18}$/;
 
@@ -80,10 +85,40 @@ type FilaDeSegmento = {
   cambio_fundamento: string | null;
   cambio_autor: string;
   cambio_retroactivo: boolean;
+  respaldos: RespaldoDeDatos[] | null;
 };
 
-const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed =>
-  ({
+/** Qué cambio respalda cada dato de una versión; sin nada guardado, todos los que tiene son del suyo. */
+function respaldosDe(
+  s: Pick<FilaDeSegmento, "valor" | "respaldos">,
+  { autor: _autor, ...cambio }: CambioConVigencia,
+): RespaldoDeDatos[] {
+  const tieneDato = (campo: string) =>
+    !campo.startsWith("valor/") || (s.valor[campo.slice("valor/".length)] ?? null) !== null;
+  const todos = [{ campos: camposDe(s.valor), ...cambio }];
+  return (s.respaldos ?? todos)
+    .map((r) => ({ ...r, campos: r.campos.filter(tieneDato).sort() }))
+    .filter((r) => r.campos.length > 0);
+}
+
+const camposDe = (valor: object) => [
+  "via",
+  "kmDesde",
+  "kmHasta",
+  "inicio",
+  ...Object.keys(valor).map((dato) => `valor/${dato}`),
+];
+
+const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed => {
+  const cambio: CambioConVigencia = {
+    vigenteDesde: f.cambio_vigente_desde,
+    acto: f.cambio_acto,
+    actoFecha: f.cambio_acto_fecha,
+    fundamento: f.cambio_fundamento,
+    autor: f.cambio_autor,
+    retroactivo: f.cambio_retroactivo,
+  };
+  return {
     segmentoId: f.segmento_id,
     versionId: f.id,
     linea: f.linea,
@@ -105,19 +140,14 @@ const aSegmento = (f: FilaDeSegmento): SegmentoDeCapaDeLaRed =>
           },
     vigenteDesde: f.vigente_desde,
     vigenteHasta: f.vigente_hasta,
-    cambio: {
-      vigenteDesde: f.cambio_vigente_desde,
-      acto: f.cambio_acto,
-      actoFecha: f.cambio_acto_fecha,
-      fundamento: f.cambio_fundamento,
-      autor: f.cambio_autor,
-      retroactivo: f.cambio_retroactivo,
-    },
-  }) as SegmentoDeCapaDeLaRed;
+    cambio,
+    respaldos: respaldosDe(f, cambio),
+  } as SegmentoDeCapaDeLaRed;
+};
 
 /**
  * Los segmentos que cumplen `donde` (alias `s`), con su cambio y la fila de la que salen (anexo III o activos lineales),
- * por ramal, capa y km.
+ * por ramal, capa y km. Nunca una versión reemplazada porque estaba mal cargada (T1-444): toda lectura pasa por acá.
  */
 export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolean>): Promise<SegmentoDeCapaDeLaRed[]> {
   const { rows } = await sql<FilaDeSegmento>`
@@ -129,14 +159,63 @@ export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolea
            coalesce(f.pagina, a.pagina) as origen_pagina, coalesce(f.fila, a.fila) as origen_fila,
            c.vigente_desde::text as cambio_vigente_desde, c.acto as cambio_acto,
            c.acto_fecha::text as cambio_acto_fecha, c.fundamento as cambio_fundamento, c.autor as cambio_autor,
-           c.retroactivo as cambio_retroactivo
+           c.retroactivo as cambio_retroactivo,
+           (select jsonb_agg(jsonb_build_object('campos', r.campos, 'vigenteDesde', b.vigente_desde::text, 'acto', b.acto,
+                     'actoFecha', b.acto_fecha::text, 'fundamento', b.fundamento, 'retroactivo', b.retroactivo)
+                     order by b.id)
+              from (select value::bigint as cambio_id, array_agg(key) as campos from jsonb_each_text(s.respaldos)
+                     group by value) r
+              join red_ferroviaria.cambios b on b.id = r.cambio_id) as respaldos
       from red_ferroviaria.segmentos_de_capa s
       join red_ferroviaria.cambios c on c.id = s.cambio_id
       left join red_ferroviaria.filas_del_anexo_iii f on f.id = s.fila_del_anexo_iii_id
       left join red_ferroviaria.filas_de_activos_lineales a on a.id = s.fila_de_activos_lineales_id
-     where ${donde}
+     where s.reemplazada_por is null and (${donde})
      order by s.ramal, s.capa, least(s.km_desde, s.km_hasta), s.via, s.vigente_desde, s.id`.execute(conexion);
   return rows.map(aSegmento);
+}
+
+/**
+ * Lo que se cargó alguna vez de clase, velocidad y carga por eje en esos ramales, también en versiones reemplazadas. Cada
+ * una va en el orden en que se cargó y cuenta desde el día en que dijo empezar, aunque después se haya corrido el inicio de su segmento: si no, correrlo
+ * borraría lo que regía. Es solo para decidir si hace falta un acto; la red se lee con `leerSegmentos`. `descartada` es la
+ * que dejó de valer porque el inicio se corrió para adelante y otra ya regía ese día.
+ */
+export async function loQueRegiaEn(
+  conexion: Conexion,
+  ramales: readonly string[],
+): Promise<(LoQueRegia & { segmentoId: string; descartada: boolean })[]> {
+  const { rows } = await sql<
+    Pick<FilaDeSegmento, "segmento_id" | "ramal" | "capa" | "via" | "km_desde" | "km_hasta" | "valor"> & {
+      desde: string;
+      hasta: string | null;
+      vale: boolean;
+      descartada: boolean;
+    }
+  >`
+    select s.segmento_id::text as segmento_id, s.ramal, s.capa, s.via, s.km_desde::text as km_desde,
+           s.km_hasta::text as km_hasta, s.valor, s.vigente_desde::text as desde,
+           s.vigente_hasta::text as hasta, s.reemplazada_por is null as vale,
+           exists (select 1 from red_ferroviaria.segmentos_de_capa d
+                     join red_ferroviaria.cambios c on c.id = d.reemplazada_por and c.tipo = ${CORRECCION_DEL_INICIO}
+                    where d.segmento_id = s.segmento_id and d.reemplazada_por = s.reemplazada_por
+                      and d.vigente_desde > s.vigente_desde) as descartada
+      from red_ferroviaria.segmentos_de_capa s
+     where s.ramal in (${sql.join(ramales)}) and s.capa in ('clase', 'velocidad', 'carga-por-eje')
+     order by s.id`.execute(conexion);
+  return rows.map((f) => ({
+    segmentoId: f.segmento_id,
+    ramal: f.ramal,
+    capa: f.capa,
+    via: f.via,
+    kmDesde: Number(f.km_desde),
+    kmHasta: Number(f.km_hasta),
+    valor: f.valor,
+    desde: f.desde,
+    hasta: f.hasta,
+    vale: f.vale,
+    descartada: f.descartada,
+  }));
 }
 
 const fechaInvalida = (campo = "fecha") =>
@@ -153,7 +232,7 @@ export async function bloquearCapasDelRamal(trx: Conexion, ramal: string) {
   await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.capas/${ramal}`}, 0))`.execute(trx);
 }
 
-const describir = (s: SegmentoDeCapaDeLaRed) =>
+export const describirSegmento = (s: SegmentoDeCapaDeLaRed) =>
   `el segmento ${s.segmentoId} de ${s.capa} del ramal ${s.ramal} (km ${s.kmDesde} a ${s.kmHasta}, vía ${s.via}, ` +
   `vigente desde el ${s.vigenteDesde}${s.vigenteHasta ? ` hasta el ${s.vigenteHasta}` : ""})`;
 
@@ -193,7 +272,7 @@ export async function registrarSegmentoDeCapa<E>(
       await leerSegmentos(trx, sql<boolean>`s.ramal = ${segmento.ramal} and s.capa = ${segmento.capa}`),
       segmento,
     );
-    if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describir(superpuesto)}`);
+    if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(superpuesto)}`);
 
     const cambioId = await insertarCambio(trx, `ramal/${segmento.ramal}`, "segmento-de-capa", cambio);
     let id: string;
@@ -220,6 +299,7 @@ export async function registrarSegmentoDeCapa<E>(
       ...segmento,
       origen: null,
       cambio,
+      respaldos: respaldosDe({ valor: segmento.valor as Record<string, unknown>, respaldos: null }, cambio),
     } as SegmentoDeCapaDeLaRed;
     await auditar<Tablas>(trx, {
       actor: contexto.actor,
@@ -256,6 +336,24 @@ export async function insertarCambio(
   return id;
 }
 
+/**
+ * El `respaldos` de una versión copiada de `versionId` en la que `cambioId` tocó solo `campos`: los demás datos siguen
+ * respaldados por el cambio que ya tenían. El inicio es de la primera versión: una que empieza por un cambio no lo lleva.
+ */
+export function respaldosDeLaCopia(
+  versionId: string,
+  { campos, cambioId, vigenteDesde }: { campos: readonly string[]; cambioId: string; vigenteDesde: FechaCivil },
+): RawBuilder<string> {
+  const nuevos = JSON.stringify(Object.fromEntries(campos.map((campo) => [campo, cambioId])));
+  return sql<string>`(
+    select (coalesce(o.respaldos, (
+             select jsonb_object_agg(campo, o.cambio_id::text)
+               from (select unnest(array['via', 'kmDesde', 'kmHasta', 'inicio']) as campo
+                     union all select 'valor/' || jsonb_object_keys(o.valor)) c))
+             - case when o.vigente_desde = ${vigenteDesde}::date then '' else 'inicio' end) || ${nuevos}::jsonb
+      from red_ferroviaria.segmentos_de_capa o where o.id = ${versionId}::bigint)`;
+}
+
 /** Guarda una versión de un segmento y devuelve su id (la base completa `segmento_id` en la primera). */
 export async function insertarSegmento(
   trx: Conexion,
@@ -269,26 +367,30 @@ export async function insertarSegmento(
     /** La fila del listado de activos lineales de la que sale (REQ-RED-011). */
     filaDeActivosLinealesId?: string | null;
     segmentoId: string | null;
+    /** Solo en una versión copiada de otra (`respaldosDeLaCopia`). */
+    respaldadoPor?: RawBuilder<string>;
   },
 ): Promise<string> {
   const { rows } = await sql<{ id: string }>`
     insert into red_ferroviaria.segmentos_de_capa (segmento_id, linea, ramal, capa, via, km_desde, km_hasta, valor,
-           fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta)
+           fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta,
+           respaldos)
     values (${s.segmentoId}::bigint, ${s.linea}, ${s.ramal}, ${s.capa}, ${s.via}, ${s.kmDesde.toFixed(3)},
             ${s.kmHasta.toFixed(3)}, ${JSON.stringify(s.valor)}::jsonb, ${s.filaDelAnexoIIIId}::bigint,
             ${s.filaDeActivosLinealesId ?? null}::bigint, ${s.cambioId}::bigint, ${s.vigenteDesde}::date,
-            ${s.vigenteHasta}::date)
+            ${s.vigenteHasta}::date, ${s.respaldadoPor ?? null})
     returning id::text as id`.execute(trx);
   return (rows[0] as { id: string }).id;
 }
 
-/** La historia de un segmento, de la primera versión a la última (vacía si no existe). */
-export function versionesDelSegmento(
+/** La historia de un segmento, de la primera versión a la última, también si le cambió el km (vacía si no existe). */
+export async function versionesDelSegmento(
   conexion: Conexion,
   consulta: { segmentoId: string },
 ): Promise<SegmentoDeCapaDeLaRed[]> {
-  if (typeof consulta?.segmentoId !== "string" || !RE_ID.test(consulta.segmentoId)) return Promise.resolve([]);
-  return leerSegmentos(conexion, sql<boolean>`s.segmento_id = ${consulta.segmentoId}::bigint`);
+  if (typeof consulta?.segmentoId !== "string" || !RE_ID.test(consulta.segmentoId)) return [];
+  const versiones = await leerSegmentos(conexion, sql<boolean>`s.segmento_id = ${consulta.segmentoId}::bigint`);
+  return versiones.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
 }
 
 /**
@@ -349,6 +451,13 @@ export async function cambiarClaseDeVia<E>(
         cambioId,
         filaDelAnexoIIIId: null,
         segmentoId,
+        respaldadoPor: respaldosDeLaCopia(vigente.versionId, {
+          campos: (["recibida", "actual", "exigida"] as const)
+            .filter((c) => valor[c] !== vigente.valor[c])
+            .map((c) => `valor/${c}`),
+          cambioId,
+          vigenteDesde: cambio.vigenteDesde,
+        }),
       });
     } catch (error) {
       const { code, constraint } = error as { code?: unknown; constraint?: unknown };
@@ -360,15 +469,7 @@ export async function cambiarClaseDeVia<E>(
     }
 
     const anterior: SegmentoDeClaseDeLaRed = { ...vigente, vigenteHasta: cambio.vigenteDesde };
-    const nueva: SegmentoDeClaseDeLaRed = {
-      ...vigente,
-      versionId: id,
-      valor,
-      origen: null,
-      vigenteDesde: cambio.vigenteDesde,
-      vigenteHasta: null,
-      cambio,
-    };
+    const [nueva] = (await leerSegmentos(trx, sql<boolean>`s.id = ${id}::bigint`)) as [SegmentoDeClaseDeLaRed];
     // REQ-RED-033: el cambio queda en la auditoría con la versión de antes y la de después.
     await auditar<Tablas>(trx, {
       actor: contexto.actor,
@@ -385,7 +486,7 @@ export async function cambiarClaseDeVia<E>(
   });
 }
 
-const segmentoConcurrente = (segmentoId: string) =>
+export const segmentoConcurrente = (segmentoId: string) =>
   new ErrorDeDominio({
     codigo: "segmento-concurrente",
     titulo: "El segmento cambió al mismo tiempo",

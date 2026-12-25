@@ -1,6 +1,7 @@
 // El contenido de los documentos del expediente en las exportaciones del módulo (REQ-SUC-016 y REQ-SUC-017; técnico
-// 8.4.1.1 y 8.4.2; contrato 7.6.4.2 y 7.6.5.2): el de los documentos no reservados sale también sin el rol de datos
-// reservados, en `contenidos_de_documentos.json` con su huella; el de los reservados (Ley 25.326), solo con el rol.
+// 8.4.1.1 y 8.4.2; contrato 7.6.4.2 y 7.6.5.2), en `contenidos_de_documentos.json` con su huella: el de los documentos no
+// reservados sale con sus claves y los valores como «[reservado]», y completo con `incluirReservados` en el expediente o
+// con el rol de datos reservados en la general (T1-455); el de los reservados (Ley 25.326), solo con `incluirReservados`.
 // Sin almacén de archivos: los documentos se cargan sin archivo escaneado.
 import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
@@ -15,6 +16,7 @@ let entorno: Entorno;
 const HOY = "2027-07-08T12:00:00-03:00";
 const COMISARIA = "Comisaría 5ta de Rosario, sumario 9902";
 const HECHO = "Colisión con un vehículo de carga en el paso a nivel";
+const RESERVADO = "[reservado]";
 const MECANICA = "El camión quedó detenido sobre la vía";
 
 const A = concesionarioDe("exp-doc-a");
@@ -118,17 +120,19 @@ beforeAll(async () => {
 afterAll(() => entorno?.cerrar());
 
 describe("contenido de los documentos en las exportaciones", () => {
-  it("REQ-SUC-017: sin el rol de datos reservados, el expediente lleva el contenido de sus documentos no reservados con su huella, y no el de los reservados", async () => {
+  it("REQ-SUC-017: sin el rol de datos reservados, el expediente lleva las claves del contenido de sus documentos no reservados, con los valores reservados y la huella del archivo, y nada de los reservados", async () => {
     const respuesta = (await ok(pedir(A, "POST", `/sucesos/${a1.id}/exportacion`, PEDIDO))) as Respuesta;
     const versiones = contenidosDe(respuesta);
     expect(versiones).toEqual([
       expect.objectContaining({
         documentoId: a1.acta,
         numero: 1,
-        contenido: { hecho: HECHO, mecanica: MECANICA, causas: "En investigación" },
+        contenido: { hecho: RESERVADO, mecanica: RESERVADO, causas: RESERVADO },
       }),
     ]);
     const todo = respuesta.archivos.map((a) => a.contenido).join("\n");
+    expect(todo).not.toContain(HECHO);
+    expect(todo).not.toContain(MECANICA);
     expect(todo).not.toContain(COMISARIA);
     expect(todo).not.toContain(a2.acta);
     expect(todo).not.toContain(b1.acta);
@@ -139,21 +143,33 @@ describe("contenido de los documentos en las exportaciones", () => {
     expect(rows.at(-1)?.despues).toMatchObject({ contenidos: { huella: respuesta.contenidos?.huella, versiones: 1 } });
   });
 
-  it("REQ-SUC-017: con el rol de datos reservados, el expediente lleva también el contenido de los documentos reservados", async () => {
+  it("REQ-SUC-017: con el rol de datos reservados, el expediente lleva completo el contenido de sus documentos no reservados y también el de los reservados", async () => {
     const respuesta = (await ok(
       pedir(A_RESERVADOS, "POST", `/sucesos/${a1.id}/exportacion`, { ...PEDIDO, incluirReservados: true }),
     )) as Respuesta;
     const versiones = contenidosDe(respuesta);
     expect(versiones.map((v) => v.documentoId).sort()).toEqual([a1.acta, a1.denuncia].sort());
+    expect(versiones.find((v) => v.documentoId === a1.acta)).toMatchObject({
+      numero: 1,
+      contenido: { hecho: HECHO, mecanica: MECANICA, causas: "En investigación" },
+    });
     expect(versiones.find((v) => v.documentoId === a1.denuncia)?.contenido.comisaria).toBe(COMISARIA);
   });
 
-  it("REQ-SUC-016: la exportación del módulo lleva el contenido de los documentos no reservados de su alcance, con su huella", async () => {
+  it("REQ-SUC-016: la exportación del módulo lleva el contenido de los documentos no reservados de su alcance, con su huella: completo con el rol de datos reservados y con los valores reservados sin él", async () => {
+    const conRol = (await ok(pedir(A_RESERVADOS, "GET", "/sucesos/exportacion?formato=json"))) as Respuesta;
+    const completas = contenidosDe(conRol);
+    expect(completas.map((v) => v.documentoId).sort()).toEqual([a1.acta, a2.acta].sort());
+    expect(completas.find((v) => v.documentoId === a1.acta)?.contenido.hecho).toBe(HECHO);
+
     const respuesta = (await ok(pedir(A, "GET", "/sucesos/exportacion?formato=json"))) as Respuesta;
     const versiones = contenidosDe(respuesta);
     expect(versiones.map((v) => v.documentoId).sort()).toEqual([a1.acta, a2.acta].sort());
-    expect(versiones.find((v) => v.documentoId === a1.acta)?.contenido.hecho).toBe(HECHO);
+    for (const v of versiones) {
+      expect(v.contenido).toEqual({ hecho: RESERVADO, mecanica: RESERVADO, causas: RESERVADO });
+    }
     const todo = respuesta.archivos.map((a) => a.contenido).join("\n");
+    expect(todo).not.toContain(HECHO);
     expect(todo).not.toContain(COMISARIA);
     expect(todo).not.toContain(b1.acta);
 

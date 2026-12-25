@@ -6,7 +6,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { auditar } from "@crm/auditoria";
-import { crearDb, crearPool, descubrirFuentes, type Kysely, sql } from "@crm/db";
+import { crearDb, crearPool, descubrirFuentes, type Kysely, sql, verificarExportacion } from "@crm/db";
+import { publicar, type TablasDeEventos } from "@crm/eventos";
+import { EVENTOS_DE_SUCESOS, RESERVADOS_DE_SUCESOS } from "@crm/sucesos/contratos";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ContextoDeTrabajo } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
@@ -17,6 +19,8 @@ import {
   type DependenciasDeExportacionCompleta,
   type ManifiestoDelPaquete,
   type ManifiestoDelPedido,
+  MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO,
+  MOTIVO_CARGA_FALLIDA,
   VENCIMIENTO_DEL_TRABAJO_SEGUNDOS,
 } from "./exportacionCompleta.ts";
 import {
@@ -246,6 +250,125 @@ describe("exportación completa de punta a punta", () => {
   });
 });
 
+describe("lo que cada evento declara reservado (T1-480)", () => {
+  type EventoDePrueba = { tipo: string; version: number; datos: Record<string, unknown>; reservados?: string[] };
+
+  const publicarEvento = (evento: EventoDePrueba) =>
+    entorno.base.db
+      .transaction()
+      .execute(async (trx) => (await publicar(trx as unknown as Kysely<TablasDeEventos>, evento)).id);
+
+  /** El arrollamiento como lo publica sucesos (CCT LF art. 34), con un legajo que no se repite. */
+  async function arrollamiento() {
+    const legajo = `LEG-${randomUUID()}`;
+    const datos = {
+      sucesoId: `suc_${randomUUID()}`,
+      linea: "belgrano",
+      ramal: "c3",
+      km: 12.5,
+      horaSuceso: "2027-03-02T10:00:00.000Z",
+      conductor: { legajo },
+    };
+    const id = await publicarEvento({
+      ...EVENTOS_DE_SUCESOS.arrollamientoRegistrado,
+      datos,
+      reservados: [...RESERVADOS_DE_SUCESOS.arrollamientoRegistrado],
+    });
+    return { id, datos, legajo };
+  }
+
+  /** `datos` de cada evento en `eventos/outbox.csv`, por id, como texto. */
+  async function datosExportados(carpeta: string) {
+    const [encabezado = [], ...filas] = leerCsv(await leerTexto(carpeta, "eventos/outbox.csv"));
+    const [id, datos] = [encabezado.indexOf("id"), encabezado.indexOf("datos")];
+    return new Map(filas.map((fila) => [fila[id], fila[datos] ?? ""]));
+  }
+
+  async function archivosCon(carpeta: string, valor: string) {
+    const con: string[] = [];
+    for (const archivo of await archivosDe(carpeta)) {
+      if ((await leerTexto(carpeta, archivo)).includes(valor)) con.push(archivo);
+    }
+    return con;
+  }
+
+  it("REQ-PLA-011: sin los reservados, el legajo de un arrollamiento no está en ningún archivo y se ve que había uno", async () => {
+    const { id, datos, legajo } = await arrollamiento();
+    const dni = `DNI-${randomUUID()}`;
+    const deOtroModulo = await publicarEvento({
+      tipo: "personal.entrevista-de-prueba",
+      version: 1,
+      datos: { testigos: [{ dni, orden: 1 }], lugar: "Retiro" },
+      reservados: ["testigos.dni"],
+    });
+    const comun = { nota: "sin reservados", km: 3 };
+    const sinReservados = await publicarEvento({ tipo: "red.prueba", version: 1, datos: comun });
+    const pedidoId = await pedidoAprobado(entorno.base, { incluyeReservados: false });
+
+    await correr(pedidoId);
+
+    const { carpeta, manifiesto } = await exportado(pedidoId);
+    expect(await archivosCon(carpeta, legajo)).toEqual([]);
+    expect(await archivosCon(carpeta, dni)).toEqual([]);
+    const exportados = await datosExportados(carpeta);
+    expect(JSON.parse(exportados.get(id) ?? "")).toEqual({ ...datos, conductor: "[reservado]" });
+    expect(JSON.parse(exportados.get(deOtroModulo) ?? "")).toEqual({
+      testigos: [{ dni: "[reservado]", orden: 1 }],
+      lugar: "Retiro",
+    });
+    expect(JSON.parse(exportados.get(sinReservados) ?? "")).toEqual(comun);
+
+    // El manifiesto dice qué columna se trató, y solo en eventos; las huellas son las de lo que sale.
+    const tratadas = manifiesto.esquemas.filter((m) => m.columnasTratadas).map((m) => [m.esquema, m.columnasTratadas]);
+    expect(tratadas).toEqual([["eventos", ["outbox.datos"]]]);
+    expect(await verificarExportacion(path.join(carpeta, "eventos"))).toEqual({
+      valida: true,
+      alterados: [],
+      faltantes: [],
+    });
+    const outbox = manifiesto.archivos.find((a) => a.ruta === "eventos/outbox.csv");
+    const contenido = await leerTexto(carpeta, "eventos/outbox.csv");
+    expect(outbox?.sha256).toBe(createHash("sha256").update(contenido).digest("hex"));
+  });
+
+  it("REQ-PLA-011: con los reservados, el arrollamiento sale completo y el manifiesto no nombra columnas tratadas", async () => {
+    const { id, datos, legajo } = await arrollamiento();
+    const pedidoId = await pedidoAprobado(entorno.base);
+
+    await correr(pedidoId);
+
+    const { carpeta, manifiesto } = await exportado(pedidoId);
+    expect(await archivosCon(carpeta, legajo)).toEqual(["eventos/outbox.csv"]);
+    expect(JSON.parse((await datosExportados(carpeta)).get(id) ?? "")).toEqual(datos);
+    expect(manifiesto.esquemas.filter((m) => m.columnasTratadas)).toEqual([]);
+  });
+
+  it("REQ-PLA-011: con una ruta que el evento no trae o una forma inesperada, el pedido termina y sale «[reservado]» entero", async () => {
+    // `publicar` no deja guardar un evento así: se inserta directo en la base.
+    const valor = `LEG-${randomUUID()}`;
+    const filas = [
+      { id: `evt_${randomUUID()}`, datos: { conductor: { legajo: valor } }, reservados: ["conductor.dni"] },
+      { id: `evt_${randomUUID()}`, datos: { conductor: { legajo: valor } }, reservados: ["conductor legajo"] },
+      { id: `evt_${randomUUID()}`, datos: { conductor: { legajo: valor } }, reservados: [null] },
+      { id: `evt_${randomUUID()}`, datos: [{ conductor: valor }], reservados: ["conductor"] },
+    ];
+    for (const { id, datos, reservados } of filas) {
+      await sql`insert into eventos.outbox (id, tipo, version, ocurrido, datos, reservados)
+                values (${id}, 'sucesos.arrollamiento-registrado', 1, now(), ${JSON.stringify(datos)}::jsonb,
+                        ${reservados}::text[])`.execute(entorno.base.db);
+    }
+    const pedidoId = await pedidoAprobado(entorno.base, { incluyeReservados: false });
+
+    await correr(pedidoId);
+
+    const { carpeta, manifiesto } = await exportado(pedidoId);
+    expect(await archivosCon(carpeta, valor)).toEqual([]);
+    const exportados = await datosExportados(carpeta);
+    for (const { id, reservados } of filas) expect(exportados.get(id), String(reservados)).toBe('"[reservado]"');
+    expect(manifiesto.esquemas.find((m) => m.esquema === "eventos")?.columnasTratadas).toEqual(["outbox.datos"]);
+  });
+});
+
 describe("credenciales fuera siempre (test guardián)", () => {
   it("REQ-PLA-011: toda columna con nombre de credencial está en CREDENCIALES_POR_ESQUEMA, marcada o permitida", async () => {
     const esquemas = (await descubrirFuentes(RAIZ_DEL_MONOREPO)).map((f) => f.esquema);
@@ -421,6 +544,105 @@ describe("fallas del trabajo", () => {
     expect(fila.motivo_de_falla).toBe("venció el trabajo");
     await expect(stat(carpeta)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await clavesDelPedido(entorno, pedidoId)).toEqual([]);
+  });
+});
+
+describe("último intento: el pedido no queda colgado (T1-221)", () => {
+  /** Corre el trabajo y apaga el worker con la foto abierta; devuelve la promesa de `manejar`. */
+  function correrYApagar(pedidoId: string, cambios: Partial<ContextoDeTrabajo>) {
+    const control = new AbortController();
+    const { ctx } = contexto({ senal: control.signal, apagando: () => true, ...cambios });
+    return trabajo({
+      observar: {
+        async alAbrirFoto() {
+          control.abort(new Error("pg-boss shut down while active"));
+        },
+      },
+    }).manejar({ pedidoId }, ctx);
+  }
+
+  it("REQ-PLA-011: si el worker se apaga en el último intento, el pedido queda fallido con su motivo y relanza", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+
+    await expect(correrYApagar(pedidoId, { intento: 3, ultimoIntento: true })).rejects.toThrow(
+      "pg-boss shut down while active",
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("fallido");
+    expect(fila.motivo_de_falla).toBe(MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
+    expect(MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO).toBe("el worker se apagó en el último intento");
+    expect((await auditoriaDelPedido(entorno.base, pedidoId)).at(-1)?.accion).toBe("fallar");
+    expect(await clavesDelPedido(entorno, pedidoId)).toEqual([]);
+    expect(await carpetasTemporales(entorno)).toEqual([]);
+  });
+
+  it("REQ-PLA-011: si el worker se apaga y queda un reintento, el pedido sigue en curso y relanza", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+
+    await expect(correrYApagar(pedidoId, { intento: 2, ultimoIntento: false })).rejects.toThrow(
+      "pg-boss shut down while active",
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("en-curso");
+    expect(fila.motivo_de_falla).toBeNull();
+  });
+
+  /** La base rechaza la carga del pedido (el registro de auditoría de `cargarPedidoParaExportar`) mientras corre. */
+  async function conLaCargaRota(correrlo: () => Promise<void>) {
+    await sql`create function auditoria.romper_carga_t1_221() returns trigger language plpgsql as $$
+              begin raise exception 'corte de la base al cargar el pedido de u-ana'; end $$`.execute(entorno.base.db);
+    await sql`create trigger romper_carga_t1_221 before insert on auditoria.registro for each row
+              when (new.accion = 'cargar-para-exportar') execute function auditoria.romper_carga_t1_221()`.execute(
+      entorno.base.db,
+    );
+    try {
+      await correrlo();
+    } finally {
+      await sql`drop trigger romper_carga_t1_221 on auditoria.registro`.execute(entorno.base.db);
+      await sql`drop function auditoria.romper_carga_t1_221()`.execute(entorno.base.db);
+    }
+  }
+
+  it("REQ-PLA-011: si la base no deja cargar el pedido en el último intento, queda fallido sin el texto del error", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { ctx } = contexto({ intento: 3, ultimoIntento: true });
+
+    await conLaCargaRota(() =>
+      expect(trabajo().manejar({ pedidoId }, ctx)).rejects.toThrow("corte de la base al cargar el pedido"),
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("fallido");
+    expect(fila.motivo_de_falla).toBe(MOTIVO_CARGA_FALLIDA);
+    expect(MOTIVO_CARGA_FALLIDA).toBe("reintentos agotados: no se pudo cargar el pedido");
+    expect(fila.intentos).toBe(0);
+  });
+
+  it("REQ-PLA-011: si la base no deja cargar el pedido y queda un reintento, sigue aprobado y relanza", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { ctx } = contexto();
+
+    await conLaCargaRota(() =>
+      expect(trabajo().manejar({ pedidoId }, ctx)).rejects.toThrow("corte de la base al cargar el pedido"),
+    );
+
+    expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("aprobado");
+  });
+
+  it("REQ-PLA-011: si la base sigue caída en el último intento, relanza el error de la carga y lo deja en el log", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const pool = crearPool({ url: entorno.base.urlApp, max: 1 });
+    await pool.end();
+    const { ctx, lineas } = contexto({ db: crearDb<object>(pool), intento: 3, ultimoIntento: true });
+
+    await expect(trabajo().manejar({ pedidoId }, ctx)).rejects.toThrow(/pool/);
+
+    expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("aprobado");
+    expect(lineas).toContainEqual(
+      expect.objectContaining({ msg: "la exportación falló y el pedido no se pudo pasar a fallido", pedidoId }),
+    );
   });
 });
 

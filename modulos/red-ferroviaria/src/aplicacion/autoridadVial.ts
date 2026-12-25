@@ -28,6 +28,7 @@ import {
   validarAutoridadVial,
   validarColocacionDeSenal,
 } from "../dominio/autoridadVial.ts";
+import { seSuperponen } from "../dominio/datosDePaso.ts";
 import { pasoANivelInvalido } from "../dominio/pasosANivel.ts";
 import {
   cambioInvalido,
@@ -46,7 +47,7 @@ import {
   recursoDePaso,
   resumir,
 } from "./condicionLegal.ts";
-import { pasosANivelALaFecha } from "./pasosANivel.ts";
+import { datosDelPasoEnElTiempo, pasosANivelALaFecha } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
@@ -130,8 +131,11 @@ export async function asignarAutoridadVialDePaso<E>(
   return enTransaccion(db as unknown as Kysely<TablasDeRedFerroviaria>, async (trx) => {
     const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
     // Técnico 27.10.4: la autoridad vial es la de la calzada; un paso peatonal no la tiene. Un tipo «sin dato» se
-    // acepta: relevar la autoridad no espera a relevar el tipo.
-    if (paso.tipo === "peatonal") {
+    // acepta: relevar la autoridad no espera a relevar el tipo. El tipo se puede corregir con fecha (T1-419): no puede
+    // ser peatonal ningún día desde que rige la autoridad.
+    const { tipo } = await datosDelPasoEnElTiempo(trx, pasoANivelId);
+    const desdeLaAsignacion = { vigenteDesde: cambio.vigenteDesde, vigenteHasta: null };
+    if (tipo.some((t) => t.valor === "peatonal" && seSuperponen(t, desdeLaAsignacion))) {
       throw pasoANivelInvalido([
         { campo: "pasoANivelId", mensaje: `El paso a nivel ${pasoANivelId} es peatonal: no tiene autoridad vial` },
       ]);

@@ -300,7 +300,7 @@
       "lastName": "Belgrano",
       "attributes": {
         "empresa": ["concesionaria"],
-        "empresas": ["concesionaria"],
+        "empresas": ["*"],
         "lineas": ["belgrano"],
         "ramales": ["*"],
         "cargos": ["jefe_up@belgrano"]
@@ -368,7 +368,7 @@
       "lastName": "San Martín y Urquiza",
       "attributes": {
         "empresa": ["concesionaria"],
-        "empresas": ["concesionaria"],
+        "empresas": ["*"],
         "lineas": ["san-martin", "urquiza"],
         "ramales": ["*"],
         "cargos": ["jefe_up@san-martin", "jefe_up@urquiza"]

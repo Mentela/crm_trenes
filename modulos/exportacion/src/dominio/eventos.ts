@@ -6,6 +6,8 @@ import { ErrorDeDominio } from "@crm/nucleo";
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_EXPORTACION = {
   pedidoAprobado: { tipo: "exportacion.pedido-aprobado", version: 1 },
+  /** Hoy lo publica solo el barrido de los `aprobado` sin trabajo (T1-462), no las demás fallas: ver SPEC.md. */
+  pedidoFallido: { tipo: "exportacion.pedido-fallido", version: 1 },
 } as const;
 
 /** Trabajo pg-boss que encola `apps/worker` al recibir el pedido aprobado (`singletonKey` igual al `pedidoId`). */
@@ -13,6 +15,9 @@ export const TRABAJO_DE_EXPORTACION_COMPLETA = "exportacion.completa";
 
 /** Datos de `exportacion.pedido-aprobado` v1 y del trabajo `exportacion.completa`. */
 export type DatosPedidoAprobado = { pedidoId: string };
+
+/** Datos de `exportacion.pedido-fallido` v1: el motivo y lo demás se leen del pedido. */
+export type DatosPedidoFallido = { pedidoId: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAMPOS: readonly string[] = ["pedidoId"];

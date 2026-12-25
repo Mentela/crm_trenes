@@ -19,14 +19,17 @@ import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   analizarAnexoIII,
   cerrarInformeDelAnexoIII,
+  comoSeguirPorSegmento,
   type FilaDelAnexoIII,
   type InformeDelAnexoIII,
 } from "../dominio/anexoIII.ts";
-import { type Capa, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
+import { type Capa, kmFueraDelRamal, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
+import { actoPorLoQueRegia, type LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
-import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos } from "./capas.ts";
+import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos, loQueRegiaEn } from "./capas.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
+import { tramosPorRamal } from "./redALaFecha.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
@@ -82,13 +85,15 @@ const segmentosDeLaFila = (f: FilaDelAnexoIII, vigenteDesde: string) =>
  * Importa las tablas de clase de vía del anexo III de una línea y devuelve el informe de la carga. Rechaza una entrada
  * inválida o una línea sin tabla en el anexo (`importacion-invalida`, 422), un archivo sin el encabezado de la línea
  * (`planilla-invalida`, 422) y una línea que no está en la red (404). Las filas con problemas no frenan la importación:
- * quedan en el informe.
+ * quedan en el informe. Con `dentroDelRamal` (así importa la carga inicial por HTTP, T1-444), también se rechaza la
+ * fila con una progresiva fuera de los tramos del ramal que rigen desde ese día.
  */
 export async function importarAnexoIII<E>(
   db: Kysely<E> | Transaction<E>,
   entrada: DatosDeImportacion,
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
+  opciones: { dentroDelRamal?: boolean } = {},
 ): Promise<ResultadoDelAnexoIII> {
   const { linea, archivo, contenido, vigenteDesde } = validarImportacion(entrada);
   const hoy = fechaCivilEnArgentina(reloj.ahora());
@@ -122,7 +127,9 @@ export async function importarAnexoIII<E>(
     const rechazar = (f: FilaDelAnexoIII, motivo: RechazoPosterior["motivo"], detalle: string) =>
       posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
     const nuevas = new Set<number>();
+    const tramosDelRamal = tramosPorRamal(trx, vigenteDesde);
     const segmentosCargados = new Map<string, Awaited<ReturnType<typeof leerSegmentos>>>();
+    const historias = new Map<string, LoQueRegia[]>();
     for (const f of analizado.filas) {
       const lineaDelRamal = lineaDeRamal.get(f.ramal);
       if (lineaDelRamal === undefined) {
@@ -145,6 +152,14 @@ export async function importarAnexoIII<E>(
         }
         continue;
       }
+      if (opciones.dentroDelRamal) {
+        const fuera = kmFueraDelRamal(await tramosDelRamal(f.ramal), f);
+        if (fuera !== undefined) {
+          const km = formatearKm(fuera);
+          rechazar(f, "fuera-de-la-concesion", `El km ${km} no está en ningún tramo del ramal ${f.ramal} ese día`);
+          continue;
+        }
+      }
       // REQ-RED-008: dos segmentos de la misma capa no se superponen, tampoco con los ya cargados.
       if (!segmentosCargados.has(f.ramal)) {
         segmentosCargados.set(f.ramal, await leerSegmentos(trx, sql<boolean>`s.ramal = ${f.ramal}`));
@@ -160,6 +175,24 @@ export async function importarAnexoIII<E>(
           `Se superpone con el segmento ${superpuesto.segmentoId} de ${superpuesto.capa} del ramal ${f.ramal} ya ` +
             `cargado (km ${formatearKm(superpuesto.kmDesde)} a ${formatearKm(superpuesto.kmHasta)})`,
         );
+        continue;
+      }
+      // Contrato 9.6.7 y anexo IV 5.2: un listado no trae el acto que pide cambiar la exigida, o cargar una velocidad o una
+      // carga por eje mayor que otra que se cargó alguna vez, en km que otro segmento dejó libres al corregirse.
+      const historia = historias.get(f.ramal) ?? (await loQueRegiaEn(trx, [f.ramal]));
+      historias.set(f.ramal, historia);
+      const pidenActo = segmentosDeLaFila(f, vigenteDesde).flatMap((n) => {
+        const porQue = actoPorLoQueRegia(historia, n);
+        return porQue === null ? [] : [{ capa: n.capa, porQue }];
+      });
+      if (pidenActo.length > 0) {
+        const porQue = [...new Set(pidenActo.map((p) => p.porQue))].join(". ");
+        const sigue = comoSeguirPorSegmento(
+          linea,
+          f,
+          pidenActo.map((p) => p.capa),
+        );
+        rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${porQue}. ${sigue}`);
         continue;
       }
       nuevas.add(f.lineaDelArchivo);

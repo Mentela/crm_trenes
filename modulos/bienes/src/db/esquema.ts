@@ -1,6 +1,8 @@
 // Tipos de Kysely de las tablas del esquema `bienes` (db/migraciones). `numeric` llega de pg como texto (así no pasa
 // por coma flotante) y las columnas que no cambian nunca no se pueden escribir en un UPDATE.
 import type { ColumnType } from "kysely";
+import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "../dominio/cierreDeFotos.ts";
+import type { EstadoDePedidoDeCongelamiento } from "../dominio/pedidoDeCongelamiento.ts";
 
 type Fija<T> = ColumnType<T, T, never>;
 
@@ -201,6 +203,27 @@ export type TablasDeBienes = {
     /** ADR 0017 (D): el registro de la auditoría del congelamiento; nulo solo antes de T1-167. */
     auditoria_secuencia: ColumnType<string | null, number, never>;
     auditoria_huella: Fija<string | null>;
+    /** T1-476: el pedido y quién lo pidió; nulos solo si se congeló en un solo paso, antes de la 0020. */
+    pedido_id: Fija<string | null>;
+    pedido_por: Fija<string | null>;
+  };
+  /** T1-476: el pedido de congelar el inventario inicial. Su único cambio, una vez, es cómo termina. */
+  "bienes.pedidos_de_congelamiento": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    informe_conjunto_id: Fija<string>;
+    fecha_del_acta: Fija<string>;
+    referencia_del_acta: Fija<string>;
+    huella: Fija<string>;
+    pedido_por: Fija<string>;
+    pedido_en: Fija<Date | string>;
+    estado: ColumnType<EstadoDePedidoDeCongelamiento, never, EstadoDePedidoDeCongelamiento>;
+    respondido_por: ColumnType<string | null, never, string>;
+    respondido_en: ColumnType<Date | string | null, never, Date | string>;
+    /** Reservado (Ley 25.326): texto libre de quien rechaza o retira. */
+    motivo: ColumnType<string | null, never, string>;
+    inventario_id: ColumnType<string | null, never, string>;
   };
   /** REQ-BIE-006 (T1-167): el acta firmada fuera del sistema, con su PDF y quién firmó según el acta. Una por inventario. */
   "bienes.actas_de_inventario_inicial": {
@@ -334,5 +357,30 @@ export type TablasDeBienes = {
     id: ColumnType<string, never, never>;
     actor: Fija<string>;
     rechazado_en: Fija<Date | string>;
+  };
+  /** T1-398: el pedido de cerrar a mano fotos perdidas. Su único cambio, una vez, es la respuesta de otra persona o el retiro. */
+  "bienes.pedidos_de_cierre_de_fotos": {
+    id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    motivo: Fija<string>;
+    cantidad: Fija<number>;
+    pedido_por: Fija<string>;
+    pedido_en: Fija<Date | string>;
+    estado: ColumnType<EstadoDePedidoDeCierre, never, EstadoDePedidoDeCierre>;
+    respondido_por: ColumnType<string | null, never, string>;
+    respondido_en: ColumnType<Date | string | null, never, Date | string>;
+    motivo_del_rechazo: ColumnType<string | null, never, string>;
+    /** T1-417: lo retira quien lo pidió, con su motivo. */
+    retirado_por: ColumnType<string | null, never, string>;
+    retirado_en: ColumnType<Date | string | null, never, Date | string>;
+    motivo_del_retiro: ColumnType<string | null, never, string>;
+  };
+  /** T1-398: cada foto de un pedido de cierre, con lo que respondió el almacén al pedir. No cambia. */
+  "bienes.fotos_de_pedido_de_cierre": {
+    pedido_id: Fija<string>;
+    foto_id: Fija<string>;
+    empresa_id: Fija<string>;
+    hallazgo: Fija<HallazgoDeFotoPerdida>;
   };
 };

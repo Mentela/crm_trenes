@@ -8,8 +8,10 @@ import {
   CITA_DEL_9_6_7,
   calificarReclamo,
   compararConElInicio,
+  type DatosDelActa,
   dentroDeLaLineaDeBase,
   type EntradaDelActa,
+  exigirLaDeLaRed,
   finDeLaLineaDeBase,
   validarActa,
   validarReclamo,
@@ -52,9 +54,40 @@ describe("acta de TdP con el inventario firmado fuera del sistema (REQ-BIE-006)"
     ]);
   });
 
+  it("REQ-BIE-006: una referencia con el carácter nulo, que PostgreSQL no guarda, es una falta más: 422", () => {
+    const error = errorDe(() => validarActa({ ...acta, referenciaDelActa: "Acta\0 1" }, HOY));
+    expect(error).toMatchObject({ estado: 422, codigo: "acta-invalida", errores: [{ campo: "referenciaDelActa" }] });
+  });
+
   it("REQ-BIE-006: el acta no puede ser futura", () => {
     const error = errorDe(() => validarActa({ ...acta, fechaDelActa: "2027-06-02" }, HOY));
     expect(error.errores).toEqual([{ campo: "fechaDelActa", mensaje: expect.stringContaining("futura") }]);
+  });
+
+  it("REQ-BIE-006: el acta es la de la red con la misma fecha y la misma referencia, y si no, 409 con la de la red", () => {
+    const deLaRed = { fechaDelActa: "2027-05-31", referenciaDelActa: "Acta N.º 1" };
+    // Sin acta confirmada en la red no hay con qué comparar.
+    expect(() => exigirLaDeLaRed("belgrano", { ...deLaRed }, null)).not.toThrow();
+    expect(() => exigirLaDeLaRed("belgrano", { ...deLaRed }, deLaRed)).not.toThrow();
+    // La misma regla que la red (`contraBienes`): los espacios de los bordes no cuentan; las mayúsculas y los de adentro, sí.
+    expect(() =>
+      exigirLaDeLaRed("belgrano", { ...deLaRed }, { ...deLaRed, referenciaDelActa: " Acta N.º 1 " }),
+    ).not.toThrow();
+    for (const otra of [
+      { fechaDelActa: "2027-05-30" },
+      { referenciaDelActa: "Acta N.º 2" },
+      { referenciaDelActa: "ACTA N.º 1" },
+      { referenciaDelActa: "Acta  N.º 1" },
+    ]) {
+      const error = errorDe(() => exigirLaDeLaRed("belgrano", { ...deLaRed, ...otra }, deLaRed));
+      expect(error).toMatchObject({ estado: 409, codigo: "acta-distinta-de-la-de-la-red" });
+      expect(error.message).toContain("belgrano");
+      expect(error.message).toContain("«Acta N.º 1» del 2027-05-31");
+    }
+  });
+
+  it("REQ-BIE-006: solo `null` dice que la red no tiene acta: una lectura que no contesta nada no deja congelar", () => {
+    expect(() => exigirLaDeLaRed("belgrano", acta as DatosDelActa, undefined as never)).toThrow(TypeError);
   });
 
   it("REQ-BIE-006: la huella es la del JSON canónico: el mismo contenido da la misma huella y un cambio la altera", () => {

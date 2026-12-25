@@ -7,7 +7,7 @@
 // también se exige la ubicación nueva. La empresa no cambia nunca (la base tampoco lo deja).
 //
 // Datos personales reservados (Ley 25.326): el conductor y el jefe de tren van a `personas_del_suceso`; nunca salen en
-// la respuesta, la auditoría ni los eventos. Acá solo se pregunta si están, para el dato 3 del aviso.
+// la respuesta, la auditoría ni los eventos. Cómo se guardan y se corrigen, en `personasDelAviso.ts`.
 import type { Almacen } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -49,9 +49,10 @@ import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
 import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   exigirArrollamientoVigente,
-  exigirLegajoDelArrollamiento,
+  exigirSinArrollamientoParaElLegajo,
   registrarArrollamientoSiCorresponde,
 } from "./arrollamientos.ts";
 import {
@@ -68,17 +69,29 @@ import {
   iso,
   limiteDeListado,
   type Trx,
+  textoONulo,
   versionCambiada,
 } from "./comun.ts";
 import { actualizarDatosDelVinculo, exigirConvenioEnLaLinea } from "./convenios.ts";
 import { exigirSinBienesAfectados } from "./danos.ts";
 import { emitirOrdenesDePaso } from "./pasoANivel.ts";
 import {
+  agregarPersona,
+  auditarCambioDePersona,
+  type CambioDePersona,
+  cambioDePersona,
+  guardarCambioDePersona,
+  type PersonaDelAviso,
+  personaONula,
+  personasDelAviso,
+} from "./personasDelAviso.ts";
+import {
   conInvestigacion,
   conLaInvestigacion,
   hechosDeInvestigacion,
   investigacionDe,
 } from "./situacionDeInvestigacion.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Suceso";
 const recurso = (id: string) => `sucesos.suceso/${id}`;
@@ -106,9 +119,6 @@ export type DependenciasDeSucesos = DependenciasDelPlan & {
    */
   limitesDeLectura?: { antecedentesDeRecurrencia?: number; sucesosPorPaginaDelParte?: number };
 };
-
-/** Conductor o jefe de tren: dato reservado, con nombre o legajo. */
-export type PersonaDelAviso = { nombre?: string | null; legajo?: string | null };
 
 /** Lo que carga quien registra el suceso: ubicación, clasificación y los once datos del aviso inicial. */
 export type DatosDeSuceso = {
@@ -364,17 +374,6 @@ const noConformidadDe = (s: Suceso, tipo: NoConformidad): DatosNoConformidadRegi
   detectadaEn: s.horaSuceso,
 });
 
-const textoONulo = (v: string | null | undefined) => {
-  const t = typeof v === "string" ? v.trim() : "";
-  return t === "" ? null : t;
-};
-
-const personaONula = (p: PersonaDelAviso | null | undefined): PersonaDelAviso | null => {
-  const nombre = textoONulo(p?.nombre);
-  const legajo = textoONulo(p?.legajo);
-  return nombre || legajo ? { nombre, legajo } : null;
-};
-
 /** Normaliza lo que entra (espacios, vacíos como null, valores por omisión) antes de validar y guardar. */
 function normalizar(d: DatosDeSuceso): DatosDeSuceso {
   return {
@@ -507,47 +506,6 @@ async function siguienteNumero(trx: Trx, empresa: string, linea: string, horaSuc
     where empresa_id = ${empresa} and numero like ${`${prefijo}%`} and split_part(numero, '-', 3) ~ '^[0-9]{1,9}$'
   `.execute(trx);
   return numeroDeSuceso({ linea, anio, correlativo: (rows[0]?.ultimo ?? 0) + 1 });
-}
-
-/** Guarda o actualiza el conductor o el jefe de tren (uno por rol) en la tabla reservada. */
-async function guardarPersona(
-  deps: DependenciasDeSucesos,
-  trx: Trx,
-  usuario: Usuario,
-  sucesoId: string,
-  rol: "conductor" | "jefe_tren",
-  persona: PersonaDelAviso,
-) {
-  const datos = { nombre: persona.nombre ?? null, legajo: persona.legajo ?? null };
-  const actualizadas = await trx
-    .updateTable("sucesos.personas_del_suceso")
-    .set({ ...datos, actualizado_en: sql<Date>`now()` })
-    .where("suceso_id", "=", sucesoId)
-    .where("rol", "=", rol)
-    .executeTakeFirst();
-  if (Number(actualizadas.numUpdatedRows) > 0) return;
-  await trx
-    .insertInto("sucesos.personas_del_suceso")
-    .values({
-      id: nuevoId("per"),
-      suceso_id: sucesoId,
-      rol,
-      ...datos,
-      conservar_hasta: conservarDe(deps),
-      registrado_por: actorDe(usuario),
-    })
-    .execute();
-}
-
-async function presentesDe(trx: Db | Trx, sucesoId: string): Promise<Presentes> {
-  const filas = await trx
-    .selectFrom("sucesos.personas_del_suceso")
-    .select("rol")
-    .where("suceso_id", "=", sucesoId)
-    .where("rol", "in", ["conductor", "jefe_tren"])
-    .execute();
-  const roles = new Set(filas.map((f) => f.rol));
-  return { conductor: roles.has("conductor"), jefeTren: roles.has("jefe_tren") };
 }
 
 /**
@@ -696,8 +654,8 @@ export async function registrarSuceso(
         registrado_por: actorDe(usuario),
       })
       .execute();
-    if (conductor) await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
-    if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
+    if (conductor) await agregarPersona(deps, trx, usuario, id, "conductor", conductor);
+    if (jefeTren) await agregarPersona(deps, trx, usuario, id, "jefeTren", jefeTren);
     const fila = await leerFila(trx, id);
     await sincronizarRelojes(deps, trx, fila);
     const suceso = sucesoDe(fila);
@@ -705,7 +663,7 @@ export async function registrarSuceso(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
-      despues: suceso,
+      despues: auditado("suceso", suceso),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.sucesoRegistrado, datos: fotoDe(suceso) });
     if (validado.clasificacion.noConformidad) {
@@ -785,7 +743,7 @@ export const TRANSCURRIDO_MAXIMO_MS = 24 * 60 * 60_000;
  * (Ley 25.326, arts. 4, 5 y 9: los datos reservados no se confirman fuera de su lectura auditada, `datos_reservados`).
  * La fila del alta es la que se insertó en su misma transacción (`p.registrado_en = s.registrado_en`, el `now()` de
  * esa transacción). Si después se modificó (`actualizado_en` distinto de `registrado_en`: la tabla no guarda quién ni
- * qué tenía antes), lo que guardó el alta ya no está y la persona queda FUERA de la coincidencia: no se compara ni su
+ * qué tenía antes, y lo que `textos_de_la_auditoria` conserva no se lee acá), lo que guardó el alta ya no está y la persona queda FUERA de la coincidencia: no se compara ni su
  * presencia ni su nombre ni su legajo. Una fila sumada después del alta (otra transacción) no es del alta y no cuenta.
  * Así la respuesta depende solo de lo que mandó quien registró el alta, nunca de lo que cargó otro usuario después.
  */
@@ -1011,12 +969,14 @@ export async function editarSuceso(
     const anterior = sucesoDe(fila);
     const { version: _, conductor: conductorPedido, jefeTren: jefePedido, ...pedidos } = cambios;
     const despues = normalizar({ ...datosDe(anterior), ...definidos(pedidos) });
-    const conductor = personaONula(conductorPedido);
-    const jefeTren = personaONula(jefePedido);
-    const presentes = await presentesDe(trx, id);
+    // Antes de comparar con lo guardado: la respuesta no depende de si el legajo es el correcto.
+    if (conductorPedido?.legajo !== undefined) await exigirSinArrollamientoParaElLegajo(trx, id);
+    const guardadas = await personasDelAviso(trx, id);
+    const conductor = cambioDePersona("conductor", guardadas.conductor, conductorPedido);
+    const jefeTren = cambioDePersona("jefeTren", guardadas.jefeTren, jefePedido);
     const validado = validarSuceso(despues, {
-      conductor: presentes.conductor || conductor !== null,
-      jefeTren: presentes.jefeTren || jefeTren !== null,
+      conductor: guardadas.conductor !== null || conductor !== null,
+      jefeTren: guardadas.jefeTren !== null || jefeTren !== null,
     });
     if (despues.linea !== anterior.linea || despues.ramal !== anterior.ramal) {
       exigir(
@@ -1047,17 +1007,15 @@ export async function editarSuceso(
       .set({ ...columnas(despues, validado), ...ubicacion })
       .where("id", "=", id)
       .execute();
-    if (conductor) {
-      await exigirLegajoDelArrollamiento(trx, id, conductor.legajo ?? null);
-      await guardarPersona(deps, trx, usuario, id, "conductor", conductor);
+    const personas: { id: string; cambio: CambioDePersona }[] = [];
+    for (const cambio of [conductor, jefeTren]) {
+      if (cambio) personas.push({ id: await guardarCambioDePersona(deps, trx, usuario, id, cambio), cambio });
     }
-    if (jefeTren) await guardarPersona(deps, trx, usuario, id, "jefe_tren", jefeTren);
 
     const intermedio = sucesoDe(await leerFila(trx, id));
     const cambiados = [
       ...camposCambiados(comparable(anterior), comparable(intermedio)),
-      ...(conductor ? ["conductor"] : []),
-      ...(jefeTren ? ["jefeTren"] : []),
+      ...personas.map(({ cambio }) => cambio.campo),
     ];
     if (cambiados.length === 0) return conInvestigacion(trx, anterior);
 
@@ -1071,10 +1029,14 @@ export async function editarSuceso(
     // REQ-SUC-028: lo que la estadística por convenio suma del suceso, desde ahora (la de un corte anterior no cambia).
     await actualizarDatosDelVinculo(deps, trx, id);
     const suceso = sucesoDe(nueva);
-    await auditar<TablasDeSucesos>(trx, {
+    for (const persona of personas) await auditarCambioDePersona(trx, usuario, id, persona.id, persona.cambio);
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
+      de: "suceso",
+      origen: { tabla: "sucesos", id },
+      dueno: { sucesoId: id },
       antes: anterior,
       despues: suceso,
     });
@@ -1123,10 +1085,13 @@ export async function informarSuceso(
       .where("id", "=", id)
       .execute();
     const suceso = sucesoDe(await leerFila(trx, id));
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
+      de: "suceso",
+      origen: { tabla: "sucesos", id },
+      dueno: { sucesoId: id },
       antes: anterior,
       despues: suceso,
     });

@@ -124,6 +124,16 @@ export function tramosALaFecha(
   );
 }
 
+/** Los tramos de cada ramal que rigen en `fecha`, leídos una sola vez por ramal: para revisar muchas filas seguidas. */
+export function tramosPorRamal(conexion: Conexion, fecha: FechaCivil): (ramal: string) => Promise<VersionDeTramo[]> {
+  const leidos = new Map<string, Promise<VersionDeTramo[]>>();
+  return (ramal) => {
+    const tramos = leidos.get(ramal) ?? tramosALaFecha(conexion, { fecha, ramal });
+    leidos.set(ramal, tramos);
+    return tramos;
+  };
+}
+
 const RE_ID = /^\d{1,18}$/;
 
 /** Todas las versiones de un tramo, de la primera a la última (vacío si el tramo no existe). */

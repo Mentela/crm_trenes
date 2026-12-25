@@ -210,8 +210,10 @@ describe("revisión de imports del punto de composición (ADR 0009 §2)", () => 
     const archivos = (await readdir(carpeta)).filter((a) => a.endsWith(".ts") && !a.endsWith(".test.ts"));
     for (const archivo of archivos) {
       const deConsultas = (await importsDe(archivo)).filter((i) => i?.endsWith("/consultas"));
-      if (archivo === "composicion.ts") expect(deConsultas).toEqual(["@crm/red-ferroviaria/consultas"]);
-      else expect(deConsultas, archivo).toEqual([]);
+      // De bienes, la lectura del acta de su inventario inicial, que la red recibe por su puerto (T1-440).
+      if (archivo === "composicion.ts") {
+        expect(deConsultas).toEqual(["@crm/bienes/consultas", "@crm/red-ferroviaria/consultas"]);
+      } else expect(deConsultas, archivo).toEqual([]);
     }
   });
 

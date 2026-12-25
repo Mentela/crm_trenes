@@ -25,6 +25,7 @@ import {
   validarNuevaMedida,
   validarVerificacion,
 } from "../dominio/investigacion.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -41,6 +42,7 @@ import {
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 import { type Evidencia, type NuevaEvidencia, registrarEvidencia } from "./evidencias.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const MEDIDA = "Medida";
 const recursoDeLaMedida = (id: string) => `sucesos.medida/${id}`;
@@ -188,7 +190,9 @@ export async function registrarMedida(
   pedido: PedidoDeMedida,
 ): Promise<Medida> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    // Primero el suceso y después el informe, como el cierre (`BloqueoDelSuceso`): la medida toma el suceso por su clave
+    // foránea, y tomarlo recién ahí, con el informe ya bloqueado, los trababa (T1-486).
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "compartir");
     const medida: NuevaMedida = validarNuevaMedida(
       {
         origen: pedido.origen,
@@ -243,7 +247,7 @@ export async function registrarMedida(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDeLaMedida(id),
-      despues: registrada,
+      despues: auditado("medida", registrada),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.medidaRegistrada,
@@ -251,7 +255,6 @@ export async function registrarMedida(
         ...recursoDe(suceso),
         medidaId: id,
         origen: registrada.origen,
-        autoridad: registrada.autoridad,
         ...conResponsable(registrada.responsable),
         vence: registrada.vence,
         informeId,
@@ -308,10 +311,13 @@ async function publicarCambio(
   anterior: Medida,
   medida: Medida,
 ) {
-  await auditar<TablasDeSucesos>(trx, {
+  await auditarCambio(trx, {
     actor: actorDe(usuario),
     accion,
     recurso: recursoDeLaMedida(medida.id),
+    de: "medida",
+    origen: { tabla: "medidas_del_suceso", id: medida.id },
+    dueno: { sucesoId: suceso.id },
     antes: anterior,
     despues: medida,
   });

@@ -4,9 +4,10 @@ import { instalarApagado } from "./apagado.ts";
 import { componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
-import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { type ConfiguracionDeLosModulos, leerConfiguracionDelArranque } from "./configuracionDeLosModulos.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
 import { crearLog } from "./log.ts";
+import { MarcaNoAdmitida } from "./marcaDeProduccion.ts";
 import { crearWorker } from "./worker.ts";
 
 /** Lee las configuraciones y, si alguna falla, nombra juntos los problemas de todas. */
@@ -22,7 +23,7 @@ function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
 
 const problemas: string[] = [];
 const leida = leer(() => leerConfiguracion(process.env), problemas);
-const deLosModulos = leer(() => leerConfiguracionDeLosModulos(process.env), problemas);
+const deLosModulos = leer(() => leerConfiguracionDelArranque(process.env), problemas);
 // DATABASE_URL_EXPORTACION y el almacén: obligatorios en producción (ADR 0015); fuera, sin ellos, solo un aviso.
 const deExportacion = leer(() => leerConfiguracionDeExportacion(process.env), problemas);
 if (problemas.length || !leida || !deLosModulos || !deExportacion) {
@@ -37,11 +38,11 @@ const log = crearLog(configuracion.nivelDeLog);
 for (const aviso of deExportacion.avisos) log.warn(aviso);
 // Los suscriptores, las tareas y los trabajos de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja
 // arrancar.
-const { suscriptores, tareas, trabajos } = componerModulos({
+const compuestos = componerModulos({
   configuracion: modulos,
   exportacion: deExportacion.exportacion,
 });
-const worker = crearWorker({ configuracion, suscriptores, tareas, trabajos, log });
+const worker = crearWorker({ configuracion, ...compuestos, log });
 instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo) => process.exit(codigo) });
 
 try {
@@ -51,6 +52,7 @@ try {
   // ADR 0011 y 0018).
   if (error instanceof EsquemaDesactualizado) log.error({ pendientes: error.pendientes.length }, error.message);
   else if (error instanceof PgBossDesactualizado) log.error(error.message);
+  else if (error instanceof MarcaNoAdmitida) log.error({ motivo: error.motivo }, error.message);
   else log.error({ err: error }, "el worker no pudo arrancar");
   process.exit(1);
 }

@@ -2,11 +2,12 @@
 // §1). Cada función recibe la transacción del caso de uso que la llama (`modulos/red-ferroviaria`), no abre otra ni
 // audita ni publica eventos: eso lo hace el caso de uso en esa misma transacción, junto con el acto o fundamento y el
 // autor del cambio (REQ-RED-033). Un cambio nunca pisa la versión anterior: le pone la baja en la fecha del cambio y
-// crea otra, así una ubicación de antes se sigue leyendo con lo que regía su día.
+// crea otra, así una ubicación de antes se sigue leyendo con lo que regía su día. La excepción es el nombre, que no
+// tiene versiones: `corregirNombre` lo pisa y por eso exige el motivo y la función con que se audita.
 import { sql } from "@crm/db";
 import { conflicto, noEncontrado } from "@crm/nucleo";
 import type { RawBuilder } from "kysely";
-import { ubicacionInvalida, vigenciaSuperpuesta } from "./errores.ts";
+import { motivoObligatorio, ubicacionInvalida, vigenciaSuperpuesta } from "./errores.ts";
 import { type FechaDeVigencia, validarFecha } from "./fechas.ts";
 import { type Coordenada, lineaWgs84, puntoDeCoordenada } from "./geometria.ts";
 import { type Conexion, exigirRamal, validarKm } from "./ubicacion.ts";
@@ -315,4 +316,85 @@ export async function darDeBajaEstacion(
     nombre: "Estación vigente",
     id: baja.estacion,
   });
+}
+
+/** Dónde está cada cosa que tiene nombre: su tabla, su clave (y el tipo) y cómo se la nombra en un error. */
+const CON_NOMBRE = {
+  linea: { tabla: "red.lineas", clave: "codigo", tipo: "text", recurso: "Línea" },
+  ramal: { tabla: "red.ramales", clave: "id", tipo: "text", recurso: "Ramal" },
+  estacion: { tabla: "red.estaciones", clave: "id", tipo: "bigint", recurso: "Estación" },
+} as const;
+
+export type CorreccionDeNombre = {
+  de: keyof typeof CON_NOMBRE;
+  /** Código de la línea, o id del ramal o de la estación: es la identidad y no cambia. */
+  id: string;
+  /** El nombre bien escrito. */
+  nombre: string;
+  /** Por qué se corrige: queda en la auditoría. */
+  motivo: string;
+  /** Quién corrige, como lo guarda la auditoría: `usuario:<id>`. */
+  actor: string;
+};
+
+/** Lo que se audita de una corrección, con la forma de la entrada de `auditar` de `@crm/auditoria`. */
+export type RegistroDeCorreccion = {
+  actor: string;
+  accion: "corregir-nombre";
+  /** `red.linea/<código>`, `red.ramal/<id>` o `red.estacion/<id>`. */
+  recurso: string;
+  antes: { nombre: string };
+  despues: { nombre: string; motivo: string };
+};
+
+/**
+ * Corrige el nombre mal escrito de una línea, un ramal o una estación, con motivo (plan/decisiones.md, 2026-12-22; el
+ * inventario de la red acompaña el Acta de Toma de Posesión, contrato 5.4.2), y devuelve el anterior y el nuevo. El
+ * nombre no guarda versiones: el anterior queda en la auditoría, que se escribe en la misma transacción con `auditar`,
+ * la función de `@crm/auditoria`. La pasa el caso de uso porque este paquete no depende de la auditoría (ADR 0009 §1);
+ * si falla, el error revierte la corrección.
+ *
+ * Rechaza sin motivo (`motivo-obligatorio`, 422), un nombre vacío (`ubicacion-invalida`, 400), lo que no está en la red
+ * (404) y el nombre que ya tiene o que ya usa otra línea, otro ramal de la línea u otra estación del ramal (409).
+ */
+export async function corregirNombre<T extends Escritura>(
+  trx: T,
+  correccion: CorreccionDeNombre,
+  auditar: (trx: T, registro: RegistroDeCorreccion) => Promise<unknown>,
+): Promise<{ anterior: string; nombre: string }> {
+  exigirTransaccion(trx);
+  if (typeof auditar !== "function") throw new Error("corregirNombre necesita la función auditar de @crm/auditoria");
+  const { de, id, actor } = correccion;
+  if (!Object.hasOwn(CON_NOMBRE, de)) {
+    throw ubicacionInvalida(`"${String(de)}" no tiene un nombre que corregir`, [
+      { campo: "de", mensaje: "Indicá linea, ramal o estacion" },
+    ]);
+  }
+  validarNombre(correccion.nombre);
+  const nombre = correccion.nombre.trim();
+  const motivo = typeof correccion.motivo === "string" ? correccion.motivo.trim() : "";
+  if (motivo === "") throw motivoObligatorio();
+  if (de === "estacion") await ramalDeLaEstacion(trx, id);
+
+  const { tabla, clave, tipo, recurso } = CON_NOMBRE[de];
+  const donde = sql`${sql.ref(clave)} = ${id}::${sql.raw(tipo)}`;
+  // Bloqueada hasta el fin de la transacción: el nombre anterior que se audita es el que se reemplaza.
+  const { rows } = await sql<{ id: string; nombre: string }>`
+    select ${sql.ref(clave)}::text as id, nombre from ${sql.table(tabla)} where ${donde} for update`.execute(trx);
+  if (!rows[0]) throw noEncontrado(recurso, id);
+  const anterior = rows[0].nombre;
+  if (anterior === nombre) throw conflicto(`${recurso} ${id} ya se llama ${nombre}`);
+  await traducirConflictos(
+    () => sql`update ${sql.table(tabla)} set nombre = ${nombre} where ${donde}`.execute(trx),
+    `${recurso} ${id} no se puede llamar ${nombre}: ese nombre ya está en uso`,
+  );
+  await auditar(trx, {
+    actor,
+    accion: "corregir-nombre",
+    // El id como está guardado: «007» encuentra la estación 7, y su historial se busca por «red.estacion/7».
+    recurso: `red.${de}/${rows[0].id}`,
+    antes: { nombre: anterior },
+    despues: { nombre, motivo },
+  });
+  return { anterior, nombre };
 }

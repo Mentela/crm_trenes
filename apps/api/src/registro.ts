@@ -11,7 +11,7 @@ import type { Kysely } from "@crm/db";
 import { type AlmacenDeExportaciones, crearPluginDeExportacion } from "@crm/exportacion/http";
 import type { Reloj } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
-import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
+import type { ConsultasDeRed, LeerActaConfirmadaDeLaRed, LeerActaDeBienes } from "@crm/red-ferroviaria/contratos";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
@@ -33,15 +33,16 @@ export type Puertos = {
   db<Tablas>(): Kysely<Tablas>;
   /**
    * Almacén con bloqueo de objetos (`@crm/archivos`), uno solo para toda la API: las evidencias de ambiente y de
-   * sucesos (técnico 8.3.4), las fotos y los PDF de bienes (contrato 6.3.5), las constancias de tráfico y las actas de
-   * conformidad de las correcciones del informe inicial de red ferroviaria, con sus constancias de envío (contrato
-   * 6.1.4 a 6.1.6; ADR 0017, A + D).
+   * sucesos (técnico 8.3.4), las fotos y los PDF de bienes (contrato 6.3.5), las constancias de tráfico y, de red
+   * ferroviaria, el PDF del Acta de TdP (contrato 5.4.2) y las actas de conformidad de las correcciones del informe
+   * inicial, con sus constancias de envío (contrato 6.1.4 a 6.1.6; ADR 0017, A + D).
    */
   almacen: Almacen;
   /**
    * Bytes de un archivo que acepta el almacén: `configuracion.archivos.tamanoMaximo` (`ARCHIVOS_TAMANO_MAXIMO_MB`), la
    * misma configuración del único `crearAlmacen`. El puerto `Almacen` no lo expone; con esto, el `bodyLimit` de las
-   * rutas de bienes y sucesos que suben archivos coincide con lo que acepta `subir` (T1-129, T1-135, T1-136).
+   * rutas de bienes, sucesos y red ferroviaria que suben archivos coincide con lo que acepta `subir` (T1-129, T1-135,
+   * T1-136, T1-440).
    */
   tamanoMaximoDeArchivo: number;
   /**
@@ -55,6 +56,16 @@ export type Puertos = {
   concesionDeLaRed: ConcesionDeLaRed;
   /** Lecturas de la red ferroviaria (ADR 0009 §2): la implementación la arma composicion.ts. */
   consultasDeRed: ConsultasDeRed;
+  /**
+   * El acta con que bienes congeló su inventario inicial, por empresa y línea (contrato 5.4.2; ADR 0009 §2). El puerto lo
+   * declara la red, que no puede importar bienes; la implementación, de bienes, la elige composicion.ts.
+   */
+  actaDeBienes: LeerActaDeBienes;
+  /**
+   * El sentido inverso: el Acta de TdP con que se congeló la red de una línea, sin empresa (contrato 5.4.1 y 5.4.2). La
+   * lectura toma el candado de la confirmación, así que va dentro de la transacción de bienes (T1-453).
+   */
+  actaDeLaRed: LeerActaConfirmadaDeLaRed;
 };
 
 export type ModuloDeLaApi = {
@@ -68,12 +79,18 @@ export const modulos: readonly ModuloDeLaApi[] = [
   {
     nombre: "red-ferroviaria",
     prefijo: "/red",
-    // Las actas de conformidad de las correcciones del informe inicial y sus constancias de envío van al almacén
-    // común (REQ-RED-023; contrato 6.1.4 a 6.1.6): sin él, cargar una conformidad responde 503
-    // `almacen-no-configurado`. El tamaño máximo queda en el predeterminado del módulo: `Puertos` ya lo tiene (T1-136),
-    // pero `DependenciasDeRedFerroviaria` todavía no lo recibe.
-    plugin: ({ db, almacen, concesionDeLaRed }) =>
-      crearPluginDeRedFerroviaria({ db: db(), almacen, ...concesionDeLaRed }),
+    // El PDF del Acta de TdP (REQ-RED-022; contrato 5.4.2), las actas de conformidad de las correcciones del informe
+    // inicial y sus constancias de envío (REQ-RED-023; contrato 6.1.4 a 6.1.6) van al almacén común: sin él, cargarlos
+    // responde 503 `almacen-no-configurado`. El tamaño máximo acota el cuerpo de la ruta que recibe el acta: sin él
+    // quedaba en 1 MiB. Con el acta de bienes, confirmar compara y congela la red; sin ella responde 503 (T1-440).
+    plugin: ({ db, almacen, tamanoMaximoDeArchivo, concesionDeLaRed, actaDeBienes }) =>
+      crearPluginDeRedFerroviaria({
+        db: db(),
+        almacen,
+        tamanoMaximoDeArchivo,
+        actaDeBienes,
+        ...concesionDeLaRed,
+      }),
   },
   {
     nombre: "sucesos",
@@ -88,8 +105,10 @@ export const modulos: readonly ModuloDeLaApi[] = [
     prefijo: "/bienes",
     // Las fotos de las observaciones (REQ-BIE-005; contrato 6.3.5) y los PDF de las actas del módulo van al almacén
     // común, con el mismo tamaño máximo que acepta `subir` (T1-135): sin él, cargarlos responde 503.
-    plugin: ({ db, almacen, tamanoMaximoDeArchivo, consultasDeRed }) =>
-      crearPluginDeBienes({ db: db(), almacen, tamanoMaximoDeArchivo, consultasDeRed }),
+    // Con el acta de la red, el inventario inicial no se congela con otra que la confirmada en la línea (REQ-BIE-006;
+    // contrato 5.4.2). Bienes todavía la deja opcional: sin ella congelaría sin comparar (T1-458).
+    plugin: ({ db, almacen, tamanoMaximoDeArchivo, consultasDeRed, actaDeLaRed }) =>
+      crearPluginDeBienes({ db: db(), almacen, tamanoMaximoDeArchivo, consultasDeRed, actaDeLaRed }),
   },
   {
     nombre: "ambiente",

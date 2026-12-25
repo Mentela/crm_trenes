@@ -17,6 +17,7 @@ import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
 import { validarCierre, validarFirmaDelInforme } from "../dominio/investigacion.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -32,6 +33,7 @@ import {
 import { recursoDe, type SucesoDelExpediente, sucesoAutorizado } from "./delSuceso.ts";
 import { expedienteParaElCierre } from "./expediente.ts";
 import { consultaDeSucesos, type DependenciasDeSucesos, fotoDe, sucesoDe } from "./sucesos.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const INFORME = "Informe de investigación";
 const recursoDelInforme = (id: string) => `sucesos.informe-de-investigacion/${id}`;
@@ -207,16 +209,23 @@ export const huellaDelInforme = (
     )
     .digest("hex");
 
-/** Un informe por su id, bloqueado para escribir, con su suceso ya autorizado; 404 con el id del informe si no lo ve. */
+/**
+ * Un informe por su id, bloqueado para escribir, con su suceso ya autorizado; 404 con el id del informe si no lo ve. Bloquea
+ * primero el suceso (FOR KEY SHARE) y después el informe, como el cierre (`cerrarSuceso`): el valor anterior de un texto que
+ * se edita toma el suceso por su clave foránea (T1-473), y en el otro orden los dos se trabarían.
+ */
 async function informeParaEscribir(trx: Trx, usuario: Usuario, informeId: string) {
-  const fila = await trx
-    .selectFrom("sucesos.informes_de_investigacion")
-    .select(["id", "suceso_id", "version", "firmado_en"])
-    .where("id", "=", informeId)
-    .forUpdate()
-    .executeTakeFirst();
-  if (!fila) throw noEncontrado(INFORME, informeId);
-  const suceso = await sucesoAutorizado(trx, usuario, "escribir", fila.suceso_id, { tipo: INFORME, id: informeId });
+  const consulta = () =>
+    trx
+      .selectFrom("sucesos.informes_de_investigacion")
+      .select(["id", "suceso_id", "version", "firmado_en"])
+      .where("id", "=", informeId);
+  const libre = await consulta().executeTakeFirst();
+  if (!libre) throw noEncontrado(INFORME, informeId);
+  const pedido = { tipo: INFORME, id: informeId };
+  const suceso = await sucesoAutorizado(trx, usuario, "escribir", libre.suceso_id, pedido, "compartir");
+  // Un informe no se borra ni cambia de suceso.
+  const fila = await consulta().forUpdate().executeTakeFirstOrThrow();
   return { fila, suceso };
 }
 
@@ -265,7 +274,7 @@ export async function registrarInforme(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelInforme(id),
-      despues: informe,
+      despues: auditado("informeDeInvestigacion", informe),
     });
     return informe;
   });
@@ -279,7 +288,7 @@ export async function editarInforme(
   cambios: CambiosDelInforme,
 ): Promise<InformeDeInvestigacion> {
   return enTransaccion(deps.db, async (trx) => {
-    const { fila } = await informeParaEscribir(trx, usuario, informeId);
+    const { fila, suceso } = await informeParaEscribir(trx, usuario, informeId);
     if (fila.firmado_en) throw conflicto("El informe está firmado", "Lo firmado no cambia (técnico 8.3.4)");
     if (cambios.version !== fila.version) throw versionCambiada();
     const anterior = await leerInformeDe(trx, informeId);
@@ -297,10 +306,13 @@ export async function editarInforme(
       .where("id", "=", informeId)
       .execute();
     const informe = await leerInformeDe(trx, informeId);
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoDelInforme(informeId),
+      de: "informeDeInvestigacion",
+      origen: { tabla: "informes_de_investigacion", id: informeId },
+      dueno: { sucesoId: suceso.id },
       antes: anterior,
       despues: informe,
     });
@@ -353,7 +365,8 @@ export async function firmarInforme(
       accion: "firmar",
       recurso: recursoDelInforme(informeId),
       antes: { version: anterior.version, firmadoEn: null },
-      despues: { version: informe.version, firmadoEn: informe.firmadoEn, huella: informe.huella },
+      // Sin la huella: se arma con los textos del informe y está en su tabla, que no cambia después de la firma (T1-471).
+      despues: { version: informe.version, firmadoEn: informe.firmadoEn },
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.informeDeInvestigacionFirmado,
@@ -361,7 +374,6 @@ export async function firmarInforme(
         ...recursoDe(suceso),
         informeId,
         firmadoEn: informe.firmadoEn as string,
-        huella: informe.huella as string,
         causas: informe.causas.length,
         medidas: informe.cronograma.map((m) => m.id),
       },

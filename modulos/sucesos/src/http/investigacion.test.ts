@@ -172,9 +172,10 @@ describe("informe de investigación y cierre del suceso", () => {
       ],
       version: 2,
     });
-    expect(await entorno.eventos("sucesos.informe-de-investigacion-firmado", "sucesoId", id)).toEqual([
-      expect.objectContaining({ informeId: informe.id, causas: 1, medidas: [medida.id], huella: firmado.huella }),
-    ]);
+    const firmas = await entorno.eventos("sucesos.informe-de-investigacion-firmado", "sucesoId", id);
+    expect(firmas).toEqual([expect.objectContaining({ informeId: informe.id, causas: 1, medidas: [medida.id] })]);
+    // La huella está en el informe (arriba), no en el evento (T1-471).
+    expect(JSON.stringify(firmas)).not.toContain(firmado.huella);
 
     const cerrado = await ok(pedir(usuario, "POST", `/sucesos/${id}/cierre`, { version }));
     expect(cerrado).toEqual({
@@ -314,9 +315,10 @@ describe("medidas correctivas", () => {
       201,
     );
     expect(otra.autoridad).toBe("Vialidad");
-    expect(await entorno.eventos("sucesos.medida-registrada", "medidaId", otra.id)).toEqual([
-      expect.objectContaining({ sucesoId: id, origen: "otra_autoridad", autoridad: "Vialidad", vence: "2027-08-31" }),
-    ]);
+    const eventos = await entorno.eventos("sucesos.medida-registrada", "medidaId", otra.id);
+    expect(eventos).toEqual([expect.objectContaining({ sucesoId: id, origen: "otra_autoridad", vence: "2027-08-31" })]);
+    // La autoridad se escribe a mano y puede nombrar a un juez: queda en la medida, no en el evento (T1-456).
+    expect(eventos[0]).not.toHaveProperty("autoridad");
 
     const sinAutoridad = await pedir(
       usuario,

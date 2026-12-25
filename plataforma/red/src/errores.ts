@@ -54,3 +54,13 @@ export const vigenciaSuperpuesta = (detalle: string) =>
     estado: 409,
     detalle,
   });
+
+/** Una corrección que pisa lo guardado dice por qué: el motivo queda en la auditoría con el valor anterior. */
+export const motivoObligatorio = () =>
+  new ErrorDeDominio({
+    codigo: "motivo-obligatorio",
+    titulo: "Falta el motivo de la corrección",
+    estado: 422,
+    detalle: "La corrección necesita el motivo",
+    errores: [{ campo: "motivo", mensaje: "Indicá por qué se corrige" }],
+  });

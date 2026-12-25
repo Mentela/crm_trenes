@@ -19,7 +19,6 @@ import {
   cerrarInformeConjunto,
   comunicarHuellaDeLaConstatacion,
   confirmarConstatacion,
-  congelarInventarioInicial,
   type DatosDeImportacionDeAnexo,
   type DependenciasDeBienes,
   documentoDelInformeConjunto,
@@ -61,7 +60,6 @@ import {
   type PedidoDeCierre,
   type PedidoDeComunicacion,
   type PedidoDeComunicacionDeLaConstatacion,
-  type PedidoDeCongelamiento,
   type PedidoDeConstatacion,
   rechazarCambioDeLaConstatacion,
   registrarBien,
@@ -75,6 +73,7 @@ import {
   verificarInventarioInicial,
   versionesDeBien,
 } from "../aplicacion/index.ts";
+import { registrarRutasDelCierreDeFotos } from "./cierreDeFotos.ts";
 import {
   bien,
   cambiosDeBien,
@@ -104,7 +103,6 @@ import {
   erroresDeLecturaDelInventario,
   erroresDeLecturaDeReclamos,
   erroresDelCambioDeLaConstatacion,
-  erroresDelCongelamiento,
   actaDelInventario as esquemaDeActa,
   comunicacionDeLaHuella as esquemaDeComunicacion,
   comunicacionDeLaConstatacion as esquemaDeComunicacionDeLaConstatacion,
@@ -117,7 +115,6 @@ import {
   paginaDeReclamos,
   pedidoDeActa,
   pedidoDeComunicacion,
-  pedidoDeCongelamiento,
   pedidoDeConstatacion,
   reclamo,
   verificacionDeLaConstatacion,
@@ -169,6 +166,7 @@ import {
   type PdfsEnCuerpo,
   pdfDesdeElCuerpo,
 } from "./fotos.ts";
+import { registrarRutasDelCongelamiento } from "./pedidosDeCongelamiento.ts";
 
 /**
  * Puertos que el módulo recibe de las apps: la base, las consultas de la red, el almacén de las fotos con su tamaño
@@ -609,6 +607,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
     );
 
+    // T1-398: el cierre manual de las fotos perdidas, que pide una persona y confirma otra (REQ-BIE-005).
+    registrarRutasDelCierreDeFotos(app, dependencias);
+
     // Cierre del informe conjunto (REQ-BIE-003; contrato 6.1). Cerrarlo y generar su documento leen la identidad de
     // los ocupantes por T1-88: exigen el rol `datos_reservados` por nombre (el plugin de identidad responde 403 y
     // audita el uso) y el caso de uso lo vuelve a exigir. Los dos son POST: dejan registros de auditoría y el motivo
@@ -717,29 +718,6 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       (request) => listarInventariosIniciales(dependencias, usuarioDe(request), request.query),
     );
 
-    app.post<{ Body: PedidoDeCongelamiento }>(
-      INVENTARIOS_INICIALES,
-      {
-        config: { permiso: escribirInventarios },
-        schema: {
-          summary: "Congela el inventario inicial de una línea para el Acta de TdP (REQ-BIE-006)",
-          description:
-            "Cada bien transferido de la línea con su versión del maestro y su estado, su relevamiento, sus " +
-            "observaciones («en discrepancia») y sus ocupaciones, con la huella SHA-256 del contenido: la respuesta " +
-            "la da para imprimirla en el acta antes de que las partes la firmen fuera del sistema (ADR 0017; contrato " +
-            "5.4.2). Se encadena en la auditoría. Sale del informe conjunto cerrado. Uno por línea; no cambia: los " +
-            "cambios posteriores son versiones nuevas del inventario vivo.",
-          tags: TAGS_DE_LINEA_DE_BASE,
-          body: pedidoDeCongelamiento,
-          response: { 201: inventarioInicial, ...erroresDelCongelamiento },
-        },
-      },
-      async (request, reply) => {
-        const congelado = await congelarInventarioInicial(dependencias, usuarioDe(request), request.body);
-        return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${congelado.id}`).send(congelado);
-      },
-    );
-
     app.get<{ Params: { id: string } }>(
       `${INVENTARIOS_INICIALES}/:id`,
       {
@@ -834,6 +812,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`).send(comunicacion);
       },
     );
+
+    // T1-476: lo pide congelar una persona y lo confirma otra. Es la única forma de congelarlo (T1-478).
+    registrarRutasDelCongelamiento(app, dependencias);
 
     app.get<{ Params: { id: string }; Querystring: { fecha?: string } }>(
       `${INVENTARIO}/:id/linea-de-base`,

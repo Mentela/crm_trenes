@@ -39,6 +39,21 @@ export type ColaDeTrabajo<P> = {
   claveUnica?(payload: P): string;
 };
 
+export type MantenimientoDelProceso = {
+  /** Sus fallas quedan `failed` en la cola `<trabajo>.<proposito>`, que nadie atiende. */
+  proposito: string;
+  /** Espera entre el final de una vuelta y la siguiente. */
+  cadaMs: number;
+  /** Si lanza, la vuelta queda fallida con el mensaje del error; el worker sigue y la repite en la próxima. */
+  correr(contexto: { log: Log }): Promise<void>;
+};
+
+/** La cola donde quedan las vueltas fallidas del mantenimiento de un trabajo. */
+export const colaDeFallasDe = (trabajo: string, proposito: string) => `${trabajo}.${proposito}`;
+
+/** Lo que admite `setTimeout`: con más, Node la correría enseguida y sin parar. */
+const ESPERA_MAXIMA_MS = 2 ** 31 - 1;
+
 export type TrabajoADemanda<P = unknown> = {
   /** Único en todo el sistema: `<modulo>.<proposito>`. Es también el nombre de su cola en pg-boss. */
   nombre: string;
@@ -47,6 +62,8 @@ export type TrabajoADemanda<P = unknown> = {
   cola: ColaDeTrabajo<P>;
   /** El evento que lo encola: un suscriptor `suscriptor` del despachador, solo para `tipo` en su `version`. */
   encoladoPor?: { suscriptor: string; tipo: string; version: number };
+  /** Lo que cada worker hace en su propio disco, al arrancar y después con su reloj (mantenimiento.ts). */
+  enCadaProceso?: MantenimientoDelProceso;
   manejar(payload: P, contexto: ContextoDeTrabajo): Promise<void>;
 };
 
@@ -67,6 +84,16 @@ export function validarTrabajos(trabajos: readonly TrabajoADemanda[], tareas: re
     }
     if (!Number.isInteger(reintentos) || reintentos < 0 || !(esperaSegundos >= 0)) {
       throw new Error(`El trabajo ${trabajo.nombre} tiene una política de reintentos inválida`);
+    }
+    if (trabajo.enCadaProceso) {
+      const { proposito, cadaMs } = trabajo.enCadaProceso;
+      const cola = colaDeFallasDe(trabajo.nombre, proposito);
+      if (!NOMBRE.test(cola)) throw new Error(`Mantenimiento con nombre inválido "${cola}"`);
+      if (nombres.has(cola)) throw new Error(`Trabajo repetido: ${cola}`);
+      nombres.add(cola);
+      if (!Number.isInteger(cadaMs) || cadaMs < 1 || cadaMs > ESPERA_MAXIMA_MS) {
+        throw new Error(`El mantenimiento ${cola} tiene una espera inválida: ${cadaMs}`);
+      }
     }
   }
 }
@@ -90,8 +117,8 @@ export function opcionesDeEnvio<P>(trabajo: TrabajoADemanda<P>, payload: P): Sen
   return { ...cola, ...(claveUnica ? { singletonKey: claveUnica } : {}) };
 }
 
-/** Adaptador para que pg-boss escriba el trabajo dentro de la transacción de Kysely de la recepción. */
-const adaptadorDe = (trx: Transaction<object>) => ({
+/** Adaptador para que pg-boss escriba dentro de una transacción de Kysely. */
+export const adaptadorDe = (trx: Transaction<object>) => ({
   async executeSql(texto: string, valores: unknown[] = []) {
     const { rows } = await trx.executeQuery(CompiledQuery.raw(texto, valores));
     return { rows: rows as unknown[] as Record<string, unknown>[] };
@@ -143,6 +170,8 @@ export type OpcionesDeRegistroDeTrabajos = {
   log: Log;
   sondeoSegundos: number;
   apagando(): boolean;
+  /** Los `manejar` que están corriendo: el apagado espera a los que pg-boss abandona antes de cerrar la base. */
+  enCurso: Set<Promise<void>>;
 };
 
 /** La política de una cola existente no coincide con la del trabajo: el worker no arranca. */
@@ -159,7 +188,7 @@ export class PoliticaDeColaDistinta extends Error {
 /** Crea la cola de cada trabajo, verifica su política y la atiende. */
 export async function registrarTrabajos(
   trabajos: readonly TrabajoADemanda[],
-  { boss, db, log, sondeoSegundos, apagando }: OpcionesDeRegistroDeTrabajos,
+  { boss, db, log, sondeoSegundos, apagando, enCurso }: OpcionesDeRegistroDeTrabajos,
 ) {
   for (const trabajo of trabajos) {
     await boss.createQueue(trabajo.nombre, opcionesDeCola(trabajo as TrabajoADemanda<never>));
@@ -187,7 +216,7 @@ export async function registrarTrabajos(
             continue;
           }
           const inicio = Date.now();
-          await trabajo.manejar(payload, {
+          const manejando = trabajo.manejar(payload, {
             trabajoId: job.id,
             db,
             log,
@@ -196,6 +225,12 @@ export async function registrarTrabajos(
             ultimoIntento: job.retryCount >= job.retryLimit,
             apagando,
           });
+          enCurso.add(manejando);
+          try {
+            await manejando;
+          } finally {
+            enCurso.delete(manejando);
+          }
           log.info({ trabajo: trabajo.nombre, trabajoId: job.id, ms: Date.now() - inicio }, "trabajo terminado");
         }
       },

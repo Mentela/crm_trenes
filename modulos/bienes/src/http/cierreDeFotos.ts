@@ -1,0 +1,381 @@
+// Rutas del cierre manual de las fotos perdidas de las observaciones (T1-398; REQ-BIE-005; contrato 6.3.5) y sus esquemas
+// para la validación y el OpenAPI. `config.permiso` mira que el rol pueda leer o escribir; que sea el concesionario, el
+// alcance, que responda otra persona y que retire quien pidió los exige el caso de uso.
+import { usuarioDe } from "@crm/identidad";
+import type { FastifyInstance } from "fastify";
+import {
+  confirmarCierreDeFotos,
+  type DependenciasDeBienes,
+  type FiltroDeCierresDeFotos,
+  type FiltroDeFotosSinConciliar,
+  leerCierreDeFotos,
+  listarCierresDeFotos,
+  listarFotosSinConciliar,
+  pedirCierreDeFotos,
+  rechazarCierreDeFotos,
+  retirarCierreDeFotos,
+} from "../aplicacion/index.ts";
+import {
+  type EntradaDePedidoDeCierre,
+  ESTADOS_DE_PEDIDO_DE_CIERRE,
+  HALLAZGOS_DE_FOTO_PERDIDA,
+  MAXIMO_DE_FOTOS_POR_CIERRE,
+  MOTIVO_DEL_CIERRE_MAXIMO,
+} from "../dominio/cierreDeFotos.ts";
+import { esquemaDeProblema, parametroId } from "./esquemas.ts";
+
+const SIN_CONCILIAR = "/bienes/fotos-sin-conciliar";
+const CIERRES = "/bienes/cierres-de-fotos";
+const TAGS = ["Bienes · observaciones y discrepancias"];
+
+const problema = (description: string) => ({ description, ...esquemaDeProblema });
+const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+const texto = { type: "string" } as const;
+const instante = { type: "string", format: "date-time" } as const;
+const paginado = {
+  despuesDe: { type: "string", maxLength: 60 },
+  limite: { type: "integer", minimum: 1, maximum: 200 },
+} as const;
+const siguiente = { type: ["string", "null"], description: "`despuesDe` de la página siguiente" } as const;
+const motivo = (description: string) =>
+  ({ type: ["string", "null"], description: `${description}, hasta ${MOTIVO_DEL_CIERRE_MAXIMO} caracteres` }) as const;
+
+const pedidoDeCierre = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    motivo: motivo("Obligatorio: por qué se dan por perdidas"),
+    fotos: {
+      type: ["array", "null"],
+      // El tope lo informa el dominio (422); acá solo se acota el cuerpo.
+      maxItems: 200,
+      items: { type: "string", maxLength: 60 },
+      description: `Los ids de las fotos, elegidas una por una: de 1 a ${MAXIMO_DE_FOTOS_POR_CIERRE}, de una sola línea`,
+    },
+  },
+} as const;
+
+const rechazo = {
+  type: "object",
+  additionalProperties: false,
+  properties: { motivo: motivo("Obligatorio: por qué no se cierran") },
+} as const;
+
+const retiro = {
+  type: "object",
+  additionalProperties: false,
+  properties: { motivo: motivo("Obligatorio: por qué se retira") },
+} as const;
+
+const cierre = {
+  type: "object",
+  required: [
+    "id",
+    "empresaId",
+    "linea",
+    "estado",
+    "motivo",
+    "fotos",
+    "pedidoPor",
+    "pedidoEn",
+    "respondidoPor",
+    "respondidoEn",
+    "motivoDelRechazo",
+    "retiradoEn",
+    "motivoDelRetiro",
+  ],
+  additionalProperties: false,
+  properties: {
+    id: texto,
+    empresaId: texto,
+    linea: texto,
+    estado: { type: "string", enum: [...ESTADOS_DE_PEDIDO_DE_CIERRE] },
+    motivo: texto,
+    fotos: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["fotoId", "observacionId", "bienId", "nombre", "estado", "hallazgo"],
+        additionalProperties: false,
+        properties: {
+          fotoId: texto,
+          observacionId: texto,
+          bienId: texto,
+          nombre: texto,
+          estado: { type: "string", description: "El estado actual de la foto: pendiente, guardada o fallida" },
+          hallazgo: {
+            type: "string",
+            enum: [...HALLAZGOS_DE_FOTO_PERDIDA],
+            description: "Lo que respondió el almacén al pedir",
+          },
+        },
+      },
+    },
+    pedidoPor: texto,
+    pedidoEn: instante,
+    respondidoPor: { type: ["string", "null"], description: "Quién lo confirmó o lo rechazó: otra persona" },
+    respondidoEn: { type: ["string", "null"], format: "date-time" },
+    motivoDelRechazo: { type: ["string", "null"] },
+    retiradoEn: { type: ["string", "null"], format: "date-time", description: "Cuándo lo retiró quien lo pidió" },
+    motivoDelRetiro: { type: ["string", "null"] },
+  },
+} as const;
+
+const paginaDeCierres = {
+  type: "object",
+  required: ["cierres", "siguiente"],
+  additionalProperties: false,
+  properties: { cierres: { type: "array", items: cierre }, siguiente },
+} as const;
+
+const paginaDeFotosSinConciliar = {
+  type: "object",
+  required: ["fotos", "siguiente"],
+  additionalProperties: false,
+  properties: {
+    fotos: {
+      type: "array",
+      items: {
+        type: "object",
+        required: [
+          "fotoId",
+          "observacionId",
+          "bien",
+          "linea",
+          "ramal",
+          "nombre",
+          "huella",
+          "registradaEn",
+          "pendienteDesde",
+          "pedidoDeCierreId",
+        ],
+        additionalProperties: false,
+        properties: {
+          fotoId: texto,
+          observacionId: texto,
+          bien: {
+            type: "object",
+            required: ["id", "tipo", "descripcion"],
+            additionalProperties: false,
+            properties: { id: texto, tipo: texto, descripcion: texto },
+          },
+          linea: texto,
+          ramal: { type: ["string", "null"] },
+          nombre: texto,
+          huella: { type: "string", description: "SHA-256 del archivo que se intentó subir" },
+          registradaEn: instante,
+          pendienteDesde: { ...instante, description: "El último intento de subirla" },
+          pedidoDeCierreId: { type: ["string", "null"], description: "El pedido de cierre abierto que la incluye" },
+        },
+      },
+    },
+    siguiente,
+  },
+} as const;
+
+const erroresDeLectura = {
+  400: problema("Filtro mal formado"),
+  401: problema("Sin token o token inválido"),
+  403: problema("Solo el rol concesionario"),
+} as const;
+const errores = {
+  400: problema("Entrada mal formada"),
+  401: problema("Sin token o token inválido"),
+} as const;
+const erroresDelAlmacen = {
+  503: problema(
+    "No se pudo comprobar el almacén o no respondió por una foto (`almacen-sin-comprobar`), o la API no lo tiene " +
+      "configurado (`almacen-no-configurado`): no se cierra ninguna",
+  ),
+} as const;
+const noCerrables =
+  "una foto ya no está pendiente (`foto-no-pendiente`), puede tener la subida en curso (`foto-con-carga-en-curso`), " +
+  "está en otro pedido abierto (`foto-con-pedido-abierto`) o la tiene tomada otra operación (`foto-ocupada`)";
+
+export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencias: DependenciasDeBienes): void {
+  const leer = { accion: "leer", recurso: "bienes.observacion" } as const;
+  const escribir = { accion: "escribir", recurso: "bienes.observacion" } as const;
+
+  app.get<{ Querystring: FiltroDeFotosSinConciliar }>(
+    SIN_CONCILIAR,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Fotos pendientes que la conciliación ya no resuelve sola (REQ-BIE-005)",
+        description:
+          "Solo el concesionario, las de su empresa y su alcance: pendientes desde hace más de dos horas, con su línea, " +
+          "su bien y desde cuándo. No consulta el almacén: puede incluir fotos que están y esperan a las perdidas de su " +
+          "línea. Paginadas por id.",
+        tags: TAGS,
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { linea: codigo, bienId: { type: "string", maxLength: 60 }, ...paginado },
+        },
+        response: { 200: paginaDeFotosSinConciliar, ...erroresDeLectura },
+      },
+    },
+    (request) => listarFotosSinConciliar(dependencias, usuarioDe(request), request.query),
+  );
+
+  app.get<{ Querystring: FiltroDeCierresDeFotos }>(
+    CIERRES,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Pedidos de cierre de fotos perdidas que el usuario puede ver (REQ-BIE-005)",
+        description:
+          "Solo el concesionario, los de su empresa con todas sus fotos en su alcance. Con `porResponder`, solo los " +
+          "que puede confirmar o rechazar: abiertos y pedidos por otra persona. Paginados por id.",
+        tags: TAGS,
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            estado: { type: "string", enum: [...ESTADOS_DE_PEDIDO_DE_CIERRE] },
+            linea: codigo,
+            porResponder: {
+              type: "boolean",
+              description: "Con `true`, solo los abiertos que pidió otra persona",
+            },
+            ...paginado,
+          },
+        },
+        response: { 200: paginaDeCierres, ...erroresDeLectura },
+      },
+    },
+    (request) => listarCierresDeFotos(dependencias, usuarioDe(request), request.query),
+  );
+
+  app.post<{ Body: EntradaDePedidoDeCierre }>(
+    CIERRES,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Pide dar por perdidas fotos pendientes, con motivo escrito (REQ-BIE-005)",
+        description:
+          "Solo el concesionario. Comprueba el almacén y cada foto: solo entra la que no está o no cumple la retención. " +
+          "No cambia ninguna foto: lo tiene que confirmar otro usuario del concesionario con alcance sobre la línea.",
+        tags: TAGS,
+        body: pedidoDeCierre,
+        response: {
+          201: cierre,
+          ...errores,
+          403: problema("El rol no es concesionario"),
+          404: problema("Una foto no existe, es de otra empresa o está fuera del alcance del usuario"),
+          409: problema(`No se puede pedir: ${noCerrables}`),
+          422: problema(
+            "Falta el motivo, no hay fotos, se repiten o pasan el tope (`cierre-incompleto`), son de más de una línea " +
+              "(`cierre-de-varias-lineas`) o una está en el almacén (`foto-en-el-almacen`): sigue pendiente para la " +
+              "conciliación",
+          ),
+          ...erroresDelAlmacen,
+        },
+      },
+    },
+    async (request, reply) => {
+      const pedido = await pedirCierreDeFotos(dependencias, usuarioDe(request), request.body, request.log);
+      return reply.status(201).header("location", `${CIERRES}/${pedido.id}`).send(pedido);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    `${CIERRES}/:id`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Un pedido de cierre de fotos, con su motivo y sus fotos (REQ-BIE-005)",
+        tags: TAGS,
+        params: parametroId,
+        response: {
+          200: cierre,
+          ...erroresDeLectura,
+          404: problema("No existe, es de otra empresa o está fuera del alcance"),
+        },
+      },
+    },
+    (request) => leerCierreDeFotos(dependencias, usuarioDe(request), request.params.id),
+  );
+
+  app.post<{ Params: { id: string } }>(
+    `${CIERRES}/:id/confirmacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Confirma el cierre otro usuario del concesionario: las fotos quedan fallidas (REQ-BIE-005)",
+        description:
+          "No vuelve atrás. Comprueba de nuevo el almacén y cada foto; todo o nada: si una no se puede cerrar, o el " +
+          "almacén responde por ella otra cosa que al pedir, no se cierra ninguna y el pedido sigue abierto.",
+        tags: TAGS,
+        params: parametroId,
+        response: {
+          200: cierre,
+          ...errores,
+          403: problema("El rol no es concesionario, o es quien pidió el cierre (`separacion-de-funciones`)"),
+          404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
+          409: problema(
+            "No se puede confirmar: ya se respondió (`cierre-ya-respondido`) o se retiró (`cierre-retirado`), el almacén " +
+              "responde por una foto otra cosa que al pedir (`foto-con-otro-hallazgo`, que nombra cuáles: se rechaza y se " +
+              "pide de nuevo), " +
+              noCerrables,
+          ),
+          422: problema("Una foto está en el almacén (`foto-en-el-almacen`): sigue pendiente para la conciliación"),
+          ...erroresDelAlmacen,
+        },
+      },
+    },
+    (request) => confirmarCierreDeFotos(dependencias, usuarioDe(request), request.params.id, request.log),
+  );
+
+  app.post<{ Params: { id: string }; Body: { motivo?: string | null } }>(
+    `${CIERRES}/:id/rechazo`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Rechaza el cierre otro usuario del concesionario, con su motivo (REQ-BIE-005)",
+        description: "Ninguna foto cambia: quedan pendientes y se pueden volver a pedir.",
+        tags: TAGS,
+        params: parametroId,
+        body: rechazo,
+        response: {
+          200: cierre,
+          ...errores,
+          403: problema("El rol no es concesionario, o es quien pidió el cierre (`separacion-de-funciones`)"),
+          404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
+          409: problema(
+            "El pedido ya se respondió (`cierre-ya-respondido`), se retiró (`cierre-retirado`) o lo tiene tomado otra " +
+              "operación (`foto-ocupada`)",
+          ),
+          422: problema("Falta el motivo del rechazo (`cierre-incompleto`)"),
+        },
+      },
+    },
+    (request) => rechazarCierreDeFotos(dependencias, usuarioDe(request), request.params.id, request.body),
+  );
+
+  app.post<{ Params: { id: string }; Body: { motivo?: string | null } }>(
+    `${CIERRES}/:id/retiro`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Retira el pedido de cierre quien lo pidió, mientras esté abierto y con su motivo (REQ-BIE-005)",
+        description: "Ninguna foto cambia: quedan pendientes y se pueden volver a pedir.",
+        tags: TAGS,
+        params: parametroId,
+        body: retiro,
+        response: {
+          200: cierre,
+          ...errores,
+          403: problema("El rol no es concesionario, o el pedido es de otra persona (`no-es-quien-pidio`)"),
+          404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
+          409: problema(
+            "El pedido ya se respondió (`cierre-ya-respondido`), ya se retiró (`cierre-retirado`) o lo tiene tomado otra " +
+              "operación (`foto-ocupada`)",
+          ),
+          422: problema("Falta el motivo del retiro (`cierre-incompleto`)"),
+        },
+      },
+    },
+    (request) => retirarCierreDeFotos(dependencias, usuarioDe(request), request.params.id, request.body),
+  );
+}

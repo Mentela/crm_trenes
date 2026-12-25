@@ -8,7 +8,13 @@
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 let almacen: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -27,7 +33,6 @@ const DIA = 24 * 60 * 60 * 1000;
 const INVENTARIO = "/bienes/inventario";
 const RELEVAMIENTOS = "/bienes/relevamientos";
 const INFORMES = "/bienes/informes-conjuntos";
-const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
 const RECLAMOS = "/bienes/reclamos";
 
 async function pedir(usuario: Usuario | null, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
@@ -127,7 +132,7 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
     });
     expect(cierre.statusCode, cierre.body).toBe(201);
     inventarioId = (
-      await crear(INVENTARIOS_INICIALES, {
+      await congelarPorHttp(entorno, {
         linea: "belgrano",
         fechaDelActa: "2027-03-10",
         referenciaDelActa: "Acta de TdP Belgrano N.º 1",

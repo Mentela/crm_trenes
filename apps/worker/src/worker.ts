@@ -1,11 +1,14 @@
 // El worker (ADR 0003 y 0008): un proceso aparte de la API, del mismo código y sobre la misma base, con su propio rol
 // (crm_worker, DATABASE_URL_WORKER, ADR 0018), que
+//  - antes que nada, comprueba la marca de la base (marcaDeProduccion.ts, T1-386): en producción exige
+//    `entorno=produccion`, y fuera de producción la rechaza,
 //  - deja la base lista al arrancar (esquema.ts, ADR 0011): en producción solo comprueba que el despliegue ya
 //    migró; en desarrollo migra (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
 //  - levanta pg-boss con su cron y su mantenimiento (en producción sin instalar ni migrar su esquema, ADR 0018),
 //  - corre el despachador del outbox de @crm/eventos con los handlers (`Suscriptor`) de cada módulo,
 //  - las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts),
-//  - y los trabajos a demanda con payload, con la política de cola de cada uno (ver trabajos.ts).
+//  - los trabajos a demanda con payload, con la política de cola de cada uno (ver trabajos.ts),
+//  - y el mantenimiento del disco de este proceso, con su propio reloj (ver mantenimiento.ts).
 // Nada de estado de negocio en memoria: pasar a dos instancias es solo levantar otra.
 import { fileURLToPath } from "node:url";
 import { crearDb, crearPool } from "@crm/db";
@@ -14,6 +17,8 @@ import { PgBoss } from "pg-boss";
 import type { Configuracion } from "./configuracion.ts";
 import { comoPgBossDesactualizado, prepararEsquema } from "./esquema.ts";
 import type { Log } from "./log.ts";
+import { crearMantenimiento, type Mantenimiento, type Temporizador, temporizadorDelSistema } from "./mantenimiento.ts";
+import { comprobarMarca } from "./marcaDeProduccion.ts";
 import { opcionesDeEnvioDe, registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
 import {
   encolarTrabajo,
@@ -25,13 +30,24 @@ import {
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
+/**
+ * Lo que el apagado espera, después de `apagadoMaxMs`, a los trabajos que pg-boss abandonó: ya tienen la señal abortada
+ * y solo les queda dejar escrito cómo terminaron y borrar sus archivos temporales. El orquestador tiene que dar al
+ * proceso más que la suma de los dos antes de matarlo.
+ */
+const CIERRE_DE_TRABAJOS_ABANDONADOS_MS = 5000;
+
 export type OpcionesDeWorker = {
   configuracion: Configuracion;
   suscriptores?: readonly Suscriptor[];
   tareas?: readonly TareaProgramada[];
   /** Trabajos a demanda con payload; los que tienen `encoladoPor` suman su suscriptor al despachador. */
   trabajos?: readonly TrabajoADemanda[];
+  /** Recibe el pg-boss ya iniciado, antes de atender ninguna cola: el de `componerModulos`, que lo da a las tareas. */
+  alIniciarPgBoss?: (boss: PgBoss) => void;
   log: Log;
+  /** Solo para los tests: el reloj de las vueltas de mantenimiento. */
+  temporizador?: Temporizador;
 };
 
 export type Worker = {
@@ -43,7 +59,10 @@ export type Worker = {
    * su cola no lo dejó entrar (ya hay uno con la misma `singletonKey`).
    */
   encolar(nombre: string, payload: unknown): Promise<string | null>;
-  /** Apagado prolijo: deja de tomar trabajo, espera el que está en curso (hasta `apagadoMaxMs`) y cierra. */
+  /**
+   * Apagado prolijo: deja de tomar trabajo, espera el que está en curso (hasta `apagadoMaxMs`, más el cierre de los
+   * trabajos abandonados) y cierra.
+   */
   detener(): Promise<void>;
 };
 
@@ -65,7 +84,9 @@ export function crearWorker({
   suscriptores = [],
   tareas = [],
   trabajos = [],
+  alIniciarPgBoss,
   log,
+  temporizador = temporizadorDelSistema,
 }: OpcionesDeWorker): Worker {
   validarTareas(tareas);
   validarTrabajos(trabajos, tareas);
@@ -79,10 +100,14 @@ export function crearWorker({
   let pool: ReturnType<typeof crearPool> | undefined;
   let boss: PgBoss | undefined;
   let despachador: Despachador | undefined;
+  let mantenimiento: Mantenimiento | undefined;
   let arranque: Promise<void> | undefined;
   let deteniendo: Promise<void> | undefined;
+  const trabajosEnCurso = new Set<Promise<void>>();
 
   async function arrancar() {
+    // Antes que nada: sobre la base equivocada no se migra, no arranca pg-boss y no se registra ninguna tarea (T1-386).
+    await comprobarMarca(configuracion);
     pool = crearPool({ url: configuracion.databaseUrl, max: 5 });
     pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
     const db = crearDb<object>(pool);
@@ -108,6 +133,10 @@ export function crearWorker({
       throw configuracion.produccion ? comoPgBossDesactualizado(error) : error;
     }
 
+    alIniciarPgBoss?.(boss);
+    // Antes de atender ninguna cola.
+    mantenimiento = crearMantenimiento({ trabajos, boss, db, log, temporizador });
+    await mantenimiento.iniciar();
     // Las colas de los trabajos existen antes de que el despachador entregue un evento que los encola.
     await registrarTrabajos(trabajos, {
       boss,
@@ -115,6 +144,7 @@ export function crearWorker({
       log,
       sondeoSegundos: configuracion.sondeoSegundos,
       apagando: () => deteniendo !== undefined,
+      enCurso: trabajosEnCurso,
     });
     despachador = crearDespachador({
       db,
@@ -164,14 +194,32 @@ export function crearWorker({
     await arranque?.catch(() => {});
     const limite = Date.now() + configuracion.apagadoMaxMs;
     const restante = () => Math.max(limite - Date.now(), 1000);
+    // El reloj del mantenimiento se para ya. Una vuelta que está corriendo termina mientras se detiene el despachador, y
+    // antes de cerrar pg-boss: si falla, todavía puede dejar su trabajo fallido.
+    const mantenimientoDetenido = mantenimiento?.detener();
     // 1. El despachador deja de barrer el outbox y espera los handlers de sus colas que estén corriendo.
     if (despachador && !(await conTope(despachador.detener(), restante()))) {
       log.warn("el despachador no terminó a tiempo: pg-boss devuelve sus trabajos a la cola");
+    }
+    if (
+      mantenimientoDetenido &&
+      !(await conTope(mantenimientoDetenido, Math.min(restante(), CIERRE_DE_TRABAJOS_ABANDONADOS_MS)))
+    ) {
+      log.warn("el apagado no esperó más al mantenimiento en curso");
     }
     // 2. pg-boss deja de tomar trabajos y espera las tareas en curso; lo que no termine a tiempo vuelve a la
     //    cola para otro worker (por eso todo handler es idempotente). Una tarea sin reintentos queda fallida, y la
     //    retoma la corrida siguiente de su cron.
     await boss?.stop({ graceful: true, timeout: restante(), close: true });
+    // 3. pg-boss aborta los trabajos a demanda que no terminaron y no los espera. Con la base cerrada (o el proceso
+    //    terminado) no podrían registrar su falla ni borrar sus temporales: `exportacion.completa` dejaría el pedido en
+    //    curso y los CSV en claro (T1-221).
+    if (
+      trabajosEnCurso.size &&
+      !(await conTope(Promise.allSettled([...trabajosEnCurso]), CIERRE_DE_TRABAJOS_ABANDONADOS_MS))
+    ) {
+      log.warn({ trabajos: trabajosEnCurso.size }, "el apagado no esperó más a los trabajos abandonados");
+    }
     await pool?.end();
   }
 

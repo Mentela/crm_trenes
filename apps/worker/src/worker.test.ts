@@ -7,6 +7,7 @@ import pino from "pino";
 import { afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import type { Configuracion } from "./configuracion.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
+import { marcarBase } from "./pruebas.test-utils.ts";
 import type { TareaProgramada } from "./tareas.ts";
 import type { TrabajoADemanda } from "./trabajos.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
@@ -363,6 +364,7 @@ describe("arranque en producción", () => {
 
   it("REQ-PLA-003: con migraciones pendientes no arranca, lo dice y no migra ni deja nada abierto", async () => {
     const base = await nuevaBase();
+    await marcarBase(base);
     const worker = nuevoWorker(base, { configuracion: { produccion: true, databaseUrl: base.urlApp } });
 
     await expect(worker.iniciar()).rejects.toBeInstanceOf(EsquemaDesactualizado);
@@ -378,6 +380,7 @@ describe("arranque en producción", () => {
 
   it("REQ-PLA-003, REQ-PLA-004: con el esquema ya migrado por el despliegue, arranca como crm_worker sin migrar", async () => {
     const base = await nuevaBase();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const antes = await migraciones(base);
     // ADR 0018 (B + ii): la credencial del worker (crm_worker, DATABASE_URL_WORKER) y el esquema de pg-boss que
@@ -396,6 +399,7 @@ describe("arranque en producción", () => {
 
   it("REQ-PLA-004: de punta a punta como crm_worker: un evento de crm_app llega al suscriptor y al trabajo, la tarea corre y el apagado no deja conexiones", async () => {
     const base = await nuevaBase();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const recibidos: string[] = [];
     const trabajados: unknown[] = [];
@@ -476,6 +480,7 @@ describe("arranque en producción", () => {
 
   it("REQ-PLA-004: sin el esquema de pg-boss no arranca, dice cómo migrar, no lo crea y no deja nada abierto", async () => {
     const base = await nuevaBase();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     // Todas las migraciones aplicadas pero sin `pgboss` (por ejemplo, alguien lo borró): el worker no lo instala.
     await base.pool.query("drop schema pgboss cascade");
@@ -493,6 +498,7 @@ describe("arranque en producción", () => {
 
   it("REQ-PLA-004: con el esquema de pg-boss en otra versión no arranca ni lo migra", async () => {
     const base = await nuevaBase();
+    await marcarBase(base);
     await base.migrar(RAIZ_DEL_MONOREPO);
     const { rows: antes } = await base.pool.query<{ version: number }>("select version from pgboss.version");
     await base.pool.query("update pgboss.version set version = version - 1");

@@ -2,6 +2,8 @@
 // el suscriptor de `exportacion.pedido-aprobado` lo encola con `{ pedidoId }`, `singletonKey` y el vencimiento de la
 // constante; la política `exclusive` no deja dos por pedido; un payload inválido se rechaza sin reintento; un reintento
 // retoma el pedido; el vencimiento lo deja `fallido`; y el arranque no sigue si la cola existe con otra política.
+import { mkdir, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { COLA_INTERNA } from "@crm/eventos";
 import { PgBoss } from "pg-boss";
 import pino from "pino";
@@ -12,6 +14,7 @@ import { crearWorker, type Worker } from "../worker.ts";
 import {
   crearTrabajoDeExportacionCompleta,
   type DependenciasDeExportacionCompleta,
+  MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO,
   SUSCRIPTOR_DEL_PEDIDO_APROBADO,
   VENCIMIENTO_DEL_TRABAJO_SEGUNDOS,
 } from "./exportacionCompleta.ts";
@@ -269,5 +272,61 @@ describe("reintentos y vencimiento en la cola", () => {
     expect((await trabajosEnCola())[0]?.expire_seconds).toBe(2);
     // El trabajo borra la carpeta en su `finally`, después de escribir el pedido.
     await vi.waitFor(async () => expect(await carpetasTemporales(entorno)).toEqual([]), { timeout: 10_000 });
+  }, 60_000);
+});
+
+describe("apagado y arranque del worker (T1-221)", () => {
+  it("REQ-PLA-011: apagar el worker en el último intento deja el pedido fallido y no deja la carpeta en claro", async () => {
+    let conLaFoto!: () => void;
+    const empezo = new Promise<void>((listo) => (conLaFoto = listo));
+    const trabajo = crearTrabajoDeExportacionCompleta(
+      dependencias({
+        cola: { reintentos: 0 },
+        observar: {
+          // Más que `apagadoMaxMs`: pg-boss abandona el trabajo, que recién después ve la señal abortada.
+          async alAbrirFoto() {
+            conLaFoto();
+            await new Promise((listo) => setTimeout(listo, 2500));
+          },
+        },
+      }),
+    );
+    const worker = crearWorker({
+      configuracion: { ...configuracion(), apagadoMaxMs: 1000 },
+      trabajos: [trabajo as TrabajoADemanda],
+      log: pino({ level: "silent" }),
+    });
+    workers.push(worker);
+    await worker.iniciar();
+    const pedidoId = await pedidoAprobado(entorno.base);
+    await worker.encolar(TRABAJO, { pedidoId });
+    await empezo;
+
+    await worker.detener();
+
+    // Sin esperar más: después de `detener` el proceso sale.
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("fallido");
+    expect(fila.motivo_de_falla).toBe(MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
+    expect(await carpetasTemporales(entorno)).toEqual([]);
+    expect((await trabajosEnCola()).map((t) => t.state)).toEqual(["failed"]);
+  }, 60_000);
+
+  it("REQ-PLA-011: al arrancar borra los restos viejos de su carpeta temporal y deja los recientes", async () => {
+    const [vieja, reciente] = ["crm-exportacion-vieja1", "crm-exportacion-nueva1"];
+    for (const nombre of [vieja, reciente]) {
+      await mkdir(path.join(entorno.temporales, nombre));
+      await writeFile(path.join(entorno.temporales, nombre, "reclamos.csv"), "reclamante");
+    }
+    const antes = new Date(Date.now() - (VENCIMIENTO_DEL_TRABAJO_SEGUNDOS + 60) * 1000);
+    await utimes(path.join(entorno.temporales, vieja), antes, antes);
+    try {
+      await iniciar([crearTrabajoDeExportacionCompleta(dependencias()) as TrabajoADemanda]);
+
+      expect(await readdir(entorno.temporales)).toEqual([reciente]);
+    } finally {
+      await rm(path.join(entorno.temporales, vieja), { recursive: true, force: true });
+      await rm(path.join(entorno.temporales, reciente), { recursive: true, force: true });
+    }
   }, 60_000);
 });

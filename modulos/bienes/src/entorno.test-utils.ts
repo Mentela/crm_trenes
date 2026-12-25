@@ -21,7 +21,15 @@ import {
 } from "@crm/red-ferroviaria/contratos";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from "fastify";
-import type { DependenciasDeBienes } from "./aplicacion/index.ts";
+import { expect } from "vitest";
+import {
+  confirmarCongelamiento,
+  type DependenciasDeBienes,
+  type InventarioInicial,
+  leerInventarioInicial,
+  type PedidoDeCongelamiento,
+  pedirCongelamiento,
+} from "./aplicacion/index.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { crearPluginDeBienes } from "./http/index.ts";
 import type { S3Directo } from "./s3Directo.test-utils.ts";
@@ -253,6 +261,8 @@ function normalizar(error: unknown): unknown {
 export async function levantarAlmacenDePrueba(): Promise<{
   almacen: AlmacenS3;
   directo: S3Directo;
+  /** Otro almacén, en otro bucket del mismo MinIO (T1-398): el que usa un proceso con `ARCHIVOS_S3_BUCKET` equivocado. */
+  enOtroBucket(bucket: string): Promise<AlmacenS3>;
   detener(): Promise<void>;
 }> {
   const s3 = await levantarS3DePrueba();
@@ -262,17 +272,84 @@ export async function levantarAlmacenDePrueba(): Promise<{
     secretAccessKey: s3.secretAccessKey,
     bucket: "crm-pruebas-bienes",
   };
-  const almacen = crearAlmacen(
-    configuracionDesdeEntorno({
-      ARCHIVOS_S3_ENDPOINT: s3.endpoint,
-      ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
-      ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
-      ARCHIVOS_S3_BUCKET: directo.bucket,
-      ARCHIVOS_RETENCION_DIAS: "1",
-    }),
-  );
-  await almacen.prepararBucket();
-  return { almacen, directo, detener: () => s3.detener() };
+  const enOtroBucket = async (bucket: string) => {
+    const almacen = crearAlmacen(
+      configuracionDesdeEntorno({
+        ARCHIVOS_S3_ENDPOINT: s3.endpoint,
+        ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
+        ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
+        ARCHIVOS_S3_BUCKET: bucket,
+        ARCHIVOS_RETENCION_DIAS: "1",
+      }),
+    );
+    await almacen.prepararBucket();
+    return almacen;
+  };
+  const almacen = await enOtroBucket(directo.bucket);
+  return { almacen, directo, enOtroBucket, detener: () => s3.detener() };
+}
+
+/** Los esquemas del entorno; con `bienesHasta`, el de bienes solo hasta esa migración (T1-478). */
+export async function fuentesDelEntorno(bienesHasta?: string) {
+  const fuentes = await descubrirFuentes(path.resolve(import.meta.dirname, "../../.."));
+  return fuentes
+    .filter((f) => ["red", "auditoria", "eventos", "bienes"].includes(f.esquema))
+    .map((f) => (f.esquema === "bienes" && bienesHasta ? { ...f, hasta: bienesHasta } : f));
+}
+
+/** Otra persona, con la misma empresa, los mismos roles y el mismo alcance. */
+const otraPersonaComo = (usuario: Usuario): Usuario => ({ ...usuario, id: `${usuario.id}-confirma` });
+
+/**
+ * Congela el inventario inicial de una línea con los casos de uso (T1-478): lo pide una persona y lo confirma otra, que
+ * si no se dice es una con el mismo alcance.
+ */
+export async function congelarEntreDos(
+  dependencias: DependenciasDeBienes,
+  pide: Usuario,
+  acta: PedidoDeCongelamiento,
+  confirma: Usuario = otraPersonaComo(pide),
+): Promise<InventarioInicial> {
+  const { id } = await pedirCongelamiento(dependencias, pide, acta);
+  const { inventarioId } = await confirmarCongelamiento(dependencias, confirma, id);
+  return leerInventarioInicial(dependencias, pide, inventarioId as string);
+}
+
+/**
+ * Lo mismo por HTTP. Pedir responde 201 con el pedido abierto y sin inventario; confirmar, 200 con el inventario, que
+ * dice quién lo pidió y quién lo confirmó. Devuelve el inventario leído por quien lo pidió.
+ */
+export async function congelarPorHttp(
+  entorno: Pick<Entorno, "app" | "token">,
+  acta: Record<string, unknown>,
+  pide: Usuario = USUARIOS.concesionario,
+  confirma: Usuario = otraPersonaComo(pide),
+) {
+  const PEDIDOS = "/bienes/pedidos-de-congelamiento";
+  const http = async (usuario: Usuario, method: "GET" | "POST", url: string, payload?: object) =>
+    entorno.app.inject({
+      method,
+      url,
+      headers: { authorization: `Bearer ${await entorno.token(usuario)}` },
+      ...(payload ? { payload } : {}),
+    });
+  const pedido = await http(pide, "POST", PEDIDOS, acta);
+  expect(pedido.statusCode, pedido.body).toBe(201);
+  expect(pedido.json()).toMatchObject({ estado: "abierto", inventarioId: null, pedidoPor: `usuario:${pide.id}` });
+  const { id, huella } = pedido.json();
+  const confirmado = await http(confirma, "POST", `${PEDIDOS}/${id}/confirmacion`);
+  expect(confirmado.statusCode, confirmado.body).toBe(200);
+  const { inventarioId } = confirmado.json();
+  const leido = await http(pide, "GET", `/bienes/inventarios-iniciales/${inventarioId}`);
+  expect(leido.statusCode, leido.body).toBe(200);
+  expect(leido.json()).toMatchObject({
+    id: inventarioId,
+    huella,
+    pedidoId: id,
+    pedidoPor: `usuario:${pide.id}`,
+    congeladoPor: `usuario:${confirma.id}`,
+  });
+  return leido.json();
 }
 
 /**
@@ -289,16 +366,19 @@ export async function prepararEntorno(
     maximoDeObservacionesPorBien?: number;
     /** T1-273: el límite de cargas de fotos por usuario (sin él, el del dominio). */
     limiteDeCargasDeFotos?: DependenciasDeBienes["limiteDeCargasDeFotos"];
+    /**
+     * T1-432: la lectura del acta confirmada de la red. Por omisión, una red que todavía no confirmó ninguna; con
+     * `null`, el módulo queda sin la lectura, y no congela (T1-458).
+     */
+    actaDeLaRed?: DependenciasDeBienes["actaDeLaRed"] | null;
+    /** T1-478: migra `bienes` solo hasta esta versión; lo que falta, después, con `fuentesDelEntorno()`. */
+    bienesHasta?: string;
     /** T1-356: el logger de la app (`request.log`), para mirar las alertas (sin él, no registra nada). */
     logger?: FastifyServerOptions["logger"];
   } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
-  const raiz = path.resolve(import.meta.dirname, "../../..");
-  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
-    ["red", "auditoria", "eventos", "bienes"].includes(f.esquema),
-  );
-  await base.migrar(fuentes);
+  await base.migrar(await fuentesDelEntorno(opciones.bienesHasta));
   const dbAdmin = crearDb<TablasDeBienes>(base.pool);
   await dbAdmin.transaction().execute(async (trx) => {
     await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano" });
@@ -314,6 +394,7 @@ export async function prepararEntorno(
 
   const reloj = relojFijo(inicio);
   const red = consultasDeRedEnMemoria(opciones.tramos);
+  const actaDeLaRed = opciones.actaDeLaRed === undefined ? async () => null : opciones.actaDeLaRed;
   const dependencias: DependenciasDeBienes = {
     db,
     consultasDeRed: red.implementacion,
@@ -324,6 +405,7 @@ export async function prepararEntorno(
       ? { maximoDeObservacionesPorBien: opciones.maximoDeObservacionesPorBien }
       : {}),
     ...(opciones.limiteDeCargasDeFotos ? { limiteDeCargasDeFotos: opciones.limiteDeCargasDeFotos } : {}),
+    ...(actaDeLaRed ? { actaDeLaRed } : {}),
   };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify(opciones.logger ? { logger: opciones.logger } : {});

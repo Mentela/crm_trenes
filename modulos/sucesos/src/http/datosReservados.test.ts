@@ -2,7 +2,7 @@
 // PostgreSQL real (ADR 0006) con `fastify.inject`: testigos, víctimas, lesiones, la denuncia, el informe /03, los
 // pedidos de informe (/06) y los descargos (/07) solo salen con el rol `datos_reservados` (T1-86), dentro del alcance
 // del suceso y con un motivo, y cada lectura queda en la auditoría con el usuario, el suceso, los campos leídos y el
-// motivo, nunca con los valores.
+// id de la fila que guarda el motivo (T1-473), nunca con los valores.
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
@@ -224,7 +224,7 @@ describe("lectura de los datos reservados con el rol", () => {
     ]);
   });
 
-  it("REQ-SUC-024: cada lectura queda auditada con el usuario, el suceso, los campos leídos y el motivo, nunca con los valores", async () => {
+  it("REQ-SUC-024: cada lectura queda auditada con el usuario, el suceso, los campos leídos y el id del motivo, que está completo en su tabla, nunca con los valores", async () => {
     const r = await sucesoConReservados();
     await pedir(RESERVADO, "POST", lectura(r.id), { motivo: `  ${MOTIVO}  ` });
     await pedir(RESERVADO, "POST", lectura(r.id), { motivo: "Reclamo de la aseguradora" });
@@ -235,7 +235,8 @@ describe("lectura de los datos reservados con el rol", () => {
         actor: "usuario:u-reservados",
         despues: {
           sucesoId: r.id,
-          motivo: MOTIVO,
+          motivo: "[reservado]",
+          textosGuardados: [{ campo: "motivo", id: expect.stringMatching(/^tau_/) }],
           campos: [
             "personas.nombre",
             "personas.documento",
@@ -251,14 +252,18 @@ describe("lectura de los datos reservados con el rol", () => {
           ],
         },
       },
-      expect.objectContaining({ despues: expect.objectContaining({ motivo: "Reclamo de la aseguradora" }) }),
+      expect.objectContaining({ despues: expect.objectContaining({ motivo: "[reservado]" }) }),
     ]);
+    const motivos = await Promise.all(auditadas.map(({ despues }) => entorno.textosGuardados(despues)));
+    expect(motivos).toEqual([{ motivo: MOTIVO }, { motivo: "Reclamo de la aseguradora" }]);
     const valores = [
       ...Object.values(TESTIGO),
       ...Object.values(VICTIMA),
       ...Object.values(AGENTE),
       PREGUNTA,
       RESPUESTA,
+      MOTIVO,
+      "Reclamo de la aseguradora",
     ];
     for (const { texto } of auditadas) for (const valor of valores) expect(texto).not.toContain(valor);
   });
@@ -278,7 +283,16 @@ describe("lectura de los datos reservados con el rol", () => {
     const respuesta = await pedir(RESERVADO, "POST", lectura(id), { motivo: MOTIVO });
     expect(respuesta.statusCode, respuesta.body).toBe(200);
     expect(respuesta.json()).toEqual({ sucesoId: id, personas: [], documentos: [], pedidosDeInforme: [] });
-    expect((await lecturasAuditadas(id)).map((a) => a.despues)).toEqual([{ sucesoId: id, motivo: MOTIVO, campos: [] }]);
+    const auditadas = await lecturasAuditadas(id);
+    expect(auditadas.map((a) => a.despues)).toEqual([
+      {
+        sucesoId: id,
+        motivo: "[reservado]",
+        campos: [],
+        textosGuardados: [{ campo: "motivo", id: expect.stringMatching(/^tau_/) }],
+      },
+    ]);
+    expect(await entorno.textosGuardados(auditadas[0]?.despues)).toEqual({ motivo: MOTIVO });
   });
 });
 

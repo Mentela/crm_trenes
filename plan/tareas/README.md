@@ -31,6 +31,17 @@ Qué tiene que existir al terminar, en 2 a 4 frases.
 ## Notas
 
 - Lo que el agente agrega al trabajar: decisiones menores, motivo de bloqueo, PR.
+
+## Para la revisión final
+
+Solo si es sensible; la escribe quien implementa.
+
+- **Tema:** número y nombre de uno de los temas de `plan/revision-final.md`
+- **Prioridad:** alta o media
+- **Qué cambió:** …
+- **Por qué es sensible:** …
+- **Qué mirar:** una pregunta que se contesta sin leer el código
+- **Si está mal:** …
 ```
 
 ## Estados
@@ -43,6 +54,6 @@ Qué tiene que existir al terminar, en 2 a 4 frases.
 | `hecha`     | PR integrada a `desarrollo`                                                                          | Agente                 |
 | `bloqueada` | Necesita a una persona: ADR, dato externo o 3 fallas seguidas de la compuerta. El motivo va en Notas | Agente                 |
 
-`requiere_humano: true` marca tareas cuya PR no se integra sola (STC, boletines de vía, migración de datos reales, textos con efecto legal).
+`requiere_humano: true` marca una tarea **sensible** (STC, boletines de vía, plazos y efecto legal, datos personales, permisos, auditoría, evidencias, datos reales). Su PR se integra con el «apta» de la sesión de revisión y lleva la sección «Para la revisión final». Qué es sensible, cómo se escribe la nota y qué espera a Lorenzo está en [`docs/automatizacion.md`](../../docs/automatizacion.md). La etiqueta `requiere-humano` de una PR es otra cosa: esa PR la integra solo Lorenzo.
 
 Para ver qué se puede tomar ahora: `pnpm tareas`.

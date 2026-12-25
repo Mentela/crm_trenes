@@ -8,7 +8,13 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verificarInventarioInicial } from "../aplicacion/inventarioInicial.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 
 let entorno: Entorno;
@@ -118,7 +124,7 @@ async function conActa(linea: string, ramal: string, texto: string): Promise<{ i
     { linea, motivo: `Cierre del informe inicial de ${linea} (contrato 6.1)` },
     USUARIOS.reservado,
   );
-  const { id } = await crear(INVENTARIOS_INICIALES, {
+  const { id } = await congelarPorHttp(entorno, {
     linea,
     fechaDelActa: "2027-03-10",
     referenciaDelActa: `Acta de TdP ${linea} N.º 1`,

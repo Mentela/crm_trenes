@@ -309,12 +309,17 @@ describe("expediente para una autoridad: límites y errores", () => {
     expect(r.body).not.toContain(Buffer.from(archivoBueno).toString("base64"));
 
     expect(await auditoriaDe(`sucesos.suceso/${id}`, "exportar")).toEqual([]);
-    expect(await auditoriaDe(`sucesos.suceso/${id}`, "exportar-rechazada")).toEqual([
+    const rechazadas = await auditoriaDe(`sucesos.suceso/${id}`, "exportar-rechazada");
+    expect(rechazadas).toEqual([
       {
         actor: `usuario:${A.id}`,
         despues: {
-          autoridad: PEDIDO_DE_LA_JST.autoridad,
-          motivo: PEDIDO_DE_LA_JST.motivo,
+          autoridad: "[reservado]",
+          motivo: "[reservado]",
+          textosGuardados: [
+            { campo: "autoridad", id: expect.stringMatching(/^tau_/) },
+            { campo: "motivo", id: expect.stringMatching(/^tau_/) },
+          ],
           formato: "json",
           incluyeReservados: false,
           codigo: "evidencia-alterada",
@@ -322,6 +327,10 @@ describe("expediente para una autoridad: límites y errores", () => {
         },
       },
     ]);
+    expect(await entorno.textosGuardados(rechazadas[0]?.despues)).toEqual({
+      autoridad: PEDIDO_DE_LA_JST.autoridad,
+      motivo: PEDIDO_DE_LA_JST.motivo,
+    });
   });
 
   it("REQ-SUC-017: si hay evidencias y la API no tiene almacén responde 503 sin armar el paquete; sin evidencias, se exporta igual", async () => {

@@ -18,6 +18,7 @@ import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 import type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
+import type { CausaDeAnulacion } from "./dominio/remisionALaCnrt.ts";
 import type { DecisionSobreElEnvio } from "./dominio/validacionDeEnvio.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
@@ -43,15 +44,15 @@ export const EVENTOS_DE_SUCESOS = {
   cruceIrregularCerrado: { tipo: "sucesos.cruce-irregular-cerrado", version: 1 },
   noConformidadRegistrada: { tipo: "sucesos.no-conformidad-registrada", version: 1 },
   arrollamientoRegistrado: { tipo: "sucesos.arrollamiento-registrado", version: 1 },
-  versionDelPreRegistrada: { tipo: "sucesos.version-del-pre-registrada", version: 1 },
+  versionDelPreRegistrada: { tipo: "sucesos.version-del-pre-registrada", version: 2 },
   versionDelPreComunicada: { tipo: "sucesos.version-del-pre-comunicada", version: 1 },
   coordinacionDelPreRegistrada: { tipo: "sucesos.coordinacion-del-pre-registrada", version: 1 },
   cambioSignificativoRegistrado: { tipo: "sucesos.cambio-significativo-registrado", version: 1 },
-  simulacroRegistrado: { tipo: "sucesos.simulacro-registrado", version: 1 },
-  simulacroActualizado: { tipo: "sucesos.simulacro-actualizado", version: 1 },
+  simulacroRegistrado: { tipo: "sucesos.simulacro-registrado", version: 2 },
+  simulacroActualizado: { tipo: "sucesos.simulacro-actualizado", version: 2 },
   personalDelPreActualizado: { tipo: "sucesos.personal-del-pre-actualizado", version: 1 },
-  capacitacionRegistrada: { tipo: "sucesos.capacitacion-registrada", version: 1 },
-  capacitacionActualizada: { tipo: "sucesos.capacitacion-actualizada", version: 1 },
+  capacitacionRegistrada: { tipo: "sucesos.capacitacion-registrada", version: 2 },
+  capacitacionActualizada: { tipo: "sucesos.capacitacion-actualizada", version: 2 },
   alertaDelPre: { tipo: "sucesos.alerta-del-pre", version: 1 },
   expedienteAbierto: { tipo: "sucesos.expediente-abierto", version: 1 },
   expedienteActualizado: { tipo: "sucesos.expediente-actualizado", version: 1 },
@@ -70,10 +71,10 @@ export const EVENTOS_DE_SUCESOS = {
   alertaDeReloj: { tipo: "sucesos.alerta-de-reloj", version: 1 },
   contactoDeEmergenciaRegistrado: { tipo: "sucesos.contacto-de-emergencia-registrado", version: 1 },
   contactoDeEmergenciaActualizado: { tipo: "sucesos.contacto-de-emergencia-actualizado", version: 1 },
-  recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 1 },
-  recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 1 },
-  informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 1 },
-  medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 1 },
+  recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 2 },
+  recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 2 },
+  informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 2 },
+  medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 2 },
   medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
   alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
   sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
@@ -82,10 +83,14 @@ export const EVENTOS_DE_SUCESOS = {
   demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
   demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
   alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
-  comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
+  comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 2 },
   constanciaDeComunicacionAsociada: { tipo: "sucesos.constancia-de-comunicacion-asociada", version: 1 },
   comunicacionValidada: { tipo: "sucesos.comunicacion-validada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
+  documentoParaLaCnrtEmitido: { tipo: "sucesos.documento-para-la-cnrt-emitido", version: 1 },
+  documentoEnviadoALaCnrt: { tipo: "sucesos.documento-enviado-a-la-cnrt", version: 1 },
+  envioALaCnrtValidado: { tipo: "sucesos.envio-a-la-cnrt-validado", version: 1 },
+  envioALaCnrtAnulado: { tipo: "sucesos.envio-a-la-cnrt-anulado", version: 1 },
 } as const;
 
 /**
@@ -144,7 +149,7 @@ export type DatosSucesoNormalizado = Recurso & {
   interrupcion: { inicio: string; fin: string } | null;
   /**
    * Número del boletín de precaución de velocidad emitido por los daños en la vía (anexo IV 5.2), o null si no hizo
-   * falta. La constancia fundada de que no hacía falta no viaja (texto libre): queda en la auditoría.
+   * falta. La constancia fundada de que no hacía falta no viaja (texto libre): queda en la normalización.
    */
   boletinDePrecaucion: string | null;
 };
@@ -176,15 +181,18 @@ export type DatosArrollamientoRegistrado = Recurso & {
 /** Empresa y línea de un registro del plan de respuesta (de toda la línea, sin ramal). */
 type DeLaLinea = { empresaId: string; linea: string };
 
-/** Una versión del PRE (REQ-SUC-019 y REQ-SUC-020): cada revisión es una versión. */
+/**
+ * Una versión del PRE (REQ-SUC-019 y REQ-SUC-020): cada revisión es una versión. La 2 del evento dejó de llevar `motivo`, que
+ * es texto libre (Ley 25.326; T1-456).
+ */
 export type DatosVersionDelPreRegistrada = DeLaLinea & {
   versionId: string;
   numero: number;
   /** `AAAA-MM-DD`. */
   revisadaEl: string;
   vigenteDesde: string;
-  motivo: string;
-  responsable: string;
+  /** Solo si es un cargo del catálogo de `@crm/identidad`, como en `sucesos.medida-registrada`. */
+  responsable?: string;
   /** Ids de los cambios significativos que esta revisión atiende. */
   cambiosAtendidos: string[];
 };
@@ -210,14 +218,16 @@ export type DatosCambioSignificativoRegistrado = DeLaLinea & {
   ocurridoEl: string;
 };
 
-/** Un simulacro (REQ-SUC-021), sin nombres de personas: participantes como empresas u organismos. */
+/**
+ * Un simulacro (REQ-SUC-021). La versión 2 dejó de llevar el escenario y el nombre de cada participante: se escriben a mano y
+ * pueden nombrar a una persona (Ley 25.326; T1-456).
+ */
 export type DatosSimulacro = DeLaLinea & {
   simulacroId: string;
   ramal: string;
   km: number;
   fecha: string;
-  escenario: string;
-  participantes: { tipo: "operador" | "organismo" | "propio"; nombre: string }[];
+  participantes: { tipo: "operador" | "organismo" | "propio" }[];
   accionesPendientes: number;
   version: number;
 };
@@ -232,12 +242,15 @@ export type DatosPersonalDelPreActualizado = DeLaLinea & {
   version: number;
 };
 
-/** Una capacitación en el PRE (REQ-SUC-022): los asistentes van como cantidad, nunca sus legajos. */
+/**
+ * Una capacitación en el PRE (REQ-SUC-022): los asistentes van como cantidad, nunca sus legajos. La versión 2 dejó de llevar
+ * el contenido, que es texto libre (Ley 25.326; T1-456).
+ */
 export type DatosCapacitacion = DeLaLinea & {
   capacitacionId: string;
   fecha: string;
-  contenido: string;
-  instructor: string;
+  /** Solo si es un cargo del catálogo de `@crm/identidad`, como en `sucesos.medida-registrada`. */
+  instructor?: string;
   cantidadDeAsistentes: number;
   version: number;
 };
@@ -465,14 +478,13 @@ export type DatosContactoDeEmergencia = {
   version: number;
 };
 
-/** Recurso de auxilio del ramal (REQ-SUC-023) con su base y estado. */
+/** Recurso de auxilio del ramal (REQ-SUC-023) con el km de su base y su estado. La versión 2 dejó de llevar `base` (T1-456). */
 export type DatosRecursoDeAuxilio = {
   recursoId: string;
   empresaId: string;
   linea: string;
   ramal: string;
   tipo: TipoDeRecurso;
-  base: string;
   baseKm: number;
   estado: EstadoDeRecurso;
   version: number;
@@ -488,22 +500,24 @@ export type EventoAlertaDeReloj = Evento<"sucesos.alerta-de-reloj", DatosAlertaD
 
 /**
  * `sucesos.informe-de-investigacion-firmado` (REQ-SUC-009): la investigación interna concluyó en su informe. Sin los
- * textos (causas, conclusiones), que pueden nombrar personas: solo cantidades y la huella de lo firmado.
+ * textos (causas, conclusiones), que pueden nombrar personas, ni su huella: solo cantidades. La versión 2 dejó de llevar
+ * `huella` (T1-471; Ley 25.326): está en el informe, por `informeId`.
  */
 export type DatosInformeDeInvestigacionFirmado = Recurso & {
   informeId: string;
   firmadoEn: string;
-  huella: string;
   causas: number;
   /** Ids de las medidas de su cronograma; vacío si se firmó con el fundamento de que no hacen falta. */
   medidas: string[];
 };
 
-/** `sucesos.medida-registrada` (REQ-SUC-013): una medida correctiva con su origen, responsable y vencimiento. */
+/**
+ * `sucesos.medida-registrada` (REQ-SUC-013): una medida correctiva con su origen, responsable y vencimiento. La versión 2 dejó
+ * de llevar `autoridad`, que se escribe a mano y puede nombrar a un juez (Ley 25.326; T1-456): está en la medida.
+ */
 export type DatosMedidaRegistrada = Recurso & {
   medidaId: string;
   origen: OrigenDeMedida;
-  autoridad: string | null;
   /**
    * Solo si es un cargo del catálogo de `@crm/identidad` (código o nombre exacto; `responsableParaEventos`, T1-129):
    * nunca el nombre de una persona (Ley 25.326). Si no lo es, el evento no trae el campo.
@@ -627,7 +641,7 @@ export type EventoDemandaAvisada = Evento<"sucesos.demanda-avisada", DatosDemand
 /**
  * `sucesos.alerta-de-remision` (REQ-SUC-018 y REQ-SUC-014): el parte de un día venció sin enviarse, o el registro de un
  * semestre está por vencer o vencido sin remitir a la CNRT. Una sola vez por empresa, línea, documento, período y
- * estado.
+ * estado, y otra vez si se anula el envío del período (T1-452).
  */
 export type DatosAlertaDeRemision = {
   empresaId: string;
@@ -639,6 +653,8 @@ export type DatosAlertaDeRemision = {
   /** ISO 8601: último instante para remitirlo. */
   vence: string;
   avisadaEn: string;
+  /** Solo si el período se quedó sin envío porque se anuló: la última anulación. */
+  anulacionId?: string;
 };
 
 export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosAlertaDeRemision>;
@@ -646,7 +662,8 @@ export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosA
 /**
  * `sucesos.comunicacion-enviada` (T1-73; REQ-SUC-006, REQ-SUC-026 y REQ-SUC-028): la comunicación con constancia salió
  * a todos sus destinos (hecho relevante al Concedente y a la CNRT; arrollamiento al registro de la CNRT y a la ART;
- * informe a la CNRT con copia al operador de pasajeros). Sin los destinatarios ni el texto: solo su huella.
+ * informe a la CNRT con copia al operador de pasajeros). Sin los destinatarios, el texto ni su huella. La versión 2 dejó
+ * de llevar `huella` (T1-471; Ley 25.326): la constancia está en cada comunicación, por `comunicacionId`.
  */
 export type DatosComunicacionEnviada = Recurso & {
   tipo: TipoDeComunicacionConConstancia;
@@ -654,8 +671,6 @@ export type DatosComunicacionEnviada = Recurso & {
   canal: CanalDeComunicacion;
   /** ISO 8601. */
   enviadaEn: string;
-  /** SHA-256 del texto enviado: la constancia. */
-  huella: string;
   /** Vencimiento del reloj que cumple (hecho relevante) y si salió a tiempo; null sin reloj. */
   vence: string | null;
   /**
@@ -746,3 +761,88 @@ export type EventoEstadoDeSituacionEmitido = Evento<
   "sucesos.estado-de-situacion-emitido",
   DatosEstadoDeSituacionEmitido
 >;
+
+/** Un parte diario o un registro semestral de la línea entera de una empresa: sin ramal ni suceso. */
+type DocumentoDeLaCnrt = {
+  documentoId: string;
+  empresaId: string;
+  linea: string;
+  documento: "parte_diario" | "registro_semestral";
+  /** El día del parte (`AAAA-MM-DD`) o el número del semestre de la concesión, como texto. */
+  periodo: string;
+};
+
+/** Cómo quedó la remisión del período con todos sus envíos. Las horas, ISO 8601. */
+export type RemisionALaCnrt = {
+  vence: string;
+  estado: "pendiente" | "vencida" | "a_validar" | "cumplida" | "cumplida_tarde";
+  cumplidaEn: string | null;
+  /** La hora declarada en plazo que otra persona tiene que validar; mientras tanto `cumplidaEn` va null. */
+  aValidarEn: string | null;
+};
+
+/**
+ * `sucesos.documento-para-la-cnrt-emitido` (T1-72; REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018): se emitió un parte diario o un
+ * registro semestral. Una sola vez por período, versión de plantilla y corte. Emitir no es enviar.
+ */
+export type DatosDocumentoParaLaCnrtEmitido = DocumentoDeLaCnrt & {
+  plantilla: string;
+  version: number;
+  corte: string;
+  /** SHA-256 del PDF. */
+  huella: string;
+  /** Cuántos sucesos lleva. */
+  sucesos: number;
+  emitidoEn: string;
+};
+
+export type EventoDocumentoParaLaCnrtEmitido = Evento<
+  "sucesos.documento-para-la-cnrt-emitido",
+  DatosDocumentoParaLaCnrtEmitido
+>;
+
+/**
+ * `sucesos.documento-enviado-a-la-cnrt` (T1-72; técnico 8.4.1; SO-PE-001 V.1.12): una persona registró que mandó el
+ * documento. Sin a quién, la constancia ni quién lo registró (Ley 25.326).
+ */
+export type DatosDocumentoEnviadoALaCnrt = DocumentoDeLaCnrt & {
+  envioId: string;
+  huella: string;
+  canal: CanalDeComunicacion;
+  /** La hora declarada del envío y la de su registro. */
+  enviadoEn: string;
+  registradoEn: string;
+  remision: RemisionALaCnrt;
+};
+
+export type EventoDocumentoEnviadoALaCnrt = Evento<"sucesos.documento-enviado-a-la-cnrt", DatosDocumentoEnviadoALaCnrt>;
+
+/**
+ * `sucesos.envio-a-la-cnrt-validado` (T1-72): otra persona, con el cargo de Jefe de UP, aprobó o rechazó la hora declarada
+ * de un envío cargado después del plazo. Sin el fundamento ni quién decidió (reservados).
+ */
+export type DatosEnvioALaCnrtValidado = DocumentoDeLaCnrt & {
+  envioId: string;
+  decision: DecisionSobreElEnvio;
+  decididaEn: string;
+  /** Solo si es la validación que se admite tras un rechazo del período (T1-474): el id de ese rechazo. */
+  rechazoAnteriorId?: string;
+  remision: RemisionALaCnrt;
+};
+
+export type EventoEnvioALaCnrtValidado = Evento<"sucesos.envio-a-la-cnrt-validado", DatosEnvioALaCnrtValidado>;
+
+/**
+ * `sucesos.envio-a-la-cnrt-anulado` (T1-452): un envío registrado no valía (cargado por error, o rebotó) y ya no cumple la
+ * remisión de su período. El envío queda. Sin el motivo ni quién lo anuló (reservados).
+ */
+export type DatosEnvioALaCnrtAnulado = DocumentoDeLaCnrt & {
+  envioId: string;
+  anulacionId: string;
+  anuladoEn: string;
+  /** Desde T1-474; los publicados antes no la llevan. */
+  causa?: CausaDeAnulacion;
+  remision: RemisionALaCnrt;
+};
+
+export type EventoEnvioALaCnrtAnulado = Evento<"sucesos.envio-a-la-cnrt-anulado", DatosEnvioALaCnrtAnulado>;

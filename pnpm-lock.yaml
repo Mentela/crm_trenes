@@ -551,6 +551,9 @@ importers:
       '@crm/ui':
         specifier: workspace:*
         version: link:../../plataforma/ui
+      '@fastify/ajv-compiler':
+        specifier: 4.0.8
+        version: 4.0.8
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -854,6 +857,10 @@ importers:
       kysely:
         specifier: 0.29.9
         version: 0.29.9
+    devDependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../auditoria
 
   plataforma/ui:
     dependencies:

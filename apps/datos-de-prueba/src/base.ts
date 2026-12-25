@@ -2,8 +2,9 @@
 // túnel la muestra como localhost: no se buscan señales de peligro, se exige la marca `entorno=pruebas`. La marca vive
 // en un esquema propio del paquete y se crea solo en una base sin migrar.
 //
-// Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca. Los datos se cargan por las
-// rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la de la aplicación.
+// Este archivo es el único del paquete con SQL: lee para decidir y escribe solo su marca y el permiso para leerla. Los
+// datos se cargan por las rutas de los módulos (cargar.ts). Usa la credencial del migrador (ADR 0011); la carga usa la
+// de la aplicación.
 import { randomInt } from "node:crypto";
 import { crearPool } from "@crm/db";
 import type pg from "pg";
@@ -96,6 +97,33 @@ async function crearMarca(conexion: pg.PoolClient, marca: { semilla: string; ref
   ]);
 }
 
+/**
+ * crm_app lee la marca y nada más (T1-402): así la API distingue una base de pruebas de una marca que no puede leer.
+ * Se da en cada carga ya admitida, porque las bases cargadas antes no lo tienen. Si la marca es de otro dueño no se
+ * puede dar, y no es motivo para rechazar la base: ya se admitió. Devuelve lo que falta y quién lo tiene que dar.
+ */
+async function permitirLeerMarca(conexion: pg.PoolClient): Promise<string[]> {
+  const { rows } = await conexion.query<{ propia: boolean; legible: boolean; duenos: string[] }>(
+    `select pg_has_role(n.nspowner, 'USAGE') and pg_has_role(c.relowner, 'USAGE') as propia,
+            has_schema_privilege('crm_app', n.oid, 'USAGE') and has_table_privilege('crm_app', c.oid, 'SELECT') as legible,
+            array(select distinct pg_get_userbyid(o)::text from unnest(array[n.nspowner, c.relowner]) o order by 1) as duenos
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'datos_de_prueba' and c.relname = 'marca'`,
+  );
+  const [marca] = rows;
+  if (marca?.propia) {
+    await conexion.query("grant usage on schema datos_de_prueba to crm_app");
+    await conexion.query("grant select on table datos_de_prueba.marca to crm_app");
+    return [];
+  }
+  if (!marca || marca.legible) return [];
+  return [
+    "crm_app no puede leer la marca de pruebas, que es de otro dueño, y la API puede rechazar la base. El permiso lo " +
+      `tiene que dar ${marca.duenos.join(" y ")}: \`grant usage on schema datos_de_prueba to crm_app; ` +
+      "grant select on table datos_de_prueba.marca to crm_app`",
+  ];
+}
+
 export type PedidoDeCarga = {
   semilla: string;
   /** Sin ella, la de la carga anterior de esta base; si es la primera, ahora. */
@@ -108,9 +136,11 @@ export type BaseAdmitida = {
   /** Pool de la aplicación (crm_app), para la carga. */
   poolApp: pg.Pool;
   referencia: Date;
+  /** Lo que la carga no pudo dejar listo en la base y quién lo puede hacer. */
+  avisos: string[];
   /** Por qué se negó una conexión después de admitir la base: la carga se tiene que cortar. */
   rechazo(): Error | undefined;
-  /** Suelta el candado y cierra las conexiones. */
+  /** Cierra las conexiones de la carga y suelta los candados. Cuando termina, otra carga puede empezar. */
   soltar(): Promise<void>;
 };
 
@@ -184,10 +214,19 @@ export async function admitirBase(
 
   let conexion: pg.PoolClient | undefined;
   const soltar = async () => {
-    // Cierra la conexión en lugar de devolverla: el candado es de la sesión.
+    // Primero las conexiones de la carga: mientras quede una en uso, otra carga no puede empezar.
+    await Promise.all([pool.end(), poolApp.end()]);
+    // Ni `release` ni `end` esperan a que la base termine la sesión: sin esto, los dos candados quedan tomados un rato
+    // más y la carga siguiente se niega (T1-464). Si falla no lanza, para no tapar el error que cortó la carga.
+    await conexion?.query("select pg_advisory_unlock_all()").catch((error: Error) => {
+      console.warn(
+        `No se pudo soltar el candado de la carga: ${error.message}. La base lo suelta cuando termina esa conexión. ` +
+          "Si la próxima carga dice que hay otra en curso, esperá un momento y repetila.",
+      );
+    });
     conexion?.release(true);
     conexion = undefined;
-    await Promise.all([poolDelCandado.end(), pool.end(), poolApp.end()]);
+    await poolDelCandado.end();
   };
   try {
     conexion = await poolDelCandado.connect();
@@ -197,9 +236,9 @@ export async function admitirBase(
     if (!rows[0].libre) throw new NegativaDeCarga(["hay otra carga en curso sobre esta base"]);
     await conexion.query("select pg_advisory_lock($1::int, $2::int)", candado);
     for (const p of [pool, poolApp]) (await p.connect()).release();
-    const referencia = await admitir(conexion, pedido, prepararAlmacen);
+    const { referencia, avisos } = await admitir(conexion, pedido, prepararAlmacen);
     admitida = true;
-    return { pool, poolApp, referencia, rechazo: () => rechazo, soltar };
+    return { pool, poolApp, referencia, avisos, rechazo: () => rechazo, soltar };
   } catch (error) {
     await soltar();
     throw error;
@@ -210,7 +249,7 @@ async function admitir(
   conexion: pg.PoolClient,
   pedido: PedidoDeCarga,
   prepararAlmacen: () => Promise<void>,
-): Promise<Date> {
+): Promise<{ referencia: Date; avisos: string[] }> {
   const ahora = new Date();
   const pedida = pedido.referencia && alMinuto(pedido.referencia);
   if (pedida && pedida > ahora) throw new NegativaDeCarga(["la fecha de referencia está en el futuro"]);
@@ -231,8 +270,9 @@ async function admitir(
     }
     await prepararAlmacen();
     if (!marca) await crearMarca(conexion, { semilla: pedido.semilla, referencia });
+    const avisos = await permitirLeerMarca(conexion);
     await conexion.query("commit");
-    return referencia;
+    return { referencia, avisos };
   } catch (error) {
     // Si lo que falló es la conexión, el error que importa es el primero.
     await conexion.query("rollback").catch(() => {});

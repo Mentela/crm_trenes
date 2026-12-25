@@ -6,11 +6,13 @@
 // (REQ-PLA-004, ADR 0003). Los tests van en orden y se apoyan en lo que escribió el anterior, como un recorrido: el
 // maestro, la importación, el relevamiento, la ocupación y las observaciones antes del cierre del informe conjunto; el
 // inventario inicial, su acta y los reclamos de la AC después. El almacén es el MinIO real de `@crm/archivos/pruebas`.
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "@crm/db";
 import { ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
+import { darDeAltaLinea } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
@@ -32,8 +34,10 @@ const IMPORTACIONES = "/bienes/importaciones";
 const RELEVAMIENTOS = "/bienes/relevamientos";
 const OCUPACIONES = "/bienes/ocupaciones";
 const OBSERVACIONES = "/bienes/observaciones";
+const CIERRES = "/bienes/cierres-de-fotos";
 const INFORMES = "/bienes/informes-conjuntos";
 const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
+const PEDIDOS_DE_CONGELAMIENTO = "/bienes/pedidos-de-congelamiento";
 const RECLAMOS = "/bienes/reclamos";
 
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
@@ -138,6 +142,7 @@ describe("las rutas que escriben, como crm_app", () => {
   let ocupacion: Cuerpo;
   let observacion: Cuerpo;
   let inventario: Cuerpo;
+  let pedido: Cuerpo;
   let reclamo: Cuerpo;
 
   it("REQ-PLA-004, REQ-BIE-001: POST /bienes/inventario escribe el bien, lo audita y publica en una sola transacción", async () => {
@@ -332,6 +337,86 @@ describe("las rutas que escriben, como crm_app", () => {
     );
   });
 
+  /** Una foto pendiente desde hace dos horas cuyo archivo nunca llegó al almacén (T1-398). */
+  async function fotoPerdida(letra: string) {
+    const id = `fob_${randomUUID()}`;
+    await entorno.base.pool.query(
+      `insert into bienes.fotos_de_observacion (id, observacion_id, empresa_id, huella, nombre, autor, capturada_en,
+         registrada_por, registrada_en, archivo_clave, tipo, tamano)
+       values ($1, $2, 'concesionaria', $3, 'perdida.jpg', 'Ana Pérez', $4, 'usuario:u-concesionario', $4, $5,
+         'image/jpeg', 10)`,
+      [id, observacion.id, letra.repeat(64), new Date(entorno.reloj.ahora().getTime() - 2 * 60 * 60 * 1000), `p/${id}`],
+    );
+    return id;
+  }
+  let cierre: Cuerpo;
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos escribe el pedido, lo audita y publica en una sola transacción", async () => {
+    cierre = await escribir(
+      "POST",
+      CIERRES,
+      { motivo: "Se perdieron con el teléfono", fotos: [await fotoPerdida("a")] },
+      {
+        estado: 201,
+        tabla: "pedidos_de_cierre_de_fotos",
+        recurso: (c) => `bienes.cierre-de-fotos/${c.id}`,
+        evento: "bienes.cierre-de-fotos-pedido",
+      },
+    );
+  });
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos/:id/confirmacion cierra las fotos, lo audita y publica en una sola transacción", async () => {
+    await escribir("POST", `${CIERRES}/${cierre.id}/confirmacion`, undefined, {
+      estado: 200,
+      tabla: "fotos_de_observacion",
+      recurso: `bienes.cierre-de-fotos/${cierre.id}`,
+      evento: "bienes.cierre-de-fotos-confirmado",
+      // Separación de funciones: confirma otra persona que la que pidió.
+      usuario: USUARIOS.colega,
+    });
+  });
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos/:id/rechazo escribe el rechazo, lo audita y publica en una sola transacción", async () => {
+    const otro = await pedir(USUARIOS.concesionario, "POST", CIERRES, {
+      motivo: "Se perdieron con el teléfono",
+      fotos: [await fotoPerdida("b")],
+    });
+    expect(otro.statusCode, otro.body).toBe(201);
+    const { id } = otro.json<Cuerpo>();
+    await escribir(
+      "POST",
+      `${CIERRES}/${id}/rechazo`,
+      { motivo: "Falta buscarla en la copia del teléfono" },
+      {
+        estado: 200,
+        tabla: "pedidos_de_cierre_de_fotos",
+        recurso: `bienes.cierre-de-fotos/${id}`,
+        evento: "bienes.cierre-de-fotos-rechazado",
+        usuario: USUARIOS.colega,
+      },
+    );
+  });
+
+  it("REQ-PLA-004, REQ-BIE-005: POST /bienes/cierres-de-fotos/:id/retiro escribe el retiro, lo audita y publica en una sola transacción", async () => {
+    const otro = await pedir(USUARIOS.concesionario, "POST", CIERRES, {
+      motivo: "Se perdieron con el teléfono",
+      fotos: [await fotoPerdida("c")],
+    });
+    expect(otro.statusCode, otro.body).toBe(201);
+    const { id } = otro.json<Cuerpo>();
+    await escribir(
+      "POST",
+      `${CIERRES}/${id}/retiro`,
+      { motivo: "Se pidió por error" },
+      {
+        estado: 200,
+        tabla: "pedidos_de_cierre_de_fotos",
+        recurso: `bienes.cierre-de-fotos/${id}`,
+        evento: "bienes.cierre-de-fotos-retirado",
+      },
+    );
+  });
+
   it("REQ-PLA-004, REQ-BIE-003: POST /bienes/informes-conjuntos escribe el informe cerrado, lo audita y publica en una sola transacción", async () => {
     await escribir(
       "POST",
@@ -347,18 +432,85 @@ describe("las rutas que escriben, como crm_app", () => {
     );
   });
 
-  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/inventarios-iniciales escribe el inventario congelado, lo audita y publica en una sola transacción", async () => {
-    inventario = await escribir(
+  const DEL_PEDIDO = {
+    tabla: "pedidos_de_congelamiento",
+    recurso: (p: Cuerpo) => `bienes.pedido-de-congelamiento/${p.id}`,
+  };
+  const pedirCongelar = (linea: string) =>
+    escribir(
       "POST",
-      INVENTARIOS_INICIALES,
-      { linea: "belgrano", fechaDelActa: "2027-03-10", referenciaDelActa: "Acta de TdP Belgrano N.º 1" },
-      {
-        estado: 201,
-        tabla: "inventarios_iniciales",
-        recurso: (i) => `bienes.inventario-inicial/${i.id}`,
-        evento: "bienes.inventario-inicial-congelado",
-      },
+      PEDIDOS_DE_CONGELAMIENTO,
+      { linea, fechaDelActa: "2027-03-10", referenciaDelActa: "Acta de TdP N.º 1" },
+      { ...DEL_PEDIDO, estado: 201, evento: "bienes.congelamiento-pedido" },
     );
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento escribe el pedido, lo audita y publica en una sola transacción", async () => {
+    pedido = await pedirCongelar("belgrano");
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento/:id/rechazo escribe el rechazo, lo audita y publica en una sola transacción", async () => {
+    await escribir(
+      "POST",
+      `${PEDIDOS_DE_CONGELAMIENTO}/${pedido.id}/rechazo`,
+      { motivo: "La fecha del acta está mal" },
+      { ...DEL_PEDIDO, estado: 200, evento: "bienes.congelamiento-rechazado", usuario: USUARIOS.colega },
+    );
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento/:id/retiro escribe el retiro, lo audita y publica en una sola transacción", async () => {
+    const { id } = await pedirCongelar("belgrano");
+    await escribir(
+      "POST",
+      `${PEDIDOS_DE_CONGELAMIENTO}/${id}/retiro`,
+      { motivo: "Falta la firma" },
+      { ...DEL_PEDIDO, estado: 200, evento: "bienes.congelamiento-retirado" },
+    );
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento/:id/confirmacion congela el inventario, lo audita y publica en una sola transacción", async () => {
+    // En otra línea: Belgrano se congela en el test que sigue, que mira el inventario.
+    const linea = "con-dos-personas";
+    await entorno.dbAdmin.transaction().execute((trx) => darDeAltaLinea(trx, { codigo: linea, nombre: linea }));
+    const camioneta = await pedir(USUARIOS.concesionario, "POST", INVENTARIO, {
+      clase: "transferido",
+      linea,
+      tipo: "vehiculo",
+      descripcion: "Camioneta",
+    });
+    await pedir(USUARIOS.concesionario, "POST", RELEVAMIENTOS, {
+      bienId: camioneta.json().id,
+      existencia: "verificada",
+      estadoFisico: "Regular",
+      estadoJuridico: "Dominio del Estado nacional",
+      fecha: "2027-03-05",
+      responsable: "Ana Pérez (CNRT)",
+    });
+    await pedir(USUARIOS.reservado, "POST", INFORMES, { linea, motivo: "Cierre del informe (contrato 6.1)" });
+    const { id } = await pedirCongelar(linea);
+    await escribir("POST", `${PEDIDOS_DE_CONGELAMIENTO}/${id}/confirmacion`, undefined, {
+      ...DEL_PEDIDO,
+      estado: 200,
+      evento: "bienes.congelamiento-confirmado",
+      usuario: USUARIOS.colega,
+    });
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento/:id/confirmacion escribe el inventario congelado, lo audita y publica en una sola transacción; en un solo paso no hay ruta (T1-478)", async () => {
+    const enUnPaso = await pedir(USUARIOS.concesionario, "POST", INVENTARIOS_INICIALES, {
+      linea: "belgrano",
+      fechaDelActa: "2027-03-10",
+      referenciaDelActa: "Acta de TdP N.º 1",
+    });
+    expect(enUnPaso.statusCode, enUnPaso.body).toBe(404);
+    const { id } = await pedirCongelar("belgrano");
+    const confirmado = await escribir("POST", `${PEDIDOS_DE_CONGELAMIENTO}/${id}/confirmacion`, undefined, {
+      estado: 200,
+      tabla: "inventarios_iniciales",
+      recurso: (p) => `bienes.inventario-inicial/${p.inventarioId}`,
+      evento: "bienes.inventario-inicial-congelado",
+      usuario: USUARIOS.colega,
+    });
+    inventario = { ...confirmado, id: confirmado.inventarioId as string };
   });
 
   it("REQ-PLA-004, REQ-BIE-006: POST /bienes/inventarios-iniciales/:id/acta escribe el acta, la audita y publica en una sola transacción", async () => {

@@ -11,7 +11,8 @@
 //     archivo ya contiene ese registro (Ley 25.326: quien exporta reservados queda auditado).
 //  3. Abre UNA transacción REPEATABLE READ de solo lectura con `crm_exportacion` (DATABASE_URL_EXPORTACION, sin DML) y,
 //     dentro de ella, verifica la cadena de auditoría (`verificarCadena`) y exporta cada esquema con
-//     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo.
+//     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo. Sin los datos reservados, lo
+//     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480).
 //  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
 //     en streaming un tar en la carpeta temporal del intento.
 //  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento
@@ -22,7 +23,11 @@
 // Fallas: la cadena rota y el vencimiento del trabajo pasan el pedido a `fallido` con su motivo, sin reintento; otra
 // falla (almacén, base) se reintenta y, en el último intento, deja el pedido `fallido`. Un aborto por apagado del worker
 // no es una falla del pedido: pg-boss devuelve el trabajo a la cola y el reintento lo retoma (`en-curso` → `en-curso`).
-// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos.
+// En el último intento no hay quien lo retome: ninguna falla, ni el apagado ni la carga del pedido, relanza sin pasar
+// antes el pedido a `fallido` (T1-221).
+// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos. Si el proceso muere sin correrlo,
+// la borra el worker de esa máquina, al arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento
+// del trabajo (restos.ts, T1-411).
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -40,6 +45,7 @@ import {
   exportarEsquemaCompleto,
   type Kysely,
   type Manifiesto,
+  type ReglaDeColumna,
   sql,
 } from "@crm/db";
 import {
@@ -61,6 +67,13 @@ import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
+import { reservarDatosDelEvento } from "./reservadosDeLosEventos.ts";
+import {
+  borrarRestosDeExportacion,
+  INTERVALO_DE_LA_LIMPIEZA_MS,
+  PREFIJO_DE_LA_CARPETA_DEL_INTENTO,
+  RestosSinBorrar,
+} from "./restos.ts";
 
 /**
  * `expireInSeconds` del trabajo: 6 h. Por omisión pg-boss vence un trabajo activo a los 900 s, y la exportación de toda
@@ -88,6 +101,15 @@ export const CREDENCIALES_POR_ESQUEMA: Readonly<Record<string, readonly `${strin
 };
 
 /**
+ * Columnas que mezclan datos comunes y reservados, por esquema: qué sale en cada una cuando el pedido no lleva los datos
+ * reservados (Ley 25.326, arts. 4 y 10; T1-480), en el formato de `reglas` de `exportarEsquemaCompleto`. Con ellos, la
+ * columna sale completa. El manifiesto de cada esquema las lista en `columnasTratadas`.
+ */
+const REGLAS_POR_ESQUEMA: Readonly<Record<string, Readonly<Record<`${string}.${string}`, ReglaDeColumna>>>> = {
+  eventos: { "outbox.datos": reservarDatosDelEvento },
+};
+
+/**
  * Columnas cuyo nombre parece de credencial pero que se exportan, con su motivo (`esquema.tabla.columna`). Vacía: hoy
  * ninguna.
  */
@@ -95,6 +117,15 @@ export const COLUMNAS_PERMITIDAS: Readonly<Record<string, string>> = {};
 
 /** Motivo de la falla cuando el trabajo vence (`expireInSeconds`). */
 export const MOTIVO_VENCIMIENTO = "venció el trabajo";
+
+/** Motivo de la falla cuando el worker se apaga y no queda un reintento que retome el pedido (T1-221). */
+export const MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO = "el worker se apagó en el último intento";
+
+/**
+ * Motivo de la falla cuando el último intento no pudo ni cargar el pedido (T1-221). Sin el texto del error, que puede
+ * traer datos del pedido: queda en la salida del trabajo de pg-boss.
+ */
+export const MOTIVO_CARGA_FALLIDA = "reintentos agotados: no se pudo cargar el pedido";
 
 export const TIPO_DEL_PAQUETE = "application/x-tar";
 export const ARCHIVO_DEL_MANIFIESTO = "manifiesto.json";
@@ -141,6 +172,8 @@ export type DependenciasDeExportacionCompleta = {
   reloj?: Reloj;
   /** Dónde se crea la carpeta temporal de cada intento; por omisión, la del sistema. */
   carpetaTemporal?: string;
+  /** Solo para los tests: cómo borra un resto la limpieza (restos.ts). */
+  borrarResto?: (carpeta: string) => Promise<void>;
   /** Solo para los tests: cambia la política de reintentos y el vencimiento (nunca la política `exclusive`). */
   cola?: Partial<Pick<ColaDeTrabajo<DatosPedidoAprobado>, "vencimientoSegundos" | "reintentos" | "esperaSegundos">>;
   /** Solo para los tests: se llaman con la carpeta del intento ya creada y con la foto ya abierta. */
@@ -195,6 +228,7 @@ export function crearTrabajoDeExportacionCompleta(
 ): TrabajoADemanda<DatosPedidoAprobado> {
   const reloj = dependencias.reloj ?? relojDelSistema;
   const esquemas = dependencias.esquemas ?? esquemasDelMonorepo;
+  const temporales = dependencias.carpetaTemporal ?? tmpdir();
 
   /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
   async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
@@ -224,6 +258,7 @@ export function crearTrabajoDeExportacionCompleta(
                 formato: "csv",
                 incluirReservados: incluyeReservados,
                 credenciales: CREDENCIALES_POR_ESQUEMA[esquema] ?? [],
+                reglas: REGLAS_POR_ESQUEMA[esquema] ?? {},
                 alLeerLote: () => senal.throwIfAborted(),
               }),
             );
@@ -320,6 +355,8 @@ export function crearTrabajoDeExportacionCompleta(
         log.warn({ pedidoId, trabajoId: contexto.trabajoId }, "pedido de exportación inexistente: no se exporta");
         return;
       }
+      // Sin otro intento, el pedido quedaría `aprobado` y nadie lo volvería a encolar.
+      if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, MOTIVO_CARGA_FALLIDA);
       throw error;
     }
 
@@ -345,7 +382,7 @@ export function crearTrabajoDeExportacionCompleta(
         return enCurso;
       });
 
-      carpeta = await mkdtemp(path.join(dependencias.carpetaTemporal ?? tmpdir(), "crm-exportacion-"));
+      carpeta = await mkdtemp(path.join(temporales, PREFIJO_DE_LA_CARPETA_DEL_INTENTO));
       await chmod(carpeta, 0o700);
       await dependencias.observar?.alCrearCarpeta?.(carpeta);
 
@@ -374,7 +411,11 @@ export function crearTrabajoDeExportacionCompleta(
       if (error instanceof CadenaRota) return fallar(db, contexto, pedidoId, error.message);
       if (senal.aborted) {
         // Un corte (apagado del worker): pg-boss lo devuelve a la cola y el reintento lo retoma.
-        if (contexto.apagando()) throw error;
+        if (contexto.apagando()) {
+          // Sin otro intento, el pedido quedaría `en-curso` y nadie lo retomaría.
+          if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
+          throw error;
+        }
         return fallar(db, contexto, pedidoId, MOTIVO_VENCIMIENTO);
       }
       if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, `reintentos agotados: ${motivoDe(error)}`);
@@ -399,6 +440,22 @@ export function crearTrabajoDeExportacionCompleta(
       suscriptor: SUSCRIPTOR_DEL_PEDIDO_APROBADO,
       tipo: EVENTOS_DE_EXPORTACION.pedidoAprobado.tipo,
       version: EVENTOS_DE_EXPORTACION.pedidoAprobado.version,
+    },
+    // Ley 25.326, art. 9 (seguridad de los datos): los CSV en claro de un proceso que murió no quedan en el disco.
+    // Cada worker limpia su disco, al arrancar y cada media hora (T1-411).
+    enCadaProceso: {
+      proposito: "limpiar-restos",
+      cadaMs: INTERVALO_DE_LA_LIMPIEZA_MS,
+      async correr({ log }) {
+        const fallas = await borrarRestosDeExportacion({
+          temporales,
+          antiguedadMs: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS * 1000,
+          log,
+          ahora: reloj.ahora(),
+          ...(dependencias.borrarResto ? { borrar: dependencias.borrarResto } : {}),
+        });
+        if (fallas.length) throw new RestosSinBorrar(fallas);
+      },
     },
     manejar,
   };

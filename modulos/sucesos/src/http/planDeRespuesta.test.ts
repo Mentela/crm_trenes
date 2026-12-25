@@ -231,9 +231,10 @@ describe("versiones del PRE", () => {
         .versiones.map((v: { numero: number }) => v.numero)
         .sort(),
     ).toEqual([1, 2]);
-    expect(await entorno.eventos("sucesos.version-del-pre-registrada", "versionId", segunda.id)).toEqual([
-      expect.objectContaining({ numero: 2, motivo: "Revisión por el nuevo puente", cambiosAtendidos: [] }),
-    ]);
+    // El motivo y un responsable que no es un cargo del catálogo quedan en la versión, no en el evento (T1-456).
+    const eventos = await entorno.eventos("sucesos.version-del-pre-registrada", "versionId", segunda.id);
+    expect(eventos).toEqual([expect.objectContaining({ numero: 2, cambiosAtendidos: [] })]);
+    for (const campo of ["motivo", "responsable"]) expect(eventos[0]).not.toHaveProperty(campo);
   });
 
   it("REQ-SUC-020: el reloj vence a los 12 meses de la última revisión y avisa antes", async () => {

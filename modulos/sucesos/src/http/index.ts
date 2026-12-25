@@ -64,6 +64,7 @@ import { rutasDeComunicaciones } from "./comunicaciones.ts";
 import { rutasDeConvenios, rutasDeDemandas } from "./convenios.ts";
 import { rutasDeArrollamientos, rutasDeDanos } from "./danos.ts";
 import { rutasDeDatosReservados } from "./datosReservados.ts";
+import { rutasDeDocumentosALaCnrt } from "./documentosALaCnrt.ts";
 import {
   cambioSignificativo,
   cambiosDeCapacitacion,
@@ -105,6 +106,7 @@ import {
   altaPorVerificar,
   altasPropias,
   cambiosDeSuceso,
+  DATOS_DE_LA_PERSONA_EN_LA_EDICION,
   erroresDeEscrituraDeSucesos,
   erroresDeLaVerificacion,
   erroresDeLecturaDeSucesos,
@@ -256,7 +258,7 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
             "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Con bienes afectados cargados no cambia " +
             "la línea ni la fecha civil del suceso (409 `suceso-con-bienes-afectados`; REQ-SUC-027): se corrigen antes " +
             "de cargar los bienes. Publica `sucesos.suceso-actualizado`. " +
-            PERSONAS_VACIAS,
+            `${PERSONAS_VACIAS} ${DATOS_DE_LA_PERSONA_EN_LA_EDICION}`,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,
           body: cambiosDeSuceso,
@@ -297,6 +299,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     // --- Contenido del parte diario (REQ-SUC-018) y del registro semestral (REQ-SUC-014) -------------------------
 
     rutasDelParteYElRegistro(app, dependencias);
+
+    // --- El parte y el registro emitidos y su envío a la CNRT (REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018) --------------
+
+    rutasDeDocumentosALaCnrt(app, dependencias);
 
     // --- El expediente: documentos, versiones, firmas y presentación (REQ-SUC-008 y REQ-SUC-011) -------------------
 

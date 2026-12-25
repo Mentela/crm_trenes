@@ -1,7 +1,7 @@
 // Los sucesos de la concesión ficticia, como datos: qué se registra y hasta dónde llega cada uno (cargar.ts lo lleva a
 // las rutas). Con la misma semilla y la misma referencia, el resultado es idéntico. Las horas se cuentan hacia atrás
 // desde la referencia, así quedan relojes corriendo, por vencer y vencidos.
-import type { USUARIOS_CON_CARGO, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import type { USUARIOS_CON_CARGO, USUARIOS_CON_DATOS_RESERVADOS, USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
 import {
   crearSorteo,
   documento,
@@ -16,7 +16,10 @@ import {
 import { type Linea, UBICACIONES } from "./ubicaciones.ts";
 
 /** Los usuarios del realm de desarrollo. */
-export type NombreDeUsuario = keyof typeof USUARIOS_DE_EJEMPLO | keyof typeof USUARIOS_CON_CARGO;
+export type NombreDeUsuario =
+  | keyof typeof USUARIOS_DE_EJEMPLO
+  | keyof typeof USUARIOS_CON_CARGO
+  | keyof typeof USUARIOS_CON_DATOS_RESERVADOS;
 
 type Clasificacion = {
   clase: "accidente" | "incidente";
@@ -47,7 +50,7 @@ export type Evidencia = { nombre: string; descripcion: string; capturadaEn: stri
 export type Documento = {
   tipo: string;
   contenido: Record<string, string>;
-  /** Solo las firmas de los cargos que ocupa un usuario del realm. */
+  /** Cada firma, del usuario del realm que ocupa ese cargo. */
   firmas?: { usuario: NombreDeUsuario; firmante: string }[];
 };
 export type Medida = { origen: string; descripcion: string; responsable: string; vence: string };
@@ -458,7 +461,8 @@ export function generarCasos({ semilla, referencia }: { semilla: string; referen
     ),
   );
 
-  // Expedientes con firmas: las que se pueden poner con los cargos del realm (README, «Lo que falta»).
+  // Expedientes con firmas, de usuarios del realm con el cargo que firma. El primero las tiene todas; al segundo le falta
+  // la del concesionario, para ver también uno incompleto.
   casos.push(
     normalizado(
       caso("EXPEDIENTE-DESCARRILAMIENTO", "belgrano", 60 * DIA, FALLA_DE_VIA, {
@@ -473,9 +477,18 @@ export function generarCasos({ semilla, referencia }: { semilla: string; referen
             {
               tipo: "informe_descarrilamiento",
               contenido: { descripcion: texto("trocha abierta por durmientes en mal estado") },
-              firmas: [{ usuario: "jefe-via-belgrano", firmante: "jefe_via_y_obras" }],
+              firmas: [
+                { usuario: "jefe-via-belgrano", firmante: "jefe_via_y_obras" },
+                { usuario: "jefe-transporte-belgrano", firmante: "jefe_transporte" },
+                { usuario: "jefe-mecanica-belgrano", firmante: "jefe_mecanica" },
+                { usuario: "jefe-up-belgrano", firmante: "jefe_up" },
+              ],
             },
-            { tipo: "planilla_recursos", contenido: { recursos: texto("una grúa y una cuadrilla") } },
+            {
+              tipo: "planilla_recursos",
+              contenido: { recursos: texto("una grúa y una cuadrilla") },
+              firmas: [{ usuario: "jefe-up-belgrano", firmante: "jefe_up" }],
+            },
           ],
         },
       }),
@@ -570,6 +583,14 @@ export function generarCasos({ semilla, referencia }: { semilla: string; referen
     // De la empresa operadora: lo que ve quien entra como operador.
     caso("OPERADOR-1", "belgrano", 50 * DIA, SENAL_TRANSPUESTA, { registra: "operador" }),
     caso("OPERADOR-2", "urquiza", 12 * DIA, SENAL_TRANSPUESTA, { registra: "operador", informar: false }),
+    // Al final, para no cambiarle los datos a los demás. En el ramal que mantiene el subcontratista (red.ts): lo que ve
+    // quien entra como `subcontratista`.
+    normalizado(
+      caso("RAMAL-C3", "belgrano", 35 * DIA, FALLA_DE_VIA, {
+        lugar: { ramal: "c3", km: 975.5, entre: ["Empalme C3/S1", "Barranqueras"] },
+        hechoRelevante: "comunicar",
+      }),
+    ),
   );
 
   // El número del suceso es correlativo por orden de carga: se cargan como pasaron.

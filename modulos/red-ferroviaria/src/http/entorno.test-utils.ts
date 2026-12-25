@@ -1,0 +1,200 @@
+// App de pruebas de las rutas que escriben en la red (T1-379): armada como `apps/api` (identidad, problem+json,
+// OpenAPI) y conectada con el rol `crm_app`, el de producción (ADR 0011), a una base efímera recién migrada.
+import path from "node:path";
+import { crearDb, sql } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
+import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import swagger from "@fastify/swagger";
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import { expect } from "vitest";
+import { crearPluginDeRedFerroviaria, type DependenciasDeRedFerroviaria } from "./index.ts";
+
+const RAIZ = path.resolve(import.meta.dirname, "../../../..");
+export const HOY = "2026-06-15";
+
+const usuario = (
+  id: string,
+  roles: Usuario["roles"],
+  alcance: Partial<Usuario["alcance"]> = {},
+  empresa = "concesionaria",
+): Usuario => ({
+  id,
+  nombre: id,
+  empresa,
+  roles,
+  alcance: { empresas: [empresa], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION, ...alcance },
+});
+
+export const USUARIOS = {
+  concesionario: usuario("u-concesionario", ["concesionario"]),
+  /** Otros dos con el mismo rol y alcance: los que confirman lo que registró el primero (T1-421). */
+  otroConcesionario: usuario("u-otro", ["concesionario"]),
+  tercerConcesionario: usuario("u-tercero", ["concesionario"]),
+  /** El primero, con el id escrito de otra manera: no es otra persona. */
+  concesionarioEnMayusculas: usuario(" U-Concesionario ", ["concesionario"]),
+  soloBelgrano: usuario("u-belgrano", ["concesionario"], { lineas: ["belgrano"] }),
+  /** Concesionario con alcance sobre un solo ramal de Urquiza. */
+  soloU2: usuario("u-u2", ["concesionario"], { lineas: ["urquiza"], ramales: ["u2"] }),
+  /** Con el rol y el alcance, pero de otra empresa. */
+  otraEmpresa: usuario("u-otra", ["concesionario"], { empresas: SIN_RESTRICCION }, "operador-x"),
+  subcontratista: usuario("u-sub", ["subcontratista"]),
+  operador: usuario("u-operador", ["operador"]),
+  cnrt: usuario("u-cnrt", ["cnrt"], { empresas: SIN_RESTRICCION }, "cnrt"),
+  sinRol: usuario("u-sin-rol", []),
+} as const;
+
+/** Normaliza los 4xx de Fastify como `apps/api/src/app.ts`: problem+json con los errores de validación. */
+function normalizar(error: unknown): unknown {
+  if (error instanceof ErrorDeDominio) return error;
+  const e = error as Partial<FastifyError>;
+  const estado = typeof e.statusCode === "number" ? e.statusCode : 0;
+  if (estado < 400 || estado > 499) return error;
+  return new ErrorDeDominio({
+    codigo: e.validation ? "validacion" : `http-${estado}`,
+    titulo: "Solicitud rechazada",
+    estado,
+    ...(e.validation
+      ? { errores: e.validation.map((v) => ({ campo: v.instancePath, mensaje: v.message ?? "valor inválido" })) }
+      : {}),
+  });
+}
+
+export type Entorno = Awaited<ReturnType<typeof crearEntorno>>;
+
+export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerroviaria> = {}) {
+  const base: BaseDePrueba = await crearBaseDePrueba();
+  await base.migrar(RAIZ);
+  const emisor = await crearEmisorDePrueba();
+  const app: FastifyInstance = Fastify();
+  app.setErrorHandler((error, request, reply) => {
+    const p = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
+    reply.status(p.status).type("application/problem+json").send(p);
+  });
+  await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
+  await app.register(identidad, {
+    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    auditarConsulta: async () => {},
+  });
+  await app.register(
+    crearPluginDeRedFerroviaria({
+      db: crearDb(base.poolApp),
+      tomaDePosesion: "2027-03-01",
+      reloj: relojFijo(`${HOY}T15:00:00Z`),
+      ...dependencias,
+    }),
+  );
+  await app.ready();
+
+  const pedir = async (method: "GET" | "POST" | "DELETE", quien: Usuario | null, url: string, payload?: object) =>
+    app.inject({
+      method,
+      url,
+      headers: quien ? { authorization: `Bearer ${await emisor.tokenDe(quien)}` } : {},
+      ...(payload === undefined ? {} : { payload }),
+    });
+
+  return {
+    base,
+    app,
+    pedir,
+    async leer(url: string, quien: Usuario = USUARIOS.concesionario) {
+      const r = await pedir("GET", quien, url);
+      expect(r.statusCode, r.body).toBe(200);
+      return r.json();
+    },
+    async escribir(url: string, payload: object, quien: Usuario = USUARIOS.concesionario) {
+      const r = await pedir("POST", quien, url, payload);
+      expect(r.statusCode, r.body).toBe(201);
+      return r.json();
+    },
+    async rechazar(estado: number, url: string, payload: object, quien: Usuario | null = USUARIOS.concesionario) {
+      const r = await pedir("POST", quien, url, payload);
+      expect(r.statusCode, r.body).toBe(estado);
+      expect(r.headers["content-type"]).toContain("application/problem+json");
+      return r.json();
+    },
+    /** Cuántos eventos hay en el outbox y cuántos registros en la auditoría. */
+    async asentados() {
+      const { rows } = await sql<{ eventos: number; auditorias: number }>`
+        select (select count(*)::int from eventos.outbox) as eventos,
+               (select count(*)::int from auditoria.registro) as auditorias`.execute(base.db);
+      return rows[0] as { eventos: number; auditorias: number };
+    },
+    async ultimoEvento() {
+      const { rows } = await sql<{ tipo: string; datos: Record<string, unknown> }>`
+        select tipo, datos from eventos.outbox order by seq desc limit 1`.execute(base.db);
+      return rows[0];
+    },
+    async auditoriaDe(recurso: string) {
+      const { rows } = await sql<{ actor: string; accion: string; antes: unknown; despues: unknown }>`
+        select actor, accion, antes, despues from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(
+        base.db,
+      );
+      return rows;
+    },
+    async cerrar() {
+      await app.close();
+      await base.cerrar();
+    },
+  };
+}
+
+const planilla = (columnas: string, filas: string[]) => [columnas, ...filas, ""].join("\n");
+export const importacion = (linea: string, archivo: string, contenido: string) => ({
+  linea,
+  archivo,
+  contenido,
+  vigenteDesde: "2026-01-01",
+});
+
+export const RAMALES_DE_URQUIZA = importacion(
+  "urquiza",
+  "urquiza-ramales.csv",
+  planilla("pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion", [
+    "21;1;UC;Concordia – Garupá;231,000;582,400;351,400;;;en operación",
+    "21;2;UC;Garupá – Posadas;582,400;598,199;15,799;;;sin operación",
+    "22;1;U2;Concordia – Salto Grande;3,350;22,028;18,678;;;en operación",
+  ]),
+);
+export const RAMALES_DE_BELGRANO = importacion(
+  "belgrano",
+  "belgrano-ramales.csv",
+  planilla("pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion", [
+    "22;1;C;Güemes – Perico;970,000;1000,000;30,000;;;en operación",
+  ]),
+);
+export const ANEXO_2_DE_URQUIZA = importacion(
+  "urquiza",
+  "urquiza-anexo2.csv",
+  planilla("pagina;fila;nombre;ramal;latitud;longitud", [
+    `55;1;CONCORDIA;UC;31°23'30" S;58°01'12" O`,
+    `55;2;FEDERRAL;UC;30°57'00" S;58°47'00" O`,
+  ]),
+);
+export const PASOS_DE_URQUIZA = importacion(
+  "urquiza",
+  "urquiza-pan.csv",
+  planilla("pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3", [
+    "40;1;UC;240,500;Ruta Nacional 14;Entre Ríos;Vehicular;Público;;;;",
+    "40;2;UC;241,500;;Entre Ríos;Vehicular;Público;;;;",
+  ]),
+);
+export const OBRAS_DE_URQUIZA = importacion(
+  "urquiza",
+  "urquiza-oda.csv",
+  planilla(
+    "pagina;fila;ramal;km;tipo;tablero;longitud;luz;material;provincia;estado_tramo;estado_pilares;estado_alas;estado_general;observaciones",
+    ["30;1;UC;250,300;Puente metálico;Abierto;;20,00;Acero;Entre Ríos;B;B;B;B;"],
+  ),
+);
+export const estacion = (nombre: string, km: number, ramal = "uc", mas: object = {}) => ({
+  tipo: "estacion",
+  nombre,
+  ramal,
+  km,
+  fuente: "PBCP Urquiza anexo 1, p. 27",
+  vigenteDesde: "2026-01-01",
+  ...mas,
+});
