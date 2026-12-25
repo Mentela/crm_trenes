@@ -1,5 +1,5 @@
 // La 0002 convierte lo que ya hubiera cargado con la 0001 (eje en el ramal, puntos fijos y estaciones sin vigencia) en
-// versiones que rigen desde siempre, sin perder la calibración.
+// versiones que rigen desde siempre, sin perder la calibración. La 0006 agrega el nombre liberado sin tocar ninguna fila.
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -40,6 +40,8 @@ describe("migración 0002 sobre datos de la 0001", () => {
     // Tope en la 0002: lo que se prueba es esa migración; las siguientes (0003, permisos de crm_app) no cambian datos.
     const aplicadas = await migrar(base.pool, [fuenteDeMigracionesRed], { hasta: { red: "0002" } });
     expect(aplicadas.map((m) => m.nombre)).toEqual(["0002-eje-opcional-y-vigencia.sql"]);
+    // Las lecturas de hoy piden el esquema de hoy: `tramoEntre` mira el nombre liberado (0006).
+    await migrar(base.pool, [fuenteDeMigracionesRed]);
 
     const medio = await kmACoordenada(base.db, { ramal: "viejo", km: 15, fecha: "1990-01-01" });
     expect(medio).toMatchObject({
@@ -53,5 +55,44 @@ describe("migración 0002 sobre datos de la 0001", () => {
       union all select vigente_desde::text from red.puntos_fijos
       union all select vigente_desde::text from red.km_de_estaciones`.execute(base.db);
     expect(rows.map((r) => r.desde)).toEqual(["-infinity", "-infinity", "-infinity", "-infinity"]);
+  });
+});
+
+describe("migración 0006 con estaciones ya cargadas", () => {
+  let cargada: BaseDePrueba;
+  beforeAll(async () => {
+    cargada = await crearBaseDePrueba();
+  });
+  afterAll(async () => {
+    await cargada?.cerrar();
+  });
+
+  it("REQ-RED-012: no cambia ni reescribe ninguna fila, y ningún nombre queda libre solo por migrar", async () => {
+    await migrar(cargada.pool, [fuenteDeMigracionesRed], { hasta: { red: "0005" } });
+    await sql`
+      insert into red.lineas (codigo, nombre) values ('l', 'Línea');
+      insert into red.ramales (id, linea, nombre) values ('r1', 'l', 'Uno'), ('r2', 'l', 'Dos');
+      insert into red.estaciones (ramal, nombre) values ('r1', 'Federal'), ('r1', 'Vecina'), ('r2', 'Federal');
+      insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde)
+        select id, ramal, id, '2020-01-01' from red.estaciones;`.execute(cargada.db);
+    // `xmin` y `ctid` cambian si la fila se vuelve a escribir.
+    const foto = async () =>
+      (
+        await cargada.pool.query(
+          `select e.xmin::text, e.ctid::text, e.id, e.ramal, e.nombre, k.xmin::text as km_xmin, k.km
+             from red.estaciones e join red.km_de_estaciones k on k.estacion = e.id order by e.id`,
+        )
+      ).rows;
+    const antes = await foto();
+    expect(antes).toHaveLength(3);
+
+    const aplicadas = await migrar(cargada.pool, [fuenteDeMigracionesRed], { hasta: { red: "0006" } });
+    expect(aplicadas.map((m) => m.nombre)).toEqual(["0006-liberar-el-nombre-de-una-estacion.sql"]);
+    expect(await foto()).toEqual(antes);
+    const { rows } = await sql`select 1 from red.estaciones where nombre_liberado`.execute(cargada.db);
+    expect(rows).toEqual([]);
+    await expect(
+      cargada.pool.query("insert into red.estaciones (ramal, nombre) values ('r1', 'Federal')"),
+    ).rejects.toMatchObject({ code: "23505" });
   });
 });
