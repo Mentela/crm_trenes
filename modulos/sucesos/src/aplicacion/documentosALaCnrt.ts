@@ -957,7 +957,8 @@ async function exigirFundamentoSinReservados(trx: Trx, documentoId: string, fund
  * 2026-12-22, para el hecho relevante; acá por analogía: anexo IV 5.5). Decide un Jefe de UP de la línea que no lo
  * registró, una sola vez. Aprobado, la remisión cumple a la hora declarada; rechazado, a la del registro. Con un rechazo
  * en el período hay una validación más, y solo si el envío rechazado se anuló (`enviosAValidar`, T1-474): quien decide
- * nombra en `rechazoAnteriorId` el rechazo que vio (`rechazoAnterior`), y queda con su decisión.
+ * nombra en `rechazoAnteriorId` el rechazo que vio (`rechazoAnterior`), y queda con su decisión. Esa tampoco la toma quien
+ * registró el envío rechazado; sí puede quien lo rechazó.
  */
 export async function validarEnvioALaCnrt(
   deps: DependenciasDeSucesos,
@@ -994,6 +995,10 @@ export async function validarEnvioALaCnrt(
         "La remisión ya cumple a su hora, el envío no tiene archivo o una hora en plazo, u otro del período se rechazó: " +
           "tras un rechazo se valida una vez más, sobre un envío registrado después de anular el rechazado",
       );
+    }
+    // Contrato 24; anexo IV 5.5: quien declaró la hora rechazada no la aprueba en el envío que cargó otra persona.
+    if (rechazoAnterior && antes.some((e) => e.id === rechazoAnterior.envioId && e.registrado_por === actor)) {
+      throw prohibido("Tras un rechazo decide otra persona: tampoco quien registró el envío rechazado (contrato 24)");
     }
     const rechazoAnteriorId = rechazoAnterior?.id ?? null;
     if (rechazoAnteriorId !== (entrada.rechazoAnteriorId ?? null)) {

@@ -98,8 +98,7 @@ const leer = (usuario: Usuario, documento: Documento) => ok(pedir(usuario, "GET"
 
 /** El parte del 8, enviado en plazo según la hora declarada y cargado un día tarde con su acuse: queda a validar. */
 const TARDIO = { enviadoEn: "2027-09-09T09:30:00-03:00" };
-async function cargadoTarde(empresa: string) {
-  const usuario = emisorDe(empresa);
+async function cargadoTarde(empresa: string, usuario = emisorDe(empresa)) {
   aLas("2027-09-09T09:00:00-03:00");
   const parte = await emitir(usuario, { periodo: "2027-09-08", corte: "2027-09-09T08:00:00-03:00" });
   aLas(HOY);
@@ -402,6 +401,25 @@ describe("otra validación tras un rechazo (T1-474; contrato 24; anexo IV 5.5)",
     const nombrandolo = { rechazoAnteriorId: rechazo.id };
     for (const no of [jefe, usuario, CNRT]) await rechaza(validar(no, otro.id, "aprobada", nombrandolo), 403);
     await ok(validar({ ...jefe, id: "u-otro-jefe" }, otro.id, "aprobada", nombrandolo), 201);
+  });
+
+  it("REQ-SUC-014: tampoco decide quien registró el envío rechazado, aunque el nuevo lo haya cargado otra persona; sí quien lo rechazó", async () => {
+    const empresa = "emp-anu-rechazo-registrador";
+    const jefe = jefeDe(empresa);
+    const registrador: Usuario = { ...jefe, id: `u-otro-jefe-${empresa}` };
+    const { parte, envio } = await cargadoTarde(empresa, registrador);
+    const { validacion } = await ok(validar(jefe, envio.id, "rechazada", FUNDADO), 201);
+    await ok(anular(registrador, envio.id, { motivo: MOTIVO, validacionId: validacion.id }), 201);
+    aLas(MAS_TARDE);
+    const otro = await ok(enviar(emisorDe(empresa), parte, { ...TARDIO, archivo: acuse() }), 201);
+    expect(otro.aValidar).toBe(true);
+    const nombrandolo = { rechazoAnteriorId: validacion.id };
+    for (const decision of ["aprobada", "rechazada"]) {
+      await rechaza(validar(registrador, otro.id, decision, nombrandolo), 403);
+    }
+    expect((await leer(jefe, parte)).remision.estado).toBe("a_validar");
+    const aprobado = await ok(validar(jefe, otro.id, "aprobada", nombrandolo), 201);
+    expect(aprobado.remision.estado).toBe("cumplida");
   });
 
   it("REQ-SUC-014: sin anular el rechazado, o con un envío registrado antes de anularlo, no se valida", async () => {

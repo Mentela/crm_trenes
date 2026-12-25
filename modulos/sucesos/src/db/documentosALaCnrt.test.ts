@@ -245,10 +245,10 @@ describe("causa de la anulación y una validación más tras un rechazo (0034, T
     const periodo = `2027-06-${String(n).padStart(2, "0")}`;
     const delDia = await documentoDePrueba(base.dbApp, { ...PARTE, periodo, emitidoEn: `${periodo}T23:59:00-03:00` });
     let archivos = 0;
-    return (registradoEn: string) => {
+    return (registradoEn: string, cambios: Record<string, unknown> = {}) => {
       archivos += 1;
       const archivo_clave = `sucesos/envios-a-la-cnrt/${periodo}-${archivos}.pdf`;
-      return enviar({ periodo, ...delDia, ...ARCHIVO, archivo_clave, registrado_en: registradoEn });
+      return enviar({ periodo, ...delDia, ...ARCHIVO, archivo_clave, registrado_en: registradoEn, ...cambios });
     };
   }
   /** Un envío rechazado; con `anulado`, también anulado a esa hora. */
@@ -297,6 +297,19 @@ describe("causa de la anulación y una validación más tras un rechazo (0034, T
       RECHAZADA,
     );
     await validar(otro, { rechazo_anterior_id: rechazo.id });
+  });
+
+  it("REQ-SUC-014: tras un rechazo no decide quien registró el envío rechazado, aunque el nuevo sea de otra persona; sí quien lo rechazó", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const rechazo = await rechazado(enviarEnElDia, ANULADO);
+    const otro = await enviarEnElDia(DESPUES, { registrado_por: "usuario:otra" });
+    for (const decision of ["aprobada", "rechazada"]) {
+      await expect(
+        validar(otro, { decision, rechazo_anterior_id: rechazo.id, decidida_por: "usuario:so" }),
+      ).rejects.toMatchObject({ ...RECHAZADA, message: expect.stringContaining("quien registró el envío rechazado") });
+    }
+    // `usuario:jefe`, el que rechazó el anterior.
+    await validar(otro, { rechazo_anterior_id: rechazo.id, decidida_por: "usuario:jefe" });
   });
 
   it("REQ-SUC-014: no se decide sobre un envío registrado antes de anular el rechazado, ni se nombra un rechazo que no hay", async () => {

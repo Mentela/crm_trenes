@@ -7,7 +7,8 @@
 --   eso la exige un trigger al agregar y no un `not null`, ni un `check` que impediría extender la conservación de esas filas.
 -- - `validaciones_de_envio_a_la_cnrt.rechazo_anterior_id`: con un rechazo en el período, solo se decide sobre un envío
 --   registrado después de anular el rechazado, y la decisión nombra ese rechazo. Una sola por rechazo (la unicidad), y el
---   segundo rechazo ya tiene uno anterior, así que no habilita otra. El rechazo queda.
+--   segundo rechazo ya tiene uno anterior, así que no habilita otra. El rechazo queda. Tampoco decide quien registró el
+--   envío rechazado: aprobaría en el de otra persona la hora que declaró en el suyo.
 
 alter table anulaciones_de_envio_a_la_cnrt
   add column causa text constraint causa_de_la_anulacion
@@ -56,6 +57,15 @@ begin
      where v.id = new.rechazo_anterior_id and a.anulado_en <= envio.registrado_en
   ) then
     raise exception 'sucesos.%: tras un rechazo se valida un envío registrado después de anular el rechazado', tg_table_name
+      using errcode = 'check_violation';
+  end if;
+  if exists (
+    select 1
+      from sucesos.validaciones_de_envio_a_la_cnrt v
+      join sucesos.envios_a_la_cnrt e on e.id = v.envio_id
+     where v.id = new.rechazo_anterior_id and e.registrado_por = new.decidida_por
+  ) then
+    raise exception 'sucesos.%: tras un rechazo no decide quien registró el envío rechazado', tg_table_name
       using errcode = 'check_violation';
   end if;
   return new;

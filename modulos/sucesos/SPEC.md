@@ -535,10 +535,10 @@ Anulación (T1-452; contrato 24; `0032-anulaciones-de-envio-a-la-cnrt.sql`, `anu
 Otra validación tras un rechazo (T1-474; contrato 24; anexo IV 5.5; `enviosAValidar`). Si un envío se rechazó porque se cargó un acuse equivocado, el correcto se puede validar una vez más:
 
 - Cuándo. El envío rechazado está anulado y el nuevo se registró después de esa anulación. Sin anular el rechazado, o con un envío que ya estaba registrado al anularlo, no: ese hay que anularlo y registrarlo de nuevo. El nuevo cumple además lo mismo que cualquier envío a validar (cargado tarde, con archivo y con la hora declarada en plazo).
-- Quién. Como en la primera: un `jefe_up` de la línea, con todas las empresas en su alcance, que no registró ese envío. Puede ser el mismo que rechazó el anterior.
+- Quién. Como en la primera: un `jefe_up` de la línea, con todas las empresas en su alcance, que no registró ese envío ni el rechazado (403): si no, quien declaró la hora rechazada la aprobaría en el envío de otra persona. Puede ser el mismo que rechazó el anterior, o quien solo lo anuló.
 - Con el rechazo a la vista. El envío lleva `rechazoAnterior` (`id`, `envioId`, `documentoId`, `decididaEn` y `fundamento`), aunque el rechazado sea de otro documento del mismo período, y quien decide manda ese `id` en `rechazoAnteriorId`. Queda en su validación (`rechazo_anterior_id`), en la auditoría y en el evento.
 - Una sola. Lo que se gasta es la decisión: anular el envío nuevo antes de que se decida no la gasta. Decidido, no hay otra, ni si se rechazó ni si se aprobó y después se anuló: los siguientes cargados tarde cumplen a la hora de su registro.
-- En la base. Un trigger toma los envíos del período y exige que la decisión nombre el rechazo, que el rechazado esté anulado y que el envío se haya registrado después; la unicidad de `rechazo_anterior_id` deja una sola.
+- En la base. Un trigger toma los envíos del período y exige que la decisión nombre el rechazo, que el rechazado esté anulado, que el envío se haya registrado después y que no decida quien registró el rechazado; la unicidad de `rechazo_anterior_id` deja una sola.
 
 ## Rutas del plan de respuesta
 
