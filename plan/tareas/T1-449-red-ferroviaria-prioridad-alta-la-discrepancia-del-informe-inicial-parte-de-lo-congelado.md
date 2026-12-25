@@ -28,5 +28,5 @@ requiere_humano: true
 
 - **Sensible, prioridad alta:** las discrepancias corrigen la línea de base de los dos primeros años.
 - Hoy ninguna ruta llama a `registrarDiscrepancia`: el error no alcanza a la aplicación. Está en `src/aplicacion/inventarioDeInicio.ts`.
-- Precisa la fila del 2026-12-02 de [`plan/decisiones.md`](../decisiones.md) («Valor nuevo y valor original de una corrección del informe inicial»), que ya pide el vigente en la línea de base.
+- Precisa la fila del 2026-12-02 de [`plan/decisiones.md`](../decisiones.md) («Valor original de una corrección del informe inicial»), que ya pide el vigente en la línea de base.
 - Pedida por la sesión de revisión en la PR #460, 2026-12-24.
