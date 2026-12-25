@@ -59,6 +59,13 @@ const respuestaDeTextoNoAdmitido = {
   content: { "application/problem+json": { schema: esquemaDeProblema } },
 };
 
+/** La 400 de una consulta que no se puede leer (entradasEnUtf8.ts), en las rutas con consulta que no declaran la suya. */
+const respuestaDeConsultaInvalida = {
+  description:
+    "La consulta de la dirección no se puede leer como UTF-8 (`consulta-no-utf-8`) o no cumple su esquema (`validacion`).",
+  content: { "application/problem+json": { schema: esquemaDeProblema } },
+};
+
 const metodosDe = (metodo: string | string[]) => (Array.isArray(metodo) ? metodo : [metodo]);
 
 /**
@@ -95,13 +102,15 @@ export function registrarOpenApi(app: FastifyInstance): void {
       const transformado = conSeguridad ? { ...schema, security: [{ bearer: [] }] } : schema;
       const declaradas = transformado?.response as Record<string, unknown> | undefined;
       const conTextos = recibeEntradas(schema) && declaradas?.["422"] === undefined;
-      if (!conTope && !conTextos) return { url, schema: transformado };
+      const conConsulta = schema?.querystring !== undefined && declaradas?.["400"] === undefined;
+      if (!conTope && !conTextos && !conConsulta) return { url, schema: transformado };
       return {
         url,
         schema: {
           ...transformado,
           response: {
             ...declaradas,
+            ...(conConsulta ? { 400: respuestaDeConsultaInvalida } : {}),
             ...(conTextos ? { 422: respuestaDeTextoNoAdmitido } : {}),
             ...(conTope ? { 413: respuestaDelTopeDeTamano, 429: respuestaDelTope({ constatacion, acta }) } : {}),
           },

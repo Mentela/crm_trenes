@@ -11,6 +11,7 @@ import Fastify, {
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { instalarControlDeTextos } from "./controlDeTextos.ts";
+import { instalarLectorDeJson } from "./entradasEnUtf8.ts";
 import {
   LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
   type OpcionesDelLimite,
@@ -145,6 +146,8 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   // La auditoría de las rutas reservadas distingue lectura de escritura por la acción que declara cada ruta.
   const acciones = crearAccionesDeRuta();
   app.addHook("onRoute", acciones.registrar);
+  // El JSON se lee solo si es UTF-8 válido (T1-523): antes de los módulos, que heredan el lector.
+  instalarLectorDeJson(app);
   // Los textos que la base no admite, en toda ruta de la API y de los módulos (T1-520): también antes de registrarlas.
   instalarControlDeTextos(app);
   app.register(identidad, {
