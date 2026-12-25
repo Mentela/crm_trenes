@@ -33,10 +33,11 @@ requiere_humano: true
 - **Sin cubrir:**
   - Una promesa que la regla empieza y no devuelve, o que lanza en lugar de devolver: si se rechaza, Node la sigue escribiendo.
   - Una tabla sin clave primaria: sus filas se ordenan por su texto original, también con una regla. Ya lo decía T1-479.
+  - Una columna **reservada** que es parte de la clave primaria. La columna no sale, pero las filas siguen en el orden de su valor. Ya pasaba antes. Solo dejar afuera la tabla entera lo evita.
 - **Tests:** 10 nuevos en `src/exportacionConReglas.test.ts`. 6 se vieron en rojo antes del código. De los otros 4, uno fija que las demás columnas sigan admitiendo una regla y tres (un `then` que lanza, que lanza al leerlo o que es asincrónico y falla) pasaban porque antes no se llamaba a `then`: se vieron en rojo sacando el control que les toca. Los de la promesa corren la exportación en un proceso hijo y comprueban que no escribe nada en la salida de errores, que el valor no aparece y que termina con código 0.
 - **No cambió ningún assert de tests que ya existían.** El de la salida sin reglas, byte por byte, sigue igual y en verde.
 - **Verificación local:** lint, tipos, límites y trazabilidad en verde. Vitest en verde en `plataforma/db` y `apps/worker/src/exportacion`: 259 tests. La corrida completa con cobertura queda para el CI.
-- **Revisión:** la hizo el mismo agente que implementó, con los roles de código y de seguridad del plugin, porque en la sesión no se podían lanzar subagentes. Sin hallazgos graves. Falta una revisión independiente.
+- **Revisión:** la primera la hizo el mismo agente. Después la miraron dos revisores en contexto limpio: seguridad, sin hallazgos; código, que la nota no decía lo del orden con una columna reservada en la clave, y se corrigió.
 
 ## Para la revisión final
 
@@ -44,5 +45,5 @@ requiere_humano: true
 - **Prioridad:** media
 - **Qué cambió:** la función que decide qué sale en una columna ya no se puede usar sobre una columna de la clave primaria: la exportación falla antes de escribir nada. Y si esa función es asincrónica y falla, el error, que puede citar el valor, ya no aparece en la consola ni termina el proceso; la exportación falla igual que antes. Sin funciones, el paquete sale igual, byte por byte. No cambió ningún assert de tests que ya existían.
 - **Por qué es sensible:** son datos personales que se podían ver en un log o deducir por el orden de las filas de la entrega final (Ley 25.326, arts. 4 y 10; técnico 9.2.6). Hoy ninguna exportación usa estas funciones.
-- **Qué mirar:** ¿está bien que, si un dato reservado es parte de la clave primaria de una tabla, no se pueda tapar solo ese dato y haya que dejar afuera la columna o la tabla entera?
-- **Si está mal:** el control se saca en `plataforma/db/src/exportacion.ts`, sin migración, y las filas vuelven a salir en el orden del valor original. En una tabla sin clave primaria el orden todavía puede dar esa pista. Y si una función empieza una promesa y no la devuelve, su error se sigue viendo en la consola.
+- **Qué mirar:** ¿está bien que, si un dato reservado es parte de la clave primaria de una tabla, no se pueda tapar solo ese dato? Reservar la columna no alcanza para ocultar el orden: las filas siguen saliendo en el orden de su valor. Solo dejar afuera la tabla entera lo evita.
+- **Si está mal:** el control se saca en `plataforma/db/src/exportacion.ts`, sin migración, y las filas vuelven a salir en el orden del valor original. En una tabla sin clave primaria, o con una columna reservada en la clave, el orden todavía puede dar esa pista. Y si una función empieza una promesa y no la devuelve, su error se sigue viendo en la consola.
