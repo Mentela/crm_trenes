@@ -257,6 +257,18 @@ describe("emisión del parte diario", () => {
     expect(new Set(numeros((await datosEmitidos(registro.id)).filas)).size).toBe(1005);
   }, 60_000);
 
+  it("REQ-SUC-018: si el corte es anterior al fin del período, dice desde cuándo vale, en hora argentina, y ese corte se acepta", async () => {
+    const corto = { ...PARTE, linea: "san-martin", corte: "2027-09-09T23:59:00-03:00" };
+    const rechazo = await rechaza(pedir(usuario, "POST", DOCUMENTOS, corto), 422, "periodo-sin-terminar");
+    expect(rechazo.json().errores).toEqual([
+      {
+        campo: "corte",
+        mensaje: "Tiene que ser desde el 10/09/2027 00:00, hora argentina: antes, el documento saldría incompleto",
+      },
+    ]);
+    await emitir(usuario, { ...corto, corte: "2027-09-10T00:00:00-03:00" });
+  });
+
   it("REQ-SUC-018: un día sin terminar al corte, futuro o anterior a la concesión, o un corte futuro, no se emiten", async () => {
     const malos: [Partial<Pedido>, string][] = [
       [{ periodo: "2027-09-10" }, "periodo-sin-terminar"],

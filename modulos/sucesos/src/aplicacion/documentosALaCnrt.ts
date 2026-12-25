@@ -31,7 +31,7 @@ import {
 } from "@crm/identidad";
 import { crearInformes, type Informes, type RegistroDePlantillas, type Verificacion } from "@crm/informes";
 import { ErrorDeDominio, esIdDe, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
-import { finDelDiaAR, sumarDias } from "@crm/plazos";
+import { fechaCivilAR, finDelDiaAR, sumarDias } from "@crm/plazos";
 import {
   type DatosDocumentoEnviadoALaCnrt,
   type DatosDocumentoParaLaCnrtEmitido,
@@ -694,11 +694,13 @@ export async function emitirDocumentoALaCnrt(
   const periodo = periodoPedido(deps, pedido);
   const corte = corteDelRegistro(deps, pedido.corte);
   if (corte.getTime() < periodo.fin.getTime()) {
+    // En hora argentina y al minuto, como se carga el corte en la pantalla.
+    const desde = sumarDias(fechaCivilAR(periodo.fin), 1).split("-").reverse().join("/");
     throw invalido(
       "periodo-sin-terminar",
       "El período no terminó a la fecha de corte",
       "corte",
-      `Tiene que ser desde ${iso(periodo.fin)}: antes, el documento saldría incompleto`,
+      `Tiene que ser desde el ${desde} 00:00, hora argentina: antes, el documento saldría incompleto`,
     );
   }
   const plantilla = PLANTILLA_DEL_DOCUMENTO[periodo.tipo];

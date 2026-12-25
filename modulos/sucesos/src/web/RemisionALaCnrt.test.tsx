@@ -443,6 +443,9 @@ describe("remisión a la CNRT: emitir y bajar", () => {
     expect(cuerpoDe(m.escrituras()[0])).toMatchObject({ tipo: "registro_semestral", periodo: "1", linea: "belgrano" });
   });
 
+  // El mensaje que arma `emitirDocumentoALaCnrt`; su test por ruta es de `documentosALaCnrt.test.ts`.
+  const CORTE_CORTO = "Tiene que ser desde el 10/09/2027 00:00, hora argentina: antes, el documento saldría incompleto";
+
   it("REQ-SUC-018: si la API rechaza el corte, el motivo va en el campo, con el foco, y el corte no se pierde", async () => {
     const usuario = userEvent.setup();
     await abrirElParte(
@@ -450,7 +453,7 @@ describe("remisión a la CNRT: emitir y bajar", () => {
         json(
           {
             title: "El período no terminó a la fecha de corte",
-            errores: [{ campo: "corte", mensaje: "Tiene que ser desde el fin del día" }],
+            errores: [{ campo: "corte", mensaje: CORTE_CORTO }],
           },
           422,
         ),
@@ -463,7 +466,7 @@ describe("remisión a la CNRT: emitir y bajar", () => {
     expect(corte.value).toBe("2027-09-09T10:00");
     expect(corte.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(corte);
-    expect(within(panel()).getByText("Tiene que ser desde el fin del día")).toBeTruthy();
+    expect(within(panel()).getByText(CORTE_CORTO)).toBeTruthy();
   });
 
   it("REQ-SUC-014: si dejó de ver todas las empresas con la página abierta, el 403 de la emisión le dice por qué", async () => {

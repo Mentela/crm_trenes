@@ -11,6 +11,7 @@ import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 // se anula con su causa; y la CNRT solo mira. Se entra por el módulo, a 375 y 1280 px, en los dos temas.
 
 const AHORA = "2026-11-30T12:00:00-03:00";
+const AL_DIA_SIGUIENTE = "2026-12-01T09:00:00-03:00";
 const VENCE_EL_PARTE = "2026-12-01T02:59:59.999Z";
 const PARTE = { tipo: "parte_diario", linea: "belgrano", periodo: "2026-11-29", vence: VENCE_EL_PARTE };
 
@@ -18,8 +19,8 @@ const principal = (page: Page) => page.getByRole("main");
 const remision = (page: Page) => principal(page).getByRole("region", { name: "Remisión a la CNRT", exact: true });
 const hecho = (page: Page) => remision(page).locator(".sucesos-remision__hecho");
 
-async function ingresarComo(page: Page, usuario: NombreDeUsuario) {
-  await page.clock.setFixedTime(new Date(AHORA));
+async function ingresarComo(page: Page, usuario: NombreDeUsuario, ahora = AHORA) {
+  await page.clock.setFixedTime(new Date(ahora));
   await page.emulateMedia({ colorScheme: "light" });
   await page.addInitScript(() => localStorage.setItem("crm.tema", "sistema"));
   const { access_token } = await conSesionIniciada(page, usuario);
@@ -27,7 +28,7 @@ async function ingresarComo(page: Page, usuario: NombreDeUsuario) {
   await new ApiDeRedFalsa(page, access_token).instalar();
   const sucesos = await new ApiDeSucesosFalsa(page, access_token).instalar();
   const documentos = await new ApiDeDocumentosFalsa(page, access_token).instalar();
-  sucesos.ahora = documentos.ahora = () => Date.parse(AHORA);
+  sucesos.ahora = documentos.ahora = () => Date.parse(ahora);
   return documentos;
 }
 
@@ -37,10 +38,10 @@ async function ir(page: Page, enlace: string) {
   await principal(page).getByRole("link", { name: enlace }).click();
 }
 
-/** El parte del 29/11, que vence hoy a las 23:59. */
-async function irAlParteDeAyer(page: Page) {
+/** El parte del 29/11, que vence el 30/11 a las 23:59: hoy, o ayer si se mira desde el 1/12 (`diasAtras`: 2). */
+async function irAlParteDeAyer(page: Page, diasAtras = 1) {
   await ir(page, "Parte diario");
-  await page.getByRole("button", { name: "Día anterior" }).click();
+  for (let i = 0; i < diasAtras; i++) await page.getByRole("button", { name: "Día anterior" }).click();
   await expect(principal(page).getByRole("paragraph").first()).toContainText("Parte del 29/11/2026");
 }
 
@@ -198,13 +199,15 @@ test("REQ-SUC-014: el registro muestra lo que salió «[reservado]» y no regist
 test("REQ-SUC-014: el Jefe de UP aprueba la hora de un envío cargado tarde; si otro ya decidió, lo dice sin perder lo escrito", async ({
   page,
 }) => {
-  const api = await ingresarComo(page, "jefe-up-belgrano");
-  const envio = api.enviado(api.emitido(PARTE), {
+  // Emitido y mandado en plazo, y cargado al día siguiente, ya vencido: por eso espera la decisión (contrato 24).
+  const api = await ingresarComo(page, "jefe-up-belgrano", AL_DIA_SIGUIENTE);
+  const documento = api.emitido({ ...PARTE, corte: "2026-11-30T10:30:00.000Z", emitidoEn: "2026-11-30T10:30:00.000Z" });
+  const envio = api.enviado(documento, {
     enviadoEn: "2026-11-30T11:00:00.000Z",
     aValidar: true,
     archivo: { huella: "0".repeat(64), tipo: "application/pdf" },
   });
-  await irAlParteDeAyer(page);
+  await irAlParteDeAyer(page, 2);
   const panel = remision(page);
   await expect(panel.getByRole("group", { name: "Parte diario a la CNRT" })).toContainText("A validar");
   await panel.getByRole("button", { name: "Aprobar o rechazar la hora" }).click();
@@ -220,22 +223,22 @@ test("REQ-SUC-014: el Jefe de UP aprueba la hora de un envío cargado tarde; si 
   envio.validacion = {
     id: "vec_otra",
     decision: "rechazada",
-    decididaEn: AHORA,
+    decididaEn: AL_DIA_SIGUIENTE,
     fundamento: "La fecha del sello es otra",
   };
   await decision.getByRole("button", { name: "Guardar la decisión" }).click();
   await expect(decision.getByRole("alert")).toContainText("El envío ya se validó");
-  await expect(panel).toContainText("Rechazada el 30/11/2026 12:00. La fecha del sello es otra");
+  await expect(panel).toContainText("Rechazada el 01/12/2026 09:00. La fecha del sello es otra");
   await expect(fundamento).toHaveValue("El acuse muestra la hora declarada");
   await accesible(page);
   // El botón que abría el formulario ya no está: el foco queda en el envío (WCAG 2.4.3).
   await decision.getByRole("button", { name: "Cerrar" }).click();
   await expect(panel.getByRole("article", { name: "Envío del 30/11/2026 08:00" })).toBeFocused();
 
-  // Con otro envío a validar, la aprobación deja la remisión cumplida a la hora declarada.
+  // De nuevo desde el principio, sin que nadie haya decidido: la aprobación deja la remisión cumplida a la hora declarada.
   envio.aValidar = true;
   envio.validacion = null;
-  await irAlParteDeAyer(page);
+  await irAlParteDeAyer(page, 2);
   await panel.getByRole("button", { name: "Aprobar o rechazar la hora" }).click();
   await decision.getByRole("combobox", { name: "Decisión" }).selectOption("aprobada");
   await fundamento.fill("El acuse muestra la hora declarada");
