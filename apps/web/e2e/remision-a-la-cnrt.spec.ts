@@ -44,6 +44,23 @@ async function irAlParteDeAyer(page: Page) {
   await expect(principal(page).getByRole("paragraph").first()).toContainText("Parte del 29/11/2026");
 }
 
+/** Sin scroll horizontal, en el ancho del proyecto y a 320 px (WCAG 2.2 AA 1.4.10). */
+async function sinScrollHorizontal(page: Page) {
+  const medidas = () =>
+    page.evaluate(() => ({
+      visible: document.documentElement.clientWidth,
+      total: document.documentElement.scrollWidth,
+    }));
+  const { visible, total } = await medidas();
+  expect(total).toBe(visible);
+  const propio = page.viewportSize();
+  if (!propio) throw new Error("La página no tiene un tamaño fijo");
+  await page.setViewportSize({ width: 320, height: propio.height });
+  await expect.poll(medidas).toEqual({ visible: 320, total: 320 });
+  await page.setViewportSize(propio);
+  await expect.poll(async () => (await medidas()).visible).toBe(visible);
+}
+
 /** Sin violaciones de axe (WCAG 2.2 AA) ni scroll horizontal, en los dos temas. */
 async function accesible(page: Page) {
   for (const tema of ["dark", "light"] as const) {
@@ -57,11 +74,7 @@ async function accesible(page: Page) {
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
-    const { visible, total } = await page.evaluate(() => ({
-      visible: document.documentElement.clientWidth,
-      total: document.documentElement.scrollWidth,
-    }));
-    expect(total).toBe(visible);
+    await sinScrollHorizontal(page);
   }
 }
 

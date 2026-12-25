@@ -32,6 +32,7 @@ const PARTE = {
   dia: "2027-09-09",
   corte: "2027-09-10T02:59:59.999Z",
   completo: true,
+  seRemite: true,
   filtro: { linea: null },
   novedadesDelDia: [],
   novedadesAnteriores: [],
@@ -230,6 +231,34 @@ describe("remisión a la CNRT: estados", () => {
     },
   );
 
+  it.each([
+    ["el concesionario", JEFE, TODO],
+    ["la CNRT", CNRT, TODO],
+    ["quien tiene los ramales limitados", JEFE, { lineas: ["belgrano"], ramales: ["c3"] }],
+  ] as const)(
+    "REQ-SUC-018: de un día anterior a la toma de posesión, a %s le dice que no hay nada que remitir, sin estado, plazo ni «Emitir»",
+    async (_, quien, permitido) => {
+      const m = montar(
+        (cliente) => <ParteDiario params={{}} ahora={AHORA} cliente={cliente} />,
+        (p) =>
+          p.ruta.startsWith("/api/sucesos/parte-diario")
+            ? json({ ...PARTE, dia: consultaDe(p).dia, seRemite: false })
+            : api({ documentos: [] })(p),
+        permitido,
+        quien,
+      );
+      fireEvent.change(await screen.findByLabelText("Día"), { target: { value: "2027-02-28" } });
+      await screen.findByText(/Parte del 28\/02\/2027/);
+      expect((await screen.findByRole("region", { name: "Remisión a la CNRT" })).textContent).toContain(
+        "No hay nada que remitir: este día es anterior a la toma de posesión.",
+      );
+      expect(within(panel()).queryByRole("group")).toBeNull();
+      expect(within(panel()).queryByRole("button")).toBeNull();
+      expect(panel().textContent).not.toMatch(/Estado:|venc/i);
+      expect(documentosPedidos(m.pedidos)).toBe(0);
+    },
+  );
+
   it("REQ-SUC-018: con la página abierta al pasar el vencimiento, la remisión pendiente pasa a vencida", async () => {
     vi.useFakeTimers({ now: new Date("2027-09-11T02:59:00Z"), shouldAdvanceTime: true });
     try {
@@ -308,6 +337,14 @@ describe("remisión a la CNRT: quién ve qué acción", () => {
         .getAllByRole("button")
         .map((b) => b.textContent),
     ).toEqual(["Bajar el PDF", "Registrar el envío", "Anular el envío", "Emitir otro parte con otra fecha de corte"]);
+  });
+
+  it("REQ-SUC-014: a un concesionario que no es Jefe de UP no se le ofrece decidir: se le dice quién decide", async () => {
+    const envio = envioDeEjemplo({ aValidar: true });
+    await abrirElParte(api({ documentos: [documentoDeEjemplo({ envios: [envio] })] }), JEFE);
+    expect(await within(panel()).findByText("Lo decide un Jefe de UP de la línea.")).toBeTruthy();
+    expect(within(panel()).queryByRole("button", { name: "Aprobar o rechazar la hora" })).toBeNull();
+    expect(within(panel()).getByRole("button", { name: "Anular el envío" })).toBeTruthy();
   });
 
   it("REQ-SUC-014: quien registró el envío a validar no ve cómo decidir y se le dice por qué", async () => {
@@ -517,7 +554,7 @@ describe("remisión a la CNRT: registrar el envío", () => {
       { numero: "BEL-2027-0001 (via-norte)", campo: "medidas" },
     ],
   });
-  const CONFIRMAR = /Leí en el PDF todas las causas y todas las medidas/;
+  const CONFIRMAR = "Leí en el PDF todas las causas y todas las medidas, no solo las reservadas.";
 
   async function completar(usuario: ReturnType<typeof userEvent.setup>) {
     fireEvent.change(screen.getByLabelText("Cuándo se mandó"), { target: { value: "2027-09-10T08:30" } });
@@ -563,6 +600,22 @@ describe("remisión a la CNRT: registrar el envío", () => {
         },
       },
     ]);
+  });
+
+  it("REQ-SUC-014: la casilla afirma solo la lectura; qué hacer si un texto identifica a alguien se lee aparte, antes de cada botón", async () => {
+    const usuario = userEvent.setup();
+    abrirElRegistro(api({ documentos: [registro] }));
+    const abrir = await screen.findByRole("button", { name: "Registrar el envío" });
+    const siNoSeMando = within(panel()).getByText(/no lo mandes: corregí la causa o la medida y emití otro/);
+    expect(siNoSeMando.compareDocumentPosition(abrir) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await usuario.click(abrir);
+    const casilla = screen.getByRole("checkbox", { name: CONFIRMAR });
+    expect(casilla.closest("label")?.textContent).not.toMatch(/identifica/);
+    // Quien ya lo mandó lo registra igual, sin declarar nada falso.
+    const siSeMando = within(panel()).getByText(/Si ya lo mandaste, registrá igual el envío/);
+    expect(casilla.getAttribute("aria-describedby")).toBe(siSeMando.id);
+    const enviar = await boton("Registrar el envío");
+    expect(siSeMando.compareDocumentPosition(enviar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("REQ-SUC-014: si nada salió «[reservado]», también pide leerlas: el filtro no reconoce todo", async () => {
@@ -650,6 +703,7 @@ describe("remisión a la CNRT: registrar el envío", () => {
     await usuario.click(await boton("Registrar el envío"));
     const region = await within(panel()).findByText(/Registramos el envío del 10\/09\/2027 08:30/);
     await waitFor(() => expect(region.textContent).toContain("no pudimos actualizar lo que se ve"));
+    expect(region.textContent).toContain("el estado y los envíos figuran como estaban antes. No lo cargues de nuevo.");
     expect(document.activeElement).toBe(region);
     expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
 
@@ -763,7 +817,11 @@ describe("remisión a la CNRT: registrar el envío", () => {
 
 describe("remisión a la CNRT: decidir sobre un envío cargado tarde", () => {
   const FUNDAMENTO = "El acuse muestra la hora declarada";
-  const aValidar = envioDeEjemplo({ aValidar: true, archivo: { huella: HUELLA, tipo: "application/pdf" } });
+  const aValidar = envioDeEjemplo({
+    aValidar: true,
+    puedeValidar: true,
+    archivo: { huella: HUELLA, tipo: "application/pdf" },
+  });
   const documento = documentoDeEjemplo({
     envios: [aValidar],
     remision: { vence: VENCE, estado: "a_validar", cumplidaEn: null, aValidarEn: aValidar.enviadoEn },
@@ -827,7 +885,7 @@ describe("remisión a la CNRT: decidir sobre un envío cargado tarde", () => {
     });
   });
 
-  it("REQ-SUC-014: sin el cargo, el 403 dice por qué y no se pierde lo escrito", async () => {
+  it("REQ-SUC-014: si perdió el cargo con la página abierta, el 403 dice por qué y no se pierde lo escrito", async () => {
     const usuario = userEvent.setup();
     await abrirElParte(
       api({ documentos: [documento] }, () =>
@@ -851,7 +909,9 @@ describe("remisión a la CNRT: decidir sobre un envío cargado tarde", () => {
           decididaEn: "2027-09-10T11:50:00.000Z",
           fundamento: "La fecha del sello es otra",
         } as const;
-        estado.documentos = [{ ...documento, envios: [{ ...aValidar, aValidar: false, validacion }] }];
+        estado.documentos = [
+          { ...documento, envios: [{ ...aValidar, aValidar: false, puedeValidar: false, validacion }] },
+        ];
         return json({ title: "El envío ya se validó", detail: "Se decide una sola vez: lo validado no cambia" }, 409);
       }),
       JEFE,

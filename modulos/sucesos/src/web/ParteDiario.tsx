@@ -208,7 +208,7 @@ export default function ParteDiario({ ahora, cliente = pedir }: Props) {
           </Panel>
         </div>
         <div className="sucesos-detalle__lateral">
-          <Remision dia={parte.dia} linea={linea} instante={instante} ahora={ahora} cliente={cliente} />
+          <Remision parte={parte} linea={linea} instante={instante} ahora={ahora} cliente={cliente} />
           <Panel titulo="Cortes de vía" detalle="Vigentes al corte">
             {parte.cortesDeVia.length === 0 ? (
               <p className="sucesos-detalle__nota">No hay cortes de vía vigentes.</p>
@@ -311,15 +311,18 @@ function Corte({ corte }: { corte: CorteDeVia }) {
   );
 }
 
-/** La remisión del parte: corre durante el día siguiente; antes, se dice cuándo empieza. */
+/**
+ * La remisión del parte: corre durante el día siguiente; antes, se dice cuándo empieza. De un día anterior a la toma de
+ * posesión no hay parte que remitir (REQ-SUC-018): ni estado, ni plazo, ni «Emitir».
+ */
 function Remision({
-  dia,
+  parte: { dia, seRemite },
   linea,
   instante,
   ahora,
   cliente,
 }: {
-  dia: string;
+  parte: ParteDelDia;
   linea: string | null;
   instante: Date;
   ahora: Date | undefined;
@@ -328,7 +331,9 @@ function Remision({
   const { inicio, vence } = relojDelParte(dia);
   return (
     <Panel titulo="Remisión a la CNRT" detalle="Formulario SO-PE-001/01">
-      {instante.getTime() < inicio.getTime() ? (
+      {!seRemite ? (
+        <p className="sucesos-detalle__nota">No hay nada que remitir: este día es anterior a la toma de posesión.</p>
+      ) : instante.getTime() < inicio.getTime() ? (
         <p className="sucesos-detalle__nota">
           El parte de este día se emite el {diaLegible(sumarDias(dia, 1))} y vence al terminar ese día (
           {NORMA_DEL_PARTE}

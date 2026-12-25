@@ -61,7 +61,7 @@ const nombreDeLinea = (linea: string) => LINEAS.find((l) => l.id === linea)?.nom
 
 /** Lo que se dice cuando se guardó un cambio y no se pudo volver a leer. */
 const SIN_ACTUALIZAR =
-  "Se guardó, pero no pudimos actualizar lo que se ve: abajo figura como estaba antes. No lo cargues de nuevo.";
+  "Se guardó, pero no pudimos actualizar lo que se ve: el estado y los envíos figuran como estaban antes. No lo cargues de nuevo.";
 
 export function RemisionALaCnrt({ linea: deLaBarra, ...resto }: Props) {
   const posibles = lineasEnteras(useAlcancePermitido());
@@ -427,7 +427,8 @@ function ParaLeer({ documento, puede }: { documento: DocumentoALaCnrt; puede: bo
       {puede && (
         <p>
           <b>Antes de mandarlo, leé en el PDF todas las causas y las medidas.</b> El filtro de datos personales no
-          reconoce todos los casos: errores de tipeo, apodos o personas que no están cargadas en el suceso.
+          reconoce todos los casos: errores de tipeo, apodos o personas que no están cargadas en el suceso. Si algún
+          texto identifica a una persona, no lo mandes: corregí la causa o la medida y emití otro registro.
         </p>
       )}
       {renglones.length === 0 ? (
@@ -515,11 +516,7 @@ function Envio({
       {envio.aValidar && noDecide && <p className="sucesos-detalle__nota">{noDecide}</p>}
       {puede && (
         <>
-          <Accion
-            etiqueta="Aprobar o rechazar la hora"
-            corresponde={envio.aValidar && noDecide === null}
-            alternativa={articulo}
-          >
+          <Accion etiqueta="Aprobar o rechazar la hora" corresponde={envio.puedeValidar} alternativa={articulo}>
             {(cerrar) => (
               <FormularioDeDecision envio={envio} noDecide={noDecide} contexto={contexto} alCerrar={cerrar} />
             )}

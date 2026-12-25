@@ -42,6 +42,8 @@ export type EnvioALaCnrt = {
   registradoPor: string | null;
   archivo: { huella: string; tipo: string } | null;
   aValidar: boolean;
+  /** Está a validar y lo puede decidir quien mira: lo dice la API, que conoce su cargo. */
+  puedeValidar: boolean;
   validacion: { id: string; decision: Decision; decididaEn: string; fundamento: string | null } | null;
   rechazoAnterior: {
     id: string;
@@ -380,17 +382,18 @@ export const esPropio = (usuario: UsuarioWeb | null, actor: string | null) =>
   usuario !== null && actor === `usuario:${usuario.id}`;
 
 /**
- * Por qué se sabe que el usuario no puede decidir sobre un envío a validar, o `null` si no se sabe. Contrato 24; anexo
- * IV 5.5: no decide quien lo registró ni, tras un rechazo, quien registró el rechazado. El cargo de Jefe de UP no llega
- * a la web (`UsuarioWeb`): si falta, lo dice el 403 de la API.
+ * Por qué el usuario no decide sobre un envío a validar, o `null` si le toca (`puedeValidar` de la API). Contrato 24;
+ * anexo IV 5.5: no decide quien lo registró ni, tras un rechazo, quien registró el rechazado.
  */
 export function porQueNoDecide(
   usuario: UsuarioWeb | null,
   documento: Pick<DocumentoALaCnrt, "empresa">,
-  envio: Pick<EnvioALaCnrt, "registradoPor" | "rechazoAnterior">,
+  envio: Pick<EnvioALaCnrt, "puedeValidar" | "registradoPor" | "rechazoAnterior">,
   delPeriodo: readonly EnvioALaCnrt[],
 ): string | null {
-  if (!puedePresentar(usuario, documento)) return "Lo decide un Jefe de UP de la línea.";
+  if (envio.puedeValidar) return null;
+  const DEL_CARGO = "Lo decide un Jefe de UP de la línea.";
+  if (!puedePresentar(usuario, documento)) return DEL_CARGO;
   if (esPropio(usuario, envio.registradoPor)) {
     return "Lo registraste vos: lo tiene que decidir otra persona, un Jefe de UP de la línea.";
   }
@@ -398,7 +401,7 @@ export function porQueNoDecide(
   if (rechazado && esPropio(usuario, rechazado.registradoPor)) {
     return "Registraste el envío que se rechazó antes: lo tiene que decidir otra persona, un Jefe de UP de la línea.";
   }
-  return null;
+  return DEL_CARGO;
 }
 
 /** Las líneas que el usuario puede ver enteras: el documento lleva la línea entera (técnico 8.4.1). */

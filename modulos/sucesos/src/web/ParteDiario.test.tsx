@@ -43,6 +43,7 @@ const parte = (cambios: Partial<ParteDelDia> = {}): ParteDelDia => ({
   dia: "2027-09-10",
   corte: "2027-09-10T12:00:00.000Z",
   completo: false,
+  seRemite: true,
   filtro: { linea: null },
   novedadesDelDia: [novedad()],
   novedadesAnteriores: [

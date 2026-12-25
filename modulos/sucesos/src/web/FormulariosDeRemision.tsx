@@ -4,7 +4,7 @@
 // botón no está, a lo que la contiene (WCAG 2.4.3 y 3.3.1).
 import { Boton, Campo, EstadoError, type Pedir, PieDeError, type VarianteBoton } from "@crm/ui";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import { CampoDeSeleccion, CampoDeTextoLargo, Casilla } from "./comun.tsx";
+import { CampoDeSeleccion, CampoDeTextoLargo, Casilla, PieDeAyuda } from "./comun.tsx";
 import { fechaHora } from "./detalle.ts";
 import { type Faltas, horaLocalOficial } from "./modelo.ts";
 import {
@@ -326,13 +326,17 @@ export function FormularioDeEnvio({
           {hayQueLeer && (
             <div className={faltas.leido ? "campo campo--error" : "campo"}>
               <Casilla
-                etiqueta="Leí en el PDF todas las causas y todas las medidas, no solo las reservadas, y ninguna identifica a una persona."
+                etiqueta="Leí en el PDF todas las causas y todas las medidas, no solo las reservadas."
                 checked={datos.leido}
                 onChange={(e) => cambiar({ leido: e.target.checked })}
                 required
                 aria-invalid={faltas.leido ? true : undefined}
-                aria-describedby={faltas.leido ? idDeLeido : undefined}
+                aria-describedby={faltas.leido ? `${idDeLeido}-ayuda ${idDeLeido}` : `${idDeLeido}-ayuda`}
               />
+              <PieDeAyuda id={`${idDeLeido}-ayuda`}>
+                Si algún texto identifica a una persona, no mandes el registro: corregí la causa o la medida antes de
+                emitir otro. Si ya lo mandaste, registrá igual el envío.
+              </PieDeAyuda>
               {faltas.leido && <PieDeError id={idDeLeido}>{faltas.leido}</PieDeError>}
             </div>
           )}

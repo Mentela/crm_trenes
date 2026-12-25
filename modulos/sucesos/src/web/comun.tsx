@@ -126,7 +126,7 @@ function useDescripcion(id: string | undefined, ayuda?: ReactNode, error?: strin
 }
 
 /** El pie de ayuda, como el de `Campo` de @crm/ui: un solo lugar para el id que nombra `aria-describedby`. */
-function PieDeAyuda({ id, children }: { id: string; children: ReactNode }) {
+export function PieDeAyuda({ id, children }: { id: string; children: ReactNode }) {
   return (
     <small className="campo__ayuda" id={id}>
       {children}

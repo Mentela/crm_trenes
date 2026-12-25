@@ -14,6 +14,7 @@ type Envio = Record<string, unknown> & {
   registradoPor: string;
   archivo: { huella: string; tipo: string } | null;
   aValidar: boolean;
+  puedeValidar?: boolean;
   validacion: { id: string; decision: string; decididaEn: string; fundamento: string } | null;
   anulacion: Record<string, unknown> | null;
 };
@@ -44,6 +45,7 @@ const problema = (route: Route, status: number, title: string, detail?: string) 
 const claimsDe = (token: string) =>
   JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
     sub: string;
+    preferred_username: string;
     empresas: string[];
     ramales: string[];
     realm_access: { roles: string[] };
@@ -137,9 +139,14 @@ export class ApiDeDocumentosFalsa {
 
   /** Ley 25.326, art. 4: a quien no es del concesionario, sin los textos libres ni quién. */
   private visible(e: Envio) {
-    if (claimsDe(this.token).realm_access.roles.includes("concesionario")) return e;
+    const { sub, preferred_username, realm_access } = claimsDe(this.token);
+    if (realm_access.roles.includes("concesionario")) {
+      const jefeDeUp = preferred_username.startsWith("jefe-up-");
+      return { ...e, puedeValidar: e.aValidar && jefeDeUp && e.registradoPor !== `usuario:${sub}` };
+    }
     return {
       ...e,
+      puedeValidar: false,
       destinatario: null,
       constancia: null,
       registradoPor: null,

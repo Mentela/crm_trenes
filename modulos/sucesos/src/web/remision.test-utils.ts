@@ -16,6 +16,7 @@ export const envioDeEjemplo = (cambios: Partial<EnvioALaCnrt> = {}): EnvioALaCnr
   registradoPor: "usuario:u-otro",
   archivo: null,
   aValidar: false,
+  puedeValidar: false,
   validacion: null,
   rechazoAnterior: null,
   anulacion: null,

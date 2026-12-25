@@ -197,6 +197,13 @@ const propiedadesDelEnvio = {
   registradoPor: soloDelConcesionario,
   archivo: { type: ["object", "null"], properties: { huella: texto, tipo: texto } },
   aValidar: { type: "boolean", description: "La hora declarada en plazo la tiene que decidir otra persona" },
+  puedeValidar: {
+    type: "boolean",
+    description:
+      "Está a validar y quien pregunta lo puede decidir, con la misma regla que la validación: Jefe de UP de la línea en " +
+      "la empresa del documento, que no registró este envío ni, tras un rechazo, el rechazado. Con `false`, validarlo " +
+      "responde 403, o 409 si no está a validar",
+  },
   validacion: {
     type: ["object", "null"],
     properties: {

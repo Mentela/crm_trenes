@@ -504,6 +504,52 @@ describe("otra validación tras un rechazo (T1-474; contrato 24; anexo IV 5.5)",
   });
 });
 
+describe("a quién le toca decidir, como lo dice cada envío (`puedeValidar`; T1-451)", () => {
+  const verEnvio = async (quien: Usuario, parte: Documento, id: string) =>
+    (await leer(quien, parte)).envios.find((e: { id: string }) => e.id === id);
+
+  it("REQ-SUC-014: solo al Jefe de UP de la línea que no lo registró, que es a quien la validación no le da 403", async () => {
+    const empresa = "emp-anu-puede";
+    const registrador: Usuario = { ...jefeDe(empresa), id: `u-registrador-${empresa}` };
+    const { parte, envio } = await cargadoTarde(empresa, registrador);
+    expect(envio.puedeValidar).toBe(false);
+    const jefe = jefeDe(empresa);
+    const deOtraLinea: Usuario = { ...jefe, id: "u-jefe-ajeno", cargos: [{ cargo: "jefe_up", linea: "urquiza" }] };
+    for (const [caso, quien] of [
+      ["otro concesionario, sin el cargo", emisorDe(empresa)],
+      ["el Jefe de UP de otra línea", deOtraLinea],
+      ["quien registró el envío, aunque sea Jefe de UP", registrador],
+      ["la CNRT", CNRT],
+    ] as const) {
+      expect((await verEnvio(quien, parte, envio.id)).puedeValidar, caso).toBe(false);
+      await rechaza(validar(quien, envio.id), 403);
+    }
+    // A quien no ve quién lo registró tampoco se lo dice esto.
+    expect(await verEnvio(CNRT, parte, envio.id)).toMatchObject({ registradoPor: null, puedeValidar: false });
+
+    expect((await verEnvio(jefe, parte, envio.id)).puedeValidar).toBe(true);
+    // Decidido, no hay nada más que decidir.
+    expect((await ok(validar(jefe, envio.id), 201)).puedeValidar).toBe(false);
+    expect((await verEnvio(jefe, parte, envio.id)).puedeValidar).toBe(false);
+  });
+
+  it("REQ-SUC-014: tras un rechazo, tampoco a quien registró el envío rechazado; sí a quien lo rechazó", async () => {
+    const empresa = "emp-anu-puede-rechazo";
+    const jefe = jefeDe(empresa);
+    const registrador: Usuario = { ...jefe, id: `u-registrador-${empresa}` };
+    const { parte, envio } = await cargadoTarde(empresa, registrador);
+    const { validacion } = await ok(validar(jefe, envio.id, "rechazada", FUNDADO), 201);
+    await ok(anular(registrador, envio.id, { motivo: MOTIVO, validacionId: validacion.id }), 201);
+    aLas(MAS_TARDE);
+    const otro = await ok(enviar(emisorDe(empresa), parte, { ...TARDIO, archivo: acuse() }), 201);
+    expect((await verEnvio(registrador, parte, otro.id)).puedeValidar).toBe(false);
+    await rechaza(validar(registrador, otro.id, "aprobada", { rechazoAnteriorId: validacion.id }), 403);
+    expect((await verEnvio(jefe, parte, otro.id)).puedeValidar).toBe(true);
+    expect((await verEnvio(jefe, parte, envio.id)).puedeValidar).toBe(false);
+    await ok(validar(jefe, otro.id, "aprobada", { rechazoAnteriorId: validacion.id }), 201);
+  });
+});
+
 describe("dos personas a la vez, cada una con su conexión", () => {
   /** Lanza los pedidos en orden con el período tomado por una tercera conexión y lo suelta cuando todos esperan. */
   async function enFila(documento: Documento, pedidos: (() => Promise<LightMyRequestResponse>)[]) {

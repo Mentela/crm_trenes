@@ -72,10 +72,14 @@ describe("quién presenta y quién decide", () => {
       },
     });
     expect(porQueNoDecide(jefe, documento, nuevo, [rechazado, nuevo])).toContain("se rechazó antes");
-    expect(porQueNoDecide({ ...jefe, id: "u-3" }, documento, nuevo, [rechazado, nuevo])).toBeNull();
+    const puede = { ...nuevo, puedeValidar: true };
+    expect(porQueNoDecide({ ...jefe, id: "u-3" }, documento, puede, [rechazado, puede])).toBeNull();
     const propio = envioDeEjemplo({ aValidar: true, registradoPor: "usuario:u-jefe" });
     expect(porQueNoDecide(jefe, documento, propio, [propio])).toContain("Lo registraste vos");
     expect(porQueNoDecide(cnrt, documento, propio, [propio])).toBe("Lo decide un Jefe de UP de la línea.");
+    // Un concesionario sin el cargo: lo dice la API con `puedeValidar`.
+    const ajeno = envioDeEjemplo({ aValidar: true });
+    expect(porQueNoDecide(jefe, documento, ajeno, [ajeno])).toBe("Lo decide un Jefe de UP de la línea.");
   });
 
   it("REQ-SUC-018: el documento es de la línea entera: con los ramales limitados no se ve ninguna", () => {

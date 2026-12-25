@@ -117,3 +117,15 @@
 .sucesos-remision__hecho:empty {
   position: absolute;
 }
+
+/* Los botones de @crm/ui no parten su texto: en esta columna, a 320 px, los largos se salían (WCAG 1.4.10). */
+.sucesos-remision .boton {
+  height: auto;
+  min-height: var(--alto-control);
+  padding-block: var(--esp-1);
+  white-space: normal;
+}
+
+.sucesos-remision .boton--chico {
+  min-height: var(--alto-control-chico);
+}

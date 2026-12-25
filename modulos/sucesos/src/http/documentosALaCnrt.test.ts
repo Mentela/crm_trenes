@@ -274,6 +274,38 @@ describe("emisión del parte diario", () => {
     await rechaza(pedir(usuario, "POST", DOCUMENTOS, { ...REGISTRO, periodo: "2" }), 422, "periodo-sin-terminar");
     await rechaza(pedir(usuario, "POST", DOCUMENTOS, { ...REGISTRO, periodo: "2027-09-09" }), 422, "semestre-invalido");
   });
+
+  it("REQ-SUC-018: el parte dice si ese día se remite, y coincide con lo que la emisión acepta: desde el día de la TdP, en las tres líneas", async () => {
+    const quien = emisorDe("emp-doc-tdp");
+    // La TdP es una sola para la concesión (1/3/2027): ninguna línea tiene la suya ni puede no tenerla.
+    for (const linea of ["belgrano", "san-martin", "urquiza"]) {
+      for (const [dia, seRemite] of [
+        ["2027-02-28", false],
+        ["2027-03-01", true],
+      ] as const) {
+        const deEse = `/sucesos/parte-diario?dia=${dia}&linea=${linea}`;
+        expect((await ok(pedir(quien, "GET", deEse))).seRemite, `${linea} ${dia}`).toBe(seRemite);
+        const emision = pedir(quien, "POST", DOCUMENTOS, { ...PARTE, linea, periodo: dia });
+        if (seRemite) await ok(emision, 201);
+        else await rechaza(emision, 422, "dia-anterior-a-la-concesion");
+      }
+    }
+    // Sale de una fecha de la concesión, no de sucesos: se lo dice igual a quien no ve los documentos y a la CNRT.
+    for (const otro of [CNRT, limitadoA("emp-doc-tdp", quien), subcontratistaDe("emp-doc-tdp", ["c3"])]) {
+      expect((await ok(pedir(otro, "GET", "/sucesos/parte-diario?dia=2027-02-28"))).seRemite).toBe(false);
+      expect((await ok(pedir(otro, "GET", "/sucesos/parte-diario?dia=2027-03-01"))).seRemite).toBe(true);
+    }
+  });
+
+  it("REQ-SUC-014: no hay un semestre anterior a la TdP que elegir ni que emitir; el primero empieza ese día y se remite", async () => {
+    const quien = emisorDe("emp-doc-tdp");
+    const { semestres } = await ok(pedir(quien, "GET", "/sucesos/registro-semestral/semestres"));
+    expect(semestres.at(-1)).toMatchObject({ numero: 1, desde: "2027-03-01", cerrado: true });
+    await rechaza(pedir(quien, "POST", DOCUMENTOS, { ...REGISTRO, periodo: "0" }), 400);
+    await emitir(quien, REGISTRO);
+    aLas("2027-02-28T12:00:00-03:00");
+    expect((await ok(pedir(quien, "GET", "/sucesos/registro-semestral/semestres"))).semestres).toEqual([]);
+  });
 });
 
 describe("línea y tope de la emisión", () => {
@@ -823,7 +855,7 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
 
   it("REQ-SUC-018: el listado dice si está vacío porque no hay documentos o porque el usuario no ve todas las empresas", async () => {
     const listar = async (quien: Usuario, periodo: string) =>
-      ok(pedir(quien, "GET", `${DOCUMENTOS}?tipo=parte_diario&linea=belgrano&periodo=${periodo}`));
+      ok(pedir(quien, "GET", `${DOCUMENTOS}?tipo=parte_diario&linea=belgrano&periodo=${periodo}&limite=200`));
     const conDocumento = PARTE.periodo;
     const sinNinguno = "2027-08-15";
     const visto = await listar(usuario, conDocumento);
