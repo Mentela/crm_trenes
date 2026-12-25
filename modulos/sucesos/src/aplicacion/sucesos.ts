@@ -49,7 +49,7 @@ import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
 import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
-import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   exigirArrollamientoVigente,
   exigirLegajoDelArrollamiento,
@@ -80,6 +80,7 @@ import {
   hechosDeInvestigacion,
   investigacionDe,
 } from "./situacionDeInvestigacion.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Suceso";
 const recurso = (id: string) => `sucesos.suceso/${id}`;
@@ -1072,11 +1073,15 @@ export async function editarSuceso(
     // REQ-SUC-028: lo que la estadística por convenio suma del suceso, desde ahora (la de un corte anterior no cambia).
     await actualizarDatosDelVinculo(deps, trx, id);
     const suceso = sucesoDe(nueva);
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
-      ...cambioAuditado("suceso", anterior, suceso),
+      de: "suceso",
+      origen: { tabla: "sucesos", id },
+      dueno: { sucesoId: id },
+      antes: anterior,
+      despues: suceso,
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,
@@ -1123,11 +1128,15 @@ export async function informarSuceso(
       .where("id", "=", id)
       .execute();
     const suceso = sucesoDe(await leerFila(trx, id));
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
-      ...cambioAuditado("suceso", anterior, suceso),
+      de: "suceso",
+      origen: { tabla: "sucesos", id },
+      dueno: { sucesoId: id },
+      antes: anterior,
+      despues: suceso,
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,

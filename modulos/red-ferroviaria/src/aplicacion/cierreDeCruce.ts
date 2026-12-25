@@ -23,7 +23,7 @@ import {
 } from "../dominio/cierreDeCruce.ts";
 import { cambioInvalido, type ErrorDeCampo, type FechaCivil } from "../dominio/vigencia.ts";
 import { darDeBajaPasoANivel } from "./bajaDePasoANivel.ts";
-import { idDePaso, pasoParaCambiar } from "./condicionLegal.ts";
+import { condicionesALaFecha, idDePaso, pasoParaCambiar } from "./condicionLegal.ts";
 import { pasosConSusDatos } from "./pasosANivel.ts";
 
 /** Nombre del suscriptor (único en el sistema; cambiarlo reprocesa los eventos ya recibidos). */
@@ -87,33 +87,24 @@ const mismoKm = (kmDelPaso: number, kmDelSuceso: number) => kmDelPaso === kmDelS
 /** El día del cierre en Argentina: desde ahí rige la baja y a ese día se mira la condición legal del cruce. */
 const diaDelCierre = (cierre: CierreDeCruce): FechaCivil => bajaPorCierre(cierre).vigenteDesde;
 
-/** La condición legal que rige el PaN en `fecha` (REQ-RED-033), o null si no tiene ninguna registrada ese día. */
-async function condicionLegalALaFecha(trx: Trx, pasoANivelId: string, fecha: FechaCivil): Promise<string | null> {
-  const { rows } = await sql<{ condicion: string }>`
-    select condicion from red_ferroviaria.condiciones_legales_de_pasos
-     where paso_a_nivel_id = ${pasoANivelId}::bigint
-       and daterange(vigente_desde, vigente_hasta) @> ${fecha}::date`.execute(trx);
-  return rows[0]?.condicion ?? null;
-}
-
 /**
  * Sin `cruceId`, sucesos dice que vale el ramal y km (su SPEC.md): los PaN sin baja de esa línea y ramal en ese mismo
  * km exacto (no cercano), con la condición legal que rige el día del cierre. Solo se toma uno no autorizado, y si hay
  * exactamente uno.
  */
 async function pasosEnElKm(trx: Trx, cierre: CierreDeCruce): Promise<{ id: string; condicion: string | null }[]> {
-  const { rows } = await sql<{ id: string; condicion: string | null }>`
-    select p.id::text as id, c.condicion
+  const { rows } = await sql<{ id: string }>`
+    select p.id::text as id
       from ${pasosConSusDatos(
         sql`${diaDelCierre(cierre)}`,
         sql<boolean>`b.linea = ${cierre.linea} and b.ramal = ${cierre.ramal}`,
       )} p
-      left join red_ferroviaria.condiciones_legales_de_pasos c
-        on c.paso_a_nivel_id = p.id and daterange(c.vigente_desde, c.vigente_hasta) @> ${diaDelCierre(cierre)}::date
      where p.km = ${String(cierre.km)}::numeric
        and p.vigente_hasta is null
      order by p.id`.execute(trx);
-  return rows;
+  const ids = rows.map((p) => p.id);
+  const condiciones = await condicionesALaFecha(trx, ids, diaDelCierre(cierre));
+  return ids.map((id) => ({ id, condicion: condiciones.get(id)?.condicion ?? null }));
 }
 
 /** Los errores de un ErrorDeDominio por campo; sin campos, su mensaje bajo `pasoANivelId`. */
@@ -156,7 +147,7 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
     // maestro de red. Va a revisión manual. Uno que ya tiene su baja sigue de largo y lo rechaza la baja.
     if (paso.vigenteHasta === null) {
       const dia = diaDelCierre(cierre);
-      const condicion = await condicionLegalALaFecha(trx, pasoANivelId, dia);
+      const condicion = (await condicionesALaFecha(trx, [pasoANivelId], dia)).get(pasoANivelId)?.condicion;
       if (condicion !== "no-autorizado") {
         await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
         return rechazar(trx, evento, "cruce-no-irregular", [

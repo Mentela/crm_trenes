@@ -82,7 +82,15 @@ const VALORES: Record<string, Record<string, unknown>> = {
     constancia_referencia: texto("constancia_referencia"),
   },
   versiones_de_documento: { motivo: texto("motivo") },
+  textos_de_la_auditoria: { texto: texto("valor anterior") },
 };
+
+/**
+ * Las reservadas que además marca la migración (T1-473): sin los reservados no salen ni como «[reservado]», y la exportación
+ * general tampoco las lleva con el rol. Solo salen en el expediente con `incluirReservados`.
+ */
+const MARCADAS_EN_LA_MIGRACION = ["textos_de_la_auditoria.texto"];
+const marcada = (tabla: string, columna: string) => MARCADAS_EN_LA_MIGRACION.includes(`${tabla}.${columna}`);
 
 /** Las huellas de los textos reservados, que tampoco salen (`plan/decisiones.md`, 2026-12-01). */
 const HUELLAS = [
@@ -236,7 +244,8 @@ async function cargar(): Promise<string> {
     vence: "2027-08-31",
   });
   await ok(pedir(A, "POST", `/sucesos/investigaciones/${informe.id}/firma`, { version: 1 }));
-  const informado = await ok(pedir(A, "POST", `/sucesos/${id}/informar`, { version: 1 }));
+  const editado = await ok(pedir(A, "PATCH", `/sucesos/${id}`, { version: 1, otrosDatos: "Sin otros daños" }));
+  const informado = await ok(pedir(A, "POST", `/sucesos/${id}/informar`, { version: editado.version }));
   await crear(`/sucesos/${id}/normalizacion`, {
     normalizadoEn: "2027-07-08T08:00:00-03:00",
     version: informado.version,
@@ -273,6 +282,7 @@ type Exportacion = {
   manifiesto: {
     tablas: { tabla: string; archivo: string; huella: string; columnas: string[] }[];
     archivos: { archivo: string; huella: string }[];
+    excluidos: { columnas: string[] };
   };
   archivos: Archivo[];
 };
@@ -352,7 +362,8 @@ function todoMarcado(exportacion: Exportacion) {
     expect(recibidas.length, tabla).toBeGreaterThan(0);
     for (const fila of recibidas) {
       for (const [columna, valor] of Object.entries(columnas)) {
-        if (typeof valor === "string") expect(fila[columna], `${tabla}.${columna}`).toBe(RESERVADO);
+        if (marcada(tabla, columna)) expect(Object.keys(fila), tabla).not.toContain(columna);
+        else if (typeof valor === "string") expect(fila[columna], `${tabla}.${columna}`).toBe(RESERVADO);
       }
     }
   }
@@ -410,8 +421,10 @@ describe("expediente para una autoridad: campos reservados", () => {
       }
       expect((await auditadas()).at(-1)).toMatchObject({
         actor: `usuario:${usuario.id}`,
-        despues: { autoridad: PEDIDO.autoridad, motivo: PEDIDO.motivo, incluyeReservados: false },
+        despues: { autoridad: RESERVADO, motivo: RESERVADO, incluyeReservados: false },
       });
+      const { autoridad, motivo } = PEDIDO;
+      expect(await entorno.textosGuardados((await auditadas()).at(-1)?.despues)).toEqual({ autoridad, motivo });
     }
   });
 
@@ -446,10 +459,27 @@ describe("expediente para una autoridad: campos reservados", () => {
     expect(registros).toHaveLength(antes + 1);
     expect(registros.at(-1)).toMatchObject({
       actor: `usuario:${A_RESERVADOS.id}`,
-      despues: { autoridad: PEDIDO.autoridad, motivo: PEDIDO.motivo, incluyeReservados: true },
+      despues: { autoridad: RESERVADO, motivo: RESERVADO, incluyeReservados: true },
     });
+    const { autoridad, motivo } = PEDIDO;
+    expect(await entorno.textosGuardados(registros.at(-1)?.despues)).toEqual({ autoridad, motivo });
     // La auditoría dice qué se entregó, nunca los valores (Ley 25.326).
     expect(JSON.stringify(registros.at(-1))).not.toContain("Ramón");
+  });
+
+  it("REQ-SUC-017: el expediente lleva el valor anterior de cada texto editado, y la autoridad y el motivo de los accesos no salen ni con los reservados", async () => {
+    await expediente(A_RESERVADOS, { autoridad: "Juzgado a cargo de Eufrasia Togado", motivo: "Oficio Togado" });
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from sucesos.textos_de_la_auditoria
+      where suceso_id = ${suceso} and tipo = 'acceso'`.execute(entorno.db);
+    expect(rows[0]?.n).toBeGreaterThan(0);
+    for (const incluirReservados of [false, true]) {
+      const exportacion = await expediente(A_RESERVADOS, { incluirReservados });
+      expect(filas(exportacion, "textos_de_la_auditoria")).toEqual([
+        expect.objectContaining({ tipo: "valor_anterior", recurso: `sucesos.suceso/${suceso}`, campo: "otrosDatos" }),
+      ]);
+      expect(JSON.stringify(exportacion)).not.toContain("Togado");
+    }
   });
 
   it("REQ-SUC-017: incluirReservados sin el rol responde 403, y sin el motivo 422, sin paquete", async () => {
@@ -466,7 +496,7 @@ describe("expediente para una autoridad: campos reservados", () => {
 });
 
 describe("exportación general: los mismos campos reservados", () => {
-  it("REQ-SUC-016: sin el rol, los mismos campos que en el expediente salen como «[reservado]»; con el rol, completos", async () => {
+  it("REQ-SUC-016: sin el rol, los mismos campos que en el expediente salen como «[reservado]»; con el rol, completos, salvo los que marca la migración, que no salen", async () => {
     const sinRol: Exportacion = await ok(pedir(A, "GET", "/sucesos/exportacion?formato=json"));
     todoMarcado(sinRol);
     nadaReservado(sinRol);
@@ -480,7 +510,10 @@ describe("exportación general: los mismos campos reservados", () => {
         ),
       ),
     );
-    for (const esperado of TEXTOS) expect(recibidos).toContain(esperado);
+    const { texto: soloEnElExpediente } = VALORES.textos_de_la_auditoria as { texto: string };
+    for (const esperado of TEXTOS.filter((t) => t !== soloEnElExpediente)) expect(recibidos).toContain(esperado);
+    expect(conRol.manifiesto.excluidos.columnas).toEqual(expect.arrayContaining(MARCADAS_EN_LA_MIGRACION));
+    expect(JSON.stringify(conRol)).not.toContain("valor anterior");
   });
 });
 
@@ -567,8 +600,8 @@ describe("clasificación de las columnas de texto de la exportación", () => {
   const SIN_TEXTO = new Set(["timestamptz", "date", "bool", "int2", "int4", "int8", "numeric", "float8"]);
 
   /** Las columnas de texto que salen de verdad: las del manifiesto con todo, con su tipo en el catálogo. */
-  async function columnasDeTexto() {
-    const { manifiesto } = await expediente(A);
+  async function columnasDeTexto(exportacion?: Exportacion) {
+    const { manifiesto } = exportacion ?? (await expediente(A));
     const { rows } = await sql<{ tabla: string; columna: string; tipo: string }>`
       select c.relname as tabla, a.attname as columna, t.typname as tipo
       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_type t on t.oid = a.atttypid
@@ -598,6 +631,9 @@ describe("clasificación de las columnas de texto de la exportación", () => {
     const inexistentes = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS, COLUMNAS_POR_DECIDIR]
       .flatMap(nombres)
       .filter((c) => !deTexto.includes(c));
-    expect(inexistentes).toEqual([]);
+    // Las que marca la migración no salen sin los reservados; con ellos, sí.
+    expect(inexistentes).toEqual(MARCADAS_EN_LA_MIGRACION);
+    const conReservados = await columnasDeTexto(await expediente(A_RESERVADOS, { incluirReservados: true }));
+    expect(conReservados).toEqual(expect.arrayContaining(MARCADAS_EN_LA_MIGRACION));
   });
 });

@@ -216,6 +216,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
     tipo: "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
     version: 1,
   },
+  condicionLegalDePasoCorregida: { tipo: "red-ferroviaria.condicion-legal-de-paso-corregida", version: 1 },
   condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
   accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
@@ -939,6 +940,7 @@ export type EventoDatosDePasoANivelCorregidos = Evento<
  * vigencia y el cambio que la respalda (REQ-RED-033). Sin versión en una fecha, la condición es «sin dato».
  */
 export type VersionDeCondicionLegal = CondicionLegalDePaso & {
+  /** El id del cambio que la respalda. */
   versionId: string;
   vigenteDesde: FechaCivil;
   vigenteHasta: FechaCivil | null;
@@ -976,14 +978,25 @@ export type PasoNoAutorizadoExpuesto = PasoANivelResumido & {
   articulo: string;
 };
 
+/** Una corrección de la condición legal: qué decía y qué dice desde ese día (`null` es «sin dato»), con su motivo. */
+export type CorreccionDeCondicionLegal = {
+  caso: "mal-cargado" | "cambio";
+  anterior: CondicionLegalDePaso | null;
+  nueva: CondicionLegalDePaso | null;
+  vigenteDesde: FechaCivil;
+  registradaEn: string;
+  cambio: CambioConVigencia;
+};
+
 /**
- * Toda la historia legal de un PaN (REQ-RED-014): las versiones de su condición, las acciones legales y, si la tiene,
- * su baja (que conserva todo lo anterior).
+ * Toda la historia legal de un PaN (REQ-RED-014): su condición en el tiempo, con lo corregido; las correcciones, con lo
+ * que decía antes cada una; las acciones legales y, si la tiene, su baja (que conserva todo lo anterior).
  */
 export type HistoriaLegalDelPaso = {
   pasoANivelId: string;
   vigenteHasta: FechaCivil | null;
   condiciones: VersionDeCondicionLegal[];
+  correcciones: CorreccionDeCondicionLegal[];
   acciones: AccionLegalDePaso[];
   baja: CambioConVigencia | null;
 };
@@ -1000,6 +1013,26 @@ export type DatosCondicionLegalDePasoCambiada = {
 export type EventoCondicionLegalDePasoCambiada = Evento<
   "red-ferroviaria.condicion-legal-de-paso-cambiada",
   DatosCondicionLegalDePasoCambiada
+>;
+
+/**
+ * La corrección de una condición legal mal cargada (T1-446; REQ-RED-014 y REQ-RED-033): lo que se leía entre
+ * `vigenteDesde` y `vigenteHasta` nunca fue cierto y en esos días vale `nueva`. `null` es «sin dato».
+ */
+export type DatosCondicionLegalDePasoCorregida = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeCondicionLegal | null;
+  nueva: VersionDeCondicionLegal | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoCondicionLegalDePasoCorregida = Evento<
+  "red-ferroviaria.condicion-legal-de-paso-corregida",
+  DatosCondicionLegalDePasoCorregida
 >;
 
 export type DatosAccionLegalDePasoRegistrada = AccionLegalDePaso & { linea: string; ramal: string };

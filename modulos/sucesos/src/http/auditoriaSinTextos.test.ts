@@ -1,6 +1,7 @@
 // Lo que la auditoría y el outbox no copian (T1-471; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnico
 // 9.2.6): contra PostgreSQL y S3 reales (ADR 0006), por la API. La cadena de auditoría no se puede corregir y sale entera
-// en la exportación completa, así que los textos que pueden nombrar a una persona están solo en su tabla. Falta un caso en el
+// en la exportación completa, así que los textos que pueden nombrar a una persona están solo en su tabla, y el valor
+// anterior de uno que se edita y el motivo de un acceso, en `textos_de_la_auditoria` (T1-473). Falta un caso en el
 // outbox: el evento `sucesos.medida-registrada` publica la autoridad de una medida de «otra autoridad», y lo saca T1-456.
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
@@ -16,9 +17,11 @@ let entorno: Entorno;
 const HOY = "2027-07-08T12:00:00-03:00";
 const RESERVADO = "[reservado]";
 const MARCA = "Nómbrez";
+/** La única empresa cuyos usuarios pueden tener el rol `datos_reservados` (T1-86). */
+const CONCESIONARIA = "emp-aud-acceso";
 
 beforeAll(async () => {
-  entorno = await prepararEntorno({ reloj: relojFijo(HOY), conAlmacen: true });
+  entorno = await prepararEntorno({ reloj: relojFijo(HOY), conAlmacen: true, empresaConcesionaria: CONCESIONARIA });
 }, 120_000);
 
 afterAll(() => entorno?.cerrar());
@@ -365,44 +368,180 @@ describe("los demás textos reservados", () => {
       },
     ]);
   });
+});
 
-  it("REQ-SUC-016: el texto que una edición pisa queda en `antes`, porque la auditoría es su única copia, y el nuevo no", async () => {
+describe("el valor anterior de una edición (T1-473)", () => {
+  /** El `antes` y el `despues` de cada edición de un registro, en orden. */
+  const ediciones = async (usuario: Usuario, recurso: string) =>
+    (await auditadoPor(usuario)).filter((r) => r.recurso === recurso && r.accion === "modificar");
+
+  type Lista = Record<string, unknown>[];
+
+  /**
+   * Cómo estaba el registro antes de cada edición, desde la primera: el `antes` auditado con cada texto de
+   * `textosGuardados` en su ruta. Lo que sigue «[reservado]» no cambió en esa edición: vale lo del estado siguiente, y
+   * después de la última, lo que hay en la tabla (`actual`). `identidad` busca el mismo elemento de una lista.
+   */
+  async function reconstruir(
+    registros: Registro[],
+    actual: Record<string, unknown>,
+    identidad: (elemento: unknown, lugar: number, siguiente: unknown[]) => unknown,
+  ) {
+    const estados: Record<string, unknown>[] = [actual];
+    for (const { antes } of [...registros].reverse()) {
+      const siguiente = estados[0] as Record<string, unknown>;
+      const textos = await entorno.textosGuardados(antes);
+      const completar = (valor: unknown, ruta: string, delSiguiente: unknown): unknown => {
+        if (valor === RESERVADO) return textos[ruta] ?? delSiguiente;
+        if (Array.isArray(valor)) {
+          return valor.map((elemento, lugar) =>
+            completar(elemento, `${ruta}[${lugar}]`, identidad(elemento, lugar, (delSiguiente ?? []) as unknown[])),
+          );
+        }
+        if (valor === null || typeof valor !== "object") return valor;
+        const deEse = (delSiguiente ?? {}) as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.entries(valor).map(([clave, v]) => [
+            clave,
+            completar(v, ruta ? `${ruta}.${clave}` : clave, deEse[clave]),
+          ]),
+        );
+      };
+      const { textosGuardados: _, ...sinIds } = antes as Record<string, unknown>;
+      estados.unshift(completar(sinIds, "", siguiente) as Record<string, unknown>);
+    }
+    return estados;
+  }
+
+  const elegir = (registro: Record<string, unknown>, campos: string[]) =>
+    Object.fromEntries(campos.map((campo) => [campo, registro[campo]]));
+
+  async function sinRastro(datos: string[]) {
+    const { auditoria, outbox } = await rastros();
+    for (const dato of datos) {
+      // Ni el valor ni su huella: la de un texto corto se adivina.
+      for (const buscado of [dato, huellaDe(dato)]) {
+        expect(auditoria.filter((fila) => fila.includes(buscado))).toEqual([]);
+        expect(outbox.filter((fila) => fila.includes(buscado))).toEqual([]);
+      }
+    }
+  }
+
+  it("REQ-SUC-016: el valor anterior de los textos del suceso queda en su tabla y la auditoría lleva su id; con dos ediciones seguidas se reconstruye cada una, y ninguno está en la auditoría ni en el outbox", async () => {
     const usuario = concesionarioDe("emp-aud-pisa");
-    const crear = crearCon(usuario);
-    const { id } = await crear("/sucesos", datosDelSuceso({ otrosDatos: "Lo vio Ana Pisada" }));
-    await ok(pedir(usuario, "PATCH", `/sucesos/${id}`, { version: 1, otrosDatos: "Lo vio Luis Vigente" }));
-    const informe = await crear(`/sucesos/${id}/investigacion`, {
-      causas: ["Falló Eva Pisada"],
-      conclusiones: "Sigue",
-      fundamentoSinMedidas: "Según Mirta Vigente",
-    });
-    await ok(
-      pedir(usuario, "PATCH", `/sucesos/investigaciones/${informe.id}`, { causas: ["Falló Raúl Vigente"], version: 1 }),
+    const { id } = await crearCon(usuario)(
+      "/sucesos",
+      datosDelSuceso({
+        otrosDatos: "Lo vio Ana Pisada",
+        magnitud: { vagones: [], detalle: "Lo midió Hugo Pisado" },
+        noAplica: [
+          { dato: "clima", fundamento: "Según Eva Pisada" },
+          { dato: "tren", fundamento: "Según Raúl Pisado" },
+        ],
+      }),
     );
-
-    const registros = await auditadoPor(usuario);
-    const modificado = (recurso: string) => registros.find((r) => r.recurso === recurso && r.accion === "modificar");
-    const suceso = modificado(`sucesos.suceso/${id}`);
-    expect(suceso?.antes).toMatchObject({ otrosDatos: "Lo vio Ana Pisada", version: 1 });
-    expect(suceso?.despues).toMatchObject({ otrosDatos: RESERVADO, version: 2 });
-    const investigacion = modificado(`sucesos.informe-de-investigacion/${informe.id}`);
-    expect(investigacion?.antes).toMatchObject({ causas: ["Falló Eva Pisada"], conclusiones: RESERVADO });
-    expect(investigacion?.despues).toMatchObject({
-      causas: [RESERVADO],
-      conclusiones: RESERVADO,
-      fundamentoSinMedidas: RESERVADO,
+    const leer = () => ok(pedir(usuario, "GET", `/sucesos/${id}`));
+    const editar = (cambios: Record<string, unknown>) => ok(pedir(usuario, "PATCH", `/sucesos/${id}`, cambios));
+    const estados = [await leer()];
+    await editar({
+      version: 1,
+      otrosDatos: "Lo vio Luis Pisado",
+      noAplica: [
+        { dato: "tren", fundamento: "Según Raúl Pisado" },
+        { dato: "clima", fundamento: "Según Mirta Pisada" },
+      ],
     });
-    const { auditoria } = await rastros();
-    expect(auditoria.filter((fila) => fila.includes("Vigente"))).toEqual([]);
+    estados.push(await leer());
+    await editar({
+      version: 2,
+      otrosDatos: null,
+      magnitud: { vagones: [], detalle: "Lo midió Inés Pisada" },
+      noAplica: [{ dato: "tren", fundamento: "Según Raúl Pisado" }],
+    });
+    estados.push(await leer());
+
+    const registros = await ediciones(usuario, `sucesos.suceso/${id}`);
+    expect(await Promise.all(registros.map((r) => entorno.textosGuardados(r.antes)))).toEqual([
+      { otrosDatos: "Lo vio Ana Pisada", "noAplica[0].fundamento": "Según Eva Pisada" },
+      {
+        otrosDatos: "Lo vio Luis Pisado",
+        "magnitud.detalle": "Lo midió Hugo Pisado",
+        "noAplica[1].fundamento": "Según Mirta Pisada",
+      },
+    ]);
+    expect(registros[0]?.antes).toMatchObject({ version: 1, otrosDatos: RESERVADO });
+    expect(registros[0]?.despues).toMatchObject({ version: 2, otrosDatos: RESERVADO });
+
+    const reconstruidos = await reconstruir(registros, estados[2], (elemento, _, siguiente) =>
+      (siguiente as Lista).find((s) => s.dato === (elemento as Lista[number]).dato),
+    );
+    const campos = ["version", "otrosDatos", "magnitud", "noAplica"];
+    expect(reconstruidos.map((e) => elegir(e, campos))).toEqual(estados.map((e) => elegir(e, campos)));
+
+    const { rows } = await sql<Record<string, unknown>>`
+      select distinct tipo, recurso, suceso_id, empresa_id, registrado_por, conservar_hasta::text
+      from sucesos.textos_de_la_auditoria where suceso_id = ${id}`.execute(entorno.db);
+    expect(rows).toEqual([
+      {
+        tipo: "valor_anterior",
+        recurso: `sucesos.suceso/${id}`,
+        suceso_id: id,
+        empresa_id: null,
+        registrado_por: `usuario:${usuario.id}`,
+        conservar_hasta: "2087-02-28",
+      },
+    ]);
+    await sinRastro(["Lo vio Ana Pisada", "Según Mirta Pisada", "Pisad"]);
   });
 
-  it("REQ-SUC-022: el padrón y las capacitaciones no dejan legajos ni nombres en la auditoría, salvo el que una edición pisa", async () => {
+  it("REQ-SUC-016: las causas, las conclusiones y el fundamento de un informe sin firmar, igual, y se conservan lo mismo que el informe", async () => {
+    const usuario = concesionarioDe("emp-aud-informe");
+    const crear = crearCon(usuario);
+    const { id } = await crear("/sucesos", datosDelSuceso());
+    const informe = await crear(`/sucesos/${id}/investigacion`, {
+      causas: ["Falló Eva Tachada", "Falló Omar Tachado"],
+      conclusiones: "Fue Mirta Tachada",
+      fundamentoSinMedidas: "Según Raúl Tachado",
+    });
+    const leer = () => ok(pedir(usuario, "GET", `/sucesos/investigaciones/${informe.id}`));
+    const editar = (cambios: Record<string, unknown>) =>
+      ok(pedir(usuario, "PATCH", `/sucesos/investigaciones/${informe.id}`, cambios));
+    // La conservación del informe se extendió: la de sus textos es la misma.
+    await sql`update sucesos.informes_de_investigacion set conservar_hasta = '2099-12-31'
+      where id = ${informe.id}`.execute(entorno.db);
+    const estados = [await leer()];
+    await editar({ version: 1, causas: ["Falló Eva Tachada", "Falló Zoe Tachada"], conclusiones: "Fue Hugo Tachado" });
+    estados.push(await leer());
+    await editar({ version: 2, causas: ["Falló Zoe Tachada"], fundamentoSinMedidas: "Según Inés Tachada" });
+    estados.push(await leer());
+
+    const registros = await ediciones(usuario, `sucesos.informe-de-investigacion/${informe.id}`);
+    expect(await Promise.all(registros.map((r) => entorno.textosGuardados(r.antes)))).toEqual([
+      { "causas[1]": "Falló Omar Tachado", conclusiones: "Fue Mirta Tachada" },
+      {
+        "causas[0]": "Falló Eva Tachada",
+        "causas[1]": "Falló Zoe Tachada",
+        fundamentoSinMedidas: "Según Raúl Tachado",
+      },
+    ]);
+    const reconstruidos = await reconstruir(registros, estados[2], (_, lugar, siguiente) => siguiente[lugar]);
+    const campos = ["version", "causas", "conclusiones", "fundamentoSinMedidas"];
+    expect(reconstruidos.map((e) => elegir(e, campos))).toEqual(estados.map((e) => elegir(e, campos)));
+    const { rows } = await sql`
+      select distinct conservar_hasta::text from sucesos.textos_de_la_auditoria
+      where suceso_id = ${id}`.execute(entorno.db);
+    expect(rows).toEqual([{ conservar_hasta: "2099-12-31" }]);
+    await sinRastro(["Falló Eva Tachada", "Tachad"]);
+  });
+
+  it("REQ-SUC-022: el padrón y las capacitaciones no dejan legajos ni nombres en la auditoría ni en el outbox, tampoco al corregir un nombre o quitar un asistente", async () => {
     const usuario = concesionarioDe("emp-aud-pre");
     const crear = crearCon(usuario);
     const base = "/sucesos/plan-de-respuesta";
     const alta = { linea: "belgrano", categoria: "operativo" };
     const ana = await crear(`${base}/personal`, { ...alta, legajo: "LEG-88001", nombre: "Ana Padronal" });
     await crear(`${base}/personal`, { ...alta, legajo: "LEG-88002", nombre: "Bruno Padronal" });
+    await crear(`${base}/personal`, { ...alta, legajo: "LEG-88003", nombre: "Celia Padronal" });
     const capacitacion = await crear(`${base}/capacitaciones`, {
       linea: "belgrano",
       fecha: "2027-05-02",
@@ -412,30 +551,166 @@ describe("los demás textos reservados", () => {
       constancia: "Acta 12/27",
     });
     await ok(pedir(usuario, "PATCH", `${base}/personal/${ana.id}`, { version: 1, activo: false }));
-    let { auditoria } = await rastros();
-    for (const dato of ["Padronal", "LEG-88"]) {
-      expect(auditoria.filter((fila) => fila.includes(dato))).toEqual([]);
-    }
-
-    // Sacar un asistente y corregir un nombre: lo que se pisa no está en ninguna otra parte.
-    await ok(
-      pedir(usuario, "PATCH", `${base}/capacitaciones/${capacitacion.id}`, { version: 1, asistentes: ["LEG-88001"] }),
-    );
     await ok(pedir(usuario, "PATCH", `${base}/personal/${ana.id}`, { version: 2, nombre: "Ana Corregida" }));
-    const registros = await auditadoPor(usuario);
-    const ultimo = (recurso: string) => registros.filter((r) => r.recurso === recurso).at(-1);
-    expect(ultimo(`sucesos.capacitacion/${capacitacion.id}`)).toMatchObject({
-      antes: { asistentes: [RESERVADO, "LEG-88002"] },
-      despues: { asistentes: [RESERVADO] },
-    });
-    expect(ultimo(`sucesos.personal-del-pre/${ana.id}`)).toMatchObject({
-      antes: { legajo: RESERVADO, nombre: "Ana Padronal" },
+    await ok(pedir(usuario, "PATCH", `${base}/personal/${ana.id}`, { version: 3, nombre: "Ana Padronal Ruiz" }));
+    const editar = (version: number, asistentes: string[]) =>
+      ok(pedir(usuario, "PATCH", `${base}/capacitaciones/${capacitacion.id}`, { version, asistentes }));
+    await editar(1, ["LEG-88003", "LEG-88001"]);
+    await editar(2, ["LEG-88003"]);
+
+    const guardados = async (recurso: string) =>
+      Promise.all((await ediciones(usuario, recurso)).map((r) => entorno.textosGuardados(r.antes)));
+    const recursoDeAna = `sucesos.personal-del-pre/${ana.id}`;
+    // La baja no pisó ningún texto: no hay fila, y la auditoría no nombra ninguna.
+    expect(await guardados(recursoDeAna)).toEqual([{}, { nombre: "Ana Padronal" }, { nombre: "Ana Corregida" }]);
+    expect((await ediciones(usuario, recursoDeAna))[0]?.antes).not.toHaveProperty("textosGuardados");
+    expect((await ediciones(usuario, recursoDeAna))[1]).toMatchObject({
+      antes: { legajo: RESERVADO, nombre: RESERVADO },
       despues: { legajo: RESERVADO, nombre: RESERVADO },
     });
-    ({ auditoria } = await rastros());
-    for (const dato of ["LEG-88001", "Corregida", "Bruno"]) {
-      expect(auditoria.filter((fila) => fila.includes(dato))).toEqual([]);
+    const recursoDeLaCapacitacion = `sucesos.capacitacion/${capacitacion.id}`;
+    expect(await guardados(recursoDeLaCapacitacion)).toEqual([
+      { "asistentes[1]": "LEG-88002" },
+      { "asistentes[1]": "LEG-88001" },
+    ]);
+    // Los que siguen: lo guardado más los del estado siguiente. El orden de los asistentes no dice nada.
+    const [primera, segunda] = await ediciones(usuario, recursoDeLaCapacitacion);
+    expect(segunda?.antes?.asistentes).toEqual([RESERVADO, RESERVADO]);
+    expect(primera?.antes?.asistentes).toEqual([RESERVADO, RESERVADO]);
+
+    const { rows } = await sql`
+      select distinct suceso_id, empresa_id, linea, ramal from sucesos.textos_de_la_auditoria
+      where recurso in (${recursoDeAna}, ${recursoDeLaCapacitacion})`.execute(entorno.db);
+    expect(rows).toEqual([{ suceso_id: null, empresa_id: usuario.empresa, linea: "belgrano", ramal: null }]);
+    await sinRastro(["LEG-88001", "Ana Padronal", "Padronal", "Corregida", "LEG-88"]);
+
+    // En la exportación general salen las filas de su alcance, sin el texto; de otra empresa o de un ramal, ninguna.
+    const exportadas = async (quien: Usuario): Promise<Record<string, string>[]> => {
+      const { archivos } = await ok(pedir(quien, "GET", "/sucesos/exportacion?formato=json"));
+      const archivo = archivos.find((a: { archivo: string }) => a.archivo === "textos_de_la_auditoria.json");
+      expect(JSON.stringify(archivos)).not.toContain("Ana Corregida");
+      return JSON.parse(archivo.contenido);
+    };
+    const propias = await exportadas(usuario);
+    expect(propias.map((f) => f.campo).sort()).toEqual(["asistentes[1]", "asistentes[1]", "nombre", "nombre"]);
+    for (const fila of propias) expect(fila).not.toHaveProperty("texto");
+    const deUnRamal = {
+      ...usuario,
+      id: "u-aud-pre-c3",
+      alcance: { empresas: [usuario.empresa], lineas: ["belgrano"], ramales: ["c3"] },
+    } satisfies Usuario;
+    expect(await exportadas(deUnRamal)).toEqual([]);
+    expect(await exportadas(concesionarioDe("emp-aud-pre-otra"))).toEqual([]);
+  });
+
+  it("REQ-SUC-016: el texto, el cambio y la auditoría van en una sola transacción: si algo falla no queda ninguno", async () => {
+    const usuario = concesionarioDe("emp-aud-trans");
+    const { id } = await crearCon(usuario)("/sucesos", datosDelSuceso({ otrosDatos: "Lo vio Ana Primera" }));
+    const foto = async () => {
+      const { rows } = await sql`
+        select (select otros_datos from sucesos.sucesos where id = ${id}) as otros_datos,
+          (select count(*)::int from sucesos.textos_de_la_auditoria where suceso_id = ${id}) as textos,
+          (select count(*)::int from auditoria.registro where recurso = ${`sucesos.suceso/${id}`}) as auditados`.execute(
+        entorno.db,
+      );
+      return rows[0];
+    };
+    const inicial = await foto();
+    expect(inicial).toEqual({ otros_datos: "Lo vio Ana Primera", textos: 0, auditados: 1 });
+    await sql`create function pg_temp_falla_t473() returns trigger language plpgsql as
+      $$ begin raise exception 'falla a propósito'; end $$`.execute(entorno.db);
+    try {
+      // El outbox es lo último que se escribe; la tabla de los textos va antes que la auditoría.
+      for (const tabla of ["eventos.outbox", "sucesos.textos_de_la_auditoria"]) {
+        const nombre = sql.table(tabla);
+        await sql`create trigger falla_t473 before insert on ${nombre}
+          for each row execute function pg_temp_falla_t473()`.execute(entorno.db);
+        const r = await pedir(usuario, "PATCH", `/sucesos/${id}`, { version: 1, otrosDatos: "Lo vio Luis" });
+        await sql`drop trigger falla_t473 on ${nombre}`.execute(entorno.db);
+        expect(r.statusCode, tabla).toBe(500);
+        expect(await foto(), tabla).toEqual(inicial);
+      }
+    } finally {
+      await sql`drop function pg_temp_falla_t473() cascade`.execute(entorno.db);
     }
+    await ok(pedir(usuario, "PATCH", `/sucesos/${id}`, { version: 1, otrosDatos: "Lo vio Luis" }));
+    expect(await foto()).toEqual({ otros_datos: "Lo vio Luis", textos: 1, auditados: 2 });
+  });
+
+  it("REQ-SUC-016: editar el informe toma primero el suceso y después el informe, como el cierre: a la vez no se traban", async () => {
+    const usuario = concesionarioDe("emp-aud-candados");
+    const crear = crearCon(usuario);
+    const { id } = await crear("/sucesos", datosDelSuceso());
+    const informe = await crear(`/sucesos/${id}/investigacion`, { conclusiones: "Fue Ana" });
+    let edicion: Promise<LightMyRequestResponse> | undefined;
+    // El orden de `cerrarSuceso`: el suceso y después el informe, con la edición esperando en el medio.
+    await entorno.db.transaction().execute(async (trx) => {
+      await sql`select 1 from sucesos.sucesos where id = ${id} for update`.execute(trx);
+      edicion = pedir(usuario, "PATCH", `/sucesos/investigaciones/${informe.id}`, {
+        version: 1,
+        conclusiones: "Fue Luis",
+      });
+      await expect
+        .poll(async () => {
+          const { rows } = await sql`select 1 from pg_locks l join pg_stat_activity a using (pid)
+            where not l.granted and a.datname = current_database()`.execute(entorno.db);
+          return rows.length;
+        })
+        .toBeGreaterThan(0);
+      await sql`select 1 from sucesos.informes_de_investigacion where id = ${informe.id} for share`.execute(trx);
+    });
+    const r = await edicion;
+    expect(r?.statusCode, r?.body).toBe(200);
+  });
+});
+
+describe("la autoridad y el motivo de un acceso (T1-473)", () => {
+  it("REQ-SUC-017: la autoridad y el motivo de un pedido de expediente y el motivo de una lectura quedan en su tabla, con su id en la auditoría y sin el valor en ningún rastro", async () => {
+    const usuario = concesionarioDe(CONCESIONARIA);
+    const { id } = await crearCon(usuario)("/sucesos", datosDelSuceso());
+    const conRol = { ...usuario, id: "u-aud-acceso", roles: ["concesionario", "datos_reservados"] } satisfies Usuario;
+    const pedido = { autoridad: "Dra. Olga Requirente, fiscal", motivo: "Oficio que firma Olga Requirente" };
+    await ok(pedir(usuario, "POST", `/sucesos/${id}/exportacion`, pedido));
+    await ok(pedir(conRol, "POST", `/sucesos/${id}/datos-reservados/lecturas`, { motivo: "Lo pidió Olga Requirente" }));
+
+    const [exportada] = (await auditadoPor(usuario)).filter((r) => r.accion === "exportar");
+    expect(exportada?.despues).toMatchObject({ autoridad: RESERVADO, motivo: RESERVADO, incluyeReservados: false });
+    expect(await entorno.textosGuardados(exportada?.despues)).toEqual(pedido);
+    const [leida] = (await auditadoPor(conRol)).filter((r) => r.accion === "leer");
+    expect(leida?.despues).toMatchObject({ sucesoId: id, motivo: RESERVADO });
+    expect(await entorno.textosGuardados(leida?.despues)).toEqual({ motivo: "Lo pidió Olga Requirente" });
+
+    const { rows } = await sql`
+      select distinct tipo, conservar_hasta::text from sucesos.textos_de_la_auditoria
+      where suceso_id = ${id}`.execute(entorno.db);
+    expect(rows).toEqual([{ tipo: "acceso", conservar_hasta: "2087-02-28" }]);
+    const { auditoria, outbox } = await rastros();
+    for (const dato of ["Requirente", ...Object.values(pedido).map(huellaDe)]) {
+      expect([...auditoria, ...outbox].filter((fila) => fila.includes(dato))).toEqual([]);
+    }
+
+    // Quién pidió o leyó no es del expediente ni del módulo: esas filas no salen en ninguna de las dos exportaciones.
+    for (const respuesta of [
+      ok(pedir(conRol, "POST", `/sucesos/${id}/exportacion`, { ...pedido, incluirReservados: true, formato: "json" })),
+      ok(pedir(conRol, "GET", "/sucesos/exportacion?formato=json")),
+    ]) {
+      const { archivos } = await respuesta;
+      const tabla = archivos.find((a: { archivo: string }) => a.archivo === "textos_de_la_auditoria.json");
+      expect(JSON.parse(tabla.contenido)).toEqual([]);
+      expect(JSON.stringify(archivos)).not.toContain("Requirente");
+    }
+  });
+
+  it("REQ-SUC-017: un motivo con un carácter que la base no guarda responde 422 y no deja nada", async () => {
+    const usuario = concesionarioDe(CONCESIONARIA);
+    const conRol = { ...usuario, roles: ["concesionario", "datos_reservados"] } satisfies Usuario;
+    const { id } = await crearCon(usuario)("/sucesos", datosDelSuceso());
+    const lectura = await pedir(conRol, "POST", `/sucesos/${id}/datos-reservados/lecturas`, { motivo: "a\u0000b" });
+    expect(lectura.statusCode, lectura.body).toBe(422);
+    const { rows } = await sql`select 1 from sucesos.textos_de_la_auditoria where suceso_id = ${id}`.execute(
+      entorno.db,
+    );
+    expect(rows).toEqual([]);
   });
 });
 

@@ -11,7 +11,8 @@ export const MOTIVO_MAXIMO = 500;
 
 /**
  * Ley 25.326 (arts. 9 y 10, seguridad y confidencialidad): toda lectura de los datos reservados del suceso dice para
- * qué se hace, y el motivo queda en la auditoría. Obligatorio, sin espacios de más y de hasta 500 caracteres.
+ * qué se hace; el motivo queda guardado y la auditoría lleva su id (T1-473). Obligatorio, sin espacios de más y de hasta
+ * 500 caracteres.
  */
 export function validarMotivoDeLectura(motivo: string | null | undefined): string {
   const valor = typeof motivo === "string" ? motivo.trim() : "";

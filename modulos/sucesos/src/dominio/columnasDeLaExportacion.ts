@@ -117,6 +117,8 @@ export const COLUMNAS_PUBLICAS: Columnas = {
     "no_conformidad",
     "datos_faltantes",
   ],
+  // El recurso y el campo los arma el sistema, con ids y nombres de campos; el texto se reserva.
+  textos_de_la_auditoria: ["tipo", "recurso", "campo"],
   validaciones_de_comunicacion: ["decision"],
   validaciones_de_difusion: ["destino"],
   validaciones_de_envio_a_la_cnrt: ["decision"],

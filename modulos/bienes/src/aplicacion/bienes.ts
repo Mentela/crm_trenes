@@ -12,7 +12,7 @@ import { condicionDeAlcance, enTransaccion, type Insertable, type Kysely, sql, t
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Recurso, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
-import type { Conexion, ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
+import type { Conexion, ConsultasDeRed, LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import { type DatosBienRegistrado, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
@@ -39,6 +39,11 @@ export type DependenciasDeBienes = {
   db: Db;
   /** Lecturas de la red ferroviaria: si un km cae en un tramo del anexo I (REQ-BIE-008). */
   consultasDeRed: ConsultasDeRed;
+  /**
+   * El Acta de TdP confirmada de la red (T1-432; contrato 5.4.2), para no congelar el inventario inicial con otra. Sin
+   * ella se congela sin comparar, hasta que la conecten la API y los datos de prueba (T1-458 la hace obligatoria).
+   */
+  actaDeLaRed?: LeerActaConfirmadaDeLaRed;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
   reloj?: Reloj;
   /**
