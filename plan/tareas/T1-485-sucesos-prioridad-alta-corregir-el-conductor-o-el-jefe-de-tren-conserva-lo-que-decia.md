@@ -61,7 +61,7 @@ Corregir el nombre o el legajo del conductor o del jefe de tren pisa la fila de 
 | `POST /sucesos/:id/personas` (`registrarPersona`) | Agrega testigos, víctimas y demás; no hay ruta para corregirlos | No lo necesita |
 | Avisos, comunicaciones, arrollamiento, lectura reservada, exportación y verificación del alta | Solo leen | No lo necesita |
 | Normalización, paso a informado y cierre | No tocan la tabla | No lo necesita |
-| Datos de prueba | Cargan por la API, con el alta | No lo necesita |
+| Datos de prueba | Cargan por la API, con el alta y con `POST /sucesos/:id/personas`; no corrigen | No lo necesita |
 | Borrado | Ninguno: la base rechaza el `DELETE` y `crm_app` no tiene ese permiso | No lo necesita |
 
 Dos tests (`danos.test.ts` y `apps/web/src/onceDatosDePrueba.test.ts`) cambian la tabla con SQL directo para armar su escenario; no pasan por la aplicación.
