@@ -421,6 +421,8 @@ export function campoDeLaApi(campo: string, noAplica: readonly NoAplica[]): stri
 }
 
 export type Problema = {
+  /** El código estable de la API (`plataforma/nucleo/src/errores.ts`): un error que no es suyo no lo trae. */
+  codigo?: string;
   title?: string;
   detail?: string;
   errores?: readonly { campo: string; mensaje: string }[];

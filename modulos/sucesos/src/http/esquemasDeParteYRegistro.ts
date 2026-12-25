@@ -110,6 +110,12 @@ export const contenidoDelParte = {
     dia: fecha,
     corte: instante,
     completo: { type: "boolean", description: "El día ya terminó: el parte no cambia más" },
+    seRemite: {
+      type: "boolean",
+      description:
+        "Si el parte de este día se remite a la CNRT: desde la toma de posesión inclusive. Con `false`, emitirlo responde " +
+        "422 `dia-anterior-a-la-concesion`. No depende del alcance ni de la línea",
+    },
     filtro,
     novedadesDelDia: { type: "array", items: novedad },
     novedadesAnteriores: { type: "array", items: novedad },

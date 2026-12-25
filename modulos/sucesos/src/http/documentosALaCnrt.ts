@@ -61,7 +61,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       schema: {
         summary: "Partes diarios y registros semestrales emitidos, con cómo está su remisión a la CNRT",
         description:
-          "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío), del más reciente al más viejo. " +
+          "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío y `veTodasLasEmpresas` en `false`), " +
+          "del más reciente al más viejo. " +
           "Paginado con `despuesDe`.",
         tags: TAGS,
         querystring: filtroDeDocumentos,

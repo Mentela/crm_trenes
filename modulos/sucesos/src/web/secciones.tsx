@@ -1,8 +1,9 @@
 // Piezas de las páginas de lectura de sucesos (el detalle de T1-37 y el expediente de T1-39): una sección que carga,
 // falla y se reintenta sola, y los renglones de una ficha de datos. Sin sesión o sin permiso no se ofrece reintentar.
-import { Cargando, ErrorDeApi, EstadoError, type EstadoTabla } from "@crm/ui";
+import { Cargando, ErrorDeApi, EstadoError, type EstadoTabla, Insignia } from "@crm/ui";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { fechaHora } from "./detalle.ts";
 
 /** Lo que se dice con un 403 en una lectura. */
 export const PROHIBIDO = "Tu rol no permite ver esta información.";
@@ -67,4 +68,36 @@ export function estadoDeTabla<T, F>(consulta: UseQueryResult<T>, filas: (datos: 
     };
   }
   return { tipo: "listo", filas: filas(consulta.data) };
+}
+
+/**
+ * Un reloj con la hora declarada de un envío retroactivo, a validar por otro usuario: el del hecho relevante (T1-172;
+ * Contrato 24.3.1) y el de la remisión a la CNRT (T1-451): ni cumplido ni vencido. No se dibuja el reloj de @crm/ui, que con el cumplimiento comprobado (la
+ * hora del registro) lo daría por cumplido o cumplido tarde: un renglón quieto con la norma, la insignia y la hora.
+ */
+export function RelojAValidar({
+  nombre,
+  norma,
+  aValidarEn,
+  vence,
+}: {
+  nombre: string;
+  norma: string;
+  aValidarEn: string;
+  vence: string;
+}) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: no es un formulario; role="group" nombra el renglón, como el reloj.
+    <div role="group" aria-label={nombre} className="sucesos-relojes__a-validar">
+      <p className="sucesos-relojes__a-validar-cabeza">
+        <span className="sucesos-relojes__a-validar-nombre">{nombre}</span>
+        <span className="sucesos-relojes__norma">{norma}</span>
+        <Insignia tono="neutro">A validar</Insignia>
+      </p>
+      <p className="sucesos-relojes__a-validar-pie">
+        Envío declarado <time dateTime={aValidarEn}>{fechaHora(aValidarEn)}</time>, a validar por otro usuario. Vencía
+        el {fechaHora(vence)}.
+      </p>
+    </div>
+  );
 }

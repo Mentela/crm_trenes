@@ -45,7 +45,14 @@ const USUARIOS_SOLO_DE_PRUEBA: UsuarioDelRealm[] = realm.users
 
 const usuarios = [...realm.users, ...USUARIOS_SOLO_DE_PRUEBA];
 
-export type NombreDeUsuario = "concesionario" | "subcontratista" | "operador" | "cnrt" | "proteccion-de-datos";
+export type NombreDeUsuario =
+  | "concesionario"
+  | "subcontratista"
+  | "operador"
+  | "cnrt"
+  | "jefe-up-belgrano"
+  | "jefe-via-belgrano"
+  | "proteccion-de-datos";
 
 export function usuarioDelRealm(nombre: NombreDeUsuario): UsuarioDelRealm {
   const usuario = usuarios.find((u) => u.username === nombre);
