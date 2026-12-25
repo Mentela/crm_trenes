@@ -117,6 +117,7 @@ const pdfDe = async (usuario: Usuario, id: string) => {
   const r = await pedir(usuario, "GET", `${DOCUMENTOS}/${id}/pdf`);
   expect(r.statusCode, r.body.slice(0, 300)).toBe(200);
   expect(r.headers["content-type"]).toContain("application/pdf");
+  expect(r.headers["cache-control"]).toBe("no-store");
   return r.rawPayload;
 };
 

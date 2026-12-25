@@ -35,6 +35,12 @@ const normalizado = (texto: string) =>
     .replace(/[\p{Diacritic}'’]/gu, "")
     .toLocaleLowerCase("es");
 
+const APOSTROFO = /['’‘`´]/g;
+/** Sin apóstrofos y con un espacio en su lugar: «D'Angelo» también se escribe «Dangelo», «D Angelo» o «Angelo». */
+const formasDe = (texto: string): string[] => [
+  ...new Set([normalizado(texto.replace(APOSTROFO, "")), normalizado(texto.replace(APOSTROFO, " "))]),
+];
+
 const palabrasQueIdentifican = (normal: string) =>
   (normal.match(/\p{L}+/gu) ?? []).filter((p) => p.length >= 3 && !NO_IDENTIFICAN.has(p));
 
@@ -181,6 +187,14 @@ function tieneLegajoNombrado(normal: string, legajo: string): boolean {
   return cargados.some((n) => nombrados.has(n));
 }
 
+/**
+ * Los códigos que trae un nombre, con las letras que llevan delante («Pérez, L-1234»): el aviso se carga con un solo campo,
+ * «Nombre o legajo», y lo que se escribe ahí queda siempre en el nombre.
+ */
+const codigosDelNombre = (nombre: string): string[] => [
+  ...(nombre.match(/(?<![\p{L}\p{N}])(?:\p{L}{1,3}[^\p{L}\p{N}]*)?\d[\d./-]*/gu) ?? []),
+];
+
 /** De un CUIL (once dígitos), el documento; de un teléfono con característica, el final, que es como se lo escribe. */
 const partesDelDocumento = (documento: string) => [
   documento,
@@ -326,29 +340,42 @@ export function nombraAUnaPersona(
   personas: readonly DatosDePersona[],
   publicos: readonly string[],
 ): boolean {
-  const normal = publicos.reduce(
-    (t, p) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapado(normalizado(p))}(?![\\p{L}\\p{N}])`, "gu"), " x "),
-    normalizado(texto),
+  const formas = formasDe(texto).map((forma) =>
+    publicos.reduce(
+      (t, p) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapado(normalizado(p))}(?![\\p{L}\\p{N}])`, "gu"), " x "),
+      forma,
+    ),
   );
-  return personas.some((p) => {
-    const [nombre, documento, legajo, contacto, domicilio] = [
-      p.nombre,
-      p.documento,
-      p.legajo,
-      p.contacto,
-      p.domicilio,
-    ].map((dato) => normalizado(dato ?? "")) as [string, string, string, string, string];
-    return (
+  return personas.some(
+    (persona) =>
       contieneDatosReservadosEnLaComunicacion(
         texto,
-        [p.nombre, p.documento, p.legajo, p.contacto, p.domicilio].map((dato) => dato ?? null),
+        [persona.nombre, persona.documento, persona.legajo, persona.contacto, persona.domicilio].map(
+          (dato) => dato ?? null,
+        ),
         publicos,
-      ) ||
-      palabrasQueIdentifican(nombre).some((palabra) => tienePalabra(normal, palabra)) ||
-      [...partesDelDocumento(documento), legajo, ...partesDelContacto(contacto)].some((c) => tieneCodigo(normal, c)) ||
-      tieneLegajoNombrado(normal, legajo) ||
-      (contacto.match(/[^\s/;,()<>]+@[^\s/;,()<>]+/g) ?? []).some((correo) => normal.includes(correo)) ||
-      tieneDomicilio(normal, domicilio)
-    );
-  });
+      ) || formas.some((normal) => llevaUnDato(normal, persona)),
+  );
+}
+
+/** Si el texto, ya normalizado, lleva algún dato de la persona escrito de otra forma. */
+function llevaUnDato(normal: string, persona: DatosDePersona): boolean {
+  const [documento, legajo, contacto] = [persona.documento, persona.legajo, persona.contacto].map((dato) =>
+    normalizado(dato ?? ""),
+  ) as [string, string, string];
+  const nombres = formasDe(persona.nombre ?? "");
+  const delNombre = nombres.flatMap(codigosDelNombre);
+  return (
+    nombres.flatMap(palabrasQueIdentifican).some((palabra) => tienePalabra(normal, palabra)) ||
+    [
+      ...partesDelDocumento(documento),
+      legajo,
+      ...partesDelContacto(contacto),
+      ...nombres.flatMap(partesDelDocumento),
+      ...delNombre,
+    ].some((c) => tieneCodigo(normal, c)) ||
+    [legajo, ...delNombre].some((l) => tieneLegajoNombrado(normal, l)) ||
+    (contacto.match(/[^\s/;,()<>]+@[^\s/;,()<>]+/g) ?? []).some((correo) => normal.includes(correo)) ||
+    formasDe(persona.domicilio ?? "").some((domicilio) => tieneDomicilio(normal, domicilio))
+  );
 }

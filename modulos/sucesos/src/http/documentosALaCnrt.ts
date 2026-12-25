@@ -121,7 +121,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
     },
     async (request, reply) => {
       const pdf = await pdfDelDocumentoALaCnrt(dependencias, usuarioDe(request), request.params.id);
-      return reply.type("application/pdf").send(Buffer.from(pdf));
+      // Las causas y las medidas pueden nombrar a una persona que el filtro no reconoce (Ley 25.326).
+      return reply.header("cache-control", "no-store").type("application/pdf").send(Buffer.from(pdf));
     },
   );
 

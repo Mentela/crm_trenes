@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DatosDePersona } from "./personas.ts";
 import { nombraAUnaPersona } from "./personasEnTextos.ts";
 
-const con = (dato: Partial<Record<"documento" | "legajo" | "contacto" | "domicilio", string>>) =>
+const con = (dato: Partial<Record<"nombre" | "documento" | "legajo" | "contacto" | "domicilio", string>>) =>
   [
     { nombre: null, documento: null, legajo: null, contacto: null, domicilio: null, ...dato },
   ] as unknown as DatosDePersona[];
@@ -171,5 +171,57 @@ describe("varios teléfonos o documentos en un mismo campo (Ley 25.326, art. 10)
     ["Se repusieron 341 durmientes y 555 bulones", { contacto: "341 555-0101, 341 555-0202" }],
   ])("REQ-SUC-014: «%s» no lleva un pedazo de un número escrito con espacios", (texto, dato) => {
     expect(nombra(texto, dato)).toBe(false);
+  });
+});
+
+describe("el legajo cargado en el nombre, como lo guarda la pantalla del aviso (Ley 25.326, art. 10)", () => {
+  it.each([
+    ["Recapacitar al legajo 1234", "L-1234"],
+    ["Recapacitar al legajo L1234", "L-1234"],
+    ["Recapacitar al legajo 1234", "Legajo 1234"],
+    ["Recapacitar al legajo 12.345", "12345"],
+    ["Recapacitar al legajo 1234", "Pérez, L-1234"],
+    ["Recapacitar a L 123", "Pérez, L-123"],
+    ["Recapacitar al legajo 45", "Pérez 45"],
+    ["Recapacitar al legajo 45", "Legajo 45"],
+    ["Citar al DNI 30.123.456", "Pérez DNI 30123456"],
+    ["Citar al DNI 30.123.456", "Pérez 20-30123456-3"],
+  ])("REQ-SUC-014: «%s» nombra a «%s»", (texto, nombre) => {
+    expect(nombra(texto, { nombre })).toBe(true);
+  });
+
+  it.each([
+    ["Recapacitar al legajo 1235", "L-1234"],
+    ["Reponer 45 durmientes", "Pérez 45"],
+    ["Reponer 123 durmientes", "Pérez, L-123"],
+    ["Cortar la vía 1 y avisar a los 12 agentes", "Testigo 1"],
+  ])("REQ-SUC-014: «%s» no nombra a «%s»", (texto, nombre) => {
+    expect(nombra(texto, { nombre })).toBe(false);
+  });
+});
+
+describe("un nombre o una calle con apóstrofo (Ley 25.326, art. 10)", () => {
+  it.each([
+    ["Omisión de D Angelo", "Ana D'Angelo"],
+    ["Omisión de Angelo", "Ana D'Angelo"],
+    ["Omisión de Dangelo", "Ana D’Angelo"],
+    ["Omisión de O Higgins", "Juan O'Higgins"],
+    ["Omisión de O'Higgins", "Juan O'Higgins"],
+    ["Omisión de D'Angelo", "Ana D Angelo"],
+    ["Omisión de D‘Angelo", "Ana D'Angelo"],
+  ])("REQ-SUC-014: «%s» nombra a «%s»", (texto, nombre) => {
+    expect(nombra(texto, { nombre })).toBe(true);
+  });
+
+  it.each([
+    ["Vive en O Higgins 742", "O'Higgins 742"],
+    ["Vive en O'Higgins 742", "O Higgins 742"],
+    ["Vive en OHiggins al 742", "O'Higgins 742"],
+  ])("REQ-SUC-014: «%s» lleva el domicilio %s", (texto, domicilio) => {
+    expect(nombra(texto, { domicilio })).toBe(true);
+  });
+
+  it("REQ-SUC-014: la partícula sola no nombra a nadie", () => {
+    expect(nombra("Se cortó la vía D y la vía O", { nombre: "D'Angelo O'Higgins" })).toBe(false);
   });
 });
