@@ -82,7 +82,7 @@ requiere_humano: true
 
 ### Asserts existentes que cambiaron
 
-Ninguno exige menos: el valor que pedían en la auditoría ahora lo piden en la tabla, por el id que lleva la auditoría, y además piden que en la auditoría no esté.
+Casi ninguno exige menos. La excepción es `src/http/auditoriaSinTextos.test.ts`, que perdió dos asserts directos sobre `despues`: los asistentes de una capacitación y los textos del informe. Quedan cubiertos de forma indirecta y los repone T1-456. En los demás, el valor que pedían en la auditoría ahora lo piden en la tabla, por el id que lleva la auditoría, y además piden que en la auditoría no esté.
 
 - `src/dominio/textosEnLaAuditoria.test.ts` (doce casos): exigían el valor pisado en claro en `antes`. Ahora exigen «[reservado]» en `antes` y el valor exacto, con su ruta, en `pisados`.
 - `src/http/auditoriaSinTextos.test.ts`, textos que una edición pisa: exigía «Lo vio Ana Pisada» y la causa «Falló Eva Pisada» en `antes`. Lo reemplazan dos tests, uno del suceso y otro del informe, que exigen cada valor en la tabla, reconstruyen dos ediciones y exigen que ninguno esté en la auditoría ni en el outbox.

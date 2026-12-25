@@ -41,7 +41,7 @@ type Partes = { [P in keyof typeof deLaCarga]?: Partial<(typeof deLaCarga)[P]> }
 
 const CERRADO = { cerradoPor: `usuario:${USUARIOS["lector-datos-reservados"].id}` };
 
-async function congelarCon(cambios: Partes, informe?: object) {
+async function congelarCon(cambios: Partes, informe?: object, actas: { estado: string }[] = []) {
   const { cliente, mandado } = clienteFalso({
     "/bienes/inventario": { bienes: [{ ...deLaCarga.bien, ...cambios.bien }], siguiente: null },
     "/bienes/relevamientos": {
@@ -53,6 +53,7 @@ async function congelarCon(cambios: Partes, informe?: object) {
       siguiente: null,
     },
     "/bienes/ocupaciones": { ocupaciones: [{ ...deLaCarga.ocupacion, ...cambios.ocupacion }], siguiente: null },
+    "/red/actas-de-tdp": { actas, siguiente: null },
     "/bienes/informes-conjuntos": { informes: informe ? [informe] : [], siguiente: null },
     "/bienes/inventarios-iniciales": { inventarios: [], siguiente: null },
     "/bienes/inventarios-iniciales/ini_1": { acta: null, comunicaciones: [] },
@@ -103,6 +104,22 @@ describe("el informe conjunto y el inventario inicial de Belgrano", () => {
       expect(pendientes).toEqual([expect.stringContaining("inventario inicial: Belgrano tiene")]);
     },
   );
+
+  it.each(["pendiente", "confirmada"])("con un acta de la red %s, no cierra el informe ni congela", async (estado) => {
+    const actas = [{ estado: "descartada" }, { estado }];
+    const sinCerrar = await congelarCon({}, undefined, actas);
+    expect(sinCerrar.mandado).toEqual([]);
+    expect(sinCerrar.pendientes).toEqual([
+      expect.stringContaining("cierre del informe conjunto e inventario inicial: la red de Belgrano"),
+    ]);
+    const cerrado = await congelarCon({}, CERRADO, actas);
+    expect(cerrado.mandado).toEqual([]);
+    expect(cerrado.pendientes).toEqual([expect.stringContaining("Bienes, inventario inicial: la red de Belgrano")]);
+  });
+
+  it("con un acta de la red descartada, congela igual", async () => {
+    expect(await congelarCon({}, CERRADO, [{ estado: "descartada" }])).toEqual({ pendientes: [], mandado: CONGELAR });
+  });
 
   it("si el informe lo cerró otro usuario, no congela", async () => {
     const { pendientes, mandado } = await congelarCon({}, { cerradoPor: PERSONA });
