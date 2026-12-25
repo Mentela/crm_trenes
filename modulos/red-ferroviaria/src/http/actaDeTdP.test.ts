@@ -629,6 +629,11 @@ describe("si cambió la red desde el registro", () => {
       [`${CARGA}/anexo-iii`, async () => ANEXO_III_DE_URQUIZA],
       [`${CARGA}/activos-lineales`, async () => ACTIVOS_LINEALES_DE_URQUIZA],
       [segmentos, async () => cargado("clase", { actual: "II" })],
+      // Partir no cambia ningún km, pero se congelarían dos segmentos donde se registró uno (T1-468).
+      [
+        `${CARGA}/particiones-de-segmentos-de-clase`,
+        async () => ({ versionId: await versionDe("clase"), km: 245, motivo }),
+      ],
       [segmentos, async () => cargado("velocidad", { kmPorHora: 30 })],
       [segmentos, async () => cargado("carga-por-eje", { toneladas: 20 })],
       [
