@@ -90,15 +90,14 @@ async function cargarPedidosDeInforme(cliente: Cliente, contexto: Contexto, falt
     // La lista no trae al agente ni el contenido, que son reservados: el de la carga se reconoce por su hora exacta.
     const notificadoEn = suceso && despuesDe(suceso.horaConocimiento, 1);
     let pedido = existentes.find((p) => p.sucesoId === suceso?.id && p.notificadoEn === notificadoEn);
-    if (!pedido) {
-      const libre = sucesoDe(contexto, clave, "pedido de informe", faltan);
-      if (!libre) continue;
-      pedido = await cliente.hacer<PedidoDeInforme>(QUIEN, `/sucesos/${libre.id}/pedidos-de-informe`, {
-        agente: { nombre: NOMBRES[agente], legajo: legajo(9100 + agente) },
-        contenido: { pregunta: texto("qué vio antes del suceso inventado") },
-        notificadoEn,
-      });
-    }
+    if (pedido && (!responde || pedido.descargo)) continue;
+    const libre = sucesoDe(contexto, clave, "pedido de informe", faltan);
+    if (!libre) continue;
+    pedido ??= await cliente.hacer<PedidoDeInforme>(QUIEN, `/sucesos/${libre.id}/pedidos-de-informe`, {
+      agente: { nombre: NOMBRES[agente], legajo: legajo(9100 + agente) },
+      contenido: { pregunta: texto("qué vio antes del suceso inventado") },
+      notificadoEn,
+    });
     if (!responde || pedido.descargo) continue;
     await cliente.hacer(QUIEN, `/sucesos/pedidos-de-informe/${pedido.id}/descargo`, {
       contenido: { respuesta: texto("respuesta inventada: ninguna persona la firmó") },
@@ -156,9 +155,17 @@ async function cargarDanos(cliente: Cliente, contexto: Contexto, faltan: string[
       dano.bienes.every((b) => b.descripcion === delBien) &&
       dano.costos.length <= costos.length &&
       dano.costos.every((c) => costos.some(mismoCosto(c))) &&
-      (!dano.planilla.firmadoPor || (firma && dano.planilla.firmadoPor === `usuario:${USUARIOS[firma].id}`));
+      (dano.planilla.firmadoPor
+        ? firma && dano.planilla.firmadoPor === `usuario:${USUARIOS[firma].id}`
+        : dano.reconstruccion.estado === "pendiente");
     if (!propio) {
       faltan.push(`Seguimiento, daño de ${clave}: lo cargó, lo completó o lo firmó una persona`);
+      continue;
+    }
+    // SO-PE-001/04: lo firmado no cambia, y la ruta lo rechaza. La carga firma recién con todo: a esta la firmó otro.
+    const { costos: cargados } = dano;
+    if (dano.planilla.firmadoPor && !(dano.bienes.length && costos.every((c) => cargados.some(mismoCosto(c))))) {
+      faltan.push(`Seguimiento, daño de ${clave}: la planilla se firmó antes de que estuviera completa`);
       continue;
     }
     const url = `/sucesos/danos/${dano.id}`;
@@ -227,8 +234,14 @@ async function cargarConvenios(cliente: Cliente, contexto: Contexto, faltan: str
     const suceso = contexto.sucesos.get(clave);
     if (!suceso) continue;
     const vinculo = vinculos.find((v) => v.sucesoId === suceso.id);
+    const registrada = (deLaDemanda: string) => conLaClave(existentes, deLaDemanda, (d) => [d.referencia]);
+    const completo = demandas.every((d) => {
+      const demanda = registrada(d.clave);
+      return demanda && (!d.avisada || demanda.aviso);
+    });
+    if (vinculo && completo) continue;
+    if (!sucesoDe(contexto, clave, "convenio de pasajeros y sus demandas", faltan)) continue;
     if (!vinculo) {
-      if (!sucesoDe(contexto, clave, "convenio de pasajeros", faltan)) continue;
       await cliente.hacer(QUIEN, `/sucesos/${suceso.id}/convenio-de-pasajeros`, { convenio, tren: TREN });
     } else if (vinculo.convenio.id !== convenio || vinculo.tren !== TREN || !deEstaCarga(vinculo.registradoPor)) {
       faltan.push(`Seguimiento, demandas de ${clave}: el convenio lo vinculó una persona`);
@@ -237,7 +250,7 @@ async function cargarConvenios(cliente: Cliente, contexto: Contexto, faltan: str
     for (const { clave: deLaDemanda, tipo, hace, avisada } of demandas) {
       const recibida = haceDias(contexto.referencia, hace);
       const demanda =
-        conLaClave(existentes, deLaDemanda, (d) => [d.referencia]) ??
+        registrada(deLaDemanda) ??
         (await cliente.hacer<Demanda>(QUIEN, `/sucesos/${suceso.id}/demandas`, {
           tipo,
           referencia: textoConClave(deLaDemanda, "expediente inventado"),

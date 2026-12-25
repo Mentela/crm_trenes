@@ -45,8 +45,10 @@ Las remediaciones y los partes emitidos solo entran si la toma de posesión de l
 
 ### Lo de una persona
 
-- La carga no agrega nada a un suceso que alguien cambió. No firma la planilla, no cierra una acción, un retiro, una reconstrucción o una remediación, no contesta un reclamo y no comunica un plan si el registro no quedó como ella lo dejó. En cada caso lo dice al final. Si una línea ya tiene un plan de una persona, no le agrega versiones.
-- **Cómo sabe que un suceso no cambió:** compara todos los datos del alta que devuelve la API. **Límite:** el conductor y el jefe de tren son reservados y no vienen con el suceso, así que una corrección que toque solo eso no se nota.
+- El seguimiento no agrega nada a un suceso que alguien cambió. No firma la planilla, no cierra una acción, un retiro, una reconstrucción o una remediación, no contesta un reclamo y no comunica un plan si el registro no quedó como ella lo dejó. En cada caso lo dice al final. Tampoco completa una planilla que ya se firmó, ni firma la de una reconstrucción que ya empezó. Si una línea ya tiene un plan de una persona, no le agrega versiones ni cambios significativos, que le abrirían una revisión.
+- **Cómo sabe que un suceso no cambió:** compara todos los datos del alta que devuelve la API, y el estado, el inicio de los trabajos y la normalización con los que ella deja en ese caso. Lo compara cuando ya completó el suceso: una carga cortada no da un falso cambio.
+- **Límite:** hay cambios que no vienen con el suceso y no se notan. Son el conductor y el jefe de tren, que son reservados, y lo que una persona le agregue alrededor (testigos, evidencias, expediente, investigación, medidas, el descarte del hecho relevante o el boletín de la normalización).
+- **Límite:** lo anterior vale para los módulos de esta tarea. Si la carga se corta en medio de los sucesos, al repetirla completa los pasos propios de cada uno (informar, normalizar, comunicar, investigar y cerrar; T1-375) sin mirar si una persona le cambió algún dato.
 - **El parte diario se envía solo en la corrida que lo emite.** `concesionario` es el único usuario del realm que puede emitirlo y es el de la carga, así que uno que ya estaba no se distingue del de una persona. Si la carga se corta entre emitir y enviar, queda sin enviar.
 - **Límite:** en lo demás, lo que alguien haga con el usuario `concesionario` y los mismos textos que usa la carga se toma como de la carga, igual que en T1-380.
 - **Límite:** si la carga se corta entre validar un aviso y registrarlo, al repetirla queda una validación de más. No hay ruta para leer las validaciones.
@@ -56,12 +58,20 @@ Las remediaciones y los partes emitidos solo entran si la toma de posesión de l
 - **Asserts cambiados:** uno. En `cargar.test.ts`, «toda regla se ejercita» exigía todas las reglas menos las de `/ambiente/pasivos-detectados`. Ahora exceptúa también las de `/ambiente/remediaciones` y `/sucesos/documentos-a-la-cnrt`, que en ese archivo no se cargan porque la toma de posesión no pasó. `cargarConRed.test.ts` sigue exigiendo todas, sin excepción.
 - **Un tope cambiado, sin tocar sus asserts:** el test «una carga que se corta cada pocos pedidos» pasó de unos 37 s a unos 51 s con la máquina cargada, y tenía el tope común de 60 s. Ahora tiene 120 s. Sigue cortando cada 23 pedidos y además compara los tres módulos nuevos.
 - **Una cuenta cambiada en el resumen:** «Ambiente» deja de contar los pasivos generados por las obras, que se ven en las remediaciones. Los asserts exactos de esa cuenta no cambiaron.
-- **Orden:** los tres módulos se escribieron antes que sus tests. Los cinco tests de `cargarConRed.test.ts` se vieron en rojo antes de conectar los módulos a la carga. Los de `loDeUnaPersona.test.ts` pasaron la primera vez, y se comprobó que muerden sacando de a una las condiciones que protegen lo de una persona: dos quedaron sin test y se les agregó uno, y una sobraba y se sacó.
+- **Un test corregido, sin aflojar sus asserts:** «si una persona cambió lo cargado» editaba el primer pasivo de la lista, que la ruta ordena por un id al azar. Ahora edita los tres, cada uno por su clave.
+- **Orden:** los tres módulos se escribieron antes que sus tests. Los cinco tests de `cargarConRed.test.ts` se vieron en rojo antes de conectar los módulos a la carga. Los de `loDeUnaPersona.test.ts` pasaron la primera vez, y se comprobó que muerden sacando de a una las condiciones que protegen lo de una persona: dos quedaron sin test y se les agregó uno, y una sobraba y se sacó. Esa comprobación no fue completa: la sesión de revisión encontró tres condiciones más sin test. Ya lo tienen, y se comprobó sacándolas de a una, junto con las que se agregaron después.
 
 ### Verificación y revisión
 
 - En local, en verde: lint, tipos (con `--workspace-concurrency=1`), límites, trazabilidad y `apps/datos-de-prueba` completo. La corrida completa con cobertura queda para el CI. No se tocó ninguna pantalla: no se corrió e2e ni se miraron las pantallas en un navegador con esta base.
 - **Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre 88d64a7. Encontraron un problema de gravedad media, ya corregido: solo se comparaban doce datos del suceso, y si una persona cambiaba otro, como las víctimas o el clima, la carga le seguía agregando avisos. Los trece tests nuevos de esos datos se vieron en rojo antes. La corrección no la miró otro revisor.
+- **Cambios pedidos:** la sesión de revisión de la PR #515, con dos revisores más, pidió cambios sobre 75663fa8. Esta nota y el README decían que la carga no agregaba nada, y en cuatro casos sí lo hacía o se trababa:
+  - un suceso que una persona había normalizado o cerrado recibía avisos y un pedido de informe;
+  - con el pedido de informe o el convenio ya cargados, se agregaban el descargo, las demandas y el aviso aunque una persona hubiera cambiado el suceso;
+  - los cambios significativos entraban en una línea con el plan de una persona;
+  - una planilla firmada antes de tener todos sus costos cortaba la carga con un 409, también al repetirla.
+
+  Los cuatro están corregidos, con tests que se vieron en rojo antes. Al corregirlos se encontró y se cerró otro: la carga firmaba la planilla de una reconstrucción que ya había empezado una persona. Los tests de una carga cortada que se completa pasaron también antes del arreglo, porque lo que cuidan es que no dé un falso cambio. Estas correcciones no las miró otro revisor.
 
 ## Para la revisión final
 

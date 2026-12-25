@@ -121,6 +121,19 @@ const DEL_ALTA = [
   ...["origen", "destino", "magnitud", "danosViaM", "clima", "accesoVehicular", "otrosDatos", "noAplica"],
 ] as const;
 
+/**
+ * Lo que las rutas de después le cambian al suceso, como lo deja `cargarCaso` cuando termina. Se compara recién ahí
+ * (cargar.ts): una carga cortada ya se completó, y no parece que lo cambió una persona.
+ */
+const comoLoDeja = ({ informar, inicioTrabajos, normalizacion, investigacion, aprueba }: Caso) => {
+  const abierto = normalizacion ? "normalizado" : informar ? "informado" : "registrado";
+  return {
+    estado: investigacion && aprueba ? "cerrado" : abierto,
+    inicioTrabajos: inicioTrabajos ?? null,
+    normalizadoEn: normalizacion?.normalizadoEn ?? null,
+  };
+};
+
 /** Lo que el alta no manda, la API lo devuelve como `null`, `false` o una lista vacía. */
 const sinVacio = (valor: unknown) => (Array.isArray(valor) && valor.length === 0 ? null : valor || null);
 
@@ -128,11 +141,13 @@ export function sucesosDeLaCarga(casos: readonly Caso[], sucesos: readonly Suces
   const porId = new Map(sucesos.map((s) => [s.id, s as Suceso & Record<string, unknown> & { km: number }]));
   const reconocidos = reconocer(casos, sucesos);
   return new Map(
-    casos.flatMap(({ clave, registra, alta }) => {
+    casos.flatMap((caso) => {
+      const { clave, registra, alta } = caso;
       const suceso = porId.get(reconocidos.get(clave) ?? "");
       if (!suceso) return [];
       const sinCambios =
         suceso.registradoPor === `usuario:${USUARIOS[registra].id}` &&
+        Object.entries(comoLoDeja(caso)).every(([campo, valor]) => suceso[campo] === valor) &&
         DEL_ALTA.every((campo) => isDeepStrictEqual(sinVacio(suceso[campo]), sinVacio(alta[campo])));
       return [[clave, { ...suceso, sinCambios }] as const];
     }),

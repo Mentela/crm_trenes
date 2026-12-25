@@ -452,12 +452,13 @@ describe("con la red cargada", () => {
       const { estado, cuerpo: error } = await aplicacion.pedir({ usuario: "concesionario", metodo, url, cuerpo });
       expect(estado, `${url}: ${JSON.stringify(error)}`).toBeLessThan(300);
     };
-    const { pasivos } = await leer<{ pasivos: { id: string }[] }>("/ambiente/pasivos-detectados");
-    const pasivo = await leer<{ version: number }>(`/ambiente/pasivos-detectados/${pasivos[0]?.id}`);
-    await hacer("PATCH", `/ambiente/pasivos-detectados/${pasivos[0]?.id}`, {
-      version: pasivo.version,
-      descripcion: "lo escribió una persona",
-    });
+    // Por su clave: la ruta los ordena por un id al azar.
+    const { pasivos } = await leer<{ pasivos: { id: string; descripcion: string }[] }>("/ambiente/pasivos-detectados");
+    for (const clave of ["PASIVO-PREEXISTENTE", "PASIVO-REMEDIADO", "PASIVO-A-REMEDIAR"]) {
+      const url = `/ambiente/pasivos-detectados/${pasivos.find((p) => p.descripcion.includes(`[${clave}]`))?.id}`;
+      const { version } = await leer<{ version: number }>(url);
+      await hacer("PATCH", url, { version, descripcion: "lo escribió una persona" });
+    }
     // Corrige la línea de base, que ya se presentó, y congela otra versión: presentarla es cosa de ella.
     const { puntos } = await leer<{ puntos: { id: string; version: number }[] }>("/ambiente/linea-de-base/puntos");
     const punto = `/ambiente/linea-de-base/puntos/${puntos[0]?.id}`;
@@ -835,6 +836,52 @@ describe("con la red cargada", () => {
       );
       expect(versiones.map((v) => v.titulo)).toEqual(["el plan de una persona"]);
     }));
+
+  it("sobre un suceso que normalizó una persona no agrega avisos ni un pedido de informe, y lo dice", () =>
+    conOtraBase(async ({ cargarla, hacer }) => {
+      type Lista = { sucesos: { id: string; version: number; otrosDatos: string }[] };
+      const { sucesos } = await hacer<Lista>("concesionario", "GET", "/sucesos?limite=200");
+      const suceso = sucesos.find((s) => s.otrosDatos.includes("[HR-A-TIEMPO]"));
+      await hacer("concesionario", "POST", `/sucesos/${suceso?.id}/normalizacion`, {
+        version: suceso?.version,
+        normalizadoEn: new Date().toISOString(),
+      });
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      expect(escrituras.filter((p) => p.url.startsWith(`/sucesos/${suceso?.id}/`))).toEqual([]);
+      const { pendientes = [] } = modulos["Seguimiento de sucesos"] ?? {};
+      expect(pendientes).toHaveLength(4);
+      for (const p of pendientes) expect(p).toContain("de HR-A-TIEMPO: el suceso lo cambió una persona");
+    }));
+
+  it("cortada mientras cierra, normaliza o avisa, al repetirla sigue sin confundir lo suyo con lo de una persona", () =>
+    conOtraBase(
+      async ({ cargarla, cortarla }) => {
+        await cortarla(/^\/sucesos\/[^/]+\/cierre$/);
+        // Entre el inicio de los trabajos y la normalización de HR-TARDE, que después lleva avisos.
+        let enCurso = "";
+        await cortarla(({ url, cuerpo }) => {
+          if (url === "/sucesos") enCurso = String((cuerpo as { otrosDatos: string }).otrosDatos);
+          return enCurso.includes("[HR-TARDE]") && url.endsWith("/normalizacion");
+        });
+        let avisos = 0;
+        await cortarla(({ url }) => /^\/sucesos\/[^/]+\/avisos$/.test(url) && ++avisos === 3);
+        await cortarla(/pedidos-de-informe\/[^/]+\/descargo$/);
+        let costos = 0;
+        await cortarla(({ url }) => /danos\/[^/]+\/costos$/.test(url) && ++costos === 2);
+        await cortarla(/\/demandas$/);
+
+        const { modulos } = await cargarla();
+        expect(modulos["Seguimiento de sucesos"]).toEqual(conRed.modulos["Seguimiento de sucesos"]);
+
+        const alRepetirla: Pedido[] = [];
+        await cargarla(alRepetirla);
+        expect(alRepetirla).toEqual([]);
+      },
+      { vacia: true },
+    ));
 
   it("no confirma ni comunica el acta de constatación que cargó otra persona", () =>
     conOtraBase(async ({ cargarla, cortarla, hacer }) => {

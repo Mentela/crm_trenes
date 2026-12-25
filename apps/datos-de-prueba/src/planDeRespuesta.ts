@@ -42,10 +42,15 @@ const CASOS_DE_CAMBIO: readonly { clave: string; linea: Linea; tipo: string; hac
   { clave: "CAMBIO-PENDIENTE", linea: "urquiza", tipo: "operacion", hace: 20 },
 ];
 
-async function cargarCambios(cliente: Cliente, { referencia }: Contexto): Promise<Map<string, string>> {
+async function cargarCambios(
+  cliente: Cliente,
+  { referencia }: Contexto,
+  deUnaPersona: ReadonlySet<string>,
+): Promise<Map<string, string>> {
   const existentes = await listar<Cambio>(cliente, CAMBIOS, "cambios");
   const ids = new Map<string, string>();
   for (const { clave, linea, tipo, hace } of CASOS_DE_CAMBIO) {
+    if (deUnaPersona.has(linea)) continue;
     const cambio =
       conLaClave(existentes, clave, (c) => [c.descripcion]) ??
       (await cliente.hacer<Cambio>("concesionario", CAMBIOS, {
@@ -72,13 +77,24 @@ const CASOS_DE_VERSION: readonly {
   { clave: "PLAN-SIN-COMUNICAR", linea: "san-martin", revisada: 30, comunicada: null },
 ];
 
+/**
+ * Las líneas que ya tienen un plan de una persona. El que rige sale de todas las versiones de la línea, y un cambio le
+ * abre una revisión pendiente (técnico 8.1.4): ahí no entran las versiones ni los cambios de la carga.
+ */
+const lineasConPlanDeUnaPersona = (versiones: readonly Version[]) =>
+  new Set(versiones.filter((v) => claveDelTexto(v.titulo) === null).map((v) => v.linea));
+
 /** Contrato 7.6.2.1 a 7.6.2.3: cada revisión es una versión; se coordina con los operadores y se comunica a la CNRT. */
-async function cargarVersiones(cliente: Cliente, contexto: Contexto, cambios: Map<string, string>, faltan: string[]) {
+async function cargarVersiones(cliente: Cliente, contexto: Contexto, faltan: string[]) {
   const { referencia } = contexto;
   const existentes = await listar<Version>(cliente, VERSIONES, "versiones");
-  // El plan que rige sale de todas las versiones de la línea: donde ya hay una de una persona, estas no entran.
-  const deUnaPersona = new Set(existentes.filter((v) => claveDelTexto(v.titulo) === null).map((v) => v.linea));
-  for (const linea of deUnaPersona) faltan.push(`Plan de respuesta de ${linea}: ya tiene versiones de una persona`);
+  const deUnaPersona = lineasConPlanDeUnaPersona(existentes);
+  for (const linea of deUnaPersona) {
+    faltan.push(
+      `Plan de respuesta de ${linea}: ya tiene versiones de una persona, y no se le agregan otras ni cambios significativos`,
+    );
+  }
+  const cambios = await cargarCambios(cliente, contexto, deUnaPersona);
   for (const { clave, linea, revisada, comunicada, atiende } of CASOS_DE_VERSION) {
     if (deUnaPersona.has(linea)) continue;
     let version =
@@ -233,8 +249,7 @@ const tramoDe = ({ tramos }: Contexto, linea: Linea) =>
 
 export async function cargarPlanDeRespuesta(cliente: Cliente, contexto: Contexto): Promise<CargaDeModulo> {
   const pendientes: string[] = [];
-  const cambios = await cargarCambios(cliente, contexto);
-  await cargarVersiones(cliente, contexto, cambios, pendientes);
+  await cargarVersiones(cliente, contexto, pendientes);
   await cargarCapacitacion(cliente, contexto);
   const tramos = LINEAS.flatMap((linea) => {
     const tramo = tramoDe(contexto, linea);
