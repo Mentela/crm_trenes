@@ -536,6 +536,39 @@ describe("llevar una suba a más km o a otra vía", () => {
       await pideElActo(CORRIGE, { versionId: vecino.versionId, ...mal, kmDesde: 512 });
     });
 
+    /** El primero se achica como «mal cargado» y otro ocupa los km 515 a 520 con 45, con un acto que nombra solo esos. */
+    const conSubaEnDos = async (mas: object = {}) => {
+      const primero = await e.escribir(SEGMENTOS, alta(capa, 510, 520, { [dato]: 30 }, mas));
+      await e.escribir(CORRIGE, { versionId: primero.versionId, ...mal, kmHasta: 515 });
+      await pideElActo(SEGMENTOS, alta(capa, 515, 520, { [dato]: 45 }, mas));
+    };
+
+    it(`REQ-RED-010: ${capa}: si la suba se repartió en dos segmentos, extender el segundo también pide el acto`, async () => {
+      await conSubaEnDos();
+      const extender = { versionId: await ultima(515), ...mal, kmHasta: 560 };
+      const { errores } = await e.rechazar(422, CORRIGE, extender);
+      expect(errores).toMatchObject([{ campo: "acto", mensaje: expect.stringContaining("trae una suba") }]);
+      expect(await valorEn(capa, 540)).toBeNull();
+      await pideElActo(CORRIGE, extender);
+      expect(await valorEn(capa, 540)).toEqual({ [dato]: 45 });
+    });
+
+    it(`REQ-RED-010: ${capa}: si la suba se repartió en dos segmentos, cambiar de vía el segundo también lo pide`, async () => {
+      await conSubaEnDos({ via: "ascendente" });
+      for (const via of ["unica", "descendente"]) {
+        const { errores } = await e.rechazar(422, CORRIGE, { versionId: await ultima(515), ...mal, via });
+        expect(errores).toMatchObject([{ campo: "acto", mensaje: expect.stringContaining("trae una suba") }]);
+      }
+      await pideElActo(CORRIGE, { versionId: await ultima(515), ...mal, via: "unica" });
+    });
+
+    it(`REQ-RED-010: ${capa}: con un vecino que siempre dijo menos en otros km, extender uno sin subas lleva solo el motivo`, async () => {
+      await e.escribir(SEGMENTOS, alta(capa, 510, 515, { [dato]: 30 }));
+      await e.escribir(SEGMENTOS, alta(capa, 515, 520, { [dato]: 45 }));
+      await e.escribir(CORRIGE, { versionId: await ultima(515), ...mal, kmHasta: 560 });
+      expect(await valorEn(capa, 540)).toEqual({ [dato]: 45 });
+    });
+
     it(`REQ-RED-010: ${capa}: bajar la suba, extender sin acto y volver a subir pide el acto al subir`, async () => {
       await conSuba();
       await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, valor: { [dato]: 30 } });

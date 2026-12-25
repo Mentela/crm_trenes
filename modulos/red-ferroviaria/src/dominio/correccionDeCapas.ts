@@ -198,19 +198,33 @@ export type LoQueDijo = Extension & {
   hasta: FechaCivil | null;
   /** Dejó de valer porque el inicio se corrió para adelante. */
   descartada: boolean;
+  /** Lo dijo otro segmento de la misma capa y el mismo ramal. */
+  ajeno?: boolean;
 };
+
+/** Comparten km, más que un extremo, y alguna vía. */
+function seTocan(a: Extension, b: Extension): boolean {
+  const [desdeA, hastaA] = extremosEnMetros(a);
+  const [desdeB, hastaB] = extremosEnMetros(b);
+  return seCruzanLasVias(a.via, b.via) && Math.max(desdeA, desdeB) < Math.min(hastaA, hastaB);
+}
 
 /**
  * Lo que un segmento decía y se subió después, de un día a otro o corrigiendo lo mal cargado. `dicho` va en el orden en
  * que se cargó: lo que se cargó más tarde, es más y rige algún día desde que regía lo menor, lo subió. Bajar no deja nada
- * acá, porque lo menor es lo último que se cargó para esos días.
+ * acá, porque lo menor es lo último que se cargó para esos días. Lo que decía otro segmento cuenta igual en los km y la vía
+ * que este ocupó diciendo más: si no, la suba se repartía entre los dos.
  */
 const loQueSeSubio = (dicho: readonly LoQueDijo[]) =>
-  dicho.filter((h, i) => dicho.slice(i + 1).some((g) => diceMas(g, h) && h.desde < (g.hasta ?? SIN_BAJA)));
+  dicho.filter((h, i) =>
+    dicho
+      .slice(i + 1)
+      .some((g) => !g.ajeno && diceMas(g, h) && h.desde < (g.hasta ?? SIN_BAJA) && (!h.ajeno || seTocan(g, h))),
+  );
 
 /**
  * Anexo IV 5.2: el acto que autorizó una suba nombra los km y la vía de ese día. La corrección lleva a más km, o a otra
- * vía, un valor mayor que otro que el segmento ya había dicho, aunque en esos km nunca haya habido nada (T1-475).
+ * vía, un valor mayor que otro que se subió con el segmento, aunque en esos km nunca haya habido nada (T1-475).
  */
 function llevaUnaSuba(
   antes: readonly VersionDeSegmento[],
@@ -230,7 +244,7 @@ function llevaUnaSuba(
 
 /**
  * Por qué una corrección necesita el acto, además del motivo. `antes` y `piezas` son las mismas versiones, sin corregir y
- * corregidas; `desdes`, la primera que tocó cada dato, y `dicho`, todo lo que el segmento dijo alguna vez.
+ * corregidas; `desdes`, la primera que tocó cada dato, y `dicho`, todo lo que se dijo alguna vez en la capa y el ramal.
  */
 function actoNecesario(
   antes: readonly VersionDeSegmento[],
@@ -262,7 +276,7 @@ function actoNecesario(
       );
     }
     // Correr el inicio para adelante y después extender o cambiar la vía sería hacerlo desde un día sin el acto.
-    const deAntes = dicho.filter((h) => h.descartada && h.desde < p.vigenteDesde);
+    const deAntes = dicho.filter((h) => !h.ajeno && h.descartada && h.desde < p.vigenteDesde);
     return (
       (!cabeEn(p, era(i)) && deAntes.some((h) => !cabeEn(p, h))) ||
       (p.via !== era(i).via && deAntes.some((h) => p.via !== h.via))
@@ -273,7 +287,7 @@ function actoNecesario(
 }
 
 /** Lo que una versión de un segmento dijo de sus km, también si después se reemplazó, y desde qué día. */
-export type LoQueRegia = Omit<LoQueDijo, "descartada"> & {
+export type LoQueRegia = Omit<LoQueDijo, "descartada" | "ajeno"> & {
   capa: Capa;
   ramal: string;
   /** No está reemplazada: es lo que se lee hoy de esos días. */
@@ -400,8 +414,8 @@ function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCor
 
 /**
  * Qué se agrega y qué se cierra para corregir un segmento. `versiones` va de la primera a la última. `dicho` es
- * todo lo que el segmento dijo alguna vez, en el orden en que se cargó y también lo reemplazado: solo cuenta para pedir el
- * acto, y si falta es lo que dicen las versiones. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
+ * todo lo que el segmento y los demás de su capa y su ramal dijeron alguna vez, en el orden en que se cargó y también lo
+ * reemplazado: solo cuenta para pedir el acto, y si falta es lo que dicen las versiones. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
  * (422) un «cambio» el mismo día en que empieza el valor (es «mal-cargado») y (409) uno que no cambia nada o cuya versión
  * no es la que rige ese día.
  */

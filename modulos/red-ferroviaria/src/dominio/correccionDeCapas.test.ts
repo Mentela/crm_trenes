@@ -383,7 +383,7 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
     let plan: ReturnType<typeof decidir>;
     try {
       const versiones = propias.map((f) => ({ ...f, vigenteDesde: f.desde, vigenteHasta: f.hasta }));
-      const dicho = filas.filter((f) => f.segmentoId === id);
+      const dicho = filas.map((f) => ({ ...f, ajeno: f.segmentoId !== id }));
       plan = decidirCorreccionDeSegmento(versiones, pedido, donde, dicho);
     } catch (error) {
       if (error instanceof ErrorDeDominio) return null;
@@ -524,6 +524,14 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
         { ...EN_SU_VIA, ...conValor(40), versionId: "a.2", desde: MARZO },
       ],
     ],
+    [
+      "repartido en dos segmentos: el que decía menos se achicó y otro ocupó sus km",
+      [
+        { ...EN_SU_VIA, segmentoId: "b", versionId: "b.1", vale: false },
+        { ...EN_SU_VIA, segmentoId: "b", versionId: "b.2", kmHasta: 10 },
+        { ...EN_SU_VIA, ...conValor(40), kmDesde: 10 },
+      ],
+    ],
   ] as [string, Fila[]][]) {
     it(`REQ-RED-010: lo que subió con acto ${cual} no llega a otros km ni a otra vía en hasta tres correcciones sin acto`, () => {
       const seEscapa = (filas: readonly Fila[]) =>
@@ -638,6 +646,53 @@ describe("llevar una suba a más km o a otra vía", () => {
     expect(acto(dijo(70), dijo(60))).toBeNull();
     // Se bajó a 30 desde 2022 y eso se reemplazó por algo menor: tampoco subió.
     expect(acto(dijo(60, "2020-01-01", "2022-01-01"), dijo(30, "2022-01-01"), dijo(20, "2022-01-01"))).toBeNull();
+  });
+
+  describe("la suba repartida en dos segmentos", () => {
+    const EN = { kmDesde: 1, kmHasta: 2, via: "ascendente" as Via };
+    const dijo = (kmPorHora: number, mas: object = {}) => ({
+      ...EN,
+      valor: { kmPorHora },
+      desde: "2020-01-01",
+      hasta: null as string | null,
+      descartada: false,
+      ajeno: false,
+      ...mas,
+    });
+    const otro = (mas: object = {}) => dijo(30, { kmDesde: 0, ajeno: true, ...mas });
+    const conDicho = (dato: object, ...dicho: ReturnType<typeof dijo>[]) =>
+      decidirCorreccionDeSegmento(
+        [version("2", { kmPorHora: 60 }, "2020-01-01", null, EN)],
+        { ...mal, ...dato },
+        { capa: "velocidad", linea: "urquiza" },
+        dicho,
+      ).exigeActo;
+
+    it("REQ-RED-010: extender o cambiar de vía el que ocupó, con más, los km de otro pide el acto", () => {
+      for (const dato of [{ kmHasta: 200 }, { via: "unica" }, { via: "descendente" }] as const) {
+        const que = JSON.stringify(dato);
+        expect(conDicho(dato, otro(), otro({ kmHasta: 1 }), dijo(60)), que).toContain("trae una suba");
+        expect(conDicho(dato, otro({ via: "unica" }), dijo(60)), que).toContain("trae una suba");
+        // El otro regía hasta el día en que empezó este.
+        expect(conDicho(dato, otro({ desde: "2019-01-01", hasta: "2020-01-01" }), dijo(60)), que).toContain("5.2");
+      }
+      expect(conDicho({ kmHasta: 1.5 }, otro(), dijo(60))).toBeNull();
+    });
+
+    it("REQ-RED-010: si el otro no decía menos antes en esos mismos km, esa vía y esos días, no lo pide", () => {
+      for (const dato of [{ kmHasta: 200 }, { via: "unica" }] as const) {
+        const que = JSON.stringify(dato);
+        // El vecino, con el que solo comparte el extremo.
+        expect(conDicho(dato, otro({ kmHasta: 1 }), dijo(60)), que).toBeNull();
+        expect(conDicho(dato, otro({ via: "descendente" }), dijo(60)), que).toBeNull();
+        expect(conDicho(dato, otro({ valor: { kmPorHora: 60 } }), dijo(60)), que).toBeNull();
+        // Se cargó después de que este dejó de decirlo ahí: el otro bajó esos km.
+        expect(conDicho(dato, dijo(60, { kmHasta: 3 }), otro({ kmDesde: 2, kmHasta: 3 })), que).toBeNull();
+        // Empieza cuando lo que dijo este ya había terminado.
+        const despues = otro({ desde: "2022-01-01" });
+        expect(conDicho(dato, despues, dijo(60, { hasta: "2022-01-01" })), que).toBeNull();
+      }
+    });
   });
 });
 
