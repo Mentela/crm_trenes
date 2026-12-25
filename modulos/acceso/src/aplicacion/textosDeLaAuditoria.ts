@@ -4,8 +4,9 @@
 // adivina probando.
 //
 // El `antes` y el `despues` llevan los dos sus ids, así cada registro se reconstruye solo. Un valor que ya se guardó para
-// el mismo registro y el mismo dato no se guarda otra vez: se repite su id. Al cambiar un registro anterior a la tabla, lo
-// que decía se guarda en ese momento. Todo va en la transacción del caso de uso. Ninguna ruta muestra la tabla.
+// el mismo registro y el mismo dato no se guarda otra vez: se repite su id. Lo que decía un
+// registro anterior a la tabla se guarda la primera vez que se audita entero por acá; el cambio de marca de un operador no
+// pasa por acá, porque audita solo la marca y la versión. Todo va en la transacción del caso de uso. Ninguna ruta muestra la tabla.
 import { auditar } from "@crm/auditoria";
 import { nuevoId } from "@crm/nucleo";
 import type { TablasDeAcceso } from "../db/esquema.ts";

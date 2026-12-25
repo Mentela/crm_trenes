@@ -83,7 +83,7 @@ Los listados filtran en SQL por el alcance del usuario sobre `operador_empresa_i
 T1-502; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; `plan/decisiones.md`, 2026-12-25. La cadena de auditoría no se corrige ni se borra y sale entera en la exportación completa del final de la concesión, también sin los reservados. Por eso un texto que nombra a una persona, o que puede nombrarla, no se copia ahí:
 
 - Va a `acceso.textos_de_la_auditoria` (migración 0005), en la misma transacción que el cambio. En la auditoría el campo dice «[reservado]» y `textosGuardados`, dentro de `antes` y de `despues`, lleva su lugar y el id de la fila: `[{ "campo": "adendas[0].referencia", "id": "tau_…" }]`, nunca el valor ni su huella. La fila guarda el campo sin el número de la lista (`adendas[].referencia`), y si el recurso ya tiene ese campo con el mismo texto se usa su id en lugar de guardar otra.
-- Un registro cargado antes de la 0005 guarda lo que decía en su primer cambio. Lo que ya estaba en la auditoría no se toca.
+- Un registro cargado antes de la 0005 guarda lo que decía la primera vez que se audita entero. El cambio de marca de un operador no guarda nada: su auditoría lleva solo la marca y la versión, sin esos textos. Lo que ya estaba en la auditoría no se toca.
 - El caso de uso es `auditarSinTextos` (`src/aplicacion/textosDeLaAuditoria.ts`) y los campos de cada registro están en `RESERVADOS_EN_LA_AUDITORIA` (`src/dominio/textosEnLaAuditoria.ts`).
 
 | Registro | A la tabla | En claro, con la ayuda que pide no escribir datos de personas |

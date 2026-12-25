@@ -33,7 +33,7 @@ Acceso guarda en la auditoría, y en sus eventos, textos escritos a mano, como e
 ### Qué se hizo (2026-12-25)
 
 - `acceso.textos_de_la_auditoria` (migración 0005): guarda cada texto que la auditoría no copia. La base rechaza cambiar o borrar una fila; `crm_app` solo lee y agrega. La auditoría lleva «[reservado]» en el campo y, en `textosGuardados`, su lugar y el id de la fila.
-- Un único caso de uso, `auditarSinTextos`, tapa, guarda y audita en la transacción del cambio. `antes` y `despues` llevan los dos sus ids. Un registro cargado antes de la tabla guarda lo que decía en su primer cambio.
+- Un único caso de uso, `auditarSinTextos`, tapa, guarda y audita en la transacción del cambio. `antes` y `despues` llevan los dos sus ids. Un registro cargado antes de la tabla guarda lo que decía la primera vez que se audita entero; el cambio de marca de un operador audita solo la marca y la versión, así que no guarda nada.
 - La migración solo agrega la tabla y comentarios: no toca filas ni auditoría existentes. Un test la aplica sobre una base con datos en la 0004 y comprueba que nada cambió y que la cadena sigue válida.
 - Las columnas de origen de los textos que van a la tabla quedan marcadas `reservado`.
 - El evento `acceso.operador-registrado` pasa a la versión 2, sin `razonSocial` ni `inscripcion.numero`. Se buscó en todo el repo quién lo consume: ningún módulo ni app está suscripto a un evento de acceso.
@@ -90,7 +90,7 @@ Con la base real, por separado y con código de salida 0: `pnpm lint`, `pnpm -r 
 
 Los tests de la tabla y los que cargan los textos por la API se vieron fallar antes del código (41 de 43). Los dos que ya pasaban comprueban lo que no tenía que cambiar: que la migración no toca lo que había y que la API sigue mostrando los textos. Los dos del dominio se escribieron junto con el código.
 
-**Revisión:** la hizo el mismo agente que escribió el código, con la guía de los revisores de código y de seguridad, porque en esta sesión no había forma de lanzar subagentes. No encontró problemas, pero no es una revisión independiente: esa falta.
+**Revisión:** la hizo primero el mismo agente que escribió el código. Después lo leyeron dos revisores en contexto limpio, uno de código y uno de seguridad, sobre `90b76c8`. Encontraron una sola cosa, de gravedad baja y solo de texto, ya corregida: el cambio de marca de un operador no guarda los textos de un registro anterior a la tabla, porque no los audita.
 
 ## Para la revisión final
 
