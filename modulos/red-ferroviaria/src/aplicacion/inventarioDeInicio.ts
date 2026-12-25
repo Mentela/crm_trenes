@@ -33,6 +33,7 @@ import {
   type PasoANivelDeLaRed,
   type SegmentoDeCapaDeLaRed,
   type UbicacionDelElemento,
+  type VersionDeCondicionLegal,
   type VersionDeTramo,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
@@ -67,6 +68,7 @@ import {
 } from "../dominio/inventarioDeInicio.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha, versionesDelSegmento } from "./capas.ts";
+import { condicionesALaFecha } from "./condicionLegal.ts";
 import { calificacionesDeObraDeArte, obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { pasosANivelALaFecha, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
@@ -124,7 +126,7 @@ const deSegmento = (s: SegmentoDeCapaDeLaRed): ElementoDeLaRed => ({
   respaldos: s.respaldos,
 });
 
-function dePaso(p: PasoANivelDeLaRed): ElementoDeLaRed {
+function dePaso(p: PasoANivelDeLaRed, legal: VersionDeCondicionLegal | undefined): ElementoDeLaRed {
   const { pasoANivelId, linea, ramal, km, origen, atributos, ...fijos } = p;
   return {
     clave: claveDeElemento("paso-a-nivel", pasoANivelId),
@@ -141,6 +143,11 @@ function dePaso(p: PasoANivelDeLaRed): ElementoDeLaRed {
       zonaUrbana: atributos.zonaUrbana,
       senalP1: atributos.senalP1,
       senalP3: atributos.senalP3,
+      // Anexo IV 5.3, que sanciona «en los términos de la cláusula 9.6.7»: queda qué se sabía ese día. No es un atributo
+      // que se compare, y estar en el inventario no saca al paso del listado de exposición (5.3.3), que no lo lee.
+      condicionLegal: legal
+        ? { condicion: legal.condicion, antecedente: legal.antecedente }
+        : { sinDato: true, texto: "" },
       origen,
     },
   };
@@ -162,8 +169,9 @@ function deObra(o: ObraDeArteDeLaRed): ElementoDeLaRed {
 
 /**
  * La red de una línea que rige en `fecha`, elemento por elemento (de los tipos pedidos; por omisión, todos): los tramos
- * con su situación, los segmentos de las capas del inventario, los PaN con sus atributos y las OdA dentro de la
- * concesión con su calificación vigente. Ordenada por tipo, ramal, km e id: el mismo estado da el mismo contenido.
+ * con su situación, los segmentos de las capas del inventario, los PaN con sus atributos y su condición legal y las OdA
+ * dentro de la concesión con su calificación vigente. Ordenada por tipo, ramal, km e id: el mismo estado da el mismo
+ * contenido.
  */
 export async function elementosDeLaRedALaFecha(
   conexion: Conexion,
@@ -185,7 +193,10 @@ export async function elementosDeLaRedALaFecha(
     elementos.push(...segmentos.map(deSegmento));
   }
   if (tipos.has("paso-a-nivel")) {
-    elementos.push(...(await pasosANivelALaFecha(conexion, { fecha, linea })).map(dePaso));
+    const pasos = await pasosANivelALaFecha(conexion, { fecha, linea });
+    const ids = pasos.map((p) => p.pasoANivelId);
+    const condiciones = await condicionesALaFecha(conexion, ids, fecha);
+    elementos.push(...pasos.map((p) => dePaso(p, condiciones.get(p.pasoANivelId))));
   }
   if (tipos.has("obra-de-arte")) {
     // REQ-RED-007: lo que queda más allá de un límite no es de la concesión.

@@ -84,6 +84,7 @@ const actaConLoQueSeCongela = respuesta("El acta y, si está pendiente, lo que s
           kmDeCargaPorEje: { type: "number" },
           kmDeSuperestructura: { type: "number" },
           pasosANivel: entero,
+          pasosSinCondicionLegal: { ...entero, description: "Pasos que se congelarían sin condición legal" },
           obrasDeArte: entero,
         },
       },
