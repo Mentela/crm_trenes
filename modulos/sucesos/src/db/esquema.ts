@@ -792,12 +792,12 @@ export type TablasDeSucesos = {
     decidida_en: Instante;
   };
   /**
-   * Los textos que la auditoría referencia por su id sin copiarlos: el valor anterior de uno que se editó y el motivo de un
-   * acceso (0033, T1-473; Ley 25.326). Del suceso, o de una empresa y una línea. Inalterable.
+   * Los textos que la auditoría referencia por su id sin copiarlos: el valor anterior de uno que se editó, el motivo de un
+   * acceso (0033, T1-473; Ley 25.326) y el de una corrección (0035, T1-442). Del suceso, o de una empresa y una línea. Inalterable.
    */
   "sucesos.textos_de_la_auditoria": Conservacion & {
     id: string;
-    tipo: "valor_anterior" | "acceso";
+    tipo: "valor_anterior" | "acceso" | "motivo_de_correccion";
     /** El recurso del registro de auditoría que nombra la fila. */
     recurso: string;
     /** Dónde estaba el texto en ese registro: su ruta en `antes`, o el campo del pedido. */

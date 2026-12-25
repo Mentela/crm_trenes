@@ -166,12 +166,13 @@ export function filtrosDeSucesos(
       select 1 from sucesos.versiones_de_documento as fv
       where fv.id = ${sql.ref(`${alias}.version_id`)} and ${documentoVisible(sql.ref("fv.documento_id"))})`,
   };
-  // El valor anterior de un texto editado: lo del suceso, con su alcance de hoy; lo del plan, por su empresa y su línea. La
-  // autoridad y el motivo de un acceso no son del expediente: dicen quién lo pidió o lo leyó, y no salen por acá (T1-473).
+  // El valor anterior de un texto editado y el motivo de una corrección (T1-442): lo del suceso, con su alcance de hoy; lo
+  // del plan, por su empresa y su línea. La autoridad y el motivo de un acceso no son del expediente: dicen quién lo pidió o
+  // lo leyó, y no salen por acá (T1-473).
   const textosDeLaAuditoria: CondicionDeAlcance = {
     enAlias: (
       alias,
-    ) => sql<boolean>`(${sql.ref(`${alias}.tipo`)} = 'valor_anterior' and (${conRamal.enAlias(alias)} or exists (
+    ) => sql<boolean>`(${sql.ref(`${alias}.tipo`)} in ('valor_anterior', 'motivo_de_correccion') and (${conRamal.enAlias(alias)} or exists (
       select 1 from sucesos.sucesos as ts where ts.id = ${sql.ref(`${alias}.suceso_id`)} and ${raiz.enAlias("ts")})))`,
   };
   const camino = [{ tabla: "sucesos", columna: "suceso_id" }] as const;
