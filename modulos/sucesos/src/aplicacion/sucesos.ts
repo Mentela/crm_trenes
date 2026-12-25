@@ -94,7 +94,7 @@ import {
 import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Suceso";
-const recurso = (id: string) => `sucesos.suceso/${id}`;
+export const recursoDelSuceso = (id: string) => `sucesos.suceso/${id}`;
 
 /** Lo que el módulo recibe de las apps: la base, las fechas de la concesión y el puerto de la red (ADR 0009 §2). */
 export type DependenciasDeSucesos = DependenciasDelPlan & {
@@ -326,7 +326,7 @@ const conInvestigacionDe = (f: Fila & { hechos_de_investigacion: number }): Suce
   investigacion: investigacionDe(f.hechos_de_investigacion),
 });
 
-const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: string }) => ({
+export const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: string }) => ({
   tipo: TIPO,
   id: f.id,
   empresa: f.empresa_id,
@@ -482,12 +482,20 @@ const columnas = (d: DatosDeSuceso, v: Validado) => ({
  * Ubicación en la concesión a la fecha del suceso, dentro de la transacción (ADR 0009 §2; REQ-RED-001). Fuera de la
  * concesión no se rechaza: el suceso ocurrió igual y queda marcado.
  */
-async function ubicar(deps: DependenciasDeSucesos, trx: Db | Trx, d: DatosDeSuceso) {
-  const ubicacion = await deps.consultasDeRed.tramo(trx, {
+export const ubicacionEnLaRed = (
+  deps: DependenciasDeSucesos,
+  trx: Db | Trx,
+  d: Pick<DatosDeSuceso, "ramal" | "km" | "horaSuceso">,
+) =>
+  deps.consultasDeRed.tramo(trx, {
     ramal: d.ramal as string,
     km: d.km as number,
     fecha: fechaCivilAR(new Date(d.horaSuceso as string)),
   });
+
+/** Las columnas del suceso que salen de `ubicacionEnLaRed`. */
+async function ubicar(deps: DependenciasDeSucesos, trx: Db | Trx, d: DatosDeSuceso) {
+  const ubicacion = await ubicacionEnLaRed(deps, trx, d);
   return {
     km: ubicacion.km,
     fuera_de_la_concesion: !ubicacion.dentro,
@@ -662,7 +670,7 @@ export async function registrarSuceso(
     await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
-      recurso: recurso(id),
+      recurso: recursoDelSuceso(id),
       despues: auditado("suceso", suceso),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.sucesoRegistrado, datos: fotoDe(suceso) });
@@ -1033,7 +1041,7 @@ export async function editarSuceso(
     await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
-      recurso: recurso(id),
+      recurso: recursoDelSuceso(id),
       de: "suceso",
       origen: { tabla: "sucesos", id },
       dueno: { sucesoId: id },
@@ -1088,7 +1096,7 @@ export async function informarSuceso(
     await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
-      recurso: recurso(id),
+      recurso: recursoDelSuceso(id),
       de: "suceso",
       origen: { tabla: "sucesos", id },
       dueno: { sucesoId: id },

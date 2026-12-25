@@ -56,6 +56,9 @@ describe("montaje del módulo", () => {
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
+      // T1-442: la vista previa de la revisión es para quien puede corregir.
+      `GET /sucesos/revision-de-ubicaciones ${permiso("escribir", suceso)}`,
+      `POST /sucesos/revision-de-ubicaciones ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/inicio-de-trabajos ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/normalizacion ${permiso("escribir", normalizacion)}`,
       `GET /sucesos/:id/normalizacion ${permiso("leer", normalizacion)}`,
