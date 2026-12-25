@@ -1,6 +1,7 @@
 // Un texto que PostgreSQL no admite (REQ-ACC-001): toda ruta que recibe texto responde 422 con el campo, sin repetir lo
 // recibido y sin escribir nada. Se atiende como crm_app; las tablas, la auditoría y el outbox (que crm_app no lee) se
 // miran con la dueña. Los recursos están en el estado que cada ruta pide, así que con un texto común la ruta escribiría.
+// El control es de la API, no del módulo: acá lo monta el entorno de los tests con la regla de `@crm/nucleo` (T1-521).
 import { sql } from "@crm/db";
 import { ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
