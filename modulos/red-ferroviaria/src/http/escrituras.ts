@@ -310,7 +310,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013)",
     description:
       "Cada dato se completa una sola vez; el que ya tiene valor responde 422 y se cambia con " +
-      `\`datos-de-pasos-a-nivel\`. ${CORRECCION}`,
+      "`datos-de-pasos-a-nivel`. Una denominación que lo deja en el mismo ramal y km que otro del mismo nombre, aunque sea " +
+      `algunos días, responde 409 y dice con cuál y desde qué día. ${CORRECCION}`,
     body: esquemas.completadoDePaso,
     respuesta: esquemas.datosCompletados,
     ejecutar: completarDatosDePaso,
@@ -322,7 +323,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "También lo que se completó a mano. Con `mal-cargado` el valor nuevo vale desde el principio del equivocado; con " +
       "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). El tipo decide si el paso se " +
       "expone a la multa del anexo IV 5.3.3. Un km del otro lado de un límite responde 422 `cambio-de-extension`. " +
-      CORRECCION,
+      "Si cualquiera de los días que se corrigen queda con el ramal, el km y la denominación de otro, responde 409 y dice " +
+      `con cuál y desde qué día. ${CORRECCION}`,
     body: esquemas.correccionDeDatosDePaso,
     respuesta: esquemas.datosDePasoCorregidos,
     ejecutar: corregirDatosDePaso,

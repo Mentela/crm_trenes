@@ -26,20 +26,6 @@ export type { ConcesionDeLosAvisos } from "./aplicacion/avisosDeLinea.ts";
 export const suscriptores: readonly Suscriptor[] = [];
 
 /**
- * La tarea de avisos (REQ-STC-002): corre todos los días, con el reloj de @crm/plazos; cada aviso se emite una sola vez
- * aunque la tarea corra de nuevo.
- */
-const tareaDeAvisos = (
-  avisar: (db: Kysely<TablasDeStc>, ahora: Date) => Promise<void>,
-  reloj: Reloj = relojDelSistema,
-): TareaDeStc => ({
-  nombre: "stc.avisos-de-licencia",
-  cron: "17 6 * * *",
-  zonaHoraria: "America/Argentina/Buenos_Aires",
-  manejar: ({ db }) => avisar(db as unknown as Kysely<TablasDeStc>, reloj.ahora()),
-});
-
-/**
  * Los datos de la concesión que usan los avisos, y los que cambian los tests, con la misma forma que en tráfico. El
  * `calendario` son los días hábiles en los que se avisa cada día; por omisión, los administrativos (`@crm/plazos`).
  */
@@ -47,25 +33,27 @@ export type ConfiguracionDeTareas = ConcesionDeLosAvisos & { reloj?: Reloj; cale
 
 /**
  * Las tareas del módulo con los datos de la concesión: avisa la licencia que vence en 90 y en 30 días, la vencida y la
- * línea de la concesión sin un sistema que pueda operar (antes y después de la TdP). Una TdP que no es una fecha
- * `AAAA-MM-DD` falla acá, al armar el worker, y no cada madrugada.
+ * línea de la concesión sin un sistema que pueda operar (antes y después de la TdP). Corre todos los días, con el reloj
+ * de @crm/plazos (REQ-STC-002); cada aviso se emite una sola vez aunque la tarea corra de nuevo. Una TdP que no es una
+ * fecha `AAAA-MM-DD` falla acá, al armar el worker, y no cada madrugada.
  */
-export function crearTareasDeStc({ reloj, calendario, ...concesion }: ConfiguracionDeTareas): readonly TareaDeStc[] {
+export function crearTareasDeStc({
+  reloj = relojDelSistema,
+  calendario,
+  ...concesion
+}: ConfiguracionDeTareas): readonly TareaDeStc[] {
   validarFecha(concesion.tomaDePosesion, "tomaDePosesion");
   return [
-    tareaDeAvisos(async (db, ahora) => {
-      await avisarVencimientosDeLicencias(db, ahora);
-      await avisarLineasQueNoPuedenOperar(db, concesion, ahora, calendario);
-    }, reloj),
+    {
+      nombre: "stc.avisos-de-licencia",
+      cron: "17 6 * * *",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+      async manejar({ db }) {
+        const dbDeStc = db as unknown as Kysely<TablasDeStc>;
+        const ahora = reloj.ahora();
+        await avisarVencimientosDeLicencias(dbDeStc, ahora);
+        await avisarLineasQueNoPuedenOperar(dbDeStc, concesion, ahora, calendario);
+      },
+    },
   ];
 }
-
-/**
- * La tarea sin los datos de la concesión: solo avisa a 90 y 30 días del vencimiento. Se conserva hasta que `apps/worker`
- * use `crearTareasDeStc` (T1-389): se registra una de las dos listas, nunca las dos.
- */
-export const tareas: readonly TareaDeStc[] = [
-  tareaDeAvisos(async (db, ahora) => {
-    await avisarVencimientosDeLicencias(db, ahora);
-  }),
-];

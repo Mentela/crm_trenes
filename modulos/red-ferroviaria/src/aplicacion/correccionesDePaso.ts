@@ -21,7 +21,7 @@ import {
   seSuperponen,
   validarPedidoDeCorreccion,
 } from "../dominio/datosDePaso.ts";
-import { claveDePaso, pasoANivelInvalido } from "../dominio/pasosANivel.ts";
+import { pasoANivelInvalido } from "../dominio/pasosANivel.ts";
 import { type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { versionesDeAutoridadVial } from "./autoridadVial.ts";
 import { insertarCambio } from "./capas.ts";
@@ -30,7 +30,8 @@ import { aplicarCondicionLegal, pasoParaCambiar, recursoDePaso } from "./condici
 import { corregir, hoyEnArgentina, type TrxDeCorreccion, ubicarPaso } from "./correcciones.ts";
 import { limitesDelRamal } from "./cruces.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
-import { datosDelPasoEnElTiempo, pasosANivelALaFecha } from "./pasosANivel.ts";
+import { datosDelPasoEnElTiempo } from "./pasosANivel.ts";
+import { rechazarPasoRepetido } from "./repetidos.ts";
 
 export type EntradaDeDatosDePaso = PedidoDeCorreccion & { pasoANivelId: string; motivo: string };
 
@@ -42,24 +43,12 @@ async function rechazarPeatonalConAutoridadVial(trx: TrxDeCorreccion, id: string
   throw pasoANivelInvalido([{ campo: "tipo", mensaje }]);
 }
 
-/** Ramal, km y denominación identifican a un paso (REQ-RED-004): la corrección no lo deja igual a otro (409). */
-async function rechazarSiQuedaRepetido(trx: TrxDeCorreccion, id: string, ramal: string, fechas: Set<FechaCivil>) {
-  for (const fecha of fechas) {
-    const pasos = await pasosANivelALaFecha(trx, { fecha, ramal });
-    const corregido = pasos.find((p) => p.pasoANivelId === id);
-    if (!corregido) continue;
-    const clave = claveDePaso(corregido);
-    const otro = pasos.find((p) => p !== corregido && claveDePaso(p) === clave);
-    if (otro) throw conflicto(`El ${fecha} el paso a nivel ${otro.pasoANivelId} ya está en ese km con ese nombre`);
-  }
-}
-
 /**
  * Corrige el km, la denominación, la provincia, el tipo o el carácter de un PaN, del anexo o completados a mano. Agrega
  * una corrección por dato (y una más por cada inicio que dejó un cambio deshecho) y no toca lo cargado, así reimportar
  * el listado reconoce la misma fila (REQ-RED-004). Rechaza lo que dice `decidirCorreccion`, un km al otro lado de un
  * límite de la concesión (`cambio-de-extension`, 422), el tipo «peatonal» con autoridad vial (422), un PaN dado de baja
- * (422) y el que queda igual a otro (409).
+ * (422) y el que queda igual a otro algún día de los que se corrigen (409).
  */
 export const corregirDatosDePaso = (
   deps: DependenciasDeEscritura,
@@ -105,10 +94,7 @@ export const corregirDatosDePaso = (
         }
       }
       const queIdentifican = corregidos.filter((c) => c.campo === "km" || c.campo === "denominacion");
-      if (queIdentifican.length > 0) {
-        const fechas = new Set([...queIdentifican.map((c) => c.vigenteDesde), hoy]);
-        await rechazarSiQuedaRepetido(trx, pasoANivelId, ramal, fechas);
-      }
+      if (queIdentifican.length > 0) await rechazarPasoRepetido(trx, { pasoANivelId, ramal }, queIdentifican);
 
       const datos: DatosDePasoANivelCorregidos = {
         pasoANivelId,

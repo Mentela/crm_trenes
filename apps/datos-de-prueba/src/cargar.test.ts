@@ -219,6 +219,11 @@ describe("carga", () => {
       "línea de base presentada": 1,
     });
     expect(Ambiente?.pendientes).toEqual([expect.stringMatching(/pasivo preexistente.*toma de posesión/)]);
+    const { pendientes: delSeguimiento } = primera.modulos["Seguimiento de sucesos"] ?? {};
+    expect(delSeguimiento).toEqual([expect.stringMatching(/partes diarios.*toma de posesión/)]);
+    const { pendientes: deLaGestion } = primera.modulos["Gestión ambiental"] ?? {};
+    expect(deLaGestion).toEqual([expect.stringMatching(/remediaciones.*toma de posesión/)]);
+    expect(primera.modulos["Plan de respuesta"]?.pendientes).toEqual([]);
     expect(Acceso?.cuenta).toEqual({
       "convenio firmado": 1,
       "operador confirmado": 3,
@@ -442,8 +447,9 @@ describe("carga", () => {
   });
 
   describe("nadie es real (Ley 25.326, arts. 2 y 4)", () => {
-    // El pasivo que se detecta después de la toma de posesión no se carga: acá todavía no pasó (cargarConRed.test.ts).
-    const campos = Object.keys(REGLAS).filter((c) => !c.startsWith("/ambiente/pasivos-detectados"));
+    // Lo que solo existe después de la toma de posesión no se carga, porque acá todavía no pasó (cargarConRed.test.ts).
+    const DESPUES_DE_LA_TOMA = /^\/(ambiente\/(pasivos-detectados|remediaciones)|sucesos\/documentos-a-la-cnrt)/;
+    const campos = Object.keys(REGLAS).filter((c) => !DESPUES_DE_LA_TOMA.test(c));
 
     const textos = () => textosPorCampo(enviados);
 
