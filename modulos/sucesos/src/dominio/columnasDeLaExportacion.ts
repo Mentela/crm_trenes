@@ -73,6 +73,8 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   // La denominación es la de la dependencia («Comisaría 3ra»); el teléfono y el canal alternativo se reservan.
   contactos_de_emergencia: ["tipo", "denominacion", "provincia", "departamento", "municipio"],
   coordinaciones_del_pre: ["operador"],
+  // Ids de los tramos de la red, antes y después de corregir la ubicación (T1-442).
+  correcciones_de_ubicacion: ["tramo_anterior", "tramo_nuevo"],
   costos_del_dano: ["area", "rubro", "unidad"],
   cumplimientos_de_reloj: ["motivo", "comunicacion_tipo"],
   // La huella es la de los costos firmados, que salen enteros, no la de la descripción.

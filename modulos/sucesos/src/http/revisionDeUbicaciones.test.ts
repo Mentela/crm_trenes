@@ -101,6 +101,7 @@ async function foto() {
       (select jsonb_agg(to_jsonb(c) order by c.id) from sucesos.comunicaciones_del_suceso c) as comunicaciones,
       (select jsonb_agg(to_jsonb(d) order by d.id) from sucesos.documentos_a_la_cnrt d) as documentos,
       (select count(*)::int from sucesos.textos_de_la_auditoria) as textos,
+      (select count(*)::int from sucesos.correcciones_de_ubicacion) as correcciones,
       (select count(*)::int from auditoria.registro) as auditados,
       (select count(*)::int from eventos.outbox) as eventos`.execute(entorno.db);
   return rows[0] as Record<string, unknown>;
@@ -194,6 +195,20 @@ async function presentarYComunicar(id: string) {
     entorno.db,
   );
 }
+
+type FilaExportada = Record<string, string | null>;
+/** Las filas de una tabla de una exportación en JSON. */
+const filasDe = (paquete: { archivos: { archivo: string; contenido: string }[] }, tabla: string): FilaExportada[] =>
+  JSON.parse(paquete.archivos.find((a) => a.archivo === `${tabla}.json`)?.contenido ?? "null");
+const expediente = (id: string, usuario: Usuario, incluirReservados = false) =>
+  ok(
+    entorno.pedir(usuario, "POST", `/sucesos/${id}/exportacion`, {
+      autoridad: "Junta de Seguridad en el Transporte",
+      motivo: "Nota 442",
+      formato: "json",
+      incluirReservados,
+    }),
+  );
 
 const cerrar = (id: string) =>
   sql`update sucesos.sucesos set estado = 'cerrado', cerrado_en = now(), cerrado_por = 'usuario:so' where id = ${id}`.execute(
@@ -477,6 +492,42 @@ it("REQ-RED-001: en un mismo pedido no pregunta dos veces por el mismo ramal, km
   expect(preguntas()).toEqual(distintas);
 });
 
+describe("la fila entera del suceso", () => {
+  const filaDe = async (id: string) =>
+    (await sql<Record<string, unknown>>`select * from sucesos.sucesos where id = ${id}`.execute(entorno.db)).rows[0];
+
+  it("REQ-RED-001: la vista previa la deja idéntica", async () => {
+    const { id } = await alta();
+    tramos.push(C3);
+    const antes = await filaDe(id);
+    expect((await ok(revisar())).sucesos).toHaveLength(1);
+    expect(await filaDe(id)).toEqual(antes);
+  });
+
+  it("REQ-RED-001: la confirmación cambia solo la marca, el tramo, la versión y la hora de actualización: el ramal, el km y todo lo demás quedan idénticos", async () => {
+    const { id } = await alta({ clima: "Lluvia", tren: "Tren 101", otrosDatos: "Cerco roto" });
+    tramos.push(C3);
+    const antes = await filaDe(id);
+    expect(antes).toMatchObject({
+      ramal: "c3",
+      km: "210.500",
+      fuera_de_la_concesion: true,
+      tramo_id: null,
+      version: 1,
+    });
+    await ok(confirmar([visto({ id, version: 1 })]));
+    const despues = await filaDe(id);
+    expect(despues).toEqual({
+      ...antes,
+      fuera_de_la_concesion: false,
+      tramo_id: C3.tramoId,
+      version: 2,
+      actualizado_en: expect.any(Date),
+    });
+    expect(Number(despues?.actualizado_en)).toBeGreaterThan(Number(antes?.actualizado_en));
+  });
+});
+
 describe("la confirmación", () => {
   it("REQ-RED-001: corrige los que se vieron; quedan el valor anterior, el nuevo, quién y cuándo, y el motivo solo en su tabla", async () => {
     const [uno, otro] = [await alta(), await alta({ km: 20 })];
@@ -638,14 +689,19 @@ describe("la confirmación", () => {
     }
   });
 
-  it("REQ-RED-001: la corrección, el motivo, la auditoría y el evento van en una sola transacción", async () => {
+  it("REQ-RED-001: la corrección, su fila en `correcciones_de_ubicacion`, el motivo, la auditoría y el evento van en una sola transacción: si uno falla no queda ninguno", async () => {
     const sucesos = [await alta(), await alta({ km: 20 })];
     tramos.push(C3);
     const antes = await foto();
     await sql`create function sucesos.falla_t442() returns trigger language plpgsql as
       $$ begin raise exception 'falla a propósito'; end $$`.execute(entorno.db);
     try {
-      for (const tabla of ["eventos.outbox", "auditoria.registro", "sucesos.textos_de_la_auditoria"]) {
+      for (const tabla of [
+        "eventos.outbox",
+        "auditoria.registro",
+        "sucesos.textos_de_la_auditoria",
+        "sucesos.correcciones_de_ubicacion",
+      ]) {
         await sql`create trigger falla_t442 before insert on ${sql.table(tabla)}
           for each row execute function sucesos.falla_t442()`.execute(entorno.db);
         const r = await confirmar(sucesos.map((s) => visto(s)));
@@ -658,6 +714,7 @@ describe("la confirmación", () => {
       await sql`drop function sucesos.falla_t442() cascade`.execute(entorno.db);
     }
     await ok(confirmar(sucesos.map((s) => visto(s))));
+    expect((await foto()).correcciones).toBe((antes.correcciones as number) + 2);
   });
 
   it("REQ-RED-001: sin motivo, sin sucesos, con uno repetido o con más de 50 no corrige nada", async () => {
@@ -676,29 +733,72 @@ describe("la confirmación", () => {
     expect(await foto()).toEqual(antes);
   });
 
-  it("REQ-SUC-017: el motivo sale en el expediente con los datos reservados, y sin ellos no", async () => {
+  it("REQ-SUC-017: el expediente de un suceso corregido dice el valor anterior, el nuevo y la fecha también sin los datos reservados, y esa fila no dice quién ni por qué; el motivo sale solo con ellos", async () => {
     A = concesionarioDe(CONCESIONARIA);
     const reservados: Usuario = { ...A, id: `${A.id}-res`, roles: ["concesionario", "datos_reservados"] };
     const suceso = await alta();
     tramos.push(C3);
+    // El que se entregó antes de corregir no lleva ninguna corrección.
+    expect(filasDe(await expediente(suceso.id, A), "correcciones_de_ubicacion")).toEqual([]);
     await ok(confirmar([visto(suceso)]));
-    for (const incluirReservados of [true, false]) {
-      const { archivos } = await ok(
-        entorno.pedir(reservados, "POST", `/sucesos/${suceso.id}/exportacion`, {
-          autoridad: "Junta de Seguridad en el Transporte",
-          motivo: "Nota 442",
-          formato: "json",
-          incluirReservados,
-        }),
-      );
-      const contenido = archivos.find(
-        (a: { archivo: string }) => a.archivo === "textos_de_la_auditoria.json",
-      )?.contenido;
-      const [fila, ...resto] = JSON.parse(contenido ?? "[]");
+    const { rows } = await sql<{ en: Date }>`
+      select actualizado_en as en from sucesos.sucesos where id = ${suceso.id}`.execute(entorno.db);
+    for (const [usuario, incluirReservados] of [
+      [A, false],
+      [reservados, false],
+      [reservados, true],
+    ] as const) {
+      const paquete = await expediente(suceso.id, usuario, incluirReservados);
+      const correcciones = filasDe(paquete, "correcciones_de_ubicacion");
+      // Todas las columnas: ni quién corrigió ni el motivo.
+      expect(correcciones).toEqual([
+        {
+          id: expect.stringMatching(/^cdu_/),
+          suceso_id: suceso.id,
+          version: "2",
+          fuera_de_la_concesion_anterior: "true",
+          fuera_de_la_concesion_nueva: "false",
+          tramo_anterior: null,
+          tramo_nuevo: C3.tramoId,
+          corregido_en: expect.any(String),
+          conservar_hasta: suceso.conservarHasta,
+        },
+      ]);
+      expect(new Date(correcciones[0]?.corregido_en ?? "")).toEqual(rows[0]?.en);
+      const [fila, ...resto] = filasDe(paquete, "textos_de_la_auditoria");
       expect(resto).toEqual([]);
       expect(fila).toMatchObject({ tipo: "motivo_de_correccion", campo: "motivo", suceso_id: suceso.id });
-      expect(fila.texto).toBe(incluirReservados ? MOTIVO : undefined);
+      expect(fila?.texto).toBe(incluirReservados ? MOTIVO : undefined);
+      expect(JSON.stringify(paquete).includes("Hermenegilda")).toBe(incluirReservados);
     }
+  });
+
+  it("REQ-SUC-016: la corrección sale en la exportación general con el alcance del suceso, y otra empresa no la recibe por ninguna de las dos", async () => {
+    A = concesionarioDe(CONCESIONARIA);
+    const suceso = await alta();
+    const ajeno = concesionarioDe(`${A.empresa}-ajena`);
+    const delAjeno = await alta({}, ajeno);
+    tramos.push(C3);
+    await ok(confirmar([visto(suceso)]));
+    await ok(confirmar([visto(delAjeno)], ajeno));
+    const general = async (usuario: Usuario) =>
+      filasDe(
+        await ok(entorno.pedir(usuario, "GET", "/sucesos/exportacion?formato=json")),
+        "correcciones_de_ubicacion",
+      ).map((c) => c.suceso_id);
+    expect(await general(A)).toContain(suceso.id);
+    expect(await general(A)).not.toContain(delAjeno.id);
+    expect(await general(ajeno)).toEqual([delAjeno.id]);
+    // Por el ramal, como las demás tablas del suceso.
+    expect(await general(como(A, { ramales: ["c14"] }, "u-revision-c14"))).toEqual([]);
+
+    const correcciones = filasDe(await expediente(delAjeno.id, ajeno), "correcciones_de_ubicacion");
+    expect(correcciones.map((c) => c.suceso_id)).toEqual([delAjeno.id]);
+    const r = await entorno.pedir(ajeno, "POST", `/sucesos/${suceso.id}/exportacion`, {
+      autoridad: "Junta de Seguridad en el Transporte",
+      motivo: "Nota 442",
+    });
+    expect(r.statusCode, r.body).toBe(404);
   });
 });
 
@@ -767,4 +867,8 @@ it("REQ-RED-001: el OpenAPI publica las dos operaciones con sus errores", () => 
   const publicado = JSON.stringify(ruta?.get?.responses);
   expect(publicado).toContain("no se sabe si se entregó");
   expect(publicado).toContain("esta vista no lo consulta");
+  expect(publicado).toContain("anteriores a la migración 0033");
+  // Lo cerrado no cambia por decisión nuestra: el técnico 8.3 no lo dice.
+  expect(publicado).not.toContain("8.3");
+  expect(ruta?.post?.description).toContain("`correcciones_de_ubicacion`");
 });

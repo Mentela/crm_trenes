@@ -71,7 +71,8 @@ export const paginaDeLaRevision = {
             type: ["string", "null"],
             enum: [...IMPEDIMENTOS_DE_LA_CORRECCION, null],
             description:
-              "Por qué no se puede confirmar: `cerrado` (técnico 8.3) o `ramal_de_otra_linea` (se corrige editando el suceso)",
+              "Por qué no se puede confirmar: `cerrado` (lo cerrado no cambia, por decisión del sistema) o " +
+              "`ramal_de_otra_linea` (se corrige editando el suceso)",
           },
           figuraEn: {
             type: "array",
@@ -88,7 +89,8 @@ export const paginaDeLaRevision = {
                   description:
                     "`pedido_de_autoridad`: el expediente que pidió una autoridad, que lleva el dato que se corrige. Cuenta " +
                     "los pedidos registrados, no las entregas: con una evidencia que no coincidía con su huella no se " +
-                    "entregó nada y el pedido quedó igual",
+                    "entregó nada y el pedido quedó igual. No cuenta los anteriores a la migración 0033 (T1-473): quedaron " +
+                    "solo en la auditoría, así que puede haber más",
                 },
                 cantidad: { type: "integer" },
                 enviados: {

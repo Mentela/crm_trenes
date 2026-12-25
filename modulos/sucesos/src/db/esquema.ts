@@ -811,4 +811,17 @@ export type TablasDeSucesos = {
     registrado_por: string;
     registrado_en: Generated<Date>;
   };
+  /**
+   * Qué cambió cada corrección de la ubicación de un suceso (0035, T1-442): sale en el expediente también sin los reservados.
+   * El motivo está en `textos_de_la_auditoria` y quién corrigió, en la auditoría. Inalterable; la aplicación solo agrega.
+   */
+  "sucesos.correcciones_de_ubicacion": DelSuceso & {
+    /** La versión con la que quedó el suceso. */
+    version: number;
+    fuera_de_la_concesion_anterior: boolean;
+    fuera_de_la_concesion_nueva: boolean;
+    tramo_anterior: Opcional<string>;
+    tramo_nuevo: Opcional<string>;
+    corregido_en: Generated<Date>;
+  };
 };

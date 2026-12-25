@@ -14,7 +14,9 @@ export const IMPEDIMENTOS_DE_LA_CORRECCION = ["cerrado", "ramal_de_otra_linea"] 
 export type ImpedimentoDeLaCorreccion = (typeof IMPEDIMENTOS_DE_LA_CORRECCION)[number];
 
 /**
- * Técnico 8.3: un suceso cerrado no cambia más. Los demás estados sí: «informado» dice que están los once datos del aviso
+ * Un suceso cerrado no cambia más: es una decisión nuestra, ningún artículo lo pide, y la vista previa lo muestra con su
+ * impedimento. La sesión de revisión la aceptó en la PR #510, igual que corregir los ya informados. Los demás estados se
+ * corrigen: «informado» dice que están los once datos del aviso
  * (SO-PE-001 V.1.1.1), y si el lugar cae en la concesión no es uno de ellos. Un ramal concesionado de otra línea es un error
  * de carga del suceso (como en los bienes afectados, REQ-SUC-027): se corrige editando la línea o el ramal, no acá.
  */

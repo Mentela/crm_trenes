@@ -50,8 +50,10 @@ export function rutasDeRevisionDeUbicaciones(app: FastifyInstance, dependencias:
         summary: "Corrige los sucesos que se vieron en la vista previa, con un motivo (REQ-RED-001)",
         description:
           "Cada suceso va con la versión y el tramo que mostró la vista previa. Se corrigen todos o ninguno: si uno " +
-          "cambió, 409. Repetir el pedido es 409 y no cambia nada. No recalcula plazos ni toca lo ya presentado. Publica " +
-          "`sucesos.suceso-actualizado` por cada uno.",
+          "cambió, 409. Repetir el pedido es 409 y no cambia nada. No cambia ningún otro dato del suceso, no recalcula " +
+          "plazos ni toca lo ya presentado. Cada corrección queda en `correcciones_de_ubicacion` con la marca y el tramo " +
+          "anteriores, los nuevos, la versión y la hora: sale en el expediente también sin los datos reservados, y el " +
+          "motivo, solo con ellos. Publica `sucesos.suceso-actualizado` por cada uno.",
         tags: TAGS,
         body: correccionDeUbicaciones,
         response: { 200: ubicacionesCorregidas, ...erroresDeLaCorreccion },

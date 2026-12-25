@@ -72,6 +72,9 @@ const HIJAS_DEL_SUCESO = [
   "comunicaciones_del_suceso",
   // Las evidencias que prueban cada envío y el historial de cumplimientos del reloj (0028, T1-172): ids y horas.
   "constancias_de_comunicacion",
+  // Qué cambió cada corrección de la ubicación (0035, T1-442): sale también sin los reservados, para que un expediente entregado
+  // después de corregir diga por qué no coincide con uno anterior. Sin el motivo ni quién.
+  "correcciones_de_ubicacion",
   "cumplimientos_de_reloj",
   "costos_del_dano",
   "danos_de_terceros",

@@ -8,12 +8,14 @@
 // - La corrección cambia la marca y el tramo, nada más. Los relojes, las órdenes de paso, los avisos y los textos de las
 //   comunicaciones no dependen de la marca y no se recalculan. Lo presentado queda como se presentó, y la vista previa dice
 //   en qué figura cada suceso, de lo que el usuario ve en el resto del módulo.
+// - Cada corrección deja una fila en `correcciones_de_ubicacion`, que sale en el expediente también sin los reservados: el que
+//   se entrega después dice qué cambió y cuándo respecto de uno entregado antes (contrato 7.6.4.2).
 //
 // Autorización (contrato 7.2.10.2): permiso de escritura y alcance sobre toda la línea, además del suceso.
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import type { TramoDeLaUbicacion } from "@crm/red-ferroviaria/contratos";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
@@ -116,7 +118,8 @@ type SinFigurar = Omit<SucesoPorRevisar, "figuraEn" | "noSeMuestran">;
 
 /**
  * Suma a cada suceso en qué figura, solo tipos y cantidades: ni a quién se envió, ni qué decía, ni quién lo pidió (Ley
- * 25.326). Lo que el usuario no ve no se consulta: va en `noSeMuestran`, con el mismo valor haya o no documentos.
+ * 25.326). Lo que el usuario no ve no se consulta: va en `noSeMuestran`, con el mismo valor haya o no documentos. Los pedidos
+ * de una autoridad anteriores a la migración 0033 (T1-473) no se cuentan: quedaron solo en la auditoría, de otro esquema.
  */
 async function conLoQueLosLleva(
   trx: Trx,
@@ -239,8 +242,8 @@ function porQueNo(suceso: Suceso, visto: SucesoVisto, tramo: TramoDeLaUbicacion 
 
 /**
  * La confirmación: corrige los sucesos que la persona vio. Si uno cambió desde la vista previa (el suceso o la red), 409 con
- * el lugar de cada uno, y no se corrige ninguno. De cada uno, en una transacción: la marca y el tramo nuevos, el motivo en
- * su tabla, la auditoría con el valor anterior, el nuevo, quién y cuándo, y `sucesos.suceso-actualizado`.
+ * el lugar de cada uno, y no se corrige ninguno. De cada uno, en una transacción: la marca y el tramo nuevos, su fila en
+ * `correcciones_de_ubicacion`, el motivo en su tabla, la auditoría con el valor anterior, el nuevo, quién y cuándo, y `sucesos.suceso-actualizado`.
  */
 export async function corregirUbicaciones(
   deps: DependenciasDeSucesos,
@@ -291,10 +294,28 @@ export async function corregirUbicaciones(
         .where("id", "=", id)
         .execute();
     }
+    const corregidas = (await consultaDeSucesos(trx).where("s.id", "in", ids).orderBy("s.id").execute()).map(sucesoDe);
+    await trx
+      .insertInto("sucesos.correcciones_de_ubicacion")
+      .values(
+        corregidas.map((suceso) => {
+          const anterior = sucesos.get(suceso.id) as Suceso;
+          return {
+            id: nuevoId("cdu"),
+            suceso_id: suceso.id,
+            version: suceso.version,
+            fuera_de_la_concesion_anterior: anterior.fueraDeLaConcesion,
+            fuera_de_la_concesion_nueva: suceso.fueraDeLaConcesion,
+            tramo_anterior: anterior.tramoId,
+            tramo_nuevo: suceso.tramoId,
+            conservar_hasta: suceso.conservarHasta,
+          };
+        }),
+      )
+      .execute();
     // La auditoría va al final: toma la cabeza de la cadena y frena a las demás escrituras.
-    const corregidas = await consultaDeSucesos(trx).where("s.id", "in", ids).orderBy("s.id").execute();
     const corregidos: UbicacionCorregida[] = [];
-    for (const suceso of corregidas.map(sucesoDe)) {
+    for (const suceso of corregidas) {
       const { id, numero, version } = suceso;
       const anterior = sucesos.get(id) as Suceso;
       await auditarCambio(trx, {
