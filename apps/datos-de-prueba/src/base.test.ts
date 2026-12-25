@@ -3,7 +3,7 @@
 import path from "node:path";
 import { descubrirFuentes, migracionesPendientes, migrarMonorepo } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { admitirBase } from "./base.ts";
 import { type Desvio, levantarDesvio } from "./desvio.test-utils.ts";
 import { NegativaDeCarga } from "./entorno.ts";
@@ -417,5 +417,148 @@ describe("cada conexión nueva, después de admitir", () => {
     } finally {
       await admitida.soltar();
     }
+  });
+});
+
+describe("los candados de la carga (T1-464)", () => {
+  /** Los tomados en esta base, vistos desde la conexión que se le pasa. */
+  const candados = async (conexion: Pick<typeof base.pool, "query"> = base.pool) =>
+    (
+      await conexion.query<{ candado: string }>(
+        `select concat_ws(':', classid, objid, objsubid) as candado from pg_locks
+          where locktype = 'advisory' and granted
+            and database = (select oid from pg_database where datname = current_database())`,
+      )
+    ).rows.map((f) => f.candado);
+
+  /** Las conexiones de las cargas que siguen abiertas. */
+  const abiertas = async () =>
+    (
+      await base.pool.query(
+        `select from pg_stat_activity
+          where datname = current_database() and usename in ('crm_migrador', 'crm_app')`,
+      )
+    ).rowCount;
+
+  const cortarLaCarga = () =>
+    base.pool.query(
+      `select pg_terminate_backend(pid) from pg_stat_activity
+        where datname = current_database() and usename in ('crm_migrador', 'crm_app')`,
+    );
+
+  /** PostgreSQL tarda en terminar una sesión cortada, más con la máquina cargada: el tope de Vitest, 1 s, no alcanza. */
+  const HASTA_QUE_LA_BASE_CIERRE = { timeout: 15_000 };
+
+  const espiarAvisos = () => vi.spyOn(console, "warn").mockImplementation(() => {});
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Repite `carga` y dice cuántas veces otra conexión, ya abierta, no pudo tomar los dos apenas terminó. Se repite
+   * porque, si la carga no espera a la base, a veces quedan tomados y a veces no.
+   */
+  async function vecesTomados(carga: (losDos: () => Promise<void>) => Promise<void>) {
+    const otra = await base.pool.connect();
+    const tomar = (claves: string[]) =>
+      otra.query<{ libres: boolean }>({
+        name: "tomar",
+        text: `select pg_try_advisory_lock(hashtext('crm.datos_de_prueba'))
+                  and pg_try_advisory_lock($1::int, $2::int) as libres`,
+        values: claves,
+      });
+    try {
+      await tomar(["0", "0"]);
+      let tomados = 0;
+      for (let vez = 0; vez < 30; vez += 1) {
+        await otra.query("select pg_advisory_unlock_all()");
+        let claves: string[] = [];
+        await carga(async () => {
+          const vistos = await candados(otra);
+          expect(vistos).toHaveLength(2);
+          // El de números al azar: PostgreSQL marca con 2 los que llevan dos claves.
+          claves =
+            vistos
+              .find((c) => c.endsWith(":2"))
+              ?.split(":")
+              .slice(0, 2) ?? [];
+        });
+        const { rows } = await tomar(claves);
+        if (!rows[0]?.libres) tomados += 1;
+      }
+      return tomados;
+    } finally {
+      otra.release(true);
+    }
+  }
+
+  it("apenas termina soltar(), otra conexión ya abierta puede tomar los dos", async () => {
+    const avisar = espiarAvisos();
+    const tomados = await vecesTomados(async (verLosDos) => {
+      const admitida = await admitir();
+      await verLosDos();
+      await admitida.soltar();
+    });
+    expect(tomados).toBe(0);
+    expect(avisar).not.toHaveBeenCalled();
+  });
+
+  it("también cuando la carga falla a mitad de camino", async () => {
+    const tomados = await vecesTomados(async (verLosDos) => {
+      const falla = admitir(PEDIDO, {}, async () => {
+        await verLosDos();
+        throw new Error("almacén caído");
+      });
+      await expect(falla).rejects.toThrow("almacén caído");
+    });
+    expect(tomados).toBe(0);
+  });
+
+  it("los suelta recién cuando se cerraron las conexiones de la carga: hasta ahí, otra carga se niega", async () => {
+    const primera = await admitir();
+    const enUso = await primera.poolApp.connect();
+    const soltando = primera.soltar();
+    try {
+      expect(await negativa()).toContain("otra carga");
+      expect(await candados()).toHaveLength(2);
+    } finally {
+      enUso.release();
+      await soltando;
+    }
+    expect(await candados()).toEqual([]);
+  });
+
+  it("si la conexión que los retiene ya se cayó, avisa y termina igual", async () => {
+    const avisar = espiarAvisos();
+    const admitida = await admitir();
+    await cortarLaCarga();
+    await admitida.soltar();
+    expect(avisar).toHaveBeenCalledOnce();
+    expect(avisar.mock.calls[0]?.[0]).toContain("No se pudo soltar el candado de la carga");
+    await vi.waitFor(async () => expect(await abiertas()).toBe(0), HASTA_QUE_LA_BASE_CIERRE);
+    await (await admitir()).soltar();
+  });
+
+  it("si se cae a mitad de camino, avisa y el error que se ve es el que cortó la carga", async () => {
+    const avisar = espiarAvisos();
+    const falla = admitir(PEDIDO, {}, async () => {
+      await cortarLaCarga();
+      throw new Error("almacén caído");
+    });
+    await expect(falla).rejects.toThrow("almacén caído");
+    expect(avisar).toHaveBeenCalledOnce();
+  });
+
+  it("si la base no los deja soltar, avisa y cierra la conexión, que también los suelta", async () => {
+    const avisar = espiarAvisos();
+    const admitida = await admitir();
+    await base.pool.query("revoke execute on function pg_advisory_unlock_all() from public");
+    await admitida.soltar();
+    expect(avisar).toHaveBeenCalledOnce();
+    expect(avisar.mock.calls[0]?.[0]).toContain("permission denied");
+    await vi.waitFor(async () => {
+      expect(await abiertas()).toBe(0);
+      expect(await candados()).toEqual([]);
+    }, HASTA_QUE_LA_BASE_CIERRE);
   });
 });
