@@ -213,6 +213,45 @@ describe("dar de baja una estación", () => {
     expect((await e.rechazar(409, `${CARGA}/estaciones`, otra)).detail).toContain("se dio de baja por mal cargada");
     await cargarEstacion("a2", 45, "Parada a2 correcta");
   });
+
+  it("REQ-RED-004: con el nombre corregido antes de la baja, repetir la carga original tampoco la trae de vuelta", async () => {
+    await ramalConTramo("a3", 3);
+    const estacionId = await cargarEstacion("a3", 40, "Federl");
+    const corregir = (nombre: string) =>
+      e.escribir("/red/correcciones/nombres", { de: "estacion", id: estacionId, nombre, motivo: "Errata" });
+    await corregir("Federal");
+    const original = { linea: "urquiza", estaciones: [estacion("Federl", 40, "a3")] };
+    expect((await e.rechazar(409, `${CARGA}/estaciones`, original)).detail).toContain("ahora se llama Federal");
+    await e.escribir(ESTACIONES, { estacionId, motivo });
+
+    for (const nombre of ["Federl", "FEDERL"]) {
+      const { detail } = await e.rechazar(409, `${CARGA}/estaciones`, {
+        ...original,
+        estaciones: [estacion(nombre, 40, "a3")],
+      });
+      expect(detail).toContain("se dio de baja por mal cargada");
+      expect(detail).toContain(estacionId);
+      expect(detail).not.toContain(motivo);
+    }
+    expect(await puntosALaFecha(e.base.db, { fecha: HOY, ramal: "a3" })).toEqual([]);
+
+    // El anexo 2 que la nombra como antes, en una fila que nunca se cargó: lo dice, y no pide cargarla.
+    const filas = `63;1;Federl;A3;31°23'30" S;58°01'12" O`;
+    const anexo = planilla("a3.csv", "pagina;fila;nombre;ramal;latitud;longitud", [filas]);
+    const r = await importar("coordenadas-de-estaciones", anexo);
+    expect(r).toMatchObject({ nuevos: 0, informe: { filas: { cargadas: 0, rechazadas: 1 } } });
+    expect(r.informe.entradas).toMatchObject([{ estado: "rechazada", motivo: "dado-de-baja" }]);
+    expect(r.informe.entradas[0].detalle).toContain(estacionId);
+    expect((await importar("coordenadas-de-estaciones", anexo)).informe).toEqual(r.informe);
+
+    // En otro km es otra estación: se carga, y la fila del anexo es de ella.
+    const otra = await cargarEstacion("a3", 45, "Federl");
+    expect((await importar("coordenadas-de-estaciones", anexo)).nuevos).toBe(1);
+    const puntos = await puntosALaFecha(e.base.db, { fecha: HOY, ramal: "a3" });
+    expect(puntos).toMatchObject([
+      { estacionId: otra, nombre: "Federl", km: 45, coordenadas: { origen: { pagina: 63, fila: 1 } } },
+    ]);
+  });
 });
 
 describe("dar de baja un paso a nivel y una obra de arte", () => {

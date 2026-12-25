@@ -154,11 +154,11 @@ export async function importarCoordenadasDelAnexo2<E>(
       const conEseNombre = delRamal.filter((e) => nombreComparable(e.nombre) === buscado);
       // El anexo sigue imprimiendo el nombre que tenía antes de una corrección (T1-379): si ninguna se llama así hoy, se
       // busca entre los nombres anteriores.
-      const candidatas =
-        conEseNombre.length > 0
-          ? conEseNombre
-          : delRamal.filter((e) => anteriores.get(e.id)?.some((n) => nombreComparable(n) === buscado));
-      const deBaja = (dadasDeBaja.get(f.ramal) ?? []).find((e) => nombreComparable(e.nombre) === buscado);
+      const seLlamabaAsi = (e: { id: string }) => anteriores.get(e.id)?.some((n) => nombreComparable(n) === buscado);
+      const candidatas = conEseNombre.length > 0 ? conEseNombre : delRamal.filter(seLlamabaAsi);
+      const deBajaDelRamal = dadasDeBaja.get(f.ramal) ?? [];
+      const deBaja =
+        deBajaDelRamal.find((e) => nombreComparable(e.nombre) === buscado) ?? deBajaDelRamal.find(seLlamabaAsi);
       if (candidatas.length === 0 && deBaja) {
         rechazar(f, "dado-de-baja", filaDadaDeBaja("La estación", deBaja.id));
         continue;

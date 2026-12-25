@@ -18,7 +18,7 @@ import {
   type PuntoDeLaRed,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
-import { nombreDeEstacionDadaDeBaja } from "../dominio/bajaDeElementos.ts";
+import { estacionDadaDeBajaConOtroNombre, nombreDeEstacionDadaDeBaja } from "../dominio/bajaDeElementos.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import { limiteSuperado } from "../dominio/limites.ts";
 import {
@@ -49,7 +49,7 @@ export const fechaInvalida = () =>
  * Registra una estación, apeadero, puerto o patio (REQ-RED-012). Rechaza un punto inválido (`punto-invalido`, 422), un
  * ramal que no está en la red (404), otra estación con el mismo nombre en el ramal (409, de `plataforma/red`) y la que
  * ya está cargada en ese km con el nombre corregido (409): repetir la carga con el nombre viejo no la duplica. Tampoco vuelve
- * una que se dio de baja por mal cargada (409, T1-514).
+ * una que se dio de baja por mal cargada (409, T1-514), ni con su último nombre ni, en ese km, con uno anterior.
  */
 export async function registrarPunto<E>(
   db: Kysely<E> | Transaction<E>,
@@ -61,7 +61,7 @@ export async function registrarPunto<E>(
     const ramal = await trx.selectFrom("red.ramales").select("linea").where("id", "=", punto.ramal).executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", punto.ramal);
     const corregida = await estacionConNombreAnterior(trx, punto);
-    if (corregida) {
+    if (corregida && !corregida.dadaDeBaja) {
       throw conflicto(
         `${punto.nombre} ya está cargada en el km ${punto.km} del ramal ${punto.ramal}: es la estación ${corregida.id}, ` +
           `que ahora se llama ${corregida.nombre} por una corrección`,
@@ -74,6 +74,8 @@ export async function registrarPunto<E>(
     if (mismoNombre && (await estaDadoDeBaja(trx, "estacion", mismoNombre.id))) {
       throw nombreDeEstacionDadaDeBaja(punto.nombre, punto.ramal, mismoNombre.id);
     }
+    // Tampoco vuelve con el nombre que tenía antes de corregirse: repetir la carga original la trae así.
+    if (corregida) throw estacionDadaDeBajaConOtroNombre(punto, corregida);
     // ADR 0009 §1: la estación como punto es de plataforma/red; acá van solo sus atributos con su id.
     const { id: estacionId } = await registrarEstacion(trx, {
       ramal: punto.ramal,

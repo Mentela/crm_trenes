@@ -81,6 +81,16 @@ export const nombreDeEstacionDadaDeBaja = (nombre: string, ramal: string, id: st
       "otra con ese mismo nombre en el ramal",
   );
 
+/** La que se corrigió y después se dio de baja, nombrada como antes y en su km: es la misma, no otra. */
+export const estacionDadaDeBajaConOtroNombre = (
+  punto: { ramal: string; nombre: string; km: number },
+  deBaja: { id: string; nombre: string },
+) =>
+  conflicto(
+    `La estación ${punto.nombre} del km ${punto.km} del ramal ${punto.ramal} se dio de baja por mal cargada (es la ` +
+      `${deBaja.id}, que por una corrección se llamaba ${deBaja.nombre}): no se puede volver a cargar ahí con ese nombre`,
+  );
+
 export const EXIGIDA_SIN_ACTO: ErrorDeCampo = {
   campo: "acto",
   mensaje: "El segmento tiene la Clase de Vía exigida: no se saca sin un acto de la AC, aunque esté mal cargado",
