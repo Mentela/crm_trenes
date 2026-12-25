@@ -78,7 +78,7 @@ const aSituacion = (f: FilaDeSituacion): SituacionDelTramo => ({
   },
 });
 
-/** Las situaciones que cumplen `donde` (alias `s`), con su cambio, por tramo y vigencia. */
+/** Las situaciones que cumplen `donde` (alias `s`), con su cambio, por tramo y vigencia. Las de un tramo dado de baja, no. */
 async function leer(conexion: Conexion, donde: RawBuilder<boolean>): Promise<SituacionDelTramo[]> {
   const { rows } = await sql<FilaDeSituacion>`
     select s.id::text as id, s.tramo_id::text as tramo_id, s.linea, s.ramal, s.situacion, s.causa,
@@ -90,6 +90,7 @@ async function leer(conexion: Conexion, donde: RawBuilder<boolean>): Promise<Sit
       from red_ferroviaria.situaciones s
       join red_ferroviaria.cambios c on c.id = s.cambio_id
      where ${donde}
+       and not exists (select 1 from red_ferroviaria.tramos t where t.id = s.tramo_id and t.baja_cambio_id is not null)
      order by s.tramo_id, s.vigente_desde, s.id`.execute(conexion);
   return rows.map(aSituacion);
 }

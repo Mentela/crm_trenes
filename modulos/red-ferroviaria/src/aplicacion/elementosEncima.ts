@@ -1,25 +1,33 @@
-// Qué tiene encima un tramo que se corre (T1-434; REQ-RED-003 y REQ-RED-006). Solo lee, dentro de la transacción de
-// `cambiarProgresivas`. Mira todos los días en que regirían las progresivas nuevas, también los que ya pasaron: una
-// corrección puede regir desde antes de hoy y un elemento puede haber estado en otro km en el medio.
+// Qué tiene encima un tramo que se corre (T1-434; REQ-RED-003 y REQ-RED-006) o que sale de la concesión (T1-497). Solo lee,
+// dentro de la transacción de quien lo mueve. Mira todos los días en que regirían las progresivas nuevas, también los que ya
+// pasaron: una corrección puede regir desde antes de hoy y un elemento puede haber estado en otro km en el medio.
 //
-// Se controlan los responsables, las estaciones, los pasos a nivel y las obras de arte. Las capas de la vía, las zonas, la
-// jurisdicción, los desvíos, los otros activos, el eje y los límites de un patio, no: ver «Cambio de progresivas» en SPEC.md.
+// Se controlan los responsables, las estaciones, los pasos a nivel y las obras de arte; al sacar un tramo, también las capas
+// de la vía (`rechazarSiQuedaAlgoSinTramo`). Al correrlo, las capas no. Las zonas, la jurisdicción, los desvíos, los otros
+// activos, el eje y los límites de un patio, en ningún caso: ver «Cambio de progresivas» en SPEC.md.
 import { sql } from "@crm/db";
 import type { Conexion } from "../contratos.ts";
 import {
   cambioDeVia,
   type ElementoEncima,
   estaEnAlguno,
+  kmQueQuedanSinTramo,
   puntoFueraDeLaRed,
   responsableQueCambiaDeVia,
+  segmentoSinTramo,
   tramoConElementosEncima,
+  tramoQueSaleConElementos,
 } from "../dominio/elementosEncima.ts";
+import { limiteSuperado } from "../dominio/limites.ts";
 import type { ExtensionDeTramo } from "../dominio/tramos.ts";
 import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
+import { segmentosDeCapaALaFecha } from "./capas.ts";
+import { limitesALaFecha } from "./limites.ts";
 import { obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { pasosANivelALaFecha } from "./pasosANivel.ts";
 import { leerPuntos } from "./puntos.ts";
 import { responsablesALaFecha } from "./responsables.ts";
+import { tramosDelRamal } from "./tramos.ts";
 
 type Corrimiento = {
   /** La versión que se cierra. */
@@ -31,16 +39,24 @@ type Corrimiento = {
 };
 
 /**
- * El primer día de la versión nueva y los que siguen en que cambia algo de lo que se mira: empieza una asignación o una
- * estación, un paso o una obra (o su km corregido), o termina otro tramo del ramal, que deja de tapar el km que comparte.
+ * El primer día y los que siguen en que cambia algo de lo que se mira: empieza una asignación, un segmento de una capa o
+ * una estación, un paso o una obra (o su km corregido), termina una versión de un tramo del ramal, que deja de tapar el km
+ * que comparte o pasa a otros, o termina un límite, que deja de poner afuera lo que está más allá.
  * Entre dos de esos días no aparece nada nuevo, así que alcanza con mirarlos.
  */
-async function diasQueCambian(trx: Conexion, { nueva: { ramal, vigenteDesde } }: Corrimiento): Promise<FechaCivil[]> {
+async function diasQueCambian(
+  trx: Conexion,
+  { ramal, vigenteDesde }: Pick<ExtensionDeTramo, "ramal" | "vigenteDesde">,
+): Promise<FechaCivil[]> {
   const { rows } = await sql<{ dia: FechaCivil }>`
     select dia::text as dia from (
       select vigente_hasta as dia from red_ferroviaria.tramos where ramal = ${ramal}
       union
       select vigente_desde from red_ferroviaria.responsables where ramal = ${ramal}
+      union
+      select vigente_hasta from red_ferroviaria.limites where ramal = ${ramal} and baja_cambio_id is null
+      union
+      select vigente_desde from red_ferroviaria.segmentos_de_capa where ramal = ${ramal} and reemplazada_por is null
       union
       select vigente_desde from red.km_de_estaciones where ramal = ${ramal}
       union
@@ -109,10 +125,99 @@ async function encimaEseDia(trx: Conexion, c: Corrimiento, fecha: FechaCivil): P
  */
 export async function rechazarSiDejaAlgoColgado(trx: Conexion, corrimiento: Corrimiento): Promise<void> {
   const encima = new Map<string, ElementoEncima>();
-  for (const fecha of await diasQueCambian(trx, corrimiento)) {
+  for (const fecha of await diasQueCambian(trx, corrimiento.nueva)) {
     for (const elemento of await encimaEseDia(trx, corrimiento, fecha)) {
       if (!encima.has(elemento.campo)) encima.set(elemento.campo, elemento);
     }
   }
   if (encima.size > 0) throw tramoConElementosEncima([...encima.values()]);
+}
+
+/**
+ * Rechaza (`tramo-con-elementos-encima`, 409) sacar un tramo de la concesión, o cambiarlo por otro, si algún día en que
+ * regía deja algo sin tramo: parte de una asignación de responsable o de un segmento de una capa de la vía, una estación, un
+ * paso a nivel o una obra de arte. Se llama con el cambio ya escrito en la transacción: lo que queda es lo que se lee.
+ *
+ * Una estación o una obra más allá de un límite que rige ese día no queda colgada: está fuera de la concesión, que es lo que
+ * dice su alcance (REQ-RED-007). Un paso a nivel, una asignación o un segmento no llevan esa marca y el acta los congela
+ * igual (contrato 9.6.7): frenan.
+ */
+export async function rechazarSiQuedaAlgoSinTramo(trx: Conexion, salen: readonly ExtensionDeTramo[]): Promise<void> {
+  const encima = new Map<string, ElementoEncima>();
+  for (const ramal of new Set(salen.map((t) => t.ramal))) {
+    const delRamal = salen.filter((t) => t.ramal === ramal);
+    const vigenteDesde = delRamal.map((t) => t.vigenteDesde).sort()[0] as FechaCivil;
+    const todosLosQueQuedan = await tramosDelRamal(trx, ramal);
+    // También el día en que empezó cada uno: lo que tiene encima podía regir desde antes.
+    const dias = new Set([
+      ...(await diasQueCambian(trx, { ramal, vigenteDesde })),
+      ...delRamal.map((t) => t.vigenteDesde),
+    ]);
+    for (const fecha of [...dias].sort()) {
+      const deEseDia = delRamal.filter((t) => rigeEn(t, fecha));
+      if (deEseDia.length === 0) continue;
+      const quedan = todosLosQueQuedan.filter((t) => rigeEn(t, fecha));
+      for (const elemento of await sinTramoEseDia(trx, { ramal, fecha, salen: deEseDia, quedan })) {
+        if (!encima.has(elemento.campo)) encima.set(elemento.campo, elemento);
+      }
+    }
+  }
+  if (encima.size > 0) throw tramoQueSaleConElementos([...encima.values()]);
+}
+
+async function sinTramoEseDia(
+  trx: Conexion,
+  c: { ramal: string; fecha: FechaCivil; salen: readonly ExtensionDeTramo[]; quedan: readonly ExtensionDeTramo[] },
+): Promise<ElementoEncima[]> {
+  const { ramal, fecha, salen, quedan } = c;
+  const limites = await limitesALaFecha(trx, { fecha, ramal });
+  const masAlla = (km: number) => limiteSuperado(limites, { ramal, km }) !== undefined;
+  const puntos = (carpeta: string, que: string, lista: { id: string; km: number }[]): ElementoEncima[] =>
+    lista
+      .filter((p) => estaEnAlguno(salen, p.km) && !estaEnAlguno(quedan, p.km))
+      .map((p) => ({ campo: `${carpeta}/${p.id}`, mensaje: puntoFueraDeLaRed(que, p.km, fecha) }));
+  const segmentos = (carpeta: string, lista: { id: string; que: string; kmDesde: number; kmHasta: number }[]) =>
+    lista.flatMap((s): ElementoEncima[] => {
+      const sinTramo = kmQueQuedanSinTramo(s, salen, quedan);
+      return sinTramo === null
+        ? []
+        : [{ campo: `${carpeta}/${s.id}`, mensaje: segmentoSinTramo(s.que, s, sinTramo, fecha) }];
+    });
+
+  const estaciones = await leerPuntos(trx, fecha, sql<boolean>`k.ramal = ${ramal}`, false);
+  const pasos = await pasosANivelALaFecha(trx, { fecha, ramal });
+  const obras = await obrasDeArteALaFecha(trx, { fecha, ramal });
+  return [
+    ...segmentos(
+      "responsables",
+      (await responsablesALaFecha(trx, { fecha, ramal })).map((r) => ({
+        ...r,
+        id: r.responsableId,
+        que: `la asignación de ${r.funcion}`,
+      })),
+    ),
+    ...puntos(
+      "estaciones",
+      "la estación",
+      estaciones.map((f) => ({ id: f.estacion_id, km: Number(f.km) })).filter((p) => !masAlla(p.km)),
+    ),
+    ...puntos(
+      "pasos-a-nivel",
+      "el paso a nivel",
+      pasos.map((p) => ({ id: p.pasoANivelId, km: p.km })),
+    ),
+    ...puntos(
+      "obras-de-arte",
+      "la obra de arte",
+      obras.map((o) => ({ id: o.obraDeArteId, km: o.km })).filter((p) => !masAlla(p.km)),
+    ),
+    ...segmentos(
+      "segmentos-de-capa",
+      (await segmentosDeCapaALaFecha(trx, { fecha, ramal })).map((s) => ({
+        ...s,
+        id: s.segmentoId,
+        que: `el segmento de ${s.capa}`,
+      })),
+    ),
+  ];
 }

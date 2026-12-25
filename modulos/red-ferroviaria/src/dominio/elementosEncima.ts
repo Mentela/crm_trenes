@@ -1,4 +1,5 @@
-// Lo que un tramo tiene encima cuando se corre (T1-434; REQ-RED-003 y REQ-RED-006). Reglas puras, sin base.
+// Lo que un tramo tiene encima cuando se corre (T1-434; REQ-RED-003 y REQ-RED-006) o cuando sale de la concesión (T1-497).
+// Reglas puras, sin base.
 //
 // Técnico 24.1.3: cambiar las progresivas mueve los números, no la vía. Los responsables, las estaciones, los pasos a nivel
 // y las obras de arte van por ramal y km, así que con los números corridos quedarían en otra vía o fuera de la red. Contrato
@@ -75,5 +76,47 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
       "dar de baja la asignación de cada responsable, que después se vuelve a cargar en los km nuevos. Si se corren " +
       "varios tramos seguidos, va uno por vez, empezando por el que está del lado hacia el que se corren. Si algo no se " +
       "puede corregir desde ese día, hay que correr el tramo desde uno posterior",
+    errores: elementos,
+  });
+
+/**
+ * Los km de `segmento` que estaban en un tramo que sale y no quedan en ninguno (T1-497): los de más cerca del origen del
+ * ramal, si son varios pedazos; `null` si todos siguen cubiertos.
+ */
+export function kmQueQuedanSinTramo(
+  segmento: Progresivas,
+  salen: readonly Progresivas[],
+  quedan: readonly Progresivas[],
+): Progresivas | null {
+  const cubiertos = salen.flatMap((t) => enComun(t, segmento) ?? []);
+  const deLosQueQuedan = quedan.map(extremosEnMetros);
+  const cortes = [...cubiertos.map(extremosEnMetros), ...deLosQueQuedan].flat();
+  const enOrden = [...new Set(cortes)].sort((a, b) => a - b);
+  const contiene = (tramos: readonly (readonly [number, number])[], a: number, b: number) =>
+    tramos.some(([desde, hasta]) => desde <= a && b <= hasta);
+  let pedazo: [number, number] | null = null;
+  for (const [i, desde] of enOrden.entries()) {
+    const hasta = enOrden[i + 1];
+    if (hasta === undefined) break;
+    const suelto = contiene(cubiertos.map(extremosEnMetros), desde, hasta) && !contiene(deLosQueQuedan, desde, hasta);
+    if (suelto) pedazo = [pedazo?.[0] ?? desde, hasta];
+    else if (pedazo) break;
+  }
+  return pedazo && { kmDesde: pedazo[0] / 1000, kmHasta: pedazo[1] / 1000 };
+}
+
+export const segmentoSinTramo = (que: string, s: Progresivas, sinTramo: Progresivas, desde: FechaCivil) =>
+  `${que} (${rango(s)}) queda sin tramo del ${rango(sinTramo)} desde el ${desde}`;
+
+/** Sacar el tramo, o cambiarlo por el de la fila que vale, dejaría cosas sin tramo: 409 con cada una en `errores`. */
+export const tramoQueSaleConElementos = (elementos: ElementoEncima[]) =>
+  new ErrorDeDominio({
+    codigo: "tramo-con-elementos-encima",
+    titulo: "El tramo tiene elementos que quedarían sin tramo",
+    estado: 409,
+    detalle:
+      `Lo que quedaría sin tramo (${elementos.length} en total) va en \`errores\`. Antes hay que corregirle el km a cada ` +
+      "uno o darlo de baja. Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
+      "en `limite` y quedan fuera de la concesión",
     errores: elementos,
   });

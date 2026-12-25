@@ -7,7 +7,8 @@
 // importación y publica `red-ferroviaria.listado-importado`.
 //
 // Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del listado es una sola por su línea, página y
-// fila (el origen del anexo I); volver a importar el mismo archivo no carga nada nuevo y da el mismo informe.
+// fila (el origen del anexo I); volver a importar el mismo archivo no carga nada nuevo y da el mismo informe. Lo que se
+// decidió después sobre una fila (T1-497: se corrigió, o su tramo se dio de baja) sigue valiendo.
 import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
@@ -19,6 +20,7 @@ import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   analizarListadoDeRamales,
   cerrarInforme,
+  diceLoMismo,
   formatearKm,
   type InformeDeListadoDeRamales,
   type LimiteParaLaCarga,
@@ -27,6 +29,7 @@ import {
   type TramoDelListado,
 } from "../dominio/listadoDeRamales.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { claveDeFila, filasDeLaLinea } from "./filasDelListado.ts";
 import { registrarSituacionDelListado } from "./situacion.ts";
 import { type ContextoDeEscritura, registrarTramo, tramosDelRamal } from "./tramos.ts";
 
@@ -85,35 +88,6 @@ export function validarImportacion(entrada: DatosDeImportacion): DatosDeImportac
   return { ...entrada, archivo };
 }
 
-type FilaYaCargada = {
-  pagina: number;
-  fila: number;
-  ramal: string;
-  codigo_de_ramal: string;
-  entre: string | null;
-  km_desde: string;
-  km_hasta: string;
-  longitud_impresa: string;
-  vias: number | null;
-  km_via_impreso: string | null;
-  situacion: string;
-  importacion_id: string;
-  /** El tramo con el que se superponía al dar de baja el límite que la dejaba afuera (T1-433). */
-  superpuesta_con: string | null;
-};
-
-/** La fila ya cargada trae los mismos datos del listado que la del archivo (el alcance puede haber cambiado). */
-const mismosDatos = (cargada: FilaYaCargada, t: TramoDelListado) =>
-  cargada.ramal === t.ramal &&
-  cargada.codigo_de_ramal === t.codigoDeRamal &&
-  cargada.entre === t.entre &&
-  Number(cargada.km_desde) === t.kmDesde &&
-  Number(cargada.km_hasta) === t.kmHasta &&
-  Number(cargada.longitud_impresa) === t.longitudImpresa &&
-  cargada.vias === t.vias &&
-  (cargada.km_via_impreso === null ? null : Number(cargada.km_via_impreso)) === t.kmViaImpreso &&
-  cargada.situacion === t.situacion;
-
 /**
  * Importa un listado de ramales del anexo I de una línea y devuelve el informe de la carga. Rechaza una entrada
  * inválida (`importacion-invalida`, 422), un archivo sin el encabezado del listado (`planilla-invalida`, 422) y una
@@ -137,12 +111,16 @@ export async function importarListadoDeRamales<E>(
     const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
     if (!existe) throw noEncontrado("Línea", linea);
 
-    const analizado = analizarListadoDeRamales({ archivo, contenido }, await limitesVigentes(trx, vigenteDesde));
+    const yaCargadas = new Map((await filasDeLaLinea(trx, linea)).map((f) => [claveDeFila(f.origen), f]));
+    const analizado = analizarListadoDeRamales(
+      { archivo, contenido },
+      await limitesVigentes(trx, vigenteDesde),
+      (origen) => yaCargadas.get(claveDeFila(origen)),
+    );
     const lineaDeRamal = await lineasDeLosRamales(
       trx,
       analizado.tramos.map((t) => t.ramal),
     );
-    const yaCargadas = await filasYaCargadas(trx, linea);
 
     const posteriores: RechazoPosterior[] = [];
     const rechazar = (t: TramoDelListado, motivo: RechazoPosterior["motivo"], detalle: string) =>
@@ -156,22 +134,18 @@ export async function importarListadoDeRamales<E>(
         rechazar(t, "ramal-de-otra-linea", `El ramal ${t.ramal} es de la línea ${lineaDelRamal}, no de ${linea}`);
         continue;
       }
-      const cargada = yaCargadas.get(`${t.origen.pagina}/${t.origen.fila}`);
+      const cargada = yaCargadas.get(claveDeFila(t.origen));
       if (cargada) {
-        if (!mismosDatos(cargada, t)) {
+        const { vigente } = cargada;
+        // El código del ramal se compara como está impreso, salvo que la corrección haya cambiado la fila de ramal.
+        const otroCodigo = vigente.ramal === cargada.original.ramal && cargada.codigoDeRamal !== t.codigoDeRamal;
+        if (otroCodigo || !diceLoMismo(vigente, t)) {
           rechazar(
             t,
             "fila-ya-cargada-con-otros-datos",
             `La fila ${t.origen.fila} de la página ${t.origen.pagina} ya está cargada (importación ` +
-              `${cargada.importacion_id}) con km ${formatearKm(Number(cargada.km_desde))} a ` +
-              `${formatearKm(Number(cargada.km_hasta))} del ramal ${cargada.codigo_de_ramal}`,
-          );
-        } else if (cargada.superpuesta_con !== null && t.alcance === "concesion") {
-          // T1-433: se cargó fuera de la concesión y, al dar de baja ese límite, no entró: no tiene tramo.
-          rechazar(
-            t,
-            "superposicion",
-            `Se superpone con el tramo ${cargada.superpuesta_con} del ramal ${t.ramal}: por eso no entró a la concesión`,
+              `${cargada.importacionId}) con km ${formatearKm(vigente.kmDesde)} a ` +
+              `${formatearKm(vigente.kmHasta)} del ramal ${vigente.ramal === cargada.original.ramal ? cargada.codigoDeRamal : vigente.ramal}`,
           );
         }
         continue;
@@ -241,7 +215,8 @@ export async function importarListadoDeRamales<E>(
 
 /**
  * Da de alta el tramo concesionado de una fila del listado, con la fila como origen y la situación que imprime
- * (REQ-RED-001 y REQ-RED-005). La usan la importación y la baja de un límite mal cargado (`bajaDeLimite.ts`).
+ * (REQ-RED-001 y REQ-RED-005). La usan la importación, la baja de un límite mal cargado (`bajaDeLimite.ts`) y lo que
+ * incorpora o corrige una fila (`tramosMalCargados.ts`).
  */
 export async function registrarTramoDelListado(
   trx: Transaction<Tablas>,
@@ -282,17 +257,6 @@ async function lineasDeLosRamales(trx: Transaction<Tablas>, ramales: string[]): 
     .where("id", "in", [...new Set(ramales)])
     .execute();
   return new Map(filas.map((f) => [f.id, f.linea]));
-}
-
-async function filasYaCargadas(trx: Transaction<Tablas>, linea: string): Promise<Map<string, FilaYaCargada>> {
-  const { rows } = await sql<FilaYaCargada>`
-    select f.pagina, f.fila, f.ramal, f.codigo_de_ramal, entre, km_desde::text as km_desde, km_hasta::text as km_hasta,
-           longitud_impresa::text as longitud_impresa, vias, km_via_impreso::text as km_via_impreso, situacion,
-           importacion_id::text as importacion_id, n.superpuesta_con::text as superpuesta_con
-      from red_ferroviaria.tramos_del_listado f
-      left join red_ferroviaria.incorporaciones_del_listado n on n.fila_id = f.id
-     where f.linea = ${linea}`.execute(trx);
-  return new Map(rows.map((f) => [`${f.pagina}/${f.fila}`, f]));
 }
 
 async function guardarFila(

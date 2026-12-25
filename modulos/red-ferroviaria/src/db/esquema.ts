@@ -32,6 +32,8 @@ export type TablasDeRedFerroviaria = {
     tramo_id: ColumnType<string, string | undefined, never>;
     /** El cambio que creó esta versión; `null` en la primera. */
     cambio_id: ColumnType<string | null, string | null | undefined, never>;
+    /** El cambio que dio de baja el tramo entero: entonces no cuenta a ninguna fecha (T1-497). */
+    baja_cambio_id: ColumnType<string | null, never, string>;
   };
   /** Cambios de la red con su vigencia (REQ-RED-033): no se editan ni se borran. */
   "red_ferroviaria.cambios": {
@@ -121,6 +123,21 @@ export type TablasDeRedFerroviaria = {
     fila_id: ColumnType<string, string, never>;
     tramo_id: ColumnType<string | null, string | null, never>;
     superpuesta_con: ColumnType<string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Correcciones de las filas de los listados de ramales (T1-497): la fila entera como vale desde cada una; vale la última. */
+  "red_ferroviaria.correcciones_de_filas_del_listado": {
+    id: GeneratedAlways<string>;
+    fila_id: ColumnType<string, string, never>;
+    ramal: ColumnType<string, string, never>;
+    entre: ColumnType<string | null, string | null, never>;
+    km_desde: Km;
+    km_hasta: Km;
+    longitud_impresa: Km;
+    vias: ColumnType<number | null, number | null, never>;
+    km_via_impreso: ColumnType<string | null, string | number | null, never>;
+    situacion: ColumnType<"en-operacion" | "sin-operacion", "en-operacion" | "sin-operacion", never>;
     cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
