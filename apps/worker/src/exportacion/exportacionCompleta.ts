@@ -11,7 +11,8 @@
 //     archivo ya contiene ese registro (Ley 25.326: quien exporta reservados queda auditado).
 //  3. Abre UNA transacción REPEATABLE READ de solo lectura con `crm_exportacion` (DATABASE_URL_EXPORTACION, sin DML) y,
 //     dentro de ella, verifica la cadena de auditoría (`verificarCadena`) y exporta cada esquema con
-//     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo.
+//     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo. Sin los datos reservados, lo
+//     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480).
 //  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
 //     en streaming un tar en la carpeta temporal del intento.
 //  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento
@@ -44,6 +45,7 @@ import {
   exportarEsquemaCompleto,
   type Kysely,
   type Manifiesto,
+  type ReglaDeColumna,
   sql,
 } from "@crm/db";
 import {
@@ -65,6 +67,7 @@ import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
+import { reservarDatosDelEvento } from "./reservadosDeLosEventos.ts";
 import {
   borrarRestosDeExportacion,
   INTERVALO_DE_LA_LIMPIEZA_MS,
@@ -95,6 +98,15 @@ export const SUSCRIPTOR_DEL_PEDIDO_APROBADO = "exportacion.encolar-exportacion-c
 export const CREDENCIALES_POR_ESQUEMA: Readonly<Record<string, readonly `${string}.${string}`[]>> = {
   // Secreto HMAC con el que se firman los webhooks de cada suscripción (ADR 0003).
   eventos: ["suscripciones.secreto"],
+};
+
+/**
+ * Columnas que mezclan datos comunes y reservados, por esquema: qué sale en cada una cuando el pedido no lleva los datos
+ * reservados (Ley 25.326, arts. 4 y 10; T1-480), en el formato de `reglas` de `exportarEsquemaCompleto`. Con ellos, la
+ * columna sale completa. El manifiesto de cada esquema las lista en `columnasTratadas`.
+ */
+const REGLAS_POR_ESQUEMA: Readonly<Record<string, Readonly<Record<`${string}.${string}`, ReglaDeColumna>>>> = {
+  eventos: { "outbox.datos": reservarDatosDelEvento },
 };
 
 /**
@@ -246,6 +258,7 @@ export function crearTrabajoDeExportacionCompleta(
                 formato: "csv",
                 incluirReservados: incluyeReservados,
                 credenciales: CREDENCIALES_POR_ESQUEMA[esquema] ?? [],
+                reglas: REGLAS_POR_ESQUEMA[esquema] ?? {},
                 alLeerLote: () => senal.throwIfAborted(),
               }),
             );
