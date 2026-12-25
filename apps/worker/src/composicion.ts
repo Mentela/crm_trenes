@@ -5,15 +5,19 @@
 // El mismo día de la toma de posesión va a los avisos de STC y de tráfico (T1-389).
 // También arma, una sola vez, el almacén de evidencias de @crm/archivos (T1-207), que el worker solo consulta y lee, y el
 // de exportaciones (T1-125) para el trabajo `exportacion.completa` (T1-126).
+// El puerto que mira en pg-boss el trabajo de un pedido de exportación (T1-267) usa el pg-boss del worker, que arranca
+// después: `crearWorker` se lo pasa con `alIniciarPgBoss`.
 // Devuelve los suscriptores, las tareas y los trabajos de todos los módulos, listos para `crearWorker`, y no deja
 // arrancar si un nombre se repite o no es del módulo que lo registra.
 import { type Almacen, crearAlmacen, crearAlmacenDeExportaciones } from "@crm/archivos";
 import type { Suscriptor } from "@crm/eventos";
 import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
+import type { PgBoss } from "pg-boss";
 import type { ConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import type { DependenciasDeExportacionCompleta } from "./exportacion/exportacionCompleta.ts";
+import { crearTrabajosDelPedido } from "./exportacion/trabajosDelPedido.ts";
 import { type ModuloDelWorker, type Puertos, modulos as registrados } from "./registro.ts";
 import { type TareaProgramada, validarTareas } from "./tareas.ts";
 import { type TrabajoADemanda, validarTrabajos } from "./trabajos.ts";
@@ -53,6 +57,8 @@ export type ModulosCompuestos = {
   suscriptores: Suscriptor[];
   tareas: TareaProgramada[];
   trabajos: TrabajoADemanda[];
+  /** Para `crearWorker`: le da a las tareas compuestas el pg-boss del worker, que arranca después de componer. */
+  alIniciarPgBoss(boss: PgBoss): void;
 };
 
 /** Las dependencias del trabajo de exportación completa: la credencial de lectura y el almacén de T1-125. */
@@ -81,6 +87,7 @@ export function componerModulos({
   reloj = relojDelSistema,
   modulos = registrados,
 }: OpcionesDeComposicion): ModulosCompuestos {
+  let boss: PgBoss | undefined;
   const puertos: Puertos = {
     concesion: configuracion.concesion,
     consultasDeRed: crearConsultasDeRed({
@@ -91,6 +98,10 @@ export function componerModulos({
     reloj,
     almacen,
     exportacion: dependenciasDeExportacion(exportacion),
+    trabajosDelPedido: crearTrabajosDelPedido(() => {
+      if (!boss) throw new Error("pg-boss no está iniciado: falta pasar `alIniciarPgBoss` a crearWorker");
+      return boss;
+    }),
   };
   const suscriptores: Suscriptor[] = [];
   const tareas: TareaProgramada[] = [];
@@ -121,5 +132,12 @@ export function componerModulos({
     if (nombres.has(nombre)) throw new Error(`Suscriptor repetido: ${nombre}`);
     nombres.add(nombre);
   }
-  return { suscriptores, tareas, trabajos };
+  return {
+    suscriptores,
+    tareas,
+    trabajos,
+    alIniciarPgBoss(iniciado) {
+      boss = iniciado;
+    },
+  };
 }
