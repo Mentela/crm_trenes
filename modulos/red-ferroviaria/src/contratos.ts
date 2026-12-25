@@ -10,6 +10,8 @@ import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+import type { CapaDelInventario, DatoDeSegmentoCorregido } from "./dominio/correccionDeCapas.ts";
+import type { CasoDeCorreccion } from "./dominio/datosDePaso.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type {
   ConstanciaDeConformidad,
@@ -240,6 +242,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
   datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
+  segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
 } as const;
 
 /** El alta de una línea de la concesión en la carga inicial (T1-379). */
@@ -585,6 +588,27 @@ export type DatosClaseDeViaCambiada = {
 };
 
 export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-cambiada", DatosClaseDeViaCambiada>;
+
+/**
+ * La corrección de un segmento de las capas que congela el Acta de TdP, o la carga de su clase recibida (T1-444). Cada
+ * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
+ */
+export type DatosSegmentoDeCapaCorregido = {
+  segmentoId: string;
+  linea: string;
+  ramal: string;
+  capa: CapaDelInventario;
+  caso: CasoDeCorreccion;
+  corregidos: DatoDeSegmentoCorregido[];
+  acto: string | null;
+  actoFecha: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoSegmentoDeCapaCorregido = Evento<
+  "red-ferroviaria.segmento-de-capa-corregido",
+  DatosSegmentoDeCapaCorregido
+>;
 
 /** Una importación de las tablas de clase de vía del anexo III de una línea (REQ-RED-008 y REQ-RED-009). */
 export type DatosAnexoIIIImportado = {

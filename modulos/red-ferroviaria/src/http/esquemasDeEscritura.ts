@@ -3,13 +3,15 @@
 // falta responde 422 `motivo-obligatorio`, con lo que tiene que hacer quien corrige, y no un 400 genérico.
 import AjvCompiler from "@fastify/ajv-compiler";
 import { TIPOS_DE_LIMITE } from "../contratos.ts";
+import { CLASES_DE_VIA, VIAS } from "../dominio/capas.ts";
 import { CONDICIONES_LEGALES } from "../dominio/condicionLegal.ts";
 import { CASOS_DE_CORRECCION } from "../dominio/datosDePaso.ts";
+import { CAPAS_DEL_INVENTARIO } from "../dominio/inventarioDeInicio.ts";
 import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../dominio/pasosANivel.ts";
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
 import { SITUACIONES_DE_TRAMO } from "../dominio/situacion.ts";
-import { esquemaDeProblema } from "./esquemas.ts";
+import { esquemaDeProblema, segmentoDeCapa } from "./esquemas.ts";
 
 /**
  * Valida el cuerpo de las rutas que escriben sin convertir tipos. Por omisión Fastify convierte: un `km: null` se
@@ -223,6 +225,49 @@ export const responsableCargado = respuesta("El responsable asignado", {
   vigenteHasta: fechaONulo,
 });
 
+const datosDeCapa = {
+  type: "object",
+  minProperties: 1,
+  maxProperties: 20,
+  additionalProperties: {
+    anyOf: [
+      { type: "string", maxLength: 500 },
+      { type: "number" },
+      { type: "null" },
+      {
+        ...objeto(["sinDato", "texto"], { sinDato: { const: true }, texto: { type: "string", maxLength: 500 } }),
+        description: "Un campo de la superestructura que no se sabe, con el texto original",
+      },
+    ],
+  },
+  description:
+    "Según la capa: `clase`, `recibida`, `actual` y `exigida` (I a IV o `null`); `velocidad`, `kmPorHora`; " +
+    "`carga-por-eje`, `toneladas`; `superestructura`, los campos que imprime el listado de activos lineales de la línea",
+} as const;
+const claseDeVia = { type: "string", enum: CLASES_DE_VIA } as const;
+const capaDelInventario = { type: "string", enum: CAPAS_DEL_INVENTARIO } as const;
+const via = { type: "string", enum: VIAS, description: "Sin ella, la única, que ocupa las dos" } as const;
+export const altaDeSegmento = objeto(["ramal", "capa", "kmDesde", "kmHasta", "valor", "vigenteDesde"], {
+  ramal: codigo,
+  capa: capaDelInventario,
+  via,
+  kmDesde: km,
+  kmHasta: km,
+  valor: datosDeCapa,
+  vigenteDesde: fecha,
+  acto,
+  actoFecha: fecha,
+  fundamento,
+});
+export const segmentoCargado = { description: "El segmento cargado", ...segmentoDeCapa };
+
+const versionId = { ...id, description: "La versión que se leyó con `GET /red/segmentos-de-capa`" } as const;
+export const altaDeClaseRecibida = objeto(["versionId", "recibida"], {
+  versionId,
+  recibida: claseDeVia,
+  fundamento: { ...fundamento, description: "De qué relevamiento o acta sale. Obligatorio: sin él, 422" },
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Correcciones
 
@@ -373,3 +418,44 @@ export const condicionLegalCorregida = respuesta("La condición legal que pasa a
   vigenteDesde: fecha,
   vigenteHasta: fechaONulo,
 });
+
+export const correccionDeSegmento = objeto(["versionId", "caso"], {
+  versionId,
+  caso,
+  vigenteDesde: { ...fecha, description: "Con `cambio`, y obligatoria: el día desde el que vale (AAAA-MM-DD)" },
+  via: { ...via, description: "Solo si se corrige la vía" },
+  kmDesde: km,
+  kmHasta: km,
+  valor: { ...datosDeCapa, description: `Solo los datos que se corrigen. ${datosDeCapa.description}` },
+  acto: { ...acto, description: "El acto de la AC, o el que autoriza subir la velocidad o la carga por eje" },
+  actoFecha: fecha,
+  motivo,
+});
+const datoDeSegmento = { type: ["string", "number", "object", "null"], additionalProperties: true } as const;
+export const segmentoCorregido = respuesta(
+  "Cada dato corregido, con lo que decía y los días en que vale el nuevo, y las versiones con que queda el segmento",
+  {
+    segmentoId: id,
+    linea: codigo,
+    ramal: codigo,
+    capa: capaDelInventario,
+    caso,
+    corregidos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          campo: { type: "string", description: "`via`, `kmDesde`, `kmHasta` o `valor/<dato>`" },
+          anterior: datoDeSegmento,
+          valor: datoDeSegmento,
+          vigenteDesde: fecha,
+          vigenteHasta: fechaONulo,
+        },
+      },
+    },
+    acto: { type: ["string", "null"] },
+    actoFecha: fechaONulo,
+    motivo: { type: "string" },
+    versiones: { type: "array", items: segmentoDeCapa },
+  },
+);
