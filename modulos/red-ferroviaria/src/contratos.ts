@@ -10,6 +10,8 @@ import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+import type { CapaDelInventario, DatoDeSegmentoCorregido } from "./dominio/correccionDeCapas.ts";
+import type { CasoDeCorreccion } from "./dominio/datosDePaso.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type {
   ConstanciaDeConformidad,
@@ -36,7 +38,7 @@ import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
-import type { CambioConVigencia } from "./dominio/vigencia.ts";
+import type { CambioConVigencia, RespaldoDeDatos } from "./dominio/vigencia.ts";
 
 export type {
   CategoriaDeActivo,
@@ -184,7 +186,7 @@ export {
 } from "./dominio/situacion.ts";
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
-export type { CambioConVigencia } from "./dominio/vigencia.ts";
+export type { CambioConVigencia, RespaldoDeDatos } from "./dominio/vigencia.ts";
 export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -240,6 +242,8 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
   datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
+  segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
+  inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
 } as const;
 
 /** El alta de una línea de la concesión en la carga inicial (T1-379). */
@@ -561,7 +565,13 @@ export type SegmentoDeCapaDeLaRed = {
     origen: OrigenDelSegmento | null;
     vigenteDesde: FechaCivil;
     vigenteHasta: FechaCivil | null;
+    /** El último cambio, el que creó la versión. */
     cambio: CambioConVigencia;
+    /**
+     * Qué cambio respalda cada dato que tiene la versión (`via`, `kmDesde`, `kmHasta`, `inicio`, `valor/<dato>`), del más
+     * viejo al más nuevo: corregir uno no le quita a los demás su acto o su fundamento.
+     */
+    respaldos: RespaldoDeDatos[];
   };
 }[Capa];
 
@@ -585,6 +595,45 @@ export type DatosClaseDeViaCambiada = {
 };
 
 export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-cambiada", DatosClaseDeViaCambiada>;
+
+/**
+ * La corrección de un segmento de las capas que congela el Acta de TdP, o la carga de su clase recibida (T1-444). Cada
+ * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
+ */
+export type DatosSegmentoDeCapaCorregido = {
+  segmentoId: string;
+  linea: string;
+  ramal: string;
+  capa: CapaDelInventario;
+  caso: CasoDeCorreccion;
+  corregidos: DatoDeSegmentoCorregido[];
+  acto: string | null;
+  actoFecha: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoSegmentoDeCapaCorregido = Evento<
+  "red-ferroviaria.segmento-de-capa-corregido",
+  DatosSegmentoDeCapaCorregido
+>;
+
+/** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */
+export type DatosInicioDeImportacionCorregido = {
+  importacionId: string;
+  linea: string;
+  listado: "anexo-iii" | "activos-lineales";
+  inicioAnterior: FechaCivil;
+  inicio: FechaCivil;
+  segmentoIds: string[];
+  acto: string | null;
+  actoFecha: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoInicioDeImportacionCorregido = Evento<
+  "red-ferroviaria.inicio-de-importacion-corregido",
+  DatosInicioDeImportacionCorregido
+>;
 
 /** Una importación de las tablas de clase de vía del anexo III de una línea (REQ-RED-008 y REQ-RED-009). */
 export type DatosAnexoIIIImportado = {

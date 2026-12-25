@@ -168,8 +168,40 @@ test.describe("tema claro, oscuro o sistema", () => {
 });
 
 test.describe("avisos flotantes", () => {
-  test("se apilan abajo a la derecha en una región polite, se cierran con su botón o con Esc", async ({ page }) => {
+  /**
+   * Abre el sistema de diseño con el reloj de la página detenido (T1-425): el tiempo de los avisos pasa solo cuando el
+   * test llama a `page.clock.runFor`. Con `install()` a secas el reloj sigue andando, y en una máquina cargada el aviso
+   * de éxito se iba antes de que el test llegara a cerrarlo. Se detiene antes de navegar para que no haya un rato con
+   * el reloj en marcha; el minuto de margen es para estas dos llamadas (`pauseAt` no vuelve atrás).
+   */
+  async function abrirConElRelojDetenido(page: Page) {
+    const ahora = Date.now();
+    await page.clock.install({ time: ahora });
+    await page.clock.pauseAt(ahora + 60_000);
     await page.goto("/sistema-de-diseno");
+  }
+
+  /**
+   * axe reparte su análisis en `setTimeout(…, 0)` encadenados, que con el reloj detenido no se disparan: hay que
+   * adelantarlo de a un milisegundo (`runFor(0)` no alcanza a los encadenados). Cada milisegundo de la página cuesta
+   * al menos veinte reales: antes de que a un aviso se le vayan los seis segundos, el test ya habría vencido (30 s).
+   */
+  async function sinViolacionesDeAxeConElRelojDetenido(page: Page) {
+    let termino = false;
+    const analisis = sinViolacionesDeAxe(page).finally(() => {
+      termino = true;
+    });
+    const empujar = async () => {
+      while (!termino) {
+        await page.clock.runFor(1);
+        await new Promise((listo) => setTimeout(listo, 20));
+      }
+    };
+    await Promise.all([analisis, empujar()]);
+  }
+
+  test("se apilan abajo a la derecha en una región polite, se cierran con su botón o con Esc", async ({ page }) => {
+    await abrirConElRelojDetenido(page);
     const avisos = page.getByRole("list", { name: "Avisos" });
     await expect(avisos).toHaveAttribute("aria-live", "polite");
     await page.getByRole("button", { name: "Aviso de éxito" }).click();
@@ -183,7 +215,7 @@ test.describe("avisos flotantes", () => {
     const caja = await avisos.getByRole("listitem").nth(1).boundingBox();
     expect(vista.width - ((caja?.x ?? 0) + (caja?.width ?? 0))).toBeLessThanOrEqual(24);
     expect(vista.height - ((caja?.y ?? 0) + (caja?.height ?? 0))).toBeLessThanOrEqual(32);
-    await sinViolacionesDeAxe(page);
+    await sinViolacionesDeAxeConElRelojDetenido(page);
     await sinScrollHorizontal(page);
 
     // Esc cierra el más nuevo; el botón, el que se elija.
@@ -196,15 +228,16 @@ test.describe("avisos flotantes", () => {
   });
 
   test("los de error no se van solos; los demás, a los seis segundos", async ({ page }) => {
-    await page.clock.install();
-    await page.goto("/sistema-de-diseno");
+    await abrirConElRelojDetenido(page);
     const avisos = page.getByRole("list", { name: "Avisos" });
     await page.getByRole("button", { name: "Aviso de error" }).click();
     await page.getByRole("button", { name: "Aviso de éxito" }).click();
     await expect(avisos.getByRole("listitem")).toHaveCount(2);
     // El puntero queda lejos de la pila: con él encima, el tiempo se detiene.
     await page.mouse.move(0, 0);
-    await page.clock.runFor(6500);
+    await page.clock.runFor(5999);
+    await expect(avisos.getByRole("listitem")).toHaveCount(2);
+    await page.clock.runFor(1);
     await expect(avisos.getByRole("listitem")).toHaveCount(1);
     await expect(avisos.getByRole("listitem")).toContainText("No pudimos enviar el informe");
     await page.clock.runFor(60_000);

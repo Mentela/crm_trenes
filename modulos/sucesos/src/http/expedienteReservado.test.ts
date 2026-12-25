@@ -4,8 +4,11 @@
 // el rol `datos_reservados` o sin él; con `incluirReservados` salen todos y queda auditado. Y toda columna de texto que
 // sale en la exportación está clasificada: una nueva sin clasificar hace fallar el último bloque.
 import { createHash, randomBytes } from "node:crypto";
-import { sql } from "@crm/db";
-import type { Usuario } from "@crm/identidad";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { sql, verificarExportacion } from "@crm/db";
+import type { Cargo, Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -87,6 +90,39 @@ const HUELLAS = [
   "avisos_del_suceso",
   "validaciones_de_difusion",
   "informes_de_investigacion",
+  // Las del contenido de los documentos no reservados y las de sus firmas (T1-455).
+  "versiones_de_documento",
+  "firmas_de_documento",
+];
+
+/**
+ * El contenido de los formularios /02 y /05 y de la constancia de escribano, con los nombres y los legajos del personal
+ * (PETG, 06-221 y 06-224; SO-PE-001 V.3.3.4) y un valor corto, que se adivina a partir de su huella (T1-455). Se cargan
+ * por la API, con las firmas que pide cada formulario.
+ */
+const DOCUMENTOS: { tipo: string; firmas: Cargo[]; contenido: Record<string, string> }[] = [
+  {
+    tipo: "informe_descarrilamiento",
+    firmas: ["jefe_via_y_obras", "jefe_mecanica"],
+    contenido: {
+      conductor: "Zoilo Quiroga, legajo LEG-70221",
+      jefe_de_tren: 'Eufemia "la Negra" Barrientos\nlegajo LEG-70222',
+      guardas: "Cirilo Ledesma (LEG-70223)",
+      inspectores: "Obdulia Farías (LEG-70224)",
+    },
+  },
+  {
+    tipo: "informe_incidente",
+    firmas: ["referente_so"],
+    contenido: { conductor: "Anacleto Maidana", legajo_conductor: "LEG-70551", ayudante: "Hilaria Sosa, LEG-70552" },
+  },
+  { tipo: "constancia_escribano", firmas: [], contenido: { escribano: "Teófilo Urtubey" } },
+];
+
+/** Los nombres y los legajos de `DOCUMENTOS`, sin comillas ni saltos de línea: se buscan tal cual en cada archivo. */
+const PERSONAL = [
+  ...["Quiroga", "Barrientos", "Ledesma", "Farías", "Maidana", "Hilaria", "Urtubey"],
+  ...["LEG-70221", "LEG-70222", "LEG-70223", "LEG-70224", "LEG-70551", "LEG-70552"],
 ];
 
 /** Todos los textos que hay adentro de un valor, también en un jsonb. */
@@ -141,6 +177,14 @@ async function cargar(): Promise<string> {
     contenido: { hecho: "Pedrada" },
   });
   await crear(`/sucesos/documentos/${documento.id}/versiones`, { contenido: { hecho: "Apedreo" }, motivo: "Corrige" });
+  for (const { tipo, firmas, contenido } of DOCUMENTOS) {
+    const cargado = await crear(`/sucesos/${id}/expediente/documentos`, { tipo, contenido });
+    for (const cargo of firmas) {
+      const quien: Usuario = { ...A, id: `u-exp-tot-${cargo}`, cargos: [{ cargo }] };
+      const firma = pedir(quien, "POST", `/sucesos/documentos/${cargado.id}/firmas`, { firmante: cargo, version: 1 });
+      await ok(firma, 201);
+    }
+  }
   await crear(`/sucesos/${id}/evidencias`, {
     archivo: {
       tipo: "application/pdf",
@@ -243,6 +287,28 @@ const filas = (exportacion: Exportacion, tabla: string): Fila[] =>
 const expediente = (usuario: Usuario, cambios: Record<string, unknown> = {}): Promise<Exportacion> =>
   ok(pedir(usuario, "POST", `/sucesos/${suceso}/exportacion`, { ...PEDIDO, ...cambios }));
 
+type Contenido = { versionId: string; documentoId: string; numero: number; contenido: Record<string, string> };
+
+/** El contenido de cada versión, por el tipo de su documento. El acta tiene dos versiones: queda la última. */
+function contenidosPorTipo(exportacion: Exportacion) {
+  const contenidos: Contenido[] = JSON.parse(contenidoDe(exportacion, "contenidos_de_documentos.json"));
+  const tipos = new Map(filas(exportacion, "documentos_del_suceso").map((d) => [d.id, d.tipo]));
+  return { contenidos, porTipo: new Map(contenidos.map((c) => [tipos.get(c.documentoId), c])) };
+}
+
+/** Verifica las tablas del paquete recibido con `verificarExportacion` de @crm/db, en una carpeta temporal. */
+async function verificarTablas(exportacion: Exportacion) {
+  const carpeta = await mkdtemp(path.join(tmpdir(), "crm-sucesos-reservado-"));
+  try {
+    for (const { archivo, contenido, codificacion } of exportacion.archivos) {
+      await writeFile(path.join(carpeta, archivo), Buffer.from(contenido, codificacion));
+    }
+    return await verificarExportacion(carpeta);
+  } finally {
+    await rm(carpeta, { recursive: true, force: true });
+  }
+}
+
 const auditadas = async () =>
   (
     await sql<{ actor: string; despues: Record<string, unknown> }>`
@@ -273,7 +339,9 @@ function nadaReservado(exportacion: Exportacion) {
   for (const { archivo, contenido, codificacion } of exportacion.archivos) {
     const crudo = codificacion === "base64" ? Buffer.from(contenido, "base64").toString("latin1") : contenido;
     // Los tres están en todos los valores y no hace falta escaparlos para buscarlos.
-    for (const parte of ["Ramón", "Ortiz", "20.111.222", ...huellas]) expect(crudo, archivo).not.toContain(parte);
+    for (const parte of ["Ramón", "Ortiz", "20.111.222", ...PERSONAL, ...huellas]) {
+      expect(crudo, archivo).not.toContain(parte);
+    }
   }
 }
 
@@ -413,6 +481,84 @@ describe("exportación general: los mismos campos reservados", () => {
       ),
     );
     for (const esperado of TEXTOS) expect(recibidos).toContain(esperado);
+  });
+});
+
+describe("contenido de los documentos no reservados", () => {
+  /** Los dos caminos sin los datos reservados, en los dos formatos. */
+  const sinReservados = async (): Promise<Exportacion[]> => [
+    await expediente(A),
+    await expediente(A_RESERVADOS),
+    await expediente(A_RESERVADOS, { formato: "csv" }),
+    await ok(pedir(A, "GET", "/sucesos/exportacion?formato=json")),
+    await ok(pedir(A, "GET", "/sucesos/exportacion?formato=csv")),
+  ];
+
+  it("REQ-SUC-017: sin los reservados, ningún nombre ni legajo de los formularios /02 y /05 ni el del escribano sale en ningún archivo del paquete, tampoco la huella del contenido ni la de sus firmas, y el manifiesto verifica", async () => {
+    // Las huellas que nadie tiene que poder comparar: las de las versiones y las de las firmas, leídas de la base.
+    const { rows } = await sql<{ huella: string }>`
+      select huella from sucesos.versiones_de_documento where suceso_id = ${suceso}
+      union all select huella from sucesos.firmas_de_documento where suceso_id = ${suceso}`.execute(entorno.db);
+    // Dos versiones del acta, una de cada documento y tres firmas.
+    expect(rows).toHaveLength(2 + DOCUMENTOS.length + 3);
+    for (const exportacion of await sinReservados()) {
+      nadaReservado(exportacion);
+      const todo = JSON.stringify(exportacion);
+      for (const secreto of [...PERSONAL, ...rows.map((r) => r.huella), "Apedreo"]) expect(todo).not.toContain(secreto);
+      huellasDelManifiesto(exportacion);
+      expect(await verificarTablas(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
+    }
+  });
+
+  it("REQ-SUC-017: sin los reservados siguen saliendo el tipo, la versión, las claves del contenido, las fechas y los firmantes", async () => {
+    for (const exportacion of [await expediente(A), await ok(pedir(A, "GET", "/sucesos/exportacion?formato=json"))]) {
+      const { contenidos, porTipo } = contenidosPorTipo(exportacion);
+      expect(contenidos).toHaveLength(2 + DOCUMENTOS.length);
+      expect(porTipo.get("acta_conjunta")).toMatchObject({ numero: 2, contenido: { hecho: RESERVADO } });
+      const versiones = filas(exportacion, "versiones_de_documento");
+      const firmas = filas(exportacion, "firmas_de_documento");
+      for (const { tipo, contenido, firmas: firmantes } of DOCUMENTOS) {
+        const exportado = porTipo.get(tipo);
+        expect(exportado?.contenido, tipo).toEqual(
+          Object.fromEntries(Object.keys(contenido).map((clave) => [clave, RESERVADO])),
+        );
+        const version = versiones.find((v) => v.id === exportado?.versionId);
+        expect(version, tipo).toMatchObject({ numero: "1", huella: RESERVADO });
+        expect(Date.parse(version?.registrado_en ?? ""), tipo).not.toBeNaN();
+        const suyas = firmas.filter((f) => f.version_id === exportado?.versionId);
+        expect(suyas.map((f) => f.firmante).sort(), tipo).toEqual([...firmantes].sort());
+        for (const firma of suyas) {
+          expect(firma).toMatchObject({ firmado_por: `usuario:u-exp-tot-${firma.firmante}`, huella: RESERVADO });
+          expect(Date.parse(firma.firmado_en ?? ""), tipo).not.toBeNaN();
+        }
+      }
+    }
+  });
+
+  it("REQ-SUC-017: con incluirReservados, o con el rol en la exportación general, el contenido sale completo con sus huellas y las de sus firmas", async () => {
+    for (const exportacion of [
+      await expediente(A_RESERVADOS, { incluirReservados: true }),
+      await ok(pedir(A_RESERVADOS, "GET", "/sucesos/exportacion?formato=json")),
+    ]) {
+      const { contenidos, porTipo } = contenidosPorTipo(exportacion);
+      expect(contenidos).toHaveLength(2 + DOCUMENTOS.length);
+      const versiones = filas(exportacion, "versiones_de_documento");
+      const firmas = filas(exportacion, "firmas_de_documento");
+      for (const { tipo, contenido, firmas: firmantes } of DOCUMENTOS) {
+        const exportado = porTipo.get(tipo);
+        expect(exportado?.contenido, tipo).toEqual(contenido);
+        const claves = Object.keys(contenido).sort();
+        const huella = sha256(JSON.stringify(Object.fromEntries(claves.map((c) => [c, contenido[c]]))));
+        expect(versiones.find((v) => v.id === exportado?.versionId)?.huella, tipo).toBe(huella);
+        const suyas = firmas.filter((f) => f.version_id === exportado?.versionId);
+        expect(
+          suyas.map((f) => f.huella),
+          tipo,
+        ).toEqual(firmantes.map(() => huella));
+      }
+      huellasDelManifiesto(exportacion);
+      expect(await verificarTablas(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
+    }
   });
 });
 

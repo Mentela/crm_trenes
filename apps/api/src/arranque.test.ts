@@ -3,7 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect as conectar, createServer as crearServidorTcp, type Socket } from "node:net";
 import path from "node:path";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
@@ -23,6 +23,7 @@ const carpeta = path.resolve(import.meta.dirname, "..");
 let base: BaseDePrueba | undefined;
 let hijo: ChildProcess | undefined;
 let api: Api | undefined;
+const alCerrar: (() => Promise<unknown>)[] = [];
 
 afterEach(async () => {
   if (hijo && hijo.exitCode === null && hijo.signalCode === null) {
@@ -33,6 +34,7 @@ afterEach(async () => {
   hijo = undefined;
   await api?.detener();
   api = undefined;
+  for (const cerrar of alCerrar.splice(0)) await cerrar();
   await base?.cerrar();
   base = undefined;
 });
@@ -875,6 +877,130 @@ describe("proceso de la API y la marca de producción", () => {
     expect(mensaje).toContain("no se pudo leer la marca datos_de_prueba.marca (ERR_INVALID_URL)");
   }, 60_000);
 
+  /** Deja la tabla de la marca bloqueada hasta el final del test: leerla espera. */
+  async function bloquearMarca(enUso: BaseDePrueba) {
+    const bloqueo = await enUso.pool.connect();
+    alCerrar.push(async () => {
+      await bloqueo.query("rollback");
+      bloqueo.release();
+    });
+    await bloqueo.query("begin; lock table datos_de_prueba.marca in access exclusive mode");
+  }
+
+  /** Un intermediario que deja de contestar: desde el principio, o cuando pasa la consulta de la marca. */
+  async function conBaseQueCalla(databaseUrl: string, desde: "conexion" | "consulta") {
+    // Aparte de la URL que se devuelve: si fuera la misma, el intermediario se conectaría a sí mismo.
+    const { hostname, port } = new URL(databaseUrl);
+    const visto = { consulta: false };
+    const abiertos = new Set<Socket>();
+    const servidor = crearServidorTcp((cliente) => {
+      abiertos.add(cliente);
+      cliente.on("error", () => {});
+      if (desde === "conexion") return;
+      const servidorReal = conectar(Number(port || 5432), hostname);
+      abiertos.add(servidorReal);
+      servidorReal.on("error", () => {});
+      cliente.on("data", (datos) => {
+        visto.consulta ||= datos.includes("datos_de_prueba.marca");
+        if (!visto.consulta) servidorReal.write(datos);
+      });
+      servidorReal.on("data", (datos) => cliente.write(datos));
+      cliente.on("close", () => servidorReal.destroy());
+    });
+    await new Promise<void>((listo) => servidor.listen(0, "127.0.0.1", listo));
+    alCerrar.push(async () => {
+      for (const s of abiertos) s.destroy();
+      await new Promise((listo) => servidor.close(listo));
+    });
+    const intermediario = new URL(databaseUrl);
+    intermediario.hostname = "127.0.0.1";
+    intermediario.port = String((servidor.address() as AddressInfo).port);
+    return { url: intermediario.toString(), visto };
+  }
+
+  /** El error de una marca que no se pudo leer: no la da por ausente, no manda a crearla y no lleva la conexión. */
+  function esperarSinRespuesta(mensaje: string, detalle: string) {
+    expect(mensaje).toContain(`no se pudo leer la marca datos_de_prueba.marca (${detalle})`);
+    expect(mensaje).toContain("No quiere decir que la marca falte: no la crees ni la cambies por este error");
+    expect(mensaje).toContain("DATABASE_URL");
+    expect(mensaje).not.toContain("no tiene la marca");
+    expect(mensaje).not.toContain("La crea el administrador");
+    expect(mensaje).not.toMatch(/127\.0\.0\.1|localhost|postgres:|clave/);
+  }
+
+  it("REQ-PLA-003: en producción, con la tabla de la marca bloqueada, no se cuelga: sale con 1 y dice que no la pudo leer", async () => {
+    base = await crearBaseDePrueba();
+    await marcarBase(base);
+    await base.migrar(RAIZ_DEL_MONOREPO);
+    await bloquearMarca(base);
+    // 57014: la base cortó la consulta por su tope.
+    esperarSinRespuesta(await noArranca(base.urlApp), "57014");
+    expect(await auditoriaDelArranque()).toBe(0);
+  }, 60_000);
+
+  it.each([
+    ["no contesta la conexión", "conexion"],
+    ["deja de contestar en la consulta", "consulta"],
+  ] as const)(
+    "REQ-PLA-003: en producción, con una base que %s, no se cuelga: sale con 1 y no escribe nada",
+    async (_, desde) => {
+      base = await crearBaseDePrueba();
+      await marcarBase(base);
+      await base.migrar(RAIZ_DEL_MONOREPO);
+      const { url, visto } = await conBaseQueCalla(base.urlApp, desde);
+      esperarSinRespuesta(await noArranca(url), "sin respuesta a tiempo");
+      expect(visto.consulta).toBe(desde === "consulta");
+      expect(await auditoriaDelArranque()).toBe(0);
+    },
+    60_000,
+  );
+
+  it.each([
+    ["production", OIDC_DE_PRODUCCION],
+    [undefined, {}],
+  ])(
+    "REQ-PLA-003: con NODE_ENV %s, el error de una base que no responde es distinto del de una marca ausente y no lleva datos de la conexión",
+    async (nodeEnv, oidc) => {
+      const { verificar } = await identidadDePrueba();
+      for (const [url, codigo] of [
+        ["postgres://crm_app:clave-secreta@127.0.0.1:1/crm", "ECONNREFUSED"],
+        // `pg` lanza al armar el cliente, y su error trae la URL entera.
+        ["postgres://crm_app:mal/clave-secreta@127.0.0.1:1/crm", "ERR_INVALID_URL"],
+      ] as const) {
+        const configuracion = configuracionDePrueba(url, { NODE_ENV: nodeEnv, ...oidc });
+        const error = await iniciarApi({ configuracion, log: crearLog("silent"), verificar }).then(
+          () => undefined,
+          (e: unknown) => e as Error,
+        );
+        expect(error?.name).toBe("MarcaSinRespuesta");
+        esperarSinRespuesta(error?.message ?? "", codigo);
+        expect(error?.cause).toBeUndefined();
+        expect(JSON.stringify({ ...error }) + error?.stack).not.toContain("clave-secreta");
+      }
+    },
+  );
+
+  it("REQ-PLA-003: una base que contesta y no da el SSL que pide la URL no se informa como una que no responde a tiempo", async () => {
+    // Al pedido de SSL, PostgreSQL contesta «N» si no lo ofrece: `pg` corta en el momento, con un error sin código.
+    const servidor = crearServidorTcp((cliente) => {
+      cliente.on("error", () => {});
+      cliente.once("data", () => cliente.write("N"));
+    });
+    await new Promise<void>((listo) => servidor.listen(0, "127.0.0.1", listo));
+    alCerrar.push(() => new Promise((listo) => servidor.close(listo)));
+    const { port } = servidor.address() as AddressInfo;
+    const { verificar } = await identidadDePrueba();
+    const configuracion = configuracionDePrueba(
+      `postgres://crm_app:clave-secreta@127.0.0.1:${port}/crm?sslmode=require`,
+    );
+    const error = await iniciarApi({ configuracion, log: crearLog("silent"), verificar }).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.name).toBe("MarcaSinRespuesta");
+    esperarSinRespuesta(error?.message ?? "", "la conexión falló sin dar un código; puede ser la contraseña o el SSL");
+  });
+
   it("REQ-PLA-003: en producción, marcada entorno=produccion antes de migrar, arranca y responde la salud", async () => {
     base = await crearBaseDePrueba();
     await marcarBase(base);
@@ -1000,6 +1126,19 @@ describe("proceso de la API y la marca de producción", () => {
     },
     60_000,
   );
+
+  it("REQ-PLA-003: fuera de producción, con la tabla de la marca bloqueada, no se cuelga, no arranca y no migra", async () => {
+    const cargada = await basePruebasCargada();
+    await bloquearMarca(cargada);
+    const error = await iniciarFueraDeProduccion(cargada).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.name).toBe("MarcaSinRespuesta");
+    esperarSinRespuesta(error?.message ?? "", "57014");
+    expect(await esquemaYDueño(cargada.pool, "plataforma")).toBeUndefined();
+    expect(await esquemaYDueño(cargada.pool, "auditoria")).toBeUndefined();
+  }, 60_000);
 
   it("REQ-PLA-003: fuera de producción, los permisos que nombra el error alcanzan para arrancar una base cargada antes", async () => {
     const cargada = await basePruebasCargada();

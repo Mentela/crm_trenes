@@ -19,6 +19,7 @@ import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
 import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegistro.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
+import type { TextoReservado } from "../dominio/remisionALaCnrt.ts";
 import type { DecisionSobreElEnvio } from "../dominio/validacionDeEnvio.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
@@ -648,7 +649,8 @@ export type TablasDeSucesos = {
   };
   /**
    * Que el parte de un día o el registro de un semestre se remitió a la CNRT (0015, T1-36; REQ-SUC-014 y REQ-SUC-018).
-   * Lo escribe el envío con constancia (T1-72); la alerta del día sin parte y el reloj de remisión lo leen. Inalterable.
+   * Lo escribe el envío con constancia (T1-72); la alerta del día sin parte y el reloj de remisión lo leen. Desde 0031
+   * apunta al documento emitido, con su huella. Inalterable.
    */
   "sucesos.envios_a_la_cnrt": Conservacion & {
     id: string;
@@ -658,8 +660,52 @@ export type TablasDeSucesos = {
     /** `AAAA-MM-DD` del parte o el número del semestre, como texto. */
     periodo: string;
     enviado_en: Instante;
+    documento_id: string;
+    huella: string;
+    canal: string;
+    /** Reservados en las exportaciones (Ley 25.326): pueden nombrar a una persona. */
+    destinatario: string;
+    constancia: string;
+    /** El archivo que prueba el envío: los cuatro o ninguno. */
+    archivo_clave: Opcional<string>;
+    archivo_version: Opcional<string>;
+    archivo_huella: Opcional<string>;
+    archivo_tipo: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
+  };
+  /**
+   * Cada parte diario o registro semestral emitido (0031, T1-72; REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018). El `id` es el del
+   * informe: `informes.emitidos` guarda los datos con los que se generó y dónde está el PDF. Inalterable.
+   */
+  "sucesos.documentos_a_la_cnrt": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: DocumentoRemitido;
+    periodo: string;
+    plantilla: string;
+    version_plantilla: number;
+    corte: Instante;
+    huella: string;
+    /** Los ids de los sucesos que lleva. */
+    sucesos: Json<string[]>;
+    textos_reservados: Json<TextoReservado[]>;
+    emitido_por: string;
+    emitido_en: Instante;
+  };
+  /** La decisión sobre un envío cargado tarde con una hora declarada en plazo (0031, T1-72). Una por envío; inalterable. */
+  "sucesos.validaciones_de_envio_a_la_cnrt": Conservacion & {
+    id: string;
+    envio_id: string;
+    empresa_id: string;
+    linea: string;
+    decision: DecisionSobreElEnvio;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    fundamento: string;
+    cargo_ocupado: string;
+    decidida_por: string;
+    decidida_en: Instante;
   };
   /** El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015). Inalterable. */
   "sucesos.alertas_de_remision": Conservacion & {

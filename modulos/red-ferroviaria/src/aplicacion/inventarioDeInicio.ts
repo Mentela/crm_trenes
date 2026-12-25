@@ -120,6 +120,8 @@ const deSegmento = (s: SegmentoDeCapaDeLaRed): ElementoDeLaRed => ({
   kmDesde: s.kmDesde,
   kmHasta: s.kmHasta,
   atributos: { capa: s.capa, via: s.via, kmDesde: s.kmDesde, kmHasta: s.kmHasta, [s.capa]: s.valor, origen: s.origen },
+  // Contrato 9.6.7: la clase exigida se congela con el acto que la fijó, y la recibida, con su fundamento.
+  respaldos: s.respaldos,
 });
 
 function dePaso(p: PasoANivelDeLaRed): ElementoDeLaRed {

@@ -52,6 +52,26 @@ const RAMAL_OBSERVADO = importacion(
   ].join("\n"),
 );
 
+/** Una fila de cada listado de capas, en km que no se enciman con lo que cargan los casos. */
+const ANEXO_III_DE_URQUIZA = importacion(
+  "urquiza",
+  "urquiza-anexo3.csv",
+  [
+    "pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;clase_minima",
+    "528;1;UC;Federal – Garupá;;350,000;500,000;150,000;20;15;I;Renovación;IV",
+    "",
+  ].join("\n"),
+);
+const ACTIVOS_LINEALES_DE_URQUIZA = importacion(
+  "urquiza",
+  "urquiza-lineales.csv",
+  [
+    "pagina;fila;ramal;via;km_desde;km_hasta;longitud;division;corredor;categoria;nombre;conservacion;balasto;perfil_riel;durmientes_por_km;toneladas_por_eje",
+    "24;1;UC;;231,000;350,000;119,000;5;Troncal;U.(B);Concordia – Federal;Bueno;Piedra;42,18;1.500;20",
+    "",
+  ].join("\n"),
+);
+
 const PDF = "%PDF-1.7\nActa de TdP. Firma: Juana Pérez, DNI 20111222\n%%EOF\n";
 const comoPdf = (texto = PDF) => ({ tipo: "application/pdf", contenido: Buffer.from(texto).toString("base64") });
 const actaDe = (linea: string, mas: object = {}) => ({
@@ -320,9 +340,46 @@ describe("responder el acta", () => {
       cambioLaRed: false,
       filas: { observadas: 1, rechazadas: 0 },
       importaciones,
-      sinDato: { kmDeSuperestructura: sinDato.superestructura[0].km, pasosANivel: 2, obrasDeArte: 0 },
+      sinDato: {
+        // Los km de los cuatro tramos: 351,4 + 15,799 + 18,678 + 10. No hay ninguna capa cargada.
+        kmDeClaseRecibida: 395.877,
+        kmDeVelocidad: 395.877,
+        kmDeCargaPorEje: 395.877,
+        kmDeSuperestructura: sinDato.superestructura[0].km,
+        pasosANivel: 2,
+        obrasDeArte: 0,
+      },
       actaDeBienes: "sin-congelar",
     });
+    await descartar(e, actaId);
+  });
+
+  it("REQ-RED-022: los km sin clase recibida, velocidad o carga por eje bajan con lo que se carga", async () => {
+    const segmento = (capa: string, valor: object) => ({
+      ramal: "u7",
+      capa,
+      kmDesde: 10,
+      kmHasta: 14,
+      valor,
+      vigenteDesde: "2026-01-01",
+      fundamento: "Acta de TdP, anexo de vía",
+    });
+    const { segmentoId, versionId } = await e.escribir(
+      `${CARGA}/segmentos-de-capa`,
+      segmento("clase", { actual: "II" }),
+    );
+    await e.escribir(`${CARGA}/segmentos-de-capa`, segmento("velocidad", { kmPorHora: 30 }));
+    const { actaId } = await registrar(e, "urquiza");
+    const sinDato = async () => (await e.leer(`${ACTAS}/${actaId}`, cnrt)).seCongela.sinDato;
+    // El segmento de clase está, pero sin la recibida, que es la que hay que mantener (contrato 9.6.7).
+    expect(await sinDato()).toMatchObject({
+      kmDeClaseRecibida: 395.877,
+      kmDeVelocidad: 391.877,
+      kmDeCargaPorEje: 395.877,
+    });
+    const recibida = { versionId, recibida: "II", fundamento: "Acta de TdP, anexo de vía" };
+    expect(await e.escribir(`${CARGA}/clase-de-via-recibida`, recibida)).toMatchObject({ segmentoId });
+    expect(await sinDato()).toMatchObject({ kmDeClaseRecibida: 391.877 });
     await descartar(e, actaId);
   });
 
@@ -553,8 +610,84 @@ describe("si cambió la red desde el registro", () => {
         { pasoANivelId: paso(241.5), condicion: "no-autorizado", vigenteDesde: "2026-02-01", motivo },
       ],
     ];
-    for (const [ruta, cuerpo] of cambios) {
+    // Las capas de la vía (T1-444). La versión que pide cada corrección se lee en el momento.
+    const cargado = (capa: string, valor: object) => ({
+      ramal: "uc",
+      capa,
+      kmDesde: 240,
+      kmHasta: 250,
+      valor,
+      vigenteDesde: "2026-01-01",
+      fundamento: "Acta de TdP, anexo de vía",
+    });
+    const segmentos = `${CARGA}/segmentos-de-capa`;
+    const corrige = `${CORRIGE}/segmentos-de-capa`;
+    const versionDe = async (capa: string) =>
+      (await e.leer(`/red/segmentos-de-capa?ramal=uc&fecha=${HOY}&capa=${capa}`)).segmentos[0].versionId;
+    const deCapas: [ruta: string, cuerpo: () => Promise<object>][] = [
+      [`${CARGA}/anexo-iii`, async () => ANEXO_III_DE_URQUIZA],
+      [`${CARGA}/activos-lineales`, async () => ACTIVOS_LINEALES_DE_URQUIZA],
+      [segmentos, async () => cargado("clase", { actual: "II" })],
+      [segmentos, async () => cargado("velocidad", { kmPorHora: 30 })],
+      [segmentos, async () => cargado("carga-por-eje", { toneladas: 20 })],
+      [
+        `${CARGA}/clase-de-via-recibida`,
+        async () => ({ versionId: await versionDe("clase"), recibida: "II", fundamento: "Acta de TdP, anexo de vía" }),
+      ],
+      [
+        corrige,
+        async () => ({
+          versionId: await versionDe("clase"),
+          caso: "cambio",
+          vigenteDesde: "2026-05-01",
+          valor: { actual: "I" },
+          motivo,
+        }),
+      ],
+      [
+        corrige,
+        async () => ({
+          versionId: await versionDe("velocidad"),
+          caso: "mal-cargado",
+          valor: { kmPorHora: 35 },
+          motivo,
+          acto: "Nota AC 9/2026",
+          actoFecha: "2026-01-01",
+        }),
+      ],
+      [
+        corrige,
+        async () => ({
+          versionId: await versionDe("superestructura"),
+          caso: "mal-cargado",
+          valor: { balasto: "Ripio" },
+          motivo,
+        }),
+      ],
+      [
+        corrige,
+        async () => ({
+          versionId: await versionDe("velocidad"),
+          caso: "mal-cargado",
+          inicio: "2026-02-01",
+          motivo,
+        }),
+      ],
+      [
+        `${CORRIGE}/inicio-de-importaciones`,
+        async () => ({
+          importacionId: (await e.leer("/red/importaciones?linea=urquiza&listado=activos-lineales")).importaciones[0]
+            .importacionId,
+          inicioAnterior: "2026-01-01",
+          inicio: "2026-02-01",
+          motivo,
+        }),
+      ],
+    ];
+    const todos = [...cambios.map(([ruta, cuerpo]) => [ruta, async () => cuerpo] as const), ...deCapas];
+    for (const [ruta, armar] of todos) {
       const { actaId } = await registrar(e, "urquiza");
+      const cuerpo = await armar();
       await e.escribir(ruta, cuerpo);
       expect((await e.leer(`${ACTAS}/${actaId}`)).seCongela.cambioLaRed, ruta).toBe(true);
       const r = await confirmar(e, actaId);
@@ -563,6 +696,29 @@ describe("si cambió la red desde el registro", () => {
       await descartar(e, actaId);
     }
     expect(await congelada(e, "urquiza")).toBe(false);
+  });
+
+  it("REQ-RED-022: una corrección de una capa que va y vuelve también frena: lo congelado sería igual, pero no es lo que se registró", async () => {
+    const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
+    const leer = async () => (await e.leer(`/red/segmentos-de-capa?ramal=uc&fecha=${HOY}&capa=velocidad`)).segmentos[0];
+    const { valor } = await leer();
+    for (const kmPorHora of [valor.kmPorHora + 5, valor.kmPorHora]) {
+      const { versionId } = await leer();
+      await e.escribir(`${CORRIGE}/segmentos-de-capa`, {
+        versionId,
+        caso: "mal-cargado",
+        valor: { kmPorHora },
+        motivo: "Mal cargado",
+        acto: "Nota AC 9/2026",
+        actoFecha: "2026-01-01",
+      });
+    }
+    expect((await leer()).valor).toEqual(valor);
+    expect((await e.leer(`${ACTAS}/${actaId}`)).huellaDelInventario).toBe(huellaDelInventario);
+    const r = await confirmar(e, actaId);
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json().codigo).toBe("red-cambiada");
+    await descartar(e, actaId);
   });
 
   it("REQ-RED-022: un paso a nivel dado de baja entre las dos lecturas de la confirmación responde 409 y no congela nada", async () => {
@@ -598,7 +754,32 @@ describe("si cambió la red desde el registro", () => {
   });
 
   it("REQ-RED-022: lo que cambia en otra línea, o rige desde después del acta, no frena la confirmación", async () => {
+    // Una carga por eje que rige el día del acta y ya tiene su baja, para el 10 de junio.
+    const corregirCarga = async (fecha: string, vigenteDesde: string, toneladas: number) => {
+      const { segmentos } = await e.leer(`/red/segmentos-de-capa?ramal=u2&fecha=${fecha}&capa=carga-por-eje`);
+      const { versionId } = segmentos[0];
+      const valor = { toneladas };
+      await e.escribir(`${CORRIGE}/segmentos-de-capa`, {
+        versionId,
+        caso: "cambio",
+        vigenteDesde,
+        valor,
+        motivo: "Bajó",
+      });
+    };
+    await e.escribir(`${CARGA}/segmentos-de-capa`, {
+      ramal: "u2",
+      capa: "carga-por-eje",
+      kmDesde: 5,
+      kmHasta: 10,
+      valor: { toneladas: 20 },
+      vigenteDesde: "2026-05-10",
+      fundamento: "Relevamiento",
+    });
+    await corregirCarga("2026-06-10", "2026-06-10", 15);
     const { actaId } = await registrar(e, "urquiza", { fechaDelActa: "2026-06-01" });
+    // Cambia la que rige el día del acta, pero desde después: lo de ese día es lo mismo.
+    await corregirCarga("2026-06-01", "2026-06-05", 18);
     // Un archivo ya cargado que se importa otra vez no cambia nada (REQ-RED-004).
     await e.escribir(`${CARGA}/listados-de-ramales`, RAMALES_DE_URQUIZA);
     await e.escribir(`${CARGA}/ramales`, { id: "c9", linea: "belgrano", nombre: "Ramal C9" });

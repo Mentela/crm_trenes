@@ -8,11 +8,20 @@ export type OpcionesDePool = Omit<pg.PoolConfig, "connectionString"> & {
   url?: string;
 };
 
-/** Crea el pool de conexiones. Falla si no hay cadena de conexión, en lugar de caer en los defaults de libpq. */
+/**
+ * Crea el pool de conexiones. Falla si no hay cadena de conexión, en lugar de caer en los defaults de libpq.
+ *
+ * Una conexión que se corta en uso no tumba el proceso (técnico 9.2.2 y 9.2.3, funcionamiento 24 h; T1-470). `pg` emite
+ * `error` en el cliente, y mientras está entregado `pg-pool` no lo escucha: sin un oyente, Node termina el proceso. No
+ * tapa nada: la consulta en curso y las siguientes de ese cliente se rechazan, y el pool lo descarta al devolverlo. Las
+ * conexiones libres se siguen avisando con `pool.on("error")`, que cada proceso tiene que escuchar.
+ */
 export function crearPool(opciones: OpcionesDePool = {}): pg.Pool {
   const { url = process.env.DATABASE_URL, ...resto } = opciones;
   if (!url) throw new Error("Falta DATABASE_URL: no hay a qué base conectarse");
-  return new pg.Pool({ max: 10, ...resto, connectionString: url });
+  const pool = new pg.Pool({ max: 10, ...resto, connectionString: url });
+  pool.on("connect", (cliente) => cliente.on("error", () => {}));
+  return pool;
 }
 
 /** Instancia Kysely sobre un pool. `destroy()` cierra también el pool. */

@@ -17,14 +17,16 @@ import type {
   ResponsableDeLaRed,
   SituacionDelTramo,
 } from "../contratos.ts";
-import { cargaInicialCerrada } from "../dominio/cargaInicial.ts";
+import { cargaInicialCerrada, exigirVigenciaHastaHoy } from "../dominio/cargaInicial.ts";
 import type { DatosDeEje } from "../dominio/eje.ts";
 import type { DatosDeLimite } from "../dominio/limites.ts";
 import { type DatosDePunto, puntoInvalido } from "../dominio/puntos.ts";
 import type { DatosDeResponsable } from "../dominio/responsables.ts";
 import type { DatosDeCambioDeSituacion } from "../dominio/situacion.ts";
-import type { DatosDelCambio } from "../dominio/vigencia.ts";
+import { type DatosDelCambio, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { importarActivosLineales } from "./activosLineales.ts";
 import { importarCoordenadasDelAnexo2 } from "./anexo2.ts";
+import { importarAnexoIII } from "./anexoIII.ts";
 import { registrarEjeDeRamal } from "./eje.ts";
 import {
   contextoDe,
@@ -55,7 +57,7 @@ export const candadoDeImportacion = (linea: string) => candadoDe("importacion", 
  * Corre `trabajo` si el usuario puede escribir donde dice `ubicar` y la línea no tiene su Acta de TdP
  * (`carga-inicial-cerrada`, 409).
  */
-async function cargar<T>(
+export async function cargar<T>(
   deps: DependenciasDeEscritura,
   usuario: Usuario,
   entrada: unknown,
@@ -147,6 +149,28 @@ export const cargarPasosANivel = importar(async (trx, entrada, contexto, reloj) 
 
 export const cargarObrasDeArte = importar(async (trx, entrada, contexto) => {
   const { obrasNuevas: nuevos, ...resto } = await importarObrasDeArte(trx, entrada, contexto);
+  return { ...resto, nuevos };
+});
+
+/** Un listado de las capas de la vía no rige desde después de hoy (422): el acta lo congelaría sin dato. */
+function exigirListadoHastaHoy(entrada: DatosDeImportacion, reloj: Reloj): void {
+  exigirVigenciaHastaHoy(entrada.vigenteDesde, fechaCivilEnArgentina(reloj.ahora()), { que: "Un listado de la vía" });
+}
+
+/** El anexo III: clase actual y exigida, velocidad y carga por eje. La clase recibida va aparte (T1-444). */
+export const cargarAnexoIII = importar(async (trx, entrada, contexto, reloj) => {
+  exigirListadoHastaHoy(entrada, reloj);
+  const { segmentosNuevos: nuevos, ...resto } = await importarAnexoIII(trx, entrada, contexto, reloj, {
+    dentroDelRamal: true,
+  });
+  return { ...resto, nuevos };
+});
+
+export const cargarActivosLineales = importar(async (trx, entrada, contexto, reloj) => {
+  exigirListadoHastaHoy(entrada, reloj);
+  const { segmentosNuevos: nuevos, ...resto } = await importarActivosLineales(trx, entrada, contexto, reloj, {
+    dentroDelRamal: true,
+  });
   return { ...resto, nuevos };
 });
 
