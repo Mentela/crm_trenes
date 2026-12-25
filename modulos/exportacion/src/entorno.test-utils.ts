@@ -12,7 +12,7 @@ import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio, type Reloj, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
-import type { AlmacenDeExportaciones, DependenciasDeDescarga } from "./aplicacion/index.ts";
+import type { AlmacenDeExportaciones, DependenciasDeDescarga, TrabajosDeExportacion } from "./aplicacion/index.ts";
 import type { TablasDeExportacion } from "./db/esquema.ts";
 import { crearPluginDeExportacion } from "./http/index.ts";
 
@@ -99,6 +99,9 @@ export function crearAlmacenFalso(): AlmacenFalso {
   };
   return almacen;
 }
+
+/** El puerto de los trabajos con la cola vacía: ningún pedido tiene trabajo. */
+export const SIN_TRABAJOS_EN_LA_COLA: TrabajosDeExportacion = { estadosDelPedido: async () => [] };
 
 /** Reloj de los tests que se puede fijar en cualquier instante (el de `@crm/nucleo` solo avanza). */
 export type RelojDePrueba = Reloj & { fijar(instante: Date | string): void; avanzar(ms: number): void };

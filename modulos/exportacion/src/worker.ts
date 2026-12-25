@@ -7,8 +7,8 @@ import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
 import {
+  fallarAprobadosSinTrabajo,
   fallarPedidosSinTerminar,
-  SIN_TRABAJOS_EN_LA_COLA,
   type TrabajosDeExportacion,
   validarTrabajosDeExportacion,
   vencerPedidos,
@@ -21,6 +21,8 @@ export {
   ACTOR_DEL_TRABAJO,
   type BaseDelPedido,
   cargarPedidoParaExportar,
+  fallarAprobadoSinTrabajo,
+  fallarAprobadosSinTrabajo,
   fallarPedidoSinTerminar,
   fallarPedidosSinTerminar,
   type IntentoLeido,
@@ -30,7 +32,6 @@ export {
   marcarVencido,
   type OpcionesDelAvance,
   type PedidoParaExportar,
-  SIN_TRABAJOS_EN_LA_COLA,
   type TrabajosDeExportacion,
   vencerPedidos,
 } from "./aplicacion/avance.ts";
@@ -39,9 +40,11 @@ export {
   type EntradaDeArchivoListo,
   ESTADOS_DEL_TRABAJO,
   type EstadoDelTrabajo,
+  MOTIVO_APROBADO_SIN_TRABAJO,
   MOTIVO_ARCHIVO_NO_DISPONIBLE,
   MOTIVO_EN_CURSO_SIN_TERMINAR,
   PedidoNoExportable,
+  TIEMPO_MAXIMO_APROBADO_SIN_TRABAJO_MS,
   TIEMPO_MAXIMO_EN_CURSO_MS,
   TIEMPO_MINIMO_EN_CURSO_MS,
   TIEMPO_TOPE_EN_CURSO_MS,
@@ -67,7 +70,8 @@ export type TareaDeExportacion = {
  * `ahora - tiempoMaximoEnCursoMs` (T1-222: el proceso murió en el último intento), con `MOTIVO_EN_CURSO_SIN_TERMINAR`.
  * El tiempo máximo es por omisión 24 h (`TIEMPO_MAXIMO_EN_CURSO_MS`); uno menor que 13 h (`TIEMPO_MINIMO_EN_CURSO_MS`: un
  * intento, la espera al siguiente con jitter y un trabajo de otro pedido en la cola) o mayor que 30 días (`TIEMPO_TOPE_EN_CURSO_MS`) se rechaza al
- * armar la tarea, no en cada corrida. El reloj se inyecta en los tests.
+ * armar la tarea, no en cada corrida. El reloj se inyecta en los tests. Por último pasa a `fallido` los `aprobado` hace
+ * más de 24 h que ya no tienen un trabajo que los exporte (T1-462), con `MOTIVO_APROBADO_SIN_TRABAJO`.
  *
  * El puerto `trabajos` es obligatorio (T1-263): el barrido no falla un pedido cuyo trabajo `exportacion.completa` sigue
  * en la cola o corriendo. Una tarea sin él no se arma (`puerto-de-trabajos-faltante`).
@@ -87,13 +91,15 @@ export function crearTareaDeVencimiento(opciones: {
       const base = db as unknown as Kysely<TablasDeExportacion>;
       await vencerPedidos(base, { senal, ...reloj });
       await fallarPedidosSinTerminar(base, { senal, tiempoMaximoMs, trabajos, ...reloj });
+      await fallarAprobadosSinTrabajo(base, { senal, trabajos, ...reloj });
     },
   };
 }
 
 export const suscriptores: readonly Suscriptor[] = [];
 
-// Transitorio (T1-263): la composición todavía registra esta tarea con el puerto «sin trabajo», que reproduce el
-// comportamiento de antes, así `apps/worker` no cambia. T1-267 la arma con el adaptador de pg-boss; hasta entonces el
-// barrido sigue sin protección frente a la espera en cola.
-export const tareas: readonly TareaDeExportacion[] = [crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA })];
+/**
+ * Las tareas que no piden nada para armarse: ninguna. `exportacion.vencer-pedidos` no está acá porque necesita el puerto
+ * de la cola: la composición la arma con `crearTareaDeVencimiento` y el adaptador de pg-boss (T1-267).
+ */
+export const tareas: readonly TareaDeExportacion[] = [];
