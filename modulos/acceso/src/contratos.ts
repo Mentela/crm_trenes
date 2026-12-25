@@ -11,7 +11,9 @@ export type { Documento, EstadoDeVersion, ResultadoDeRespuesta } from "./dominio
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_ACCESO = {
-  operadorRegistrado: { tipo: "acceso.operador-registrado", version: 1 },
+  // v2 (T1-502; Ley 25.326): sin la razón social ni el número de inscripción, porque el operador puede ser una persona.
+  // Quien los necesite los pide por la API, con su alcance.
+  operadorRegistrado: { tipo: "acceso.operador-registrado", version: 2 },
   altaDeOperadorConfirmada: { tipo: "acceso.alta-de-operador-confirmada", version: 1 },
   vinculacionCambiada: { tipo: "acceso.vinculacion-cambiada", version: 1 },
   solicitudRecibida: { tipo: "acceso.solicitud-recibida", version: 1 },
@@ -45,8 +47,7 @@ export type MarcaDeVinculacion = {
 
 export type DatosOperadorRegistrado = Alcance & {
   operadorId: string;
-  razonSocial: string;
-  inscripcion: { numero: string; inscriptoEl: string; venceEl: string | null };
+  inscripcion: { inscriptoEl: string; venceEl: string | null };
   vinculacion: MarcaDeVinculacion;
   esLaConcesionaria: boolean;
   /** `false` mientras el alta de la concesionaria como operador espera la confirmación de otro usuario. */

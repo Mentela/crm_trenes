@@ -111,4 +111,16 @@ export type TablasDeAcceso = {
     referencia: string;
     registrado_en: Instante;
   };
+  /** Los textos que la auditoría referencia sin copiarlos (0005, T1-502). Solo se agregan y se leen. */
+  "acceso.textos_de_la_auditoria": {
+    id: string;
+    recurso: string;
+    campo: string;
+    /** Reservado (Ley 25.326): puede nombrar a una persona. */
+    texto: string;
+    empresa_id: string;
+    conservar_hasta: Fecha;
+    registrado_por: string;
+    registrado_en: Instante;
+  };
 };

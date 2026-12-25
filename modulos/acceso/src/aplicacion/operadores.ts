@@ -34,6 +34,7 @@ import {
   limiteDeListado,
   type Trx,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 export type NuevoOperador = DatosDeOperador & {
   /** Empresa del operador en la identidad (`empresa` del token de sus usuarios). */
@@ -168,8 +169,7 @@ const publicado = (o: Operador): DatosOperadorRegistrado => ({
   empresaId: o.empresaId,
   operadorEmpresaId: o.operadorEmpresaId,
   linea: o.linea,
-  razonSocial: o.razonSocial,
-  inscripcion: { numero: o.inscripcion.numero, inscriptoEl: o.inscripcion.inscriptoEl, venceEl: o.inscripcion.venceEl },
+  inscripcion: { inscriptoEl: o.inscripcion.inscriptoEl, venceEl: o.inscripcion.venceEl },
   vinculacion: marca(o.vinculacion),
   esLaConcesionaria: o.esLaConcesionaria,
   altaConfirmada: o.altaConfirmada,
@@ -272,7 +272,7 @@ export async function registrarOperador(
       const fila = await consultaDeOperadores(trx).where("o.id", "=", id).executeTakeFirstOrThrow();
       await registrarVinculacion(trx, usuario, operadorDe(fila), conservar);
       const operador = await armar(trx, fila);
-      await auditar<TablasDeAcceso>(trx, { actor, accion: "crear", recurso: recurso(id), despues: operador });
+      await auditarSinTextos(trx, { de: "operador", actor, accion: "crear", recurso: recurso(id), despues: operador });
       await publicar(trx, { ...EVENTOS_DE_ACCESO.operadorRegistrado, datos: publicado(operador) });
       return operador;
     });
@@ -316,7 +316,8 @@ export async function confirmarAltaDeOperador(
       .where("id", "=", id)
       .execute();
     const operador = await armar(trx, await consultaDeOperadores(trx).where("o.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "operador",
       actor,
       accion: "confirmar-alta",
       recurso: recurso(id),
@@ -401,6 +402,7 @@ export async function cambiarVinculacion(
     await registrarVinculacion(trx, usuario, operadorDe(nueva), fila.conservar_hasta);
     const operador = await armar(trx, nueva);
     await auditar<TablasDeAcceso>(trx, {
+      // Sin textos reservados: el fundamento queda en claro (`dominio/textosEnLaAuditoria.ts`).
       actor: actorDe(usuario),
       accion: "cambiar-vinculacion",
       recurso: recurso(id),
