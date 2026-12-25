@@ -764,5 +764,10 @@ describe("el Acta de TdP", () => {
 
     const problema = await rechazar(pedido("con-acta-en-dos", [5, 15]), "con-acta-en-dos", [enDos.segmentoId]);
     expect(problema.errores[0].mensaje).toContain("Acta de TdP");
+    // Recortarlo para destrabar el tramo dejaría vía sin clase: después del acta el resto no se puede volver a cargar.
+    expect(problema.detail).toContain("Con el Acta de TdP confirmada, no hay que recortar");
+    const resto = { capa: "clase", via: "unica", kmDesde: 20, kmHasta: 30, valor: VALORES.clase, vigenteDesde: DESDE };
+    const cargado = { ...resto, ramal: "con-acta-en-dos", fundamento: "Listado de clase", motivo };
+    expect((await e.rechazar(409, SEGMENTOS, cargado)).codigo).toBe("carga-inicial-cerrada");
   });
 });
