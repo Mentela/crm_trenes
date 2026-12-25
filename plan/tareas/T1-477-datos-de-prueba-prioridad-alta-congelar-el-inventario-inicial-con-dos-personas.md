@@ -66,7 +66,7 @@ La carga congela el inventario inicial de Belgrano con la ruta de un solo paso. 
 - **Revisión:** la primera la hizo la misma sesión. Después la miraron revisores en contexto limpio, sin hallazgos.
 - **Sin cumplir o sin probar:**
   - si una persona usa los mismos dos usuarios de la carga y copia la fecha y la referencia del acta inventada, la carga no la distingue y sigue ese inventario como propio;
-  - si alguien responde o cambia algo justo entre que la carga mira y confirma, la ruta contesta un error y la carga se corta. No congela nada mal; se repite y termina. No tiene test.
+  - si alguien responde o cambia algo justo entre que la carga mira y confirma, casi siempre la ruta contesta un error, la carga se corta y al repetirla termina. Hay dos casos en que congela igual: si en ese intervalo una persona registra el acta de la red y queda pendiente, el inventario se congela con el acta inventada y la de esa persona ya no se puede confirmar; y si alguien carga o cambia un bien después del cierre del informe, se congela lo del informe cerrado. Es solo una base de pruebas, y ya pasaba con un solo paso. No tiene test (corregido por la sesión de revisión, PR #501).
 - REQ-BIE-006 ya estaba en `hecho`: no se tocó.
 
 ## Para la revisión final
