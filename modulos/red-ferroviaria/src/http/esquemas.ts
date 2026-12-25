@@ -2,6 +2,7 @@
 // publica `apps/api`. Las reglas (la fecha civil, el km a la milésima, la coordenada) las aplica el dominio. Las
 // respuestas declaran sus campos de primer nivel; lo anidado que ya describe `contratos.ts` va como objeto abierto, para
 // que el serializador no descarte nada.
+import { CAPAS, VIAS } from "../dominio/capas.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -315,6 +316,63 @@ export const controlDeCalibracion = {
     paraCalibrar: lista("Las que superan el umbral, de la más lejana a la más cercana"),
     sinPosicionSobreElEje: lista("Las que tienen coordenadas pero su km no cae sobre el eje a la fecha"),
   },
+} as const;
+
+export const consultaDeSegmentos = {
+  type: "object",
+  required: ["fecha", "ramal"],
+  additionalProperties: false,
+  properties: { fecha, ramal: codigo, capa: { type: "string", enum: CAPAS } },
+} as const;
+
+export const segmentoDeCapa = {
+  type: "object",
+  properties: {
+    segmentoId: { type: "string" },
+    versionId: { type: "string", description: "La versión leída: es la que pide una corrección" },
+    linea: { type: "string" },
+    ramal: { type: "string" },
+    capa: { type: "string", enum: CAPAS },
+    via: { type: "string", enum: VIAS },
+    kmDesde: { type: "number" },
+    kmHasta: { type: "number" },
+    valor: { ...abierto, description: "Los datos de la capa: en `clase`, la recibida, la actual y la exigida" },
+    origen: {
+      ...abierto,
+      type: ["object", "null"],
+      description: "La fila del listado de la que salió, si salió de uno",
+    },
+    vigenteDesde: fecha,
+    vigenteHasta: { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" },
+    cambio: { ...abierto, description: "El último cambio, el que creó la versión, sin su autor" },
+    respaldos: {
+      type: "array",
+      description:
+        "El acto o el fundamento que respalda cada dato, del cambio más viejo al más nuevo: corregir un dato no le quita a " +
+        "los demás el suyo",
+      items: {
+        type: "object",
+        properties: {
+          campos: {
+            type: "array",
+            items: { type: "string" },
+            description: "`via`, `kmDesde`, `kmHasta`, `inicio` o `valor/<dato>`",
+          },
+          vigenteDesde: fecha,
+          acto: { type: ["string", "null"] },
+          actoFecha: { type: ["string", "null"] },
+          fundamento: { type: ["string", "null"] },
+          retroactivo: { type: "boolean" },
+        },
+      },
+    },
+  },
+} as const;
+
+export const segmentosDelRamal = {
+  type: "object",
+  required: ["fecha", "ramal", "segmentos"],
+  properties: { fecha, ramal: { type: "string" }, segmentos: { type: "array", items: segmentoDeCapa } },
 } as const;
 
 export const consultaDeCapa = {

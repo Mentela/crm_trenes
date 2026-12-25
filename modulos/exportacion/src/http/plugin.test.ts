@@ -41,8 +41,8 @@ describe("montaje del módulo", () => {
     expect(crearPluginDeExportacion(dependencias)).not.toBe(crearPluginDeExportacion(dependencias));
   });
 
-  it("el worker recibe las listas de suscriptores (vacía por ahora) y tareas del módulo (el vencimiento, T1-149)", () => {
+  it("el worker recibe las listas de suscriptores y tareas del módulo, vacías: la de vencimiento se arma con el puerto de la cola (T1-462)", () => {
     expect(suscriptores).toEqual([]);
-    expect(tareas.map((t) => t.nombre)).toEqual(["exportacion.vencer-pedidos"]);
+    expect(tareas).toEqual([]);
   });
 });

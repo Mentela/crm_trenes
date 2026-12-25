@@ -75,8 +75,17 @@ const actaConLoQueSeCongela = respuesta("El acta y, si está pendiente, lo que s
       importaciones: { type: "array", items: { type: "object", properties: camposDeImportacion } },
       sinDato: {
         type: "object",
-        description: "Lo que el pliego dejó sin dato el día del acta",
-        properties: { kmDeSuperestructura: { type: "number" }, pasosANivel: entero, obrasDeArte: entero },
+        description:
+          "Lo que se congelaría sin dato el día del acta. Los km sin Clase de Vía recibida, sin velocidad y sin carga por " +
+          "eje cuentan todos los tramos que se congelan; los de superestructura, solo la red operativa",
+        properties: {
+          kmDeClaseRecibida: { type: "number" },
+          kmDeVelocidad: { type: "number" },
+          kmDeCargaPorEje: { type: "number" },
+          kmDeSuperestructura: { type: "number" },
+          pasosANivel: entero,
+          obrasDeArte: entero,
+        },
       },
       actaDeBienes: {
         type: "string",

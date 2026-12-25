@@ -6,10 +6,17 @@
 import { type Kysely, sql } from "@crm/db";
 import { relojFijo } from "@crm/nucleo";
 import { PgBoss } from "pg-boss";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type EstadoDelTrabajo, MOTIVO_EN_CURSO_SIN_TERMINAR, TIEMPO_MAXIMO_EN_CURSO_MS } from "../dominio/avance.ts";
 import { TRABAJO_DE_EXPORTACION_COMPLETA } from "../dominio/eventos.ts";
-import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  type Entorno,
+  instanteBaseDePrueba,
+  prepararEntorno,
+  SIN_TRABAJOS_EN_LA_COLA,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
+import * as moduloDelWorker from "../worker.ts";
 import { crearTareaDeVencimiento, tareas } from "../worker.ts";
 import {
   ACTOR_DEL_VENCIMIENTO,
@@ -17,7 +24,6 @@ import {
   fallarPedidosSinTerminar,
   marcarEnCurso,
   pedirExportacion,
-  SIN_TRABAJOS_EN_LA_COLA,
   type TrabajosDeExportacion,
 } from "./index.ts";
 
@@ -205,7 +211,7 @@ describe("barrido de pedidos en curso con el estado de su trabajo en la cola (T1
     await quedoFallido(sinTrabajo);
   });
 
-  it("REQ-PLA-011: el puerto «sin trabajo» que exporta el módulo deja fallar al pedido vencido, como antes de T1-263", async () => {
+  it("REQ-PLA-011: si el puerto responde la lista vacía, el pedido vencido falla: el barrido decide solo por lo que dice el puerto", async () => {
     const base = baseNueva();
     const id = await enCursoDesde(base);
     await trabajoEn(id, "retry");
@@ -269,19 +275,8 @@ describe("la tarea programada exportacion.vencer-pedidos con el puerto (T1-263)"
     await quedoFallido(sinTrabajo);
   });
 
-  it("REQ-PLA-011: la tarea que registra `apps/worker` (`tareas`) usa el puerto «sin trabajo» hasta T1-267", async () => {
-    const [tarea] = tareas;
-    expect(tarea?.nombre).toBe("exportacion.vencer-pedidos");
-    // `tareas` corre con el reloj del sistema: se adelanta dos días solo `Date` (la base sigue con su `now()`). Un
-    // pedido con su trabajo en `retry` falla igual, porque el puerto transitorio responde «sin trabajo».
-    const id = await enCursoDesde(new Date());
-    await trabajoEn(id, "retry");
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * DIA });
-    try {
-      await tarea?.manejar(contexto());
-    } finally {
-      vi.useRealTimers();
-    }
-    await quedoFallido(id);
+  it("REQ-PLA-011: el módulo no ofrece la tarea sin el puerto de la cola: `tareas` no la trae (T1-462)", () => {
+    expect(tareas).toEqual([]);
+    expect(Object.keys(moduloDelWorker).filter((nombre) => nombre.startsWith("SIN_"))).toEqual([]);
   });
 });

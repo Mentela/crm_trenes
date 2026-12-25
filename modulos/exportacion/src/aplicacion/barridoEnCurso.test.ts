@@ -12,7 +12,13 @@ import {
   TIEMPO_MINIMO_EN_CURSO_MS,
   TIEMPO_TOPE_EN_CURSO_MS,
 } from "../dominio/avance.ts";
-import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  type Entorno,
+  instanteBaseDePrueba,
+  prepararEntorno,
+  SIN_TRABAJOS_EN_LA_COLA,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 import { crearTareaDeVencimiento } from "../worker.ts";
 import {
   ACTOR_DEL_VENCIMIENTO,
@@ -22,7 +28,6 @@ import {
   marcarEnCurso,
   marcarListo,
   pedirExportacion,
-  SIN_TRABAJOS_EN_LA_COLA,
 } from "./index.ts";
 
 let entorno: Entorno;

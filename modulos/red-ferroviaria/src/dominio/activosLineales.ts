@@ -163,6 +163,25 @@ export function columnasDeActivosLineales(linea: string): readonly string[] {
   return [...COLUMNAS_DE_UBICACION, ...COLUMNAS_IMPRESAS[linea as LineaConActivosLineales]];
 }
 
+/** Los campos de la superestructura que imprime el listado de una línea, con el nombre que tienen en la capa. */
+export const camposImpresos = (linea: string): string[] =>
+  Object.hasOwn(COLUMNAS_IMPRESAS, linea)
+    ? COLUMNAS_IMPRESAS[linea as LineaConActivosLineales].map(campoDeColumna)
+    : [];
+
+/**
+ * El valor de un segmento cargado a mano (T1-444): los campos de la línea de base que imprime el listado de la línea y no
+ * vinieron quedan «sin dato», para que se releven, y no como si no existieran (contrato 5.2.7).
+ */
+export const conLosQueFaltan = (linea: string, valor: Readonly<Record<string, unknown>>): Record<string, unknown> => ({
+  ...Object.fromEntries(
+    camposImpresos(linea)
+      .filter(esCampoDeSuperestructura)
+      .map((campo) => [campo, { sinDato: true, texto: "" } satisfies CampoSinDato]),
+  ),
+  ...valor,
+});
+
 const normalizar = (texto: string) =>
   texto
     .normalize("NFD")
