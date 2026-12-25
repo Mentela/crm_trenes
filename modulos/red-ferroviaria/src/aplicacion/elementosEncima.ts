@@ -2,11 +2,13 @@
 // dentro de la transacción de quien lo mueve. Mira todos los días en que regirían las progresivas nuevas, también los que ya
 // pasaron: una corrección puede regir desde antes de hoy y un elemento puede haber estado en otro km en el medio.
 //
-// Se controlan los responsables, las estaciones, los pasos a nivel y las obras de arte; al sacar un tramo, también las capas
-// de la vía (`rechazarSiQuedaAlgoSinTramo`). Al correrlo, las capas no. Las zonas, la jurisdicción, los desvíos, los otros
-// activos, el eje y los límites de un patio, en ningún caso: ver «Cambio de progresivas» en SPEC.md.
+// Se controlan los responsables, las estaciones, los pasos a nivel, las obras de arte y las capas de la vía. Al correr un
+// tramo, las capas van con él (T1-507, `corrimientoDeCapas.ts`) y frenan solo si alguna no se puede mover. Las zonas, la
+// jurisdicción, los desvíos, los otros activos, el eje y los límites de un patio, en ningún caso: ver «Cambio de
+// progresivas» en SPEC.md.
 import { sql } from "@crm/db";
-import type { Conexion } from "../contratos.ts";
+import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
+import { capasQueNoSeCorren, type VersionDelRamal } from "../dominio/corrimientoDeCapas.ts";
 import {
   cambioDeVia,
   type ElementoEncima,
@@ -22,6 +24,7 @@ import { limiteSuperado } from "../dominio/limites.ts";
 import type { ExtensionDeTramo } from "../dominio/tramos.ts";
 import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha } from "./capas.ts";
+import { leerInventario } from "./inventarioDeInicio.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { pasosANivelALaFecha } from "./pasosANivel.ts";
@@ -36,6 +39,9 @@ type Corrimiento = {
   nueva: ExtensionDeTramo;
   /** Los demás tramos del ramal, con y sin baja. */
   otros: readonly ExtensionDeTramo[];
+  linea: string;
+  /** Las versiones que valen de los segmentos del ramal, bloqueadas (`bloquearSegmentosDelRamal`). */
+  segmentos: readonly SegmentoDeCapaDeLaRed[];
 };
 
 /**
@@ -121,16 +127,22 @@ async function encimaEseDia(trx: Conexion, c: Corrimiento, fecha: FechaCivil): P
 /**
  * Rechaza (`tramo-con-elementos-encima`, 409) correr un tramo si, algún día en que regirían las progresivas nuevas, una
  * asignación de responsable pasa a cubrir otra vía, o una estación, un paso a nivel o una obra de arte que estaba en el
- * tramo queda fuera de todos. Cada elemento sale una vez, con el primer día en que le pasa.
+ * tramo queda fuera de todos, o un segmento de una capa de la vía no se puede correr. Cada elemento sale una vez, con el
+ * primer día en que le pasa.
  */
 export async function rechazarSiDejaAlgoColgado(trx: Conexion, corrimiento: Corrimiento): Promise<void> {
   const encima = new Map<string, ElementoEncima>();
-  for (const fecha of await diasQueCambian(trx, corrimiento.nueva)) {
+  const dias = await diasQueCambian(trx, corrimiento.nueva);
+  for (const fecha of dias) {
     for (const elemento of await encimaEseDia(trx, corrimiento, fecha)) {
       if (!encima.has(elemento.campo)) encima.set(elemento.campo, elemento);
     }
   }
-  if (encima.size > 0) throw tramoConElementosEncima([...encima.values()]);
+  // T1-468: con el acta confirmada un segmento no se parte, porque lo congelado se compara por el id de cada uno.
+  const conActa = (await leerInventario(trx, corrimiento.linea)) !== undefined;
+  const versiones = corrimiento.segmentos as unknown as VersionDelRamal[];
+  const capas = capasQueNoSeCorren({ ...corrimiento, dias, conActa }, versiones);
+  if (encima.size + capas.length > 0) throw tramoConElementosEncima([...encima.values(), ...capas]);
 }
 
 /**

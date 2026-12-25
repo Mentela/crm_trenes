@@ -25,7 +25,6 @@ import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
 import { superestructuraSinDato } from "./activosLineales.ts";
 import { huecosDeCapasALaFecha, segmentosDeCapaALaFecha } from "./capas.ts";
-import { type SegmentoPublico, segmentoSinAutor } from "./capasDelInventario.ts";
 import {
   type CapaDeLaConcesion,
   type ControlDeCalibracion,
@@ -37,6 +36,7 @@ import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
 import { leerVersiones, tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
 import { situacionesALaFecha } from "./situacion.ts";
+import { type SegmentoPublico, segmentoSinAutor } from "./versionesDeSegmento.ts";
 import { kmSinZonaALaFecha } from "./zonas.ts";
 
 /** El alcance con que se lee la red: el del usuario para leer, sin la dimensión empresa. Sin rol que lea, 403. */
