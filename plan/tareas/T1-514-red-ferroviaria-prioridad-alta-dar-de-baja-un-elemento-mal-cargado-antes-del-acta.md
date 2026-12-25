@@ -22,6 +22,7 @@ Un tramo incorporado por error se puede sacar antes del Acta de TdP ([T1-497](T1
 - Un elemento con un acto del Concedente, o del que dependen otros registros, no se da de baja en silencio: 409 y dice qué lo impide.
 - Una lectura muestra por línea los tramos, los límites y los elementos dados de baja y las filas corregidas, con motivo, fecha y quién lo hizo, para que quien confirma el acta los vea antes de confirmar. El motivo y el autor los ve solo el rol `concesionario`.
 - Escribe solo el rol `concesionario`, con alcance sobre el ramal. Auditoría y outbox en la misma transacción.
+- **De paso, dos errores 500 de las lecturas, que ya estaban** (revisión de las PR #534 y #535): `GET /red/tramos` con un cursor armado a mano que lleva U+0000 en el ramal (`src/aplicacion/lecturas.ts`) responde 400, como los demás cursores inválidos; y una fecha del año 0000, que `esFechaCivil` (`src/dominio/vigencia.ts`) acepta y PostgreSQL no, responde 400 en todas las lecturas a una fecha. Cada uno con su test.
 - Tests por ruta atendidos con `crm_app`; OpenAPI y `SPEC.md` al día. Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
 ## Fuentes

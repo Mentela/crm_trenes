@@ -22,6 +22,7 @@ Desde [T1-400](T1-400-bienes-prioridad-alta-la-conciliacion-de-los-pdf-del-acta-
 - El archivo guardado que se perdió queda registrado como tal, para que alguien lo investigue. No se marca `fallida` solo.
 - Con el almacén equivocado no se cierra nada, con test contra dos buckets.
 - Al cerrar la pendiente, la conciliación siguiente termina bien si no queda otra trabada.
+- **De paso** (revisión de la PR #535): al importar un anexo, el recorte de la descripción a 4.000 (`src/dominio/anexos.ts`, `recortar`) no parte un emoji ni otro carácter de dos unidades. Hoy se guarda U+FFFD; el original queda entero en `origen_texto`. Con su test.
 - Tests por ruta atendidos con `crm_app`; auditoría y outbox en la misma transacción; OpenAPI y `SPEC.md` al día. `pnpm verificar` en verde.
 
 ## Fuentes

@@ -19,6 +19,7 @@ Desde [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-
 - La ayuda del motivo dice que queda guardado con el usuario y no se puede cambiar (Ley 25.326).
 - La descripción del motivo en `src/http/esquemasDeDatosReservados.ts` dice lo mismo, y su copia en `apps/web/e2e/esquema-del-aviso-de-prueba.ts` cambia igual: `onceDatosDePrueba.test.ts` las compara.
 - `apps/web/e2e/sucesos.spec.ts` exige el texto nuevo, sin aflojarse. `pnpm verificar` y e2e en verde.
+- **De paso** (revisión de la PR #535): cuando la API nombra un campo como `noAplica[0].fundamento`, que es como lo nombra el control de textos común, el formulario muestra el error en ese campo y no en el mensaje general (`src/web/modelo.ts`, `campoDeLaApi`). Con su test.
 
 ## Fuentes
 
