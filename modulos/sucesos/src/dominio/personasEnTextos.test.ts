@@ -321,6 +321,74 @@ describe("lo que se tapaba de más o de menos (Ley 25.326, arts. 4 y 10; técnic
     expect(nombra(texto, { domicilio })).toBe(esperado);
   });
 
+  const CONDUCTOR = "Conductor del tren 3045";
+  it.each([
+    // La función y el tren, en cualquier orden y con cualquier palabra en el medio.
+    ["Tren 3045: el maquinista pasó la señal en rojo", CONDUCTOR, true],
+    ["El tren 3045, cuyo conductor no respetó la señal", CONDUCTOR, true],
+    ["En el tren 3045 el conductor se durmió", CONDUCTOR, true],
+    ["Tren 3045: conductor alcoholizado", CONDUCTOR, true],
+    ["Recapacitar al conductor a cargo del tren 3045", CONDUCTOR, true],
+    ["Recapacitar al conductor que llevaba el tren 3045", CONDUCTOR, true],
+    ["Sancionar al conductor asignado al tren 3045", CONDUCTOR, true],
+    ["Recapacitar al personal del tren 3045", CONDUCTOR, true],
+    ["El motorman del tren 3045 omitió la señal", CONDUCTOR, true],
+    ["La tripulación del tren 3045 omitió la señal", CONDUCTOR, true],
+    ["Demora del tren 3045. El maquinista omitió la señal", CONDUCTOR, true],
+    ["Citar a quien llevaba el tren 3045", CONDUCTOR, true],
+    ["Citar al que llevaba el tren 3045", CONDUCTOR, true],
+    ["Citar al 3045 por la omisión", CONDUCTOR, true],
+    ["La pasajera del tren 3045 cruzó", "Pasajera tren 3045", true],
+    ["La víctima del km 210", "Víctima km 210", true],
+    ["El peatón del km 1234", "Peatón km 1234", true],
+    ["El peatón del km 1234", "Peatón km 1234,500", true],
+    ["Los testigos del km 1234", "Testigo km 1234", true],
+    ["El auto del km 1234 cruzó con barrera baja", "Auto km 1234", true],
+    ["En el km 12 el guarda omitió la señal", "Guarda, km 12", true],
+    // Sin nadie al lado, el número es el del tren o el del km.
+    ["Demora del tren 3045 por rotura de riel", CONDUCTOR, false],
+    ["Cancelación de los trenes 3045 y 3047", CONDUCTOR, false],
+    ["Choque del tren 3045 con un auto", CONDUCTOR, false],
+    ["Reponer 210 durmientes", "Guardabarrera del km 210", false],
+    ["El maquinista del tren 3047 omitió la señal", CONDUCTOR, false],
+    ["El guarda esperó 12 minutos", "Guarda, km 12", false],
+  ])("REQ-SUC-014: «%s» con el nombre «%s»: %s", (texto, nombre, esperado) => {
+    expect(nombra(texto, { nombre })).toBe(esperado);
+  });
+
+  const EN_EL_PISO_3 = "Mitre 742, piso N° 3";
+  it.each([
+    // El piso o la calle que cruza, escritos de cualquier forma que no sea una cantidad.
+    ["Vive en 3 esquina Mitre", ENTRE_CALLES, true],
+    ["Vive en 3 esq. Mitre", ENTRE_CALLES, true],
+    ["Vive en 4 y av. Mitre", ENTRE_CALLES, true],
+    ["Vive en 3 y calle Mitre", ENTRE_CALLES, true],
+    ["Vive en Mitre y la 3", ENTRE_CALLES, true],
+    ["Vive en 3 entre Mitre y Belgrano", ENTRE_CALLES, true],
+    ["Vive en la 3, casi Mitre", ENTRE_CALLES, true],
+    ["Vive en Mitre casi 3 desde 2020", ENTRE_CALLES, true],
+    ["Vive en Mitre P. 3", EN_EL_PISO_3, true],
+    ["Vive en Mitre 3", EN_EL_PISO_3, true],
+    ["Vive en Mitre 3 Quilmes", "Mitre 742, piso N° 3, Quilmes", true],
+    ["Vive en Mitre y la 3 Belgranos", ENTRE_CALLES, true],
+    ["Vive en Mitre 3, Buenos Aires", ENTRE_CALLES, true],
+    ["Vive en Mitre 3 Buenos Aires", ENTRE_CALLES, true],
+    ["Vive en Mitre km 3", "Mitre 742 km 3", true],
+    ["Vive en 1 esquina Mitre", "Mitre 742 entre 1 y 2", true],
+    ["Vive en Mitre, 1 según dijo", "Mitre 742 entre 1 y 2", true],
+    // Una cantidad, una fecha, una hora o el número de una vía.
+    ["Reponer 1 durmiente en la estación Mitre", "Mitre 742 entre 1 y 2", false],
+    ["Reponer tres (3) durmientes en la estación Mitre", ENTRE_CALLES, false],
+    ["Reponer 3 o 4 durmientes en la estación Mitre", ENTRE_CALLES, false],
+    ["Reponer 3 m de riel en la estación Mitre", ENTRE_CALLES, false],
+    ["Cortar la vía 3 de la estación Mitre", ENTRE_CALLES, false],
+    ["Cortar las vías 3 y 4 de la estación Mitre", ENTRE_CALLES, false],
+    ["Inspeccionar la estación Mitre el 3 de mayo", ENTRE_CALLES, false],
+    ["Inspeccionar la estación Mitre a las 3", ENTRE_CALLES, false],
+  ])("REQ-SUC-014: «%s» si vive en «%s»: %s", (texto, domicilio, esperado) => {
+    expect(nombra(texto, { domicilio })).toBe(esperado);
+  });
+
   it.each([
     ["cargos con su legajo", "legajo del maquinista, "],
     ["cargos y cantidades", "legajo del maquinista; 46 días "],
@@ -332,6 +400,10 @@ describe("lo que se tapaba de más o de menos (Ley 25.326, arts. 4 y 10; técnic
     ["el número del piso repetido", "3 "],
     ["la calle repetida", "mitre "],
     ["ceros detrás de un piso", "mitre piso ", "0"],
+    ["espacios detrás de una cantidad", "mitre 5", " "],
+    ["vías con su número", "mitre vía 5 y 6 "],
+    ["números en una lista", "mitre vía 5", " y 6"],
+    ["cantidades en una lista", "mitre ", "5 y "],
   ])("REQ-SUC-014: %s en cien mil caracteres se revisan en menos de un segundo", (_, inicio, parte = inicio) => {
     const texto = `${inicio}${parte.repeat(Math.ceil(100_000 / parte.length))}x`;
     const persona = { nombre: "Conductor del tren 3045", legajo: "45", domicilio: "Mitre 742 entre 3 y 4, piso N° 2" };

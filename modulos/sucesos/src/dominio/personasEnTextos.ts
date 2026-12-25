@@ -246,18 +246,51 @@ function numerosDeTrenes(nombre: string): { sinTrenes: string; trenes: string[] 
   const sinTrenes = nombre.replace(/\s+/g, " ").replace(NUMERO_DE_UN_TREN, (entero, numero: string) => {
     const digitos = numero.replace(/\D/g, "");
     if (digitos.length > DIGITOS_DE_UN_TREN) return entero;
-    trenes.push(digitos.replace(/^0+(?=\d)/, ""));
+    // También sin los metros: al del «km 1234,500» se lo nombra por «el km 1234».
+    for (const n of [digitos, ...numerosDe(numero.replace(/[.,+]/g, "/")).filter((n) => n.length >= 4)])
+      trenes.push(n.replace(/^0+(?=\d)/, ""));
     return " tren ";
   });
   return { sinTrenes: trenes.length === 0 ? nombre : sinTrenes, trenes };
 }
 
-/** «El maquinista del tren 3045» sí es una persona: la función con el tren que está en el nombre. */
-const nombraAQuienLoConduce = (normal: string, tren: string) =>
-  new RegExp(
-    `(?<!\\p{L})(?:${CARGO})(?:[^\\p{L}\\p{N}]+(?:de|del|la|el|en|al|tren|locomotora|km|kilometro|n|nº|º|nro|num|numero)(?!\\p{L})){0,5}[^\\p{L}\\p{N}]*0*${[...tren].join("[.,+]?")}(?!\\d|[.,]\\d)`,
-    "u",
-  ).test(normal);
+/**
+ * Quien puede estar en un suceso, dicho por su función o por lo que hacía («quien llevaba el tren»). Es más amplia que
+ * `NO_IDENTIFICAN`, porque el texto puede usar otra palabra que la cargada.
+ */
+const ALGUIEN = new RegExp(
+  `(?<!\\p{L})(?:${CARGO}|personal|personas?|peaton(?:a|as|es)?|pasajer[oa]s?|usuari[oa]s?|testigos?|victimas?|hombres?|mujer(?:es)?|` +
+    "senor(?:a|as|es)?|sujetos?|individuos?|ninos?|ninas?|jovenes|joven|ancian[oa]s?|vecin[oa]s?|heridos?|heridas?|" +
+    "lesionad[oa]s?|fallecid[oa]s?|occis[oa]s?|accidentad[oa]s?|arrollad[oa]s?|acompanantes?|ciclistas?|motociclistas?|" +
+    "automovilistas?|camioner[oa]s?|motorman|motormans|motormen|fogoneros?|foguistas?|auxiliar(?:es)?|inspector(?:a|as|es)?|" +
+    "supervisor(?:a|as|es)?|operador(?:a|as|es)?|trabajador(?:a|as|es)?|obrer[oa]s?|capataz|capataces|cambistas?|" +
+    "banderiller[oa]s?|tripul\\p{L}*|conduc\\p{L}*|manej\\p{L}*|quien(?:es)?|(?<!en )(?:al|el|la|los|las) que)(?!\\p{L})",
+  "u",
+);
+/** Nombran a una persona solo si están también en el nombre cargado («Auto km 210»): si no, son la causa («choque con un auto»). */
+const VEHICULO_O_MENOR = ["vehiculos?", "autos?", "camion(?:es)?", "motos?", "menor(?:es)?"].map(
+  (palabra) => new RegExp(`(?<!\\p{L})${palabra}(?!\\p{L})`, "u"),
+);
+/** Desde acá se busca el número del tren suelto; uno más corto, solo detrás de «tren» o «km» o de la función. */
+const DIGITOS_DE_UN_TREN_SUELTO = 3;
+
+/**
+ * El tren o el km del nombre junto con alguien, en cualquier orden y en cualquier parte del texto («Tren 3045: el
+ * maquinista se durmió»), o el número en el lugar de una persona («citar al 3045»). «Demora del tren 3045» no nombra a nadie.
+ */
+function nombraAAlguienPorSuTren(normal: string, tren: string, nombre: string): boolean {
+  const numero = `0*${[...tren].join("[.,+]?")}(?!\\d|[.,]\\d)`;
+  const separa = "[^\\p{L}\\p{N}]";
+  const tiene = (patron: string) => new RegExp(`(?<!\\p{L})${patron}`, "u").test(normal);
+  const esSuelto = tren.length >= DIGITOS_DE_UN_TREN_SUELTO;
+  if (esSuelto && tiene(`(?:al|el|la|del)${separa}*${numero}`)) return true;
+  const hayAlguien = ALGUIEN.test(normal) || VEHICULO_O_MENOR.some((v) => v.test(nombre) && v.test(normal));
+  if (!hayAlguien) return false;
+  if (esSuelto) return tieneNumero(normal, tren) || tiene(`(?:${CARGO})${separa}*${numero}`);
+  return tiene(
+    `(?:${CARGO}|tren(?:es)?|locomotoras?|kms?|kilometros?)(?:${separa}+(?:de|del|la|el|en|al|n|nº|º|nro|num|numero)(?!\\p{L})){0,4}${separa}*${numero}`,
+  );
+}
 
 /** De un CUIL (once dígitos), el documento; de un teléfono con característica, el final, que es como se lo escribe. */
 const partesDelDocumento = (documento: string) => [
@@ -293,8 +326,8 @@ const DIGITOS_DE_UNA_ALTURA = 3;
 const ES_UN_NUMERAL = /^(?:n|nº|º|nro|num|numero)$/;
 
 /**
- * Los números y alguna de las palabras («Mitre al 742»). Si el número es el piso o una de las calles que cruzan, solo donde
- * el texto lo escribe como en un domicilio («Mitre entre 3 y 4»), con la `letra` que lo sigue («Mitre 2 B»).
+ * Los números y alguna de las palabras («Mitre al 742»). Si el número es el piso o una de las calles que cruzan, no vale donde
+ * el texto lo usa para otra cosa («3 durmientes»). La `letra` es la que lo sigue («Mitre 2 B»).
  */
 type Calle = { palabras: string[]; numeros: string[]; interior?: { letra: string | null } };
 
@@ -418,10 +451,48 @@ function comienzoDelDomicilio(domicilio: string): string[] {
 }
 
 const ANTES_DEL_INTERIOR =
-  "entre|calles?|esquina|esq|piso|depto|departamento|dpto|dto|oficina|of|torre|block|manzana|mza|unidad|uf|pb";
+  "entre|casi|calles?|avenida|avda|av|la|esquina|esq|piso|p|depto|departamento|dpto|dto|oficina|of|torre|block|manzana|mza|unidad|uf|pb";
 
-/** Si el texto escribe ese número como el piso, el departamento o una de las calles que cruzan. */
-function tieneInterior(normal: string, numero: string, palabras: readonly string[], letra: string | null): boolean {
+/** Lo que sigue a una cantidad: un plural («3 durmientes») o una unidad («3 m»), que no sea una localidad de las líneas. */
+const CONTADO =
+  "(?!(?:tras|detras|atras|antes|despues|mas|menos|bis|calles|quilmes|buenos|bs|lomas|mercedes|posadas|corrientes|flores|olivos)(?!\\p{L}))(?:\\p{L}{2,}s|mil|m|mts?|km|cm|mm|h|hs|hrs?|min|seg|dia|tn|ton|kg|kv)(?!\\p{L})";
+/** Lo que cuenta un 1, que no va en plural. Es una lista porque detrás de «Mitre, 1» puede venir cualquier otra palabra. */
+const CONTADO_UNA_VEZ =
+  "(?:durmiente|riel|tramo|metro|kilometro|hora|minuto|mes|semana|tren|coche|vagon|locomotora|barrera|senal|cambio|desvio|eclisa|bulon|fijacion|poste|cable|equipo|cuadrilla)(?!\\p{L})";
+
+/** Lo que lleva un número que no es de un domicilio: «vía 3», «andenes 3 y 4», «a las 3». */
+const NUMERADOS = (
+  "via vias anden andenes km kms kilometro kilometros tren trenes locomotora locomotoras coche coches vagon vagones " +
+  "senal senales nivel pn cambio cambios desvio desvios articulo articulos art"
+).split(" ");
+
+/** El texto sin los números de una vía, un andén, una fecha o una hora, salvo que el domicilio use esa palabra («km 3»). */
+function sinNumerosDeOtraCosa(normal: string, palabrasDelDomicilio: readonly string[]): string {
+  const numerados = NUMERADOS.filter((p) => !palabrasDelDomicilio.includes(p)).join("|");
+  return normal
+    .replace(
+      new RegExp(
+        `(?<!\\p{L})(?:${numerados}|a las)\\.? ?(?:(?:nº|n°|nro|num|numero|n)[.º°]{0,2} ?)?\\d+(?:(?:, ?| [yeoa] | ?- ?)\\d+(?!\\d))*`,
+        "gu",
+      ),
+      " x ",
+    )
+    .replace(/(?<!\d)\d{1,2}(?:\/\d{1,2}\/\d{2,4}|:\d{2})(?!\d)/g, " x ")
+    .replace(/(?<!\d)\d{1,2} de (\p{L}+)/gu, (fecha, mes: string) => (MES.test(mes) ? " x " : fecha));
+}
+
+/**
+ * Si el texto usa ese número como el piso, el departamento o una de las calles que cruzan. Las formas de un domicilio son
+ * muchas («3 esquina Mitre», «Mitre y la 3», «Mitre P. 3»), así que ante la duda lo es: solo no vale el que cuenta algo
+ * («3 durmientes») o numera otra cosa («vía 3»), y aun así vale si está escrito como en un domicilio («Mitre entre 3 y 4»).
+ */
+function tieneInterior(
+  normal: string,
+  numero: string,
+  palabras: readonly string[],
+  letra: string | null,
+  domicilio: string,
+): boolean {
   const n = `0*${numero}(?!\\d|[.,]\\d)`;
   const separa = "[^\\p{L}\\p{N}]";
   const formas = [
@@ -432,7 +503,14 @@ function tieneInterior(normal: string, numero: string, palabras: readonly string
     `(?<!\\d|\\d[.,])${n}(?:\\s*[°º]|(?:er|ro|do|to|mo|vo|no)(?!\\p{L})|${separa}*piso(?!\\p{L}))`,
     ...(letra ? [`(?<!\\d|\\d[.,])${n}${separa}*${letra}(?!\\p{L})`] : []),
   ];
-  return new RegExp(formas.join("|"), "u").test(normal);
+  if (new RegExp(formas.join("|"), "u").test(normal)) return true;
+
+  const delDomicilio = domicilio.match(/\p{L}+/gu) ?? [];
+  const esDelDomicilio = `(?!(?:${delDomicilio.join("|")})(?!\\p{L}))`;
+  const cuentaUno = Number(numero) === 1 ? `|${CONTADO_UNA_VEZ}` : "";
+  // «3 o 4 durmientes» también es una cantidad.
+  const cantidad = `(?: ?(?:[yoa-]|al?) ?\\d+)?(?: ?%|[ )]{0,3}${esDelDomicilio}(?:${CONTADO}${cuentaUno}))`;
+  return new RegExp(`(?<!\\d|\\d[.,])${n}(?!${cantidad})`, "u").test(sinNumerosDeOtraCosa(normal, delDomicilio));
 }
 
 /** La altura con cualquiera de las palabras de la calle: con «Av. Bartolomé Mitre 742» cargado, «Mitre al 742». */
@@ -443,7 +521,9 @@ function tieneDomicilio(normal: string, domicilio: string): boolean {
     (comienzo.length > 0 && comienzo.every(tieneParte)) ||
     callesDe(domicilio).some(
       ({ palabras, numeros, interior }) =>
-        numeros.every((n) => (interior ? tieneInterior(normal, n, palabras, interior.letra) : tieneParte(n))) &&
+        numeros.every((n) =>
+          interior ? tieneInterior(normal, n, palabras, interior.letra, domicilio) : tieneParte(n),
+        ) &&
         (palabras.length === 0 || palabras.some(tieneParte)),
     )
   );
@@ -495,7 +575,7 @@ function llevaUnDato(normal: string, persona: DatosDePersona): boolean {
       ...partesDelContacto(contacto),
       ...sinTrenes.flatMap((n) => [...partesDelDocumento(n.sinTrenes), ...codigosDelNombre(n.sinTrenes)]),
     ].some((c) => tieneCodigo(normal, c)) ||
-    sinTrenes.some((n) => n.trenes.some((tren) => nombraAQuienLoConduce(normal, tren))) ||
+    sinTrenes.some((n, i) => n.trenes.some((tren) => nombraAAlguienPorSuTren(normal, tren, nombres[i] ?? ""))) ||
     [legajo, ...nombres.flatMap(codigosDelNombre)].some((l) => tieneLegajoNombrado(normal, l)) ||
     (contacto.match(/[^\s/;,()<>]+@[^\s/;,()<>]+/g) ?? []).some((correo) => normal.includes(correo)) ||
     formasDe(persona.domicilio ?? "").some((domicilio) => tieneDomicilio(normal, domicilio))
