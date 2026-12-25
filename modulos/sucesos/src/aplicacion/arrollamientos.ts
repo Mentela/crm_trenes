@@ -166,16 +166,16 @@ export async function registrarArrollamientoSiCorresponde(
 
 /**
  * Con el arrollamiento registrado, el legajo del conductor no cambia: el seguimiento ya se abrió con él (409). Lo llama
- * la edición del suceso antes de guardar el conductor.
+ * la edición del suceso antes de guardar el conductor, con el legajo que queda: el que ya estaba, si el pedido no lo trae.
  */
-export async function exigirLegajoDelArrollamiento(trx: Trx, sucesoId: string, legajoNuevo: string | null) {
+export async function exigirLegajoDelArrollamiento(trx: Trx, sucesoId: string, legajoQueQueda: string | null) {
   const fila = await trx
     .selectFrom("sucesos.arrollamientos_del_suceso as a")
     .innerJoin("sucesos.personas_del_suceso as p", "p.id", "a.persona_id")
     .select("p.legajo")
     .where("a.suceso_id", "=", sucesoId)
     .executeTakeFirst();
-  if (fila && (fila.legajo?.trim() || null) !== legajoNuevo) {
+  if (fila && (fila.legajo?.trim() || null) !== legajoQueQueda) {
     throw new ErrorDeDominio({
       codigo: "conflicto",
       titulo: "El arrollamiento ya abrió el seguimiento del conductor",

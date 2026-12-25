@@ -106,6 +106,7 @@ import {
   altaPorVerificar,
   altasPropias,
   cambiosDeSuceso,
+  DATOS_DE_LA_PERSONA_EN_LA_EDICION,
   erroresDeEscrituraDeSucesos,
   erroresDeLaVerificacion,
   erroresDeLecturaDeSucesos,
@@ -257,7 +258,7 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
             "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Con bienes afectados cargados no cambia " +
             "la línea ni la fecha civil del suceso (409 `suceso-con-bienes-afectados`; REQ-SUC-027): se corrigen antes " +
             "de cargar los bienes. Publica `sucesos.suceso-actualizado`. " +
-            PERSONAS_VACIAS,
+            `${PERSONAS_VACIAS} ${DATOS_DE_LA_PERSONA_EN_LA_EDICION}`,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,
           body: cambiosDeSuceso,
