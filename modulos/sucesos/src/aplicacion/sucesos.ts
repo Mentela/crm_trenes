@@ -49,6 +49,7 @@ import { motivosDeHechoRelevante } from "../dominio/hechoRelevante.ts";
 import { numeroDeSuceso, prefijoDeNumero } from "../dominio/numeracion.ts";
 import { relojesDelSuceso, type TipoDeReloj } from "../dominio/relojes.ts";
 import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
+import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   exigirArrollamientoVigente,
   exigirLegajoDelArrollamiento,
@@ -705,7 +706,7 @@ export async function registrarSuceso(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
-      despues: suceso,
+      despues: auditado("suceso", suceso),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.sucesoRegistrado, datos: fotoDe(suceso) });
     if (validado.clasificacion.noConformidad) {
@@ -1075,8 +1076,7 @@ export async function editarSuceso(
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
-      antes: anterior,
-      despues: suceso,
+      ...cambioAuditado("suceso", anterior, suceso),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,
@@ -1127,8 +1127,7 @@ export async function informarSuceso(
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
-      antes: anterior,
-      despues: suceso,
+      ...cambioAuditado("suceso", anterior, suceso),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.sucesoActualizado,

@@ -36,6 +36,7 @@ import {
   type PlazoDeConvenio,
   relojDeDemanda,
 } from "../dominio/relojes.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -599,7 +600,7 @@ export async function registrarDemanda(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDeLaDemanda(id),
-      despues: { ...visible },
+      despues: auditado("demanda", visible),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.demandaRegistrada,
@@ -673,7 +674,7 @@ export async function registrarAvisoDeDemanda(
       accion: "actualizar",
       recurso: recursoDeLaDemanda(demandaId),
       antes: { aviso: null },
-      despues: { aviso: visible.aviso },
+      despues: auditado("demanda", { aviso: visible.aviso }),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.demandaAvisada,

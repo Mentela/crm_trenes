@@ -56,6 +56,7 @@ import {
 import { convenioDe } from "../dominio/convenios.ts";
 import { DESTINOS, type Destino } from "../dominio/derivacion.ts";
 import { validarQuienFirma } from "../dominio/expediente.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   cumplimientoTrasLaValidacion,
   type DecisionSobreElEnvio,
@@ -811,7 +812,7 @@ export async function enviarComunicacion(
         actor: actorDe(usuario),
         accion: "enviar",
         recurso: recursoDeLaComunicacion(visible.id),
-        despues: visible,
+        despues: auditado("comunicacion", visible),
       });
     }
     const enviada: ComunicacionEnviada = {
@@ -841,7 +842,6 @@ export async function enviarComunicacion(
         })),
         canal: entrada.canal,
         enviadaEn: enviada.enviadaEn,
-        huella,
         vence: enviada.vence,
         cumplidoEn: enviada.cumplidoEn,
         enPlazo: enviada.enPlazo,

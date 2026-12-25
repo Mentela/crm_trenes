@@ -42,6 +42,7 @@ import {
 } from "../dominio/derivacion.ts";
 import { contactosParaLaUbicacion, type TipoDeContacto } from "../dominio/emergencias.ts";
 import type { DatosDePersona } from "../dominio/personas.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -469,7 +470,7 @@ export async function validarDifusion(
       actor: actorDe(usuario),
       accion: "validar",
       recurso: recursoDeLaValidacion(id),
-      despues: validacion,
+      despues: auditado("validacionDeDifusion", validacion),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.difusionValidada,
@@ -583,7 +584,7 @@ export async function registrarAviso(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelAviso(id),
-      despues: aviso,
+      despues: auditado("aviso", aviso),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.avisoRegistrado,

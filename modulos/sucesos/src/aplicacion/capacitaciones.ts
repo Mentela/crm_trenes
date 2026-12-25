@@ -21,6 +21,7 @@ import {
   exigirSinErrores,
   faltantesDeCapacitacion,
 } from "../dominio/planDeRespuesta.ts";
+import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   camposCambiados,
@@ -140,7 +141,7 @@ export async function registrarPersonal(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: `sucesos.personal-del-pre/${id}`,
-      despues: persona,
+      despues: auditado("personalDelPre", persona),
     });
     await publicarPersonal(trx, persona);
     return persona;
@@ -199,8 +200,7 @@ export async function editarPersonal(
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: `sucesos.personal-del-pre/${id}`,
-      antes: personalDe(fila),
-      despues: persona,
+      ...cambioAuditado("personalDelPre", personalDe(fila), persona),
     });
     await publicarPersonal(trx, persona);
     return persona;
@@ -337,7 +337,7 @@ export async function registrarCapacitacion(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
-      despues: capacitacion,
+      despues: auditado("capacitacion", capacitacion),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.capacitacionRegistrada, datos: publicado(capacitacion) });
     return capacitacion;
@@ -433,8 +433,7 @@ export async function editarCapacitacion(
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
-      antes: anterior,
-      despues: capacitacion,
+      ...cambioAuditado("capacitacion", anterior, capacitacion),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.capacitacionActualizada,
