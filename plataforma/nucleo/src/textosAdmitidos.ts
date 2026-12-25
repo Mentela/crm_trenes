@@ -15,6 +15,8 @@ export const MAXIMO_DE_TEXTOS_INFORMADOS = 100;
 type Esquema = Record<string, unknown>;
 /** Un esquema, el lugar donde está (para el mensaje de error) y los que lo contienen. */
 type Parte = { esquema: unknown; ruta: string; encima: readonly unknown[] };
+/** Un esquema ya aplanado: los que lo combinan, y si él mismo combina otros. */
+type ParteAplanada = Parte & { esquema: Esquema; arriba: readonly Esquema[]; combina: boolean };
 
 /** Lo que hay que mirar de un valor: la suma de lo que declaran todas las alternativas de su esquema. */
 type Nodo = {
@@ -22,6 +24,8 @@ type Nodo = {
   /** El valor de las claves sin declarar (`additionalProperties` con esquema): son datos del usuario. */
   libres: Nodo | null;
   elementos: Nodo | null;
+  /** Una lista más larga no la acepta ninguna alternativa (`maxItems`); `Infinity` si alguna no la limita. */
+  tope: number;
   /** Listas de un elemento que la validación puede sacar alrededor del valor. */
   niveles: number;
 };
@@ -44,11 +48,25 @@ const falla = (ruta: string, problema: string) =>
 const declara = (esquema: Esquema, ...palabras: string[]) => palabras.some((p) => esquema[p] !== undefined);
 const admite = (esquema: Esquema, tipo: string) => [esquema.type].flat().includes(tipo);
 
+/** El `maxItems` del esquema. Uno que no es un entero válido no limita nada. */
+function topeDe({ maxItems }: Esquema): number | undefined {
+  return Number.isInteger(maxItems) && (maxItems as number) >= 0 ? (maxItems as number) : undefined;
+}
+
+/**
+ * ¿La alternativa puede aceptar un objeto o una lista (`tipo`) sin limitar lo que mira `limita`? No, si lo limita uno de
+ * los que la combinan, porque también se tiene que cumplir. Si ella combina otras, responden esas, que están en la lista.
+ */
+function deja({ esquema, arriba, combina }: ParteAplanada, tipo: string, limita: (esquema: Esquema) => boolean) {
+  const acepta = declara(esquema, "type") ? admite(esquema, tipo) : !declara(esquema, "const", "enum");
+  return acepta && !combina && ![esquema, ...arriba].some(limita);
+}
+
 /**
  * El esquema y todas sus alternativas, en una sola lista. `arriba` son los esquemas que lo combinan: una alternativa que
  * solo agrega condiciones (`{ required: [...] }`) es válida si uno de ellos ya declara la forma.
  */
-function aplanar({ esquema, ruta, encima }: Parte, arriba: readonly Esquema[] = []): (Parte & { esquema: Esquema })[] {
+function aplanar({ esquema, ruta, encima }: Parte, arriba: readonly Esquema[] = []): ParteAplanada[] {
   if (esquema === false) return [];
   if (encima.includes(esquema)) throw falla(ruta, "se contiene a sí mismo");
   if (Array.isArray(esquema)) throw falla(ruta, "usa un esquema por posición");
@@ -69,10 +87,11 @@ function aplanar({ esquema, ruta, encima }: Parte, arriba: readonly Esquema[] = 
     throw falla(ruta, "no declara las claves del objeto");
   }
   if (admite(este, "array") && !declarado("items")) throw falla(ruta, "no declara los elementos de la lista");
-  return [{ esquema: este, ruta, encima }, ...alternativas];
+  return [{ esquema: este, ruta, encima, arriba, combina: alternativas.length > 0 }, ...alternativas];
 }
 
-function preparar(partes: readonly Parte[]): Nodo {
+/** `sinLimite`: otra alternativa acepta este valor sin declararlo, así que acá adentro ningún `maxItems` asegura el 400. */
+function preparar(partes: readonly Parte[], sinLimite = false): Nodo {
   const todas = partes.flatMap((parte) => aplanar(parte));
   // Con `coerceTypes: "array"`, la alternativa que no es una lista le saca un nivel a lo recibido antes de probar la que
   // sí: a qué profundidad queda un texto depende del orden. Una lista que admite `null` se declara con los dos tipos.
@@ -81,21 +100,22 @@ function preparar(partes: readonly Parte[]): Nodo {
   if (otra && conTipo.some(({ esquema }) => admite(esquema, "array"))) {
     throw falla(otra.ruta, "combina una lista con algo que no lo es");
   }
-  const bajar = (elegir: (esquema: Esquema) => [string, unknown]) => {
+  const bajar = (tipo: "object" | "array", elegir: (esquema: Esquema) => [string, unknown]) => {
     const elegidas = todas.flatMap(({ esquema, ruta, encima }) => {
       const [lugar, dentro] = elegir(esquema);
       return dentro === undefined || dentro === false
         ? []
         : [{ esquema: dentro, ruta: `${ruta}.${lugar}`, encima: [...encima, esquema] }];
     });
-    return elegidas.length > 0 ? preparar(elegidas) : null;
+    if (elegidas.length === 0) return null;
+    return preparar(elegidas, sinLimite || todas.some((una) => deja(una, tipo, (e) => elegir(e)[1] !== undefined)));
   };
 
   const propiedades = new Map<string, Nodo>();
   const claves = new Set(todas.flatMap(({ esquema }) => Object.keys(esquema.properties ?? {})));
   for (const clave of claves) {
     // La clave que una alternativa declara puede ser una de las libres de otra.
-    const nodo = bajar((esquema) => {
+    const nodo = bajar("object", (esquema) => {
       const propias = (esquema.properties ?? {}) as Esquema;
       return Object.hasOwn(propias, clave)
         ? [`properties.${clave}`, propias[clave]]
@@ -103,10 +123,15 @@ function preparar(partes: readonly Parte[]): Nodo {
     });
     if (nodo) propiedades.set(clave, nodo);
   }
+  // De todos los topes vale el mayor, también con `allOf`: así nunca se saltea una lista que la validación acepta.
+  const topes = todas.flatMap(({ esquema }) => topeDe(esquema) ?? []);
+  const sinTope =
+    sinLimite || topes.length === 0 || todas.some((una) => deja(una, "array", (e) => topeDe(e) !== undefined));
   return {
     propiedades,
-    libres: bajar((esquema) => ["additionalProperties", esquema.additionalProperties]),
-    elementos: bajar((esquema) => ["items", esquema.items]),
+    tope: sinTope ? Number.POSITIVE_INFINITY : Math.max(...topes),
+    libres: bajar("object", (esquema) => ["additionalProperties", esquema.additionalProperties]),
+    elementos: bajar("array", (esquema) => ["items", esquema.items]),
     // Fastify toma `["x"]` como `"x"` donde el esquema no pide una lista (`coerceTypes: "array"`): un nivel, y con
     // alternativas, uno por cada una con `type` que prueba.
     niveles: Math.max(1, conTipo.length),
@@ -144,7 +169,8 @@ function motivoDe(texto: string): string | null {
 /**
  * Los campos de la entrada con un texto que la base no admite, hasta `MAXIMO_DE_TEXTOS_INFORMADOS`. No mira las claves
  * que el esquema no declara: con `additionalProperties: false` Fastify las descarta; sin eso, llegan al caso de uso. Si
- * las claves son datos del usuario, el campo se nombra por su posición (`contenido[clave 2]`), nunca con lo recibido.
+ * una lista tiene más elementos que su `maxItems` tampoco los mira: quien llama tiene que validar después el mismo esquema.
+ * Si las claves son datos del usuario, el campo se nombra por su posición (`contenido[clave 2]`), nunca con lo recibido.
  */
 export function camposNoAdmitidos(valor: unknown, esquema: unknown): ErrorDeCampo[] {
   const nodo = nodoDe(esquema);
@@ -162,7 +188,8 @@ function mirar(valor: unknown, nodo: Nodo, campo: string, errores: ErrorDeCampo[
   }
   if (typeof valor !== "object" || valor === null) return;
   if (Array.isArray(valor)) {
-    if (nodo.elementos) {
+    // Una lista más larga que su tope no se recorre: la validación, que va después, la rechaza con 400 (T1-524).
+    if (nodo.elementos && valor.length <= nodo.tope) {
       for (let i = 0; i < valor.length && !lleno(errores); i++) {
         mirar(valor[i], nodo.elementos, `${campo}[${i}]`, errores);
       }
