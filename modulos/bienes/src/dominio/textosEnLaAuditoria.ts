@@ -23,6 +23,7 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   ocupacion: ["detalle"],
   lecturaDelOcupante: ["motivo"],
   reclamo: ["descripcion"],
+  importacion: ["archivo"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type RegistroAuditado = keyof typeof RESERVADOS_EN_LA_AUDITORIA;
@@ -70,24 +71,47 @@ export const AYUDA_RESERVADO = "Se guarda reservado (Ley 25.326): la auditoría 
 export const AYUDA_SOLO_EL_NOMBRE = "Solo el nombre, sin documento, teléfono, correo ni domicilio";
 export const AYUDA_SOLO_EL_CARGO = "Sin documento, teléfono, correo ni domicilio de la persona";
 
-/** Un correo, o un número anunciado como documento, CUIL o teléfono. */
-const DATO_ANUNCIADO = /@|(?<!\p{L})(?:d\.?\s?n\.?\s?i|cui[lt]|tel(?:[ée]fono)?|cel(?:ular)?)\W{0,4}\d/iu;
+/** Entre la palabra y la cifra: signos y, si está, «N.º», «N°», «nro.», «No.» o «número» («º» llega como «o»). */
+const HASTA_LA_CIFRA = String.raw`\W{0,6}(?:n(?:[úu]m(?:eros?)?|ros?|\.?os?)?\W{0,6})?`;
+/** Un documento, un CUIL o un teléfono anunciado, con cualquier cifra detrás. */
+const DATO_ANUNCIADO = new RegExp(
+  String.raw`(?<!\p{L})(?:d\.?\s?n\.?\s?i\.?s?|c\.?\s?u\.?\s?i\.?\s?[lt]s?|tel(?:[ée]fono)?s?|cel(?:ular(?:es)?)?)` +
+    String.raw`${HASTA_LA_CIFRA}\d`,
+  "iu",
+);
+/**
+ * Documento, pasaporte (con hasta tres letras delante del número), libreta cívica o de enrolamiento: palabras que un cargo
+ * puede llevar por otra cosa («documento 12/2027»), así que piden seis cifras juntas o separadas por puntos o espacios.
+ */
+const DOCUMENTO_ANUNCIADO = new RegExp(
+  String.raw`(?<!\p{L})(?:doc(?:umentos?(?:\s(?:nacional\s)?de\sidentidad)?)?|pasaportes?|l\.?\s?[ec]|` +
+    String.raw`libreta\s(?:c[íi]vica|de\senrolamiento))${HASTA_LA_CIFRA}(?:[a-z]{1,3}\W{0,2})?\d(?:[.\s]?\d){5}`,
+  "iu",
+);
 /** Seis cifras o más, juntas o separadas como en un documento o un teléfono: ningún nombre las lleva. */
 const NUMERO_LARGO = /\d(?:[\s./()-]*\d){5,}/;
+
+/** NFKC: junta la letra con su tilde y vuelve «º» y «№» letras comunes. */
+const llevaUnDato = (texto: string) => {
+  const t = texto.normalize("NFKC");
+  return t.includes("@") || DATO_ANUNCIADO.test(t) || DOCUMENTO_ANUNCIADO.test(t);
+};
 
 /**
  * Las faltas del nombre y el cargo de quien firma el acta o constata un reclamo si llevan un documento, un teléfono o un
  * correo: los dos quedan en claro en la auditoría (Ley 25.326). El cargo sí puede citar un número largo (el del poder).
+ *
+ * Es una red para el error común, no una garantía: un número sin anunciar en el cargo, o anunciado de otra forma, pasa.
  */
 export function faltasDeLaPersona(
   { nombre, cargo }: { nombre: string | null; cargo: string | null },
   campos: { nombre: string; cargo: string },
 ): ErrorDeCampo[] {
   return [
-    ...(nombre !== null && (DATO_ANUNCIADO.test(nombre) || NUMERO_LARGO.test(nombre))
+    ...(nombre !== null && (llevaUnDato(nombre) || NUMERO_LARGO.test(nombre))
       ? [{ campo: campos.nombre, mensaje: AYUDA_SOLO_EL_NOMBRE }]
       : []),
-    ...(cargo !== null && DATO_ANUNCIADO.test(cargo) ? [{ campo: campos.cargo, mensaje: AYUDA_SOLO_EL_CARGO }] : []),
+    ...(cargo !== null && llevaUnDato(cargo) ? [{ campo: campos.cargo, mensaje: AYUDA_SOLO_EL_CARGO }] : []),
   ];
 }
 

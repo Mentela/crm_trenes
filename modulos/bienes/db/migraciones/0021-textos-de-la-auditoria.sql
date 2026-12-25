@@ -36,6 +36,8 @@ select plataforma.otorgar_a_app('textos_de_la_auditoria', array['select', 'inser
 -- exportación sin datos reservados (`@crm/db`, comentario `reservado`).
 comment on column textos_de_la_auditoria.texto is
   'reservado: puede nombrar a una persona (Ley 25.326). Ninguna ruta lo muestra.';
+comment on column bienes.origen_archivo is
+  'reservado: nombre del archivo importado, puede nombrar a una persona (Ley 25.326)';
 comment on column relevamientos.responsable is
   'reservado: nombre de quien relevó (Ley 25.326)';
 comment on column relevamientos.estado_juridico is

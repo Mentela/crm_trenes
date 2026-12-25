@@ -85,6 +85,7 @@ describe("textos_de_la_auditoria (0021)", () => {
        where c.relnamespace = 'bienes'::regnamespace and c.relkind = 'r' and a.attnum > 0
          and col_description(a.attrelid, a.attnum) ~* '^\\s*reservado\\M' order by 1`.execute(base.db);
     expect(rows.map((r) => r.columna)).toEqual([
+      "bienes.bienes.origen_archivo",
       "bienes.fotos_de_observacion.autor",
       "bienes.fotos_de_observacion.nombre",
       "bienes.informes_conjuntos.contenido",

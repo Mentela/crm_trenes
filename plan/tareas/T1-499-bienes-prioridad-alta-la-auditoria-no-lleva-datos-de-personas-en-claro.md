@@ -45,8 +45,9 @@ La auditoría no se puede cambiar y sale entera en la exportación final, tambi�
 - Un único caso de uso, `auditarSinTextos`, tapa, guarda y audita en la transacción del cambio. `antes` y `despues` llevan los dos sus ids: el valor que se pisa no se pierde, tampoco el de un registro cargado antes de la tabla, que se guarda en su primera edición.
 - La migración solo agrega la tabla y comentarios: no toca filas ni auditoría existentes. `src/http/registrosAnteriores.test.ts` carga una base en la 0020 con los datos en claro, la migra y comprueba que nada cambió y que las dos verificaciones dan lo mismo.
 - El representante del acta tiene un campo `documento`, optativo. Va a la tabla; el acta y su registro llevan `documentoId`. Ninguna ruta devuelve el documento.
-- El nombre y el cargo de quien firma o constata se rechazan (422) si llevan un correo, un documento, un CUIL o un teléfono anunciados como tales, o si el nombre lleva seis cifras o más.
-- Los eventos de relevamiento, ocupación y observación pasan a la versión 2, sin esos textos. Los de reclamo siguen en la versión 1, con la misma forma y `descripcion` siempre «[reservado]»: cambiar su versión dejaba en conflicto a la PR #441, que suma un evento al lado. No hay consumidores fuera del módulo.
+- El nombre y el cargo de quien firma o constata se rechazan (422) si llevan un correo o un dato anunciado, o si el nombre lleva seis cifras o más. Se detectan «DNI», «CUIL», «CUIT», «tel.», «teléfono» o «celular» seguidos de una cifra; «documento», «doc.», «pasaporte», «L.E.», «L.C.» o «libreta» cívica o de enrolamiento seguidos de seis cifras o más. Valen con puntos entre las letras, en plural y con «N.º», «N°», «nro.» o «número» en el medio. Es una red para el error común, no una garantía.
+- En la importación de anexos el nombre del archivo va a la tabla una sola vez, con la importación; la auditoría de cada bien que da de alta lleva el id de la importación.
+- Los eventos de relevamiento, ocupación y observación pasan a la versión 2, sin esos textos. Los de reclamo y el de anexo importado siguen en la versión 1, con la misma forma y `descripcion` o `archivo` siempre «[reservado]»: cambiar su versión dejaba en conflicto a la PR #441, que suma un evento al lado. No hay consumidores fuera del módulo.
 - Corregido el comentario «congelarlo» de `src/aplicacion/bienes.ts`. OpenAPI, `SPEC.md` y una línea agregada en `docs/arquitectura.md`.
 
 ### Todos los campos revisados
@@ -77,7 +78,9 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo.
 | Cierre de fotos | motivos del pedido, del rechazo y del retiro | En claro, con la ayuda |
 | Bien | `descripcion`, `actoDeAfectacion.referencia` | En claro, con la ayuda |
 | Informe conjunto e inventario inicial | `contenido` | La auditoría lleva el resumen y la huella; la columna, que copia los campos de arriba, queda `reservado` |
-| Importación de anexos, aviso del informe, topes y límites, intenciones y conciliación de fotos y de PDF, historial de los PDF, verificaciones, confirmaciones | todos | Ids, claves, cantidades y huellas. Los anexos son los públicos del PBCP |
+| Importación de anexos | `archivo`, también en el origen de cada bien (`origen_archivo`) | Dudoso (lo escribe quien importa): a la tabla; «[reservado]» en el evento; columna `reservado` |
+| Importación de anexos | `contenido`: el texto de las filas (`entradas[].texto` y `.detalle`) y `origen_texto` de cada bien | En claro, con la ayuda: es la transcripción de los anexos 1 a 3 del PBCP, públicos y sin columnas de personas |
+| Aviso del informe, topes y límites, intenciones y conciliación de fotos y de PDF, historial de los PDF, verificaciones, confirmaciones | todos | Ids, claves, cantidades y huellas |
 | Todos | `actor`, `registradoPor` y los demás autores | Id del usuario: es la prueba de quién lo hizo |
 
 ### Límites, sin cumplir o sin probar
@@ -86,8 +89,9 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo.
 - **Las pantallas del módulo son de solo lectura:** ninguna carga estos campos. La ayuda está en la descripción de cada campo en OpenAPI, y en el acta y la constatación también en el error.
 - El comentario «bienes, hasta T1-499» de `apps/worker/src/exportacion/exportacionCompleta.ts` queda viejo: está fuera de este módulo y no se tocó.
 - Lo auditado antes de la 0021 no se corrige. Las actas ya cargadas conservan el documento dentro del nombre.
-- **PR #441 (T1-400):** `git merge-tree` no da conflicto con ella, ni con la #440 ni la #505. Pero su test nuevo `conciliacionDePdfsConElAlmacenEquivocado.test.ts` (línea 126) carga «Juan Gómez, DNI 20111222» como representante, y con esta tarea eso da 422: la que se integre segunda tiene que pasar el DNI a `documento` en esa línea.
-- Un nombre o un domicilio escritos en un texto en claro no se detectan.
+- **PR #441 (T1-400):** `git merge-tree` no da conflicto con ella. Su test `conciliacionDePdfsConElAlmacenEquivocado.test.ts` cargaba «Juan Gómez, DNI 20111222» como representante, que con esta tarea da 422; se corrigió en esa PR y anda con las dos versiones, así que no importa cuál se integre primero.
+- Un nombre o un domicilio escritos en un texto en claro no se detectan. Tampoco un documento sin anunciar en el cargo («Apoderado, 20111222»), porque puede ser el número de su poder o su escritura, ni uno escrito de una forma que no está en la lista.
+- Que la planilla importada sea la del PBCP no se controla: si alguien escribe datos de una persona en una fila, quedan en la auditoría.
 - La tabla no está encadenada: si alguien con la dueña de la base cambiara una fila, la verificación de la cadena no lo detectaría.
 - La huella del contenido del inventario sigue en la auditoría: quien tenga el resto del contenido puede comprobar un dato supuesto.
 - `pnpm verificar` entero, con cobertura, y Playwright quedan para el CI.
@@ -101,6 +105,7 @@ Ninguno se quitó: el valor que pedían en la auditoría ahora lo piden en la ta
 - `src/http/observaciones.test.ts` (alta): exigía autor y nombre de la foto en la auditoría y en el evento. Ahora, los ids, los textos en la tabla y el evento, versión 2, solo con huella y hora.
 - `src/http/ocupantes.test.ts` (dos) y `src/http/informesConjuntos.test.ts` (cinco): exigían el motivo en claro. Ahora «[reservado]» con el id donde comparaban el registro entero, y el mismo motivo leído de la tabla en todos.
 - `src/http/actaDelInventario.test.ts` (carga): exigía «Juan Gómez, DNI 20111222» como representante en la respuesta y en la auditoría. Ahora el nombre solo, con `documentoId`, el documento en la tabla y que no esté en la respuesta ni en la auditoría.
+- `src/http/importaciones.test.ts` (evento de la importación): exigía el nombre del archivo en claro. Ahora «[reservado]», en la misma versión; `auditoriaSinTextos.test.ts` exige el nombre en la tabla. El de la respuesta y el de la columna del bien no cambiaron.
 - `src/http/reclamos.test.ts` (alta): además exige que la descripción salga «[reservado]» en el evento.
 - `src/db/migraciones.test.ts`: la lista exacta de columnas de alcance suma `textos_de_la_auditoria.empresa_id`.
 
@@ -110,13 +115,19 @@ Sin cambiar asserts, los datos de `verificacionDelInventario`, `historialDeLosPd
 
 Con la base y el almacén reales, por separado y con código de salida 0: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest sobre `modulos/bienes`, `apps/api`, `apps/worker` y `apps/datos-de-prueba` (117 archivos, 2143 tests). Después de traer lo nuevo de la rama de integración y de dejar en la versión 1 los eventos de reclamo se repitieron `modulos/bienes` (62, 713), `apps/datos-de-prueba` y la composición de la API y del worker. Los tests nuevos de la tabla y de la fuga se vieron fallar antes del código; los de los registros anteriores a la migración y los del dominio se escribieron después. Con el código hecho, volver a dejar en claro el responsable y el nombre de la foto hizo fallar otra vez el de la fuga.
 
-**Revisión:** la sesión no tenía herramienta de subagentes. La revisión de código y de seguridad la hizo el mismo agente sobre el diff, así que no es independiente.
+Después de la revisión independiente se repitieron, con código de salida 0, lint, tipos, límites, trazabilidad, `modulos/bienes` completo (62 archivos, 717 tests) y `apps/worker`, `apps/api` y `apps/datos-de-prueba` (55, 1853). Los tests de las formas del documento, del nombre del archivo importado y de su columna se vieron fallar antes de la corrección.
+
+**Revisión:** dos revisores, uno de código y uno de seguridad, en contexto limpio sobre 5bd94feb. Encontraron tres problemas de gravedad media, corregidos los tres:
+
+- El rechazo de documentos y teléfonos en el cargo dejaba pasar «DNI N.º…», «documento…», «C.U.I.L.», pasaporte, libretas y plurales. Ahora se detectan, y la nota y `SPEC.md` dicen qué formas son.
+- La importación de anexos auditaba y publicaba el nombre del archivo, y esta nota decía que no llevaba textos. El nombre va a la tabla; el texto de las filas queda en claro, declarado.
+- La línea de `docs/arquitectura.md` chocaba con la de la PR #521. Se movió después de la de T1-456.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** en bienes, la auditoría y los eventos ya no llevan quién relevó un bien, su estado jurídico, el texto de sus contratos, quién sacó una foto ni cómo se llama el archivo, el detalle de una ocupación, lo que dice un reclamo ni para qué se leyó la identidad de un ocupante. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. En el acta del inventario el documento del representante se carga aparte y va a esa tabla. Cambiaron asserts en ocho archivos de tests. `relevamientos.test.ts`, `ocupaciones.test.ts`, `observaciones.test.ts`, `ocupantes.test.ts`, `informesConjuntos.test.ts` y `actaDelInventario.test.ts` exigían el dato en claro en la auditoría; ahora exigen el id y el dato en la tabla. `migraciones.test.ts` suma la tabla a su lista y `reclamos.test.ts` suma que el evento no lleve la descripción.
+- **Qué cambió:** en bienes, la auditoría y los eventos ya no llevan quién relevó un bien, su estado jurídico, el texto de sus contratos, quién sacó una foto ni cómo se llama el archivo, el nombre del archivo de un anexo importado, el detalle de una ocupación, lo que dice un reclamo ni para qué se leyó la identidad de un ocupante. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. En el acta del inventario el documento del representante se carga aparte y va a esa tabla. Cambiaron asserts en nueve archivos de tests. `relevamientos.test.ts`, `ocupaciones.test.ts`, `observaciones.test.ts`, `ocupantes.test.ts`, `informesConjuntos.test.ts` y `actaDelInventario.test.ts` exigían el dato en claro en la auditoría; ahora exigen el id y el dato en la tabla. `importaciones.test.ts` exigía el nombre del archivo en el evento y ahora exige «[reservado]». `migraciones.test.ts` suma la tabla a su lista y `reclamos.test.ts` suma que el evento no lleve la descripción.
 - **Por qué es sensible:** esos textos pueden nombrar a una persona (Ley 25.326). La auditoría no se puede corregir y sale entera en la exportación final de la concesión, también cuando se pide sin los datos reservados. Los datos reales del inventario se cargan antes de la primera toma de posesión.
 - **Qué mirar:** la exportación final pedida sin los datos reservados ya no lleva el contenido del informe conjunto ni el del inventario inicial, porque adentro tienen esos nombres; de los dos lleva cuántos bienes tienen, y del inventario también la huella. Con los reservados sale todo. ¿Alcanza así, o hace falta que el inventario salga también sin los reservados, solo sin los nombres?
-- **Si está mal:** el contenido sigue guardado en la base y la exportación con los datos reservados lo lleva, así que no se pierde nada; para que salga sin los nombres hay que agregar una regla en la exportación del worker, sin tocar lo guardado. En cambio, un nombre escrito en un campo que quedó en claro (el estado físico, una observación, la descripción de un bien, la referencia de un acta o de un reclamo, o el motivo de un cierre de fotos) queda en la auditoría y no se puede sacar.
+- **Si está mal:** el contenido sigue guardado en la base y la exportación con los datos reservados lo lleva, así que no se pierde nada; para que salga sin los nombres hay que agregar una regla en la exportación del worker, sin tocar lo guardado. En cambio, un nombre escrito en un campo que quedó en claro (el estado físico, una observación, la descripción de un bien, la referencia de un acta o de un reclamo, el motivo de un cierre de fotos, o una fila de un anexo importado, que tiene que ser la transcripción del anexo público del PBCP) queda en la auditoría y no se puede sacar.

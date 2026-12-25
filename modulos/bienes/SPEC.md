@@ -49,7 +49,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - **Consulta 111** (circular 5, solo Belgrano): rige lo que lista el anexo III, y el Concedente no confirma el guinche de Güemes, las zorras, los vagones vivienda o para trasladar maquinaria ni las casillas del personal. Lo que el anexo 3 lista se transfiere, así que ninguna fila del anexo se excluye por nombrar uno de esos equipos (contrato 5.2.7: nada se descarta): en Belgrano se carga como transferido y queda observada (`consulta-111`) para conciliarla contra el anexo III con el inventario recibido; en San Martín y Urquiza no se observa. Lo que no figura en el anexo no está en la planilla, así que la importación no lo da de alta.
 - **Totales**: las filas de totales del anexo 1 no son bienes; quedan excluidas en el informe.
 - **Idempotencia**: una fila es un solo bien por empresa, línea, anexo, página y fila (índice único). Volver a importar el mismo archivo no carga nada nuevo y da las mismas observaciones; una fila ya cargada que llega con otro texto no pisa el bien: queda rechazada en el informe (un cambio se hace editando el bien). Un candado por empresa, línea y anexo ordena dos importaciones en paralelo.
-- **Informe**: el resumen (`leidas`, `cargadas`, `yaCargadas`, `sinUbicar`, `duplicadas`, `excluidas`, `rechazadas`), el bien de cada fila y las entradas rechazadas (fila desalineada, sin página o fila, repetida, rubro inválido, ya cargada con otros datos), excluidas (total) u observadas (celda vacía, sin ubicar, duplicado, consulta 111), con la línea del archivo, la página, la fila, el texto original, el motivo y el detalle. Queda en la auditoría de la importación (`bienes.importacion/<id>`).
+- **Informe**: el resumen (`leidas`, `cargadas`, `yaCargadas`, `sinUbicar`, `duplicadas`, `excluidas`, `rechazadas`), el bien de cada fila y las entradas rechazadas (fila desalineada, sin página o fila, repetida, rubro inválido, ya cargada con otros datos), excluidas (total) u observadas (celda vacía, sin ubicar, duplicado, consulta 111), con la línea del archivo, la página, la fila, el texto original, el motivo y el detalle. Queda en la auditoría de la importación (`bienes.importacion/<id>`), sin el nombre del archivo (T1-499).
 - **Autorización**: `exigir(usuario, "escribir", { tipo, empresa, linea })` sobre la línea, sin ramal: una línea fuera del alcance da 404, y quien está restringido a algunos ramales no importa un anexo entero. La línea tiene que estar en la red (`linea-inexistente`).
 
 ## Relevamiento para el informe conjunto (REQ-BIE-003)
@@ -170,11 +170,13 @@ T1-499; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | Reclamo de la AC | `descripcion` | `referencia` |
 | Constatación | | nombre y cargo de quien constató |
 | Bien | | `descripcion`, referencia del acto de afectación |
+| Importación de anexos | `archivo` | `contenido`: el texto de las filas que quedan en el informe y el de cada bien (`origen_texto`), transcripción de los anexos 1 a 3 del PBCP, que son públicos |
 | Cierre de fotos | (el nombre de cada archivo figura «[reservado]»; está en la fila de la foto) | los motivos |
 
 - **Documento del representante**: `documento` es optativo en cada constancia. El acta y su registro encadenado llevan las mismas constancias, con `documentoId` si se cargó, así que la verificación las compara como antes. Las actas anteriores a T1-499 quedan como se cargaron.
-- **Nombre y cargo** de quien firma o constata: 422 si llevan un correo, un documento, un CUIL o un teléfono anunciados como tales, o si el nombre lleva seis cifras o más. Es una red para el error común, no una garantía: un domicilio no se detecta.
-- **Los eventos** tampoco llevan los textos de la tabla: los de relevamiento, ocupación y observación, versión 2, salen sin el campo; los de reclamo siguen en la versión 1, con `descripcion` siempre «[reservado]».
+- **Nombre y cargo** de quien firma o constata: 422 si llevan un correo o un dato anunciado, o si el nombre lleva seis cifras o más. Se detectan «DNI», «CUIL», «CUIT», «tel.», «teléfono» o «celular» seguidos de una cifra; «documento», «doc.», «pasaporte», «L.E.», «L.C.» o «libreta» cívica o de enrolamiento seguidos de seis cifras o más. Valen con puntos entre las letras, en plural y con «N.º», «N°», «nro.» o «número» en el medio. Es una red para el error común, no una garantía: en el cargo pasa un número sin anunciar, porque puede ser el de una escritura o un poder, y no se detecta un domicilio ni un dato escrito de otra forma.
+- **Importación de anexos**: el nombre del archivo se guarda una vez, por la auditoría de la importación. La del alta de cada bien lleva `importacionId` y «[reservado]» en `origen.origen_archivo`. La respuesta de la importación lo sigue mostrando a quien importa.
+- **Los eventos** tampoco llevan los textos de la tabla: los de relevamiento, ocupación y observación, versión 2, salen sin el campo; los de reclamo y `bienes.anexo-importado` siguen en la versión 1, con `descripcion` y `archivo` siempre «[reservado]».
 - **Límites**: la tabla no está encadenada (su fila no se puede cambiar ni borrar, pero la cadena no lo detectaría si alguien con la dueña de la base lo hiciera); lo auditado antes de la 0021 queda como estaba.
 
 Para reconstruir una edición, con el rol que lee la base:
@@ -336,7 +338,7 @@ Lo publica cada importación de un anexo del PBCP (REQ-BIE-002), después de los
 | `empresaId` | string | Empresa de quien importó: la de todos sus bienes |
 | `linea` | string | Línea del PBCP |
 | `anexo` | `1` \| `2` \| `3` | Anexo del PBCP |
-| `archivo` | string | De qué archivo sale la transcripción |
+| `archivo` | string | Siempre «[reservado]»: lo escribe quien importa y puede nombrar a una persona (T1-499) |
 | `huella` | string | SHA-256 del contenido |
 | `filas` | `{ leidas, cargadas, yaCargadas, sinUbicar, duplicadas, excluidas, rechazadas }` | El resumen del informe (números) |
 | `bienesNuevos` | string[] | Los bienes que dio de alta esta importación |

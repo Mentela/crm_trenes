@@ -135,6 +135,7 @@ export type DatosAnexoImportado = {
   empresaId: string;
   linea: string;
   anexo: Anexo;
+  /** Siempre «[reservado]»: lo escribe quien importa y puede nombrar a una persona (T1-499; Ley 25.326). */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;

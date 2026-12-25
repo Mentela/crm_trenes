@@ -158,6 +158,7 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
     "DNI 20111222",
     "Reclama por Ulises Vecino",
     "Reclama por Vera Vecina",
+    "Anexo 3 de Zulma Importadora.csv",
   ];
   /** Tampoco pueden estar, y su único lugar es la tabla de donde salen (la foto pendiente, el ocupante). */
   const EN_SU_TABLA = ["Lidia Perdida", "perdida-de-lidia.jpg", "Juan Carlos Pereyra"];
@@ -165,8 +166,24 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
   const EN_CLARO = ["Juan Gómez", "Apoderado", "Laura Díaz", "Ana Constatadora", "Inspectora de la CNRT"];
 
   const respuestas: string[] = [];
+  let importacionId: string;
 
   beforeAll(async () => {
+    const importacion = await crear("/bienes/importaciones", {
+      // De otra línea que el informe conjunto de más abajo, que pide todos los bienes relevados.
+      linea: "urquiza",
+      anexo: 3,
+      archivo: "Anexo 3 de Zulma Importadora.csv",
+      contenido: [
+        "pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad",
+        "103;1;VEHICULOS DE CALLE;ZZ 111 ZZ;FORD;F100;1990;CAMIONETA;",
+        "103;2;VEHICULOS DE CALLE;ZZ 222 ZZ;FORD;F100;1990;CAMIONETA;",
+      ].join("\n"),
+    });
+    importacionId = importacion.importacionId;
+    // Quien importa lo ve igual que siempre: lo que cambia es lo que se audita y se publica.
+    expect(importacion).toMatchObject({ archivo: "Anexo 3 de Zulma Importadora.csv", filas: { cargadas: 2 } });
+
     const bienId = await nuevoBien();
     const relevamiento = await crear("/bienes/relevamientos", relevado(bienId));
     await editar(`/bienes/relevamientos/${relevamiento.id}`, {
@@ -286,6 +303,7 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
       expect.soft(new Set(queLaNombran.map((r) => r.recurso)), id).toEqual(new Set([recurso]));
     }
     expect([...new Set(filas.map((f) => f.campo))].sort()).toEqual([
+      "archivo",
       "constancias[].documento",
       "contratosYGravamenes[].descripcion",
       "contratosYGravamenes[].referencia",
@@ -297,6 +315,31 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
       "motivo",
       "responsable",
     ]);
+  });
+
+  it("REQ-PLA-003: el nombre del archivo de una importación se guarda una vez, y cada bien lleva el id de la importación", async () => {
+    const recurso = `bienes.importacion/${importacionId}`;
+    const [importacion] = await auditoria(recurso);
+    expect(importacion?.despues?.archivo).toBe(RESERVADO);
+    expect(await reconstruido(importacion?.despues)).toEqual({ archivo: "Anexo 3 de Zulma Importadora.csv" });
+    expect((await textos()).filter((f) => f.campo === "archivo")).toHaveLength(1);
+    const bienes = importacion?.despues?.bienes as { bienId: string }[];
+    expect(bienes).toHaveLength(2);
+    for (const { bienId } of bienes) {
+      const [alta] = await auditoria(`bienes.bien/${bienId}`);
+      // El texto de la fila es la transcripción del anexo público: queda en claro.
+      expect(alta?.despues).toMatchObject({
+        importacionId,
+        origen: { origen_anexo: 3, origen_archivo: RESERVADO, origen_texto: expect.stringContaining("FORD;F100") },
+      });
+      // En la base sigue el nombre: la marca de la columna lo saca de la exportación sin los reservados.
+      const { rows } = await sql`select origen_archivo from bienes.bienes where id = ${bienId}`.execute(entorno.db);
+      expect(rows).toEqual([{ origen_archivo: "Anexo 3 de Zulma Importadora.csv" }]);
+    }
+    const { rows } = await sql<{ version: number; archivo: string }>`
+      select version, datos->>'archivo' as archivo from eventos.outbox
+       where tipo = 'bienes.anexo-importado'`.execute(entorno.dbAdmin);
+    expect(rows).toEqual([{ version: 1, archivo: RESERVADO }]);
   });
 
   it("REQ-PLA-003: quien firma el acta y quien constata quedan en la auditoría con nombre, cargo y a quién representan, sin el documento", async () => {
@@ -406,6 +449,7 @@ describe("la ayuda de cada campo", () => {
     const enClaro: [string, string[], string?][] = [
       ["/bienes/inventario", ["descripcion", "actoDeAfectacion.referencia"]],
       ["/bienes/inventario/{id}", ["descripcion"], "patch"],
+      ["/bienes/importaciones", ["contenido"]],
       ["/bienes/relevamientos", ["estadoFisico"]],
       ["/bienes/relevamientos/{id}", ["estadoFisico"], "patch"],
       ["/bienes/observaciones", ["texto", "datoDelAnexo.campo", "datoDelAnexo.valor"]],
@@ -418,6 +462,7 @@ describe("la ayuda de cada campo", () => {
     for (const [ruta, campos, metodo] of enClaro) {
       for (const c of campos) expect.soft(campo(cuerpo(ruta, metodo), c).description, `${ruta} ${c}`).toMatch(AYUDA);
     }
+    expect(campo(cuerpo("/bienes/importaciones"), "archivo").description).toMatch(/reservad/i);
     const constancia = campo(cuerpo("/bienes/inventarios-iniciales/{id}/acta"), "constancias.[]");
     expect(constancia.properties.representante?.description).toMatch(/solo el nombre/i);
     expect(constancia.properties.documento?.description).toMatch(/reservad/i);

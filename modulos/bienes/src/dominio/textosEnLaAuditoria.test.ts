@@ -69,4 +69,80 @@ describe("el nombre y el cargo que quedan en claro", () => {
     expect(faltas("Juan Gómez", "Apoderado, escritura 1234567 del 10/03/2027")).toEqual([]);
     expect(faltasDeLaPersona({ nombre: null, cargo: null }, CAMPOS)).toEqual([]);
   });
+
+  it("REQ-PLA-003: el documento y el teléfono se detectan con su «N.º», sus puntos, su plural o sus letras, en el nombre y en el cargo", () => {
+    for (const dato of [
+      "DNI N.º 20.111.222",
+      "DNI Nº 20111222",
+      "DNI N° 20111222",
+      "DNI nro. 20111222",
+      "DNI Nro: 20.111.222",
+      "DNI número 20",
+      "DNI núm. 20",
+      "DNI No. 20",
+      "D.N.I. N° 20.111.222",
+      "D. N. I. 20.111.222",
+      "DNIs 20 y 21",
+      "documento 20111222",
+      "Documentos N.º 20.111.222",
+      "documento de identidad 20 111 222",
+      "documento nacional de identidad N.º 20.111.222",
+      "doc. 20111222",
+      "Doc. Nº 20.111.222",
+      "C.U.I.L. 20-20111222-3",
+      "CUIL N.º 20-20111222-3",
+      "C.U.I.T. Nº 20-20111222-3",
+      "pasaporte AAA123456",
+      "Pasaporte N.º AAA 123456",
+      "pasaporte 20111222",
+      "L.E. 4.111.222",
+      "LE N.º 4111222",
+      "L.C. 4.111.222",
+      "libreta cívica 4.111.222",
+      "libreta de enrolamiento Nº 4111222",
+      "teléfonos 4444-5555",
+      "tel. N° 4444-5555",
+      "Tel: (011) 4444-5555",
+      "tele\u0301fono 4444",
+      "celulares 11 4444-5555",
+    ]) {
+      expect.soft(faltas("Juan Gómez", `Apoderado, ${dato}`), `cargo: ${dato}`).toEqual(["cargo"]);
+      expect.soft(faltas(`Juan Gómez, ${dato}`), `nombre: ${dato}`).toEqual(["representante"]);
+    }
+  });
+
+  it("REQ-PLA-003: un cargo que cita su poder, su escritura o un expediente, o que se parece a una sigla, pasa", () => {
+    for (const cargo of [
+      "Apoderado, escritura 1234567",
+      "Apoderado, poder N.º 1234567",
+      "Apoderado según documento 12/2027",
+      "Gerente de Documentación",
+      "Jefe de Documentación 2",
+      "Docente, legajo 1234567",
+      "Gerente de Telecomunicaciones 2",
+      "Jefe de Celdas 3",
+      "Interventor, decreto 1234567",
+      "Director, Ley 25326",
+    ]) {
+      expect(faltas("Juan Gómez", cargo), cargo).toEqual([]);
+    }
+  });
+
+  it("REQ-PLA-003: un texto muy largo se resuelve en el acto", () => {
+    const empieza = performance.now();
+    for (const trozo of [
+      "DNI N.º ",
+      "documento ",
+      "pasaporte N.º AA ",
+      "1 . ",
+      "20.11 ",
+      " ",
+      ".",
+      "n",
+      "L.E. 1.1.1. ",
+    ]) {
+      faltas(`DNI ${trozo.repeat(20_000)}`, `documento 1${trozo.repeat(20_000)}`);
+    }
+    expect(performance.now() - empieza).toBeLessThan(2_000);
+  });
 });
