@@ -26,14 +26,15 @@ Cargar lo que pidió la sesión de revisión en las PR #454, #464 y #466, el arr
   - [T1-459](T1-459-archivos-el-minio-de-prueba-prueba-otro-puerto-si-se-lo-ganan.md): Archivos: el MinIO de prueba prueba con otro puerto si se lo ganan.
   - [T1-461](T1-461-identidad-los-jefes-de-up-del-realm-de-desarrollo-ven-todas-las-empresas-de-sus-lineas.md): Identidad: los Jefes de UP del realm de desarrollo ven todas las empresas de sus líneas.
   - [T1-462](T1-462-exportacion-un-pedido-aprobado-cuyo-trabajo-ya-no-existe-pasa-a-fallido.md): Exportación: un pedido aprobado cuyo trabajo ya no existe pasa a fallido.
-- **Otras tareas que cambian:** [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md), el título, el objetivo, un criterio y una nota, para sumar el evento `sucesos.version-del-pre-registrada`; [T1-424](T1-424-web-ver-responder-y-retirar-los-pedidos-de-cierre-de-fotos-perdidas.md), el módulo, de `apps/web` a `modulos/bienes`, y una nota.
+- **Otras tareas que cambian:** [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md), el título, el objetivo, un criterio y una nota, para sumar el evento `sucesos.version-del-pre-registrada`.
+- T1-424 dice `modulo: apps/web`, pero por el ADR 0010 su pantalla va en `modulos/bienes/src/web`. Cambiar el módulo de una tarea cargada lo decide Lorenzo: queda como está y no se toma hasta entonces.
 - La PR #454 sigue abierta: su fila de la revisión final va cuando se integre. La decisión que tomó la sesión de revisión en esa PR ya se anota.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** media
-- **Qué cambió:** T1-456 pide ahora que el evento que avisa una versión nueva del plan de respuesta deje de llevar el motivo, y que lleve el responsable solo si es un cargo. T1-424 cambia de módulo, nada más. Se cargan tres tareas: T1-459, un arreglo de los tests que frena el CI; T1-461, el alcance de dos usuarios inventados del entorno de desarrollo; y T1-462, los pedidos de exportación que quedan aprobados sin trabajo. Quedan anotadas tres decisiones de la sesión de revisión. No cambia código.
+- **Qué cambió:** T1-456 pide ahora que el evento que avisa una versión nueva del plan de respuesta deje de llevar el motivo, y que lleve el responsable solo si es un cargo. Se cargan tres tareas: T1-459, un arreglo de los tests que frena el CI; T1-461, el alcance de dos usuarios inventados del entorno de desarrollo; y T1-462, los pedidos de exportación que quedan aprobados sin trabajo. Quedan anotadas tres decisiones de la sesión de revisión. No cambia código.
 - **Por qué es sensible:** define qué datos personales salen en los avisos a otros sistemas (Ley 25.326) y quién puede emitir los documentos a la CNRT (contrato 24.3.1).
 - **Qué mirar:** ¿está de acuerdo en que la CNRT vea en el parte y en el registro qué empresa cargó cada suceso?
 - **Si está mal:** se corrige el criterio de la tarea antes de tomarla. Lo que ve la CNRT se cambia en la plantilla de los documentos de T1-72, antes del primer envío real.

@@ -5,7 +5,7 @@ etapa: 1
 modulo: plataforma/identidad
 estado: lista
 depende: [T1-72]
-requisitos: [REQ-PLA-002]
+requisitos: [REQ-PLA-006]
 requiere_humano: true
 ---
 
@@ -22,7 +22,7 @@ Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea (
 
 ## Fuentes
 
-- Contrato 24.3.1; técnico 9.2.6; REQ-PLA-002.
+- Contrato 24.3.1; técnico 9.2.6; REQ-PLA-006.
 
 ## Notas
 
