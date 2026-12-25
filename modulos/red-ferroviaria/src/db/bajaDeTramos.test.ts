@@ -145,6 +145,24 @@ describe("0027-baja-de-tramos-y-correccion-de-filas", () => {
     }
   });
 
+  it("REQ-RED-007: un tramo dado de baja no se reabre con otra versión ni cambiando su vigencia", async () => {
+    const otraVersion = (tramoId: number | string) =>
+      base.poolApp.query(
+        `insert into red_ferroviaria.tramos (tramo_id, cambio_id, linea, ramal, km_desde, km_hasta, origen_tipo,
+           origen_linea, origen_pagina, origen_fila, vigente_desde)
+         values ($1, $2, 'urquiza', 'uc', 500, 510, 'anexo-i', 'urquiza', 21, 1, '2026-05-01')`,
+        [tramoId, 1],
+      );
+    const vigencia = (hasta: string, tramoId: number | string) =>
+      base.poolApp.query("update red_ferroviaria.tramos set vigente_hasta = $1 where tramo_id = $2", [hasta, tramoId]);
+    await expect(otraVersion(1)).rejects.toMatchObject({ code: "23001", constraint: "tramo_dado_de_baja" });
+    await expect(vigencia("2026-05-01", 1)).rejects.toMatchObject({ code: "23001", constraint: "tramo_dado_de_baja" });
+    // En uno que vale, las dos cosas se pueden.
+    const { rows } = await insertarTramo(300, 310, 8);
+    await vigencia("2026-05-01", rows[0].id);
+    await otraVersion(rows[0].id);
+  });
+
   it("REQ-RED-007: una fila corregida se compara como quedó", async () => {
     await base.poolApp.query(
       `insert into ${CORRECCIONES} (fila_id, ramal, km_desde, km_hasta, longitud_impresa, situacion, cambio_id)

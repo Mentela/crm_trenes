@@ -17,6 +17,7 @@ import {
   exigirTramosDeEsteLado,
   type FilaFueraDeLaConcesion,
   filasQueEntran,
+  filasQueSiguenSinTramo,
   limiteYaDadoDeBaja,
 } from "../dominio/bajaDeLimite.ts";
 import { exigirVigenciaHastaHoy } from "../dominio/cargaInicial.ts";
@@ -27,7 +28,7 @@ import { type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../domini
 import { insertarCambio } from "./capas.ts";
 import { cargar, ubicarRamal } from "./cargaInicial.ts";
 import { type DependenciasDeEscritura, exigirMotivo, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
-import { filasDelRamal } from "./filasDelListado.ts";
+import { type FilaDelListado, filasDelRamal } from "./filasDelListado.ts";
 import { limitesEnElPunto, registrarLimite } from "./limites.ts";
 import { limitesVigentes, registrarTramoDelListado } from "./listados.ts";
 import { obrasDeArteALaFecha } from "./obrasDeArte.ts";
@@ -70,17 +71,20 @@ async function alcancesDelRamal(conexion: Conexion, consulta: { fecha: FechaCivi
 
 type FilaDelRamal = FilaFueraDeLaConcesion & { linea: string };
 
+const comoVale = ({ vigente: { ramal, kmDesde, kmHasta, situacion }, ...f }: FilaDelListado): FilaDelRamal => ({
+  filaId: f.filaId,
+  linea: f.linea,
+  ...{ ramal, kmDesde, kmHasta, situacion },
+  origen: f.origen,
+  vigenteDesde: f.vigenteDesde,
+});
+
 /**
  * Las filas del listado de ramales que están fuera de la concesión y sobre las que nadie decidió todavía, como valen hoy:
  * ni otra baja de un límite ni quien le dio o le quitó su tramo a propósito (T1-497).
  */
-async function filasFuera(conexion: Conexion, ramal: string): Promise<FilaDelRamal[]> {
-  return (await filasDelRamal(conexion, ramal))
-    .filter((f) => f.alcance === "fuera-de-la-concesion" && !f.decidida && !f.tramoDadoDeBaja && f.tramoId === null)
-    .map(({ vigente: { kmDesde, kmHasta, situacion }, filaId, linea, origen, vigenteDesde }) => {
-      return { filaId, linea, ramal, kmDesde, kmHasta, situacion, origen, vigenteDesde };
-    });
-}
+const sinDecidir = (f: FilaDelListado) =>
+  f.alcance === "fuera-de-la-concesion" && !f.decidida && !f.tramoDadoDeBaja && f.tramoId === null;
 
 /**
  * Da de baja un límite mal cargado y, en la misma transacción, carga el correcto si viene en `enSuLugar` y da de alta los
@@ -138,11 +142,13 @@ export const darDeBajaLimite = (
       const tramos = await tramosDelRamal(trx, ramal);
       if (enSuLugar) exigirTramosDeEsteLado(tramos, limite, enSuLugar);
 
-      const filas = await filasFuera(trx, ramal);
+      const sinTramo = (await filasDelRamal(trx, ramal)).filter((f) => f.tramoId === null);
+      const filas = sinTramo.filter(sinDecidir).map(comoVale);
       const limites = new Map<FechaCivil, LimiteParaLaCarga[]>();
-      for (const fecha of new Set(filas.map((f) => f.vigenteDesde)))
+      for (const fecha of new Set(sinTramo.map((f) => f.vigenteDesde)))
         limites.set(fecha, await limitesVigentes(trx, fecha));
-      const decision = filasQueEntran(filas, (fecha) => limites.get(fecha) ?? [], tramos);
+      const limitesDesde = (fecha: FechaCivil) => limites.get(fecha) ?? [];
+      const decision = filasQueEntran(filas, limitesDesde, tramos);
       exigirIncorporacionPedida(decision, entrada.incorporarTramos === true);
       const anotar = (filaId: string, tramoId: string | null, superpuestaCon: string | null) =>
         sql`
@@ -164,6 +170,21 @@ export const darDeBajaLimite = (
         const { pagina, fila } = f.origen;
         const { kmDesde, kmHasta } = f;
         filasQueNoEntran.push({ kmDesde, kmHasta, pagina, fila, motivo: "superposicion", tramoId });
+      }
+      const yaDecididas = sinTramo.filter((f) => !sinDecidir(f));
+      const siguen = filasQueSiguenSinTramo(
+        yaDecididas.map(comoVale),
+        km,
+        limitesDesde,
+        await tramosDelRamal(trx, ramal),
+      );
+      for (const { filaId, kmDesde, kmHasta, origen } of siguen) {
+        const { pagina, fila } = origen;
+        const seSaco = yaDecididas.some((f) => f.filaId === filaId && f.tramoDadoDeBaja);
+        const detalle =
+          `${seSaco ? "Su tramo se dio de baja" : "Está cargada sin tramo"} y la baja del límite no la incorpora. Si es de la ` +
+          "concesión, se pide con `POST /red/carga-inicial/incorporaciones-de-filas`";
+        filasQueNoEntran.push({ kmDesde, kmHasta, pagina, fila, motivo: "fila-sin-tramo", detalle });
       }
 
       const despues = await alcancesDelRamal(trx, { fecha: hoy, ramal });

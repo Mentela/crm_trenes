@@ -51,6 +51,26 @@ create trigger dar_de_baja before update of baja_cambio_id on tramos
 create trigger nace_vigente before insert on tramos
   for each row when (new.baja_cambio_id is not null) execute function red_ferroviaria.dar_de_baja_tramo();
 
+-- Dado de baja no se reabre: ni con otra versión del mismo tramo, que contaría, ni cambiándole hasta cuándo rige.
+create function red_ferroviaria.rechazar_tramo_reabierto() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' and not exists (
+    select 1 from red_ferroviaria.tramos t where t.tramo_id = new.tramo_id and t.baja_cambio_id is not null
+  ) then
+    return new;
+  end if;
+  raise exception using errcode = 'restrict_violation', constraint = 'tramo_dado_de_baja',
+    message = format('red_ferroviaria.tramos: el tramo %s se dio de baja y no se reabre', new.tramo_id);
+end;
+$$;
+
+-- `primera_version` completa el `tramo_id` antes: los triggers corren por orden alfabético.
+create trigger sin_reabrir before insert on tramos
+  for each row execute function red_ferroviaria.rechazar_tramo_reabierto();
+create trigger sin_cambiar_su_vigencia before update of vigente_hasta on tramos
+  for each row when (old.baja_cambio_id is not null) execute function red_ferroviaria.rechazar_tramo_reabierto();
+
 create or replace function red_ferroviaria.rechazar_tramo_que_cruza_limite() returns trigger
 language plpgsql as $$
 declare

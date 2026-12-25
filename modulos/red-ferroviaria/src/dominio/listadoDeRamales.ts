@@ -232,12 +232,6 @@ export function analizarListadoDeRamales(
     if (!leida) continue;
     const previa = yaDecidida(leida.origen);
     const tramo = previa ? comoVale(leida, previa) : leida;
-    if (previa?.tramoDadoDeBaja && diceLoMismo(tramo, previa.vigente)) {
-      entradas.push(
-        rechazo(fila, "fila-sin-tramo", "Su tramo se dio de baja: sigue cargada, pero no es de la concesión"),
-      );
-      continue;
-    }
     const rechazado =
       rechazoPorLimite(tramo, limites) ??
       rechazoPorNoTenerTramo(tramo, previa, limites) ??
@@ -413,6 +407,12 @@ function rechazoPorNoTenerTramo(
 ): { motivo: MotivoDeCarga; detalle: string } | undefined {
   if (!previa || previa.tramoId !== null || !diceLoMismo(tramo, previa.vigente)) return undefined;
   if (limiteQueDejaAtras(limites, tramo)) return undefined;
+  if (previa.tramoDadoDeBaja) {
+    return {
+      motivo: "fila-sin-tramo",
+      detalle: "Su tramo se dio de baja: sigue cargada, pero no es de la concesión",
+    };
+  }
   return previa.superpuestaCon !== null
     ? {
         motivo: "superposicion",

@@ -166,7 +166,7 @@ const asignar = async (ramal: string, kmDesde: number, kmHasta: number, mas: obj
       ...mas,
     })
   ).responsableId;
-const cargarSegmento = async (ramal: string, kmDesde: number, kmHasta: number): Promise<string> =>
+const cargarSegmento = async (ramal: string, kmDesde: number, kmHasta: number, vigenteDesde = DESDE): Promise<string> =>
   (
     await e.escribir(`${CARGA}/segmentos-de-capa`, {
       ramal,
@@ -175,7 +175,7 @@ const cargarSegmento = async (ramal: string, kmDesde: number, kmHasta: number): 
       kmDesde,
       kmHasta,
       valor: { kmPorHora: 30 },
-      vigenteDesde: DESDE,
+      vigenteDesde,
       fundamento: "Inventario inicial",
       motivo,
     })
@@ -328,6 +328,22 @@ describe("lo que el tramo tiene encima", () => {
     const r = await rechazar(409, BAJAS, { tramoId: await tramoEn("b2", 0), motivo }, "tramo-con-elementos-encima");
     expect(campos(r)).toEqual([`responsables/${id}`]);
     expect(r.errores[0].mensaje).toContain("2026-02-01");
+  });
+
+  it("REQ-RED-007: también el día en que termina un límite o en que empieza un segmento de una capa", async () => {
+    await importar(listado("b9", 18, [[50, 90]]));
+    await cargarObra("b9", 80);
+    // Mientras rige el límite la obra está fuera de la concesión; cuando termina, no.
+    await e.escribir(LIMITES, limite("b9", 50, { vigenteHasta: "2026-03-01" }));
+    const obra = await rechazar(409, BAJAS, { tramoId: await tramoEn("b9", 50), motivo }, "tramo-con-elementos-encima");
+    expect(campos(obra)).toEqual([expect.stringMatching(/^obras-de-arte\/\d+$/)]);
+    expect(obra.errores[0].mensaje).toContain("2026-03-01");
+
+    await importar(listado("b10", 19, [[0, 50]]));
+    const segmento = await cargarSegmento("b10", 10, 20, "2026-02-01");
+    const capa = await rechazar(409, BAJAS, { tramoId: await tramoEn("b10", 0), motivo }, "tramo-con-elementos-encima");
+    expect(campos(capa)).toEqual([`segmentos-de-capa/${segmento}`]);
+    expect(capa.errores[0].mensaje).toContain("2026-02-01");
   });
 
   it("REQ-RED-007: lo que sigue sobre otro tramo no frena; una asignación que queda cubierta a medias, sí", async () => {
@@ -492,6 +508,27 @@ describe("corregir una fila mal cargada", () => {
     expect(await kmDe("c2")).toEqual([[0, 60]]);
   });
 
+  it("REQ-RED-004: con dos correcciones vale la última, al repetir la importación y al incorporar la fila", async () => {
+    const cuerpo = listado("c7", 27, [[0, 50]]);
+    await importar(cuerpo);
+    await e.escribir(CORRIGE, deLaFila(27, 1, { corregida: { kmHasta: 60 } }));
+    await e.escribir(CORRIGE, deLaFila(27, 1, { corregida: { kmHasta: 70 } }));
+    const { informe } = await importar(cuerpo);
+    const corregida = informe.entradas.filter((x: { motivo: string }) => x.motivo === "fila-corregida");
+    expect(corregida).toMatchObject([{ fila: 1, detalle: expect.stringContaining("70,000") }]);
+    await e.escribir(BAJAS, { tramoId: await tramoEn("c7", 0), motivo });
+    expect(await e.escribir(ENTRAN, deLaFila(27, 1))).toMatchObject({ kmDesde: 0, kmHasta: 70 });
+    expect(await kmDe("c7")).toEqual([[0, 70]]);
+  });
+
+  it("REQ-RED-004: el ramal corregido tiene que ser de la misma línea", async () => {
+    await importar(listado("c8", 28, [[0, 50]]));
+    await e.escribir(`${CARGA}/lineas`, { codigo: "belgrano", nombre: "Belgrano" });
+    await e.escribir(`${CARGA}/ramales`, { id: "cc-norte", linea: "belgrano", nombre: "CC Norte" });
+    const r = await rechazar(409, CORRIGE, deLaFila(28, 1, { corregida: { ramal: "cc-norte" } }), "conflicto");
+    expect(r.detail).toContain("es de la línea belgrano");
+  });
+
   it("REQ-RED-002: la fila corregida pasa a otro ramal, y no se superpone con otro tramo", async () => {
     await importar(listado("c3", 23, [[0, 50]]));
     await importar(listado("c4", 24, [[50, 90]]));
@@ -555,6 +592,14 @@ describe("dos filas superpuestas", () => {
     expect(await e.ultimoEvento()).toMatchObject({
       tipo: "red-ferroviaria.fila-del-listado-incorporada",
       datos: { tramoId: elegida.tramoId, enLugarDe: [primera] },
+    });
+    // El motivo es texto libre: queda en la auditoría y no viaja en el evento.
+    expect(JSON.stringify(await e.ultimoEvento())).not.toContain(motivo);
+    const { rows } = await sql<{ id: string }>`
+      select id::text as id from red_ferroviaria.tramos_del_listado where pagina = 32`.execute(e.base.db);
+    expect((await e.auditoriaDe(`red-ferroviaria.fila-del-listado/${rows[0]?.id}`)).at(-1)).toMatchObject({
+      accion: "incorporar-fila-del-listado",
+      despues: { tramoId: elegida.tramoId, enLugarDe: [primera], motivo },
     });
 
     // Repetir los dos listados no cambia lo elegido.
@@ -631,6 +676,60 @@ describe("repetir la importación con una fila sin tramo que se corrigió", () =
       [20, 40],
       [40, 45],
     ]);
+  });
+});
+
+describe("dar de baja un límite con filas a las que se les sacó el tramo", () => {
+  const bajaDelLimite = (ramal: string) => ({ ramal, km: 50, vigenteDesde: DESDE, motivo, incorporarTramos: true });
+
+  it("REQ-RED-007: no las trae de vuelta, y la respuesta dice cuáles quedan sin tramo y cómo se incorporan", async () => {
+    const cuerpo = listado("g1", 71, [
+      [0, 50],
+      [50, 90],
+    ]);
+    await importar(cuerpo);
+    await cargarObra("g1", 80);
+    await e.escribir(BAJAS, { tramoId: await tramoEn("g1", 50), motivo, limite: sinRamal(50) });
+    // Con el límite, la fila sigue cargada, fuera de la concesión.
+    const { informe } = await importar(cuerpo);
+    expect(informe.filas).toMatchObject({ cargadas: 2, rechazadas: 0 });
+    expect(informe.entradas).toMatchObject([{ fila: 2, estado: "observada", motivo: "fuera-de-la-concesion" }]);
+
+    const r = await e.escribir(BAJAS_DE_LIMITES, bajaDelLimite("g1"));
+    expect(r).toMatchObject({
+      tramosIncorporados: [],
+      cambiosDeAlcance: [{ tipo: "obra-de-arte", km: 80, alcance: "concesion" }],
+    });
+    const detalle = expect.stringMatching(/^Su tramo se dio de baja .*incorporaciones-de-filas/);
+    expect(r.filasQueNoEntran).toEqual([
+      { kmDesde: 50, kmHasta: 90, pagina: 71, fila: 2, motivo: "fila-sin-tramo", detalle },
+    ]);
+    expect(await e.ultimoEvento()).toEqual({ tipo: "red-ferroviaria.limite-dado-de-baja", datos: r });
+    expect(await kmDe("g1")).toEqual([[0, 50]]);
+    await e.escribir(ENTRAN, deLaFila(71, 2));
+    expect(await kmDe("g1")).toHaveLength(2);
+  });
+
+  it("REQ-RED-007: tampoco a la que se había cargado fuera; la que no estaba más allá o ya está cubierta no se nombra", async () => {
+    await nuevoRamal("g2");
+    await e.escribir(LIMITES, limite("g2", 50));
+    await importar(listado("g2", 72, [[50, 90]]));
+    await e.escribir(CORRIGE, deLaFila(72, 1, { corregida: { kmDesde: 0, kmHasta: 50 } }));
+    const { tramoId } = await e.escribir(ENTRAN, deLaFila(72, 1));
+    await e.escribir(BAJAS, { tramoId, motivo });
+    const r = await e.escribir(BAJAS_DE_LIMITES, bajaDelLimite("g2"));
+    expect(r).toMatchObject({ tramosIncorporados: [], filasQueNoEntran: [] });
+    expect(await kmDe("g2")).toEqual([]);
+
+    // La fila 1 cruza el límite que se da de baja; a la 2, que se cargó después, la cubre el tramo de la 3.
+    await importar(listado("g3", 73, [[0, 60]]));
+    await importar(listado("g3", 74, [[60, 90]]));
+    for (const desde of [0, 60]) await e.escribir(BAJAS, { tramoId: await tramoEn("g3", desde), motivo });
+    await e.escribir(LIMITES, limite("g3", 50));
+    await importar(listado("g3", 75, [[60, 95]]));
+    const otra = await e.escribir(BAJAS_DE_LIMITES, bajaDelLimite("g3"));
+    expect(otra.tramosIncorporados).toMatchObject([{ pagina: 75, kmDesde: 60, kmHasta: 95 }]);
+    expect(otra.filasQueNoEntran).toMatchObject([{ pagina: 73, fila: 1, motivo: "fila-sin-tramo" }]);
   });
 });
 

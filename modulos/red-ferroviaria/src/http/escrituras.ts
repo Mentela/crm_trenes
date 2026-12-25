@@ -128,7 +128,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "lista; para los que igual entran hace falta `incorporarTramos` (el que entre por error se saca con `bajas-de-tramos`). Mandado de " +
       "entrada, incorpora sin mostrar antes la lista: conviene pedir primero sin él. Las estaciones y las obras que cambian de lado se ven solo en la respuesta. Los tramos de un ramal no se superponen: las filas se miran " +
       "en el orden en que se cargaron (la importación más vieja primero y, en cada una, el orden del archivo) y no entra la " +
-      "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Si `enSuLugar` va en " +
+      "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Ahí sale también, sin entrar, la fila cuyo tramo se dio de baja y que " +
+      "estaba más allá de ese límite: si es de la concesión, se pide con `incorporaciones-de-filas`. Si `enSuLugar` va en " +
       "otro km donde se había dado de baja un límite, responde 409 `limite-dado-de-baja` hasta que lleva `volverACargar`. La fila que el listado rechazó por cruzar el límite entra al importar otra vez el " +
       "archivo. Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después " +
       "responde 409, porque mover un límite es un cambio de extensión, con el acto del Concedente (contrato 6.2.1).",

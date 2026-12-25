@@ -3,6 +3,7 @@
 // Circular 5, C62: lo que queda más allá de un límite no es de la concesión. Un límite mal cargado dejó afuera filas del
 // listado de ramales que, sin él, son de la concesión: entran con la misma regla con que las habría cargado la importación.
 import { conflicto, ErrorDeDominio } from "@crm/nucleo";
+import { kmQueQuedanSinTramo } from "./elementosEncima.ts";
 import { enMetros, extremosEnMetros } from "./km.ts";
 import { type ExtensionDeLimite, rigenALaVez } from "./limites.ts";
 import {
@@ -102,6 +103,26 @@ export function filasQueEntran<F extends FilaFueraDeLaConcesion>(
   }
   return { entran, noEntran };
 }
+
+/**
+ * Las filas sin tramo que llegan más allá del límite dado de baja, no quedan más allá de otro y tienen km que ningún tramo
+ * cubre. La baja del límite no las incorpora: alguien les sacó el tramo a propósito (T1-497). Pero sus km vuelven a ser de
+ * la concesión, y lo que haya en ellos queda sin tramo debajo: hay que decirlo.
+ */
+export const filasQueSiguenSinTramo = <F extends FilaFueraDeLaConcesion>(
+  filas: readonly F[],
+  kmDelLimite: number,
+  limites: (vigenteDesde: FechaCivil) => readonly LimiteParaLaCarga[],
+  tramos: readonly ExtensionDeTramo[],
+): F[] => {
+  const vigentes = tramos.filter((t) => t.vigenteHasta === null);
+  return filas.filter(
+    (f) =>
+      extremosEnMetros(f)[1] > enMetros(kmDelLimite) &&
+      !limiteQueDejaAtras(limites(f.vigenteDesde), f) &&
+      kmQueQuedanSinTramo(f, [f], vigentes) !== null,
+  );
+};
 
 /**
  * Que un tramo entre a la concesión, o que una fila quede sin entrar, no pasa en silencio: se pide a

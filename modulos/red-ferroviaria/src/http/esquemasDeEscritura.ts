@@ -181,7 +181,8 @@ export const limiteDadoDeBaja = respuesta("El límite dado de baja y todo lo que
   filasQueNoEntran: {
     type: "array",
     description:
-      "Las filas del listado que no entran porque se superponen con el tramo `tramoId`, cargado antes o en esta misma baja",
+      "Las filas del listado que no entran: porque se superponen con el tramo `tramoId`, cargado antes o en esta misma baja " +
+      "(`superposicion`), o porque ya estaban sin tramo a propósito (`fila-sin-tramo`), con el porqué y cómo se incorporan en `detalle`",
     items: {
       type: "object",
       properties: {
@@ -189,8 +190,9 @@ export const limiteDadoDeBaja = respuesta("El límite dado de baja y todo lo que
         kmHasta: km,
         pagina: { type: "integer" },
         fila: { type: "integer" },
-        motivo: { type: "string", enum: ["superposicion"] },
+        motivo: { type: "string", enum: ["superposicion", "fila-sin-tramo"] },
         tramoId: id,
+        detalle: { type: "string" },
       },
     },
   },
