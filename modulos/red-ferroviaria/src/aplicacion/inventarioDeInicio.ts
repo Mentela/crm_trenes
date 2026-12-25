@@ -199,6 +199,12 @@ export async function elementosDeLaRedALaFecha(
 export const candadoDe = (recurso: string, linea: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso}/${linea}`}, 0))`;
 
+/**
+ * El candado que toma la confirmación del Acta de TdP de una línea (contrato 5.4.2). Lo toma también todo lo que no puede
+ * cruzarse con ella: la carga inicial, las correcciones y la lectura del acta desde otro módulo (`leerActaConfirmada`).
+ */
+export const candadoDelActaDeTdP = (linea: string) => candadoDe("inventario-de-inicio", linea);
+
 export async function exigirLinea(trx: Kysely<Tablas>, linea: string) {
   const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
   if (!existe) throw noEncontrado("Línea", linea);
@@ -256,7 +262,7 @@ export async function registrarActaDeTdP<E>(
 ): Promise<InventarioDeInicio> {
   const datos = validarActaDeTdP(entrada, fechaCivilEnArgentina(reloj.ahora()));
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
-    await candadoDe("inventario-de-inicio", datos.linea).execute(trx);
+    await candadoDelActaDeTdP(datos.linea).execute(trx);
     await exigirLinea(trx, datos.linea);
     const previo = await leerInventario(trx, datos.linea);
     if (previo) {

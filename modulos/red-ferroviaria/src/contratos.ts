@@ -1249,6 +1249,24 @@ export type LeerActaDeBienes = (
   consulta: { empresa: string; linea: string },
 ) => Promise<{ fechaDelActa: FechaCivil; referenciaDelActa: string } | null>;
 
+/**
+ * La transacción de quien llama, con las tablas que sea. El `Kysely` suelto no compila: el candado de
+ * `LeerActaConfirmadaDeLaRed` se soltaría al terminar la sentencia que lo toma.
+ */
+export type TransaccionDelLlamador = Conexion & { readonly isTransaction: true };
+
+/**
+ * Lectura del Acta de TdP confirmada de una línea, con la que se congeló la red (REQ-RED-022; PBCG 2.1.1.1; contrato
+ * 5.4.2; ADR 0009 §2), o `null` si no hay: una pendiente o descartada no cuenta. Toma el mismo candado que la
+ * confirmación, hasta el fin de la transacción: si hay una en curso en esa línea, espera y lee su resultado. Rechaza una
+ * transacción que no sea READ COMMITTED. En qué orden llamarla para no trabarse con la confirmación está en SPEC.md. La
+ * implementa `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`, que las apps le pasan a quien la necesite.
+ */
+export type LeerActaConfirmadaDeLaRed = (
+  trx: TransaccionDelLlamador,
+  consulta: { linea: string },
+) => Promise<{ fechaDelActa: FechaCivil; referenciaDelActa: string } | null>;
+
 /** Dónde está un elemento: su tipo, su id, su clave y su ubicación por ramal y km. */
 export type UbicacionDelElemento = {
   clave: string;

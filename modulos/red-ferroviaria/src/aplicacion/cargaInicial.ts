@@ -36,7 +36,7 @@ import {
   exigirTextosAdmitidos,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
-import { candadoDe, leerInventario } from "./inventarioDeInicio.ts";
+import { candadoDe, candadoDelActaDeTdP, leerInventario } from "./inventarioDeInicio.ts";
 import { registrarLimite } from "./limites.ts";
 import { registrarLinea, registrarRamal } from "./lineasYRamales.ts";
 import { type DatosDeImportacion, importarListadoDeRamales } from "./listados.ts";
@@ -69,7 +69,7 @@ export async function cargar<T>(
   return deps.db.transaction().execute(async (trx) => {
     const donde = await ubicar(trx);
     exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
-    await candadoDe("inventario-de-inicio", donde.linea).execute(trx);
+    await candadoDelActaDeTdP(donde.linea).execute(trx);
     const inventario = await leerInventario(trx, donde.linea);
     if (inventario) throw cargaInicialCerrada(donde.linea, inventario.acta, inventario.fecha_de_tdp);
     await candadoDeImportacion(donde.linea).execute(trx);
