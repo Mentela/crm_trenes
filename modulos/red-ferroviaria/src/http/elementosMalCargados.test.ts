@@ -191,7 +191,11 @@ describe("dar de baja una estación", () => {
     const filas = [`62;1;Parada a2 40;A2;31°23'30" S;58°01'12" O`];
     const archivo = (nombre: string, f: string[]) => planilla(nombre, "pagina;fila;nombre;ramal;latitud;longitud", f);
     expect((await importar("coordenadas-de-estaciones", archivo("a2.csv", filas))).nuevos).toBe(1);
+    const calibracion = async () =>
+      JSON.stringify(await e.leer(`/red/relevar/calibracion?fecha=${HOY}&umbralM=50&ramal=a2`));
+    expect(await calibracion()).toContain("Parada a2 40");
     await e.escribir(ESTACIONES, { estacionId, motivo });
+    expect(await calibracion()).not.toContain("Parada a2 40");
     // La fila que ya estaba cargada, y otra que la nombra.
     for (const cuerpo of [
       archivo("a2.csv", filas),
@@ -682,6 +686,25 @@ describe("a la vez y con el Acta de Toma de Posesión", () => {
       await esperandoUnCandado();
     });
     expect((await pedido)?.json()).toMatchObject({ status: 409, codigo: "elemento-con-dependencias" });
+
+    // Y un activo que se le vincula a la vez, también.
+    const estacionId = await cargarEstacion("g1", 30);
+    await e.base.db.transaction().execute(async (trx) => {
+      const vinculo = { tipo: "punto", id: estacionId };
+      const activo = {
+        ramal: "g1",
+        clase: "aparato-de-via",
+        km: 30,
+        descripcion: "x",
+        fuente: "x",
+        vigenteDesde: DESDE,
+      };
+      await registrarActivo(trx as never, { ...activo, vinculo } as never, ACTOR);
+      pedido = e.pedir("POST", USUARIOS.concesionario, ESTACIONES, { estacionId, motivo });
+      pedido.catch(() => {});
+      await esperandoUnCandado();
+    });
+    expect((await pedido)?.json()).toMatchObject({ status: 409, errores: [{ campo: "activos" }] });
   });
 
   it("REQ-RED-022: con un acta pendiente, 409; en carrera con su registro, espera y 409; confirmada, 409", async () => {
