@@ -73,6 +73,26 @@ export function validarActa(entrada: EntradaDelActa, hoy: string): DatosDelActa 
   return { fechaDelActa: fechaDelActa as string, referenciaDelActa: referenciaDelActa as string };
 }
 
+/**
+ * Contrato 5.4.1 y 5.4.2; PBCG 2.1.1.1: cada línea tiene una sola Acta de TdP, y con ella se congelan la red y el
+ * inventario inicial. Si la red de la línea ya confirmó la suya con otra fecha u otra referencia, 409 con cuál es. Sin
+ * acta en la red (`null`) no hay con qué comparar. La misma regla con que la red compara la de bienes: igualdad exacta,
+ * sin los espacios de los bordes, que ninguno de los dos guarda. Otras mayúsculas u otros espacios adentro son otra acta.
+ */
+export function exigirLaDeLaRed(linea: string, acta: DatosDelActa, deLaRed: DatosDelActa | null): void {
+  if (!deLaRed) return;
+  const { fechaDelActa, referenciaDelActa } = deLaRed;
+  if (acta.fechaDelActa === fechaDelActa && acta.referenciaDelActa === referenciaDelActa.trim()) return;
+  throw new ErrorDeDominio({
+    codigo: "acta-distinta-de-la-de-la-red",
+    titulo: "El acta no es la de la red",
+    estado: 409,
+    detalle:
+      `La red de ${linea} se congeló con el acta «${referenciaDelActa}» del ${fechaDelActa}: el inventario inicial se ` +
+      "congela con la misma (contrato 5.4.2). No se congeló nada",
+  });
+}
+
 /** Contrato 9.6.7 y técnico 26.2.6: los primeros 2 años desde la TdP. */
 export const ANIOS_DE_LA_LINEA_DE_BASE = 2;
 
