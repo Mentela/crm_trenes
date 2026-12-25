@@ -243,7 +243,7 @@ describe("las copias fuera de las tablas de sucesos", () => {
   });
 
   // La auditoría también lleva los cuatro valores en claro, los del alta en `antes`: lo declara la nota de T1-469. No se
-  // exige que estén, porque dejar de auditarlos es de ambiente (T1-494), y ahí este test tiene que seguir pasando.
+  // exige que estén, porque dejar de auditarlos es de ambiente (T1-498), y ahí este test tiene que seguir pasando.
   it("REQ-PLA-011: quien hizo un reclamo de ambiente y su contacto, sin los reservados, no están en ningún archivo salvo la auditoría", () => {
     const { anteriores, vigentes } = textos.reclamo;
     for (const valor of vigentes)
