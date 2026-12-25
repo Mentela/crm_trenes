@@ -79,6 +79,7 @@ import {
   veTodasLasEmpresas,
 } from "./comun.ts";
 import { almacenDeEvidencias } from "./evidencias.ts";
+import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
 import { emitirConRegistro } from "./informes.ts";
 import {
   corteDelRegistro,
@@ -736,11 +737,21 @@ export async function emitirDocumentoALaCnrt(
           sucesos: sucesos.length,
           emitidoEn: iso(informe.emitidoEn),
         };
+        const registro = { actor: actorDe(usuario), recurso: recursoDelDocumento(informe.id) };
+        // Ley 25.326, art. 4: el registro semestral lleva causas y medidas escritas a mano, y con la huella de sus datos se
+        // puede probar un nombre (T1-501). El parte no lleva textos: su huella queda. La del PDF también: prueba qué se mandó.
+        const deLosDatos =
+          periodo.tipo === "registro_semestral"
+            ? await guardarHuellas(
+                trx,
+                { ...registro, conservarHasta: conservarDe(deps) },
+                { datos: informe.huellaDatos },
+              )
+            : { huellaDatos: informe.huellaDatos };
         await auditar<TablasDeSucesos>(trx, {
-          actor: actorDe(usuario),
+          ...registro,
           accion: "emitir",
-          recurso: recursoDelDocumento(informe.id),
-          despues: { ...evento, huellaDatos: informe.huellaDatos, textosReservados: reservados.length },
+          despues: { ...evento, ...deLosDatos, textosReservados: reservados.length },
         });
         await publicar(trx, { ...EVENTOS_DE_SUCESOS.documentoParaLaCnrtEmitido, datos: evento });
       },

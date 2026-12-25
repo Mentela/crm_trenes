@@ -812,6 +812,22 @@ export type TablasDeSucesos = {
     registrado_en: Generated<Date>;
   };
   /**
+   * Las huellas que la auditoría compromete con sal, sin mostrarlas (0036, T1-501; Ley 25.326): las de una exportación hecha
+   * con los datos reservados y la de los datos del registro semestral. Toda la tabla es `reservado`. Inalterable; la aplicación
+   * solo agrega.
+   */
+  "sucesos.huellas_de_la_auditoria": Conservacion & {
+    id: string;
+    /** El recurso del registro de auditoría que nombra la fila. */
+    recurso: string;
+    /** 32 bytes al azar en hexadecimal, distintos por fila. */
+    sal: string;
+    /** Nombre → SHA-256. */
+    huellas: Json<Record<string, string>>;
+    registrado_por: string;
+    registrado_en: Generated<Date>;
+  };
+  /**
    * Qué cambió cada corrección de la ubicación de un suceso (0035, T1-442): sale en el expediente también sin los reservados.
    * El motivo está en `textos_de_la_auditoria` y quién corrigió, en la auditoría. Inalterable; la aplicación solo agrega.
    */
