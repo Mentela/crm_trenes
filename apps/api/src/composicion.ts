@@ -5,6 +5,8 @@
 // técnico 26.2.6) y la empresa concesionaria (responsable por defecto de cada km), la misma que le pasa el worker.
 // También recibe de bienes, que no puede importar porque bienes ya depende de ella, la lectura del acta con que se
 // congeló su inventario inicial: la confirmación del Acta de TdP congela la red solo con la misma (T1-440).
+// Bienes recibe de la red la lectura inversa: si la línea ya confirmó su acta, el inventario inicial se congela solo con
+// esa (T1-454).
 // La exportación completa recibe el almacén de exportaciones de T1-125 (con `existe` de T1-164) como su puerto
 // `AlmacenDeExportaciones` (T1-149): solo firma claves `exportaciones/*`, que el almacén común nunca firma (ADR 0015).
 // La identidad recibe de la red las asignaciones de ramales (ADR 0009 §4, T1-84): `componerAsignacionesDeRed`. El
@@ -16,7 +18,7 @@ import { crearDb } from "@crm/db";
 import type { AlmacenDeExportaciones } from "@crm/exportacion/http";
 import type { AsignacionesDeRed, OpcionesAsignacionesDeRed } from "@crm/identidad";
 import { type Reloj, relojDelSistema } from "@crm/nucleo";
-import { crearAsignacionesDeRed, crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
+import { crearAsignacionesDeRed, crearConsultasDeRed, leerActaConfirmada } from "@crm/red-ferroviaria/consultas";
 import { evaluarConfiguracionDeArranque } from "@crm/stc/arranque";
 import type { FastifyPluginAsync } from "fastify";
 import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
@@ -106,6 +108,7 @@ export function componerModulos({ pool, configuracion }: RecursosDeLaComposicion
     consultasDeRed: crearConsultasDeRed(concesionDeLaRed),
     // Contrato 5.4.2: el inventario inicial de bienes y el de la red salen de la misma Acta de TdP.
     actaDeBienes: leerActaDelInventarioInicial,
+    actaDeLaRed: leerActaConfirmada,
   };
   return modulos.map((modulo) => montarBajoSuPrefijo(modulo, modulo.plugin(puertos)));
 }

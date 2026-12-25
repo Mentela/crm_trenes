@@ -11,7 +11,7 @@ import type { Kysely } from "@crm/db";
 import { type AlmacenDeExportaciones, crearPluginDeExportacion } from "@crm/exportacion/http";
 import type { Reloj } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
-import type { ConsultasDeRed, LeerActaDeBienes } from "@crm/red-ferroviaria/contratos";
+import type { ConsultasDeRed, LeerActaConfirmadaDeLaRed, LeerActaDeBienes } from "@crm/red-ferroviaria/contratos";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
@@ -61,6 +61,11 @@ export type Puertos = {
    * declara la red, que no puede importar bienes; la implementación, de bienes, la elige composicion.ts.
    */
   actaDeBienes: LeerActaDeBienes;
+  /**
+   * El sentido inverso: el Acta de TdP con que se congeló la red de una línea, sin empresa (contrato 5.4.1 y 5.4.2). La
+   * lectura toma el candado de la confirmación, así que va dentro de la transacción de bienes (T1-453).
+   */
+  actaDeLaRed: LeerActaConfirmadaDeLaRed;
 };
 
 export type ModuloDeLaApi = {
@@ -100,8 +105,10 @@ export const modulos: readonly ModuloDeLaApi[] = [
     prefijo: "/bienes",
     // Las fotos de las observaciones (REQ-BIE-005; contrato 6.3.5) y los PDF de las actas del módulo van al almacén
     // común, con el mismo tamaño máximo que acepta `subir` (T1-135): sin él, cargarlos responde 503.
-    plugin: ({ db, almacen, tamanoMaximoDeArchivo, consultasDeRed }) =>
-      crearPluginDeBienes({ db: db(), almacen, tamanoMaximoDeArchivo, consultasDeRed }),
+    // Con el acta de la red, el inventario inicial no se congela con otra que la confirmada en la línea (REQ-BIE-006;
+    // contrato 5.4.2). Bienes todavía la deja opcional: sin ella congelaría sin comparar (T1-458).
+    plugin: ({ db, almacen, tamanoMaximoDeArchivo, consultasDeRed, actaDeLaRed }) =>
+      crearPluginDeBienes({ db: db(), almacen, tamanoMaximoDeArchivo, consultasDeRed, actaDeLaRed }),
   },
   {
     nombre: "ambiente",
