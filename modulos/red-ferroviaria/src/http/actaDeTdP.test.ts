@@ -347,6 +347,7 @@ describe("responder el acta", () => {
         kmDeCargaPorEje: 395.877,
         kmDeSuperestructura: sinDato.superestructura[0].km,
         pasosANivel: 2,
+        pasosSinCondicionLegal: 2,
         obrasDeArte: 0,
       },
       actaDeBienes: "sin-congelar",
@@ -698,6 +699,34 @@ describe("si cambió la red desde el registro", () => {
     expect(await congelada(e, "urquiza")).toBe(false);
   });
 
+  it("REQ-RED-014: corregir la condición legal que rige el día del acta frena la confirmación, también si va y vuelve", async () => {
+    const [paso] = await pasosANivelALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" });
+    const corregirCondicion = (datos: object) =>
+      e.escribir(`${CORRIGE}/condicion-legal-de-pasos-a-nivel`, {
+        pasoANivelId: paso?.pasoANivelId,
+        caso: "mal-cargado",
+        motivo: "Mal cargado",
+        ...datos,
+      });
+    const autorizado = { condicion: "autorizado", antecedente: "Res. SETOP 7/1981" };
+    await corregirCondicion(autorizado);
+    // Cambia el inventario; vuelve a «sin dato»; y un ida y vuelta, que deja el mismo inventario con otro respaldo.
+    for (const correcciones of [
+      [{ condicion: "no-autorizado" }],
+      [{ condicion: "sin-dato" }],
+      [autorizado, { condicion: "sin-dato" }],
+    ]) {
+      const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
+      for (const datos of correcciones) await corregirCondicion(datos);
+      expect((await e.leer(`${ACTAS}/${actaId}`)).huellaDelInventario).toBe(huellaDelInventario);
+      const r = await confirmar(e, actaId);
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().codigo).toBe("red-cambiada");
+      await descartar(e, actaId);
+    }
+    expect(await congelada(e, "urquiza")).toBe(false);
+  });
+
   it("REQ-RED-022: una corrección de una capa que va y vuelve también frena: lo congelado sería igual, pero no es lo que se registró", async () => {
     const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
     const leer = async () => (await e.leer(`/red/segmentos-de-capa?ramal=uc&fecha=${HOY}&capa=velocidad`)).segmentos[0];
@@ -787,6 +816,16 @@ describe("si cambió la red desde el registro", () => {
       estacionId: federal,
       km: 353,
       vigenteDesde: "2026-06-10",
+      motivo: "Relevado de nuevo",
+    });
+    // La condición legal cambia desde después del acta: la de ese día es la misma.
+    const [paso] = await pasosANivelALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" });
+    await e.escribir(`${CORRIGE}/condicion-legal-de-pasos-a-nivel`, {
+      pasoANivelId: paso?.pasoANivelId,
+      caso: "cambio",
+      condicion: "autorizado",
+      antecedente: "Res. SETOP 7/1981",
+      vigenteDesde: "2026-06-02",
       motivo: "Relevado de nuevo",
     });
     const r = await confirmar(e, actaId);

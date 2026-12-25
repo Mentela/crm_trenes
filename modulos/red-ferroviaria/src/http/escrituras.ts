@@ -288,11 +288,12 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   });
   corregir({
     url: "/red/correcciones/condicion-legal-de-pasos-a-nivel",
-    summary: "Registra o corrige desde una fecha la condición legal de un paso a nivel (REQ-RED-014)",
+    summary: "Registra o corrige la condición legal de un paso a nivel (REQ-RED-014)",
     description:
-      "Autorizado, con su antecedente, o no autorizado; sin registrar es «sin dato». Rige desde después del inicio de la " +
-      "condición vigente. Un paso vehicular no autorizado y sin acciones legales iniciadas se expone a 10.000 UP (anexo " +
-      `IV 5.3.3). ${CORRECCION}`,
+      "Autorizado, con su antecedente, o no autorizado; sin registrar es «sin dato». Con `mal-cargado` vale desde el " +
+      "principio de la equivocada, y puede volver a `sin-dato`; con `cambio`, desde `vigenteDesde`, y antes se sigue " +
+      "leyendo lo que regía (REQ-RED-033). Un paso vehicular no autorizado y sin acciones legales iniciadas se expone " +
+      `a 10.000 UP (anexo IV 5.3.3). ${CORRECCION}`,
     body: esquemas.correccionDeCondicionLegal,
     respuesta: esquemas.condicionLegalCorregida,
     ejecutar: corregirCondicionLegalDePaso,
