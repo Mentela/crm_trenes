@@ -6,14 +6,15 @@
 //   mismo, aunque los sucesos hayan cambiado; una corrección sale con otro corte. Nada emitido se modifica ni se borra.
 // - Enviar: el sistema no manda nada. Una persona anota que lo mandó, con la hora, el canal, a quién y la constancia.
 // - Validar: un envío cargado tarde con una hora declarada en plazo la aprueba o rechaza otra persona, como el hecho
-//   relevante (`plan/decisiones.md`, 2026-12-18; T1-358).
-// - Anular: un envío cargado por error, o que rebotó, deja de contar con un motivo y queda en el historial (T1-452).
+//   relevante (`plan/decisiones.md`, 2026-12-18; T1-358). Anulado el que se rechazó, uno nuevo se valida una vez más (T1-474).
+// - Anular: un envío cargado por error, o que rebotó, deja de contar con una causa de una lista y un motivo escrito, y queda
+//   en el historial (T1-452, T1-474).
 //
 // Autorización (contrato 7.2.10.2): el documento lleva todos los sucesos de la línea, sea cual sea la empresa que los cargó
 // (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
 // reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío,
-// validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, sin a quién se
-// mandó, la constancia, por qué se anuló ni quién lo hizo (Ley 25.326, art. 4).
+// validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, con la
+// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -40,17 +41,20 @@ import {
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { contieneDatosReservadosEnLaComunicacion, exigirInstanteConZona } from "../dominio/comunicaciones.ts";
 import { validarQuienFirma } from "../dominio/expediente.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import { LINEAS_DE_LA_CONCESION, type LineaDeLaConcesion, lineaDeLaConcesion } from "../dominio/lineas.ts";
 import type { DocumentoRemitido } from "../dominio/parteYRegistro.ts";
 import { PLANTILLA_DEL_DOCUMENTO, PLANTILLAS_A_LA_CNRT } from "../dominio/plantillasALaCnrt.ts";
 import {
+  type CausaDeAnulacion,
   cumplimientoDeLaRemision,
   datosDelParteEmitido,
   datosDelRegistroEmitido,
   type EnvioRegistrado,
   type EstadoDeLaRemision,
-  esEnvioAValidar,
+  enviosAValidar,
   type TextoReservado,
+  validarCausaDeLaAnulacion,
   validarEnvioDelDocumento,
   validarMotivoDeLaAnulacion,
 } from "../dominio/remisionALaCnrt.ts";
@@ -111,8 +115,28 @@ export type EnvioDelDocumentoALaCnrt = {
   /** La hora declarada en plazo la tiene que decidir otra persona. */
   aValidar: boolean;
   validacion: { id: string; decision: DecisionSobreElEnvio; decididaEn: string; fundamento: string | null } | null;
-  /** Si se anuló: no cuenta para la remisión. Por qué y quién, null para quien no es del concesionario de la empresa. */
-  anulacion: { id: string; anuladoEn: string; anuladoPor: string | null; motivo: string | null } | null;
+  /**
+   * Con el envío a validar, el rechazo del período que lo precede: hay que nombrarlo al decidir. Con el envío ya decidido, el
+   * que nombró esa decisión (T1-474). El fundamento, con la misma regla que el de `validacion`.
+   */
+  rechazoAnterior: {
+    id: string;
+    envioId: string;
+    documentoId: string;
+    decididaEn: string;
+    fundamento: string | null;
+  } | null;
+  /**
+   * Si se anuló: no cuenta para la remisión. La causa la ve quien ve el documento (null: anulado antes de que se pidiera);
+   * el motivo y quién, null para quien no es del concesionario de la empresa.
+   */
+  anulacion: {
+    id: string;
+    anuladoEn: string;
+    causa: CausaDeAnulacion | null;
+    anuladoPor: string | null;
+    motivo: string | null;
+  } | null;
 };
 
 export type RemisionDelPeriodo = {
@@ -288,7 +312,9 @@ const consultaDeEnvios = (db: Db | Trx) =>
       "v.fundamento",
       "v.decidida_por",
       "v.decidida_en",
+      "v.rechazo_anterior_id",
       "a.id as anulacion_id",
+      "a.causa",
       "a.motivo",
       "a.anulado_por",
       "a.anulado_en",
@@ -310,12 +336,14 @@ const enviosDelPeriodo = (db: Db | Trx, p: Periodo) =>
 
 const claveDelPeriodo = (p: Periodo) => JSON.stringify([p.empresa_id, p.linea, p.tipo, p.periodo]);
 
-const registrado = (e: FilaDeEnvio): EnvioRegistrado => ({
+const registrado = (e: FilaDeEnvio): EnvioRegistrado & { fila: FilaDeEnvio } => ({
+  fila: e,
   enviadoEn: new Date(e.enviado_en),
   registradoEn: new Date(e.registrado_en),
   conArchivo: e.archivo_clave !== null,
   decision: e.decision,
-  anulado: e.anulacion_id !== null,
+  trasUnRechazo: e.rechazo_anterior_id !== null,
+  anuladoEn: e.anulado_en && new Date(e.anulado_en),
 });
 
 /** SO-PE-001 V.1.12: el parte del día D vence al terminar D+1, como en `diasSinParte`; el registro, con su reloj. */
@@ -368,9 +396,17 @@ function envioDe(
   const propio = esDelConcesionario(usuario, e.empresa_id);
   // El documento es de la línea entera: un cargo de un solo ramal no la cubre.
   const deLaLinea = { empresa: e.empresa_id, linea: e.linea, ramal: "" };
-  const veFundamento =
-    e.decidida_por !== null && veElFundamento(actorDe(usuario), usuario, { decididaPor: e.decidida_por }, deLaLinea);
+  const fundamentoDe = (f: FilaDeEnvio) =>
+    f.decidida_por !== null && veElFundamento(actorDe(usuario), usuario, { decididaPor: f.decidida_por }, deLaLinea)
+      ? f.fundamento
+      : null;
   const remision = remisionDe(deps, e, delPeriodo);
+  const aValidar =
+    remision.estado === "a_validar" &&
+    enviosAValidar(delPeriodo.map(registrado), new Date(remision.vence)).some(({ fila }) => fila.id === e.id);
+  const rechazo = e.validacion_id
+    ? delPeriodo.find((f) => f.validacion_id !== null && f.validacion_id === e.rechazo_anterior_id)
+    : delPeriodo.find((f) => aValidar && f.decision === "rechazada");
   return {
     id: e.id,
     documentoId: e.documento_id,
@@ -382,14 +418,24 @@ function envioDe(
     constancia: propio ? e.constancia : null,
     registradoPor: propio ? e.registrado_por : null,
     archivo: e.archivo_huella && e.archivo_tipo ? { huella: e.archivo_huella, tipo: e.archivo_tipo } : null,
-    aValidar: remision.estado === "a_validar" && esEnvioAValidar(registrado(e), new Date(remision.vence)),
+    aValidar,
     validacion:
       e.validacion_id && e.decision && e.decidida_en
         ? {
             id: e.validacion_id,
             decision: e.decision,
             decididaEn: iso(e.decidida_en),
-            fundamento: veFundamento ? e.fundamento : null,
+            fundamento: fundamentoDe(e),
+          }
+        : null,
+    rechazoAnterior:
+      rechazo?.validacion_id && rechazo.decidida_en
+        ? {
+            id: rechazo.validacion_id,
+            envioId: rechazo.id,
+            documentoId: rechazo.documento_id,
+            decididaEn: iso(rechazo.decidida_en),
+            fundamento: fundamentoDe(rechazo),
           }
         : null,
     anulacion:
@@ -397,6 +443,7 @@ function envioDe(
         ? {
             id: e.anulacion_id,
             anuladoEn: iso(e.anulado_en),
+            causa: e.causa,
             anuladoPor: propio ? e.anulado_por : null,
             motivo: propio ? e.motivo : null,
           }
@@ -908,13 +955,16 @@ async function exigirFundamentoSinReservados(trx: Trx, documentoId: string, fund
 /**
  * Aprueba o rechaza la hora declarada de un envío cargado después del plazo (`plan/decisiones.md`, 2026-12-18 y
  * 2026-12-22, para el hecho relevante; acá por analogía: anexo IV 5.5). Decide un Jefe de UP de la línea que no lo
- * registró, una sola vez. Aprobado, la remisión cumple a la hora declarada; rechazado, a la del registro.
+ * registró, una sola vez. Aprobado, la remisión cumple a la hora declarada; rechazado, a la del registro. Con un rechazo
+ * en el período hay una validación más, y solo si el envío rechazado se anuló (`enviosAValidar`, T1-474): quien decide
+ * nombra en `rechazoAnteriorId` el rechazo que vio (`rechazoAnterior`), y queda con su decisión. Esa tampoco la toma quien
+ * registró el envío rechazado; sí puede quien lo rechazó.
  */
 export async function validarEnvioALaCnrt(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   envioId: string,
-  entrada: { decision: DecisionSobreElEnvio; fundamento: string },
+  entrada: { decision: DecisionSobreElEnvio; fundamento: string; rechazoAnteriorId?: string | null },
 ): Promise<EnvioDelDocumentoALaCnrt & { remision: RemisionDelPeriodo }> {
   return enTransaccion(deps.db, async (trx) => {
     const visto = await envioVisible(trx, usuario, envioId);
@@ -937,11 +987,25 @@ export async function validarEnvioALaCnrt(
     if (envio.decision) {
       throw conflicto("envio-ya-validado", "El envío ya se validó", "Se decide una sola vez: lo validado no cambia");
     }
-    if (!envioDe(deps, usuario, envio, antes).aValidar) {
+    const { aValidar, rechazoAnterior } = envioDe(deps, usuario, envio, antes);
+    if (!aValidar) {
       throw conflicto(
         "envio-no-validable",
         "El envío no está a validar",
-        "La remisión ya cumple a su hora, el envío no tiene archivo o una hora en plazo, u otro del período se rechazó",
+        "La remisión ya cumple a su hora, el envío no tiene archivo o una hora en plazo, u otro del período se rechazó: " +
+          "tras un rechazo se valida una vez más, sobre un envío registrado después de anular el rechazado",
+      );
+    }
+    // Contrato 24; anexo IV 5.5: quien declaró la hora rechazada no la aprueba en el envío que cargó otra persona.
+    if (rechazoAnterior && antes.some((e) => e.id === rechazoAnterior.envioId && e.registrado_por === actor)) {
+      throw prohibido("Tras un rechazo decide otra persona: tampoco quien registró el envío rechazado (contrato 24)");
+    }
+    const rechazoAnteriorId = rechazoAnterior?.id ?? null;
+    if (rechazoAnteriorId !== (entrada.rechazoAnteriorId ?? null)) {
+      throw conflicto(
+        "rechazo-anterior-distinto",
+        "El rechazo anterior del período no es el que indicaste",
+        "Mirá `rechazoAnterior` en el envío: si hay uno, leé su fundamento y mandá su id en `rechazoAnteriorId`",
       );
     }
     const ahora = ahoraDe(deps);
@@ -958,6 +1022,7 @@ export async function validarEnvioALaCnrt(
           cargo_ocupado: cargo,
           decidida_por: actor,
           decidida_en: ahora,
+          rechazo_anterior_id: rechazoAnteriorId,
           conservar_hasta: conservarDe(deps),
         })
         .execute(),
@@ -974,6 +1039,7 @@ export async function validarEnvioALaCnrt(
       periodo: visto.periodo,
       decision: entrada.decision,
       decididaEn: iso(ahora),
+      ...(rechazoAnteriorId ? { rechazoAnteriorId } : {}),
       remision: aEventoDeRemision(remision),
     };
     await auditar<TablasDeSucesos>(trx, {
@@ -982,7 +1048,7 @@ export async function validarEnvioALaCnrt(
       recurso: recursoDelEnvio(envioId),
       antes: { validacion: null, remision: remisionDe(deps, visto, antes) },
       // Ni el fundamento ni el cargo: la exportación completa lleva la auditoría sin los reservados (Ley 25.326, art. 4).
-      despues: evento,
+      despues: { ...evento, fundamento: MARCA_DE_RESERVADO },
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.envioALaCnrtValidado, datos: evento });
     return { ...envioDe(deps, usuario, despues.find((e) => e.id === envioId) as FilaDeEnvio, despues), remision };
@@ -993,22 +1059,24 @@ export async function validarEnvioALaCnrt(
 
 /**
  * Anula un envío cargado por error o que rebotó (T1-452; contrato 24; anexo IV 5.5): queda en el historial con quién, cuándo
- * y por qué, y la remisión del período se calcula sin él. Lo hace el concesionario que puede emitir, también quien lo
- * registró: anular nunca mejora el cumplimiento, porque ni quita un rechazo. Una sola vez y sin vuelta atrás. Si el envío
- * tiene una decisión, hay que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación
- * que entró mientras tanto lo frena con 409.
+ * y por qué, y la remisión del período se calcula sin él. La causa, de una lista, la ve la CNRT; el motivo escrito y quién,
+ * no (T1-474; Ley 25.326). Lo hace el concesionario que puede emitir, también quien lo registró: anular, por sí solo, nunca
+ * mejora el cumplimiento, porque ni quita un rechazo. Una sola vez y sin vuelta atrás. Si el envío tiene una decisión, hay
+ * que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación que entró mientras tanto lo
+ * frena con 409.
  */
 export async function anularEnvioALaCnrt(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   envioId: string,
-  entrada: { motivo?: string; validacionId?: string | null },
+  entrada: { causa?: string; motivo?: string; validacionId?: string | null },
 ): Promise<EnvioDelDocumentoALaCnrt & { remision: RemisionDelPeriodo }> {
   return enTransaccion(deps.db, async (trx) => {
     const visto = await envioVisible(trx, usuario, envioId);
     const { empresa_id: empresa, linea } = visto;
     exigirConcesionario(usuario, { tipo: ENVIO, id: envioId, empresa, linea });
     const motivo = validarMotivoDeLaAnulacion(entrada.motivo);
+    const causa = validarCausaDeLaAnulacion(entrada.causa);
 
     // El mismo candado, y en el mismo lugar, que el registro y la validación: lo de abajo ve lo que dejó el anterior.
     await bloquearPeriodo(trx, visto);
@@ -1035,6 +1103,7 @@ export async function anularEnvioALaCnrt(
         validacion_id: envio.validacion_id,
         empresa_id: empresa,
         linea,
+        causa,
         motivo,
         anulado_por: actor,
         anulado_en: ahora,
@@ -1052,6 +1121,7 @@ export async function anularEnvioALaCnrt(
       documento: visto.tipo,
       periodo: visto.periodo,
       anuladoEn: iso(ahora),
+      causa,
       remision: aEventoDeRemision(remision),
     };
     await auditar<TablasDeSucesos>(trx, {
@@ -1059,8 +1129,8 @@ export async function anularEnvioALaCnrt(
       accion: "anular-envio",
       recurso: recursoDelEnvio(envioId),
       antes: { anulacion: null, validacion: envio.validacion_id, remision: remisionDe(deps, visto, antes) },
-      // Ley 25.326: el motivo puede nombrar a una persona; en la auditoría, solo su largo.
-      despues: { ...evento, largoDeMotivo: motivo.length },
+      // Ley 25.326: el motivo puede nombrar a una persona y está en su tabla; en la auditoría, la marca y su largo.
+      despues: { ...evento, motivo: MARCA_DE_RESERVADO, largoDeMotivo: motivo.length },
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.envioALaCnrtAnulado, datos: evento });
     return { ...envioDe(deps, usuario, despues.find((e) => e.id === envioId) as FilaDeEnvio, despues), remision };

@@ -172,7 +172,7 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
     },
   );
 
-  app.post<ConId & { Body: { decision: DecisionSobreElEnvio; fundamento: string } }>(
+  app.post<ConId & { Body: { decision: DecisionSobreElEnvio; fundamento: string; rechazoAnteriorId?: string | null } }>(
     `${ENVIOS}/:id/validacion`,
     {
       config: { permiso: escribir },
@@ -180,7 +180,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         summary: "Aprueba o rechaza la hora declarada de un envío cargado después del plazo",
         description:
           "Decide una sola vez un Jefe de UP de la línea que no registró el envío. Aprobado, la remisión cumple a la hora " +
-          "declarada; rechazado, a la del registro.",
+          "declarada; rechazado, a la del registro. Con un rechazo en el período hay una sola validación más, sobre un envío " +
+          "registrado después de anular el rechazado: el envío lo muestra en `rechazoAnterior`, con su fundamento, y hay que " +
+          "mandar su id en `rechazoAnteriorId`.",
         tags: TAGS,
         params: parametroDeEnvio,
         body: nuevaValidacion,
@@ -193,17 +195,18 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
     },
   );
 
-  app.post<ConId & { Body: { motivo?: string; validacionId?: string | null } }>(
+  app.post<ConId & { Body: { causa?: string; motivo?: string; validacionId?: string | null } }>(
     `${ENVIOS}/:id/anulacion`,
     {
       config: { permiso: escribir },
       schema: {
-        summary: "Anula un envío cargado por error o que rebotó, con su motivo (contrato 24)",
+        summary: "Anula un envío cargado por error o que rebotó, con su causa y su motivo (contrato 24)",
         description:
           "El envío no se borra: queda con quién lo anuló, cuándo y por qué, y deja de contar. Sin otro envío que valga, la " +
           "remisión vuelve a `pendiente` o `vencida` y la alerta se enciende de nuevo. Lo anula el concesionario que puede " +
           "emitir, también quien lo registró. Una sola vez y sin vuelta atrás: si estaba bien, se registra otro. Si ya " +
-          "tiene una decisión, hay que mandar su id en `validacionId`. Anular uno rechazado no borra el rechazo.",
+          "tiene una decisión, hay que mandar su id en `validacionId`. Anular uno rechazado no borra el rechazo: permite una " +
+          "sola validación más, sobre un envío registrado después. La `causa` la ve la CNRT; el motivo y quién lo anuló, no.",
         tags: TAGS,
         params: parametroDeEnvio,
         body: nuevaAnulacion,

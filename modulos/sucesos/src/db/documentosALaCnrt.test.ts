@@ -46,8 +46,8 @@ const enviar = async (cambios: Record<string, unknown> = {}) => {
   return id;
 };
 
-const validar = (envioId: string, cambios: Record<string, unknown> = {}) =>
-  base.dbApp
+const validar = (envioId: string, cambios: Record<string, unknown> = {}, db: Kysely<TablasDeSucesos> = base.dbApp) =>
+  db
     .insertInto("sucesos.validaciones_de_envio_a_la_cnrt")
     .values({
       id: nuevoId("vec"),
@@ -81,6 +81,7 @@ const anular = (envioId: string, cambios: Record<string, unknown> = {}, db: Kyse
       validacion_id: null,
       empresa_id: PARTE.empresa,
       linea: PARTE.linea,
+      causa: "rebotado",
       motivo: "El correo rebotó",
       anulado_por: "usuario:so",
       anulado_en: "2027-07-11T09:00:00-03:00",
@@ -233,5 +234,143 @@ describe("anulación de un envío (0032, T1-452)", () => {
     await expect(alertar(null)).rejects.toMatchObject({ code: "23505" });
     await alertar(anulacionId);
     await expect(alertar(anulacionId)).rejects.toMatchObject({ code: "23505" });
+  });
+});
+
+describe("causa de la anulación y una validación más tras un rechazo (0034, T1-474)", () => {
+  let n = 0;
+  /** Un día propio para cada escenario: la regla es por período. */
+  async function unPeriodo() {
+    n += 1;
+    const periodo = `2027-06-${String(n).padStart(2, "0")}`;
+    const delDia = await documentoDePrueba(base.dbApp, { ...PARTE, periodo, emitidoEn: `${periodo}T23:59:00-03:00` });
+    let archivos = 0;
+    return (registradoEn: string, cambios: Record<string, unknown> = {}) => {
+      archivos += 1;
+      const archivo_clave = `sucesos/envios-a-la-cnrt/${periodo}-${archivos}.pdf`;
+      return enviar({ periodo, ...delDia, ...ARCHIVO, archivo_clave, registrado_en: registradoEn, ...cambios });
+    };
+  }
+  /** Un envío rechazado; con `anulado`, también anulado a esa hora. */
+  async function rechazado(enviarEnElDia: Awaited<ReturnType<typeof unPeriodo>>, anulado?: string) {
+    const envioId = await enviarEnElDia("2027-07-10T08:00:00-03:00");
+    const id = nuevoId("vec");
+    await validar(envioId, { id, decision: "rechazada" });
+    if (anulado) await anular(envioId, { validacion_id: id, anulado_en: anulado });
+    return { envioId, id };
+  }
+  const ANULADO = "2027-07-11T09:00:00-03:00";
+  const DESPUES = "2027-07-11T10:00:00-03:00";
+  const RECHAZADA = { code: "23514" };
+  const codigo = (error: { code?: string; constraint?: string }) => error.constraint ?? error.code;
+  const enEspera = async () =>
+    (
+      await sql`select 1 from pg_locks l join pg_stat_activity a using (pid)
+        where not l.granted and a.datname = current_database()`.execute(base.db)
+    ).rows.length;
+
+  it("REQ-SUC-014: la base exige la causa, y que sea de la lista", async () => {
+    const envioId = await enviar({ registrado_en: ANULADO });
+    for (const causa of [null, undefined, "", "sin_dato", "El correo a Ana Gómez rebotó"]) {
+      await expect(anular(envioId, { causa }), String(causa)).rejects.toMatchObject(RECHAZADA);
+    }
+    await anular(envioId, { causa: "otra" });
+    await expect(
+      sql`update sucesos.anulaciones_de_envio_a_la_cnrt set causa = 'rebotado' where envio_id = ${envioId}`.execute(
+        base.db,
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("REQ-SUC-014: tras un rechazo, la decisión siguiente lo nombra y espera a que se anule el rechazado", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const rechazo = await rechazado(enviarEnElDia);
+    const otro = await enviarEnElDia(DESPUES);
+    await expect(validar(otro)).rejects.toMatchObject(RECHAZADA);
+    await expect(validar(otro, { rechazo_anterior_id: rechazo.id })).rejects.toMatchObject(RECHAZADA);
+    await anular(rechazo.envioId, { validacion_id: rechazo.id, anulado_en: ANULADO });
+    await expect(validar(otro)).rejects.toMatchObject(RECHAZADA);
+    const deOtroDia = await rechazado(await unPeriodo(), ANULADO);
+    await expect(validar(otro, { rechazo_anterior_id: deOtroDia.id })).rejects.toMatchObject(RECHAZADA);
+    // Sigue siendo otra persona que la que lo registró.
+    await expect(validar(otro, { rechazo_anterior_id: rechazo.id, decidida_por: "usuario:so" })).rejects.toMatchObject(
+      RECHAZADA,
+    );
+    await validar(otro, { rechazo_anterior_id: rechazo.id });
+  });
+
+  it("REQ-SUC-014: tras un rechazo no decide quien registró el envío rechazado, aunque el nuevo sea de otra persona; sí quien lo rechazó", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const rechazo = await rechazado(enviarEnElDia, ANULADO);
+    const otro = await enviarEnElDia(DESPUES, { registrado_por: "usuario:otra" });
+    for (const decision of ["aprobada", "rechazada"]) {
+      await expect(
+        validar(otro, { decision, rechazo_anterior_id: rechazo.id, decidida_por: "usuario:so" }),
+      ).rejects.toMatchObject({ ...RECHAZADA, message: expect.stringContaining("quien registró el envío rechazado") });
+    }
+    // `usuario:jefe`, el que rechazó el anterior.
+    await validar(otro, { rechazo_anterior_id: rechazo.id, decidida_por: "usuario:jefe" });
+  });
+
+  it("REQ-SUC-014: no se decide sobre un envío registrado antes de anular el rechazado, ni se nombra un rechazo que no hay", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const deAntes = await enviarEnElDia("2027-07-11T08:59:59-03:00");
+    const rechazo = await rechazado(enviarEnElDia, ANULADO);
+    await expect(validar(deAntes, { rechazo_anterior_id: rechazo.id })).rejects.toMatchObject(RECHAZADA);
+    const sinRechazos = await (await unPeriodo())(DESPUES);
+    await expect(validar(sinRechazos, { rechazo_anterior_id: rechazo.id })).rejects.toMatchObject(RECHAZADA);
+  });
+
+  it("REQ-SUC-014: es una sola más: ni después de aprobarlo y anularlo, ni tras un segundo rechazo", async () => {
+    for (const decision of ["aprobada", "rechazada"]) {
+      const enviarEnElDia = await unPeriodo();
+      const rechazo = await rechazado(enviarEnElDia, ANULADO);
+      const segundo = await enviarEnElDia(DESPUES);
+      const id = nuevoId("vec");
+      await validar(segundo, { id, decision, rechazo_anterior_id: rechazo.id });
+      await anular(segundo, { validacion_id: id, anulado_en: "2027-07-12T09:00:00-03:00" });
+      const tercero = await enviarEnElDia("2027-07-12T10:00:00-03:00");
+      await expect(validar(tercero)).rejects.toMatchObject(RECHAZADA);
+      await expect(validar(tercero, { rechazo_anterior_id: rechazo.id })).rejects.toMatchObject({ code: "23505" });
+      await expect(validar(tercero, { rechazo_anterior_id: id })).rejects.toMatchObject(RECHAZADA);
+    }
+  });
+
+  it("REQ-SUC-014: dos conexiones a la vez, sin el candado del caso de uso: tras el rechazo entra una sola validación", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const rechazo = await rechazado(enviarEnElDia, ANULADO);
+    const [uno, dos] = [await enviarEnElDia(DESPUES), await enviarEnElDia(DESPUES)];
+    let segunda: Promise<unknown> = Promise.resolve();
+    await base.dbApp.transaction().execute(async (trx) => {
+      await validar(uno, { rechazo_anterior_id: rechazo.id }, trx);
+      segunda = validar(dos, { rechazo_anterior_id: rechazo.id }).then(() => "entró", codigo);
+      await expect.poll(enEspera).toBeGreaterThan(0);
+    });
+    expect(await segunda).toBe("una_validacion_mas_por_rechazo");
+  });
+
+  it("REQ-SUC-014: dos conexiones a la vez: un rechazo sin confirmar frena la decisión sobre otro envío del período", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const [uno, dos] = [await enviarEnElDia(DESPUES), await enviarEnElDia(DESPUES)];
+    let segunda: Promise<unknown> = Promise.resolve();
+    await base.dbApp.transaction().execute(async (trx) => {
+      await validar(uno, { decision: "rechazada" }, trx);
+      segunda = validar(dos).then(() => "entró", codigo);
+      await expect.poll(enEspera).toBeGreaterThan(0);
+    });
+    expect(await segunda).toBe("23514");
+  });
+
+  it("REQ-SUC-014: dos conexiones a la vez: la validación espera a la anulación del rechazado y recién ahí vale", async () => {
+    const enviarEnElDia = await unPeriodo();
+    const rechazo = await rechazado(enviarEnElDia);
+    const otro = await enviarEnElDia(DESPUES);
+    let validacion: Promise<unknown> = Promise.resolve();
+    await base.dbApp.transaction().execute(async (trx) => {
+      await anular(rechazo.envioId, { validacion_id: rechazo.id, anulado_en: ANULADO }, trx);
+      validacion = validar(otro, { rechazo_anterior_id: rechazo.id }).then(() => "entró", codigo);
+      await expect.poll(enEspera).toBeGreaterThan(0);
+    });
+    expect(await validacion).toBe("entró");
   });
 });

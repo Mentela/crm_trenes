@@ -3,11 +3,13 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
 import type { DatosDePersona } from "./personas.ts";
 import {
+  CAUSAS_DE_ANULACION,
   cumplimientoDeLaRemision,
   datosDelRegistroEmitido,
   type EnvioRegistrado,
-  esEnvioAValidar,
+  enviosAValidar,
   type FilaParaEmitir,
+  validarCausaDeLaAnulacion,
   validarEnvioDelDocumento,
   validarMotivoDeLaAnulacion,
 } from "./remisionALaCnrt.ts";
@@ -19,7 +21,8 @@ const envio = (enviadoEn: string, registradoEn: string, cambios: Partial<EnvioRe
   registradoEn: new Date(registradoEn),
   conArchivo: true,
   decision: null,
-  anulado: false,
+  trasUnRechazo: false,
+  anuladoEn: null,
   ...cambios,
 });
 const estado = (...envios: EnvioRegistrado[]) => {
@@ -75,7 +78,9 @@ describe("cumplimiento de la remisión", () => {
 });
 
 describe("remisión con envíos anulados (T1-452)", () => {
-  const anulado = (cambios: Partial<EnvioRegistrado> = {}) => envio(EN_PLAZO, EN_PLAZO, { anulado: true, ...cambios });
+  const ANULADO = new Date("2027-09-10T10:00:00-03:00");
+  const anulado = (cambios: Partial<EnvioRegistrado> = {}) =>
+    envio(EN_PLAZO, EN_PLAZO, { anuladoEn: ANULADO, ...cambios });
 
   it("REQ-SUC-018: con todos los envíos anulados vuelve a pendiente, y a vencida pasado el plazo", () => {
     expect(cumplimientoDeLaRemision([anulado()], VENCE, VENCE)).toEqual({
@@ -92,15 +97,55 @@ describe("remisión con envíos anulados (T1-452)", () => {
   });
 
   it("REQ-SUC-014: un envío a validar que se anula deja de estarlo", () => {
-    const tardio = envio(EN_PLAZO, TARDE, { anulado: true });
-    expect(esEnvioAValidar(tardio, VENCE)).toBe(false);
+    const tardio = envio(EN_PLAZO, TARDE, { anuladoEn: ANULADO });
+    expect(enviosAValidar([tardio], VENCE)).toEqual([]);
     expect(estado(tardio)).toEqual(["vencida", null, null]);
   });
 
-  it("REQ-SUC-014: anular un envío rechazado no borra el rechazo: otro cargado tarde sigue sin quedar a validar", () => {
-    const rechazado = envio(EN_PLAZO, TARDE, { decision: "rechazada", anulado: true });
-    const otro = envio(EN_PLAZO, "2027-09-11T09:00:00-03:00");
-    expect(estado(rechazado, otro)).toEqual(["cumplida_tarde", iso("2027-09-11T09:00:00-03:00"), null]);
+  describe("tras un rechazo (T1-474)", () => {
+    const DESPUES = "2027-09-11T09:00:00-03:00";
+    const rechazado = envio(EN_PLAZO, TARDE, { decision: "rechazada", anuladoEn: ANULADO });
+    const nuevo = envio(EN_PLAZO, DESPUES);
+
+    it("REQ-SUC-014: anulado el envío rechazado, el que se registra después queda a validar", () => {
+      expect(estado(rechazado, nuevo)).toEqual(["a_validar", null, iso(EN_PLAZO)]);
+      expect(enviosAValidar([rechazado, nuevo], VENCE)).toEqual([nuevo]);
+      expect(estado(rechazado, { ...nuevo, decision: "aprobada", trasUnRechazo: true })).toEqual([
+        "cumplida",
+        iso(EN_PLAZO),
+        null,
+      ]);
+    });
+
+    it("REQ-SUC-014: sin anular el rechazado, o registrado antes de anularlo, no queda a validar", () => {
+      expect(estado({ ...rechazado, anuladoEn: null }, nuevo)).toEqual(["cumplida_tarde", iso(TARDE), null]);
+      const deAntes = envio(EN_PLAZO, "2027-09-10T09:59:59.999-03:00");
+      expect(estado(rechazado, deAntes)).toEqual(["cumplida_tarde", iso("2027-09-10T09:59:59.999-03:00"), null]);
+      // Con los dos, se valida solo el nuevo.
+      expect(enviosAValidar([rechazado, deAntes, nuevo], VENCE)).toEqual([nuevo]);
+    });
+
+    it("REQ-SUC-014: es una sola más: con otra decisión tras el rechazo, aprobada o rechazada, no hay otra", () => {
+      for (const decision of ["aprobada", "rechazada"] as const) {
+        const segundo = envio(EN_PLAZO, DESPUES, {
+          decision,
+          trasUnRechazo: true,
+          anuladoEn: new Date("2027-09-12T09:00:00-03:00"),
+        });
+        const tercero = envio(EN_PLAZO, "2027-09-13T09:00:00-03:00");
+        expect(estado(rechazado, segundo, tercero)).toEqual(["cumplida_tarde", iso("2027-09-13T09:00:00-03:00"), null]);
+      }
+    });
+  });
+
+  it("REQ-SUC-014: la causa es obligatoria y de la lista", () => {
+    expect(CAUSAS_DE_ANULACION).toEqual(["rebotado", "cargado_por_error", "documento_equivocado", "otra"]);
+    for (const causa of CAUSAS_DE_ANULACION) expect(validarCausaDeLaAnulacion(causa)).toBe(causa);
+    for (const mala of [undefined, null, "", "rebotó", "sin_dato", "toString"]) {
+      expect(() => validarCausaDeLaAnulacion(mala)).toThrow(
+        expect.objectContaining({ estado: 422, codigo: "anulacion-sin-causa" }),
+      );
+    }
   });
 
   it("REQ-SUC-014: el motivo es obligatorio y se explica", () => {

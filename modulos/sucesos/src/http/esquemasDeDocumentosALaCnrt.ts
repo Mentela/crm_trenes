@@ -1,6 +1,7 @@
 // Esquemas JSON de las rutas del parte diario y del registro semestral emitidos y de su envío a la CNRT (T1-72): validan la
 // entrada (ajv de Fastify) y alimentan el OpenAPI que publica `apps/api`. Las respuestas declaran todas sus propiedades.
 import { CANALES_DE_COMUNICACION } from "../dominio/comunicaciones.ts";
+import { CAUSAS_DE_ANULACION } from "../dominio/remisionALaCnrt.ts";
 import { DECISIONES_SOBRE_EL_ENVIO } from "../dominio/validacionDeEnvio.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
@@ -40,14 +41,16 @@ export const erroresDeEnvio = {
 export const erroresDeValidacion = {
   ...comunes,
   403: problema("Sin el cargo de Jefe de UP de la línea, o es quien registró el envío"),
-  409: problema("El envío ya se validó, está anulado o no está a validar"),
+  409: problema(
+    "El envío ya se validó, está anulado o no está a validar, o el rechazo anterior no es el de `rechazoAnteriorId`",
+  ),
   422: problema("Fundamento muy corto o con datos personales reservados"),
 } as const;
 export const erroresDeAnulacion = {
   ...comunes,
   403: problema("Ningún rol permite escribir, o el usuario no es del concesionario de la empresa"),
   409: problema("El envío ya está anulado, o tiene una decisión que no es la de `validacionId`"),
-  422: problema("Sin motivo, o el motivo es muy corto"),
+  422: problema("Sin causa, sin motivo, o el motivo es muy corto"),
 } as const;
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
@@ -137,15 +140,29 @@ export const nuevaValidacion = {
   properties: {
     decision: { type: "string", enum: DECISIONES_SOBRE_EL_ENVIO },
     fundamento: { type: "string", minLength: 1, maxLength: 2000, description: "Lo lee la CNRT: sin datos personales" },
+    rechazoAnteriorId: {
+      type: ["string", "null"],
+      pattern: "^vec_[0-9a-f-]{36}$",
+      description: "Si el envío tiene `rechazoAnterior`, su id: se decide con ese rechazo y su fundamento a la vista",
+    },
   },
 } as const;
 
-/** El motivo no va en `required`: si falta, responde el 422 del dominio. */
+/** Ni la causa ni el motivo van en `required`: si faltan, responde el 422 del dominio. */
 export const nuevaAnulacion = {
   type: "object",
   additionalProperties: false,
   properties: {
-    motivo: { type: "string", maxLength: 2000, description: "Obligatorio, de al menos 20 caracteres: por qué no vale" },
+    causa: {
+      type: "string",
+      enum: CAUSAS_DE_ANULACION,
+      description: "Obligatoria: por qué el envío no vale. La ve la CNRT",
+    },
+    motivo: {
+      type: "string",
+      maxLength: 2000,
+      description: "Obligatorio, de al menos 20 caracteres: por qué no vale. No lo ve la CNRT",
+    },
     validacionId: {
       type: ["string", "null"],
       pattern: "^vec_[0-9a-f-]{36}$",
@@ -187,10 +204,32 @@ const propiedadesDelEnvio = {
       fundamento: { type: ["string", "null"], description: "Null para quien no lo puede ver" },
     },
   },
+  rechazoAnterior: {
+    type: ["object", "null"],
+    description:
+      "El rechazo del período que hay que mirar, y nombrar, para decidir sobre este envío, o el que ya se nombró",
+    properties: {
+      id: texto,
+      envioId: texto,
+      documentoId: texto,
+      decididaEn: instante,
+      fundamento: { type: ["string", "null"], description: "Null para quien no lo puede ver" },
+    },
+  },
   anulacion: {
     type: ["object", "null"],
     description: "Si se anuló: el envío queda en el historial y no cuenta para la remisión",
-    properties: { id: texto, anuladoEn: instante, anuladoPor: soloDelConcesionario, motivo: soloDelConcesionario },
+    properties: {
+      id: texto,
+      anuladoEn: instante,
+      causa: {
+        type: ["string", "null"],
+        enum: [...CAUSAS_DE_ANULACION, null],
+        description: "Null («sin dato») si se anuló antes de que se pidiera una causa",
+      },
+      anuladoPor: soloDelConcesionario,
+      motivo: soloDelConcesionario,
+    },
   },
 } as const;
 

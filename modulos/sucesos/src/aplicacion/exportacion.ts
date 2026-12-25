@@ -122,7 +122,7 @@ const DE_LINEA = [
  * Lo emitido para la CNRT, su envío, la decisión sobre un envío a validar (0031, T1-72) y su anulación (0032, T1-452): llevan sucesos de todas las
  * empresas de la línea, así que salen solo para quien las ve todas, como en la lectura. El destinatario, la constancia y
  * quién registró el envío, el fundamento de la decisión y quién la tomó, y el motivo de la anulación y quién anuló, son
- * `reservado` en la migración.
+ * `reservado` en la migración; la causa de la anulación (0034, T1-474) sale.
  */
 const DE_TODAS_LAS_EMPRESAS = [
   "documentos_a_la_cnrt",
