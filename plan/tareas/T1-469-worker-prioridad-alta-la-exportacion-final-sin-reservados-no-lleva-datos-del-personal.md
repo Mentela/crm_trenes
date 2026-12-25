@@ -20,6 +20,7 @@ La exportación completa del final de la concesión, pedida sin los datos reserv
 - Sin los datos reservados, la huella de `sucesos.versiones_de_documento` y la de `sucesos.firmas_de_documento` no salen, ni cualquier otra que `HUELLAS_DE_TEXTOS_RESERVADOS` de sucesos nombra, si su texto no sale en esta exportación. Con ellos, salen completas.
 - El manifiesto dice qué columnas quedaron afuera y sigue verificando sobre lo que sale. La cadena de auditoría se sigue pudiendo verificar.
 - Las listas de textos y de huellas se leen del punto de entrada que agrega [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-una-tabla-reservada.md): el worker no las copia. Con test por cada columna. `pnpm verificar` en verde.
+- La cabecera de `columnasDeLaExportacion.ts` (`modulos/sucesos/src/dominio`) dice que en `COLUMNAS_PUBLICAS` van catálogos, códigos y textos que arma el sistema. Desde [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md) hay también textos escritos a mano que se decidió dejar públicos: tiene que decirlo.
 
 ## Fuentes
 
