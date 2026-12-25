@@ -210,7 +210,7 @@ describe("hecho relevante", () => {
     });
     expect(descarte.statusCode, descarte.body).toBe(409);
 
-    // El evento y la auditoría: con la huella, sin destinatarios ni texto.
+    // El evento y la auditoría: sin destinatarios, texto ni huella, que está en cada comunicación (T1-471).
     const [evento] = await entorno.eventos("sucesos.comunicacion-enviada", "sucesoId", id);
     expect(evento).toMatchObject({
       sucesoId: id,
@@ -222,10 +222,16 @@ describe("hecho relevante", () => {
       ],
       canal: "correo_electronico",
       enviadaEn: iso(ENVIO),
-      huella: hr.huella,
       enPlazo: true,
     });
+    expect(evento).not.toHaveProperty("huella");
+    expect(JSON.stringify(evento)).not.toContain(hr.huella);
     expect(JSON.stringify(evento)).not.toContain("gob.ar");
+    const { rows: guardadas } = await sql<{ id: string; huella: string }>`
+      select id, huella from sucesos.comunicaciones_del_suceso where suceso_id = ${id}`.execute(entorno.db);
+    for (const { id: comunicacionId } of enviada.envios) {
+      expect(guardadas).toContainEqual({ id: comunicacionId, huella: hr.huella });
+    }
     expect(await entorno.auditados(`sucesos.comunicacion/${enviada.envios[0].id}`)).toEqual([
       { accion: "enviar", actor: "usuario:u-emp-com-hr" },
     ]);
@@ -284,7 +290,12 @@ describe("arrollamiento", () => {
       ["art", iso(ENVIO), arr.huella, "Denuncia 2027-778"],
     ]);
     const [evento] = await entorno.eventos("sucesos.comunicacion-enviada", "sucesoId", id);
-    expect(evento).toMatchObject({ tipo: "arrollamiento", huella: arr.huella });
+    expect(evento).toMatchObject({
+      tipo: "arrollamiento",
+      comunicaciones: enviada.envios.map((e: { id: string }) => expect.objectContaining({ comunicacionId: e.id })),
+    });
+    // La huella está en cada comunicación (arriba), no en el evento (T1-471).
+    expect(JSON.stringify(evento)).not.toContain(arr.huella);
 
     // REQ-SUC-026: ni el texto, ni la respuesta, ni el evento identifican al conductor.
     for (const dato of ["Ramiro Sosa", "L-9911"]) {

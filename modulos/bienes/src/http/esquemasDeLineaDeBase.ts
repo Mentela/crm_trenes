@@ -324,7 +324,10 @@ export const erroresDelCongelamiento = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite escribir"),
   404: problema("La línea está fuera del alcance del usuario (el inventario es de la línea entera)"),
-  409: problema("El inventario inicial de la línea ya está congelado"),
+  409: problema(
+    "El inventario inicial de la línea ya está congelado, o la red de la línea se congeló con otra acta " +
+      "(`acta-distinta-de-la-de-la-red`, que dice cuál es)",
+  ),
   422: problema(
     "La fecha o la referencia del acta faltan (todas las faltas en `errores`), el informe conjunto de la línea no " +
       "está cerrado o la línea no tiene bienes transferidos",

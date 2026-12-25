@@ -379,7 +379,7 @@ describe("precaución de velocidad", () => {
     expect(evento?.boletinDePrecaucion).toBe("BOL-C3-2027-118");
   });
 
-  it("REQ-SUC-033: con la constancia fundada de que no hace falta, se normaliza y la constancia queda en la auditoría", async () => {
+  it("REQ-SUC-033: con la constancia fundada de que no hace falta, se normaliza, la constancia queda en la normalización y la auditoría dice que la hay sin copiarla", async () => {
     const usuario = concesionarioDe("emp-nor-constancia");
     const { id, version } = await sucesoInformado(usuario, { danosViaM: 3 });
     const inicio = await iniciarTrabajos(usuario, id, version, "2027-07-06T11:00:00-03:00");
@@ -398,7 +398,14 @@ describe("precaución de velocidad", () => {
       select despues from auditoria.registro where recurso = ${`sucesos.normalizacion/${normalizacion.id}`}`.execute(
       entorno.db,
     );
-    expect(rows[0]?.despues.fundamentoSinPrecaucion).toBe(fundamento);
+    // T1-471 (Ley 25.326): es un texto libre y la auditoría no se puede corregir. Está en la fila que la auditoría nombra.
+    expect(rows[0]?.despues.fundamentoSinPrecaucion).toBe("[reservado]");
+    expect(JSON.stringify(rows)).not.toContain(fundamento);
+    const { rows: guardadas } = await sql<{ fundamento_sin_precaucion: string }>`
+      select fundamento_sin_precaucion from sucesos.normalizaciones_del_suceso where id = ${normalizacion.id}`.execute(
+      entorno.db,
+    );
+    expect(guardadas).toEqual([{ fundamento_sin_precaucion: fundamento }]);
   });
 
   it("REQ-SUC-033: la base no acepta una normalización con daños en la vía sin precaución resuelta, ni la deja cambiar", async () => {

@@ -25,6 +25,7 @@ import {
   validarNuevaMedida,
   validarVerificacion,
 } from "../dominio/investigacion.ts";
+import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -243,7 +244,7 @@ export async function registrarMedida(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDeLaMedida(id),
-      despues: registrada,
+      despues: auditado("medida", registrada),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.medidaRegistrada,
@@ -312,8 +313,7 @@ async function publicarCambio(
     actor: actorDe(usuario),
     accion,
     recurso: recursoDeLaMedida(medida.id),
-    antes: anterior,
-    despues: medida,
+    ...cambioAuditado("medida", anterior, medida),
   });
   await publicar(trx, {
     ...EVENTOS_DE_SUCESOS.medidaActualizada,
