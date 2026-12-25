@@ -27,6 +27,7 @@ import { type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../domini
 import { insertarCambio } from "./capas.ts";
 import { cargar, ubicarRamal } from "./cargaInicial.ts";
 import { type DependenciasDeEscritura, exigirMotivo, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
+import { filasDelRamal } from "./filasDelListado.ts";
 import { limitesEnElPunto, registrarLimite } from "./limites.ts";
 import { limitesVigentes, registrarTramoDelListado } from "./listados.ts";
 import { obrasDeArteALaFecha } from "./obrasDeArte.ts";
@@ -70,38 +71,15 @@ async function alcancesDelRamal(conexion: Conexion, consulta: { fecha: FechaCivi
 type FilaDelRamal = FilaFueraDeLaConcesion & { linea: string };
 
 /**
- * Las filas del listado de ramales que están fuera de la concesión y sobre las que ninguna baja decidió todavía, en el
- * orden en que se cargaron (el id: las importaciones de una línea se ordenan con su candado).
+ * Las filas del listado de ramales que están fuera de la concesión y sobre las que nadie decidió todavía, como valen hoy:
+ * ni otra baja de un límite ni quien le dio o le quitó su tramo a propósito (T1-497).
  */
 async function filasFuera(conexion: Conexion, ramal: string): Promise<FilaDelRamal[]> {
-  const { rows } = await sql<{
-    id: string;
-    linea: string;
-    km_desde: string;
-    km_hasta: string;
-    situacion: FilaDelRamal["situacion"];
-    archivo: string;
-    pagina: number;
-    fila: number;
-    vigente_desde: FechaCivil;
-  }>`
-    select f.id::text as id, f.linea, f.km_desde::text as km_desde, f.km_hasta::text as km_hasta, f.situacion, f.archivo,
-           f.pagina, f.fila, i.vigente_desde::text as vigente_desde
-      from red_ferroviaria.tramos_del_listado f
-      join red_ferroviaria.importaciones i on i.id = f.importacion_id
-     where f.ramal = ${ramal} and f.alcance = 'fuera-de-la-concesion'
-       and not exists (select 1 from red_ferroviaria.incorporaciones_del_listado n where n.fila_id = f.id)
-     order by f.id`.execute(conexion);
-  return rows.map((f) => ({
-    filaId: f.id,
-    linea: f.linea,
-    ramal,
-    kmDesde: Number(f.km_desde),
-    kmHasta: Number(f.km_hasta),
-    situacion: f.situacion,
-    origen: { archivo: f.archivo, pagina: f.pagina, fila: f.fila },
-    vigenteDesde: f.vigente_desde,
-  }));
+  return (await filasDelRamal(conexion, ramal))
+    .filter((f) => f.alcance === "fuera-de-la-concesion" && !f.decidida && !f.tramoDadoDeBaja && f.tramoId === null)
+    .map(({ vigente: { kmDesde, kmHasta, situacion }, filaId, linea, origen, vigenteDesde }) => {
+      return { filaId, linea, ramal, kmDesde, kmHasta, situacion, origen, vigenteDesde };
+    });
 }
 
 /**

@@ -39,12 +39,17 @@ import {
 import { corregirDatosDeObraDeArte } from "../aplicacion/correccionesDeObra.ts";
 import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
+import { corregirFilaDelListado, darDeBajaTramo, incorporarFila } from "../aplicacion/tramosMalCargados.ts";
 import { tramo } from "./esquemas.ts";
 import * as esquemas from "./esquemasDeEscritura.ts";
 
 const CORTE =
   "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
   "409, porque lo que se agrega es un cambio de extensión.";
+const CORTE_CON_ACTA_PENDIENTE = `${CORTE} Con un acta registrada y sin confirmar también: 409 \`acta-de-tdp-pendiente\`.`;
+const ENCIMA =
+  "Si algo de lo que tiene encima quedaría sin tramo algún día en que regía (un responsable, una estación, un paso a " +
+  "nivel, una obra de arte o una capa de la vía) responde 409 `tramo-con-elementos-encima` con la lista, y no guarda nada.";
 const CORRECCION =
   "Solo el concesionario, con motivo obligatorio (422 si falta). No cambia la extensión de la concesión ni lo ya " +
   "congelado en el inventario inicial.";
@@ -120,7 +125,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Con motivo (422 si falta). No se borra: deja de contar a toda fecha, también anterior, y las estaciones y las obras " +
       "de arte que dejaba más allá vuelven a la concesión. Si con eso entran tramos del listado responde 409 " +
       "`tramos-que-entran` con los que entran y los que no. El límite correcto, en `enSuLugar`, puede achicar la " +
-      "lista; para los que igual entran hace falta `incorporarTramos`, que no se deshace desde la aplicación. Mandado de " +
+      "lista; para los que igual entran hace falta `incorporarTramos` (el que entre por error se saca con `bajas-de-tramos`). Mandado de " +
       "entrada, incorpora sin mostrar antes la lista: conviene pedir primero sin él. Las estaciones y las obras que cambian de lado se ven solo en la respuesta. Los tramos de un ramal no se superponen: las filas se miran " +
       "en el orden en que se cargaron (la importación más vieja primero y, en cada una, el orden del archivo) y no entra la " +
       "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Si `enSuLugar` va en " +
@@ -130,6 +135,44 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     body: esquemas.bajaDeLimite,
     respuesta: esquemas.limiteDadoDeBaja,
     ejecutar: darDeBajaLimite,
+  });
+  cargar({
+    url: "/red/carga-inicial/bajas-de-tramos",
+    summary: "Saca de la concesión un tramo incorporado por error (REQ-RED-007)",
+    description:
+      "Con motivo (422 si falta). No se borra: deja de contar a toda fecha, también anterior, y repetir la importación no lo " +
+      `trae de vuelta; para eso está \`incorporaciones-de-filas\`. ${ENCIMA} Un tramo con un acto del Concedente (afectado, ` +
+      `desafectado o con un pedido) responde 409 \`tramo-con-acto-del-concedente\`. ${CORTE_CON_ACTA_PENDIENTE}`,
+    body: esquemas.bajaDeTramo,
+    respuesta: esquemas.tramoDadoDeBaja,
+    ejecutar: darDeBajaTramo,
+  });
+  cargar({
+    url: "/red/carga-inicial/incorporaciones-de-filas",
+    summary: "Incorpora una fila del listado que quedó sin tramo, también en lugar de otra (REQ-RED-002 y REQ-RED-007)",
+    description:
+      "Con motivo (422 si falta). Para volver a incorporar un tramo dado de baja o para elegir, de dos filas superpuestas, la " +
+      "que no entró: los tramos de un ramal no se superponen, y al dar de baja un límite entra la que se cargó primero. Si se " +
+      "superpone responde 409 `tramo-superpuesto` con los tramos, que se nombran en `enLugarDe` y se dan de baja en el mismo " +
+      `pedido. ${ENCIMA} La fila que cruza un límite o queda más allá de uno responde 409. Una que la importación rechazó no ` +
+      "está cargada (404): se saca el tramo con que se superpone y se importa otra vez el archivo. " +
+      CORTE_CON_ACTA_PENDIENTE,
+    body: esquemas.incorporacionDeFila,
+    respuesta: esquemas.filaIncorporada,
+    ejecutar: incorporarFila,
+  });
+  cargar({
+    url: "/red/carga-inicial/correcciones-de-filas",
+    summary: "Corrige una fila mal cargada del listado de ramales (REQ-RED-004)",
+    description:
+      "Con motivo (422 si falta). Lo que decía la fila queda guardado, y al repetir la importación vale lo corregido. Si la " +
+      "fila tiene tramo y cambian el ramal, los km o la situación, ese tramo se da de baja y entra otro, con otro `tramoId`; " +
+      `si no tiene, sigue sin tramo. ${ENCIMA} Responde 409 si la fila cruza un límite que vale (\`fila-cruza-limite\`), si ` +
+      "con tramo queda más allá de uno (`fila-fuera-de-la-concesion`) o si se superpone con otro tramo. Una fila que la " +
+      `importación rechazó no está cargada (404): se corrige la planilla y se importa. ${CORTE_CON_ACTA_PENDIENTE}`,
+    body: esquemas.correccionDeFila,
+    respuesta: esquemas.filaCorregida,
+    ejecutar: corregirFilaDelListado,
   });
   cargar({
     url: "/red/carga-inicial/listados-de-ramales",

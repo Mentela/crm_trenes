@@ -55,6 +55,15 @@ export const actaPendiente = (linea: string) =>
     `${linea} ya tiene un Acta de Toma de Posesión sin confirmar: hay que confirmarla o descartarla antes de otra`,
   );
 
+/** Con un acta pendiente la extensión de la red no se toca: se confirmaría otra que la que se registró (T1-497). */
+export const actaPendienteQueFrena = (linea: string) =>
+  error(
+    409,
+    "acta-de-tdp-pendiente",
+    "La línea tiene un acta pendiente",
+    `${linea} tiene un Acta de Toma de Posesión sin confirmar: para sacar un tramo o corregir una fila hay que descartarla antes`,
+  );
+
 export const actaYaRespondida = (estado: EstadoDelActa) =>
   error(409, "acta-de-tdp-respondida", "El acta ya se respondió", `El acta ya está ${estado}: no se cambia`);
 

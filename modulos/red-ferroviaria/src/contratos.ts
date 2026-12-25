@@ -194,6 +194,9 @@ export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
+  tramoDadoDeBaja: { tipo: "red-ferroviaria.tramo-dado-de-baja", version: 1 },
+  filaDelListadoIncorporada: { tipo: "red-ferroviaria.fila-del-listado-incorporada", version: 1 },
+  filaDelListadoCorregida: { tipo: "red-ferroviaria.fila-del-listado-corregida", version: 1 },
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
   limiteDadoDeBaja: { tipo: "red-ferroviaria.limite-dado-de-baja", version: 1 },
   jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
@@ -464,6 +467,67 @@ export type DatosLimiteDadoDeBaja = {
 };
 
 export type EventoLimiteDadoDeBaja = Evento<"red-ferroviaria.limite-dado-de-baja", DatosLimiteDadoDeBaja>;
+
+/** Dónde está una fila en el listado de ramales del PBCP de su línea (anexo 1). */
+type OrigenEnElListado = { linea: string; pagina: number; fila: number };
+
+/**
+ * La baja de un tramo que se incorporó por error (REQ-RED-007; T1-497). Deja de contar a toda fecha, también anterior. No
+ * lleva el motivo, que es texto libre: está en la auditoría.
+ */
+export type DatosTramoDadoDeBaja = OrigenEnElListado & {
+  tramoId: string;
+  ramal: string;
+  /** Los km que tenía al darlo de baja. */
+  kmDesde: number;
+  kmHasta: number;
+  /** Desde cuándo regía. */
+  vigenteDesde: FechaCivil;
+  /** El tramo que entró en su lugar en la misma operación. */
+  reemplazadoPor: string | null;
+};
+export type EventoTramoDadoDeBaja = Evento<"red-ferroviaria.tramo-dado-de-baja", DatosTramoDadoDeBaja>;
+
+/** Una fila cargada sin tramo que entra a la concesión, sola o en lugar de los tramos con que se superpone (T1-497). */
+export type DatosFilaDelListadoIncorporada = OrigenEnElListado & {
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  tramoId: string;
+  /** Los tramos que se dieron de baja para que entre. */
+  enLugarDe: string[];
+};
+export type EventoFilaDelListadoIncorporada = Evento<
+  "red-ferroviaria.fila-del-listado-incorporada",
+  DatosFilaDelListadoIncorporada
+>;
+
+/** Lo que dice una fila del listado de ramales (REQ-RED-004). */
+export type FilaDelListadoDeRamales = {
+  ramal: string;
+  entre: string | null;
+  kmDesde: number;
+  kmHasta: number;
+  /** La longitud como está impresa, aunque no coincida con los km. */
+  longitudImpresa: number;
+  vias: number | null;
+  kmViaImpreso: number | null;
+  situacion: "en-operacion" | "sin-operacion";
+};
+
+/** La corrección de una fila mal cargada (REQ-RED-004; T1-497). Tampoco lleva el motivo. */
+export type DatosFilaDelListadoCorregida = OrigenEnElListado & {
+  antes: FilaDelListadoDeRamales;
+  ahora: FilaDelListadoDeRamales;
+  /** El tramo de la fila, ya corregida; `null` si no tiene. */
+  tramoId: string | null;
+  /** El que tenía, si la corrección lo cambió por otro. */
+  tramoDadoDeBaja: string | null;
+};
+export type EventoFilaDelListadoCorregida = Evento<
+  "red-ferroviaria.fila-del-listado-corregida",
+  DatosFilaDelListadoCorregida
+>;
 
 /**
  * Una importación de un listado del pliego (REQ-RED-002 y REQ-RED-004): el archivo con su huella, la cuenta de filas

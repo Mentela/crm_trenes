@@ -106,6 +106,14 @@ export type ListadoAnalizado = {
 /** Un límite de la concesión que rige en la fecha de la carga. */
 export type LimiteParaLaCarga = { ramal: string; km: number };
 
+/** Lo que ya se sabe de una fila cargada antes (T1-497). `original` es como se cargó, y `vigente`, como quedó corregida. */
+export type FilaYaDecidida = { original: DatosDeFila; vigente: DatosDeFila; tramoDadoDeBaja: boolean };
+/** Lo que dice una fila del listado, sin su origen ni su alcance. */
+export type DatosDeFila = Pick<
+  TramoDelListado,
+  "ramal" | "entre" | "kmDesde" | "kmHasta" | "longitudImpresa" | "vias" | "kmViaImpreso" | "situacion"
+>;
+
 /** Un rechazo que decide la aplicación con datos de la base. */
 export type RechazoPosterior = { lineaDelArchivo: number; motivo: MotivoDeCarga; detalle: string };
 
@@ -190,10 +198,15 @@ const describirFila = (t: TramoDelListado) =>
  * Lee la planilla de un listado de ramales y decide, fila por fila y en el orden del archivo, qué se carga, qué se
  * observa y qué se rechaza. Las filas «TOTAL» son los totales impresos (el concepto en la columna `entre` y la cifra en
  * `longitud` o en `km_via`). `limites` son los límites de la concesión que rigen en la fecha de la carga.
+ *
+ * `yaDecidida` da lo que se decidió sobre una fila cargada antes (T1-497): la que alguien corrigió vale como quedó, y la que
+ * se quedó sin tramo a propósito se rechaza y no le ocupa los km a otra. Así repetir la importación no deshace nada, y el
+ * informe dice lo que vale.
  */
 export function analizarListadoDeRamales(
   entrada: { archivo: string; contenido: string },
   limites: readonly LimiteParaLaCarga[],
+  yaDecidida: (origen: { pagina: number; fila: number }) => FilaYaDecidida | undefined = () => undefined,
 ): ListadoAnalizado {
   const { filas, rechazos } = leerPlanilla(entrada.contenido, COLUMNAS_DE_RAMALES);
   const entradas: EntradaSinArchivo[] = [...rechazos];
@@ -207,12 +220,31 @@ export function analizarListadoDeRamales(
       leerTotal(fila, totalesImpresos, entradas);
       continue;
     }
-    const tramo = leerTramo(fila, entrada.archivo, entradas);
-    if (!tramo) continue;
+    const leida = leerTramo(fila, entrada.archivo, entradas);
+    if (!leida) continue;
+    const previa = yaDecidida(leida.origen);
+    const tramo = previa ? comoVale(leida, previa) : leida;
+    if (previa?.tramoDadoDeBaja && diceLoMismo(tramo, previa.vigente)) {
+      entradas.push(
+        rechazo(fila, "fila-sin-tramo", "Su tramo se dio de baja: sigue cargada, pero no es de la concesión"),
+      );
+      continue;
+    }
     const rechazado = rechazoPorLimite(tramo, limites) ?? rechazoContraLoCargado(tramo, tramos);
     if (rechazado) {
       entradas.push(rechazo(fila, rechazado.motivo, rechazado.detalle));
       continue;
+    }
+    if (tramo !== leida) {
+      tramo.observaciones.push("fila-corregida");
+      entradas.push(
+        observacion(
+          fila,
+          "fila-corregida",
+          `Se corrigió después de cargarla: vale del km ${formatearKm(tramo.kmDesde)} al ${formatearKm(tramo.kmHasta)} ` +
+            `del ramal ${tramo.codigoDeRamal}, ${tramo.situacion === "en-operacion" ? "en operación" : "sin operación"}`,
+        ),
+      );
     }
     observar(tramo, limites, entradas);
     tramos.push(tramo);
@@ -225,6 +257,36 @@ export function analizarListadoDeRamales(
     tramos,
     entradas,
     totalesImpresos,
+  };
+}
+
+/** La fila del archivo dice lo mismo que la cargada. El código del ramal cuenta por su id: «U2» y «u2» son el mismo. */
+export const diceLoMismo = (a: DatosDeFila, b: DatosDeFila) =>
+  a.ramal === b.ramal &&
+  a.entre === b.entre &&
+  a.kmDesde === b.kmDesde &&
+  a.kmHasta === b.kmHasta &&
+  a.longitudImpresa === b.longitudImpresa &&
+  a.vias === b.vias &&
+  a.kmViaImpreso === b.kmViaImpreso &&
+  a.situacion === b.situacion;
+
+/** La fila del archivo, o la corregida si lo que trae es lo que se cargó mal. Un archivo ya corregido queda como está. */
+function comoVale(leida: TramoDelListado, { original, vigente }: FilaYaDecidida): TramoDelListado {
+  if (!diceLoMismo(leida, original) || diceLoMismo(original, vigente)) return leida;
+  return {
+    ...leida,
+    ramal: vigente.ramal,
+    codigoDeRamal: vigente.ramal === leida.ramal ? leida.codigoDeRamal : vigente.ramal,
+    entre: vigente.entre,
+    kmDesde: vigente.kmDesde,
+    kmHasta: vigente.kmHasta,
+    longitud: Math.abs(enMetros(vigente.kmHasta) - enMetros(vigente.kmDesde)) / 1000,
+    longitudImpresa: vigente.longitudImpresa,
+    vias: vigente.vias,
+    kmViaImpreso: vigente.kmViaImpreso,
+    situacion: vigente.situacion,
+    observaciones: [],
   };
 }
 

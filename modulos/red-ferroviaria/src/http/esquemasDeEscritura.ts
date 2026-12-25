@@ -163,7 +163,7 @@ export const bajaDeLimite = objeto(["ramal", "km", "vigenteDesde"], {
     type: "boolean",
     description:
       "Que entren a la concesión los tramos que ese límite dejaba afuera, menos los que se superponen, que quedan " +
-      "anotados sin entrar. No se deshace desde la aplicación. Sin esto, el 409 los lista; mandado de entrada, no hay aviso",
+      "anotados sin entrar. Sin esto, el 409 los lista; mandado de entrada, no hay aviso",
   },
   motivo,
 });
@@ -207,6 +207,107 @@ export const limiteDadoDeBaja = respuesta("El límite dado de baja y todo lo que
       },
     },
   },
+});
+
+const pagina = {
+  type: "integer",
+  minimum: 1,
+  maximum: 9999,
+  description: "La página del PDF, como en la planilla",
+} as const;
+const numeroDeFila = { type: "integer", minimum: 1, maximum: 9999, description: "La fila de la página" } as const;
+const origenDeFila = { linea: codigo, pagina, fila: numeroDeFila };
+const motivoDeCarga = {
+  ...motivo,
+  description:
+    "Por qué. Obligatorio: sin motivo responde 422. Queda en la auditoría: no hace falta nombrar a ninguna persona",
+} as const;
+const limiteDelPedido = {
+  ...bajaDeLimite.properties.enSuLugar,
+  description:
+    "Un límite del mismo ramal que se carga en el mismo pedido, con las reglas de `limites`. Hace falta cuando el tramo " +
+    "que sale lo cruzaba y hay estaciones u obras de arte más allá: quedan fuera de la concesión y no frenan. En una " +
+    "corrección que cambia el ramal, va en el ramal que la fila tenía",
+};
+const descartarCambios = {
+  type: "boolean",
+  description:
+    "Solo si al tramo que sale se le cambiaron las progresivas o la situación después de cargarlo: sin esto responde 409. " +
+    "Esos cambios dejan de valer con él",
+} as const;
+const limiteDeLaRespuesta = { type: ["object", "null"], properties: datosDelLimite } as const;
+const idONulo = { ...id, type: ["string", "null"] } as const;
+
+export const bajaDeTramo = objeto(["tramoId"], {
+  tramoId: id,
+  limite: limiteDelPedido,
+  descartarCambios,
+  motivo: motivoDeCarga,
+});
+export const tramoDadoDeBaja = respuesta("El tramo dado de baja", {
+  tramoId: id,
+  ...origenDeFila,
+  ramal: codigo,
+  kmDesde: km,
+  kmHasta: km,
+  vigenteDesde: fecha,
+  reemplazadoPor: idONulo,
+  limite: limiteDeLaRespuesta,
+  motivo: { type: "string" },
+});
+
+export const incorporacionDeFila = objeto(["linea", "pagina", "fila"], {
+  ...origenDeFila,
+  enLugarDe: {
+    type: "array",
+    maxItems: 50,
+    items: id,
+    description: "Los tramos con que se superpone, que se dan de baja para que entre esta: todos y solo esos",
+  },
+  descartarCambios,
+  motivo: motivoDeCarga,
+});
+export const filaIncorporada = respuesta("La fila con su tramo", {
+  ...origenDeFila,
+  ramal: codigo,
+  kmDesde: km,
+  kmHasta: km,
+  tramoId: id,
+  tramosDadosDeBaja: { type: "array", items: id },
+  motivo: { type: "string" },
+});
+
+const longitud = { type: "number", minimum: 0, maximum: 99_999, description: "Como está impresa, en km" } as const;
+const kmDeTramo = { ...km, minimum: -99_999, maximum: 99_999 } as const;
+const datosDeFila = {
+  ramal: codigo,
+  entre: { type: ["string", "null"], maxLength: 200, description: "Entre qué estaciones, como está impreso" },
+  kmDesde: kmDeTramo,
+  kmHasta: kmDeTramo,
+  longitudImpresa: longitud,
+  vias: { type: ["integer", "null"], minimum: 1, maximum: 9 },
+  kmViaImpreso: { ...longitud, type: ["number", "null"] },
+  situacion: { type: "string", enum: ["en-operacion", "sin-operacion"] },
+};
+export const correccionDeFila = objeto(["linea", "pagina", "fila", "corregida"], {
+  ...origenDeFila,
+  corregida: {
+    ...objeto([], datosDeFila),
+    minProperties: 1,
+    description: "Solo los datos que estaban mal; los demás quedan como están",
+  },
+  limite: limiteDelPedido,
+  descartarCambios,
+  motivo: motivoDeCarga,
+});
+export const filaCorregida = respuesta("La fila como estaba y como quedó, con su tramo", {
+  ...origenDeFila,
+  antes: { type: "object", properties: datosDeFila },
+  ahora: { type: "object", properties: datosDeFila },
+  tramoId: { ...idONulo, description: "El tramo de la fila; `null` si no tiene" },
+  tramoDadoDeBaja: { ...idONulo, description: "El que tenía, si la corrección lo cambió por otro" },
+  limite: limiteDeLaRespuesta,
+  motivo: { type: "string" },
 });
 
 const extremosDelEje = { kmInicial: km, kmFinal: km };

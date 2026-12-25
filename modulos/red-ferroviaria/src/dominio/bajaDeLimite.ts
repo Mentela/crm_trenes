@@ -95,7 +95,7 @@ export function filasQueEntran<F extends FilaFueraDeLaConcesion>(
     throw conLista(
       "fila-cruza-limite",
       "Una fila del listado quedaría cruzando otro límite de la concesión",
-      "Antes hay que corregir el otro límite",
+      "Antes hay que corregir el otro límite o, si lo mal cargado es la fila, la fila",
       "km",
       cruzadas,
     );
@@ -104,7 +104,7 @@ export function filasQueEntran<F extends FilaFueraDeLaConcesion>(
 }
 
 /**
- * Que un tramo entre a la concesión, o que una fila quede sin entrar, no se deshace desde la aplicación: se pide a
+ * Que un tramo entre a la concesión, o que una fila quede sin entrar, no pasa en silencio: se pide a
  * propósito (`tramos-que-entran`, 409), con la lista de los que entran y de los que no, con su porqué.
  */
 export function exigirIncorporacionPedida<F extends FilaFueraDeLaConcesion>(
@@ -125,21 +125,25 @@ export function exigirIncorporacionPedida<F extends FilaFueraDeLaConcesion>(
   );
 }
 
-/** Un tramo ya cargado como de la concesión no puede quedar más allá del límite que va en lugar del dado de baja (409). */
+/**
+ * Un tramo ya cargado como de la concesión no puede quedar más allá del límite que se carga (409). No cuenta el que ya
+ * estaba más allá del dado de baja que reemplaza, si reemplaza uno.
+ */
 export function exigirTramosDeEsteLado(
   tramos: readonly (ExtensionDeTramo & { id: string })[],
-  dadoDeBaja: ExtensionDeLimite,
+  dadoDeBaja: ExtensionDeLimite | null,
   enSuLugar: ExtensionDeLimite,
+  campo = "enSuLugar/km",
 ): void {
   const masAlla = (t: ExtensionDeTramo, l: ExtensionDeLimite) =>
     t.ramal === l.ramal && rigenALaVez(t, l) && extremosEnMetros(t)[0] >= enMetros(l.km);
-  const afuera = tramos.filter((t) => masAlla(t, enSuLugar) && !masAlla(t, dadoDeBaja));
+  const afuera = tramos.filter((t) => masAlla(t, enSuLugar) && !(dadoDeBaja && masAlla(t, dadoDeBaja)));
   if (afuera.length === 0) return;
   throw conLista(
     "tramos-mas-alla-del-limite",
     "Hay tramos de la concesión más allá del límite nuevo",
     `Más allá del km ${formatearKm(enSuLugar.km)} ya hay tramos cargados como de la concesión`,
-    "enSuLugar/km",
+    campo,
     afuera.map((t) => `el tramo ${t.id} (km ${formatearKm(t.kmDesde)} a ${formatearKm(t.kmHasta)})`),
   );
 }
