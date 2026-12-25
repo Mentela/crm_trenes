@@ -121,13 +121,25 @@ describe.each([
     expect(await loGuardado()).toEqual(antes);
   }
 
-  it(`REQ-BIE-006: congelar en un paso responde ${problema.status} y no guarda nada, tampoco si había un pedido abierto`, async () => {
+  it(`REQ-BIE-006: la ruta de un solo paso no existe; con dos personas, pedir y confirmar responden ${problema.status} y no guardan nada, tampoco si había un pedido abierto (T1-478)`, async () => {
     const { rows } = await sql<{ rol: string }>`select current_user as rol`.execute(entorno.dependencias.db);
     expect(rows).toEqual([{ rol: "crm_app" }]);
     await prepararLinea("un-paso");
-    await noGuardaNada(INVENTARIOS, QUIEN_PIDE, { linea: "un-paso", ...ACTA });
-    await pedidoAbierto("un-paso");
-    await noGuardaNada(INVENTARIOS, OTRA_PERSONA, { linea: "un-paso", ...ACTA });
+    const cuerpo = { linea: "un-paso", ...ACTA };
+    const enUnPaso = async () => {
+      const antes = await loGuardado();
+      for (const usuario of [QUIEN_PIDE, OTRA_PERSONA]) {
+        const r = await post(usuario, INVENTARIOS, cuerpo);
+        expect(r.statusCode, r.body).toBe(404);
+      }
+      expect(await loGuardado()).toEqual(antes);
+    };
+    await enUnPaso();
+    await noGuardaNada(PEDIDOS, QUIEN_PIDE, cuerpo);
+    const { id } = await pedidoAbierto("un-paso");
+    await enUnPaso();
+    await noGuardaNada(PEDIDOS, OTRA_PERSONA, cuerpo);
+    await noGuardaNada(`${PEDIDOS}/${id}/confirmacion`, OTRA_PERSONA);
   });
 
   it(`REQ-BIE-006: pedir congelarlo responde ${problema.status} y no guarda el pedido`, async () => {
@@ -160,8 +172,8 @@ describe.each([
     const { id } = await pedidoAbierto("ajena");
     const cuerpo = { linea: "ajena", ...ACTA };
     for (const [usuario, url, payload, estado] of [
-      [USUARIOS.soloUrquiza, INVENTARIOS, cuerpo, 404],
       [USUARIOS.soloUrquiza, PEDIDOS, cuerpo, 404],
+      [USUARIOS.soloUrquiza, `${PEDIDOS}/${id}/confirmacion`, undefined, 404],
       [USUARIOS.otraEmpresa, `${PEDIDOS}/${id}/confirmacion`, undefined, 404],
       [QUIEN_PIDE, `${PEDIDOS}/${id}/confirmacion`, undefined, 403],
     ] as const) {
@@ -177,12 +189,14 @@ describe("la documentación de las rutas", () => {
   });
   afterAll(() => entorno?.cerrar());
 
-  it("REQ-BIE-006: el OpenAPI documenta el 503 en las tres rutas que comparan con la red, y no en el rechazo ni el retiro", () => {
+  it("REQ-BIE-006: el OpenAPI documenta el 503 en las dos rutas que comparan con la red, y no en el rechazo ni el retiro; la de un solo paso no figura (T1-478)", () => {
     const { paths } = entorno.app.swagger() as unknown as {
       paths: Record<string, { post?: { responses: Record<string, { description?: string }> } }>;
     };
     const el503 = (ruta: string) => paths[ruta]?.post?.responses["503"]?.description;
-    for (const ruta of [INVENTARIOS, PEDIDOS, `${PEDIDOS}/{id}/confirmacion`]) {
+    expect(paths[INVENTARIOS]).toBeDefined();
+    expect(paths[INVENTARIOS]?.post).toBeUndefined();
+    for (const ruta of [PEDIDOS, `${PEDIDOS}/{id}/confirmacion`]) {
       expect(el503(ruta), ruta).toContain("acta-de-la-red-sin-conexion");
     }
     for (const ruta of [`${PEDIDOS}/{id}/rechazo`, `${PEDIDOS}/{id}/retiro`]) {

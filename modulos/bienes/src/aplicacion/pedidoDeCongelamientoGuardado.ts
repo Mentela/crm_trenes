@@ -1,6 +1,5 @@
 // El pedido de congelar el inventario inicial tal como está guardado, y cómo termina (T1-476; REQ-BIE-006). Lo usan los
-// casos de uso del pedido (`pedidosDeCongelamiento.ts`) y el congelamiento en un solo paso (`inventarioInicial.ts`), que
-// deja sin efecto el pedido abierto. Quien llama ya autorizó y tiene el candado del informe de la línea.
+// casos de uso del pedido (`pedidosDeCongelamiento.ts`). Quien llama ya autorizó y tiene el candado del informe de la línea.
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -30,11 +29,17 @@ export type PedidoDeCongelar = {
   respondidoEn: string | null;
   /** Por qué se rechazó o se retiró. */
   motivo: string | null;
-  /** El inventario que congeló o, si quedó sin efecto, el que se congeló sin él. */
+  /** El inventario que congeló o, si quedó sin efecto (antes de T1-478), el que se congeló sin él. */
   inventarioId: string | null;
 };
 
 export const recursoDelPedidoGuardado = (id: string) => `bienes.pedido-de-congelamiento/${id}`;
+
+/**
+ * Lo que la aplicación escribe. `sin_efecto` ya no: lo dejaba el congelamiento en un solo paso, que se sacó (T1-478). Los
+ * pedidos, los registros y los eventos guardados así se siguen leyendo.
+ */
+type EstadoQueSeEscribe = Exclude<EstadoDePedidoDeCongelamiento, "sin_efecto">;
 
 /** Acciones de la auditoría, una por cada cambio. */
 export const ACCIONES_DEL_PEDIDO = {
@@ -42,16 +47,14 @@ export const ACCIONES_DEL_PEDIDO = {
   confirmado: "confirmar-congelamiento",
   rechazado: "rechazar-congelamiento",
   retirado: "retirar-pedido-de-congelamiento",
-  sin_efecto: "dejar-sin-efecto-pedido-de-congelamiento",
-} as const satisfies Record<EstadoDePedidoDeCongelamiento, string>;
+} as const satisfies Record<EstadoQueSeEscribe, string>;
 
 const EVENTOS = {
   abierto: EVENTOS_DE_BIENES.congelamientoPedido,
   confirmado: EVENTOS_DE_BIENES.congelamientoConfirmado,
   rechazado: EVENTOS_DE_BIENES.congelamientoRechazado,
   retirado: EVENTOS_DE_BIENES.congelamientoRetirado,
-  sin_efecto: EVENTOS_DE_BIENES.congelamientoSinEfecto,
-} as const satisfies Record<EstadoDePedidoDeCongelamiento, { tipo: string; version: number }>;
+} as const satisfies Record<EstadoQueSeEscribe, { tipo: string; version: number }>;
 
 export const consultaDePedidos = (db: Db | Trx) =>
   db
@@ -105,6 +108,7 @@ export async function asentarPedido(
   { autor, en }: { autor: string; en: string },
 ): Promise<void> {
   const { estado, motivo, ...resto } = pedido;
+  if (estado === "sin_efecto") throw new Error(`El pedido ${pedido.id} no se deja sin efecto desde T1-478`);
   await auditar<TablasDeBienes>(trx, {
     actor: autor,
     accion: ACCIONES_DEL_PEDIDO[estado],
@@ -131,8 +135,7 @@ export async function asentarPedido(
 /** Cómo termina un pedido abierto. */
 export type FinDelPedido =
   | { estado: "confirmado"; inventarioId: string }
-  | { estado: "rechazado" | "retirado"; motivo: string }
-  | { estado: "sin_efecto"; inventarioId: string };
+  | { estado: "rechazado" | "retirado"; motivo: string };
 
 /** Termina un pedido abierto, lo audita y lo publica. La base no lo deja terminar dos veces. */
 export async function terminarPedido(
@@ -145,8 +148,8 @@ export async function terminarPedido(
     .updateTable("bienes.pedidos_de_congelamiento")
     .set({
       estado: fin.estado,
-      // `sin_efecto` no lo respondió nadie: quién congeló lo dice el inventario y el actor de la auditoría.
-      ...(fin.estado === "sin_efecto" ? {} : { respondido_por: autor, respondido_en: ahora }),
+      respondido_por: autor,
+      respondido_en: ahora,
       ...("motivo" in fin ? { motivo: fin.motivo } : { inventario_id: fin.inventarioId }),
     })
     .where("id", "=", id)

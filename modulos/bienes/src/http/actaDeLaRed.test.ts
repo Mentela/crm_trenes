@@ -5,6 +5,7 @@
 // piezas reales juntas se prueban en la API (T1-454).
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
+import type { Usuario } from "@crm/identidad";
 import { darDeAltaLinea } from "@crm/red";
 import type { LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -75,20 +76,34 @@ async function prepararLinea(linea: string) {
   await cerrarInformeConjunto(deps, USUARIOS.reservado, { linea, motivo: "Cierre del informe (contrato 6.1)" });
 }
 
-const congelar = async (linea: string, acta: Acta) =>
+const PEDIDOS = "/bienes/pedidos-de-congelamiento";
+const post = async (usuario: Usuario, url: string, payload?: object) =>
   entorno.app.inject({
     method: "POST",
-    url: "/bienes/inventarios-iniciales",
-    headers: { authorization: `Bearer ${await entorno.token(USUARIOS.reservado)}` },
-    payload: { linea, ...acta },
+    url,
+    headers: { authorization: `Bearer ${await entorno.token(usuario)}` },
+    ...(payload ? { payload } : {}),
   });
+const pedir = (linea: string, acta: Acta) => post(USUARIOS.reservado, PEDIDOS, { linea, ...acta });
+/** Congela: la confirmación de otra persona. */
+const confirmar = (id: string) => post(USUARIOS.colega, `${PEDIDOS}/${id}/confirmacion`);
+
+/** El id de un pedido abierto de congelar la línea con esa acta. */
+async function pedido(linea: string, acta: Acta) {
+  const r = await pedir(linea, acta);
+  expect(r.statusCode, r.body).toBe(201);
+  expect(r.json()).toMatchObject({ estado: "abierto", inventarioId: null });
+  return r.json<{ id: string }>().id;
+}
 
 const congelada = (linea: string) => leerActaDelInventarioInicial(entorno.db, { empresa: EMPRESA, linea });
 
-/** Lo que dejaría un congelamiento a medias: el inventario, su auditoría y su evento. */
+/** Lo que dejaría un congelamiento a medias: el inventario, su auditoría, su evento y el pedido confirmado. */
 async function rastros(linea: string) {
-  const { rows } = await sql<{ inventarios: number; auditoria: number; eventos: number }>`
+  const { rows } = await sql<{ inventarios: number; confirmados: number; auditoria: number; eventos: number }>`
     select (select count(*)::int from bienes.inventarios_iniciales where linea = ${linea}) as inventarios,
+           (select count(*)::int from bienes.pedidos_de_congelamiento
+             where linea = ${linea} and estado = 'confirmado') as confirmados,
            (select count(*)::int from auditoria.registro
              where accion = 'congelar' and despues->>'linea' = ${linea}) as auditoria,
            (select count(*)::int from eventos.outbox
@@ -97,8 +112,15 @@ async function rastros(linea: string) {
   );
   return rows[0];
 }
-const NADA = { inventarios: 0, auditoria: 0, eventos: 0 };
-const UNO = { inventarios: 1, auditoria: 1, eventos: 1 };
+const NADA = { inventarios: 0, confirmados: 0, auditoria: 0, eventos: 0 };
+const UNO = { inventarios: 1, confirmados: 1, auditoria: 1, eventos: 1 };
+
+const pedidosDe = async (linea: string) =>
+  (
+    await sql<{
+      n: number;
+    }>`select count(*)::int as n from bienes.pedidos_de_congelamiento where linea = ${linea}`.execute(entorno.dbAdmin)
+  ).rows[0]?.n;
 
 /** Una promesa que se cumple desde afuera. */
 function senal() {
@@ -142,21 +164,37 @@ afterEach(() => soltar());
 afterAll(() => entorno?.cerrar());
 
 describe("congelar el inventario inicial con el acta de la red", () => {
-  it("REQ-BIE-006: primero la red: con otra fecha u otra referencia, 409 que dice cuál es la de la red y no congela nada; con la misma, congela", async () => {
+  it("REQ-BIE-006: primero la red: con otra fecha u otra referencia, 409 que dice cuál es la de la red al pedir y al confirmar, y no congela nada; con la misma, congela", async () => {
+    const distinta = {
+      codigo: "acta-distinta-de-la-de-la-red",
+      detail: expect.stringContaining("«Acta de TdP N.º 1» del 2027-03-10"),
+    };
     await prepararLinea("red-primero");
     expect(await confirmarLaRed("red-primero", ACTA)).toBe("confirmada");
-    for (const otra of [OTRA_FECHA, OTRA_REFERENCIA]) {
-      const r = await congelar("red-primero", otra);
-      expect(r.statusCode, r.body).toBe(409);
-      expect(r.json()).toMatchObject({
-        codigo: "acta-distinta-de-la-de-la-red",
-        detail: expect.stringContaining("«Acta de TdP N.º 1» del 2027-03-10"),
-      });
+    for (const [linea, otra] of [
+      ["red-despues-de-pedir-1", OTRA_FECHA],
+      ["red-despues-de-pedir-2", OTRA_REFERENCIA],
+    ] as const) {
+      const alPedir = await pedir("red-primero", otra);
+      expect(alPedir.statusCode, alPedir.body).toBe(409);
+      expect(alPedir.json()).toMatchObject(distinta);
       expect(await rastros("red-primero")).toEqual(NADA);
+      expect(await pedidosDe("red-primero")).toBe(0);
+
+      // Pedido con otra acta antes de que la red confirme la suya: no se puede confirmar.
+      await prepararLinea(linea);
+      const id = await pedido(linea, otra);
+      expect(await confirmarLaRed(linea, ACTA)).toBe("confirmada");
+      const alConfirmar = await confirmar(id);
+      expect(alConfirmar.statusCode, alConfirmar.body).toBe(409);
+      expect(alConfirmar.json()).toMatchObject(distinta);
+      expect(await rastros(linea)).toEqual(NADA);
     }
     // Se compara lo que se va a guardar: sin los espacios de los bordes.
-    const r = await congelar("red-primero", { ...ACTA, referenciaDelActa: "  Acta de TdP N.º 1 " });
-    expect(r.statusCode, r.body).toBe(201);
+    const id = await pedido("red-primero", { ...ACTA, referenciaDelActa: "  Acta de TdP N.º 1 " });
+    expect(await rastros("red-primero")).toEqual(NADA);
+    const r = await confirmar(id);
+    expect(r.statusCode, r.body).toBe(200);
     expect(await congelada("red-primero")).toEqual(ACTA);
     expect(await rastros("red-primero")).toEqual(UNO);
   });
@@ -165,22 +203,29 @@ describe("congelar el inventario inicial con el acta de la red", () => {
     await prepararLinea("bienes-primero");
     await prepararLinea("vecina");
     expect(await confirmarLaRed("vecina", ACTA)).toBe("confirmada");
-    const r = await congelar("bienes-primero", OTRA_REFERENCIA);
-    expect(r.statusCode, r.body).toBe(201);
+    const r = await confirmar(await pedido("bienes-primero", OTRA_REFERENCIA));
+    expect(r.statusCode, r.body).toBe(200);
     expect(await confirmarLaRed("bienes-primero", ACTA)).toBe("distinta");
     expect(await confirmarLaRed("bienes-primero", OTRA_REFERENCIA)).toBe("confirmada");
   });
 
   it("REQ-BIE-006: si no se puede leer el acta de la red sale el error y no se congela", async () => {
     await prepararLinea("sin-lectura");
-    alLeer = async () => {
+    const seCae = async () => {
       throw new Error("se cayó la lectura de la red");
     };
-    expect((await congelar("sin-lectura", ACTA)).statusCode).toBe(500);
+    alLeer = seCae;
+    expect((await pedir("sin-lectura", ACTA)).statusCode).toBe(500);
+    expect(await pedidosDe("sin-lectura")).toBe(0);
+    alLeer = async () => {};
+    const id = await pedido("sin-lectura", ACTA);
+    alLeer = seCae;
+    expect((await confirmar(id)).statusCode).toBe(500);
     expect(await rastros("sin-lectura")).toEqual(NADA);
     // No quedó nada tomado: cuando la lectura vuelve, se congela.
     alLeer = async () => {};
-    expect((await congelar("sin-lectura", ACTA)).statusCode).toBe(201);
+    expect((await confirmar(id)).statusCode).toBe(200);
+    expect(await rastros("sin-lectura")).toEqual(UNO);
   });
 });
 
@@ -188,12 +233,13 @@ describe("las dos congelaciones a la vez", () => {
   // Si bienes auditara antes de pedir el candado de la red, tendría la cabeza de la auditoría que la confirmación
   // necesita: se trabarían y PostgreSQL cortaría una (40P01).
   it.each([
-    { linea: "red-en-curso-misma", acta: ACTA, estado: 201 },
+    { linea: "red-en-curso-misma", acta: ACTA, estado: 200 },
     { linea: "red-en-curso-otra", acta: OTRA_REFERENCIA, estado: 409 },
   ])(
     "REQ-BIE-006: con la confirmación de la red en curso ($linea), bienes espera y responde $estado, sin trabarse",
     async ({ linea, acta, estado }) => {
       await prepararLinea(linea);
+      const id = await pedido(linea, acta);
       const adentro = senal();
       const sigue = senal();
       soltar = sigue.dar;
@@ -202,7 +248,7 @@ describe("las dos congelaciones a la vez", () => {
         await sigue.dada;
       });
       await adentro.dada;
-      const deBienes = congelar(linea, acta);
+      const deBienes = confirmar(id);
       await hayUnaEsperando();
       expect(await rastros(linea)).toEqual(NADA);
 
@@ -211,7 +257,7 @@ describe("las dos congelaciones a la vez", () => {
       const r = await deBienes;
       expect(r.statusCode, r.body).toBe(estado);
       if (estado === 409) expect(r.json().codigo).toBe("acta-distinta-de-la-de-la-red");
-      expect(await congelada(linea)).toEqual(estado === 201 ? ACTA : null);
+      expect(await congelada(linea)).toEqual(estado === 200 ? ACTA : null);
     },
   );
 
@@ -222,6 +268,7 @@ describe("las dos congelaciones a la vez", () => {
     "REQ-BIE-006: con bienes congelándose ($linea), la red espera y ve el acta de bienes: $resultado, sin trabarse",
     async ({ linea, acta, resultado }) => {
       await prepararLinea(linea);
+      const id = await pedido(linea, acta);
       const adentro = senal();
       const sigue = senal();
       soltar = sigue.dar;
@@ -229,7 +276,7 @@ describe("las dos congelaciones a la vez", () => {
         adentro.dar();
         await sigue.dada;
       };
-      const deBienes = congelar(linea, acta);
+      const deBienes = confirmar(id);
       await adentro.dada;
       // Bienes ya tiene su candado cuando lee la red: primero el suyo y después el de la red.
       expect(
@@ -240,7 +287,7 @@ describe("las dos congelaciones a la vez", () => {
 
       sigue.dar();
       const r = await deBienes;
-      expect(r.statusCode, r.body).toBe(201);
+      expect(r.statusCode, r.body).toBe(200);
       expect(await laRed).toBe(resultado);
       expect(await congelada(linea)).toEqual(acta);
     },

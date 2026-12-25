@@ -7,7 +7,13 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { huellaDeContenido } from "../dominio/huella.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -152,7 +158,7 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
       { linea: "belgrano", motivo: "Cierre del informe inicial de Belgrano (contrato 6.1)" },
       USUARIOS.reservado,
     );
-    inventario = await crear(INVENTARIOS_INICIALES, {
+    inventario = await congelarPorHttp(entorno, {
       linea: "belgrano",
       fechaDelActa: "2027-03-10",
       referenciaDelActa: "Acta de TdP Belgrano N.º 1",

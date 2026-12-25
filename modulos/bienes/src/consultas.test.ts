@@ -7,13 +7,12 @@ import type { LeerActaDeBienes } from "@crm/red-ferroviaria/contratos";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   cerrarInformeConjunto,
-  congelarInventarioInicial,
   type DependenciasDeBienes,
   registrarBien,
   registrarRelevamiento,
 } from "./aplicacion/index.ts";
 import { leerActaDelInventarioInicial } from "./consultas.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "./entorno.test-utils.ts";
+import { congelarEntreDos, type Entorno, prepararEntorno, USUARIOS } from "./entorno.test-utils.ts";
 
 /** El puerto que declara la red (T1-421): si la forma dejara de encajar sin conversiones, `typecheck` falla acá. */
 const leerActa: LeerActaDeBienes = leerActaDelInventarioInicial;
@@ -56,7 +55,7 @@ const congelar = (
   fechaDelActa: string,
   referenciaDelActa: string,
   db: DependenciasDeBienes["db"] = entorno.db,
-) => congelarInventarioInicial({ ...entorno.dependencias, db }, usuario, { linea, fechaDelActa, referenciaDelActa });
+) => congelarEntreDos({ ...entorno.dependencias, db }, usuario, { linea, fechaDelActa, referenciaDelActa });
 
 const PROPIA = USUARIOS.reservado;
 const AJENA = USUARIOS.reservadoOtraEmpresa;

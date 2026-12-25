@@ -6,7 +6,13 @@
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { huellaDeContenido } from "../dominio/huella.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 let almacen: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -25,7 +31,6 @@ const DIA = 24 * 60 * 60 * 1000;
 const INVENTARIO = "/bienes/inventario";
 const RELEVAMIENTOS = "/bienes/relevamientos";
 const INFORMES = "/bienes/informes-conjuntos";
-const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
 const RECLAMOS = "/bienes/reclamos";
 
 async function pedir(usuario: Usuario, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
@@ -117,13 +122,16 @@ describe("inventario inicial de Belgrano tomado del informe conjunto cerrado", (
       km: 25,
     });
 
-    const respuesta = await pedir(USUARIOS.concesionario, "POST", INVENTARIOS_INICIALES, {
+    inventario = await congelarPorHttp(entorno, {
       linea: "belgrano",
       fechaDelActa: "2027-03-10",
       referenciaDelActa: "Acta de TdP Belgrano N.º 1",
     });
-    expect(respuesta.statusCode, respuesta.body).toBe(201);
-    inventario = respuesta.json();
+    // T1-478: lo pidió una persona y lo congeló otra.
+    expect(inventario).toMatchObject({
+      pedidoPor: "usuario:u-concesionario",
+      congeladoPor: "usuario:u-concesionario-confirma",
+    });
     const congelada = inventario.contenido.bienes.find((b) => b.bienId === estacion);
     expect(congelada).toMatchObject({ version: 1, km: 20, estado: "regular", existencia: "verificada" });
     expect(inventario.contenido.bienes.find((b) => b.bienId === caseta)).toMatchObject({
