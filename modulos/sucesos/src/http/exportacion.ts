@@ -95,7 +95,7 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "la huella SHA-256 de cada archivo. De las evidencias, solo la fila con su huella, sin el archivo. Solo lo " +
           "que está en el alcance del usuario, sin datos personales reservados; los textos libres (del suceso, " +
           "sus comunicaciones, avisos, evidencias, daños, investigación, medidas, normalización, demandas y correcciones " +
-          "de documentos) y las huellas de los textos reservados salen como «[reservado]» " +
+          "de documentos), los valores del contenido de los documentos y las huellas de lo reservado salen como «[reservado]» " +
           "salvo con el rol `datos_reservados` (Ley 25.326). Queda auditada. " +
           "Corre de a una por proceso: si ya hay otra en curso responde 429.",
         tags: TAGS,
@@ -133,7 +133,8 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "archivo. Registra la autoridad y el motivo, y queda auditada. Solo la exporta un usuario `concesionario` " +
           "de la empresa del suceso (403 para operadores, subcontratistas y la CNRT, que lo pide por su vía; " +
           "contrato 7.6.4.2). " +
-          "Los textos libres que pueden llevar datos personales, y sus huellas, salen como «[reservado]». " +
+          "Los textos libres que pueden llevar datos personales, los valores del contenido de los documentos y sus " +
+          "huellas salen como «[reservado]». " +
           "`incluirReservados` los entrega completos y suma los datos personales reservados (Ley 25.326); exige el " +
           "rol `datos_reservados` (403 sin él); el fundamento de la validación de un envío sale igual como «[reservado]» si quien exporta no " +
           "lo validó ni ocupa un cargo del concesionario en esa línea y ese ramal (contrato 24.3.1). Corren hasta " +

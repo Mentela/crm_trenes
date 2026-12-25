@@ -3,6 +3,7 @@ import {
   COLUMNAS_RESERVADAS,
   HUELLAS_DE_TEXTOS_RESERVADOS,
   MARCA_DE_RESERVADO,
+  reservarContenidoDeDocumento,
   reservarTextosLibres,
   TEXTOS_LIBRES,
 } from "./exportacion.ts";
@@ -30,12 +31,14 @@ describe("textos libres en las exportaciones del módulo", () => {
     });
   });
 
-  it("REQ-SUC-016: las huellas de un texto reservado también se reservan: la de las comunicaciones, la de los avisos, la de la validación de su difusión y la del informe de investigación", () => {
+  it("REQ-SUC-016: las huellas de un texto reservado también se reservan: la de las comunicaciones, la de los avisos, la de la validación de su difusión, la del informe de investigación, la del contenido de los documentos y la de sus firmas", () => {
     expect(HUELLAS_DE_TEXTOS_RESERVADOS).toEqual({
       comunicaciones_del_suceso: ["huella"],
       avisos_del_suceso: ["huella"],
       validaciones_de_difusion: ["huella"],
       informes_de_investigacion: ["huella"],
+      versiones_de_documento: ["huella"],
+      firmas_de_documento: ["huella"],
     });
   });
 
@@ -126,6 +129,22 @@ describe("textos libres en las exportaciones del módulo", () => {
     expect(reservar('{"vagones": []}', "c.detalle")).toBe('{"vagones":[]}');
     expect(() => reservar("{}", "c.")).toThrow();
     expect(() => reservar("{}", "c[0]")).toThrow();
+  });
+
+  it("REQ-SUC-017: del contenido de un documento salen las claves y se reserva cada valor, también uno corto, vacío o que no es un texto; el nulo queda nulo", () => {
+    expect(
+      reservarContenidoDeDocumento({ conductor: "Juan Pérez", legajo: 1234, tren: "", guardas: ["Ana"], fecha: null }),
+    ).toEqual({
+      conductor: MARCA_DE_RESERVADO,
+      legajo: MARCA_DE_RESERVADO,
+      tren: MARCA_DE_RESERVADO,
+      guardas: MARCA_DE_RESERVADO,
+      fecha: null,
+    });
+    expect(reservarContenidoDeDocumento({})).toEqual({});
+    // La base solo guarda objetos; otra forma se reserva entera: nunca pasa.
+    expect(reservarContenidoDeDocumento(["Juan Pérez"])).toBe(MARCA_DE_RESERVADO);
+    expect(reservarContenidoDeDocumento("Juan Pérez")).toBe(MARCA_DE_RESERVADO);
   });
 
   it("REQ-SUC-016: una columna que el archivo no tiene no cambia nada", () => {

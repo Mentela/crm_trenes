@@ -15,10 +15,15 @@
 // de un texto de plantilla con un nombre adentro se recupera probando candidatos (el texto del hecho relevante sale del
 // suceso; falta adivinar el nombre). Así que la huella individual de cada texto reservado también sale como
 // «[reservado]»: la de las comunicaciones (de su texto), la de los avisos (del texto enviado, que no se guarda), la de
-// la validación de la difusión (del mismo texto que el aviso) y la del informe de investigación (de sus causas,
-// conclusiones y medidas). La integridad de lo exportado se verifica con la huella
+// la validación de la difusión (del mismo texto que el aviso), la del informe de investigación (de sus causas,
+// conclusiones y medidas) y la de cada versión de un documento, que repiten sus firmas (de su contenido: un legajo o un
+// nombre solo se adivina enseguida; T1-455). La integridad de lo exportado se verifica con la huella
 // de la tabla ya redactada en `manifiesto.json`. La huella de una evidencia es la de su archivo, no la de un texto, y
 // sigue saliendo: es la que permite verificar el archivo que entrega el expediente (REQ-SUC-016 y REQ-SUC-017).
+//
+// El contenido de los documentos no reservados sale aparte, en `contenidos_de_documentos.json`, y se reserva con la
+// misma regla (`reservarContenidoDeDocumento`, T1-455): los formularios /02 y /05 llevan los nombres y los legajos del
+// personal (PETG, 06-221 y 06-224) y la constancia de escribano, su nombre. Salen las claves; los valores, no.
 
 /** Lo que sale en lugar de un texto libre reservado. */
 export const MARCA_DE_RESERVADO = "[reservado]";
@@ -55,6 +60,9 @@ export const HUELLAS_DE_TEXTOS_RESERVADOS: Readonly<Record<string, readonly stri
   avisos_del_suceso: ["huella"],
   validaciones_de_difusion: ["huella"],
   informes_de_investigacion: ["huella"],
+  // La del contenido de los documentos no reservados y la de lo firmado, que es la misma (T1-455).
+  versiones_de_documento: ["huella"],
+  firmas_de_documento: ["huella"],
 };
 
 /** Todo lo que las exportaciones reservan de cada tabla: sus textos libres y sus huellas. */
@@ -64,6 +72,18 @@ export const COLUMNAS_RESERVADAS: Readonly<Record<string, readonly string[]>> = 
     [...(TEXTOS_LIBRES[tabla] ?? []), ...(HUELLAS_DE_TEXTOS_RESERVADOS[tabla] ?? [])],
   ]),
 );
+
+/**
+ * El contenido de una versión de documento con cada valor reservado (Ley 25.326, arts. 2, 4 y 10; T1-455). Quedan las
+ * claves, que son los campos del formulario, y los nulos. Un valor que no es un texto se reserva entero, y un contenido
+ * que no es un objeto, también: nunca pasa.
+ */
+export function reservarContenidoDeDocumento(contenido: unknown): unknown {
+  if (typeof contenido !== "object" || contenido === null || Array.isArray(contenido)) return MARCA_DE_RESERVADO;
+  return Object.fromEntries(
+    Object.entries(contenido).map(([clave, valor]) => [clave, valor === null ? null : MARCA_DE_RESERVADO]),
+  );
+}
 
 /** La columna de un campo reservado y, si es de un jsonb, los pasos de su ruta (`[]` es «cada elemento»). */
 export function partesDelCampo(campo: string): { columna: string; pasos: string[] } {
