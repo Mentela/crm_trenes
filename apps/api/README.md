@@ -12,6 +12,10 @@ Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba
 - **Marca de otro dueño:** la carga no los puede dar. Los da el dueño: `USAGE` del esquema `datos_de_prueba` y `SELECT` de la tabla, con los dos `grant` del SQL de abajo.
 - **`NODE_ENV=production` y `entorno` en `pruebas`:** no se dan permisos ni se cambia la marca; se usa otra base.
 
+**Si la base no contesta o la tabla está bloqueada, la API tampoco arranca, en ningún modo, y sale con 1.** La lectura tiene tope: 3 s la consulta en la base, y 5 s conectarse y cada consulta del lado de la API. Ese error no dice que la marca falte: no se crea ni se cambia. Se revisa que la base responda, que nadie tenga bloqueada la tabla y `DATABASE_URL`: si la conexión falló sin dar un código, suele ser la contraseña o el SSL.
+
+**El worker aplica las mismas reglas** ([apps/worker/src/marcaDeProduccion.ts](../worker/src/marcaDeProduccion.ts)). `crm_worker` lee la marca con los permisos de `crm_app`, por ser su miembro ([ADR 0018](../../docs/adr/0018-rol-de-base-del-worker-y-esquema-de-pg-boss.md)): no necesita un `grant` propio.
+
 Protege la auditoría que lee la CNRT de los accidentes ficticios de [apps/datos-de-prueba](../datos-de-prueba/README.md): ese comando no carga en una base marcada `produccion`, y la API de producción no abre una que esté marcada `pruebas`.
 
 **Cuándo se crea:** una sola vez, al crear la base de producción y sus roles, **antes de la primera migración**. Hasta ese momento, el comando de datos de prueba no la distingue de una base local. Si una base de producción ya está migrada y no tiene la marca, se crea con el mismo SQL antes de desplegar.
