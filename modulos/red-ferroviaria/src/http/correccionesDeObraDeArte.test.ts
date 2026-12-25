@@ -49,6 +49,7 @@ const OBRAS = listado("urquiza-oda.csv", [
   fila(11, "340,000"),
   fila(12, "350,000"),
   fila(13, "360,000"),
+  fila(14, "370,000", "Obra de arte", ""),
 ]);
 
 let e: Entorno;
@@ -370,10 +371,14 @@ describe("POST /red/correcciones/datos-de-obras-de-arte", () => {
   it("REQ-RED-004: reimportar no deshace la corrección ni duplica la obra, con lo viejo, lo nuevo o una mezcla", async () => {
     await corregir(350, { caso: "mal-cargado", km: 351, tipo: "puente-de-hormigon" });
     await corregir(350, { caso: "cambio", km: 352, vigenteDesde: "2026-05-01" });
+    // Otra que el anexo trae sin una clase reconocida.
+    await corregir(370, { caso: "mal-cargado", km: 371, tipo: "viaducto" });
     const total = await cuantas();
-    const mezclas = ["350,000", "351,000", "352,000"].flatMap((km) =>
-      ["Puente metálico", "Puente de hormigón"].map((tipo) => [km, tipo] as const),
-    );
+    const mezclar = (kms: string[], tipos: string[]) => kms.flatMap((km) => tipos.map((tipo) => [km, tipo] as const));
+    const mezclas = [
+      ...mezclar(["350,000", "351,000", "352,000"], ["Puente metálico", "Puente de hormigón"]),
+      ...mezclar(["370,000", "371,000"], ["Obra de arte", "Viaducto"]),
+    ];
     for (const listadoDeObras of [
       OBRAS,
       ...mezclas.map(([km, tipo], i) => listado(`urquiza-oda-${i}.csv`, [fila(101 + i, km, tipo)])),
