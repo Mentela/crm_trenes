@@ -53,17 +53,14 @@ import {
   esFechaCivil,
   type FechaCivil,
   fechaCivilEnArgentina,
-  validarCambio,
 } from "../dominio/vigencia.ts";
 import {
   bloquearCapasDelRamal,
   CORRECCION_DEL_INICIO,
   describirSegmento,
-  insertarCambio,
   leerSegmentos,
   loQueRegiaEn,
   registrarSegmentoDeCapa,
-  respaldosDeLaCopia,
   segmentoConcurrente,
   segmentosDeCapaALaFecha,
   versionesDelSegmento,
@@ -77,18 +74,18 @@ import {
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
 import { tramosALaFecha, tramosPorRamal } from "./redALaFecha.ts";
+import {
+  copiarVersion,
+  guardarParticion,
+  type RespaldoDeLaEscritura,
+  reemplazar,
+  type SegmentoPublico,
+  segmentoSinAutor,
+} from "./versionesDeSegmento.ts";
+
+export type { SegmentoPublico };
 
 type Trx = Transaction<TablasDeEscritura>;
-
-/** Un segmento como sale por HTTP: sin el autor del cambio, que es un dato personal y queda en la auditoría. */
-export type SegmentoPublico = Omit<SegmentoDeCapaDeLaRed, "cambio"> & {
-  cambio: Omit<SegmentoDeCapaDeLaRed["cambio"], "autor">;
-};
-
-export function segmentoSinAutor({ cambio, ...segmento }: SegmentoDeCapaDeLaRed): SegmentoPublico {
-  const { autor: _autor, ...publico } = cambio;
-  return { ...segmento, cambio: publico };
-}
 
 /** REQ-RED-003: las progresivas de un segmento caen en los tramos del ramal que rigen ese día (422 si no). */
 function exigirDentroDelRamal(
@@ -259,7 +256,7 @@ export const corregirSegmentoDeCapa = (
     },
   );
 
-type Respaldo = { accion: string; motivo: string; acto?: string; actoFecha?: FechaCivil; hoy: FechaCivil };
+type Respaldo = RespaldoDeLaEscritura & { accion: string };
 
 /**
  * Las versiones de un segmento, bloqueadas hasta el fin de la transacción. Rechaza (409) si la que se leyó ya no vale y
@@ -398,35 +395,6 @@ async function guardar(
   }
 }
 
-/**
- * Registra un cambio por cada día desde el que vale lo que se va a agregar, con su vigencia (REQ-RED-033), y marca con el
- * primero las versiones reemplazadas. Devuelve el cambio de cada día.
- */
-async function reemplazar(
-  trx: Trx,
-  actor: string,
-  pedido: Omit<Respaldo, "accion"> & {
-    recurso: string;
-    tipo: string;
-    exigirActo: boolean;
-    dias: readonly FechaCivil[];
-    reemplazadas: readonly string[];
-  },
-): Promise<Map<FechaCivil, string>> {
-  const { hoy, acto, actoFecha, motivo: fundamento, exigirActo, reemplazadas } = pedido;
-  const cambios = new Map<FechaCivil, string>();
-  for (const vigenteDesde of new Set(pedido.dias)) {
-    const cambio = validarCambio({ vigenteDesde, acto, actoFecha, fundamento }, { autor: actor, hoy, exigirActo });
-    cambios.set(vigenteDesde, await insertarCambio(trx, pedido.recurso, pedido.tipo, cambio));
-  }
-  if (reemplazadas.length > 0) {
-    await sql`
-      update red_ferroviaria.segmentos_de_capa set reemplazada_por = ${[...cambios.values()][0]}::bigint
-       where id in (${sql.join(reemplazadas.map((id) => sql`${id}::bigint`))})`.execute(trx);
-  }
-  return cambios;
-}
-
 export type EntradaDeInicioDeImportacion = {
   importacionId: string;
   /** El día que quedó mal: se corrigen los segmentos de la importación que hoy empiezan ahí, y no los demás. */
@@ -534,41 +502,6 @@ async function ubicarImportacionDeCapas(trx: Trx, id: string) {
   return rows[0];
 }
 
-/**
- * Agrega una versión copiada de otra: conserva la fila del anexo y, si no se corrigió, también su cambio. Si se corrigió,
- * los datos que no se tocaron conservan el acto o el fundamento que los respaldaba. Queda en el mismo segmento, salvo que
- * se diga otro: `null` empieza uno nuevo. Devuelve su id.
- */
-async function copiarVersion(
-  trx: Trx,
-  n: VersionNueva,
-  cambioDelDia: string | undefined,
-  segmentoId?: string | null,
-): Promise<string> {
-  const cambioId = n.corregida ? (cambioDelDia as string) : null;
-  const { campos, vigenteDesde } = n;
-  const respaldos =
-    cambioId === null ? sql`respaldos` : respaldosDeLaCopia(n.versionId, { campos, cambioId, vigenteDesde });
-  const copia = sql<{ id: string }>`
-    insert into red_ferroviaria.segmentos_de_capa (segmento_id, linea, ramal, capa, via, km_desde, km_hasta, valor,
-           fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta,
-           respaldos)
-    select ${segmentoId === undefined ? sql`segmento_id` : sql`${segmentoId}::bigint`}, linea, ramal, capa, ${n.via}, ${normalizarKm(n.kmDesde).toFixed(3)}::numeric,
-           ${normalizarKm(n.kmHasta).toFixed(3)}::numeric, ${JSON.stringify(n.valor)}::jsonb, fila_del_anexo_iii_id,
-           fila_de_activos_lineales_id, coalesce(${cambioId}::bigint, cambio_id), ${n.vigenteDesde}::date,
-           ${n.vigenteHasta}::date, ${respaldos}
-      from red_ferroviaria.segmentos_de_capa where id = ${n.versionId}::bigint
-    returning id::text as id`;
-  try {
-    const { rows } = await copia.execute(trx);
-    return (rows[0] as { id: string }).id;
-  } catch (error) {
-    // La base cuida lo mismo comparando con la versión que se reemplaza.
-    if ((error as { constraint?: unknown }).constraint !== "clase_exigida_sin_acto") throw error;
-    throw cambioInvalido([{ campo: "acto", mensaje: "La clase exigida no cambia sin un acto de la AC" }]);
-  }
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Partir
 
@@ -578,9 +511,6 @@ export type EntradaDeParticion = { versionId: string; km: number | string; motiv
 export type SegmentoPartido = DatosSegmentoDeCapaPartido & {
   partes: { segmentoId: string; versiones: SegmentoPublico[] }[];
 };
-
-/** El tipo de cambio que mira la base: solo con él dos partes cubren a la vez una versión reemplazada (migración 0023). */
-const PARTICION_DE_SEGMENTO = "particion-de-segmento";
 
 /**
  * Parte un segmento de clase de vía en un km, para que cada parte tenga después su clase recibida (T1-468; REQ-RED-009).
@@ -607,8 +537,8 @@ export const partirSegmentoDeClase = (
       exigirCapaDeClase(donde);
       const { linea, ramal, segmentoId } = donde;
       const versiones = await bloquearVersiones(trx, donde, entrada.versionId);
-      const { reemplazadas, primera, segunda } = decidirParticion(versiones, { versionId: entrada.versionId, km });
-      for (const { vigenteDesde: fecha } of primera) {
+      const plan = decidirParticion(versiones, { versionId: entrada.versionId, km });
+      for (const { vigenteDesde: fecha } of plan.primera) {
         // REQ-RED-003: el corte pasa a ser una progresiva de las dos partes.
         if (kmFueraDelRamal(await tramosALaFecha(trx, { fecha, ramal }), { kmDesde: km, kmHasta: km }) === undefined) {
           continue;
@@ -617,25 +547,11 @@ export const partirSegmentoDeClase = (
         throw segmentoInvalido([{ campo: "km", mensaje }]);
       }
 
-      const cambios = await reemplazar(trx, actor, {
-        motivo,
-        hoy: fechaCivilEnArgentina(reloj.ahora()),
-        recurso: `segmento/${segmentoId}`,
-        tipo: PARTICION_DE_SEGMENTO,
-        exigirActo: false,
-        dias: primera.map((v) => v.vigenteDesde),
-        reemplazadas,
-      });
-      for (const v of primera) await copiarVersion(trx, v, cambios.get(v.vigenteDesde));
-      let segmentoNuevoId: string | null = null;
-      for (const v of segunda) {
-        const id = await copiarVersion(trx, v, cambios.get(v.vigenteDesde), segmentoNuevoId);
-        segmentoNuevoId ??= id;
-      }
-
+      const hoy = fechaCivilEnArgentina(reloj.ahora());
+      const segmentoNuevoId = await guardarParticion(trx, actor, segmentoId, plan, { motivo, hoy });
       const datos: DatosSegmentoDeCapaPartido = {
         segmentoId,
-        segmentoNuevoId: segmentoNuevoId as string,
+        segmentoNuevoId,
         linea,
         ramal,
         capa: "clase",

@@ -38,6 +38,15 @@ export function decidirParticion(
     throw segmentoInvalido([{ campo: "km", mensaje }]);
   }
 
+  return partirVersiones(versiones, km);
+}
+
+/**
+ * Parte en un km todas las versiones de un segmento, sin mirar cuál se leyó. Alguna tiene que tener el km adentro: lo que
+ * queda de ese lado sigue en el mismo segmento.
+ */
+export function partirVersiones(versiones: readonly VersionDeSegmento[], km: number): ParticionDeSegmento {
+  const corte = enMetros(km);
   const plan: ParticionDeSegmento = { reemplazadas: [], primera: [], segunda: [] };
   for (const v of versiones) {
     const [desde, hasta] = extremosEnMetros(v);
