@@ -219,7 +219,7 @@ async function ocupar(cliente: Cliente, { referencia }: Contexto, linea: Linea, 
 const QUIEN_CIERRA = "lector-datos-reservados";
 const INFORMES = "/bienes/informes-conjuntos";
 const INICIALES = "/bienes/inventarios-iniciales";
-type Inicial = { id: string; congeladoPor: string; huella: string };
+type Inicial = { id: string; congeladoPor: string; referenciaDelActa: string; huella: string };
 type InicialCompleto = Inicial & { acta: { cargadaPor: string } | null; comunicaciones: unknown[] };
 
 /** Lo que el informe y el inventario inicial se llevarían y no es de esta carga. */
@@ -274,17 +274,20 @@ export async function congelar(cliente: Cliente, { referencia }: Contexto, pendi
 
   // Después del relevamiento y antes de los reclamos: rige la línea de base de los 2 años (contrato 9.6.7).
   const fechaDelActa = diaDeHace(referencia, 25);
+  const referenciaDelActa = texto("acta inventada");
+  // Una persona puede congelar con el mismo usuario que la carga: si el acta no es la inventada, es de ella.
+  const deUnaPersona = existente && existente.referenciaDelActa !== referenciaDelActa;
   const { id, congeladoPor, huella } =
     existente ??
     (await cliente.hacer<Inicial>("concesionario", INICIALES, {
       linea: "belgrano",
       fechaDelActa,
-      referenciaDelActa: texto("acta inventada"),
+      referenciaDelActa,
     }));
   const url = `${INICIALES}/${id}`;
   const { acta, comunicaciones } = await cliente.leer<InicialCompleto>("concesionario", url);
   if (comunicaciones.length) return;
-  if (!deEstaCarga(congeladoPor) || (acta && !deEstaCarga(acta.cargadaPor))) {
+  if (deUnaPersona || !deEstaCarga(congeladoPor) || (acta && !deEstaCarga(acta.cargadaPor))) {
     pendientes.push("Bienes, acta del inventario inicial: el inventario o su acta los cargó una persona");
     return;
   }

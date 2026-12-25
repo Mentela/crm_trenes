@@ -16,7 +16,7 @@ import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cargarBienes } from "./bienes.ts";
-import { type CargaDeModulo, diaDeHace, leerContexto, pdf } from "./contexto.ts";
+import { type CargaDeModulo, type Contexto, diaDeHace, leerContexto, pdf } from "./contexto.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
 import { cargarRed } from "./red.ts";
 import { crearCliente } from "./sucesos.ts";
@@ -31,6 +31,8 @@ let base: BaseDePrueba;
 let s3: S3DePrueba;
 let almacen: Almacen;
 let aplicacion: Aplicacion;
+let cliente: ReturnType<typeof crearCliente>;
+let contexto: Contexto;
 let bienes: CargaDeModulo;
 const escrituras: Pedido[] = [];
 
@@ -88,7 +90,7 @@ beforeAll(async () => {
     tamanoMaximoDeArchivo: configuracion.tamanoMaximo,
     concesion: { empresa: EMPRESA, tomaDePosesion: TOMA_DE_POSESION, finDeConcesion: "2077-02-28" },
   });
-  const cliente = crearCliente((pedido) => {
+  cliente = crearCliente((pedido) => {
     if (pedido.metodo !== "GET") escrituras.push(pedido);
     return aplicacion.pedir(pedido);
   });
@@ -96,7 +98,7 @@ beforeAll(async () => {
   await cargarRed(cliente, REFERENCIA);
   await confirmarEnLaRed(ACTA);
   await cargarRed(cliente, REFERENCIA);
-  const contexto = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
+  contexto = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
   bienes = await cargarBienes(cliente, contexto);
 });
 
@@ -157,5 +159,13 @@ describe("con el acta de la red de Belgrano confirmada por una persona", () => {
     const { estado, cuerpo } = await congelar(ACTA);
     expect(estado, JSON.stringify(cuerpo)).toBe(201);
     expect((await rastros()).inventarios).toBe(1);
+  });
+
+  // La persona congela con el mismo usuario que usa la carga: el autor solo no alcanza para saber de quién es.
+  it("repetir la carga no le sube un acta inventada a lo que congeló la persona, ni lo comunica", async () => {
+    escrituras.length = 0;
+    const { pendientes } = await cargarBienes(cliente, contexto);
+    expect(pendientes).toEqual([expect.stringContaining("el inventario o su acta los cargó una persona")]);
+    expect(escrituras.filter((p) => p.url.startsWith(INICIALES))).toEqual([]);
   });
 });
