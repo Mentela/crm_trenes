@@ -689,18 +689,20 @@ select r.secuencia, r.registrado_en, r.actor,
     h.huellas,
     (select jsonb_object_agg(a ->> 'archivo', a ->> 'huella') from jsonb_array_elements(r.despues -> 'archivos') a),
     jsonb_build_object('datos', r.despues ->> 'huellaDatos')) as huellas,
-  encode(sha256(convert_to(
-    E'crm-compromiso-de-huellas-v1\n' || h.sal || E'\n' || (
-      select string_agg(nombre || '=' || valor || E'\n', '' order by nombre collate "C")
-      from jsonb_each_text(h.huellas) as e (nombre, valor)),
-    'UTF8')), 'hex') = r.despues -> 'huellasGuardadas' ->> 'compromiso' as coincide
+  case when r.despues ? 'huellasGuardadas' then coalesce(
+    encode(sha256(convert_to(
+      E'crm-compromiso-de-huellas-v1\n' || h.sal || E'\n' || (
+        select string_agg(nombre || '=' || valor || E'\n', '' order by nombre collate "C")
+        from jsonb_each_text(h.huellas) as e (nombre, valor)),
+      'UTF8')), 'hex') = r.despues -> 'huellasGuardadas' ->> 'compromiso',
+    false) end as coincide
 from auditoria.registro r
 left join sucesos.huellas_de_la_auditoria h on h.id = r.despues -> 'huellasGuardadas' ->> 'id'
 where r.recurso = 'sucesos.suceso/suc_…' and r.accion in ('exportar', 'emitir')
 order by r.secuencia;
 ```
 
-`coincide` nulo es un registro sin compromiso: una entrega sin los reservados o una anterior a T1-501. Los registros anteriores llevan las huellas en claro, no se tocan porque la auditoría es inalterable, y la consulta los lee igual. Ningún código del módulo lee esas huellas de la auditoría.
+`coincide` falso es un problema: el registro tiene un compromiso, y su fila falta o no es la que se comprometió. Nulo es solo un registro sin compromiso: una entrega sin los reservados, el documento de un parte diario o un registro anterior a T1-501. Los registros anteriores llevan las huellas en claro, no se tocan porque la auditoría es inalterable, y la consulta los lee igual. Ningún código del módulo lee esas huellas de la auditoría.
 
 La tabla entera es `reservado`: la exportación final sin los reservados no la lleva y la lista en `excluidos.tablas`; con ellos sale completa. Las dos exportaciones del módulo no sacan ninguna de sus filas, ni con los reservados: lo que se le entregó a una autoridad no es del expediente. Es inalterable, como `textos_de_la_auditoria`; `crm_app` solo agrega y lee. La fila va en la misma transacción que la auditoría y antes que ella (`guardarHuellas` de `src/aplicacion/huellasDeLaAuditoria.ts`), y se conserva lo mismo que los demás registros del módulo (`conservarHasta`).
 

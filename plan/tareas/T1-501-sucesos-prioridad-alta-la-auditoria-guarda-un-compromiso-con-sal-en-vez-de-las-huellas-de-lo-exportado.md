@@ -3,7 +3,7 @@ id: T1-501
 titulo: Sucesos: prioridad alta: la auditoría guarda un compromiso con sal en vez de las huellas de lo exportado
 etapa: 1
 modulo: modulos/sucesos
-estado: bloqueada
+estado: hecha
 depende: [T1-471]
 requisitos: [REQ-PLA-003, REQ-SUC-014]
 requiere_humano: true
@@ -31,18 +31,19 @@ La auditoría guarda la huella de cada exportación hecha con los datos reservad
 - T1-498 hace lo mismo en ambiente. Conviene hacer esta primero.
 - Pedida por la sesión de revisión en la PR #514, 2026-12-25.
 
-### Por qué está bloqueada
+### Por qué la integra una persona
 
-El código está completo y en la PR, pero `pnpm verificar` no queda en verde: fallan dos tests de `apps/worker/src/exportacion/textosDeSucesos.test.ts` que exigen lo que esta tarea quita, y la indicación era no tocar `apps/`. No los cambié.
+La PR sale de su módulo por dos archivos de `apps/worker/src/exportacion`, con el acuerdo de la sesión de revisión: sin ellos CI no puede quedar en verde, porque dos tests exigían en la auditoría las huellas que esta tarea quita. Por eso la integra una persona. Ningún otro archivo de `apps/` cambió.
 
-| Test (`REQ-PLA-011: …`) | Exige hoy | Tendría que exigir |
+- `exportacionCompleta.ts`: solo comentarios. El encabezado decía que esas huellas seguían en claro «hasta T1-501», y el de `RESERVADOS_POR_ESQUEMA`, que la de los datos emitidos «sigue en la auditoría».
+- `textosDeSucesos.test.ts`: los dos tests, `REQ-PLA-011: …`.
+
+| Test | Exigía | Exige ahora |
 | --- | --- | --- |
-| «los datos con que se emitió un informe…» | Que la huella de los datos de los dos documentos emitidos esté en la auditoría exportada sin los reservados | Que esté la del parte diario, que no lleva textos, y que la del registro semestral no esté en ningún archivo |
-| «la auditoría sigue llevando la huella de cada archivo de una exportación de sucesos hecha con los reservados» | Que la huella de `versiones_de_documento.csv` esté en la auditoría | Que esté el compromiso, que se compruebe con la sal de la tabla exportada con los reservados, y que ni la sal ni la huella salgan sin ellos |
+| «los datos con que se emitió un informe…» | Que la huella de los datos de los dos documentos emitidos estuviera en la auditoría exportada sin los reservados | Siguen siendo dos, cada uno reconocido por su tipo. La del parte diario está solo en la auditoría. La del registro semestral no está en ningún archivo, y su compromiso está en la auditoría y se comprueba con la sal, que tampoco sale |
+| «la auditoría sigue llevando la huella de cada archivo…», ahora «de una exportación de sucesos hecha con los reservados, la auditoría lleva un compromiso…» | Que la huella de `versiones_de_documento.csv` estuviera en la auditoría | Que el compromiso se compruebe con la sal exportada con los reservados y falle si cambia una huella; que la huella calculada desde el archivo sea la que se comprometió; y que ni la sal ni la huella estén en ningún archivo sin los reservados |
 
-El cambio propuesto está completo en la descripción de la PR. Lo probé en una copia temporal del archivo, ya borrada: sus 59 tests pasan. **Hace falta** que la sesión principal autorice aplicarlo en esta PR; aparte no sirve, porque cualquiera de las dos partes sola deja CI en rojo. Con eso, la tarea pasa a `hecha`.
-
-En el mismo lugar, el comentario de `RESERVADOS_POR_ESQUEMA` en `apps/worker/src/exportacion/exportacionCompleta.ts` dice que la huella de los datos emitidos «sigue en la auditoría»: vale para el parte y el estado de situación, y ya no para el registro semestral.
+Los dos calculan el compromiso con el formato de `SPEC.md`, sin usar la función del módulo. Se vieron en rojo rompiendo el código: los dos con un compromiso hecho con otra sal, con la sal en la auditoría y sin la marca `reservado` en la tabla; el primero, con la huella del registro semestral en claro y con la del parte en la tabla; el segundo, con las huellas de las tablas en claro y con huellas guardadas que no son las del archivo.
 
 ### Plan y qué se hizo
 
@@ -50,7 +51,7 @@ En el mismo lugar, el comentario de `RESERVADOS_POR_ESQUEMA` en `apps/worker/src
 - Migración `0036-huellas-de-la-auditoria.sql`: la tabla, marcada entera `reservado`, inalterable, con `select` e `insert` para `crm_app`. El `select` hace falta porque la exportación del expediente con los reservados recorre todas las tablas del esquema; de esta no saca filas.
 - `src/aplicacion/huellasDeLaAuditoria.ts`: genera la sal, guarda la fila y devuelve lo que va en la auditoría (`despues.huellasGuardadas`: `id` y `compromiso`), todo en la transacción que audita.
 - «Exportación con los reservados» son dos casos: el expediente con `incluirReservados`, y la exportación general de quien tiene el rol `datos_reservados`, que sale con los textos completos aunque su manifiesto diga `incluyeReservados: false`.
-- `SPEC.md`, «Huellas que la auditoría compromete con sal»: qué va a cada lado, el formato y la consulta SQL que comprueba el compromiso. Un test corre esa consulta tal como está escrita.
+- `SPEC.md`, «Huellas que la auditoría compromete con sal»: qué va a cada lado, el formato y la consulta SQL que comprueba el compromiso. Un test corre esa consulta tal como está escrita. Si el registro tiene un compromiso y su fila falta o no es la que se comprometió, `coincide` es falso; nulo queda solo para los registros sin compromiso.
 - OpenAPI no cambia: ninguna respuesta ni descripción habla de las huellas auditadas.
 
 ### Qué se hizo con cada huella que entra a la auditoría o a un evento
@@ -77,15 +78,25 @@ En el mismo lugar, el comentario de `RESERVADOS_POR_ESQUEMA` en `apps/worker/src
 
 ### Verificación
 
-- Los tests por ruta se vieron en rojo antes del código: 7 de los 11 que había entonces en `src/http/huellasDeLaAuditoria.test.ts`. Los otros 4 fijan lo que no tenía que cambiar. No cambió ningún assert existente.
-- `modulos/sucesos` completo: 2043 tests en verde. `apps/api`: 236 en verde. `apps/worker` y `apps/datos-de-prueba`: 1192 en verde y los 2 de arriba en rojo. Lint, tipos, límites y trazabilidad, en verde. La corrida completa de tests queda para CI.
-- La revisión con agentes en contexto limpio no se pudo hacer, porque esta sesión no tiene cómo lanzarlos: la hice yo sobre el diff, y hace falta una independiente.
+- Los tests por ruta se vieron en rojo antes del código: 7 de los 11 que había entonces en `src/http/huellasDeLaAuditoria.test.ts`. Los otros 4 fijan lo que no tenía que cambiar. En el módulo no cambió ningún assert existente.
+- Con `origin/desarrollo` traída, y con `--maxWorkers=2`: `modulos/sucesos` completo, 2043 tests en verde; `apps/worker/src/exportacion`, 171 en verde. Lint, tipos, límites y trazabilidad, en verde.
+- La corrida completa de `pnpm verificar` no se terminó: el equipo es compartido y estaba cargado. Hasta donde llegó, fallaron 3 tests de `apps/datos-de-prueba/src/cargarConRed.test.ts` por el tope de 60 s; corridos solos, pasan. La completa, con la cobertura, queda para CI.
+- `git merge-tree` no da conflictos con las ramas de T1-451, T1-404 ni T1-400.
+
+### Revisión
+
+La primera la hizo el mismo agente sobre el diff, porque la sesión no podía lanzar subagentes. Después lo leyeron dos revisores en contexto limpio, sobre `6ecce3f`. Encontraron cuatro cosas, ya corregidas:
+
+- Los dos tests de `apps/worker` que exigían las huellas en claro, y los comentarios de `exportacionCompleta.ts` que habían quedado falsos.
+- «Si está mal» nombraba una sola función para sacar la huella del PDF del registro semestral. También la escribe `registrarEnvioALaCnrt`, y está en dos eventos y en tres tablas.
+- La consulta de `SPEC.md` daba nulo, que es lo normal en un registro sin compromiso, cuando faltaba la fila de uno que sí lo tiene. Ahora da falso, con su caso en el test, visto en rojo antes.
+- La tarea seguía `bloqueada`.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** cuando se exportan sucesos con los datos reservados, o se emite el registro semestral para la CNRT, la auditoría ya no muestra las huellas de lo que salió. Guarda un código armado con esas huellas y un número al azar, y el id de una fila de una tabla reservada nueva, donde están las huellas y ese número. Con la fila se comprueba que las huellas son las de ese momento. La huella del PDF del registro sigue a la vista, y las exportaciones sin los reservados se auditan como antes. Las filas de auditoría anteriores no se tocaron y siguen con las huellas en claro.
+- **Qué cambió:** cuando se exportan sucesos con los datos reservados, o se emite el registro semestral para la CNRT, la auditoría ya no muestra las huellas de lo que salió. Guarda un código armado con esas huellas y un número al azar, y el id de una fila de una tabla reservada nueva, donde están las huellas y ese número. Con la fila se comprueba que las huellas son las de ese momento. La huella del PDF del registro sigue a la vista, y las exportaciones sin los reservados se auditan como antes. Las filas de auditoría anteriores no se tocaron y siguen con las huellas en claro. Cambiaron asserts en dos tests de `apps/worker/src/exportacion/textosDeSucesos.test.ts`. El de los datos de un informe emitido exigía que la auditoría exportada sin los reservados llevara la huella de los datos de los dos documentos; ahora exige la del parte diario, y del registro semestral exige que la huella no salga en ningún archivo y que el código de la auditoría se compruebe. El de las exportaciones de sucesos con los reservados exigía en la auditoría la huella de un archivo; ahora exige que el código se compruebe con el número al azar, que falle si cambia una huella, y que ni la huella ni ese número salgan sin los reservados. La PR sale de su módulo por ese archivo y por comentarios de otro de la misma carpeta, y por eso la integra una persona.
 - **Por qué es sensible:** es la prueba de qué se le entregó a la autoridad (contrato 7.6.4.2). La auditoría sale entera en la exportación final de la concesión, y con la huella a la vista quien la reciba sin los reservados puede probar un nombre y ver si da la misma (Ley 25.326).
 - **Qué mirar:** la huella del PDF del registro semestral queda a la vista porque prueba qué se mandó a la CNRT. Quien tenga la plantilla y el resto del documento podría probar con ella un texto del registro, aunque los que nombran a una persona cargada en el suceso ya salen tapados. ¿Se acepta ese resto, o esa huella también tiene que ir a la tabla reservada?
-- **Si está mal:** pasar la huella del PDF a la tabla se hace en `emitirDocumentoALaCnrt`, de `modulos/sucesos/src/aplicacion/documentosALaCnrt.ts`, sin migración, y alcanza solo a los registros que se emitan después: la auditoría no se puede corregir. Esa huella también va en los eventos de emisión y de envío y en la tabla de documentos, que habría que cambiar aparte. Si se pierde una fila de la tabla nueva, ya no se puede probar con la auditoría qué se entregó esa vez; la base rechaza borrarla o cambiarla, y la aplicación solo puede agregar y leer.
+- **Si está mal:** sacar de la vista la huella del PDF del registro semestral toca dos funciones de `modulos/sucesos/src/aplicacion/documentosALaCnrt.ts`: `emitirDocumentoALaCnrt` y `registrarEnvioALaCnrt`. Las dos la escriben en la auditoría y cada una en su evento, `sucesos.documento-para-la-cnrt-emitido` y `sucesos.documento-enviado-a-la-cnrt`. Además está en tres tablas, que la exportación final saca aunque no lleve los reservados: `sucesos.documentos_a_la_cnrt`, `sucesos.envios_a_la_cnrt` e `informes.emitidos`. Hay que cambiar todo eso: con una sola que quede, la huella se sigue viendo. Alcanza solo a lo que se emita y se envíe después: la auditoría no se puede corregir. Si se pierde una fila de la tabla nueva, ya no se puede probar con la auditoría qué se entregó esa vez, y la consulta que lo comprueba lo marca; la base rechaza borrarla o cambiarla, y la aplicación solo puede agregar y leer.

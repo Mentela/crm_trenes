@@ -364,4 +364,16 @@ it("REQ-PLA-003: la consulta de SPEC.md comprueba en la base cada registro con c
     { huellas: conReservados, coincide: true },
     { huellas: sinReservados, coincide: null },
   ]);
+
+  // Con compromiso, nulo no vale: si la fila falta, o no es la que se comprometió, la consulta tiene que decirlo.
+  await expediente(A_RESERVADOS, true);
+  const { huellasGuardadas } = await auditado(`sucesos.suceso/${suceso}`);
+  const alterados = { ...comun, recurso: "sucesos.suceso/alterados", accion: "exportar" };
+  await enTransaccion(entorno.db, async (trx) => {
+    for (const cambio of [{ id: "hau_no-existe" }, { compromiso: huella }, {}]) {
+      const despues = { archivos: [{ archivo: "sucesos.csv" }], huellasGuardadas: { ...huellasGuardadas, ...cambio } };
+      await auditar<TablasDeSucesos>(trx, { ...alterados, despues });
+    }
+  });
+  expect((await leer(alterados.recurso)).map((r) => r.coincide)).toEqual([false, false, true]);
 });
