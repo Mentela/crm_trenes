@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearApp } from "./app.ts";
 import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
+import { baseMigrada, congelarBienesEntreDos, identidadDePrueba } from "./pruebas.test-utils.ts";
 
 const EMPRESA = "concesionaria";
 const OTRA_EMPRESA = "otra-concesionaria";
@@ -38,6 +38,7 @@ const ANA = usuario("u-ana");
 const BETO = usuario("u-beto");
 const CARLA = usuario("u-carla");
 const DE_LA_OTRA = usuario("u-otra", OTRA_EMPRESA);
+const SEGUNDA_DE_LA_OTRA = usuario("u-otra-2", OTRA_EMPRESA);
 
 const LINEAS = [
   { linea: "belgrano", ramal: "c3", listado: "C3" },
@@ -126,8 +127,17 @@ async function acta(actaId: string) {
   return respuesta.json();
 }
 
-/** Congela el inventario inicial de bienes de la línea por sus rutas, con un bien relevado y el informe cerrado. */
-async function congelarBienes(linea: string, delActa: object = {}, quien: Usuario = ANA, en = app): Promise<string> {
+/**
+ * Congela el inventario inicial de bienes de la línea por sus rutas, con un bien relevado y el informe cerrado: la
+ * primera persona carga todo y pide congelar, y la segunda lo confirma.
+ */
+async function congelarBienes(
+  linea: string,
+  delActa: object = {},
+  quienes: readonly [Usuario, Usuario] = [ANA, BETO],
+  en = app,
+): Promise<string> {
+  const [quien] = quienes;
   const { ramal } = LINEAS.find((l) => l.linea === linea) as (typeof LINEAS)[number];
   const bien = await crear(
     quien,
@@ -149,8 +159,11 @@ async function congelarBienes(linea: string, delActa: object = {}, quien: Usuari
     en,
   );
   await crear(quien, "/bienes/informes-conjuntos", { linea, motivo: "Cierre del informe inicial" }, en);
-  const { archivo: _, ...datos } = actaDe(linea, delActa);
-  return (await crear(quien, INVENTARIOS_DE_BIENES, datos, en)).id;
+  return congelarBienesEntreDos(
+    (persona, url, cuerpo) => pedir(persona, "POST", url, cuerpo, en),
+    actaDe(linea, delActa),
+    quienes,
+  );
 }
 
 /** Lo que quedó congelado de la red de una línea, y cuántas veces se auditó y se publicó. */
@@ -381,7 +394,7 @@ describe("el Acta de TdP de la red contra el inventario inicial de bienes, con l
     const { inventarios: deBelgrano } = await congelado("belgrano");
     expect(deBelgrano).toHaveLength(1);
     const ajena = { fechaDelActa: "2026-06-10", referenciaDelActa: "Acta de otra concesión" };
-    await congelarBienes("urquiza", ajena, DE_LA_OTRA, deLaOtraEmpresa);
+    await congelarBienes("urquiza", ajena, [DE_LA_OTRA, SEGUNDA_DE_LA_OTRA], deLaOtraEmpresa);
 
     const { actaId } = await crear(ANA, ACTAS, actaDe("urquiza"));
     expect((await acta(actaId)).seCongela.actaDeBienes).toBe("sin-congelar");

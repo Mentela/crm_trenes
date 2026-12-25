@@ -17,7 +17,7 @@ import { crearApp, type OpcionesApp } from "./app.ts";
 import { componerModulos } from "./composicion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { LIMITE_DE_SUBIDAS_DE_LAS_ACTAS, RUTAS_QUE_SUBEN_UN_ACTA } from "./limiteDeSubidasDeLasActas.ts";
-import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
+import { baseMigrada, congelarBienesEntreDos, identidadDePrueba } from "./pruebas.test-utils.ts";
 
 const EMPRESA = "concesionaria";
 const ACTAS = "/red/actas-de-tdp";
@@ -211,7 +211,11 @@ beforeAll(async () => {
       responsable: "Inspección de la CNRT",
     });
     await crear(app, ANA, "/bienes/informes-conjuntos", { linea, motivo: "Cierre del informe inicial" });
-    inventarios[linea] = (await crear(app, ANA, INVENTARIOS_DE_BIENES, datosDelActa(linea))).id;
+    inventarios[linea] = await congelarBienesEntreDos(
+      (quien, url, cuerpo) => publicar(app, quien, url, cuerpo),
+      datosDelActa(linea),
+      [ANA, BETO],
+    );
   }
 }, 120_000);
 

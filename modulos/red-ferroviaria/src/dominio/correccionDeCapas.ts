@@ -162,6 +162,8 @@ function validarPedido(
   return datos;
 }
 
+const SIN_BAJA = "9999-12-31";
+
 type Extension = Pick<VersionDeSegmento, "via" | "kmDesde" | "kmHasta">;
 
 /** Los km y la vía de `a` están todos en `b`; dar vuelta el desde y el hasta no cambia qué km son. */
@@ -185,18 +187,70 @@ const ACTO_POR_SUBIR =
   "acto que autoriza subir la velocidad o la carga por eje (anexo IV 5.2); si el valor menor fue un error de carga, va el " +
   "acto que respalda el correcto";
 
-/** Lo que dijo una versión de un segmento y desde qué día. */
-export type LoQueDijo = Extension & { valor: Valor; desde: FechaCivil };
+const ACTO_POR_LLEVAR_LA_SUBA =
+  "El segmento trae una suba de la velocidad o de la carga por eje: llevarlo a más km o a otra vía necesita el acto que " +
+  "la autoriza también ahí (anexo IV 5.2)";
+
+/** Lo que dijo una versión de un segmento, también si después se reemplazó, y los días en que dijo regir. */
+export type LoQueDijo = Extension & {
+  valor: Valor;
+  desde: FechaCivil;
+  hasta: FechaCivil | null;
+  /** Dejó de valer porque el inicio se corrió para adelante. */
+  descartada: boolean;
+  /** Lo dijo otro segmento de la misma capa y el mismo ramal. */
+  ajeno?: boolean;
+};
+
+/** Comparten km, más que un extremo, y alguna vía. */
+function seTocan(a: Extension, b: Extension): boolean {
+  const [desdeA, hastaA] = extremosEnMetros(a);
+  const [desdeB, hastaB] = extremosEnMetros(b);
+  return seCruzanLasVias(a.via, b.via) && Math.max(desdeA, desdeB) < Math.min(hastaA, hastaB);
+}
+
+/**
+ * Lo que un segmento decía y se subió después, de un día a otro o corrigiendo lo mal cargado. `dicho` va en el orden en
+ * que se cargó: lo que se cargó más tarde, es más y rige algún día desde que regía lo menor, lo subió. Bajar no deja nada
+ * acá, porque lo menor es lo último que se cargó para esos días. Lo que decía otro segmento cuenta igual en los km y la vía
+ * que este ocupó diciendo más: si no, la suba se repartía entre los dos.
+ */
+const loQueSeSubio = (dicho: readonly LoQueDijo[]) =>
+  dicho.filter((h, i) =>
+    dicho
+      .slice(i + 1)
+      .some((g) => !g.ajeno && diceMas(g, h) && h.desde < (g.hasta ?? SIN_BAJA) && (!h.ajeno || seTocan(g, h))),
+  );
+
+/**
+ * Anexo IV 5.2: el acto que autorizó una suba nombra los km y la vía de ese día. La corrección lleva a más km, o a otra
+ * vía, un valor mayor que otro que se subió con el segmento, aunque en esos km nunca haya habido nada (T1-475).
+ */
+function llevaUnaSuba(
+  antes: readonly VersionDeSegmento[],
+  piezas: readonly VersionDeSegmento[],
+  dicho: readonly LoQueDijo[],
+): boolean {
+  const subido = loQueSeSubio(dicho);
+  return piezas.some((p, i) => {
+    const era = antes[i] as VersionDeSegmento;
+    if (cabeEn(p, era) && p.via === era.via) return false;
+    // La víspera el segmento ya decía eso o más en todos esos km: no los lleva a ningún lado.
+    const vispera = antes[i - 1];
+    if (vispera && cabeEn(p, vispera) && !diceMas(p, vispera)) return false;
+    return [...piezas.slice(0, i), ...subido].some((h) => diceMas(p, h));
+  });
+}
 
 /**
  * Por qué una corrección necesita el acto, además del motivo. `antes` y `piezas` son las mismas versiones, sin corregir y
- * corregidas; `desdes`, la primera que tocó cada dato, y `descartadas`, las que dejaron de valer al correr el inicio.
+ * corregidas; `desdes`, la primera que tocó cada dato, y `dicho`, todo lo que se dijo alguna vez en la capa y el ramal.
  */
 function actoNecesario(
   antes: readonly VersionDeSegmento[],
   piezas: readonly VersionDeSegmento[],
   desdes: readonly number[],
-  descartadas: readonly LoQueDijo[],
+  dicho: readonly LoQueDijo[],
 ): string | null {
   // Contrato 9.6.7 y técnico anexo III: la exigida solo la cambia un acto de la AC, también si estaba mal cargada. Los km
   // y la vía dicen dónde rige: moverlos le cambia la exigida a esos km.
@@ -222,25 +276,24 @@ function actoNecesario(
       );
     }
     // Correr el inicio para adelante y después extender o cambiar la vía sería hacerlo desde un día sin el acto.
-    const deAntes = descartadas.filter((h) => h.desde < p.vigenteDesde);
+    const deAntes = dicho.filter((h) => !h.ajeno && h.descartada && h.desde < p.vigenteDesde);
     return (
       (!cabeEn(p, era(i)) && deAntes.some((h) => !cabeEn(p, h))) ||
       (p.via !== era(i).via && deAntes.some((h) => p.via !== h.via))
     );
   });
-  return sube ? ACTO_POR_SUBIR : null;
+  if (sube) return ACTO_POR_SUBIR;
+  return llevaUnaSuba(antes, piezas, dicho) ? ACTO_POR_LLEVAR_LA_SUBA : null;
 }
 
 /** Lo que una versión de un segmento dijo de sus km, también si después se reemplazó, y desde qué día. */
-export type LoQueRegia = LoQueDijo & {
+export type LoQueRegia = Omit<LoQueDijo, "descartada" | "ajeno"> & {
   capa: Capa;
   ramal: string;
-  hasta: FechaCivil | null;
   /** No está reemplazada: es lo que se lee hoy de esos días. */
   vale: boolean;
 };
 
-const SIN_BAJA = "9999-12-31";
 const VIAS_DE_DOBLE_VIA = ["ascendente", "descendente"] as const;
 
 /** Los km y los días de un segmento. */
@@ -360,8 +413,9 @@ function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCor
 }
 
 /**
- * Qué se agrega y qué se cierra para corregir un segmento. `versiones` va de la primera a la última, y `descartadas` son
- * las anteriores a un inicio que se corrió para adelante: solo cuentan para pedir el acto. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
+ * Qué se agrega y qué se cierra para corregir un segmento. `versiones` va de la primera a la última. `dicho` es
+ * todo lo que el segmento y los demás de su capa y su ramal dijeron alguna vez, en el orden en que se cargó y también lo
+ * reemplazado: solo cuenta para pedir el acto, y si falta es lo que dicen las versiones. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
  * (422) un «cambio» el mismo día en que empieza el valor (es «mal-cargado») y (409) uno que no cambia nada o cuya versión
  * no es la que rige ese día.
  */
@@ -369,7 +423,12 @@ export function decidirCorreccionDeSegmento(
   versiones: readonly VersionDeSegmento[],
   pedido: PedidoDeCorreccionDeSegmento,
   donde: { capa: CapaDelInventario; linea: string },
-  descartadas: readonly LoQueDijo[] = [],
+  dicho: readonly LoQueDijo[] = versiones.map((v) => ({
+    ...v,
+    desde: v.vigenteDesde,
+    hasta: v.vigenteHasta,
+    descartada: false,
+  })),
 ): CorreccionDeSegmento {
   if (pedido.inicio !== undefined) return decidirInicioDeSegmento(versiones, exigirInicioSolo(pedido));
   const datos = validarPedido(pedido, donde);
@@ -436,6 +495,6 @@ export function decidirCorreccionDeSegmento(
     baja,
     reemplazadas: [...tocadas].filter((id) => id !== baja?.versionId),
     nuevas: piezas.filter((p) => p.corregida || (tocadas.has(p.versionId) && p.versionId !== baja?.versionId)),
-    exigeActo: actoNecesario(antes, piezas, desdes, descartadas),
+    exigeActo: actoNecesario(antes, piezas, desdes, dicho),
   };
 }
