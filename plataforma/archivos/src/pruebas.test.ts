@@ -1,6 +1,9 @@
 // El S3 de los tests no puede depender de un MinIO levantado a mano en 127.0.0.1:9000: CI solo tiene PostgreSQL
 // y la imagen minio/minio de docker-compose.yml ya no se puede descargar. Por eso cada corrida levanta el suyo.
 import { execFile } from "node:child_process";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
 import { describe, expect, it } from "vitest";
@@ -21,6 +24,33 @@ async function errorDe(promesa: Promise<unknown>): Promise<Error> {
     return error as Error;
   }
   throw new Error("se esperaba que la operación fallara");
+}
+
+const PUERTO_OCUPADO =
+  "docker: Error response from daemon: failed to set up container networking: driver failed programming external " +
+  "connectivity on endpoint x: failed to bind host port 127.0.0.1:32831/tcp: address already in use";
+
+/** Un `docker` que falla los primeros `fallos` `run` con `mensaje` y después llama al de verdad; `corridas` los cuenta. */
+async function dockerQueFalla(fallos: number, mensaje: string) {
+  const carpeta = await mkdtemp(path.join(tmpdir(), "crm-docker-"));
+  const [cuenta, docker] = [path.join(carpeta, "corridas"), path.join(carpeta, "docker")];
+  await writeFile(cuenta, "");
+  await writeFile(
+    docker,
+    `#!/bin/sh
+if [ "$1" = run ]; then
+  echo >> "${cuenta}"
+  if [ "$(wc -l < "${cuenta}")" -le ${fallos} ]; then echo "${mensaje}" >&2; exit 125; fi
+fi
+exec docker "$@"
+`,
+  );
+  await chmod(docker, 0o755);
+  return {
+    docker,
+    corridas: async () => (await readFile(cuenta, "utf8")).length,
+    borrar: () => rm(carpeta, { recursive: true }),
+  };
 }
 
 describe("S3 de prueba", () => {
@@ -100,5 +130,42 @@ describe("S3 de prueba", () => {
 
     expect(error.message).toContain("Docker");
     expect(error.message).toContain("ARCHIVOS_S3_ENDPOINT");
+  });
+
+  it("si otro proceso toma el puerto que eligió Docker, prueba con otro", async () => {
+    const falso = await dockerQueFalla(2, PUERTO_OCUPADO);
+    try {
+      const s3 = await levantarS3DePrueba({ entorno: {}, docker: falso.docker });
+      await s3.detener();
+
+      expect(s3.contenedor).toMatch(/^[0-9a-f]{64}$/);
+      expect(await falso.corridas()).toBe(3);
+    } finally {
+      await falso.borrar();
+    }
+  }, 120_000);
+
+  it("si el puerto sigue ocupado cinco veces, falla con el error de Docker", async () => {
+    const falso = await dockerQueFalla(99, PUERTO_OCUPADO);
+    try {
+      const error = await errorDe(levantarS3DePrueba({ entorno: {}, docker: falso.docker }));
+
+      expect(error.message).toContain("address already in use");
+      expect(await falso.corridas()).toBe(5);
+    } finally {
+      await falso.borrar();
+    }
+  });
+
+  it("ante otro error de Docker no reintenta", async () => {
+    const falso = await dockerQueFalla(99, "docker: Error response from daemon: no space left on device");
+    try {
+      const error = await errorDe(levantarS3DePrueba({ entorno: {}, docker: falso.docker }));
+
+      expect(error.message).toContain("no space left on device");
+      expect(await falso.corridas()).toBe(1);
+    } finally {
+      await falso.borrar();
+    }
   });
 });
