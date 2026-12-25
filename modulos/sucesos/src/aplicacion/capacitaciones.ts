@@ -11,6 +11,7 @@ import { exigir, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosCapacitacion, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
+import { responsableParaEventos } from "../dominio/investigacion.ts";
 import {
   type CapacitacionExportada,
   type CategoriaDePersonal,
@@ -274,17 +275,22 @@ const capacitacionDe = (f: Fila): Capacitacion => ({
   actualizadoEn: iso(f.actualizado_en),
 });
 
-/** Lo que se publica: los asistentes como cantidad, nunca sus legajos. */
-const publicado = (c: Capacitacion): DatosCapacitacion => ({
-  capacitacionId: c.id,
-  empresaId: c.empresaId,
-  linea: c.linea,
-  fecha: c.fecha,
-  contenido: c.contenido,
-  instructor: c.instructor,
-  cantidadDeAsistentes: c.asistentes.length,
-  version: c.version,
-});
+/**
+ * Lo que se publica (Ley 25.326): los asistentes como cantidad, nunca sus legajos; el instructor, solo si es un cargo del
+ * catálogo; el contenido y la constancia, que se escriben a mano, no (T1-456).
+ */
+const publicado = (c: Capacitacion): DatosCapacitacion => {
+  const instructor = responsableParaEventos(c.instructor);
+  return {
+    capacitacionId: c.id,
+    empresaId: c.empresaId,
+    linea: c.linea,
+    fecha: c.fecha,
+    ...(instructor === undefined ? {} : { instructor }),
+    cantidadDeAsistentes: c.asistentes.length,
+    version: c.version,
+  };
+};
 
 const normalizar = (d: DatosDeCapacitacion): DatosDeCapacitacion => ({
   linea: d.linea,

@@ -55,6 +55,21 @@ const DONDE: Record<string, Record<string, [RegistroAuditado, string] | string>>
   },
   firmas_de_documento: { huella: "`firmarDocumento` no la audita" },
   textos_de_la_auditoria: { texto: "La auditoría lleva el id de la fila (`textosGuardados`), nunca el texto (T1-473)" },
+  versiones_del_pre: { motivo: ["versionDelPre", "motivo"], responsable: ["versionDelPre", "responsable"] },
+  coordinaciones_del_pre: { constancia: ["coordinacionDelPre", "constancia"] },
+  cambios_significativos_del_pre: { descripcion: ["cambioSignificativoDelPre", "descripcion"] },
+  contactos_de_emergencia: {
+    telefono: ["contactoDeEmergencia", "telefono"],
+    canal_alternativo: ["contactoDeEmergencia", "canalAlternativo"],
+  },
+  capacitaciones_del_pre: { instructor: ["capacitacion", "instructor"], constancia: ["capacitacion", "constancia"] },
+  simulacros_del_pre: {
+    resultados: ["simulacro", "resultados"],
+    "participantes[].nombre": ["simulacro", "participantes[].nombre"],
+    "acciones[].descripcion": ["simulacro", "acciones[].descripcion"],
+    "acciones[].responsable": ["simulacro", "acciones[].responsable"],
+    "acciones[].evidencia.referencia": ["simulacro", "acciones[].evidencia.referencia"],
+  },
 };
 
 describe("textos que la auditoría no copia", () => {
@@ -230,6 +245,49 @@ describe("textos que la auditoría no copia", () => {
     );
     expect(antes).toEqual({ asistentes: [R, R, R] });
     expect(pisados).toEqual([pisado("asistentes[1]", "L-2")]);
+  });
+
+  it("REQ-SUC-021: los participantes y las acciones de un simulacro se comparan por su lugar, también con el mismo nombre dos veces", () => {
+    const p = (tipo: string, nombre: string) => ({ tipo, nombre });
+    const a = (descripcion: string, responsable: string, referencia?: string) => ({
+      descripcion,
+      responsable,
+      evidencia: referencia === undefined ? null : { referencia, huella: null },
+    });
+    const { antes, despues, pisados } = cambioAuditado(
+      "simulacro",
+      {
+        escenario: "Derrame",
+        participantes: [p("operador", "Eva"), p("propio", "Eva")],
+        acciones: [a("Radio", "Raúl"), a("Radio", "Raúl", "Nota de Ana")],
+      },
+      {
+        escenario: "Derrame",
+        participantes: [p("operador", "Eva"), p("propio", "Luis")],
+        acciones: [a("Radio", "Raúl", "Nota de Ana"), a("Radio", "Mirta", "Nota de Zoe")],
+      },
+    );
+    expect(antes).toEqual({
+      escenario: R,
+      participantes: [p("operador", R), p("propio", R)],
+      acciones: [a(R, R), a(R, R, R)],
+    });
+    expect(despues).toMatchObject({ acciones: [a(R, R, R), a(R, R, R)] });
+    expect(pisados).toEqual([
+      pisado("participantes[1].nombre", "Eva"),
+      pisado("acciones[1].responsable", "Raúl"),
+      pisado("acciones[1].evidencia.referencia", "Nota de Ana"),
+    ]);
+  });
+
+  it("REQ-SUC-019: las coordinaciones de una versión se comparan por su id", () => {
+    const c = (id: string, constancia: string) => ({ id, constancia });
+    const { pisados } = cambioAuditado(
+      "versionDelPre",
+      { coordinaciones: [c("a", "Acta de Eva"), c("b", "Acta de Raúl")] },
+      { coordinaciones: [c("b", "Acta de Raúl"), c("a", "Acta de Ana")] },
+    );
+    expect(pisados).toEqual([pisado("coordinaciones[0].constancia", "Acta de Eva")]);
   });
 
   it("REQ-SUC-016: un elemento sin lo que lo identifica se guarda como pisado, porque no se sabe si sigue en su tabla", () => {

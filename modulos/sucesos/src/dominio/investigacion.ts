@@ -184,7 +184,8 @@ const NOMBRES_DE_CARGOS: ReadonlySet<string> = new Set(Object.values(CARGOS).map
 /**
  * REQ-SUC-013; Ley 25.326 (datos personales): el responsable de una medida es texto libre («el cargo o área, no una
  * persona», pero nada impide escribir un nombre). En los eventos (`sucesos.medida-registrada` y
- * `sucesos.alerta-de-medida`) sale solo si es un cargo del catálogo de `@crm/identidad` (ADR 0013), por su código
+ * `sucesos.alerta-de-medida`; desde T1-456, también el responsable de una versión del plan de respuesta y el instructor de
+ * una capacitación) sale solo si es un cargo del catálogo de `@crm/identidad` (ADR 0013), por su código
  * (`jefe_via_y_obras`) o por su nombre exacto («Jefe de Vía y Obras»); si no, el evento no lo lleva. Un área no tiene
  * catálogo todavía: no sale.
  */

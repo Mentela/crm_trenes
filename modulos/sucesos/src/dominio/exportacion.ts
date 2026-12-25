@@ -55,6 +55,20 @@ export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   // El valor anterior de un texto editado y el motivo de un acceso (T1-473). La migración además lo marca `reservado`: sin los
   // reservados la columna ni sale.
   textos_de_la_auditoria: ["texto"],
+  // El plan de respuesta (T1-456), que solo sale en la general. El responsable y el instructor pueden ser un cargo o el nombre
+  // de una persona, y el teléfono de un contacto, el de alguien. De un simulacro se reservan solo esas partes de sus jsonb.
+  versiones_del_pre: ["motivo", "responsable"],
+  coordinaciones_del_pre: ["constancia"],
+  cambios_significativos_del_pre: ["descripcion"],
+  contactos_de_emergencia: ["telefono", "canal_alternativo"],
+  capacitaciones_del_pre: ["instructor", "constancia"],
+  simulacros_del_pre: [
+    "resultados",
+    "participantes[].nombre",
+    "acciones[].descripcion",
+    "acciones[].responsable",
+    "acciones[].evidencia.referencia",
+  ],
 };
 
 /** Las columnas con la huella de un texto reservado, que se reservan igual que el texto. */

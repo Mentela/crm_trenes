@@ -1,8 +1,8 @@
 // Lo que la auditoría y el outbox no copian (T1-471; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnico
 // 9.2.6): contra PostgreSQL y S3 reales (ADR 0006), por la API. La cadena de auditoría no se puede corregir y sale entera
 // en la exportación completa, así que los textos que pueden nombrar a una persona están solo en su tabla, y el valor
-// anterior de uno que se edita y el motivo de un acceso, en `textos_de_la_auditoria` (T1-473). Falta un caso en el
-// outbox: el evento `sucesos.medida-registrada` publica la autoridad de una medida de «otra autoridad», y lo saca T1-456.
+// anterior de uno que se edita y el motivo de un acceso, en `textos_de_la_auditoria` (T1-473). El plan de respuesta, campo
+// por campo, está en `planSinTextos.test.ts` (T1-456).
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Cargo, Usuario } from "@crm/identidad";
@@ -187,7 +187,7 @@ describe("documentos del expediente", () => {
 });
 
 describe("los demás textos reservados", () => {
-  it("REQ-SUC-016: ningún texto que las exportaciones reservan, ni su huella, queda en la auditoría mientras esté en su tabla, ni en el outbox salvo la autoridad de una medida de otra autoridad (T1-456)", async () => {
+  it("REQ-SUC-016: ningún texto que las exportaciones reservan, ni su huella, queda en la auditoría mientras esté en su tabla, ni en el outbox", async () => {
     const usuario = concesionarioDe("emp-aud-textos");
     const crear = crearCon(usuario);
     /** Un texto distinto con un nombre adentro. */
@@ -298,7 +298,6 @@ describe("los demás textos reservados", () => {
         version: 2,
       }),
     );
-    // La autoridad sigue en el evento de la medida (T1-456), así que se mira aparte y solo en la auditoría.
     const autoridad = "Juzgado a cargo de Eufrasia Togado";
     const deOtraAutoridad = await crear(`/sucesos/${id}/medidas`, {
       origen: "otra_autoridad",
@@ -323,7 +322,7 @@ describe("los demás textos reservados", () => {
       expect(auditoria.filter((fila) => fila.includes(dato))).toEqual([]);
       expect(outbox.filter((fila) => fila.includes(dato))).toEqual([]);
     }
-    expect(auditoria.filter((fila) => fila.includes("Togado"))).toEqual([]);
+    expect([...auditoria, ...outbox].filter((fila) => fila.includes("Togado"))).toEqual([]);
 
     // Cada registro sigue diciendo que el texto estaba, y el valor está en su tabla, por el id del recurso.
     const registros = await auditadoPor(usuario);
@@ -524,6 +523,10 @@ describe("el valor anterior de una edición (T1-473)", () => {
         fundamentoSinMedidas: "Según Raúl Tachado",
       },
     ]);
+    expect(registros.map((r) => r.despues)).toMatchObject([
+      { version: 2, causas: [RESERVADO, RESERVADO], conclusiones: RESERVADO, fundamentoSinMedidas: RESERVADO },
+      { version: 3, causas: [RESERVADO], conclusiones: RESERVADO, fundamentoSinMedidas: RESERVADO },
+    ]);
     const reconstruidos = await reconstruir(registros, estados[2], (_, lugar, siguiente) => siguiente[lugar]);
     const campos = ["version", "causas", "conclusiones", "fundamentoSinMedidas"];
     expect(reconstruidos.map((e) => elegir(e, campos))).toEqual(estados.map((e) => elegir(e, campos)));
@@ -577,6 +580,8 @@ describe("el valor anterior de una edición (T1-473)", () => {
     const [primera, segunda] = await ediciones(usuario, recursoDeLaCapacitacion);
     expect(segunda?.antes?.asistentes).toEqual([RESERVADO, RESERVADO]);
     expect(primera?.antes?.asistentes).toEqual([RESERVADO, RESERVADO]);
+    expect(primera?.despues.asistentes).toEqual([RESERVADO, RESERVADO]);
+    expect(segunda?.despues.asistentes).toEqual([RESERVADO]);
 
     const { rows } = await sql`
       select distinct suceso_id, empresa_id, linea, ramal from sucesos.textos_de_la_auditoria

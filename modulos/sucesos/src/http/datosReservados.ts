@@ -18,8 +18,9 @@ export function rutasDeDatosReservados(app: FastifyInstance, dependencias: Depen
         summary: "Lectura auditada de testigos, víctimas, lesiones, la denuncia, el /03, los pedidos y los descargos",
         description:
           "Solo con el rol de datos reservados y dentro del alcance del suceso (REQ-SUC-007 y REQ-SUC-024; Ley " +
-          "25.326). El motivo es obligatorio y queda en la auditoría con el usuario, el suceso y los nombres de los " +
-          "campos leídos, nunca con sus valores. La respuesta va con `cache-control: no-store`.",
+          "25.326). El motivo es obligatorio: queda guardado con el usuario y no se puede cambiar. La auditoría registra " +
+          "quién leyó, el suceso y los nombres de los campos leídos, nunca sus valores. La respuesta va con " +
+          "`cache-control: no-store`.",
         tags: ["Sucesos · datos reservados"],
         params: parametroId,
         body: pedidoDeLectura,

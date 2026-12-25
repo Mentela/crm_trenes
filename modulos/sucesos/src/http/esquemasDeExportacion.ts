@@ -39,14 +39,16 @@ export const pedidoDeAutoridad = {
       type: "string",
       minLength: 1,
       maxLength: 2000,
-      description: "Motivo del pedido (nota, oficio o expediente de la autoridad); queda en la auditoría",
+      description:
+        "Motivo del pedido (nota, oficio o expediente de la autoridad); queda guardado con el usuario y no se puede cambiar",
     },
     incluirReservados: {
       type: "boolean",
       default: false,
       description:
         "Incluir los datos personales reservados y los textos libres completos (Ley 25.326): exige el rol " +
-        "`datos_reservados`. Sin esto, los textos libres y los valores del contenido de los documentos salen como " +
+        "`datos_reservados`. El expediente lleva también lo que decía cada texto del suceso antes de cada corrección, no " +
+        "solo lo vigente. Sin esto, los textos libres y los valores del contenido de los documentos salen como " +
         "«[reservado]». El fundamento de la validación de un envío sale como «[reservado]» si quien exporta no lo " +
         "puede ver (contrato 24.3.1)",
     },

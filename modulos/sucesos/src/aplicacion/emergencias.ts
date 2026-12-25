@@ -26,6 +26,7 @@ import {
   type TipoDeRecurso,
   validarJurisdiccionDelContacto,
 } from "../dominio/emergencias.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -41,6 +42,7 @@ import {
   versionCambiada,
 } from "./comun.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const CONTACTO = "Contacto de emergencia";
 const RECURSO = "Recurso de auxilio";
@@ -354,13 +356,13 @@ const publicadoDelContacto = (c: ContactoVisible): DatosContactoDeEmergencia => 
   version: c.version,
 });
 
+/** Sin la descripción ni la base: se escriben a mano y pueden nombrar a una persona (Ley 25.326; T1-456). */
 const publicadoDelRecurso = (r: RecursoVisible): DatosRecursoDeAuxilio => ({
   recursoId: r.id,
   empresaId: r.empresaId,
   linea: r.linea,
   ramal: r.ramal,
   tipo: r.tipo,
-  base: r.base,
   baseKm: r.baseKm,
   estado: r.estado,
   version: r.version,
@@ -410,7 +412,7 @@ export async function registrarContacto(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelContacto(id),
-      despues: contacto,
+      despues: auditado("contactoDeEmergencia", contacto),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.contactoDeEmergenciaRegistrado,
@@ -464,10 +466,13 @@ export async function editarContacto(
       .where("id", "=", id)
       .execute();
     const contacto = contactoDe(await consultaDeContactos(trx).where("c.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoDelContacto(id),
+      de: "contactoDeEmergencia",
+      origen: { tabla: "contactos_de_emergencia", id },
+      dueno: { empresaId: contacto.empresaId, linea: contacto.linea, ramal: contacto.ramal },
       antes: anterior,
       despues: contacto,
     });
@@ -523,7 +528,7 @@ export async function registrarRecurso(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelRecurso(id),
-      despues: recurso,
+      despues: auditado("recursoDeAuxilio", recurso),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.recursoDeAuxilioRegistrado, datos: publicadoDelRecurso(recurso) });
     return recurso;
@@ -568,10 +573,13 @@ export async function editarRecurso(
       .where("id", "=", id)
       .execute();
     const recurso = recursoVisibleDe(await consultaDeRecursos(trx).where("r.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoDelRecurso(id),
+      de: "recursoDeAuxilio",
+      origen: { tabla: "recursos_de_auxilio", id },
+      dueno: { empresaId: recurso.empresaId, linea: recurso.linea, ramal: recurso.ramal },
       antes: anterior,
       despues: recurso,
     });

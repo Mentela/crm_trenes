@@ -43,15 +43,15 @@ export const EVENTOS_DE_SUCESOS = {
   cruceIrregularCerrado: { tipo: "sucesos.cruce-irregular-cerrado", version: 1 },
   noConformidadRegistrada: { tipo: "sucesos.no-conformidad-registrada", version: 1 },
   arrollamientoRegistrado: { tipo: "sucesos.arrollamiento-registrado", version: 1 },
-  versionDelPreRegistrada: { tipo: "sucesos.version-del-pre-registrada", version: 1 },
+  versionDelPreRegistrada: { tipo: "sucesos.version-del-pre-registrada", version: 2 },
   versionDelPreComunicada: { tipo: "sucesos.version-del-pre-comunicada", version: 1 },
   coordinacionDelPreRegistrada: { tipo: "sucesos.coordinacion-del-pre-registrada", version: 1 },
   cambioSignificativoRegistrado: { tipo: "sucesos.cambio-significativo-registrado", version: 1 },
-  simulacroRegistrado: { tipo: "sucesos.simulacro-registrado", version: 1 },
-  simulacroActualizado: { tipo: "sucesos.simulacro-actualizado", version: 1 },
+  simulacroRegistrado: { tipo: "sucesos.simulacro-registrado", version: 2 },
+  simulacroActualizado: { tipo: "sucesos.simulacro-actualizado", version: 2 },
   personalDelPreActualizado: { tipo: "sucesos.personal-del-pre-actualizado", version: 1 },
-  capacitacionRegistrada: { tipo: "sucesos.capacitacion-registrada", version: 1 },
-  capacitacionActualizada: { tipo: "sucesos.capacitacion-actualizada", version: 1 },
+  capacitacionRegistrada: { tipo: "sucesos.capacitacion-registrada", version: 2 },
+  capacitacionActualizada: { tipo: "sucesos.capacitacion-actualizada", version: 2 },
   alertaDelPre: { tipo: "sucesos.alerta-del-pre", version: 1 },
   expedienteAbierto: { tipo: "sucesos.expediente-abierto", version: 1 },
   expedienteActualizado: { tipo: "sucesos.expediente-actualizado", version: 1 },
@@ -70,10 +70,10 @@ export const EVENTOS_DE_SUCESOS = {
   alertaDeReloj: { tipo: "sucesos.alerta-de-reloj", version: 1 },
   contactoDeEmergenciaRegistrado: { tipo: "sucesos.contacto-de-emergencia-registrado", version: 1 },
   contactoDeEmergenciaActualizado: { tipo: "sucesos.contacto-de-emergencia-actualizado", version: 1 },
-  recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 1 },
-  recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 1 },
+  recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 2 },
+  recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 2 },
   informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 2 },
-  medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 1 },
+  medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 2 },
   medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
   alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
   sucesoCerrado: { tipo: "sucesos.suceso-cerrado", version: 1 },
@@ -180,15 +180,18 @@ export type DatosArrollamientoRegistrado = Recurso & {
 /** Empresa y línea de un registro del plan de respuesta (de toda la línea, sin ramal). */
 type DeLaLinea = { empresaId: string; linea: string };
 
-/** Una versión del PRE (REQ-SUC-019 y REQ-SUC-020): cada revisión es una versión. */
+/**
+ * Una versión del PRE (REQ-SUC-019 y REQ-SUC-020): cada revisión es una versión. La 2 del evento dejó de llevar `motivo`, que
+ * es texto libre (Ley 25.326; T1-456).
+ */
 export type DatosVersionDelPreRegistrada = DeLaLinea & {
   versionId: string;
   numero: number;
   /** `AAAA-MM-DD`. */
   revisadaEl: string;
   vigenteDesde: string;
-  motivo: string;
-  responsable: string;
+  /** Solo si es un cargo del catálogo de `@crm/identidad`, como en `sucesos.medida-registrada`. */
+  responsable?: string;
   /** Ids de los cambios significativos que esta revisión atiende. */
   cambiosAtendidos: string[];
 };
@@ -214,14 +217,16 @@ export type DatosCambioSignificativoRegistrado = DeLaLinea & {
   ocurridoEl: string;
 };
 
-/** Un simulacro (REQ-SUC-021), sin nombres de personas: participantes como empresas u organismos. */
+/**
+ * Un simulacro (REQ-SUC-021). La versión 2 dejó de llevar el escenario y el nombre de cada participante: se escriben a mano y
+ * pueden nombrar a una persona (Ley 25.326; T1-456).
+ */
 export type DatosSimulacro = DeLaLinea & {
   simulacroId: string;
   ramal: string;
   km: number;
   fecha: string;
-  escenario: string;
-  participantes: { tipo: "operador" | "organismo" | "propio"; nombre: string }[];
+  participantes: { tipo: "operador" | "organismo" | "propio" }[];
   accionesPendientes: number;
   version: number;
 };
@@ -236,12 +241,15 @@ export type DatosPersonalDelPreActualizado = DeLaLinea & {
   version: number;
 };
 
-/** Una capacitación en el PRE (REQ-SUC-022): los asistentes van como cantidad, nunca sus legajos. */
+/**
+ * Una capacitación en el PRE (REQ-SUC-022): los asistentes van como cantidad, nunca sus legajos. La versión 2 dejó de llevar
+ * el contenido, que es texto libre (Ley 25.326; T1-456).
+ */
 export type DatosCapacitacion = DeLaLinea & {
   capacitacionId: string;
   fecha: string;
-  contenido: string;
-  instructor: string;
+  /** Solo si es un cargo del catálogo de `@crm/identidad`, como en `sucesos.medida-registrada`. */
+  instructor?: string;
   cantidadDeAsistentes: number;
   version: number;
 };
@@ -469,14 +477,13 @@ export type DatosContactoDeEmergencia = {
   version: number;
 };
 
-/** Recurso de auxilio del ramal (REQ-SUC-023) con su base y estado. */
+/** Recurso de auxilio del ramal (REQ-SUC-023) con el km de su base y su estado. La versión 2 dejó de llevar `base` (T1-456). */
 export type DatosRecursoDeAuxilio = {
   recursoId: string;
   empresaId: string;
   linea: string;
   ramal: string;
   tipo: TipoDeRecurso;
-  base: string;
   baseKm: number;
   estado: EstadoDeRecurso;
   version: number;
@@ -503,11 +510,13 @@ export type DatosInformeDeInvestigacionFirmado = Recurso & {
   medidas: string[];
 };
 
-/** `sucesos.medida-registrada` (REQ-SUC-013): una medida correctiva con su origen, responsable y vencimiento. */
+/**
+ * `sucesos.medida-registrada` (REQ-SUC-013): una medida correctiva con su origen, responsable y vencimiento. La versión 2 dejó
+ * de llevar `autoridad`, que se escribe a mano y puede nombrar a un juez (Ley 25.326; T1-456): está en la medida.
+ */
 export type DatosMedidaRegistrada = Recurso & {
   medidaId: string;
   origen: OrigenDeMedida;
-  autoridad: string | null;
   /**
    * Solo si es un cargo del catálogo de `@crm/identidad` (código o nombre exacto; `responsableParaEventos`, T1-129):
    * nunca el nombre de una persona (Ley 25.326). Si no lo es, el evento no trae el campo.

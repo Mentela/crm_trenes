@@ -253,7 +253,6 @@ export async function registrarMedida(
         ...recursoDe(suceso),
         medidaId: id,
         origen: registrada.origen,
-        autoridad: registrada.autoridad,
         ...conResponsable(registrada.responsable),
         vence: registrada.vence,
         informeId,

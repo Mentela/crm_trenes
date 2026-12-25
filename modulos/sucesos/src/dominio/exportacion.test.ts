@@ -14,7 +14,7 @@ const json = (filas: Record<string, string | null>[]) =>
     : `[${filas.map((f, i) => `${i === 0 ? "\n" : ",\n"}${JSON.stringify(f)}`).join("")}\n]\n`;
 
 describe("textos libres en las exportaciones del módulo", () => {
-  it("REQ-SUC-016: los textos libres de las comunicaciones, los avisos, las evidencias, el suceso, los daños, la investigación, las medidas, la normalización, las demandas, las correcciones de documentos y los textos que la auditoría referencia son los que se reservan", () => {
+  it("REQ-SUC-016: los textos libres de las comunicaciones, los avisos, las evidencias, el suceso, los daños, la investigación, las medidas, la normalización, las demandas, las correcciones de documentos, los textos que la auditoría referencia y los del plan de respuesta son los que se reservan", () => {
     expect(TEXTOS_LIBRES).toEqual({
       comunicaciones_del_suceso: ["asunto", "texto", "destinatario", "constancia"],
       avisos_del_suceso: ["destinatario"],
@@ -29,6 +29,18 @@ describe("textos libres en las exportaciones del módulo", () => {
       demandas_del_suceso: ["referencia", "copia_nombre", "aviso_destinatario", "constancia_referencia"],
       versiones_de_documento: ["motivo"],
       textos_de_la_auditoria: ["texto"],
+      versiones_del_pre: ["motivo", "responsable"],
+      coordinaciones_del_pre: ["constancia"],
+      cambios_significativos_del_pre: ["descripcion"],
+      contactos_de_emergencia: ["telefono", "canal_alternativo"],
+      capacitaciones_del_pre: ["instructor", "constancia"],
+      simulacros_del_pre: [
+        "resultados",
+        "participantes[].nombre",
+        "acciones[].descripcion",
+        "acciones[].responsable",
+        "acciones[].evidencia.referencia",
+      ],
     });
   });
 
