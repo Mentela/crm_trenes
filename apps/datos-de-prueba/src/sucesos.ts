@@ -1,6 +1,7 @@
 // Lleva cada caso a las rutas de `@crm/sucesos` (T1-375), en el orden en que lo haría una persona. Antes de cada paso
 // mira qué está hecho: repetir la carga no duplica nada y una carga cortada se completa. Las horas que pone el
 // sistema (la comunicación, la firma, la presentación, el cierre) son las reales: ninguna regla se esquiva.
+import { isDeepStrictEqual } from "node:util";
 import type { Caso, NombreDeUsuario } from "./casos.ts";
 import { claveDelTexto, correo, texto } from "./ficticios.ts";
 import { type Pedido, type Pedir, USUARIOS } from "./montaje.ts";
@@ -110,11 +111,18 @@ export type SucesoDeLaCarga = Suceso & {
   sinCambios: boolean;
 };
 
-/** Los datos del alta que ninguna ruta de la carga cambia después. */
+/**
+ * Todos los datos del alta que devuelve la API: ninguna ruta de la carga los cambia después. Faltan el conductor y el
+ * jefe de tren, que son reservados y no vienen con el suceso: si una persona corrigió solo eso, acá no se ve.
+ */
 const DEL_ALTA = [
-  ...["linea", "ramal", "km", "clase", "categoria", "subtipo", "gravedad", "conTerceros", "interrumpe", "otrosDatos"],
-  ...["horaSuceso", "horaConocimiento"],
+  ...["linea", "ramal", "km", "horaSuceso", "horaConocimiento", "clase", "categoria", "subtipo", "gravedad"],
+  ...["victimas", "conTerceros", "noConformidad", "interrumpe", "afectaViaPrincipal", "marcas", "tren", "locomotora"],
+  ...["origen", "destino", "magnitud", "danosViaM", "clima", "accesoVehicular", "otrosDatos", "noAplica"],
 ] as const;
+
+/** Lo que el alta no manda, la API lo devuelve como `null`, `false` o una lista vacía. */
+const sinVacio = (valor: unknown) => (Array.isArray(valor) && valor.length === 0 ? null : valor || null);
 
 export function sucesosDeLaCarga(casos: readonly Caso[], sucesos: readonly Suceso[]): Map<string, SucesoDeLaCarga> {
   const porId = new Map(sucesos.map((s) => [s.id, s as Suceso & Record<string, unknown> & { km: number }]));
@@ -125,7 +133,7 @@ export function sucesosDeLaCarga(casos: readonly Caso[], sucesos: readonly Suces
       if (!suceso) return [];
       const sinCambios =
         suceso.registradoPor === `usuario:${USUARIOS[registra].id}` &&
-        DEL_ALTA.every((campo) => (suceso[campo] || null) === (alta[campo] || null));
+        DEL_ALTA.every((campo) => isDeepStrictEqual(sinVacio(suceso[campo]), sinVacio(alta[campo])));
       return [[clave, { ...suceso, sinCambios }] as const];
     }),
   );

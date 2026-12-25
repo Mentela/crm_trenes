@@ -2,14 +2,14 @@
 // sobre el trabajo de una persona (T1-380). Con un cliente falso: una carga entera por condición llevaría minutos.
 import { describe, expect, it } from "vitest";
 import { congelar } from "./bienes.ts";
-import type { Caso } from "./casos.ts";
+import { type Caso, generarCasos } from "./casos.ts";
 import { type Contexto, diaDeHace, haceDias } from "./contexto.ts";
 import { texto, textoConClave } from "./ficticios.ts";
 import { cargarGestionAmbiental } from "./gestionAmbiental.ts";
 import { USUARIOS } from "./montaje.ts";
 import { cargarPlanDeRespuesta } from "./planDeRespuesta.ts";
 import { cargarSeguimiento } from "./seguimientoDeSucesos.ts";
-import { type Cliente, cargarExpediente } from "./sucesos.ts";
+import { type Cliente, cargarExpediente, type Suceso, sucesosDeLaCarga } from "./sucesos.ts";
 
 const CARGA = `usuario:${USUARIOS.concesionario.id}`;
 const CONFIRMA = `usuario:${USUARIOS["jefe-via-belgrano"].id}`;
@@ -271,6 +271,48 @@ const SEGUIMIENTO = {
   "/sucesos/demandas": { demandas: [], siguiente: null },
   "/sucesos/documentos-a-la-cnrt": { documentos: [], siguiente: null },
 };
+
+describe("qué suceso sigue como lo registró la carga", () => {
+  const caso = generarCasos({ semilla: "s", referencia: REFERENCIA }).find((c) => c.clave === "HR-A-TIEMPO") as Caso;
+  // Lo que devuelve la API: todos los datos, con `null` o vacío en lo que no se cargó, y sin el conductor ni el jefe de
+  // tren, que son reservados.
+  const { conductor: _conductor, jefeTren: _jefeTren, ...alta } = caso.alta;
+  const comoQuedo = {
+    noConformidad: null,
+    noAplica: [],
+    ...alta,
+    id: "suc_1",
+    registradoPor: `usuario:${USUARIOS[caso.registra].id}`,
+  };
+  const sinCambios = (cambios: object) =>
+    sucesosDeLaCarga([caso], [{ ...comoQuedo, ...cambios } as unknown as Suceso]).get(caso.clave)?.sinCambios;
+
+  it("el que nadie tocó, también con las claves de un dato en otro orden", () => {
+    expect(sinCambios({})).toBe(true);
+    expect(sinCambios({ victimas: { heridosLeves: 0, heridosGraves: 0, fatales: 0, ...Object(alta.victimas) } })).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["las víctimas", { victimas: { fatales: 9, heridosGraves: 0, heridosLeves: 0 } }],
+    ["las marcas", { marcas: { incendio: true, derrame: true, danoAmbiental: true } }],
+    ["la magnitud", { magnitud: { vagones: [], detalle: "otro" } }],
+    ["la vía dañada", { danosViaM: 9999 }],
+    ["el tren", { tren: "otro" }],
+    ["la locomotora", { locomotora: null }],
+    ["el origen", { origen: "otro" }],
+    ["el destino", { destino: "otro" }],
+    ["el clima", { clima: "otro" }],
+    ["el acceso vehicular", { accesoVehicular: !alta.accesoVehicular }],
+    ["si afecta la vía principal", { afectaViaPrincipal: !alta.afectaViaPrincipal }],
+    ["la no conformidad", { noConformidad: "mayor" }],
+    ["lo que no aplica", { noAplica: [{ dato: "clima", fundamento: "de una persona" }] }],
+    ["el km", { km: caso.alta.km + 1 }],
+  ])("no el que una persona cambió: %s", (_que, cambios) => {
+    expect(sinCambios(cambios)).toBe(false);
+  });
+});
 
 describe("la planilla de costos de un daño (SO-PE-001/04)", () => {
   const COSTO = { area: "infraestructura", rubro: texto("fijaciones"), cantidad: 40, unidad: "unidades" };
