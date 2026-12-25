@@ -11,7 +11,7 @@ requiere_humano: true
 
 ## Objetivo
 
-Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea ([T1-72](T1-72-sucesos-parte-y-registro-envio.md)): solo los emite quien las ve a todas. En el realm de desarrollo los dos Jefes de UP, `jefe-up-belgrano` y `jefe-up-san-martin-urquiza`, tienen en su alcance solo a la concesionaria. Con esos usuarios no se puede probar el recorrido.
+Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea ([T1-72](T1-72-sucesos-parte-y-registro-envio.md)): solo los emite, los lee y valida su envío quien las ve a todas. En el realm de desarrollo los dos Jefes de UP, `jefe-up-belgrano` y `jefe-up-san-martin-urquiza`, tienen en su alcance solo a la concesionaria. Con esos usuarios no se puede probar la validación de un envío registrado tarde, que decide el Jefe de UP.
 
 ## Criterio de aceptación
 
@@ -22,7 +22,7 @@ Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea (
 
 ## Fuentes
 
-- Contrato 24.3.1; técnico 9.2.6; REQ-PLA-006.
+- Técnico 8.4.1; contrato 7.6.5.1 y 24.1.3.1; SO-PE-001, formulario /01; REQ-PLA-006.
 
 ## Notas
 

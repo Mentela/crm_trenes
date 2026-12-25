@@ -35,6 +35,6 @@ Cargar lo que pidió la sesión de revisión en las PR #454, #464 y #466, el arr
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** media
 - **Qué cambió:** T1-456 pide ahora que el evento que avisa una versión nueva del plan de respuesta deje de llevar el motivo, y que lleve el responsable solo si es un cargo. Se cargan tres tareas: T1-459, un arreglo de los tests que frena el CI; T1-461, el alcance de dos usuarios inventados del entorno de desarrollo; y T1-462, los pedidos de exportación que quedan aprobados sin trabajo. Quedan anotadas tres decisiones de la sesión de revisión. No cambia código.
-- **Por qué es sensible:** define qué datos personales salen en los avisos a otros sistemas (Ley 25.326) y quién puede emitir los documentos a la CNRT (contrato 24.3.1).
+- **Por qué es sensible:** define qué datos personales salen en los avisos a otros sistemas (Ley 25.326) y quién puede emitir y validar los documentos a la CNRT (técnico 8.4.1; contrato 7.6.5.1 y 24.1.3.1; SO-PE-001, formulario /01).
 - **Qué mirar:** ¿está de acuerdo en que la CNRT vea en el parte y en el registro qué empresa cargó cada suceso?
 - **Si está mal:** se corrige el criterio de la tarea antes de tomarla. Lo que ve la CNRT se cambia en la plantilla de los documentos de T1-72, antes del primer envío real.
