@@ -15,7 +15,7 @@ requiere_humano: true
 
 ## Criterio de aceptación
 
-- `apps/api` le pasa al plugin de la red la lectura de `@crm/bienes/contratos` y el tamaño máximo de archivo.
+- `apps/api` le pasa al plugin de la red la lectura `leerActaDelInventarioInicial` de `@crm/bienes/consultas` y el tamaño máximo de archivo.
 - `POST /red/actas-de-tdp` entra en la lista de cuerpos grandes de `topeDeCuerposGrandes.test.ts`, con el mismo tope que los demás PDF.
 - De punta a punta con la aplicación armada: con la misma acta en bienes, la confirmación congela la red; con otra fecha u otra referencia responde 409 y no congela nada.
 - Sin el almacén de archivos la API falla como con las demás rutas que suben archivos. `pnpm verificar` en verde.
@@ -26,5 +26,6 @@ requiere_humano: true
 
 ## Notas
 
+- `apps/api/src/composicion.test.ts` exige la lista exacta de lo que importa `composicion.ts`. Se le suma `@crm/bienes/consultas` y sigue siendo exacta: la PR lo justifica (sesión de revisión, PR #463).
 - **Sensible, prioridad alta:** deja en uso el congelamiento de la red.
 - Propuesta en [T1-421](T1-421-red-ferroviaria-prioridad-alta-registrar-el-acta-de-toma-de-posesion-con-confirmacion-de-otro-usuario.md) (PR #456), 2026-12-24.

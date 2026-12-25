@@ -6,6 +6,7 @@
   "description": "Bienes e inmuebles: maestro de los bienes concesionados con sus cinco clases, versiones e inventario a una fecha, y alcance territorial del anexo I (contrato 1.1.1.20, 1.1.1.21, 1.1.1.73, 1.1.1.78 y 6.2.1; circular 5, consulta 62)",
   "exports": {
     "./contratos": "./src/contratos.ts",
+    "./consultas": "./src/consultas.ts",
     "./http": "./src/http/index.ts",
     "./worker": "./src/worker.ts",
     "./web": "./src/web/index.ts",

@@ -4,7 +4,8 @@
 // Datos de dos empresas y dos ramales: nadie recibe lo de otra empresa ni lo de otro ramal, tampoco en las tablas hijas,
 // en los contenidos de los documentos ni en los archivos de las evidencias. `manifiesto.json` lista todos los archivos
 // del paquete con su huella. Las evidencias: en el expediente, la fila y el archivo; en la general, solo la fila. Los
-// textos libres (Ley 25.326): completos en el expediente; en la general, «[reservado]» salvo con el rol.
+// textos libres (Ley 25.326): «[reservado]» salvo, en el expediente, con `incluirReservados` y, en la general, con el
+// rol (T1-359; todos los campos, uno por uno, en `expedienteReservado.test.ts`).
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -283,7 +284,7 @@ beforeAll(async () => {
 afterAll(() => entorno?.cerrar());
 
 describe("exportación del expediente para una autoridad", () => {
-  it("REQ-SUC-017: incluye los documentos, las evidencias con su archivo y su huella, las comunicaciones y los avisos con sus textos completos, sin datos reservados, con todos los archivos en el manifiesto, y queda auditada con la autoridad y el motivo", async () => {
+  it("REQ-SUC-017: incluye los documentos, las evidencias con su archivo y su huella, las comunicaciones y los avisos con sus textos reservados, sin datos reservados, con todos los archivos en el manifiesto, y queda auditada con la autoridad y el motivo", async () => {
     const r = await pedir(A, "POST", `/sucesos/${a3.id}/exportacion`, PEDIDO_DE_LA_JST);
     expect(r.statusCode, r.body).toBe(200);
     expect(r.headers["cache-control"]).toBe("no-store");
@@ -316,12 +317,12 @@ describe("exportación del expediente para una autoridad", () => {
     expect(exportacion.manifiesto.archivos.map((a) => a.archivo)).toContain("contenidos_de_documentos.json");
     expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
 
-    // Los textos libres salen completos: la autoridad pidió el expediente con su motivo y queda auditado.
-    for (const c of filas(exportacion, "comunicaciones_del_suceso")) {
-      expect(c.texto).not.toBe(RESERVADO);
-      expect(c.texto).toContain("Tren 2045");
-    }
-    expect(filas(exportacion, "avisos_del_suceso").map((a) => a.destinatario)).toContain(DESTINATARIO_DEL_AVISO);
+    // Los textos libres salen como «[reservado]»: completos, solo con `incluirReservados` (T1-359; el test que sigue).
+    const comunicaciones = filas(exportacion, "comunicaciones_del_suceso");
+    expect(comunicaciones.length).toBeGreaterThan(0);
+    for (const c of comunicaciones) expect([c.asunto, c.texto]).toEqual([RESERVADO, RESERVADO]);
+    expect(filas(exportacion, "avisos_del_suceso").map((a) => a.destinatario)).toContain(RESERVADO);
+    expect(exportacion.archivos.map((a) => a.contenido).join("\n")).not.toContain(DESTINATARIO_DEL_AVISO);
 
     // Sin el historial de auditoría por ahora: el módulo no lee tablas de otro esquema (lo suma T1-188).
     expect(exportacion.archivos.map((a) => a.archivo)).not.toContain("historial_de_auditoria.json");
@@ -338,7 +339,7 @@ describe("exportación del expediente para una autoridad", () => {
     });
   });
 
-  it("REQ-SUC-017: con el rol de datos reservados incluye las personas y los documentos reservados, y lo audita", async () => {
+  it("REQ-SUC-017: con el rol de datos reservados incluye las personas, los documentos reservados y los textos completos de las comunicaciones y los avisos, y lo audita", async () => {
     const r = await pedir(A_RESERVADOS, "POST", `/sucesos/${a3.id}/exportacion`, {
       ...PEDIDO_DE_LA_JST,
       motivo: "Oficio JST 2027-119: identidad del conductor",
@@ -357,6 +358,14 @@ describe("exportación del expediente para una autoridad", () => {
     const [version] = filas(exportacion, "versiones_de_documento");
     expect(version).toMatchObject({ documento_id: a3.denuncia });
     expect(version?.contenido).toContain(COMISARIA);
+    // Los textos libres salen completos: la autoridad los pidió con su motivo y queda auditado.
+    const comunicaciones = filas(exportacion, "comunicaciones_del_suceso");
+    expect(comunicaciones.length).toBeGreaterThan(0);
+    for (const c of comunicaciones) {
+      expect(c.texto).not.toBe(RESERVADO);
+      expect(c.texto).toContain("Tren 2045");
+    }
+    expect(filas(exportacion, "avisos_del_suceso").map((a) => a.destinatario)).toContain(DESTINATARIO_DEL_AVISO);
     soloDe(exportacion, [a3.id], A.empresa, [a14, b3]);
     expect(await verificarRecibida(exportacion)).toEqual({ valida: true, alterados: [], faltantes: [] });
 

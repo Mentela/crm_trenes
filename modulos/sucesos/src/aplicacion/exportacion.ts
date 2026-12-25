@@ -6,13 +6,13 @@
 // - Del módulo completo (REQ-SUC-016; técnico 8.4.1.1; contrato 7.6.5.2 y 24.3.3): sucesos, expedientes, evidencias
 //   y registros emitidos con su fecha de conservación, de lo que está en el alcance de quien la pide, sin datos
 //   personales reservados (opción por omisión de T1-56). De cada evidencia va solo la fila con su huella, sin el
-//   archivo. Los textos libres (de comunicaciones, avisos, evidencias, el suceso y los daños) y las huellas de los
-//   textos reservados salen como «[reservado]» salvo con el rol `datos_reservados` (Ley 25.326;
+//   archivo. Los textos libres que pueden llevar datos personales y sus huellas (`COLUMNAS_RESERVADAS`) salen como «[reservado]» salvo con el rol `datos_reservados` (Ley 25.326;
 //   `dominio/exportacion.ts`).
 // - Del expediente de un suceso para la JST u otra autoridad (REQ-SUC-017; técnico 8.4.2; contrato 7.6.4.2): sus
-//   documentos, evidencias (la fila y el archivo, con su huella), comunicaciones completas y lo demás que cuelga de
-//   él. Los datos reservados (Ley 25.326) salen solo con el rol `datos_reservados` (T1-86) y siempre con la autoridad
-//   y el motivo del pedido, que quedan en la auditoría. El historial de auditoría no va todavía: el módulo no lee
+//   documentos, evidencias (la fila y el archivo, con su huella), comunicaciones y lo demás que cuelga de él. Los datos
+//   reservados (Ley 25.326), y con la misma lista que la general los textos libres y sus huellas (T1-359), salen solo
+//   con `incluirReservados`, que exige el rol `datos_reservados` (T1-86), y siempre con la autoridad y el motivo del
+//   pedido, que quedan en la auditoría; sin eso, los textos salen como «[reservado]». El historial de auditoría no va todavía: el módulo no lee
 //   tablas de otro esquema y `@crm/auditoria` no expone la lectura por recursos (T1-187); lo suma T1-188.
 //
 // Alcance (contrato 7.2.10.2): cada tabla se filtra en SQL con `condicionDeAlcance` de @crm/db armada con
@@ -221,9 +221,10 @@ async function escribirContenidos(
 }
 
 /**
- * Ley 25.326 (arts. 2, 4 y 10): en la exportación general, sin el rol de datos reservados, reescribe el archivo de
- * cada tabla con textos libres o huellas de textos reservados (`COLUMNAS_RESERVADAS`) con esos valores como
- * «[reservado]» y recalcula su huella: la de la tabla ya redactada es la que verifica la integridad.
+ * Ley 25.326 (arts. 2, 4 y 10): en la exportación general sin el rol de datos reservados, y en el expediente sin
+ * `incluirReservados`, reescribe el archivo de cada tabla con textos libres o huellas de textos reservados
+ * (`COLUMNAS_RESERVADAS`, una sola lista para las dos) con esos valores como «[reservado]» y recalcula su huella: la de
+ * la tabla ya redactada es la que verifica la integridad.
  */
 async function reservarTextosLibresDelPaquete(manifiesto: Manifiesto, destino: string): Promise<Manifiesto> {
   const tablas = await Promise.all(
@@ -495,8 +496,9 @@ function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string
 /**
  * Exporta el expediente del suceso para una autoridad a la carpeta `destino`: las tablas del esquema filtradas al
  * suceso, el contenido de sus documentos y el archivo de cada evidencia, con `manifiesto.json` y la huella de cada
- * archivo. Los textos libres salen completos (técnico 8.4.2: el expediente entero). Carga el suceso y exige el
- * alcance del usuario antes de armarla (404 si no lo ve) y que sea el concesionario de la empresa del suceso (403);
+ * archivo. Los textos libres y las huellas de los textos reservados salen como «[reservado]» salvo con
+ * `incluirReservados`, que entrega el expediente completo (técnico 8.4.2: «sin omisiones»; T1-359). Carga el suceso y
+ * exige el alcance del usuario antes de armarla (404 si no lo ve) y que sea el concesionario de la empresa del suceso (403);
  * los datos reservados, solo con su rol (403), y el fundamento de la validación de un envío, además, solo si quien
  * exporta lo puede ver (`reservarFundamentos`). Antes de armar nada, 413 si las evidencias suman más que
  * `topeDeEvidenciasDelExpediente` y 503 si hay evidencias y no hay almacén (T1-189). Todo se lee en una sola foto de la
@@ -528,10 +530,11 @@ export async function exportarExpedienteParaAutoridad(
       incluirReservados,
       filtros,
     });
-    // Sin los reservados la columna ya no está (`manifiesto.excluidos`).
+    // Sin los reservados, el fundamento de una validación ya no está (`manifiesto.excluidos`) y los textos libres se
+    // reservan aunque quien exporta tenga el rol: solo `incluirReservados` deja registrado que se pidieron (T1-359).
     const { manifiesto: exportado, fundamentosReservados } = incluirReservados
       ? await reservarFundamentos(trx, usuario, suceso, completo, pedido.destino)
-      : { manifiesto: completo, fundamentosReservados: [] };
+      : { manifiesto: await reservarTextosLibresDelPaquete(completo, pedido.destino), fundamentosReservados: [] };
     const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento);
     return { exportado, contenidos, filasDeEvidencias, fundamentosReservados };
   });

@@ -38,11 +38,11 @@ const log = crearLog(configuracion.nivelDeLog);
 for (const aviso of deExportacion.avisos) log.warn(aviso);
 // Los suscriptores, las tareas y los trabajos de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja
 // arrancar.
-const { suscriptores, tareas, trabajos } = componerModulos({
+const compuestos = componerModulos({
   configuracion: modulos,
   exportacion: deExportacion.exportacion,
 });
-const worker = crearWorker({ configuracion, suscriptores, tareas, trabajos, log });
+const worker = crearWorker({ configuracion, ...compuestos, log });
 instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo) => process.exit(codigo) });
 
 try {

@@ -21,14 +21,17 @@ Lo que [T1-419](T1-419-red-ferroviaria-prioridad-alta-corregir-los-datos-de-un-p
 - Volver a importar el mismo listado no deshace la corrección ni duplica la obra.
 - Escribe solo el rol `concesionario`, con alcance sobre la línea o el ramal; los demás roles solo leen (403). Motivo obligatorio (422 si falta). No hay ruta `DELETE`.
 - Un km que pasa al otro lado de un límite de la concesión es un cambio de extensión: 422. El inventario congelado con el acta no cambia, con test.
+- El inventario que congela el Acta de TdP lleva la condición legal de cada paso con su antecedente, o «sin dato». Una corrección posterior no cambia lo congelado, con test. Que esté congelada no saca a un paso del listado de exposición a la multa.
+- Lo que se ve antes de confirmar el acta (`seCongela.sinDato`) cuenta los pasos sin condición legal. Corregir una obra de arte o una condición legal que rige el día del acta, con el acta pendiente, frena la confirmación con 409.
+- Un test cubre el cierre de cruce sin `cruceId` sobre un paso con el km corregido.
 - Tests por ruta atendidos con `crm_app`; auditoría y outbox en la misma transacción; OpenAPI y `SPEC.md` al día. `pnpm verificar` en verde.
 
 ## Fuentes
 
-- Contrato 5.4.2, 6.1.4 a 6.1.6 y 9.6.7; anexo IV 5.3.3; REQ-RED-013, REQ-RED-017 y REQ-RED-033.
+- Contrato 5.4.2, 6.1.4 a 6.1.6 y 9.6.7; anexo IV 5.3 y 5.3.3; REQ-RED-013, REQ-RED-017 y REQ-RED-033.
 
 ## Notas
 
-- **Sensible, prioridad alta:** la condición legal decide si un paso se expone a la multa, y lo que no se corrija antes del acta queda en la línea de base.
+- **Sensible, prioridad alta:** la condición legal decide si un paso se expone a la multa, y lo que no se corrija antes del acta queda en la línea de base. Hoy la condición legal no se congela: el anexo IV 5.3, que incluye la multa del 5.3.3, sanciona «en los términos de la cláusula 9.6.7», así que tiene que quedar qué se sabía ese día (sesión de revisión, PR #460, 2026-12-24).
 - Sale de [T1-419](T1-419-red-ferroviaria-prioridad-alta-corregir-los-datos-de-un-paso-a-nivel-y-de-una-obra-de-arte.md) (PR #460), 2026-12-24: juntas no entraban en una PR revisable.
 - Si no entra en una PR, se parte en obras de arte y condición legal, sin dar por cumplida la condición del handoff hasta que estén las dos.

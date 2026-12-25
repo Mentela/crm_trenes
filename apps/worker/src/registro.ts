@@ -14,7 +14,13 @@ import {
   suscriptores as suscriptoresDeBienes,
 } from "@crm/bienes/worker";
 import type { Suscriptor } from "@crm/eventos";
-import { suscriptores as suscriptoresDeExportacion, tareas as tareasDeExportacion } from "@crm/exportacion/worker";
+import {
+  crearTareaDeVencimiento,
+  suscriptores as suscriptoresDeExportacion,
+  type TareaDeExportacion,
+  type TrabajosDeExportacion,
+  tareas as tareasDeExportacion,
+} from "@crm/exportacion/worker";
 import type { Reloj } from "@crm/nucleo";
 import { suscriptores as suscriptoresDePeaje, tareas as tareasDePeaje } from "@crm/peaje/worker";
 import type { ConsultasDeRed } from "@crm/red-ferroviaria/contratos";
@@ -61,6 +67,8 @@ export type Puertos = {
    * exportaciones. `null` fuera de producción si falta su configuración: el trabajo no se registra.
    */
   exportacion: DependenciasDeExportacionCompleta | null;
+  /** Los trabajos de un pedido de exportación en pg-boss (T1-267): lo que mira el barrido antes de darlo por fallido. */
+  trabajosDelPedido: TrabajosDeExportacion;
 };
 
 export type ModuloDelWorker = {
@@ -132,8 +140,8 @@ export const modulos: readonly ModuloDelWorker[] = [
   {
     nombre: "exportacion",
     suscriptores: () => suscriptoresDeExportacion,
-    // `exportacion.vencer-pedidos` (T1-149): con `crm_app`, corre siempre.
-    tareas: () => tareasDeExportacion,
+    // `exportacion.vencer-pedidos` (T1-149) corre siempre, con la credencial del worker.
+    tareas: ({ trabajosDelPedido }) => tareasDeExportacionCon(trabajosDelPedido),
     // Técnico 9.2.6 y ADR 0015/0016: la exportación completa, encolada por `exportacion.pedido-aprobado` (T1-126). Lee
     // con `crm_exportacion`: sin su configuración (solo fuera de producción) no se registra.
     trabajos: ({ exportacion }) => (exportacion ? [crearTrabajoDeExportacionCompleta(exportacion)] : []),
@@ -157,6 +165,15 @@ export const modulos: readonly ModuloDelWorker[] = [
     tareas: (puertos) => crearTareasDeTrafico(concesionDeLosAvisos(puertos)),
   },
 ];
+
+/**
+ * Las tareas de exportación con el vencimiento armado con pg-boss (técnico 9.2.6; T1-267). La lista del módulo trae el
+ * suyo con el puerto transitorio «sin trabajo», que fallaría un pedido con su trabajo todavía en la cola: se reemplaza.
+ */
+function tareasDeExportacionCon(trabajos: TrabajosDeExportacion): TareaDeExportacion[] {
+  const vencimiento = crearTareaDeVencimiento({ trabajos });
+  return [...tareasDeExportacion.filter((t) => t.nombre !== vencimiento.nombre), vencimiento];
+}
 
 /**
  * Lo que reciben las fábricas de STC y de tráfico: lo mismo las dos, para que los avisos de una línea cuenten desde las
