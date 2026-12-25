@@ -3,9 +3,12 @@
 import { describe, expect, it } from "vitest";
 import { congelar } from "./bienes.ts";
 import type { Caso } from "./casos.ts";
-import type { Contexto } from "./contexto.ts";
+import { type Contexto, diaDeHace, haceDias } from "./contexto.ts";
 import { texto, textoConClave } from "./ficticios.ts";
+import { cargarGestionAmbiental } from "./gestionAmbiental.ts";
 import { USUARIOS } from "./montaje.ts";
+import { cargarPlanDeRespuesta } from "./planDeRespuesta.ts";
+import { cargarSeguimiento } from "./seguimientoDeSucesos.ts";
 import { type Cliente, cargarExpediente } from "./sucesos.ts";
 
 const CARGA = `usuario:${USUARIOS.concesionario.id}`;
@@ -247,5 +250,296 @@ describe("las firmas de un expediente", () => {
     ["la primera versión que cargó una persona", { registradoPor: PERSONA }],
   ])("no firma %s", async (_caso, documento) => {
     expect(await firmarCon(documento)).toEqual([]);
+  });
+});
+
+// Lo que falta de cada módulo se intenta cargar igual y el cliente falso no lo devuelve: cada test mira solo lo suyo.
+const REFERENCIA = new Date("2026-06-01T12:00:00Z");
+const conocido = haceDias(REFERENCIA, 30).toISOString();
+const SUCESO = { id: "suc_1", km: 5, horaConocimiento: conocido, sinCambios: true };
+const contextoDelSeguimiento = (clave: string, cambios: object = {}) =>
+  ({
+    referencia: REFERENCIA,
+    tomaDePosesion: new Date("2027-03-01T00:00:00Z"),
+    sucesos: new Map([[clave, { ...SUCESO, ...cambios }]]),
+  }) as unknown as Contexto;
+const SEGUIMIENTO = {
+  "/sucesos/avisos": { avisos: [], siguiente: null },
+  "/sucesos/pedidos-de-informe": { pedidos: [], siguiente: null },
+  "/sucesos/danos": { danos: [], siguiente: null },
+  "/sucesos/convenios-de-pasajeros/vinculos": { vinculos: [], siguiente: null },
+  "/sucesos/demandas": { demandas: [], siguiente: null },
+  "/sucesos/documentos-a-la-cnrt": { documentos: [], siguiente: null },
+};
+
+describe("la planilla de costos de un daño (SO-PE-001/04)", () => {
+  const COSTO = { area: "infraestructura", rubro: texto("fijaciones"), cantidad: 40, unidad: "unidades" };
+  const HORAS = { area: "personal", rubro: texto("cuadrilla"), cantidad: 12, unidad: "HH", precioUnitario: "500.50" };
+  const DANO = {
+    id: "d1",
+    sucesoId: "suc_1",
+    descripcion: textoConClave("DANO-S16", "daño inventado de terceros"),
+    bienes: [{ descripcion: texto("tramo de vía inventado") }],
+    costos: [{ ...COSTO, precioUnitario: "1000.00" }, HORAS],
+    planilla: { firmadoPor: null, inicio: null },
+    reconstruccion: { estado: "cerrada", iniciadaEn: null },
+    registradoPor: CARGA,
+    version: 4,
+  };
+  const inicio = new Date(Date.parse(conocido) + 24 * 3_600_000).toISOString();
+  const JEFE = `usuario:${USUARIOS["jefe-up-belgrano"].id}`;
+  const FIRMADA = { firmadoPor: JEFE, inicio };
+  const EN_CURSO = { estado: "en_curso", iniciadaEn: inicio };
+  const seguir = async (cambios: object, delSuceso: object = {}) => {
+    const { cliente, mandado } = clienteFalso({
+      ...SEGUIMIENTO,
+      "/sucesos/danos": { danos: [{ ...DANO, ...cambios }], siguiente: null },
+    });
+    const { pendientes } = await cargarSeguimiento(cliente, contextoDelSeguimiento("S16", delSuceso));
+    return { mandado, delDano: pendientes.filter((p) => p.includes("de S16")) };
+  };
+
+  it("cierra la reconstrucción que abrió, con la planilla que firmó el Jefe de UP", async () => {
+    expect(await seguir({ planilla: FIRMADA, reconstruccion: EN_CURSO })).toEqual({
+      mandado: [{ usuario: "concesionario", url: "/sucesos/danos/d1/reconstruccion" }],
+      delDano: [],
+    });
+  });
+
+  it.each([
+    ["que cargó una persona", { registradoPor: PERSONA }],
+    ["con otra descripción", { descripcion: "la cambió una persona" }],
+    ["con un bien de más", { bienes: [...DANO.bienes, ...DANO.bienes] }],
+    ["con un bien de una persona", { bienes: [{ descripcion: "el alambrado" }] }],
+    ["con un costo de una persona", { costos: [{ ...HORAS, cantidad: 13 }] }],
+    ["con la planilla que firmó una persona", { planilla: { ...FIRMADA, firmadoPor: PERSONA } }],
+    ["con otro inicio en la planilla", { planilla: { ...FIRMADA, inicio: conocido } }],
+    ["con la reconstrucción que abrió una persona", { reconstruccion: { ...EN_CURSO, iniciadaEn: conocido } }],
+  ])("no firma ni cierra el daño %s, y lo dice", async (_caso, cambios) => {
+    const { mandado, delDano } = await seguir({ planilla: FIRMADA, reconstruccion: EN_CURSO, ...cambios });
+    expect(mandado).toEqual([]);
+    expect(delDano).toHaveLength(1);
+  });
+
+  it("no toca el daño de un suceso que cambió una persona", async () => {
+    const { mandado, delDano } = await seguir({ planilla: FIRMADA, reconstruccion: EN_CURSO }, { sinCambios: false });
+    expect(mandado).toEqual([]);
+    expect(delDano).toEqual([expect.stringContaining("el suceso lo cambió una persona")]);
+  });
+});
+
+describe("el aviso de una demanda al operador (anexo 4 de los PBCP)", () => {
+  const VINCULO = {
+    sucesoId: "suc_1",
+    convenio: { id: "retiro-rufino" },
+    tren: texto("tren de pasajeros inventado"),
+    registradoPor: CARGA,
+  };
+  const demanda = (clave: string, cambios: object = {}) => ({
+    id: clave,
+    referencia: textoConClave(clave, "expediente inventado"),
+    recibidaEn: haceDias(REFERENCIA, 30).toISOString(),
+    estado: "en_curso",
+    aviso: null,
+    registradoPor: CARGA,
+    ...cambios,
+  });
+  const avisar = async ({ vinculo = {}, demanda: cambios = {} }: { vinculo?: object; demanda?: object }) => {
+    const { cliente, mandado } = clienteFalso({
+      ...SEGUIMIENTO,
+      "/sucesos/convenios-de-pasajeros/vinculos": { vinculos: [{ ...VINCULO, ...vinculo }], siguiente: null },
+      "/sucesos/demandas": {
+        demandas: [demanda("DEMANDA-AVISADA", cambios), demanda("DEMANDA-EN-CURSO")],
+        siguiente: null,
+      },
+    });
+    const { pendientes } = await cargarSeguimiento(cliente, contextoDelSeguimiento("S11"));
+    return { mandado, avisos: pendientes.filter((p) => /S11|DEMANDA/.test(p)) };
+  };
+
+  it("avisa la que registró", async () => {
+    expect(await avisar({})).toEqual({
+      mandado: [{ usuario: "concesionario", url: "/sucesos/demandas/DEMANDA-AVISADA/aviso" }],
+      avisos: [],
+    });
+  });
+
+  it.each([
+    ["una demanda que registró una persona", { demanda: { registradoPor: PERSONA } }],
+    ["una demanda recibida otro día", { demanda: { recibidaEn: conocido.replace("T12", "T13") } }],
+    ["la de un convenio que vinculó una persona", { vinculo: { registradoPor: PERSONA } }],
+    ["la de otro convenio", { vinculo: { convenio: { id: "acuerdo-marco-sofse-2014" } } }],
+  ])("no avisa %s, y lo dice", async (_caso, cambios) => {
+    const { mandado, avisos } = await avisar(cambios);
+    expect(mandado).toEqual([]);
+    expect(avisos).toHaveLength(1);
+  });
+});
+
+describe("la comunicación del plan de respuesta a la CNRT (contrato 7.6.2.3)", () => {
+  const VERSION = {
+    id: "v1",
+    linea: "belgrano",
+    titulo: textoConClave("PLAN-VIGENTE", "plan de respuesta inventado"),
+    comunicadaEl: null,
+    coordinaciones: [{ operador: texto("operador inventado"), registradoPor: CARGA }],
+    registradoPor: CARGA,
+    version: 1,
+  };
+  const PLAN = "/sucesos/plan-de-respuesta";
+  const comunicar = async (cambios: object) => {
+    const { cliente, mandado } = clienteFalso({
+      [`${PLAN}/cambios-significativos`]: { cambios: [], siguiente: null },
+      [`${PLAN}/versiones`]: { versiones: [{ ...VERSION, ...cambios }], siguiente: null },
+      [`${PLAN}/simulacros`]: { simulacros: [], siguiente: null },
+      [`${PLAN}/personal`]: { personal: [], siguiente: null },
+      [`${PLAN}/capacitaciones`]: { capacitaciones: [], siguiente: null },
+      "/sucesos/contactos-de-emergencia": { contactos: [], siguiente: null },
+      "/sucesos/recursos-de-auxilio": { recursos: [], siguiente: null },
+    });
+    const tramos = { belgrano: [], "san-martin": [], urquiza: [] };
+    const { pendientes } = await cargarPlanDeRespuesta(cliente, { referencia: REFERENCIA, tramos } as never);
+    return {
+      comunicadas: mandado.filter((m) => m.url.endsWith("/comunicacion")),
+      avisos: pendientes.filter((p) => !p.includes("su red no está cargada")),
+    };
+  };
+
+  it("comunica la versión que cargó", async () => {
+    expect(await comunicar({})).toEqual({
+      comunicadas: [{ usuario: "concesionario", url: `${PLAN}/versiones/v1/comunicacion` }],
+      avisos: [],
+    });
+  });
+
+  it.each([
+    ["que cargó una persona", { registradoPor: PERSONA }],
+    ["que cambió desde que se cargó", { version: 2 }],
+    ["que coordinó una persona", { coordinaciones: [{ ...VERSION.coordinaciones[0], registradoPor: PERSONA }] }],
+    ["coordinada con otro operador", { coordinaciones: [{ operador: "otro", registradoPor: CARGA }] }],
+    ["con un título de una persona", { titulo: "el plan de una persona" }],
+  ])("no comunica la versión %s, y lo dice", async (_caso, cambios) => {
+    const { comunicadas, avisos } = await comunicar(cambios);
+    expect(comunicadas).toEqual([]);
+    expect(avisos).toHaveLength(1);
+  });
+});
+
+describe("lo que se cierra o se contesta en la gestión ambiental (contrato 19)", () => {
+  const CC = { linea: "belgrano", ramal: "cc", kmDesde: 537.5, kmHasta: 600 };
+  const contextoAmbiental = {
+    referencia: REFERENCIA,
+    tomaDePosesion: haceDias(REFERENCIA, 60),
+    tramos: { belgrano: [CC], "san-martin": [], urquiza: [] },
+  } as unknown as Contexto;
+  const INSPECCION = {
+    id: "i1",
+    observaciones: textoConClave("INSPECCION-CORREGIDA", "inspección inventada"),
+    desvioId: "dsv_1",
+    registradoPor: CARGA,
+    version: 1,
+  };
+  const ACCION = {
+    id: "a1",
+    desvioId: "dsv_1",
+    descripcion: textoConClave("INSPECCION-CORREGIDA", "acción correctiva inventada"),
+    estado: "implementada",
+    implementadaEl: diaDeHace(REFERENCIA, 45),
+    implementadaPor: CARGA,
+    registradoPor: CARGA,
+    version: 2,
+  };
+  const RETIRO = {
+    id: "r1",
+    obra: textoConClave("RETIRO-DISPUESTO", "obra inventada"),
+    destino: "",
+    estado: "abierto",
+    registradoPor: CARGA,
+    version: 1,
+  };
+  const RECLAMO = {
+    id: "c1",
+    descripcion: textoConClave("COMUNIDAD-RESPONDIDO", "ruido inventado de noche"),
+    estado: "recibido",
+    registradoPor: CARGA,
+    version: 1,
+  };
+  const PASIVO = {
+    id: "p1",
+    descripcion: textoConClave("PASIVO-REMEDIADO", "derrame inventado de una obra"),
+    detectadoEn: haceDias(REFERENCIA, 20).toISOString(),
+    clasificacion: "generado_por_obras_o_servicios",
+    fundamento: texto("fundamento inventado"),
+    clasificadoPor: CARGA,
+    registradoPor: CARGA,
+    version: 2,
+  };
+  const REMEDIACION = {
+    id: "m1",
+    pasivoDetectadoId: "p1",
+    acciones: "",
+    estado: "planificada",
+    registradoPor: CARGA,
+    version: 1,
+  };
+  type Cambios = Partial<Record<"inspeccion" | "accion" | "retiro" | "reclamo" | "pasivo" | "remediacion", object>> & {
+    otraAccion?: object;
+  };
+  const seguir = async (cambios: Cambios = {}) => {
+    const acciones = [{ ...ACCION, ...cambios.accion }, ...(cambios.otraAccion ? [cambios.otraAccion] : [])];
+    const { cliente, mandado } = clienteFalso({
+      "/ambiente/licencias": { licencias: [], siguiente: null },
+      "/ambiente/inspecciones": { inspecciones: [{ ...INSPECCION, ...cambios.inspeccion }], siguiente: null },
+      "/ambiente/desvios": { desvios: [], siguiente: null },
+      "/ambiente/acciones-correctivas": { acciones, siguiente: null },
+      "/ambiente/residuos/retiros": { retiros: [{ ...RETIRO, ...cambios.retiro }], siguiente: null },
+      "/ambiente/gestion-social/registros": { registros: [], siguiente: null },
+      "/ambiente/gestion-social/reclamos": { reclamos: [{ ...RECLAMO, ...cambios.reclamo }], siguiente: null },
+      "/ambiente/pasivos-detectados": { pasivos: [{ ...PASIVO, ...cambios.pasivo }], siguiente: null },
+      "/ambiente/remediaciones": { remediaciones: [{ ...REMEDIACION, ...cambios.remediacion }], siguiente: null },
+      "/red/capa": { features: [{ geometry: { coordinates: [[-62, -31]] }, properties: CC }] },
+    });
+    const { pendientes } = await cargarGestionAmbiental(cliente, contextoAmbiental);
+    return {
+      cierres: mandado.filter((m) => /verificacion$|implementacion$|cierre$|respuesta$/.test(m.url)).map((m) => m.url),
+      pendientes,
+    };
+  };
+  const VERIFICA = "/ambiente/acciones-correctivas/a1/verificacion";
+  const RETIRA = "/ambiente/residuos/retiros/r1/cierre";
+  const RESPONDE = "/ambiente/gestion-social/reclamos/c1/respuesta";
+  const REMEDIA = "/ambiente/remediaciones/m1/cierre";
+  const TODOS = [VERIFICA, RETIRA, RESPONDE, REMEDIA];
+
+  it("termina lo que cargó y nadie tocó", async () => {
+    expect((await seguir()).cierres).toEqual(TODOS);
+  });
+
+  it.each<[string, Cambios, string, string]>([
+    [
+      "la acción que implementó una persona",
+      { accion: { implementadaPor: PERSONA } },
+      VERIFICA,
+      "INSPECCION-CORREGIDA",
+    ],
+    ["la acción implementada otro día", { accion: { implementadaEl: "2026-05-01" } }, VERIFICA, "INSPECCION-CORREGIDA"],
+    ["la acción que cambió una persona", { accion: { version: 3 } }, VERIFICA, "INSPECCION-CORREGIDA"],
+    ["la de un desvío con otra acción", { otraAccion: { ...ACCION, id: "a2" } }, VERIFICA, "INSPECCION-CORREGIDA"],
+    ["la de una inspección que cambió una persona", { inspeccion: { version: 2 } }, VERIFICA, "INSPECCION-CORREGIDA"],
+    ["el retiro que cambió una persona", { retiro: { version: 2 } }, RETIRA, "RETIRO-DISPUESTO"],
+    ["el retiro que cargó una persona", { retiro: { registradoPor: PERSONA } }, RETIRA, "RETIRO-DISPUESTO"],
+    ["el reclamo que trata una persona", { reclamo: { estado: "en_tratamiento", version: 2 } }, RESPONDE, "COMUNIDAD"],
+    ["el reclamo que cargó una persona", { reclamo: { registradoPor: PERSONA } }, RESPONDE, "COMUNIDAD"],
+    ["el pasivo que cambió una persona", { pasivo: { version: 3 } }, REMEDIA, "PASIVO-REMEDIADO"],
+    ["el pasivo que clasificó una persona", { pasivo: { clasificadoPor: PERSONA } }, REMEDIA, "PASIVO-REMEDIADO"],
+    ["el pasivo con otra descripción", { pasivo: { descripcion: "la de una persona" } }, REMEDIA, "PASIVO-REMEDIADO"],
+    ["el pasivo con otra clasificación", { pasivo: { clasificacion: "por_clasificar" } }, REMEDIA, "PASIVO-REMEDIADO"],
+    ["el pasivo con otro fundamento", { pasivo: { fundamento: "el de una persona" } }, REMEDIA, "PASIVO-REMEDIADO"],
+    ["el plan que cambió una persona", { remediacion: { version: 2 } }, REMEDIA, "PASIVO-REMEDIADO"],
+    ["el plan que cargó una persona", { remediacion: { registradoPor: PERSONA } }, REMEDIA, "PASIVO-REMEDIADO"],
+  ])("no cierra ni contesta %s, y lo dice", async (_caso, cambios, suyo, clave) => {
+    const { cierres, pendientes } = await seguir(cambios);
+    expect(cierres).toEqual(TODOS.filter((url) => url !== suyo));
+    expect(pendientes).toContainEqual(expect.stringContaining(clave));
   });
 });

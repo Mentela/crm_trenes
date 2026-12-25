@@ -104,6 +104,33 @@ export function reconocer(casos: readonly Caso[], sucesos: readonly Suceso[]): M
   return reconocidos;
 }
 
+export type SucesoDeLaCarga = Suceso & {
+  km: number;
+  /** Sigue como lo registró la carga: a uno que cambió una persona no se le agrega nada que sale a otros. */
+  sinCambios: boolean;
+};
+
+/** Los datos del alta que ninguna ruta de la carga cambia después. */
+const DEL_ALTA = [
+  ...["linea", "ramal", "km", "clase", "categoria", "subtipo", "gravedad", "conTerceros", "interrumpe", "otrosDatos"],
+  ...["horaSuceso", "horaConocimiento"],
+] as const;
+
+export function sucesosDeLaCarga(casos: readonly Caso[], sucesos: readonly Suceso[]): Map<string, SucesoDeLaCarga> {
+  const porId = new Map(sucesos.map((s) => [s.id, s as Suceso & Record<string, unknown> & { km: number }]));
+  const reconocidos = reconocer(casos, sucesos);
+  return new Map(
+    casos.flatMap(({ clave, registra, alta }) => {
+      const suceso = porId.get(reconocidos.get(clave) ?? "");
+      if (!suceso) return [];
+      const sinCambios =
+        suceso.registradoPor === `usuario:${USUARIOS[registra].id}` &&
+        DEL_ALTA.every((campo) => (suceso[campo] || null) === (alta[campo] || null));
+      return [[clave, { ...suceso, sinCambios }] as const];
+    }),
+  );
+}
+
 /** Registra el caso, o completa lo que le falte si ya estaba. Devuelve si lo registró. */
 export async function cargarCaso(cliente: Cliente, caso: Caso, idExistente: string | undefined): Promise<boolean> {
   const quien = caso.registra;

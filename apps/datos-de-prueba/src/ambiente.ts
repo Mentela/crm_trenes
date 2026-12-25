@@ -280,7 +280,12 @@ export async function cargarAmbiente(cliente: Cliente, contexto: Contexto): Prom
       ...contar(sgas, (v) => `SGAS ${v.presentadaEn ? "presentado" : "sin presentar"}`),
       ...contar(pedidos, (p) => `pedido ${p.reloj.estado}`),
       ...contar(base, (v) => `línea de base ${v.estado}`),
-      ...contar(detectados, (p) => `pasivo ${p.comunicacion ? "comunicado" : "detectado"}`),
+      // Los que generaron las obras no se comunican por el 19.5.1: se remedian, y los cuenta la gestión ambiental.
+      ...contar(detectados, (p) =>
+        p.clasificacion === "generado_por_obras_o_servicios"
+          ? null
+          : `pasivo ${p.comunicacion ? "comunicado" : "detectado"}`,
+      ),
     },
     pendientes,
   };
