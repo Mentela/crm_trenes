@@ -48,9 +48,9 @@ export const cambioInvalido = (errores: ErrorDeCampo[]) =>
 
 const RE_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Una fecha 'AAAA-MM-DD' que existe en el calendario (un 30 de febrero no). */
+/** Una fecha 'AAAA-MM-DD' que existe en el calendario (un 30 de febrero no); el año 0000 no existe y la base lo rechaza. */
 export function esFechaCivil(valor: unknown): valor is FechaCivil {
-  if (typeof valor !== "string" || !RE_FECHA.test(valor)) return false;
+  if (typeof valor !== "string" || !RE_FECHA.test(valor) || valor.startsWith("0000")) return false;
   const instante = Date.parse(`${valor}T12:00:00Z`);
   return !Number.isNaN(instante) && new Date(instante).toISOString().slice(0, 10) === valor;
 }

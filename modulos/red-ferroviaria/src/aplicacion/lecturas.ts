@@ -21,6 +21,7 @@ import type {
 import type { SuperestructuraSinDatoPorLinea } from "../dominio/activosLineales.ts";
 import type { Capa, HuecosDeCapaPorLinea } from "../dominio/capas.ts";
 import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
+import { loAdmiteLaBase } from "../dominio/inventarioDeInicio.ts";
 import type { HuecoDeJurisdiccion } from "../dominio/jurisdiccion.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
@@ -149,7 +150,7 @@ async function exigirRamal(conexion: Conexion, usuario: Usuario, ramal: string):
 }
 
 /** La línea está en el alcance del usuario; si no, 404. */
-function exigirLinea(usuario: Usuario, linea: string): void {
+export function exigirLinea(usuario: Usuario, linea: string): void {
   const { lineas } = alcanceDeLaRed(usuario);
   if (lineas !== SIN_RESTRICCION && !lineas.includes(linea)) throw noEncontrado("Línea", linea);
 }
@@ -197,6 +198,7 @@ export async function tramosDelUsuario(
     const [ramal, km, vigenteDesde, id] = deCursor(filtro.cursor);
     if (
       typeof ramal !== "string" ||
+      !loAdmiteLaBase(ramal) ||
       typeof km !== "string" ||
       !/^-?\d{1,6}(\.\d{1,3})?$/.test(km) ||
       !esFechaCivil(vigenteDesde) ||

@@ -314,6 +314,14 @@ describe("GET /red/tramos", () => {
     });
     await problema(USUARIOS.concesionario, `/red/tramos?fecha=${MARZO}&limite=0`, 400);
   });
+
+  it("REQ-RED-001: un cursor armado a mano con un ramal que la base no admite responde 400, no 500", async () => {
+    for (const ramal of ["c\u0000", "c\ud800"]) {
+      const cursor = Buffer.from(JSON.stringify([ramal, "0", MARZO, "1"])).toString("base64url");
+      const url = `/red/tramos?fecha=${MARZO}&cursor=${cursor}`;
+      expect(await problema(USUARIOS.concesionario, url, 400)).toMatchObject({ codigo: "cursor-invalido" });
+    }
+  });
 });
 
 describe("GET /red/tramos/:tramoId", () => {
@@ -613,6 +621,32 @@ describe("OpenAPI", () => {
       const get = documento.paths[ruta]?.get as { summary?: string; responses: Record<string, unknown> };
       expect(get.summary, ruta).toEqual(expect.any(String));
       expect(Object.keys(get.responses), ruta).toEqual(expect.arrayContaining(["200", "401", "403", "404"]));
+    }
+  });
+});
+
+describe("las lecturas a una fecha", () => {
+  it("REQ-RED-033: una fecha del año 0000, que la base no tiene, responde 400 en todas", async () => {
+    type Parametro = { name: string; in: string };
+    const { paths } = app.swagger() as unknown as { paths: Record<string, { get?: { parameters?: Parametro[] } }> };
+    const aUnaFecha = Object.entries(paths).filter(([, { get }]) => get?.parameters?.some((p) => p.name === "fecha"));
+    expect(aUnaFecha.map(([ruta]) => ruta)).toEqual(expect.arrayContaining(["/red/tramos", "/red/capa", "/red/ficha"]));
+    expect(aUnaFecha.length).toBeGreaterThan(7);
+    const otros: Record<string, string> = { ramal: "c14", km: "10", umbralM: "5" };
+    for (const [ruta, { get }] of aUnaFecha) {
+      const mas = (get?.parameters ?? []).flatMap((p) => (otros[p.name] ? [`&${p.name}=${otros[p.name]}`] : []));
+      for (const [fecha, estado] of [
+        ["0000-01-01", 400],
+        ["0000-12-31", 400],
+        [MARZO, 200],
+      ] as const) {
+        const url = `${ruta}?fecha=${fecha}${mas.join("")}`;
+        const r = await app.inject({
+          url,
+          headers: { authorization: `Bearer ${await token(USUARIOS.concesionario)}` },
+        });
+        expect(r.statusCode, `${url}: ${r.body.slice(0, 200)}`).toBe(estado);
+      }
     }
   });
 });
