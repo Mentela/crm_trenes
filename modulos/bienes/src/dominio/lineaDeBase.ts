@@ -57,7 +57,8 @@ export function validarActa(entrada: EntradaDelActa, hoy: string): DatosDelActa 
     errores.push({ campo: "fechaDelActa", mensaje: "El acta no puede tener fecha futura" });
   }
   const referenciaDelActa = texto(entrada.referenciaDelActa);
-  if (referenciaDelActa === null || referenciaDelActa.length > 300) {
+  // PostgreSQL no guarda el carácter nulo.
+  if (referenciaDelActa === null || referenciaDelActa.length > 300 || referenciaDelActa.includes("\0")) {
     errores.push({ campo: "referenciaDelActa", mensaje: "Número o identificación del acta, hasta 300 caracteres" });
   }
 

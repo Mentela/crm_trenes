@@ -363,6 +363,13 @@ describe("pedir y confirmar", () => {
     expect(sinActa.statusCode).toBe(422);
     expect(sinActa.json().errores).toMatchObject([{ campo: "fechaDelActa" }, { campo: "referenciaDelActa" }]);
     expect((await pedir("un-pedido", { ...ACTA, fechaDelActa: "2027-03-11" })).statusCode).toBe(422);
+    // El carácter nulo no lo guarda PostgreSQL: es una falta del acta, por las dos rutas.
+    const conNulo = { ...ACTA, referenciaDelActa: "Acta\0 1" };
+    expect(codigo(await pedir("un-pedido", conNulo))).toEqual([422, "acta-invalida"]);
+    expect(codigo(await http(QUIEN_PIDE, "POST", INVENTARIOS, { linea: "un-pedido", ...conNulo }))).toEqual([
+      422,
+      "acta-invalida",
+    ]);
 
     const { id } = await pedido("un-pedido");
     expect(codigo(await pedir("un-pedido", OTRA, OTRA_PERSONA))).toEqual([409, "pedido-de-congelamiento-abierto"]);

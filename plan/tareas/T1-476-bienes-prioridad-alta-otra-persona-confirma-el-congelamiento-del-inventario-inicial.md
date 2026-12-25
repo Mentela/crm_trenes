@@ -43,11 +43,24 @@ requiere_humano: true
 - **La ruta de un solo paso sigue abierta hasta T1-478:** hasta entonces una sola persona todavía puede congelar. Lo nuevo en esa ruta es que deja `sin_efecto` el pedido abierto de la línea, y que la respuesta suma `pedidoId` y `pedidoPor`, nulos.
 - **Contenido cambiado:** el informe cerrado no cambia. La huella puede cambiar si el maestro de un bien suma una versión que rige desde el instante mismo del cierre; el test lo hace por la API.
 - **Límites:** mirar el pedido no compara con el acta de la red, porque ese puerto toma un candado; se compara al pedir y al confirmar. La API ya conecta ese control (T1-454); la carga de datos de prueba, todavía no (T1-457).
+- **Dos transacciones a la vez, solo por SQL:** la base sola puede dejar un pedido abierto en una línea congelada. En la aplicación lo evita el candado. Ese pedido no congela nada y se puede terminar: pasa a `sin_efecto` si se congeló en un solo paso; si se congeló con otro pedido, se rechaza o se retira.
+- **Carácter nulo en la referencia del acta:** responde 422 `acta-invalida` al pedir (antes, 500) y también en la ruta de un solo paso, donde antes el 422 venía de la auditoría con otro código (`auditoria-fuera-de-limite`).
+- **La misma persona:** la base y el dominio comparan igual, con los mismos espacios, y las mayúsculas acentuadas no dependen de la configuración regional de la base (`pg_c_utf8`, de PostgreSQL 17). Queda una diferencia que no se puede igualar: letras que Unicode sumó después de la versión 15.1, la de PostgreSQL 17, que Node ya conoce (110 de 3068 pares de mayúscula y minúscula, de alfabetos poco usados). Ahí el dominio, que controla primero, es el más estricto.
+- **`sin_efecto`:** la sesión de revisión confirmó la regla; queda como está.
 - **Sin pantalla:** el módulo no tenía una para congelar, y esta tarea no la pide.
 
 ### Verificación
 
-- Los tests nuevos se escribieron después del código, no antes. Cada regla se vio en rojo sacándola del código o de la migración: 36 mutaciones, todas en rojo. Cuatro pasaron en verde la primera vez, y se reforzaron los tests nuevos: la empresa del pedido, y en la base la huella, la fecha y quién pidió.
+- Los tests nuevos se escribieron después del código, no antes. Se sacaron reglas del código o de la migración, 36 mutaciones, y las 36 dieron rojo, pero no cubrían todas las condiciones de la base: la revisión encontró varias sin un test que las sostuviera. De esas 36, cuatro pasaron en verde la primera vez, y se reforzaron los tests nuevos: la empresa del pedido, y en la base la huella, la fecha y quién pidió.
+- **Después de la revisión**, otras 32 mutaciones en los triggers de la 0019 y en `es_la_misma_persona`, 30 en rojo:
+  - la comparación de lo pedido, entera y cada uno de sus nueve datos por separado (10), y que el pedido termina una sola vez (1);
+  - confirmar: el inventario es ese, es de ese pedido y lo congeló quien confirma (3);
+  - `sin_efecto`: el inventario es ese, de la empresa, de la línea y sin pedido (4);
+  - congelar con un pedido: abierto y con cada uno de sus siete datos (8); y que un pedido nace abierto (1);
+  - el inventario nombra un pedido confirmado con él: la regla entera (1); los espacios y las mayúsculas de los ids (2).
+  - Las dos que quedan en verde son las mitades de esa última regla, `confirmado` e `inventario_id`: con lo que ya exigen las otras, cada una implica a la otra.
+  - Que el inventario sea ese (al confirmar y en `sin_efecto`) dio verde la primera vez y se le sumó su caso. Estos tests miran también el mensaje, porque varias reglas dan el mismo código.
+- Los tests del inventario con un pedido rechazado o retirado, del carácter nulo y de la comparación de ids se vieron en rojo antes de corregir.
 - Revisión hecha por el mismo agente con los criterios de `revisor-codigo` y `revisor-seguridad`, porque no tenía cómo lanzar subagentes. **No es una revisión en contexto limpio.** Sin problemas pendientes.
 - Se corrieron `modulos/bienes` y los tests de `apps/api`, `apps/worker` y `apps/datos-de-prueba` que usan el inventario inicial. La corrida completa queda para el CI.
 

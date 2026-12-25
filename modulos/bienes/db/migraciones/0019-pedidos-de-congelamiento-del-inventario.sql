@@ -6,16 +6,25 @@
 --   - un solo pedido abierto por empresa y línea, y ninguno si ya hay inventario congelado;
 --   - lo confirma o lo rechaza otra persona, y lo retira la misma; se responde una vez y lo pedido no cambia;
 --   - se confirma solo con el inventario congelado por esa respuesta: mismo informe, acta y huella;
---   - el inventario que dice quién lo pidió sale de un pedido abierto de esa persona;
---   - si se congela por la ruta de un solo paso (hasta T1-478), el pedido abierto queda `sin_efecto`, nunca colgado.
+--   - el inventario que dice quién lo pidió sale de un pedido abierto de esa persona, que termina confirmado con él;
+--   - si se congela por la ruta de un solo paso (hasta T1-478), el pedido abierto queda `sin_efecto`.
+--
+-- Límite: la base no toma candados. Con dos transacciones a la vez, solo por SQL, una puede pedir mientras la otra congela
+-- sin ver ese pedido, y queda un pedido abierto en una línea congelada. En la aplicación lo evita el candado por empresa y
+-- línea (`candadoDelInforme`). Si pasara, ese pedido no congela nada y se termina: queda `sin_efecto` si la línea se
+-- congeló en un solo paso; si se congeló con otro pedido, se rechaza o se retira.
 --
 -- Las columnas nuevas de `inventarios_iniciales` nacen nulas: lo ya congelado sigue válido sin segunda persona.
 
 -- Si dos actores son la misma persona: el mismo id con otras mayúsculas u otros espacios, también los que quedan entre
--- el prefijo y el id (`usuario: Ana`), no es otra persona. Como `esLaMismaPersona` en el dominio.
+-- el prefijo y el id (`usuario: Ana`), no es otra persona. Igual que `esLaMismaPersona` en el dominio: los espacios son
+-- los del `\s` de JavaScript, uno por uno, porque el de PostgreSQL no toma U+00A0, U+2007, U+202F ni U+FEFF; y las
+-- mayúsculas van con `pg_c_utf8`, que no depende de la configuración regional de la base.
 create function bienes.es_la_misma_persona(a text, b text) returns boolean
 language sql immutable parallel safe as $$
-  select lower(regexp_replace(a, '\s', '', 'g')) = lower(regexp_replace(b, '\s', '', 'g'))
+  select lower(regexp_replace(a, e.espacios, '', 'g') collate pg_c_utf8)
+       = lower(regexp_replace(b, e.espacios, '', 'g') collate pg_c_utf8)
+    from (values ('[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]')) as e (espacios)
 $$;
 
 create table pedidos_de_congelamiento (
@@ -147,7 +156,8 @@ $$;
 create trigger segun_su_pedido before insert on inventarios_iniciales
   for each row execute function bienes.inventario_segun_su_pedido();
 
--- Al terminar la transacción que congela, ningún pedido de la línea sigue abierto.
+-- Al terminar la transacción que congela, el pedido que nombra el inventario quedó confirmado con él y, de los que ve,
+-- ningún pedido de la línea sigue abierto.
 create function bienes.sin_pedido_de_congelamiento_colgado() returns trigger
 language plpgsql as $$
 begin
@@ -157,6 +167,13 @@ begin
   ) then
     raise exception 'bienes.%: la línea % se congeló y le quedó un pedido abierto', tg_table_name, new.linea
       using errcode = 'check_violation';
+  end if;
+  if new.pedido_id is not null and not exists (
+    select 1 from bienes.pedidos_de_congelamiento p
+     where p.id = new.pedido_id and p.estado = 'confirmado' and p.inventario_id = new.id
+  ) then
+    raise exception 'bienes.%: el inventario de % nombra un pedido que no quedó confirmado con él', tg_table_name,
+      new.linea using errcode = 'check_violation';
   end if;
   return null;
 end;

@@ -48,9 +48,11 @@ export function exigirConcesionarioDelPedido(usuario: Usuario): void {
 
 /**
  * La persona sin variantes de escritura: el mismo id con otras mayúsculas u otros espacios, también los que quedan entre
- * el prefijo y el id (`usuario: Ana`), no es otra persona. La base compara igual (`es_la_misma_persona`, migración 0019).
+ * el prefijo y el id (`usuario: Ana`), no es otra persona. La base compara igual (`es_la_misma_persona`, migración 0019): por eso
+ * las minúsculas van letra por letra (la sigma final no cambia según dónde esté) y la `İ` turca da `i`.
  */
-const normalizada = (actor: string) => actor.replace(/\s/g, "").toLowerCase();
+const normalizada = (actor: string) =>
+  Array.from(actor.replace(/\s/g, "").replaceAll("İ", "i"), (letra) => letra.toLowerCase()).join("");
 export const esLaMismaPersona = (a: string, b: string) => normalizada(a) === normalizada(b);
 
 /** Separación de funciones: confirma o rechaza otra persona que la que pidió. La base también lo exige. */
