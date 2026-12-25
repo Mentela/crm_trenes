@@ -1,5 +1,6 @@
+// Lo que acceso espera de la regla común (T1-521): la función es de `@crm/nucleo`, el módulo no tiene una propia.
+import { camposNoAdmitidos, textoNoAdmitido } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { camposNoAdmitidos, textoNoAdmitido } from "./textosAdmitidos.ts";
 
 const texto = { type: "string" };
 const esquema = {
