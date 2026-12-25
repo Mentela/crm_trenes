@@ -492,10 +492,10 @@ it("REQ-RED-001: en un mismo pedido no pregunta dos veces por el mismo ramal, km
   expect(preguntas()).toEqual(distintas);
 });
 
-describe("la fila entera del suceso", () => {
-  const filaDe = async (id: string) =>
-    (await sql<Record<string, unknown>>`select * from sucesos.sucesos where id = ${id}`.execute(entorno.db)).rows[0];
+const filaDe = async (id: string) =>
+  (await sql<Record<string, unknown>>`select * from sucesos.sucesos where id = ${id}`.execute(entorno.db)).rows[0];
 
+describe("la fila entera del suceso", () => {
   it("REQ-RED-001: la vista previa la deja idéntica", async () => {
     const { id } = await alta();
     tramos.push(C3);
@@ -596,15 +596,24 @@ describe("la confirmación", () => {
   });
 
   it.each(["informado", "normalizado", "en_investigacion"])(
-    "REQ-RED-001: uno %s también se corrige, y no cambia su estado",
+    "REQ-RED-001: uno %s también se corrige, y de su fila cambian solo la marca, el tramo, la versión y la hora de actualización",
     async (estado) => {
-      const { id } = await alta();
+      const { id } = await alta({ clima: "Lluvia", tren: "Tren 101", otrosDatos: "Cerco roto" });
       await sql`update sucesos.sucesos set estado = ${estado}, datos_faltantes = '{}' where id = ${id}`.execute(
         entorno.db,
       );
       tramos.push(C3);
+      const antes = await filaDe(id);
+      expect(antes).toMatchObject({ estado, ramal: "c3", km: "210.500", fuera_de_la_concesion: true, version: 1 });
       expect((await ok(revisar())).sucesos).toMatchObject([{ estado, impedimento: null }]);
       await ok(confirmar([visto({ id, version: 1 })]));
+      expect(await filaDe(id)).toEqual({
+        ...antes,
+        fuera_de_la_concesion: false,
+        tramo_id: C3.tramoId,
+        version: 2,
+        actualizado_en: expect.any(Date),
+      });
       expect(await ok(entorno.pedir(A, "GET", `/sucesos/${id}`))).toMatchObject({ estado, fueraDeLaConcesion: false });
     },
   );

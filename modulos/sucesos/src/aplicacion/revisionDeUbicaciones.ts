@@ -99,8 +99,9 @@ function buscadorDeTramos(deps: DependenciasDeSucesos, trx: Trx) {
 }
 
 /**
- * Los tipos que el usuario no ve de ese suceso, con la regla de las demás rutas del módulo (contrato 7.2.10.2). Los demás los
- * ve quien puede leer el suceso.
+ * Los tipos que el usuario no ve de ese suceso (contrato 7.2.10.2). Los demás los ve quien puede leer el suceso. La diferencia
+ * con las demás rutas del módulo: no mira la línea del documento. Si el suceso cambió de línea después de emitido un parte o un
+ * registro, quien ve entera solo la línea nueva se entera de que figura en uno de la otra: el tipo, la cantidad y si se envió.
  */
 function queNoVe(usuario: Usuario, suceso: Pick<Suceso, "empresaId">): DocumentoEnQueFigura[] {
   const veLosDocumentosALaCnrt = veTodasLasEmpresas(usuario.alcance);
