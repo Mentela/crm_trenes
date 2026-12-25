@@ -380,6 +380,7 @@ describe("nada se borra", () => {
       "post /red/carga-inicial/lineas",
       "post /red/carga-inicial/listados-de-ramales",
       "post /red/carga-inicial/obras-de-arte",
+      "post /red/carga-inicial/particiones-de-segmentos-de-clase",
       "post /red/carga-inicial/pasos-a-nivel",
       "post /red/carga-inicial/ramales",
       "post /red/carga-inicial/responsables",

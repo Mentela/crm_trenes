@@ -243,6 +243,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
   datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
   segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
+  segmentoDeCapaPartido: { tipo: "red-ferroviaria.segmento-de-capa-partido", version: 1 },
   inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
 } as const;
 
@@ -615,6 +616,25 @@ export type DatosSegmentoDeCapaCorregido = {
 export type EventoSegmentoDeCapaCorregido = Evento<
   "red-ferroviaria.segmento-de-capa-corregido",
   DatosSegmentoDeCapaCorregido
+>;
+
+/**
+ * Un segmento de clase de vía partido en un km (T1-468). Los km menores siguen en `segmentoId` y los mayores pasan a
+ * `segmentoNuevoId`, con todas sus versiones. Ninguna clase cambia en ningún km ni en ningún día.
+ */
+export type DatosSegmentoDeCapaPartido = {
+  segmentoId: string;
+  segmentoNuevoId: string;
+  linea: string;
+  ramal: string;
+  capa: "clase";
+  km: number;
+  motivo: string;
+};
+
+export type EventoSegmentoDeCapaPartido = Evento<
+  "red-ferroviaria.segmento-de-capa-partido",
+  DatosSegmentoDeCapaPartido
 >;
 
 /** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */

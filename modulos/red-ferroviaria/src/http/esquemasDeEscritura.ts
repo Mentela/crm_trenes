@@ -468,6 +468,28 @@ export const segmentoCorregido = respuesta(
   },
 );
 
+export const particionDeSegmento = objeto(["versionId", "km"], {
+  versionId,
+  km: { ...km, description: "El km del corte: adentro del segmento, sin los bordes" },
+  motivo,
+});
+export const segmentoPartido = respuesta("La partición y las dos partes, cada una con todas sus versiones", {
+  segmentoId: { ...id, description: "El segmento que se partió: queda con los km menores" },
+  segmentoNuevoId: { ...id, description: "El segmento nuevo, con los km mayores" },
+  linea: codigo,
+  ramal: codigo,
+  capa: capaDelInventario,
+  km,
+  motivo: { type: "string" },
+  partes: {
+    type: "array",
+    items: {
+      type: "object",
+      properties: { segmentoId: id, versiones: { type: "array", items: segmentoDeCapa } },
+    },
+  },
+});
+
 export const correccionDeInicioDeImportacion = objeto(["importacionId", "inicioAnterior", "inicio"], {
   importacionId: { ...id, description: "La importación, como sale en `GET /red/importaciones`" },
   inicioAnterior: {
