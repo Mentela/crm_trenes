@@ -38,7 +38,7 @@ requiere_humano: true
 - **La lectura sigue opcional en el tipo**, como la de bienes en la red: hacerla obligatoria obligaba a tocar esos tres tests, que son de otro módulo. Un armado sin ella compila y arranca, y se nota recién con el 503.
 - **Sin hacer:** el comentario de `apps/api/src/registro.ts` que dice que sin la lectura «congelaría sin comparar (T1-458)» quedó viejo. No se tocó por ser de otro módulo.
 - **Verificación local:** lint, tipos, límites y trazabilidad de todo el repo; los tests de `modulos/bienes` y `apps/datos-de-prueba` completos, y siete archivos de `apps/api`: los que congelan bienes y los que arman el módulo. La corrida completa queda para el CI.
-- **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. **No es una revisión en contexto limpio.** Sin problemas pendientes.
+- **Revisión:** la primera la hizo la misma sesión. Después la miraron revisores en contexto limpio, sin hallazgos.
 - REQ-BIE-006 ya estaba en `hecho`: no se tocó.
 
 ## Para la revisión final
