@@ -3,6 +3,7 @@
 // respuestas declaran sus campos de primer nivel; lo anidado que ya describe `contratos.ts` va como objeto abierto, para
 // que el serializador no descarte nada.
 import { CAPAS, VIAS } from "../dominio/capas.ts";
+import { TIPOS_FUERA_DE_TRAMO } from "../dominio/fueraDeTramo.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -292,6 +293,43 @@ export const sinDatoParaRelevar = {
     pasosANivel: lista("REQ-RED-013: los PaN con algún atributo sin dato"),
     obrasDeArte: lista("REQ-RED-017: las OdA con algún dato por relevar"),
   },
+} as const;
+
+const deFueraDeTramo = {
+  tipo: { type: "string", enum: TIPOS_FUERA_DE_TRAMO },
+  id: { type: "string" },
+  linea: codigo,
+  ramal: codigo,
+  kmDesde: { type: "number" },
+  kmHasta: { type: "number", description: "El mismo que `kmDesde` si es un punto" },
+  masAllaDeUnLimite: {
+    type: "boolean",
+    description:
+      "Está más allá de un límite de la concesión que rige ese día: ahí no tiene que haber tramo (REQ-RED-007)",
+  },
+} as const;
+/** Lo que está en km sin tramo a una fecha (T1-508): sin nombres, que se buscan con el id. */
+export const fueraDeTramo = {
+  type: "array",
+  description:
+    "Cada responsable, estación, paso a nivel, obra de arte o segmento de capa con km que ese día no son de ningún tramo. " +
+    "De un responsable o un segmento van los km sin tramo, un renglón por pedazo",
+  items: { type: "object", required: Object.keys(deFueraDeTramo), properties: deFueraDeTramo },
+} as const;
+/** Lo que se cargó recién y quedó en un km sin tramo, con el primer día en que le pasa. */
+export const avisoDeCarga = {
+  type: "array",
+  description: "Lo cargado que queda en un km que no es de ningún tramo. Se guardó igual: es un aviso",
+  items: {
+    type: "object",
+    required: [...Object.keys(deFueraDeTramo), "desde"],
+    properties: { ...deFueraDeTramo, desde: { ...fecha, description: "El primer día en que queda sin tramo" } },
+  },
+} as const;
+export const fueraDeTramoParaRelevar = {
+  type: "object",
+  required: ["fecha", "fueraDeTramo"],
+  properties: { fecha, fueraDeTramo },
 } as const;
 
 export const consultaDeCalibracion = {

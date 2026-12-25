@@ -20,6 +20,7 @@ import type {
 } from "../contratos.ts";
 import type { SuperestructuraSinDatoPorLinea } from "../dominio/activosLineales.ts";
 import type { Capa, HuecosDeCapaPorLinea } from "../dominio/capas.ts";
+import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
 import type { HuecoDeJurisdiccion } from "../dominio/jurisdiccion.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
@@ -31,6 +32,7 @@ import {
   calibracionContraEstaciones,
   capaDeLaConcesion,
 } from "./eje.ts";
+import { fueraDeTramoALaFecha } from "./fueraDeTramo.ts";
 import { huecosDeJurisdiccion } from "./jurisdicciones.ts";
 import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
@@ -594,6 +596,26 @@ export async function sinDatoParaRelevar(
     pasosANivel: pasosANivel.filter(propio),
     obrasDeArte: obrasDeArte.filter(propio),
   };
+}
+
+export type FueraDeTramoParaRelevar = { fecha: FechaCivil; fueraDeTramo: FueraDeTramo[] };
+
+/**
+ * Lo que está en km que no son de ningún tramo a la fecha (T1-508), de los ramales que el usuario ve. Con la fecha del Acta
+ * de TdP es la misma lista que trae el acta pendiente: se puede mirar antes de prepararla.
+ */
+export async function fueraDeTramoParaRelevar(
+  conexion: Conexion,
+  usuario: Usuario,
+  consulta: ConsultaParaRelevar,
+): Promise<FueraDeTramoParaRelevar> {
+  const visibles = await visiblesParaRelevar(conexion, usuario, consulta);
+  const { fecha } = consulta;
+  const fueraDeTramo: FueraDeTramo[] = [];
+  for (const linea of new Set(visibles.values())) {
+    fueraDeTramo.push(...(await fueraDeTramoALaFecha(conexion, { fecha, linea })));
+  }
+  return { fecha, fueraDeTramo: fueraDeTramo.filter((f) => visibles.get(f.ramal) === f.linea) };
 }
 
 export type ConsultaDeCalibracion = ConsultaParaRelevar & { umbralM: number; ramal?: string };

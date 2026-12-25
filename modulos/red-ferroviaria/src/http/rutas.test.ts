@@ -601,6 +601,7 @@ describe("OpenAPI", () => {
       "/red/importaciones/{importacionId}",
       "/red/ramales",
       "/red/relevar/calibracion",
+      "/red/relevar/fuera-de-los-tramos",
       "/red/relevar/huecos",
       "/red/relevar/sin-dato",
       "/red/segmentos-de-capa",

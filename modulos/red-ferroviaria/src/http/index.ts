@@ -23,6 +23,7 @@ import {
   type FiltroDeImportaciones,
   type FiltroDeTramos,
   fichaDelUsuario,
+  fueraDeTramoParaRelevar,
   huecosParaRelevar,
   importacionDelUsuario,
   importacionesDelUsuario,
@@ -290,6 +291,25 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => sinDatoParaRelevar(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaParaRelevar }>(
+      "/red/relevar/fuera-de-los-tramos",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Lo que está en km que no son de ningún tramo a una fecha (REQ-RED-003 y REQ-RED-006)",
+          description:
+            "Responsables, estaciones, pasos a nivel, obras de arte y segmentos de capa, con el tipo, el id y los km, sin " +
+            "nombres. Cuenta lo que se cargó así y lo que quedó así al sacar un tramo o dar de baja un límite. Para mirarlo " +
+            "antes de preparar el Acta de TdP va la fecha del acta: es la misma lista que trae después el acta pendiente. " +
+            "Solo los ramales que el usuario ve.",
+          tags: TAGS_PARA_RELEVAR,
+          querystring: esquemas.consultaParaRelevar,
+          response: { 200: esquemas.fueraDeTramoParaRelevar, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => fueraDeTramoParaRelevar(db, usuarioDe(request), request.query),
     );
 
     app.get<{ Querystring: ConsultaDeCalibracion }>(

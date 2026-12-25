@@ -13,7 +13,7 @@ import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../domi
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
 import { SITUACIONES_DE_TRAMO } from "../dominio/situacion.ts";
-import { esquemaDeProblema, segmentoDeCapa } from "./esquemas.ts";
+import { avisoDeCarga, esquemaDeProblema, segmentoDeCapa } from "./esquemas.ts";
 
 /**
  * Valida el cuerpo de las rutas que escriben sin convertir tipos. Por omisión Fastify convierte: un `km: null` se
@@ -82,15 +82,19 @@ export const importacion = objeto(["linea", "archivo", "contenido", "vigenteDesd
   contenido: { type: "string", description: "El texto de la planilla, separado por «;», con página y fila del PDF" },
   vigenteDesde: fecha,
 });
-export const importacionCargada = respuesta(
-  "La importación con su informe: cada fila rechazada u observada, con su motivo",
-  {
-    importacionId: id,
-    huella: { type: "string", description: "SHA-256 del contenido" },
-    informe: abierto,
-    nuevos: { type: "integer", description: "Elementos cargados esta vez; 0 si el archivo ya estaba cargado" },
-  },
-);
+const deLaImportacion = {
+  importacionId: id,
+  huella: { type: "string", description: "SHA-256 del contenido" },
+  informe: abierto,
+  nuevos: { type: "integer", description: "Elementos cargados esta vez; 0 si el archivo ya estaba cargado" },
+};
+const CON_INFORME = "La importación con su informe: cada fila rechazada u observada, con su motivo";
+export const importacionCargada = respuesta(CON_INFORME, deLaImportacion);
+/** La de un listado de puntos: además, los que quedaron en un km sin tramo (T1-508). */
+export const importacionDePuntosCargada = respuesta(`${CON_INFORME}. Y el aviso de lo que quedó en un km sin tramo`, {
+  ...deLaImportacion,
+  fueraDeTramo: avisoDeCarga,
+});
 
 const limitesDePatio = {
   type: ["object", "null"],
@@ -119,6 +123,7 @@ export const altaDeEstaciones = objeto(["linea", "estaciones"], {
 });
 export const estaciones = respuesta("Las estaciones cargadas, en el orden en que vinieron", {
   estaciones: { type: "array", items: { type: "object", properties: { estacionId: id, linea: codigo, ...estacion } } },
+  fueraDeTramo: avisoDeCarga,
 });
 
 const limite = {

@@ -20,6 +20,7 @@ import {
   tramoConElementosEncima,
   tramoQueSaleConElementos,
 } from "../dominio/elementosEncima.ts";
+import { type ElementoEnLaVia, TIPOS_FUERA_DE_TRAMO, type TipoFueraDeTramo } from "../dominio/fueraDeTramo.ts";
 import { limiteSuperado } from "../dominio/limites.ts";
 import type { ExtensionDeTramo } from "../dominio/tramos.ts";
 import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
@@ -50,7 +51,7 @@ type Corrimiento = {
  * que comparte o pasa a otros, o termina un límite, que deja de poner afuera lo que está más allá.
  * Entre dos de esos días no aparece nada nuevo, así que alcanza con mirarlos.
  */
-async function diasQueCambian(
+export async function diasQueCambian(
   trx: Conexion,
   { ramal, vigenteDesde }: Pick<ExtensionDeTramo, "ramal" | "vigenteDesde">,
 ): Promise<FechaCivil[]> {
@@ -177,59 +178,81 @@ export async function rechazarSiQuedaAlgoSinTramo(trx: Conexion, salen: readonly
   if (encima.size > 0) throw tramoQueSaleConElementos([...encima.values()]);
 }
 
+/** Algo que va por ramal y km, con cómo se nombra en un mensaje. */
+type EnLaVia = ElementoEnLaVia & { que: string };
+
+/**
+ * Lo que va por ramal y km y rige en `fecha`, de una línea o de un ramal: responsables, estaciones (también las que no
+ * tienen atributos en este módulo), pasos a nivel, obras de arte y capas de la vía, por tipo, ramal y km.
+ */
+export async function enLaVia(
+  conexion: Conexion,
+  consulta: { fecha: FechaCivil; linea?: string; ramal?: string; tipos?: readonly TipoFueraDeTramo[] },
+): Promise<EnLaVia[]> {
+  const { fecha, linea, ramal, tipos = TIPOS_FUERA_DE_TRAMO } = consulta;
+  const donde = { fecha, linea, ramal };
+  const punto = (tipo: TipoFueraDeTramo, que: string, p: { id: string; ramal: string; km: number }): EnLaVia => ({
+    ...{ tipo, que, id: p.id, ramal: p.ramal, kmDesde: p.km, kmHasta: p.km },
+  });
+  const segmento = (tipo: TipoFueraDeTramo, que: string, id: string, s: Omit<ElementoEnLaVia, "tipo" | "id">) => ({
+    ...{ tipo, que, id, ramal: s.ramal, kmDesde: s.kmDesde, kmHasta: s.kmHasta },
+  });
+  const leer: Record<TipoFueraDeTramo, () => Promise<EnLaVia[]>> = {
+    responsable: async () =>
+      (await responsablesALaFecha(conexion, donde))
+        .filter((r) => linea === undefined || r.linea === linea)
+        .map((r) => segmento("responsable", `la asignación de ${r.funcion}`, r.responsableId, r)),
+    estacion: async () => {
+      const deLaLinea =
+        linea === undefined ? sql`true` : sql`k.ramal in (select id from red.ramales where linea = ${linea})`;
+      const delRamal = ramal === undefined ? sql`true` : sql`k.ramal = ${ramal}`;
+      const filas = await leerPuntos(conexion, fecha, sql<boolean>`${deLaLinea} and ${delRamal}`, false);
+      return filas.map((f) =>
+        punto("estacion", "la estación", { id: f.estacion_id, ramal: f.ramal, km: Number(f.km) }),
+      );
+    },
+    "paso-a-nivel": async () =>
+      (await pasosANivelALaFecha(conexion, donde)).map((p) =>
+        punto("paso-a-nivel", "el paso a nivel", { ...p, id: p.pasoANivelId }),
+      ),
+    "obra-de-arte": async () =>
+      (await obrasDeArteALaFecha(conexion, donde)).map((o) =>
+        punto("obra-de-arte", "la obra de arte", { ...o, id: o.obraDeArteId }),
+      ),
+    "segmento-de-capa": async () =>
+      (await segmentosDeCapaALaFecha(conexion, donde)).map((s) =>
+        segmento("segmento-de-capa", `el segmento de ${s.capa}`, s.segmentoId, s),
+      ),
+  };
+  const lista: EnLaVia[] = [];
+  for (const tipo of TIPOS_FUERA_DE_TRAMO) if (tipos.includes(tipo)) lista.push(...(await leer[tipo]()));
+  return lista;
+}
+
+/** Con qué nombre sale cada tipo en el `campo` de la lista que frena. */
+const CARPETA: Record<TipoFueraDeTramo, string> = {
+  responsable: "responsables",
+  estacion: "estaciones",
+  "paso-a-nivel": "pasos-a-nivel",
+  "obra-de-arte": "obras-de-arte",
+  "segmento-de-capa": "segmentos-de-capa",
+};
+
 async function sinTramoEseDia(
   trx: Conexion,
   c: { ramal: string; fecha: FechaCivil; salen: readonly ExtensionDeTramo[]; quedan: readonly ExtensionDeTramo[] },
 ): Promise<ElementoEncima[]> {
   const { ramal, fecha, salen, quedan } = c;
   const limites = await limitesALaFecha(trx, { fecha, ramal });
-  const masAlla = (km: number) => limiteSuperado(limites, { ramal, km }) !== undefined;
-  const puntos = (carpeta: string, que: string, lista: { id: string; km: number }[]): ElementoEncima[] =>
-    lista
-      .filter((p) => estaEnAlguno(salen, p.km) && !estaEnAlguno(quedan, p.km))
-      .map((p) => ({ campo: `${carpeta}/${p.id}`, mensaje: puntoFueraDeLaRed(que, p.km, fecha) }));
-  const segmentos = (carpeta: string, lista: { id: string; que: string; kmDesde: number; kmHasta: number }[]) =>
-    lista.flatMap((s): ElementoEncima[] => {
-      const sinTramo = kmQueQuedanSinTramo(s, salen, quedan);
-      return sinTramo === null
-        ? []
-        : [{ campo: `${carpeta}/${s.id}`, mensaje: segmentoSinTramo(s.que, s, sinTramo, fecha) }];
-    });
-
-  const estaciones = await leerPuntos(trx, fecha, sql<boolean>`k.ramal = ${ramal}`, false);
-  const pasos = await pasosANivelALaFecha(trx, { fecha, ramal });
-  const obras = await obrasDeArteALaFecha(trx, { fecha, ramal });
-  return [
-    ...segmentos(
-      "responsables",
-      (await responsablesALaFecha(trx, { fecha, ramal })).map((r) => ({
-        ...r,
-        id: r.responsableId,
-        que: `la asignación de ${r.funcion}`,
-      })),
-    ),
-    ...puntos(
-      "estaciones",
-      "la estación",
-      estaciones.map((f) => ({ id: f.estacion_id, km: Number(f.km) })).filter((p) => !masAlla(p.km)),
-    ),
-    ...puntos(
-      "pasos-a-nivel",
-      "el paso a nivel",
-      pasos.map((p) => ({ id: p.pasoANivelId, km: p.km })),
-    ),
-    ...puntos(
-      "obras-de-arte",
-      "la obra de arte",
-      obras.map((o) => ({ id: o.obraDeArteId, km: o.km })).filter((p) => !masAlla(p.km)),
-    ),
-    ...segmentos(
-      "segmentos-de-capa",
-      (await segmentosDeCapaALaFecha(trx, { fecha, ramal })).map((s) => ({
-        ...s,
-        id: s.segmentoId,
-        que: `el segmento de ${s.capa}`,
-      })),
-    ),
-  ];
+  return (await enLaVia(trx, { fecha, ramal })).flatMap((x): ElementoEncima[] => {
+    const campo = `${CARPETA[x.tipo]}/${x.id}`;
+    if (x.tipo === "responsable" || x.tipo === "segmento-de-capa") {
+      const sinTramo = kmQueQuedanSinTramo(x, salen, quedan);
+      return sinTramo === null ? [] : [{ campo, mensaje: segmentoSinTramo(x.que, x, sinTramo, fecha) }];
+    }
+    const km = x.kmDesde;
+    if (!estaEnAlguno(salen, km) || estaEnAlguno(quedan, km)) return [];
+    if (x.tipo !== "paso-a-nivel" && limiteSuperado(limites, { ramal, km })) return [];
+    return [{ campo, mensaje: puntoFueraDeLaRed(x.que, km, fecha) }];
+  });
 }

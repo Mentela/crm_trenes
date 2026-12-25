@@ -57,6 +57,9 @@ const LISTADO =
   "La planilla lleva la página y la fila del PDF. Nada se corrige en silencio: cada fila rechazada u observada queda en " +
   "el informe con su motivo (contrato 5.2.7). Repetir el mismo archivo da el mismo informe y no duplica (REQ-RED-004).";
 
+const AVISO =
+  "Lo que queda en un km que no es de ningún tramo se carga igual, como viene en el anexo, y sale en `fueraDeTramo`.";
+
 type Ruta<E> = {
   url: string;
   summary: string;
@@ -190,7 +193,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Carga un lote de estaciones, apeaderos, puertos y patios de una línea (REQ-RED-012)",
     description:
       "Entran todas o ninguna, hasta 500 por pedido; el error dice cuál falló. Una estación ya cargada, también si se " +
-      `corrigió su nombre, responde 409. ${CORTE}`,
+      `corrigió su nombre, responde 409. ${AVISO} ${CORTE}`,
     body: esquemas.altaDeEstaciones,
     respuesta: esquemas.estaciones,
     ejecutar: cargarEstaciones,
@@ -209,17 +212,17 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/pasos-a-nivel",
     summary: "Importa el listado de pasos a nivel del anexo 1 de una línea (REQ-RED-013)",
-    description: `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    description: `${LISTADO} ${AVISO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
-    respuesta: esquemas.importacionCargada,
+    respuesta: esquemas.importacionDePuntosCargada,
     ejecutar: cargarPasosANivel,
   });
   cargar({
     url: "/red/carga-inicial/obras-de-arte",
     summary: "Importa el listado de obras de arte del anexo 1 de una línea (REQ-RED-017)",
-    description: `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    description: `${LISTADO} ${AVISO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
-    respuesta: esquemas.importacionCargada,
+    respuesta: esquemas.importacionDePuntosCargada,
     ejecutar: cargarObrasDeArte,
   });
   cargar({
@@ -241,7 +244,10 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/responsables",
     summary: "Asigna un responsable de mantenimiento o de circulación (REQ-RED-006)",
-    description: `Los km sin asignación son del concesionario. ${CORTE}`,
+    description:
+      "Los km sin asignación son del concesionario. Todos tienen que ser de algún tramo todos los días en que rige la " +
+      "asignación: si no, 422 `responsable-fuera-de-la-concesion` con el primer día en que una parte queda afuera y no " +
+      `guarda nada. ${CORTE}`,
     body: esquemas.altaDeResponsable,
     respuesta: esquemas.responsableCargado,
     ejecutar: cargarResponsable,

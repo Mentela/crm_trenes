@@ -37,6 +37,7 @@ import {
   sinControlDeBienes,
   validarActa,
 } from "../dominio/actaDeTdP.ts";
+import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
@@ -51,6 +52,7 @@ import {
   exigirTextosAdmitidos,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
+import { fueraDeTramoALaFecha } from "./fueraDeTramo.ts";
 import {
   candadoDelActaDeTdP,
   contar,
@@ -502,15 +504,19 @@ async function actaVisible(conexion: Conexion, usuario: Usuario, id: string): Pr
   return rows[0];
 }
 
-/** Un acta y, si está pendiente, lo que se va a congelar. */
+/**
+ * Un acta y, si está pendiente, lo que se va a congelar y lo que el día del acta está en km que no son de ningún tramo
+ * (T1-508). Eso es un aviso: no frena la confirmación ni entra en las huellas. Va a la fecha del acta y no a la de hoy porque
+ * es la red que se congela.
+ */
 export async function actaDelUsuario(
   deps: DependenciasDelActa,
   usuario: Usuario,
   id: string,
-): Promise<ActaDeTdP & { seCongela: LoQueSeCongela | null }> {
+): Promise<ActaDeTdP & { seCongela: LoQueSeCongela | null; fueraDeTramo: FueraDeTramo[] | null }> {
   const fila = await actaVisible(deps.db, usuario, id);
   const acta = aActa(fila, usuario);
-  if (fila.estado !== "pendiente") return { ...acta, seCongela: null };
+  if (fila.estado !== "pendiente") return { ...acta, seCongela: null, fueraDeTramo: null };
   const { linea, fecha } = fila;
   const foto = await fotoDeLaRed(deps.db, datosDe(fila));
   const { importaciones } = await importacionesDelUsuario(deps.db, usuario, { linea, limite: 500 });
@@ -537,6 +543,7 @@ export async function actaDelUsuario(
         ? contraBienes(datosDe(fila), await leerBienes(deps.db, deps, linea))
         : "sin-conexion",
     },
+    fueraDeTramo: await fueraDeTramoALaFecha(deps.db, { linea, fecha }),
   };
 }
 
