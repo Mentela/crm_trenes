@@ -109,9 +109,10 @@ beforeAll(async () => {
     acto: "Resolución 2",
   });
   for (const [documento, ruta] of Object.entries(DOCUMENTOS)) {
+    // El borrador corrige la fecha de la presentada: por eso lleva el mismo texto (técnico 5.4.2.3).
     ids[`${documento}Presentada`] = await crear(concesionarioA, ruta, versionNueva("Presentada"));
     await crear(concesionarioA, `${ruta}/${ids[`${documento}Presentada`]}/presentacion`, presentacion("2026-07-10"));
-    ids[`${documento}Borrador`] = await crear(concesionarioA, ruta, versionNueva("Borrador"));
+    ids[`${documento}Borrador`] = await crear(concesionarioA, ruta, versionNueva("Presentada"));
   }
 });
 
@@ -439,6 +440,16 @@ describe("textos que la base no admite", () => {
     expect(deMas.body).not.toContain(SECRETO);
   });
 
+  it("REQ-ACC-001: un cuerpo que es solo un texto no nombra un campo vacío: responde 400 por la forma, sin repetirlo ni guardar nada", async () => {
+    const antes = await todoLoGuardado();
+    for (const texto of [`${SECRETO}\u0000`, `${SECRETO}\ud800`]) {
+      const respuesta = await pedir(operadorNorte, "POST", "/acceso/solicitudes", texto);
+      expect(respuesta.statusCode, respuesta.body).toBe(400);
+      expect(respuesta.body).not.toContain(SECRETO);
+    }
+    expect(await todoLoGuardado()).toEqual(antes);
+  });
+
   it("REQ-ACC-001: el permiso se mira antes que el texto, y un texto con acentos, saltos de línea y emojis se guarda igual", async () => {
     const mal = { linea: "belgrano", descripcion: "a\u0000" };
     expect((await pedir(USUARIOS.cnrt, "POST", "/acceso/solicitudes", mal)).statusCode).toBe(403);
@@ -449,5 +460,15 @@ describe("textos que la base no admite", () => {
     const guardada = await pedir(operadorNorte, "POST", "/acceso/solicitudes", { linea: "belgrano", descripcion });
     expect(guardada.statusCode, guardada.body).toBe(201);
     expect(guardada.json().descripcion).toBe(descripcion);
+  });
+
+  // Va último porque escribe: muestra que en esas rutas lo que frena es el texto, y no otra regla sobre la corrección.
+  it("REQ-ACC-001: con un texto común, las presentaciones que corrigen una fecha de estos tests sí se guardan", async () => {
+    const presentaciones = CASOS.filter((c) => c.ruta.endsWith("/presentacion"));
+    expect(presentaciones).toHaveLength(2);
+    for (const caso of presentaciones) {
+      const respuesta = await pedirCon(caso, "cuerpo.correccion", "Fecha mal cargada");
+      expect(respuesta.statusCode, respuesta.body).toBe(200);
+    }
   });
 });

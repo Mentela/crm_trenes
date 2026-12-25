@@ -38,7 +38,7 @@ Un texto con el carácter U+0000 responde 500 en las rutas de acceso, porque Pos
 
 - Las 26 rutas de acceso que reciben texto responden 422 `texto-no-admitido` con cada campo en `errores`, sin repetir lo recibido y sin guardar nada. Valen los campos del cuerpo (también los anidados), los de la consulta y el id de la dirección. La única ruta que no recibe texto es la de los pendientes de la transición.
 - El control es un gancho `preValidation` del plugin (`src/http/index.ts`), después de la identidad: sin token o sin permiso sigue siendo 401 o 403. Recorre lo que declara el esquema de cada ruta (`src/dominio/textosAdmitidos.ts`), así que una ruta nueva queda cubierta sin sumar código y el nombre del campo nunca es un texto del usuario.
-- **También los surrogates sin pareja.** Se comprobó qué pasaba: el rechazo de una solicitud respondía 500, porque el fundamento va al evento en `jsonb`. En los demás textos libres era peor: respondía 200 o 201 y se guardaba otro texto, con U+FFFD en lugar del carácter. Ahora es el mismo 422.
+- **También los surrogates sin pareja.** Los textos que van al evento, que es `jsonb`, respondían 500: se vio en el fundamento del rechazo de una solicitud y en la `correccion` de una presentación. Los que solo van a una columna `text`, como la constancia, eran peor: respondía 200 o 201 y se guardaba otro texto, con U+FFFD en lugar del carácter. Ahora es el mismo 422.
 - Un campo con patrón o lista cerrada (la línea, una fecha, un estado) con uno de estos caracteres respondía 400 y ahora responde 422, como los demás. Los otros 400 no cambian.
 - Se siguió el criterio de red-ferroviaria (`dominio/inventarioDeInicio.ts`) sin importar su código. En plataforma no hay una utilidad: `@crm/auditoria` tiene el mismo control en `limites.ts`, pero no lo exporta. Si se quiere usar en todos los módulos, convendría una función en `@crm/nucleo`; no se agregó acá.
 
@@ -46,6 +46,7 @@ Un texto con el carácter U+0000 responde 500 en las rutas de acceso, porque Pos
 
 - En la dirección, un surrogate suelto no se puede escribir en UTF-8 válido: en el id de la ruta responde 400 sin nombrar el campo, y en `despuesDe` responde 200 como cualquier id que no existe. No hay 500 ni se guarda nada.
 - `instance`, en toda respuesta de error, es la dirección pedida: si el carácter viene en el id, la dirección lo lleva codificado (`%00`). Lo arma `apps/api` para todos los módulos.
+- Un cuerpo que es solo un texto (`"a\u0000"`) no nombra ningún campo: responde 400 por la forma, como antes.
 - Una clave que el esquema no declara se descarta, como antes, aunque tenga uno de estos caracteres.
 
 ### El mismo problema en otros módulos (sin tocar)
@@ -73,9 +74,9 @@ Se propone una tarea para cada uno: sucesos, ambiente, bienes, stc, peaje y trá
 
 ### Verificación
 
-- Los tests por ruta se vieron fallar antes del código: 26 de 26, con 500, 400 o la escritura hecha. Con el gancho quitado fallan 28 de los 32 del archivo. Los cuatro que pasan igual comprueban la lista de rutas y campos contra los esquemas, lo que no tenía que cambiar y que no haya 500 en los casos raros. Los tres del dominio se escribieron junto con el código.
+- Los tests por ruta se vieron fallar antes del código: 26 de 26, con 500, 400 o la escritura hecha. Sobre `7872427`, con el gancho quitado fallaban 28 de los 32 del archivo. Los cuatro que pasaban igual comprueban la lista de rutas y campos contra los esquemas, lo que no tenía que cambiar y que no haya 500 en los casos raros. Los tres del dominio se escribieron junto con el código.
 - Cada test por ruta compara, antes y después, todas las filas de las tablas de `acceso`, `auditoria.registro` y `eventos.outbox`, leídas con la dueña de la base.
 - Con código de salida 0, por separado: `pnpm lint`, `pnpm -r --workspace-concurrency=2 typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest con `--maxWorkers=2` sobre `modulos/acceso` y la composición, el registro y el OpenAPI de la API (21 archivos, 232 tests).
 - La corrida completa del repo, con cobertura, queda para el CI. No se tocaron pantallas: sin Playwright.
-- **Revisión:** la hizo el mismo agente que escribió el código, con los criterios de los revisores de código y de seguridad. En esa sesión no se podían lanzar revisores aparte: falta la mirada independiente.
+- **Revisión:** primero la hizo quien escribió el código. Después lo leyeron revisores en contexto limpio sobre `7872427`, sin hallazgos graves. Se corrigieron los tres detalles que encontraron: esta nota decía que un solo texto respondía 500 con un surrogate; un cuerpo que era solo un texto respondía 422 con el campo vacío; y en las dos rutas de presentación el caso sembrado no llegaba a la escritura, porque otra regla lo rechazaba antes. Ahora un test comprueba que con un texto común esas dos sí guardan.
 - No cambió ningún assert de los tests que ya existían.

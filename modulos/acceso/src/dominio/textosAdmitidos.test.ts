@@ -36,6 +36,8 @@ describe("textos que la base no admite", () => {
     );
     expect(camposNoAdmitidos(undefined, esquema)).toEqual([]);
     expect(camposNoAdmitidos({ nombre: "a\u0000" }, undefined)).toEqual([]);
+    // El cuerpo entero como texto no es ningún campo: lo rechaza la validación de la forma.
+    for (const entero of ["a\u0000", ["a\u0000"]]) expect(camposNoAdmitidos(entero, esquema)).toEqual([]);
   });
 
   it("REQ-ACC-001: el error es un 422 con los campos y sin el texto recibido", () => {

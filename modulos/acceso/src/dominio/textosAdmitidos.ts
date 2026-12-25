@@ -21,6 +21,8 @@ function motivoDe(texto: string): string | null {
  */
 export function camposNoAdmitidos(valor: unknown, esquema: unknown, campo = ""): ErrorDeCampo[] {
   if (typeof valor === "string") {
+    // El cuerpo entero como texto no es un campo: responde la validación de la forma o, si la ruta no lleva cuerpo, se ignora.
+    if (campo === "") return [];
     const motivo = motivoDe(valor);
     return motivo === null ? [] : [{ campo, mensaje: `No puede contener ${motivo}` }];
   }
