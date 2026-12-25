@@ -249,8 +249,8 @@ export const nuevaImportacion = {
         "La planilla del anexo separada por punto y coma, con la página y la fila del PDF en las dos primeras " +
         "columnas. Anexo 1: pagina;fila;ramal;entre;km_desde;km_hasta;situacion. Anexo 2: " +
         "pagina;fila;nombre;ramal;provincia;estado;latitud;longitud;descripcion (coordenadas en grados, minutos y " +
-        "segundos). Anexo 3: pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad. " +
-        AYUDA_SIN_PERSONAS,
+        "segundos). Anexo 3: pagina;fila;rubro;patente;marca;modelo;anio;tipo;cantidad. Tiene que ser la transcripción " +
+        `del anexo público, sin nada agregado. ${AYUDA_SIN_PERSONAS}`,
     },
   },
 } as const;
