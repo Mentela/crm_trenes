@@ -24,7 +24,10 @@ export type FilaDelListado = {
   tramoId: string | null;
   /** Tuvo un tramo y se dio de baja. */
   tramoDadoDeBaja: boolean;
-  /** El tramo que vale con el que se superponía al dar de baja el límite que la dejaba afuera (T1-433). */
+  /**
+   * El tramo con el que se superponía al dar de baja el límite que la dejaba afuera (T1-433), si todavía vale y se superpone
+   * con los km de la fila como están hoy.
+   */
   superpuestaCon: string | null;
   /** Una baja de un límite ya decidió qué hacer con ella (T1-433). */
   decidida: boolean;
@@ -86,12 +89,18 @@ async function leerFilas(conexion: Conexion, donde: RawBuilder<unknown>): Promis
            ${columnas("f")} as original, case when c.id is not null then ${columnas("c")} end as corregida,
            t.vale::text as tramo_id, coalesce(t.dado_de_baja, false) as dado_de_baja, n.id is not null as decidida,
            (select s.id::text from red_ferroviaria.tramos s
-             where s.id = n.superpuesta_con and s.baja_cambio_id is null) as superpuesta_con
+             where s.id = n.superpuesta_con and s.baja_cambio_id is null and s.ramal = v.ramal
+               and least(s.km_desde, s.km_hasta) < greatest(v.km_desde, v.km_hasta)
+               and least(v.km_desde, v.km_hasta) < greatest(s.km_desde, s.km_hasta)) as superpuesta_con
       from red_ferroviaria.tramos_del_listado f
       join red_ferroviaria.importaciones i on i.id = f.importacion_id
       left join lateral (
         select * from red_ferroviaria.correcciones_de_filas_del_listado x where x.fila_id = f.id order by x.id desc limit 1
       ) c on true
+      cross join lateral (
+        select coalesce(c.ramal, f.ramal) as ramal, coalesce(c.km_desde, f.km_desde) as km_desde,
+               coalesce(c.km_hasta, f.km_hasta) as km_hasta
+      ) v
       left join lateral (
         select min(o.tramo_id) filter (where o.baja_cambio_id is null) as vale,
                bool_or(o.baja_cambio_id is not null) as dado_de_baja

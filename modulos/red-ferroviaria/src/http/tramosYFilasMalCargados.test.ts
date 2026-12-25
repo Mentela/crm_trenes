@@ -582,6 +582,58 @@ describe("dos filas superpuestas", () => {
   });
 });
 
+describe("repetir la importación con una fila sin tramo que se corrigió", () => {
+  it("REQ-RED-004: no le ocupa los km a la que sí tiene su tramo", async () => {
+    await nuevoRamal("d3");
+    await e.escribir(LIMITES, limite("d3", 50));
+    const cuerpo = listado("d3", 34, [
+      [50, 90],
+      [0, 50],
+    ]);
+    await importar(cuerpo);
+    await e.escribir(CORRIGE, deLaFila(34, 1, { corregida: { kmDesde: 30, kmHasta: 50 } }));
+    const { nuevos, informe } = await importar(cuerpo);
+    expect(nuevos).toBe(0);
+    expect(informe.filas).toMatchObject({ cargadas: 1, rechazadas: 1 });
+    expect(informe.entradas).toMatchObject([{ fila: 1, estado: "rechazada", motivo: "fila-sin-tramo" }]);
+    expect(await kmDe("d3")).toEqual([[0, 50]]);
+  });
+
+  it("REQ-RED-004: ni a una fila nueva del mismo archivo, que entra", async () => {
+    await nuevoRamal("d4");
+    await e.escribir(LIMITES, limite("d4", 50));
+    await importar(listado("d4", 35, [[50, 90]]));
+    await e.escribir(CORRIGE, deLaFila(35, 1, { corregida: { kmDesde: 0, kmHasta: 50 } }));
+    const { nuevos, informe } = await importar(
+      listado("d4", 35, [
+        [50, 90],
+        [0, 45],
+      ]),
+    );
+    expect(nuevos).toBe(1);
+    expect(informe.entradas).toMatchObject([{ fila: 1, motivo: "fila-sin-tramo" }]);
+    expect(await kmDe("d4")).toEqual([[0, 45]]);
+  });
+
+  it("REQ-RED-002: si corregida ya no se superpone con el tramo que la dejó afuera, el informe no lo dice más", async () => {
+    await nuevoRamal("d5");
+    await e.escribir(LIMITES, limite("d5", 20));
+    await importar(listado("d5", 36, [[20, 40]]));
+    const segunda = listado("d5", 37, [[20, 45]]);
+    await importar(segunda);
+    await e.escribir(BAJAS_DE_LIMITES, { ramal: "d5", km: 20, vigenteDesde: DESDE, motivo, incorporarTramos: true });
+    // Mientras se superpone, el motivo es ese (T1-433).
+    expect((await importar(segunda)).informe.entradas).toMatchObject([{ fila: 1, motivo: "superposicion" }]);
+    await e.escribir(CORRIGE, deLaFila(37, 1, { corregida: { kmDesde: 40 } }));
+    expect((await importar(segunda)).informe.entradas).toMatchObject([{ fila: 1, motivo: "fila-sin-tramo" }]);
+    await e.escribir(ENTRAN, deLaFila(37, 1));
+    expect(await kmDe("d5")).toEqual([
+      [20, 40],
+      [40, 45],
+    ]);
+  });
+});
+
 describe("volver a cargar un límite que un tramo cruza", () => {
   /** Se cargó el límite, se dio de baja, y al repetir el listado entró la fila que lo cruzaba. */
   const conElTramoCruzado = async (ramal: string, pagina: number) => {

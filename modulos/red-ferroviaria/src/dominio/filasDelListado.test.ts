@@ -83,7 +83,9 @@ describe("importar otra vez una fila ya decidida", () => {
       analizarListadoDeRamales({ archivo: "r.csv", contenido: contenido(texto) }, [], () => ({
         original: fila,
         vigente,
+        tramoId: "7",
         tramoDadoDeBaja: false,
+        superpuestaCon: null,
       }));
     const vieja = analizar(impresa);
     expect(vieja.tramos).toMatchObject([{ codigoDeRamal: "UC", kmHasta: 40, longitud: 40, texto: impresa }]);
@@ -98,7 +100,9 @@ describe("importar otra vez una fila ya decidida", () => {
     const sinDecidir = analizarListadoDeRamales({ archivo: "r.csv", contenido: cuerpo }, []);
     expect(sinDecidir.entradas).toMatchObject([{ fila: 2, motivo: "superposicion" }]);
     const decidida = analizarListadoDeRamales({ archivo: "r.csv", contenido: cuerpo }, [], ({ fila: n }) =>
-      n === 1 ? { original: fila, vigente: fila, tramoDadoDeBaja: true } : undefined,
+      n === 1
+        ? { original: fila, vigente: fila, tramoId: null, tramoDadoDeBaja: true, superpuestaCon: null }
+        : undefined,
     );
     expect(decidida.entradas).toMatchObject([{ fila: 1, motivo: "fila-sin-tramo" }]);
     expect(decidida.tramos).toMatchObject([{ origen: { fila: 2 } }]);

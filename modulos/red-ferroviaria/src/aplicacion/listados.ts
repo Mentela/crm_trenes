@@ -147,18 +147,6 @@ export async function importarListadoDeRamales<E>(
               `${cargada.importacionId}) con km ${formatearKm(vigente.kmDesde)} a ` +
               `${formatearKm(vigente.kmHasta)} del ramal ${vigente.ramal === cargada.original.ramal ? cargada.codigoDeRamal : vigente.ramal}`,
           );
-        } else if (cargada.tramoId === null && t.alcance === "concesion") {
-          if (cargada.superpuestaCon !== null) {
-            // T1-433: se cargó fuera de la concesión y, al dar de baja ese límite, no entró: no tiene tramo.
-            rechazar(
-              t,
-              "superposicion",
-              `Se superpone con el tramo ${cargada.superpuestaCon} del ramal ${t.ramal}: por eso no entró a la concesión`,
-            );
-          } else {
-            // T1-497: ningún límite la deja afuera, pero que entre se pide a propósito.
-            rechazar(t, "fila-sin-tramo", "Está cargada sin tramo: para que entre a la concesión hay que incorporarla");
-          }
         }
         continue;
       }

@@ -107,7 +107,15 @@ export type ListadoAnalizado = {
 export type LimiteParaLaCarga = { ramal: string; km: number };
 
 /** Lo que ya se sabe de una fila cargada antes (T1-497). `original` es como se cargó, y `vigente`, como quedó corregida. */
-export type FilaYaDecidida = { original: DatosDeFila; vigente: DatosDeFila; tramoDadoDeBaja: boolean };
+export type FilaYaDecidida = {
+  original: DatosDeFila;
+  vigente: DatosDeFila;
+  /** El tramo que vale hoy, si tiene. */
+  tramoId: string | null;
+  tramoDadoDeBaja: boolean;
+  /** Sin tramo: el tramo con el que se superpone desde la baja del límite que la dejaba afuera (T1-433). */
+  superpuestaCon: string | null;
+};
 /** Lo que dice una fila del listado, sin su origen ni su alcance. */
 export type DatosDeFila = Pick<
   TramoDelListado,
@@ -230,7 +238,10 @@ export function analizarListadoDeRamales(
       );
       continue;
     }
-    const rechazado = rechazoPorLimite(tramo, limites) ?? rechazoContraLoCargado(tramo, tramos);
+    const rechazado =
+      rechazoPorLimite(tramo, limites) ??
+      rechazoPorNoTenerTramo(tramo, previa, limites) ??
+      rechazoContraLoCargado(tramo, tramos);
     if (rechazado) {
       entradas.push(rechazo(fila, rechazado.motivo, rechazado.detalle));
       continue;
@@ -389,6 +400,28 @@ function leerTramo(
     texto: fila.texto,
     observaciones: [],
   };
+}
+
+/**
+ * Una fila cargada que ningún límite deja afuera y no tiene tramo no es de la concesión, y no les ocupa los km a las demás
+ * del archivo: que entre se pide a propósito (T1-497). La que está más allá de un límite se sigue cargando «fuera».
+ */
+function rechazoPorNoTenerTramo(
+  tramo: TramoDelListado,
+  previa: FilaYaDecidida | undefined,
+  limites: readonly LimiteParaLaCarga[],
+): { motivo: MotivoDeCarga; detalle: string } | undefined {
+  if (!previa || previa.tramoId !== null || !diceLoMismo(tramo, previa.vigente)) return undefined;
+  if (limiteQueDejaAtras(limites, tramo)) return undefined;
+  return previa.superpuestaCon !== null
+    ? {
+        motivo: "superposicion",
+        detalle: `Se superpone con el tramo ${previa.superpuestaCon} del ramal ${tramo.ramal}: por eso no entró a la concesión`,
+      }
+    : {
+        motivo: "fila-sin-tramo",
+        detalle: "Está cargada sin tramo: para que entre a la concesión hay que incorporarla",
+      };
 }
 
 /** REQ-RED-002: los tramos de un mismo ramal no se superponen; la fila igual a otra ya cargada es un duplicado. */
