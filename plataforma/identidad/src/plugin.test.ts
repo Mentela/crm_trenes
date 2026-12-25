@@ -196,7 +196,7 @@ describe("autorización", () => {
   it("REQ-PLA-006: un usuario de subcontratista de ramal no puede leer un recurso de otro ramal", async () => {
     const instancia = await crearApp();
     const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
-    const propio = await instancia.inject({ method: "GET", url: "/sucesos/C3", headers: conToken(token) });
+    const propio = await instancia.inject({ method: "GET", url: "/sucesos/c3", headers: conToken(token) });
     expect(propio.statusCode).toBe(200);
     const ajeno = await instancia.inject({ method: "GET", url: "/sucesos/C14", headers: conToken(token) });
     expect(ajeno.statusCode).toBe(404);
@@ -354,7 +354,7 @@ describe("alcance por ramal derivado de la red (ADR 0009 §4)", () => {
   it("REQ-RED-006: lo que asigna la red nunca amplía el alcance del token", async () => {
     const asignaciones = asignacionesEnMemoria({
       "via-norte": [
-        { linea: "belgrano", ramal: "C3" },
+        { linea: "belgrano", ramal: "c3" },
         { linea: "belgrano", ramal: "C15" },
         { linea: "urquiza", ramal: "U1" },
       ],
@@ -365,21 +365,21 @@ describe("alcance por ramal derivado de la red (ADR 0009 §4)", () => {
     expect(respuesta.json()).toEqual({
       empresas: ["via-norte", "concesionaria"],
       lineas: ["belgrano"],
-      ramales: ["C3"],
+      ramales: ["c3"],
     });
     const otro = await instancia.inject({ method: "GET", url: "/sucesos/C15", headers: conToken(token) });
     expect(otro.statusCode).toBe(404);
   });
 
   it("REQ-RED-006: si la consulta a la red falla, el alcance queda vacío y no ve nada", async () => {
-    const asignaciones = asignacionesEnMemoria({ "via-norte": [{ linea: "belgrano", ramal: "C3" }] }, { falla: true });
+    const asignaciones = asignacionesEnMemoria({ "via-norte": [{ linea: "belgrano", ramal: "c3" }] }, { falla: true });
     const instancia = await crearAppConRed(asignaciones);
     const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
     const alcance = await instancia.inject({ method: "GET", url: "/alcance", headers: conToken(token) });
     expect(alcance.statusCode).toBe(200);
     expect(alcance.json()).toEqual({ empresas: [], lineas: [], ramales: [] });
     expect(alcance.body).not.toContain("caída");
-    const suceso = await instancia.inject({ method: "GET", url: "/sucesos/C3", headers: conToken(token) });
+    const suceso = await instancia.inject({ method: "GET", url: "/sucesos/c3", headers: conToken(token) });
     expect(suceso.statusCode).toBe(404);
   });
 
@@ -424,7 +424,7 @@ describe("alcance por ramal derivado de la red (ADR 0009 §4)", () => {
   it("sin asignaciones de red configuradas, el alcance es el del token", async () => {
     const instancia = await crearApp();
     const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.subcontratista);
-    const respuesta = await instancia.inject({ method: "GET", url: "/sucesos/C3", headers: conToken(token) });
+    const respuesta = await instancia.inject({ method: "GET", url: "/sucesos/c3", headers: conToken(token) });
     expect(respuesta.statusCode).toBe(200);
   });
 });
