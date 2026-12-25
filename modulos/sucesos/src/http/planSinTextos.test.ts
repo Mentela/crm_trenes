@@ -593,7 +593,13 @@ describe("lo que avisa la API", () => {
       motivo: " ",
     });
     expect(sinMotivo.statusCode).toBe(422);
-    for (const texto of [motivo?.description, lectura, sinMotivo.json().detail]) {
+    const sinPedido = await pedir(A_RESERVADOS, "POST", `/sucesos/${sucesoId}/exportacion`, {
+      autoridad: "CNRT",
+      motivo: " ",
+    });
+    expect(sinPedido.json().errores).toEqual([expect.objectContaining({ campo: "motivo" })]);
+    const delPedido = sinPedido.json().errores[0].mensaje;
+    for (const texto of [motivo?.description, lectura, sinMotivo.json().detail, delPedido]) {
       expect(texto).toContain("queda guardado con el usuario y no se puede cambiar");
       expect(texto).not.toContain("queda en la auditoría");
     }

@@ -94,8 +94,8 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "plan de respuesta y registros emitidos, cada uno con su fecha de conservación) y `manifiesto.json` con " +
           "la huella SHA-256 de cada archivo. De las evidencias, solo la fila con su huella, sin el archivo. Solo lo " +
           "que está en el alcance del usuario, sin datos personales reservados; los textos libres (del suceso, " +
-          "sus comunicaciones, avisos, evidencias, daños, investigación, medidas, normalización, demandas y correcciones " +
-          "de documentos), los valores del contenido de los documentos y las huellas de lo reservado salen como «[reservado]» " +
+          "sus comunicaciones, avisos, evidencias, daños, investigación, medidas, normalización, demandas, correcciones " +
+          "de documentos y plan de respuesta), los valores del contenido de los documentos y las huellas de lo reservado salen como «[reservado]» " +
           "salvo con el rol `datos_reservados` (Ley 25.326). Queda auditada. " +
           "Corre de a una por proceso: si ya hay otra en curso responde 429.",
         tags: TAGS,

@@ -86,7 +86,7 @@ Los ocho pasaron a la versión 2, porque dejaron de llevar campos.
 - Quedan en claro en la auditoría el título y la referencia del documento de una versión, y el operador de una coordinación. El operador va también en su evento. Ya eran columnas públicas desde T1-359 y el criterio no los nombra. Son textos libres.
 - La exportación final del worker sin los reservados todavía saca completos los textos del plan de sus tablas: la reserva T1-469, que lee la lista que esta tarea amplía.
 - El motivo de una lectura sigue diciendo «queda en la auditoría» en `src/http/esquemasDeDatosReservados.ts` y en la pantalla: es de T1-487.
-- La PR #495 está abierta en el mismo módulo y trae la migración 0034. Acá no hay migración, así que la 0035 queda libre.
+- Acá no hay migración, así que la 0035 queda libre.
 
 ### Verificación
 
@@ -97,7 +97,7 @@ Los ocho pasaron a la versión 2, porque dejaron de llevar campos.
 - En rojo antes del código: 64 de los 83 tests de `planSinTextos.test.ts`, con uno por cada campo en la auditoría, en su evento, en la tabla reservada y en la exportación. Los de las descripciones, el punto de entrada del worker y los dos asserts repuestos se vieron en rojo deshaciendo cada cambio.
 - Sin Playwright: no se tocó ninguna pantalla.
 
-**Revisión:** la sesión no tenía herramienta de subagentes. La revisión de código y de seguridad la hizo el mismo agente sobre el diff, así que no es independiente.
+**Revisión:** la primera la hizo el mismo agente. Después la miraron dos revisores en contexto limpio, de código y de seguridad: dos textos de la API desactualizados, que se corrigieron (la descripción de la exportación general y el 422 del pedido de una autoridad).
 
 ## Para la revisión final
 

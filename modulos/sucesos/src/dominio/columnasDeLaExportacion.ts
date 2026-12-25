@@ -30,6 +30,7 @@ export const UBICACION_E_IDS: readonly string[] = [
   "medida_id",
   "pedido_id",
   "persona_id",
+  "rechazo_anterior_id",
   "reloj_id",
   "validacion_id",
   "version_id",
@@ -55,6 +56,8 @@ export const QUIEN_LO_HIZO: readonly string[] = [
 export const COLUMNAS_PUBLICAS: Columnas = {
   alertas_de_reloj_del_suceso: ["estado"],
   alertas_de_remision: ["tipo", "periodo", "estado"],
+  // De una lista cerrada, sin nada de quien anuló: la ve la CNRT. El motivo y quién son reservados.
+  anulaciones_de_envio_a_la_cnrt: ["causa"],
   avisos_del_pre: ["tipo", "estado", "referencia", "detalle"],
   // El motivo y la norma los arma la derivación (`derivacion.ts`), no quien carga el aviso.
   avisos_del_suceso: ["tipo", "destino", "motivo", "norma", "jurisdiccion", "canal"],
