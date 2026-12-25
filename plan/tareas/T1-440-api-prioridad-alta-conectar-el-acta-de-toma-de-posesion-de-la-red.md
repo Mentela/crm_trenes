@@ -3,7 +3,7 @@ id: T1-440
 titulo: API: prioridad alta: conectar el Acta de Toma de Posesión de la red
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: [T1-421, T1-439]
 requisitos: [REQ-RED-022]
 requiere_humano: true
@@ -29,3 +29,28 @@ requiere_humano: true
 - `apps/api/src/composicion.test.ts` exige la lista exacta de lo que importa `composicion.ts`. Se le suma `@crm/bienes/consultas` y sigue siendo exacta: la PR lo justifica (sesión de revisión, PR #463).
 - **Sensible, prioridad alta:** deja en uso el congelamiento de la red.
 - Propuesta en [T1-421](T1-421-red-ferroviaria-prioridad-alta-registrar-el-acta-de-toma-de-posesion-con-confirmacion-de-otro-usuario.md) (PR #456), 2026-12-24.
+- **Plan seguido:** primero el test de punta a punta (falló con `sin-conexion`), después `actaDeBienes` en `Puertos` (`src/registro.ts`), la lectura de bienes en `src/composicion.ts` y el tamaño máximo de archivo para el plugin de la red.
+- **Hecha (2026-12-25, corrida autónoma).** `src/actaDeTdPDeLaRed.test.ts` arma la aplicación como el arranque, atiende con `crm_app` y usa PostgreSQL y un S3 reales. Todo se carga y se congela por las rutas, salvo la capa de clase de vía, que se pone en la base porque todavía no hay ruta que la cargue ([T1-444](T1-444-red-ferroviaria-prioridad-alta-cargar-las-capas-de-via-que-congela-el-acta.md)). Comprueba que:
+  - con otra fecha o con otra referencia en bienes, confirmar responde 409, no congela nada y la carga inicial sigue abierta;
+  - con la misma acta, de dos confirmaciones a la vez una sola congela (tramo, capa, pasos y obra de arte, un inventario, un registro de auditoría y un evento), y una corrección posterior no cambia lo congelado;
+  - el acta de otra línea o de otra empresa en bienes no cuenta: si la propia no está congelada, confirma;
+  - si la base no deja leer el acta de bienes, responde 500, no congela nada y el acta sigue pendiente;
+  - entra un PDF del tamaño máximo configurado y uno más grande responde 413;
+  - con el almacén caído responde 502 `archivo-no-subido`, igual que la carga del acta de bienes.
+- **Tests existentes que cambiaron:** ver «Para la revisión final». En `src/registro.test.ts` los puertos de prueba suman `actaDeBienes`, sin cambiar ningún assert.
+- **Sin cumplir o sin probar:**
+  - El otro sentido, bienes congelado después con otra acta que la de la red, sigue sin control en la aplicación: es [T1-454](T1-454-api-prioridad-alta-conectar-el-acta-de-la-red-con-el-inventario-inicial-de-bienes.md). Tampoco está cubierto que las dos congelaciones corran a la vez.
+  - Hasta que se integre T1-444 ninguna ruta carga las capas de vía: desde ahora se puede confirmar un acta y congelar una línea sin ellas. Lo que se ve antes de confirmar las muestra en cero (`seCongela.cantidades`).
+  - `modulos/red-ferroviaria/SPEC.md` todavía dice que `apps/api` no pasa ni la lectura de bienes ni el tamaño máximo. Esta tarea no puede tocar ese módulo: lo corrige la próxima que lo toque.
+  - `src/exportacionDePuntaAPunta.test.ts` no pasó en la máquina local contra el MinIO compartido, tampoco sin estos cambios. Queda para el CI, que levanta el suyo, igual que la corrida completa de los tests.
+- **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** confirmar el Acta de Toma de Posesión ya funciona en la aplicación. Antes respondía siempre 503; ahora compara la fecha y la referencia con las del inventario inicial de bienes de esa línea y esa empresa y, si son las mismas o bienes todavía no se congeló, congela la red. Si son otras, responde 409 y no congela nada. El PDF del acta puede llegar al tamaño máximo de archivo de la API (50 MB si no se configura otro); antes no pasaba de unos 750 KB.
+  Asserts que cambiaron en tests existentes: en `apps/api/src/composicion.test.ts`, la lista exacta de lecturas de otros módulos que importa `composicion.ts` era solo la de la red y ahora es la de bienes y la de la red; sigue siendo exacta. En `apps/api/src/topeDeCuerposGrandes.test.ts`, la lista exacta de rutas con cuerpo grande suma `POST /red/actas-de-tdp`, y se agregó que su tope sea igual al del acta de bienes.
+- **Por qué es sensible:** deja en uso el congelamiento de la red, que es la línea de base de los dos primeros años y no tiene vuelta atrás (contrato 5.4.2 y 9.6.7).
+- **Qué mirar:** ¿está bien que esto quede en uso antes de que se puedan cargar las capas de vía (T1-444) y de que bienes compare con el acta de la red (T1-454), si ninguna toma de posesión se confirma hasta tener las dos?
+- **Si está mal:** antes de confirmar un acta no se pierde nada: se vuelve atrás este cambio y la confirmación responde 503 otra vez. Una línea ya confirmada queda congelada y con su carga inicial cerrada, y eso no se deshace desde la aplicación.
