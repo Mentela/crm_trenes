@@ -35,6 +35,7 @@ import {
   validarMotivoDelRetiro,
   validarPedidoDeCierre,
 } from "../dominio/cierreDeFotos.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
 import {
   AlmacenSinComprobar,
@@ -406,6 +407,15 @@ const auditadas = (perdidas: readonly Perdida[]) =>
     respuestaDelAlmacen: { motivo: tipo, ...detalle },
   }));
 
+/**
+ * Un pedido como va a la auditoría: sin el nombre del archivo de cada foto, que puede nombrar a una persona (T1-499; Ley
+ * 25.326). Sigue en la fila de la foto, que el registro nombra por su id y donde no se puede cambiar.
+ */
+const sinNombres = (pedido: PedidoDeCierreDeFotos) => ({
+  ...pedido,
+  fotos: pedido.fotos.map((foto) => ({ ...foto, nombre: MARCA_DE_RESERVADO })),
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // El pedido
 
@@ -730,7 +740,7 @@ export async function confirmarCierreDeFotos(
       actor,
       accion: ACCIONES_DEL_CIERRE_DE_FOTOS.confirmar,
       recurso: recurso(id),
-      antes: anterior,
+      antes: sinNombres(anterior),
       despues: { ...pedido, fotos: cerradas, fotosDeControl: controles },
     });
     // El cambio de estado queda también en la historia de cada observación, como el que marca el worker.
@@ -785,8 +795,8 @@ export async function rechazarCierreDeFotos(
       actor,
       accion: ACCIONES_DEL_CIERRE_DE_FOTOS.rechazar,
       recurso: recurso(id),
-      antes: anterior,
-      despues: pedido,
+      antes: sinNombres(anterior),
+      despues: sinNombres(pedido),
     });
     await publicar(trx, {
       ...EVENTOS_DE_BIENES.cierreDeFotosRechazado,
@@ -825,8 +835,8 @@ export async function retirarCierreDeFotos(
       actor,
       accion: ACCIONES_DEL_CIERRE_DE_FOTOS.retirar,
       recurso: recurso(id),
-      antes: anterior,
-      despues: pedido,
+      antes: sinNombres(anterior),
+      despues: sinNombres(pedido),
     });
     await publicar(trx, {
       ...EVENTOS_DE_BIENES.cierreDeFotosRetirado,

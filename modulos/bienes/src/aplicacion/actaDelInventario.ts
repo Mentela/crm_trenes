@@ -25,6 +25,7 @@ import {
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
   type ConstanciaDeParte,
+  type ConstanciaGuardada,
   type DestinatarioDeLaHuella,
   type EntradaDeComunicacion,
   type EntradaDeConstancias,
@@ -61,6 +62,7 @@ import {
   type PdfVerificado,
 } from "./historialDeLosPdfDelActa.ts";
 import { asentarIntencionDePdf, registrarIntencionDePdf } from "./intencionesDePdfDelActa.ts";
+import { type DuenoDeLosTextos, guardarTextos } from "./textosDeLaAuditoria.ts";
 
 export type { ArchivoGuardadoDelActa, PdfNuevo, RegistroEncadenado } from "./evidencias.ts";
 
@@ -88,8 +90,11 @@ export type ActaDelInventario = {
   /** La huella del contenido del inventario al cargarla: la que va impresa en el acta. */
   huellaDelContenido: string;
   archivo: ArchivoGuardadoDelActa;
-  /** Constancia de quién firmó según el acta: lo que figura en el PDF, cargado por una persona. */
-  constancias: ConstanciaDeParte[];
+  /**
+   * Constancia de quién firmó según el acta: lo que figura en el PDF, cargado por una persona. Del documento lleva solo el
+   * id con que está guardado (T1-499).
+   */
+  constancias: ConstanciaGuardada[];
   cargadaPor: string;
   cargadaEn: string;
   registro: RegistroEncadenado;
@@ -145,7 +150,7 @@ export async function pruebasDelInventario(
           huella: fila.archivo_huella,
           tamano: numero(fila.archivo_tamano),
         },
-        constancias: fila.constancias as ConstanciaDeParte[],
+        constancias: fila.constancias as ConstanciaGuardada[],
         cargadaPor: fila.cargada_por,
         cargadaEn: instante(fila.cargada_en),
         registro: { secuencia: numero(fila.auditoria_secuencia), huella: fila.auditoria_huella },
@@ -277,7 +282,11 @@ export async function cargarActaDelInventarioInicial(
 ): Promise<ActaDelInventario> {
   const inventario = await inventarioParaEscribir(deps.db, usuario, inventarioId);
   const { pdf, errores: erroresDelPdf } = validarPdf(deps, pedido.archivo, "archivo");
-  const { constancias, errores } = validarConstancias(pedido, inventario.fechaDelActa, fechaArgentina(ahoraDe(deps)));
+  const { constancias: cargadas, errores } = validarConstancias(
+    pedido,
+    inventario.fechaDelActa,
+    fechaArgentina(ahoraDe(deps)),
+  );
   const faltas = [...errores, ...erroresDelPdf];
   if (faltas.length > 0 || !pdf) {
     throw incompleto("acta-incompleta", "Falta lo que figura en el acta o su PDF (contrato 5.4.2)", faltas);
@@ -308,6 +317,10 @@ export async function cargarActaDelInventarioInicial(
     await asentarIntencionDePdf(trx, intencionId);
     const cargadaPor = actorDe(usuario);
     const cargadaEn = instante(ahoraDe(deps));
+    // T1-499 (Ley 25.326): el documento de quien firmó va a la tabla reservada; el acta y su registro encadenado llevan
+    // las mismas constancias, con el id de esa fila, y la verificación las compara como siempre.
+    const dueno = { actor: cargadaPor, recurso: recursoDeInventario(inventarioId), empresaId: inventario.empresaId };
+    const constancias = await guardarDocumentos(trx, dueno, cargadas);
     const registro = await auditar<TablasDeBienes>(trx, {
       actor: cargadaPor,
       accion: ACCIONES_ENCADENADAS.cargarActa,
@@ -356,6 +369,24 @@ export async function cargarActaDelInventarioInicial(
     await publicar(trx, { ...EVENTOS_DE_BIENES.actaDelInventarioCargada, datos });
     return acta;
   });
+}
+
+/** Las constancias con el documento de cada representante, si vino, cambiado por el id con que quedó guardado. */
+async function guardarDocumentos(
+  trx: Trx,
+  dueno: DuenoDeLosTextos,
+  constancias: readonly ConstanciaDeParte[],
+): Promise<ConstanciaGuardada[]> {
+  const guardadas: ConstanciaGuardada[] = [];
+  for (const [i, { documento, ...constancia }] of constancias.entries()) {
+    const textos =
+      documento === undefined
+        ? []
+        : [{ campo: "constancias[].documento", ruta: `constancias[${i}].documento`, texto: documento }];
+    const [guardado] = await guardarTextos(trx, dueno, textos);
+    guardadas.push(guardado ? { ...constancia, documentoId: guardado.id } : constancia);
+  }
+  return guardadas;
 }
 
 /**

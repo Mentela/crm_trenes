@@ -99,7 +99,13 @@ const conciliar = (ms = ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS + MINUTO, log?: { 
 const pdf = (texto: string) => new Uint8Array(Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`));
 
 const CONSTANCIAS = [
-  { parte: "concesionario", representante: "Juan Gómez, DNI 20111222", cargo: "Apoderado", fecha: "2027-03-10" },
+  {
+    parte: "concesionario",
+    representante: "Juan Gómez",
+    documento: "DNI 20111222",
+    cargo: "Apoderado",
+    fecha: "2027-03-10",
+  },
   { parte: "concedente", representante: "Laura Díaz", cargo: "Ministerio de Transporte", fecha: "2027-03-11" },
   { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-11" },
 ];

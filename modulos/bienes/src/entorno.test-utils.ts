@@ -5,11 +5,12 @@
 import path from "node:path";
 import { type Almacen, type AlmacenS3, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
-import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
+import { auditar } from "@crm/auditoria";
+import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
-import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, nuevoId, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import {
   type ConsultasDeRed,
@@ -295,6 +296,52 @@ export async function fuentesDelEntorno(bienesHasta?: string) {
   return fuentes
     .filter((f) => ["red", "auditoria", "eventos", "bienes"].includes(f.esquema))
     .map((f) => (f.esquema === "bienes" && bienesHasta ? { ...f, hasta: bienesHasta } : f));
+}
+
+/**
+ * Lo que dicen los `textosGuardados` de un lado de un registro de auditoría (T1-499): cada campo con el texto que la tabla
+ * reservada tiene bajo ese id. Sin `textosGuardados`, `{}`.
+ */
+export async function textosDelRegistro(db: Kysely<TablasDeBienes>, lado: unknown): Promise<Record<string, unknown>> {
+  const guardados = (lado as { textosGuardados?: { campo: string; id: string }[] }).textosGuardados ?? [];
+  const textos: Record<string, unknown> = {};
+  for (const { campo, id } of guardados) {
+    const { rows } = await sql<{ texto: string }>`
+      select texto from bienes.textos_de_la_auditoria where id = ${id}`.execute(db);
+    textos[campo] = rows[0]?.texto;
+  }
+  return textos;
+}
+
+/** El id de una fila de la tabla reservada, para los registros que lo llevan en lugar del texto. */
+export const idDeTexto = () => expect.stringMatching(/^tau_/);
+
+/**
+ * Un relevamiento guardado y auditado como antes de T1-499, con sus textos en claro, para una base migrada antes de la
+ * 0021, que todavía no tiene dónde guardarlos aparte. Devuelve el id.
+ */
+export async function relevarComoAntes(
+  db: Kysely<TablasDeBienes>,
+  usuario: Usuario,
+  bienId: string,
+  datos: { estadoJuridico: string; responsable: string },
+): Promise<string> {
+  const id = nuevoId("rlv");
+  const actor = `usuario:${usuario.id}`;
+  await db.transaction().execute(async (trx) => {
+    await sql`
+      insert into bienes.relevamientos (id, bien_id, empresa_id, existencia, estado_fisico, estado_juridico, fecha,
+        responsable, registrado_por, registrado_en, actualizado_por, actualizado_en)
+      values (${id}, ${bienId}, ${usuario.empresa}, 'verificada', 'Bueno', ${datos.estadoJuridico}, '2027-03-05',
+        ${datos.responsable}, ${actor}, now(), ${actor}, now())`.execute(trx);
+    await auditar<TablasDeBienes>(trx, {
+      actor,
+      accion: "crear",
+      recurso: `bienes.relevamiento/${id}`,
+      despues: { id, bienId, empresaId: usuario.empresa, existencia: "verificada", ...datos, version: 1 },
+    });
+  });
+  return id;
 }
 
 /** Otra persona, con la misma empresa, los mismos roles y el mismo alcance. */

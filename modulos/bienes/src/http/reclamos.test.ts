@@ -188,6 +188,7 @@ describe("reclamos de la AC en la línea de base de Belgrano", () => {
           reclamoId: creado.id,
           calificacion: "pendiente_de_constatacion",
           ramal: "c3",
+          descripcion: "[reservado]",
         }),
       },
     ]);

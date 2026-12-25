@@ -41,7 +41,7 @@ export type DependenciasDeBienes = {
   consultasDeRed: ConsultasDeRed;
   /**
    * El Acta de TdP confirmada de la red (T1-432; contrato 5.4.2), para no congelar el inventario inicial con otra. Sin
-   * ella, congelarlo, pedirlo y confirmar el pedido responden 503 `acta-de-la-red-sin-conexion` y no guardan nada
+   * ella, pedir el congelamiento y confirmar el pedido responden 503 `acta-de-la-red-sin-conexion` y no guardan nada
    * (T1-458).
    */
   actaDeLaRed?: LeerActaConfirmadaDeLaRed;

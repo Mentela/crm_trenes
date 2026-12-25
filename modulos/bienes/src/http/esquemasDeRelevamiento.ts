@@ -5,6 +5,7 @@
 // salvo `identidadDelOcupante`, la de la lectura auditada con el rol de datos reservados (T1-88).
 import { CARACTERES_DE_OCUPACION, MOTIVO_MAXIMO } from "../dominio/ocupacion.ts";
 import { EXISTENCIAS, TIPOS_DE_CARGA } from "../dominio/relevamiento.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -39,8 +40,8 @@ const cargaDeEntrada = {
   additionalProperties: false,
   properties: {
     tipo: { type: ["string", "null"], enum: [...TIPOS_DE_CARGA, null] },
-    descripcion: textoONulo(2000),
-    referencia: textoONulo(500, "Número, inscripción o expediente"),
+    descripcion: textoONulo(2000, `Qué contrato o gravamen es. ${AYUDA_RESERVADO}`),
+    referencia: textoONulo(500, `Número, inscripción o expediente. ${AYUDA_RESERVADO}`),
   },
 } as const;
 
@@ -50,8 +51,8 @@ const camposDelRelevamiento = {
     enum: [...EXISTENCIAS, null],
     description: "Contrato 6.1.1: verificada, faltante o no relevada",
   },
-  estadoFisico: textoONulo(4000, "Obligatorio si está verificada (6.1.1)"),
-  estadoJuridico: textoONulo(4000, "Obligatorio si está verificada (6.1.4)"),
+  estadoFisico: textoONulo(4000, `Obligatorio si está verificada (6.1.1). ${AYUDA_SIN_PERSONAS}`),
+  estadoJuridico: textoONulo(4000, `Obligatorio si está verificada (6.1.4). ${AYUDA_RESERVADO}`),
   contratosYGravamenes: {
     type: ["array", "null"],
     maxItems: 200,
@@ -59,7 +60,7 @@ const camposDelRelevamiento = {
     description: "Contrato 6.1.6: contratos y gravámenes que pesan sobre el bien",
   },
   fecha: { ...fechaONulo, description: "Fecha del relevamiento (obligatoria si está verificada o faltante)" },
-  responsable: textoONulo(300, "Quién relevó (obligatorio si está verificada o faltante)"),
+  responsable: textoONulo(300, `Quién relevó (obligatorio si está verificada o faltante). ${AYUDA_RESERVADO}`),
 } as const;
 
 export const nuevoRelevamiento = {
@@ -205,7 +206,7 @@ const camposDeLaOcupacion = {
     enum: [...CARACTERES_DE_OCUPACION, null],
     description: "Contrato 6.1.2 (ii)",
   },
-  detalle: textoONulo(4000, "Obligatorio si el carácter es «otra»"),
+  detalle: textoONulo(4000, `Obligatorio si el carácter es «otra». ${AYUDA_RESERVADO}`),
   desde: { ...fechaONulo, description: "Desde cuándo se conoce la ocupación" },
   liberadaEl: { ...fechaONulo, description: "Fecha en que se liberó la zona; sin fecha, sigue ocupada" },
   ocupante: textoONulo(
@@ -333,7 +334,7 @@ export const pedidoDeLecturaDelOcupante = {
     motivo: {
       type: "string",
       maxLength: MOTIVO_MAXIMO,
-      description: "Para qué se lee (obligatorio): queda en la auditoría junto con el usuario y la ocupación",
+      description: `Para qué se lee (obligatorio). La lectura queda en la auditoría. ${AYUDA_RESERVADO}`,
     },
   },
 } as const;

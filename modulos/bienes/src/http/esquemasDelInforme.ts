@@ -6,6 +6,7 @@
 import { MAXIMO_DE_FOTOS } from "../dominio/observacion.ts";
 import { MOTIVO_MAXIMO } from "../dominio/ocupacion.ts";
 import { EXISTENCIAS } from "../dominio/relevamiento.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 import { ocupacion, relevamiento } from "./esquemasDeRelevamiento.ts";
 
@@ -52,8 +53,8 @@ const fotoDeEntrada = {
       64,
       "Opcional: la SHA-256 que calculó el cliente, en hexadecimal. Si no coincide con la del servidor, 422",
     ),
-    nombre: textoONulo(300, "Nombre del archivo"),
-    autor: textoONulo(300, "Quién tomó la foto"),
+    nombre: textoONulo(300, `Nombre del archivo. ${AYUDA_RESERVADO}`),
+    autor: textoONulo(300, `Quién tomó la foto. ${AYUDA_RESERVADO}`),
     capturadaEn: textoONulo(40, "Hora de captura (no la de carga), ISO 8601 con zona horaria"),
   },
 } as const;
@@ -67,14 +68,14 @@ export const nuevaObservacion = {
   description: "La empresa no va: es la del usuario autenticado, que tiene que ser la del bien.",
   properties: {
     bienId: { type: "string", maxLength: 60 },
-    texto: textoONulo(4000, "Qué se observa del estado del bien (contrato 6.1.3)"),
+    texto: textoONulo(4000, `Qué se observa del estado del bien (contrato 6.1.3). ${AYUDA_SIN_PERSONAS}`),
     datoDelAnexo: {
       type: ["object", "null"],
       additionalProperties: false,
       description: "El dato del anexo del PBCP que la observación contradice",
       properties: {
-        campo: textoONulo(200, "Qué dato del anexo (por ejemplo, «estado»)"),
-        valor: textoONulo(2000, "Qué dice el anexo"),
+        campo: textoONulo(200, `Qué dato del anexo (por ejemplo, «estado»). ${AYUDA_SIN_PERSONAS}`),
+        valor: textoONulo(2000, `Qué dice el anexo. ${AYUDA_SIN_PERSONAS}`),
       },
     },
     pideDesafectacion: {
@@ -168,7 +169,7 @@ export const paginaDeObservaciones = {
 const motivo = {
   type: "string",
   maxLength: MOTIVO_MAXIMO,
-  description: "Para qué se lee la identidad de los ocupantes (obligatorio): queda en la auditoría (T1-88)",
+  description: `Para qué se lee la identidad de los ocupantes (obligatorio). Cada lectura queda en la auditoría (T1-88). ${AYUDA_RESERVADO}`,
 } as const;
 
 export const pedidoDeCierre = {
