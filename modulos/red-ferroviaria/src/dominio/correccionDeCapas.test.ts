@@ -175,6 +175,23 @@ describe("decidirCorreccionDeSegmento", () => {
     expect(exige("mal-cargado", 40)).toBeNull();
   });
 
+  it("REQ-RED-010: una suba también es la que queda al bajar lo de antes, y la que ya tenía su acto no lo pide otra vez", () => {
+    const exige = (valores: [number, number], versionId: string, kmPorHora: number) =>
+      decidir(
+        [
+          version("1", { kmPorHora: valores[0] }, "2026-01-01", "2026-05-01"),
+          version("2", { kmPorHora: valores[1] }, "2026-05-01"),
+        ],
+        { versionId, caso: "mal-cargado", valor: { kmPorHora } },
+        "velocidad",
+      ).exigeActo;
+    expect(exige([45, 44], "1", 30)).toContain("5.2");
+    expect(exige([30, 45], "2", 50)).toContain("5.2");
+    for (const no of [exige([45, 44], "1", 44), exige([30, 45], "1", 20), exige([30, 45], "2", 40)]) {
+      expect(no).toBeNull();
+    }
+  });
+
   it("REQ-RED-011: un campo «sin dato» de la superestructura se completa sin tocar los demás", () => {
     const sinDato = { sinDato: true, texto: "No Informa" };
     const segmento = [version("1", { balasto: "Piedra", conservacion: sinDato }, "2026-01-01")];

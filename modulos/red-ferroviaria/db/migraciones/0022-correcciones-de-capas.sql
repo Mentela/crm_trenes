@@ -25,8 +25,18 @@ alter table segmentos_de_capa add constraint segmentos_de_capa_sin_superponer ex
   daterange(vigente_desde, vigente_hasta) with &&
 ) where (reemplazada_por is null);
 
--- La clase exigida se compara con la última registrada que empieza ese día o antes, no con la última del segmento: la
--- versión nueva puede ocupar el lugar de una del medio. La exigida solo la cambia un acto de la AC (contrato 9.6.7),
+-- Qué cambio respalda cada dato de una versión. Corregir un dato deja a la versión con el cambio nuevo, pero los demás
+-- siguen respaldados por el suyo: el acto de la AC que fijó la clase exigida no se pierde al cargar la recibida.
+alter table segmentos_de_capa add column respaldos jsonb
+  constraint segmentos_de_capa_respaldos check (jsonb_typeof(respaldos) = 'object');
+comment on column segmentos_de_capa.respaldos is
+  'El id del cambio que respalda cada dato (via, kmDesde, kmHasta, inicio, valor/<dato>); null si todos son de cambio_id (T1-444)';
+create trigger pisar_respaldos before update of respaldos on segmentos_de_capa
+  for each row execute function red_ferroviaria.proteger_historia('pisar');
+
+-- La clase exigida se compara con la versión a la que reemplaza la nueva: la que se marcó en esta misma transacción y
+-- regía ese día. Si no se reemplaza ninguna, con la que vale y empieza ese día o antes. Una reemplazada por una corrección
+-- anterior ya no cuenta: no es lo que regía. La exigida solo la cambia un acto de la AC (contrato 9.6.7),
 -- también cuando estaba mal cargada. Los km y la vía dicen dónde rige, y el inicio, desde cuándo: moverlos en un segmento
 -- con exigida también pide el acto.
 create or replace function red_ferroviaria.version_de_segmento() returns trigger
@@ -45,7 +55,10 @@ begin
       into anterior
       from red_ferroviaria.segmentos_de_capa s
      where s.segmento_id = new.segmento_id and s.id <> new.id and s.vigente_desde <= new.vigente_desde
-     order by s.vigente_desde desc, s.id desc
+       -- `xmin` es la transacción que escribió la fila por última vez.
+       and (s.reemplazada_por is null or s.xmin = pg_current_xact_id()::xid)
+     order by (s.reemplazada_por is not null and (s.vigente_hasta is null or s.vigente_hasta > new.vigente_desde)) desc,
+              s.vigente_desde desc, s.id desc
      limit 1;
     -- `rango_de_via` de la nueva todavía no está calculado: es una columna generada.
     if (anterior.exigida is distinct from new.valor ->> 'exigida' or (anterior.exigida is not null and (

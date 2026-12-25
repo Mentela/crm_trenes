@@ -344,7 +344,28 @@ export const segmentoDeCapa = {
     },
     vigenteDesde: fecha,
     vigenteHasta: { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" },
-    cambio: { ...abierto, description: "El acto o el fundamento que lo respalda, sin su autor" },
+    cambio: { ...abierto, description: "El último cambio, el que creó la versión, sin su autor" },
+    respaldos: {
+      type: "array",
+      description:
+        "El acto o el fundamento que respalda cada dato, del cambio más viejo al más nuevo: corregir un dato no le quita a " +
+        "los demás el suyo",
+      items: {
+        type: "object",
+        properties: {
+          campos: {
+            type: "array",
+            items: { type: "string" },
+            description: "`via`, `kmDesde`, `kmHasta`, `inicio` o `valor/<dato>`",
+          },
+          vigenteDesde: fecha,
+          acto: { type: ["string", "null"] },
+          actoFecha: { type: ["string", "null"] },
+          fundamento: { type: ["string", "null"] },
+          retroactivo: { type: "boolean" },
+        },
+      },
+    },
   },
 } as const;
 

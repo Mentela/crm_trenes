@@ -475,7 +475,7 @@ export const correccionDeInicioDeImportacion = objeto(["importacionId", "inicioA
     description: "El día que quedó mal: se corrigen los segmentos de la importación que hoy empiezan ahí",
   },
   inicio: { ...fecha, description: "El día desde el que rigen de verdad (AAAA-MM-DD)" },
-  acto: { ...actoDeCapa, description: "El acto de la AC, si alguno trae la clase exigida" },
+  acto: { ...actoDeCapa, description: "El acto de la AC si alguno trae la clase exigida, o el que autoriza una suba" },
   actoFecha: fecha,
   motivo,
 });

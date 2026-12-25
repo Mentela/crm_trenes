@@ -303,7 +303,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "La vía, los km o los datos de la capa. Con `mal-cargado` el dato nuevo vale desde el principio del equivocado; con " +
       "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). Lleva el acto, además del " +
       "motivo, si cambia la clase exigida, o los km, la vía o el inicio de un segmento que la trae (contrato 9.6.7), y si " +
-      "desde un día sube la velocidad o la carga por eje, o las lleva a otros km u otra vía (anexo IV 5.2). La clase " +
+      "desde un día sube la velocidad o la carga por eje, o las lleva a otros km u otra vía (anexo IV 5.2), también si la " +
+      "suba queda al bajar lo de antes o al correr el inicio para adelante. Los datos que no se corrigen conservan su acto " +
+      "o su fundamento, en `respaldos`. La clase " +
       "recibida se corrige solo con `mal-cargado`. Con `inicio`, solo y con `mal-cargado`, corrige el día desde el que rige " +
       "el segmento: lo que decía antes de ese día deja de valer. Si la versión ya no vale, porque otro la corrigió antes, " +
       `responde 409. ${CORRECCION}`,
@@ -317,7 +319,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Para un listado cargado con otra `vigenteDesde`: cambia el inicio de los segmentos de la importación que empiezan en " +
       "`inicioAnterior`, todos o ninguno; los que ya se corrigieron a otra fecha quedan como están. Lleva el acto de la AC " +
-      `si alguno trae la clase exigida (contrato 9.6.7). Pide alcance sobre la línea entera. ${CORRECCION}`,
+      "si alguno trae la clase exigida (contrato 9.6.7), o el que autoriza la suba si alguno descarta días en que la " +
+      `velocidad o la carga por eje era menor (anexo IV 5.2). Pide alcance sobre la línea entera. ${CORRECCION}`,
     body: esquemas.correccionDeInicioDeImportacion,
     respuesta: esquemas.inicioDeImportacionCorregido,
     ejecutar: corregirInicioDeImportacion,

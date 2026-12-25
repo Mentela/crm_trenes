@@ -1,8 +1,10 @@
 // Lo que no se puede esquivar al corregir las capas de la vía, y cómo se corrige la fecha desde la que rigen (T1-444), con
 // el rol `crm_app`. HOY es 2026-06-15. Cada caso parte de una base recién importada: los km y las fechas son los del
 // anexo III de prueba, clase III y 30 km/h del 231 al 350, y clase IV y 15 km/h del 350 al 500.
+import { relojFijo } from "@crm/nucleo";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SegmentoPublico } from "../aplicacion/capasDelInventario.ts";
+import { inventarioDeInicio, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
 import { crearEntorno, type Entorno, HOY, importacion, RAMALES_DE_URQUIZA, USUARIOS } from "./entorno.test-utils.ts";
 
 const CARGA = "/red/carga-inicial";
@@ -279,4 +281,128 @@ describe("la fecha desde la que rige", () => {
     await e.escribir(INICIO, { ...pedido, inicioAnterior: "2026-03-01", inicio: DESDE, ...acto });
     expect(await leer("clase", DESDE)).toHaveLength(2);
   });
+});
+
+describe("el acto que respalda un dato que no se corrigió", () => {
+  const resolucion = { acto: "Res AC 4/2026", actoFecha: "2026-01-01" };
+  const RECIBIDA = `${CARGA}/clase-de-via-recibida`;
+  const versionQueEmpieza = async (capa: string, km: number) => {
+    const s = (await leer(capa)).find((x) => x.kmDesde === km);
+    if (!s) throw new Error(`no hay segmento de ${capa} en el km ${km}`);
+    return s;
+  };
+  /** Qué cambio respalda cada dato de un segmento, por campo. */
+  const respaldoDe = (s: Pick<SegmentoPublico, "respaldos">, campo: string) =>
+    s.respaldos.find((r) => r.campos.includes(campo));
+
+  it("REQ-RED-009: al cargar la recibida, la exigida conserva su acto, y así se congela", async () => {
+    const cargado = await e.escribir(
+      SEGMENTOS,
+      alta("clase", 510, 520, { exigida: "III" }, { ...resolucion, fundamento: "Anexo de la resolución" }),
+    );
+    expect(cargado.respaldos).toMatchObject([{ ...resolucion, fundamento: "Anexo de la resolución" }]);
+    await e.escribir(RECIBIDA, { versionId: cargado.versionId, recibida: "II", fundamento: "acta" });
+    const queda = await versionQueEmpieza("clase", 510);
+    expect(queda).toMatchObject({
+      valor: { exigida: "III", recibida: "II" },
+      cambio: { acto: null, fundamento: "acta" },
+    });
+    expect(respaldoDe(queda, "valor/exigida")).toMatchObject(resolucion);
+    expect(respaldoDe(queda, "valor/recibida")).toMatchObject({ acto: null, fundamento: "acta" });
+
+    // Otra corrección más, de un dato ajeno, tampoco los pierde.
+    await e.escribir(CORRIGE, { versionId: queda.versionId, ...desde(MAYO), valor: { actual: "II" } });
+    const despues = await versionQueEmpieza("clase", 510);
+    expect(respaldoDe(despues, "valor/exigida")).toMatchObject(resolucion);
+    expect(respaldoDe(despues, "valor/recibida")).toMatchObject({ fundamento: "acta" });
+    expect(respaldoDe(despues, "valor/actual")).toMatchObject({ fundamento: motivo, vigenteDesde: MAYO });
+    expect(JSON.stringify(despues)).not.toContain("usuario:");
+
+    await e.base.db
+      .transaction()
+      .execute((trx) =>
+        registrarActaDeTdP(
+          trx as never,
+          { linea: "urquiza", fechaDeTdP: HOY, acta: "Acta de TdP 1" },
+          { actor: "usuario:u-otro" },
+          relojFijo(`${HOY}T15:00:00Z`),
+        ),
+      );
+    const congelado = await inventarioDeInicio(e.base.db, { linea: "urquiza" });
+    const elemento = congelado?.contenido.elementos.find((x) => x.clave === `segmento-de-capa/${cargado.segmentoId}`);
+    expect(elemento?.respaldos).toEqual(despues.respaldos);
+    expect(JSON.stringify(congelado?.contenido)).not.toContain("usuario:");
+  });
+
+  it("REQ-RED-010: al corregir los km, la suba de la velocidad conserva su acto; si se corrige la velocidad, ya no", async () => {
+    const suba = { versionId: await versionEn("velocidad", 231), ...desde(MAYO), valor: { kmPorHora: 45 } };
+    await e.escribir(CORRIGE, { ...suba, ...resolucion });
+    await e.escribir(CORRIGE, { versionId: await versionEn("velocidad", 231), ...mal, kmHasta: 345 });
+    const queda = await versionQueEmpieza("velocidad", 231);
+    expect(queda).toMatchObject({ kmHasta: 345, valor: { kmPorHora: 45 }, cambio: { acto: null, fundamento: motivo } });
+    expect(respaldoDe(queda, "valor/kmPorHora")).toMatchObject(resolucion);
+    expect(respaldoDe(queda, "kmHasta")).toMatchObject({ acto: null, fundamento: motivo });
+    // La versión de antes de la suba no toma ese acto.
+    const [antes] = await leer("velocidad", "2026-04-30");
+    expect(respaldoDe(antes as SegmentoPublico, "valor/kmPorHora")).toMatchObject({ acto: null });
+
+    await e.escribir(CORRIGE, { versionId: queda.versionId, ...mal, valor: { kmPorHora: 40 } });
+    const corregida = await versionQueEmpieza("velocidad", 231);
+    expect(respaldoDe(corregida, "valor/kmPorHora")).toMatchObject({ acto: null, fundamento: motivo });
+    expect(JSON.stringify(corregida)).not.toContain(resolucion.acto);
+  });
+});
+
+describe("rodeos de más de un paso", () => {
+  it("REQ-RED-009: después de correr el inicio para atrás y corregir los km con acto, cambiar solo la clase actual no lo pide", async () => {
+    const dato = { versionId: await versionEn("clase", 231), ...mal };
+    // Como si se hubiera importado desde marzo.
+    await e.escribir(CORRIGE, { ...dato, inicio: "2026-03-01", ...acto });
+    const pedido = { importacionId, inicioAnterior: "2026-03-01", inicio: DESDE, motivo, ...acto };
+    await e.escribir(INICIO, pedido);
+    await e.escribir(CORRIGE, { versionId: await versionEn("clase", 231), ...mal, kmHasta: 345, ...acto });
+    await e.escribir(CORRIGE, {
+      versionId: await versionEn("clase", 231),
+      ...desde(MAYO),
+      valor: { actual: "I" },
+    });
+    expect(await valorEn("clase", 240)).toEqual({ recibida: null, actual: "I", exigida: "III" });
+  });
+
+  for (const [capa, dato] of [
+    ["velocidad", "kmPorHora"],
+    ["carga-por-eje", "toneladas"],
+  ] as const) {
+    it(`REQ-RED-010: ${capa}: correr el inicio para adelante no esconde el valor menor que regía: subirlo pide el acto`, async () => {
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...desde(MAYO), valor: { [dato]: 10 } });
+      const sube = async () => ({ versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 45 } });
+      expect((await e.rechazar(422, CORRIGE, await sube())).errores).toMatchObject([{ campo: "acto" }]);
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, inicio: MAYO });
+      // Ni volviendo antes al valor de antes.
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 15 } });
+      await pideElActo(CORRIGE, await sube());
+    });
+
+    it(`REQ-RED-010: ${capa}: descartar los días en que regía menos, corriendo el inicio, también lo pide`, async () => {
+      const suba = { versionId: await versionEn(capa, 231), ...desde(MAYO), valor: { [dato]: 45 } };
+      await e.escribir(CORRIGE, { ...suba, ...acto });
+      await pideElActo(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, inicio: MAYO });
+    });
+
+    it(`REQ-RED-010: ${capa}: bajar como «mal cargado» lo de antes no deja una suba sin acto`, async () => {
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 45 } });
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...desde(MAYO), valor: { [dato]: 44 } });
+      const antes = { versionId: await versionEn(capa, 231, "2026-04-30"), ...mal, valor: { [dato]: 30 } };
+      await pideElActo(CORRIGE, antes);
+      // Con la suba ya autorizada, bajar otra vez lo de antes no pide otro acto.
+      const otra = { versionId: await versionEn(capa, 231, "2026-04-30"), ...mal, valor: { [dato]: 25 } };
+      await e.escribir(CORRIGE, otra);
+    });
+
+    it(`REQ-RED-010: ${capa}: un hueco no olvida lo que regía aunque antes se haya corrido el inicio`, async () => {
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, inicio: MAYO });
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, kmHasta: 340 });
+      await pideElActo(SEGMENTOS, alta(capa, 340, 350, { [dato]: 45 }, { vigenteDesde: MAYO }));
+    });
+  }
 });

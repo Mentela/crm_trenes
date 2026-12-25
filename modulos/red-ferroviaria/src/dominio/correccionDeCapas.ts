@@ -81,7 +81,12 @@ export type DatoDeSegmentoCorregido = {
 };
 
 /** Una versión que se agrega, copiada de `versionId`; con `corregida: false` son los días que no cambian. */
-export type VersionNueva = VersionDeSegmento & { corregida: boolean; cambiaKm: boolean };
+export type VersionNueva = VersionDeSegmento & {
+  corregida: boolean;
+  /** Los datos corregidos, por campo: los demás siguen con el acto o el fundamento que ya tenían. */
+  campos: string[];
+  cambiaKm: boolean;
+};
 
 export type CorreccionDeSegmento = {
   corregidos: DatoDeSegmentoCorregido[];
@@ -103,10 +108,12 @@ type Pieza = VersionNueva;
 const leerDato = (p: VersionDeSegmento, campo: string): unknown =>
   campo.startsWith("valor/") ? (p.valor[campo.slice("valor/".length)] ?? null) : p[campo as "via" | "kmDesde"];
 
-const conDato = (p: Pieza, campo: string, valor: unknown): Pieza =>
-  campo.startsWith("valor/")
-    ? { ...p, corregida: true, valor: { ...p.valor, [campo.slice("valor/".length)]: valor } }
-    : { ...p, corregida: true, cambiaKm: p.cambiaKm || campo !== "via", [campo]: valor };
+function conDato(p: Pieza, campo: string, valor: unknown): Pieza {
+  const corregida = { ...p, corregida: true, campos: [...p.campos, campo] };
+  return campo.startsWith("valor/")
+    ? { ...corregida, valor: { ...p.valor, [campo.slice("valor/".length)]: valor } }
+    : { ...corregida, cambiaKm: p.cambiaKm || campo !== "via", [campo]: valor };
+}
 
 /** Los datos pedidos, por campo. Rechaza (422) un pedido vacío, con fechas que no van con el caso o con datos ajenos. */
 function validarPedido(
@@ -170,21 +177,27 @@ const loQueNoSube = (valor: Valor): number | null => {
   return typeof dato === "number" ? dato : null;
 };
 
+const diceMas = (a: { valor: Valor }, b: { valor: Valor }) => (loQueNoSube(a.valor) ?? 0) > (loQueNoSube(b.valor) ?? 0);
+
 const ACTO_POR_LA_EXIGIDA = "La clase exigida no cambia sin un acto de la AC";
 const ACTO_POR_SUBIR = "Subir la velocidad o la carga por eje necesita el acto que lo autoriza (anexo IV 5.2)";
 
 /** La corrección pone el segmento en km o en una vía donde no estaba, o le sube la velocidad o la carga por eje. */
-export const abarcaOSubeMas = (nueva: VersionDeSegmento, antes: VersionDeSegmento): boolean =>
-  !cabeEn(nueva, antes) || (loQueNoSube(nueva.valor) ?? 0) > (loQueNoSube(antes.valor) ?? 0);
+export const abarcaOSubeMas = (nueva: Extension & { valor: Valor }, antes: Extension & { valor: Valor }): boolean =>
+  !cabeEn(nueva, antes) || diceMas(nueva, antes);
+
+/** Lo que dijo una versión de un segmento y desde qué día. */
+export type LoQueDijo = Extension & { valor: Valor; desde: FechaCivil };
 
 /**
  * Por qué una corrección necesita el acto, además del motivo. `antes` y `piezas` son las mismas versiones, sin corregir y
- * corregidas, y `desdes`, la primera que tocó cada dato.
+ * corregidas; `desdes`, la primera que tocó cada dato, y `descartadas`, las que dejaron de valer al correr el inicio.
  */
 function actoNecesario(
   antes: readonly VersionDeSegmento[],
   piezas: readonly VersionDeSegmento[],
   desdes: readonly number[],
+  descartadas: readonly LoQueDijo[],
 ): string | null {
   // Contrato 9.6.7 y técnico anexo III: la exigida solo la cambia un acto de la AC, también si estaba mal cargada. Los km
   // y la vía dicen dónde rige: moverlos le cambia la exigida a esos km.
@@ -194,26 +207,34 @@ function actoNecesario(
     return (p.valor.exigida ?? null) !== null && !(cabeEn(p, era) && cabeEn(era, p));
   });
   if (cambiaLaExigida) return ACTO_POR_LA_EXIGIDA;
-  // Anexo IV 5.2: subir la velocidad o la carga por eje sin cumplir los requisitos son 10.000 UP. Sube si desde ese día es
-  // más que el día anterior, en el valor o en los km: con «cambio», y también al corregir como «mal cargado» lo que empezó
-  // con un cambio. Lo que se corrige desde el inicio del segmento no sube desde ningún día.
-  const sube = desdes.some((i) => {
+  // Anexo IV 5.2: subir la velocidad o la carga por eje sin cumplir los requisitos son 10.000 UP.
+  if (piezas.every((p) => loQueNoSube(p.valor) === null)) return null;
+  const era = (i: number) => antes[i] as VersionDeSegmento;
+  const sube = piezas.some((p, i) => {
     const vispera = piezas[i - 1];
-    const [p, era] = [piezas[i], antes[i]] as [VersionDeSegmento, VersionDeSegmento];
-    const dato = loQueNoSube(p.valor);
-    if (!vispera || dato === null) return false;
-    const masQue = (v: VersionDeSegmento) => dato > (loQueNoSube(v.valor) ?? 0);
+    if (vispera) {
+      // Desde ese día es más que el anterior. Si ya lo era, tuvo su acto: solo cuenta lo que lo pasa. Mira todos los días en
+      // que algo cambió, no solo el corregido: bajar lo de antes también deja una suba.
+      return (
+        (diceMas(p, vispera) && (!diceMas(era(i), era(i - 1)) || diceMas(p, era(i)))) ||
+        (!cabeEn(p, vispera) && (cabeEn(era(i), era(i - 1)) || !cabeEn(p, era(i)))) ||
+        (desdes.includes(i) && p.via !== era(i).via && p.via !== vispera.via)
+      );
+    }
+    // Lo que se corrige desde el inicio no sube desde ningún día, salvo que antes hubiera otra versión con menos y se haya
+    // descartado al correr el inicio para adelante: si no, correrlo y subir sería cambiar sin el acto.
+    const deAntes = descartadas.filter((h) => h.desde < p.vigenteDesde);
     return (
-      (masQue(era) && masQue(vispera)) ||
-      (!cabeEn(p, era) && !cabeEn(p, vispera)) ||
-      (p.via !== era.via && p.via !== vispera.via)
+      (diceMas(p, era(i)) && deAntes.some((h) => diceMas(p, h))) ||
+      (!cabeEn(p, era(i)) && deAntes.some((h) => !cabeEn(p, h))) ||
+      (p.via !== era(i).via && deAntes.some((h) => p.via !== h.via))
     );
   });
   return sube ? ACTO_POR_SUBIR : null;
 }
 
 /** Lo que una versión de un segmento dijo de sus km, también si después se reemplazó, y desde qué día. */
-export type LoQueRegia = Extension & { capa: Capa; ramal: string; valor: Valor; desde: FechaCivil };
+export type LoQueRegia = LoQueDijo & { capa: Capa; ramal: string };
 
 /**
  * Por qué hace falta un acto para que `nueva` ocupe sus km, por lo que ya se había cargado ahí en otro segmento; `null` si
@@ -254,15 +275,20 @@ export function decidirInicioDeSegmento(
   if (primera.vigenteDesde === inicio) throw conflicto(`El segmento ya rige desde el ${inicio}`);
   const tocadas = versiones.filter((v) => v === primera || v.vigenteDesde <= inicio);
   const laQueRige = tocadas.at(-1) as VersionDeSegmento;
+  // Contrato 9.6.7: desde cuándo rige una exigida también es de la AC.
+  const conExigida = tocadas.some((v) => (v.valor.exigida ?? null) !== null);
+  // Anexo IV 5.2: lo que rige desde el inicio nuevo es más que lo que regía en los días que se descartan.
+  const sube =
+    loQueNoSube(laQueRige.valor) !== null &&
+    tocadas.some((v) => abarcaOSubeMas(laQueRige, v) || laQueRige.via !== v.via);
   return {
     corregidos: [
       { campo: "inicio", anterior: primera.vigenteDesde, valor: inicio, vigenteDesde: inicio, vigenteHasta: null },
     ],
     baja: null,
     reemplazadas: tocadas.map((v) => v.versionId),
-    nuevas: [{ ...laQueRige, vigenteDesde: inicio, corregida: true, cambiaKm: false }],
-    // Contrato 9.6.7: desde cuándo rige una exigida también es de la AC.
-    exigeActo: tocadas.some((v) => (v.valor.exigida ?? null) !== null) ? ACTO_POR_LA_EXIGIDA : null,
+    nuevas: [{ ...laQueRige, vigenteDesde: inicio, corregida: true, campos: ["inicio"], cambiaKm: false }],
+    exigeActo: conExigida ? ACTO_POR_LA_EXIGIDA : sube ? ACTO_POR_SUBIR : null,
   };
 }
 
@@ -277,8 +303,8 @@ function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCor
 }
 
 /**
- * Qué se agrega y qué se cierra para corregir un segmento. `versiones` va de la primera a la última. Cada dato se
- * corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
+ * Qué se agrega y qué se cierra para corregir un segmento. `versiones` va de la primera a la última, y `descartadas` son
+ * las anteriores a un inicio que se corrió para adelante: solo cuentan para pedir el acto. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
  * (422) un «cambio» el mismo día en que empieza el valor (es «mal-cargado») y (409) uno que no cambia nada o cuya versión
  * no es la que rige ese día.
  */
@@ -286,6 +312,7 @@ export function decidirCorreccionDeSegmento(
   versiones: readonly VersionDeSegmento[],
   pedido: PedidoDeCorreccionDeSegmento,
   donde: { capa: CapaDelInventario; linea: string },
+  descartadas: readonly LoQueDijo[] = [],
 ): CorreccionDeSegmento {
   if (pedido.inicio !== undefined) return decidirInicioDeSegmento(versiones, exigirInicioSolo(pedido));
   const datos = validarPedido(pedido, donde);
@@ -298,7 +325,7 @@ export function decidirCorreccionDeSegmento(
 
   const corta = desdeCuando !== null && desdeCuando > elegida.vigenteDesde;
   const piezas = versiones.flatMap((v): Pieza[] => {
-    const igual = { ...v, corregida: false, cambiaKm: false };
+    const igual = { ...v, corregida: false, campos: [], cambiaKm: false };
     if (v !== elegida || !corta) return [igual];
     return [
       { ...igual, vigenteHasta: desdeCuando },
@@ -352,6 +379,6 @@ export function decidirCorreccionDeSegmento(
     baja,
     reemplazadas: [...tocadas].filter((id) => id !== baja?.versionId),
     nuevas: piezas.filter((p) => p.corregida || (tocadas.has(p.versionId) && p.versionId !== baja?.versionId)),
-    exigeActo: actoNecesario(antes, piezas, desdes),
+    exigeActo: actoNecesario(antes, piezas, desdes, descartadas),
   };
 }

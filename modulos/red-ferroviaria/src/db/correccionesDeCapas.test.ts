@@ -48,14 +48,14 @@ const insertar = async (quien: { query: BaseDePrueba["poolApp"]["query"] }, fila
   return rows[0].id as string;
 };
 
-/** Reemplaza la original en una transacción de `crm_app` y agrega las versiones pedidas. */
-async function reemplazar(nuevas: Fila[], cambioId = motivo) {
+/** Reemplaza una versión (la original, si no se dice otra) en una transacción de `crm_app` y agrega las versiones pedidas. */
+async function reemplazar(nuevas: Fila[], cambioId = motivo, version = original) {
   const cliente = await base.poolApp.connect();
   try {
     await cliente.query("begin");
     await cliente.query("update red_ferroviaria.segmentos_de_capa set reemplazada_por = $1 where id = $2", [
       cambioId,
-      original,
+      version,
     ]);
     for (const nueva of nuevas) await insertar(cliente as never, { de: original, ...nueva });
     await cliente.query("commit");
@@ -135,6 +135,41 @@ describe("versiones reemplazadas de segmentos_de_capa", () => {
       await expect(reemplazar([mueve])).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
     }
     await reemplazar([{ via: "ascendente", hastaKm: km + 5, cambioId: conActo }]);
+  });
+
+  it("REQ-RED-009: la exigida se compara con lo que se reemplaza, no con una versión que ya se había reemplazado", async () => {
+    const conActo = await cambio("Mal medida", "Resolución AC 2/2026");
+    const vigentes = async () => {
+      const { rows } = await base.pool.query(
+        `select id::text from red_ferroviaria.segmentos_de_capa
+          where segmento_id = $1 and reemplazada_por is null order by vigente_desde`,
+        [original],
+      );
+      return rows.map((r) => r.id as string);
+    };
+    // La original, con otros km y otro inicio, queda reemplazada; un cambio que no los toca no pide el acto.
+    await reemplazar([{ desde: "2025-12-01", hastaKm: km + 5, cambioId: conActo }]);
+    const [corregida] = await vigentes();
+    await base.poolApp.query("update red_ferroviaria.segmentos_de_capa set vigente_hasta = $1 where id = $2", [
+      "2026-05-01",
+      corregida,
+    ]);
+    await insertar(base.poolApp, { de: original, desde: "2026-05-01", hastaKm: km + 5 });
+    // Volver a la exigida de la versión de antes tampoco pasa sin el acto: se reemplaza la que decía otra.
+    const [, segunda] = await vigentes();
+    const otra = { desde: "2026-05-01", hastaKm: km + 5 };
+    await reemplazar([{ ...otra, exigida: "IV", cambioId: conActo }], motivo, segunda);
+    const [, tercera] = await vigentes();
+    await expect(reemplazar([otra], motivo, tercera)).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
+  });
+
+  it("REQ-RED-033: qué cambio respalda cada dato no se pisa después", async () => {
+    await expect(
+      base.poolApp.query("update red_ferroviaria.segmentos_de_capa set respaldos = $1 where id = $2", [
+        JSON.stringify({ "valor/exigida": motivo }),
+        original,
+      ]),
+    ).rejects.toMatchObject({ code: "23001" });
   });
 
   it("REQ-RED-033: solo corregir el inicio deja sin versión los días de antes, y con exigida pide el acto", async () => {

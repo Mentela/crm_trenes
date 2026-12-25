@@ -56,11 +56,13 @@ import {
 } from "../dominio/vigencia.ts";
 import {
   bloquearCapasDelRamal,
+  CORRECCION_DEL_INICIO,
   describirSegmento,
   insertarCambio,
   leerSegmentos,
   loQueRegiaEn,
   registrarSegmentoDeCapa,
+  respaldosDeLaCopia,
   segmentoConcurrente,
   segmentosDeCapaALaFecha,
   versionesDelSegmento,
@@ -273,7 +275,9 @@ async function aplicar(
   if (versiones.at(-1)?.vigenteHasta !== null) {
     throw cambioInvalido([{ campo: "versionId", mensaje: `El segmento ${segmentoId} está dado de baja` }]);
   }
-  const plan = decidirCorreccionDeSegmento(versiones, pedido, { capa, linea });
+  const historia = await loQueRegiaEn(trx, [ramal]);
+  const descartadas = historia.filter((h) => h.segmentoId === segmentoId && h.descartada);
+  const plan = decidirCorreccionDeSegmento(versiones, pedido, { capa, linea }, descartadas);
   await guardar(trx, actor, [{ segmentoId, versiones, plan }], {
     ...respaldo,
     recurso: `segmento/${segmentoId}`,
@@ -302,9 +306,6 @@ async function aplicar(
   await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos });
   return { ...datos, versiones: quedan };
 }
-
-/** El tipo de cambio que mira la base: solo con él se deja sin versión lo que iba antes del inicio (migración 0022). */
-const CORRECCION_DEL_INICIO = "correccion-del-inicio";
 
 type PlanDeSegmento = { segmentoId: string; versiones: SegmentoDeCapaDeLaRed[]; plan: CorreccionDeSegmento };
 
@@ -380,7 +381,7 @@ async function guardar(
          where id = ${plan.baja.versionId}::bigint`.execute(trx);
     }
     for (const nueva of plan.nuevas) {
-      await copiarVersion(trx, nueva, nueva.corregida ? (cambios.get(nueva.vigenteDesde) ?? null) : null);
+      await copiarVersion(trx, nueva, cambios.get(nueva.vigenteDesde));
     }
   }
 }
@@ -492,20 +493,28 @@ async function ubicarImportacionDeCapas(trx: Trx, id: string) {
   return rows[0];
 }
 
-/** Agrega una versión copiada de otra: conserva la fila del anexo y, si no se corrigió, también su cambio. */
-async function copiarVersion(trx: Trx, n: VersionNueva, cambioId: string | null): Promise<void> {
+/**
+ * Agrega una versión copiada de otra: conserva la fila del anexo y, si no se corrigió, también su cambio. Si se corrigió,
+ * los datos que no se tocaron conservan el acto o el fundamento que los respaldaba.
+ */
+async function copiarVersion(trx: Trx, n: VersionNueva, cambioDelDia: string | undefined): Promise<void> {
+  const cambioId = n.corregida ? (cambioDelDia as string) : null;
+  const { campos, vigenteDesde } = n;
+  const respaldos =
+    cambioId === null ? sql`respaldos` : respaldosDeLaCopia(n.versionId, { campos, cambioId, vigenteDesde });
   const copia = sql`
     insert into red_ferroviaria.segmentos_de_capa (segmento_id, linea, ramal, capa, via, km_desde, km_hasta, valor,
-           fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta)
+           fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta,
+           respaldos)
     select segmento_id, linea, ramal, capa, ${n.via}, ${normalizarKm(n.kmDesde).toFixed(3)}::numeric,
            ${normalizarKm(n.kmHasta).toFixed(3)}::numeric, ${JSON.stringify(n.valor)}::jsonb, fila_del_anexo_iii_id,
            fila_de_activos_lineales_id, coalesce(${cambioId}::bigint, cambio_id), ${n.vigenteDesde}::date,
-           ${n.vigenteHasta}::date
+           ${n.vigenteHasta}::date, ${respaldos}
       from red_ferroviaria.segmentos_de_capa where id = ${n.versionId}::bigint`;
   try {
     await copia.execute(trx);
   } catch (error) {
-    // La base cuida lo mismo comparando con todo lo registrado, también lo reemplazado.
+    // La base cuida lo mismo comparando con la versión que se reemplaza.
     if ((error as { constraint?: unknown }).constraint !== "clase_exigida_sin_acto") throw error;
     throw cambioInvalido([{ campo: "acto", mensaje: "La clase exigida no cambia sin un acto de la AC" }]);
   }

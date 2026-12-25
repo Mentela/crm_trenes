@@ -38,7 +38,7 @@ import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
-import type { CambioConVigencia } from "./dominio/vigencia.ts";
+import type { CambioConVigencia, RespaldoDeDatos } from "./dominio/vigencia.ts";
 
 export type {
   CategoriaDeActivo,
@@ -186,7 +186,7 @@ export {
 } from "./dominio/situacion.ts";
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
-export type { CambioConVigencia } from "./dominio/vigencia.ts";
+export type { CambioConVigencia, RespaldoDeDatos } from "./dominio/vigencia.ts";
 export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -565,7 +565,13 @@ export type SegmentoDeCapaDeLaRed = {
     origen: OrigenDelSegmento | null;
     vigenteDesde: FechaCivil;
     vigenteHasta: FechaCivil | null;
+    /** El último cambio, el que creó la versión. */
     cambio: CambioConVigencia;
+    /**
+     * Qué cambio respalda cada dato que tiene la versión (`via`, `kmDesde`, `kmHasta`, `inicio`, `valor/<dato>`), del más
+     * viejo al más nuevo: corregir uno no le quita a los demás su acto o su fundamento.
+     */
+    respaldos: RespaldoDeDatos[];
   };
 }[Capa];
 
