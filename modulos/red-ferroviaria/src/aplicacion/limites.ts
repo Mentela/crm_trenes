@@ -12,6 +12,7 @@ import { limiteDadoDeBaja } from "../dominio/bajaDeLimite.ts";
 import {
   cruzaElLimite,
   type DatosDeLimite,
+  type ExtensionDeLimite,
   type TipoDeLimite,
   tramoCruzaLimite,
   validarLimite,
@@ -65,7 +66,7 @@ export async function registrarLimite<E>(
     const ramal = await trx.selectFrom("red.ramales").select("linea").where("id", "=", limite.ramal).executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", limite.ramal);
 
-    const ultimoDadoDeBaja = await dadoDeBajaEnEsePunto(trx, limite.ramal, limite.km);
+    const ultimoDadoDeBaja = await dadoDeBajaEnEsePunto(trx, limite);
     const dadoDeBaja = ultimoDadoDeBaja === reemplaza ? undefined : ultimoDadoDeBaja;
     if (dadoDeBaja && !volverACargar) throw limiteDadoDeBaja(dadoDeBaja, limite);
 
@@ -124,13 +125,21 @@ export async function registrarLimite<E>(
   });
 }
 
-/** El último límite que se dio de baja en ese punto, si ahí no hay ninguno que valga. */
-async function dadoDeBajaEnEsePunto(trx: Conexion, ramal: string, km: number): Promise<string | undefined> {
+/**
+ * El último límite que se dio de baja en el punto del que se carga, si ahí no hay ninguno que valga a la vez que él. Uno que
+ * vale en otras fechas no cuenta: el dado de baja volvería sin aviso.
+ */
+async function dadoDeBajaEnEsePunto(
+  trx: Conexion,
+  { ramal, km, vigenteDesde, vigenteHasta }: ExtensionDeLimite,
+): Promise<string | undefined> {
   const { rows } = await sql<{ id: string }>`
     select l.id::text as id from red_ferroviaria.limites l
      where l.ramal = ${ramal} and l.km = ${km.toFixed(3)}::numeric and l.baja_cambio_id is not null
        and not exists (select 1 from red_ferroviaria.limites v
-                        where v.ramal = l.ramal and v.km = l.km and v.baja_cambio_id is null)
+                        where v.ramal = l.ramal and v.km = l.km and v.baja_cambio_id is null
+                          and daterange(v.vigente_desde, v.vigente_hasta)
+                            && daterange(${vigenteDesde}::date, ${vigenteHasta}::date))
      order by l.baja_cambio_id desc limit 1`.execute(trx);
   return rows[0]?.id;
 }

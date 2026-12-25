@@ -246,7 +246,10 @@ export const cargarLimite = (
     usuario,
     entrada,
     (trx) => ubicarRamal(trx, entrada.ramal),
-    (trx, contexto) => registrarLimite(trx, entrada, contexto, { volverACargar }),
+    async (trx, contexto, reloj) => {
+      exigirVigenciaHastaHoy(entrada.vigenteDesde, fechaCivilEnArgentina(reloj.ahora()), { que: "Un límite" });
+      return registrarLimite(trx, entrada, contexto, { volverACargar });
+    },
   );
 
 // Las tres que siguen devuelven el cambio que las respalda sin el autor: es un dato personal, como en las lecturas.

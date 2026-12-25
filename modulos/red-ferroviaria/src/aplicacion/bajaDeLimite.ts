@@ -19,6 +19,7 @@ import {
   filasQueEntran,
   limiteYaDadoDeBaja,
 } from "../dominio/bajaDeLimite.ts";
+import { exigirVigenciaHastaHoy } from "../dominio/cargaInicial.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import type { DatosDeLimite } from "../dominio/limites.ts";
 import { formatearKm, type LimiteParaLaCarga } from "../dominio/listadoDeRamales.ts";
@@ -150,6 +151,7 @@ export const darDeBajaLimite = (
       let enSuLugar: DatosLimiteDadoDeBaja["enSuLugar"] = null;
       if (entrada.enSuLugar) {
         const { volverACargar, ...correcto } = entrada.enSuLugar;
+        exigirVigenciaHastaHoy(correcto.vigenteDesde, hoy, { campo: "enSuLugar/vigenteDesde", que: "Un límite" });
         enSuLugar = await registrarLimite(trx, { ...correcto, ramal }, contexto, {
           volverACargar: volverACargar === true,
           reemplaza: limite.limiteId,

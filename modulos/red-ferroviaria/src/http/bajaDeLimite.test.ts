@@ -288,6 +288,40 @@ describe("lo que se cargó con ese límite", () => {
     expect((await e.rechazar(409, LIMITES, limite("u6", 10))).type).toContain("limite-repetido");
   });
 
+  it("REQ-RED-007: volver a cargarlo también se pide si en ese km vale otro límite en otras fechas", async () => {
+    const enero = { vigenteHasta: "2026-02-01" };
+    const { limiteId } = await e.escribir(LIMITES, limite("u6", 60, enero));
+    await e.escribir(LIMITES, limite("u6", 60, { vigenteDesde: "2026-02-01" }));
+    await e.escribir(BAJAS, baja("u6", 60));
+    const r = await sinRastro(409, LIMITES, limite("u6", 60, enero), USUARIOS.concesionario);
+    expect(r.type).toContain("limite-dado-de-baja");
+    expect(r.detail).toContain(`El límite ${limiteId} `);
+    // Con el que vale a la vez, el error es el de siempre.
+    const repetido = await sinRastro(409, LIMITES, limite("u6", 60), USUARIOS.concesionario);
+    expect(repetido.type).toContain("limite-repetido");
+    await e.escribir(LIMITES, limite("u6", 60, { ...enero, volverACargar: true }));
+    expect((await e.auditoriaDe(`red-ferroviaria.limite/${limiteId}`)).map((a) => a.accion)).toEqual([
+      "crear",
+      "dar-de-baja-limite",
+      "volver-a-cargar-limite-dado-de-baja",
+    ]);
+  });
+
+  it("REQ-RED-033: un límite no se carga con una fecha posterior a hoy, ni solo ni en lugar del dado de baja", async () => {
+    await e.escribir(LIMITES, limite("u6", 70));
+    const futuro = { vigenteDesde: "2062-01-01" };
+    const { ramal: _ramal, ...en75 } = limite("u6", 75, futuro);
+    const solo = await sinRastro(422, LIMITES, limite("u6", 75, futuro), USUARIOS.concesionario);
+    expect(solo.errores).toMatchObject([{ campo: "vigenteDesde", mensaje: expect.stringContaining("2062-01-01") }]);
+    const enSuLugar = await rechazar(422, baja("u6", 70, { enSuLugar: en75 }));
+    expect(enSuLugar.errores).toMatchObject([
+      { campo: "enSuLugar/vigenteDesde", mensaje: expect.stringContaining("2062-01-01") },
+    ]);
+    // Desde hoy, sí.
+    await e.escribir(BAJAS, baja("u6", 70, { enSuLugar: { ...en75, vigenteDesde: HOY } }));
+    expect(await kmDeLosLimites("u6", HOY)).toContain(75);
+  });
+
   it("REQ-RED-007: con el tipo o la fuente mal cargados, el correcto va en el mismo km y nada cambia de lado", async () => {
     const { ramal: _ramal, ...enElMismoKm } = limite("u2", 20, { tipo: "empalme", fuente: "PBCP Urquiza, p. 28" });
     const r = await e.escribir(BAJAS, baja("u2", 20, { enSuLugar: enElMismoKm }));
