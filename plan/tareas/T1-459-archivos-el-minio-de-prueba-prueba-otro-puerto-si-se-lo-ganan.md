@@ -11,24 +11,23 @@ requiere_humano: true
 
 ## Objetivo
 
-El CI falla de forma intermitente sin que el cambio tenga nada que ver. `levantarS3DePrueba` (`plataforma/archivos/src/pruebas.ts`) publica MinIO en un puerto que elige Docker (`127.0.0.1::9000`). Entre que Docker lo elige y lo abre, lo puede tomar una conexión saliente de otra suite, porque los dos salen del mismo rango (32768 en adelante). `docker run` termina entonces con `failed to bind host port …: address already in use` y no corre ningún test de ese archivo.
-
-Pasó en dos PR el 2026-12-24 y el 2026-12-25: la #463 y la #468 (corrida 51693253486: `apps/worker/src/exportacion/cola.test.ts` y `modulos/trafico/src/http/avisos.test.ts`, con 7121 tests en verde).
+El CI falla de forma intermitente sin que el cambio tenga nada que ver. `levantarS3DePrueba` (`plataforma/archivos/src/pruebas.ts`) publica MinIO en un puerto que elige Docker (`127.0.0.1::9000`). Entre que Docker lo elige y lo abre, lo puede tomar otro proceso. `docker run` termina con `failed to bind host port …: address already in use` y no corre ningún test de ese archivo. Pasó en las PR #463 y #468.
 
 ## Criterio de aceptación
 
 - Si `docker run` falla porque el puerto está en uso, se vuelve a pedir otro, hasta cinco veces. Si la quinta también falla, sale el error de Docker.
 - Cualquier otro error de Docker falla en el primer intento, como hasta ahora.
 - Tests con un `docker` que falla los primeros `run` y después llama al de verdad.
-- Ningún test se quita, se saltea ni se repite por su cuenta: solo se reintenta levantar el contenedor.
+- Ningún test se quita, se saltea ni se repite por su cuenta: solo se reintenta levantar el contenedor. `pnpm verificar` en verde.
 
 ## Fuentes
 
-- Registros del CI de la #463 y de la #468.
-- Código leído en `origin/desarrollo` (`f5c742b`): `plataforma/archivos/src/pruebas.ts`.
+- Registro del CI de la PR #468 (corrida 51693253486): dos archivos sin arrancar y 7121 tests en verde.
 
 ## Notas
 
+- **Sensible:** `plataforma/archivos` guarda evidencias y es zona marcada, aunque cambia solo el ayudante de los tests. Prioridad media.
+- No espera al cierre de etapa porque frena el CI de las demás PR.
 - Hecha el 2026-12-25 por el orquestador. No espera al cierre de etapa porque frena el CI de las demás PR.
 - **Tests:** los del reintento y del límite de cinco se vieron en rojo antes del cambio. El de «otro error no reintenta» ya pasaba: cuida que siga así.
 - Se comprobó con Docker y un puerto de 127.0.0.1 ocupado a propósito: con `--rm`, el `run` que falla no deja el contenedor creado, así que reintentar no junta restos.
