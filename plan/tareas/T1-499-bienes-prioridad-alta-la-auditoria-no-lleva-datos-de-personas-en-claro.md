@@ -45,7 +45,7 @@ La auditoría no se puede cambiar y sale entera en la exportación final, tambi�
 - Un único caso de uso, `auditarSinTextos`, tapa, guarda y audita en la transacción del cambio. `antes` y `despues` llevan los dos sus ids: el valor que se pisa no se pierde, tampoco el de un registro cargado antes de la tabla, que se guarda en su primera edición.
 - La migración solo agrega la tabla y comentarios: no toca filas ni auditoría existentes. `src/http/registrosAnteriores.test.ts` carga una base en la 0020 con los datos en claro, la migra y comprueba que nada cambió y que las dos verificaciones dan lo mismo.
 - El representante del acta tiene un campo `documento`, optativo. Va a la tabla; el acta y su registro llevan `documentoId`. Ninguna ruta devuelve el documento.
-- El nombre y el cargo de quien firma o constata se rechazan (422) si llevan un correo o un dato anunciado, o si el nombre lleva seis cifras o más. Se detectan «DNI», «CUIL», «CUIT», «tel.», «teléfono» o «celular» seguidos de una cifra; «documento», «doc.», «pasaporte», «L.E.», «L.C.» o «libreta» cívica o de enrolamiento seguidos de seis cifras o más. Valen con puntos entre las letras, en plural y con «N.º», «N°», «nro.» o «número» en el medio. Es una red para el error común, no una garantía.
+- El nombre y el cargo de quien firma o constata se rechazan (422) si llevan un correo o un dato anunciado, o si el nombre lleva seis cifras o más. Se detectan «DNI», «CUIL», «CUIT», «tel.», «teléfono» o «celular» seguidos de una cifra; «documento», «doc.», «pasaporte», «L.E.», «L.C.» o «libreta» cívica o de enrolamiento seguidos de seis cifras o más. En el nombre las seis cifras se cuentan con lo que sea en el medio; en el cargo, con cualquier separador que no sea una letra ni la barra («documento 12/2027» pasa). Valen con puntos entre las letras, en plural y con «N.º», «N°», «nro.» o «número» en el medio. El CUIT de una empresa en el cargo también se rechaza, y el mensaje lo dice. Es una red para el error común, no una garantía.
 - En la importación de anexos el nombre del archivo va a la tabla una sola vez, con la importación; la auditoría de cada bien que da de alta lleva el id de la importación.
 - Los eventos de relevamiento, ocupación y observación pasan a la versión 2, sin esos textos. Los de reclamo y el de anexo importado siguen en la versión 1, con la misma forma y `descripcion` o `archivo` siempre «[reservado]»: cambiar su versión dejaba en conflicto a la PR #441, que suma un evento al lado. No hay consumidores fuera del módulo.
 - Corregido el comentario «congelarlo» de `src/aplicacion/bienes.ts`. OpenAPI, `SPEC.md` y una línea agregada en `docs/arquitectura.md`.
@@ -77,7 +77,7 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo.
 | Cierre de fotos | `fotos[].nombre` | «[reservado]» en la auditoría; el valor está en la fila de la foto, que no cambia, y el registro lleva su id |
 | Cierre de fotos | motivos del pedido, del rechazo y del retiro | En claro, con la ayuda |
 | Bien | `descripcion`, `actoDeAfectacion.referencia` | En claro, con la ayuda |
-| Informe conjunto e inventario inicial | `contenido` | La auditoría lleva el resumen y la huella; la columna, que copia los campos de arriba, queda `reservado` |
+| Informe conjunto e inventario inicial | `contenido` | La auditoría lleva el resumen y, del inventario inicial, también la huella; la columna, que copia los campos de arriba, queda `reservado` |
 | Importación de anexos | `archivo`, también en el origen de cada bien (`origen_archivo`) | Dudoso (lo escribe quien importa): a la tabla; «[reservado]» en el evento; columna `reservado` |
 | Importación de anexos | `contenido`: el texto de las filas (`entradas[].texto` y `.detalle`) y `origen_texto` de cada bien | En claro, con la ayuda: es la transcripción de los anexos 1 a 3 del PBCP, públicos y sin columnas de personas |
 | Aviso del informe, topes y límites, intenciones y conciliación de fotos y de PDF, historial de los PDF, verificaciones, confirmaciones | todos | Ids, claves, cantidades y huellas |
@@ -88,7 +88,7 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo.
 - **Exportación final sin los reservados:** el `contenido` del informe conjunto y del inventario inicial sale afuera entero, no solo sus nombres, porque es una sola columna. Sacar solo los campos reservados se puede con una regla en `apps/worker` (T1-479); es otro paquete y va en otra tarea.
 - **Las pantallas del módulo son de solo lectura:** ninguna carga estos campos. La ayuda está en la descripción de cada campo en OpenAPI, y en el acta y la constatación también en el error.
 - El comentario «bienes, hasta T1-499» de `apps/worker/src/exportacion/exportacionCompleta.ts` queda viejo: está fuera de este módulo y no se tocó.
-- Lo auditado antes de la 0021 no se corrige. Las actas ya cargadas conservan el documento dentro del nombre.
+- Lo auditado y los eventos publicados antes de la 0021 no se corrigen: siguen con esos datos en claro. Hoy no hay datos reales. Las actas ya cargadas conservan el documento dentro del nombre.
 - **PR #441 (T1-400):** `git merge-tree` no da conflicto con ella. Su test `conciliacionDePdfsConElAlmacenEquivocado.test.ts` cargaba «Juan Gómez, DNI 20111222» como representante, que con esta tarea da 422; se corrigió en esa PR y anda con las dos versiones, así que no importa cuál se integre primero.
 - Un nombre o un domicilio escritos en un texto en claro no se detectan. Tampoco un documento sin anunciar en el cargo («Apoderado, 20111222»), porque puede ser el número de su poder o su escritura, ni uno escrito de una forma que no está en la lista.
 - Que la planilla importada sea la del PBCP no se controla: si alguien escribe datos de una persona en una fila, quedan en la auditoría.
@@ -124,6 +124,8 @@ Después de la revisión independiente se repitieron, con código de salida 0, l
 - La línea de `docs/arquitectura.md` chocaba con la de la PR #521. Se movió después de la de T1-456.
 
 La segunda pasada, sobre c76cbf9f, no encontró nada grave. Se corrigió un rechazo de más: «documento del 10.03.2027» en el cargo daba 422, porque las letras delante del número valían para todas las palabras; ahora valen solo para el pasaporte (test visto en rojo). Queda para después que leer las identidades de un informe guarda los motivos de a uno por ocupación, con la cabeza de la auditoría tomada: es una demora, no un error.
+
+La sesión de revisión, sobre `4ed7bb3`, encontró una de gravedad media: el nombre dejaba pasar un documento con las cifras separadas por coma, guion largo, punto medio o apóstrofo, y el cargo también. Se corrigió, con cada separador en el test, visto en rojo. Además, el mensaje del cargo aclara que el CUIT de la empresa tampoco va, y se corrigieron tres textos de esta nota y de `SPEC.md`.
 
 ## Para la revisión final
 

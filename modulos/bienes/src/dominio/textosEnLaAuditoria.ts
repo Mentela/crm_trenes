@@ -69,7 +69,7 @@ export const AYUDA_RESERVADO = "Se guarda reservado (Ley 25.326): la auditoría 
 
 /** La ayuda del nombre y del cargo de quien firma o constata: van en claro, así que solo eso. */
 export const AYUDA_SOLO_EL_NOMBRE = "Solo el nombre, sin documento, teléfono, correo ni domicilio";
-export const AYUDA_SOLO_EL_CARGO = "Sin documento, teléfono, correo ni domicilio de la persona";
+export const AYUDA_SOLO_EL_CARGO = "Sin documento, CUIT (tampoco el de la empresa), teléfono, correo ni domicilio";
 
 /** Entre la palabra y la cifra: signos y, si está, «N.º», «N°», «nro.», «No.» o «número» («º» llega como «o»). */
 const HASTA_LA_CIFRA = String.raw`\W{0,6}(?:n(?:[úu]m(?:eros?)?|ros?|\.?os?)?\W{0,6})?`;
@@ -81,20 +81,23 @@ const DATO_ANUNCIADO = new RegExp(
 );
 /**
  * Documento, pasaporte (con hasta tres letras delante del número), libreta cívica o de enrolamiento: palabras que un cargo
- * puede llevar por otra cosa («documento 12/2027»), así que piden seis cifras juntas o separadas por puntos o espacios.
+ * puede llevar por otra cosa («documento 12/2027»), así que piden seis cifras, con cualquier separador
+ * entre ellas que no sea una letra ni la barra.
  */
 const DOCUMENTO_ANUNCIADO = new RegExp(
   String.raw`(?<!\p{L})(?:(?:doc(?:umentos?(?:\s(?:nacional\s)?de\sidentidad)?)?|l\.?\s?[ec]|` +
     String.raw`libreta\s(?:c[íi]vica|de\senrolamiento))${HASTA_LA_CIFRA}|` +
-    String.raw`pasaportes?${HASTA_LA_CIFRA}(?:[a-z]{1,3}\W{0,2})?)\d(?:[.\s]?\d){5}`,
+    String.raw`pasaportes?${HASTA_LA_CIFRA}(?:[a-z]{1,3}\W{0,2})?)\d(?:[^\p{L}\p{N}/]{0,3}\d){5}`,
   "iu",
 );
-/** Seis cifras o más, juntas o separadas como en un documento o un teléfono: ningún nombre las lleva. */
-const NUMERO_LARGO = /\d(?:[\s./()-]*\d){5,}/;
+/** NFKC: junta la letra con su tilde, y vuelve comunes «º», «№» y las cifras de ancho completo. */
+const comun = (texto: string) => texto.normalize("NFKC");
 
-/** NFKC: junta la letra con su tilde y vuelve «º» y «№» letras comunes. */
+/** Seis cifras o más, con lo que sea en el medio: ningún nombre las lleva. */
+const llevaUnNumeroLargo = (nombre: string) => (comun(nombre).match(/\p{Nd}/gu)?.length ?? 0) >= 6;
+
 const llevaUnDato = (texto: string) => {
-  const t = texto.normalize("NFKC");
+  const t = comun(texto);
   return t.includes("@") || DATO_ANUNCIADO.test(t) || DOCUMENTO_ANUNCIADO.test(t);
 };
 
@@ -109,7 +112,7 @@ export function faltasDeLaPersona(
   campos: { nombre: string; cargo: string },
 ): ErrorDeCampo[] {
   return [
-    ...(nombre !== null && (llevaUnDato(nombre) || NUMERO_LARGO.test(nombre))
+    ...(nombre !== null && (llevaUnDato(nombre) || llevaUnNumeroLargo(nombre))
       ? [{ campo: campos.nombre, mensaje: AYUDA_SOLO_EL_NOMBRE }]
       : []),
     ...(cargo !== null && llevaUnDato(cargo) ? [{ campo: campos.cargo, mensaje: AYUDA_SOLO_EL_CARGO }] : []),

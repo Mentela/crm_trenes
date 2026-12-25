@@ -111,6 +111,48 @@ describe("el nombre y el cargo que quedan en claro", () => {
     }
   });
 
+  it("REQ-PLA-003: seis cifras en el nombre, o en el cargo después de «documento», se detectan con cualquier separador", () => {
+    for (const s of [
+      ".",
+      " ",
+      ",",
+      "-",
+      "\u2013",
+      "\u2014",
+      "\u2011",
+      "\u2212",
+      "\u00b7",
+      "'",
+      "\u2019",
+      "_",
+      " \u2013 ",
+      ", ",
+    ]) {
+      const numero = ["20", "111", "222"].join(s);
+      expect.soft(faltas(`Juan Gómez (${numero})`), `nombre: ${numero}`).toEqual(["representante"]);
+      expect.soft(faltas("Juan Gómez", `Apoderado, documento ${numero}`), `cargo: ${numero}`).toEqual(["cargo"]);
+      expect
+        .soft(faltas("Juan Gómez", `Apoderado, pasaporte AAB ${numero}`), `pasaporte: ${numero}`)
+        .toEqual(["cargo"]);
+    }
+    for (const numero of ["\uff12\uff10\uff11\uff11\uff11\uff12\uff12\uff12", "20/111/222"]) {
+      expect.soft(faltas(`Juan Gómez ${numero}`), `nombre: ${numero}`).toEqual(["representante"]);
+    }
+    expect(faltas("Juan Gómez", "Apoderado, documento \uff12\uff10\uff11\uff11\uff11\uff12\uff12\uff12")).toEqual([
+      "cargo",
+    ]);
+    expect(faltas("Juan 20 Gómez 111 o 222")).toEqual(["representante"]);
+  });
+
+  it("REQ-PLA-003: el CUIT de una empresa en el cargo también se rechaza, y el mensaje lo dice", () => {
+    const [falta] = faltasDeLaPersona(
+      { nombre: "Juan Gómez", cargo: "Apoderado de Trenes S.A., CUIT 30-71234567-8" },
+      CAMPOS,
+    );
+    expect(falta?.campo).toBe("cargo");
+    expect(falta?.mensaje).toContain("CUIT (tampoco el de la empresa)");
+  });
+
   it("REQ-PLA-003: un cargo que cita su poder, su escritura o un expediente, o que se parece a una sigla, pasa", () => {
     for (const cargo of [
       "Apoderado, escritura 1234567",
@@ -125,6 +167,9 @@ describe("el nombre y el cargo que quedan en claro", () => {
       "Jefe de Celdas 3",
       "Interventor, decreto 1234567",
       "Director, Ley 25326",
+      "Apoderado, Documento N.º 12/2027",
+      "Interventor, Resolución 123456/2027",
+      "Jefe de Distrito 12",
     ]) {
       expect(faltas("Juan Gómez", cargo), cargo).toEqual([]);
     }
