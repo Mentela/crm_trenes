@@ -136,6 +136,26 @@ describe("decidirCorreccionDeObra", () => {
     // Al revés: pasa a una clase sin tablero y pide uno.
     expect(errorDe(() => decidir({ ...pedido, tipo: "tunel" })).estado).toBe(422);
   });
+
+  it("REQ-RED-017: el tablero pedido se controla con la clase que queda, aunque sea el que ya estaba guardado", () => {
+    const igual = { caso: "mal-cargado", tablero: "abierto" } as const;
+    const desdeAbril = { ...igual, caso: "cambio", vigenteDesde: "2026-04-01" } as const;
+    for (const pedido of [igual, desdeAbril]) {
+      expect(errorDe(() => decidir({ ...pedido, tipo: "tunel" })).errores).toMatchObject([{ campo: "tablero" }]);
+      expect(decidir({ ...pedido, tipo: "viaducto" }).map((c) => c.campo)).toEqual(["tipo"]);
+    }
+    // Sin tocar la clase: alcantarilla desde marzo, con el tablero del puente que era antes.
+    const tramos = enElTiempo({
+      tipo: [
+        { valor: "puente-metalico", vigenteDesde: INICIO, vigenteHasta: "2026-03-01" },
+        { valor: "alcantarilla", vigenteDesde: "2026-03-01", vigenteHasta: null },
+      ],
+    });
+    expect(errorDe(() => decidir({ ...desdeAbril, material: "Hierro" }, tramos)).estado).toBe(422);
+    expect(decidir({ ...igual, material: "Hierro" }, tramos).map((c) => c.campo)).toEqual(["material"]);
+    // Con otra clase sin tablero desde marzo, el de antes no la salva.
+    expect(errorDe(() => decidir({ ...igual, tipo: "tunel" }, tramos)).estado).toBe(422);
+  });
 });
 
 describe("lo que se lee", () => {

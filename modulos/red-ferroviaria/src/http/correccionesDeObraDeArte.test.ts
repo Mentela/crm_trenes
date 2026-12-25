@@ -50,6 +50,11 @@ const OBRAS = listado("urquiza-oda.csv", [
   fila(12, "350,000"),
   fila(13, "360,000"),
   fila(14, "370,000", "Obra de arte", ""),
+  fila(15, "400,000"),
+  fila(16, "401,000"),
+  fila(17, "410,000"),
+  fila(18, "411,000", "Viaducto"),
+  fila(19, "420,000"),
 ]);
 
 let e: Entorno;
@@ -339,6 +344,32 @@ describe("POST /red/correcciones/datos-de-obras-de-arte", () => {
     expect((await leer(obra(290), HOY))?.km).toBe(290);
     // En el mismo km con otra clase no es la misma obra.
     await corregir(290, { caso: "mal-cargado", km: 340, tipo: "viaducto" });
+  });
+
+  it("REQ-RED-033: tampoco la deja igual a otra solo en unos días del medio, aunque hoy sean distintas (409)", async () => {
+    const rechazada = async (km: number, datos: object, dia: string) => {
+      const antes = await e.asentados();
+      const r = await e.rechazar(409, DATOS, { obraDeArteId: obra(km), motivo, ...datos });
+      expect(r.detail).toContain(dia);
+      expect(await e.asentados()).toEqual(antes);
+    };
+    // La otra pasa por ese km en abril.
+    await corregir(401, { caso: "cambio", km: 402, vigenteDesde: "2026-04-01" });
+    await corregir(401, { caso: "cambio", km: 403, vigenteDesde: "2026-05-01" });
+    await rechazada(400, { caso: "cambio", km: 402, vigenteDesde: "2026-03-01" }, "2026-04-01");
+    // La propia es un viaducto en abril, como la otra.
+    await corregir(410, { caso: "cambio", tipo: "viaducto", vigenteDesde: "2026-04-01" });
+    await corregir(410, { caso: "cambio", tipo: "puente-metalico", vigenteDesde: "2026-05-01" });
+    await rechazada(410, { caso: "cambio", km: 411, vigenteDesde: "2026-03-01" }, "2026-04-01");
+    // La otra se cargó con vigencia desde abril y en mayo se corrió.
+    const tardia = listado("urquiza-oda-abril.csv", [fila(201, "421,000")]);
+    await e.escribir(`${CARGA}/obras-de-arte`, { ...tardia, vigenteDesde: "2026-04-01" });
+    const enElKm = await obrasDeArteALaFecha(e.base.db, { fecha: HOY, ramal: "uc", kmDesde: 421, kmHasta: 421 });
+    id[421] = enElKm[0]?.obraDeArteId as string;
+    await corregir(421, { caso: "cambio", km: 422, vigenteDesde: "2026-05-01" });
+    await rechazada(420, { caso: "cambio", km: 421, vigenteDesde: "2026-03-01" }, "2026-04-01");
+    // Si el día en que coinciden queda fuera de lo que se corrige, no molesta.
+    await corregir(400, { caso: "cambio", km: 402, vigenteDesde: "2026-05-01" });
   });
 
   it("REQ-RED-033: dos correcciones a la vez se ordenan: la segunda ve lo que dejó la primera", async () => {

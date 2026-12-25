@@ -20,7 +20,7 @@ import {
 } from "../dominio/datosDeObraDeArte.ts";
 import { iniciosQueReemplaza } from "../dominio/datosDePaso.ts";
 import { claveDeObra } from "../dominio/obrasDeArte.ts";
-import { type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
+import { type FechaCivil, rigeEn, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion } from "./cargaInicial.ts";
 import { corregir, hoyEnArgentina, type TrxDeCorreccion } from "./correcciones.ts";
@@ -37,9 +37,36 @@ async function ubicarObra(trx: TrxDeCorreccion, id: string): Promise<{ linea: st
   return rows[0];
 }
 
-/** Ramal, km y tipo identifican a una OdA (REQ-RED-004): la corrección no la deja igual a otra (409). */
-async function rechazarSiQuedaRepetida(trx: TrxDeCorreccion, id: string, ramal: string, fechas: Set<FechaCivil>) {
-  for (const fecha of fechas) {
+/**
+ * Los días en que, dentro de lo corregido, cambia lo que identifica a alguna OdA del ramal (también la propia): el inicio
+ * de cada corrección de km o de tipo y el de cada OdA. Entre dos de esos días no cambia nada, así que alcanza con mirarlos.
+ */
+async function diasQueIdentifican(
+  trx: TrxDeCorreccion,
+  ramal: string,
+  corregidos: readonly CampoDeObraCorregido[],
+): Promise<FechaCivil[]> {
+  const { rows } = await sql<{ dia: FechaCivil }>`
+    select o.vigente_desde::text as dia from red_ferroviaria.obras_de_arte o where o.ramal = ${ramal}
+    union
+    select c.vigente_desde::text from red_ferroviaria.correcciones_de_obras_de_arte c
+      join red_ferroviaria.obras_de_arte o on o.id = c.obra_de_arte_id
+     where o.ramal = ${ramal} and c.campo in ('km', 'tipo')
+     order by dia`.execute(trx);
+  return rows.map((f) => f.dia).filter((dia) => corregidos.some((c) => rigeEn(c, dia)));
+}
+
+/**
+ * Ramal, km y tipo identifican a una OdA (REQ-RED-004): la corrección, ya guardada, no la deja igual a otra ningún día de
+ * los que corrige (409). Si el del acta cayera ahí, se congelarían las dos.
+ */
+async function rechazarSiQuedaRepetida(
+  trx: TrxDeCorreccion,
+  id: string,
+  ramal: string,
+  corregidos: readonly CampoDeObraCorregido[],
+) {
+  for (const fecha of await diasQueIdentifican(trx, ramal, corregidos)) {
     const obras = await obrasDeArteALaFecha(trx, { fecha, ramal });
     const corregida = obras.find((o) => o.obraDeArteId === id);
     if (!corregida) continue;
@@ -129,10 +156,7 @@ export const corregirDatosDeObraDeArte = (
         }
       }
       const queIdentifican = corregidos.filter((c) => c.campo === "km" || c.campo === "tipo");
-      if (queIdentifican.length > 0) {
-        const fechas = new Set([...queIdentifican.map((c) => c.vigenteDesde), hoy]);
-        await rechazarSiQuedaRepetida(trx, obraDeArteId, ramal, fechas);
-      }
+      if (queIdentifican.length > 0) await rechazarSiQuedaRepetida(trx, obraDeArteId, ramal, queIdentifican);
 
       const datos: DatosDeObraDeArteCorregidos = {
         obraDeArteId,

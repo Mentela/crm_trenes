@@ -155,7 +155,8 @@ export function validarPedidoDeDatosDeObra(pedido: PedidoDeDatosDeObra): Correcc
 /**
  * Qué se agrega para cada campo pedido, según sus valores en el tiempo. Un campo que ya tiene ese valor no se toca; si
  * ninguno cambia, 409. Rechaza (422) una fecha en que la OdA todavía no regía, un «cambio» desde el mismo día en que
- * empieza un valor (es «mal-cargado») y el tablero de una clase que no tiene (anexo IV 5.3.1.1).
+ * empieza un valor (es «mal-cargado») y el tablero de una clase que no tiene (anexo IV 5.3.1.1), también si es el que ya
+ * estaba guardado.
  */
 export function decidirCorreccionDeObra(
   pedida: CorreccionDeObraPedida,
@@ -174,12 +175,15 @@ export function decidirCorreccionDeObra(
         : inicioDeLaCorreccion(pedida, tramo, tramo.valor);
     corregidos.push({ campo, anterior: tramo.valor, valor, vigenteDesde, vigenteHasta: tramo.vigenteHasta });
   }
-  const tablero = corregidos.find((c) => c.campo === "tablero" && c.valor !== null);
-  if (tablero) {
+  if (typeof pedida.valores.tablero === "string") {
     const nuevo = corregidos.find((c) => c.campo === "tipo");
+    const guardado = tramoPedido(pedida, enElTiempo.tablero, "La obra de arte");
+    // Si el tablero no cambia, los días son los de la clase nueva o, sin ella, los que toca el pedido.
+    const dias = corregidos.find((c) => c.campo === "tablero") ??
+      nuevo ?? { ...guardado, vigenteDesde: pedida.fecha ?? guardado.vigenteDesde };
     const otros = enElTiempo.tipo.filter((t) => !nuevo || !rigeEn(t, nuevo.vigenteDesde));
     const tipos = nuevo ? [...otros, nuevo] : otros;
-    if (!tipos.some((t) => seSuperponen(t, tablero) && tieneTablero(t.valor))) {
+    if (!tipos.some((t) => seSuperponen(t, dias) && tieneTablero(t.valor))) {
       const mensaje = "En esos días la obra de arte es de una clase que no tiene tablero";
       throw obraDeArteInvalida([{ campo: "tablero", mensaje }]);
     }
