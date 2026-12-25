@@ -1,0 +1,210 @@
+// Rutas del parte diario y del registro semestral emitidos y de su envío a la CNRT (T1-72; REQ-SUC-014, REQ-SUC-015 y
+// REQ-SUC-018). Las monta `crearPluginDeSucesos`. Toda ruta declara `config.permiso` (ADR 0004: solo mira el rol) y el
+// caso de uso exige ver todas las empresas y la línea entera, que es lo que lleva el documento (contrato 7.2.10.2).
+import { usuarioDe } from "@crm/identidad";
+import type { FastifyInstance } from "fastify";
+import {
+  archivoDelEnvioALaCnrt,
+  type DependenciasDeSucesos,
+  emitirDocumentoALaCnrt,
+  type FiltroDeDocumentos,
+  leerDocumentoALaCnrt,
+  listarDocumentosALaCnrt,
+  type NuevoEnvioDelDocumento,
+  type PedidoDeDocumento,
+  pdfDelDocumentoALaCnrt,
+  registrarEnvioALaCnrt,
+  validarEnvioALaCnrt,
+  verificarDocumentoALaCnrt,
+} from "../aplicacion/index.ts";
+import type { DecisionSobreElEnvio } from "../dominio/validacionDeEnvio.ts";
+import {
+  documentoConEnvios,
+  documentoEmitido,
+  envioRegistrado,
+  erroresDeEmision,
+  erroresDeEnvio,
+  erroresDeLectura,
+  erroresDelArchivo,
+  erroresDeValidacion,
+  filtroDeDocumentos,
+  nuevaValidacion,
+  nuevoEnvio,
+  paginaDeDocumentos,
+  parametroDeDocumento,
+  parametroDeEnvio,
+  pedidoDeDocumento,
+  verificacion,
+} from "./esquemasDeDocumentosALaCnrt.ts";
+
+const DOCUMENTOS = "/sucesos/documentos-a-la-cnrt";
+const ENVIOS = "/sucesos/envios-a-la-cnrt";
+const TAGS = ["Sucesos · parte y registro"];
+const BINARIO = { type: "string", format: "binary" } as const;
+
+type ConId = { Params: { id: string } };
+type EnvioEnCuerpo = Omit<NuevoEnvioDelDocumento, "archivo"> & {
+  archivo?: { tipo: string; contenido: string } | null;
+};
+
+export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: DependenciasDeSucesos) {
+  const leer = { accion: "leer", recurso: "sucesos.documento-a-la-cnrt" } as const;
+  const escribir = { accion: "escribir", recurso: "sucesos.documento-a-la-cnrt" } as const;
+
+  app.get<{ Querystring: FiltroDeDocumentos }>(
+    DOCUMENTOS,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Partes diarios y registros semestrales emitidos, con cómo está su remisión a la CNRT",
+        description:
+          "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío), del más reciente al más viejo. " +
+          "Paginado con `despuesDe`.",
+        tags: TAGS,
+        querystring: filtroDeDocumentos,
+        response: { 200: paginaDeDocumentos, ...erroresDeLectura },
+      },
+    },
+    (request) => listarDocumentosALaCnrt(dependencias, usuarioDe(request), request.query),
+  );
+
+  app.post<{ Body: PedidoDeDocumento }>(
+    DOCUMENTOS,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Emite el parte de un día o el registro de un semestre de una línea (REQ-SUC-014 y REQ-SUC-018)",
+        description:
+          "Con todos los sucesos de la línea en el período cargados hasta el corte, sea cual sea la empresa que los cargó, " +
+          "sin topes. Lo emite el concesionario con todas las empresas y la línea entera en su alcance: con menos saldría " +
+          "incompleto (403). Guarda los datos y el PDF con su huella: " +
+          "pedirlo otra vez con el mismo corte devuelve el ya emitido (200, `nuevo: false`) aunque los sucesos hayan " +
+          "cambiado; una corrección se emite con otro corte, hasta el tope de documentos del período (409). Emitir no lo envía. `textosReservados` dice qué causas o " +
+          "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un legajo de uno o dos dígitos sin la palabra «legajo», un " +
+          "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo.",
+        tags: TAGS,
+        body: pedidoDeDocumento,
+        response: { 200: documentoEmitido, 201: documentoEmitido, ...erroresDeEmision },
+      },
+    },
+    async (request, reply) => {
+      const emitido = await emitirDocumentoALaCnrt(dependencias, usuarioDe(request), request.body);
+      if (!emitido.nuevo) return emitido;
+      return reply.status(201).header("location", `${DOCUMENTOS}/${emitido.id}`).send(emitido);
+    },
+  );
+
+  app.get<ConId>(
+    `${DOCUMENTOS}/:id`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Un documento emitido para la CNRT, con sus envíos",
+        tags: TAGS,
+        params: parametroDeDocumento,
+        response: { 200: documentoConEnvios, ...erroresDeLectura },
+      },
+    },
+    (request) => leerDocumentoALaCnrt(dependencias, usuarioDe(request), request.params.id),
+  );
+
+  app.get<ConId>(
+    `${DOCUMENTOS}/:id/pdf`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "El PDF emitido, tal como quedó guardado",
+        tags: TAGS,
+        params: parametroDeDocumento,
+        response: { 200: BINARIO, ...erroresDelArchivo },
+      },
+    },
+    async (request, reply) => {
+      const pdf = await pdfDelDocumentoALaCnrt(dependencias, usuarioDe(request), request.params.id);
+      // Las causas y las medidas pueden nombrar a una persona que el filtro no reconoce (Ley 25.326).
+      return reply.header("cache-control", "no-store").type("application/pdf").send(Buffer.from(pdf));
+    },
+  );
+
+  app.get<ConId>(
+    `${DOCUMENTOS}/:id/verificacion`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Regenera el documento con su versión y su corte y compara las huellas (REQ-SUC-015)",
+        tags: TAGS,
+        params: parametroDeDocumento,
+        response: { 200: verificacion, ...erroresDelArchivo },
+      },
+    },
+    (request) => verificarDocumentoALaCnrt(dependencias, usuarioDe(request), request.params.id),
+  );
+
+  app.post<ConId & { Body: EnvioEnCuerpo }>(
+    `${DOCUMENTOS}/:id/envios`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary:
+          "Registra que el documento se envió a la CNRT, con hora y constancia (técnico 8.4.1; SO-PE-001 V.1.12)",
+        description:
+          "El sistema no lo manda: anota que una persona lo mandó. Cargado hasta 15 minutos después, cumple a la hora " +
+          "declarada. Cargado más tarde, cumple a la hora del registro, salvo que traiga el archivo que lo prueba y la " +
+          "hora declarada esté en plazo: queda `a_validar` por otra persona.",
+        tags: TAGS,
+        params: parametroDeDocumento,
+        body: nuevoEnvio,
+        response: { 201: envioRegistrado, ...erroresDeEnvio },
+      },
+    },
+    async (request, reply) => {
+      const { archivo, ...resto } = request.body;
+      const envio = await registrarEnvioALaCnrt(dependencias, usuarioDe(request), request.params.id, {
+        ...resto,
+        archivo: archivo
+          ? { tipo: archivo.tipo, contenido: new Uint8Array(Buffer.from(archivo.contenido, "base64")) }
+          : null,
+      });
+      return reply.status(201).header("location", `${DOCUMENTOS}/${request.params.id}`).send(envio);
+    },
+  );
+
+  app.post<ConId & { Body: { decision: DecisionSobreElEnvio; fundamento: string } }>(
+    `${ENVIOS}/:id/validacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Aprueba o rechaza la hora declarada de un envío cargado después del plazo",
+        description:
+          "Decide una sola vez un Jefe de UP de la línea que no registró el envío. Aprobado, la remisión cumple a la hora " +
+          "declarada; rechazado, a la del registro.",
+        tags: TAGS,
+        params: parametroDeEnvio,
+        body: nuevaValidacion,
+        response: { 201: envioRegistrado, ...erroresDeValidacion },
+      },
+    },
+    async (request, reply) => {
+      const envio = await validarEnvioALaCnrt(dependencias, usuarioDe(request), request.params.id, request.body);
+      return reply.status(201).send(envio);
+    },
+  );
+
+  app.get<ConId>(
+    `${ENVIOS}/:id/archivo`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "El archivo que prueba el envío: solo el concesionario, y la descarga queda auditada (Ley 25.326)",
+        tags: TAGS,
+        params: parametroDeEnvio,
+        response: { 200: BINARIO, ...erroresDelArchivo },
+      },
+    },
+    async (request, reply) => {
+      const archivo = await archivoDelEnvioALaCnrt(dependencias, usuarioDe(request), request.params.id);
+      // Puede nombrar a una persona (Ley 25.326): que no quede en ningún caché.
+      return reply.header("cache-control", "no-store").type(archivo.tipo).send(Buffer.from(archivo.contenido));
+    },
+  );
+}

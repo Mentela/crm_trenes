@@ -26,7 +26,7 @@ Al arrancar, la API lee la marca `datos_de_prueba.marca` sin tope: con la tabla 
 
 ## Notas
 
-- **Sensible:** arranque de la API en producción. Prioridad media.
+- **Sensible:** arranque de la API en producción. Prioridad alta en la revisión final, como todo lo que es de operación.
 - Propuesta en [T1-386](T1-386-worker-en-produccion-no-arranca-sobre-una-base-sin-la-marca-de-produccion.md) (PR #462), 2026-12-24. Que las tres lecturas de la marca (API, worker y eventos) salgan de un mismo lugar toca tres paquetes: queda en el [handoff](../handoff-cierre.md), sección e.
 - **Plan:** (1) tests de los casos nuevos en `apps/api/src/arranque.test.ts`; (2) una sola lectura con tope en `apps/api/src/marcaDeProduccion.ts`, que usan los dos modos; (3) `apps/api/README.md` y una línea en `docs/arquitectura.md`.
 - **Hecho (2026-12-25).** La API lee la marca en una conexión aparte, con los topes del worker: 3 s la consulta en la base, y 5 s conectarse y cada consulta del lado de la API. Si no la puede leer por algo que no es de la marca (tabla bloqueada, base que no contesta, conexión rechazada), no arranca en ningún modo, con `MarcaSinRespuesta`. El error dice que la marca puede no faltar, pide no crearla ni cambiarla y lleva solo el código, sin usuario, clave ni servidor.
@@ -40,7 +40,7 @@ Al arrancar, la API lee la marca `datos_de_prueba.marca` sin tope: con la tabla 
 ## Para la revisión final
 
 - **Tema:** 8. Identidad y permisos de la base. Es el más cercano: no hay un tema para el arranque de la API.
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** al arrancar, la API espera como mucho unos segundos para leer la marca de la base (tabla `datos_de_prueba.marca`). Si la tabla está bloqueada o la base no contesta, no arranca, sale con error y pide no crear la marca. Antes, con la tabla bloqueada, esperaba sin límite y sin decir por qué. Las demás reglas de la marca no cambiaron, y ningún assert existente tampoco.
 - **Por qué es sensible:** es el arranque de la API en producción. Una base que tarda más que el tope en contestar ahora impide arrancar, donde antes la API podía esperar y seguir. La marca evita que producción abra una base con accidentes ficticios (técnico 9.1.4, REQ-PLA-003).
 - **Qué mirar:** ¿el despliegue vuelve a levantar la API cuando sale con error, por ejemplo si arranca antes de que la base esté lista para contestar?
