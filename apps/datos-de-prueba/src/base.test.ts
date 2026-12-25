@@ -446,6 +446,9 @@ describe("los candados de la carga (T1-464)", () => {
         where datname = current_database() and usename in ('crm_migrador', 'crm_app')`,
     );
 
+  /** PostgreSQL tarda en terminar una sesión cortada, más con la máquina cargada: el tope de Vitest, 1 s, no alcanza. */
+  const HASTA_QUE_LA_BASE_CIERRE = { timeout: 15_000 };
+
   const espiarAvisos = () => vi.spyOn(console, "warn").mockImplementation(() => {});
   afterEach(() => {
     vi.restoreAllMocks();
@@ -532,7 +535,7 @@ describe("los candados de la carga (T1-464)", () => {
     await admitida.soltar();
     expect(avisar).toHaveBeenCalledOnce();
     expect(avisar.mock.calls[0]?.[0]).toContain("No se pudo soltar el candado de la carga");
-    await vi.waitFor(async () => expect(await abiertas()).toBe(0));
+    await vi.waitFor(async () => expect(await abiertas()).toBe(0), HASTA_QUE_LA_BASE_CIERRE);
     await (await admitir()).soltar();
   });
 
@@ -556,6 +559,6 @@ describe("los candados de la carga (T1-464)", () => {
     await vi.waitFor(async () => {
       expect(await abiertas()).toBe(0);
       expect(await candados()).toEqual([]);
-    });
+    }, HASTA_QUE_LA_BASE_CIERRE);
   });
 });
