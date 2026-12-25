@@ -16,6 +16,7 @@ Registrar el régimen tarifario y de operación de cada segmento, responder la a
 ## Criterio de aceptación
 
 - Cada segmento tiene un régimen vigente (regulado por defecto) con fecha y fuente; la consulta por ramal y km lo devuelve; un segmento que figura a la vez con clase exigida y con «sin circulación» sale en el informe de la carga para revisar (test REQ-RED-027).
+- **Volver a cargar un régimen dado de baja** (revisión de la PR #540): la ruta que carga el régimen sirve también para cargar otra vez uno que se dio de baja por mal cargado antes del acta. Hoy ninguna ruta lo carga. Con su test.
 - Dado un recorrido y una fecha, se devuelve por tramo «apto», «con condiciones adicionales (requiere aprobación del Concedente)» o «no operativo, sin obligación de reabrir», con la clase actual vigente y la situación que lo fundan (test REQ-RED-028).
 - Los km operativos de cada línea a la TdP salen del inventario de inicio congelado (T1-71); un subcontrato de un ramal sin la autorización del Concedente queda «no vigente»; uno que lleva los km de ramal subcontratados por encima del 30 % de la red operativa se rechaza; los tramos no operativos a la TdP no suman al tope (test REQ-RED-031). El cálculo, en km de ramal, cita su artículo e incluye la nota «Interpretación: validar con el asesor».
 - Agrega al puerto `ConsultasDeRed` `regimenTarifario(conexion, { ramal, km, fecha })` y `aptitudParaAcceso(conexion, { recorrido, fecha })`, probados contra la base. El subcontrato vigente se publica con `red-ferroviaria.subcontrato.registrado`, documentado en `SPEC.md`.
