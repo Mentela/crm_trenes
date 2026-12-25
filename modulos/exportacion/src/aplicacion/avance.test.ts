@@ -6,7 +6,13 @@
 import { type Kysely, sql } from "@crm/db";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, instanteBaseDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  type Entorno,
+  instanteBaseDePrueba,
+  prepararEntorno,
+  SIN_TRABAJOS_EN_LA_COLA,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 import { crearTareaDeVencimiento, tareas } from "../worker.ts";
 import {
   aprobarPedido,
@@ -17,7 +23,6 @@ import {
   marcarVencido,
   pedirExportacion,
   rechazarPedido,
-  SIN_TRABAJOS_EN_LA_COLA,
   vencerPedidos,
 } from "./index.ts";
 
@@ -333,11 +338,12 @@ describe("marcarVencido", () => {
 });
 
 describe("tarea programada exportacion.vencer-pedidos", () => {
-  it("REQ-PLA-011: es diaria, con la zona horaria por omisión del worker, y la registra `apps/worker` con lo demás del módulo", () => {
-    expect(tareas.map((t) => t.nombre)).toEqual(["exportacion.vencer-pedidos"]);
-    const [tarea] = tareas;
-    expect(tarea?.cron).toMatch(/^\d{1,2} \d{1,2} \* \* \*$/);
-    expect(tarea?.zonaHoraria).toBeUndefined();
+  it("REQ-PLA-011: es diaria, con la zona horaria por omisión del worker, y se arma solo con el puerto de la cola", () => {
+    expect(tareas).toEqual([]);
+    const tarea = crearTareaDeVencimiento({ trabajos: SIN_TRABAJOS_EN_LA_COLA });
+    expect(tarea.nombre).toBe("exportacion.vencer-pedidos");
+    expect(tarea.cron).toMatch(/^\d{1,2} \d{1,2} \* \* \*$/);
+    expect(tarea.zonaHoraria).toBeUndefined();
   });
 
   it("REQ-PLA-011: en instante: vence_el igual a ahora y un instante antes pasan a `vencido`; un instante después sigue `listo`; dos corridas dan lo mismo", async () => {

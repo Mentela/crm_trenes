@@ -71,7 +71,10 @@ export async function crearSuscripcion<Esquema>(
   };
 }
 
-/** Pausa o reactiva una suscripción. Mientras está pausada no se le crean entregas. */
+/**
+ * Pausa o reactiva una suscripción. Mientras está pausada no se le crean entregas y las que ya tenía esperan. Un pedido
+ * HTTP que ya había salido no se frena.
+ */
 export async function cambiarActividad<Esquema>(db: Db<Esquema>, id: string, activa: boolean): Promise<Suscripcion> {
   const fila = await comoEventos(db)
     .updateTable("eventos.suscripciones")

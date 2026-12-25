@@ -1,0 +1,13 @@
+-- El inventario inicial no se congela sin el pedido de otra persona (T1-478; REQ-BIE-006; PBCG 2.1.1.1; contrato 5.4.2 y
+-- 9.6.7; plan/decisiones.md, 2026-12-25).
+--
+-- La aplicación ya no tiene la ruta de un solo paso. Con esto tampoco se puede por SQL: todo inventario nuevo nombra su
+-- pedido, y la 0019 exige que ese pedido esté abierto, que diga lo mismo, que lo confirme otra persona y que quede
+-- confirmado con ese inventario.
+--
+-- `not valid`: los inventarios congelados antes en un solo paso no nombran ninguno y siguen valiendo. La restricción
+-- rige para los nuevos y también miraría un UPDATE de los viejos, pero la base no deja hacer ninguno
+-- (`constancia_inmutable`, 0006): el acta y las comunicaciones van en sus tablas.
+--
+-- Un pedido `sin_efecto` y su evento ya no se producen desde la aplicación; los guardados se siguen leyendo.
+alter table inventarios_iniciales add constraint congela_con_pedido check (pedido_id is not null) not valid;

@@ -22,7 +22,7 @@ import { crearApp } from "./app.ts";
 import { RAIZ_DEL_MONOREPO } from "./arranque.ts";
 import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { baseMigrada, identidadDePrueba } from "./pruebas.test-utils.ts";
+import { baseMigrada, identidadDePrueba, marcarBase } from "./pruebas.test-utils.ts";
 
 const ejecutar = promisify(execFile);
 
@@ -80,6 +80,8 @@ async function levantarWorker(entorno: Record<string, string>): Promise<ChildPro
 
 beforeAll(async () => {
   [base, s3] = await Promise.all([baseMigrada(), levantarS3DePrueba()]);
+  // El worker corre en modo producción, y ahí la base lleva la marca que crea el despliegue (T1-385, T1-430).
+  await marcarBase(base);
   temporales = await mkdtemp(path.join(tmpdir(), "crm-t1-61-"));
   const entornoDelAlmacen = {
     ARCHIVOS_S3_ENDPOINT: s3.endpoint,

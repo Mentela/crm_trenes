@@ -42,7 +42,7 @@ requiere_humano: true
   3. `src/exportacion/restos.ts`: limpieza al arrancar, por el gancho nuevo `alArrancar` del trabajo, antes de atender la cola. Solo hijas directas con el prefijo, carpetas por `lstat`, del usuario del proceso y con más de 6 h desde su última modificación (`VENCIMIENTO_DEL_TRABAJO_SEGUNDOS`). Si algo no se puede leer o borrar, queda en el log y el worker arranca igual.
   4. Tests REQ-PLA-011 nuevos en `exportacionCompleta.test.ts`, `cola.test.ts` y `restos.test.ts`, cada uno con su carpeta temporal. Ningún test existente cambió.
 - Límites conocidos:
-  - La limpieza corre solo al arrancar: si el worker muere y vuelve antes de las 6 h, el resto todavía es reciente y queda hasta el arranque siguiente. Borrarlo antes pide una tarea aparte (por ejemplo, repetir la limpieza por cron).
+  - La limpieza corre solo al arrancar: si el worker muere y vuelve antes de las 6 h, el resto todavía es reciente y queda hasta el arranque siguiente. Lo resuelve [T1-411](T1-411-worker-prioridad-alta-los-restos-de-la-exportacion-se-borran-tambien-sin-reiniciar.md), que va antes del primer despliegue.
   - Si el trabajo abandonado no termina en los 5 s, el pedido queda `en-curso` hasta el barrido de T1-222 y la carpeta hasta la limpieza.
   - El orquestador tiene que esperar más que `WORKER_APAGADO_MS` (30 s por omisión) más 5 s antes de matar el proceso. El repo no tiene esa configuración: va con el despliegue.
   - Sin la configuración de la exportación (solo fuera de producción) el trabajo no se registra y no hay limpieza.

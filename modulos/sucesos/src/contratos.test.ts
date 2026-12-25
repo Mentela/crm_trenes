@@ -41,6 +41,16 @@ describe("eventos del módulo", () => {
     }
   });
 
+  it("REQ-SUC-016: SPEC.md dice que el responsable de una versión del plan y el instructor de una capacitación salen solo si son un cargo", () => {
+    for (const [tipo, campo] of [
+      ["sucesos.version-del-pre-registrada", "responsable"],
+      ["sucesos.capacitacion-registrada", "instructor"],
+    ] as const) {
+      const seccion = spec.split(`### \`${tipo}\``)[1]?.split("### ")[0] ?? "";
+      expect(seccion, tipo).toMatch(new RegExp(`\`${campo}\`[^\n]*solo si es un cargo del catálogo`));
+    }
+  });
+
   it("los únicos datos reservados son los que SPEC.md declara", () => {
     expect(RESERVADOS_DE_SUCESOS).toEqual({ arrollamientoRegistrado: ["conductor"] });
     expect(spec).toContain("Reservados: `conductor`");

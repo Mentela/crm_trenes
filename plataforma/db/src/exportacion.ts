@@ -12,6 +12,13 @@
 //   `credenciales`, quedan fuera SIEMPRE, también con `incluirReservados`. Se excluyen y no se enmascaran: un valor
 //   enmascarado no le sirve a quien recibe y deja en el archivo un dato derivado del secreto (secreto HMAC de los
 //   webhooks, ADR 0003). El manifiesto las lista aparte, sin valor ni huella.
+// - Una parte de una columna (Ley 25.326, arts. 4 y 10; T1-479): si una columna mezcla datos comunes y reservados (como
+//   `eventos.outbox.datos`), el llamador pasa en `reglas` una función pura que recibe una copia de los textos de la
+//   fila y devuelve el texto que sale. Solo sin `incluirReservados`; el manifiesto lista esas columnas en
+//   `columnasTratadas`. Nunca sale el valor sin tratar: si la regla lanza o no devuelve un texto o `null`, la
+//   exportación falla, y el error no lleva el valor ni la causa, que lo podría citar. T1-488: si devuelve una promesa,
+//   su rechazo queda atendido, para que Node no escriba ese error; y una regla sobre la clave primaria falla antes de
+//   escribir nada, porque el orden de las filas sigue el valor original y da una pista.
 // - Determinista: cada valor sale con su representación de texto de PostgreSQL (zona horaria y estilos fijos) y las
 //   filas en el orden de la clave primaria; los mismos datos dan las mismas huellas.
 // - Por lotes: un cursor dentro de una transacción REPEATABLE READ de solo lectura, de `tamanoDeLote` filas por vez.
@@ -34,6 +41,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import { isPromise } from "node:util/types";
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
 
 export class ErrorDeExportacion extends Error {
@@ -99,6 +107,15 @@ export type FiltroDeTabla = { condicion: CondicionDeAlcance; camino?: readonly P
 
 export type FormatoDeExportacion = "csv" | "json";
 
+/**
+ * Las columnas de una fila que salen en el archivo (nunca las reservadas ni las credenciales), con su representación
+ * de texto de PostgreSQL: un `jsonb` es el texto de su JSON y un `text[]`, el literal `{a,b}`.
+ */
+export type FilaDeTexto = Record<string, string | null>;
+
+/** Qué sale en una columna, a partir de una copia de la fila. Tiene que ser pura: los mismos datos, el mismo texto. */
+export type ReglaDeColumna = (fila: FilaDeTexto) => string | null;
+
 type OpcionesComunes = {
   esquema: string;
   /**
@@ -116,6 +133,12 @@ type OpcionesComunes = {
    * Quedan fuera siempre, también con `incluirReservados`.
    */
   credenciales?: readonly `${string}.${string}`[];
+  /**
+   * Qué sale en una columna que mezcla datos comunes y reservados, por `tabla.columna`. No se aplican con
+   * `incluirReservados`: la columna sale completa. Una regla para una columna que no existe, que ya está reservada,
+   * que es una credencial o que es parte de la clave primaria hace fallar la exportación, también con `incluirReservados`.
+   */
+  reglas?: Readonly<Record<`${string}.${string}`, ReglaDeColumna>>;
   /** Filas por lote leído de la base (por defecto, 1000). */
   tamanoDeLote?: number;
   /** Se llama después de leer cada lote; sirve para observar la lectura. */
@@ -135,6 +158,11 @@ export type Manifiesto = {
   /** `true` si la exportación incluye datos reservados (y por eso tiene que estar auditada). */
   incluyeReservados: boolean;
   tablas: TablaExportada[];
+  /**
+   * Columnas exportadas (`tabla.columna`) cuyo valor pasó por una regla del llamador, que pudo reservar una parte.
+   * Solo si hay.
+   */
+  columnasTratadas?: string[];
   /**
    * Lo que quedó fuera por reservado: tablas y columnas como `tabla.columna`. `credenciales` (solo si hay) lista las
    * columnas con credenciales, que nunca salen.
@@ -280,6 +308,7 @@ async function exportarEnFoto(
     }
   }
   if (filtros) validarFiltros(tablas, aExportar, filtros);
+  const reglas = validarReglas(tablas, opciones.reglas);
 
   const carpeta = await prepararDestino(destino);
   const exportadas: TablaExportada[] = [];
@@ -293,6 +322,7 @@ async function exportarEnFoto(
         esquema,
         tabla,
         columnas,
+        reglas: incluirReservados ? [] : reglas.filter((r) => r.tabla === tabla.nombre),
         filtro: filtros?.[tabla.nombre] ?? null,
         formato,
         carpeta,
@@ -305,11 +335,18 @@ async function exportarEnFoto(
   const credenciales = tablas
     .flatMap((t) => t.columnas.filter((c) => c.credencial).map((c) => `${t.nombre}.${c.nombre}`))
     .sort();
+  const columnasTratadas = incluirReservados
+    ? []
+    : reglas
+        .filter((r) => aExportar.some((t) => t.nombre === r.tabla))
+        .map((r) => r.nombre)
+        .sort();
   const manifiesto: Manifiesto = {
     esquema,
     formato,
     incluyeReservados: incluirReservados,
     tablas: exportadas,
+    ...(columnasTratadas.length > 0 ? { columnasTratadas } : {}),
     excluidos: {
       ...(incluirReservados
         ? { tablas: [], columnas: [] }
@@ -476,6 +513,80 @@ function marcarCredenciales(tablas: Tabla[], credenciales: OpcionesComunes["cred
   return tablas;
 }
 
+type ReglaValidada = { nombre: string; tabla: string; columna: string; regla: ReglaDeColumna };
+
+/** Ley 25.326 (T1-479): una regla que no se puede aplicar es un error del llamador, nunca un valor que sale igual. */
+function validarReglas(tablas: Tabla[], reglas: OpcionesComunes["reglas"]): ReglaValidada[] {
+  const columnas = new Map<string, readonly [Tabla, Columna]>(
+    tablas.flatMap((t) => t.columnas.map((c) => [`${t.nombre}.${c.nombre}`, [t, c]] as const)),
+  );
+  return Object.entries(reglas ?? {}).map(([nombre, regla]) => {
+    const encontrada = columnas.get(nombre);
+    if (!encontrada) throw new ErrorDeExportacion(`La columna con regla "${nombre}" no existe en el esquema`);
+    const [tabla, columna] = encontrada;
+    if (columna.credencial) {
+      throw new ErrorDeExportacion(`La columna con regla "${nombre}" es una credencial, que no sale nunca`);
+    }
+    if (tabla.reservada || columna.reservada) {
+      throw new ErrorDeExportacion(`La columna con regla "${nombre}" ya está reservada: no sale ninguna parte`);
+    }
+    // Ley 25.326 (T1-488): las filas salen ordenadas por el valor original de la clave, y el orden da una pista.
+    if (tabla.clave.includes(columna.nombre)) {
+      throw new ErrorDeExportacion(
+        `La columna con regla "${nombre}" es parte de la clave primaria: las filas salen en el orden de su valor original`,
+      );
+    }
+    if (typeof regla !== "function") throw new ErrorDeExportacion(`La regla de "${nombre}" no es una función`);
+    return { nombre, tabla: tabla.nombre, columna: columna.nombre, regla };
+  });
+}
+
+const nada = () => undefined;
+
+/**
+ * Ley 25.326 (T1-488): si una regla devolvió una promesa, atiende su rechazo. Sin esto, Node escribe en la consola el
+ * error, que puede citar el valor, y termina el proceso. Nunca lanza. De un objeto con `then` que no es una promesa
+ * puede fallar leer `then`, llamarlo o, si es asincrónico, la promesa que devuelve.
+ */
+function atenderRechazo(valor: unknown): void {
+  try {
+    let promesa = valor;
+    if (!isPromise(valor)) {
+      const then = (valor as { then?: unknown } | undefined)?.then;
+      if (typeof then === "function") promesa = then.call(valor, nada, nada);
+    }
+    if (isPromise(promesa)) Promise.prototype.then.call(promesa, nada, nada);
+  } catch {
+    // El error puede citar el valor: no se guarda ni se escribe.
+  }
+}
+
+/**
+ * La fila que sale, con cada columna con regla reemplazada. Cada regla recibe su propia copia de la fila leída. Los
+ * errores no llevan el valor ni la causa: terminan en un log o en el motivo de falla de un pedido.
+ */
+function aplicarReglas(fila: FilaDeTexto, reglas: ReglaValidada[], numero: number): FilaDeTexto {
+  if (reglas.length === 0) return fila;
+  const tratada = { ...fila };
+  for (const { nombre, columna, regla } of reglas) {
+    let valor: unknown;
+    try {
+      valor = regla({ ...fila });
+    } catch {
+      throw new ErrorDeExportacion(`La regla de la columna "${nombre}" falló en la fila ${numero} de la exportación`);
+    }
+    // Un sustituto suelto no tiene forma en UTF-8: el archivo diría otra cosa que lo que devolvió la regla.
+    if (valor !== null && !(typeof valor === "string" && valor.isWellFormed())) {
+      atenderRechazo(valor);
+      throw new ErrorDeExportacion(
+        `La regla de la columna "${nombre}" no devolvió un texto ni null en la fila ${numero} de la exportación`,
+      );
+    }
+    tratada[columna] = valor;
+  }
+  return tratada;
+}
+
 function validarFiltros(tablas: Tabla[], aExportar: Tabla[], filtros: Readonly<Record<string, FiltroDeTabla>>) {
   const existentes = new Set(tablas.map((t) => t.nombre));
   const desconocidas = Object.keys(filtros).filter((t) => !existentes.has(t));
@@ -521,6 +632,7 @@ async function exportarTabla(
     esquema,
     tabla,
     columnas,
+    reglas,
     filtro,
     formato,
     carpeta,
@@ -530,6 +642,8 @@ async function exportarTabla(
     esquema: string;
     tabla: Tabla;
     columnas: string[];
+    /** Las de esta tabla; ninguna con `incluirReservados`. */
+    reglas: ReglaValidada[];
     filtro: FiltroDeTabla | null;
     formato: FormatoDeExportacion;
     /** La ruta absoluta que devolvió `prepararDestino` (T1-246). */
@@ -560,13 +674,12 @@ async function exportarTabla(
       trx,
     );
     for (;;) {
-      const { rows } = await sql<
-        Record<string, string | null>
-      >`fetch forward ${sql.lit(tamanoDeLote)} from crm_exportacion`.execute(trx);
+      const { rows } = await sql<FilaDeTexto>`fetch forward ${sql.lit(tamanoDeLote)} from crm_exportacion`.execute(trx);
       if (rows.length === 0) break;
       alLeerLote?.(tabla.nombre, rows.length);
       let bloque = "";
-      for (const fila of rows) {
+      for (const leida of rows) {
+        const fila = aplicarReglas(leida, reglas, filas + 1);
         if (formato === "csv") {
           bloque += `${columnas.map((c) => (fila[c] === null ? "" : campoCsv(fila[c] as string))).join(",")}\n`;
         } else {

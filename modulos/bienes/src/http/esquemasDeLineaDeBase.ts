@@ -183,8 +183,13 @@ const camposDelResumen = {
   },
   bienes: { type: "integer" },
   enDiscrepancia: { type: "integer", description: "Bienes con alguna observación (contrato 6.1.5)" },
-  congeladoPor: { type: "string" },
+  congeladoPor: { type: "string", description: "Quién lo congeló: quien confirmó el pedido" },
   congeladoEn: { type: "string", format: "date-time" },
+  pedidoId: {
+    type: ["string", "null"],
+    description: "El pedido del que salió; `null` solo si se congeló en un solo paso, antes de que se sacara esa ruta",
+  },
+  pedidoPor: { type: ["string", "null"], description: "Quién pidió congelarlo: otra persona que quien confirmó" },
 } as const;
 
 const requeridosDelResumen = Object.keys(camposDelResumen);
@@ -319,17 +324,10 @@ export const erroresDeLecturaDelInventario = {
   404: problema("No existe o es de otra empresa o línea"),
 } as const;
 
-export const erroresDelCongelamiento = {
-  400: problema("Entrada mal formada"),
-  401: problema("Sin token o token inválido"),
-  403: problema("Ningún rol permite escribir"),
-  404: problema("La línea está fuera del alcance del usuario (el inventario es de la línea entera)"),
-  409: problema("El inventario inicial de la línea ya está congelado"),
-  422: problema(
-    "La fecha o la referencia del acta faltan (todas las faltas en `errores`), el informe conjunto de la línea no " +
-      "está cerrado o la línea no tiene bienes transferidos",
-  ),
-} as const;
+/** T1-458: también al pedir el congelamiento y al confirmar el pedido. */
+export const sinLecturaDeLaRed = problema(
+  "El sistema no tiene conectada la lectura del acta de la red (`acta-de-la-red-sin-conexion`): no se guarda nada",
+);
 
 const erroresDeCargaDePdf = {
   400: problema("Entrada mal formada"),

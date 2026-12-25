@@ -11,6 +11,7 @@ import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosSimulacro, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { type DatosDeSimulacro, erroresDeSimulacro, exigirSinErrores } from "../dominio/planDeRespuesta.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   camposCambiados,
@@ -30,6 +31,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Simulacro";
 const recurso = (id: string) => `sucesos.simulacro/${id}`;
@@ -100,7 +102,7 @@ const alcanceDe = (f: { id: string; empresa_id: string; linea: string; ramal: st
   ramal: f.ramal,
 });
 
-/** Lo que se publica: sin nombres de personas (los participantes son empresas u organismos). */
+/** Lo que se publica: sin ningún texto escrito a mano, que puede nombrar a una persona (Ley 25.326; T1-456). */
 const publicado = (s: Simulacro): DatosSimulacro => ({
   simulacroId: s.id,
   empresaId: s.empresaId,
@@ -108,8 +110,7 @@ const publicado = (s: Simulacro): DatosSimulacro => ({
   ramal: s.ramal,
   km: s.km,
   fecha: s.fecha,
-  escenario: s.escenario,
-  participantes: s.participantes.map((p) => ({ tipo: p.tipo, nombre: p.nombre })),
+  participantes: s.participantes.map((p) => ({ tipo: p.tipo })),
   accionesPendientes: s.acciones.filter((a) => a.estado === "pendiente").length,
   version: s.version,
 });
@@ -171,7 +172,7 @@ export async function registrarSimulacro(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
-      despues: simulacro,
+      despues: auditado("simulacro", simulacro),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.simulacroRegistrado, datos: publicado(simulacro) });
     return simulacro;
@@ -260,10 +261,13 @@ export async function editarSimulacro(
       .where("id", "=", id)
       .execute();
     const simulacro = simulacroDe(await consultaDeSimulacros(trx).where("s.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
+      de: "simulacro",
+      origen: { tabla: "simulacros_del_pre", id },
+      dueno: { empresaId: simulacro.empresaId, linea: simulacro.linea, ramal: simulacro.ramal },
       antes: anterior,
       despues: simulacro,
     });

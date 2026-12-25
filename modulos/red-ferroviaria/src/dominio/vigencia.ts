@@ -31,6 +31,9 @@ export type CambioConVigencia = {
   retroactivo: boolean;
 };
 
+/** Los datos de una versión que respalda un mismo cambio, sin su autor, que es un dato personal. */
+export type RespaldoDeDatos = Omit<CambioConVigencia, "autor"> & { campos: string[] };
+
 export type ErrorDeCampo = { campo: string; mensaje: string };
 
 /** Entrada de un cambio que no cumple las reglas de vigencia; lleva todos los campos con problemas juntos. */

@@ -159,6 +159,11 @@ const rechazar = (
   usuario: Usuario = USUARIOS.colega,
   motivo: string | null = "Falta buscarla en la copia",
 ) => pedir(usuario, "POST", `${CIERRES}/${id}/rechazo`, { motivo });
+const retirar = (
+  id: string,
+  usuario: Usuario = USUARIOS.concesionario,
+  motivo: string | null = "Aparecieron en la copia del teléfono",
+) => pedir(usuario, "POST", `${CIERRES}/${id}/retiro`, { motivo });
 
 async function pedido(fotos: { id: string }[], usuario: Usuario = USUARIOS.concesionario) {
   const respuesta = await pedirCierre(fotos, usuario);
@@ -323,6 +328,8 @@ describe("quién pide y quién confirma (T1-398)", () => {
       respondidoPor: null,
       respondidoEn: null,
       motivoDelRechazo: null,
+      retiradoEn: null,
+      motivoDelRetiro: null,
     });
     falla(await confirmar(id), 200);
   });
@@ -357,6 +364,101 @@ describe("quién pide y quién confirma (T1-398)", () => {
     entorno.reloj.avanzar(2 * HORA);
     falla(await pedirCierre([perdida, ajena]), 404);
     expect(await cuantosPedidos()).toBe(0);
+  });
+});
+
+describe("quien pidió retira su pedido (T1-417)", () => {
+  it("REQ-BIE-005: el retiro lleva su motivo, queda auditado y publicado, no cambia la foto y la deja para otro pedido", async () => {
+    const perdida = await conUnaPerdida();
+    const { id } = await pedido([perdida]);
+    falla(await pedirCierre([perdida]), 409, "foto-con-pedido-abierto");
+    entorno.reloj.avanzar(60_000);
+    const retiradoEn = entorno.reloj.ahora().toISOString();
+    const respuesta = await retirar(id, USUARIOS.concesionario, "  Apareció la copia  ");
+    falla(respuesta, 200);
+    expect(respuesta.json()).toMatchObject({
+      id,
+      estado: "retirado",
+      motivo: MOTIVO,
+      pedidoPor: "usuario:u-concesionario",
+      respondidoPor: null,
+      respondidoEn: null,
+      motivoDelRechazo: null,
+      retiradoEn,
+      motivoDelRetiro: "Apareció la copia",
+    });
+    expect(await estados([perdida])).toEqual(["pendiente"]);
+    expect((await auditoria()).at(-1)).toMatchObject({
+      actor: "usuario:u-concesionario",
+      accion: "retirar-cierre-de-fotos",
+      recurso: `bienes.cierre-de-fotos/${id}`,
+      despues: {
+        estado: "retirado",
+        motivo: MOTIVO,
+        motivoDelRetiro: "Apareció la copia",
+        fotos: [{ fotoId: perdida.id, estado: "pendiente", hallazgo: "archivo-ausente" }],
+      },
+    });
+    const { id: fotoId, observacionId, bienId } = perdida;
+    // Sin ninguno de los dos motivos: están en el pedido y en la auditoría.
+    expect((await eventos()).at(-1)).toEqual({
+      tipo: "bienes.cierre-de-fotos-retirado",
+      datos: {
+        cierreId: id,
+        empresaId: "concesionaria",
+        linea: "belgrano",
+        estado: "retirado",
+        fotos: [{ fotoId, observacionId, bienId, hallazgo: "archivo-ausente" }],
+        pedidoPor: "usuario:u-concesionario",
+        en: retiradoEn,
+        autor: "usuario:u-concesionario",
+      },
+    });
+    falla(await confirmar(id), 409, "cierre-retirado");
+    falla(await rechazar(id), 409, "cierre-retirado");
+    falla(await retirar(id), 409, "cierre-retirado");
+    falla(await confirmar((await pedido([perdida])).id), 200);
+    expect(await estados([perdida])).toEqual(["fallida"]);
+  });
+
+  it("REQ-BIE-005: sin motivo, con un null, vacío, solo con espacios o demasiado largo, 422 y sigue abierto", async () => {
+    const { id } = await pedido([await conUnaPerdida()]);
+    for (const motivo of [null, "", "  ", "\n\t", "x".repeat(1001)]) {
+      falla(await retirar(id, USUARIOS.concesionario, motivo), 422, "cierre-incompleto");
+    }
+    falla(await pedir(USUARIOS.concesionario, "POST", `${CIERRES}/${id}/retiro`, {}), 422, "cierre-incompleto");
+    expect((await pedir(USUARIOS.colega, "GET", `${CIERRES}/${id}`)).json()).toMatchObject({ estado: "abierto" });
+    expect(await eventos()).toHaveLength(1);
+  });
+
+  it("REQ-BIE-005: otra persona que ve el pedido recibe 403; quien no lo ve, el mismo 404 que si no existiera", async () => {
+    const { id } = await pedido([await conUnaPerdida()]);
+    falla(await retirar(id, USUARIOS.colega), 403, "no-es-quien-pidio");
+    falla(await retirar(id, USUARIOS.colega, null), 403, "no-es-quien-pidio");
+    const inexistente = "cdf_no-existe";
+    for (const usuario of [USUARIOS.subcontratistaC3, USUARIOS.operadorDeLaConcesionaria, USUARIOS.cnrt]) {
+      falla(await retirar(id, usuario), 403);
+      falla(await retirar(inexistente, usuario), 403);
+    }
+    for (const usuario of [USUARIOS.otraEmpresa, USUARIOS.soloUrquiza]) {
+      const ajeno = await retirar(id, usuario);
+      const noExiste = await retirar(inexistente, usuario);
+      falla(ajeno, 404);
+      falla(noExiste, 404);
+      expect(ajeno.body.replaceAll(id, "<id>")).toBe(noExiste.body.replaceAll(inexistente, "<id>"));
+    }
+    expect((await pedir(USUARIOS.colega, "GET", `${CIERRES}/${id}`)).json()).toMatchObject({ estado: "abierto" });
+  });
+
+  it("REQ-BIE-005: un pedido ya confirmado o rechazado no se retira: 409", async () => {
+    const perdida = await conUnaPerdida();
+    const rechazado = await pedido([perdida]);
+    falla(await rechazar(rechazado.id), 200);
+    falla(await retirar(rechazado.id), 409, "cierre-ya-respondido");
+    const confirmado = await pedido([perdida]);
+    falla(await confirmar(confirmado.id), 200);
+    falla(await retirar(confirmado.id), 409, "cierre-ya-respondido");
+    expect(await estados([perdida])).toEqual(["fallida"]);
   });
 });
 
@@ -697,6 +799,64 @@ describe("dos pedidos o dos confirmaciones a la vez (T1-398)", () => {
     },
   );
 
+  // T1-417: retirar no es una respuesta, pero compite con ella por el mismo pedido abierto.
+  it.each([
+    { primera: "confirmar", segunda: "retirar", final: "confirmado", foto: "fallida", codigo: "cierre-ya-respondido" },
+    { primera: "rechazar", segunda: "retirar", final: "rechazado", foto: "pendiente", codigo: "cierre-ya-respondido" },
+    { primera: "retirar", segunda: "confirmar", final: "retirado", foto: "pendiente", codigo: "cierre-retirado" },
+    { primera: "retirar", segunda: "rechazar", final: "retirado", foto: "pendiente", codigo: "cierre-retirado" },
+  ] as const)(
+    "REQ-BIE-005: $primera y $segunda a la vez: gana la primera y la otra da 409 (T1-417)",
+    async ({ primera, segunda, final, foto, codigo }) => {
+      entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 30_000 };
+      const perdida = await conUnaPerdida();
+      const { id } = await pedido([perdida]);
+      const acciones = { confirmar: () => confirmar(id), rechazar: () => rechazar(id), retirar: () => retirar(id) };
+      const enCurso: Promise<Respuesta>[] = [];
+      await entorno.dbAdmin.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("bienes.pedidos_de_cierre_de_fotos")
+          .select("id")
+          .where("id", "=", id)
+          .forUpdate()
+          .execute();
+        enCurso.push(acciones[primera]());
+        await esperarBloqueadas(1);
+        enCurso.push(acciones[segunda]());
+        await esperarBloqueadas(2);
+      });
+      const [gana, pierde] = await Promise.all(enCurso);
+      falla(gana as Respuesta, 200);
+      falla(pierde as Respuesta, 409, codigo);
+      expect((await pedir(USUARIOS.colega, "GET", `${CIERRES}/${id}`)).json()).toMatchObject({ estado: final });
+      expect(await estados([perdida])).toEqual([foto]);
+      expect((await eventos()).map((e) => e.tipo)).toEqual([
+        "bienes.cierre-de-fotos-pedido",
+        `bienes.cierre-de-fotos-${final}`,
+      ]);
+      // El pedido y la que ganó: la que perdió no deja registro.
+      const delPedido = (await auditoria()).filter((r) => r.recurso === `bienes.cierre-de-fotos/${id}`);
+      expect(delPedido.map((r) => r.accion)).toEqual(["pedir-cierre-de-fotos", `${primera}-cierre-de-fotos`]);
+    },
+  );
+
+  it("REQ-BIE-005: si falla la publicación del evento al retirar, el pedido sigue abierto y no queda auditado (T1-417)", async () => {
+    const perdida = await conUnaPerdida();
+    const { id } = await pedido([perdida]);
+    await entorno.base.pool.query(`
+      create function public.outbox_roto() returns trigger language plpgsql as
+        $$ begin raise exception 'outbox roto a propósito'; end $$;
+      create trigger outbox_roto before insert on eventos.outbox
+        for each row when (new.tipo = 'bienes.cierre-de-fotos-retirado') execute function public.outbox_roto();`);
+    falla(await retirar(id), 500);
+    expect((await pedir(USUARIOS.colega, "GET", `${CIERRES}/${id}`)).json()).toMatchObject({
+      estado: "abierto",
+      retiradoEn: null,
+      motivoDelRetiro: null,
+    });
+    expect((await auditoria()).map((r) => r.accion)).toEqual(["pedir-cierre-de-fotos"]);
+  });
+
   it("REQ-BIE-005: si falla la publicación del evento al confirmar, no se cierra ninguna foto y el pedido sigue abierto", async () => {
     const perdida = await conUnaPerdida();
     const otra = await cargarUna("caida", "otra");
@@ -736,6 +896,73 @@ describe("dos pedidos o dos confirmaciones a la vez (T1-398)", () => {
     expect((await auditoria()).filter((r) => r.accion === "confirmar-cierre-de-fotos")).toHaveLength(1);
     expect(await eventos()).toHaveLength(2);
   });
+
+  /**
+   * Corre `paso` una sola vez, apenas la API leyó el pedido todavía abierto y antes de que lea sus fotos: el orden queda
+   * forzado, sin depender de la carga de la máquina.
+   */
+  function trasLeerElPedido(paso: () => Promise<unknown>) {
+    let corrio = false;
+    entorno.dependencias.db = entorno.db.withPlugin({
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        if (!corrio && result.rows.some((fila) => fila.estado === "abierto" && "pedido_por" in fila)) {
+          corrio = true;
+          await paso();
+        }
+        return result;
+      },
+    });
+    return () => corrio;
+  }
+  const reenviar = async (foto: Foto) => {
+    const url = `/bienes/observaciones/${foto.observacionId}/fotos`;
+    falla(await pedir(USUARIOS.concesionario, "POST", url, { fotos: [comoFoto("perdida")] }), 200);
+  };
+
+  // T1-463: el control previo a la transacción lee primero el pedido y después las fotos.
+  it.each([
+    {
+      caso: "otra persona ya lo confirmó",
+      paso: async (id: string) => falla(await confirmar(id), 200),
+      codigo: "cierre-ya-respondido",
+      foto: "fallida",
+    },
+    {
+      caso: "se rechazó y la foto ya está en otro pedido abierto",
+      paso: async (id: string, foto: Foto) => {
+        falla(await rechazar(id), 200);
+        await pedido([foto]);
+      },
+      codigo: "cierre-ya-respondido",
+      foto: "pendiente",
+    },
+    {
+      caso: "se retiró y la foto se volvió a subir",
+      paso: async (id: string, foto: Foto) => {
+        falla(await retirar(id), 200);
+        await reenviar(foto);
+      },
+      codigo: "cierre-retirado",
+      foto: "guardada",
+    },
+    {
+      caso: "sigue abierto y la foto se volvió a subir",
+      paso: async (_id: string, foto: Foto) => reenviar(foto),
+      codigo: "foto-no-pendiente",
+      foto: "guardada",
+    },
+  ])(
+    "REQ-BIE-005: si después de leer el pedido $caso, la confirmación responde $codigo (T1-463)",
+    async ({ paso, codigo, foto }) => {
+      const perdida = await conUnaPerdida();
+      const { id } = await pedido([perdida]);
+      const corrio = trasLeerElPedido(() => paso(id, perdida));
+      falla(await confirmar(id, USUARIOS.reservado), 409, codigo);
+      expect(corrio()).toBe(true);
+      expect(await estados([perdida])).toEqual([foto]);
+    },
+  );
 
   it("REQ-BIE-005: con la foto tomada por la conciliación, la confirmación no espera sin tope: 409 y sigue abierto", async () => {
     entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 100 };
@@ -823,7 +1050,67 @@ describe("los listados del cierre manual (T1-398)", () => {
     expect((await listar("", USUARIOS.soloUrquiza)).ids).toEqual([ids[2]]);
   });
 
-  it("REQ-BIE-005: el OpenAPI publica las seis rutas del cierre manual", () => {
+  it("REQ-BIE-005: por responder salen solo los abiertos de su empresa y su alcance que pidió otra persona, con quién, cuándo y el motivo (T1-417)", async () => {
+    await cargarUna("real", "guardada");
+    await cargarUna("real", "guardada-ajena", { usuario: USUARIOS.otraEmpresa });
+    const [a, b, c, d] = await cargar("caida", ["a", "b", "c", "d"]);
+    const deUrquiza = await cargarUna("caida", "urquiza", { linea: "urquiza", ramal: "u1" });
+    const ajena = await cargarUna("caida", "ajena", { usuario: USUARIOS.otraEmpresa });
+    entorno.reloj.avanzar(2 * HORA);
+    if (!a || !b || !c || !d) throw new Error("faltan fotos");
+    const pedidoEn = entorno.reloj.ahora().toISOString();
+    const abierto = (await pedido([a])).id;
+    const enUrquiza = (await pedido([deUrquiza])).id;
+    falla(await rechazar((await pedido([b])).id), 200);
+    falla(await retirar((await pedido([c])).id), 200);
+    const delColega = (await pedido([d], USUARIOS.colega)).id;
+    const deOtraEmpresa = (await pedido([ajena], USUARIOS.otraEmpresa)).id;
+
+    const porResponder = async (usuario: Usuario, consulta = "") => {
+      const respuesta = await pedir(usuario, "GET", `${CIERRES}?porResponder=true${consulta}`);
+      falla(respuesta, 200);
+      return respuesta.json<{ cierres: Record<string, unknown>[]; siguiente: string | null }>();
+    };
+    const ids = async (usuario: Usuario, consulta = "") =>
+      (await porResponder(usuario, consulta)).cierres.map((p) => p.id);
+
+    const delConcesionario = [abierto, enUrquiza].sort();
+    expect(await ids(USUARIOS.colega)).toEqual(delConcesionario);
+    expect(await ids(USUARIOS.concesionario)).toEqual([delColega]);
+    expect(await ids(USUARIOS.reservado)).toEqual([abierto, enUrquiza, delColega].sort());
+    // Fuera del alcance no sale: ni el de otra línea ni el de otra empresa.
+    expect(await ids(USUARIOS.soloUrquiza)).toEqual([enUrquiza]);
+    expect(await ids(USUARIOS.otraEmpresa)).toEqual([]);
+    expect(await ids(USUARIOS.colega, "&linea=belgrano")).toEqual([abierto]);
+    expect(await ids(USUARIOS.colega, "&estado=rechazado")).toEqual([]);
+    for (const usuario of [USUARIOS.subcontratistaC3, USUARIOS.operadorDeLaConcesionaria, USUARIOS.cnrt]) {
+      falla(await pedir(usuario, "GET", `${CIERRES}?porResponder=true`), 403);
+    }
+
+    const [visto] = (await porResponder(USUARIOS.colega, "&linea=belgrano")).cierres;
+    expect(visto).toMatchObject({
+      estado: "abierto",
+      pedidoPor: "usuario:u-concesionario",
+      pedidoEn,
+      motivo: MOTIVO,
+      fotos: [{ fotoId: a.id, hallazgo: "archivo-ausente" }],
+    });
+
+    const primera = await porResponder(USUARIOS.colega, "&limite=1");
+    expect(primera).toMatchObject({ cierres: [{ id: delConcesionario[0] }], siguiente: delConcesionario[0] });
+    const segunda = await porResponder(USUARIOS.colega, `&limite=1&despuesDe=${primera.siguiente}`);
+    expect(segunda).toMatchObject({ cierres: [{ id: delConcesionario[1] }], siguiente: null });
+    // Si el del cursor se responde entre dos páginas, la siguiente es la misma.
+    falla(await rechazar(String(primera.siguiente)), 200);
+    expect(await porResponder(USUARIOS.colega, `&limite=1&despuesDe=${primera.siguiente}`)).toEqual(segunda);
+    // El cursor es una cota: uno de otra empresa y uno inventado, contiguos, dan la misma página.
+    const inventado = `${deOtraEmpresa.slice(0, -1)}${deOtraEmpresa.endsWith("0") ? "1" : "0"}`;
+    expect(await porResponder(USUARIOS.colega, `&despuesDe=${deOtraEmpresa}`)).toEqual(
+      await porResponder(USUARIOS.colega, `&despuesDe=${inventado}`),
+    );
+  });
+
+  it("REQ-BIE-005: el OpenAPI publica las siete rutas del cierre manual", () => {
     const { paths } = entorno.app.swagger() as { paths: Record<string, Record<string, unknown>> };
     expect(
       Object.entries(paths).flatMap(([ruta, metodos]) =>
@@ -836,6 +1123,7 @@ describe("los listados del cierre manual (T1-398)", () => {
       `get ${CIERRES}/{id}`,
       `post ${CIERRES}/{id}/confirmacion`,
       `post ${CIERRES}/{id}/rechazo`,
+      `post ${CIERRES}/{id}/retiro`,
     ]);
   });
 });

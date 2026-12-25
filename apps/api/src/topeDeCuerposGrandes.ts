@@ -1,6 +1,6 @@
 // Tope común antes de parsear para toda ruta con cuerpo grande (REQ-PLA-010, técnico 9.2.2 y 9.2.3: funcionamiento
 // 24 h; T1-319). Las rutas que suben archivos en base64 (fotos y PDF de bienes, evidencias de ambiente y sucesos, la
-// constancia de tráfico) declaran un `bodyLimit` de 20 a 128 MiB, y Fastify lee y parsea el cuerpo entero antes de
+// constancia de tráfico, el PDF del Acta de TdP de la red) declaran un `bodyLimit` de 20 a 128 MiB, y Fastify lee y parsea el cuerpo entero antes de
 // validarlo: sin tope, un usuario autenticado que manda cuerpos grandes en paralelo hace que la API los junte en
 // memoria. Lo que agota la memoria es cuántos se leen a la vez, no cuántos por ventana, así que la regla es un tope de
 // pedidos en curso por usuario (no la ventana de T1-310, pensada para lo que no se borra de COMPLIANCE).

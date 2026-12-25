@@ -8,7 +8,7 @@
 //   interrupción del suceso hasta ese momento, y pasa el suceso a «normalizado». Solo se normaliza un suceso informado:
 //   el dato 8 del aviso (daños en la vía) tiene que estar cargado o marcado «no aplica» para decidir la precaución.
 // - Anexo IV 5.2: con daños en la vía, el boletín de precaución de velocidad o la constancia fundada de que no hace
-//   falta. La constancia queda en la auditoría; el evento lleva solo el número del boletín.
+//   falta. La constancia queda en la normalización; el evento lleva solo el número del boletín.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -22,6 +22,7 @@ import {
   validarInicioDeTrabajos,
   validarNormalizacion,
 } from "../dominio/normalizacion.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -288,12 +289,13 @@ export async function normalizarSuceso(
     const registrada = normalizacionDe(
       await consultaDeNormalizaciones(trx).where("n.id", "=", id).executeTakeFirstOrThrow(),
     );
-    // La constancia fundada de que no hace falta precaución queda en la auditoría (anexo IV 5.2).
+    // La constancia fundada de que no hace falta precaución (anexo IV 5.2) está en la normalización, que es inalterable:
+    // la auditoría dice que la hay y de qué fila es (T1-471).
     await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDeNormalizacion(id),
-      despues: registrada,
+      despues: auditado("normalizacion", registrada),
     });
     await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),

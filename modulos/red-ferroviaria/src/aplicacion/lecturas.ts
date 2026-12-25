@@ -19,12 +19,13 @@ import type {
   VersionDeTramo,
 } from "../contratos.ts";
 import type { SuperestructuraSinDatoPorLinea } from "../dominio/activosLineales.ts";
-import type { HuecosDeCapaPorLinea } from "../dominio/capas.ts";
+import type { Capa, HuecosDeCapaPorLinea } from "../dominio/capas.ts";
 import type { HuecoDeJurisdiccion } from "../dominio/jurisdiccion.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
 import { superestructuraSinDato } from "./activosLineales.ts";
-import { huecosDeCapasALaFecha } from "./capas.ts";
+import { huecosDeCapasALaFecha, segmentosDeCapaALaFecha } from "./capas.ts";
+import { type SegmentoPublico, segmentoSinAutor } from "./capasDelInventario.ts";
 import {
   type CapaDeLaConcesion,
   type ControlDeCalibracion,
@@ -39,7 +40,7 @@ import { situacionesALaFecha } from "./situacion.ts";
 import { kmSinZonaALaFecha } from "./zonas.ts";
 
 /** El alcance con que se lee la red: el del usuario para leer, sin la dimensión empresa. Sin rol que lea, 403. */
-function alcanceDeLaRed(usuario: Usuario): Alcance {
+export function alcanceDeLaRed(usuario: Usuario): Alcance {
   const alcance = filtroDeAlcance(usuario, "leer");
   if (!alcance) throw prohibido();
   // Un alcance sin ninguna empresa no ve nada (se niega, nunca se abre): tampoco la red.
@@ -73,7 +74,7 @@ const cursorInvalido = () =>
     errores: [{ campo: "cursor", mensaje: "Usá el valor de `siguiente` de la página anterior" }],
   });
 
-const aCursor = (valor: unknown[]) => Buffer.from(JSON.stringify(valor)).toString("base64url");
+export const aCursor = (valor: unknown[]) => Buffer.from(JSON.stringify(valor)).toString("base64url");
 
 function deCursor(cursor: string): unknown[] {
   try {
@@ -85,8 +86,15 @@ function deCursor(cursor: string): unknown[] {
   throw cursorInvalido();
 }
 
+/** El id que lleva el cursor de un listado ordenado por id. */
+export function idDelCursor(cursor: string): string {
+  const [id] = deCursor(cursor);
+  if (typeof id !== "string" || !/^\d{1,18}$/.test(id)) throw cursorInvalido();
+  return id;
+}
+
 /** Límite de un listado paginado: 100 por omisión, hasta 500. */
-const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 100), 1), 500);
+export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 100), 1), 500);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Ramales por línea
@@ -258,6 +266,29 @@ export async function situacionesDelUsuario(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Segmentos de las capas de la vía de un ramal
+
+export type ConsultaDeSegmentos = { fecha: FechaCivil; ramal: string; capa?: Capa };
+
+export type SegmentosDelRamal = { fecha: FechaCivil; ramal: string; segmentos: SegmentoPublico[] };
+
+/**
+ * Los segmentos de las capas de la vía de un ramal que regían en `fecha` (REQ-RED-008 y REQ-RED-033), con su versión, que
+ * es lo que pide una corrección, y sin el autor del cambio. Un ramal fuera del alcance responde 404.
+ */
+export async function segmentosDelUsuario(
+  conexion: Conexion,
+  usuario: Usuario,
+  { fecha, ramal, capa }: ConsultaDeSegmentos,
+): Promise<SegmentosDelRamal> {
+  exigirFecha(fecha);
+  alcanceDeLaRed(usuario);
+  await exigirRamal(conexion, usuario, ramal);
+  const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha, ramal, ...(capa === undefined ? {} : { capa }) });
+  return { fecha, ramal, segmentos: segmentos.map(segmentoSinAutor) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Ficha de una ubicación
 
 export type ConsultaDeFichaHttp = {
@@ -417,11 +448,7 @@ export async function importacionesDelUsuario(
   if (filtro.linea !== undefined) exigirLinea(usuario, filtro.linea);
   const limite = limiteDeListado(filtro.limite);
   let desde = sql<boolean>`true`;
-  if (filtro.cursor !== undefined) {
-    const [id] = deCursor(filtro.cursor);
-    if (typeof id !== "string" || !/^\d{1,18}$/.test(id)) throw cursorInvalido();
-    desde = sql<boolean>`i.id < ${id}::bigint`;
-  }
+  if (filtro.cursor !== undefined) desde = sql<boolean>`i.id < ${idDelCursor(filtro.cursor)}::bigint`;
   const { rows } = await sql<Omit<FilaDeImportacion, "informe"> & { filas: Record<string, number> | null }>`
     select i.id::text as id, i.linea, i.listado, i.archivo, i.huella, i.vigente_desde::text as vigente_desde,
            i.registrado_en, i.informe->'filas' as filas

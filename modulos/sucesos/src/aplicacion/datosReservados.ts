@@ -6,7 +6,6 @@
 // Exige el rol `datos_reservados` por nombre (T1-86; 403) además de uno que permita leer, y el motivo (422). Después
 // carga el suceso y llama `exigir(usuario, "leer", { tipo, id, empresa, linea, ramal })` (contrato 7.2.10.2): lo que
 // no ve, 404 con el id pedido. La lectura y su auditoría van en la misma transacción: si no se audita, no se lee.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion } from "@crm/db";
 import { rolPermite, tieneRol, type Usuario } from "@crm/identidad";
 import { prohibido } from "@crm/nucleo";
@@ -15,6 +14,7 @@ import { camposLeidos, validarMotivoDeLectura } from "../dominio/datosReservados
 import { DOCUMENTOS_DEL_EXPEDIENTE, DOCUMENTOS_RESERVADOS, type TipoDeDocumento } from "../dominio/expediente.ts";
 import { actorDe, type DependenciasDelPlan, iso, type Trx } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
+import { auditarAcceso } from "./textosDeLaAuditoria.ts";
 
 type RolDeLaPersona = TablasDeSucesos["sucesos.personas_del_suceso"]["rol"];
 
@@ -182,7 +182,8 @@ async function pedidosDe(trx: Trx, sucesoId: string): Promise<PedidoReservado[]>
 /**
  * Los datos reservados del suceso (REQ-SUC-007 y REQ-SUC-024): testigos, víctimas y lesiones; el informe /03 y la
  * denuncia con todas sus versiones; los pedidos de informe con el agente y lo pedido, y sus descargos. Cada lectura
- * queda en la auditoría con el usuario, el suceso, los campos que salieron y el motivo, nunca con sus valores.
+ * queda en la auditoría con el usuario, el suceso y los campos que salieron, nunca con sus valores, y con el id de la fila
+ * que guarda el motivo.
  */
 export async function leerDatosReservados(
   deps: DependenciasDelPlan,
@@ -201,12 +202,15 @@ export async function leerDatosReservados(
       documentos: await documentosDe(trx, sucesoId),
       pedidosDeInforme: await pedidosDe(trx, sucesoId),
     };
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarAcceso(trx, {
       actor: actorDe(usuario),
       accion: "leer",
       recurso: recursoDeLaLectura(sucesoId),
+      sucesoId,
+      // El motivo es texto libre: va a su tabla y la auditoría lleva el id (T1-473).
+      textos: { motivo: motivoValido },
       // Ley 25.326: los nombres de los campos leídos, nunca sus valores ni una huella suya.
-      despues: { sucesoId, motivo: motivoValido, campos: camposLeidos(datos) },
+      despues: { sucesoId, campos: camposLeidos(datos) },
     });
     return datos;
   });

@@ -2,9 +2,12 @@
 // este archivo: las apps la arman con `crearConsultasDeRed()` en su punto de composición y la inyectan al registrar a
 // cada consumidor. Solo lee, con el ejecutor del consumidor (su `Kysely` o su transacción) y la fecha explícita, y
 // devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
+// `leerActaConfirmada` va aparte del puerto: exige una transacción, porque además toma un candado (T1-453).
+import { sql } from "@crm/db";
 import { ubicacionInvalida } from "@crm/red";
 import { segmentosDeCapaALaFecha } from "./aplicacion/capas.ts";
 import { ubicacionDeLaFicha } from "./aplicacion/ficha.ts";
+import { candadoDelActaDeTdP } from "./aplicacion/inventarioDeInicio.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
 import { pasoANivelPorId, pasosANivelCercanos, pasosANivelCercanosDeVarias } from "./aplicacion/pasosANivel.ts";
@@ -25,6 +28,7 @@ import type {
   ConsultasDeRed,
   FichaDeUbicacion,
   JurisdiccionDeLaUbicacion,
+  LeerActaConfirmadaDeLaRed,
   SegmentoDeCapaDeLaRed,
   SoloLectura,
   UbicacionEnLaRed,
@@ -300,3 +304,34 @@ export function crearAsignacionesDeRed(opciones: OpcionesDeConsultasDeRed = {}):
       ramalesAsignados(conexion, consulta, empresaConcesionaria),
   });
 }
+
+/**
+ * Con qué Acta de TdP se congeló la red de la línea (REQ-RED-022; PBCG 2.1.1.1; contrato 5.4.2): la fecha y la referencia
+ * del acta confirmada, que la base no deja cambiar, o `null` si no hay ninguna. Es una por línea
+ * (`actas_de_tdp_una_confirmada`). Si la lectura falla, falla también para quien llama.
+ *
+ * Toma el candado de la confirmación y lee en otra sentencia: en READ COMMITTED cada sentencia ve lo confirmado hasta que
+ * empieza, así que después de esperar ve lo que dejó la otra transacción. En REPEATABLE READ o SERIALIZABLE la foto es de
+ * antes de la espera y diría `null` con el acta ya confirmada: por eso se rechaza, antes de tomar el candado.
+ */
+export const leerActaConfirmada: LeerActaConfirmadaDeLaRed = async (trx, { linea }) => {
+  if (!trx.isTransaction) {
+    throw new Error(
+      "leerActaConfirmada va dentro de la transacción de quien la usa: pasá su Transaction, no el Kysely",
+    );
+  }
+  const { rows: ajustes } = await sql<{ aislamiento: string }>`
+    select current_setting('transaction_isolation') as aislamiento`.execute(trx);
+  const aislamiento = ajustes[0]?.aislamiento;
+  if (aislamiento !== "read committed") {
+    throw new Error(
+      `leerActaConfirmada necesita READ COMMITTED y la transacción es ${aislamiento?.toUpperCase()}: no vería el acta confirmada mientras esperaba`,
+    );
+  }
+  await candadoDelActaDeTdP(linea).execute(trx);
+  const { rows } = await sql<{ fechaDelActa: string; referenciaDelActa: string }>`
+    select fecha_del_acta::text as "fechaDelActa", referencia_del_acta as "referenciaDelActa"
+      from red_ferroviaria.actas_de_tdp
+     where linea = ${linea} and estado = 'confirmada'`.execute(trx);
+  return rows[0] ?? null;
+};

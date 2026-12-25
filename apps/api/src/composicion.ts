@@ -3,17 +3,22 @@
 // base tipada por módulo, y se los pasa a las fábricas de registro.ts. Un módulo nunca recibe la implementación de
 // otro salvo por el puerto inyectado acá. La red recibe de la concesión la toma de posesión (para la clase meta,
 // técnico 26.2.6) y la empresa concesionaria (responsable por defecto de cada km), la misma que le pasa el worker.
+// También recibe de bienes, que no puede importar porque bienes ya depende de ella, la lectura del acta con que se
+// congeló su inventario inicial: la confirmación del Acta de TdP congela la red solo con la misma (T1-440).
+// Bienes recibe de la red la lectura inversa: si la línea ya confirmó su acta, el inventario inicial se congela solo con
+// esa (T1-454).
 // La exportación completa recibe el almacén de exportaciones de T1-125 (con `existe` de T1-164) como su puerto
 // `AlmacenDeExportaciones` (T1-149): solo firma claves `exportaciones/*`, que el almacén común nunca firma (ADR 0015).
 // La identidad recibe de la red las asignaciones de ramales (ADR 0009 §4, T1-84): `componerAsignacionesDeRed`. El
 // arranque en producción evalúa la configuración del STC de la concesionaria para el modo degradado (ADR 0019):
 // `componerEvaluacionDelStc` (T1-84).
 import { crearAlmacen, crearAlmacenDeExportaciones } from "@crm/archivos";
+import { leerActaDelInventarioInicial } from "@crm/bienes/consultas";
 import { crearDb } from "@crm/db";
 import type { AlmacenDeExportaciones } from "@crm/exportacion/http";
 import type { AsignacionesDeRed, OpcionesAsignacionesDeRed } from "@crm/identidad";
 import { type Reloj, relojDelSistema } from "@crm/nucleo";
-import { crearAsignacionesDeRed, crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
+import { crearAsignacionesDeRed, crearConsultasDeRed, leerActaConfirmada } from "@crm/red-ferroviaria/consultas";
 import { evaluarConfiguracionDeArranque } from "@crm/stc/arranque";
 import type { FastifyPluginAsync } from "fastify";
 import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
@@ -93,13 +98,17 @@ export function componerModulos({ pool, configuracion }: RecursosDeLaComposicion
     db: <Tablas>() => crearDb<Tablas>(pool),
     // No se conecta al crearlo: el bucket lo prepara el despliegue, y la API arranca aunque S3 no responda.
     almacen: crearAlmacen(configuracion.archivos),
-    // El mismo tope que aplica ese almacén: bienes y sucesos acotan con él el cuerpo de sus rutas de carga (T1-136).
+    // El mismo tope que aplica ese almacén: bienes, sucesos y la red acotan con él el cuerpo de sus rutas de carga
+    // (T1-136 y T1-440).
     tamanoMaximoDeArchivo: configuracion.archivos.tamanoMaximo,
     almacenDeExportaciones: adaptarAlmacenDeExportaciones(configuracion),
     concesion: configuracion.concesion,
     reloj: relojDelSistema,
     concesionDeLaRed,
     consultasDeRed: crearConsultasDeRed(concesionDeLaRed),
+    // Contrato 5.4.2: el inventario inicial de bienes y el de la red salen de la misma Acta de TdP.
+    actaDeBienes: leerActaDelInventarioInicial,
+    actaDeLaRed: leerActaConfirmada,
   };
   return modulos.map((modulo) => montarBajoSuPrefijo(modulo, modulo.plugin(puertos)));
 }

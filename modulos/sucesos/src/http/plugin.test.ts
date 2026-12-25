@@ -46,6 +46,7 @@ describe("montaje del módulo", () => {
     const situacion = "sucesos.estado-de-situacion";
     const parte = "sucesos.parte-diario";
     const registro = "sucesos.registro-semestral";
+    const aLaCnrt = "sucesos.documento-a-la-cnrt";
     const comunicacion = "sucesos.comunicacion";
     expect(rutas).toEqual([
       `GET /sucesos ${permiso("leer", suceso)}`,
@@ -55,6 +56,9 @@ describe("montaje del módulo", () => {
       `GET /sucesos/:id ${permiso("leer", suceso)}`,
       `PATCH /sucesos/:id ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/informar ${permiso("escribir", suceso)}`,
+      // T1-442: la vista previa de la revisión es para quien puede corregir.
+      `GET /sucesos/revision-de-ubicaciones ${permiso("escribir", suceso)}`,
+      `POST /sucesos/revision-de-ubicaciones ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/inicio-de-trabajos ${permiso("escribir", suceso)}`,
       `POST /sucesos/:id/normalizacion ${permiso("escribir", normalizacion)}`,
       `GET /sucesos/:id/normalizacion ${permiso("leer", normalizacion)}`,
@@ -73,6 +77,16 @@ describe("montaje del módulo", () => {
       `GET /sucesos/registro-semestral ${permiso("leer", registro)}`,
       `GET /sucesos/registro-semestral/semestres ${permiso("leer", registro)}`,
       `GET /sucesos/:id/registro-semestral ${permiso("leer", registro)}`,
+      // T1-72: el parte y el registro emitidos y su envío a la CNRT.
+      `GET /sucesos/documentos-a-la-cnrt ${permiso("leer", aLaCnrt)}`,
+      `POST /sucesos/documentos-a-la-cnrt ${permiso("escribir", aLaCnrt)}`,
+      `GET /sucesos/documentos-a-la-cnrt/:id ${permiso("leer", aLaCnrt)}`,
+      `GET /sucesos/documentos-a-la-cnrt/:id/pdf ${permiso("leer", aLaCnrt)}`,
+      `GET /sucesos/documentos-a-la-cnrt/:id/verificacion ${permiso("leer", aLaCnrt)}`,
+      `POST /sucesos/documentos-a-la-cnrt/:id/envios ${permiso("escribir", aLaCnrt)}`,
+      `POST /sucesos/envios-a-la-cnrt/:id/validacion ${permiso("escribir", aLaCnrt)}`,
+      `POST /sucesos/envios-a-la-cnrt/:id/anulacion ${permiso("escribir", aLaCnrt)}`,
+      `GET /sucesos/envios-a-la-cnrt/:id/archivo ${permiso("leer", aLaCnrt)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,
       `POST /sucesos/:id/expediente ${permiso("escribir", expediente)}`,

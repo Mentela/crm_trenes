@@ -30,3 +30,4 @@ El concesionario no decide solo qué forma parte de la concesión: cada alta o b
 ## Notas
 
 - **Sensible:** cambia el alcance de la concesión.
+- La situación, los responsables, el eje y las acciones legales no cambian la extensión: van en [T1-422](T1-422-red-ferroviaria-rutas-de-la-situacion-los-responsables-el-eje-y-las-acciones-legales.md).

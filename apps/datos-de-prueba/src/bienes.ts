@@ -29,6 +29,7 @@ type Bien = {
   ramal: string | null;
   km: number | null;
   estado?: string;
+  version: number;
 };
 
 const INVENTARIO = "/bienes/inventario";
@@ -105,7 +106,7 @@ async function cargarInventario(cliente: Cliente, { referencia, tramos }: Contex
   return bienes;
 }
 
-type Relevado = { bienId: string; existencia: string; relevamiento: object | null };
+type Relevado = { bienId: string; existencia: string; relevamiento: { registradoPor: string; version: number } | null };
 const RELEVAMIENTOS = "/bienes/relevamientos";
 
 /** Contrato 6.1.1: Belgrano queda relevada entera; de las otras líneas falta uno de cada tres. */
@@ -140,7 +141,13 @@ async function relevar(cliente: Cliente, { referencia }: Contexto, linea: Linea,
   }
 }
 
-type Observacion = { id: string; bienId: string; texto: string; fotos: unknown[] };
+type Observacion = {
+  id: string;
+  bienId: string;
+  texto: string;
+  fotos: { registradaPor: string }[];
+  registradaPor: string;
+};
 const OBSERVACIONES = "/bienes/observaciones";
 
 /** Contrato 6.1.3: tres observaciones por línea sobre bienes transferidos, cada una con su foto. */
@@ -173,7 +180,13 @@ async function observar(cliente: Cliente, { referencia }: Contexto, linea: Linea
   }
 }
 
-type Ocupacion = { bienId: string; caracter: string; liberadaEl: string | null };
+type Ocupacion = {
+  bienId: string;
+  caracter: string;
+  liberadaEl: string | null;
+  registradaPor: string;
+  version: number;
+};
 const OCUPACIONES = "/bienes/ocupaciones";
 /** Contrato 6.1.2: un carácter por inmueble; la última zona ya se liberó. */
 const CARACTERES: Record<Linea, readonly { caracter: string; liberada?: true }[]> = {
@@ -200,6 +213,135 @@ async function ocupar(cliente: Cliente, { referencia }: Contexto, linea: Linea, 
       ocupante: NOMBRES[i],
     });
   }
+}
+
+/** Quien tiene el rol `datos_reservados`: el informe lleva a los ocupantes (Ley 25.326). */
+const QUIEN_CIERRA = "lector-datos-reservados";
+const INFORMES = "/bienes/informes-conjuntos";
+const INICIALES = "/bienes/inventarios-iniciales";
+const PEDIDOS = "/bienes/pedidos-de-congelamiento";
+/** Quien confirma el pedido de congelar: otro usuario del concesionario, con la línea entera (T1-476). */
+const QUIEN_CONFIRMA = "jefe-via-belgrano";
+type DatosDelActa = { fechaDelActa: string; referenciaDelActa: string };
+type PedidoDeCongelar = DatosDelActa & { id: string; estado: string; pedidoPor: string };
+/** `pedidoPor` es nulo si se congeló en un solo paso, como lo hacía esta carga antes de T1-477. */
+type Inicial = DatosDelActa & { id: string; congeladoPor: string; pedidoPor: string | null; huella: string };
+type InicialCompleto = Inicial & {
+  acta: { cargadaPor: string; constancias: { cargo: string }[] } | null;
+  comunicaciones: unknown[];
+};
+const CARGO_EN_EL_ACTA = texto("cargo inventado");
+
+const loCongeloEstaCarga = ({ congeladoPor, pedidoPor }: Inicial) =>
+  pedidoPor === null
+    ? deEstaCarga(congeladoPor)
+    : deEstaCarga(pedidoPor) && congeladoPor === `usuario:${USUARIOS[QUIEN_CONFIRMA].id}`;
+
+/** Lo que el informe y el inventario inicial se llevarían y no es de esta carga. */
+export async function hayAlgoDeUnaPersona(cliente: Cliente): Promise<boolean> {
+  const deLaLinea = <T>(ruta: string, lista: string) => listar<T>(cliente, `${ruta}?linea=belgrano`, lista);
+  const bienes = await deLaLinea<Bien>(INVENTARIO, "bienes");
+  const relevados = await deLaLinea<Relevado>(RELEVAMIENTOS, "bienes");
+  const observaciones = await deLaLinea<Observacion>(OBSERVACIONES, "observaciones");
+  const ocupaciones = await deLaLinea<Ocupacion>(OCUPACIONES, "ocupaciones");
+  return (
+    bienes.some((b) => claveDelTexto(b.descripcion) === null || b.version > 1) ||
+    relevados.some(
+      (r) => r.relevamiento && (!deEstaCarga(r.relevamiento.registradoPor) || r.relevamiento.version > 1),
+    ) ||
+    observaciones.some(
+      (o) =>
+        claveDelTexto(o.texto) === null ||
+        !deEstaCarga(o.registradaPor) ||
+        o.fotos.some((f) => !deEstaCarga(f.registradaPor)),
+    ) ||
+    ocupaciones.some((o) => !deEstaCarga(o.registradaPor) || o.version > 1)
+  );
+}
+
+/**
+ * Contrato 5.4.2 y 6.1: el informe conjunto de Belgrano cerrado y el inventario inicial congelado con su acta. Lo pide un
+ * usuario y lo confirma otro (T1-476). Ninguno de los dos pasos se deshace: con algo de una persona en el medio, sigue
+ * ella.
+ */
+export async function congelar(cliente: Cliente, { referencia }: Contexto, pendientes: string[]): Promise<void> {
+  // Después del relevamiento y antes de los reclamos: rige la línea de base de los 2 años (contrato 9.6.7).
+  const delActa: DatosDelActa = { fechaDelActa: diaDeHace(referencia, 25), referenciaDelActa: texto("acta inventada") };
+  // Una persona puede pedir y confirmar con los mismos usuarios que la carga: si el acta no es la inventada, es de ella.
+  const conElActaDeLaCarga = (otra: DatosDelActa) =>
+    otra.fechaDelActa === delActa.fechaDelActa && otra.referenciaDelActa === delActa.referenciaDelActa;
+
+  const [informe] = await listar<{ cerradoPor: string }>(cliente, `${INFORMES}?linea=belgrano`, "informes");
+  if (informe && informe.cerradoPor !== `usuario:${USUARIOS[QUIEN_CIERRA].id}`) {
+    pendientes.push("Bienes, inventario inicial: el informe conjunto de Belgrano lo cerró una persona");
+    return;
+  }
+  let [inventario] = await listar<Inicial>(cliente, `${INICIALES}?linea=belgrano`, "inventarios");
+  if (!inventario) {
+    const pedidos = await listar<PedidoDeCongelar>(cliente, `${PEDIDOS}?linea=belgrano`, "pedidos");
+    // El que dejó una carga cortada entre el pedido y la confirmación.
+    const propio = pedidos.find((p) => p.estado === "abierto" && deEstaCarga(p.pedidoPor) && conElActaDeLaCarga(p));
+    const dejar = (motivo: string) => {
+      const abierto = propio ? "; el pedido de la carga quedó abierto: hay que rechazarlo o retirarlo" : "";
+      pendientes.push(`Bienes, ${motivo}${abierto}`);
+    };
+    // También con el informe ya cerrado: una persona lo puede haber cerrado con el mismo usuario, el único que puede.
+    if (await hayAlgoDeUnaPersona(cliente)) {
+      const paso = informe ? "inventario inicial" : "cierre del informe conjunto";
+      return dejar(`${paso}: Belgrano tiene bienes o relevamientos de una persona`);
+    }
+    // Contrato 5.4.2: bienes se congela solo con el acta de la red. Esta carga nunca la registra: si la hay, es de una
+    // persona. Con la inventada, pedirlo daría 409 si ya se confirmó, y si está pendiente no se podría confirmar nunca.
+    const actas = await listar<{ estado: string }>(cliente, "/red/actas-de-tdp?linea=belgrano", "actas");
+    const vigente = actas.find((a) => a.estado === "confirmada") ?? actas.find((a) => a.estado !== "descartada");
+    if (vigente) {
+      const pasos = informe ? "inventario inicial" : "cierre del informe conjunto e inventario inicial";
+      const como =
+        vigente.estado === "confirmada" ? "confirmada por una persona" : "registrada por una persona, sin confirmar";
+      return dejar(`${pasos}: la red de Belgrano ya tiene su acta ${como}`);
+    }
+    // Esta carga nunca rechaza ni retira: un pedido que no es el suyo abierto lo hizo o lo respondió una persona.
+    if (pedidos.some((p) => p !== propio)) {
+      return dejar("inventario inicial: el pedido de congelar Belgrano lo hizo o lo respondió una persona");
+    }
+    if (!informe) {
+      await cliente.hacer(QUIEN_CIERRA, INFORMES, { linea: "belgrano", motivo: texto("cierre inventado del informe") });
+    }
+    const { id } =
+      propio ?? (await cliente.hacer<{ id: string }>("concesionario", PEDIDOS, { linea: "belgrano", ...delActa }));
+    const url = `${PEDIDOS}/${id}/confirmacion`;
+    const { inventarioId } = await cliente.hacer<{ inventarioId: string }>(QUIEN_CONFIRMA, url, {});
+    inventario = await cliente.leer<Inicial>("concesionario", `${INICIALES}/${inventarioId}`);
+  }
+
+  const url = `${INICIALES}/${inventario.id}`;
+  const { acta, comunicaciones } = await cliente.leer<InicialCompleto>("concesionario", url);
+  if (comunicaciones.length) return;
+  // El acta firmada se reconoce también por el cargo inventado: la puede haber cargado una persona con el mismo usuario.
+  const actaDeUnaPersona =
+    acta && !(deEstaCarga(acta.cargadaPor) && acta.constancias.every((c) => c.cargo === CARGO_EN_EL_ACTA));
+  if (!conElActaDeLaCarga(inventario) || !loCongeloEstaCarga(inventario) || actaDeUnaPersona) {
+    pendientes.push("Bienes, acta del inventario inicial: el inventario o su acta los cargó una persona");
+    return;
+  }
+  if (!acta) {
+    await cliente.hacer("concesionario", `${url}/acta`, {
+      // ADR 0017: el acta lleva impresa la huella de lo congelado.
+      archivo: pdf(`Acta del inventario inicial, huella ${inventario.huella}`),
+      constancias: ["concesionario", "concedente", "bcyl"].map((parte, i) => ({
+        parte,
+        representante: NOMBRES[i],
+        cargo: CARGO_EN_EL_ACTA,
+        fecha: delActa.fechaDelActa,
+      })),
+    });
+  }
+  await cliente.hacer("concesionario", `${url}/comunicaciones`, {
+    medio: "nota_con_cargo",
+    destinatarios: ["cnrt", "concedente", "bcyl"],
+    fechaDeEnvio: diaDeHace(referencia, 0),
+    constanciaDeEnvio: pdf("Constancia de envío del inventario inicial"),
+  });
 }
 
 type Reclamo = {
@@ -290,17 +432,17 @@ export async function cargarBienes(cliente: Cliente, contexto: Contexto): Promis
     await relevar(cliente, contexto, linea, bienes);
     await observar(cliente, contexto, linea, bienes);
     await ocupar(cliente, contexto, linea, bienes);
-    if (linea === "belgrano") await reclamar(cliente, contexto, bienes, pendientes);
+    if (linea !== "belgrano") continue;
+    await congelar(cliente, contexto, pendientes);
+    await reclamar(cliente, contexto, bienes, pendientes);
   }
-  pendientes.push(
-    "Bienes, cierre del informe conjunto, inventario inicial y su acta: los cierra el rol datos_reservados, que " +
-      "ningún usuario del realm tiene",
-  );
 
   const bienes = await listar<Bien>(cliente, INVENTARIO, "bienes");
   const relevados = await listar<Relevado>(cliente, RELEVAMIENTOS, "bienes");
   const observaciones = await listar<Observacion>(cliente, OBSERVACIONES, "observaciones");
   const ocupaciones = await listar<Ocupacion>(cliente, OCUPACIONES, "ocupaciones");
+  const informes = await listar<object>(cliente, INFORMES, "informes");
+  const iniciales = await listar<object>(cliente, INICIALES, "inventarios");
   const reclamos = await listar<Reclamo>(cliente, RECLAMOS, "reclamos");
   return {
     cuenta: {
@@ -308,6 +450,8 @@ export async function cargarBienes(cliente: Cliente, contexto: Contexto): Promis
       ...contar(relevados, (r) => `existencia ${r.existencia}`),
       ...contar(observaciones, (o) => (o.fotos.length ? "observación con foto" : "observación sin foto")),
       ...contar(ocupaciones, (o) => (o.liberadaEl ? "ocupación liberada" : "ocupación en curso")),
+      ...contar(informes, () => "informe conjunto cerrado"),
+      ...contar(iniciales, () => "inventario inicial congelado"),
       ...contar(reclamos, (r) => `reclamo ${r.evaluacion.constatacion.apoyo}`),
     },
     pendientes,

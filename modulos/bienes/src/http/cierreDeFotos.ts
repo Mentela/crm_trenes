@@ -1,6 +1,6 @@
 // Rutas del cierre manual de las fotos perdidas de las observaciones (T1-398; REQ-BIE-005; contrato 6.3.5) y sus esquemas
 // para la validación y el OpenAPI. `config.permiso` mira que el rol pueda leer o escribir; que sea el concesionario, el
-// alcance y que responda otra persona los exige el caso de uso.
+// alcance, que responda otra persona y que retire quien pidió los exige el caso de uso.
 import { usuarioDe } from "@crm/identidad";
 import type { FastifyInstance } from "fastify";
 import {
@@ -13,6 +13,7 @@ import {
   listarFotosSinConciliar,
   pedirCierreDeFotos,
   rechazarCierreDeFotos,
+  retirarCierreDeFotos,
 } from "../aplicacion/index.ts";
 import {
   type EntradaDePedidoDeCierre,
@@ -60,6 +61,12 @@ const rechazo = {
   properties: { motivo: motivo("Obligatorio: por qué no se cierran") },
 } as const;
 
+const retiro = {
+  type: "object",
+  additionalProperties: false,
+  properties: { motivo: motivo("Obligatorio: por qué se retira") },
+} as const;
+
 const cierre = {
   type: "object",
   required: [
@@ -74,6 +81,8 @@ const cierre = {
     "respondidoPor",
     "respondidoEn",
     "motivoDelRechazo",
+    "retiradoEn",
+    "motivoDelRetiro",
   ],
   additionalProperties: false,
   properties: {
@@ -107,6 +116,8 @@ const cierre = {
     respondidoPor: { type: ["string", "null"], description: "Quién lo confirmó o lo rechazó: otra persona" },
     respondidoEn: { type: ["string", "null"], format: "date-time" },
     motivoDelRechazo: { type: ["string", "null"] },
+    retiradoEn: { type: ["string", "null"], format: "date-time", description: "Cuándo lo retiró quien lo pidió" },
+    motivoDelRetiro: { type: ["string", "null"] },
   },
 } as const;
 
@@ -213,7 +224,9 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
       config: { permiso: leer },
       schema: {
         summary: "Pedidos de cierre de fotos perdidas que el usuario puede ver (REQ-BIE-005)",
-        description: "Solo el concesionario, los de su empresa con todas sus fotos en su alcance. Paginados por id.",
+        description:
+          "Solo el concesionario, los de su empresa con todas sus fotos en su alcance. Con `porResponder`, solo los " +
+          "que puede confirmar o rechazar: abiertos y pedidos por otra persona. Paginados por id.",
         tags: TAGS,
         querystring: {
           type: "object",
@@ -221,6 +234,10 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           properties: {
             estado: { type: "string", enum: [...ESTADOS_DE_PEDIDO_DE_CIERRE] },
             linea: codigo,
+            porResponder: {
+              type: "boolean",
+              description: "Con `true`, solo los abiertos que pidió otra persona",
+            },
             ...paginado,
           },
         },
@@ -297,8 +314,9 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           403: problema("El rol no es concesionario, o es quien pidió el cierre (`separacion-de-funciones`)"),
           404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
           409: problema(
-            "No se puede confirmar: ya se respondió (`cierre-ya-respondido`), el almacén responde por una foto otra cosa " +
-              "que al pedir (`foto-con-otro-hallazgo`, que nombra cuáles: se rechaza y se pide de nuevo), " +
+            "No se puede confirmar: ya se respondió (`cierre-ya-respondido`) o se retiró (`cierre-retirado`), el almacén " +
+              "responde por una foto otra cosa que al pedir (`foto-con-otro-hallazgo`, que nombra cuáles: se rechaza y se " +
+              "pide de nuevo), " +
               noCerrables,
           ),
           422: problema("Una foto está en el almacén (`foto-en-el-almacen`): sigue pendiente para la conciliación"),
@@ -324,11 +342,40 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           ...errores,
           403: problema("El rol no es concesionario, o es quien pidió el cierre (`separacion-de-funciones`)"),
           404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
-          409: problema("El pedido ya se respondió (`cierre-ya-respondido`) o lo tiene tomado otra operación"),
+          409: problema(
+            "El pedido ya se respondió (`cierre-ya-respondido`), se retiró (`cierre-retirado`) o lo tiene tomado otra " +
+              "operación (`foto-ocupada`)",
+          ),
           422: problema("Falta el motivo del rechazo (`cierre-incompleto`)"),
         },
       },
     },
     (request) => rechazarCierreDeFotos(dependencias, usuarioDe(request), request.params.id, request.body),
+  );
+
+  app.post<{ Params: { id: string }; Body: { motivo?: string | null } }>(
+    `${CIERRES}/:id/retiro`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Retira el pedido de cierre quien lo pidió, mientras esté abierto y con su motivo (REQ-BIE-005)",
+        description: "Ninguna foto cambia: quedan pendientes y se pueden volver a pedir.",
+        tags: TAGS,
+        params: parametroId,
+        body: retiro,
+        response: {
+          200: cierre,
+          ...errores,
+          403: problema("El rol no es concesionario, o el pedido es de otra persona (`no-es-quien-pidio`)"),
+          404: problema("El pedido no existe, es de otra empresa o está fuera del alcance"),
+          409: problema(
+            "El pedido ya se respondió (`cierre-ya-respondido`), ya se retiró (`cierre-retirado`) o lo tiene tomado otra " +
+              "operación (`foto-ocupada`)",
+          ),
+          422: problema("Falta el motivo del retiro (`cierre-incompleto`)"),
+        },
+      },
+    },
+    (request) => retirarCierreDeFotos(dependencias, usuarioDe(request), request.params.id, request.body),
   );
 }

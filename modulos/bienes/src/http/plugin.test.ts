@@ -60,6 +60,7 @@ describe("montaje del módulo", () => {
       `GET /bienes/cierres-de-fotos/:id ${permisoDe("leer", "bienes.observacion")}`,
       `POST /bienes/cierres-de-fotos/:id/confirmacion ${permisoDe("escribir", "bienes.observacion")}`,
       `POST /bienes/cierres-de-fotos/:id/rechazo ${permisoDe("escribir", "bienes.observacion")}`,
+      `POST /bienes/cierres-de-fotos/:id/retiro ${permisoDe("escribir", "bienes.observacion")}`,
       `GET /bienes/informes-conjuntos ${permisoDe("leer", "bienes.informe-conjunto")}`,
       `POST /bienes/informes-conjuntos ${JSON.stringify({ rol: "datos_reservados", accion: "escribir", recurso: "bienes.informe-conjunto" })}`,
       `GET /bienes/informes-conjuntos/:id ${permisoDe("leer", "bienes.informe-conjunto")}`,
@@ -67,12 +68,18 @@ describe("montaje del módulo", () => {
       // T1-77: inventario inicial firmado en el Acta de TdP (REQ-BIE-006) y línea de base de los dos primeros años
       // con los reclamos de la AC (REQ-BIE-007).
       `GET /bienes/inventarios-iniciales ${permisoDe("leer", "bienes.inventario-inicial")}`,
-      `POST /bienes/inventarios-iniciales ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `GET /bienes/inventarios-iniciales/:id ${permisoDe("leer", "bienes.inventario-inicial")}`,
       `POST /bienes/inventarios-iniciales/:id/verificacion ${permisoDe("leer", "bienes.inventario-inicial")}`,
       // T1-167 (ADR 0017): el acta firmada fuera del sistema y la comunicación fehaciente de su huella.
       `POST /bienes/inventarios-iniciales/:id/acta ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `POST /bienes/inventarios-iniciales/:id/comunicaciones ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      // T1-476: lo pide congelar una persona y lo confirma otra. Es la única forma: no hay ruta de un solo paso (T1-478).
+      `GET /bienes/pedidos-de-congelamiento ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `GET /bienes/pedidos-de-congelamiento/:id ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento/:id/confirmacion ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento/:id/rechazo ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento/:id/retiro ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `GET /bienes/inventario/:id/linea-de-base ${permiso("leer")}`,
       `GET /bienes/reclamos ${permisoDe("leer", "bienes.reclamo")}`,
       `POST /bienes/reclamos ${permisoDe("escribir", "bienes.reclamo")}`,

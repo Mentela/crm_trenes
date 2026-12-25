@@ -19,6 +19,7 @@ import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
 import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegistro.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
+import type { CausaDeAnulacion, TextoReservado } from "../dominio/remisionALaCnrt.ts";
 import type { DecisionSobreElEnvio } from "../dominio/validacionDeEnvio.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
@@ -648,7 +649,8 @@ export type TablasDeSucesos = {
   };
   /**
    * Que el parte de un día o el registro de un semestre se remitió a la CNRT (0015, T1-36; REQ-SUC-014 y REQ-SUC-018).
-   * Lo escribe el envío con constancia (T1-72); la alerta del día sin parte y el reloj de remisión lo leen. Inalterable.
+   * Lo escribe el envío con constancia (T1-72); la alerta del día sin parte y el reloj de remisión lo leen. Desde 0031
+   * apunta al documento emitido, con su huella. Inalterable.
    */
   "sucesos.envios_a_la_cnrt": Conservacion & {
     id: string;
@@ -658,10 +660,74 @@ export type TablasDeSucesos = {
     /** `AAAA-MM-DD` del parte o el número del semestre, como texto. */
     periodo: string;
     enviado_en: Instante;
+    documento_id: string;
+    huella: string;
+    canal: string;
+    /** Reservados en las exportaciones (Ley 25.326): pueden nombrar a una persona. */
+    destinatario: string;
+    constancia: string;
+    /** El archivo que prueba el envío: los cuatro o ninguno. */
+    archivo_clave: Opcional<string>;
+    archivo_version: Opcional<string>;
+    archivo_huella: Opcional<string>;
+    archivo_tipo: Opcional<string>;
     registrado_por: string;
     registrado_en: Automatico;
   };
-  /** El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015). Inalterable. */
+  /**
+   * Cada parte diario o registro semestral emitido (0031, T1-72; REQ-SUC-014, REQ-SUC-015 y REQ-SUC-018). El `id` es el del
+   * informe: `informes.emitidos` guarda los datos con los que se generó y dónde está el PDF. Inalterable.
+   */
+  "sucesos.documentos_a_la_cnrt": Conservacion & {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    tipo: DocumentoRemitido;
+    periodo: string;
+    plantilla: string;
+    version_plantilla: number;
+    corte: Instante;
+    huella: string;
+    /** Los ids de los sucesos que lleva. */
+    sucesos: Json<string[]>;
+    textos_reservados: Json<TextoReservado[]>;
+    emitido_por: string;
+    emitido_en: Instante;
+  };
+  /** La decisión sobre un envío cargado tarde con una hora declarada en plazo (0031, T1-72). Una por envío; inalterable. */
+  "sucesos.validaciones_de_envio_a_la_cnrt": Conservacion & {
+    id: string;
+    envio_id: string;
+    empresa_id: string;
+    linea: string;
+    decision: DecisionSobreElEnvio;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    fundamento: string;
+    cargo_ocupado: string;
+    decidida_por: string;
+    decidida_en: Instante;
+    /** El rechazo del período que tuvo a la vista quien decidió después (0034, T1-474). Una sola decisión por rechazo. */
+    rechazo_anterior_id: Opcional<string>;
+  };
+  /** Que un envío no valía (0032, T1-452; REQ-SUC-014 y REQ-SUC-018). Una por envío, que queda; inalterable. */
+  "sucesos.anulaciones_de_envio_a_la_cnrt": Conservacion & {
+    id: string;
+    envio_id: string;
+    /** La decisión que tenía el envío al anularlo, si la había. */
+    validacion_id: Opcional<string>;
+    empresa_id: string;
+    linea: string;
+    /** La ve la CNRT (0034, T1-474). La base la exige al agregar; null, «sin dato», solo en las anteriores. */
+    causa: ColumnType<CausaDeAnulacion | null, CausaDeAnulacion, never>;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    motivo: string;
+    anulado_por: string;
+    anulado_en: Instante;
+  };
+  /**
+   * El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015) y por anulación que dejó al
+   * período sin envío (0032). Inalterable.
+   */
   "sucesos.alertas_de_remision": Conservacion & {
     id: string;
     empresa_id: string;
@@ -669,6 +735,7 @@ export type TablasDeSucesos = {
     tipo: DocumentoRemitido;
     periodo: string;
     estado: EstadoDeRemision;
+    anulacion_id: Opcional<string>;
     vence: Instante;
     avisado_en: Instante;
   };
@@ -723,5 +790,38 @@ export type TablasDeSucesos = {
     cargo_ocupado: string;
     decidida_por: string;
     decidida_en: Instante;
+  };
+  /**
+   * Los textos que la auditoría referencia por su id sin copiarlos: el valor anterior de uno que se editó, el motivo de un
+   * acceso (0033, T1-473; Ley 25.326) y el de una corrección (0035, T1-442). Del suceso, o de una empresa y una línea. Inalterable.
+   */
+  "sucesos.textos_de_la_auditoria": Conservacion & {
+    id: string;
+    tipo: "valor_anterior" | "acceso" | "motivo_de_correccion";
+    /** El recurso del registro de auditoría que nombra la fila. */
+    recurso: string;
+    /** Dónde estaba el texto en ese registro: su ruta en `antes`, o el campo del pedido. */
+    campo: string;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    texto: string;
+    suceso_id: Opcional<string>;
+    empresa_id: Opcional<string>;
+    linea: Opcional<string>;
+    ramal: Opcional<string>;
+    registrado_por: string;
+    registrado_en: Generated<Date>;
+  };
+  /**
+   * Qué cambió cada corrección de la ubicación de un suceso (0035, T1-442): sale en el expediente también sin los reservados.
+   * El motivo está en `textos_de_la_auditoria` y quién corrigió, en la auditoría. Inalterable; la aplicación solo agrega.
+   */
+  "sucesos.correcciones_de_ubicacion": DelSuceso & {
+    /** La versión con la que quedó el suceso. */
+    version: number;
+    fuera_de_la_concesion_anterior: boolean;
+    fuera_de_la_concesion_nueva: boolean;
+    tramo_anterior: Opcional<string>;
+    tramo_nuevo: Opcional<string>;
+    corregido_en: Generated<Date>;
   };
 };

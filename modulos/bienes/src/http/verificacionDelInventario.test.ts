@@ -21,7 +21,13 @@ import {
   TOPE_DE_VERIFICACION_DEL_INVENTARIO,
 } from "../aplicacion/topeDeVerificacion.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -113,7 +119,7 @@ async function congelar(linea: string, ramal: string): Promise<{ id: string; hue
     { linea, motivo: `Cierre del informe inicial de ${linea} (contrato 6.1)` },
     USUARIOS.reservado,
   );
-  return crear(INVENTARIOS_INICIALES, {
+  return congelarPorHttp(entorno, {
     linea,
     fechaDelActa: "2027-03-10",
     referenciaDelActa: `Acta de TdP ${linea} N.º 1`,
@@ -436,8 +442,8 @@ async function congelarDeOtraEmpresa(linea: string, ramal: string): Promise<{ id
     { ...otra, roles: ["concesionario", "datos_reservados"] },
     { linea, motivo: `Cierre del informe inicial de ${linea} de otra concesionaria (contrato 6.1)` },
   );
-  return crear(
-    INVENTARIOS_INICIALES,
+  return congelarPorHttp(
+    entorno,
     { linea, fechaDelActa: "2027-03-10", referenciaDelActa: `Acta de TdP ${linea} de otra N.º 1` },
     otra,
   );

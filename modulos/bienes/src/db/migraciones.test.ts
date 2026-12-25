@@ -5,6 +5,7 @@ import path from "node:path";
 import { descubrirFuentes } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { esLaMismaPersona } from "../dominio/pedidoDeCongelamiento.ts";
 import { fuenteDeMigracionesBienes } from "./migraciones.ts";
 
 let base: BaseDePrueba;
@@ -200,6 +201,9 @@ describe("esquema bienes", () => {
       // T1-398: un pedido de cierre de fotos es de una línea.
       { table_name: "pedidos_de_cierre_de_fotos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "pedidos_de_cierre_de_fotos", column_name: "linea", is_nullable: "NO" },
+      // T1-476: el pedido de congelar el inventario inicial es de la línea entera.
+      { table_name: "pedidos_de_congelamiento", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "pedidos_de_congelamiento", column_name: "linea", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "linea", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "ramal", is_nullable: "YES" },
@@ -540,15 +544,52 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
   const huella = (letra: string) => letra.repeat(64);
   const constancias = JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }]);
 
-  const inventario = (n: number, informe = inc(70), linea = "urquiza") =>
-    base.pool.query(
-      `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-         referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
-         auditoria_secuencia, auditoria_huella)
-       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, 1, 0, 'usuario:u', now(),
-         1, $5)`,
-      [bii(n), linea, informe, huella("a"), huella("c")],
-    );
+  const pci = (n: number) => `pci_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+  /**
+   * Un inventario congelado por dos personas (T1-478): el pedido, el inventario y la confirmación, en una transacción.
+   * `sinTriggers`: solo las restricciones de las tablas, sin las reglas de los triggers.
+   */
+  async function inventario(
+    n: number,
+    {
+      informe = inc(70),
+      linea = "urquiza",
+      huellaDelRegistro = huella("c") as string | null,
+      sinTriggers = false,
+    } = {},
+  ) {
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("begin");
+      if (sinTriggers) await cliente.query("set local session_replication_role = replica");
+      await cliente.query(
+        `insert into bienes.pedidos_de_congelamiento (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, huella, pedido_por, pedido_en)
+         values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', $4, 'usuario:ana', now())`,
+        [pci(n), linea, informe, huella("a")],
+      );
+      await cliente.query(
+        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
+           auditoria_secuencia, auditoria_huella, pedido_id, pedido_por)
+         values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, 1, 0, 'usuario:u', now(),
+           1, $5, $6, 'usuario:ana')`,
+        [bii(n), linea, informe, huella("a"), huellaDelRegistro, pci(n)],
+      );
+      await cliente.query(
+        `update bienes.pedidos_de_congelamiento set estado = 'confirmado', respondido_por = 'usuario:u',
+           respondido_en = now(), inventario_id = $2 where id = $1`,
+        [pci(n), bii(n)],
+      );
+      await cliente.query("commit");
+    } catch (error) {
+      await cliente.query("rollback");
+      throw error;
+    } finally {
+      cliente.release();
+    }
+  }
 
   const actaFirmada = (n: number, inventarioN = 1, constanciasDelActa = constancias, pool = base.pool) =>
     pool.query(
@@ -608,18 +649,21 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
   });
 
   it("REQ-BIE-006: un inventario inicial por empresa y línea, con el registro completo de su congelamiento, y que no cambia ni se borra", async () => {
-    await expect(
-      base.pool.query(
-        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
-           auditoria_secuencia)
-         values ($1, 'concesionaria', 'urquiza', $2, '2027-05-31', 'Acta 1', '{"bienes":[]}', $3, 1, 0, 'usuario:u',
-           now(), 1)`,
-        [bii(2), inc(70), huella("a")],
-      ),
-    ).rejects.toMatchObject({ code: "23514" });
+    await expect(inventario(2, { huellaDelRegistro: null })).rejects.toMatchObject({
+      code: "23514",
+      constraint: "registro_del_congelamiento_completo",
+    });
     await inventario(1);
-    await expect(inventario(3, inc(71), "urquiza")).rejects.toMatchObject({ code: "23505" });
+    // El segundo no llega ni a pedirse; y si se saltearan los triggers, la unicidad de la tabla lo rechaza igual.
+    const segundo = { informe: inc(71), linea: "urquiza" };
+    await expect(inventario(3, segundo)).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("una línea sin inventario congelado"),
+    });
+    await expect(inventario(3, { ...segundo, sinTriggers: true })).rejects.toMatchObject({
+      code: "23505",
+      constraint: "un_inventario_inicial_por_linea",
+    });
     await expect(
       base.pool.query("update bienes.inventarios_iniciales set huella = $1", ["b".repeat(64)]),
     ).rejects.toMatchObject({ code: "42501" });
@@ -971,6 +1015,44 @@ describe("el cierre manual de fotos perdidas (T1-398)", () => {
     await expect(item(5, 983, "otra")).rejects.toMatchObject({ code: "23503" });
   });
 
+  it("REQ-BIE-005: un pedido abierto lo retira solo quien pidió, con motivo y una vez, y su foto queda libre (T1-417)", async () => {
+    await foto(984);
+    await pedido(6);
+    await item(6, 984);
+    const retirar = (por: string | null, motivo: string | null, en: string | null = "now") =>
+      base.poolApp.query(
+        `update ${PEDIDOS} set estado = 'retirado', retirado_por = $2, retirado_en = $4::timestamptz,
+           motivo_del_retiro = $3
+          where id = $1`,
+        [cdf(6), por, motivo, en],
+      );
+    await expect(retirar("usuario:beto", "Era de otro")).rejects.toMatchObject({ constraint: "retira_quien_pidio" });
+    await expect(retirar(null, "x")).rejects.toMatchObject({ constraint: "retiro_completo" });
+    await expect(retirar("usuario:ana", null)).rejects.toMatchObject({ constraint: "retiro_completo" });
+    await expect(retirar("usuario:ana", "x", null)).rejects.toMatchObject({ constraint: "retiro_completo" });
+    for (const motivo of ["", "  ", "\n\t", "x".repeat(1001)]) {
+      await expect(retirar("usuario:ana", motivo)).rejects.toMatchObject({ code: "23514" });
+    }
+    // Un pedido retirado no lleva una respuesta, ni uno respondido un retiro.
+    await expect(responder(6, "retirado", "usuario:beto")).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      base.poolApp.query(
+        `update ${PEDIDOS} set estado = 'rechazado', respondido_por = 'usuario:beto', respondido_en = now(),
+           motivo_del_rechazo = 'No', retirado_por = 'usuario:ana', retirado_en = now(), motivo_del_retiro = 'x'
+          where id = $1`,
+        [cdf(6)],
+      ),
+    ).rejects.toMatchObject({ constraint: "retiro_completo" });
+
+    await retirar("usuario:ana", "Apareció la copia");
+    const { rows } = await base.pool.query("select estado from bienes.fotos_de_observacion where id = $1", [fob(984)]);
+    expect(rows).toEqual([{ estado: "pendiente" }]);
+    await expect(retirar("usuario:ana", "Otra vez")).rejects.toMatchObject({ code: "42501" });
+    await expect(responder(6, "rechazado", "usuario:beto", "No")).rejects.toMatchObject({ code: "42501" });
+    await pedido(7);
+    await item(7, 984);
+  });
+
   it("REQ-BIE-005: el pedido y sus fotos no se borran, y las fotos del pedido no cambian", async () => {
     for (const tabla of [PEDIDOS, ITEMS]) {
       await expect(base.pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
@@ -980,5 +1062,405 @@ describe("el cierre manual de fotos perdidas (T1-398)", () => {
     await expect(base.pool.query(`update ${ITEMS} set hallazgo = 'sin-retencion-compliance'`)).rejects.toMatchObject({
       code: "42501",
     });
+  });
+});
+
+describe("el congelamiento con dos personas (T1-476)", () => {
+  const n36 = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const [pci, bii, inc] = [
+    (n: number) => `pci_${n36(n)}`,
+    (n: number) => `bii_${n36(n)}`,
+    (n: number) => `inc_${n36(n)}`,
+  ];
+  const PEDIDOS = "bienes.pedidos_de_congelamiento";
+  const [A, B] = ["a".repeat(64), "b".repeat(64)];
+
+  /** Una línea con su informe cerrado; el mismo número para la línea, el informe, el pedido y el inventario. */
+  const informe = (n: number, en = base) =>
+    en.pool.query(
+      `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
+         cerrado_en)
+       values ($1, 'concesionaria', $2, '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+      [inc(n), `linea-${n}`],
+    );
+  const pedido = (n: number, linea = n, en = base) =>
+    en.poolApp.query(
+      `insert into ${PEDIDOS} (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta, referencia_del_acta, huella,
+         pedido_por, pedido_en)
+       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', $4, 'usuario:ana', now())`,
+      [pci(n), `linea-${linea}`, inc(linea), A],
+    );
+  type Congelado = {
+    empresa?: string;
+    linea?: string;
+    informe?: string;
+    fecha?: string;
+    referencia?: string;
+    huella?: string;
+    por?: string;
+    pedido?: string | null;
+    pedidoPor?: string | null;
+  };
+  const CONGELAR = `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+      referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en, pedido_id, pedido_por)
+    values ($1, $9, $2, $3, $4, $10, '{"bienes":[]}', $5, 1, 0, $6, now(), $7, $8)`;
+  const valores = (n: number, c: Congelado = {}) => [
+    bii(n),
+    c.linea ?? `linea-${n}`,
+    c.informe ?? inc(n),
+    c.fecha ?? "2027-05-31",
+    c.huella ?? A,
+    c.por ?? "usuario:beto",
+    c.pedido === undefined ? pci(n) : c.pedido,
+    c.pedidoPor === undefined ? "usuario:ana" : c.pedidoPor,
+    c.empresa ?? "concesionaria",
+    c.referencia ?? "Acta 1",
+  ];
+  const mensaje = (texto: string) => ({ message: expect.stringContaining(texto) });
+  const responder = (
+    n: number,
+    estado: string,
+    por: string | null,
+    extra: { motivo?: string; inventario?: string } = {},
+  ) =>
+    [
+      `update ${PEDIDOS} set estado = $2, respondido_por = $3, respondido_en = case when $3::text is null then null else now() end,
+         motivo = $4, inventario_id = $5 where id = $1`,
+      [pci(n), estado, por, extra.motivo ?? null, extra.inventario ?? null],
+    ] as const;
+  /** Con crm_app, todo en una transacción. */
+  async function juntasEn(en: BaseDePrueba, ...sentencias: (readonly [string, readonly unknown[]])[]) {
+    const cliente = await en.poolApp.connect();
+    try {
+      await cliente.query("begin");
+      for (const [texto, parametros] of sentencias) await cliente.query(texto, [...parametros]);
+      await cliente.query("commit");
+    } catch (error) {
+      await cliente.query("rollback");
+      throw error;
+    } finally {
+      cliente.release();
+    }
+  }
+  const juntas = (...sentencias: (readonly [string, readonly unknown[]])[]) => juntasEn(base, ...sentencias);
+
+  beforeAll(async () => {
+    for (const n of [901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911]) await informe(n);
+  });
+
+  it("REQ-BIE-006: la base no deja que confirme, rechace ni congele quien pidió, ni con su id escrito distinto, ni que cambie quién pidió", async () => {
+    await pedido(901);
+    for (const por of ["usuario:ana", "usuario:Ana", " usuario: ana "]) {
+      await expect(juntas([CONGELAR, valores(901, { por })])).rejects.toMatchObject({
+        constraint: "congela_otra_persona",
+      });
+      await expect(juntas(responder(901, "rechazado", por, { motivo: "No" }))).rejects.toMatchObject({
+        constraint: "responde_otra_persona",
+      });
+      await expect(
+        juntas([CONGELAR, valores(901)], responder(901, "confirmado", por, { inventario: bii(901) })),
+      ).rejects.toMatchObject({ code: "23514", ...mensaje("el inventario que congeló quien lo confirma") });
+    }
+    await expect(juntas(responder(901, "retirado", "usuario:beto", { motivo: "No" }))).rejects.toMatchObject({
+      constraint: "retira_quien_pidio",
+    });
+    await expect(
+      base.poolApp.query(`update ${PEDIDOS} set pedido_por = 'usuario:otra' where id = $1`, [pci(901)]),
+    ).rejects.toMatchObject({ code: "42501", ...mensaje("lo pedido no cambia") });
+    // Nombrar a otra persona como quien pidió tampoco sirve: no es la del pedido.
+    await expect(
+      juntas([CONGELAR, valores(901, { pedidoPor: "usuario:carla", por: "usuario:ana" })]),
+    ).rejects.toMatchObject({ message: expect.stringContaining("con su huella") });
+  });
+
+  it("REQ-BIE-006: se congela exactamente lo pedido, y el pedido se confirma solo con ese inventario, una vez", async () => {
+    await pedido(902);
+    await expect(juntas([CONGELAR, valores(902, { huella: B })])).rejects.toMatchObject({
+      message: expect.stringContaining("con su huella"),
+    });
+    await expect(juntas([CONGELAR, valores(902, { fecha: "2027-05-30" })])).rejects.toMatchObject({
+      message: expect.stringContaining("con su huella"),
+    });
+    await expect(juntas(responder(902, "confirmado", "usuario:beto", { inventario: bii(902) }))).rejects.toMatchObject({
+      code: "23514",
+      ...mensaje("el inventario que congeló quien lo confirma"),
+    });
+    await expect(juntas(responder(902, "confirmado", "usuario:beto"))).rejects.toMatchObject({
+      code: "23514",
+      ...mensaje("el inventario que congeló quien lo confirma"),
+    });
+    // Congelar y no terminar el pedido no llega al final de la transacción; sin nombrarlo, ni empieza (T1-478).
+    await expect(juntas([CONGELAR, valores(902)])).rejects.toMatchObject({
+      message: expect.stringContaining("pedido abierto"),
+    });
+    await expect(juntas([CONGELAR, valores(902, { pedido: null, pedidoPor: null })])).rejects.toMatchObject({
+      constraint: "congela_con_pedido",
+    });
+    await juntas([CONGELAR, valores(902)], responder(902, "confirmado", "usuario:beto", { inventario: bii(902) }));
+    await expect(juntas(responder(902, "rechazado", "usuario:beto", { motivo: "No" }))).rejects.toMatchObject({
+      code: "42501",
+      ...mensaje("termina una sola vez"),
+    });
+    // Con la línea congelada no nace otro pedido.
+    await expect(pedido(912, 902)).rejects.toMatchObject({ code: "23514", ...mensaje("un pedido nace abierto") });
+  });
+
+  it.each([
+    { estado: "rechazado", por: "usuario:beto" },
+    { estado: "retirado", por: "usuario:ana" },
+  ])(
+    "REQ-BIE-006: congelar y dejar $estado el pedido en la misma transacción no llega al final: el inventario nombra solo un pedido confirmado con él",
+    async ({ estado, por }) => {
+      const n = estado === "rechazado" ? 906 : 907;
+      await pedido(n);
+      await expect(juntas([CONGELAR, valores(n)], responder(n, estado, por, { motivo: "No" }))).rejects.toMatchObject({
+        code: "23514",
+        ...mensaje("nombra un pedido que no quedó confirmado con él"),
+      });
+      // Con el pedido ya terminado tampoco se congela nombrándolo.
+      await juntas(responder(n, estado, por, { motivo: "No" }));
+      await expect(juntas([CONGELAR, valores(n)])).rejects.toMatchObject({
+        code: "23514",
+        ...mensaje("se congela lo que dice su pedido abierto"),
+      });
+    },
+  );
+
+  it("REQ-BIE-006: lo pedido no cambia tampoco en el mismo cambio que termina el pedido, dato por dato", async () => {
+    await pedido(908);
+    const otros: [string, string][] = [
+      ["pedido_por", "usuario:otra"],
+      ["fecha_del_acta", "2027-05-30"],
+      ["referencia_del_acta", "Acta 2"],
+      ["huella", B],
+      ["informe_conjunto_id", inc(909)],
+      ["linea", "linea-909"],
+      ["empresa_id", "otra"],
+      ["pedido_en", "2027-01-01T00:00:00Z"],
+      ["id", pci(918)],
+    ];
+    for (const [columna, valor] of otros) {
+      await expect(
+        base.poolApp.query(
+          `update ${PEDIDOS} set ${columna} = $2, estado = 'rechazado', respondido_por = 'usuario:beto',
+             respondido_en = now(), motivo = 'No' where id = $1`,
+          [pci(908), valor],
+        ),
+        columna,
+      ).rejects.toMatchObject({ code: "42501", ...mensaje("lo pedido no cambia") });
+    }
+    // Sin tocar lo pedido, el mismo cambio entra.
+    await juntas(responder(908, "rechazado", "usuario:beto", { motivo: "No" }));
+  });
+
+  it("REQ-BIE-006: el inventario que nombra un pedido no difiere de él en nada, dato por dato", async () => {
+    await pedido(909);
+    const otros: Congelado[] = [
+      { empresa: "otra" },
+      { linea: "linea-908" },
+      { informe: inc(908) },
+      { fecha: "2027-05-30" },
+      { referencia: "Acta 2" },
+      { huella: B },
+      { pedidoPor: "usuario:carla" },
+    ];
+    for (const otro of otros) {
+      await expect(juntas([CONGELAR, valores(909, otro)]), JSON.stringify(otro)).rejects.toMatchObject({
+        code: "23514",
+        ...mensaje("se congela lo que dice su pedido abierto"),
+      });
+    }
+  });
+
+  it("REQ-BIE-006: no se confirma lo que congeló una tercera persona ni con el inventario de otro pedido, y un pedido no nace respondido", async () => {
+    await pedido(910);
+    const deQuienConfirma = {
+      code: "23514",
+      ...mensaje("se confirma con el inventario que congeló quien lo confirma"),
+    };
+    await expect(
+      juntas([CONGELAR, valores(910)], responder(910, "confirmado", "usuario:carla", { inventario: bii(910) })),
+    ).rejects.toMatchObject(deQuienConfirma);
+    // Ni diciendo que congeló otro inventario que el suyo.
+    await expect(
+      juntas([CONGELAR, valores(910)], responder(910, "confirmado", "usuario:beto", { inventario: bii(999) })),
+    ).rejects.toMatchObject(deQuienConfirma);
+    await juntas([CONGELAR, valores(910)], responder(910, "confirmado", "usuario:beto", { inventario: bii(910) }));
+    await pedido(911);
+    await expect(juntas(responder(911, "confirmado", "usuario:beto", { inventario: bii(910) }))).rejects.toMatchObject(
+      deQuienConfirma,
+    );
+    await juntas(responder(911, "retirado", "usuario:ana", { motivo: "No" }));
+    await expect(
+      base.poolApp.query(
+        `insert into ${PEDIDOS} (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta, referencia_del_acta, huella,
+           pedido_por, pedido_en, estado, respondido_por, respondido_en, motivo)
+         select $2, empresa_id, linea, informe_conjunto_id, fecha_del_acta, referencia_del_acta, huella, pedido_por,
+           pedido_en, estado, respondido_por, respondido_en, motivo from ${PEDIDOS} where id = $1`,
+        [pci(911), pci(921)],
+      ),
+    ).rejects.toMatchObject({ code: "23514", ...mensaje("un pedido nace abierto") });
+  });
+
+  it("REQ-BIE-006: la base y el dominio dicen lo mismo sobre si dos ids son la misma persona, con cualquier espacio y cualquier mayúscula", async () => {
+    // Todo el plano básico y las mayúsculas de los demás. Sin el nulo ni los suplentes sueltos, que la base no guarda.
+    const pares: [string, string][] = [
+      ["usuario:JOSÉ ÑANDÚ", "usuario:joséñandú"],
+      ["usuario:İnci", "usuario:inci"],
+      ["usuario:ΟΔΥΣΣΕΥΣ", "usuario:οδυσσευσ"],
+      ["usuario:ΟΔΥΣΣΕΥΣ", "usuario:οδυσσευς"],
+      ["usuario:ana", "usuario:anabel"],
+      ["usuario:josé", "usuario:jose"],
+    ];
+    for (let punto = 1; punto <= 0x10ffff; punto++) {
+      if (punto >= 0xd800 && punto <= 0xdfff) continue;
+      const c = String.fromCodePoint(punto);
+      if (punto <= 0xffff) pares.push([`usuario:a${c}b`, "usuario:ab"]);
+      if (c.toLowerCase() !== c) pares.push([c, c.toLowerCase()]);
+      if (c.toUpperCase() !== c) pares.push([c, c.toUpperCase()]);
+    }
+    const { rows } = await base.pool.query<{ a: string; b: string; igual: boolean; conocidas: boolean }>(
+      `select a, b, bienes.es_la_misma_persona(a, b) as igual, unicode_assigned(a || b) as conocidas
+         from unnest($1::text[], $2::text[]) as par (a, b)`,
+      [pares.map(([a]) => a), pares.map(([, b]) => b)],
+    );
+    expect(rows).toHaveLength(pares.length);
+    const puntos = (t: string) => [...t].map((c) => c.codePointAt(0)?.toString(16)).join(" ");
+    // Node conoce letras que Unicode sumó después de la versión de esta base (110 de 3068 pares con PostgreSQL
+    // 17, Unicode 15.1): ahí la base no tiene con qué comparar.
+    expect(rows.filter((r) => !r.conocidas && r.b !== "usuario:ab").length).toBeLessThan(300);
+    const distintos = rows.filter(({ a, b, igual, conocidas }) => conocidas && esLaMismaPersona(a, b) !== igual);
+    expect(distintos.map(({ a, b, igual }) => `${puntos(a)} | ${puntos(b)} | base: ${igual}`)).toEqual([]);
+    // Los 25 espacios que toma el `\s` de JavaScript, y ninguno más, se ignoran en los dos lados.
+    expect(rows.filter(({ a, b, igual }) => igual && b === "usuario:ab" && a.length === 11)).toHaveLength(25);
+  });
+
+  it("REQ-BIE-006: un solo pedido abierto por línea, el motivo es obligatorio y rechazado deja pedir de nuevo", async () => {
+    await pedido(903);
+    await expect(pedido(913, 903)).rejects.toMatchObject({ constraint: "un_pedido_de_congelamiento_abierto" });
+    for (const motivo of ["", " \n\t", "x".repeat(1001)]) {
+      await expect(juntas(responder(903, "rechazado", "usuario:beto", { motivo }))).rejects.toMatchObject({
+        code: "23514",
+      });
+    }
+    await expect(juntas(responder(903, "rechazado", "usuario:beto"))).rejects.toMatchObject({
+      constraint: "respuesta_completa",
+    });
+    await juntas(responder(903, "rechazado", "usuario:beto", { motivo: "La fecha está mal" }));
+    await pedido(913, 903);
+  });
+
+  it("REQ-BIE-006: congelar sin pedido no vale, ni como crm_app ni como la dueña, con un pedido abierto o sin él, y un pedido no queda sin efecto (T1-478)", async () => {
+    const sinPedido = { pedido: null, pedidoPor: null };
+    const loRechaza = { code: "23514", constraint: "congela_con_pedido" };
+    await expect(juntas([CONGELAR, valores(904, sinPedido)])).rejects.toMatchObject(loRechaza);
+    await expect(base.pool.query(CONGELAR, valores(904, sinPedido))).rejects.toMatchObject(loRechaza);
+    // Nombrar solo a quien lo pidió, o solo el pedido, tampoco.
+    await expect(juntas([CONGELAR, valores(904, { pedido: null })])).rejects.toMatchObject({ code: "23514" });
+    await pedido(905);
+    await expect(juntas([CONGELAR, valores(905, { pedidoPor: null })])).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      juntas([CONGELAR, valores(905, sinPedido)], responder(905, "sin_efecto", null, { inventario: bii(905) })),
+    ).rejects.toMatchObject(loRechaza);
+    // Ni con el inventario que lo nombra, ni con el de otra línea.
+    const soloSinEl = { code: "23514", ...mensaje("queda sin efecto solo si la línea se congeló sin él") };
+    await expect(
+      juntas([CONGELAR, valores(905)], responder(905, "sin_efecto", null, { inventario: bii(905) })),
+    ).rejects.toMatchObject(soloSinEl);
+    await expect(juntas(responder(905, "sin_efecto", null, { inventario: bii(902) }))).rejects.toMatchObject(soloSinEl);
+    await juntas([CONGELAR, valores(905)], responder(905, "confirmado", "usuario:beto", { inventario: bii(905) }));
+  });
+
+  it("REQ-BIE-006: hasta la 0019 se congelaba sin pedido, y el que estaba abierto quedaba sin efecto solo con ese inventario; lo guardado así pasa la 0020 igual y desde ahí no vale más (T1-478)", async () => {
+    const vieja = await crearBaseDePrueba();
+    try {
+      const fuentes = await descubrirFuentes(raiz);
+      await vieja.migrar(fuentes.map((f) => (f.esquema === "bienes" ? { ...f, hasta: "0019" } : f)));
+      for (const n of [904, 905, 906]) await informe(n, vieja);
+      const sinPedido = { pedido: null, pedidoPor: null };
+      await juntasEn(vieja, [CONGELAR, valores(904, sinPedido)]);
+      await pedido(905, 905, vieja);
+      const soloSinEl = { code: "23514", ...mensaje("queda sin efecto solo si la línea se congeló sin él") };
+      await expect(juntasEn(vieja, responder(905, "sin_efecto", null, { inventario: bii(904) }))).rejects.toMatchObject(
+        soloSinEl,
+      );
+      // Tampoco con el inventario que lo nombra, con el de otra empresa en la misma línea ni con uno que no es el que congeló.
+      for (const [otro, inventario] of [
+        [{}, bii(905)],
+        [{ ...sinPedido, empresa: "otra" }, bii(905)],
+        [sinPedido, bii(999)],
+      ] as const) {
+        await expect(
+          juntasEn(vieja, [CONGELAR, valores(905, otro)], responder(905, "sin_efecto", null, { inventario })),
+        ).rejects.toMatchObject(soloSinEl);
+      }
+      await juntasEn(
+        vieja,
+        [CONGELAR, valores(905, sinPedido)],
+        responder(905, "sin_efecto", null, { inventario: bii(905) }),
+      );
+
+      const guardado = async () => [
+        (await vieja.poolApp.query("select * from bienes.inventarios_iniciales order by id")).rows,
+        (await vieja.poolApp.query(`select * from ${PEDIDOS} order by id`)).rows,
+      ];
+      const antes = await guardado();
+      expect(antes[0]).toHaveLength(2);
+      expect(antes[1]).toMatchObject([{ estado: "sin_efecto", inventario_id: bii(905) }]);
+      await vieja.migrar(fuentes);
+      expect(await guardado()).toEqual(antes);
+      for (const pool of [vieja.poolApp, vieja.pool]) {
+        await expect(pool.query(CONGELAR, valores(906, sinPedido))).rejects.toMatchObject({
+          code: "23514",
+          constraint: "congela_con_pedido",
+        });
+      }
+      await pedido(906, 906, vieja);
+      await juntasEn(
+        vieja,
+        [CONGELAR, valores(906)],
+        responder(906, "confirmado", "usuario:beto", { inventario: bii(906) }),
+      );
+    } finally {
+      await vieja.cerrar();
+    }
+  });
+
+  it("REQ-BIE-006: migrar no toca un inventario ya congelado por una sola persona: sigue igual y sin pedido", async () => {
+    const vieja = await crearBaseDePrueba();
+    try {
+      const fuentes = await descubrirFuentes(raiz);
+      await vieja.migrar(fuentes.map((f) => (f.esquema === "bienes" ? { ...f, hasta: "0018" } : f)));
+      await vieja.pool.query(
+        `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
+           cerrado_en)
+         values ($1, 'concesionaria', 'belgrano', '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
+        [inc(1)],
+      );
+      await vieja.pool.query(
+        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en)
+         values ($1, 'concesionaria', 'belgrano', $2, '2027-05-31', 'Acta 1', '{"bienes":[]}', $3, 1, 0, 'usuario:u',
+           now())`,
+        [bii(1), inc(1), A],
+      );
+      const inventarios = async () => (await vieja.pool.query("select * from bienes.inventarios_iniciales")).rows;
+      const [antes] = await inventarios();
+      await vieja.migrar(fuentes);
+      expect(await inventarios()).toEqual([{ ...antes, pedido_id: null, pedido_por: null }]);
+    } finally {
+      await vieja.cerrar();
+    }
+  });
+
+  it("REQ-BIE-006: un pedido no se borra, y su motivo está marcado como reservado para la exportación", async () => {
+    await expect(base.pool.query(`delete from ${PEDIDOS}`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.pool.query(`truncate ${PEDIDOS} cascade`)).rejects.toMatchObject({ code: "42501" });
+    await expect(base.poolApp.query(`delete from ${PEDIDOS}`)).rejects.toMatchObject({ code: "42501" });
+    const { rows } = await base.pool.query(
+      `select col_description('${PEDIDOS}'::regclass, attnum) as comentario from pg_attribute
+        where attrelid = '${PEDIDOS}'::regclass and attname = 'motivo'`,
+    );
+    expect(rows[0]?.comentario).toMatch(/^reservado\b/);
   });
 });

@@ -27,6 +27,8 @@ import {
   validarCompletadoDeDatosFijos,
 } from "../dominio/pasosANivel.ts";
 import { idDePaso, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
+import { inicioDelPaso, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
+import { rechazarPasoRepetido } from "./repetidos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type FilaDeFijos = {
@@ -37,12 +39,12 @@ type FilaDeFijos = {
   sin_dato: Record<string, string>;
 };
 
-/** Los campos fijos del PaN como están en la base: el valor o «sin dato» con el texto del anexo. */
+/** Los campos fijos del PaN, con sus correcciones: el valor o «sin dato» con el texto del anexo. */
 async function datosFijos(trx: Conexion, pasoANivelId: string): Promise<DatosFijosDelPaso> {
   const fila = (
     await sql<FilaDeFijos>`
       select denominacion, provincia, tipo, caracter, sin_dato
-        from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx)
+        from ${pasosConSusDatos(SIN_FECHA, sql<boolean>`b.id = ${pasoANivelId}::bigint`)} p`.execute(trx)
   ).rows[0] as FilaDeFijos;
   const campo = (nombre: CampoFijoDePaso): string | CampoSinDato =>
     fila[nombre] ?? { sinDato: true, texto: fila.sin_dato[nombre] ?? "" };
@@ -79,8 +81,9 @@ async function rechazarSiTieneAutoridadVialVigente(trx: Conexion, pasoANivelId: 
  * el fundamento del relevamiento. Cada campo se completa una sola vez: un valor ya cargado no se pisa
  * (`paso-a-nivel-invalido`, 422). Rechaza un PaN que no existe (404), uno dado de baja (`cambio-invalido`, 422) y un
  * completado sin campos, sin fundamento o con valores que no son del pliego (`paso-a-nivel-invalido`, 422), y el tipo
- * «peatonal» de un PaN con autoridad vial vigente (`paso-a-nivel-invalido`, 422; técnico 27.10.4). Después,
- * el campo deja de salir en el listado para relevar.
+ * «peatonal» de un PaN con autoridad vial vigente (`paso-a-nivel-invalido`, 422; técnico 27.10.4). La denominación que
+ * lo deja igual a otro algún día, 409 (REQ-RED-004): para que dos completados a la vez se vean, quien llama toma antes el
+ * candado de importación de la línea (`completarDatosDePaso`). Después, el campo deja de salir en el listado para relevar.
  */
 export async function completarDatosFijosDePasoANivel<E>(
   db: Kysely<E> | Transaction<E>,
@@ -120,6 +123,11 @@ export async function completarDatosFijosDePasoANivel<E>(
              caracter = coalesce(${valor("caracter")}, caracter),
              sin_dato = sin_dato - ${nombres}::text[]
        where id = ${pasoANivelId}::bigint`.execute(trx);
+    if (campos.denominacion !== undefined) {
+      // Lo completado vale desde que el paso rige.
+      const vigencia = { vigenteDesde: await inicioDelPaso(trx, pasoANivelId), vigenteHasta: null };
+      await rechazarPasoRepetido(trx, paso, [vigencia]);
+    }
 
     const datos: DatosFijosDePasoANivelCompletados = {
       pasoANivelId,

@@ -1,16 +1,21 @@
 // Rutas HTTP del módulo de red ferroviaria. `apps/api` monta el plugin una sola vez, con sus dependencias armadas en
 // el punto de composición (ADR 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara
 // `config.permiso` (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance del usuario (línea y
-// ramal; contrato 7.2.10.2) y es la única que escribe. Todas leen a una fecha explícita: la red no tiene «ahora».
+// ramal; contrato 7.2.10.2) y es la única que escribe. Las lecturas van a una fecha explícita: la red no tiene «ahora».
+// Las que escriben (carga inicial y corrección de atributos, T1-379) están en `escrituras.ts`, y las del Acta de TdP
+// (T1-421), en `actaDeTdP.ts`.
 import type { Almacen } from "@crm/archivos";
 import { usuarioDe } from "@crm/identidad";
+import type { Reloj } from "@crm/nucleo";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
+import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import {
   type ConsultaDeCalibracion,
   type ConsultaDeCapa,
   type ConsultaDeFichaHttp,
+  type ConsultaDeSegmentos,
   type ConsultaDeSituaciones,
   type ConsultaParaRelevar,
   calibracionParaRelevar,
@@ -22,13 +27,17 @@ import {
   importacionDelUsuario,
   importacionesDelUsuario,
   ramalesPorLinea,
+  segmentosDelUsuario,
   sinDatoParaRelevar,
   situacionesDelUsuario,
   tramosDelUsuario,
   versionesDelTramoDelUsuario,
 } from "../aplicacion/lecturas.ts";
 import { crearConsultasDeRed } from "../consultas.ts";
-import type { Conexion } from "../contratos.ts";
+import type { Conexion, LeerActaDeBienes } from "../contratos.ts";
+import { EMPRESA_CONCESIONARIA } from "../dominio/responsables.ts";
+import { montarActasDeTdP } from "./actaDeTdP.ts";
+import { montarEscrituras } from "./escrituras.ts";
 import * as esquemas from "./esquemas.ts";
 
 /** Puertos que el módulo recibe de las apps. */
@@ -40,15 +49,27 @@ export type DependenciasDeRedFerroviaria = {
   db?: Conexion;
   /** La toma de posesión de la concesión, para la clase meta de la ficha (técnico 26.2.6), si se conoce. */
   tomaDePosesion?: string;
-  /** La empresa del concesionario, responsable por defecto de cada km. */
+  /** La empresa del concesionario: responsable por defecto de cada km y la única que escribe en la red. */
   empresaConcesionaria?: string;
+  /** De dónde sale «hoy» al escribir (un cambio de antes de hoy es retroactivo); por omisión, el del sistema. */
+  reloj?: Reloj;
   /**
    * Almacén con bloqueo de objetos donde quedan las actas de conformidad de las correcciones del informe inicial y sus
    * constancias de envío (`crearAlmacen` de @crm/archivos; ADR 0017, A + D; T1-210). Sin él, cargar una conformidad
-   * responde 503 `almacen-no-configurado` (`registrarConformidadDeCorrecciones`). Pasárselo desde `apps/api` es otra
-   * tarea; las rutas del informe inicial todavía no existen.
+   * responde 503 `almacen-no-configurado` (`registrarConformidadDeCorrecciones`). También guarda el PDF del Acta de TdP
+   * (T1-421). Las rutas del informe inicial todavía no existen.
    */
   almacen?: Almacen;
+  /**
+   * Tamaño máximo del PDF del Acta de TdP. Sin él, la ruta que lo recibe queda con el cuerpo de omisión de la app (1 MiB:
+   * un PDF de unos 750 KB); con él, admite uno de ese tamaño.
+   */
+  tamanoMaximoDeArchivo?: number;
+  /**
+   * El acta con que se congeló el inventario inicial de bienes (contrato 5.4.2; T1-421). La implementa la composición:
+   * bienes ya depende de la red. Sin ella, confirmar un Acta de TdP responde 503 y no congela nada.
+   */
+  actaDeBienes?: LeerActaDeBienes;
 };
 
 const TAGS_DE_LA_RED = ["Red ferroviaria · red a una fecha"];
@@ -64,6 +85,20 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
       ...(dependencias.empresaConcesionaria === undefined
         ? {}
         : { empresaConcesionaria: dependencias.empresaConcesionaria }),
+    });
+    const { almacen, tamanoMaximoDeArchivo, actaDeBienes, reloj } = dependencias;
+    const deEscritura: DependenciasDeEscritura = {
+      // `db` es el `Kysely` de la app; el puerto de lectura lo tipa solo como ejecutor.
+      db: db as unknown as DependenciasDeEscritura["db"],
+      empresaConcesionaria: dependencias.empresaConcesionaria ?? EMPRESA_CONCESIONARIA,
+      ...(reloj === undefined ? {} : { reloj }),
+    };
+    montarEscrituras(app, deEscritura);
+    montarActasDeTdP(app, {
+      ...deEscritura,
+      ...(almacen === undefined ? {} : { almacen }),
+      ...(tamanoMaximoDeArchivo === undefined ? {} : { tamanoMaximoDeArchivo }),
+      ...(actaDeBienes === undefined ? {} : { actaDeBienes }),
     });
     const leer = { accion: "leer", recurso: "red-ferroviaria.red" } as const;
 
@@ -131,6 +166,23 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => situacionesDelUsuario(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaDeSegmentos }>(
+      "/red/segmentos-de-capa",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Segmentos de las capas de la vía de un ramal a una fecha (REQ-RED-008 y REQ-RED-033)",
+          description:
+            "Clase, velocidad, carga por eje, superestructura, intervención y régimen como regían ese día, con la " +
+            "versión de cada segmento, que es lo que pide una corrección. Sin el autor del cambio.",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.consultaDeSegmentos,
+          response: { 200: esquemas.segmentosDelRamal, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => segmentosDelUsuario(db, usuarioDe(request), request.query),
     );
 
     app.get<{ Querystring: ConsultaDeFichaHttp }>(

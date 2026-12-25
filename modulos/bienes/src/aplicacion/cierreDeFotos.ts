@@ -2,6 +2,7 @@
 // 0002). La conciliación no da por perdidas solas más de 10 fotos de una línea en una corrida (T1-393) y, con el informe
 // inicial cerrado, ya no se pueden reenviar: un usuario del concesionario pide cerrarlas, con motivo escrito, y otro lo
 // confirma o lo rechaza (`plan/decisiones.md`, 2026-12-24). Confirmado, las fotos quedan `fallida`, que no vuelve atrás.
+// Mientras esté abierto, quien lo pidió lo puede retirar (T1-417).
 //
 // Autorización (contrato 7.2.10.2): solo el rol concesionario (403), sobre fotos de su empresa y a través del bien actual
 // de cada una (404 fuera del alcance). Quien responde necesita alcance sobre el bien de todas las fotos del pedido.
@@ -27,8 +28,11 @@ import {
   exigirConcesionario,
   exigirMismoHallazgo,
   exigirOtraPersona,
+  exigirQuienPidio,
   type HallazgoDeFotoPerdida,
+  normalizado,
   validarMotivoDelRechazo,
+  validarMotivoDelRetiro,
   validarPedidoDeCierre,
 } from "../dominio/cierreDeFotos.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
@@ -58,6 +62,7 @@ export const ACCIONES_DEL_CIERRE_DE_FOTOS = {
   pedir: "pedir-cierre-de-fotos",
   confirmar: "confirmar-cierre-de-fotos",
   rechazar: "rechazar-cierre-de-fotos",
+  retirar: "retirar-cierre-de-fotos",
   /** En el recurso de cada observación, con las fotos que la confirmación cerró. */
   cerrar: "cerrar-fotos-perdidas",
 } as const;
@@ -94,11 +99,16 @@ export type PedidoDeCierreDeFotos = {
   respondidoPor: string | null;
   respondidoEn: string | null;
   motivoDelRechazo: string | null;
+  /** Cuándo y por qué lo retiró quien lo pidió (T1-417). */
+  retiradoEn: string | null;
+  motivoDelRetiro: string | null;
 };
 
 export type FiltroDeCierresDeFotos = {
   estado?: EstadoDePedidoDeCierre;
   linea?: string;
+  /** Solo los que el usuario puede responder: abiertos y pedidos por otra persona (T1-417). */
+  porResponder?: boolean;
   despuesDe?: string;
   limite?: number;
 };
@@ -248,7 +258,7 @@ async function exigirCerrables(
       codigo: "foto-con-pedido-abierto",
       titulo: "Una foto ya está en un pedido de cierre abierto",
       estado: 409,
-      detalle: "Primero hay que confirmar o rechazar ese pedido",
+      detalle: "Primero hay que confirmar, rechazar o retirar ese pedido",
       errores: porFoto(pedidas, "Ya está en un pedido abierto"),
     });
   }
@@ -391,6 +401,8 @@ async function pedidosPorId(db: Db | Trx, ids: readonly string[]): Promise<Pedid
       respondidoPor: p.respondido_por,
       respondidoEn: p.respondido_en === null ? null : instante(p.respondido_en),
       motivoDelRechazo: p.motivo_del_rechazo,
+      retiradoEn: p.retirado_en === null ? null : instante(p.retirado_en),
+      motivoDelRetiro: p.motivo_del_retiro,
     };
     return [
       {
@@ -430,6 +442,14 @@ async function pedidoAutorizado(db: Db | Trx, usuario: Usuario, accion: Accion, 
 
 function exigirAbierto(pedido: PedidoDeCierreDeFotos): void {
   if (pedido.estado === "abierto") return;
+  if (pedido.estado === "retirado") {
+    throw new ErrorDeDominio({
+      codigo: "cierre-retirado",
+      titulo: "El pedido de cierre se retiró",
+      estado: 409,
+      detalle: `Quien pidió el cierre ${pedido.id} lo retiró: ya no se responde`,
+    });
+  }
   throw new ErrorDeDominio({
     codigo: "cierre-ya-respondido",
     titulo: "El pedido de cierre ya se respondió",
@@ -444,6 +464,34 @@ async function pedidoParaResponder(db: Db | Trx, usuario: Usuario, id: string) {
   exigirOtraPersona(encontrado.pedido.pedidoPor, actorDe(usuario));
   exigirAbierto(encontrado.pedido);
   return encontrado;
+}
+
+/**
+ * `exigirCerrables` antes de la transacción, sin candados: entre que se leyó el pedido y se leen sus fotos, otra persona
+ * lo pudo responder o retirar. Si una foto no se puede cerrar, se vuelve a leer el pedido, y si ya no está abierto se
+ * informa eso y no un problema de la foto (T1-463). Confirmar escribe las fotos y el pedido en la misma transacción: si
+ * se vieron las fotos cerradas, esta lectura ve el pedido confirmado.
+ */
+async function exigirCerrablesDelPedido(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  fotos: readonly FotoDelCierre[],
+  id: string,
+): Promise<void> {
+  try {
+    await exigirCerrables(deps.db, deps, fotos, id);
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) await pedidoParaResponder(deps.db, usuario, id);
+    throw error;
+  }
+}
+
+/** El pedido para retirarlo (T1-417): abierto y pedido por el mismo usuario. El 403 es solo para quien ya lo puede ver. */
+async function pedidoParaRetirar(db: Db | Trx, usuario: Usuario, id: string) {
+  const { pedido } = await pedidoAutorizado(db, usuario, "escribir", id);
+  exigirQuienPidio(pedido.pedidoPor, actorDe(usuario));
+  exigirAbierto(pedido);
+  return pedido;
 }
 
 /**
@@ -604,7 +652,7 @@ export async function confirmarCierreDeFotos(
 ): Promise<PedidoDeCierreDeFotos> {
   exigirConcesionario(usuario);
   const { pedido: pedidoAntes, fotos: delPedido } = await pedidoParaResponder(deps.db, usuario, id);
-  await exigirCerrables(deps.db, deps, delPedido, id);
+  await exigirCerrablesDelPedido(deps, usuario, delPedido, id);
   const { perdidas, controles } = await consultarLasPerdidas(deps, delPedido, log);
   // Los hallazgos del pedido no cambian (`constancia_inmutable`): alcanza con mirarlos antes de la transacción.
   exigirMismoHallazgo(
@@ -708,6 +756,46 @@ export async function rechazarCierreDeFotos(
   });
 }
 
+/**
+ * Retira el pedido quien lo pidió, mientras esté abierto y con su motivo (T1-417; REQ-BIE-005; contrato 6.3.5). No cambia
+ * ninguna foto ni consulta el almacén: las deja libres para otro pedido. Toma la misma fila que quien responde: si las
+ * dos van a la vez gana una y la otra da 409. Otra persona, 403 `no-es-quien-pidio`.
+ */
+export async function retirarCierreDeFotos(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  id: string,
+  entrada: { motivo?: string | null },
+): Promise<PedidoDeCierreDeFotos> {
+  exigirConcesionario(usuario);
+  await pedidoParaRetirar(deps.db, usuario, id);
+  const motivo = validarMotivoDelRetiro(entrada.motivo);
+  return enTransaccion(deps.db, async (trx) => {
+    await conEspera(trx, deps, () => tomarPedido(trx, id));
+    const anterior = await pedidoParaRetirar(trx, usuario, id);
+    const actor = actorDe(usuario);
+    const ahora = ahoraDe(deps);
+    await trx
+      .updateTable("bienes.pedidos_de_cierre_de_fotos")
+      .set({ estado: "retirado", retirado_por: actor, retirado_en: ahora, motivo_del_retiro: motivo })
+      .where("id", "=", id)
+      .execute();
+    const pedido = await releer(trx, id);
+    await auditar<TablasDeBienes>(trx, {
+      actor,
+      accion: ACCIONES_DEL_CIERRE_DE_FOTOS.retirar,
+      recurso: recurso(id),
+      antes: anterior,
+      despues: pedido,
+    });
+    await publicar(trx, {
+      ...EVENTOS_DE_BIENES.cierreDeFotosRetirado,
+      datos: publicado(pedido, actor, instante(ahora)),
+    });
+    return pedido;
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Lectura
 
@@ -723,7 +811,8 @@ export async function leerCierreDeFotos(
 
 /**
  * Los pedidos de cierre de la empresa del usuario, filtrados en SQL: solo los que tienen todas sus fotos en bienes de su
- * alcance, como `leerCierreDeFotos`. Paginados por id.
+ * alcance, como `leerCierreDeFotos`. Con `porResponder`, los abiertos que pidió otra persona (T1-417). Paginados por id:
+ * el cursor es solo una cota, no se lee su fila.
  */
 export async function listarCierresDeFotos(
   deps: DependenciasDeBienes,
@@ -750,6 +839,12 @@ export async function listarCierresDeFotos(
     .limit(limite + 1);
   if (filtro.estado) consulta = consulta.where("p.estado", "=", filtro.estado);
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
+  if (filtro.porResponder) {
+    // Lo mismo que exige `pedidoParaResponder`: si no, saldría uno que después da 403.
+    consulta = consulta
+      .where("p.estado", "=", "abierto")
+      .where(sql<boolean>`lower(btrim(p.pedido_por)) <> ${normalizado(actorDe(usuario))}`);
+  }
   if (filtro.despuesDe) consulta = consulta.where("p.id", ">", filtro.despuesDe);
   const ids = (await consulta.execute()).map((f) => f.id);
   const pagina = ids.slice(0, limite);

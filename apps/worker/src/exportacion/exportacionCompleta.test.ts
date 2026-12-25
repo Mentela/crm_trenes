@@ -6,7 +6,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { auditar } from "@crm/auditoria";
-import { crearDb, crearPool, descubrirFuentes, type Kysely, sql } from "@crm/db";
+import { crearDb, crearPool, descubrirFuentes, type Kysely, sql, verificarExportacion } from "@crm/db";
+import { publicar, type TablasDeEventos } from "@crm/eventos";
+import { EVENTOS_DE_SUCESOS, RESERVADOS_DE_SUCESOS } from "@crm/sucesos/contratos";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ContextoDeTrabajo } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
@@ -245,6 +247,138 @@ describe("exportación completa de punta a punta", () => {
     } finally {
       await sql`drop table sucesos.ajena_t1_126`.execute(entorno.base.db);
     }
+  });
+});
+
+describe("lo que cada evento declara reservado (T1-480)", () => {
+  type EventoDePrueba = { tipo: string; version: number; datos: Record<string, unknown>; reservados?: string[] };
+
+  const publicarEvento = (evento: EventoDePrueba) =>
+    entorno.base.db
+      .transaction()
+      .execute(async (trx) => (await publicar(trx as unknown as Kysely<TablasDeEventos>, evento)).id);
+
+  /** El arrollamiento como lo publica sucesos (CCT LF art. 34), con un legajo que no se repite. */
+  async function arrollamiento() {
+    const legajo = `LEG-${randomUUID()}`;
+    const datos = {
+      sucesoId: `suc_${randomUUID()}`,
+      linea: "belgrano",
+      ramal: "c3",
+      km: 12.5,
+      horaSuceso: "2027-03-02T10:00:00.000Z",
+      conductor: { legajo },
+    };
+    const id = await publicarEvento({
+      ...EVENTOS_DE_SUCESOS.arrollamientoRegistrado,
+      datos,
+      reservados: [...RESERVADOS_DE_SUCESOS.arrollamientoRegistrado],
+    });
+    return { id, datos, legajo };
+  }
+
+  /** `datos` de cada evento en `eventos/outbox.csv`, por id, como texto. */
+  async function datosExportados(carpeta: string) {
+    const [encabezado = [], ...filas] = leerCsv(await leerTexto(carpeta, "eventos/outbox.csv"));
+    const [id, datos] = [encabezado.indexOf("id"), encabezado.indexOf("datos")];
+    return new Map(filas.map((fila) => [fila[id], fila[datos] ?? ""]));
+  }
+
+  async function archivosCon(carpeta: string, valor: string) {
+    const con: string[] = [];
+    for (const archivo of await archivosDe(carpeta)) {
+      if ((await leerTexto(carpeta, archivo)).includes(valor)) con.push(archivo);
+    }
+    return con;
+  }
+
+  it("REQ-PLA-011: sin los reservados, el legajo de un arrollamiento no está en ningún archivo y se ve que había uno", async () => {
+    const { id, datos, legajo } = await arrollamiento();
+    const dni = `DNI-${randomUUID()}`;
+    const deOtroModulo = await publicarEvento({
+      tipo: "personal.entrevista-de-prueba",
+      version: 1,
+      datos: { testigos: [{ dni, orden: 1 }], lugar: "Retiro" },
+      reservados: ["testigos.dni"],
+    });
+    const comun = { nota: "sin reservados", km: 3 };
+    const sinReservados = await publicarEvento({ tipo: "red.prueba", version: 1, datos: comun });
+    const pedidoId = await pedidoAprobado(entorno.base, { incluyeReservados: false });
+
+    await correr(pedidoId);
+
+    const { carpeta, manifiesto } = await exportado(pedidoId);
+    expect(await archivosCon(carpeta, legajo)).toEqual([]);
+    expect(await archivosCon(carpeta, dni)).toEqual([]);
+    const exportados = await datosExportados(carpeta);
+    expect(JSON.parse(exportados.get(id) ?? "")).toEqual({ ...datos, conductor: "[reservado]" });
+    expect(JSON.parse(exportados.get(deOtroModulo) ?? "")).toEqual({
+      testigos: [{ dni: "[reservado]", orden: 1 }],
+      lugar: "Retiro",
+    });
+    expect(JSON.parse(exportados.get(sinReservados) ?? "")).toEqual(comun);
+
+    // El manifiesto dice qué columnas se trataron, en eventos y en los demás esquemas (T1-469); las huellas son las de lo que sale.
+    const tratadas = manifiesto.esquemas.filter((m) => m.columnasTratadas).map((m) => [m.esquema, m.columnasTratadas]);
+    expect(tratadas).toEqual([
+      ["eventos", ["outbox.datos"]],
+      ["exportacion", ["pedidos.manifiesto"]],
+      [
+        "sucesos",
+        [
+          "informes_de_investigacion.causas",
+          "simulacros_del_pre.acciones",
+          "simulacros_del_pre.participantes",
+          "sucesos.magnitud",
+          "sucesos.no_aplica",
+        ],
+      ],
+    ]);
+    expect(await verificarExportacion(path.join(carpeta, "eventos"))).toEqual({
+      valida: true,
+      alterados: [],
+      faltantes: [],
+    });
+    const outbox = manifiesto.archivos.find((a) => a.ruta === "eventos/outbox.csv");
+    const contenido = await leerTexto(carpeta, "eventos/outbox.csv");
+    expect(outbox?.sha256).toBe(createHash("sha256").update(contenido).digest("hex"));
+  });
+
+  it("REQ-PLA-011: con los reservados, el arrollamiento sale completo y el manifiesto no nombra columnas tratadas", async () => {
+    const { id, datos, legajo } = await arrollamiento();
+    const pedidoId = await pedidoAprobado(entorno.base);
+
+    await correr(pedidoId);
+
+    const { carpeta, manifiesto } = await exportado(pedidoId);
+    expect(await archivosCon(carpeta, legajo)).toEqual(["eventos/outbox.csv"]);
+    expect(JSON.parse((await datosExportados(carpeta)).get(id) ?? "")).toEqual(datos);
+    expect(manifiesto.esquemas.filter((m) => m.columnasTratadas)).toEqual([]);
+  });
+
+  it("REQ-PLA-011: con una ruta que el evento no trae o una forma inesperada, el pedido termina y sale «[reservado]» entero", async () => {
+    // `publicar` no deja guardar un evento así: se inserta directo en la base.
+    const valor = `LEG-${randomUUID()}`;
+    const filas = [
+      { id: `evt_${randomUUID()}`, datos: { conductor: { legajo: valor } }, reservados: ["conductor.dni"] },
+      { id: `evt_${randomUUID()}`, datos: { conductor: { legajo: valor } }, reservados: ["conductor legajo"] },
+      { id: `evt_${randomUUID()}`, datos: { conductor: { legajo: valor } }, reservados: [null] },
+      { id: `evt_${randomUUID()}`, datos: [{ conductor: valor }], reservados: ["conductor"] },
+    ];
+    for (const { id, datos, reservados } of filas) {
+      await sql`insert into eventos.outbox (id, tipo, version, ocurrido, datos, reservados)
+                values (${id}, 'sucesos.arrollamiento-registrado', 1, now(), ${JSON.stringify(datos)}::jsonb,
+                        ${reservados}::text[])`.execute(entorno.base.db);
+    }
+    const pedidoId = await pedidoAprobado(entorno.base, { incluyeReservados: false });
+
+    await correr(pedidoId);
+
+    const { carpeta, manifiesto } = await exportado(pedidoId);
+    expect(await archivosCon(carpeta, valor)).toEqual([]);
+    const exportados = await datosExportados(carpeta);
+    for (const { id, reservados } of filas) expect(exportados.get(id), String(reservados)).toBe('"[reservado]"');
+    expect(manifiesto.esquemas.find((m) => m.esquema === "eventos")?.columnasTratadas).toEqual(["outbox.datos"]);
   });
 });
 

@@ -11,7 +11,13 @@ import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { crearDb, sql } from "@crm/db";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 import { CONCILIAR_PDFS_DEL_ACTA, ConfiguracionInvalida, crearTareaDeConciliarPdfsDelActa } from "../worker.ts";
 import {
@@ -226,7 +232,7 @@ beforeAll(async () => {
     { linea: "belgrano", motivo: "Cierre del informe inicial de Belgrano (contrato 6.1)" },
     USUARIOS.reservado,
   );
-  const inventario = await crear("/bienes/inventarios-iniciales", {
+  const inventario = await congelarPorHttp(entorno, {
     linea: "belgrano",
     fechaDelActa: "2027-03-10",
     referenciaDelActa: "Acta de TdP Belgrano N.º 1",

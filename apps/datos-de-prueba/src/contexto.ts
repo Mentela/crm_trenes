@@ -4,7 +4,7 @@
 import { claveDelTexto } from "./ficticios.ts";
 import { USUARIOS } from "./montaje.ts";
 import { crearPdf } from "./pdf.ts";
-import type { Cliente } from "./sucesos.ts";
+import type { Cliente, SucesoDeLaCarga } from "./sucesos.ts";
 import type { Linea } from "./ubicaciones.ts";
 
 export const LINEAS: readonly Linea[] = ["belgrano", "san-martin", "urquiza"];
@@ -20,6 +20,8 @@ export type Contexto = {
   ancla: Date;
   /** Los tramos concesionados que rigen hoy, por línea. Sin la red cargada, ninguno. */
   tramos: Record<Linea, readonly Tramo[]>;
+  /** Los sucesos de la carga, por la clave de su caso. */
+  sucesos: ReadonlyMap<string, SucesoDeLaCarga>;
 };
 
 /** Lo que quedó en la base de un módulo y lo que no se pudo cargar, con el motivo. */
@@ -40,12 +42,17 @@ export const pdf = (contenido: string) => ({
   contenido: crearPdf(`${contenido}.`).toString("base64"),
 });
 
-/** Todas las páginas de un listado, como el concesionario, que ve todas las empresas y todas las líneas. */
+/**
+ * Todas las páginas de un listado, como el concesionario, que ve todas las empresas y todas las líneas. La página
+ * siguiente se pide con `cursor` en la red y con `despuesDe` en los demás módulos: el parámetro equivocado se ignora y
+ * la ruta contesta siempre la primera.
+ */
 export async function listar<T>(cliente: Cliente, ruta: string, lista: string): Promise<T[]> {
+  const parametro = ruta.startsWith("/red/") ? "cursor" : "despuesDe";
   const todos: T[] = [];
   let siguiente: string | null = null;
   do {
-    const cursor: string = siguiente ? `&despuesDe=${encodeURIComponent(siguiente)}` : "";
+    const cursor: string = siguiente ? `&${parametro}=${encodeURIComponent(siguiente)}` : "";
     const pagina: Record<string, unknown> = await cliente.leer(
       "concesionario",
       `${ruta}${ruta.includes("?") ? "&" : "?"}limite=200${cursor}`,
@@ -96,21 +103,22 @@ export async function tramosConEje(
 
 export async function leerContexto(
   cliente: Cliente,
-  { referencia, tomaDePosesion }: Pick<Contexto, "referencia" | "tomaDePosesion">,
+  {
+    referencia,
+    tomaDePosesion,
+    sucesos = new Map(),
+  }: Pick<Contexto, "referencia" | "tomaDePosesion"> & Partial<Pick<Contexto, "sucesos">>,
 ): Promise<Contexto> {
   const contexto: Contexto = {
     referencia,
     tomaDePosesion,
     ancla: tomaDePosesion < referencia ? tomaDePosesion : referencia,
     tramos: { belgrano: [], "san-martin": [], urquiza: [] },
+    sucesos,
   };
   const hoy = fechaCivil(new Date());
   for (const linea of LINEAS) {
-    // Una página, la más larga que da la ruta: los datos de prueba se reparten en unos pocos tramos.
-    const { tramos } = await cliente.leer<{ tramos: Tramo[] }>(
-      "concesionario",
-      `/red/tramos?fecha=${hoy}&linea=${linea}&limite=500`,
-    );
+    const tramos = await listar<Tramo>(cliente, `/red/tramos?fecha=${hoy}&linea=${linea}`, "tramos");
     contexto.tramos[linea] = tramos.map(ascendente);
   }
   return contexto;

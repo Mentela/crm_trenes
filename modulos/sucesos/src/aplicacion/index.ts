@@ -10,7 +10,9 @@
 // estado de situación de una línea (T1-34), y los indicadores, la recurrencia y la exposición de referencia (T1-35), y
 // el contenido del parte diario y del registro semestral con sus alertas de remisión (T1-36), y las comunicaciones con
 // constancia del hecho relevante, del arrollamiento y del informe a pasajeros (T1-73), y la exportación del expediente
-// para una autoridad y del módulo completo con sus huellas (T1-75).
+// para una autoridad y del módulo completo con sus huellas (T1-75), y la emisión del parte diario y del registro
+// semestral con su envío a la CNRT y la validación de un envío retroactivo (T1-72), y la revisión de los sucesos
+// registrados antes de cargar la red (T1-442).
 export * from "./alertas.ts";
 export * from "./alertasDeRelojes.ts";
 export * from "./alertasDeRemision.ts";
@@ -23,6 +25,7 @@ export * from "./conciliacionDeCargasDeEvidencia.ts";
 export * from "./convenios.ts";
 export * from "./danos.ts";
 export * from "./datosReservados.ts";
+export * from "./documentosALaCnrt.ts";
 export * from "./emergencias.ts";
 export * from "./evidencias.ts";
 export * from "./expediente.ts";
@@ -36,6 +39,7 @@ export * from "./parteYRegistro.ts";
 export * from "./pasoANivel.ts";
 export * from "./pedidosDeInforme.ts";
 export * from "./personas.ts";
+export * from "./revisionDeUbicaciones.ts";
 export * from "./simulacros.ts";
 export * from "./sucesos.ts";
 export * from "./tablero.ts";

@@ -128,7 +128,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Semestral; 100 UP por día de demora (anexo IV 5.5, informes de la cláusula 24); incompleto cuenta como no presentado. El contrato no fija el día de remisión: semestres contados desde la toma de posesión y fecha de remisión configurable («Interpretación: validar con el asesor»)
 - Criterio de aceptación: El registro de un semestre incluye todos los accidentes e incidencias con fecha dentro del período, con los siete campos por fila; se emite con fecha de corte y regenerarlo con la misma versión y corte da el mismo archivo; un reloj avisa antes de la fecha de remisión y se cumple con el envío con constancia
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-015 · Forma del registro fijada por la CNRT o la JST
 
@@ -137,7 +137,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Cuando la autoridad lo disponga; —
 - Criterio de aceptación: Los campos y el orden del registro emitido salen de una plantilla versionada; cambiar la plantilla no altera los registros ya emitidos, que se regeneran con su versión original
 - Etapa: 1
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-SUC-016 · Conservar los registros durante la concesión y 10 años más
 
@@ -164,7 +164,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Diario; —
 - Criterio de aceptación: El parte del día D incluye los sucesos con fecha D, los anteriores todavía abiertos, sus ampliaciones y los cortes de vía vigentes; su envío queda con hora y constancia; un día sin parte enviado genera una alerta
 - Etapa: 1
-- Estado: en-curso
+- Estado: hecho
 
 ### REQ-SUC-019 · Plan de respuesta vigente comunicado en la transición
 

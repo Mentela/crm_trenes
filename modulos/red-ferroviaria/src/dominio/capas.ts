@@ -390,3 +390,48 @@ export function huecosDeCapas(
   }
   return resultado;
 }
+
+/**
+ * La primera progresiva del segmento que no cae en ningún tramo del ramal (T1-444), o `undefined` si las dos caen. El km
+ * de un extremo vale. Se miran las dos progresivas, no los km del medio: los listados del pliego dejan huecos entre tramos.
+ */
+export function kmFueraDelRamal(
+  tramos: readonly { kmDesde: number; kmHasta: number }[],
+  segmento: { kmDesde: number; kmHasta: number },
+): number | undefined {
+  const extremos = tramos.map(extremosEnMetros);
+  return [segmento.kmDesde, segmento.kmHasta].find(
+    (km) => !extremos.some(([desde, hasta]) => desde <= enMetros(km) && enMetros(km) <= hasta),
+  );
+}
+
+/**
+ * Los km de los tramos que no tienen el dato de una capa (T1-444). `segmentos` son los de esa capa que rigen, y
+ * `tieneDato` dice si uno lo trae: un segmento de clase sin la recibida no la tiene. En doble vía cada vía cuenta sus
+ * km, como en la superestructura: con la ascendente cargada y la descendente no, falta la descendente.
+ */
+export function kmSinDatoDeCapa<S extends Pick<SegmentoDeCapa, "ramal" | "via" | "kmDesde" | "kmHasta">>(
+  tramos: readonly { ramal: string; kmDesde: number; kmHasta: number }[],
+  segmentos: readonly S[],
+  tieneDato: (segmento: S) => boolean = () => true,
+): number {
+  let metros = 0;
+  for (const tramo of tramos) {
+    const [inicio, fin] = extremosEnMetros(tramo);
+    const delRamal = segmentos
+      .filter((s) => s.ramal === tramo.ramal)
+      .map((s) => ({ s, extremos: extremosEnMetros(s) }))
+      .filter(({ extremos: [desde, hasta] }) => desde < fin && hasta > inicio);
+    const cortes = [...new Set([inicio, fin, ...delRamal.flatMap(({ extremos }) => extremos)])]
+      .filter((m) => m >= inicio && m <= fin)
+      .sort((a, b) => a - b);
+    for (const [i, desde] of cortes.slice(0, -1).entries()) {
+      const hasta = cortes[i + 1] as number;
+      const aca = delRamal.filter(({ extremos }) => extremos[0] <= desde && hasta <= extremos[1]).map(({ s }) => s);
+      const vias: Via[] = aca.some((s) => s.via !== "unica") ? ["ascendente", "descendente"] : ["unica"];
+      const sinDato = vias.filter((via) => !aca.some((s) => seCruzanLasVias(s.via, via) && tieneDato(s)));
+      metros += sinDato.length * (hasta - desde);
+    }
+  }
+  return metros / 1000;
+}

@@ -15,6 +15,11 @@ import {
   type OpcionesDelLimite,
   reglaDeSubidasDeLaConstatacion,
 } from "./limiteDeSubidasDeLaConstatacion.ts";
+import {
+  LIMITE_DE_SUBIDAS_DE_LAS_ACTAS,
+  type OpcionesDelLimiteDeActas,
+  reglaDeSubidasDeLasActas,
+} from "./limiteDeSubidasDeLasActas.ts";
 import { crearLog } from "./log.ts";
 import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
@@ -43,6 +48,11 @@ export type OpcionesApp<Esquema = object> = {
    * `MAXIMO_DE_SUBIDAS_EN_CURSO_POR_USUARIO`; los tests lo inyectan con su reloj y su contador.
    */
   limiteDeSubidasDeLaConstatacion?: OpcionesDelLimite;
+  /**
+   * Ventana por usuario de las rutas que suben el PDF del Acta de Toma de Posesión, la de la red y la de bienes (T1-466;
+   * ADR 0015 y 0017), separada de la anterior. Sin esto, `LIMITE_DE_SUBIDAS_DE_LAS_ACTAS` con el reloj del sistema.
+   */
+  limiteDeSubidasDeLasActas?: OpcionesDelLimiteDeActas;
   /**
    * Tope común de cuerpos grandes en curso por usuario, para toda ruta cuyo `bodyLimit` pasa `UMBRAL_DE_CUERPO_GRANDE`
    * (T1-319; REQ-PLA-010). Sin esto, uno con `MAXIMO_DE_CUERPOS_GRANDES_EN_CURSO_POR_USUARIO`; los tests inyectan el
@@ -145,11 +155,13 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   // Antes de los módulos: los hooks de la raíz alcanzan a sus rutas (después de la identidad, que corre en onRequest).
   if (opciones.modoDegradado) instalarModoDegradado(app, opciones.modoDegradado);
   // Un solo gancho `preParsing` con todas las reglas de topes antes de leer el cuerpo (T1-317). El orden importa: en las
-  // rutas de la constatación, sus topes (T1-317) se comprueban antes que el común de cuerpos grandes (T1-319).
+  // rutas de la constatación y de las actas de TdP, sus topes (T1-317 y T1-466) se comprueban antes que el común de
+  // cuerpos grandes (T1-319).
   instalarTopesAntesDeParsear(
     app,
     [
       reglaDeSubidasDeLaConstatacion(opciones.limiteDeSubidasDeLaConstatacion ?? LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION),
+      reglaDeSubidasDeLasActas(opciones.limiteDeSubidasDeLasActas ?? LIMITE_DE_SUBIDAS_DE_LAS_ACTAS),
       reglaDeCuerposGrandes(opciones.topeDeCuerposGrandes),
     ],
     opciones.plazosDelCuerpo ? { plazosDelCuerpo: opciones.plazosDelCuerpo } : {},

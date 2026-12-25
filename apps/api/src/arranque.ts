@@ -7,7 +7,9 @@
 // worker, así que la API migra con la credencial del migrador o, si falta, con la de desarrollo y lo avisa.
 //
 // Antes que nada, en producción exige la marca `entorno=produccion` de la base (marcaDeProduccion.ts, T1-385): sobre una
-// base sin marcar o con datos de prueba no arranca, no pide migrarla y no escribe nada.
+// base sin marcar o con datos de prueba no arranca, no pide migrarla y no escribe nada. Fuera de producción no arranca ni
+// migra si la marca dice `produccion` o si está y no la puede leer (T1-403). La lectura tiene tope: con la tabla bloqueada
+// o una base que no contesta, no arranca en ningún modo y lo dice (T1-450).
 //
 // En producción, con la base al día y antes de escuchar, evalúa la configuración del STC (contrato 7.7.2, REQ-STC-002)
 // y audita y loguea qué líneas quedan en modo degradado y por qué (ADR 0019). Nunca impide arrancar: las rutas de
@@ -52,18 +54,18 @@ export class BaseDesactualizada extends Error {
 
 /**
  * Producción: exige la marca y solo pregunta si la base está al día, con la credencial de la aplicación. Desarrollo:
- * rechaza una base marcada como de producción y migra (ver el encabezado).
+ * rechaza una base marcada como de producción, o con una marca que no puede leer, y migra (ver el encabezado).
  */
 async function prepararEsquema(pool: ReturnType<typeof crearPool>, configuracion: Configuracion, log: Logger) {
   if (configuracion.produccion) {
     // Primero la marca: con la base equivocada, el mensaje de las migraciones diría que la migren.
-    await exigirMarcaDeProduccion(pool);
+    await exigirMarcaDeProduccion(configuracion.databaseUrl);
     const pendientes = await migracionesPendientes(pool, RAIZ_DEL_MONOREPO);
     if (pendientes.length) throw new BaseDesactualizada(pendientes);
     return;
   }
   // Antes de migrar: con NODE_ENV ausente o mal escrito, esto podría ser la base de producción.
-  await rechazarBaseDeProduccion(pool);
+  await rechazarBaseDeProduccion(configuracion.databaseUrl);
   const aplicadas = await migrarMonorepo(RAIZ_DEL_MONOREPO, {
     entorno: { DATABASE_URL_MIGRACION: configuracion.databaseUrlMigracion, DATABASE_URL: configuracion.databaseUrl },
     avisar: (aviso) => log.warn(aviso),

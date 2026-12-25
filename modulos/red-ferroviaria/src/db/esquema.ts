@@ -2,6 +2,7 @@
 // `../aplicacion/`, en la transacción del caso de uso que audita y publica. Las fechas (`date`) se leen como texto con
 // `::text` y los km (`numeric`) llegan como texto: se pasan a número al salir.
 import type { ColumnType, Generated, GeneratedAlways } from "kysely";
+import type { EstadoDelActa } from "../dominio/actaDeTdP.ts";
 
 /** `numeric(9, 3)`: pg lo devuelve como texto. */
 type Km = ColumnType<string, string | number, never>;
@@ -56,6 +57,8 @@ export type TablasDeRedFerroviaria = {
     descripcion: ColumnType<string | null, string | null, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    /** El cambio que lo dio de baja por mal cargado: entonces no cuenta a ninguna fecha (T1-433). */
+    baja_cambio_id: ColumnType<string | null, never, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Jurisdicción por segmento ramal + km (REQ-RED-020): provincia ISO 3166-2:AR, departamento y municipio. */
@@ -107,6 +110,18 @@ export type TablasDeRedFerroviaria = {
     texto: ColumnType<string, string, never>;
     observaciones: ColumnType<string[], string[], never>;
     importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /**
+   * Qué pasó, al dar de baja un límite mal cargado, con cada fila que dejaba fuera de la concesión (T1-433): el tramo que
+   * se le dio de alta o el tramo con el que se superpone. Solo se agregan.
+   */
+  "red_ferroviaria.incorporaciones_del_listado": {
+    id: GeneratedAlways<string>;
+    fila_id: ColumnType<string, string, never>;
+    tramo_id: ColumnType<string | null, string | null, never>;
+    superpuesta_con: ColumnType<string | null, string | null, never>;
+    cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Situación de cada tramo con su causa y el cambio que la respalda (REQ-RED-005). */
@@ -173,6 +188,10 @@ export type TablasDeRedFerroviaria = {
     cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    /** El id del cambio que respalda cada dato; `null` si todos son de `cambio_id` (T1-444). */
+    respaldos: ColumnType<unknown, string | null | undefined, never>;
+    /** El cambio que la reemplazó porque estaba mal cargada (T1-444): no se lee como parte de la red. */
+    reemplazada_por: ColumnType<string | null, never, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Filas cargadas de los listados de activos lineales del anexo 1 de cada línea (REQ-RED-011). */
@@ -286,6 +305,21 @@ export type TablasDeRedFerroviaria = {
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /**
+   * Correcciones del km y de los datos del anexo de un PaN (T1-419). Solo se agregan. `pasos_a_nivel` guarda lo cargado:
+   * para leer un PaN a una fecha se usa `pasosConSusDatos` (`aplicacion/pasosANivel.ts`).
+   */
+  "red_ferroviaria.correcciones_de_pasos_a_nivel": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    anterior: ColumnType<string, string, never>;
+    valor: ColumnType<string, string, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   /** Protección, zona urbana y señales P.1 y P.3 de cada PaN, versionadas (REQ-RED-013). */
   "red_ferroviaria.atributos_de_pasos_a_nivel": {
     id: GeneratedAlways<string>;
@@ -309,6 +343,22 @@ export type TablasDeRedFerroviaria = {
     cambio_id: ColumnType<string, string, never>;
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /**
+   * Correcciones de la condición legal de un cruce (T1-446). Solo se agregan; `condicion` en `null` es «sin dato». Para
+   * leer la condición a una fecha se usa `condicionesALaFecha` (`aplicacion/condicionLegal.ts`), que junta las dos tablas.
+   */
+  "red_ferroviaria.correcciones_de_condiciones_legales": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    condicion_anterior: ColumnType<string | null, string | null, never>;
+    antecedente_anterior: ColumnType<string | null, string | null, never>;
+    condicion: ColumnType<string | null, string | null, never>;
+    antecedente: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Acciones legales por un cruce no autorizado (REQ-RED-014; anexo IV 5.3.3). Solo se agregan. */
@@ -344,6 +394,17 @@ export type TablasDeRedFerroviaria = {
     actor: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /** Nombres corregidos de líneas, ramales y estaciones (T1-379): reconocen un elemento por su nombre anterior. */
+  "red_ferroviaria.correcciones_de_nombres": {
+    id: GeneratedAlways<string>;
+    de: ColumnType<"linea" | "ramal" | "estacion", "linea" | "ramal" | "estacion", never>;
+    elemento_id: ColumnType<string, string, never>;
+    anterior: ColumnType<string, string, never>;
+    nombre: ColumnType<string, string, never>;
+    motivo: ColumnType<string, string, never>;
+    actor: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   "red_ferroviaria.senales_colocadas_en_pasos": {
     id: GeneratedAlways<string>;
     paso_a_nivel_id: ColumnType<string, string, never>;
@@ -376,6 +437,21 @@ export type TablasDeRedFerroviaria = {
     texto: ColumnType<string, string, never>;
     datos: ColumnType<unknown, string, never>;
     importacion_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /**
+   * Correcciones del km y de los datos del anexo de una OdA (T1-482); `null` es «sin dato». Solo se agregan.
+   * `obras_de_arte` guarda lo cargado: para leer una OdA a una fecha se usa `aplicacion/obrasDeArte.ts`.
+   */
+  "red_ferroviaria.correcciones_de_obras_de_arte": {
+    id: GeneratedAlways<string>;
+    obra_de_arte_id: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    anterior: ColumnType<string | null, string | null, never>;
+    valor: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Calificación de cada OdA con fecha, origen e inspector (REQ-RED-018). Solo se agregan. */
@@ -429,5 +505,25 @@ export type TablasDeRedFerroviaria = {
     motivo: ColumnType<string, string, never>;
     errores: ColumnType<{ campo: string; mensaje: string }[], string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Actas de TdP registradas por una persona y confirmadas por otra, o descartadas (REQ-RED-022; T1-421). */
+  "red_ferroviaria.actas_de_tdp": {
+    id: GeneratedAlways<string>;
+    linea: ColumnType<string, string, never>;
+    fecha_del_acta: ColumnType<Date | string, string, never>;
+    referencia_del_acta: ColumnType<string, string, never>;
+    archivo_clave: ColumnType<string, string, never>;
+    archivo_version: ColumnType<string, string, never>;
+    archivo_huella: ColumnType<string, string, never>;
+    archivo_tamano: ColumnType<string, number, never>;
+    huella_del_inventario: ColumnType<string, string, never>;
+    huella_del_resto: ColumnType<string, string, never>;
+    registrada_por: ColumnType<string, string, never>;
+    registrada_en: ColumnType<Date, Date, never>;
+    estado: ColumnType<EstadoDelActa, never, EstadoDelActa>;
+    respondida_por: ColumnType<string | null, never, string>;
+    respondida_en: ColumnType<Date | null, never, Date>;
+    motivo_del_descarte: ColumnType<string | null, never, string>;
+    inventario_id: ColumnType<string | null, never, string>;
   };
 };

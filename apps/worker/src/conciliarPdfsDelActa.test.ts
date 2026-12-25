@@ -11,6 +11,7 @@ import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { marcarBase } from "./pruebas.test-utils.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const EMPRESA = "concesionaria";
@@ -64,17 +65,35 @@ const almacen = {
   },
 } satisfies Almacen & Record<"versionesDe" | "retencionMinimaDesde", unknown>;
 
-/** El inventario inicial congelado del que cuelgan las intenciones. */
+/**
+ * El inventario inicial congelado del que cuelgan las intenciones: lo pide una persona y lo confirma otra (REQ-BIE-006;
+ * contrato 5.4.2 y 9.6.7). La base exige al confirmar la transacción que el pedido haya quedado `confirmado`.
+ */
 async function sembrarInventario() {
-  const [informe, id] = [nuevoId("inc"), nuevoId("bii")];
-  await sql`
-    insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por, cerrado_en)
-    values (${informe}, ${EMPRESA}, 'belgrano', '{"bienes":[]}', 1, 0, 'usuario:prueba', now())`.execute(base.db);
-  await sql`
-    insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-      referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en)
-    values (${id}, ${EMPRESA}, 'belgrano', ${informe}, '2027-05-31', 'Acta 1', '{"bienes":[]}', ${"a".repeat(64)}, 1, 0,
-      'usuario:prueba', now())`.execute(base.db);
+  const [informe, pedido, id] = [nuevoId("inc"), nuevoId("pci"), nuevoId("bii")];
+  const [quienPide, quienConfirma] = ["usuario:prueba", "usuario:prueba-que-confirma"];
+  // Lo que se pide y lo que se congela tienen que coincidir.
+  const [fecha, referencia, huella] = ["2027-05-31", "Acta 1", "a".repeat(64)];
+  await base.db.transaction().execute(async (trx) => {
+    await sql`
+      insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por, cerrado_en)
+      values (${informe}, ${EMPRESA}, 'belgrano', '{"bienes":[]}', 1, 0, ${quienPide}, now())`.execute(trx);
+    await sql`
+      insert into bienes.pedidos_de_congelamiento (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+        referencia_del_acta, huella, pedido_por, pedido_en)
+      values (${pedido}, ${EMPRESA}, 'belgrano', ${informe}, ${fecha}, ${referencia}, ${huella}, ${quienPide}, now())`.execute(
+      trx,
+    );
+    await sql`
+      insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+        referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en, pedido_id, pedido_por)
+      values (${id}, ${EMPRESA}, 'belgrano', ${informe}, ${fecha}, ${referencia}, '{"bienes":[]}', ${huella}, 1, 0,
+        ${quienConfirma}, now(), ${pedido}, ${quienPide})`.execute(trx);
+    await sql`
+      update bienes.pedidos_de_congelamiento
+         set estado = 'confirmado', respondido_por = ${quienConfirma}, respondido_en = now(), inventario_id = ${id}
+       where id = ${pedido}`.execute(trx);
+  });
   return id;
 }
 
@@ -161,6 +180,7 @@ beforeEach(async () => {
   alertas = [];
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
+  await marcarBase(base);
   inventario = await sembrarInventario();
 }, 60_000);
 

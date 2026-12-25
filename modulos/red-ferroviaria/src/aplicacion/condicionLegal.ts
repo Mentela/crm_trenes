@@ -14,6 +14,7 @@ import {
   type Conexion,
   type DatosAccionLegalDePasoRegistrada,
   type DatosCondicionLegalDePasoCambiada,
+  type DatosCondicionLegalDePasoCorregida,
   EVENTOS_DE_RED_FERROVIARIA,
   type HistoriaLegalDelPaso,
   type PasoANivelConCondicionLegal,
@@ -25,11 +26,20 @@ import {
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   type CondicionLegal,
+  type CondicionPedida,
+  decidirCondicionLegal,
   expuestoSinAccionLegal,
   MULTA_PASO_NO_AUTORIZADO_UP,
   validarAccionLegal,
   validarCondicionLegal,
+  valorDeCondicion,
 } from "../dominio/condicionLegal.ts";
+import {
+  type CasoDeCorreccion,
+  iniciosQueReemplaza,
+  type TramoDeValor,
+  valoresEnElTiempo,
+} from "../dominio/datosDePaso.ts";
 import {
   type CambioConVigencia,
   cambioInvalido,
@@ -37,10 +47,11 @@ import {
   esFechaCivil,
   type FechaCivil,
   fechaCivilEnArgentina,
+  rigeEn,
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
-import { pasosANivelALaFecha } from "./pasosANivel.ts";
+import { inicioDelPaso, pasosANivelALaFecha, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
@@ -66,12 +77,13 @@ export function idDePaso(entrada: { pasoANivelId?: unknown } | undefined): strin
 
 /**
  * Toma el candado del PaN (el mismo que `cambiarAtributosDePasoANivel`: dos escrituras del mismo PaN se ordenan) y lo
- * lee. Rechaza un PaN que no existe (404) y, con `vivo`, uno que ya tiene su baja (`cambio-invalido`, 422).
+ * lee, con el km y el tipo que regían en `fecha` (sin ella, los que rigen después de todas las correcciones). Rechaza
+ * un PaN que no existe (404) y, con `vivo`, uno que ya tiene su baja (`cambio-invalido`, 422).
  */
 export async function pasoParaCambiar(
   trx: Conexion,
   pasoANivelId: string,
-  opciones: { vivo: boolean },
+  opciones: { vivo: boolean; fecha?: FechaCivil },
 ): Promise<PasoParaCambiar> {
   await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recursoDePaso(pasoANivelId)}`}, 0))`.execute(
     trx,
@@ -79,7 +91,10 @@ export async function pasoParaCambiar(
   const fila = (
     await sql<{ linea: string; ramal: string; km: string; tipo: string | null; vigente_hasta: string | null }>`
       select linea, ramal, km::text as km, tipo, vigente_hasta::text as vigente_hasta
-        from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx)
+        from ${pasosConSusDatos(
+          opciones.fecha === undefined ? SIN_FECHA : sql`${opciones.fecha}`,
+          sql<boolean>`b.id = ${pasoANivelId}::bigint`,
+        )} p`.execute(trx)
   ).rows[0];
   if (!fila) throw noEncontrado("Paso a nivel", pasoANivelId);
   if (opciones.vivo && fila.vigente_hasta !== null) {
@@ -119,13 +134,7 @@ export const resumir = (p: PasoANivelDeLaRed): PasoANivelResumido => ({
   tipo: p.tipo,
 });
 
-type FilaDeCondicion = {
-  paso_a_nivel_id: string;
-  version_id: string;
-  condicion: CondicionLegal;
-  antecedente: string | null;
-  vigente_desde: string;
-  vigente_hasta: string | null;
+type FilaDeCambio = {
   cambio_vigente_desde: string;
   acto: string | null;
   acto_fecha: string | null;
@@ -134,14 +143,12 @@ type FilaDeCondicion = {
   retroactivo: boolean;
 };
 
-const COLUMNAS_DE_CONDICION = sql`
-  v.paso_a_nivel_id::text as paso_a_nivel_id, v.id::text as version_id, v.condicion, v.antecedente,
-  v.vigente_desde::text as vigente_desde, v.vigente_hasta::text as vigente_hasta,
+const COLUMNAS_DE_CAMBIO = sql`
   c.vigente_desde::text as cambio_vigente_desde, c.acto, c.acto_fecha::text as acto_fecha, c.fundamento, c.autor,
   c.retroactivo`;
 
 /** El cambio de una fila con las columnas de `cambios` (alias `c`). */
-export const cambioDeFila = (f: Omit<FilaDeCondicion, "condicion" | "antecedente">): CambioConVigencia => ({
+export const cambioDeFila = (f: FilaDeCambio): CambioConVigencia => ({
   vigenteDesde: f.cambio_vigente_desde,
   acto: f.acto,
   actoFecha: f.acto_fecha,
@@ -150,39 +157,139 @@ export const cambioDeFila = (f: Omit<FilaDeCondicion, "condicion" | "antecedente
   retroactivo: f.retroactivo,
 });
 
-const aCondicion = (f: FilaDeCondicion): VersionDeCondicionLegal => ({
-  versionId: f.version_id,
-  condicion: f.condicion,
-  antecedente: f.antecedente,
-  vigenteDesde: f.vigente_desde,
-  vigenteHasta: f.vigente_hasta,
-  cambio: cambioDeFila(f),
-});
+/**
+ * Todo lo registrado de la condición legal: las versiones (0011) y las correcciones (0024). Por inicio vale la última
+ * registrada, que es la del cambio más alto: las dos escriben con el candado del PaN.
+ */
+export const CONDICIONES_REGISTRADAS = sql`(
+  select paso_a_nivel_id, condicion, antecedente, vigente_desde, cambio_id
+    from red_ferroviaria.condiciones_legales_de_pasos
+  union all
+  select paso_a_nivel_id, condicion, antecedente, vigente_desde, cambio_id
+    from red_ferroviaria.correcciones_de_condiciones_legales
+)`;
 
-async function condicionesDelPaso(conexion: Conexion, pasoANivelId: string): Promise<VersionDeCondicionLegal[]> {
-  const { rows } = await sql<FilaDeCondicion>`
-    select ${COLUMNAS_DE_CONDICION}
-      from red_ferroviaria.condiciones_legales_de_pasos v
+type CondicionRegistrada = FilaDeCambio & {
+  paso_a_nivel_id: string;
+  cambio_id: string;
+  condicion: CondicionLegal | null;
+  antecedente: string | null;
+  vigente_desde: FechaCivil;
+  baja: FechaCivil | null;
+};
+
+/** Lo registrado de cada uno de esos PaN, en el orden en que se registró. */
+async function condicionesRegistradas(conexion: Conexion, ids: readonly string[]) {
+  const porPaso = new Map<string, CondicionRegistrada[]>();
+  if (ids.length === 0) return porPaso;
+  const { rows } = await sql<CondicionRegistrada>`
+    select v.paso_a_nivel_id::text as paso_a_nivel_id, v.cambio_id::text as cambio_id, v.condicion, v.antecedente,
+           v.vigente_desde::text as vigente_desde, p.vigente_hasta::text as baja, ${COLUMNAS_DE_CAMBIO}
+      from ${CONDICIONES_REGISTRADAS} v
       join red_ferroviaria.cambios c on c.id = v.cambio_id
-     where v.paso_a_nivel_id = ${pasoANivelId}::bigint
-     order by v.vigente_desde, v.id`.execute(conexion);
-  return rows.map(aCondicion);
+      join red_ferroviaria.pasos_a_nivel p on p.id = v.paso_a_nivel_id
+     where v.paso_a_nivel_id = any(${ids}::bigint[])
+     order by v.cambio_id`.execute(conexion);
+  for (const f of rows) {
+    const delPaso = porPaso.get(f.paso_a_nivel_id);
+    if (delPaso) delPaso.push(f);
+    else porPaso.set(f.paso_a_nivel_id, [f]);
+  }
+  return porPaso;
 }
 
-/** La condición que rige en `fecha` de cada uno de esos PaN. */
-async function condicionesALaFecha(
+/** La condición en el tiempo, con la misma regla que los datos del paso; antes de lo primero registrado, «sin dato». */
+function tramosDeCondicion(registradas: readonly CondicionRegistrada[], inicioDelPaso?: FechaCivil): TramoDeValor[] {
+  const inicios = registradas.map((f) => f.vigente_desde).concat(inicioDelPaso ?? []);
+  const [vigenteDesde] = inicios.sort();
+  if (vigenteDesde === undefined) return [];
+  return valoresEnElTiempo(
+    { valor: null, vigenteDesde },
+    registradas.map((f) => ({ valor: valorDeCondicion(f), vigenteDesde: f.vigente_desde })),
+  );
+}
+
+/** Los tramos que rigen de verdad: ninguno pasa de la baja del paso, si la tiene. */
+function tramosHastaLaBaja(registradas: readonly CondicionRegistrada[]): TramoDeValor[] {
+  const baja = registradas[0]?.baja ?? null;
+  const tramos = tramosDeCondicion(registradas);
+  if (baja === null) return tramos;
+  return tramos
+    .filter((t) => t.vigenteDesde < baja)
+    .map((t) => (t.vigenteHasta === null || t.vigenteHasta > baja ? { ...t, vigenteHasta: baja } : t));
+}
+
+/** La versión de un tramo, con el cambio que lo empezó; `null` si está «sin dato». */
+function versionDelTramo(
+  registradas: readonly CondicionRegistrada[],
+  tramo: TramoDeValor,
+): VersionDeCondicionLegal | null {
+  const f = registradas.findLast((r) => r.vigente_desde === tramo.vigenteDesde);
+  if (tramo.valor === null || !f?.condicion) return null;
+  return {
+    versionId: f.cambio_id,
+    condicion: f.condicion,
+    antecedente: f.antecedente,
+    vigenteDesde: tramo.vigenteDesde,
+    vigenteHasta: tramo.vigenteHasta,
+    cambio: cambioDeFila(f),
+  };
+}
+
+/** Las condiciones que rigen a un PaN en el tiempo, hasta su baja si la tiene; los días «sin dato» no están. */
+export async function condicionesDelPaso(conexion: Conexion, pasoANivelId: string): Promise<VersionDeCondicionLegal[]> {
+  const registradas = (await condicionesRegistradas(conexion, [pasoANivelId])).get(pasoANivelId) ?? [];
+  return tramosHastaLaBaja(registradas).flatMap((t) => versionDelTramo(registradas, t) ?? []);
+}
+
+/**
+ * La condición legal que rige en `fecha` de cada uno de esos PaN, que tienen que regir ese día; el que no está en el
+ * mapa está «sin dato». Es la única forma de leerla: una tabla sola no tiene las correcciones (REQ-RED-033; T1-446).
+ */
+export async function condicionesALaFecha(
   conexion: Conexion,
   ids: readonly string[],
   fecha: FechaCivil,
 ): Promise<Map<string, VersionDeCondicionLegal>> {
-  if (ids.length === 0) return new Map();
-  const { rows } = await sql<FilaDeCondicion>`
-    select ${COLUMNAS_DE_CONDICION}
-      from red_ferroviaria.condiciones_legales_de_pasos v
+  const rigen = new Map<string, VersionDeCondicionLegal>();
+  for (const [pasoANivelId, registradas] of await condicionesRegistradas(conexion, ids)) {
+    const tramo = tramosHastaLaBaja(registradas).find((t) => rigeEn(t, fecha));
+    const version = tramo && versionDelTramo(registradas, tramo);
+    if (version) rigen.set(pasoANivelId, version);
+  }
+  return rigen;
+}
+
+/** Las correcciones de la condición legal de un PaN, en el orden en que se registraron. */
+async function correccionesDelPaso(
+  conexion: Conexion,
+  pasoANivelId: string,
+): Promise<HistoriaLegalDelPaso["correcciones"]> {
+  const { rows } = await sql<
+    FilaDeCambio & {
+      caso: CasoDeCorreccion;
+      condicion_anterior: CondicionLegal | null;
+      antecedente_anterior: string | null;
+      condicion: CondicionLegal | null;
+      antecedente: string | null;
+      vigente_desde: FechaCivil;
+      registrado_en: Date;
+    }
+  >`
+    select v.caso, v.condicion_anterior, v.antecedente_anterior, v.condicion, v.antecedente,
+           v.vigente_desde::text as vigente_desde, v.registrado_en, ${COLUMNAS_DE_CAMBIO}
+      from red_ferroviaria.correcciones_de_condiciones_legales v
       join red_ferroviaria.cambios c on c.id = v.cambio_id
-     where v.paso_a_nivel_id = any(${ids}::bigint[])
-       and daterange(v.vigente_desde, v.vigente_hasta) @> ${fecha}::date`.execute(conexion);
-  return new Map(rows.map((f) => [f.paso_a_nivel_id, aCondicion(f)]));
+     where v.paso_a_nivel_id = ${pasoANivelId}::bigint
+     order by v.id`.execute(conexion);
+  return rows.map((f) => ({
+    caso: f.caso,
+    anterior: f.condicion_anterior && { condicion: f.condicion_anterior, antecedente: f.antecedente_anterior },
+    nueva: f.condicion && { condicion: f.condicion, antecedente: f.antecedente },
+    vigenteDesde: f.vigente_desde,
+    registradaEn: f.registrado_en.toISOString(),
+    cambio: cambioDeFila(f),
+  }));
 }
 
 type FilaDeAccion = {
@@ -213,12 +320,95 @@ async function leerAcciones(conexion: Conexion, ids: readonly string[]): Promise
   return rows.map(aAccion);
 }
 
+type Trx = Transaction<TablasDeRedFerroviaria>;
+type Respaldo = Pick<DatosDelCambio, "acto" | "actoFecha" | "fundamento">;
+
+/** Qué quedó registrado: lo que decía, lo que dice (`null` es «sin dato») y los días en que vale. */
+export type CondicionLegalAplicada = Omit<DatosCondicionLegalDePasoCorregida, "motivo"> & { versionId: string };
+
+/**
+ * Registra una condición legal con el candado del PaN, la audita y publica su evento; `null` si ese día ya decía eso. Un
+ * cambio posterior a todo lo registrado es otra versión, como siempre (0011). Lo mal cargado, y un cambio anterior a algo
+ * ya registrado, se agrega como corrección (0024), con una fila más por cada inicio que dejó un cambio deshecho
+ * (`iniciosQueReemplaza`).
+ */
+export async function aplicarCondicionLegal(
+  trx: Trx,
+  pasoANivelId: string,
+  pedida: CondicionPedida,
+  respaldo: Respaldo,
+  { actor }: ContextoDeEscritura,
+  hoy: FechaCivil,
+): Promise<CondicionLegalAplicada | null> {
+  const { linea, ramal } = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
+  const registradas = (await condicionesRegistradas(trx, [pasoANivelId])).get(pasoANivelId) ?? [];
+  const tramos = tramosDeCondicion(registradas, await inicioDelPaso(trx, pasoANivelId));
+  const decidida = decidirCondicionLegal(pedida, tramos);
+  if (!decidida) return null;
+  const { tramo, vigenteDesde } = decidida;
+  const { caso, condicion } = pedida;
+  const decia = versionDelTramo(registradas, tramo);
+  const registrarCambio = async (desde: FechaCivil) => {
+    const cambio = validarCambio({ ...respaldo, vigenteDesde: desde }, { autor: actor, hoy });
+    return { cambio, cambioId: await insertarCambio(trx, recursoDePaso(pasoANivelId), "condicion-legal", cambio) };
+  };
+
+  const { cambio, cambioId } = await registrarCambio(vigenteDesde);
+  if (caso === "cambio" && condicion && registradas.every((f) => f.vigente_desde < vigenteDesde)) {
+    await sql`
+      update red_ferroviaria.condiciones_legales_de_pasos set vigente_hasta = ${vigenteDesde}::date
+       where paso_a_nivel_id = ${pasoANivelId}::bigint and vigente_hasta is null`.execute(trx);
+    await sql`
+      insert into red_ferroviaria.condiciones_legales_de_pasos (paso_a_nivel_id, condicion, antecedente, cambio_id,
+             vigente_desde)
+      values (${pasoANivelId}::bigint, ${condicion.condicion}, ${condicion.antecedente}, ${cambioId}::bigint,
+              ${vigenteDesde}::date)`.execute(trx);
+  } else {
+    const corregir = (desde: FechaCivil, id: string) =>
+      sql`
+      insert into red_ferroviaria.correcciones_de_condiciones_legales (paso_a_nivel_id, caso, condicion_anterior,
+             antecedente_anterior, condicion, antecedente, vigente_desde, cambio_id)
+      values (${pasoANivelId}::bigint, ${caso}, ${decia?.condicion ?? null}, ${decia?.antecedente ?? null},
+              ${condicion?.condicion ?? null}, ${condicion?.antecedente ?? null}, ${desde}::date,
+              ${id}::bigint)`.execute(trx);
+    await corregir(vigenteDesde, cambioId);
+    for (const desde of iniciosQueReemplaza(vigenteDesde, tramos).slice(1)) {
+      await corregir(desde, (await registrarCambio(desde)).cambioId);
+    }
+  }
+
+  const { vigenteHasta } = tramo;
+  const nueva: VersionDeCondicionLegal | null = condicion && {
+    ...condicion,
+    versionId: cambioId,
+    vigenteDesde,
+    vigenteHasta,
+    cambio,
+  };
+  // Con «cambio» lo anterior era cierto y rige hasta ese día; lo mal cargado se informa con los días en que se leía.
+  const anterior = decia && caso === "cambio" ? { ...decia, vigenteHasta: vigenteDesde } : decia;
+  const datos = { pasoANivelId, linea, ramal, anterior, nueva, vigenteDesde, vigenteHasta };
+  const recurso = `red-ferroviaria.${recursoDePaso(pasoANivelId)}`;
+  if (nueva && caso === "cambio") {
+    const accion = "cambiar-condicion-legal-de-paso-a-nivel";
+    await auditar<TablasDeRedFerroviaria>(trx, { actor, accion, recurso, antes: anterior, despues: nueva });
+    const cambiada: DatosCondicionLegalDePasoCambiada = { pasoANivelId, linea, ramal, anterior, nueva };
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.condicionLegalDePasoCambiada, datos: cambiada });
+  } else {
+    const corregida: DatosCondicionLegalDePasoCorregida = { ...datos, motivo: cambio.fundamento ?? "" };
+    const accion = "corregir-condicion-legal-de-paso-a-nivel";
+    await auditar<TablasDeRedFerroviaria>(trx, { actor, accion, recurso, antes: anterior, despues: corregida });
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.condicionLegalDePasoCorregida, datos: corregida });
+  }
+  return { ...datos, versionId: cambioId };
+}
+
 /**
  * Registra la condición legal de un cruce desde `vigenteDesde` (o la fecha del acto): autorizado con su antecedente o
- * no autorizado (REQ-RED-014). Con el patrón de vigencia (REQ-RED-033): si había una condición vigente le pone la baja,
- * así queda su historia. Rechaza un PaN que no existe (404), una condición inválida (`paso-a-nivel-invalido`, 422), un
- * cambio sin acto ni fundamento, que no cambia nada, que rige desde el inicio de la vigente o antes o de un PaN dado de
- * baja (`cambio-invalido`, 422).
+ * no autorizado (REQ-RED-014). Con el patrón de vigencia (REQ-RED-033): la de antes rige hasta ese día y queda su
+ * historia. Rechaza un PaN que no existe (404), una condición inválida (`paso-a-nivel-invalido`, 422), un cambio sin acto
+ * ni fundamento, que no cambia nada, desde el mismo día en que empieza una condición, de antes de que rija el paso o de
+ * un PaN dado de baja (`cambio-invalido`, 422).
  */
 export async function cambiarCondicionLegalDePasoANivel<E>(
   db: Kysely<E> | Transaction<E>,
@@ -229,50 +419,14 @@ export async function cambiarCondicionLegalDePasoANivel<E>(
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const pasoANivelId = idDePaso(entrada);
   const condicion = validarCondicionLegal(entrada);
-  const cambio = validarCambio(entrada, { autor: contexto.actor, hoy });
+  const { vigenteDesde: fecha } = validarCambio(entrada, { autor: contexto.actor, hoy });
+  const pedida: CondicionPedida = { caso: "cambio", fecha, condicion };
   return enTransaccion(db as unknown as Kysely<TablasDeRedFerroviaria>, async (trx) => {
-    const paso = await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
-    const vigente = (await condicionesDelPaso(trx, pasoANivelId)).find((v) => v.vigenteHasta === null);
-    rechazarSiNoEsPosterior(cambio, vigente);
-    if (vigente && vigente.condicion === condicion.condicion && vigente.antecedente === condicion.antecedente) {
+    const aplicada = await aplicarCondicionLegal(trx as Trx, pasoANivelId, pedida, entrada, contexto, hoy);
+    if (!aplicada?.nueva) {
       throw cambioInvalido([{ campo: "condicion", mensaje: "El cambio no cambia nada de la condición vigente" }]);
     }
-    const cambioId = await insertarCambio(trx, recursoDePaso(pasoANivelId), "condicion-legal", cambio);
-    if (vigente) {
-      await sql`
-        update red_ferroviaria.condiciones_legales_de_pasos set vigente_hasta = ${cambio.vigenteDesde}::date
-         where id = ${vigente.versionId}::bigint`.execute(trx);
-    }
-    const { rows } = await sql<{ id: string }>`
-      insert into red_ferroviaria.condiciones_legales_de_pasos (paso_a_nivel_id, condicion, antecedente, cambio_id,
-             vigente_desde)
-      values (${pasoANivelId}::bigint, ${condicion.condicion}, ${condicion.antecedente}, ${cambioId}::bigint,
-              ${cambio.vigenteDesde}::date)
-      returning id::text as id`.execute(trx);
-    const nueva: VersionDeCondicionLegal = {
-      ...condicion,
-      versionId: (rows[0] as { id: string }).id,
-      vigenteDesde: cambio.vigenteDesde,
-      vigenteHasta: null,
-      cambio,
-    };
-    const anterior = vigente ? { ...vigente, vigenteHasta: cambio.vigenteDesde } : null;
-    await auditar<TablasDeRedFerroviaria>(trx, {
-      actor: contexto.actor,
-      accion: "cambiar-condicion-legal-de-paso-a-nivel",
-      recurso: `red-ferroviaria.${recursoDePaso(pasoANivelId)}`,
-      antes: anterior,
-      despues: nueva,
-    });
-    const datos: DatosCondicionLegalDePasoCambiada = {
-      pasoANivelId,
-      linea: paso.linea,
-      ramal: paso.ramal,
-      anterior,
-      nueva,
-    };
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.condicionLegalDePasoCambiada, datos });
-    return nueva;
+    return aplicada.nueva;
   });
 }
 
@@ -372,8 +526,8 @@ export async function pasosNoAutorizadosExpuestos(
 }
 
 /**
- * Toda la historia legal de un PaN (REQ-RED-014): las versiones de su condición, sus acciones legales y su baja, si la
- * tiene; la baja no borra nada. Rechaza un PaN que no existe (404).
+ * Toda la historia legal de un PaN (REQ-RED-014): su condición en el tiempo como vale hoy, las correcciones con lo que
+ * decía antes cada una, sus acciones legales y su baja, si la tiene; la baja no borra nada. Rechaza un PaN que no existe (404).
  */
 export async function historiaLegalDelPasoANivel(
   conexion: Conexion,
@@ -387,9 +541,8 @@ export async function historiaLegalDelPasoANivel(
   ).rows[0];
   if (!fila) throw noEncontrado("Paso a nivel", pasoANivelId);
   const baja = (
-    await sql<Omit<FilaDeCondicion, "condicion" | "antecedente">>`
-      select c.vigente_desde::text as cambio_vigente_desde, c.acto, c.acto_fecha::text as acto_fecha, c.fundamento,
-             c.autor, c.retroactivo
+    await sql<FilaDeCambio>`
+      select ${COLUMNAS_DE_CAMBIO}
         from red_ferroviaria.cambios c
        where c.recurso = ${recursoDePaso(pasoANivelId)} and c.tipo = 'baja'`.execute(conexion)
   ).rows[0];
@@ -397,6 +550,7 @@ export async function historiaLegalDelPasoANivel(
     pasoANivelId,
     vigenteHasta: fila.vigente_hasta,
     condiciones: await condicionesDelPaso(conexion, pasoANivelId),
+    correcciones: await correccionesDelPaso(conexion, pasoANivelId),
     acciones: await leerAcciones(conexion, [pasoANivelId]),
     baja: baja ? cambioDeFila(baja) : null,
   };

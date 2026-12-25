@@ -8,7 +8,7 @@
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MOTIVO_EN_CURSO_SIN_TERMINAR } from "../dominio/avance.ts";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, prepararEntorno, SIN_TRABAJOS_EN_LA_COLA, USUARIOS } from "../entorno.test-utils.ts";
 import {
   aprobarPedido,
   descargarExportacion,
@@ -18,7 +18,6 @@ import {
   marcarListo,
   marcarVencido,
   pedirExportacion,
-  SIN_TRABAJOS_EN_LA_COLA,
 } from "./index.ts";
 
 let entorno: Entorno;

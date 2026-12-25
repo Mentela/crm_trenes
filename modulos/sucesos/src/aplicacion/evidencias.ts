@@ -31,6 +31,7 @@ import {
   validarEvidencia,
 } from "../dominio/evidencias.ts";
 import type { TipoDeDocumento } from "../dominio/expediente.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado, type Trx } from "./comun.ts";
 import { recursoDeLaCarga } from "./conciliacionDeCargasDeEvidencia.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
@@ -394,9 +395,10 @@ export async function registrarEvidencia(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDeLaEvidencia(id),
-      // El nombre y la descripción son texto libre y pueden traer datos personales (Ley 25.326): solo su largo.
+      // El nombre y la descripción son texto libre y pueden traer datos personales (Ley 25.326): solo su largo. El autor lo
+      // escribe quien carga y su formato no impide un nombre: va reservado (T1-471); `cargadaPor` lo pone el servidor.
       despues: {
-        ...sinTextos,
+        ...auditado("evidencia", sinTextos),
         largoDeNombreDeArchivo: nombreDeArchivo?.length ?? 0,
         largoDeDescripcion: descripcion?.length ?? 0,
       },

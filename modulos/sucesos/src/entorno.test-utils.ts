@@ -44,6 +44,8 @@ export type Entorno = {
   ): Promise<LightMyRequestResponse>;
   eventos(tipo: string, clave: string, valor: string): Promise<Record<string, unknown>[]>;
   auditados(recurso: string): Promise<{ accion: string; actor: string }[]>;
+  /** Lo que nombra `textosGuardados` en el `antes` o el `despues` de un registro auditado, leído de su tabla: campo → texto. */
+  textosGuardados(auditado: unknown): Promise<Record<string, string>>;
   cerrar(): Promise<void>;
 };
 
@@ -189,6 +191,21 @@ export async function prepararEntorno(opciones: {
       const { rows } = await sql<{ accion: string; actor: string }>`
         select accion, actor from auditoria.registro where recurso = ${recurso} order by secuencia`.execute(db);
       return rows;
+    },
+    async textosGuardados(auditado) {
+      const guardados =
+        (auditado as { textosGuardados?: { campo: string; id: string }[] } | null)?.textosGuardados ?? [];
+      const textos: Record<string, string> = {};
+      for (const { campo, id } of guardados) {
+        const fila = await db
+          .selectFrom("sucesos.textos_de_la_auditoria")
+          .select(["campo", "texto"])
+          .where("id", "=", id)
+          .executeTakeFirstOrThrow();
+        if (fila.campo !== campo) throw new Error(`La fila ${id} es de ${fila.campo} y la auditoría dice ${campo}`);
+        textos[campo] = fila.texto;
+      }
+      return textos;
     },
     async cerrar() {
       await app.close();

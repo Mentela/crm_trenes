@@ -10,6 +10,9 @@ import type { AutoridadVial, SenalDelPaso } from "./dominio/autoridadVial.ts";
 import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } from "./dominio/capas.ts";
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
+import type { CapaDelInventario, DatoDeSegmentoCorregido } from "./dominio/correccionDeCapas.ts";
+import type { CampoCorregibleDeObra } from "./dominio/datosDeObraDeArte.ts";
+import type { CasoDeCorreccion } from "./dominio/datosDePaso.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type {
   ConstanciaDeConformidad,
@@ -36,7 +39,7 @@ import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
-import type { CambioConVigencia } from "./dominio/vigencia.ts";
+import type { CambioConVigencia, RespaldoDeDatos } from "./dominio/vigencia.ts";
 
 export type {
   CategoriaDeActivo,
@@ -184,7 +187,7 @@ export {
 } from "./dominio/situacion.ts";
 export type { FechaCivil, OrigenDelTramo, SituacionEnLaConcesion } from "./dominio/tramos.ts";
 export { FUERA_DE_LA_CONCESION } from "./dominio/tramos.ts";
-export type { CambioConVigencia } from "./dominio/vigencia.ts";
+export type { CambioConVigencia, RespaldoDeDatos } from "./dominio/vigencia.ts";
 export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -192,6 +195,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
+  limiteDadoDeBaja: { tipo: "red-ferroviaria.limite-dado-de-baja", version: 1 },
   jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
   listadoImportado: { tipo: "red-ferroviaria.listado-importado", version: 1 },
   situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
@@ -214,6 +218,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
     tipo: "red-ferroviaria.datos-fijos-de-paso-a-nivel-completados",
     version: 1,
   },
+  condicionLegalDePasoCorregida: { tipo: "red-ferroviaria.condicion-legal-de-paso-corregida", version: 1 },
   condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
   accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
@@ -227,13 +232,67 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   desafectacionRespondida: { tipo: "red-ferroviaria.desafectacion-respondida", version: 1 },
   tramoDesafectado: { tipo: "red-ferroviaria.tramo-desafectado", version: 1 },
   inventarioDeInicioCongelado: { tipo: "red-ferroviaria.inventario-de-inicio-congelado", version: 1 },
+  actaDeTdPRegistrada: { tipo: "red-ferroviaria.acta-de-tdp-registrada", version: 1 },
+  actaDeTdPDescartada: { tipo: "red-ferroviaria.acta-de-tdp-descartada", version: 1 },
   discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 1 },
   informeInicialCerrado: { tipo: "red-ferroviaria.informe-inicial-cerrado", version: 1 },
   conformidadDeCorreccionesRegistrada: {
     tipo: "red-ferroviaria.conformidad-de-correcciones-registrada",
     version: 1,
   },
+  lineaRegistrada: { tipo: "red-ferroviaria.linea-registrada", version: 1 },
+  ramalRegistrado: { tipo: "red-ferroviaria.ramal-registrado", version: 1 },
+  nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
+  kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
+  datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
+  datosDeObraDeArteCorregidos: { tipo: "red-ferroviaria.datos-de-obra-de-arte-corregidos", version: 1 },
+  segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
+  segmentoDeCapaPartido: { tipo: "red-ferroviaria.segmento-de-capa-partido", version: 1 },
+  inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
 } as const;
+
+/** El alta de una línea de la concesión en la carga inicial (T1-379). */
+export type DatosLineaRegistrada = { codigo: string; nombre: string };
+
+export type EventoLineaRegistrada = Evento<"red-ferroviaria.linea-registrada", DatosLineaRegistrada>;
+
+/** El alta de un ramal en la carga inicial, sin tramos: no forma parte de la concesión hasta que tiene uno (T1-379). */
+export type DatosRamalRegistrado = { id: string; linea: string; nombre: string };
+
+export type EventoRamalRegistrado = Evento<"red-ferroviaria.ramal-registrado", DatosRamalRegistrado>;
+
+/**
+ * La corrección del nombre mal escrito de una línea, un ramal o una estación (T1-379). El código o el id no cambia. No
+ * es un cambio de nombre con acto y fecha, y no toca lo ya congelado o emitido con el nombre anterior.
+ */
+export type DatosNombreCorregido = {
+  de: "linea" | "ramal" | "estacion";
+  id: string;
+  linea: string;
+  /** El ramal, o el de la estación; `null` si es una línea. */
+  ramal: string | null;
+  anterior: string;
+  nombre: string;
+  motivo: string;
+};
+
+export type EventoNombreCorregido = Evento<"red-ferroviaria.nombre-corregido", DatosNombreCorregido>;
+
+/** La corrección del km de una estación, apeadero, puerto o patio desde una fecha (T1-379; REQ-RED-033). */
+export type DatosKmDeEstacionCorregido = {
+  estacionId: string;
+  linea: string;
+  ramal: string;
+  kmAnterior: number;
+  km: number;
+  vigenteDesde: FechaCivil;
+  cambio: CambioConVigencia;
+};
+
+export type EventoKmDeEstacionCorregido = Evento<
+  "red-ferroviaria.km-de-estacion-corregido",
+  DatosKmDeEstacionCorregido
+>;
 
 /** Un tramo concesionado de un ramal, con el origen que lo respalda y su vigencia (REQ-RED-001). */
 export type TramoConcesionado = {
@@ -376,6 +435,37 @@ export type DatosLimiteRegistrado = LimiteDeLaConcesion;
 export type EventoLimiteRegistrado = Evento<"red-ferroviaria.limite-registrado", DatosLimiteRegistrado>;
 
 /**
+ * La baja de un límite de la concesión que se cargó mal (REQ-RED-007; T1-433). Deja de contar a toda fecha, también
+ * anterior. Lo que se movió de lado sale entero: los tramos que entran a la concesión y, a la fecha de la baja, las
+ * estaciones y las obras de arte que cambian de alcance.
+ */
+export type DatosLimiteDadoDeBaja = {
+  limite: LimiteDeLaConcesion;
+  motivo: string;
+  /** El límite correcto, si se cargó en la misma baja. */
+  enSuLugar: LimiteDeLaConcesion | null;
+  /** Filas del listado de ramales que estaban fuera de la concesión y ahora tienen su tramo. */
+  tramosIncorporados: { tramoId: string; kmDesde: number; kmHasta: number; pagina: number; fila: number }[];
+  /** Las que siguen sin tramo porque se superponen (REQ-RED-002) con `tramoId`, cargado antes o en esta misma baja. */
+  filasQueNoEntran: {
+    kmDesde: number;
+    kmHasta: number;
+    pagina: number;
+    fila: number;
+    motivo: "superposicion";
+    tramoId: string;
+  }[];
+  cambiosDeAlcance: {
+    tipo: "estacion" | "obra-de-arte";
+    id: string;
+    km: number;
+    alcance: "concesion" | "fuera-de-la-concesion";
+  }[];
+};
+
+export type EventoLimiteDadoDeBaja = Evento<"red-ferroviaria.limite-dado-de-baja", DatosLimiteDadoDeBaja>;
+
+/**
  * Una importación de un listado del pliego (REQ-RED-002 y REQ-RED-004): el archivo con su huella, la cuenta de filas
  * del informe y cuántas filas cargó esta vez (0 si el archivo ya estaba cargado). El informe completo queda en el
  * módulo; los tramos concesionados que carga salen cada uno en su `red-ferroviaria.tramo-registrado`.
@@ -511,7 +601,13 @@ export type SegmentoDeCapaDeLaRed = {
     origen: OrigenDelSegmento | null;
     vigenteDesde: FechaCivil;
     vigenteHasta: FechaCivil | null;
+    /** El último cambio, el que creó la versión. */
     cambio: CambioConVigencia;
+    /**
+     * Qué cambio respalda cada dato que tiene la versión (`via`, `kmDesde`, `kmHasta`, `inicio`, `valor/<dato>`), del más
+     * viejo al más nuevo: corregir uno no le quita a los demás su acto o su fundamento.
+     */
+    respaldos: RespaldoDeDatos[];
   };
 }[Capa];
 
@@ -535,6 +631,64 @@ export type DatosClaseDeViaCambiada = {
 };
 
 export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-cambiada", DatosClaseDeViaCambiada>;
+
+/**
+ * La corrección de un segmento de las capas que congela el Acta de TdP, o la carga de su clase recibida (T1-444). Cada
+ * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
+ */
+export type DatosSegmentoDeCapaCorregido = {
+  segmentoId: string;
+  linea: string;
+  ramal: string;
+  capa: CapaDelInventario;
+  caso: CasoDeCorreccion;
+  corregidos: DatoDeSegmentoCorregido[];
+  acto: string | null;
+  actoFecha: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoSegmentoDeCapaCorregido = Evento<
+  "red-ferroviaria.segmento-de-capa-corregido",
+  DatosSegmentoDeCapaCorregido
+>;
+
+/**
+ * Un segmento de clase de vía partido en un km (T1-468). Los km menores siguen en `segmentoId` y los mayores pasan a
+ * `segmentoNuevoId`, con todas sus versiones. Ninguna clase cambia en ningún km ni en ningún día.
+ */
+export type DatosSegmentoDeCapaPartido = {
+  segmentoId: string;
+  segmentoNuevoId: string;
+  linea: string;
+  ramal: string;
+  capa: "clase";
+  km: number;
+  motivo: string;
+};
+
+export type EventoSegmentoDeCapaPartido = Evento<
+  "red-ferroviaria.segmento-de-capa-partido",
+  DatosSegmentoDeCapaPartido
+>;
+
+/** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */
+export type DatosInicioDeImportacionCorregido = {
+  importacionId: string;
+  linea: string;
+  listado: "anexo-iii" | "activos-lineales";
+  inicioAnterior: FechaCivil;
+  inicio: FechaCivil;
+  segmentoIds: string[];
+  acto: string | null;
+  actoFecha: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoInicioDeImportacionCorregido = Evento<
+  "red-ferroviaria.inicio-de-importacion-corregido",
+  DatosInicioDeImportacionCorregido
+>;
 
 /** Una importación de las tablas de clase de vía del anexo III de una línea (REQ-RED-008 y REQ-RED-009). */
 export type DatosAnexoIIIImportado = {
@@ -806,11 +960,41 @@ export type EventoDatosFijosDePasoANivelCompletados = Evento<
   DatosFijosDePasoANivelCompletados
 >;
 
+/** Un dato corregido de un PaN: qué decía, qué dice y los días en que vale (`vigenteHasta` exclusive). */
+export type DatoDePasoCorregido = {
+  campo: "km" | CampoFijoDePaso;
+  /** El km va como número; los demás, como texto (la provincia, por su código ISO). */
+  anterior: string | number;
+  valor: string | number;
+  vigenteDesde: FechaCivil;
+  /** El día en que empieza el valor siguiente, si ya había uno; `null` si es el último. */
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * La corrección del km o de los datos del anexo de un PaN (T1-419; REQ-RED-013 y REQ-RED-033). Con `mal-cargado` el
+ * valor anterior nunca fue cierto y el nuevo vale desde el principio; con `cambio`, vale desde `vigenteDesde`.
+ */
+export type DatosDePasoANivelCorregidos = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  caso: "mal-cargado" | "cambio";
+  corregidos: DatoDePasoCorregido[];
+  motivo: string;
+};
+
+export type EventoDatosDePasoANivelCorregidos = Evento<
+  "red-ferroviaria.datos-de-paso-a-nivel-corregidos",
+  DatosDePasoANivelCorregidos
+>;
+
 /**
  * Una versión de la condición legal de un cruce (REQ-RED-014): autorizado con su antecedente o no autorizado, con su
  * vigencia y el cambio que la respalda (REQ-RED-033). Sin versión en una fecha, la condición es «sin dato».
  */
 export type VersionDeCondicionLegal = CondicionLegalDePaso & {
+  /** El id del cambio que la respalda. */
   versionId: string;
   vigenteDesde: FechaCivil;
   vigenteHasta: FechaCivil | null;
@@ -848,14 +1032,25 @@ export type PasoNoAutorizadoExpuesto = PasoANivelResumido & {
   articulo: string;
 };
 
+/** Una corrección de la condición legal: qué decía y qué dice desde ese día (`null` es «sin dato»), con su motivo. */
+export type CorreccionDeCondicionLegal = {
+  caso: "mal-cargado" | "cambio";
+  anterior: CondicionLegalDePaso | null;
+  nueva: CondicionLegalDePaso | null;
+  vigenteDesde: FechaCivil;
+  registradaEn: string;
+  cambio: CambioConVigencia;
+};
+
 /**
- * Toda la historia legal de un PaN (REQ-RED-014): las versiones de su condición, las acciones legales y, si la tiene,
- * su baja (que conserva todo lo anterior).
+ * Toda la historia legal de un PaN (REQ-RED-014): su condición en el tiempo, con lo corregido; las correcciones, con lo
+ * que decía antes cada una; las acciones legales y, si la tiene, su baja (que conserva todo lo anterior).
  */
 export type HistoriaLegalDelPaso = {
   pasoANivelId: string;
   vigenteHasta: FechaCivil | null;
   condiciones: VersionDeCondicionLegal[];
+  correcciones: CorreccionDeCondicionLegal[];
   acciones: AccionLegalDePaso[];
   baja: CambioConVigencia | null;
 };
@@ -872,6 +1067,26 @@ export type DatosCondicionLegalDePasoCambiada = {
 export type EventoCondicionLegalDePasoCambiada = Evento<
   "red-ferroviaria.condicion-legal-de-paso-cambiada",
   DatosCondicionLegalDePasoCambiada
+>;
+
+/**
+ * La corrección de una condición legal mal cargada (T1-446; REQ-RED-014 y REQ-RED-033): lo que se leía entre
+ * `vigenteDesde` y `vigenteHasta` nunca fue cierto y en esos días vale `nueva`. `null` es «sin dato».
+ */
+export type DatosCondicionLegalDePasoCorregida = {
+  pasoANivelId: string;
+  linea: string;
+  ramal: string;
+  anterior: VersionDeCondicionLegal | null;
+  nueva: VersionDeCondicionLegal | null;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoCondicionLegalDePasoCorregida = Evento<
+  "red-ferroviaria.condicion-legal-de-paso-corregida",
+  DatosCondicionLegalDePasoCorregida
 >;
 
 export type DatosAccionLegalDePasoRegistrada = AccionLegalDePaso & { linea: string; ramal: string };
@@ -1010,6 +1225,35 @@ export type DatosObraDeArteCalificada = CalificacionDeObraDeArte & {
 
 export type EventoObraDeArteCalificada = Evento<"red-ferroviaria.obra-de-arte-calificada", DatosObraDeArteCalificada>;
 
+/** Un dato corregido de una OdA: qué decía, qué dice y los días en que vale (`vigenteHasta` exclusive). */
+export type DatoDeObraCorregido = {
+  campo: CampoCorregibleDeObra;
+  /** El km, la longitud y la luz van como número; los demás, como texto; `null` es «sin dato». */
+  anterior: string | number | null;
+  valor: string | number | null;
+  vigenteDesde: FechaCivil;
+  /** El día en que empieza el valor siguiente, si ya había uno; `null` si es el último. */
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * La corrección del km o de los datos del anexo de una OdA (T1-482; REQ-RED-017 y REQ-RED-033), con los mismos dos casos
+ * que un PaN. Un `estado.general` que vale desde el principio cambia también la calificación del inventario inicial.
+ */
+export type DatosDeObraDeArteCorregidos = {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  caso: "mal-cargado" | "cambio";
+  corregidos: DatoDeObraCorregido[];
+  motivo: string;
+};
+
+export type EventoDatosDeObraDeArteCorregidos = Evento<
+  "red-ferroviaria.datos-de-obra-de-arte-corregidos",
+  DatosDeObraDeArteCorregidos
+>;
+
 /**
  * Un activo de la infraestructura (REQ-RED-019): su clase de la taxonomía del técnico 26.1.1, su ubicación puntual o
  * lineal en el ramal y, si lo tiene, el elemento al que está vinculado (la barrera a su PaN, el ADV a su patio).
@@ -1086,12 +1330,58 @@ export type InventarioDeInicioCompleto = InventarioDeInicio & {
   verificacion: { huellaRecalculada: string; coincide: boolean };
 };
 
-export type DatosInventarioDeInicioCongelado = InventarioDeInicio;
+/** Sin el usuario que lo congeló: queda en la auditoría y no sale en el evento (T1-421). */
+export type DatosInventarioDeInicioCongelado = Omit<InventarioDeInicio, "autor">;
 
 export type EventoInventarioDeInicioCongelado = Evento<
   "red-ferroviaria.inventario-de-inicio-congelado",
   DatosInventarioDeInicioCongelado
 >;
+
+/**
+ * El Acta de TdP de una línea que registró una persona y espera la confirmación de otra, o la que se descartó (T1-421).
+ * Sin el usuario ni lo que figura en el PDF. La confirmación la avisa `inventario-de-inicio-congelado`.
+ */
+export type DatosActaDeTdP = {
+  actaId: string;
+  linea: string;
+  fechaDelActa: FechaCivil;
+  referenciaDelActa: string;
+  /** SHA-256 del PDF del acta firmada. */
+  huellaDelPdf: string;
+};
+
+export type EventoActaDeTdPRegistrada = Evento<"red-ferroviaria.acta-de-tdp-registrada", DatosActaDeTdP>;
+export type EventoActaDeTdPDescartada = Evento<"red-ferroviaria.acta-de-tdp-descartada", DatosActaDeTdP>;
+
+/**
+ * Puerto que la red necesita y no puede importar: bienes ya depende de la red, y al revés sería un ciclo (ADR 0009 §2).
+ * Lo implementa la composición con lo que exporte bienes. Da la fecha y la referencia del acta con que se congeló el
+ * inventario inicial de bienes de la línea, o `null` si todavía no se congeló. Lee con la conexión que recibe: la
+ * confirmación lo llama dentro de su transacción.
+ */
+export type LeerActaDeBienes = (
+  conexion: Conexion,
+  consulta: { empresa: string; linea: string },
+) => Promise<{ fechaDelActa: FechaCivil; referenciaDelActa: string } | null>;
+
+/**
+ * La transacción de quien llama, con las tablas que sea. El `Kysely` suelto no compila: el candado de
+ * `LeerActaConfirmadaDeLaRed` se soltaría al terminar la sentencia que lo toma.
+ */
+export type TransaccionDelLlamador = Conexion & { readonly isTransaction: true };
+
+/**
+ * Lectura del Acta de TdP confirmada de una línea, con la que se congeló la red (REQ-RED-022; PBCG 2.1.1.1; contrato
+ * 5.4.2; ADR 0009 §2), o `null` si no hay: una pendiente o descartada no cuenta. Toma el mismo candado que la
+ * confirmación, hasta el fin de la transacción: si hay una en curso en esa línea, espera y lee su resultado. Rechaza una
+ * transacción que no sea READ COMMITTED. En qué orden llamarla para no trabarse con la confirmación está en SPEC.md. La
+ * implementa `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`, que las apps le pasan a quien la necesite.
+ */
+export type LeerActaConfirmadaDeLaRed = (
+  trx: TransaccionDelLlamador,
+  consulta: { linea: string },
+) => Promise<{ fechaDelActa: FechaCivil; referenciaDelActa: string } | null>;
 
 /** Dónde está un elemento: su tipo, su id, su clave y su ubicación por ramal y km. */
 export type UbicacionDelElemento = {

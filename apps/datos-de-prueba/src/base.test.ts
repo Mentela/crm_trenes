@@ -1,9 +1,9 @@
 // La base solo se admite con su marca `entorno=pruebas`, que se crea únicamente si ningún módulo tiene datos (T1-375).
 // Contra PostgreSQL real (ADR 0006), con las credenciales separadas del ADR 0011.
 import path from "node:path";
-import { migracionesPendientes, migrarMonorepo } from "@crm/db";
-import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { descubrirFuentes, migracionesPendientes, migrarMonorepo } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { admitirBase } from "./base.ts";
 import { type Desvio, levantarDesvio } from "./desvio.test-utils.ts";
 import { NegativaDeCarga } from "./entorno.ts";
@@ -203,6 +203,174 @@ describe("admisión de la base", () => {
   });
 });
 
+/** Los permisos sobre la marca y su esquema que no son de su dueño, como están en el catálogo. */
+async function permisosDeLaMarca() {
+  const { rows } = await base.pool.query<{ permiso: string }>(
+    `select o.objeto || ': ' || a.privilege_type || ' a ' || coalesce(r.rolname, 'public') ||
+            case when a.is_grantable then ' con grant option' else '' end as permiso
+       from (select 'esquema' as objeto, nspowner as dueno, nspacl as acl from pg_namespace
+              where nspname = 'datos_de_prueba'
+              union all
+             select 'tabla', relowner, relacl from pg_class where oid = to_regclass('datos_de_prueba.marca')
+              union all
+             select 'columna ' || attname, 0, attacl from pg_attribute
+              where attrelid = to_regclass('datos_de_prueba.marca')) o
+      cross join aclexplode(o.acl) a
+       left join pg_roles r on r.oid = a.grantee
+      where a.grantee <> o.dueno
+      order by 1`,
+  );
+  return rows.map((f) => f.permiso);
+}
+
+/** Como la dejaba la carga antes de T1-402. */
+const quitarPermisos = () =>
+  base.pool.query(
+    `revoke all on table datos_de_prueba.marca from ${ROLES.app}; revoke all on schema datos_de_prueba from ${ROLES.app}`,
+  );
+
+const SOLO_LEER = ["esquema: USAGE a crm_app", "tabla: SELECT a crm_app"];
+
+describe("permisos de crm_app sobre la marca (T1-402)", () => {
+  it("al crearla, en la misma transacción, le da USAGE del esquema y SELECT de la tabla, y nada más", async () => {
+    await (await admitir()).soltar();
+    expect(await permisosDeLaMarca()).toEqual(SOLO_LEER);
+    // Un GRANT reescribe la fila del catálogo: su xmin es la transacción que lo hizo, y la de la marca, la que la creó.
+    const { rows } = await base.pool.query(
+      `select (select xmin::text from pg_namespace where nspname = 'datos_de_prueba') = m.xmin::text as esquema,
+              (select xmin::text from pg_class where oid = 'datos_de_prueba.marca'::regclass) = m.xmin::text as tabla
+         from datos_de_prueba.marca m`,
+    );
+    expect(rows).toEqual([{ esquema: true, tabla: true }]);
+  });
+
+  it("crm_app la lee y no la puede escribir ni borrar", async () => {
+    await (await admitir()).soltar();
+    const { poolApp } = base;
+    const leer = async () => (await poolApp.query("select entorno, semilla from datos_de_prueba.marca")).rows;
+    expect(await leer()).toEqual([{ entorno: "pruebas", semilla: "crm" }]);
+    for (const sentencia of [
+      "update datos_de_prueba.marca set entorno = 'produccion'",
+      "delete from datos_de_prueba.marca",
+      "truncate datos_de_prueba.marca",
+      "insert into datos_de_prueba.marca (unica, entorno, semilla, referencia) values (null, 'pruebas', 'x', now())",
+      "alter table datos_de_prueba.marca add column otra int",
+      "drop table datos_de_prueba.marca",
+      "drop schema datos_de_prueba cascade",
+      "create table datos_de_prueba.otra (id int)",
+      "grant select on datos_de_prueba.marca to public",
+    ]) {
+      // Con SELECT y sin la opción de otorgar, PostgreSQL contesta el GRANT con un aviso y no otorga nada.
+      if (sentencia.startsWith("grant")) await poolApp.query(sentencia);
+      else await expect(poolApp.query(sentencia), sentencia).rejects.toMatchObject({ code: "42501" });
+    }
+    expect(await leer()).toEqual([{ entorno: "pruebas", semilla: "crm" }]);
+    expect(await permisosDeLaMarca()).toEqual(SOLO_LEER);
+  });
+
+  it("una base cargada antes, sin el permiso, lo recibe al repetir la carga", async () => {
+    await (await admitir()).soltar();
+    await base.migrar(RAIZ);
+    await quitarPermisos();
+    await expect(base.poolApp.query("select from datos_de_prueba.marca")).rejects.toMatchObject({ code: "42501" });
+    await (await admitir({ semilla: "crm" })).soltar();
+    expect(await permisosDeLaMarca()).toEqual(SOLO_LEER);
+    expect((await base.poolApp.query("select entorno from datos_de_prueba.marca")).rows).toEqual([
+      { entorno: "pruebas" },
+    ]);
+  });
+
+  it("si no la admite, o falla el almacén, no da el permiso", async () => {
+    await (await admitir()).soltar();
+    await quitarPermisos();
+    await negativa({ semilla: "otra" });
+    expect(await permisosDeLaMarca()).toEqual([]);
+    const caido = async () => {
+      throw new Error("almacén caído");
+    };
+    await expect(admitir(PEDIDO, {}, caido)).rejects.toThrow("almacén caído");
+    expect(await permisosDeLaMarca()).toEqual([]);
+    await base.pool.query("update datos_de_prueba.marca set entorno = 'produccion'");
+    expect(await negativa()).toContain("entorno=produccion");
+    expect(await permisosDeLaMarca()).toEqual([]);
+  });
+
+  it("con el permiso ya dado, la admisión decide igual: niega la de producción y admite la de pruebas que puso otro", async () => {
+    // La del despliegue (apps/api/README.md): crm_app la lee, crm_migrador no.
+    await base.pool.query(
+      `create schema datos_de_prueba;
+       create table datos_de_prueba.marca (entorno text, semilla text, referencia timestamptz);
+       insert into datos_de_prueba.marca values ('produccion', 'crm', '${PEDIDO.referencia.toISOString()}');
+       grant usage on schema datos_de_prueba to ${ROLES.app};
+       grant select on datos_de_prueba.marca to ${ROLES.app}`,
+    );
+    expect(await negativa()).toContain("no puso esta carga");
+    // Del administrador y legible para el migrador: se admitía antes, y no poder otorgar sobre ella no la rechaza.
+    await quitarPermisos();
+    await base.pool.query(
+      `update datos_de_prueba.marca set entorno = 'pruebas';
+       grant usage on schema datos_de_prueba to ${ROLES.migrador};
+       grant select on datos_de_prueba.marca to ${ROLES.migrador}`,
+    );
+    await (await admitir()).soltar();
+    expect(await permisosDeLaMarca()).toEqual(["esquema: USAGE a crm_migrador", "tabla: SELECT a crm_migrador"]);
+    // Con permiso solo por columnas, PostgreSQL contesta el GRANT sobre la tabla con un error y no con un aviso.
+    await base.pool.query(
+      `revoke select on datos_de_prueba.marca from ${ROLES.migrador};
+       grant select (entorno, semilla, referencia) on datos_de_prueba.marca to ${ROLES.migrador}`,
+    );
+    await (await admitir()).soltar();
+  });
+
+  it("si la marca es de otro dueño avisa quién tiene que dar el permiso, y deja de avisar cuando lo da", async () => {
+    const avisos = async () => {
+      const admitida = await admitir();
+      await admitida.soltar();
+      return admitida.avisos;
+    };
+    expect(await avisos()).toEqual([]);
+    await quitarPermisos();
+    const { rows } = await base.pool.query<{ dueno: string }>("select current_user::text as dueno");
+    await base.pool.query(
+      `alter schema datos_de_prueba owner to current_user;
+       alter table datos_de_prueba.marca owner to current_user;
+       grant usage on schema datos_de_prueba to ${ROLES.migrador};
+       grant select on datos_de_prueba.marca to ${ROLES.migrador}`,
+    );
+    const [aviso, ...otros] = await avisos();
+    expect(otros).toEqual([]);
+    expect(aviso).toContain(`lo tiene que dar ${rows[0]?.dueno}: `);
+    // Lo que dice el aviso alcanza.
+    await base.pool.query(aviso?.match(/`(.+)`/)?.[1] as string);
+    expect(await avisos()).toEqual([]);
+  });
+
+  it("REQ-PLA-011: la marca sigue fuera de la exportación completa: ni entre sus esquemas ni legible para su rol", async () => {
+    await (await admitir()).soltar();
+    await base.migrar(RAIZ);
+    expect((await descubrirFuentes(RAIZ)).map((f) => f.esquema)).not.toContain("datos_de_prueba");
+    const { rows } = await base.pool.query(
+      `select has_schema_privilege($1, 'sucesos', 'USAGE') as sucesos,
+              has_schema_privilege($1, 'datos_de_prueba', 'USAGE') as esquema,
+              has_table_privilege($1, 'datos_de_prueba.marca', 'SELECT') as marca`,
+      [ROLES.exportacion],
+    );
+    expect(rows).toEqual([{ sucesos: true, esquema: false, marca: false }]);
+  });
+
+  it("crm_worker la lee porque es miembro de crm_app (ADR 0018), sin un permiso propio, y no la escribe", async () => {
+    await (await admitir()).soltar();
+    const { rows } = await base.pool.query(
+      `select has_schema_privilege($1, 'datos_de_prueba', 'USAGE') as usa,
+              has_schema_privilege($1, 'datos_de_prueba', 'CREATE') as crea,
+              has_table_privilege($1, 'datos_de_prueba.marca', 'SELECT') as lee,
+              has_table_privilege($1, 'datos_de_prueba.marca', 'INSERT, UPDATE, DELETE, TRUNCATE') as escribe`,
+      [ROLES.worker],
+    );
+    expect(rows).toEqual([{ usa: true, crea: false, lee: true, escribe: false }]);
+  });
+});
+
 describe("cada conexión nueva, después de admitir", () => {
   let otra: BaseDePrueba;
   let desvio: Desvio;
@@ -249,5 +417,148 @@ describe("cada conexión nueva, después de admitir", () => {
     } finally {
       await admitida.soltar();
     }
+  });
+});
+
+describe("los candados de la carga (T1-464)", () => {
+  /** Los tomados en esta base, vistos desde la conexión que se le pasa. */
+  const candados = async (conexion: Pick<typeof base.pool, "query"> = base.pool) =>
+    (
+      await conexion.query<{ candado: string }>(
+        `select concat_ws(':', classid, objid, objsubid) as candado from pg_locks
+          where locktype = 'advisory' and granted
+            and database = (select oid from pg_database where datname = current_database())`,
+      )
+    ).rows.map((f) => f.candado);
+
+  /** Las conexiones de las cargas que siguen abiertas. */
+  const abiertas = async () =>
+    (
+      await base.pool.query(
+        `select from pg_stat_activity
+          where datname = current_database() and usename in ('crm_migrador', 'crm_app')`,
+      )
+    ).rowCount;
+
+  const cortarLaCarga = () =>
+    base.pool.query(
+      `select pg_terminate_backend(pid) from pg_stat_activity
+        where datname = current_database() and usename in ('crm_migrador', 'crm_app')`,
+    );
+
+  /** PostgreSQL tarda en terminar una sesión cortada, más con la máquina cargada: el tope de Vitest, 1 s, no alcanza. */
+  const HASTA_QUE_LA_BASE_CIERRE = { timeout: 15_000 };
+
+  const espiarAvisos = () => vi.spyOn(console, "warn").mockImplementation(() => {});
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Repite `carga` y dice cuántas veces otra conexión, ya abierta, no pudo tomar los dos apenas terminó. Se repite
+   * porque, si la carga no espera a la base, a veces quedan tomados y a veces no.
+   */
+  async function vecesTomados(carga: (losDos: () => Promise<void>) => Promise<void>) {
+    const otra = await base.pool.connect();
+    const tomar = (claves: string[]) =>
+      otra.query<{ libres: boolean }>({
+        name: "tomar",
+        text: `select pg_try_advisory_lock(hashtext('crm.datos_de_prueba'))
+                  and pg_try_advisory_lock($1::int, $2::int) as libres`,
+        values: claves,
+      });
+    try {
+      await tomar(["0", "0"]);
+      let tomados = 0;
+      for (let vez = 0; vez < 30; vez += 1) {
+        await otra.query("select pg_advisory_unlock_all()");
+        let claves: string[] = [];
+        await carga(async () => {
+          const vistos = await candados(otra);
+          expect(vistos).toHaveLength(2);
+          // El de números al azar: PostgreSQL marca con 2 los que llevan dos claves.
+          claves =
+            vistos
+              .find((c) => c.endsWith(":2"))
+              ?.split(":")
+              .slice(0, 2) ?? [];
+        });
+        const { rows } = await tomar(claves);
+        if (!rows[0]?.libres) tomados += 1;
+      }
+      return tomados;
+    } finally {
+      otra.release(true);
+    }
+  }
+
+  it("apenas termina soltar(), otra conexión ya abierta puede tomar los dos", async () => {
+    const avisar = espiarAvisos();
+    const tomados = await vecesTomados(async (verLosDos) => {
+      const admitida = await admitir();
+      await verLosDos();
+      await admitida.soltar();
+    });
+    expect(tomados).toBe(0);
+    expect(avisar).not.toHaveBeenCalled();
+  });
+
+  it("también cuando la carga falla a mitad de camino", async () => {
+    const tomados = await vecesTomados(async (verLosDos) => {
+      const falla = admitir(PEDIDO, {}, async () => {
+        await verLosDos();
+        throw new Error("almacén caído");
+      });
+      await expect(falla).rejects.toThrow("almacén caído");
+    });
+    expect(tomados).toBe(0);
+  });
+
+  it("los suelta recién cuando se cerraron las conexiones de la carga: hasta ahí, otra carga se niega", async () => {
+    const primera = await admitir();
+    const enUso = await primera.poolApp.connect();
+    const soltando = primera.soltar();
+    try {
+      expect(await negativa()).toContain("otra carga");
+      expect(await candados()).toHaveLength(2);
+    } finally {
+      enUso.release();
+      await soltando;
+    }
+    expect(await candados()).toEqual([]);
+  });
+
+  it("si la conexión que los retiene ya se cayó, avisa y termina igual", async () => {
+    const avisar = espiarAvisos();
+    const admitida = await admitir();
+    await cortarLaCarga();
+    await admitida.soltar();
+    expect(avisar).toHaveBeenCalledOnce();
+    expect(avisar.mock.calls[0]?.[0]).toContain("No se pudo soltar el candado de la carga");
+    await vi.waitFor(async () => expect(await abiertas()).toBe(0), HASTA_QUE_LA_BASE_CIERRE);
+    await (await admitir()).soltar();
+  });
+
+  it("si se cae a mitad de camino, avisa y el error que se ve es el que cortó la carga", async () => {
+    const avisar = espiarAvisos();
+    const falla = admitir(PEDIDO, {}, async () => {
+      await cortarLaCarga();
+      throw new Error("almacén caído");
+    });
+    await expect(falla).rejects.toThrow("almacén caído");
+    expect(avisar).toHaveBeenCalledOnce();
+  });
+
+  it("si la base no los deja soltar, avisa y cierra la conexión, que también los suelta", async () => {
+    const avisar = espiarAvisos();
+    const admitida = await admitir();
+    await base.pool.query("revoke execute on function pg_advisory_unlock_all() from public");
+    await admitida.soltar();
+    expect(avisar).toHaveBeenCalledOnce();
+    expect(avisar.mock.calls[0]?.[0]).toContain("permission denied");
+    await vi.waitFor(async () => {
+      expect(await abiertas()).toBe(0);
+      expect(await candados()).toEqual([]);
+    }, HASTA_QUE_LA_BASE_CIERRE);
   });
 });

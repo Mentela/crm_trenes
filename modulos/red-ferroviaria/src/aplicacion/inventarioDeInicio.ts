@@ -33,9 +33,11 @@ import {
   type PasoANivelDeLaRed,
   type SegmentoDeCapaDeLaRed,
   type UbicacionDelElemento,
+  type VersionDeCondicionLegal,
   type VersionDeTramo,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import { redCambiada } from "../dominio/actaDeTdP.ts";
 import { huellaDeContenido, jsonCanonico } from "../dominio/huella.ts";
 import {
   CAPAS_DEL_INVENTARIO,
@@ -66,6 +68,7 @@ import {
 } from "../dominio/inventarioDeInicio.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha, versionesDelSegmento } from "./capas.ts";
+import { condicionesALaFecha } from "./condicionLegal.ts";
 import { calificacionesDeObraDeArte, obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { pasosANivelALaFecha, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
@@ -119,9 +122,11 @@ const deSegmento = (s: SegmentoDeCapaDeLaRed): ElementoDeLaRed => ({
   kmDesde: s.kmDesde,
   kmHasta: s.kmHasta,
   atributos: { capa: s.capa, via: s.via, kmDesde: s.kmDesde, kmHasta: s.kmHasta, [s.capa]: s.valor, origen: s.origen },
+  // Contrato 9.6.7: la clase exigida se congela con el acto que la fijó, y la recibida, con su fundamento.
+  respaldos: s.respaldos,
 });
 
-function dePaso(p: PasoANivelDeLaRed): ElementoDeLaRed {
+function dePaso(p: PasoANivelDeLaRed, legal: VersionDeCondicionLegal | undefined): ElementoDeLaRed {
   const { pasoANivelId, linea, ramal, km, origen, atributos, ...fijos } = p;
   return {
     clave: claveDeElemento("paso-a-nivel", pasoANivelId),
@@ -138,6 +143,12 @@ function dePaso(p: PasoANivelDeLaRed): ElementoDeLaRed {
       zonaUrbana: atributos.zonaUrbana,
       senalP1: atributos.senalP1,
       senalP3: atributos.senalP3,
+      // Anexo IV 5.3, que sanciona «en los términos de la cláusula 9.6.7»: queda la condición que rige el día del acta
+      // según todo lo registrado hasta congelar, incluidas las correcciones cargadas después de esa fecha. No es un
+      // atributo que se compare, y estar en el inventario no saca al paso del listado de exposición (5.3.3), que no lo lee.
+      condicionLegal: legal
+        ? { condicion: legal.condicion, antecedente: legal.antecedente }
+        : { sinDato: true, texto: "" },
       origen,
     },
   };
@@ -159,8 +170,9 @@ function deObra(o: ObraDeArteDeLaRed): ElementoDeLaRed {
 
 /**
  * La red de una línea que rige en `fecha`, elemento por elemento (de los tipos pedidos; por omisión, todos): los tramos
- * con su situación, los segmentos de las capas del inventario, los PaN con sus atributos y las OdA dentro de la
- * concesión con su calificación vigente. Ordenada por tipo, ramal, km e id: el mismo estado da el mismo contenido.
+ * con su situación, los segmentos de las capas del inventario, los PaN con sus atributos y su condición legal y las OdA
+ * dentro de la concesión con su calificación vigente. Ordenada por tipo, ramal, km e id: el mismo estado da el mismo
+ * contenido.
  */
 export async function elementosDeLaRedALaFecha(
   conexion: Conexion,
@@ -182,7 +194,10 @@ export async function elementosDeLaRedALaFecha(
     elementos.push(...segmentos.map(deSegmento));
   }
   if (tipos.has("paso-a-nivel")) {
-    elementos.push(...(await pasosANivelALaFecha(conexion, { fecha, linea })).map(dePaso));
+    const pasos = await pasosANivelALaFecha(conexion, { fecha, linea });
+    const ids = pasos.map((p) => p.pasoANivelId);
+    const condiciones = await condicionesALaFecha(conexion, ids, fecha);
+    elementos.push(...pasos.map((p) => dePaso(p, condiciones.get(p.pasoANivelId))));
   }
   if (tipos.has("obra-de-arte")) {
     // REQ-RED-007: lo que queda más allá de un límite no es de la concesión.
@@ -196,12 +211,18 @@ export async function elementosDeLaRedALaFecha(
 export const candadoDe = (recurso: string, linea: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso}/${linea}`}, 0))`;
 
+/**
+ * El candado que toma la confirmación del Acta de TdP de una línea (contrato 5.4.2). Lo toma también todo lo que no puede
+ * cruzarse con ella: la carga inicial, las correcciones y la lectura del acta desde otro módulo (`leerActaConfirmada`).
+ */
+export const candadoDelActaDeTdP = (linea: string) => candadoDe("inventario-de-inicio", linea);
+
 export async function exigirLinea(trx: Kysely<Tablas>, linea: string) {
   const existe = await trx.selectFrom("red.lineas").select("codigo").where("codigo", "=", linea).executeTakeFirst();
   if (!existe) throw noEncontrado("Línea", linea);
 }
 
-function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario {
+export function contar(elementos: readonly ElementoDeLaRed[]): CantidadesDelInventario {
   const cantidades = Object.fromEntries(TIPOS_DE_ELEMENTO.map((t) => [t, 0])) as CantidadesDelInventario;
   for (const e of elementos) cantidades[e.tipo] += 1;
   return cantidades;
@@ -242,16 +263,18 @@ const aInventario = (f: FilaDeInventario): InventarioDeInicio => ({
  * 6.1.6 y 9.6.7). Uno por línea. Rechaza una entrada inválida o una TdP posterior a hoy (`inventario-de-inicio-invalido`,
  * 422), una línea que no existe (404), una línea que ya tiene su inventario (`inventario-de-inicio-registrado`, 409) y
  * una línea sin red ese día (`inventario-de-inicio-vacio`, 422). La huella queda en la auditoría y en el evento.
+ * Con `huellaEsperada` congela solo esa red: si la que lee para congelar es otra, 409 `red-cambiada` sin insertar nada.
+ * Por HTTP solo se llega confirmando un acta que registró otra persona (`actaDeTdP.ts`, T1-421).
  */
 export async function registrarActaDeTdP<E>(
   db: Kysely<E> | Transaction<E>,
-  entrada: { linea: string; fechaDeTdP: FechaCivil; acta: string },
+  entrada: { linea: string; fechaDeTdP: FechaCivil; acta: string; huellaEsperada?: string },
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
 ): Promise<InventarioDeInicio> {
   const datos = validarActaDeTdP(entrada, fechaCivilEnArgentina(reloj.ahora()));
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
-    await candadoDe("inventario-de-inicio", datos.linea).execute(trx);
+    await candadoDelActaDeTdP(datos.linea).execute(trx);
     await exigirLinea(trx, datos.linea);
     const previo = await leerInventario(trx, datos.linea);
     if (previo) {
@@ -260,11 +283,13 @@ export async function registrarActaDeTdP<E>(
       );
     }
     const elementos = await elementosDeLaRedALaFecha(trx, { linea: datos.linea, fecha: datos.fechaDeTdP });
+    const contenido: ContenidoDelInventarioDeInicio = { ...datos, elementos };
+    const huella = huellaDeContenido(contenido);
+    // Antes de insertar: con la credencial de la aplicación, la base rechaza otra huella con un 42501 (0020).
+    if (entrada.huellaEsperada !== undefined && huella !== entrada.huellaEsperada) throw redCambiada(datos.linea);
     if (elementos.length === 0) {
       throw inventarioDeInicioVacio(`${datos.linea} no tiene red que rija el ${datos.fechaDeTdP}`);
     }
-    const contenido: ContenidoDelInventarioDeInicio = { ...datos, elementos };
-    const huella = huellaDeContenido(contenido);
     const { rows } = await sql<{ id: string; registrado_en: Date }>`
       insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
       values (${datos.linea}, ${datos.fechaDeTdP}::date, ${datos.acta}, ${jsonCanonico(contenido)}::jsonb, ${huella},
@@ -286,7 +311,8 @@ export async function registrarActaDeTdP<E>(
       recurso: `red-ferroviaria.inventario-de-inicio/${inventario.inventarioId}`,
       despues: inventario,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: inventario });
+    const { autor: _autor, ...datosDelEvento } = inventario;
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: datosDelEvento });
     return inventario;
   });
 }

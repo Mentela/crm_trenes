@@ -17,6 +17,12 @@ import { avisarMedidasVencidas } from "./aplicacion/medidas.ts";
 import type { TablasDeSucesos } from "./db/esquema.ts";
 
 /**
+ * Qué columnas del esquema `sucesos` llevan un texto libre y cuáles la huella de uno (Ley 25.326): la exportación completa
+ * del worker las reserva con estas listas, sin copiarlas (T1-473; la usa T1-469).
+ */
+export { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "./dominio/exportacion.ts";
+
+/**
  * Forma de una tarea programada del worker (`TareaProgramada` de `apps/worker/src/tareas.ts`), escrita acá porque un
  * módulo no importa una app. Es compatible con ella: el worker le pasa un contexto con al menos estos campos.
  */

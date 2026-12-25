@@ -5,6 +5,7 @@ import { sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { conservarHasta } from "../dominio/conservacion.ts";
+import { documentoDePrueba } from "./documentosALaCnrt.test-utils.ts";
 import type { TablasDeSucesos } from "./esquema.ts";
 import { fuenteDeMigracionesSucesos } from "./migraciones.ts";
 
@@ -13,6 +14,9 @@ let base: BaseDePrueba<TablasDeSucesos>;
 const ENVIO = "env_00000000-0000-4000-8000-000000000001";
 const ALERTA = "alr_00000000-0000-4000-8000-000000000001";
 const CONSERVAR = conservarHasta({ finDeConcesion: "2077-02-28" });
+
+// Desde 0031 (T1-72) todo envío nombra el documento emitido que se mandó, con su huella y su constancia.
+let documento: Awaited<ReturnType<typeof documentoDePrueba>>;
 
 const envio = (cambios: Record<string, unknown> = {}) => ({
   id: ENVIO,
@@ -23,6 +27,7 @@ const envio = (cambios: Record<string, unknown> = {}) => ({
   enviado_en: "2027-07-07T09:00:00-03:00",
   registrado_por: "usuario:so",
   conservar_hasta: CONSERVAR,
+  ...documento,
   ...cambios,
 });
 
@@ -42,6 +47,13 @@ const alerta = (cambios: Record<string, unknown> = {}) => ({
 beforeAll(async () => {
   base = await crearBaseDePrueba<TablasDeSucesos>();
   await base.migrar([fuenteDeMigracionesSucesos]);
+  documento = await documentoDePrueba(base.dbApp, {
+    empresa: "concesionaria",
+    linea: "belgrano",
+    tipo: "parte_diario",
+    periodo: "2027-07-06",
+    emitidoEn: "2027-07-07T08:00:00-03:00",
+  });
   await base.dbApp.insertInto("sucesos.envios_a_la_cnrt").values(envio()).execute();
   await base.dbApp.insertInto("sucesos.alertas_de_remision").values(alerta()).execute();
 });
@@ -81,9 +93,16 @@ describe("envíos a la CNRT y alertas de remisión", () => {
         .values(envio({ id: id(3), tipo: "registro_semestral", periodo: "2027-07-06" }))
         .execute(),
     ).rejects.toMatchObject({ code: "23514" });
+    const delRegistro = await documentoDePrueba(db, {
+      empresa: "concesionaria",
+      linea: "belgrano",
+      tipo: "registro_semestral",
+      periodo: "12",
+      emitidoEn: "2027-07-07T08:00:00-03:00",
+    });
     await db
       .insertInto("sucesos.envios_a_la_cnrt")
-      .values(envio({ id: id(4), tipo: "registro_semestral", periodo: "12" }))
+      .values(envio({ ...delRegistro, id: id(4), tipo: "registro_semestral", periodo: "12" }))
       .execute();
   });
 
