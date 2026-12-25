@@ -51,7 +51,7 @@ import {
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
 import {
-  candadoDe,
+  candadoDelActaDeTdP,
   contar,
   elementosDeLaRedALaFecha,
   exigirLinea,
@@ -291,7 +291,7 @@ export async function registrarActa(
   const guardado = await subirPdf(almacen, clave, pdf, []);
 
   return deps.db.transaction().execute(async (trx) => {
-    await candadoDe("inventario-de-inicio", datos.linea).execute(trx);
+    await candadoDelActaDeTdP(datos.linea).execute(trx);
     const foto = await exigirSinActa(trx, deps, datos);
     const { rows } = await sql<FilaDelActa>`
       insert into red_ferroviaria.actas_de_tdp as a
@@ -348,7 +348,7 @@ export async function confirmarActa(deps: DependenciasDelActa, usuario: Usuario,
   await exigirPdfIntacto(almacenDeLasActas(deps), registrada);
 
   return deps.db.transaction().execute(async (trx) => {
-    await candadoDe("inventario-de-inicio", registrada.linea).execute(trx);
+    await candadoDelActaDeTdP(registrada.linea).execute(trx);
     const acta = await leerPendiente(trx, id);
     const datos = datosDe(acta);
     exigirLaDeBienes(datos, await leerBienes(trx, deps, acta.linea));
@@ -384,7 +384,7 @@ export async function descartarActa(
   exigirTextosAdmitidos(entrada);
   const motivo = motivoDelDescarte(entrada.motivo);
   return deps.db.transaction().execute(async (trx) => {
-    await candadoDe("inventario-de-inicio", linea).execute(trx);
+    await candadoDelActaDeTdP(linea).execute(trx);
     const acta = await leerPendiente(trx, id);
     const descartada = await responder(deps, trx, usuario, acta, { estado: "descartada", motivo });
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.actaDeTdPDescartada, datos: datosDelEvento(acta) });
