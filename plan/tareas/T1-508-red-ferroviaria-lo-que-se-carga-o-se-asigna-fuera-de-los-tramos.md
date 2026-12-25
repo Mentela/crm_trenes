@@ -18,6 +18,7 @@ requiere_humano: true
 - **Asignar un responsable:** se controlan los km todos los días en que rige la asignación. Si algún día una parte cae fuera de los tramos, se rechaza y se dice desde qué día.
 - **Cargar una estación, un paso o una obra fuera de los tramos:** se avisa, no se rechaza. Los listados de los anexos se cargan como vienen, aunque un km no cierre con el del ramal.
 - El aviso se ve también antes de confirmar el Acta de TdP, con la lista de lo que quedó afuera.
+- El aviso cuenta también lo que quedó en un km sin tramo después de sacar un tramo o de dar de baja un límite.
 - La lista lleva el tipo, el id y el km, sin nombres.
 - Los asserts existentes no se aflojan. Tests por ruta, atendidos con `crm_app`; OpenAPI y `SPEC.md` al día. `pnpm verificar` en verde.
 
@@ -29,4 +30,4 @@ requiere_humano: true
 
 - **Sensible, prioridad media:** quién es responsable de un tramo decide qué ve un subcontratista, y lo que se avisa entra en el acta.
 - Si la pantalla del acta necesita un cambio, va en esta tarea solo si es del módulo.
-- Pedida por la sesión de revisión en la PR #520, 2026-12-25.
+- Pedida por la sesión de revisión en la PR #520, 2026-12-25. En la PR #527 la hizo condición de la primera toma de posesión.

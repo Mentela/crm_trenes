@@ -18,6 +18,7 @@ Desde [T1-499](T1-499-bienes-prioridad-alta-la-auditoria-no-lleva-datos-de-perso
 - Sin los reservados, los dos contenidos salen con «[reservado]» solo en los campos que nombran personas, y todo lo demás igual. Con los reservados no cambia nada.
 - El manifiesto dice qué campos se taparon.
 - La huella del contenido completo sigue saliendo, y dice que es la del original, no la del texto tapado.
+- La tarea declara un límite: con la huella del original y el texto tapado a la vista, alguien puede probar un nombre si acierta todos los textos tapados a la vez. Dice además qué se hace cuando hay **un solo** texto tapado, porque ahí alcanza con probar nombres de a uno.
 - Un campo nuevo que nombre a una persona no puede salir sin que un test lo detecte.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
@@ -29,4 +30,4 @@ Desde [T1-499](T1-499-bienes-prioridad-alta-la-auditoria-no-lleva-datos-de-perso
 
 - **Sensible, prioridad media:** decide qué datos de personas salen al terminar la concesión.
 - Si hace falta que bienes diga qué campos nombran personas, va en sus contratos y en otra tarea.
-- Decidida por la sesión de revisión en la PR #522, 2026-12-25.
+- Decidida por la sesión de revisión en la PR #522, 2026-12-25. El límite de la huella lo sumó en la PR #523.
