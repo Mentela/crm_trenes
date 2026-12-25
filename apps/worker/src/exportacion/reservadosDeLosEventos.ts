@@ -11,7 +11,8 @@
 import type { ReglaDeColumna } from "@crm/db";
 import { rutaPresente, rutaReservadaValida } from "@crm/eventos";
 
-const MARCA_DE_RESERVADO = "[reservado]";
+/** Lo que sale en el lugar de un dato reservado, como en las exportaciones de los módulos. */
+export const MARCA_DE_RESERVADO = "[reservado]";
 /** El objeto entero reservado. La columna sigue siendo un JSON: un texto en lugar de un objeto. */
 const OBJETO_RESERVADO = JSON.stringify(MARCA_DE_RESERVADO);
 
