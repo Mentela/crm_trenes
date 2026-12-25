@@ -17,7 +17,7 @@ import {
 } from "../aplicacion/index.ts";
 import { ESTADOS_DE_PEDIDO_DE_CONGELAMIENTO, MOTIVO_DEL_PEDIDO_MAXIMO } from "../dominio/pedidoDeCongelamiento.ts";
 import { esquemaDeProblema, parametroId } from "./esquemas.ts";
-import { inventarioInicial, pedidoDeCongelamiento } from "./esquemasDeLineaDeBase.ts";
+import { inventarioInicial, pedidoDeCongelamiento, sinLecturaDeLaRed } from "./esquemasDeLineaDeBase.ts";
 
 const PEDIDOS = "/bienes/pedidos-de-congelamiento";
 const TAGS = ["Bienes · inventario inicial y línea de base"];
@@ -168,6 +168,7 @@ export function registrarRutasDelCongelamiento(app: FastifyInstance, dependencia
             "La fecha o la referencia del acta faltan (todas las faltas en `errores`), el informe conjunto de la línea " +
               "no está cerrado o la línea no tiene bienes transferidos",
           ),
+          503: sinLecturaDeLaRed,
         },
       },
     },
@@ -217,6 +218,7 @@ export function registrarRutasDelCongelamiento(app: FastifyInstance, dependencia
             `${YA_TERMINO}, lo que se va a congelar cambió (\`contenido-cambiado\`: se rechaza o se retira y se pide de ` +
               "nuevo), o la red de la línea se congeló con otra acta (`acta-distinta-de-la-de-la-red`)",
           ),
+          503: sinLecturaDeLaRed,
         },
       },
     },
