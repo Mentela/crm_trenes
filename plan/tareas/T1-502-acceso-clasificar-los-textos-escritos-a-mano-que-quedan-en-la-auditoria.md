@@ -76,6 +76,8 @@ Se siguió cada llamada a `auditar` (13) y a `publicar` (12) del módulo. «A la
 
 - Un nombre escrito en un campo que quedó en claro no se detecta, ni en el código de la empresa.
 - Lo auditado y los eventos publicados antes de la 0005 no se corrigen. Hoy no hay datos reales.
+- La referencia de una adenda se guarda con la conservación del convenio. Si el fin de la concesión cambia entre la firma del convenio y la adenda, esa fila queda con una fecha anterior a la de la adenda. Lo aceptó la sesión de revisión (PR #528): el texto original sigue en `acceso.adendas` con su fecha.
+- Un texto con el carácter U+0000 responde 500 en lugar de 422, como antes de esta tarea. No queda nada guardado; va en otra tarea.
 - La tabla no está encadenada: si alguien con la dueña de la base cambiara una fila, la verificación de la cadena no lo detectaría.
 - El comentario de `apps/worker/src/exportacion/exportacionCompleta.ts` que nombra a T1-502 queda viejo: está fuera de este módulo y no se tocó.
 - `pnpm verificar` entero, con cobertura, y Playwright quedan para el CI.
@@ -91,6 +93,8 @@ Con la base real, por separado y con código de salida 0: `pnpm lint`, `pnpm -r 
 Los tests de la tabla y los que cargan los textos por la API se vieron fallar antes del código (41 de 43). Los dos que ya pasaban comprueban lo que no tenía que cambiar: que la migración no toca lo que había y que la API sigue mostrando los textos. Los dos del dominio se escribieron junto con el código.
 
 **Revisión:** la hizo primero el mismo agente que escribió el código. Después lo leyeron dos revisores en contexto limpio, uno de código y uno de seguridad, sobre `90b76c8`. Encontraron una sola cosa, de gravedad baja y solo de texto, ya corregida: el cambio de marca de un operador no guarda los textos de un registro anterior a la tabla, porque no los audita.
+
+La sesión de revisión leyó `5c6c667` y pidió tres tests más, sin cambios en el código: que todo se guarde o no se guarde nada si falla la auditoría, el texto o el evento; la empresa, la conservación y el autor de cada fila; y dos campos con el mismo texto. Se vieron fallar rompiendo el código a propósito.
 
 ## Para la revisión final
 

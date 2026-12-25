@@ -344,6 +344,99 @@ describe("los textos escritos a mano del acceso abierto", () => {
     expect(rechazo?.despues.textosGuardados).toEqual(rechazo?.antes?.textosGuardados);
     expect(await todoLoGuardado()).not.toContain("Vera Vieja");
   });
+
+  it("REQ-PLA-003: la fila de cada texto lleva la empresa y la conservación del registro, y quién hizo el cambio con el que se guardó", async () => {
+    const fila = async (recurso: string) =>
+      (
+        await sql`select campo, texto, empresa_id, conservar_hasta::text, registrado_por
+                    from acceso.textos_de_la_auditoria where recurso = ${recurso}`.execute(entorno.db)
+      ).rows;
+    // La solicitud es de la empresa del operador, no de la concesionaria que la aprueba después.
+    expect(await fila(`acceso.solicitud/${solicitud.id}`)).toEqual([
+      {
+        campo: "descripcion",
+        texto: "Trenes de granos para Delia Descripción",
+        empresa_id: "cargas-norte",
+        conservar_hasta: "2087-02-28",
+        registrado_por: `usuario:${operadorNorte.id}`,
+      },
+    ]);
+    // Una anterior a la tabla, con otra conservación: la guarda quien la rechaza, con la empresa y la fecha de la solicitud.
+    const id = "sol_00000000-0000-4000-8000-000000000503";
+    await sql`
+      insert into acceso.solicitudes (id, empresa_id, operador_empresa_id, linea, descripcion, conservar_hasta,
+        registrado_por)
+      values (${id}, 'cargas-norte', 'cargas-norte', 'belgrano', 'Pedido de Vito Viejo', '2090-05-31',
+        'usuario:u-op-norte')`.execute(entorno.db);
+    await enviar(concesionarioA, `/acceso/solicitudes/${id}/rechazo`, { fundamento: "Fuera de término" });
+    expect(await fila(`acceso.solicitud/${id}`)).toEqual([
+      {
+        campo: "descripcion",
+        texto: "Pedido de Vito Viejo",
+        empresa_id: "cargas-norte",
+        conservar_hasta: "2090-05-31",
+        registrado_por: `usuario:${concesionarioA.id}`,
+      },
+    ]);
+  });
+
+  it("REQ-PLA-003: dos campos con el mismo texto guardan dos filas, cada una con su campo", async () => {
+    const igual = "Texto igual de Iris Igual";
+    const version = await crearVersion(PROCEDIMIENTO, { titulo: igual, referencia: igual });
+    const recurso = `acceso.procedimiento/${version.id}`;
+    const filas = (await textos()).filter((f) => f.recurso === recurso);
+    expect(filas.map(({ campo, texto }) => [campo, texto]).sort()).toEqual([
+      ["referencia", igual],
+      ["titulo", igual],
+    ]);
+    const [alta] = await auditoria(recurso);
+    const porCampo = Object.fromEntries((alta?.despues.textosGuardados ?? []).map(({ campo, id }) => [campo, id]));
+    expect(porCampo).toEqual(Object.fromEntries(filas.map(({ campo, id }) => [campo, id])));
+  });
+
+  it.each(["auditoria.registro", "acceso.textos_de_la_auditoria", "eventos.outbox"])(
+    "REQ-PLA-003: el cambio, la fila del texto, la auditoría y el evento van en una sola transacción: si falla %s no queda ninguno",
+    async (tabla) => {
+      const id = "sol_00000000-0000-4000-8000-000000000504";
+      await sql`
+        insert into acceso.solicitudes (id, empresa_id, operador_empresa_id, linea, descripcion, conservar_hasta,
+          registrado_por)
+        values (${id}, 'cargas-norte', 'cargas-norte', 'belgrano', 'Pedido de Tina Todo', '2087-02-28',
+          'usuario:u-op-norte') on conflict do nothing`.execute(entorno.db);
+      const quedo = async () =>
+        (
+          await sql`
+            select (select jsonb_agg(s order by s.id) from acceso.solicitudes s) as solicitudes,
+                   (select count(*)::int from acceso.textos_de_la_auditoria) as textos,
+                   (select count(*)::int from auditoria.registro where recurso like 'acceso.%') as auditados,
+                   (select count(*)::int from eventos.outbox) as eventos`.execute(entorno.dbDuena)
+        ).rows[0];
+      const intentar = async (usuario: Usuario, url: string, payload: object) =>
+        (
+          await entorno.app.inject({
+            method: "POST",
+            url,
+            headers: { authorization: `Bearer ${await entorno.token(usuario)}` },
+            payload,
+          })
+        ).statusCode;
+      const antes = await quedo();
+      await sql`create or replace function acceso.falla_de_prueba() returns trigger language plpgsql as $$
+        begin raise exception 'falla de prueba'; end $$`.execute(entorno.dbDuena);
+      await sql`create trigger falla_de_prueba before insert on ${sql.table(tabla)}
+        for each row execute function acceso.falla_de_prueba()`.execute(entorno.dbDuena);
+      try {
+        const alta = { linea: "belgrano", descripcion: "Pedido nuevo de Nadia Nada" };
+        expect(await intentar(operadorNorte, "/acceso/solicitudes", alta)).toBe(500);
+        expect(
+          await intentar(concesionarioA, `/acceso/solicitudes/${id}/rechazo`, { fundamento: "Fuera de término" }),
+        ).toBe(500);
+      } finally {
+        await sql`drop trigger falla_de_prueba on ${sql.table(tabla)}`.execute(entorno.dbDuena);
+      }
+      expect(await quedo()).toEqual(antes);
+    },
+  );
 });
 
 describe("la ayuda de cada campo en el OpenAPI", () => {
