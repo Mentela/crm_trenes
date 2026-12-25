@@ -71,9 +71,9 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
     estado: 409,
     detalle:
       `Lo que quedaría mal ubicado al correr el tramo (${elementos.length} en total) va en \`errores\`. Antes hay que ` +
-      "corregir, desde el mismo día, el km de cada estación, paso a nivel y obra de arte, y dar de baja la asignación de " +
-      "cada responsable, que después se vuelve a cargar en los km nuevos. Una estación o una asignación que empieza ese " +
-      "día o después, o que ya tiene fecha de fin, no se puede arreglar desde ese día: hay que correr el tramo desde uno " +
-      "posterior a su inicio, ya corregida, o desde su fin",
+      "corregir, desde el mismo día, el km de cada estación, paso a nivel y obra de arte de la lista, y solo de esos, y " +
+      "dar de baja la asignación de cada responsable, que después se vuelve a cargar en los km nuevos. Si se corren " +
+      "varios tramos seguidos, va uno por vez, empezando por el que está del lado hacia el que se corren. Si algo no se " +
+      "puede corregir desde ese día, hay que correr el tramo desde uno posterior",
     errores: elementos,
   });

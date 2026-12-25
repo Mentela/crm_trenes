@@ -52,6 +52,14 @@ const RAMALES = {
   arreglado: [[10, 20]],
   reasignado: [[10, 20]],
   "empieza-despues": [[10, 20]],
+  "queda-afuera": [[10, 20]],
+  "obra-nueva": [[10, 20]],
+  futuro: [[10, 20]],
+  "sin-tramo": [[10, 20]],
+  seguidos: [
+    [10, 20],
+    [20, 30],
+  ],
   primero: [[10, 20]],
   segundo: [[10, 20]],
 } as const;
@@ -111,13 +119,16 @@ const cargarPaso = async (ramal: Ramal, enKm: number, vigenteDesde = "2026-01-01
   return (await pasosANivelALaFecha(e.base.db, { fecha: HOY, ramal })).find((p) => p.km === enKm)
     ?.pasoANivelId as string;
 };
-const cargarObra = async (ramal: Ramal, enKm: number): Promise<string> => {
+const cargarObra = async (ramal: Ramal, enKm: number, vigenteDesde = "2026-01-01"): Promise<string> => {
   archivos += 1;
   const contenido = planilla(
     "pagina;fila;ramal;km;tipo;tablero;longitud;luz;material;provincia;estado_tramo;estado_pilares;estado_alas;estado_general;observaciones",
     [`${100 + archivos};1;${ramal};${km(enKm)};Puente metálico;Abierto;;20,00;Acero;Entre Ríos;B;B;B;B;`],
   );
-  await e.escribir(`${CARGA}/obras-de-arte`, importacion("urquiza", `oda-${archivos}.csv`, contenido));
+  await e.escribir(`${CARGA}/obras-de-arte`, {
+    ...importacion("urquiza", `oda-${archivos}.csv`, contenido),
+    vigenteDesde,
+  });
   return (await obrasDeArteALaFecha(e.base.db, { fecha: HOY, ramal })).find((o) => o.km === enKm)
     ?.obraDeArteId as string;
 };
@@ -172,6 +183,12 @@ describe("lo que cambia de responsable", () => {
   it("REQ-RED-006: tampoco si la asignación queda dentro del tramo pero sobre otra vía (409)", async () => {
     const id = await asignar("parcial", 12, 14);
     await rechazar(pedido("parcial", [11, 21]), [{ campo: `responsables/${id}` }]);
+  });
+
+  it("REQ-RED-006: tampoco si la asignación queda entera fuera del tramo corrido (409)", async () => {
+    const id = await asignar("queda-afuera", 10, 14);
+    const problema = await rechazar(pedido("queda-afuera", [15, 25]), [{ campo: `responsables/${id}` }]);
+    expect(problema.errores[0].mensaje).toContain("km 15,000 a 19,000");
   });
 
   it("REQ-RED-006: ni si el tramo pasa a los km de una asignación que hoy no lo cubre (409)", async () => {
@@ -238,6 +255,38 @@ describe("lo que se puede correr", () => {
     expect(await e.asentados()).toEqual({ eventos: antes.eventos + 1, auditorias: antes.auditorias + 1 });
   });
 
+  it("REQ-RED-003: lo que ya estaba fuera de todo tramo no lo frena", async () => {
+    await cargarEstacion("sin-tramo", 50);
+    await e.escribir(PROGRESIVAS, pedido("sin-tramo", [15, 25]));
+  });
+
+  it("REQ-RED-003: dos tramos seguidos, de a uno desde el lado hacia el que se corren, corrigiendo solo lo que lista cada 409", async () => {
+    const ids = new Map<number, string>();
+    for (const enKm of [12, 18, 22, 28]) ids.set(enKm, await cargarEstacion("seguidos", enKm));
+    const corregir = (viejo: number) =>
+      e.escribir(`${CORRIGE}/km-de-estaciones`, {
+        estacionId: ids.get(viejo),
+        km: viejo + 5,
+        vigenteDesde: DIA,
+        motivo,
+      });
+    const primero = pedido("seguidos", [25, 35], {}, 20);
+    const segundo = pedido("seguidos", [15, 25]);
+    // Empezar por el otro lado pisa el tramo que todavía no se corrió.
+    expect((await e.rechazar(409, PROGRESIVAS, segundo)).codigo).toBe("tramo-superpuesto");
+
+    const problema = await rechazar(primero, [{ campo: `estaciones/${ids.get(22)}` }]);
+    expect(problema.detail).toContain("empezando por el que está del lado hacia el que se corren");
+    await corregir(22);
+    await e.escribir(PROGRESIVAS, primero);
+    await corregir(28);
+
+    await rechazar(segundo, [{ campo: `estaciones/${ids.get(12)}` }]);
+    await corregir(12);
+    await e.escribir(PROGRESIVAS, segundo);
+    await corregir(18);
+  });
+
   it("REQ-RED-003: lo que queda justo en un extremo del tramo corrido está adentro", async () => {
     await cargarEstacion("borde", 15);
     await cargarPaso("borde", 20);
@@ -301,7 +350,7 @@ describe("lo que empieza después de ese día", () => {
       ...lista,
       { campo: `pasos-a-nivel/${pasoANivelId}` },
     ]);
-    expect(problema.detail).toContain("desde uno posterior a su inicio");
+    expect(problema.detail).toContain("hay que correr el tramo desde uno posterior");
 
     const corregirEstacion = { estacionId, km: 16, motivo };
     const darDeBaja = (vigenteDesde: string) =>
@@ -377,6 +426,23 @@ describe("todos los días en que rige la corrección", () => {
       { campo: `pasos-a-nivel/${nuevo}` },
     ]);
     expect(problema.errores[0].mensaje).toMatch(/km 12,000.*2026-05-10/);
+  });
+
+  it("REQ-RED-003: cuenta la obra de arte que empieza después del cambio", async () => {
+    const id = await cargarObra("obra-nueva", 11, "2026-06-01");
+    const problema = await rechazar(pedido("obra-nueva", [15, 25]), [{ campo: `obras-de-arte/${id}` }]);
+    expect(problema.errores[0].mensaje).toContain("2026-06-01");
+  });
+
+  it("REQ-RED-003 y REQ-RED-006: cuenta lo que empieza después de hoy", async () => {
+    const vigenteDesde = "2026-08-01";
+    const responsable = await asignar("futuro", 10, 20, { vigenteDesde });
+    const parada = await cargarEstacion("futuro", 11, { vigenteDesde });
+    const problema = await rechazar(pedido("futuro", [15, 25]), [
+      { campo: `responsables/${responsable}` },
+      { campo: `estaciones/${parada}` },
+    ]);
+    for (const { mensaje } of problema.errores) expect(mensaje).toContain(vigenteDesde);
   });
 
   it("REQ-RED-003: y el que tuvo una obra de arte", async () => {
