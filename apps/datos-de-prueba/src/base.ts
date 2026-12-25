@@ -140,7 +140,7 @@ export type BaseAdmitida = {
   avisos: string[];
   /** Por qué se negó una conexión después de admitir la base: la carga se tiene que cortar. */
   rechazo(): Error | undefined;
-  /** Suelta el candado y cierra las conexiones. */
+  /** Cierra las conexiones de la carga y suelta los candados. Cuando termina, otra carga puede empezar. */
   soltar(): Promise<void>;
 };
 
@@ -214,10 +214,19 @@ export async function admitirBase(
 
   let conexion: pg.PoolClient | undefined;
   const soltar = async () => {
-    // Cierra la conexión en lugar de devolverla: el candado es de la sesión.
+    // Primero las conexiones de la carga: mientras quede una en uso, otra carga no puede empezar.
+    await Promise.all([pool.end(), poolApp.end()]);
+    // Ni `release` ni `end` esperan a que la base termine la sesión: sin esto, los dos candados quedan tomados un rato
+    // más y la carga siguiente se niega (T1-464). Si falla no lanza, para no tapar el error que cortó la carga.
+    await conexion?.query("select pg_advisory_unlock_all()").catch((error: Error) => {
+      console.warn(
+        `No se pudo soltar el candado de la carga: ${error.message}. La base lo suelta cuando termina esa conexión. ` +
+          "Si la próxima carga dice que hay otra en curso, esperá un momento y repetila.",
+      );
+    });
     conexion?.release(true);
     conexion = undefined;
-    await Promise.all([poolDelCandado.end(), pool.end(), poolApp.end()]);
+    await poolDelCandado.end();
   };
   try {
     conexion = await poolDelCandado.connect();
