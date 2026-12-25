@@ -565,7 +565,7 @@ Excepción conocida: la exportación completa del final de la concesión (ADR 00
 
 ## Campos reservados de las exportaciones
 
-T1-75, T1-189 y T1-359; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 2, 4 y 10; decisiones del 2026-12-01 y del 2026-12-18 en `plan/decisiones.md`. Los textos escritos a mano que pueden llevar datos personales, y sus huellas, salen como «[reservado]» en `GET /sucesos/exportacion` sin el rol `datos_reservados` y en `POST /sucesos/:id/exportacion` sin `incluirReservados`, tenga o no el rol quien exporta. Con `incluirReservados` (rol, autoridad y motivo; queda auditado) el expediente sale completo; la única excepción es el fundamento de una validación que quien exporta no puede ver (arriba). El nulo queda nulo, y la huella de cada tabla en `manifiesto.json` es la del archivo ya redactado. La pantalla no cambia: quién ve estos campos en la API sigue igual.
+T1-75, T1-189, T1-359 y T1-455; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 2, 4 y 10; decisiones del 2026-12-01 y del 2026-12-18 en `plan/decisiones.md`. Los textos escritos a mano que pueden llevar datos personales, y sus huellas, salen como «[reservado]» en `GET /sucesos/exportacion` sin el rol `datos_reservados` y en `POST /sucesos/:id/exportacion` sin `incluirReservados`, tenga o no el rol quien exporta. Con `incluirReservados` (rol, autoridad y motivo; queda auditado) el expediente sale completo; la única excepción es el fundamento de una validación que quien exporta no puede ver (arriba). El nulo queda nulo, y la huella de cada tabla en `manifiesto.json` es la del archivo ya redactado. La pantalla no cambia: quién ve estos campos en la API sigue igual.
 
 La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
 
@@ -582,13 +582,16 @@ La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
 | `normalizaciones_del_suceso` | `fundamento_sin_precaucion` |
 | `informes_de_investigacion` | `causas[]`, `conclusiones`, `fundamento_sin_medidas`, `huella` |
 | `demandas_del_suceso` | `referencia`, `copia_nombre`, `aviso_destinatario`, `constancia_referencia` |
-| `versiones_de_documento` | `motivo` |
+| `versiones_de_documento` | `motivo`, `huella` |
+| `firmas_de_documento` | `huella` |
 
 En un jsonb se reserva solo la ruta (`magnitud.detalle`, cada elemento de `causas[]`) y el resto del objeto sale igual; si el valor no tiene la forma de la ruta, se reserva entero.
 
 Una columna nueva de texto o jsonb se clasifica: reservada acá o con el comentario `reservado` en su migración, o en `COLUMNAS_PUBLICAS` o `COLUMNAS_POR_DECIDIR` de `src/dominio/columnasDeLaExportacion.ts`. `src/http/expedienteReservado.test.ts` falla si falta. Las «por decidir» salen completas y podrían llevar un dato personal.
 
-El contenido de los documentos no reservados (`contenidos_de_documentos.json`) y los archivos de las evidencias salen siempre en el expediente, también sin `incluirReservados`: esta lista no los alcanza. Los formularios /02 y /05 llevan nombres y legajos del personal (PETG, 06-221 y 06-224): reservar el contenido de los documentos queda para otra tarea, antes del primer expediente real que se entregue.
+El contenido de los documentos no reservados sale aparte, en `contenidos_de_documentos.json`, y se reserva con la misma regla (T1-455): sin `incluirReservados` en el expediente, o sin el rol en la exportación general, cada valor sale como «[reservado]» y quedan las claves, el número de versión y los ids. Los formularios /02 y /05 llevan los nombres y los legajos del personal (PETG, 06-221 y 06-224) y la constancia de escribano, su nombre. Tampoco salen la huella de la versión ni la de sus firmas: son el SHA-256 del contenido, y uno corto se recupera probando candidatos. El tipo del documento, las fechas y quién firmó y con qué cargo siguen saliendo en las tablas, y la huella de `contenidos_de_documentos.json` en el manifiesto es la de lo que sale. Con `incluirReservados`, o con el rol en la general, salen el contenido y las huellas completos. Las claves son los campos del formulario y salen siempre. La API no las valida contra los campos de cada formulario: un dato personal escrito en una clave saldría sin reservar. No hay que ponerlos ahí.
+
+El contenido de los documentos reservados (informe /03 y denuncia) sale solo en el expediente con `incluirReservados`. Los archivos de las evidencias salen siempre en el expediente, también sin `incluirReservados`: son la prueba y esta lista no los alcanza.
 
 ## Rutas de los contactos y recursos de emergencia
 
