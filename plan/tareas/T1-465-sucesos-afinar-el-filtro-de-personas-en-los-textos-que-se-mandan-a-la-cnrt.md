@@ -45,13 +45,19 @@ requiere_humano: true
 - **Una fuga más, corregida.** Los revisores de la tercera versión encontraron que, con «Legajo 45» en el nombre, dejaban de reservarse «Citar al 45 y archivar en su legajo» y «el legajo del suplente 45», porque la palabra se descartaba sin mirar si el número estaba en el texto. La comparación de abajo no lo había visto: probaba solo funciones conocidas. Se corrigió, con 69 tests nuevos; 62 fallaban antes del cambio. Se repitió la comparación con números de uno a ocho dígitos, cinco rótulos y ocho funciones, casi todas desconocidas para el filtro: 339.570 pares. Los únicos textos con el número de la persona que dejan de reservarse son los de «legajo del maquinista; 45 días»; los demás no llevan su número. En esos textos con un rótulo se reserva más que antes.
 - **Comparación con el filtro de `origin/desarrollo`** (fuera del repo): 1.709.400 pares de dato cargado y texto, generados por recorrido completo. Los que dejan de reservarse se revisaron por dato cargado, con una muestra de cada grupo, y son de los cuatro contextos; los de los seis nombres con «legajo», «leg», «DNI» o «CUIL» se clasificaron todos con un programa. Se reservan ahora y antes no 3.330, todos por los teléfonos.
 
+- **Última ronda de la sesión de revisión (PR #487).** Cuatro casos que el filtro de `origin/desarrollo` reservaba y esta PR dejaba salir, corregidos con sus tests: una terminación que empieza con cero («DNI terminado en 056»); el mismo número una vez como cantidad y otra como quien es («legajo del maquinista, 45 días de suspensión para el maquinista 45»); un número en letras en una sola palabra («cuarentaicinco», «dosmil»), y la unidad del domicilio con otra grafía («a unos 45 kilómetros» con «Ruta 11 km 45»). Además se reserva «legajo del suplente 45» con el legajo en su propio campo, que antes tampoco se tapaba: solo si el número va pegado a la función y no lo sigue una unidad. Las funciones nuevas están en `OTRA_FUNCION`, aparte de `CARGO`, porque `CARGO` también decide qué cantidad sale. En 471.319 pares de una muestra, ningún texto que reservaba la versión anterior de la PR deja de reservarse.
+
 ### Qué queda sin cumplir o sin probar
+
+- No se reconoce el número del nombre cargado en letras («Legajo cuarenta y cinco»), partido («4-5», «1 23») o solo con su terminación («DNI terminado en 456») si el texto lo trae entero.
+- Las terminaciones de dos dígitos («DNI terminado en 85») antes se tapaban y ahora salen.
+- No se reconocen las iniciales («J. P.») ni un legajo en romanos, en ordinal o con dígitos que no sean los comunes.
 
 - Se tapa de más: con «Conductor del tren 3045» cargado se reserva toda causa que lleve ese número y una palabra fuera de la lista («Demora del tren 3045 en Rosario», «Choque del tren 3045 con un auto»). Si llegan demasiados «[reservado]» a la CNRT, se agrega la palabra a la lista.
 - Con «Mitre 742 entre 3 y 4», «Cortar la vía 3 de la estación Mitre» se reserva, como antes. También «Reponer 120 durmientes en la estación Mitre» con «Mitre 742 entre 120 y 121», porque tres dígitos pueden ser la altura.
 - Dos teléfonos partidos así, «341555 0101 341555 0202», tapan «km 341,555», que antes salía.
 - Tres teléfonos locales de seis dígitos escritos con espacios («3476 42 1234 42 1235 42 1236») no se separan todos: el del medio puede pasar.
-- Sigue saliendo, como antes, un legajo de uno o dos dígitos cargado en su propio campo si el texto pone en el medio una función que el filtro no conoce («legajo del suplente 45»): ahí no hay un rótulo en el nombre.
+- Sigue saliendo, como antes, un legajo de uno o dos dígitos cargado en su propio campo si el texto pone en el medio una palabra que el filtro no conoce («legajo del novato 45»): ahí no hay un rótulo en el nombre.
 - Sigue saliendo, como antes, quien se nombra sin un dato cargado («el novato del ramal»), o por un tren o una locomotora de uno o dos dígitos («el maquinista del tren 45» con «Conductor del tren 45»).
 - «Falla del tren 3045» sale aunque la falla haya sido de quien lo conducía: el texto no lo dice.
 - La tercera versión la miraron dos revisores en contexto limpio, y se corrigió lo que encontraron.

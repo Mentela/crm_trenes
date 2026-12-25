@@ -620,3 +620,53 @@ describe("un legajo corto cargado en el nombre, con cualquier función o sin ell
     expect(nombraAUnaPersona(texto, [{ nombre }], [])).toBe(false);
   });
 });
+
+describe("cada aparición y cada grafía del número (Ley 25.326, arts. 4 y 10)", () => {
+  it.each(["cuarentaicinco", "treintaitrés", "ochentaicinco", "cuarentaycinco", "dosmil", "doscientosmil", "milcinco"])(
+    "REQ-SUC-014: un número en letras y en una sola palabra se reserva: «legajo %s»",
+    (letras) => {
+      expect(nombra(`Revisar el legajo ${letras}`, { nombre: "Legajo 45" })).toBe(true);
+    },
+  );
+
+  it.each([
+    // La terminación de un documento, también si empieza con cero.
+    ["Verificar el DNI terminado en 056", { nombre: "DNI 30123056" }],
+    ["Verificar el DNI terminado en 056", { nombre: "Pérez DNI 30.123.056" }],
+    ["Verificar el DNI terminado en 006", { nombre: "DNI 30123006" }],
+    ["Verificar el DNI que empieza con 051", { nombre: "DNI 05123456" }],
+    // El mismo número, una vez como cantidad y otra como quien es.
+    ["Anotar en el legajo del maquinista, 45 días de suspensión para el maquinista 45", { legajo: "45" }],
+    ["Suspender al 45; anotar en el legajo del maquinista, 45 días", { legajo: "45" }],
+    ["Revisar el legajo del maquinista; 45 días. Citar al L-045", { legajo: "45" }],
+    ["Revisar el legajo del maquinista; 45 días para el 45", { nombre: "Maquinista 45" }],
+    // La unidad que usa el domicilio, escrita de otra forma.
+    ["Vive sobre la Ruta 11, a unos 45 kilómetros de Rosario", { domicilio: "Ruta 11 km 45" }],
+    ["Vive sobre la Ruta 11, a unos 45 kms de Rosario", { domicilio: "Ruta 11 kilómetro 45" }],
+    ["Vive en Mitre, a unos 45 metros de la vía", { domicilio: "Mitre 742 mts 45" }],
+    ["Vive en Mitre, a unos 45 mts de la vía", { domicilio: "Mitre 742 45 m" }],
+    ["Vive en Mitre, a unos 45 m de vía", { domicilio: "Mitre 742 45 metros" }],
+    // El legajo en su propio campo, pegado a quien reemplaza a otro.
+    ["Revisar el legajo del suplente 45", { legajo: "45" }],
+    ["Revisar el legajo de la suplente 45 por la omisión", { legajo: "45" }],
+    ["Revisar el legajo del maquinista suplente 45", { legajo: "45" }],
+    ["Revisar el legajo del motorman N.º 45", { legajo: "45" }],
+    ["Revisar los legajos de los relevos 44, 45 y 46", { legajo: "45" }],
+  ])("REQ-SUC-014: «%s» con %j se reserva", (texto, dato) => {
+    expect(nombra(texto, dato)).toBe(true);
+  });
+
+  it.each([
+    ["Revisar el legajo del suplente en 45 días", { legajo: "45" }],
+    ["Revisar el legajo del suplente 45 días", { legajo: "45" }],
+    ["Revisar el legajo del suplente; 45 días", { legajo: "45" }],
+    ["Revisar el legajo técnico de la locomotora 45", { legajo: "45" }],
+    ["Capacitar a 45 agentes y asentarlo en sus legajos", { legajo: "45" }],
+    ["Revisar el legajo del maquinista; 45 días, y a los 45 días de nuevo", { legajo: "45" }],
+    ["Verificar el DNI terminado en 057", { nombre: "DNI 30123056" }],
+    ["Archivar en el legajo un informe verosímil del militar", { nombre: "Legajo 45" }],
+    ["Reponer 45 metros de riel en la estación Mitre", { domicilio: "Mitre 742 km 45" }],
+  ])("REQ-SUC-014: «%s» con %j no se reserva", (texto, dato) => {
+    expect(nombra(texto, dato)).toBe(false);
+  });
+});

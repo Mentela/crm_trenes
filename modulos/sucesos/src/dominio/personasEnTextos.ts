@@ -8,7 +8,7 @@
 // La regla es reservar, y lo que no se reserva es una lista cerrada (T1-465): el número de un tren, un km o una locomotora en
 // un texto que solo habla del servicio, una cantidad detrás de «legajo del maquinista;», una cantidad que coincide con el
 // piso o la calle que cruza de un domicilio, y las palabras «legajo», «leg», «DNI» y «CUIL». Cada una se comprueba en cada
-// aparición. Una palabra que falte en esas listas tapa de más; por eso no hay ninguna lista de lo que nombra a alguien.
+// aparición: el mismo número puede ser una cantidad y, más adelante, quien es. Una palabra que falte en esas listas tapa de más; por eso no hay ninguna lista de lo que nombra a alguien.
 
 import { contieneDatosReservadosEnLaComunicacion } from "./comunicaciones.ts";
 import { LINEAS_DE_LA_CONCESION } from "./lineas.ts";
@@ -57,7 +57,7 @@ const palabrasDelNombre = (normal: string) =>
   palabrasQueIdentifican(normal).filter((p) => !ROTULOS_EN_UN_NOMBRE.has(p));
 
 const tienePalabra = (normal: string, palabra: string) =>
-  new RegExp(`(?<!\\p{L})${palabra}(?!\\p{L})`, "u").test(normal);
+  new RegExp(`(?<!\\p{L})(?:${palabra})(?!\\p{L})`, "u").test(normal);
 
 /** Desde acá un número no aparece por casualidad: se busca también pegado a otros (un DNI dentro de un CUIL). */
 const DIGITOS_DE_UN_NUMERO_LARGO = 6;
@@ -156,6 +156,12 @@ const UNIDADES =
 /** Quién puede tener un legajo, para nombrarlo por su función. */
 const CARGO =
   "agentes?|empleados?|empleadas?|conductor(?:a|as|es)?|maquinistas?|ayudantes?|guardas?|jef[ea]s?|choferes|chofer|operari[oa]s?|senaler[oa]s?|guardabarreras?";
+/**
+ * Otras funciones que pueden llevar su número pegado («legajo del suplente 45»). Van aparte de `CARGO` porque esa lista
+ * también decide qué cantidad no se reserva, y una función más ahí tapa de menos.
+ */
+const OTRA_FUNCION =
+  /^(?:suplentes?|relevos?|motorman|motormen|banderiller[oa]s?|cambistas?|despachador(?:a|as|es)?|inspector(?:a|as|es)?|supervisor(?:a|as|es)?|practicantes?|aprendi(?:z|ces))$/;
 const PALABRA_LEGAJO = /^(?:legajos?|legs?)$/;
 /** Lo que puede ir entre la palabra «legajo» y su número. */
 const ANUNCIA_EL_NUMERO = new RegExp(`^(?:n|nº|º|nros?|nums?|numeros?|no|personal(?:es)?|internos?|${CARGO})$`);
@@ -174,11 +180,15 @@ const SIGUE_UNA_UNIDAD = new RegExp(` {0,2}(?:%|(?:${UNIDADES})(?!\\p{L}))`, "uy
 const sinPuntosNiCeros = (n: string) => n.replaceAll(".", "").replace(/^0+(?=\d)/, "");
 
 const conElJefeEnUnaPalabra = (normal: string) => normal.replace(/(?<!\p{L})(jef[ea]s?) de tren(?!\p{L})/gu, "$1");
+/** Si al número que termina en `hasta` lo sigue directamente una unidad. */
+function tieneUnidad(texto: string, hasta: number): boolean {
+  SIGUE_UNA_UNIDAD.lastIndex = hasta;
+  return SIGUE_UNA_UNIDAD.test(texto);
+}
 /** Si el número que va de `desde` a `hasta` es la cantidad de «legajo del maquinista; 45 días». */
 function esUnaCantidad(texto: string, desde: number, hasta: number): boolean {
-  SIGUE_UNA_UNIDAD.lastIndex = hasta;
   return (
-    SIGUE_UNA_UNIDAD.test(texto) &&
+    tieneUnidad(texto, hasta) &&
     TRAS_EL_LEGAJO_DE_UN_CARGO.test(texto.slice(Math.max(desde - LARGO_DE_ESE_CONTEXTO, 0), desde))
   );
 }
@@ -186,15 +196,18 @@ function esUnaCantidad(texto: string, desde: number, hasta: number): boolean {
 /**
  * Los números que siguen a la palabra «legajo» en un texto: con su «n.º», sus letras («L-7») o de quién es («legajo
  * personal 45»), y los de una lista («legajos 12, 7 y 45»; «legajos 12-45»). Con espacios, el guion es de una lista solo detrás del
- * plural: «legajo 88 - 45 días» nombra uno. El único que no se toma es la cantidad que sigue a un punto, una coma o un
- * punto y coma detrás de «legajo del» y el cargo («legajo del maquinista; 45 días»). Se recorre el texto una sola vez, así
- * uno largo no lo traba.
+ * plural: «legajo 88 - 45 días» nombra uno. No se toma la cantidad que sigue a un punto, una coma o un punto y coma detrás
+ * de «legajo del» y el cargo («legajo del maquinista; 45 días»), salvo que el mismo número esté en otro lugar del texto sin
+ * una unidad («… para el maquinista 45»). Detrás de `OTRA_FUNCION` se toma solo el que va pegado y sin unidad. Se recorre
+ * el texto una cantidad fija de veces, así uno largo no lo traba.
  */
 function legajosNombrados(normal: string): Set<string> {
   const legajos = new Set<string>();
+  const cantidades = new Set<string>();
   let plural = false;
-  // `numero`: espera uno; `union`: leyó «de», «del» o un artículo; `letras`: leyó las que pueden acompañarlo; `separador`: leyó uno y solo sigue si hay otro.
-  let espera: "nada" | "numero" | "union" | "letras" | "separador" = "nada";
+  // `numero`: espera uno; `union`: leyó «de», «del» o un artículo; `letras`: leyó las que pueden acompañarlo; `separador`: leyó uno y solo sigue si hay otro;
+  // `pegado`: leyó otra función, y el número tiene que ser lo que sigue.
+  let espera: "nada" | "numero" | "union" | "letras" | "separador" | "pegado" = "nada";
   const texto = conElJefeEnUnaPalabra(normal);
   for (const { 0: parte, index } of texto.matchAll(PARTES_DEL_TEXTO)) {
     if (PALABRA_LEGAJO.test(parte)) {
@@ -202,18 +215,29 @@ function legajosNombrados(normal: string): Set<string> {
       plural = parte.endsWith("s");
     } else if (espera === "nada") continue;
     else if (/^\d/.test(parte)) {
-      if (espera !== "separador" && !esUnaCantidad(texto, index, index + parte.length))
-        legajos.add(sinPuntosNiCeros(parte));
-      espera = espera === "separador" ? "nada" : "separador";
+      const hasta = index + parte.length;
+      if (espera === "separador" || (espera === "pegado" && tieneUnidad(texto, hasta))) {
+        espera = "nada";
+        continue;
+      }
+      (esUnaCantidad(texto, index, hasta) ? cantidades : legajos).add(sinPuntosNiCeros(parte));
+      espera = "separador";
     } else if (/^\p{L}/u.test(parte)) {
       if (espera === "separador") espera = /^[yeo]$/.test(parte) ? "numero" : "nada";
       else if (espera === "letras") espera = "nada";
       else if (UNE_CON_DE_QUIEN_ES.test(parte)) espera = "union";
       else if (ANUNCIA_EL_NUMERO.test(parte)) espera = "numero";
+      else if (OTRA_FUNCION.test(parte)) espera = "pegado";
       else espera = espera === "numero" && [...parte].length <= 3 ? "letras" : "nada";
     } else if (espera === "separador" && (/[,;/]|^[–-]$/.test(parte) || (plural && /[–-]/.test(parte))))
       espera = "numero";
-    else if (espera === "separador" && parte.trim() !== "") espera = "nada";
+    else if ((espera === "separador" || espera === "pegado") && parte.trim() !== "") espera = "nada";
+  }
+  if (cantidades.size > 0) {
+    for (const { 0: numero, index } of texto.matchAll(NUMERO)) {
+      const otro = sinPuntosNiCeros(numero);
+      if (cantidades.has(otro) && !tieneUnidad(texto, index + numero.length)) legajos.add(otro);
+    }
   }
   return legajos;
 }
@@ -226,9 +250,18 @@ function tieneLegajoNombrado(normal: string, legajo: string): boolean {
   return cargados.some((n) => nombrados.has(n));
 }
 
-/** Un número escrito en letras: «legajo cuarenta y cinco». «Un» y «una» no, que son el artículo. */
-const NUMERO_EN_LETRAS =
-  /(?<!\p{L})(?:cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\p{L}+|veinte|veinti\p{L}+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|\p{L}+cient[oa]s|quinient[oa]s|mil)(?!\p{L})/u;
+const DE_UNO_A_VEINTE =
+  "dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\\p{L}+|veinte|veinti\\p{L}+";
+const DECENAS = "(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\\p{L}*";
+/**
+ * Un número escrito en letras, también en una sola palabra: «legajo cuarenta y cinco», «cuarentaicinco», «dosmil». «Un» y
+ * «una» no, que son el artículo.
+ */
+const NUMERO_EN_LETRAS = new RegExp(
+  `(?<!\\p{L})(?:cero|uno|${DE_UNO_A_VEINTE}|${DECENAS}|cien|ciento\\p{L}*|(?:\\p{L}+cient|quinient)[oa]s\\p{L}*|` +
+    `(?:${DE_UNO_A_VEINTE}|cien)?mil(?:(?:${DE_UNO_A_VEINTE}|uno|cien)|${DECENAS}|ciento\\p{L}*)?)(?!\\p{L})`,
+  "u",
+);
 /** Desde acá, una parte del número alcanza: «el DNI terminado en 456». */
 const DIGITOS_DE_UNA_PARTE = 3;
 
@@ -241,19 +274,22 @@ function tieneNumeroRotulado(normal: string, nombre: string, otros: readonly str
   const llevaRotulo = (texto: string) => (texto.match(/\p{L}+/gu) ?? []).some((p) => ROTULOS_EN_UN_NOMBRE.has(p));
   if (!llevaRotulo(nombre) || !llevaRotulo(normal)) return false;
   const numerosEn = (texto: string) => [...(texto.match(NUMERO) ?? []), ...(texto.match(/\d+/g) ?? [])];
-  const cargados = [nombre, ...otros].flatMap(numerosEn).map(sinPuntosNiCeros);
-  if (cargados.length === 0) return false;
+  const enteros = [nombre, ...otros].flatMap(numerosEn).map((n) => n.replaceAll(".", ""));
+  if (enteros.length === 0) return false;
+  const cargados = enteros.map(sinPuntosNiCeros);
   const texto = conElJefeEnUnaPalabra(normal);
   const sinLaCantidad = texto.replace(NUMERO, (numero: string, desde: number) =>
     esUnaCantidad(texto, desde, desde + numero.length) ? " x " : numero,
   );
   const sueltos = numerosEn(sinLaCantidad).map(sinPuntosNiCeros);
+  // Con sus ceros y sin ellos: «terminado en 056» es una parte de tres dígitos.
   const partes = (sinLaCantidad.match(NUMERO) ?? [])
-    .map(sinPuntosNiCeros)
+    .flatMap((n) => [n.replaceAll(".", ""), sinPuntosNiCeros(n)])
     .filter((n) => n.length >= DIGITOS_DE_UNA_PARTE);
   return (
     NUMERO_EN_LETRAS.test(sinLaCantidad) ||
-    cargados.some((c) => tieneNumero(sinLaCantidad, c) || sueltos.includes(c) || partes.some((n) => c.includes(n)))
+    cargados.some((c) => tieneNumero(sinLaCantidad, c) || sueltos.includes(c)) ||
+    enteros.some((c) => partes.some((n) => c.includes(n)))
   );
 }
 
@@ -474,17 +510,22 @@ const ANTES_DE_UNA_CANTIDAD =
   "(?:reponer|repuso|repusieron|cambiar|cambiaron|reemplazar|reemplazaron|colocar|colocaron|retirar|retiraron|faltan|" +
   "faltaban|en|de|por|durante|unos|unas) |(?:un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) \\(";
 const ALGO_CONTADO = new RegExp(
-  `(?<=^|(?<!\\p{L})(?:${ANTES_DE_UNA_CANTIDAD}))\\d{1,2}(?: o \\d{1,2})?(?=\\)? (?:(${UNIDADES})(?!\\p{L})|m de (?:riel|rieles|via)(?!\\p{L})))`,
+  `(?<=^|(?<!\\p{L})(?:${ANTES_DE_UNA_CANTIDAD}))\\d{1,2}(?: o \\d{1,2})?(?=\\)? (${UNIDADES}|m(?= de (?:riel|rieles|via)(?!\\p{L})))(?!\\p{L}))`,
   "gu",
 );
 
+/** Las unidades que un domicilio también usa, con todas sus grafías. */
+const GRAFIAS_DE_UNA_UNIDAD = ["kms?|kilometros?", "m|mts?|metros?"];
+
 /**
  * El texto sin las cantidades de uno o dos dígitos («Reponer 3 durmientes»), que coinciden con el piso o las calles que cruzan
- * de «Mitre 742 entre 3 y 4», salvo que el domicilio use esa palabra («km 3»). Las de tres se dejan: pueden ser la altura.
+ * de «Mitre 742 entre 3 y 4», salvo que el domicilio use esa unidad, con esa grafía o con otra («km 3»). Las de tres se dejan: pueden ser la altura.
  */
 const sinCantidades = (normal: string, domicilio: string) =>
-  normal.replace(ALGO_CONTADO, (cantidad, unidad: string | undefined) =>
-    unidad && tienePalabra(domicilio, unidad) ? cantidad : " x ",
+  normal.replace(ALGO_CONTADO, (cantidad, unidad: string) =>
+    tienePalabra(domicilio, GRAFIAS_DE_UNA_UNIDAD.find((g) => new RegExp(`^(?:${g})$`).test(unidad)) ?? unidad)
+      ? cantidad
+      : " x ",
   );
 
 /** La altura con cualquiera de las palabras de la calle: con «Av. Bartolomé Mitre 742» cargado, «Mitre al 742». */
