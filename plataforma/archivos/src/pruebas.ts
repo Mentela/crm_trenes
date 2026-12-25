@@ -45,6 +45,22 @@ export type S3DePrueba = {
   detener(): Promise<void>;
 };
 
+// Docker elige el puerto libre y lo abre después: en el medio lo puede tomar una conexión saliente de otra suite,
+// porque los dos salen del mismo rango (32768 en adelante), y `docker run` falla con «address already in use».
+const INTENTOS_DE_PUERTO = 5;
+
+/** `docker run` con un puerto que elige Docker: si otro proceso se lo gana, prueba con otro. Los demás errores salen tal cual. */
+async function correrEnUnPuertoLibre(docker: string, argumentos: readonly string[]): Promise<string> {
+  for (let intento = 1; ; intento++) {
+    try {
+      const { stdout } = await ejecutar(docker, [...argumentos]);
+      return stdout.trim();
+    } catch (error) {
+      if (intento === INTENTOS_DE_PUERTO || !(error as Error).message.includes("address already in use")) throw error;
+    }
+  }
+}
+
 type Opciones = {
   entorno?: Record<string, string | undefined>;
   /** Ejecutable de Docker (para probar el error sin Docker). */
@@ -107,7 +123,7 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
   await limpiarUnaVezPorProceso(docker);
   let contenedor: string;
   try {
-    const { stdout } = await ejecutar(docker, [
+    contenedor = await correrEnUnPuertoLibre(docker, [
       "run",
       "--detach",
       "--rm",
@@ -126,7 +142,6 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
       "server",
       "/data",
     ]);
-    contenedor = stdout.trim();
   } catch (error) {
     throw new Error(
       `No se pudo levantar MinIO con Docker para los tests de @crm/archivos (${(error as Error).message.trim()}). ` +
