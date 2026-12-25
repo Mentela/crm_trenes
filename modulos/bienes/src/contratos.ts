@@ -1,8 +1,9 @@
 // Lo único que otro módulo puede importar de bienes (ADR 0001 y 0009): los eventos que publica, con su nombre, versión
-// y forma, y los tipos públicos del maestro. Solo tipos, constantes y funciones puras de `dominio/`: nada de
-// implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
+// y forma, los tipos públicos del maestro y la interfaz de la lectura del acta. Solo tipos, constantes y funciones puras
+// de `dominio/`: nada de implementación. La documentación de cada evento está en SPEC.md. Un suscriptor de otro módulo valida los datos por
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import type { Conexion } from "@crm/red";
 import type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
@@ -407,6 +408,16 @@ export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", 
 export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRetirado = Evento<"bienes.cierre-de-fotos-retirado", DatosCierreDeFotos>;
+
+/**
+ * Lectura del Acta de TdP con que se congeló el inventario inicial de una línea de una empresa (REQ-BIE-006; contrato
+ * 5.4.2; ADR 0009 §2), o `null` si todavía no se congeló. Lee con la conexión o la transacción que recibe. La implementa
+ * `leerActaDelInventarioInicial` de `@crm/bienes/consultas`, que las apps le pasan a quien la necesite.
+ */
+export type LeerActaDelInventarioInicial = (
+  conexion: Conexion,
+  consulta: { empresa: string; linea: string },
+) => Promise<{ /** AAAA-MM-DD. */ fechaDelActa: string; referenciaDelActa: string } | null>;
 
 /**
  * Rutas reservadas de cada evento (`reservados` de `publicar`): ningún evento lleva datos personales (la identidad de

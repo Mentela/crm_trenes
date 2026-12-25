@@ -3,7 +3,7 @@ id: T1-267
 titulo: Worker: el barrido de vencimiento de exportación pregunta a pg-boss por el trabajo del pedido
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: [T1-263, T1-248, T1-249]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -45,3 +45,23 @@ Ajuste de la revisión de la PR #290 (T1-263, bajo): `findJobs` de pg-boss 12.38
 - Depende de T1-249 porque el adaptador corre con la credencial del worker (`crm_worker`), que llega con ella; de T1-248 por el SELECT en `pgboss`, que es su migración (`plataforma/eventos`, opción ii del ADR 0018).
 - **Ajuste de T1-264 (2026-12-10, revisión de la PR #265 por delegación de Lorenzo):** el adaptador devuelve los estados de todas las filas de `findJobs` (el puerto de T1-263 es una lista), con un test de dos trabajos del mismo pedido.
 - **Ajuste de T1-280 (2026-12-12, revisión de la PR #290, T1-263, bajo):** `findJobs` corta en 1000 filas, las más viejas primero; el adaptador pagina con `after` (criterio «Paginación de `findJobs`»), y el aviso en el JSDoc de `TrabajosDeExportacion` y en `SPEC.md` de `modulos/exportacion` queda como fila de la sección e del handoff (otro módulo). Líneas de pg-boss verificadas en `node_modules/.pnpm/pg-boss@12.38.1_@opentelemetry+api@1.10.0/node_modules/pg-boss/dist/`; las de `avance.ts`, en `origin/tarea/T1-263` (`754f4bb`). Estado, `depende` y `requiere_humano` sin cambios.
+- **Plan:** (1) tests del adaptador y de la tarea compuesta, como `crm_worker` contra una base migrada; (2) `apps/worker/src/exportacion/trabajosDelPedido.ts`, con la paginación; (3) el adaptador en `Puertos` y en la entrada `exportacion` de `registro.ts`; (4) el párrafo de `docs/arquitectura.md`.
+- **Hecho (2026-12-24).** `crearTrabajosDelPedido` devuelve los estados de todos los trabajos `exportacion.completa` del pedido, con `findJobs` de pg-boss 12.38.1 (la versión instalada) paginado con `after`. La composición arma con él `exportacion.vencer-pedidos`, en lugar de la tarea del módulo con el puerto «sin trabajo», y la registra una sola vez.
+- **El pg-boss del worker:** arranca después de componer. `componerModulos` devuelve `alIniciarPgBoss` y `crearWorker` lo llama al iniciar pg-boss, antes de atender ninguna cola. Por eso cambian también `composicion.ts`, `worker.ts` y `principal.ts`. Si nadie lo pasa, la tarea falla y no toca el pedido.
+- **Ancla borrada entre dos páginas:** el adaptador deja pasar el error de pg-boss. La corrida falla y ese pedido no se toca.
+- **Sin la cola:** si `exportacion.completa` no existe (fuera de producción, sin la configuración de la exportación), el adaptador devuelve la lista vacía. `findJobs` lanzaría y la tarea fallaría en cada corrida.
+- **Permisos:** no hizo falta ningún `grant`. La migración `0004-pg-boss.sql` de `plataforma/eventos` ya da a `crm_worker` el SELECT en `pgboss.queue` y `pgboss.job_common`. Un test lo comprueba, y también que `crm_app` no entra en `pgboss`.
+- **Cuánto puede esperar un pedido:** pg-boss borra a los 14 días un trabajo que nadie tomó (`retention_seconds` por omisión). Hasta entonces el pedido vencido con ese trabajo sigue `en-curso`; después, el barrido lo pasa a `fallido`. Sale de leer `dist/plans.js`; no hay un test de esos 14 días.
+- **Tests:** 16 nuevos en `trabajosDelPedido.test.ts`. Ningún test existente cambió. Con el puerto «sin trabajo», sin paginar o sin mirar si existe la cola, fallan los que corresponden.
+- **Verificación:** lint, tipos, límites y trazabilidad en verde; vitest en `apps/worker` y `apps/api/src/exportacionDePuntaAPunta.test.ts`, 207 tests en verde. La corrida completa con cobertura queda para el CI.
+- **Revisión:** la hizo el mismo agente que implementó, con los roles de código y de seguridad del plugin, porque en la sesión no se podían lanzar subagentes. Sin hallazgos. Falta una revisión independiente.
+- **Queda para `modulos/exportacion`** (otro módulo, no se tocó): los comentarios de `src/worker.ts` y `src/aplicacion/avance.ts`, y `SPEC.md`, dicen que el barrido usa el puerto «sin trabajo» hasta T1-267, y ya no es así. `tareas` todavía exporta la tarea con ese puerto: se puede sacar junto con `SIN_TRABAJOS_EN_LA_COLA` y el test que la nombra. También falta el aviso de la paginación en el JSDoc de `TrabajosDeExportacion`.
+
+## Para la revisión final
+
+- **Tema:** 7. Exportación completa
+- **Prioridad:** media
+- **Qué cambió:** el barrido diario que pasa a `fallido` los pedidos de exportación con más de 24 horas en curso ahora consulta antes la cola de trabajos. Si el pedido tiene un trabajo esperando, por reintentarse o corriendo, no lo toca. Si no puede leer la cola, la corrida falla y el pedido queda como estaba. No se agregaron permisos en la base y no cambió ningún assert existente.
+- **Por qué es sensible:** decide cuándo se da por fallida la exportación completa de los datos (REQ-PLA-011, técnico 9.2.6). Antes podía dar por fallido un pedido que todavía tenía un intento por delante, y había que pedirlo y aprobarlo de nuevo.
+- **Qué mirar:** ¿está bien que un pedido cuyo trabajo nadie toma siga `en-curso` hasta 14 días, que es cuando pg-boss borra ese trabajo, en lugar de pasar a `fallido` a las 24 horas?
+- **Si está mal:** se puede acortar la retención de los trabajos de esa cola en `apps/worker`; el barrido siguiente al borrado pasa el pedido a `fallido`. Mientras tanto el pedido se ve `en-curso`.
