@@ -12,7 +12,7 @@ Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba
 - **Marca de otro dueño:** la carga no los puede dar. Los da el dueño: `USAGE` del esquema `datos_de_prueba` y `SELECT` de la tabla, con los dos `grant` del SQL de abajo.
 - **`NODE_ENV=production` y `entorno` en `pruebas`:** no se dan permisos ni se cambia la marca; se usa otra base.
 
-**Si la base no contesta o la tabla está bloqueada, la API tampoco arranca, en ningún modo, y sale con 1.** La lectura tiene tope: 3 s la consulta en la base, y 5 s conectarse y cada consulta del lado de la API. Ese error no dice que la marca falte: no se crea ni se cambia. Se revisa que la base responda, que nadie tenga bloqueada la tabla y `DATABASE_URL`.
+**Si la base no contesta o la tabla está bloqueada, la API tampoco arranca, en ningún modo, y sale con 1.** La lectura tiene tope: 3 s la consulta en la base, y 5 s conectarse y cada consulta del lado de la API. Ese error no dice que la marca falte: no se crea ni se cambia. Se revisa que la base responda, que nadie tenga bloqueada la tabla y `DATABASE_URL`: si la conexión falló sin dar un código, suele ser la contraseña o el SSL.
 
 **El worker aplica las mismas reglas** ([apps/worker/src/marcaDeProduccion.ts](../worker/src/marcaDeProduccion.ts)). `crm_worker` lee la marca con los permisos de `crm_app`, por ser su miembro ([ADR 0018](../../docs/adr/0018-rol-de-base-del-worker-y-esquema-de-pg-boss.md)): no necesita un `grant` propio.
 

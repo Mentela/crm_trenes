@@ -70,6 +70,17 @@ export class MarcaSinRespuesta extends Error {
   }
 }
 
+/**
+ * Qué decir de un error de `pg` sin código. Nunca su mensaje, que puede traer datos de la conexión. Los topes no tienen
+ * código y nombran «timeout»; tampoco lo tienen una URL sin contraseña o un servidor sin el SSL que pide la URL, que
+ * contestan enseguida: decir ahí que la base no respondió mandaría a buscar un bloqueo que no existe.
+ */
+function detalleSinCodigo(error: unknown): string {
+  return error instanceof Error && /timeout/i.test(error.message)
+    ? "sin respuesta a tiempo"
+    : "la conexión falló sin dar un código; puede ser la contraseña o el SSL";
+}
+
 type Lectura = { entornos: string[] } | { sinTabla: true } | { sinPermiso: true };
 
 /** Lanza `MarcaSinRespuesta` si la lectura falla por algo que no dice nada de la marca. Solo lee. */
@@ -94,8 +105,7 @@ async function leerMarca(databaseUrl: string): Promise<Lectura> {
     if (code === "42P01" || code === "3F000") return { sinTabla: true };
     // insufficient_privilege
     if (code === "42501") return { sinPermiso: true };
-    // Solo el código: el mensaje original puede traer datos de la conexión. Los topes de `pg` no tienen código.
-    throw new MarcaSinRespuesta(typeof code === "string" ? code : "sin respuesta a tiempo");
+    throw new MarcaSinRespuesta(typeof code === "string" ? code : detalleSinCodigo(error));
   } finally {
     await pool.end();
   }

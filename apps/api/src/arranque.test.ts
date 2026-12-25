@@ -980,6 +980,27 @@ describe("proceso de la API y la marca de producción", () => {
     },
   );
 
+  it("REQ-PLA-003: una base que contesta y no da el SSL que pide la URL no se informa como una que no responde a tiempo", async () => {
+    // Al pedido de SSL, PostgreSQL contesta «N» si no lo ofrece: `pg` corta en el momento, con un error sin código.
+    const servidor = crearServidorTcp((cliente) => {
+      cliente.on("error", () => {});
+      cliente.once("data", () => cliente.write("N"));
+    });
+    await new Promise<void>((listo) => servidor.listen(0, "127.0.0.1", listo));
+    alCerrar.push(() => new Promise((listo) => servidor.close(listo)));
+    const { port } = servidor.address() as AddressInfo;
+    const { verificar } = await identidadDePrueba();
+    const configuracion = configuracionDePrueba(
+      `postgres://crm_app:clave-secreta@127.0.0.1:${port}/crm?sslmode=require`,
+    );
+    const error = await iniciarApi({ configuracion, log: crearLog("silent"), verificar }).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.name).toBe("MarcaSinRespuesta");
+    esperarSinRespuesta(error?.message ?? "", "la conexión falló sin dar un código; puede ser la contraseña o el SSL");
+  });
+
   it("REQ-PLA-003: en producción, marcada entorno=produccion antes de migrar, arranca y responde la salud", async () => {
     base = await crearBaseDePrueba();
     await marcarBase(base);
