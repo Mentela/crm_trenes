@@ -3,7 +3,7 @@ id: T1-457
 titulo: Datos de prueba: prioridad alta: pasar el acta de la red al congelar bienes
 etapa: 1
 modulo: apps/datos-de-prueba
-estado: lista
+estado: hecha
 depende: [T1-432, T1-453]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -27,3 +27,24 @@ requiere_humano: true
 
 - **Sensible:** va en la cadena de la primera toma de posesión. No toca datos reales.
 - Pedida por la sesión de revisión en la PR #465, 2026-12-24.
+- **Plan seguido:** primero el test con el montaje de la carga; después la lectura `leerActaConfirmada` de `@crm/red-ferroviaria/consultas` en `src/montaje.ts`, como la conecta T1-454 en la API; y por último que la carga termine cuando la red ya tiene su acta.
+- **Hecha (2026-12-25, corrida autónoma).** `src/actaDeLaRed.test.ts` usa las rutas que arma la carga, con `crm_app`, PostgreSQL y un S3 reales. Comprueba que:
+  - con la red de Belgrano confirmada, congelar bienes con otra fecha o con otra referencia da 409 `acta-distinta-de-la-de-la-red` y no suma inventarios, auditoría ni eventos; con la misma acta, congela. Sin la conexión, este test falla: el pedido con otra fecha da 201 y congela;
+  - la carga termina igual, no cierra el informe conjunto ni congela Belgrano, y lo informa entre los pendientes.
+- **Un cambio más en la carga (`src/bienes.ts`):** con la conexión sola, una carga cortada antes de congelar se habría cortado otra vez con ese 409 si mientras tanto alguien confirmaba el acta de la red por la API, y con el informe conjunto ya cerrado. Ahora la carga mira primero si la red tiene su acta confirmada y, si la tiene, deja esos dos pasos para la persona. Es el mismo criterio que ya usaba con lo que cargó una persona. Una confirmación justo entre esa lectura y el congelamiento todavía corta la carga con el 409; al repetirla, termina.
+- **Tests existentes:** no cambió ningún assert. En `src/loDeUnaPersona.test.ts`, el cliente falso contesta además la lectura nueva, sin actas.
+- **Sin cumplir o sin probar:**
+  - Desde el montaje de la carga, confirmar el acta de la red sigue respondiendo 503, porque no recibe la lectura del acta de bienes. La carga nunca la confirma, así que no se conectó. En el test la confirma el plugin real de la red, armado aparte con esa lectura.
+  - La carga completa y repetida con la red sin confirmar la cubren los tests que ya estaban (`cargar.test.ts` y `cargarConRed.test.ts`).
+- **Verificación local:** lint, tipos, límites y trazabilidad de todo el repo, y los tests de `apps/datos-de-prueba` completos (860), en verde. Los tests del resto del repo quedan para el CI.
+- **Revisión:** la hizo la misma sesión con los criterios del revisor de código, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio.
+- REQ-BIE-006 ya estaba en `hecho`: no se tocó.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** en la carga de datos de prueba, si la red de una línea ya confirmó su Acta de Toma de Posesión, el inventario inicial de bienes solo se congela con la misma fecha y la misma referencia, igual que en la aplicación (T1-454). Además, si alguien confirmó el acta de la red de Belgrano antes de que la carga congele los bienes, la carga no cierra el informe conjunto ni congela con su acta inventada: lo avisa al terminar y carga lo demás. Si nadie la confirmó, la carga hace lo mismo que antes. No se cambió ningún assert de los tests que ya existían.
+- **Por qué es sensible:** va en la cadena de la primera toma de posesión: T1-458 hace obligatoria esta conexión para congelar los bienes. No toca datos reales: la carga solo admite una base sin migrar o una marcada como de pruebas.
+- **Qué mirar:** si en una base de pruebas alguien ya confirmó el acta de la red de Belgrano, la carga deja el inventario inicial de esa línea sin congelar y lo avisa. ¿Está bien que lo siga esa persona, o conviene que la carga lo congele con el acta de la red?
+- **Si está mal:** si frena de más, la base de pruebas queda sin el informe conjunto cerrado ni el inventario inicial de Belgrano, y se pueden hacer a mano por la aplicación. Si deja pasar un acta distinta, en esa base de pruebas la red y los bienes de la línea quedan congelados con actas distintas; la base rechaza cambiar o borrar cualquiera de los dos y hay que empezar con una base nueva. En los dos casos, la aplicación no cambia: tiene su propia conexión.
