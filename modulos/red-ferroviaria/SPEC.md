@@ -347,7 +347,7 @@ T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `P
 - Toda corrección lleva `motivo` (sin él, 422 `motivo-obligatorio`), que queda como fundamento del cambio. Valen también después del Acta de TdP: el inventario congelado guarda su propia copia y no cambia.
 - La `vigenteDesde` de una corrección no puede ser posterior a hoy (fecha civil argentina; 422 `cambio-invalido`).
 - **Qué se deshace:** el nombre, con otra corrección. El km de una estación, las progresivas y la protección, la zona urbana y las señales de un PaN, solo desde una fecha posterior a la de la corrección: para las fechas ya cubiertas queda el valor equivocado. El km y los datos del anexo de un PaN, completados o no, con otra corrección `mal-cargado`, también para esas fechas. Un segmento de las cuatro capas y la condición legal de un PaN, igual; esta también vuelve a «sin dato».
-- **Sin ruta todavía:** corregir cualquier dato de una OdA (lo que T1-446 dejó afuera) y el tipo o los límites de patio de una estación (T1-420): no guardan versiones, y pisarlos perdería la lectura a una fecha anterior. Tampoco la tiene cambiar la situación, los responsables y el eje después del acta (T1-422).
+- **Sin ruta todavía:** corregir cualquier dato de una OdA (T1-482) y el tipo o los límites de patio de una estación (T1-420): no guardan versiones, y pisarlos perdería la lectura a una fecha anterior. Tampoco la tiene cambiar la situación, los responsables y el eje después del acta (T1-422).
 
 ### Acta de Toma de Posesión
 

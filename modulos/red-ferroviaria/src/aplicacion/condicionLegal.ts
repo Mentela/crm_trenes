@@ -175,6 +175,7 @@ type CondicionRegistrada = FilaDeCambio & {
   condicion: CondicionLegal | null;
   antecedente: string | null;
   vigente_desde: FechaCivil;
+  baja: FechaCivil | null;
 };
 
 /** Lo registrado de cada uno de esos PaN, en el orden en que se registró. */
@@ -183,9 +184,10 @@ async function condicionesRegistradas(conexion: Conexion, ids: readonly string[]
   if (ids.length === 0) return porPaso;
   const { rows } = await sql<CondicionRegistrada>`
     select v.paso_a_nivel_id::text as paso_a_nivel_id, v.cambio_id::text as cambio_id, v.condicion, v.antecedente,
-           v.vigente_desde::text as vigente_desde, ${COLUMNAS_DE_CAMBIO}
+           v.vigente_desde::text as vigente_desde, p.vigente_hasta::text as baja, ${COLUMNAS_DE_CAMBIO}
       from ${CONDICIONES_REGISTRADAS} v
       join red_ferroviaria.cambios c on c.id = v.cambio_id
+      join red_ferroviaria.pasos_a_nivel p on p.id = v.paso_a_nivel_id
      where v.paso_a_nivel_id = any(${ids}::bigint[])
      order by v.cambio_id`.execute(conexion);
   for (const f of rows) {
@@ -205,6 +207,16 @@ function tramosDeCondicion(registradas: readonly CondicionRegistrada[], inicioDe
     { valor: null, vigenteDesde },
     registradas.map((f) => ({ valor: valorDeCondicion(f), vigenteDesde: f.vigente_desde })),
   );
+}
+
+/** Los tramos que rigen de verdad: ninguno pasa de la baja del paso, si la tiene. */
+function tramosHastaLaBaja(registradas: readonly CondicionRegistrada[]): TramoDeValor[] {
+  const baja = registradas[0]?.baja ?? null;
+  const tramos = tramosDeCondicion(registradas);
+  if (baja === null) return tramos;
+  return tramos
+    .filter((t) => t.vigenteDesde < baja)
+    .map((t) => (t.vigenteHasta === null || t.vigenteHasta > baja ? { ...t, vigenteHasta: baja } : t));
 }
 
 /** La versión de un tramo, con el cambio que lo empezó; `null` si está «sin dato». */
@@ -227,17 +239,7 @@ function versionDelTramo(
 /** Las condiciones que rigen a un PaN en el tiempo, hasta su baja si la tiene; los días «sin dato» no están. */
 export async function condicionesDelPaso(conexion: Conexion, pasoANivelId: string): Promise<VersionDeCondicionLegal[]> {
   const registradas = (await condicionesRegistradas(conexion, [pasoANivelId])).get(pasoANivelId) ?? [];
-  const { rows } = await sql<{ baja: FechaCivil | null }>`
-    select vigente_hasta::text as baja from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(
-    conexion,
-  );
-  const baja = rows[0]?.baja ?? null;
-  return tramosDeCondicion(registradas)
-    .filter((t) => baja === null || t.vigenteDesde < baja)
-    .map((t) =>
-      baja !== null && (t.vigenteHasta === null || t.vigenteHasta > baja) ? { ...t, vigenteHasta: baja } : t,
-    )
-    .flatMap((t) => versionDelTramo(registradas, t) ?? []);
+  return tramosHastaLaBaja(registradas).flatMap((t) => versionDelTramo(registradas, t) ?? []);
 }
 
 /**
@@ -251,7 +253,7 @@ export async function condicionesALaFecha(
 ): Promise<Map<string, VersionDeCondicionLegal>> {
   const rigen = new Map<string, VersionDeCondicionLegal>();
   for (const [pasoANivelId, registradas] of await condicionesRegistradas(conexion, ids)) {
-    const tramo = tramosDeCondicion(registradas).find((t) => rigeEn(t, fecha));
+    const tramo = tramosHastaLaBaja(registradas).find((t) => rigeEn(t, fecha));
     const version = tramo && versionDelTramo(registradas, tramo);
     if (version) rigen.set(pasoANivelId, version);
   }

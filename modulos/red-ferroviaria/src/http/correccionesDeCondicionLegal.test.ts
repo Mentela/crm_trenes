@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { darDeBajaPasoANivel } from "../aplicacion/bajaDePasoANivel.ts";
 import { bajaPorCierreDeCruce, mensajesRechazados } from "../aplicacion/cierreDeCruce.ts";
 import {
+  condicionesALaFecha,
   condicionesLegalesALaFecha,
   historiaLegalDelPasoANivel,
   pasoParaCambiar,
@@ -304,6 +305,9 @@ describe("el cierre de un cruce irregular y la baja", () => {
       { condicion: "no-autorizado", vigenteDesde: "2026-02-01", vigenteHasta: "2026-05-01" },
     ]);
     expect(await leer(310, "2026-04-30")).toBe("no-autorizado");
+    // Leída a una fecha, dice lo mismo que en la historia: termina con la baja.
+    const aEsaFecha = await condicionesALaFecha(e.base.db, [paso(310)], "2026-04-30");
+    expect(aEsaFecha.get(paso(310))).toEqual(condiciones[0]);
     // Dado de baja, ya no se corrige.
     await e.rechazar(422, CONDICION, pedido(310, { caso: "mal-cargado", ...sinDato }));
   });
