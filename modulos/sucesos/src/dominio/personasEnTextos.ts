@@ -26,7 +26,7 @@ const NO_IDENTIFICAN = new Set(
   ).split(" "),
 );
 
-/** Las que rotulan un número en el nombre («Legajo 1234», «Pérez DNI 30123456»): identifica el número, no ellas. */
+/** Las que rotulan un número en el nombre («Legajo 1234», «Pérez DNI 30123456»): identifica el número, no ellas (`tieneNumeroRotulado`). */
 const ROTULOS_EN_UN_NOMBRE = new Set(["legajo", "legajos", "leg", "legs", "dni", "cuil"]);
 
 /** Lo que acompaña a la calle en un domicilio: solo no la identifica, porque «el pasaje» o «general» están en cualquier texto. */
@@ -173,6 +173,16 @@ const LARGO_DE_ESE_CONTEXTO = 60;
 const SIGUE_UNA_UNIDAD = new RegExp(` {0,2}(?:%|(?:${UNIDADES})(?!\\p{L}))`, "uy");
 const sinPuntosNiCeros = (n: string) => n.replaceAll(".", "").replace(/^0+(?=\d)/, "");
 
+const conElJefeEnUnaPalabra = (normal: string) => normal.replace(/(?<!\p{L})(jef[ea]s?) de tren(?!\p{L})/gu, "$1");
+/** Si el número que va de `desde` a `hasta` es la cantidad de «legajo del maquinista; 45 días». */
+function esUnaCantidad(texto: string, desde: number, hasta: number): boolean {
+  SIGUE_UNA_UNIDAD.lastIndex = hasta;
+  return (
+    SIGUE_UNA_UNIDAD.test(texto) &&
+    TRAS_EL_LEGAJO_DE_UN_CARGO.test(texto.slice(Math.max(desde - LARGO_DE_ESE_CONTEXTO, 0), desde))
+  );
+}
+
 /**
  * Los números que siguen a la palabra «legajo» en un texto: con su «n.º», sus letras («L-7») o de quién es («legajo
  * personal 45»), y los de una lista («legajos 12, 7 y 45»; «legajos 12-45»). Con espacios, el guion es de una lista solo detrás del
@@ -185,21 +195,15 @@ function legajosNombrados(normal: string): Set<string> {
   let plural = false;
   // `numero`: espera uno; `union`: leyó «de», «del» o un artículo; `letras`: leyó las que pueden acompañarlo; `separador`: leyó uno y solo sigue si hay otro.
   let espera: "nada" | "numero" | "union" | "letras" | "separador" = "nada";
-  const texto = normal.replace(/(?<!\p{L})(jef[ea]s?) de tren(?!\p{L})/gu, "$1");
-  const esUnaCantidad = (desde: number, hasta: number) => {
-    SIGUE_UNA_UNIDAD.lastIndex = hasta;
-    return (
-      SIGUE_UNA_UNIDAD.test(texto) &&
-      TRAS_EL_LEGAJO_DE_UN_CARGO.test(texto.slice(Math.max(desde - LARGO_DE_ESE_CONTEXTO, 0), desde))
-    );
-  };
+  const texto = conElJefeEnUnaPalabra(normal);
   for (const { 0: parte, index } of texto.matchAll(PARTES_DEL_TEXTO)) {
     if (PALABRA_LEGAJO.test(parte)) {
       espera = "numero";
       plural = parte.endsWith("s");
     } else if (espera === "nada") continue;
     else if (/^\d/.test(parte)) {
-      if (espera !== "separador" && !esUnaCantidad(index, index + parte.length)) legajos.add(sinPuntosNiCeros(parte));
+      if (espera !== "separador" && !esUnaCantidad(texto, index, index + parte.length))
+        legajos.add(sinPuntosNiCeros(parte));
       espera = espera === "separador" ? "nada" : "separador";
     } else if (/^\p{L}/u.test(parte)) {
       if (espera === "separador") espera = /^[yeo]$/.test(parte) ? "numero" : "nada";
@@ -220,6 +224,37 @@ function tieneLegajoNombrado(normal: string, legajo: string): boolean {
   if (cargados.length === 0) return false;
   const nombrados = legajosNombrados(normal);
   return cargados.some((n) => nombrados.has(n));
+}
+
+/** Un número escrito en letras: «legajo cuarenta y cinco». «Un» y «una» no, que son el artículo. */
+const NUMERO_EN_LETRAS =
+  /(?<!\p{L})(?:cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\p{L}+|veinte|veinti\p{L}+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|\p{L}+cient[oa]s|quinient[oa]s|mil)(?!\p{L})/u;
+/** Desde acá, una parte del número alcanza: «el DNI terminado en 456». */
+const DIGITOS_DE_UNA_PARTE = 3;
+
+/**
+ * Si el nombre rotula un número («Legajo 45») y el texto lleva un rótulo y, en cualquier lugar, ese número: «revisar el
+ * legajo del suplente 45», «citar al 45 y archivar en su legajo». El rótulo sin el número no nombra a nadie, y la cantidad
+ * de «legajo del maquinista; 45 días» no es el número. Escrito en letras no se compara: se reserva.
+ */
+function tieneNumeroRotulado(normal: string, nombre: string, otros: readonly string[]): boolean {
+  const llevaRotulo = (texto: string) => (texto.match(/\p{L}+/gu) ?? []).some((p) => ROTULOS_EN_UN_NOMBRE.has(p));
+  if (!llevaRotulo(nombre) || !llevaRotulo(normal)) return false;
+  const numerosEn = (texto: string) => [...(texto.match(NUMERO) ?? []), ...(texto.match(/\d+/g) ?? [])];
+  const cargados = [nombre, ...otros].flatMap(numerosEn).map(sinPuntosNiCeros);
+  if (cargados.length === 0) return false;
+  const texto = conElJefeEnUnaPalabra(normal);
+  const sinLaCantidad = texto.replace(NUMERO, (numero: string, desde: number) =>
+    esUnaCantidad(texto, desde, desde + numero.length) ? " x " : numero,
+  );
+  const sueltos = numerosEn(sinLaCantidad).map(sinPuntosNiCeros);
+  const partes = (sinLaCantidad.match(NUMERO) ?? [])
+    .map(sinPuntosNiCeros)
+    .filter((n) => n.length >= DIGITOS_DE_UNA_PARTE);
+  return (
+    NUMERO_EN_LETRAS.test(sinLaCantidad) ||
+    cargados.some((c) => tieneNumero(sinLaCantidad, c) || sueltos.includes(c) || partes.some((n) => c.includes(n)))
+  );
 }
 
 /**
@@ -504,6 +539,7 @@ function llevaUnDato(normal: string, persona: DatosDePersona): boolean {
   const nombres = formasDe(persona.nombre ?? "");
   return (
     nombres.some((nombre) => llevaElNombre(normal, nombre)) ||
+    nombres.some((nombre) => tieneNumeroRotulado(normal, nombre, [legajo, documento])) ||
     [...partesDelDocumento(documento), legajo, ...partesDelContacto(contacto)].some((c) => tieneCodigo(normal, c)) ||
     [legajo, ...nombres.flatMap(codigosDelNombre)].some((l) => tieneLegajoNombrado(normal, l)) ||
     (contacto.match(/[^\s/;,()<>]+@[^\s/;,()<>]+/g) ?? []).some((correo) => normal.includes(correo)) ||

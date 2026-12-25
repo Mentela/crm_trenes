@@ -572,3 +572,51 @@ describe("se reserva todo, salvo una lista cerrada de contextos (Ley 25.326, art
     expect(performance.now() - desde).toBeLessThan(1000);
   });
 });
+
+// El número de uno o dos dígitos que rotula el nombre, junto con la palabra «legajo» o «DNI» en cualquier lugar del texto:
+// nadie tiene que estar en una lista de cargos para que se reserve.
+describe("un legajo corto cargado en el nombre, con cualquier función o sin ella (Ley 25.326, arts. 4 y 10)", () => {
+  const TEXTOS = [
+    "Revisar el legajo del motorman 45",
+    "Citar al legajo del suplente 45",
+    "Legajo del banderillero N.º 45",
+    "Sancionar al legajo del maquinista suplente 45",
+    "Sancionar al legajo nuevo 45",
+    "El legajo correspondiente al 45",
+    "Citar al 45 y archivar en su legajo",
+    "Revisar el legajo disciplinario 45",
+    "Revisar el legajo digital N.º 45",
+    "Suspender al 45 (ver legajo)",
+    "El maquinista 45 fue suspendido; se agregó al legajo",
+    "Suspender al 45 por 10 días; consta en el legajo del maquinista; 45 días",
+    "Revisar los legajos del relevo 44,45,46",
+    "Revisar el legajo del novato 0045",
+    "Revisar el legajo cuarenta y cinco",
+  ];
+  it.each(
+    ["Legajo 45", "Pérez, legajo 45", "Leg. 45", "Motorman, legajo N.º 045"].flatMap((nombre) =>
+      TEXTOS.map((texto) => [texto, nombre] as const),
+    ),
+  )("REQ-SUC-014: «%s» se reserva con «%s»", (texto, nombre) => {
+    expect(nombraAUnaPersona(texto, [{ nombre }], [])).toBe(true);
+  });
+
+  it.each([
+    ["Citar al 7, según su legajo", { nombre: "Gómez legajo 7" }],
+    ["Pedir el DNI al 45", { nombre: "DNI 45" }],
+    ["Verificar el DNI terminado en 456", { nombre: "DNI 30123456" }],
+    ["Revisar el legajo del suplente 45", { nombre: "Suplente, legajo a confirmar", legajo: "45" }],
+  ])("REQ-SUC-014: «%s» se reserva con %j", (texto, persona) => {
+    expect(nombraAUnaPersona(texto, [persona], [])).toBe(true);
+  });
+
+  it.each([
+    ["Revisar el legajo del maquinista; 45 días", "Legajo 45"],
+    ["Revisar el legajo del jefe de tren, en 45 días", "Legajo 45"],
+    ["Revisar el legajo del suplente", "Legajo 45"],
+    ["Revisar el legajo del suplente 46", "Legajo 45"],
+    ["Pedir el DNI a quien circule en 10 días", "Pérez DNI 30123456"],
+  ])("REQ-SUC-014: «%s» no se reserva con «%s»", (texto, nombre) => {
+    expect(nombraAUnaPersona(texto, [{ nombre }], [])).toBe(false);
+  });
+});
