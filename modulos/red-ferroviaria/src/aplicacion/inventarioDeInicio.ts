@@ -143,8 +143,9 @@ function dePaso(p: PasoANivelDeLaRed, legal: VersionDeCondicionLegal | undefined
       zonaUrbana: atributos.zonaUrbana,
       senalP1: atributos.senalP1,
       senalP3: atributos.senalP3,
-      // Anexo IV 5.3, que sanciona «en los términos de la cláusula 9.6.7»: queda qué se sabía ese día. No es un atributo
-      // que se compare, y estar en el inventario no saca al paso del listado de exposición (5.3.3), que no lo lee.
+      // Anexo IV 5.3, que sanciona «en los términos de la cláusula 9.6.7»: queda la condición que rige el día del acta
+      // según todo lo registrado hasta congelar, incluidas las correcciones cargadas después de esa fecha. No es un
+      // atributo que se compare, y estar en el inventario no saca al paso del listado de exposición (5.3.3), que no lo lee.
       condicionLegal: legal
         ? { condicion: legal.condicion, antecedente: legal.antecedente }
         : { sinDato: true, texto: "" },

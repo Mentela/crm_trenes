@@ -35,6 +35,7 @@ import {
   corregirNombreDeLaRed,
   corregirProgresivas,
 } from "../aplicacion/correcciones.ts";
+import { corregirDatosDeObraDeArte } from "../aplicacion/correccionesDeObra.ts";
 import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import { tramo } from "./esquemas.ts";
@@ -315,6 +316,20 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     body: esquemas.correccionDeCondicionLegal,
     respuesta: esquemas.condicionLegalCorregida,
     ejecutar: corregirCondicionLegalDePaso,
+  });
+  corregir({
+    url: "/red/correcciones/datos-de-obras-de-arte",
+    summary: "Corrige el km o los datos del listado de una obra de arte (REQ-RED-017)",
+    description:
+      "El km, el tipo, el tablero, la longitud, la luz, el material, la provincia, los estados y las observaciones. Con " +
+      "`mal-cargado` el valor nuevo vale desde el principio del equivocado, y puede volver a «sin dato» (`null`); con " +
+      "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). Un estado general que vale " +
+      "desde el principio corrige también la calificación del inventario inicial (REQ-RED-018); si cambió después, la " +
+      "calificación no cambia: la cambia una inspección (técnico 27.9.1). Un km del otro lado de un límite responde 422 " +
+      `\`cambio-de-extension\`. ${CORRECCION}`,
+    body: esquemas.correccionDeDatosDeObra,
+    respuesta: esquemas.datosDeObraCorregidos,
+    ejecutar: corregirDatosDeObraDeArte,
   });
   corregir({
     url: "/red/correcciones/segmentos-de-capa",

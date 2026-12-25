@@ -5,8 +5,10 @@ import AjvCompiler from "@fastify/ajv-compiler";
 import { TIPOS_DE_LIMITE } from "../contratos.ts";
 import { CLASES_DE_VIA, VIAS } from "../dominio/capas.ts";
 import { CONDICIONES_CORREGIBLES } from "../dominio/condicionLegal.ts";
+import { CAMPOS_CORREGIBLES_DE_OBRA } from "../dominio/datosDeObraDeArte.ts";
 import { CASOS_DE_CORRECCION } from "../dominio/datosDePaso.ts";
 import { CAPAS_DEL_INVENTARIO } from "../dominio/inventarioDeInicio.ts";
+import { TABLEROS, TIPOS_DE_OBRA_DE_ARTE } from "../dominio/obrasDeArte.ts";
 import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../dominio/pasosANivel.ts";
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
@@ -390,6 +392,76 @@ export const datosDePasoCorregidos = respuesta(
           campo: { type: "string" },
           anterior: valorDeUnDato,
           valor: valorDeUnDato,
+          vigenteDesde: fecha,
+          vigenteHasta: {
+            type: ["string", "null"],
+            description: "Si ya había un valor posterior, el día en que empieza",
+          },
+        },
+      },
+    },
+    motivo: { type: "string" },
+  },
+);
+
+const oSinDato = (esquema: Record<string, unknown>, description: string) => ({
+  ...esquema,
+  type: [esquema.type, "null"],
+  ...(Array.isArray(esquema.enum) ? { enum: [...esquema.enum, null] } : {}),
+  description: `${description}. \`null\` es «sin dato», solo con \`mal-cargado\``,
+});
+const metros = { type: "number", exclusiveMinimum: 0, maximum: 999_999 };
+const estadoDeObra = (de: string) =>
+  oSinDato(
+    { type: "string", minLength: 1, maxLength: 60 },
+    `Estado ${de}, con los códigos del anexo (B, R, M, MB, EA…)`,
+  );
+
+export const correccionDeDatosDeObra = objeto(["obraDeArteId", "caso"], {
+  obraDeArteId: id,
+  caso,
+  vigenteDesde: desdeCuandoCambio,
+  enFecha: enQueFecha,
+  km,
+  tipo: oSinDato({ type: "string", enum: TIPOS_DE_OBRA_DE_ARTE }, "La clase de obra de arte"),
+  tablero: oSinDato({ type: "string", enum: TABLEROS }, "Solo en las clases que tienen tablero"),
+  longitud: oSinDato(metros, "Metros"),
+  luz: oSinDato(metros, "Metros"),
+  material: oSinDato({ type: "string", minLength: 1, maxLength: 200 }, "El material"),
+  provincia: oSinDato({ type: "string", minLength: 1, maxLength: 100 }, "Por su nombre o su código ISO 3166-2:AR"),
+  estados: {
+    ...objeto([], {
+      tramo: estadoDeObra("del tramo"),
+      pilares: estadoDeObra("de los pilares"),
+      alasYEstribos: estadoDeObra("de las alas y los estribos"),
+      general: estadoDeObra("general"),
+    }),
+    description: "Solo los que se corrigen",
+  },
+  observaciones: {
+    type: ["string", "null"],
+    minLength: 1,
+    maxLength: 1000,
+    description: "`null` las saca, solo con `mal-cargado`",
+  },
+  motivo,
+});
+const datoDeObra = { type: ["string", "number", "null"], description: "`null` es «sin dato»" } as const;
+export const datosDeObraCorregidos = respuesta(
+  "Cada dato corregido, con lo que decía y los días en que vale el nuevo",
+  {
+    obraDeArteId: id,
+    linea: codigo,
+    ramal: codigo,
+    caso,
+    corregidos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          campo: { type: "string", enum: CAMPOS_CORREGIBLES_DE_OBRA },
+          anterior: datoDeObra,
+          valor: datoDeObra,
           vigenteDesde: fecha,
           vigenteHasta: {
             type: ["string", "null"],
