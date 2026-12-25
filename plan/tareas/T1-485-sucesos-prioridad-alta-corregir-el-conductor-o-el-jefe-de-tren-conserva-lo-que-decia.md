@@ -49,7 +49,7 @@ Corregir el nombre o el legajo del conductor o del jefe de tren pisa la fila de 
 - **Lo que no viene se conserva.** `null` o un texto vacío dentro de la persona borra ese dato. Un texto vacío ya valía como `null` en el módulo.
 - **Sin ningún dato:** 422, sin guardar nada del pedido. Si la persona no estaba cargada y el pedido trae los dos vacíos, no hay nada que borrar: se ignora, como antes.
 - **Guardar lo mismo:** no cambia la versión, no audita ni publica. Antes subía la versión y publicaba el evento.
-- **Arrollamiento:** se compara el legajo que queda. Corregir o borrar solo el nombre entra; cambiar o borrar el legajo sigue dando 409.
+- **Arrollamiento:** con el arrollamiento registrado, corregir o borrar solo el nombre entra. Un pedido que trae el legajo del conductor da 409, también si es el mismo. Es más estricto que el criterio, que pedía comparar el legajo que queda: comparándolo, el mismo legajo respondía 200 sin dejar rastro y otro 409 sin dejar rastro, y quien edita sin el rol de datos reservados podía averiguarlo probando. La función pasó de `exigirLegajoDelArrollamiento` a `exigirSinArrollamientoParaElLegajo`. Lo encontró la revisión de seguridad; queda a confirmar por la sesión de revisión.
 - **Dos correcciones a la vez:** la edición ya bloquea el suceso antes de leer (`FOR UPDATE`), y la persona se lee después, así que el orden de candados no cambia. El test toma el suceso desde otra conexión, comprueba que las dos esperan, y exige que entre una, que la otra responda 409 y que al repetirla estén los dos valores pisados. Sin ese bloqueo, el test falla.
 
 ### Quién escribe o borra `personas_del_suceso`
@@ -83,7 +83,7 @@ Ninguno. Los de `personasDelAviso.test.ts` siguen iguales y en verde.
 ### A la vista, sin tocar
 
 - El filtro que frena un texto con datos personales antes de mandarlo (`personasReservadasDe`, en `avisos.ts`) compara con los datos de hoy. Después de corregir un nombre, un texto con el nombre anterior ya no se frena. Antes de esta tarea pasaba lo mismo. Va en otra tarea si se quiere.
-- Quien puede editar un suceso puede confirmar un nombre: si manda uno igual al guardado, la versión no sube. Si no acierta, lo pisa y queda auditado. Sale de que guardar lo mismo no agregue nada.
+- Quien puede editar un suceso puede confirmar un nombre, o un legajo si no hay un arrollamiento registrado: si manda uno igual al guardado, la versión no sube. Si no acierta, lo pisa y queda auditado, así que no puede probar varios sin rastro. Sale de que guardar lo mismo no agregue nada.
 - Un nombre o un legajo con el carácter nulo (`\u0000`) responde 500 en el alta y en la edición, sin mostrar el dato. Es de antes: lo rechaza la base.
 
 ### Verificación
@@ -94,13 +94,13 @@ Ninguno. Los de `personasDelAviso.test.ts` siguen iguales y en verde.
 - `apps/datos-de-prueba` completo, `apps/web/src/onceDatosDePrueba.test.ts` y tres de `apps/api` (`openapi`, `composicion` y `registro`): 974 en verde, 14 archivos.
 - Tres cambios a propósito en el código hacen fallar los tests: quitar el bloqueo del suceso, comparar el legajo del pedido y tomar la conservación del suceso.
 
-**Revisión:** la sesión no tenía herramienta de subagentes. La hizo el mismo agente sobre el diff, así que no es independiente.
+**Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre el commit 460ba2c. Sin hallazgos críticos ni altos. De uno medio salió el rechazo de todo legajo con el arrollamiento registrado, con su test visto en rojo: con el código anterior, mandar el legajo guardado respondía 200. De uno bajo, que el OpenAPI y la nota digan que lo corregido sale también en la exportación completa.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** al corregir o borrar el nombre o el legajo del conductor o del jefe de tren, lo que decía antes se guarda en la tabla reservada del módulo. La auditoría dice qué dato cambió, si es el conductor o el jefe de tren, quién lo cambió y el id de lo guardado, sin el valor. Mandar solo el nombre ya no borra el legajo, ni al revés. Si al borrar no queda ni nombre ni legajo, se rechaza. No cambió ningún assert de los tests que ya existían.
+- **Qué cambió:** al corregir o borrar el nombre o el legajo del conductor o del jefe de tren, lo que decía antes se guarda en la tabla reservada del módulo. La auditoría dice qué dato cambió, si es el conductor o el jefe de tren, quién lo cambió y el id de lo guardado, sin el valor. Mandar solo el nombre ya no borra el legajo, ni al revés. Si al borrar no queda ni nombre ni legajo, se rechaza. Con un arrollamiento registrado se rechaza cualquier pedido que traiga el legajo del conductor, para que nadie lo averigüe probando. No cambió ningún assert de los tests que ya existían.
 - **Por qué es sensible:** son datos personales (Ley 25.326) y prueba de quién conducía el tren en un suceso. Antes, lo corregido se perdía sin aviso.
-- **Qué mirar:** si alguien carga por error a una persona que no tuvo nada que ver y después lo corrige, el nombre equivocado queda guardado y sale en el expediente que se entrega a una autoridad con los datos reservados. ¿Está bien que la autoridad reciba también ese nombre?
-- **Si está mal:** para que no salga en el expediente se cambia el filtro `textosDeLaAuditoria` de `modulos/sucesos/src/aplicacion/exportacion.ts`, sin migración y sin tocar lo guardado; un expediente ya entregado no se puede retirar. Lo guardado no se puede borrar ni corregir, porque la base lo rechaza: para suprimir un nombre hace falta una migración que lo permita.
+- **Qué mirar:** si alguien carga por error a una persona que no tuvo nada que ver y después lo corrige, el nombre equivocado queda guardado y sale en el expediente que se entrega a una autoridad y en la exportación completa del final de la concesión, cuando llevan los datos reservados. ¿Está bien que la autoridad reciba también ese nombre?
+- **Si está mal:** para que no salga en el expediente se cambia el filtro `textosDeLaAuditoria` de `modulos/sucesos/src/aplicacion/exportacion.ts`, sin migración y sin tocar lo guardado; la exportación completa no pasa por ese filtro y pide otro cambio, en el worker. Un expediente ya entregado no se puede retirar. Lo guardado no se puede borrar ni corregir, porque la base lo rechaza: para suprimir un nombre hace falta una migración que lo permita.

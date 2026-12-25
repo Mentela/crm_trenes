@@ -294,7 +294,7 @@ it("REQ-SUC-016: la corrección, el valor anterior, la auditoría y el evento va
   await ok(corregir(id, 1, { conductor: { nombre: "Benita Segunda" } }));
 });
 
-it("REQ-SUC-026: con el arrollamiento registrado se corrige el nombre del conductor, pero su legajo no cambia ni se borra (409)", async () => {
+it("REQ-SUC-026: con el arrollamiento registrado se corrige el nombre del conductor, pero todo pedido con su legajo da el mismo 409, sin decir si es el guardado", async () => {
   const { id } = await alta({
     categoria: "colision",
     subtipo: "arrollamiento",
@@ -304,11 +304,18 @@ it("REQ-SUC-026: con el arrollamiento registrado se corrige el nombre del conduc
   });
   expect(await entorno.eventos("sucesos.arrollamiento-registrado", "sucesoId", id)).toHaveLength(1);
   const inicial = await fotoDe(id);
-  for (const legajo of ["LEG-60002", null]) {
-    const r = await corregir(id, 1, { conductor: { legajo } });
-    expect(r.statusCode, r.body).toBe(409);
-    expect(await fotoDe(id)).toEqual(inicial);
+  // El guardado, otro, y borrarlo; solo y con el nombre que ya está. Ninguna respuesta se distingue de las demás.
+  const respuestas = new Set<string>();
+  for (const nombre of [{}, { nombre: "Dionisio Errado" }]) {
+    for (const legajo of ["LEG-60001", " LEG-60001 ", "LEG-60002", null, ""]) {
+      const r = await corregir(id, 1, { conductor: { ...nombre, legajo } });
+      expect(r.statusCode, r.body).toBe(409);
+      const { instancia: _i, instance: _j, ...cuerpo } = r.json();
+      respuestas.add(JSON.stringify(cuerpo));
+      expect(await fotoDe(id)).toEqual(inicial);
+    }
   }
+  expect([...respuestas]).toHaveLength(1);
   await ok(corregir(id, 1, { conductor: { nombre: "Dionisio Corregido" } }));
   await ok(corregir(id, 2, { conductor: { nombre: null } }));
   const persona = await personaDe(id, "conductor");

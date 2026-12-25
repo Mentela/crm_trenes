@@ -52,7 +52,7 @@ import type { Investigacion } from "../dominio/situacionDeInvestigacion.ts";
 import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   exigirArrollamientoVigente,
-  exigirLegajoDelArrollamiento,
+  exigirSinArrollamientoParaElLegajo,
   registrarArrollamientoSiCorresponde,
 } from "./arrollamientos.ts";
 import {
@@ -1005,7 +1005,7 @@ export async function editarSuceso(
       .set({ ...columnas(despues, validado), ...ubicacion })
       .where("id", "=", id)
       .execute();
-    if (conductor) await exigirLegajoDelArrollamiento(trx, id, conductor.queda.legajo);
+    if (conductorPedido?.legajo !== undefined) await exigirSinArrollamientoParaElLegajo(trx, id);
     const personas: { id: string; cambio: CambioDePersona }[] = [];
     for (const cambio of [conductor, jefeTren]) {
       if (cambio) personas.push({ id: await guardarCambioDePersona(deps, trx, usuario, id, cambio), cambio });

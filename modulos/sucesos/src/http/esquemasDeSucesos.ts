@@ -127,7 +127,8 @@ export const PERSONAS_VACIAS =
 export const DATOS_DE_LA_PERSONA_EN_LA_EDICION =
   "Dentro de `conductor` o `jefeTren`, el `nombre` o el `legajo` que no viene se conserva, y `null` o un texto vacío lo " +
   "borra; si no queda ninguno de los dos, 422. Lo que se corrige o se borra queda guardado y no se puede cambiar: sale " +
-  "solo en el expediente con los datos reservados. Con el arrollamiento registrado, el legajo del conductor no cambia (409).";
+  "solo en el expediente y en la exportación completa, si llevan los datos reservados. Con el arrollamiento registrado, " +
+  "un pedido que trae el `legajo` del conductor es 409, aunque sea el mismo: se corrige solo el `nombre`.";
 
 const persona = {
   type: ["object", "null"],
