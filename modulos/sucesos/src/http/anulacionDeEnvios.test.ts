@@ -789,4 +789,13 @@ describe("quién anula y quién ve la anulación (contrato 7.2.10.2 y 7.6.5.1; L
       },
     });
   });
+
+  it("REQ-SUC-014: el OpenAPI dice que tampoco decide quien registró el envío rechazado (contrato 24)", () => {
+    const { paths } = entorno.app.swagger() as {
+      paths: Record<string, { post?: { responses: Record<string, { description: string }> } }>;
+    };
+    const prohibido = paths["/sucesos/envios-a-la-cnrt/{id}/validacion"]?.post?.responses["403"]?.description;
+    expect(prohibido).toContain("quien registró el envío");
+    expect(prohibido).toContain("tras un rechazo, quien registró el rechazado");
+  });
 });

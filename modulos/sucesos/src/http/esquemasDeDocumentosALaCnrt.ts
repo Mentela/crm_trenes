@@ -40,7 +40,9 @@ export const erroresDeEnvio = {
 } as const;
 export const erroresDeValidacion = {
   ...comunes,
-  403: problema("Sin el cargo de Jefe de UP de la línea, o es quien registró el envío"),
+  403: problema(
+    "Sin el cargo de Jefe de UP de la línea, o es quien registró el envío o, tras un rechazo, quien registró el rechazado",
+  ),
   409: problema(
     "El envío ya se validó, está anulado o no está a validar, o el rechazo anterior no es el de `rechazoAnteriorId`",
   ),
