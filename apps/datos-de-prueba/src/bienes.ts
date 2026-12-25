@@ -219,7 +219,7 @@ async function ocupar(cliente: Cliente, { referencia }: Contexto, linea: Linea, 
 const QUIEN_CIERRA = "lector-datos-reservados";
 const INFORMES = "/bienes/informes-conjuntos";
 const INICIALES = "/bienes/inventarios-iniciales";
-type Inicial = { id: string; congeladoPor: string; huella: string };
+type Inicial = { id: string; congeladoPor: string; referenciaDelActa: string; huella: string };
 type InicialCompleto = Inicial & { acta: { cargadaPor: string } | null; comunicaciones: unknown[] };
 
 /** Lo que el informe y el inventario inicial se llevarían y no es de esta carga. */
@@ -261,23 +261,37 @@ export async function congelar(cliente: Cliente, { referencia }: Contexto, pendi
     pendientes.push(`Bienes, ${paso}: Belgrano tiene bienes o relevamientos de una persona`);
     return;
   }
+  // Contrato 5.4.2: bienes se congela solo con el acta de la red. Esta carga nunca la registra: si la hay, es de una
+  // persona. Con la inventada, congelar daría 409 si ya se confirmó, y si está pendiente no se podría confirmar nunca.
+  const actas = existente ? [] : await listar<{ estado: string }>(cliente, "/red/actas-de-tdp?linea=belgrano", "actas");
+  const vigente = actas.find((a) => a.estado === "confirmada") ?? actas.find((a) => a.estado !== "descartada");
+  if (vigente) {
+    const pasos = informe ? "inventario inicial" : "cierre del informe conjunto e inventario inicial";
+    const como =
+      vigente.estado === "confirmada" ? "confirmada por una persona" : "registrada por una persona, sin confirmar";
+    pendientes.push(`Bienes, ${pasos}: la red de Belgrano ya tiene su acta ${como}`);
+    return;
+  }
   if (!informe) {
     await cliente.hacer(QUIEN_CIERRA, INFORMES, { linea: "belgrano", motivo: texto("cierre inventado del informe") });
   }
 
   // Después del relevamiento y antes de los reclamos: rige la línea de base de los 2 años (contrato 9.6.7).
   const fechaDelActa = diaDeHace(referencia, 25);
+  const referenciaDelActa = texto("acta inventada");
+  // Una persona puede congelar con el mismo usuario que la carga: si el acta no es la inventada, es de ella.
+  const deUnaPersona = existente && existente.referenciaDelActa !== referenciaDelActa;
   const { id, congeladoPor, huella } =
     existente ??
     (await cliente.hacer<Inicial>("concesionario", INICIALES, {
       linea: "belgrano",
       fechaDelActa,
-      referenciaDelActa: texto("acta inventada"),
+      referenciaDelActa,
     }));
   const url = `${INICIALES}/${id}`;
   const { acta, comunicaciones } = await cliente.leer<InicialCompleto>("concesionario", url);
   if (comunicaciones.length) return;
-  if (!deEstaCarga(congeladoPor) || (acta && !deEstaCarga(acta.cargadaPor))) {
+  if (deUnaPersona || !deEstaCarga(congeladoPor) || (acta && !deEstaCarga(acta.cargadaPor))) {
     pendientes.push("Bienes, acta del inventario inicial: el inventario o su acta los cargó una persona");
     return;
   }

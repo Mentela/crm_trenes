@@ -3,7 +3,7 @@
 //
 // Antes de cada paso mira qué hay. No hay lectura de una línea sin ramales ni de los límites: esos dos se vuelven a
 // pedir si la carga se cortó ahí, y la ruta contesta 409 si ya están. No se registra el Acta de TdP de la red, que cierra
-// la carga inicial (contrato 5.4.2): ninguna ruta lo hace.
+// la carga inicial (contrato 5.4.2): una persona la registra y otra la confirma por la API.
 import { type CargaDeModulo, diaDeHace, fechaCivil, LINEAS } from "./contexto.ts";
 import { PREFIJO, texto } from "./ficticios.ts";
 import {
