@@ -115,8 +115,8 @@ export function exigirIncorporacionPedida<F extends FilaFueraDeLaConcesion>(
   throw conLista(
     "tramos-que-entran",
     "Sin ese límite entran tramos a la concesión",
-    "Si el límite va en otro punto o con otros datos, mandá el correcto en `enSuLugar`; si estos tramos son de la " +
-      `concesión, mandá \`incorporarTramos\`. ${entran.length > 0 ? "Entran" : "No entra ninguno"}`,
+    "Si el límite va en otro punto o con otros datos, mandá el correcto en `enSuLugar`: la lista puede achicarse. Si los " +
+      `tramos que quedan son de la concesión, mandá \`incorporarTramos\`. ${entran.length > 0 ? "Entran" : "No entra ninguno"}`,
     "incorporarTramos",
     [
       ...entran.map(describirFila),

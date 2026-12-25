@@ -292,6 +292,10 @@ describe("lo que se cargó con ese límite", () => {
     const { ramal: _ramal, ...enElMismoKm } = limite("u2", 20, { tipo: "empalme", fuente: "PBCP Urquiza, p. 28" });
     const r = await e.escribir(BAJAS, baja("u2", 20, { enSuLugar: enElMismoKm }));
     expect(r).toMatchObject({ enSuLugar: { tipo: "empalme" }, tramosIncorporados: [], cambiosDeAlcance: [] });
+    // Nadie volvió a cargar el dado de baja: su historia dice solo el alta y la baja, y el nuevo tiene la suya.
+    const accionesDe = async (id: string) => (await e.auditoriaDe(`red-ferroviaria.limite/${id}`)).map((a) => a.accion);
+    expect(await accionesDe(r.limite.limiteId)).toEqual(["crear", "dar-de-baja-limite"]);
+    expect(await accionesDe(r.enSuLugar.limiteId)).toEqual(["crear"]);
     expect(await kmDeLosTramos("u2", HOY)).toEqual([[0, 20]]);
     expect(await kmDeLosLimites("u2", AYER)).toEqual([20]);
   });

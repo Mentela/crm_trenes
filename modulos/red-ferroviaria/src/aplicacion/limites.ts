@@ -51,20 +51,22 @@ const aLimite = (f: FilaDeLimite): LimiteDeLaConcesion => ({
  * red (404), un límite que queda dentro de un tramo concesionado que rige a la vez (`tramo-cruza-limite`, 409) y un
  * segundo límite en el mismo punto a la vez (`limite-repetido`, 409). En un punto donde se dio de baja uno mal cargado
  * responde 409 `limite-dado-de-baja` hasta que se pida `volverACargar`: repetir la carga no lo resucita sin que nadie lo
- * note (T1-433). Pedido, queda auditado en el límite dado de baja.
+ * note (T1-433). Pedido, queda auditado en el límite dado de baja. `reemplaza` es el límite que da de baja la misma
+ * transacción: cargar el correcto en su lugar no es volver a cargarlo.
  */
 export async function registrarLimite<E>(
   db: Kysely<E> | Transaction<E>,
   entrada: DatosDeLimite,
   contexto: ContextoDeEscritura,
-  { volverACargar = false }: { volverACargar?: boolean } = {},
+  { volverACargar = false, reemplaza }: { volverACargar?: boolean; reemplaza?: string } = {},
 ): Promise<LimiteDeLaConcesion> {
   const limite = validarLimite(entrada);
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
     const ramal = await trx.selectFrom("red.ramales").select("linea").where("id", "=", limite.ramal).executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", limite.ramal);
 
-    const dadoDeBaja = await dadoDeBajaEnEsePunto(trx, limite.ramal, limite.km);
+    const ultimoDadoDeBaja = await dadoDeBajaEnEsePunto(trx, limite.ramal, limite.km);
+    const dadoDeBaja = ultimoDadoDeBaja === reemplaza ? undefined : ultimoDadoDeBaja;
     if (dadoDeBaja && !volverACargar) throw limiteDadoDeBaja(dadoDeBaja, limite);
 
     // REQ-RED-007: ningún tramo concesionado cruza un límite (también lo controla la base, con candado por ramal).

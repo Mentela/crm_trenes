@@ -163,7 +163,7 @@ export const bajaDeLimite = objeto(["ramal", "km", "vigenteDesde"], {
     type: "boolean",
     description:
       "Que entren a la concesión los tramos que ese límite dejaba afuera, menos los que se superponen, que quedan " +
-      "anotados sin entrar. No se deshace desde la aplicación",
+      "anotados sin entrar. No se deshace desde la aplicación. Sin esto, el 409 los lista; mandado de entrada, no hay aviso",
   },
   motivo,
 });

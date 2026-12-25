@@ -19,7 +19,7 @@ import {
   filasQueEntran,
   limiteYaDadoDeBaja,
 } from "../dominio/bajaDeLimite.ts";
-import { enMetros, normalizarKm } from "../dominio/km.ts";
+import { normalizarKm } from "../dominio/km.ts";
 import type { DatosDeLimite } from "../dominio/limites.ts";
 import { formatearKm, type LimiteParaLaCarga } from "../dominio/listadoDeRamales.ts";
 import { type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
@@ -150,10 +150,9 @@ export const darDeBajaLimite = (
       let enSuLugar: DatosLimiteDadoDeBaja["enSuLugar"] = null;
       if (entrada.enSuLugar) {
         const { volverACargar, ...correcto } = entrada.enSuLugar;
-        // En el mismo km, el dado de baja es el de este pedido; en otro, alguien decidió antes que ahí no había límite.
-        const enElMismoKm = enMetros(Number(correcto.km)) === enMetros(km);
         enSuLugar = await registrarLimite(trx, { ...correcto, ramal }, contexto, {
-          volverACargar: enElMismoKm || volverACargar === true,
+          volverACargar: volverACargar === true,
+          reemplaza: limite.limiteId,
         });
       }
       const tramos = await tramosDelRamal(trx, ramal);
