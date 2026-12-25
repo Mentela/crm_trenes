@@ -182,8 +182,9 @@ describe("parte diario: el contenido", () => {
     expect(reloj.textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
     expect(reloj.textContent).toContain("restan");
     const remision = screen.getByRole("region", { name: "Remisión a la CNRT" });
-    expect(within(remision).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
-    expect(remision.textContent).toContain("No hay ningún parte emitido de Belgrano");
+    expect(within(remision).queryByText(/^Estado:/)).toBeNull();
+    expect(remision.textContent).toContain("No se ve ningún parte emitido de Belgrano");
+    expect(remision.textContent).toContain("puede haber uno enviado que acá no aparece");
     expect(encabezado()).toContain("Completo");
     expect(partes(r.pedidos).map((p) => consultaDe(p).dia)).toEqual(["2027-09-10", "2027-09-09"]);
   });

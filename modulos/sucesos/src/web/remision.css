@@ -61,21 +61,27 @@
 }
 
 /* Lo que hay que leer antes de mandar: con el tono de «falta algo», que se lee también en su título. */
-.sucesos-remision__leer {
+.sucesos-remision__leer,
+.sucesos-remision__reservados {
   display: grid;
   gap: var(--esp-2);
+}
+
+.sucesos-remision__leer {
   padding: var(--esp-3) var(--esp-4);
   border-radius: var(--r);
   background: var(--trigo-suave);
   color: var(--trigo-tinta);
 }
 
-.sucesos-remision__leer ul {
+.sucesos-remision__leer ul,
+.sucesos-remision__reservados ul {
   margin: 0;
   padding-left: var(--esp-4-5);
 }
 
-.sucesos-remision__leer li {
+.sucesos-remision__leer li,
+.sucesos-remision__reservados li {
   overflow-wrap: anywhere;
 }
 
@@ -99,14 +105,15 @@
   flex: none;
 }
 
-.sucesos-remision__hecho {
+.sucesos-remision__hecho:not(:empty) {
   padding: var(--esp-3) var(--esp-4);
   border-radius: var(--r);
   background: var(--regla-suave);
   color: var(--regla-tinta);
 }
 
-/* Lo que quedó hecho: la región existe siempre, así el lector de pantalla la oye; vacía no ocupa lugar. */
+/* Lo que quedó hecho: la región existe siempre, así el lector de pantalla la oye. Vacía sale de la grilla para no sumar
+   su separación; con `display: none` no existiría para el lector (WCAG 4.1.3). */
 .sucesos-remision__hecho:empty {
-  display: none;
+  position: absolute;
 }

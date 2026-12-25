@@ -156,6 +156,36 @@ describe("un rechazo de la API", () => {
     expect(fallaDe(503, {}, [])).toMatchObject({ titulo: "No sabemos si se guardó", recargar: true });
     expect(fallaDe(0, {}, []).recargar).toBe(true);
   });
+
+  it("REQ-SUC-014: un 5xx de la API dice su motivo, sin el detalle, que puede nombrar la clave de un archivo", () => {
+    const falla = fallaDe(
+      500,
+      {
+        codigo: "huella-no-coincide",
+        title: "El archivo no coincide con su huella",
+        detail: "El contenido de sucesos/acuse-1 no coincide",
+      },
+      [],
+    );
+    expect(falla).toMatchObject({ titulo: "No se guardó", recargar: true });
+    expect(falla.mensaje).toContain("El archivo no coincide con su huella.");
+    expect(falla.mensaje).toContain("Lo que cargaste sigue en el formulario.");
+    expect(falla.mensaje).not.toContain("acuse-1");
+  });
+
+  it.each([
+    [
+      "el 500 genérico de la API",
+      500,
+      { codigo: "error-interno", title: "Error interno", detail: "Ocurrió un error inesperado. Ya quedó registrado." },
+    ],
+    ["un 504 que no es de la API", 504, { title: "Gateway Timeout" }],
+  ])("REQ-SUC-014: con %s no se sabe si se guardó, y su texto no se muestra", (_, estado, problema) => {
+    const falla = fallaDe(estado, problema, []);
+    expect(falla).toMatchObject({ titulo: "No sabemos si se guardó", recargar: true });
+    // «Ya quedó registrado» habla del error: acá se leería como que se registró el envío.
+    expect(falla.mensaje).not.toMatch(/quedó registrado|Error interno|Gateway/);
+  });
 });
 
 describe("lo que se revisa antes de mandar", () => {

@@ -69,8 +69,12 @@ test("REQ-SUC-018: el concesionario emite el parte, baja el PDF y registra el en
   const api = await ingresarComo(page, "concesionario");
   await irAlParteDeAyer(page);
   const panel = remision(page);
-  await expect(panel).toContainText("Estado: Pendiente");
-  await expect(panel).toContainText("No hay ningún parte emitido de Belgrano");
+  // Sin documentos no se afirma el estado: con menos alcance puede haber uno enviado que no aparece.
+  await expect(panel).toContainText("Vence el 30/11/2026 23:59");
+  await expect(panel).toContainText("No se ve ningún parte emitido de Belgrano");
+  await expect(panel).not.toContainText("Estado:");
+  // La región de lo que quedó hecho ya existe, vacía, para el lector de pantalla (WCAG 4.1.3).
+  await expect(panel.getByRole("status")).toHaveText("");
   await accesible(page);
 
   // Emitir: el corte arranca en la hora de ahora, en hora argentina.

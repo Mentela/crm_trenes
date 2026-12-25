@@ -2,7 +2,7 @@
 // La presentación del parte y del registro a la CNRT (T1-451), montada en sus dos páginas. La API no corre acá: cada
 // test dice qué responde, con las formas de `src/http/esquemasDeDocumentosALaCnrt.ts`.
 import { SIN_RESTRICCION, type UsuarioWeb } from "@crm/ui";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ParteDiario from "./ParteDiario.tsx";
@@ -54,6 +54,13 @@ const SEMESTRES = {
 const JEFE: UsuarioWeb = { id: "u-jefe", nombre: "Jefe de UP", empresa: "concesionaria", roles: ["concesionario"] };
 const CNRT: UsuarioWeb = { id: "u-cnrt", nombre: "CNRT", empresa: "cnrt", roles: ["cnrt"] };
 
+/** El 503 de `almacenDeEvidencias` cuando la API no tiene almacén (`aplicacion/evidencias.ts`). */
+const ALMACEN_CAIDO = {
+  codigo: "almacen-no-configurado",
+  title: "El almacén de evidencias no está disponible",
+  detail: "La API no tiene configurado el almacén de archivos con bloqueo de objetos",
+};
+
 /** Lo que hay en la API: el test lo cambia como lo cambiaría otra persona. */
 type Estado = { documentos: DocumentoALaCnrt[] };
 
@@ -89,6 +96,7 @@ const abrirElRegistro = (r: Responder, quien?: UsuarioWeb) =>
   montar((cliente) => <RegistroSemestral params={{}} ahora={AHORA} cliente={cliente} />, r, TODO, quien);
 
 const panel = () => screen.getByRole("region", { name: "Remisión a la CNRT" });
+const vencimiento = () => within(panel()).getByRole("group", { name: "Parte diario a la CNRT" });
 const boton = (nombre: string) => within(panel()).findByRole("button", { name: nombre });
 const cuerpoDe = (p: Pedido | undefined) => p?.cuerpo as Record<string, unknown>;
 const documentosPedidos = (pedidos: Pedido[]) => pedidos.filter((p) => p.ruta.startsWith(`${DOCUMENTOS}?`)).length;
@@ -115,6 +123,8 @@ describe("remisión a la CNRT: estados", () => {
     );
     const alerta = await within(panel()).findByRole("alert");
     expect(alerta.textContent).toContain("No pudimos traer los documentos");
+    expect(vencimiento().textContent).toContain("Vence el 10/09/2027 23:59");
+    expect(within(panel()).queryByText(/^Estado:/)).toBeNull();
     await usuario.click(within(alerta).getByRole("button", { name: "Reintentar" }));
     expect(await within(panel()).findByRole("article")).toBeTruthy();
   });
@@ -127,6 +137,8 @@ describe("remisión a la CNRT: estados", () => {
     expect(alerta.textContent).toContain("Tu rol no permite ver los documentos para la CNRT.");
     expect(within(alerta).queryByRole("button")).toBeNull();
     expect(screen.getByRole("region", { name: "Del día" })).toBeTruthy();
+    expect(vencimiento().textContent).toContain("Vence el 10/09/2027 23:59");
+    expect(panel().textContent).toContain("no se sabe si ya se envió");
   });
 
   it("REQ-SUC-018: con los ramales limitados dice que no se ve la línea entera y no pide documentos", async () => {
@@ -134,6 +146,10 @@ describe("remisión a la CNRT: estados", () => {
     expect(panel().textContent).toContain("lleva la línea entera");
     expect(within(panel()).queryByRole("button")).toBeNull();
     expect(documentosPedidos(m.pedidos)).toBe(0);
+    expect(vencimiento().textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
+    expect(vencimiento().textContent).toContain("Vence el 10/09/2027 23:59");
+    expect(panel().textContent).toContain("no se ve si ya se emitió o se envió");
+    expect(within(panel()).queryByText(/^Estado:/)).toBeNull();
   });
 
   it.each([
@@ -162,15 +178,65 @@ describe("remisión a la CNRT: estados", () => {
     expect(reloj.textContent).not.toMatch(/cumplid|vencido/);
   });
 
-  it("REQ-SUC-018: sin documentos y con el plazo pasado, está vencida; avisa que otro puede ver más", async () => {
-    montar(
-      (cliente) => <ParteDiario params={{}} ahora={new Date("2027-09-11T12:00:00Z")} cliente={cliente} />,
-      api({ documentos: [] }),
-    );
-    fireEvent.change(await screen.findByLabelText("Día"), { target: { value: "2027-09-09" } });
-    expect((await screen.findByText(/^Estado:/)).textContent).toBe("Estado: Vencida");
-    expect(panel().textContent).toContain("No hay ningún parte emitido de Belgrano");
-    expect(panel().textContent).toContain("puede haber uno enviado que acá no aparece");
+  it.each([
+    ["en plazo", "2027-09-10T12:00:00Z", "Vence el 10/09/2027 23:59"],
+    ["con el plazo pasado", "2027-09-11T12:00:00Z", "Venció el 10/09/2027 23:59"],
+  ])(
+    "REQ-SUC-018: %s, a quien ve solo su empresa la lista le llega vacía: el vencimiento con su norma, sin afirmar el estado",
+    async (_, ahora, texto) => {
+      // Contrato 7.2.10.2: la API no le muestra ninguno (`veTodasLasEmpresas`), y puede haber uno enviado.
+      montar(
+        (cliente) => <ParteDiario params={{}} ahora={new Date(ahora)} cliente={cliente} />,
+        api({ documentos: [] }),
+        { lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+        { id: "u-via", nombre: "Jefe de vía", empresa: "concesionaria", roles: ["concesionario"] },
+      );
+      fireEvent.change(await screen.findByLabelText("Día"), { target: { value: "2027-09-09" } });
+      const reloj = await screen.findByRole("group", { name: "Parte diario a la CNRT" });
+      expect(reloj.textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
+      expect(reloj.textContent).toContain(texto);
+      expect(panel().textContent).toContain("No se ve ningún parte emitido de Belgrano");
+      expect(panel().textContent).toContain("puede haber uno enviado que acá no aparece");
+      expect(within(panel()).queryByText(/^Estado:/)).toBeNull();
+      expect(panel().textContent).not.toMatch(/pendiente|vencida|vencido/i);
+    },
+  );
+
+  it("REQ-SUC-018: con la página abierta al pasar el vencimiento, la remisión pendiente pasa a vencida", async () => {
+    vi.useFakeTimers({ now: new Date("2027-09-11T02:59:00Z"), shouldAdvanceTime: true });
+    try {
+      montar((cliente) => <ParteDiario params={{}} cliente={cliente} />, api({ documentos: [documentoDeEjemplo()] }));
+      fireEvent.click(await screen.findByRole("button", { name: "Día anterior" }));
+      const estado = await screen.findByText(/^Estado:/);
+      expect(estado.textContent).toBe("Estado: Pendiente");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+      expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Vencida");
+      expect(vencimiento().textContent).toContain("vencido hace");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("REQ-SUC-018: con el reloj del navegador adelantado, no da por vencida la que el servidor tiene pendiente", async () => {
+    vi.useFakeTimers({ now: new Date("2027-09-11T05:00:00Z"), toFake: ["Date"] });
+    try {
+      const conHora = (r: Response) => {
+        r.headers.set("date", "Sat, 11 Sep 2027 01:00:00 GMT");
+        return r;
+      };
+      const red = api({ documentos: [documentoDeEjemplo()] });
+      montar(
+        (cliente) => <ParteDiario params={{}} cliente={cliente} />,
+        async (p) => conHora(await red(p)),
+      );
+      fireEvent.change(await screen.findByLabelText("Día"), { target: { value: "2027-09-09" } });
+      expect((await screen.findByText(/^Estado:/)).textContent).toBe("Estado: Pendiente");
+      expect(vencimiento().textContent).toContain("restan");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -186,6 +252,24 @@ describe("remisión a la CNRT: quién ve qué acción", () => {
         .map((b) => b.textContent),
     ).toEqual(["Bajar el PDF"]);
     expect(within(panel()).queryByText("Destinatario")).toBeNull();
+  });
+
+  it("REQ-SUC-014: del registro, la CNRT ve qué salió «[reservado]», sin la advertencia para quien lo manda", async () => {
+    const registro = documentoDeEjemplo({
+      tipo: "registro_semestral",
+      periodo: "1",
+      textosReservados: [{ numero: "BEL-2027-0003", campo: "causas" }],
+    });
+    abrirElRegistro(api({ documentos: [registro] }), CNRT);
+    const lista = await screen.findByRole("list", { name: "Causas y medidas que salieron «[reservado]»" });
+    expect(lista.textContent).toBe("BEL-2027-0003: causas presuntas");
+    expect(panel().textContent).not.toMatch(/Antes de mandarlo|no reconoce todos los casos/);
+    cleanup();
+    abrirElRegistro(api({ documentos: [registro] }), JEFE);
+    await screen.findByRole("list", { name: "Causas y medidas que salieron «[reservado]»" });
+    expect(panel().textContent).toContain(
+      "Antes de mandarlo, leé en el PDF todas las causas y las medidas. El filtro de datos personales no reconoce todos los casos",
+    );
   });
 
   it("REQ-SUC-014: el concesionario ve emitir, bajar, registrar el envío y anular", async () => {
@@ -370,12 +454,12 @@ describe("remisión a la CNRT: emitir y bajar", () => {
     it("REQ-SUC-018: si no se puede bajar, lo dice al lado", async () => {
       const usuario = userEvent.setup();
       await abrirElParte((p) =>
-        p.ruta.endsWith("/pdf")
-          ? json({ title: "El almacén de archivos no está configurado" }, 503)
-          : api({ documentos: [documentoDeEjemplo()] })(p),
+        p.ruta.endsWith("/pdf") ? json(ALMACEN_CAIDO, 503) : api({ documentos: [documentoDeEjemplo()] })(p),
       );
       await usuario.click(await boton("Bajar el PDF"));
-      expect((await within(panel()).findByRole("alert")).textContent).toContain("No pudimos bajarlo.");
+      expect((await within(panel()).findByRole("alert")).textContent).toContain(
+        "No pudimos bajarlo. El almacén de evidencias no está disponible.",
+      );
       expect(bajados).toEqual([]);
     });
   });
@@ -503,6 +587,43 @@ describe("remisión a la CNRT: registrar el envío", () => {
     expect((screen.getByRole("textbox", { name: "Destinatario" }) as HTMLInputElement).value).toBe(
       "registro@cnrt.example",
     );
+  });
+
+  it("REQ-SUC-018: si se guardó pero no se puede releer, lo dice, y deja actualizar lo que se ve", async () => {
+    const usuario = userEvent.setup();
+    const documento = documentoDeEjemplo();
+    const remision = { ...documento.remision, estado: "cumplida", cumplidaEn: "2027-09-10T11:30:00.000Z" } as const;
+    const estado: Estado = { documentos: [documento] };
+    let cortada = false;
+    const red = api(estado, () => {
+      estado.documentos = [{ ...documento, remision, envios: [envioDeEjemplo()] }];
+      cortada = true;
+      return json({ ...envioDeEjemplo(), remision }, 201);
+    });
+    const m = await abrirElParte((p) =>
+      cortada && p.metodo === "GET" && p.ruta.startsWith(DOCUMENTOS) ? json({ title: "Error" }, 503) : red(p),
+    );
+    await usuario.click(await boton("Registrar el envío"));
+    await completar(usuario);
+    await usuario.click(await boton("Registrar el envío"));
+    const region = await within(panel()).findByText(/Registramos el envío del 10\/09\/2027 08:30/);
+    await waitFor(() => expect(region.textContent).toContain("no pudimos actualizar lo que se ve"));
+    expect(document.activeElement).toBe(region);
+    expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
+
+    // Sigue cortada: lo dice, con el foco en el botón. Al volver, se actualiza y el foco pasa a lo que quedó hecho.
+    const actualizar = await boton("Actualizar lo que se ve");
+    await usuario.click(actualizar);
+    expect((await within(panel()).findByRole("alert")).textContent).toContain("Todavía no pudimos");
+    expect(document.activeElement).toBe(actualizar);
+    cortada = false;
+    await usuario.click(actualizar);
+    await waitFor(() => expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Cumplida"));
+    expect(within(panel()).queryByRole("button", { name: "Actualizar lo que se ve" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(region));
+    expect(region.textContent).toContain("Registramos el envío");
+    expect(region.textContent).not.toContain("no pudimos actualizar");
+    expect(m.escrituras()).toHaveLength(1);
   });
 
   it("REQ-SUC-018: cancelar cierra el formulario y devuelve el foco al botón", async () => {

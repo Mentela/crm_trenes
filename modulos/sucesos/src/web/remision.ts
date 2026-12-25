@@ -80,6 +80,15 @@ export type DocumentoALaCnrt = {
 /** Un período de una línea: lo que se remite de una vez. */
 export type PeriodoARemitir = { tipo: TipoDeDocumento; linea: string; periodo: string };
 
+/**
+ * La remisión como está ahora: la API dijo `pendiente` al leerla y el plazo pudo vencer con la página abierta. El plazo
+ * se cumple hasta el instante de `vence` inclusive (`dominio/remisionALaCnrt.ts`).
+ */
+export const alDia = (remision: RemisionDelPeriodo, ahora: Date): RemisionDelPeriodo =>
+  remision.estado === "pendiente" && ahora.getTime() > Date.parse(remision.vence)
+    ? { ...remision, estado: "vencida" }
+    : remision;
+
 /** Los documentos de un período con sus envíos, y cuánto adelanta el reloj del servidor al del navegador. */
 export type DocumentosDelPeriodo = { documentos: DocumentoALaCnrt[]; desfaseDelServidor: number };
 
@@ -133,8 +142,25 @@ const frase = (texto: string) => (/[.!?]$/.test(texto) ? texto : `${texto}.`);
 /** El campo del formulario de un error de la API: `corte`, `/corte` o `/archivo/contenido`. */
 const campoDe = (campo: string) => campo.replace(/^\//, "").split(/[./]/)[0] ?? "";
 
+/**
+ * El motivo de un 5xx que la API explica (el 503 sin almacén de archivos). El detalle no se muestra: puede nombrar la
+ * clave de un archivo. El 500 genérico tampoco: su «Ya quedó registrado» habla del error y se leería como el envío.
+ */
+const motivoDelServidor = ({ codigo, title }: Problema) =>
+  codigo !== undefined && codigo !== "error-interno" ? title : undefined;
+
 /** Lo que se dice de un rechazo: el motivo de la API, nunca un «no se pudo» a secas. */
 export function fallaDe(estado: number, problema: Problema, campos: readonly string[]): Falla {
+  const delServidor = estado >= 500 ? motivoDelServidor(problema) : undefined;
+  if (delServidor) {
+    return {
+      estado,
+      titulo: "No se guardó",
+      mensaje: `${frase(delServidor)} Lo que cargaste sigue en el formulario.`,
+      faltas: {},
+      recargar: true,
+    };
+  }
   if (estado === 0 || estado >= 500) {
     return {
       estado,
@@ -318,9 +344,11 @@ export async function leerArchivo({ ruta, tipo }: Descarga, cliente: Pedir): Pro
   } catch {
     throw new ErrorDeApi(0, mensajeDeError(0));
   }
-  const { title, detail } = await problemaDe(respuesta);
-  const motivo = respuesta.status === 403 ? (detail ?? title) : undefined;
-  throw new ErrorDeApi(respuesta.status, motivo ?? mensajeDeError(respuesta.status, detail ?? title));
+  const problema = await problemaDe(respuesta);
+  const { status } = respuesta;
+  const detalle = problema.detail ?? problema.title;
+  const motivo = status >= 500 ? motivoDelServidor(problema) : status === 403 ? detalle : undefined;
+  throw new ErrorDeApi(status, motivo ? frase(motivo) : mensajeDeError(status, detalle));
 }
 
 // --- Quién puede ----------------------------------------------------------------------------------------------------

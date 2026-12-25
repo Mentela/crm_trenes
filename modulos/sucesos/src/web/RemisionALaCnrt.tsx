@@ -18,6 +18,7 @@ import {
 } from "./FormulariosDeRemision.tsx";
 import {
   acuseDe,
+  alDia,
   CANALES_DEL_ENVIO,
   causaDe,
   DECISIONES,
@@ -58,6 +59,10 @@ type Props = {
 
 const nombreDeLinea = (linea: string) => LINEAS.find((l) => l.id === linea)?.nombre ?? linea;
 
+/** Lo que se dice cuando se guardó un cambio y no se pudo volver a leer. */
+const SIN_ACTUALIZAR =
+  "Se guardó, pero no pudimos actualizar lo que se ve: abajo figura como estaba antes. No lo cargues de nuevo.";
+
 export function RemisionALaCnrt({ linea: deLaBarra, ...resto }: Props) {
   const posibles = lineasEnteras(useAlcancePermitido());
   const [elegida, setElegida] = useState<string | null>(null);
@@ -65,9 +70,12 @@ export function RemisionALaCnrt({ linea: deLaBarra, ...resto }: Props) {
   if (!linea) {
     // Técnico 8.4.1; contrato 7.2.10.2: a quien ve parte de la línea, la API no le muestra ninguno.
     return (
-      <p className="sucesos-detalle__nota">
-        El documento que se manda a la CNRT lleva la línea entera: con tu alcance no se ve si ya se emitió o se envió.
-      </p>
+      <div className="sucesos-remision">
+        <Vencimiento {...resto} />
+        <p className="sucesos-detalle__nota">
+          El documento que se manda a la CNRT lleva la línea entera: con tu alcance no se ve si ya se emitió o se envió.
+        </p>
+      </div>
     );
   }
   return (
@@ -100,7 +108,6 @@ function Presentacion({
   const usuario = useUsuario();
   const consultas = useQueryClient();
   const vivo = useAhora(30_000, ahora === undefined);
-  const instante = ahora ?? vivo;
   const clave = ["sucesos", "documentos-a-la-cnrt", tipo, linea, periodo] as const;
   const consulta = useQuery({
     queryKey: clave,
@@ -123,28 +130,52 @@ function Presentacion({
   };
   const que = nombreDelDocumento(tipo);
   const donde = nombreDeLinea(linea);
+  const plazo = { nombre, norma, inicio, vence };
+  const sinActualizar = hecho.vez > 0 && consulta.isError;
 
+  if (consulta.isError && consulta.data === undefined) {
+    return (
+      <>
+        <Vencimiento {...plazo} ahora={ahora} />
+        <p className="sucesos-detalle__nota">Sin los documentos, no se sabe si ya se envió.</p>
+        <Seccion consulta={consulta} carga="" error="No pudimos traer los documentos">
+          {() => null}
+        </Seccion>
+      </>
+    );
+  }
   return (
     <Seccion consulta={consulta} carga={`Cargando los documentos del ${que}…`} error="No pudimos traer los documentos">
       {({ documentos, desfaseDelServidor }) => {
         const reloj = () => ahora ?? new Date(Date.now() + desfaseDelServidor);
+        // La hora del servidor, que es la que decide si venció: el reloj del navegador puede estar corrido.
+        const instante = ahora ?? new Date(vivo.getTime() + desfaseDelServidor);
         const delPeriodo = documentos.flatMap((d) => d.envios);
-        // Sin documentos no hay envíos: la API no tiene de qué decir el estado, y es el del reloj.
-        const remision: RemisionDelPeriodo = documentos[0]?.remision ?? {
-          vence: vence.toISOString(),
-          estado: instante.getTime() > vence.getTime() ? "vencida" : "pendiente",
-          cumplidaEn: null,
-          aValidarEn: null,
-        };
+        const remision = documentos[0]?.remision;
         return (
           <>
-            <EstadoDelPeriodo nombre={nombre} norma={norma} inicio={inicio} remision={remision} ahora={instante} />
+            {remision ? (
+              <EstadoDelPeriodo
+                nombre={nombre}
+                norma={norma}
+                inicio={inicio}
+                remision={alDia(remision, instante)}
+                ahora={instante}
+              />
+            ) : (
+              <Vencimiento {...plazo} ahora={instante} />
+            )}
             <div ref={region} className="sucesos-remision__hecho" role="status" tabIndex={-1}>
-              {hecho.mensaje}
+              {sinActualizar ? `${hecho.mensaje} ${SIN_ACTUALIZAR}` : hecho.mensaje}
             </div>
+            {sinActualizar && (
+              <BotonDeActualizar recargar={contexto.recargar} alActualizar={() => region.current?.focus()} />
+            )}
             {documentos.length === 0 ? (
+              // Contrato 7.2.10.2: a quien no ve todas las empresas la API le devuelve la lista vacía, y la web no sabe
+              // quién es (`UsuarioWeb` no trae las empresas): no se afirma que no haya ninguno ni cómo está la remisión.
               <p className="sucesos-detalle__nota">
-                No hay ningún {que} emitido de {donde}. Los ve quien tiene todas las empresas y la línea entera en su
+                No se ve ningún {que} emitido de {donde}. Los ve quien tiene todas las empresas y la línea entera en su
                 alcance: con menos, puede haber uno enviado que acá no aparece.
               </p>
             ) : (
@@ -180,6 +211,71 @@ function Presentacion({
         );
       }}
     </Seccion>
+  );
+}
+
+/**
+ * El plazo cuando no se sabe si ya se envió: mientras corre, su reloj; pasado, la fecha a secas, porque «vencido hace…»
+ * daría por no cumplida una remisión que puede estarlo.
+ */
+function Vencimiento({
+  nombre,
+  norma,
+  inicio,
+  vence,
+  ahora,
+}: Pick<Props, "nombre" | "norma" | "inicio" | "vence" | "ahora">) {
+  const vivo = useAhora(30_000, ahora === undefined);
+  const instante = ahora ?? vivo;
+  const fecha = fechaHora(vence.toISOString());
+  if (instante.getTime() <= vence.getTime()) {
+    return (
+      <RelojDePlazo
+        nombre={nombre}
+        norma={norma}
+        inicio={inicio}
+        vence={vence}
+        ahora={instante}
+        pie={`Vence el ${fecha}`}
+      />
+    );
+  }
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: no es un formulario; role="group" nombra el renglón, como el reloj.
+    <div role="group" aria-label={nombre}>
+      <p className="sucesos-relojes__a-validar-cabeza">
+        <span className="sucesos-relojes__a-validar-nombre">{nombre}</span>
+        <span className="sucesos-relojes__norma">{norma}</span>
+      </p>
+      <p className="sucesos-relojes__a-validar-pie">Venció el {fecha}.</p>
+    </div>
+  );
+}
+
+/** Vuelve a leer después de un cambio que se guardó. Si no puede, lo dice al lado y el foco sigue en el botón. */
+function BotonDeActualizar({ recargar, alActualizar }: { recargar: Contexto["recargar"]; alActualizar: () => void }) {
+  const [leyendo, setLeyendo] = useState(false);
+  const [fallo, setFallo] = useState(false);
+  async function actualizar() {
+    setLeyendo(true);
+    setFallo(false);
+    const listo = await recargar();
+    setLeyendo(false);
+    setFallo(!listo);
+    // El botón se va con el aviso: el foco pasa a lo que quedó hecho (WCAG 2.4.3).
+    if (listo) alActualizar();
+  }
+  return (
+    <div className="sucesos-remision__acciones">
+      <BotonOcupable ocupado={leyendo} alPulsar={() => void actualizar()}>
+        Actualizar lo que se ve
+      </BotonOcupable>
+      {fallo && (
+        <p className="campo__error" role="alert">
+          Todavía no pudimos. Probá de nuevo en un momento.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -251,7 +347,9 @@ function Documento({
           {documento.huella}
         </Fila>
       </dl>
-      {documento.tipo === "registro_semestral" && documento.sucesos > 0 && <ParaLeer documento={documento} />}
+      {documento.tipo === "registro_semestral" && documento.sucesos > 0 && (
+        <ParaLeer documento={documento} puede={puede} />
+      )}
       <BotonDeDescarga descarga={pdfDe(documento)} cliente={contexto.cliente}>
         Bajar el PDF
       </BotonDeDescarga>
@@ -279,15 +377,20 @@ function Documento({
   );
 }
 
-/** Lo que hay que leer del registro antes de mandarlo (Ley 25.326): el filtro no reconoce a todas las personas. */
-function ParaLeer({ documento }: { documento: DocumentoALaCnrt }) {
+/**
+ * Lo que hay que leer del registro antes de mandarlo (Ley 25.326): el filtro no reconoce a todas las personas. La
+ * advertencia es para quien lo presenta; a los demás, como la CNRT, solo qué salió «[reservado]».
+ */
+function ParaLeer({ documento, puede }: { documento: DocumentoALaCnrt; puede: boolean }) {
   const renglones = renglonesReservados(documento.textosReservados);
   return (
-    <div className="sucesos-remision__leer">
-      <p>
-        <b>Antes de mandarlo, leé en el PDF todas las causas y las medidas.</b> El filtro de datos personales no
-        reconoce todos los casos: errores de tipeo, apodos o personas que no están cargadas en el suceso.
-      </p>
+    <div className={puede ? "sucesos-remision__leer" : "sucesos-remision__reservados"}>
+      {puede && (
+        <p>
+          <b>Antes de mandarlo, leé en el PDF todas las causas y las medidas.</b> El filtro de datos personales no
+          reconoce todos los casos: errores de tipeo, apodos o personas que no están cargadas en el suceso.
+        </p>
+      )}
       {renglones.length === 0 ? (
         <p>Ninguna causa ni medida salió «[reservado]».</p>
       ) : (
