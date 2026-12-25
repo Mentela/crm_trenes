@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CARGOS, type Cargo, CLAIM_CARGOS, ocupaCargo } from "./cargos.ts";
-import { puede, ROLES } from "./permisos.ts";
+import { puede, ROLES, SIN_RESTRICCION } from "./permisos.ts";
 import { USUARIOS_CON_CARGO, USUARIOS_CON_DATOS_RESERVADOS, USUARIOS_DE_EJEMPLO } from "./pruebas.ts";
 import { CLAIMS_DE_ALCANCE, rolesReservadosValidos, usuarioDesdeClaims } from "./verificador.ts";
 
@@ -153,6 +153,24 @@ describe("realm de desarrollo crm", () => {
     for (const linea of ["san-martin", "urquiza"]) {
       expect(quienesFirman("jefe_via_y_obras", linea), linea).toEqual(["jefe-via-san-martin-urquiza"]);
       expect(quienesFirman("jefe_up", linea), linea).toEqual(["jefe-up-san-martin-urquiza"]);
+    }
+  });
+
+  // Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea: valida un envío quien ocupa el cargo
+  // de Jefe de UP y las ve a todas. Técnico 8.4.1; contrato 7.6.5.1 y 24.1.3.1; SO-PE-001, formulario /01.
+  it("REQ-PLA-006: los dos Jefes de UP ven todas las empresas de sus líneas, y ningún otro usuario con cargo", () => {
+    const deCargo = usuarios.filter(({ usuario }) => usuario.cargos?.length);
+    const conTodas = deCargo.filter(({ usuario }) => usuario.alcance.empresas === SIN_RESTRICCION);
+    expect(Object.fromEntries(conTodas.map((u) => [u.username, u.usuario.alcance]))).toEqual({
+      "jefe-up-belgrano": { empresas: SIN_RESTRICCION, lineas: ["belgrano"], ramales: SIN_RESTRICCION },
+      "jefe-up-san-martin-urquiza": {
+        empresas: SIN_RESTRICCION,
+        lineas: ["san-martin", "urquiza"],
+        ramales: SIN_RESTRICCION,
+      },
+    });
+    for (const { username, usuario } of deCargo.filter((u) => !conTodas.includes(u))) {
+      expect(usuario.alcance.empresas, username).toEqual([usuario.empresa]);
     }
   });
 
