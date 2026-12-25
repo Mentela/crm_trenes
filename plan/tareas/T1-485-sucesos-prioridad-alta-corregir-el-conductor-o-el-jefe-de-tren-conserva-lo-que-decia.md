@@ -79,6 +79,7 @@ Ninguno. Los de `personasDelAviso.test.ts` siguen iguales y en verde.
 
 - Lo corregido antes de esta tarea no se guardó y no se recupera. Hoy son datos de prueba.
 - El alta no deja un registro de auditoría de la persona, igual que antes.
+- Quien lee la auditoría ve si una corrección pisó un valor (figura o no `textosGuardados`), pero no cuál. Lo aceptó la sesión de revisión en la PR #503.
 - `pnpm verificar` entero, con cobertura, queda para el CI: el equipo es compartido. Sin pantallas tocadas, no se corrió Playwright.
 
 ### A la vista, sin tocar
