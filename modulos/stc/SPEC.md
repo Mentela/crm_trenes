@@ -12,14 +12,13 @@ Todo lo del STC lo aprueba una persona (`requiere_humano`): las PR del módulo l
 | `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`sistemas.ts`, `renovaciones.ts`, `avisos.ts`, `avisosDeLinea.ts`); la lectura de los avisos (`lecturaDeAvisos.ts`), la del historial de instrumentos (`lecturaDeRenovaciones.ts`) y la del arranque (`arranque.ts`) |
 | `src/http/` | `crearPluginDeStc(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-84), con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
-| `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (T1-85) |
+| `src/worker.ts` | `suscriptores` y `crearTareasDeStc`: `apps/worker` registra los suscriptores y las tareas que arma esa función (T1-85, T1-389) |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos, tipos públicos y la regla pura del arranque |
 
 ## Montaje
 
 - `crearPluginDeStc({ db, concesion })` (`@crm/stc/http`): `db` es el Kysely de la base única; `concesion` es `{ finDeConcesion }` (`AAAA-MM-DD`), de la configuración de la app.
-- `suscriptores` y `crearTareasDeStc({ empresa, lineas, tomaDePosesion, reloj?, calendario? })` (`@crm/stc/worker`): la tarea `stc.avisos-de-licencia`, que corre todos los días a las 6:17 de Buenos Aires y emite todos los avisos. `tomaDePosesion` es la fecha civil argentina `AAAA-MM-DD`; admite también `firmaDelContrato`, que no usa, para pasar el mismo objeto que a tráfico. `calendario` son los días hábiles de los avisos diarios (por omisión, `calendarioAdministrativo()`); lleva la misma forma y el mismo valor que en `crearTareasDeTrafico`: pasales el mismo a los dos.
-- `tareas` (`@crm/stc/worker`): la misma tarea sin los datos de la concesión. Solo emite los avisos de 90 y 30 días. **Es la que corre hoy `apps/worker`**, hasta que T1-389 use `crearTareasDeStc`; se registra una de las dos, nunca las dos.
+- `suscriptores` y `crearTareasDeStc({ empresa, lineas, tomaDePosesion, reloj?, calendario? })` (`@crm/stc/worker`): la tarea `stc.avisos-de-licencia`, que corre todos los días a las 6:17 de Buenos Aires y emite todos los avisos. `apps/worker` registra lo que arma `crearTareasDeStc`, con los datos de la concesión de su configuración (T1-389). `tomaDePosesion` es la fecha civil argentina `AAAA-MM-DD`; admite también `firmaDelContrato`, que no usa, para pasar el mismo objeto que a tráfico. `calendario` son los días hábiles de los avisos diarios (por omisión, `calendarioAdministrativo()`); lleva la misma forma y el mismo valor que en `crearTareasDeTrafico`: pasales el mismo a los dos.
 - `evaluarConfiguracionDeArranque(db, { empresa, ahora, lineas? })` (`@crm/stc/arranque`): lo que `apps/api` usa en producción para saber qué líneas no pueden operar (T1-84; ADR 0019). Devuelve `{ permite, problemas[] }`, con la línea, el motivo (`sin-sistema`, `simulador`, `instrumento-vencido`, `instrumento-no-vigente`, `renovacion-en-otra-configuracion`) y un detalle para el mensaje.
 
 ## Sistema conectado de cada línea (REQ-STC-002)
