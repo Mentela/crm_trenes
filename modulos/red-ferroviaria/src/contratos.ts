@@ -700,7 +700,11 @@ export type SegmentoDeCapaDeLaRed = {
   };
 }[Capa];
 
-export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed;
+/**
+ * Con `corrimientos`, se cargó con vigencia desde antes de correr su tramo (T1-517): los km de arriba valen hasta
+ * `vigenteHasta`, y desde ahí van los de cada corrimiento.
+ */
+export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed & { corrimientos?: CorrimientoDeSegmento[] };
 
 export type EventoSegmentoDeCapaRegistrado = Evento<
   "red-ferroviaria.segmento-de-capa-registrado",

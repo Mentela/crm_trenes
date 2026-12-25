@@ -1,0 +1,382 @@
+// Correr un tramo y después partir, corregir, cargar o importar da lo mismo, todos los días y en todas las capas, que hacerlo
+// antes y después correrlo (T1-517; REQ-RED-003 y REQ-RED-008 a REQ-RED-011). Cada caso son dos ramales iguales, uno por
+// orden. Los km de cada orden los calcula el test por su cuenta, desde el punto de la vía, sin `src/dominio`.
+//
+// Los casos salen de una semilla fija: son siempre los mismos.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HOY, importacion } from "./entorno.test-utils.ts";
+import {
+  ACTO,
+  ANEXO_III,
+  type Capa,
+  CORRIGE,
+  crearEntornoDeNumeraciones,
+  DESDE,
+  type EntornoDeNumeraciones,
+  motivo,
+  PARTE,
+  RECIBIDA,
+  SEGMENTOS,
+  VALORES,
+} from "./entornoDeNumeraciones.test-utils.ts";
+
+const SEMILLA = 517;
+const CASOS_POR_OPERACION = 8;
+const CAMBIOS = ["2026-05-01", "2026-06-01"];
+const DIAS = [
+  DESDE,
+  "2026-02-01",
+  "2026-03-01",
+  "2026-04-30",
+  "2026-05-01",
+  "2026-05-20",
+  "2026-05-31",
+  "2026-06-01",
+  HOY,
+];
+const CAPAS = Object.keys(VALORES) as Capa[];
+const mal = { caso: "mal-cargado", motivo };
+
+/** Números al azar repetibles (mulberry32). */
+function crearAzar(semilla: number) {
+  let estado = semilla;
+  const siguiente = () => {
+    estado = (estado + 0x6d2b79f5) | 0;
+    let t = Math.imul(estado ^ (estado >>> 15), 1 | estado);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  /** Entero entre los dos, con los dos. */
+  const entre = (a: number, b: number) => a + Math.floor(siguiente() * (b - a + 1));
+  return {
+    entre,
+    si: () => siguiente() < 0.5,
+    uno: <T>(de: readonly T[]) => de[entre(0, de.length - 1)] as T,
+  };
+}
+type Azar = ReturnType<typeof crearAzar>;
+
+type Extremos = readonly [desde: number, hasta: number];
+/** Desde qué día rigen unas progresivas de un tramo. */
+type Rige = { desde: string; km: Extremos };
+/** Un punto de la vía: metros desde donde empieza el tramo en el listado. No cambia al correrlo. */
+type Punto = { tramo: number; m: number };
+type Mudanza = { tramo: number; km: Extremos; dia: string };
+
+/** Cuántos metros de vía tiene cada tramo. */
+const LARGO = 10_000;
+
+/** El km de un punto en unas progresivas: se cuenta desde el km donde empieza el tramo. */
+const kmDe = ([desde, hasta]: Extremos, m: number) => (desde * 1000 + (hasta > desde ? m : -m)) / 1000;
+
+type Caso = {
+  tramos: Extremos[];
+  mudanzas: Mudanza[];
+  /** El segmento que ya está cargado, en las cuatro capas. */
+  previo: { de: Punto; a: Punto; alReves: boolean; vigenteDesde: string } | null;
+  capa: Capa;
+};
+
+function armarCaso(azar: Azar, operacion: Operacion): Caso {
+  const cruza = operacion.cruza && azar.si();
+  const hueco = cruza ? 0 : azar.uno([0, 2]);
+  const tramos = [
+    [10, 20],
+    [20 + hueco, 30 + hueco],
+  ].map(([a, b]) => (azar.si() ? [b, a] : [a, b]) as Extremos);
+  const actuales = [...tramos];
+  const mudanzas = CAMBIOS.slice(0, azar.entre(1, 2)).map((dia): Mudanza => {
+    const tramo = azar.entre(0, 1);
+    const antes = actuales[tramo] as Extremos;
+    const otro = actuales[1 - tramo] as Extremos;
+    for (;;) {
+      // En el lugar (invertido), encimado con el de antes, o lejos.
+      const lo = azar.uno([Math.min(...antes), Math.min(...antes) + azar.entre(-6, 6), azar.entre(1, 60)]);
+      const km: Extremos = azar.si() ? [lo, lo + 10] : [lo + 10, lo];
+      const seEncima = lo < Math.max(...otro) && Math.min(...otro) < lo + 10;
+      if (lo < 1 || seEncima || (km[0] === antes[0] && km[1] === antes[1])) continue;
+      actuales[tramo] = km;
+      return { tramo, km, dia };
+    }
+  });
+  const tramo = azar.entre(0, 1);
+  const enElBorde = (t: number, lado: "bajo" | "alto") => {
+    const [desde, hasta] = tramos[t] as Extremos;
+    return (lado === "bajo") === desde < hasta ? 0 : LARGO;
+  };
+  const puntos: [Punto, Punto] = cruza
+    ? [
+        { tramo: 0, m: Math.abs(enElBorde(0, "alto") - azar.entre(3000, 8000)) },
+        { tramo: 1, m: Math.abs(enElBorde(1, "bajo") - azar.entre(3000, 8000)) },
+      ]
+    : [
+        { tramo, m: azar.uno([0, azar.entre(1, 3000)]) },
+        { tramo, m: azar.uno([LARGO, azar.entre(7000, 9999)]) },
+      ];
+  return {
+    tramos,
+    mudanzas,
+    previo: {
+      de: puntos[0],
+      a: puntos[1],
+      alReves: azar.si(),
+      vigenteDesde: operacion.empieza ? azar.uno(operacion.empieza) : DESDE,
+    },
+    capa: azar.uno(CAPAS),
+  };
+}
+
+let e: EntornoDeNumeraciones;
+/** Uno de los dos ramales del caso, con las progresivas que tuvo hasta ahora. */
+class Ramal {
+  readonly historia: Rige[][];
+  constructor(
+    readonly id: string,
+    readonly caso: Caso,
+  ) {
+    this.historia = caso.tramos.map((km) => [{ desde: DESDE, km }]);
+  }
+  /** El número que tiene ese punto ese día, con lo que se sabe hasta ahora. */
+  km({ tramo, m }: Punto, dia: string): number {
+    const rige = (this.historia[tramo] as Rige[]).findLast((r) => r.desde <= dia) as Rige;
+    return kmDe(rige.km, m);
+  }
+  /** Los km de un segmento, en el orden en que se cargan. */
+  extremos({ de, a, alReves }: { de: Punto; a: Punto; alReves: boolean }, dia: string) {
+    const [x, y] = [this.km(de, dia), this.km(a, dia)].sort((p, q) => p - q) as [number, number];
+    return (alReves ? [y, x] : [x, y]) as [number, number];
+  }
+  async correr() {
+    for (const { tramo, km, dia } of this.caso.mudanzas) {
+      const [desde, hasta] = this.caso.tramos[tramo] as Extremos;
+      await e.correr(this.id, `${desde} a ${hasta}`, km, dia);
+      this.historia[tramo]?.push({ desde: dia, km });
+    }
+  }
+  /** El segmento que tiene ese punto adentro, y no en el borde. */
+  en = (capa: string, p: Punto, dia: string) => e.en(this.id, capa, this.km(p, dia), dia);
+}
+
+type Operacion = {
+  nombre: string;
+  /** Si el segmento puede ser de los dos tramos. */
+  cruza?: boolean;
+  /** En qué días puede empezar el segmento que ya está. */
+  empieza?: string[];
+  /** Si el segmento no está cargado: lo carga la operación. */
+  sinPrevio?: boolean;
+  /** Elige lo que se va a hacer, igual para los dos ramales. */
+  elegir: (azar: Azar, caso: Caso) => (r: Ramal, i: number) => Promise<void>;
+};
+type Previo = NonNullable<Caso["previo"]>;
+const previoDe = (caso: Caso) => caso.previo as Previo;
+
+/** Un punto en el medio del segmento: en un solo tramo, entre los dos extremos; si cruza, cerca del borde. */
+const adentro = (azar: Azar, caso: Caso): Punto => {
+  const { de, a } = previoDe(caso);
+  if (de.tramo === a.tramo) return { tramo: de.tramo, m: azar.entre(3500, 6500) };
+  const elegido = azar.uno([de, a]);
+  // Hacia el borde donde se juntan los dos tramos.
+  const haciaElBorde = bordeDe(caso, elegido.tramo).m === 0 ? -1 : 1;
+  return { tramo: elegido.tramo, m: elegido.m + haciaElBorde * azar.entre(1, 900) };
+};
+
+/** Mueve el extremo `a` de un segmento de un solo tramo a otro punto; dice qué dato se corrige y con qué km. */
+async function moverExtremo(r: Ramal, caso: Caso, aDonde: Punto, dia: string, pedido: object) {
+  const { a } = previoDe(caso);
+  const s = await r.en(caso.capa, { tramo: a.tramo, m: 5000 }, dia);
+  const campo = s.kmDesde === r.km(a, dia) ? "kmDesde" : "kmHasta";
+  expect(s[campo], `${r.id}: el extremo que se corrige`).toBe(r.km(a, dia));
+  await e.escribir(CORRIGE, { versionId: s.versionId, ...pedido, ...ACTO, [campo]: r.km(aDonde, dia) });
+}
+
+/** Otro lugar para ese extremo: más corto o más largo, en el mismo tramo. */
+const otroExtremo = (azar: Azar, caso: Caso): Punto => {
+  const { a } = previoDe(caso);
+  for (;;) {
+    const m = azar.uno([LARGO, azar.entre(5500, 9999)]);
+    if (m !== a.m) return { tramo: a.tramo, m };
+  }
+};
+
+const OPERACIONES: Operacion[] = [
+  {
+    nombre: "partir y cargar la recibida de una parte",
+    cruza: true,
+    elegir: (azar, caso) => {
+      const corte = adentro(azar, caso);
+      const { de, a } = previoDe(caso);
+      const deUnTramo = de.tramo === a.tramo;
+      return async (r) => {
+        const s = await r.en("clase", { ...corte, m: corte.m + 0.5 }, HOY);
+        await e.escribir(PARTE, { versionId: s.versionId, km: r.km(corte, HOY), motivo });
+        // Si el segmento era de dos tramos, correr uno ya lo partió: la parte no es la misma en los dos órdenes.
+        if (!deUnTramo) return;
+        for (const [lado, recibida] of [
+          [-0.5, "I"],
+          [0.5, "II"],
+        ] as const) {
+          const parte = await r.en("clase", { ...corte, m: corte.m + lado }, HOY);
+          await e.escribir(RECIBIDA, { versionId: parte.versionId, recibida, fundamento: "Relevamiento conjunto" });
+        }
+      };
+    },
+  },
+  {
+    nombre: "corregir un extremo mal cargado",
+    empieza: [DESDE, "2026-02-01", "2026-06-10"],
+    elegir: (azar, caso) => {
+      const aDonde = otroExtremo(azar, caso);
+      return (r) => moverExtremo(r, caso, aDonde, HOY, mal);
+    },
+  },
+  {
+    nombre: "cambiar un extremo desde un día",
+    elegir: (azar, caso) => {
+      const aDonde = otroExtremo(azar, caso);
+      const vigenteDesde = azar.uno(["2026-03-01", "2026-05-20", "2026-06-10"]);
+      return (r) => moverExtremo(r, caso, aDonde, vigenteDesde, { caso: "cambio", vigenteDesde, motivo });
+    },
+  },
+  {
+    nombre: "corregir el inicio",
+    empieza: ["2026-02-01", "2026-05-20", "2026-06-10"],
+    elegir: (azar, caso) => {
+      const inicio = azar.uno([DESDE, "2026-03-01", "2026-05-10", "2026-06-05"]);
+      return async (r) => {
+        const s = await r.en(caso.capa, { tramo: previoDe(caso).de.tramo, m: 5000 }, HOY);
+        await e.escribir(CORRIGE, { versionId: s.versionId, ...mal, ...ACTO, inicio });
+      };
+    },
+  },
+  {
+    nombre: "cargar un segmento",
+    cruza: true,
+    sinPrevio: true,
+    empieza: [DESDE, "2026-02-01", "2026-05-20", "2026-06-10"],
+    elegir: (_azar, caso) => async (r) => {
+      const { vigenteDesde, ...que } = previoDe(caso);
+      const cuerpo = (km: [number, number]) => e.alta(r.id, caso.capa, km, { vigenteDesde });
+      const [p, q] = [que.de, que.a];
+      const partes = [
+        { ...que, a: p.tramo === q.tramo ? q : bordeDe(caso, 0) },
+        ...(p.tramo === q.tramo ? [] : [{ ...que, de: bordeDe(caso, 1) }]),
+      ];
+      if (partes.length === 1 || vaSeguido(r, partes, vigenteDesde)) {
+        await e.escribir(SEGMENTOS, cuerpo(r.extremos(que, vigenteDesde)));
+        return;
+      }
+      // Si el día en que empieza ya van separados, ni siquiera se puede pedir junto.
+      if (seguidoEseDia(r, partes, vigenteDesde))
+        await e.rechazar(422, SEGMENTOS, cuerpo(r.extremos(que, vigenteDesde)));
+      for (const parte of partes) await e.escribir(SEGMENTOS, cuerpo(r.extremos(parte, vigenteDesde)));
+    },
+  },
+  {
+    nombre: "importar una fila del anexo III",
+    cruza: true,
+    sinPrevio: true,
+    elegir: (_azar, caso) => async (r, i) => {
+      const { vigenteDesde: _vigenteDesde, ...que } = previoDe(caso);
+      const [a, b] = r.extremos(que, DESDE);
+      const texto = (km: number) => km.toFixed(3).replace(".", ",");
+      const respuesta = await e.escribir(
+        ANEXO_III,
+        importacion(
+          "urquiza",
+          `urquiza-anexo3-${i}.csv`,
+          [
+            "pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;clase_minima",
+            `528;${i};${r.id};A – B;;${texto(a)};${texto(b)};${texto(Math.abs(b - a))};20;30;II;ML;III`,
+            "",
+          ].join("\n"),
+        ),
+      );
+      expect(respuesta.nuevos, JSON.stringify(respuesta)).toBeGreaterThanOrEqual(4);
+    },
+  },
+];
+
+/** El borde donde se juntan los dos tramos del listado, visto desde uno de los dos. */
+const bordeDe = (caso: Caso, tramo: number): Punto => {
+  const [desde, hasta] = caso.tramos[tramo] as Extremos;
+  return { tramo, m: (tramo === 0) === desde < hasta ? LARGO : 0 };
+};
+type Tira = { de: Punto; a: Punto; alReves: boolean };
+/** Si las dos partes se tocan por ese borde ese día, sin nada en el medio. */
+const seguidoEseDia = (r: Ramal, [una, otra]: Tira[], dia: string) => {
+  if (!una || !otra) return true;
+  const [a, b] = [r.extremos({ ...una, alReves: false }, dia), r.extremos({ ...otra, alReves: false }, dia)];
+  return a[1] === b[0] || b[1] === a[0];
+};
+const vaSeguido = (r: Ramal, partes: Tira[], desde: string) =>
+  [desde, ...CAMBIOS.filter((d) => d > desde)].every((dia) => seguidoEseDia(r, partes, dia));
+
+/** Lo que dice cada capa ese día, juntando lo que está a continuación y dice lo mismo. */
+async function loQueSeLee(ramal: string, dia: string) {
+  const tiras: { capa: string; via: string; desde: number; hasta: number; valor: string }[] = [];
+  const leidos = (await e.segmentos(ramal, dia))
+    .map((s) => ({
+      capa: s.capa as string,
+      via: s.via as string,
+      desde: Math.min(s.kmDesde, s.kmHasta),
+      hasta: Math.max(s.kmDesde, s.kmHasta),
+      valor: JSON.stringify(s.valor),
+    }))
+    .sort((a, b) => (a.capa === b.capa ? a.desde - b.desde : a.capa < b.capa ? -1 : 1));
+  for (const s of leidos) {
+    const ultima = tiras.at(-1);
+    if (ultima?.capa === s.capa && ultima.valor === s.valor && ultima.hasta === s.desde) ultima.hasta = s.hasta;
+    else tiras.push(s);
+  }
+  return tiras;
+}
+
+const azar = crearAzar(SEMILLA);
+const casos = OPERACIONES.flatMap((operacion) =>
+  Array.from({ length: CASOS_POR_OPERACION }, () => {
+    const caso = armarCaso(azar, operacion);
+    return { operacion, caso, hacer: operacion.elegir(azar, caso) };
+  }),
+).map((c, i) => ({ ...c, i: i + 1 }));
+
+beforeAll(async () => {
+  e = await crearEntornoDeNumeraciones(
+    Object.fromEntries(
+      casos.flatMap(({ caso, i }) => [
+        [`correr-antes-${i}`, caso.tramos],
+        [`correr-al-final-${i}`, caso.tramos],
+      ]),
+    ),
+  );
+});
+afterAll(() => e?.cerrar());
+
+describe.each(OPERACIONES.map((o) => [o.nombre, o] as const))("%s", (_nombre, operacion) => {
+  it.each(casos.filter((c) => c.operacion === operacion).map((c) => [c.i, c] as const))(
+    "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: caso %i, correr y después hacerlo da lo mismo que al revés",
+    async (i, { caso, hacer }) => {
+      const contexto = JSON.stringify(caso);
+      const [antes, despues] = [new Ramal(`correr-antes-${i}`, caso), new Ramal(`correr-al-final-${i}`, caso)];
+      for (const r of [antes, despues]) {
+        if (operacion.sinPrevio) continue;
+        const { vigenteDesde, ...que } = previoDe(caso);
+        for (const capa of CAPAS) {
+          await e.escribir(SEGMENTOS, e.alta(r.id, capa, r.extremos(que, DESDE), { vigenteDesde }));
+        }
+      }
+      await antes.correr();
+      await hacer(antes, 2 * i);
+      await hacer(despues, 2 * i + 1);
+      await despues.correr();
+      let leidos = 0;
+      for (const dia of DIAS) {
+        const esperado = await loQueSeLee(despues.id, dia);
+        leidos += esperado.length;
+        expect(await loQueSeLee(antes.id, dia), `${dia} ${contexto}`).toEqual(esperado);
+      }
+      expect(leidos, contexto).toBeGreaterThan(0);
+      for (const r of [antes, despues]) await e.sinNadaSuelto(r.id);
+    },
+  );
+});

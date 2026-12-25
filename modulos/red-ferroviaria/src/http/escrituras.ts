@@ -321,7 +321,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "recibida: va con `clase-de-via-recibida`. Rechaza la fila con una progresiva fuera de los tramos del ramal: el " +
       "listado de ramales va antes; y la que necesita un acto por lo que ya se cargó en esos km, aunque sea por una sola " +
       "capa: para seguir, se vuelve a importar la fila con la celda de esa capa vacía (en la clase, la actual y la exigida) " +
-      "y esa capa se carga con `segmentos-de-capa`, con su acto. El detalle del rechazo dice qué celdas son. " +
+      "y esa capa se carga con `segmentos-de-capa`, con su acto. El detalle del rechazo dice qué celdas son. Los km van en " +
+      "las progresivas de `vigenteDesde`: si después el tramo se corrió, la fila sigue en los km nuevos, y si ahí queda en " +
+      "pedazos separados da un segmento por pedazo. " +
       `No rige desde después de hoy (422). ${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
     respuesta: esquemas.importacionCargada,
@@ -345,7 +347,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Con el acto o el fundamento que lo respalda. La clase exigida pide el acto de la AC, y la recibida, su " +
       "fundamento; una velocidad o una carga por eje mayor que otra que ya se cargó para esos km y esos días, aunque esté " +
       "reemplazada, el que la autoriza. No rige desde después de hoy (422). Dos segmentos de la misma capa y vía no se enciman (409), y las progresivas caen en los tramos del " +
-      `ramal (422). De la superestructura, lo que no se manda queda «sin dato». ${CORTE}`,
+      "ramal (422). Si el tramo se corrió después de `vigenteDesde`, el segmento sigue en los km nuevos, y si ahí quedaría " +
+      "en pedazos separados responde 422 con el km en que hay que cortarlo. " +
+      `De la superestructura, lo que no se manda queda «sin dato». ${CORTE}`,
     body: esquemas.altaDeSegmento,
     respuesta: esquemas.segmentoCargado,
     ejecutar: cargarSegmentoDeCapa,
@@ -370,7 +374,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "recibida, la actual y la exigida, sus vigencias y el acto o el fundamento de cada una: ningún km cambia ningún día, y " +
       "por eso no pide un acto de la AC (contrato 9.6.7). Si ya había una recibida, la de la parte que es otra se corrige con " +
       "`correcciones/segmentos-de-capa`. Correr después el corte es mover los km de un segmento, y con exigida pide el acto. " +
-      "Un km en el borde, afuera del segmento o de los tramos del ramal se rechaza (422). Si la versión ya no vale, porque " +
+      "Un km en el borde, afuera del segmento o de los tramos del ramal se rechaza (422). Si el tramo se corrió, el corte " +
+      "cae todos los días en el mismo punto de la vía; si algún día una parte quedaría en pedazos separados, 422. Si la versión ya no vale, porque " +
       "otro la corrigió o la partió antes, responde 409. " +
       "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
       "409, porque el inventario congelado se compara segmento por segmento.",
@@ -489,7 +494,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "el valor menor fue un error de carga, va el acto que respalda el correcto. Los datos que no se corrigen conservan su acto " +
       "o su fundamento, en `respaldos`. La clase " +
       "recibida se corrige solo con `mal-cargado`. Con `inicio`, solo y con `mal-cargado`, corrige el día desde el que rige " +
-      "el segmento: lo que decía antes de ese día deja de valer. Si la versión ya no vale, porque otro la corrigió antes, " +
+      "el segmento: lo que decía antes de ese día deja de valer. Si el tramo se corrió, lo corregido queda en los km de cada " +
+      "día, y si algún día serían pedazos separados responde 422 con el km en que hay que cortarlo. " +
+      "Si la versión ya no vale, porque otro la corrigió antes, " +
       `responde 409. ${CORRECCION}`,
     body: esquemas.correccionDeSegmento,
     respuesta: esquemas.segmentoCorregido,
@@ -502,7 +509,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Para un listado cargado con otra `vigenteDesde`: cambia el inicio de los segmentos de la importación que empiezan en " +
       "`inicioAnterior`, todos o ninguno; los que ya se corrigieron a otra fecha quedan como están. Lleva el acto de la AC " +
       "si alguno trae la clase exigida (contrato 9.6.7), o el que autoriza la suba si alguno descarta días en que la " +
-      "velocidad o la carga por eje era menor, o llega a días que ya tuvieron una menor (anexo IV 5.2). " +
+      "velocidad o la carga por eje era menor, o llega a días que ya tuvieron una menor (anexo IV 5.2). Si un tramo se " +
+      "corrió, los días que se agregan van con los km de cada día; si uno serían pedazos separados, 422. " +
       `Pide alcance sobre la línea entera. ${CORRECCION}`,
     body: esquemas.correccionDeInicioDeImportacion,
     respuesta: esquemas.inicioDeImportacionCorregido,

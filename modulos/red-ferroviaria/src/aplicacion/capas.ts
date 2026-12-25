@@ -12,6 +12,7 @@ import type { TablasDeRed } from "@crm/red";
 import type { RawBuilder } from "kysely";
 import {
   type Conexion,
+  type CorrimientoDeSegmento,
   EVENTOS_DE_RED_FERROVIARIA,
   type SegmentoDeCapaDeLaRed,
   type SegmentoDeClaseDeLaRed,
@@ -43,6 +44,13 @@ import {
 import type { LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import {
+  enLaVia,
+  type KmDeUnosDias,
+  llevarSeguido,
+  type Numeraciones,
+  numeracionesDe,
+} from "../dominio/numeraciones.ts";
+import {
   type CambioConVigencia,
   cambioInvalido,
   type DatosDelCambio,
@@ -53,7 +61,7 @@ import {
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
-import type { ContextoDeEscritura } from "./tramos.ts";
+import { type ContextoDeEscritura, tramosDelRamal } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
 
@@ -175,11 +183,26 @@ export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolea
   return rows.map(aSegmento);
 }
 
+/** Las progresivas que tuvo cada tramo del ramal, para llevar unos km de un día a otro (`src/dominio/numeraciones.ts`). */
+export const numeracionesDelRamal = async (conexion: Conexion, ramal: string): Promise<Numeraciones> =>
+  numeracionesDe(await tramosDelRamal(conexion, ramal));
+
+/** Las de varios ramales, leídas una vez cada uno. */
+export function numeracionesPorRamal(conexion: Conexion): (ramal: string) => Promise<Numeraciones> {
+  const leidas = new Map<string, Numeraciones>();
+  return async (ramal) => {
+    const n = leidas.get(ramal) ?? (await numeracionesDelRamal(conexion, ramal));
+    leidas.set(ramal, n);
+    return n;
+  };
+}
+
 /**
  * Lo que se cargó alguna vez de clase, velocidad y carga por eje en esos ramales, también en versiones reemplazadas. Cada
  * una va en el orden en que se cargó y cuenta desde el día en que dijo empezar, aunque después se haya corrido el inicio de su segmento: si no, correrlo
  * borraría lo que regía. Es solo para decidir si hace falta un acto; la red se lee con `leerSegmentos`. `descartada` es la
- * que dejó de valer porque el inicio se corrió para adelante y otra ya regía ese día.
+ * que dejó de valer porque el inicio se corrió para adelante y otra ya regía ese día. `enLaVia` dice qué vía es: el mismo
+ * número puede ser otra desde que un tramo se corrió (T1-517), y ahí lo que se cargó sigue contando para la que era.
  */
 export async function loQueRegiaEn(
   conexion: Conexion,
@@ -191,6 +214,7 @@ export async function loQueRegiaEn(
       hasta: string | null;
       vale: boolean;
       descartada: boolean;
+      no_vio: string[];
     }
   >`
     select s.segmento_id::text as segmento_id, s.ramal, s.capa, s.via, s.km_desde::text as km_desde,
@@ -199,11 +223,30 @@ export async function loQueRegiaEn(
            exists (select 1 from red_ferroviaria.segmentos_de_capa d
                      join red_ferroviaria.cambios c on c.id = d.reemplazada_por and c.tipo = ${CORRECCION_DEL_INICIO}
                     where d.segmento_id = s.segmento_id and d.reemplazada_por = s.reemplazada_por
-                      and d.vigente_desde > s.vigente_desde) as descartada
+                      and d.vigente_desde > s.vigente_desde) as descartada,
+           -- Los corrimientos que esa versión no llegó a ver: dejó de valer antes, o al registrarlos (al correr un tramo se
+           -- parte y se reemplaza en la misma transacción). Sus km siguen en la numeración de antes, empiece cuando empiece.
+           array(select t.id::text from red_ferroviaria.tramos t
+                   join red_ferroviaria.cambios k on k.id = t.cambio_id
+                   join red_ferroviaria.cambios r on r.id = s.reemplazada_por
+                  where t.ramal = s.ramal and (r.id <= k.id or r.registrado_en = k.registrado_en)
+                    and exists (select 1 from red_ferroviaria.tramos a
+                                 where a.tramo_id = t.tramo_id and a.vigente_desde < t.vigente_desde)) as no_vio
       from red_ferroviaria.segmentos_de_capa s
      where s.ramal in (${sql.join(ramales)}) and s.capa in ('clase', 'velocidad', 'carga-por-eje')
      order by s.id`.execute(conexion);
+  const tramos = new Map<string, Awaited<ReturnType<typeof tramosDelRamal>>>();
+  for (const ramal of ramales) tramos.set(ramal, await tramosDelRamal(conexion, ramal));
+  const numeraciones = new Map<string, Numeraciones>();
+  const queVio = ({ ramal, no_vio }: { ramal: string; no_vio: string[] }) => {
+    const clave = `${ramal}/${no_vio.join()}`;
+    const n =
+      numeraciones.get(clave) ?? numeracionesDe((tramos.get(ramal) ?? []).filter((t) => !no_vio.includes(t.id)));
+    numeraciones.set(clave, n);
+    return n;
+  };
   return rows.map((f) => ({
+    enLaVia: enLaVia(queVio(f), { kmDesde: Number(f.km_desde), kmHasta: Number(f.km_hasta) }, f.desde),
     segmentoId: f.segmento_id,
     ramal: f.ramal,
     capa: f.capa,
@@ -236,11 +279,74 @@ export const describirSegmento = (s: SegmentoDeCapaDeLaRed) =>
   `el segmento ${s.segmentoId} de ${s.capa} del ramal ${s.ramal} (km ${s.kmDesde} a ${s.kmHasta}, vía ${s.via}, ` +
   `vigente desde el ${s.vigenteDesde}${s.vigenteHasta ? ` hasta el ${s.vigenteHasta}` : ""})`;
 
+/** Lo que se inserta de un segmento, sin los km ni los días. */
+type SegmentoAInsertar = Pick<SegmentoDeCapa, "capa" | "ramal" | "via" | "valor"> & {
+  linea: string;
+  cambioId: string;
+  filaDelAnexoIIIId?: string | null;
+  filaDeActivosLinealesId?: string | null;
+};
+
+/**
+ * Guarda un segmento nuevo con los km de cada numeración (T1-517), como si se lo hubiera cargado antes de correr el tramo:
+ * la primera versión la respalda lo que se carga, y los km de las que siguen, el acto que corrió el tramo (técnico 24.1.3).
+ * Devuelve su id.
+ */
+export async function insertarEnCadaNumeracion(
+  trx: Conexion,
+  s: SegmentoAInsertar,
+  dias: readonly KmDeUnosDias[],
+): Promise<string> {
+  const origen = {
+    filaDelAnexoIIIId: s.filaDelAnexoIIIId ?? null,
+    filaDeActivosLinealesId: s.filaDeActivosLinealesId ?? null,
+  };
+  let segmentoId: string | null = null;
+  for (const suyos of dias) {
+    if (segmentoId === null) {
+      segmentoId = await insertarSegmento(trx, { ...s, ...origen, ...suyos, segmentoId });
+      continue;
+    }
+    const cambioId = await cambioQueCorrio(trx, s.ramal, suyos);
+    const { vigenteDesde } = suyos;
+    const respaldadoPor = respaldosDeLaCopia(segmentoId, { campos: ["kmDesde", "kmHasta"], cambioId, vigenteDesde });
+    await insertarSegmento(trx, { ...s, ...origen, ...suyos, cambioId, segmentoId, respaldadoPor });
+  }
+  return segmentoId as string;
+}
+
+/** El cambio de progresivas que rige desde ese día en esos km. */
+async function cambioQueCorrio(trx: Conexion, ramal: string, suyos: KmDeUnosDias): Promise<string> {
+  const { rows } = await sql<{ id: string }>`
+    select t.cambio_id::text as id from red_ferroviaria.tramos t
+     where t.ramal = ${ramal} and t.baja_cambio_id is null and t.vigente_desde = ${suyos.vigenteDesde}::date
+       and t.cambio_id is not null
+       and least(t.km_desde, t.km_hasta) < ${Math.max(suyos.kmDesde, suyos.kmHasta).toFixed(3)}::numeric
+       and ${Math.min(suyos.kmDesde, suyos.kmHasta).toFixed(3)}::numeric < greatest(t.km_desde, t.km_hasta)
+     order by t.id limit 1`.execute(trx);
+  if (!rows[0]) throw new Error(`Ningún tramo del ramal ${ramal} se corrió el ${suyos.vigenteDesde}`);
+  return rows[0].id;
+}
+
+/** Lo que cambió de km un segmento que se cargó con vigencia desde antes de uno o más corrimientos. */
+const corrimientosDe = (dias: readonly KmDeUnosDias[]): CorrimientoDeSegmento[] =>
+  dias.slice(1).map(({ vigenteDesde, vigenteHasta, kmDesde, kmHasta }, i) => {
+    const antes = dias[i] as KmDeUnosDias;
+    return {
+      vigenteDesde,
+      vigenteHasta,
+      antes: { kmDesde: antes.kmDesde, kmHasta: antes.kmHasta },
+      despues: { kmDesde, kmHasta },
+    };
+  });
+
 /**
  * Registra un segmento de una capa (REQ-RED-008) con el acto o el fundamento que lo respalda (REQ-RED-033). Un segmento
  * de clase con exigida pide el acto de la AC (REQ-RED-009). Rechaza uno inválido (`segmento-invalido` o
  * `cambio-invalido`, 422), un ramal que no está en la red (404) y uno que comparte km de la misma vía con otro vigente
- * de la misma capa (`segmento-superpuesto`, 409; también si otra alta lo gana en paralelo).
+ * de la misma capa (`segmento-superpuesto`, 409; también si otra alta lo gana en paralelo). Los km van en la numeración del
+ * día en que empieza: si después el tramo se corrió, el segmento sigue en los km nuevos (T1-517), y si ahí quedaría en
+ * pedazos separados, 422. Devuelve la primera versión.
  */
 export async function registrarSegmentoDeCapa<E>(
   db: Kysely<E> | Transaction<E>,
@@ -268,22 +374,23 @@ export async function registrarSegmentoDeCapa<E>(
       .executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", segmento.ramal);
     await bloquearCapasDelRamal(trx, segmento.ramal);
-    const superpuesto = buscarSegmentoSuperpuesto(
-      await leerSegmentos(trx, sql<boolean>`s.ramal = ${segmento.ramal} and s.capa = ${segmento.capa}`),
+    const dias = llevarSeguido(
+      await numeracionesDelRamal(trx, segmento.ramal),
       segmento,
+      segmento.vigenteDesde,
+      segmento,
+      { campo: "kmHasta", comoSeguir: "Cargalo por partes, cortado ahí" },
     );
+    const cargados = await leerSegmentos(trx, sql<boolean>`s.ramal = ${segmento.ramal} and s.capa = ${segmento.capa}`);
+    const superpuesto = dias
+      .map((suyos) => buscarSegmentoSuperpuesto(cargados, { ...segmento, ...suyos }))
+      .find((s) => s !== undefined);
     if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(superpuesto)}`);
 
     const cambioId = await insertarCambio(trx, `ramal/${segmento.ramal}`, "segmento-de-capa", cambio);
     let id: string;
     try {
-      id = await insertarSegmento(trx, {
-        ...segmento,
-        linea: ramal.linea,
-        cambioId,
-        filaDelAnexoIIIId: null,
-        segmentoId: null,
-      });
+      id = await insertarEnCadaNumeracion(trx, { ...segmento, linea: ramal.linea, cambioId }, dias);
     } catch (error) {
       if ((error as { code?: unknown }).code === "23P01") {
         throw segmentoSuperpuesto(
@@ -297,17 +404,23 @@ export async function registrarSegmentoDeCapa<E>(
       versionId: id,
       linea: ramal.linea,
       ...segmento,
+      ...dias[0],
       origen: null,
       cambio,
       respaldos: respaldosDe({ valor: segmento.valor as Record<string, unknown>, respaldos: null }, cambio),
     } as SegmentoDeCapaDeLaRed;
+    // Quien guarda una copia tiene que saber que después está en otros km.
+    const corridos = dias.length > 1 ? { corrimientos: corrimientosDe(dias) } : {};
     await auditar<Tablas>(trx, {
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.segmento-de-capa/${id}`,
-      despues: registrado,
+      despues: { ...registrado, ...corridos },
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaRegistrado, datos: registrado });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaRegistrado,
+      datos: { ...registrado, ...corridos },
+    });
     return registrado;
   });
 }

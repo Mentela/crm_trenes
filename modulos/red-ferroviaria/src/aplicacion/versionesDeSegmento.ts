@@ -3,11 +3,12 @@
 // que la reemplazó y su lugar lo ocupa una copia. Se llama con el candado de las capas del ramal tomado.
 import { sql, type Transaction } from "@crm/db";
 import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
-import type { VersionNueva } from "../dominio/correccionDeCapas.ts";
+import type { VersionDeSegmento, VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
-import type { ParticionDeSegmento } from "../dominio/particionDeSegmento.ts";
+import type { Numeraciones } from "../dominio/numeraciones.ts";
+import { type Corte, partirVersiones, versionesADesdoblar } from "../dominio/particionDeSegmento.ts";
 import { cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
-import { insertarCambio, respaldosDeLaCopia } from "./capas.ts";
+import { insertarCambio, respaldosDeLaCopia, versionesDelSegmento } from "./capas.ts";
 import type { TablasDeEscritura } from "./escrituraDelUsuario.ts";
 
 type Trx = Transaction<TablasDeEscritura>;
@@ -96,14 +97,33 @@ export async function copiarVersion(
 /** El tipo de cambio que mira la base: solo con él dos partes cubren a la vez una versión reemplazada (migración 0023). */
 export const PARTICION_DE_SEGMENTO = "particion-de-segmento";
 
-/** Guarda una partición ya decidida (`src/dominio/particionDeSegmento.ts`). Devuelve el id del segmento nuevo. */
-export async function guardarParticion(
+/** Lo que se desdobla antes de partir: los mismos km y valores, con una versión por numeración. */
+const NUMERACION_DE_SEGMENTO = "numeracion-de-segmento";
+
+/**
+ * Parte un segmento en dos por un corte ya ubicado (`src/dominio/particionDeSegmento.ts`). Una versión que rige a los dos
+ * lados de un corrimiento y se corta en km distintos primero se desdobla (T1-517): la base pide que cada parte rija los
+ * mismos días que la versión partida (migración 0023). Devuelve el id del segmento nuevo y el km del corte de cada versión.
+ */
+export async function partirSegmento(
   trx: Trx,
   actor: string,
   segmentoId: string,
-  { reemplazadas, primera, segunda }: ParticionDeSegmento,
+  { versiones, corte, n }: { versiones: readonly SegmentoDeCapaDeLaRed[]; corte: Corte; n: Numeraciones },
   { motivo, hoy }: Pick<RespaldoDeLaEscritura, "motivo" | "hoy">,
-): Promise<string> {
+): Promise<{ segmentoNuevoId: string; cortes: { fecha: FechaCivil; km: number }[] }> {
+  let actuales: readonly VersionDeSegmento[] = versiones as readonly VersionDeSegmento[];
+  const desdobladas = versionesADesdoblar(n, actuales, corte);
+  if (desdobladas.length > 0) {
+    const cambios = await reemplazar(trx, actor, {
+      ...{ motivo, hoy, recurso: `segmento/${segmentoId}`, tipo: NUMERACION_DE_SEGMENTO, exigirActo: false },
+      dias: desdobladas.flatMap((d) => d.dias.map((v) => v.vigenteDesde)),
+      reemplazadas: desdobladas.map((d) => d.version.versionId),
+    });
+    for (const v of desdobladas.flatMap((d) => d.dias)) await copiarVersion(trx, v, cambios.get(v.vigenteDesde));
+    actuales = (await versionesDelSegmento(trx, { segmentoId })) as readonly VersionDeSegmento[];
+  }
+  const { reemplazadas, primera, segunda } = partirVersiones(actuales, corte, n);
   const cambios = await reemplazar(trx, actor, {
     motivo,
     hoy,
@@ -119,5 +139,9 @@ export async function guardarParticion(
     const id = await copiarVersion(trx, v, cambios.get(v.vigenteDesde), segmentoNuevoId);
     segmentoNuevoId ??= id;
   }
-  return segmentoNuevoId as string;
+  const cortes = primera.map((v) => ({
+    fecha: v.vigenteDesde,
+    km: v.campos.includes("kmHasta") ? v.kmHasta : v.kmDesde,
+  }));
+  return { segmentoNuevoId: segmentoNuevoId as string, cortes };
 }

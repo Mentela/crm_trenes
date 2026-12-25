@@ -3,7 +3,7 @@ id: T1-517
 titulo: Red ferroviaria: prioridad alta: después de correr un tramo, los km se comparan en una misma numeración
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-507]
 requisitos: [REQ-RED-003, REQ-RED-008, REQ-RED-009, REQ-RED-010, REQ-RED-011]
 requiere_humano: true
@@ -43,3 +43,32 @@ La sesión de revisión lo reprodujo por las rutas:
 - Si no entra en una PR, se frena y se propone cómo partirla: primero partir, corregir el inicio y cargar.
 - Mientras no esté, rige la instrucción de operación del [handoff](../handoff-cierre.md), sección c.
 - Pedida por la sesión de revisión en la PR #530, 2026-12-25.
+- **Tamaño:** antes de escribir código se estimó en 1500 a 2000 líneas y se decidió que entraba en una PR (T1-497 fueron 2659). Quedó en unas 2100, y más de la mitad son tests.
+- **Qué se hizo:** una sola cuenta pura, `src/dominio/numeraciones.ts`, lleva los km de la numeración de un día a la de otro según las versiones de cada tramo. La usan partir, corregir los km y el inicio (de un segmento y de una importación), cargar, importar el anexo III y los activos lineales, el corte que hace correr un tramo y los controles del acto.
+- **Las seis filas de la tabla**, por ruta y con `crm_app`, en `src/http/kmDespuesDeCorrer.test.ts`.
+- **Decisiones:**
+  - **En qué numeración van los km de un pedido.** Al cargar o importar, la de `vigenteDesde`. Al partir y al corregir como `mal-cargado`, la que rige hoy; si la versión leída ya terminó, la de sus últimos días. Con `cambio`, la de su `vigenteDesde`. Está en el OpenAPI.
+  - **Km que algún día fueron dos pedazos de vía separados.** Un segmento es uno solo, así que cargar, extender, partir o adelantar el inicio se rechaza (422), dice en qué km cortarlo y no guarda nada. En una importación la fila se carga igual, con un segmento por pedazo: si se rechazara, la intervención no se podría cargar por ninguna otra ruta.
+  - **Cargar desde antes del corrimiento deja el segmento como si se lo hubiera cargado antes de correr.** Los km de después quedan respaldados por el acto que corrió el tramo. Por eso, igual que a cualquier segmento corrido, no se lo da de baja solo con el motivo (T1-514).
+  - **Los controles del acto comparan la vía y no el número.** Un tramo incorporado donde estaba uno ya desafectado se toma como la misma vía: si no, desafectar y volver a incorporar borraría lo que se había cargado y una velocidad mayor entraría sin acto.
+  - **Partir uno que rige a los dos lados de una inversión** guarda antes una copia por numeración (cambio de tipo `numeracion-de-segmento`, con el motivo), porque la base pide que cada parte rija los mismos días que la versión partida.
+- **Sin migración y sin ADR:** los controles de la base alcanzan y no hay una decisión de arquitectura nueva.
+- **Asserts que cambian en tests existentes:** ninguno. No se tocó ningún test que ya estuviera.
+- **Límites:**
+  - Lo que se guardó antes de esta tarea no se revisa ni se corrige solo. Si en alguna base ya se partió, se corrigió o se cargó un segmento después de correr su tramo, hay que mirarlo antes de registrar un acta con una fecha anterior al corrimiento.
+  - Con el Acta de TdP confirmada sigue sin poder correrse un tramo que comparte un segmento con el de al lado (T1-518).
+  - REQ-RED-010 sigue `pendiente` por lo mismo que en T1-507: pide también que se rechace un aumento de velocidad sin autorización, y el primer valor de cada km no se compara con nada.
+- **Para otra PR de plan:** la instrucción de operación del handoff, sección c, dice cómo cargar y partir «hasta que esté T1-517»; al integrar esto se puede acortar a lo de las estaciones, los pasos y las obras, y a revisar lo que se haya partido o corregido antes. Esta tarea no toca ese archivo.
+- **Tests vistos en rojo antes del código:** de los 23 primeros por ruta, 22. El otro es el que pidió la sesión principal (partir, extender con un acto y volver a partir: la baja de las partes responde 409) y ya pasaba: queda para que no se rompa. El 24, una velocidad recortada antes de registrar el corrimiento, se agregó después y se vio en rojo quitando la parte del código que lo cubre.
+- **El test al azar** (`src/http/kmDespuesDeCorrerAlAzar.test.ts`): 48 casos de semilla fija, unos 25 segundos. Dos ramales iguales por caso; en uno se corre y después se opera, en el otro al revés, y se compara lo que se lee de todas las capas en nueve días repartidos antes, entre y después de los corrimientos. Hay tramos invertidos, descendentes, con hueco y corridos dos veces. Los km de cada orden los calcula el test sin usar `src/dominio`. Con otras cuatro semillas y 180 casos cada una también pasó; esas corridas no quedan en el repo.
+- **Verificación:** por separado y en verde: `pnpm lint`, `pnpm typecheck`, `pnpm limites`, `pnpm trazabilidad` y `modulos/red-ferroviaria` completo (127 archivos, 1316 tests). También `apps/api`, `apps/worker`, `apps/datos-de-prueba` y los módulos bienes, sucesos y ambiente (279 archivos): 48 se cortaron cuando se reinició la base de la máquina y pasaron al repetirlos. Cinco partes del código rotas a propósito hicieron fallar cada una al menos un test. La corrida completa con cobertura queda para el CI.
+- **Revisión:** la hizo quien escribió el código, siguiendo los roles de revisor de código y de seguridad del plugin, porque en esta sesión no se pueden lanzar revisores aparte. Encontró dos cosas, corregidas: ningún test cubría una versión recortada antes de registrar el corrimiento (ahora sí), y el lugar de cada tramo al comparar la vía dependía del orden de lectura (ahora va por id). Falta la lectura en contexto limpio.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** Después de corregir los km de un tramo, el mismo número de km es otra vía según la fecha. Ahora, al partir un segmento, corregirlo, cargarlo o importarlo, el sistema pasa los km a los de cada día. Antes comparaba los números tal como estaban guardados, y los días anteriores podían quedar con la clase de otra vía. Los controles que piden un acto también miran la vía y no el número.
+- **Por qué es sensible:** El Acta de Toma de Posesión congela la clase recibida de cada km a su fecha (contrato 5.4.2), y esa clase es la base para reclamar o defenderse por el estado de la vía (contrato 9.6.7). Además decide cuándo hace falta el acto para cambiar la clase exigida o subir la velocidad (contrato 9.6.7; anexo IV 5.2).
+- **Qué mirar:** Al cargar o importar una capa con fecha anterior a una corrección de km, los km se toman como los de esa fecha, y al corregir o partir, como los de hoy. ¿Es así como los va a leer quien carga los listados del pliego y el relevamiento? Y si alguna línea ya tenía segmentos partidos o corregidos después de correr un tramo, ¿se revisaron antes de registrar el acta?
+- **Si está mal:** Una clase recibida quedaría en km que no son los suyos y el acta la congelaría así; corregir la red después no cambia la copia congelada. En los controles, una velocidad mayor podría entrar sin su acto, o se pediría uno de más. Las versiones anteriores quedan guardadas, con su motivo y en la auditoría.
