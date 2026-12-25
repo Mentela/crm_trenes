@@ -19,6 +19,7 @@ import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   analizarAnexoIII,
   cerrarInformeDelAnexoIII,
+  comoSeguirPorSegmento,
   type FilaDelAnexoIII,
   type InformeDelAnexoIII,
 } from "../dominio/anexoIII.ts";
@@ -180,11 +181,18 @@ export async function importarAnexoIII<E>(
       // carga por eje mayor que otra que se cargó alguna vez, en km que otro segmento dejó libres al corregirse.
       const historia = historias.get(f.ramal) ?? (await loQueRegiaEn(trx, [f.ramal]));
       historias.set(f.ramal, historia);
-      const pideActo = segmentosDeLaFila(f, vigenteDesde)
-        .map((n) => actoPorLoQueRegia(historia, n))
-        .find((porQue) => porQue !== null);
-      if (pideActo) {
-        rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${pideActo}. Cargalo por segmento`);
+      const pidenActo = segmentosDeLaFila(f, vigenteDesde).flatMap((n) => {
+        const porQue = actoPorLoQueRegia(historia, n);
+        return porQue === null ? [] : [{ capa: n.capa, porQue }];
+      });
+      if (pidenActo.length > 0) {
+        const porQue = [...new Set(pidenActo.map((p) => p.porQue))].join(". ");
+        const sigue = comoSeguirPorSegmento(
+          linea,
+          f,
+          pidenActo.map((p) => p.capa),
+        );
+        rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${porQue}. ${sigue}`);
         continue;
       }
       nuevas.add(f.lineaDelArchivo);

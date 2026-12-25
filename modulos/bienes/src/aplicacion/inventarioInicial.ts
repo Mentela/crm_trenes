@@ -34,6 +34,7 @@ import {
   type EstadoInicial,
   exigirLaDeLaRed,
   finDeLaLineaDeBase,
+  sinControlDeLaRed,
   validarActa,
 } from "../dominio/lineaDeBase.ts";
 import {
@@ -251,7 +252,8 @@ async function conSuVersionAlCierre(
 }
 
 /**
- * Exige que el acta sea la que confirmó la red de la línea, si ya confirmó una (contrato 5.4.2): si no, 409. La lectura
+ * Exige que el acta sea la que confirmó la red de la línea, si ya confirmó una (contrato 5.4.2): si no, 409. Sin la
+ * lectura conectada, 503 (T1-458); si falla, sale su error: nunca se toma como que la red no tiene acta. La lectura
  * toma el candado de la confirmación de la red hasta el fin de la transacción: si hay una en curso, espera y lee su
  * resultado. Por eso se llama con los candados de bienes ya tomados y antes de auditar: auditar primero podría trabarse
  * con la confirmación, que tiene el candado de la red cuando pide la cabeza de la auditoría.
@@ -262,7 +264,7 @@ export async function exigirActaDeLaRed(
   linea: string,
   acta: DatosDelActa,
 ): Promise<void> {
-  if (!deps.actaDeLaRed) return;
+  if (!deps.actaDeLaRed) throw sinControlDeLaRed();
   exigirLaDeLaRed(linea, acta, await deps.actaDeLaRed(trx, { linea }));
 }
 
@@ -311,7 +313,8 @@ export async function contenidoDelInventario(
 /**
  * Toma el candado del informe de la empresa y la línea, que ordena los congelamientos, los pedidos y el cierre del
  * informe, y con él exige lo que hace falta para congelar: el informe cerrado (422), que no esté congelada (409) y la
- * misma acta que la red (409, `exigirActaDeLaRed`). Devuelve lo que se congela. Se llama antes de auditar.
+ * misma acta que la red (409, o 503 sin su lectura: `exigirActaDeLaRed`). Devuelve lo que se congela. Se llama antes de
+ * auditar.
  */
 export async function loQueSeCongela(
   trx: Trx,

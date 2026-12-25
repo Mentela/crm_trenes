@@ -12,6 +12,9 @@
 //
 // Técnico 27.9.1: la calificación cambia con cada inspección (`calificarObraDeArte`); es un hecho con fecha que solo se
 // agrega, y la del inventario inicial no se pisa. Cada lectura recibe la fecha explícita.
+//
+// El km y los datos del anexo se corrigen aparte (T1-482, `correccionesDeObra.ts`): la fila de `obras_de_arte` es lo que
+// se cargó, y lo que regía a una fecha se lee siempre con `obrasConSusDatos`.
 import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
@@ -32,6 +35,15 @@ import {
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import type { CampoSinDato } from "../dominio/capas.ts";
+import {
+  CAMPOS_CORREGIBLES_DE_OBRA,
+  type CampoCorregibleDeObra,
+  calificacionDelEstadoCorregido,
+  codigosDe,
+  datosDeObra,
+  type ValoresDeObra,
+} from "../dominio/datosDeObraDeArte.ts";
+import { type TramoDeValor, valoresEnElTiempo } from "../dominio/datosDePaso.ts";
 import { jurisdiccionEn } from "../dominio/jurisdiccion.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
@@ -45,12 +57,12 @@ import {
   cerrarInformeDeObrasDeArte,
   claveDeObra,
   type DatosDeCalificacion,
-  type DatosDeObraDeArte,
   type EstadoDeComponente,
   type FilaDeObraDeArte,
   type InformeDeObrasDeArte,
   type OrigenDeCalificacion,
   obrasDeArteEntre,
+  type TipoDeObraDeArte,
   validarCalificacion,
 } from "../dominio/obrasDeArte.ts";
 import { provinciaDistinta } from "../dominio/pasosANivel.ts";
@@ -67,6 +79,10 @@ type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.li
 
 const RE_ID = /^\d{1,18}$/;
 const recurso = (obraDeArteId: string) => `obra-de-arte/${obraDeArteId}`;
+
+/** El candado de una OdA: ordena sus calificaciones y sus correcciones. */
+export const candadoDeObra = (obraDeArteId: string) =>
+  sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso(obraDeArteId)}`}, 0))`;
 
 export type ResultadoDeObrasDeArte = {
   importacionId: string;
@@ -96,10 +112,6 @@ function enColumna<T>(valor: T | CampoSinDato, nombre: string, sinDato: Record<s
   sinDato[nombre] = valor.texto;
   return null;
 }
-
-/** El campo leído de la base: el valor o «sin dato» con el texto del anexo. */
-const campo = <T>(valor: T | null, sinDato: Record<string, string>, nombre: string): T | CampoSinDato =>
-  valor === null ? { sinDato: true, texto: sinDato[nombre] ?? "" } : valor;
 
 /**
  * Importa el listado de obras de arte del anexo 1 de una línea y devuelve el informe de la carga. Rechaza una entrada
@@ -271,7 +283,7 @@ type NuevaCalificacion = {
   actor: string;
 };
 
-async function insertarCalificacion(trx: Conexion, obraDeArteId: string, c: NuevaCalificacion): Promise<string> {
+export async function insertarCalificacion(trx: Conexion, obraDeArteId: string, c: NuevaCalificacion): Promise<string> {
   const { rows } = await sql<{ id: string }>`
     insert into red_ferroviaria.calificaciones_de_obras_de_arte (obra_de_arte_id, calificacion, valor_original, fecha,
            origen, inspector, observaciones, actor)
@@ -305,9 +317,7 @@ export async function calificarObraDeArte<E>(
     ).rows[0];
     if (!obra) throw noEncontrado("Obra de arte", obraDeArteId);
     // Dos calificaciones de la misma OdA se ordenan.
-    await sql`select pg_advisory_xact_lock(hashtextextended(${`red_ferroviaria.${recurso(obraDeArteId)}`}, 0))`.execute(
-      trx,
-    );
+    await candadoDeObra(obraDeArteId).execute(trx);
     const inicial = (await calificacionesDeObraDeArte(trx, { obraDeArteId })).find(
       (c) => c.origen === "inventario-inicial",
     );
@@ -366,15 +376,30 @@ const aCalificacion = (f: FilaDeCalificacion): CalificacionDeObraDeArte => ({
   observaciones: f.observaciones,
 });
 
+/**
+ * Las calificaciones de esas OdA. La del inventario inicial sale del estado general del anexo: si se corrigió el que vale
+ * desde el principio, se lee la que da el corregido, o ninguna si no califica (T1-482). La fila guardada no se pisa.
+ */
 async function leerCalificaciones(conexion: Conexion, obraIds: readonly string[]): Promise<FilaDeCalificacion[]> {
   if (obraIds.length === 0) return [];
-  const { rows } = await sql<FilaDeCalificacion>`
-    select id::text as id, obra_de_arte_id::text as obra_de_arte_id, calificacion, valor_original,
-           fecha::text as fecha, origen, inspector, observaciones
-      from red_ferroviaria.calificaciones_de_obras_de_arte
-     where obra_de_arte_id = any(${[...obraIds]}::bigint[])
-     order by fecha, id`.execute(conexion);
-  return rows;
+  const { rows } = await sql<FilaDeCalificacion & { corregido: boolean; estado_general: string | null }>`
+    select c.id::text as id, c.obra_de_arte_id::text as obra_de_arte_id, c.calificacion, c.valor_original,
+           c.fecha::text as fecha, c.origen, c.inspector, c.observaciones,
+           g.id is not null as corregido, g.valor as estado_general
+      from red_ferroviaria.calificaciones_de_obras_de_arte c
+      join red_ferroviaria.obras_de_arte o on o.id = c.obra_de_arte_id
+      left join lateral (
+        select k.id, k.valor from red_ferroviaria.correcciones_de_obras_de_arte k
+         where k.obra_de_arte_id = o.id and k.campo = 'estado.general' and k.vigente_desde = o.vigente_desde
+         order by k.id desc limit 1
+      ) g on c.origen = 'inventario-inicial'
+     where c.obra_de_arte_id = any(${[...obraIds]}::bigint[])
+     order by c.fecha, c.origen = 'inspeccion', c.id`.execute(conexion);
+  return rows.flatMap(({ corregido, estado_general, ...f }) => {
+    if (!corregido) return [f];
+    const inicial = calificacionDelEstadoCorregido(estado_general);
+    return inicial ? [{ ...f, calificacion: inicial.calificacion, valor_original: inicial.valorOriginal }] : [];
+  });
 }
 
 /** La historia de las calificaciones de una OdA, de la más vieja a la más nueva (vacía si no existe). */
@@ -395,7 +420,8 @@ async function calificacionesVigentes(
   const porObra = new Map<string, (FilaDeCalificacion & { orden: number })[]>();
   for (const f of await leerCalificaciones(conexion, obraIds)) {
     const lista = porObra.get(f.obra_de_arte_id) ?? [];
-    lista.push({ ...f, orden: Number(f.id) });
+    // En el orden en que se leyeron: a igual fecha, una inspección va después de la del inventario inicial.
+    lista.push({ ...f, orden: lista.length });
     porObra.set(f.obra_de_arte_id, lista);
   }
   const vigentes = new Map<string, CalificacionDeObraDeArte>();
@@ -427,17 +453,95 @@ type FilaDeObra = {
   fila: number;
 };
 
+/** Los campos de la fila como se guardan en una corrección. */
+const valoresCargados = (f: Omit<FilaDeObra, "corregidos">): ValoresDeObra => ({
+  km: f.km,
+  tipo: f.tipo,
+  tablero: f.tablero,
+  longitud: f.longitud_m,
+  luz: f.luz_m,
+  material: f.material,
+  provincia: f.provincia,
+  "estado.tramo": f.estados.tramo?.texto ?? null,
+  "estado.pilares": f.estados.pilares?.texto ?? null,
+  "estado.alasYEstribos": f.estados.alasYEstribos?.texto ?? null,
+  "estado.general": f.estados.general?.texto ?? null,
+  observaciones: f.observaciones,
+});
+
+const COLUMNAS_DE_OBRA = sql`
+  o.id::text as id, o.linea, o.ramal, o.km::text as km, o.tipo, o.tablero, o.longitud_m::text as longitud_m,
+  o.luz_m::text as luz_m, o.material, o.provincia, o.estados, o.observaciones, o.alcance, o.sin_dato,
+  o.vigente_desde::text as vigente_desde, o.archivo, o.pagina, o.fila`;
+
+/**
+ * Las OdA con el km que regía en `fecha` y, en `corregidos`, el valor de ese día de cada campo corregido (REQ-RED-033;
+ * T1-482). Es la única forma de leerlas a una fecha: la fila cargada no tiene las correcciones. Por campo vale la del
+ * inicio más cercano a la fecha y, con el mismo inicio, la última registrada (`0025-correcciones-de-obras-de-arte.sql`).
+ */
+const obrasConSusDatos = (fecha: FechaCivil) => sql`(
+  select b.id, b.linea, b.ramal, coalesce((d.corregidos ->> 'km')::numeric(9, 3), b.km) as km, b.tipo, b.tablero,
+         b.longitud_m, b.luz_m, b.material, b.provincia, b.estados, b.observaciones, b.alcance, b.sin_dato,
+         b.vigente_desde, b.archivo, b.pagina, b.fila, coalesce(d.corregidos, '{}') as corregidos
+    from red_ferroviaria.obras_de_arte b
+    cross join lateral (
+      select jsonb_object_agg(v.campo, v.valor) as corregidos
+        from (
+          select distinct on (c.campo) c.campo, c.valor
+            from red_ferroviaria.correcciones_de_obras_de_arte c
+           where c.obra_de_arte_id = b.id and c.vigente_desde <= ${fecha}::date
+           order by c.campo, c.vigente_desde desc, c.id desc
+        ) v
+    ) d
+)`;
+
+/**
+ * El km y los datos del anexo de una OdA en todo el tiempo, por campo, desde que rige. Quien escribe la lee con el candado
+ * de la OdA tomado.
+ */
+export async function datosDeLaObraEnElTiempo(
+  trx: Conexion,
+  obraDeArteId: string,
+): Promise<Record<CampoCorregibleDeObra, TramoDeValor[]>> {
+  const { rows } = await sql<FilaDeObra>`
+    select ${COLUMNAS_DE_OBRA} from red_ferroviaria.obras_de_arte o where o.id = ${obraDeArteId}::bigint`.execute(trx);
+  const cargada = rows[0];
+  if (!cargada) throw noEncontrado("Obra de arte", obraDeArteId);
+  const valores = valoresCargados(cargada);
+  const { rows: registradas } = await sql<{
+    campo: CampoCorregibleDeObra;
+    valor: string | null;
+    vigenteDesde: FechaCivil;
+  }>`
+    select campo, valor, vigente_desde::text as "vigenteDesde"
+      from red_ferroviaria.correcciones_de_obras_de_arte
+     where obra_de_arte_id = ${obraDeArteId}::bigint
+     order by id`.execute(trx);
+  return Object.fromEntries(
+    CAMPOS_CORREGIBLES_DE_OBRA.map((c) => {
+      const cargado = valores[c];
+      // «B-EA» y «B EA» son el mismo estado: se comparan los códigos.
+      const valor = c.startsWith("estado.") && cargado !== null ? codigosDe(cargado) : cargado;
+      return [
+        c,
+        valoresEnElTiempo(
+          { valor, vigenteDesde: cargada.vigente_desde },
+          registradas.filter((r) => r.campo === c),
+        ),
+      ];
+    }),
+  ) as Record<CampoCorregibleDeObra, TramoDeValor[]>;
+}
+
 /** Las OdA cargadas hasta `fecha` que cumplen `donde` (alias `o`), con la calificación de ese día, por ramal y km. */
 async function leerObras(
   conexion: Conexion,
   fecha: FechaCivil,
   donde: RawBuilder<boolean>,
 ): Promise<ObraDeArteDeLaRed[]> {
-  const { rows } = await sql<FilaDeObra>`
-    select o.id::text as id, o.linea, o.ramal, o.km::text as km, o.tipo, o.tablero, o.longitud_m::text as longitud_m,
-           o.luz_m::text as luz_m, o.material, o.provincia, o.estados, o.observaciones, o.alcance, o.sin_dato,
-           o.vigente_desde::text as vigente_desde, o.archivo, o.pagina, o.fila
-      from red_ferroviaria.obras_de_arte o
+  const { rows } = await sql<FilaDeObra & { corregidos: Partial<ValoresDeObra> }>`
+    select ${COLUMNAS_DE_OBRA}, o.corregidos
+      from ${obrasConSusDatos(fecha)} o
      where o.vigente_desde <= ${fecha}::date and ${donde}
      order by o.linea, o.ramal, o.km, o.id`.execute(conexion);
   const vigentes = await calificacionesVigentes(
@@ -445,42 +549,17 @@ async function leerObras(
     rows.map((f) => f.id),
     fecha,
   );
-  return rows.map((f) => {
-    const datos: DatosDeObraDeArte = {
-      tipo: campo(f.tipo as Exclude<DatosDeObraDeArte["tipo"], CampoSinDato> | null, f.sin_dato, "tipo"),
-      tablero:
-        f.tablero === null && !Object.hasOwn(f.sin_dato, "tablero")
-          ? null
-          : campo(
-              f.tablero as Exclude<NonNullable<DatosDeObraDeArte["tablero"]>, CampoSinDato> | null,
-              f.sin_dato,
-              "tablero",
-            ),
-      longitud: campo(f.longitud_m === null ? null : Number(f.longitud_m), f.sin_dato, "longitud"),
-      luz: campo(f.luz_m === null ? null : Number(f.luz_m), f.sin_dato, "luz"),
-      material: campo(f.material, f.sin_dato, "material"),
-      provincia: campo(
-        f.provincia as Exclude<DatosDeObraDeArte["provincia"], CampoSinDato> | null,
-        f.sin_dato,
-        "provincia",
-      ),
-      estados: Object.fromEntries(
-        COMPONENTES_DE_OBRA.map((c) => [c, campo(f.estados[c] ?? null, f.sin_dato, `estado.${c}`)]),
-      ) as DatosDeObraDeArte["estados"],
-      observaciones: f.observaciones,
-    };
-    return {
-      obraDeArteId: f.id,
-      linea: f.linea,
-      ramal: f.ramal,
-      km: Number(f.km),
-      ...datos,
-      alcance: f.alcance,
-      vigenteDesde: f.vigente_desde,
-      origen: { linea: f.linea, archivo: f.archivo, pagina: f.pagina, fila: f.fila },
-      calificacion: vigentes.get(f.id) ?? null,
-    };
-  });
+  return rows.map((f) => ({
+    obraDeArteId: f.id,
+    linea: f.linea,
+    ramal: f.ramal,
+    km: Number(f.km),
+    ...datosDeObra({ ...valoresCargados(f), ...f.corregidos }, f.sin_dato),
+    alcance: f.alcance,
+    vigenteDesde: f.vigente_desde,
+    origen: { linea: f.linea, archivo: f.archivo, pagina: f.pagina, fila: f.fila },
+    calificacion: vigentes.get(f.id) ?? null,
+  }));
 }
 
 /**
@@ -586,7 +665,12 @@ async function filasYaCargadas(
   );
 }
 
-/** Las OdA ya cargadas de esos ramales, por su clave (ramal, km y tipo), con la fila de la que salen. */
+/**
+ * Las OdA ya cargadas de esos ramales, por su clave (ramal, km y tipo), con la fila de la que salen: como las imprimió el
+ * anexo y, si se corrigieron, con cada km y cada tipo que tuvieron, en todas las combinaciones. Así ningún listado, con lo
+ * viejo, lo nuevo o una mezcla, carga la misma OdA dos veces: la repetida quedaría en el inventario congelado
+ * (REQ-RED-004; T1-482).
+ */
 async function obrasCargadas(
   trx: Transaction<Tablas>,
   ramales: readonly string[],
@@ -594,24 +678,32 @@ async function obrasCargadas(
   if (ramales.length === 0) return new Map();
   const { rows } = await sql<{
     ramal: string;
-    km: string;
-    tipo: string | null;
+    kms: string[];
+    tipos: (TipoDeObraDeArte | null)[];
     sin_dato: Record<string, string>;
     pagina: number;
     fila: number;
     importacion_id: string;
   }>`
-    select ramal, km::text as km, tipo, sin_dato, pagina, fila, importacion_id::text as importacion_id
-      from red_ferroviaria.obras_de_arte
-     where ramal in (${sql.join(ramales)})`.execute(trx);
-  return new Map(
-    rows.map((f) => [
-      claveDeObra({
-        ramal: f.ramal,
-        km: Number(f.km),
-        tipo: campo(f.tipo as Exclude<DatosDeObraDeArte["tipo"], CampoSinDato> | null, f.sin_dato, "tipo"),
-      }),
-      { pagina: f.pagina, fila: f.fila, importacion_id: f.importacion_id },
-    ]),
-  );
+    select o.ramal, o.sin_dato, o.pagina, o.fila, o.importacion_id::text as importacion_id,
+           o.km::text || array(select c.valor from red_ferroviaria.correcciones_de_obras_de_arte c
+                                where c.obra_de_arte_id = o.id and c.campo = 'km' order by c.id) as kms,
+           o.tipo || array(select c.valor from red_ferroviaria.correcciones_de_obras_de_arte c
+                            where c.obra_de_arte_id = o.id and c.campo = 'tipo' order by c.id) as tipos
+      from red_ferroviaria.obras_de_arte o
+     where o.ramal in (${sql.join(ramales)})
+     order by o.id`.execute(trx);
+  const porClave = new Map<string, { pagina: number; fila: number; importacion_id: string }>();
+  const agregar = (f: (typeof rows)[number], km: string, tipo: TipoDeObraDeArte | null) => {
+    const clave = claveDeObra({
+      ramal: f.ramal,
+      km: Number(km),
+      tipo: tipo ?? { sinDato: true, texto: f.sin_dato.tipo ?? "" },
+    });
+    if (!porClave.has(clave)) porClave.set(clave, f);
+  };
+  // Primero lo que imprimió el anexo de todas: ante dos OdA con la misma clave, manda la que la trae de origen.
+  for (const f of rows) agregar(f, f.kms[0] as string, f.tipos[0] ?? null);
+  for (const f of rows) for (const km of f.kms) for (const tipo of f.tipos) agregar(f, km, tipo);
+  return porClave;
 }

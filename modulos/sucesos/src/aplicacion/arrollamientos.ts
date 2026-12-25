@@ -165,22 +165,23 @@ export async function registrarArrollamientoSiCorresponde(
 }
 
 /**
- * Con el arrollamiento registrado, el legajo del conductor no cambia: el seguimiento ya se abrió con él (409). Lo llama
- * la edición del suceso antes de guardar el conductor.
+ * Con el arrollamiento registrado, la edición del suceso no recibe el legajo del conductor: el seguimiento ya se abrió con
+ * él (409). Se rechaza también si es el mismo: aceptar solo ese dejaría averiguarlo probando legajos, sin el rol
+ * `datos_reservados` y sin rastro (Ley 25.326).
  */
-export async function exigirLegajoDelArrollamiento(trx: Trx, sucesoId: string, legajoNuevo: string | null) {
+export async function exigirSinArrollamientoParaElLegajo(trx: Trx, sucesoId: string) {
   const fila = await trx
-    .selectFrom("sucesos.arrollamientos_del_suceso as a")
-    .innerJoin("sucesos.personas_del_suceso as p", "p.id", "a.persona_id")
-    .select("p.legajo")
-    .where("a.suceso_id", "=", sucesoId)
+    .selectFrom("sucesos.arrollamientos_del_suceso")
+    .select("suceso_id")
+    .where("suceso_id", "=", sucesoId)
     .executeTakeFirst();
-  if (fila && (fila.legajo?.trim() || null) !== legajoNuevo) {
+  if (fila) {
     throw new ErrorDeDominio({
       codigo: "conflicto",
       titulo: "El arrollamiento ya abrió el seguimiento del conductor",
       estado: 409,
-      detalle: "El legajo del conductor de un arrollamiento registrado no cambia (CCT LF art. 34)",
+      detalle:
+        "El legajo del conductor de un arrollamiento registrado no cambia (CCT LF art. 34): corregí solo el nombre",
     });
   }
 }

@@ -411,6 +411,18 @@ describe("partir no sirve para esquivar el acto", () => {
     expect(new Set((await leer()).map((s) => s.vigenteDesde))).toEqual(new Set(["2026-02-01"]));
   });
 
+  it("REQ-RED-009: partir uno al que un acto le cambió la exigida no lo pide; extender una parte sobre la otra o a km nuevos, sí", async () => {
+    // Se parte el último, que tiene km libres al lado.
+    const cambia = { versionId: await versionEn(400), caso: "cambio", vigenteDesde: MARZO, motivo };
+    await e.escribir(CORRIGE, { ...cambia, valor: { exigida: "III" }, ...acto });
+    const leido = await loQueSeLee();
+    await partir(400, 420);
+    expect(await loQueSeLee()).toEqual(leido);
+    await pideElActo(CORRIGE, { versionId: await versionEn(430), ...mal, kmHasta: 505 });
+    await pideElActo(CORRIGE, { versionId: await versionEn(430), ...mal, kmDesde: 430 });
+    await pideElActo(CORRIGE, { versionId: await versionEn(400), ...mal, kmHasta: 430 });
+  });
+
   it("REQ-RED-009: en el hueco que deja una parte achicada con su acto, cargar otra exigida pide el suyo", async () => {
     await partir(240, 300);
     await e.escribir(CORRIGE, { versionId: await versionEn(320), ...mal, kmDesde: 310, ...acto });

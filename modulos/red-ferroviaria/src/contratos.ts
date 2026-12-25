@@ -11,6 +11,7 @@ import type { CampoSinDato, Capa, SIN_DATO, ValorDeClase, ValoresDeCapa, Via } f
 import type { ClaseMeta, ObraComprometida } from "./dominio/claseDeVia.ts";
 import type { CondicionLegalDePaso } from "./dominio/condicionLegal.ts";
 import type { CapaDelInventario, DatoDeSegmentoCorregido } from "./dominio/correccionDeCapas.ts";
+import type { CampoCorregibleDeObra } from "./dominio/datosDeObraDeArte.ts";
 import type { CasoDeCorreccion } from "./dominio/datosDePaso.ts";
 import type { ObraAdicionalEnCurso, ResultadoDeLaRespuesta } from "./dominio/desafectacion.ts";
 import type {
@@ -243,6 +244,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
   datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
+  datosDeObraDeArteCorregidos: { tipo: "red-ferroviaria.datos-de-obra-de-arte-corregidos", version: 1 },
   segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
   segmentoDeCapaPartido: { tipo: "red-ferroviaria.segmento-de-capa-partido", version: 1 },
   inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
@@ -1190,6 +1192,35 @@ export type DatosObraDeArteCalificada = CalificacionDeObraDeArte & {
 };
 
 export type EventoObraDeArteCalificada = Evento<"red-ferroviaria.obra-de-arte-calificada", DatosObraDeArteCalificada>;
+
+/** Un dato corregido de una OdA: qué decía, qué dice y los días en que vale (`vigenteHasta` exclusive). */
+export type DatoDeObraCorregido = {
+  campo: CampoCorregibleDeObra;
+  /** El km, la longitud y la luz van como número; los demás, como texto; `null` es «sin dato». */
+  anterior: string | number | null;
+  valor: string | number | null;
+  vigenteDesde: FechaCivil;
+  /** El día en que empieza el valor siguiente, si ya había uno; `null` si es el último. */
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * La corrección del km o de los datos del anexo de una OdA (T1-482; REQ-RED-017 y REQ-RED-033), con los mismos dos casos
+ * que un PaN. Un `estado.general` que vale desde el principio cambia también la calificación del inventario inicial.
+ */
+export type DatosDeObraDeArteCorregidos = {
+  obraDeArteId: string;
+  linea: string;
+  ramal: string;
+  caso: "mal-cargado" | "cambio";
+  corregidos: DatoDeObraCorregido[];
+  motivo: string;
+};
+
+export type EventoDatosDeObraDeArteCorregidos = Evento<
+  "red-ferroviaria.datos-de-obra-de-arte-corregidos",
+  DatosDeObraDeArteCorregidos
+>;
 
 /**
  * Un activo de la infraestructura (REQ-RED-019): su clase de la taxonomía del técnico 26.1.1, su ubicación puntual o

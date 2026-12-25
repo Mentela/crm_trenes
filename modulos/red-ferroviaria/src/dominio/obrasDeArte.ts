@@ -72,6 +72,10 @@ const TIPOS_CON_TABLERO: readonly TipoDeObraDeArte[] = [
   "puente-a-desnivel",
 ];
 
+/** Si la clase tiene tablero; sin saber la clase (`null`), se releva igual. */
+export const tieneTablero = (tipo: string | null) =>
+  tipo === null || (TIPOS_CON_TABLERO as readonly string[]).includes(tipo);
+
 /** Técnico 27.9.1: la calificación de cada OdA. */
 export const CALIFICACIONES = ["bueno", "regular", "malo"] as const;
 export type Calificacion = (typeof CALIFICACIONES)[number];

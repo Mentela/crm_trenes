@@ -321,6 +321,11 @@ export const erroresDeLecturaDelInventario = {
   404: problema("No existe o es de otra empresa o línea"),
 } as const;
 
+/** T1-458: también al pedir el congelamiento y al confirmar el pedido. */
+export const sinLecturaDeLaRed = problema(
+  "El sistema no tiene conectada la lectura del acta de la red (`acta-de-la-red-sin-conexion`): no se guarda nada",
+);
+
 export const erroresDelCongelamiento = {
   400: problema("Entrada mal formada"),
   401: problema("Sin token o token inválido"),
@@ -334,6 +339,7 @@ export const erroresDelCongelamiento = {
     "La fecha o la referencia del acta faltan (todas las faltas en `errores`), el informe conjunto de la línea no " +
       "está cerrado o la línea no tiene bienes transferidos",
   ),
+  503: sinLecturaDeLaRed,
 } as const;
 
 const erroresDeCargaDePdf = {

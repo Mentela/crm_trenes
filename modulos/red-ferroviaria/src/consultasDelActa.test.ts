@@ -180,12 +180,18 @@ describe("el acta confirmada de la red, para otro módulo", () => {
   });
 
   it("REQ-RED-022: si no se puede leer da error, nunca null", async () => {
-    await expect(
-      db.transaction().execute(async (trx) => {
-        await sql`select 1 / 0`.execute(trx).catch(() => {});
-        return leerActaConfirmada(trx, { linea: "urquiza" });
-      }),
-    ).rejects.toMatchObject({ code: "25P02" });
+    // Falla la lectura del acta y no una sentencia anterior: en la base de este archivo, `crm_app` se queda sin el permiso.
+    await sql`revoke select on red_ferroviaria.actas_de_tdp from crm_app`.execute(e.base.db);
+    try {
+      await expect(leer("urquiza")).rejects.toMatchObject({
+        code: "42501",
+        message: "permission denied for table actas_de_tdp",
+      });
+    } finally {
+      await sql`grant select on red_ferroviaria.actas_de_tdp to crm_app`.execute(e.base.db);
+    }
+    // Con el permiso de vuelta se lee la confirmada: lo que faltaba era solo eso.
+    expect(await leer("urquiza")).not.toBeNull();
   });
 
   it("REQ-RED-022: solo con una transacción READ COMMITTED: con otra diría que no hay acta después de esperar", async () => {

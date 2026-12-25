@@ -4,7 +4,7 @@ titulo: Bienes: prioridad alta: sacar el congelamiento del inventario inicial en
 etapa: 1
 modulo: modulos/bienes
 estado: lista
-depende: [T1-476, T1-477, T1-481]
+depende: [T1-476, T1-477, T1-481, T1-490]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
 ---
@@ -26,3 +26,5 @@ requiere_humano: true
 
 - **Sensible, prioridad alta:** el congelado no tiene vuelta atrás.
 - Pedida por la sesión de revisión en la PR #482, 2026-12-25.
+- El primer intento se frenó, sin PR: el test del worker que siembra un inventario sin pedido dejaría de andar. Lo resuelve antes [T1-490](T1-490-worker-prioridad-alta-el-test-de-los-pdf-del-acta-siembra-un-inventario-confirmado-por-dos-personas.md). Con un cambio temporal, `apps/api` y `apps/datos-de-prueba` dieron verde, y nadie más usa la ruta para congelar.
+- Para retomarla, visto en el código: la 0019 ya exige que el inventario coincida con el pedido que nombra y que lo congele otra persona; falta que el pedido sea obligatorio, por ejemplo con un `check` `not valid`, como en la migración 0003 de `modulos/acceso`. `guardarInventarioInicial` también se exporta y acepta un pedido nulo. El estado `sin_efecto` y su evento ya no se producirían, pero se tienen que seguir leyendo. `docs/arquitectura.md`, línea 530, queda vieja: se suma una línea que lo aclara.

@@ -35,6 +35,7 @@ import {
   corregirNombreDeLaRed,
   corregirProgresivas,
 } from "../aplicacion/correcciones.ts";
+import { corregirDatosDeObraDeArte } from "../aplicacion/correccionesDeObra.ts";
 import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import { tramo } from "./esquemas.ts";
@@ -187,7 +188,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Clase actual y exigida, velocidad, carga por eje e intervención, cada una en su capa. No trae la Clase de Vía " +
       "recibida: va con `clase-de-via-recibida`. Rechaza la fila con una progresiva fuera de los tramos del ramal: el " +
-      `listado de ramales va antes; y la que necesita un acto por lo que ya se cargó en esos km: va con \`segmentos-de-capa\`. ` +
+      "listado de ramales va antes; y la que necesita un acto por lo que ya se cargó en esos km, aunque sea por una sola " +
+      "capa: para seguir, se vuelve a importar la fila con la celda de esa capa vacía (en la clase, la actual y la exigida) " +
+      "y esa capa se carga con `segmentos-de-capa`, con su acto. El detalle del rechazo dice qué celdas son. " +
       `No rige desde después de hoy (422). ${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
     respuesta: esquemas.importacionCargada,
@@ -317,15 +320,30 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     ejecutar: corregirCondicionLegalDePaso,
   });
   corregir({
+    url: "/red/correcciones/datos-de-obras-de-arte",
+    summary: "Corrige el km o los datos del listado de una obra de arte (REQ-RED-017)",
+    description:
+      "El km, el tipo, el tablero, la longitud, la luz, el material, la provincia, los estados y las observaciones. Con " +
+      "`mal-cargado` el valor nuevo vale desde el principio del equivocado, y puede volver a «sin dato» (`null`); con " +
+      "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). Un estado general que vale " +
+      "desde el principio corrige también la calificación del inventario inicial (REQ-RED-018); si cambió después, la " +
+      "calificación no cambia: la cambia una inspección (técnico 27.9.1). Un km del otro lado de un límite responde 422 " +
+      `\`cambio-de-extension\`. ${CORRECCION}`,
+    body: esquemas.correccionDeDatosDeObra,
+    respuesta: esquemas.datosDeObraCorregidos,
+    ejecutar: corregirDatosDeObraDeArte,
+  });
+  corregir({
     url: "/red/correcciones/segmentos-de-capa",
     summary: "Corrige un segmento de clase, velocidad, carga por eje o superestructura (REQ-RED-008 a REQ-RED-011)",
     description:
       "La vía, los km o los datos de la capa. Con `mal-cargado` el dato nuevo vale desde el principio del equivocado; con " +
       "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). Lleva el acto, además del " +
       "motivo, si cambia la clase exigida, o los km, la vía o el inicio de un segmento que la trae (contrato 9.6.7), y si " +
-      "la velocidad o la carga por eje sube, con los dos casos, si desde un día va a otros km u otra vía, o si llega a " +
-      "km y días que ya tuvieron una menor (anexo IV 5.2), también si la suba queda al bajar lo de antes o al correr el inicio. Si el valor menor fue un error de carga, va " +
-      "el acto que respalda el correcto. Los datos que no se corrigen conservan su acto " +
+      "la velocidad o la carga por eje sube, con los dos casos, si desde un día va a otros km u otra vía, si llega a " +
+      "km y días que ya tuvieron una menor (anexo IV 5.2), también si la suba queda al bajar lo de antes o al correr el " +
+      "inicio, o si el segmento ya tuvo una suba y va a más km o a otra vía, aunque ahí nunca haya habido otro valor. Si " +
+      "el valor menor fue un error de carga, va el acto que respalda el correcto. Los datos que no se corrigen conservan su acto " +
       "o su fundamento, en `respaldos`. La clase " +
       "recibida se corrige solo con `mal-cargado`. Con `inicio`, solo y con `mal-cargado`, corrige el día desde el que rige " +
       "el segmento: lo que decía antes de ese día deja de valer. Si la versión ya no vale, porque otro la corrigió antes, " +

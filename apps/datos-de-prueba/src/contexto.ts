@@ -40,12 +40,17 @@ export const pdf = (contenido: string) => ({
   contenido: crearPdf(`${contenido}.`).toString("base64"),
 });
 
-/** Todas las páginas de un listado, como el concesionario, que ve todas las empresas y todas las líneas. */
+/**
+ * Todas las páginas de un listado, como el concesionario, que ve todas las empresas y todas las líneas. La página
+ * siguiente se pide con `cursor` en la red y con `despuesDe` en los demás módulos: el parámetro equivocado se ignora y
+ * la ruta contesta siempre la primera.
+ */
 export async function listar<T>(cliente: Cliente, ruta: string, lista: string): Promise<T[]> {
+  const parametro = ruta.startsWith("/red/") ? "cursor" : "despuesDe";
   const todos: T[] = [];
   let siguiente: string | null = null;
   do {
-    const cursor: string = siguiente ? `&despuesDe=${encodeURIComponent(siguiente)}` : "";
+    const cursor: string = siguiente ? `&${parametro}=${encodeURIComponent(siguiente)}` : "";
     const pagina: Record<string, unknown> = await cliente.leer(
       "concesionario",
       `${ruta}${ruta.includes("?") ? "&" : "?"}limite=200${cursor}`,
@@ -106,11 +111,7 @@ export async function leerContexto(
   };
   const hoy = fechaCivil(new Date());
   for (const linea of LINEAS) {
-    // Una página, la más larga que da la ruta: los datos de prueba se reparten en unos pocos tramos.
-    const { tramos } = await cliente.leer<{ tramos: Tramo[] }>(
-      "concesionario",
-      `/red/tramos?fecha=${hoy}&linea=${linea}&limite=500`,
-    );
+    const tramos = await listar<Tramo>(cliente, `/red/tramos?fecha=${hoy}&linea=${linea}`, "tramos");
     contexto.tramos[linea] = tramos.map(ascendente);
   }
   return contexto;

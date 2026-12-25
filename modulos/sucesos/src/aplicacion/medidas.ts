@@ -190,7 +190,9 @@ export async function registrarMedida(
   pedido: PedidoDeMedida,
 ): Promise<Medida> {
   return enTransaccion(deps.db, async (trx) => {
-    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId);
+    // Primero el suceso y después el informe, como el cierre (`BloqueoDelSuceso`): la medida toma el suceso por su clave
+    // foránea, y tomarlo recién ahí, con el informe ya bloqueado, los trababa (T1-486).
+    const suceso = await sucesoAutorizado(trx, usuario, "escribir", sucesoId, undefined, "compartir");
     const medida: NuevaMedida = validarNuevaMedida(
       {
         origen: pedido.origen,
