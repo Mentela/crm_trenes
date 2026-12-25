@@ -969,6 +969,8 @@ export async function editarSuceso(
     const anterior = sucesoDe(fila);
     const { version: _, conductor: conductorPedido, jefeTren: jefePedido, ...pedidos } = cambios;
     const despues = normalizar({ ...datosDe(anterior), ...definidos(pedidos) });
+    // Antes de comparar con lo guardado: la respuesta no depende de si el legajo es el correcto.
+    if (conductorPedido?.legajo !== undefined) await exigirSinArrollamientoParaElLegajo(trx, id);
     const guardadas = await personasDelAviso(trx, id);
     const conductor = cambioDePersona("conductor", guardadas.conductor, conductorPedido);
     const jefeTren = cambioDePersona("jefeTren", guardadas.jefeTren, jefePedido);
@@ -1005,7 +1007,6 @@ export async function editarSuceso(
       .set({ ...columnas(despues, validado), ...ubicacion })
       .where("id", "=", id)
       .execute();
-    if (conductorPedido?.legajo !== undefined) await exigirSinArrollamientoParaElLegajo(trx, id);
     const personas: { id: string; cambio: CambioDePersona }[] = [];
     for (const cambio of [conductor, jefeTren]) {
       if (cambio) personas.push({ id: await guardarCambioDePersona(deps, trx, usuario, id, cambio), cambio });

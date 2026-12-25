@@ -53,20 +53,24 @@ export async function personasDelAviso(
 export type CambioDePersona = { campo: CampoDePersona; antes: PersonaGuardada | null; queda: DatosDeLaPersona };
 
 /**
- * Lo que la edición le cambia a una persona, o null si nada: sin la persona (o con `null`), sin cambios en sus datos. El
- * dato que el pedido no trae se conserva; `null` o un texto vacío lo borra. Borrar el último que la identifica es 422.
+ * La corrección que pide la edición de una persona, o null si no pide ninguna: sin la persona (o con `null`), sin ninguno de
+ * sus datos, o vacía si no estaba cargada. El dato que el pedido no trae se conserva; `null` o un texto vacío lo borra.
+ * Borrar el último que la identifica es 422.
+ *
+ * Un dato igual al guardado también es una corrección: sube la versión, publica y se audita como cualquier otra. Si no, la
+ * respuesta diría si es el guardado, y un dato reservado no se confirma fuera de su lectura auditada (Ley 25.326, arts. 9 y 10).
  */
 export function cambioDePersona(
   campo: CampoDePersona,
   antes: PersonaGuardada | null,
   pedido: PersonaDelAviso | null | undefined,
 ): CambioDePersona | null {
-  if (!pedido) return null;
+  if (!pedido || (pedido.nombre === undefined && pedido.legajo === undefined)) return null;
   const dato = (clave: keyof DatosDeLaPersona) =>
     pedido[clave] === undefined ? (antes?.[clave] ?? null) : textoONulo(pedido[clave]);
   const queda = { nombre: dato("nombre"), legajo: dato("legajo") };
-  if (queda.nombre === (antes?.nombre ?? null) && queda.legajo === (antes?.legajo ?? null)) return null;
   if (!queda.nombre && !queda.legajo) {
+    if (!antes) return null;
     throw new ErrorDeDominio({
       codigo: "validacion",
       titulo: "La persona no puede quedar sin ningún dato que la identifique",

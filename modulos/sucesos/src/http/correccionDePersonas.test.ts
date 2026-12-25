@@ -187,26 +187,57 @@ describe.each(CAMPOS)("corregir %s", (campo) => {
     },
   );
 
-  it("REQ-SUC-016: guardar lo mismo, o no pedir nada, no agrega nada", async () => {
+  it("REQ-SUC-016: no pedir ningún dato no agrega nada", async () => {
     const { id } = await alta({ [campo]: { nombre: "Casilda Igual", legajo: "LEG-30001" } });
     const inicial = await fotoDe(id);
-    for (const pedido of [
-      { nombre: "Casilda Igual", legajo: "LEG-30001" },
-      { nombre: " Casilda Igual " },
-      { legajo: "LEG-30001" },
-      {},
-      null,
-    ]) {
+    for (const pedido of [{}, null]) {
       const r = await ok(corregir(id, 1, { [campo]: pedido }));
       expect(r.version, JSON.stringify(pedido)).toBe(1);
       expect(await fotoDe(id), JSON.stringify(pedido)).toEqual(inicial);
     }
     // Con otro dato del suceso en el mismo pedido, cambia ese y nada más.
-    await ok(corregir(id, 1, { [campo]: { nombre: "Casilda Igual" }, clima: "Lluvia" }));
+    await ok(corregir(id, 1, { [campo]: {}, clima: "Lluvia" }));
     const [evento] = await entorno.eventos("sucesos.suceso-actualizado", "sucesoId", id);
     expect(evento?.cambios).toEqual(["clima", "datosFaltantes"]);
     expect(await correcciones(await personaDe(id, campo))).toEqual([]);
   });
+
+  // Ley 25.326, arts. 9 y 10: un dato reservado no se confirma fuera de su lectura auditada.
+  it.each([
+    ["el nombre", { nombre: " Casilda Igual " }, { nombre: "Casilda Otra" }],
+    ["el legajo", { legajo: "LEG-30001" }, { legajo: "LEG-30002" }],
+    ["los dos", { nombre: "Casilda Igual", legajo: "LEG-30001" }, { nombre: "Casilda Otra", legajo: "LEG-30002" }],
+  ])(
+    "REQ-SUC-016: mandar %s que ya estaba responde y publica lo mismo que mandar otro, y queda auditado sin valor pisado",
+    async (_, acierta, yerra) => {
+      const probar = async (pedido: object) => {
+        const { id } = await alta({ [campo]: { nombre: "Casilda Igual", legajo: "LEG-30001" } });
+        const r = await corregir(id, 1, { [campo]: pedido });
+        expect(r.statusCode, r.body).toBe(200);
+        // Lo propio de cada suceso: el id, el número y las horas en que se guardó.
+        const sinLoPropio = (o: object) =>
+          JSON.parse(
+            JSON.stringify(o, (clave, valor) =>
+              ["numero", "registradoEn", "actualizadoEn", "ocurridoEn"].includes(clave) ? undefined : valor,
+            ).replaceAll(id, "suc_x"),
+          );
+        const registros = await correcciones(await personaDe(id, campo));
+        const eventos = await entorno.eventos("sucesos.suceso-actualizado", "sucesoId", id);
+        return { respuesta: sinLoPropio(r.json()), eventos: eventos.map(sinLoPropio), registros };
+      };
+      const acierto = await probar(acierta);
+      const error = await probar(yerra);
+      expect(acierto.respuesta).toEqual(error.respuesta);
+      expect(acierto.respuesta.version).toBe(2);
+      expect(acierto.eventos).toEqual(error.eventos);
+      expect(acierto.eventos.map((e: { cambios: string[] }) => e.cambios)).toEqual([[campo]]);
+      expect(acierto.registros).toHaveLength(1);
+      expect(acierto.registros[0]).toMatchObject({ accion: "modificar", actor: `usuario:${A.id}` });
+      expect(acierto.registros[0]?.antes).not.toHaveProperty("textosGuardados");
+      expect(error.registros[0]?.antes).toHaveProperty("textosGuardados");
+      await sinRastro("Casilda Igual", "Casilda Otra", "LEG-30001", "LEG-30002");
+    },
+  );
 
   it.each([
     ["los dos en null", { nombre: "Ovidio Unico", legajo: "LEG-40001" }, { nombre: null, legajo: null }],

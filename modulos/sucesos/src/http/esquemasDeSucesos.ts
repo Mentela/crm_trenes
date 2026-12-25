@@ -126,7 +126,8 @@ export const PERSONAS_VACIAS =
 /** Qué hace la edición con cada dato de la persona (T1-485; Ley 25.326, art. 4; contrato 24.3.3). */
 export const DATOS_DE_LA_PERSONA_EN_LA_EDICION =
   "Dentro de `conductor` o `jefeTren`, el `nombre` o el `legajo` que no viene se conserva, y `null` o un texto vacío lo " +
-  "borra; si no queda ninguno de los dos, 422. Lo que se corrige o se borra queda guardado y no se puede cambiar: sale " +
+  "borra; si no queda ninguno de los dos, 422. Mandar un dato igual al guardado cuenta como una corrección: sube la " +
+  "versión y queda auditado, así la respuesta no dice si era ese. Lo que se corrige o se borra queda guardado y no se puede cambiar: sale " +
   "solo en el expediente y en la exportación completa, si llevan los datos reservados. Con el arrollamiento registrado, " +
   "un pedido que trae el `legajo` del conductor es 409, aunque sea el mismo: se corrige solo el `nombre`.";
 
