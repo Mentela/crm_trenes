@@ -36,13 +36,14 @@ Cada PDF del Acta de Toma de Posesión queda en el almacén y no se puede borrar
 - **Lo que no cubre:**
   - La cuenta es de cada proceso de la API: con varias réplicas el tope se multiplica, y un reinicio la vacía (como T1-310).
   - `POST /bienes/inventarios-iniciales/:id/comunicaciones` también sube un PDF que no se borra y no entra en esta ventana: la tarea pide la ruta del acta. Bienes ya la corta en 30 comunicaciones por inventario.
-- **Verificación local:** lint, tipos, límites y trazabilidad en verde. De los tests se corrió solo `apps/api`: pasan todos menos `src/exportacionDePuntaAPunta.test.ts`, que en esta máquina falla contra el MinIO compartido. La corrida completa queda para el CI.
+- **Verificación local (`pnpm verificar` completo):** lint, tipos, límites y trazabilidad en verde. De 7516 tests pasaron 7514. Los otros dos, de `apps/datos-de-prueba/src/cargarConRed.test.ts`, pasaron los 60 s de espera con la máquina cargada; corridos solos, pasan en menos de 30 s cada uno. Falta la corrida completa en verde del CI.
+- **Corrección de la revisión de la PR #483:** la prioridad de la nota final pasó de media a alta, porque la PR cambia `src/app.ts`, que es arranque de la API.
 - **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio.
 
 ## Para la revisión final
 
 - **Tema:** 10. Límites de uso
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** cada usuario puede subir hasta 12 veces en 10 minutos el PDF del Acta de Toma de Posesión, sumando la red y los bienes. El pedido siguiente se rechaza sin leerlo ni guardar nada, y dice cuántos segundos esperar. Antes no había límite. La cuenta es aparte de la de las constataciones, que siguen igual. No se cambió ningún assert de tests existentes.
 - **Por qué es sensible:** es un límite de uso sobre un trámite con efecto legal (contrato 5.4.2), y lo que protege es un almacén del que no se puede borrar. Si es bajo, frena una carga legítima; si es alto, deja acumular archivos.
 - **Qué mirar:** cargar las tres líneas en los dos módulos son 6 subidas, y también cuentan los intentos rechazados por un dato mal cargado. Con archivos de 50 MB, el máximo por omisión, un usuario todavía puede dejar hasta 600 MB cada 10 minutos. ¿12 cada 10 minutos está bien, o conviene otro número?
