@@ -183,8 +183,10 @@ const informesPorArchivo = (linea: string) => sql`(
  * vía, con el fundamento de su Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
  * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. De las capas cuenta, en
  * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
- * dice. Una corrección que va y vuelve deja otro cambio. Lo que no tiene ruta de carga ni de corrección (jurisdicciones,
- * zonas, desvíos y otros activos) no cuenta.
+ * dice. Una corrección que va y vuelve deja otro cambio. También las correcciones de las obras de arte, que alcanzan a las
+ * de fuera de la concesión; su clave va solo si hay alguna, para que un acta registrada antes de que existieran se pueda
+ * confirmar (T1-482). Lo que no tiene ruta de carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no
+ * cuenta.
  */
 async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCivil): Promise<string> {
   const rige = sql`vigente_desde <= ${fecha}::date and (vigente_hasta is null or vigente_hasta > ${fecha}::date)`;
@@ -215,7 +217,15 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
                   from red_ferroviaria.segmentos_de_capa where ${deLaLinea} and ${rige} and reemplazada_por is null),
       'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
                           from ${informesPorArchivo(linea)})
-    ) as resto`.execute(conexion);
+    ) || coalesce((
+      select jsonb_build_object('correccionesDeObrasDeArte', jsonb_agg(
+               jsonb_build_array(rige.obra_de_arte_id, rige.campo, rige.cambio_id) order by rige.obra_de_arte_id, rige.campo))
+        from (select distinct on (c.obra_de_arte_id, c.campo) c.obra_de_arte_id, c.campo, c.cambio_id
+                from red_ferroviaria.correcciones_de_obras_de_arte c
+               where c.obra_de_arte_id in (select id from red_ferroviaria.obras_de_arte where ${deLaLinea})
+                 and c.vigente_desde <= ${fecha}::date
+               order by c.obra_de_arte_id, c.campo, c.vigente_desde desc, c.id desc) rige
+      having count(*) > 0), '{}') as resto`.execute(conexion);
   return huellaDeContenido(rows[0]?.resto);
 }
 
