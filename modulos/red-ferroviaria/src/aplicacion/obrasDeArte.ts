@@ -70,6 +70,7 @@ import { provinciaDistinta } from "../dominio/pasosANivel.ts";
 import { puntosAMenosDe } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
+import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
@@ -92,6 +93,8 @@ export type ResultadoDeObrasDeArte = {
   informe: InformeDeObrasDeArte;
   /** OdA cargadas por esta importación (0 si el archivo ya estaba cargado). */
   obrasNuevas: number;
+  /** Dónde está cada fila cargada del archivo, la haya cargado esta importación u otra anterior. */
+  filasCargadas: FilaDelListado[];
 };
 
 /**
@@ -272,7 +275,7 @@ export async function importarObrasDeArte<E>(
       despues: datos,
     });
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.obrasDeArteImportadas, datos });
-    return { importacionId, huella, informe, obrasNuevas };
+    return { importacionId, huella, informe, obrasNuevas, filasCargadas: filas.map((f) => f.origen) };
   });
 }
 

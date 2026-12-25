@@ -19,11 +19,12 @@ import type {
 } from "../contratos.ts";
 import { cargaInicialCerrada, exigirVigenciaHastaHoy } from "../dominio/cargaInicial.ts";
 import type { DatosDeEje } from "../dominio/eje.ts";
+import type { AvisoDeCarga } from "../dominio/fueraDeTramo.ts";
 import type { DatosDeLimite } from "../dominio/limites.ts";
 import { type DatosDePunto, puntoInvalido } from "../dominio/puntos.ts";
 import type { DatosDeResponsable } from "../dominio/responsables.ts";
 import type { DatosDeCambioDeSituacion } from "../dominio/situacion.ts";
-import { type DatosDelCambio, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { type DatosDelCambio, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { importarActivosLineales } from "./activosLineales.ts";
 import { importarCoordenadasDelAnexo2 } from "./anexo2.ts";
 import { importarAnexoIII } from "./anexoIII.ts";
@@ -36,6 +37,7 @@ import {
   exigirTextosAdmitidos,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
+import { avisoDeCarga, avisoDeImportacion } from "./fueraDeTramo.ts";
 import { candadoDe, candadoDelActaDeTdP, leerInventario } from "./inventarioDeInicio.ts";
 import { registrarLimite } from "./limites.ts";
 import { registrarLinea, registrarRamal } from "./lineasYRamales.ts";
@@ -111,8 +113,18 @@ export const cargarRamal = (deps: DependenciasDeEscritura, usuario: Usuario, ent
     (trx, contexto) => registrarRamal(trx, entrada, contexto),
   );
 
-/** Una importación como sale por HTTP: su informe y cuántos elementos cargó esta vez. */
-export type ImportacionCargada = { importacionId: string; huella: string; informe: unknown; nuevos: number };
+/** Una importación como sale por HTTP: su informe, cuántos elementos cargó esta vez y, si son puntos, el aviso. */
+export type ImportacionCargada = {
+  importacionId: string;
+  huella: string;
+  informe: unknown;
+  nuevos: number;
+  /**
+   * Los pasos a nivel o las obras de arte del archivo que quedaron en un km sin tramo (T1-508). No va en el informe, que se
+   * compara al confirmar el Acta de TdP y tiene que ser el mismo si se repite el archivo.
+   */
+  fueraDeTramo?: AvisoDeCarga[];
+};
 
 type Importador = (
   trx: Trx,
@@ -143,13 +155,19 @@ export const cargarCoordenadasDeEstaciones = importar(async (trx, entrada, conte
 });
 
 export const cargarPasosANivel = importar(async (trx, entrada, contexto, reloj) => {
-  const { pasosNuevos: nuevos, ...resto } = await importarPasosANivel(trx, entrada, contexto, reloj);
-  return { ...resto, nuevos };
+  const {
+    pasosNuevos: nuevos,
+    filasCargadas: filas,
+    ...resto
+  } = await importarPasosANivel(trx, entrada, contexto, reloj);
+  const fueraDeTramo = await avisoDeImportacion(trx, "paso-a-nivel", { linea: entrada.linea, filas });
+  return { ...resto, nuevos, fueraDeTramo };
 });
 
 export const cargarObrasDeArte = importar(async (trx, entrada, contexto) => {
-  const { obrasNuevas: nuevos, ...resto } = await importarObrasDeArte(trx, entrada, contexto);
-  return { ...resto, nuevos };
+  const { obrasNuevas: nuevos, filasCargadas: filas, ...resto } = await importarObrasDeArte(trx, entrada, contexto);
+  const fueraDeTramo = await avisoDeImportacion(trx, "obra-de-arte", { linea: entrada.linea, filas });
+  return { ...resto, nuevos, fueraDeTramo };
 });
 
 /** Un listado de las capas de la vía no rige desde después de hoy (422): el acta lo congelaría sin dato. */
@@ -191,13 +209,14 @@ function enSuLugar(error: unknown, lugar: number): unknown {
 
 /**
  * Un lote de estaciones, apeaderos, puertos y patios de una línea (REQ-RED-012): entran todas o ninguna, y el error
- * dice cuál falló. Cada ramal tiene que ser de la línea y estar en el alcance del usuario.
+ * dice cuál falló. Cada ramal tiene que ser de la línea y estar en el alcance del usuario. La que queda en un km sin tramo
+ * se carga igual y sale en `fueraDeTramo` (T1-508).
  */
 export const cargarEstaciones = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
   entrada: { linea: string; estaciones: DatosDePunto[] },
-): Promise<{ estaciones: DatosPuntoRegistrado[] }> =>
+): Promise<{ estaciones: DatosPuntoRegistrado[]; fueraDeTramo: AvisoDeCarga[] }> =>
   cargar(
     deps,
     usuario,
@@ -227,7 +246,12 @@ export const cargarEstaciones = (
           throw enSuLugar(error, i);
         }
       }
-      return { estaciones };
+      const fueraDeTramo = await avisoDeCarga(trx, "estacion", {
+        linea: entrada.linea,
+        desde: estaciones.map((x) => x.vigenteDesde).sort()[0] as FechaCivil,
+        elementos: estaciones.map((x) => ({ id: x.estacionId, ramal: x.ramal })),
+      });
+      return { estaciones, fueraDeTramo };
     },
   );
 
