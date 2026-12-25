@@ -72,6 +72,9 @@ const HIJAS_DEL_SUCESO = [
   "comunicaciones_del_suceso",
   // Las evidencias que prueban cada envío y el historial de cumplimientos del reloj (0028, T1-172): ids y horas.
   "constancias_de_comunicacion",
+  // Qué cambió cada corrección de la ubicación (0035, T1-442): sale también sin los reservados, para que un expediente entregado
+  // después de corregir diga por qué no coincide con uno anterior. Sin el motivo ni quién.
+  "correcciones_de_ubicacion",
   "cumplimientos_de_reloj",
   "costos_del_dano",
   "danos_de_terceros",
@@ -166,12 +169,13 @@ export function filtrosDeSucesos(
       select 1 from sucesos.versiones_de_documento as fv
       where fv.id = ${sql.ref(`${alias}.version_id`)} and ${documentoVisible(sql.ref("fv.documento_id"))})`,
   };
-  // El valor anterior de un texto editado: lo del suceso, con su alcance de hoy; lo del plan, por su empresa y su línea. La
-  // autoridad y el motivo de un acceso no son del expediente: dicen quién lo pidió o lo leyó, y no salen por acá (T1-473).
+  // El valor anterior de un texto editado y el motivo de una corrección (T1-442): lo del suceso, con su alcance de hoy; lo
+  // del plan, por su empresa y su línea. La autoridad y el motivo de un acceso no son del expediente: dicen quién lo pidió o
+  // lo leyó, y no salen por acá (T1-473).
   const textosDeLaAuditoria: CondicionDeAlcance = {
     enAlias: (
       alias,
-    ) => sql<boolean>`(${sql.ref(`${alias}.tipo`)} = 'valor_anterior' and (${conRamal.enAlias(alias)} or exists (
+    ) => sql<boolean>`(${sql.ref(`${alias}.tipo`)} in ('valor_anterior', 'motivo_de_correccion') and (${conRamal.enAlias(alias)} or exists (
       select 1 from sucesos.sucesos as ts where ts.id = ${sql.ref(`${alias}.suceso_id`)} and ${raiz.enAlias("ts")})))`,
   };
   const camino = [{ tabla: "sucesos", columna: "suceso_id" }] as const;
@@ -509,6 +513,10 @@ function exigirRolDeDatosReservados(usuario: Usuario) {
   }
 }
 
+/** Si es un `concesionario` de la empresa del suceso: el único que exporta su expediente para una autoridad. */
+export const esConcesionarioDelSuceso = (usuario: Usuario, empresaDelSuceso: string) =>
+  tieneRol(usuario, "concesionario") && usuario.empresa === empresaDelSuceso;
+
 /**
  * Contrato 7.6.4.2 y técnico 8.4.2: el expediente con las evidencias completas lo entrega el concesionario a la
  * autoridad. Lo arma solo un usuario `concesionario` de la empresa del suceso (como la validación de la difusión en
@@ -516,7 +524,7 @@ function exigirRolDeDatosReservados(usuario: Usuario) {
  * (revisión de la PR #199).
  */
 function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string) {
-  if (!tieneRol(usuario, "concesionario") || usuario.empresa !== empresaDelSuceso) {
+  if (!esConcesionarioDelSuceso(usuario, empresaDelSuceso)) {
     throw prohibido("El expediente para la autoridad lo exporta el concesionario del suceso (contrato 7.6.4.2)");
   }
 }
