@@ -686,6 +686,9 @@ describe("llevar una suba a más km o a otra vía", () => {
         expect(conDicho(dato, otro({ kmHasta: 1 }), dijo(60)), que).toBeNull();
         expect(conDicho(dato, otro({ via: "descendente" }), dijo(60)), que).toBeNull();
         expect(conDicho(dato, otro({ valor: { kmPorHora: 60 } }), dijo(60)), que).toBeNull();
+        // Subió el otro, en sus km.
+        const vecino = (kmPorHora: number) => otro({ kmHasta: 1, valor: { kmPorHora } });
+        expect(conDicho(dato, vecino(30), vecino(45), dijo(60)), que).toBeNull();
         // Se cargó después de que este dejó de decirlo ahí: el otro bajó esos km.
         expect(conDicho(dato, dijo(60, { kmHasta: 3 }), otro({ kmDesde: 2, kmHasta: 3 })), que).toBeNull();
         // Empieza cuando lo que dijo este ya había terminado.
