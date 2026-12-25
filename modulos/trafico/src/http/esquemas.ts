@@ -67,6 +67,13 @@ export const erroresDeComunicacion = {
   ),
 } as const;
 
+/**
+ * La ayuda de los textos escritos a mano que quedan en claro en la auditoría y en los eventos (T1-503; Ley 25.326,
+ * arts. 4, 9 y 10): la cadena no se corrige ni se borra y sale entera en la entrega final (técnico 9.2.6). Un campo de
+ * texto nuevo se clasifica antes: si suele nombrar a una persona, va a una tabla reservada y no acá.
+ */
+const AYUDA_SIN_PERSONAS = "No escribas nombres ni datos de personas: queda en la auditoría, que no se corrige";
+
 const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;
 const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
 const fechaOpcional = { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
@@ -78,12 +85,12 @@ const decision = {
 const sistema = {
   type: ["string", "null"],
   maxLength: LARGO_MAXIMO_DEL_SISTEMA,
-  description: "Nombre del sistema; obligatorio para el sistema alternativo (contrato 7.7.2)",
+  description: `Nombre del sistema; obligatorio para el sistema alternativo (contrato 7.7.2). ${AYUDA_SIN_PERSONAS}`,
 } as const;
 const fundamento = {
   type: ["string", "null"],
   maxLength: LARGO_MAXIMO_DEL_FUNDAMENTO,
-  description: "Licencias, certificaciones y adecuaciones que respaldan la decisión",
+  description: `Licencias, certificaciones y adecuaciones que respaldan la decisión. ${AYUDA_SIN_PERSONAS}`,
 } as const;
 
 export const parametroId = {
@@ -147,7 +154,7 @@ export const nuevaComunicacion = {
       type: "string",
       minLength: 1,
       maxLength: LARGO_MAXIMO_DE_LA_REFERENCIA,
-      description: "Número de la nota o del expediente",
+      description: `Número de la nota o del expediente. ${AYUDA_SIN_PERSONAS}`,
     },
     constancia: {
       type: "object",
