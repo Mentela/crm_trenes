@@ -208,6 +208,8 @@ describe("esquema bienes", () => {
       { table_name: "reclamos_de_la_ac", column_name: "linea", is_nullable: "NO" },
       { table_name: "reclamos_de_la_ac", column_name: "ramal", is_nullable: "YES" },
       { table_name: "relevamientos", column_name: "empresa_id", is_nullable: "NO" },
+      // T1-499: un texto de la auditoría se autoriza por el registro del que salió.
+      { table_name: "textos_de_la_auditoria", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "linea", is_nullable: "NO" },
       { table_name: "versiones_bien", column_name: "ramal", is_nullable: "YES" },
