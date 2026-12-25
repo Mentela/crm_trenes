@@ -12,12 +12,7 @@ import type { Cargo, Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  COLUMNAS_POR_DECIDIR,
-  COLUMNAS_PUBLICAS,
-  QUIEN_LO_HIZO,
-  UBICACION_E_IDS,
-} from "../dominio/columnasDeLaExportacion.ts";
+import { COLUMNAS_PUBLICAS, QUIEN_LO_HIZO, UBICACION_E_IDS } from "../dominio/columnasDeLaExportacion.ts";
 import { COLUMNAS_RESERVADAS } from "../dominio/exportacion.ts";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
 
@@ -85,6 +80,36 @@ const VALORES: Record<string, Record<string, unknown>> = {
   textos_de_la_auditoria: { texto: texto("valor anterior") },
 };
 
+/** Lo mismo en el plan de respuesta (T1-456), que sale en la exportación general y nunca en el expediente de un suceso. */
+const VALORES_DEL_PLAN: Record<string, Record<string, unknown>> = {
+  versiones_del_pre: { motivo: texto("motivo del plan"), responsable: texto("responsable del plan") },
+  coordinaciones_del_pre: { constancia: texto("coordinación") },
+  cambios_significativos_del_pre: { descripcion: texto("cambio significativo") },
+  contactos_de_emergencia: { telefono: texto("teléfono"), canal_alternativo: texto("canal alternativo") },
+  capacitaciones_del_pre: { instructor: texto("instructor"), constancia: texto("constancia de la capacitación") },
+  simulacros_del_pre: {
+    resultados: texto("resultados"),
+    participantes: [{ tipo: "organismo", nombre: texto("participante 0") }],
+    acciones: [
+      {
+        descripcion: texto("acción 0"),
+        responsable: texto("responsable 0"),
+        vence: null,
+        estado: "cumplida",
+        evidencia: { referencia: texto("evidencia 0"), huella: null },
+      },
+      {
+        descripcion: texto("acción 1"),
+        responsable: texto("responsable 1"),
+        vence: "2027-08-01",
+        estado: "pendiente",
+        evidencia: null,
+      },
+    ],
+  },
+};
+const VALORES_DE_LA_GENERAL = { ...VALORES, ...VALORES_DEL_PLAN };
+
 /**
  * Las reservadas que además marca la migración (T1-473): sin los reservados no salen ni como «[reservado]», y la exportación
  * general tampoco las lleva con el rol. Solo salen en el expediente con `incluirReservados`.
@@ -138,7 +163,7 @@ const textosDe = (valor: unknown): string[] => {
   if (typeof valor === "string") return valor.includes("Ramón") ? [valor] : [];
   return valor && typeof valor === "object" ? Object.values(valor).flatMap(textosDe) : [];
 };
-const TEXTOS = textosDe(VALORES);
+const TEXTOS = textosDe(VALORES_DE_LA_GENERAL);
 
 const pedir = (...args: Parameters<Entorno["pedir"]>) => entorno.pedir(...args);
 const sha256 = (dato: string) => createHash("sha256").update(dato).digest("hex");
@@ -253,7 +278,61 @@ async function cargar(): Promise<string> {
   return id;
 }
 
-/** Escribe `VALORES` en todas las filas del escenario, saltando los triggers de inalterabilidad. */
+/** Una fila en cada tabla del plan de respuesta que tiene algo reservado, por la API. */
+async function cargarPlan() {
+  const crear = (url: string, cuerpo: unknown) => ok(pedir(A, "POST", url, cuerpo), 201);
+  const plan = "/sucesos/plan-de-respuesta";
+  const linea = "belgrano";
+  await crear(`${plan}/cambios-significativos`, {
+    linea,
+    tipo: "operacion",
+    descripcion: "Nuevo horario",
+    ocurridoEl: "2027-05-02",
+  });
+  const version = await crear(`${plan}/versiones`, {
+    linea,
+    titulo: "Plan de respuesta",
+    documento: "PRE-1",
+    revisadaEl: "2027-06-01",
+    motivo: "Revisión anual",
+    responsable: "Jefe de UP",
+    vigenteDesde: "2027-06-10",
+  });
+  await crear(`${plan}/versiones/${version.id}/coordinaciones`, {
+    operador: "Operador Norte",
+    coordinadaEl: "2027-06-05",
+    constancia: "Acta 1",
+  });
+  await crear("/sucesos/contactos-de-emergencia", {
+    linea,
+    ramal: "c3",
+    tipo: "centro_de_control",
+    nombre: "Centro de control",
+    telefono: "0800-111",
+    canalAlternativo: "Canal 5",
+  });
+  await crear(`${plan}/simulacros`, {
+    linea,
+    ramal: "c3",
+    km: 120.5,
+    fecha: "2027-05-10",
+    escenario: "Derrame",
+    participantes: [{ tipo: "organismo", nombre: "Bomberos" }],
+    resultados: "Bien",
+    acciones: [],
+  });
+  await crear(`${plan}/personal`, { linea, legajo: "PRE-1", nombre: "Eva", categoria: "operativo" });
+  await crear(`${plan}/capacitaciones`, {
+    linea,
+    fecha: "2027-05-02",
+    contenido: "Roles",
+    instructor: "Jefe de UP",
+    asistentes: ["PRE-1"],
+    constancia: "Acta 2",
+  });
+}
+
+/** Escribe `VALORES_DE_LA_GENERAL` en todas las filas del escenario, saltando los triggers de inalterabilidad. */
 async function escribirValores() {
   const cliente = await entorno.base.pool.connect();
   try {
@@ -262,7 +341,7 @@ async function escribirValores() {
     await cliente.query(
       "update sucesos.medidas_del_suceso set origen = 'otra_autoridad', autoridad = 'Juzgado', informe_id = null",
     );
-    for (const [tabla, columnas] of Object.entries(VALORES)) {
+    for (const [tabla, columnas] of Object.entries(VALORES_DE_LA_GENERAL)) {
       const nombres = Object.keys(columnas);
       const { rowCount } = await cliente.query(
         `update sucesos.${tabla} set ${nombres.map((c, i) => `${c} = $${i + 1}`).join(", ")}`,
@@ -332,6 +411,7 @@ let huellas: string[];
 beforeAll(async () => {
   entorno = await prepararEntorno({ reloj: relojFijo(HOY), conAlmacen: true, empresaConcesionaria: A.empresa });
   suceso = await cargar();
+  await cargarPlan();
   await escribirValores();
   huellas = [];
   for (const tabla of HUELLAS) {
@@ -356,8 +436,8 @@ function nadaReservado(exportacion: Exportacion) {
 }
 
 /** Cada campo reservado salió como «[reservado]», con los jsonb redactados por ruta. */
-function todoMarcado(exportacion: Exportacion) {
-  for (const [tabla, columnas] of Object.entries(VALORES)) {
+function todoMarcado(exportacion: Exportacion, valores = VALORES) {
+  for (const [tabla, columnas] of Object.entries(valores)) {
     const recibidas = filas(exportacion, tabla);
     expect(recibidas.length, tabla).toBeGreaterThan(0);
     for (const fila of recibidas) {
@@ -396,15 +476,15 @@ function huellasDelManifiesto(exportacion: Exportacion) {
 }
 
 describe("expediente para una autoridad: campos reservados", () => {
-  it("REQ-SUC-017: el escenario tiene un valor en cada campo reservado", () => {
+  it("REQ-SUC-017: el escenario tiene un valor en cada campo reservado, también en los del plan de respuesta", () => {
     const esperadas = Object.fromEntries(
       Object.entries(COLUMNAS_RESERVADAS).map(([tabla, campos]) => [
         tabla,
-        campos.map((c) => c.split(/[.[]/)[0]).sort(),
+        [...new Set(campos.map((c) => c.split(/[.[]/)[0]))].sort(),
       ]),
     );
     const delEscenario: Record<string, string[]> = Object.fromEntries(
-      Object.entries(VALORES).map(([tabla, columnas]) => [tabla, Object.keys(columnas)]),
+      Object.entries(VALORES_DE_LA_GENERAL).map(([tabla, columnas]) => [tabla, Object.keys(columnas)]),
     );
     for (const tabla of HUELLAS) delEscenario[tabla] = [...(delEscenario[tabla] ?? []), "huella"];
     for (const columnas of Object.values(delEscenario)) columnas.sort();
@@ -453,6 +533,8 @@ describe("expediente para una autoridad: campos reservados", () => {
     const todo = exportacion.archivos.map((a) => a.contenido).join("\n");
     expect(todo).not.toContain(RESERVADO);
     for (const huella of huellas) expect(todo).toContain(huella);
+    // Nada del plan de respuesta es del expediente.
+    for (const tabla of Object.keys(VALORES_DEL_PLAN)) expect(filas(exportacion, tabla), tabla).toEqual([]);
     huellasDelManifiesto(exportacion);
 
     const registros = await auditadas();
@@ -496,14 +578,14 @@ describe("expediente para una autoridad: campos reservados", () => {
 });
 
 describe("exportación general: los mismos campos reservados", () => {
-  it("REQ-SUC-016: sin el rol, los mismos campos que en el expediente salen como «[reservado]»; con el rol, completos, salvo los que marca la migración, que no salen", async () => {
+  it("REQ-SUC-016: sin el rol, los mismos campos que en el expediente y los del plan de respuesta salen como «[reservado]»; con el rol, completos, salvo los que marca la migración, que no salen", async () => {
     const sinRol: Exportacion = await ok(pedir(A, "GET", "/sucesos/exportacion?formato=json"));
-    todoMarcado(sinRol);
+    todoMarcado(sinRol, VALORES_DE_LA_GENERAL);
     nadaReservado(sinRol);
     huellasDelManifiesto(sinRol);
 
     const conRol: Exportacion = await ok(pedir(A_RESERVADOS, "GET", "/sucesos/exportacion?formato=json"));
-    const recibidos = Object.entries(VALORES).flatMap(([tabla, columnas]) =>
+    const recibidos = Object.entries(VALORES_DE_LA_GENERAL).flatMap(([tabla, columnas]) =>
       filas(conRol, tabla).flatMap((fila) =>
         Object.entries(columnas).flatMap(([columna, valor]) =>
           textosDe(typeof valor === "string" ? fila[columna] : JSON.parse(fila[columna] ?? "null")),
@@ -612,14 +694,17 @@ describe("clasificación de las columnas de texto de la exportación", () => {
       .filter((c) => !SIN_TEXTO.has(tipos.get(c) ?? ""));
   }
   const nombres = (porTabla: Readonly<Record<string, readonly string[]>>) =>
-    Object.entries(porTabla).flatMap(([tabla, campos]) => campos.map((c) => `${tabla}.${c.split(/[.[]/)[0]}`));
+    // Un jsonb con dos rutas reservadas es una sola columna.
+    Object.entries(porTabla).flatMap(([tabla, campos]) => [
+      ...new Set(campos.map((c) => `${tabla}.${c.split(/[.[]/)[0]}`)),
+    ]);
   const comun = (columna: string) => {
     const nombre = columna.split(".")[1] ?? "";
     return UBICACION_E_IDS.includes(nombre) || QUIEN_LO_HIZO.includes(nombre);
   };
 
-  it("REQ-SUC-017: toda columna de texto que sale está clasificada como reservada, pública o por decidir, en una sola lista: una nueva sin clasificar falla acá", async () => {
-    const clasificadas = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS, COLUMNAS_POR_DECIDIR].flatMap(nombres);
+  it("REQ-SUC-017: toda columna de texto que sale está clasificada como reservada o pública, en una sola lista: una nueva sin clasificar falla acá", async () => {
+    const clasificadas = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS].flatMap(nombres);
     expect(clasificadas.filter((c, i) => clasificadas.indexOf(c) !== i)).toEqual([]);
     expect(clasificadas.filter(comun)).toEqual([]);
     const sinClasificar = (await columnasDeTexto()).filter((c) => !comun(c) && !clasificadas.includes(c));
@@ -628,9 +713,7 @@ describe("clasificación de las columnas de texto de la exportación", () => {
 
   it("REQ-SUC-017: las listas nombran columnas que existen y salen: ninguna quedó vieja ni con un nombre mal escrito", async () => {
     const deTexto = await columnasDeTexto();
-    const inexistentes = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS, COLUMNAS_POR_DECIDIR]
-      .flatMap(nombres)
-      .filter((c) => !deTexto.includes(c));
+    const inexistentes = [COLUMNAS_RESERVADAS, COLUMNAS_PUBLICAS].flatMap(nombres).filter((c) => !deTexto.includes(c));
     // Las que marca la migración no salen sin los reservados; con ellos, sí.
     expect(inexistentes).toEqual(MARCADAS_EN_LA_MIGRACION);
     const conReservados = await columnasDeTexto(await expediente(A_RESERVADOS, { incluirReservados: true }));

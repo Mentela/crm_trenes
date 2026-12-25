@@ -39,7 +39,22 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   demanda: ["referencia", "aviso.destinatario", "aviso.copia.nombre", "aviso.constancia.referencia"],
   // Reservados en la migración 0004: la tabla entera y los legajos de quienes asistieron.
   personalDelPre: ["legajo", "nombre"],
-  capacitacion: ["asistentes[]"],
+  // El plan de respuesta (T1-456). Acá van sus textos escritos a mano, también los que las exportaciones sacan completos
+  // (`COLUMNAS_PUBLICAS`): si uno termina nombrando a alguien, de la tabla se corrige y de la auditoría, no.
+  capacitacion: ["contenido", "instructor", "constancia", "asistentes[]"],
+  versionDelPre: ["motivo", "responsable", "constanciaCnrt", "coordinaciones[].constancia"],
+  coordinacionDelPre: ["constancia"],
+  cambioSignificativoDelPre: ["descripcion"],
+  contactoDeEmergencia: ["nombre", "telefono", "canalAlternativo"],
+  recursoDeAuxilio: ["descripcion", "base"],
+  simulacro: [
+    "escenario",
+    "resultados",
+    "participantes[].nombre",
+    "acciones[].descripcion",
+    "acciones[].responsable",
+    "acciones[].evidencia.referencia",
+  ],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type RegistroAuditado = keyof typeof RESERVADOS_EN_LA_AUDITORIA;
@@ -67,6 +82,12 @@ const IDENTIDAD_EN_LA_LISTA: Readonly<Record<RutaDeLista, (elemento: unknown, lu
   // Una causa es un texto sin id: vale su lugar. Si se quita una, las que se corren también se guardan como valor anterior:
   // no se sabe cuál es cuál, y perder la única copia no se puede deshacer.
   "causas[]": (_, lugar) => lugar,
+  // Los participantes y las acciones de un simulacro tampoco tienen id: por su lugar, como las causas.
+  "participantes[].nombre": (_, lugar) => lugar,
+  "acciones[].descripcion": (_, lugar) => lugar,
+  "acciones[].responsable": (_, lugar) => lugar,
+  "acciones[].evidencia.referencia": (_, lugar) => lugar,
+  "coordinaciones[].constancia": delElemento("id"),
   // El legajo identifica al asistente, y va una sola vez (`erroresDeCapacitacion`): si está en la lista nueva, sigue guardado.
   "asistentes[]": (legajo) => legajo,
 };

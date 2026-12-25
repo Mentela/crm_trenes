@@ -149,7 +149,7 @@ Lo publica un suceso de colisión con persona con el conductor identificado por 
 
 Reservados: `conductor`. Los handlers internos lo reciben; una entrega externa (webhook) nunca.
 
-### `sucesos.version-del-pre-registrada` · versión 1
+### `sucesos.version-del-pre-registrada` · versión 2
 
 Lo publica el alta de una versión del PRE: cada revisión (REQ-SUC-020; contrato 7.6.2.3). Datos:
 
@@ -159,10 +159,10 @@ Lo publica el alta de una versión del PRE: cada revisión (REQ-SUC-020; contrat
 | `empresaId`, `linea` | string | Empresa y línea del PRE |
 | `numero` | integer | 1, 2, 3… por empresa y línea |
 | `revisadaEl`, `vigenteDesde` | string | `AAAA-MM-DD` |
-| `motivo`, `responsable` | string | De la revisión |
+| `responsable` | string, opcional | Va solo si es un cargo del catálogo de `@crm/identidad`, por código o por su nombre exacto; si no, el campo no viene |
 | `cambiosAtendidos` | string[] | Cambios significativos que la revisión atiende |
 
-Reservados: ninguno.
+Reservados: el motivo, y el responsable que no es un cargo del catálogo, no van en los datos (Ley 25.326): están en la versión. La versión 2 del evento dejó de llevarlos (T1-456).
 
 ### `sucesos.version-del-pre-comunicada` · versión 1
 
@@ -176,7 +176,7 @@ Lo publica la coordinación de una versión con un operador (REQ-SUC-019; contra
 
 Lo publica el registro de un cambio significativo en la infraestructura o la operación, que abre una revisión pendiente del PRE (REQ-SUC-020; técnico 8.1.4). Datos: `cambioId`, `empresaId`, `linea`, `tipo` (`infraestructura` \| `operacion`) y `ocurridoEl`. Reservados: ninguno.
 
-### `sucesos.simulacro-registrado` · versión 1
+### `sucesos.simulacro-registrado` · versión 2
 
 Lo publica el alta de un simulacro (REQ-SUC-021; contrato 7.6.2.4). Datos:
 
@@ -186,28 +186,27 @@ Lo publica el alta de un simulacro (REQ-SUC-021; contrato 7.6.2.4). Datos:
 | `empresaId`, `linea`, `ramal` | string | Empresa y ubicación |
 | `km` | number | Kilómetro |
 | `fecha` | string | `AAAA-MM-DD` |
-| `escenario` | string | Lo que se simuló |
-| `participantes` | `{ tipo, nombre }[]` | Operadores, organismos o personal propio, como empresas u organismos, nunca personas |
+| `participantes` | `{ tipo }[]` | Uno por participante: `operador`, `organismo` o `propio` |
 | `accionesPendientes` | integer | Acciones derivadas sin cumplir |
 | `version` | integer | Versión del registro |
 
-Reservados: ninguno.
+Reservados: el escenario, el nombre de cada participante, los resultados y los textos de las acciones no van en los datos (Ley 25.326): se escriben a mano y están en el simulacro. La versión 2 del evento dejó de llevar los dos primeros (T1-456).
 
-### `sucesos.simulacro-actualizado` · versión 1
+### `sucesos.simulacro-actualizado` · versión 2
 
-Lo publica cada edición de un simulacro. Datos: los de `sucesos.simulacro-registrado` más `cambios` (campos que cambiaron). Reservados: ninguno.
+Lo publica cada edición de un simulacro. Datos: los de `sucesos.simulacro-registrado` más `cambios` (los nombres de los campos que cambiaron, sin sus valores). Reservados: los mismos.
 
 ### `sucesos.personal-del-pre-actualizado` · versión 1
 
 Lo publican el alta y cada cambio del padrón del personal alcanzado por la capacitación (REQ-SUC-022). Sin legajo ni nombre. Datos: `personalId`, `empresaId`, `linea`, `categoria` (`operativo` \| `jerarquico`), `activo` y `version`. Reservados: ninguno.
 
-### `sucesos.capacitacion-registrada` · versión 1
+### `sucesos.capacitacion-registrada` · versión 2
 
-Lo publica el alta de una capacitación en el PRE (REQ-SUC-022; técnico 8.1.7 inc. 3). Los asistentes van como cantidad, nunca sus legajos. Datos: `capacitacionId`, `empresaId`, `linea`, `fecha`, `contenido`, `instructor`, `cantidadDeAsistentes` y `version`. Reservados: ninguno.
+Lo publica el alta de una capacitación en el PRE (REQ-SUC-022; técnico 8.1.7 inc. 3). Los asistentes van como cantidad, nunca sus legajos. Datos: `capacitacionId`, `empresaId`, `linea`, `fecha`, `instructor` (solo si es un cargo del catálogo de `@crm/identidad`, por código o por su nombre exacto; si no, el campo no viene), `cantidadDeAsistentes` y `version`. Reservados: el contenido, la constancia y el instructor que no es un cargo no van en los datos (Ley 25.326). La versión 2 del evento dejó de llevar el contenido y ese instructor (T1-456).
 
-### `sucesos.capacitacion-actualizada` · versión 1
+### `sucesos.capacitacion-actualizada` · versión 2
 
-Lo publica cada edición de una capacitación. Datos: los de `sucesos.capacitacion-registrada` más `cambios`. Reservados: ninguno.
+Lo publica cada edición de una capacitación. Datos: los de `sucesos.capacitacion-registrada` más `cambios` (los nombres de los campos que cambiaron, sin sus valores). Reservados: los mismos.
 
 ### `sucesos.alerta-del-pre` · versión 1
 
@@ -347,21 +346,21 @@ Lo publica el alta de un contacto de emergencia del ramal (T1-27, REQ-SUC-023). 
 
 Lo publica cada edición de un contacto. Datos: los de `sucesos.contacto-de-emergencia-registrado` más `cambios` (string[]). Reservados: ninguno.
 
-### `sucesos.recurso-de-auxilio-registrado` · versión 1
+### `sucesos.recurso-de-auxilio-registrado` · versión 2
 
-Lo publica el alta de un recurso de auxilio del ramal (T1-27, REQ-SUC-023; técnico 8.1.7 inc. 5). Datos: `recursoId`, `empresaId`, `linea`, `ramal`, `tipo` (`grua`, `equipo_de_rescate`, `brigada`, `comunicaciones`, `senalamiento`, `vehiculo` u `otro`), `base`, `baseKm`, `estado` (`disponible` \| `en_uso` \| `fuera_de_servicio`) y `version`. Reservados: ninguno.
+Lo publica el alta de un recurso de auxilio del ramal (T1-27, REQ-SUC-023; técnico 8.1.7 inc. 5). Datos: `recursoId`, `empresaId`, `linea`, `ramal`, `tipo` (`grua`, `equipo_de_rescate`, `brigada`, `comunicaciones`, `senalamiento`, `vehiculo` u `otro`), `baseKm`, `estado` (`disponible` \| `en_uso` \| `fuera_de_servicio`) y `version`. Reservados: la descripción y la base no van en los datos (Ley 25.326): se escriben a mano y pueden nombrar a una persona. La versión 2 del evento dejó de llevar la base (T1-456).
 
-### `sucesos.recurso-de-auxilio-actualizado` · versión 1
+### `sucesos.recurso-de-auxilio-actualizado` · versión 2
 
-Lo publica cada edición de un recurso (por ejemplo, cuando pasa a fuera de servicio). Datos: los de `sucesos.recurso-de-auxilio-registrado` más `cambios` (string[]). Reservados: ninguno.
+Lo publica cada edición de un recurso (por ejemplo, cuando pasa a fuera de servicio). Datos: los de `sucesos.recurso-de-auxilio-registrado` más `cambios` (string[]: los nombres de los campos, sin sus valores). Reservados: los mismos.
 
 ### `sucesos.informe-de-investigacion-firmado` · versión 2
 
 Lo publica la firma del informe de investigación (T1-30, REQ-SUC-009). Datos: los campos comunes más `informeId`, `firmadoEn`, `causas` (cuántas: los textos no salen, pueden nombrar personas) y `medidas` (ids del cronograma; vacío si se firmó con el fundamento de que no hacen falta). La versión 2 dejó de llevar `huella` (T1-471): se arma con esos textos y está en el informe. Reservados: ninguno.
 
-### `sucesos.medida-registrada` · versión 1
+### `sucesos.medida-registrada` · versión 2
 
-Lo publica el alta de una medida preventiva o correctiva (T1-30, REQ-SUC-013). Datos: los campos comunes más `medidaId`, `origen` (`investigacion` \| `cnrt` \| `jst` \| `otra_autoridad`), `autoridad` (string \| null), `responsable` (solo si es un cargo del catálogo de `@crm/identidad`, por código o por su nombre exacto; si no, el campo no viene: nunca el nombre de una persona; T1-129), `vence` (`AAAA-MM-DD`) e `informeId` (string \| null). Sin la descripción. Reservados: ninguno.
+Lo publica el alta de una medida preventiva o correctiva (T1-30, REQ-SUC-013). Datos: los campos comunes más `medidaId`, `origen` (`investigacion` \| `cnrt` \| `jst` \| `otra_autoridad`), `responsable` (solo si es un cargo del catálogo de `@crm/identidad`, por código o por su nombre exacto; si no, el campo no viene: nunca el nombre de una persona; T1-129), `vence` (`AAAA-MM-DD`) e `informeId` (string \| null). Reservados: la descripción y la autoridad que la ordenó, que se escribe a mano y puede nombrar a un juez, no van en los datos (Ley 25.326): están en la medida. La versión 2 del evento dejó de llevar la autoridad (T1-456).
 
 ### `sucesos.medida-actualizada` · versión 1
 
@@ -574,7 +573,7 @@ Excepción conocida: la exportación completa del final de la concesión (ADR 00
 
 ## Campos reservados de las exportaciones
 
-T1-75, T1-189, T1-359 y T1-455; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 2, 4 y 10; decisiones del 2026-12-01 y del 2026-12-18 en `plan/decisiones.md`. Los textos escritos a mano que pueden llevar datos personales, y sus huellas, salen como «[reservado]» en `GET /sucesos/exportacion` sin el rol `datos_reservados` y en `POST /sucesos/:id/exportacion` sin `incluirReservados`, tenga o no el rol quien exporta. Con `incluirReservados` (rol, autoridad y motivo; queda auditado) el expediente sale completo; la única excepción es el fundamento de una validación que quien exporta no puede ver (arriba). El nulo queda nulo, y la huella de cada tabla en `manifiesto.json` es la del archivo ya redactado. La pantalla no cambia: quién ve estos campos en la API sigue igual.
+T1-75, T1-189, T1-359, T1-455 y T1-456; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 2, 4 y 10; decisiones del 2026-12-01 y del 2026-12-18 en `plan/decisiones.md`. Los textos escritos a mano que pueden llevar datos personales, y sus huellas, salen como «[reservado]» en `GET /sucesos/exportacion` sin el rol `datos_reservados` y en `POST /sucesos/:id/exportacion` sin `incluirReservados`, tenga o no el rol quien exporta. Con `incluirReservados` (rol, autoridad y motivo; queda auditado) el expediente sale completo; la única excepción es el fundamento de una validación que quien exporta no puede ver (arriba). El nulo queda nulo, y la huella de cada tabla en `manifiesto.json` es la del archivo ya redactado. La pantalla no cambia: quién ve estos campos en la API sigue igual.
 
 La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
 
@@ -594,12 +593,20 @@ La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
 | `versiones_de_documento` | `motivo`, `huella` |
 | `firmas_de_documento` | `huella` |
 | `textos_de_la_auditoria` | `texto` |
+| `versiones_del_pre` | `motivo`, `responsable` |
+| `coordinaciones_del_pre` | `constancia` |
+| `cambios_significativos_del_pre` | `descripcion` |
+| `contactos_de_emergencia` | `telefono`, `canal_alternativo` |
+| `capacitaciones_del_pre` | `instructor`, `constancia` |
+| `simulacros_del_pre` | `resultados`, `participantes[].nombre`, `acciones[].descripcion`, `acciones[].responsable`, `acciones[].evidencia.referencia` |
+
+Las seis últimas son del plan de respuesta (T1-456): salen en la exportación general y nunca en el expediente de un suceso. El responsable y el instructor se reservan también cuando son un cargo. De esas mismas tablas salen completos, sin el rol, otros textos escritos a mano que se decidió dejar públicos: `capacitaciones_del_pre.contenido`, `contactos_de_emergencia.denominacion`, `recursos_de_auxilio.descripcion` y `base`, `simulacros_del_pre.escenario` y `versiones_del_pre.constancia_cnrt`. No hay que escribir ahí el nombre de una persona.
 
 La de `textos_de_la_auditoria` además está marcada en la migración 0033: sin `incluirReservados` la columna no sale, ni como «[reservado]», y la exportación general tampoco la lleva con el rol. Figura en `manifiesto.excluidos`. De esa tabla salen solo las filas de tipo `valor_anterior`: las de tipo `acceso` (quién pidió un expediente o leyó los datos reservados, y por qué) no son del expediente y no salen por ninguna de estas dos rutas.
 
 En un jsonb se reserva solo la ruta (`magnitud.detalle`, cada elemento de `causas[]`) y el resto del objeto sale igual; si el valor no tiene la forma de la ruta, se reserva entero.
 
-Una columna nueva de texto o jsonb se clasifica: reservada acá o con el comentario `reservado` en su migración, o en `COLUMNAS_PUBLICAS` o `COLUMNAS_POR_DECIDIR` de `src/dominio/columnasDeLaExportacion.ts`. `src/http/expedienteReservado.test.ts` falla si falta. Las «por decidir» salen completas y podrían llevar un dato personal.
+Una columna nueva de texto o jsonb se clasifica: reservada acá o con el comentario `reservado` en su migración, o en `COLUMNAS_PUBLICAS` de `src/dominio/columnasDeLaExportacion.ts`. `src/http/expedienteReservado.test.ts` falla si falta.
 
 El contenido de los documentos no reservados sale aparte, en `contenidos_de_documentos.json`, y se reserva con la misma regla (T1-455): sin `incluirReservados` en el expediente, o sin el rol en la exportación general, cada valor sale como «[reservado]» y quedan las claves, el número de versión y los ids. Los formularios /02 y /05 llevan los nombres y los legajos del personal (PETG, 06-221 y 06-224) y la constancia de escribano, su nombre. Tampoco salen la huella de la versión ni la de sus firmas: son el SHA-256 del contenido, y uno corto se recupera probando candidatos. El tipo del documento, las fechas y quién firmó y con qué cargo siguen saliendo en las tablas, y la huella de `contenidos_de_documentos.json` en el manifiesto es la de lo que sale. Con `incluirReservados`, o con el rol en la general, salen el contenido y las huellas completos. Las claves son los campos del formulario y salen siempre. La API no las valida contra los campos de cada formulario: un dato personal escrito en una clave saldría sin reservar. No hay que ponerlos ahí.
 
@@ -607,16 +614,17 @@ El contenido de los documentos reservados (informe /03 y denuncia) sale solo en 
 
 ## Textos que la auditoría no copia
 
-T1-471 y T1-473; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. La cadena de auditoría no se puede corregir y sale entera en la exportación completa del final de la concesión, también sin los reservados. Por eso un texto que puede nombrar a una persona está en su tabla y no se copia ahí:
+T1-471, T1-473 y T1-456; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. La cadena de auditoría no se puede corregir y sale entera en la exportación completa del final de la concesión, también sin los reservados. Por eso un texto que puede nombrar a una persona está en su tabla y no se copia ahí:
 
 - Los documentos del expediente se auditan con ids, tipo, versión, si son reservados y las `claves` de su contenido; las firmas, sin la huella de lo firmado. Con el `versionId` se llega a la versión exacta en `sucesos.versiones_de_documento`, que no se borra. Las claves no se validan contra los campos del formulario: un dato personal escrito en una clave quedaría en la auditoría para siempre. No hay que ponerlos ahí.
 - Los demás registros llevan «[reservado]» en cada texto y cada huella de la tabla de arriba, y también en los legajos y nombres de `personal_del_pre` y los `asistentes` de `capacitaciones_del_pre`, que la migración marca como reservados. El nulo queda nulo. La lista es `RESERVADOS_EN_LA_AUDITORIA` de `src/dominio/textosEnLaAuditoria.ts`, y un test falla si una columna reservada en las exportaciones no está clasificada ahí.
-- En una edición, el valor que se pisó ya no está en su tabla: va a `sucesos.textos_de_la_auditoria` (migración 0033, T1-473), y `antes` y `despues` llevan «[reservado]». `antes.textosGuardados` dice qué dato era y el id de su fila: `[{ "campo": "noAplica[0].fundamento", "id": "tau_…" }]`, con el lugar en la lista de `antes`, nunca el valor ni su huella. Cada texto se compara con el del mismo elemento, no con cualquiera que diga lo mismo: los «no aplica» por su dato, las medidas del cronograma por su id, los asistentes por su legajo y las causas del informe por su lugar en la lista. Las causas no tienen id: si se quita una, las que se corren de lugar se guardan también, aunque sigan en su tabla.
+- Los registros del plan de respuesta (versiones, coordinaciones, cambios significativos, contactos de emergencia, recursos de auxilio, simulacros y capacitaciones) llevan «[reservado]» en sus textos escritos a mano, también en los que la exportación general saca completos: de la tabla se pueden corregir y de la auditoría, no. Quedan en claro el título y la referencia del documento de una versión, y el operador de una coordinación (T1-456).
+- En una edición, el valor que se pisó ya no está en su tabla: va a `sucesos.textos_de_la_auditoria` (migración 0033, T1-473), y `antes` y `despues` llevan «[reservado]». `antes.textosGuardados` dice qué dato era y el id de su fila: `[{ "campo": "noAplica[0].fundamento", "id": "tau_…" }]`, con el lugar en la lista de `antes`, nunca el valor ni su huella. Cada texto se compara con el del mismo elemento, no con cualquiera que diga lo mismo: los «no aplica» por su dato, las medidas del cronograma por su id, las coordinaciones de una versión por su id, los asistentes por su legajo, y las causas del informe y los participantes y las acciones de un simulacro por su lugar en la lista. Estos tres no tienen id: si se quita uno, los que se corren de lugar se guardan también, aunque sigan en su tabla.
 - La autoridad y el motivo de un pedido de expediente (también del rechazado por una evidencia alterada) y el motivo de una lectura de datos reservados van a la misma tabla, con `tipo` `acceso` y el id en `despues.textosGuardados`. La autoridad es texto libre de hasta 200 caracteres, no un organismo de un catálogo, y puede nombrar a quien la representa: por eso no queda en claro.
-- Sigue en claro el fundamento del descarte del hecho relevante, porque lo pide REQ-SUC-006. También los textos de `COLUMNAS_POR_DECIDIR`, que son del plan de respuesta.
+- Sigue en claro el fundamento del descarte del hecho relevante, porque lo pide REQ-SUC-006.
 - La auditoría de una exportación guarda el SHA-256 de cada archivo entregado, también cuando salió con los reservados: es la constancia de lo que recibió la autoridad. Quien tenga el resto del archivo podría recuperar un valor corto probando candidatos.
 
-La tabla es inalterable (no admite `DELETE`, `TRUNCATE` ni cambios, tampoco a la dueña del esquema; `conservar_hasta` solo se extiende) y cada fila se conserva lo mismo que el dato de origen al momento de guardarla. La fila es del suceso (`suceso_id`) o, si el dato es del plan de respuesta, de una empresa y una línea, con su ramal si lo tiene. La fila, el cambio y la auditoría van en una sola transacción: `auditarCambio` y `auditarAcceso` de `src/aplicacion/textosDeLaAuditoria.ts`. Los registros de auditoría anteriores a la 0033 no se tocan: son inalterables.
+La tabla es inalterable (no admite `DELETE`, `TRUNCATE` ni cambios, tampoco a la dueña del esquema; `conservar_hasta` solo se extiende) y cada fila se conserva lo mismo que el dato de origen al momento de guardarla. La fila es del suceso (`suceso_id`) o, si el dato es del plan de respuesta, de una empresa y una línea, con su ramal si lo tiene. La fila, el cambio y la auditoría van en una sola transacción: `auditarCambio` y `auditarAcceso` de `src/aplicacion/textosDeLaAuditoria.ts`. Los registros de auditoría anteriores a la 0033 no se tocan: son inalterables. Tampoco los del plan de respuesta anteriores a T1-456, ni los eventos que ya estaban en el outbox.
 
 Ninguna ruta de consulta muestra la tabla. Solo la leen las exportaciones: el expediente con `incluirReservados` lleva el texto de los valores anteriores; la general lleva esas filas sin el texto, y ninguna de las dos lleva las de `acceso`. El `antes` de una edición se reconstruye con una consulta a la base:
 

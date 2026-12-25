@@ -489,7 +489,7 @@ export type ExportacionDelExpediente = {
 function validarPedido(pedido: PedidoDeAutoridad) {
   const errores = (["autoridad", "motivo"] as const)
     .filter((campo) => pedido[campo].trim() === "")
-    .map((campo) => ({ campo, mensaje: "Es obligatorio: queda registrado en la auditoría de la exportación" }));
+    .map((campo) => ({ campo, mensaje: "Es obligatorio: queda guardado con el usuario y no se puede cambiar" }));
   if (errores.length > 0) {
     throw new ErrorDeDominio({
       codigo: "validacion",
