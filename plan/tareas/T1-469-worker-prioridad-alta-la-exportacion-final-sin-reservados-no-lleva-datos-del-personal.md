@@ -4,7 +4,7 @@ titulo: Worker: prioridad alta: la exportación final sin reservados no lleva da
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-455, T1-471]
+depende: [T1-455, T1-456, T1-471, T1-473, T1-480]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
 ---
@@ -15,10 +15,11 @@ La exportación completa del final de la concesión, pedida sin los datos reserv
 
 ## Criterio de aceptación
 
-- Sin los datos reservados, ningún nombre ni legajo de un formulario /02 o /05 aparece en ningún archivo del paquete, tampoco en `auditoria/registro.csv`. Con un test que los carga por la API y busca en todos los archivos.
+- Sin los datos reservados, ningún texto de `TEXTOS_LIBRES` de sucesos aparece en ningún archivo del paquete, tampoco en `auditoria/registro.csv`, ni los nombres y legajos de un formulario /02 o /05. La única excepción es el fundamento del descarte de un hecho relevante (`descarte_de_hecho_relevante` y `fundamento_del_descarte`), mientras REQ-SUC-006 pida que quede en la auditoría. Con un test que los carga por la API y busca en todos los archivos.
+- Se evalúa la huella que la auditoría guarda de cada exportación hecha con los reservados: quien reciba esta sin ellos tendría esa huella y gran parte de las filas, y podría probar valores. O alcanza con declararlo, o en esta entrega conviene otra cosa sin romper la cadena. Si la solución cambia la cadena de auditoría o el ADR 0015, va un ADR en `Propuesta` y la tarea pasa a `bloqueada`.
 - Sin los datos reservados, la huella de `sucesos.versiones_de_documento` y la de `sucesos.firmas_de_documento` no salen, ni cualquier otra que `HUELLAS_DE_TEXTOS_RESERVADOS` de sucesos nombra, si su texto no sale en esta exportación. Con ellos, salen completas.
 - El manifiesto dice qué columnas quedaron afuera y sigue verificando sobre lo que sale. La cadena de auditoría se sigue pudiendo verificar.
-- Si hace falta leer esa lista desde sucesos y el módulo no la exporta en sus contratos, la tarea se bloquea y se abre otra en sucesos. Con test por cada columna. `pnpm verificar` en verde.
+- Las listas de textos y de huellas se leen del punto de entrada que agrega [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-una-tabla-reservada.md): el worker no las copia. Con test por cada columna. `pnpm verificar` en verde.
 
 ## Fuentes
 
@@ -28,3 +29,4 @@ La exportación completa del final de la concesión, pedida sin los datos reserv
 
 - **Sensible, prioridad alta:** datos personales que salen de la empresa.
 - Vista en la PR #472; la auditoría la sumó la sesión de revisión, 2026-12-25.
+- Ampliada por la sesión de revisión en la PR #480, 2026-12-25: depende de [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-una-tabla-reservada.md), de [T1-480](T1-480-worker-prioridad-alta-la-exportacion-final-reserva-lo-que-cada-evento-declara-reservado.md) y de [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md) (`sucesos.medida-registrada` publica `autoridad` sin declararla reservada), cubre todos los textos libres y evalúa las huellas de las exportaciones.
