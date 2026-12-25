@@ -74,7 +74,8 @@ Todos en `modulos/bienes/src`. Dos ayudantes nuevos en `entorno.test-utils.ts`: 
 
 - **En rojo antes del código:** 15 tests, y el archivo nuevo entero, que no llegaba a armarse sin la 0020.
 - **En verde:** lint, tipos, límites y trazabilidad de todo el repo; `modulos/bienes` completo (58 archivos, 695 tests); y 15 archivos de `apps/api`, `apps/worker` y `apps/datos-de-prueba` que congelan un inventario o miran las rutas (609 tests). No se corrió la suite completa ni la cobertura: quedan para CI.
-- **Revisión:** la hizo el mismo agente con los criterios de `revisor-codigo` y `revisor-seguridad`, porque no tenía cómo lanzar subagentes. **No es una revisión en contexto limpio.** Sin problemas pendientes.
+- **Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre el commit a48c35d, sin hallazgos.
+- **Al restaurar un respaldo:** uno de solo datos, sobre un esquema ya migrado, rechaza los inventarios viejos que no tienen pedido, y `validate constraint` falla con ellos. Un `pg_dump` completo no tiene ese problema. No se probó.
 
 ## Para la revisión final
 
