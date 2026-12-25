@@ -176,44 +176,45 @@ export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolea
 }
 
 /**
- * Lo que se cargó alguna vez de clase, velocidad y carga por eje en esos ramales, también en versiones reemplazadas, sin
- * los segmentos de `menos`. Cada una cuenta desde el día en que dijo empezar, aunque después se haya corrido el inicio de su
- * segmento: si no, correrlo borraría lo que regía. Es solo para decidir si hace falta un acto; la red se lee con
- * `leerSegmentos`. `descartada` es la que dejó de valer porque el inicio se corrió para adelante y otra ya regía ese día.
+ * Lo que se cargó alguna vez de clase, velocidad y carga por eje en esos ramales, también en versiones reemplazadas. Cada
+ * una cuenta desde el día en que dijo empezar, aunque después se haya corrido el inicio de su segmento: si no, correrlo
+ * borraría lo que regía. Es solo para decidir si hace falta un acto; la red se lee con `leerSegmentos`. `descartada` es la
+ * que dejó de valer porque el inicio se corrió para adelante y otra ya regía ese día.
  */
 export async function loQueRegiaEn(
   conexion: Conexion,
   ramales: readonly string[],
-  menos: readonly string[] = [],
 ): Promise<(LoQueRegia & { segmentoId: string; descartada: boolean })[]> {
   const { rows } = await sql<
     Pick<FilaDeSegmento, "segmento_id" | "ramal" | "capa" | "via" | "km_desde" | "km_hasta" | "valor"> & {
       desde: string;
+      hasta: string | null;
+      vale: boolean;
       descartada: boolean;
     }
   >`
     select s.segmento_id::text as segmento_id, s.ramal, s.capa, s.via, s.km_desde::text as km_desde,
            s.km_hasta::text as km_hasta, s.valor, s.vigente_desde::text as desde,
+           s.vigente_hasta::text as hasta, s.reemplazada_por is null as vale,
            exists (select 1 from red_ferroviaria.segmentos_de_capa d
                      join red_ferroviaria.cambios c on c.id = d.reemplazada_por and c.tipo = ${CORRECCION_DEL_INICIO}
                     where d.segmento_id = s.segmento_id and d.reemplazada_por = s.reemplazada_por
                       and d.vigente_desde > s.vigente_desde) as descartada
       from red_ferroviaria.segmentos_de_capa s
      where s.ramal in (${sql.join(ramales)}) and s.capa in ('clase', 'velocidad', 'carga-por-eje')`.execute(conexion);
-  const sinEstos = new Set(menos);
-  return rows
-    .filter((f) => !sinEstos.has(f.segmento_id))
-    .map((f) => ({
-      segmentoId: f.segmento_id,
-      ramal: f.ramal,
-      capa: f.capa,
-      via: f.via,
-      kmDesde: Number(f.km_desde),
-      kmHasta: Number(f.km_hasta),
-      valor: f.valor,
-      desde: f.desde,
-      descartada: f.descartada,
-    }));
+  return rows.map((f) => ({
+    segmentoId: f.segmento_id,
+    ramal: f.ramal,
+    capa: f.capa,
+    via: f.via,
+    kmDesde: Number(f.km_desde),
+    kmHasta: Number(f.km_hasta),
+    valor: f.valor,
+    desde: f.desde,
+    hasta: f.hasta,
+    vale: f.vale,
+    descartada: f.descartada,
+  }));
 }
 
 const fechaInvalida = (campo = "fecha") =>

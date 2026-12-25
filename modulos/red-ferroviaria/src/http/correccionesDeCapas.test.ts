@@ -378,8 +378,8 @@ describe("rodeos de más de un paso", () => {
       const sube = async () => ({ versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 45 } });
       expect((await e.rechazar(422, CORRIGE, await sube())).errores).toMatchObject([{ campo: "acto" }]);
       await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, inicio: MAYO });
-      // Ni volviendo antes al valor de antes.
-      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 15 } });
+      // Ni de a poco: cada suba lleva el suyo.
+      await pideElActo(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 15 } });
       await pideElActo(CORRIGE, await sube());
     });
 
@@ -390,7 +390,7 @@ describe("rodeos de más de un paso", () => {
     });
 
     it(`REQ-RED-010: ${capa}: bajar como «mal cargado» lo de antes no deja una suba sin acto`, async () => {
-      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 45 } });
+      await pideElActo(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 45 } });
       await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...desde(MAYO), valor: { [dato]: 44 } });
       const antes = { versionId: await versionEn(capa, 231, "2026-04-30"), ...mal, valor: { [dato]: 30 } };
       await pideElActo(CORRIGE, antes);
@@ -405,4 +405,82 @@ describe("rodeos de más de un paso", () => {
       await pideElActo(SEGMENTOS, alta(capa, 340, 350, { [dato]: 45 }, { vigenteDesde: MAYO }));
     });
   }
+
+  // El valor menor puede haber empezado el mismo día que el segmento nuevo, o después: igual rigió en días que ocupa.
+  for (const [capa, dato] of [
+    ["velocidad", "kmPorHora"],
+    ["carga-por-eje", "toneladas"],
+  ] as const) {
+    /** El del 350 al 500 pasa a 5, desde el principio o desde mayo, y después se achica al 499: queda el hueco 350-499. */
+    const dejarHueco = async (cuando: "mismo día" | "después") => {
+      const baja = cuando === "después" ? desde(MAYO) : mal;
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 350), ...baja, valor: { [dato]: 5 } });
+      const { versiones } = await e.escribir(CORRIGE, { versionId: await versionEn(capa, 350), ...mal, kmDesde: 499 });
+      expect(versiones.map((v: SegmentoPublico) => v.kmDesde)).toEqual(versiones.map(() => 499));
+      expect(await valorEn(capa, 400)).toBeNull();
+    };
+    for (const cuando of ["mismo día", "después"] as const) {
+      const cual = `${capa}, el valor menor empieza ${cuando === "después" ? "después" : "el mismo día"}`;
+      it(`REQ-RED-010: ${cual}: extender el vecino pide el acto`, async () => {
+        await dejarHueco(cuando);
+        await pideElActo(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, kmHasta: 499 });
+      });
+
+      it(`REQ-RED-010: ${cual}: el alta pide el acto y la importación rechaza la fila; un valor que no pasa, entra`, async () => {
+        await dejarHueco(cuando);
+        const importar = async (fila: number, km: string, valor: number) =>
+          e.escribir(
+            `${CARGA}/anexo-iii`,
+            anexoIII([`528;${fila};UC;Otra;;${km};10,000;${capa === "velocidad" ? `;${valor}` : `${valor};`};;;`]),
+          );
+        const { nuevos, informe } = await importar(9, "350,000;360,000", 6);
+        expect(nuevos).toBe(0);
+        expect(informe.entradas).toContainEqual(
+          expect.objectContaining({ estado: "rechazada", detalle: expect.stringContaining("acto") }),
+        );
+        await pideElActo(SEGMENTOS, alta(capa, 350, 360, { [dato]: 6 }));
+        await e.escribir(SEGMENTOS, alta(capa, 360, 370, { [dato]: 5 }));
+        expect((await importar(10, "370,000;380,000", 5)).nuevos).toBe(1);
+      });
+
+      it(`REQ-RED-010: ${cual}: correr el inicio para atrás sobre esos días pide el acto`, async () => {
+        await dejarHueco(cuando);
+        const nuevo = alta(capa, 350, 360, { [dato]: 30 }, { vigenteDesde: "2026-06-01", ...acto });
+        const { versionId } = await e.escribir(SEGMENTOS, nuevo);
+        await pideElActo(CORRIGE, { versionId, ...mal, inicio: DESDE });
+      });
+    }
+
+    it(`REQ-RED-010: ${capa}: declarar mal cargado el valor inicial no esquiva el acto: toda suba lo lleva, y el mensaje dice cuál`, async () => {
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...desde(MAYO), valor: { [dato]: 10 } });
+      const inicial = { versionId: await versionEn(capa, 231, DESDE), ...mal, valor: { [dato]: 45 } };
+      const { errores } = await e.rechazar(422, CORRIGE, inicial);
+      expect(errores).toMatchObject([
+        { campo: "acto", mensaje: expect.stringContaining("el acto que respalda el correcto") },
+      ]);
+      await pideElActo(CORRIGE, inicial);
+      // Ese acto es por los días hasta mayo: subir los de mayo en adelante pide el suyo.
+      await pideElActo(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 45 } });
+      // Ya respaldado, achicarlo o bajarlo no pide otro.
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, kmHasta: 340 });
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, valor: { [dato]: 40 } });
+    });
+  }
+
+  it("REQ-RED-010: con el acta ya confirmada, extender el vecino sobre el hueco también pide el acto", async () => {
+    await e.base.db
+      .transaction()
+      .execute((trx) =>
+        registrarActaDeTdP(
+          trx as never,
+          { linea: "urquiza", fechaDeTdP: HOY, acta: "Acta de TdP 1" },
+          { actor: "usuario:u-otro" },
+          relojFijo(`${HOY}T15:00:00Z`),
+        ),
+      );
+    const baja = { versionId: await versionEn("velocidad", 350), ...desde(MAYO), valor: { kmPorHora: 5 } };
+    await e.escribir(CORRIGE, baja);
+    await e.escribir(CORRIGE, { versionId: await versionEn("velocidad", 350), ...mal, kmDesde: 499 });
+    await pideElActo(CORRIGE, { versionId: await versionEn("velocidad", 231), ...mal, kmHasta: 499 });
+  });
 });

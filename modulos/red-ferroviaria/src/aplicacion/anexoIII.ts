@@ -176,15 +176,15 @@ export async function importarAnexoIII<E>(
         );
         continue;
       }
-      // Contrato 9.6.7 y anexo IV 5.2: un listado no trae el acto que pide cambiar la exigida, o subir la velocidad o la
-      // carga por eje, en km que otro segmento dejó libres al corregirse.
+      // Contrato 9.6.7 y anexo IV 5.2: un listado no trae el acto que pide cambiar la exigida, o cargar una velocidad o una
+      // carga por eje mayor que otra que se cargó alguna vez, en km que otro segmento dejó libres al corregirse.
       const historia = historias.get(f.ramal) ?? (await loQueRegiaEn(trx, [f.ramal]));
       historias.set(f.ramal, historia);
       const pideActo = segmentosDeLaFila(f, vigenteDesde)
         .map((n) => actoPorLoQueRegia(historia, n))
         .find((porQue) => porQue !== null);
       if (pideActo) {
-        rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${pideActo}: cargalo por segmento`);
+        rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${pideActo}. Cargalo por segmento`);
         continue;
       }
       nuevas.add(f.lineaDelArchivo);

@@ -195,12 +195,11 @@ describe("POST /red/correcciones/segmentos-de-capa", () => {
   it("REQ-RED-033: lo mal cargado se corrige desde el principio, con su auditoría y su evento, y no se borra", async () => {
     const mala = await vigente("velocidad", 231);
     const antes = await e.asentados();
-    const corregida = await e.escribir(CORRIGE, {
-      versionId: mala.versionId,
-      caso: "mal-cargado",
-      valor: { kmPorHora: 35 },
-      motivo,
-    });
+    // Sube, así que además del motivo lleva el acto que respalda el valor correcto (anexo IV 5.2).
+    const acto = { acto: "Nota AC 9/2026", actoFecha: "2026-01-01" };
+    const pedido = { versionId: mala.versionId, caso: "mal-cargado", valor: { kmPorHora: 35 }, motivo };
+    expect((await e.rechazar(422, CORRIGE, pedido)).errores).toMatchObject([{ campo: "acto" }]);
+    const corregida = await e.escribir(CORRIGE, { ...pedido, ...acto });
     const { versiones, ...datos } = corregida;
     expect(datos).toEqual({
       segmentoId: mala.segmentoId,
@@ -209,8 +208,7 @@ describe("POST /red/correcciones/segmentos-de-capa", () => {
       capa: "velocidad",
       caso: "mal-cargado",
       corregidos: [{ campo: "valor/kmPorHora", anterior: 30, valor: 35, vigenteDesde: DESDE, vigenteHasta: null }],
-      acto: null,
-      actoFecha: null,
+      ...acto,
       motivo,
     });
     expect((await vigente("velocidad", 231, DESDE)).valor).toEqual({ kmPorHora: 35 });
@@ -285,7 +283,7 @@ describe("POST /red/correcciones/segmentos-de-capa", () => {
     expect((await vigente("clase", 350)).valor).toEqual({ recibida: null, actual: "I", exigida: "III" });
   });
 
-  it("REQ-RED-010: subir la velocidad o la carga por eje desde un día pide el acto que lo autoriza (422)", async () => {
+  it("REQ-RED-010: subir la velocidad o la carga por eje pide el acto que lo autoriza (422)", async () => {
     for (const [capa, valor] of [
       ["velocidad", { kmPorHora: 40 }],
       ["carga-por-eje", { toneladas: 25 }],

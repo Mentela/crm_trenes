@@ -651,6 +651,8 @@ describe("si cambió la red desde el registro", () => {
           caso: "mal-cargado",
           valor: { kmPorHora: 35 },
           motivo,
+          acto: "Nota AC 9/2026",
+          actoFecha: "2026-01-01",
         }),
       ],
       [
@@ -707,6 +709,8 @@ describe("si cambió la red desde el registro", () => {
         caso: "mal-cargado",
         valor: { kmPorHora },
         motivo: "Mal cargado",
+        acto: "Nota AC 9/2026",
+        actoFecha: "2026-01-01",
       });
     }
     expect((await leer()).valor).toEqual(valor);

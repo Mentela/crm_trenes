@@ -186,7 +186,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Clase actual y exigida, velocidad, carga por eje e intervención, cada una en su capa. No trae la Clase de Vía " +
       "recibida: va con `clase-de-via-recibida`. Rechaza la fila con una progresiva fuera de los tramos del ramal: el " +
-      `listado de ramales va antes. No rige desde después de hoy (422). ${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+      `listado de ramales va antes; y la que necesita un acto por lo que ya se cargó en esos km: va con \`segmentos-de-capa\`. ` +
+      `No rige desde después de hoy (422). ${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
     respuesta: esquemas.importacionCargada,
     ejecutar: cargarAnexoIII,
@@ -207,8 +208,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Carga un segmento de clase, velocidad, carga por eje o superestructura (REQ-RED-008)",
     description:
       "Con el acto o el fundamento que lo respalda. La clase exigida pide el acto de la AC, y la recibida, su " +
-      "fundamento; una velocidad o una carga por eje mayor que la que regía antes en esos km, el que lo autoriza. No rige " +
-      "desde después de hoy (422). Dos segmentos de la misma capa y vía no se enciman (409), y las progresivas caen en los tramos del " +
+      "fundamento; una velocidad o una carga por eje mayor que otra que ya se cargó para esos km y esos días, aunque esté " +
+      "reemplazada, el que la autoriza. No rige desde después de hoy (422). Dos segmentos de la misma capa y vía no se enciman (409), y las progresivas caen en los tramos del " +
       `ramal (422). De la superestructura, lo que no se manda queda «sin dato». ${CORTE}`,
     body: esquemas.altaDeSegmento,
     respuesta: esquemas.segmentoCargado,
@@ -219,7 +220,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Carga la Clase de Vía recibida de un segmento, con su fundamento (REQ-RED-009)",
     description:
       "Es la que hay que mantener los dos primeros años (contrato 9.6.7; técnico 26.2.6) y el anexo III no la trae. Vale " +
-      "desde el principio del segmento y no toca la clase actual ni la exigida. Si ya está cargada responde 409 y se " +
+      "desde el principio del segmento y no toca la clase actual ni la exigida. Va para el segmento entero. Si ya está cargada responde 409 y se " +
       `corrige con \`correcciones/segmentos-de-capa\`. ${CORTE}`,
     body: esquemas.altaDeClaseRecibida,
     respuesta: esquemas.segmentoCorregido,
@@ -303,8 +304,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "La vía, los km o los datos de la capa. Con `mal-cargado` el dato nuevo vale desde el principio del equivocado; con " +
       "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). Lleva el acto, además del " +
       "motivo, si cambia la clase exigida, o los km, la vía o el inicio de un segmento que la trae (contrato 9.6.7), y si " +
-      "desde un día sube la velocidad o la carga por eje, o las lleva a otros km u otra vía (anexo IV 5.2), también si la " +
-      "suba queda al bajar lo de antes o al correr el inicio para adelante. Los datos que no se corrigen conservan su acto " +
+      "la velocidad o la carga por eje sube, con los dos casos, si desde un día va a otros km u otra vía, o si llega a " +
+      "km y días que ya tuvieron una menor (anexo IV 5.2), también si la suba queda al bajar lo de antes o al correr el inicio. Si el valor menor fue un error de carga, va " +
+      "el acto que respalda el correcto. Los datos que no se corrigen conservan su acto " +
       "o su fundamento, en `respaldos`. La clase " +
       "recibida se corrige solo con `mal-cargado`. Con `inicio`, solo y con `mal-cargado`, corrige el día desde el que rige " +
       "el segmento: lo que decía antes de ese día deja de valer. Si la versión ya no vale, porque otro la corrigió antes, " +
@@ -320,7 +322,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Para un listado cargado con otra `vigenteDesde`: cambia el inicio de los segmentos de la importación que empiezan en " +
       "`inicioAnterior`, todos o ninguno; los que ya se corrigieron a otra fecha quedan como están. Lleva el acto de la AC " +
       "si alguno trae la clase exigida (contrato 9.6.7), o el que autoriza la suba si alguno descarta días en que la " +
-      `velocidad o la carga por eje era menor (anexo IV 5.2). Pide alcance sobre la línea entera. ${CORRECCION}`,
+      "velocidad o la carga por eje era menor, o llega a días que ya tuvieron una menor (anexo IV 5.2). " +
+      `Pide alcance sobre la línea entera. ${CORRECCION}`,
     body: esquemas.correccionDeInicioDeImportacion,
     respuesta: esquemas.inicioDeImportacionCorregido,
     ejecutar: corregirInicioDeImportacion,

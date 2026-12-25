@@ -34,7 +34,6 @@ import {
 } from "../dominio/capas.ts";
 import { exigirVigenciaHastaHoy } from "../dominio/cargaInicial.ts";
 import {
-  abarcaOSubeMas,
   actoPorLoQueRegia,
   type CapaDelInventario,
   type CorreccionDeSegmento,
@@ -331,7 +330,7 @@ async function guardar(
   for (const { plan } of planes) pedirActo(plan.exigeActo);
 
   const tramos = new Map<FechaCivil, ReturnType<typeof tramosPorRamal>>();
-  const corregidas: (SegmentoDeCapa & { nueva: VersionNueva; mirarAntes: boolean })[] = [];
+  const corregidas: (SegmentoDeCapa & { nueva: VersionNueva })[] = [];
   for (const { plan, versiones } of planes) {
     for (const nueva of plan.nuevas.filter((n) => n.corregida)) {
       const era = versiones.find((v) => v.versionId === nueva.versionId) as SegmentoDeCapaDeLaRed;
@@ -343,7 +342,7 @@ async function guardar(
         tramos.set(nueva.vigenteDesde, delRamal);
         exigirDentroDelRamal(await delRamal(ramal), segmento, nueva.vigenteDesde);
       }
-      corregidas.push({ ...segmento, nueva, mirarAntes: deInicio || abarcaOSubeMas(nueva, era) });
+      corregidas.push({ ...segmento, nueva });
     }
   }
 
@@ -357,8 +356,8 @@ async function guardar(
     const otro = buscarSegmentoSuperpuesto(otros, corregida);
     if (otro) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(otro)}`);
   }
-  const historia = await loQueRegiaEn(trx, ramales, propios);
-  for (const c of corregidas) if (c.mirarAntes) pedirActo(actoPorLoQueRegia(historia, c));
+  const historia = await loQueRegiaEn(trx, ramales);
+  for (const corregida of corregidas) pedirActo(actoPorLoQueRegia(historia, corregida));
 
   // Un cambio por cada día desde el que vale lo corregido, con su vigencia (REQ-RED-033).
   const cambios = new Map<FechaCivil, string>();

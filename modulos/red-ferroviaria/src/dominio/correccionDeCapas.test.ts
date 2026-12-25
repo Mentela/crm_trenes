@@ -8,6 +8,7 @@ import {
   type CapaDelInventario,
   decidirCorreccionDeSegmento,
   exigirDatosDeLaCapa,
+  type LoQueRegia,
   type PedidoDeCorreccionDeSegmento,
   type VersionDeSegmento,
 } from "./correccionDeCapas.ts";
@@ -158,7 +159,7 @@ describe("decidirCorreccionDeSegmento", () => {
     expect(conValor({ recibida: "I", actual: "I" })).toBeNull();
   });
 
-  it("REQ-RED-010: subir la velocidad o la carga por eje desde un día pide el acto que lo autoriza; bajarla o corregirla no", () => {
+  it("REQ-RED-010: subir la velocidad o la carga por eje pide el acto, desde un día o por mal cargada; bajarla no", () => {
     const exige = (caso: "cambio" | "mal-cargado", kmPorHora: number) =>
       decidir(
         [version("1", { kmPorHora: 30 }, "2026-01-01")],
@@ -172,7 +173,9 @@ describe("decidirCorreccionDeSegmento", () => {
       ).exigeActo;
     expect(exige("cambio", 40)).toContain("5.2");
     expect(exige("cambio", 20)).toBeNull();
-    expect(exige("mal-cargado", 40)).toBeNull();
+    // Si el valor menor fue un error de carga, el acto es el que respalda el correcto.
+    expect(exige("mal-cargado", 40)).toContain("el acto que respalda el correcto");
+    expect(exige("mal-cargado", 20)).toBeNull();
   });
 
   it("REQ-RED-010: una suba también es la que queda al bajar lo de antes, y la que ya tenía su acto no lo pide otra vez", () => {
@@ -228,8 +231,16 @@ describe("el inicio de un segmento", () => {
 
 describe("actoPorLoQueRegia", () => {
   const km = { ramal: "uc", kmDesde: 0, kmHasta: 10 };
+  const REEMPLAZADA = { hasta: null, vale: false };
   it("REQ-RED-009: otra exigida en km que ya la tenían pide el acto; la misma, sin exigida o en otros km, no", () => {
-    const antes = { ...km, via: "unica", capa: "clase", valor: clase(null, "II", "IV"), desde: "2026-01-01" } as const;
+    const antes = {
+      ...km,
+      via: "unica",
+      capa: "clase",
+      valor: clase(null, "II", "IV"),
+      desde: "2026-01-01",
+      ...REEMPLAZADA,
+    } as const;
     const acto = (exigida: string | null, mas: object = {}) =>
       actoPorLoQueRegia([antes], { ...antes, valor: { exigida }, vigenteDesde: "2026-01-01", ...mas });
     expect(acto("III")).toContain("AC");
@@ -244,20 +255,246 @@ describe("actoPorLoQueRegia", () => {
     }
   });
 
-  it("REQ-RED-010: una velocidad mayor que la que regía desde antes pide el acto; igual, menor o desde el mismo día, no", () => {
+  it("REQ-RED-010: una velocidad mayor que otra que rigió pide el acto, haya empezado antes, el mismo día o después; igual o menor, no", () => {
     const antes = {
       ...km,
       via: "ascendente",
       capa: "velocidad",
       valor: { kmPorHora: 30 },
-      desde: "2026-01-01",
+      desde: "2026-03-01",
+      ...REEMPLAZADA,
     } as const;
-    const acto = (kmPorHora: number, vigenteDesde = "2026-05-01", via: Via = "unica") =>
-      actoPorLoQueRegia([antes], { ...antes, via, valor: { kmPorHora }, vigenteDesde });
-    expect(acto(31)).toContain("5.2");
-    for (const no of [acto(30), acto(20), acto(31, "2026-01-01"), acto(31, "2026-05-01", "descendente")]) {
+    const acto = (kmPorHora: number, vigenteDesde = "2026-05-01", mas: object = {}) =>
+      actoPorLoQueRegia([antes], { ...antes, via: "unica", valor: { kmPorHora }, vigenteDesde, ...mas });
+    for (const si of [acto(31), acto(31, "2026-03-01"), acto(31, "2026-01-01")]) expect(si).toContain("5.2");
+    for (const no of [
+      acto(30),
+      acto(20),
+      acto(31, "2026-05-01", { via: "descendente" }),
+      acto(31, "2026-05-01", { kmDesde: 10, kmHasta: 20 }),
+      // Termina el día en que empieza la menor.
+      acto(31, "2026-01-01", { vigenteHasta: "2026-03-01" }),
+    ]) {
       expect(no).toBeNull();
     }
+  });
+
+  it("REQ-RED-010: donde ya vale algo igual o mayor no hace falta otro acto; en los km o los días que faltan, sí", () => {
+    const dicho = (kmPorHora: number, mas: object = {}) =>
+      ({
+        ...km,
+        via: "unica",
+        capa: "velocidad",
+        valor: { kmPorHora },
+        desde: "2026-01-01",
+        ...REEMPLAZADA,
+        ...mas,
+      }) as LoQueRegia;
+    const acto = (...vale: object[]) =>
+      actoPorLoQueRegia([dicho(10), ...vale.map((v) => dicho(40, { vale: true, ...v }))], {
+        ...km,
+        via: "unica",
+        capa: "velocidad",
+        valor: { kmPorHora: 35 },
+        vigenteDesde: "2026-01-01",
+      });
+    for (const no of [
+      acto({}),
+      acto({ kmHasta: 4 }, { kmDesde: 4 }),
+      acto({ hasta: "2026-05-01" }, { desde: "2026-05-01" }),
+      acto({ via: "ascendente" }, { via: "descendente" }),
+    ]) {
+      expect(no).toBeNull();
+    }
+    for (const si of [
+      acto(),
+      acto({ kmHasta: 4 }, { kmDesde: 5 }),
+      acto({ hasta: "2026-05-01" }, { desde: "2026-05-02" }),
+      acto({ via: "ascendente" }),
+      acto({ valor: { kmPorHora: 34 } }),
+    ]) {
+      expect(si).toContain("5.2");
+    }
+  });
+});
+
+/** Dos segmentos de velocidad vecinos y los pasos que se pueden dar por las rutas, sin ningún acto. */
+describe("ninguna secuencia de pasos esquiva el acto", () => {
+  type Fila = LoQueRegia & { segmentoId: string; versionId: string; descartada: boolean };
+  const ENERO = "2026-01-01";
+  const MARZO = "2026-03-01";
+  const MAYO = "2026-05-01";
+  const DIAS = [ENERO, MARZO, MAYO];
+  const KMS = [0, 10, 20, 30];
+  const donde = { capa: "velocidad", linea: "urquiza" } as const;
+  const fila = (segmentoId: string, n: number, kmDesde: number, kmHasta: number, kmPorHora: number, desde: string) => ({
+    segmentoId,
+    versionId: `${segmentoId}.${n}`,
+    capa: "velocidad" as const,
+    ramal: "uc",
+    via: "unica" as const,
+    kmDesde,
+    kmHasta,
+    valor: { kmPorHora },
+    desde,
+    hasta: null,
+    vale: true,
+    descartada: false,
+  });
+  // El vecino lento ya había bajado en marzo: hay valores menores antes, el mismo día y después de los demás.
+  const INICIAL: Fila[] = [
+    fila("a", 1, 0, 20, 30, ENERO),
+    { ...fila("b", 1, 20, 30, 20, ENERO), hasta: MARZO },
+    fila("b", 2, 20, 30, 10, MARZO),
+  ];
+  const kmPorHora = (f: Fila) => f.valor.kmPorHora as number;
+  /** Lo que se lee en cada celda de km y días. */
+  const leido = (filas: readonly Fila[]) =>
+    KMS.slice(0, -1).flatMap((km) =>
+      DIAS.map((dia) => {
+        const rigen = filas.filter(
+          (f) => f.vale && f.kmDesde <= km && km < f.kmHasta && f.desde <= dia && (f.hasta === null || dia < f.hasta),
+        );
+        expect(rigen.length).toBeLessThan(2);
+        return rigen[0] ? kmPorHora(rigen[0]) : null;
+      }),
+    );
+  const seEncima = (
+    filas: readonly Fila[],
+    n: { kmDesde: number; kmHasta: number },
+    desde: string,
+    hasta: string | null,
+  ) =>
+    filas.some(
+      (f) =>
+        f.vale &&
+        f.kmDesde < n.kmHasta &&
+        n.kmDesde < f.kmHasta &&
+        (hasta === null || f.desde < hasta) &&
+        (f.hasta === null || desde < f.hasta),
+    );
+  const deSegmento = (filas: readonly Fila[], id: string) =>
+    filas.filter((f) => f.segmentoId === id && f.vale).sort((x, y) => (x.desde < y.desde ? -1 : 1));
+
+  /** Hace lo mismo que `guardar`, sin base; `null` si lo rechaza por el acto o por otra regla. */
+  function corregir(filas: Fila[], id: string, pedido: PedidoDeCorreccionDeSegmento): Fila[] | null {
+    const propias = deSegmento(filas, id);
+    let plan: ReturnType<typeof decidir>;
+    try {
+      const versiones = propias.map((f) => ({ ...f, vigenteDesde: f.desde, vigenteHasta: f.hasta }));
+      const descartadas = filas.filter((f) => f.segmentoId === id && f.descartada);
+      plan = decidirCorreccionDeSegmento(versiones, pedido, donde, descartadas);
+    } catch (error) {
+      if (error instanceof ErrorDeDominio) return null;
+      throw error;
+    }
+    if (plan.exigeActo !== null) return null;
+    const otras = filas.filter((f) => f.segmentoId !== id);
+    const nuevas = plan.nuevas.map((v) => ({ ...v, capa: "velocidad" as const, ramal: "uc" }));
+    for (const n of nuevas.filter((v) => v.corregida)) {
+      if (n.kmDesde >= n.kmHasta || seEncima(otras, n, n.vigenteDesde, n.vigenteHasta)) return null;
+      if (actoPorLoQueRegia(filas, n) !== null) return null;
+    }
+    const ultima = propias.filter((f) => plan.reemplazadas.includes(f.versionId)).at(-1);
+    const quedan = filas.map((f) => {
+      if (f.versionId === plan.baja?.versionId) return { ...f, hasta: plan.baja.vigenteHasta };
+      if (!plan.reemplazadas.includes(f.versionId)) return f;
+      return { ...f, vale: false, descartada: pedido.inicio !== undefined && f !== ultima };
+    });
+    const total = filas.filter((f) => f.segmentoId === id).length;
+    return [
+      ...quedan,
+      ...nuevas.map((n, i) => ({
+        ...fila(id, total + i + 1, n.kmDesde, n.kmHasta, n.valor.kmPorHora as number, n.vigenteDesde),
+        hasta: n.vigenteHasta,
+      })),
+    ];
+  }
+
+  function cargar(filas: Fila[], nueva: Fila): Fila[] | null {
+    if (seEncima(filas, nueva, nueva.desde, null)) return null;
+    return actoPorLoQueRegia(filas, { ...nueva, vigenteDesde: nueva.desde }) === null ? [...filas, nueva] : null;
+  }
+
+  /** Cada estado al que se llega con un paso más. */
+  function* pasos(filas: Fila[]): Generator<[string, Fila[] | null]> {
+    const ids = [...new Set(filas.map((f) => f.segmentoId))];
+    for (const id of ids) {
+      for (const { versionId } of deSegmento(filas, id)) {
+        const datos = [
+          ...[10, 20, 30, 40].map((v) => ({ valor: { kmPorHora: v } })),
+          ...KMS.map((kmDesde) => ({ kmDesde })),
+          ...KMS.map((kmHasta) => ({ kmHasta })),
+        ];
+        for (const dato of datos) {
+          const casos = [
+            { caso: "mal-cargado" },
+            ...DIAS.map((vigenteDesde) => ({ caso: "cambio", vigenteDesde })),
+          ] as Pick<PedidoDeCorreccionDeSegmento, "caso" | "vigenteDesde">[];
+          for (const caso of casos) {
+            const pedido = { versionId, ...caso, ...dato };
+            yield [JSON.stringify(pedido), corregir(filas, id, pedido)];
+          }
+        }
+      }
+      for (const inicio of DIAS) {
+        const pedido = {
+          versionId: deSegmento(filas, id)[0]?.versionId as string,
+          caso: "mal-cargado",
+          inicio,
+        } as const;
+        yield [JSON.stringify(pedido), corregir(filas, id, pedido)];
+      }
+    }
+    for (const [kmDesde, kmHasta] of [
+      [0, 10],
+      [10, 20],
+      [20, 30],
+      [10, 30],
+    ] as const) {
+      for (const desde of DIAS) {
+        for (const v of [10, 20, 30, 40]) {
+          const nueva = fila(`s${ids.length}`, 1, kmDesde, kmHasta, v, desde);
+          yield [`alta ${kmDesde}-${kmHasta} a ${v} desde ${desde}`, cargar(filas, nueva)];
+        }
+      }
+    }
+  }
+
+  it("REQ-RED-010: en todas las secuencias de hasta tres pasos sin acto, no queda un valor mayor que uno que rigió esos km y esos días", () => {
+    // El menor que se leyó alguna vez en cada celda.
+    let estados = [{ filas: INICIAL, menor: leido(INICIAL), camino: [] as string[] }];
+    const esquivan: string[][] = [];
+    const vistos = new Set<string>();
+    let entraron = 0;
+    for (let paso = 1; paso <= 3; paso++) {
+      const siguientes: typeof estados = [];
+      for (const { filas, menor, camino } of estados) {
+        for (const [que, quedan] of pasos(filas)) {
+          if (quedan === null) continue;
+          entraron++;
+          const ahora = leido(quedan);
+          if (ahora.some((v, i) => v !== null && v > (menor[i] ?? v))) esquivan.push([...camino, que]);
+          if (paso === 3) continue;
+          // Dos caminos que dejan las mismas filas y los mismos mínimos siguen igual.
+          const minimos = menor.map((m, i) =>
+            Math.min(m ?? Number.POSITIVE_INFINITY, ahora[i] ?? Number.POSITIVE_INFINITY),
+          );
+          const clave = JSON.stringify([quedan.map(({ versionId: _v, ...f }) => JSON.stringify(f)).sort(), minimos]);
+          if (vistos.has(clave)) continue;
+          vistos.add(clave);
+          siguientes.push({
+            filas: quedan,
+            menor: minimos.map((m) => (Number.isFinite(m) ? m : null)),
+            camino: [...camino, que],
+          });
+        }
+      }
+      estados = siguientes;
+    }
+    expect(esquivan.slice(0, 5)).toEqual([]);
+    // Que la prueba haya recorrido de verdad: si todo se rechazara, no diría nada.
+    expect(entraron).toBeGreaterThan(1000);
   });
 });
 

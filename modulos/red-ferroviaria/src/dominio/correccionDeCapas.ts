@@ -180,11 +180,10 @@ const loQueNoSube = (valor: Valor): number | null => {
 const diceMas = (a: { valor: Valor }, b: { valor: Valor }) => (loQueNoSube(a.valor) ?? 0) > (loQueNoSube(b.valor) ?? 0);
 
 const ACTO_POR_LA_EXIGIDA = "La clase exigida no cambia sin un acto de la AC";
-const ACTO_POR_SUBIR = "Subir la velocidad o la carga por eje necesita el acto que lo autoriza (anexo IV 5.2)";
-
-/** La corrección pone el segmento en km o en una vía donde no estaba, o le sube la velocidad o la carga por eje. */
-export const abarcaOSubeMas = (nueva: Extension & { valor: Valor }, antes: Extension & { valor: Valor }): boolean =>
-  !cabeEn(nueva, antes) || diceMas(nueva, antes);
+const ACTO_POR_SUBIR =
+  "Un valor mayor que otro que ya se cargó para esos km, o que llega a más km, a otra vía o a otros días, necesita el " +
+  "acto que autoriza subir la velocidad o la carga por eje (anexo IV 5.2); si el valor menor fue un error de carga, va el " +
+  "acto que respalda el correcto";
 
 /** Lo que dijo una versión de un segmento y desde qué día. */
 export type LoQueDijo = Extension & { valor: Valor; desde: FechaCivil };
@@ -210,22 +209,21 @@ function actoNecesario(
   // Anexo IV 5.2: subir la velocidad o la carga por eje sin cumplir los requisitos son 10.000 UP.
   if (piezas.every((p) => loQueNoSube(p.valor) === null)) return null;
   const era = (i: number) => antes[i] as VersionDeSegmento;
+  // Toda suba lo lleva, también la que corrige un error de carga: si no, declarar mal cargado el valor de antes la esquiva.
   const sube = piezas.some((p, i) => {
+    if (diceMas(p, era(i))) return true;
     const vispera = piezas[i - 1];
     if (vispera) {
-      // Desde ese día es más que el anterior. Si ya lo era, tuvo su acto: solo cuenta lo que lo pasa. Mira todos los días en
-      // que algo cambió, no solo el corregido: bajar lo de antes también deja una suba.
+      // Mira todos los días en que algo cambió, no solo el corregido: bajar lo de antes también deja una suba.
       return (
-        (diceMas(p, vispera) && (!diceMas(era(i), era(i - 1)) || diceMas(p, era(i)))) ||
+        (diceMas(p, vispera) && !diceMas(era(i), era(i - 1))) ||
         (!cabeEn(p, vispera) && (cabeEn(era(i), era(i - 1)) || !cabeEn(p, era(i)))) ||
         (desdes.includes(i) && p.via !== era(i).via && p.via !== vispera.via)
       );
     }
-    // Lo que se corrige desde el inicio no sube desde ningún día, salvo que antes hubiera otra versión con menos y se haya
-    // descartado al correr el inicio para adelante: si no, correrlo y subir sería cambiar sin el acto.
+    // Correr el inicio para adelante y después extender o cambiar la vía sería hacerlo desde un día sin el acto.
     const deAntes = descartadas.filter((h) => h.desde < p.vigenteDesde);
     return (
-      (diceMas(p, era(i)) && deAntes.some((h) => diceMas(p, h))) ||
       (!cabeEn(p, era(i)) && deAntes.some((h) => !cabeEn(p, h))) ||
       (p.via !== era(i).via && deAntes.some((h) => p.via !== h.via))
     );
@@ -234,32 +232,91 @@ function actoNecesario(
 }
 
 /** Lo que una versión de un segmento dijo de sus km, también si después se reemplazó, y desde qué día. */
-export type LoQueRegia = LoQueDijo & { capa: Capa; ramal: string };
+export type LoQueRegia = LoQueDijo & {
+  capa: Capa;
+  ramal: string;
+  hasta: FechaCivil | null;
+  /** No está reemplazada: es lo que se lee hoy de esos días. */
+  vale: boolean;
+};
+
+const SIN_BAJA = "9999-12-31";
+const VIAS_DE_DOBLE_VIA = ["ascendente", "descendente"] as const;
+
+/** Los km y los días de un segmento. */
+type Zona = { desdeKm: number; hastaKm: number; desde: FechaCivil; hasta: FechaCivil };
+function zonaDe(e: Extension, desde: FechaCivil, hasta: FechaCivil | null): Zona {
+  const [desdeKm, hastaKm] = extremosEnMetros(e);
+  return { desdeKm, hastaKm, desde, hasta: hasta ?? SIN_BAJA };
+}
+
+/** Los que `cubren` abarcan juntos, sin huecos, todos los km y los días de la zona en esa vía. */
+function estaCubierta(zona: Zona, via: Via, cubren: readonly LoQueRegia[]): boolean {
+  const zonas = cubren.filter((c) => seCruzanLasVias(c.via, via)).map((c) => zonaDe(c, c.desde, c.hasta));
+  // Alcanza con mirar donde empieza cada pedazo: entre un corte y el siguiente no cambia nada.
+  const cortesDeKm = [zona.desdeKm, ...zonas.flatMap((z) => [z.desdeKm, z.hastaKm])].filter(
+    (km) => zona.desdeKm <= km && km < zona.hastaKm,
+  );
+  const cortesDeDias = [zona.desde, ...zonas.flatMap((z) => [z.desde, z.hasta])].filter(
+    (dia) => zona.desde <= dia && dia < zona.hasta,
+  );
+  return cortesDeKm.every((km) =>
+    cortesDeDias.every((dia) =>
+      zonas.some((z) => z.desdeKm <= km && km < z.hastaKm && z.desde <= dia && dia < z.hasta),
+    ),
+  );
+}
 
 /**
- * Por qué hace falta un acto para que `nueva` ocupe sus km, por lo que ya se había cargado ahí en otro segmento; `null` si
- * no hace falta. Cierra el rodeo de achicar un segmento y cargar otro en el hueco: es el mismo cambio en dos pasos
- * (contrato 9.6.7; anexo IV 5.2).
+ * Por qué hace falta un acto para que `nueva` ocupe sus km y sus días, por todo lo que se cargó alguna vez ahí, en el
+ * mismo segmento o en otro y también reemplazado; `null` si no hace falta. Es la misma regla para el alta, la importación
+ * y toda corrección, así que no importa en cuántos pasos se llegue (contrato 9.6.7; anexo IV 5.2).
+ *
+ * Cuenta cada versión desde el día en que dijo empezar, sea antes, el mismo día o después del inicio de `nueva`, y sin
+ * mirar su baja: lo que empieza al día siguiente de un valor menor es una suba. No cuenta donde hoy ya vale lo mismo (o,
+ * en velocidad y carga por eje, algo mayor): ese valor ya tuvo su acto o no lo necesitó.
  */
 export function actoPorLoQueRegia(
   historia: readonly LoQueRegia[],
-  nueva: Extension & { capa: Capa; ramal: string; valor: object; vigenteDesde: FechaCivil },
+  nueva: Extension & {
+    capa: Capa;
+    ramal: string;
+    valor: object;
+    vigenteDesde: FechaCivil;
+    vigenteHasta?: FechaCivil | null;
+  },
 ): string | null {
-  const [desde, hasta] = extremosEnMetros(nueva);
+  const deClase = nueva.capa === "clase";
+  const exigidaDe = (valor: Valor) => valor.exigida ?? null;
+  const valor = nueva.valor as Valor;
+  if (deClase && exigidaDe(valor) === null) return null;
+  const loContradice = (h: LoQueRegia) =>
+    deClase
+      ? exigidaDe(h.valor) !== null && exigidaDe(h.valor) !== exigidaDe(valor)
+      : (loQueNoSube(h.valor) ?? 0) < (loQueNoSube(valor) ?? 0);
+  const yaLoDice = (h: LoQueRegia) => h.vale && (deClase ? exigidaDe(h.valor) === exigidaDe(valor) : !loContradice(h));
+
+  const suya = zonaDe(nueva, nueva.vigenteDesde, nueva.vigenteHasta ?? null);
   const enEsosKm = historia.filter((h) => {
     if (h.capa !== nueva.capa || h.ramal !== nueva.ramal || !seCruzanLasVias(h.via, nueva.via)) return false;
-    const [d, a] = extremosEnMetros(h);
-    return Math.max(d, desde) < Math.min(a, hasta);
+    const [desde, hasta] = extremosEnMetros(h);
+    return Math.max(desde, suya.desdeKm) < Math.min(hasta, suya.hastaKm) && h.desde < suya.hasta;
   });
-  const valor = nueva.valor as Valor;
-  if (nueva.capa === "clase") {
-    const exigida = valor.exigida ?? null;
-    const otra = (h: LoQueRegia) => (h.valor.exigida ?? null) !== null && h.valor.exigida !== exigida;
-    return exigida !== null && enEsosKm.some(otra) ? ACTO_POR_LA_EXIGIDA : null;
-  }
-  const dato = loQueNoSube(valor);
-  const menorDeAntes = (h: LoQueRegia) => h.desde < nueva.vigenteDesde && (loQueNoSube(h.valor) ?? 0) < (dato ?? 0);
-  return enEsosKm.some(menorDeAntes) ? ACTO_POR_SUBIR : null;
+  const cubren = enEsosKm.filter(yaLoDice);
+  const pide = enEsosKm.filter(loContradice).some((h) => {
+    const [desde, hasta] = extremosEnMetros(h);
+    const comun: Zona = {
+      desdeKm: Math.max(desde, suya.desdeKm),
+      hastaKm: Math.min(hasta, suya.hastaKm),
+      desde: [h.desde, suya.desde].sort().at(-1) as FechaCivil,
+      hasta: suya.hasta,
+    };
+    return VIAS_DE_DOBLE_VIA.some(
+      (via) => seCruzanLasVias(h.via, via) && seCruzanLasVias(nueva.via, via) && !estaCubierta(comun, via, cubren),
+    );
+  });
+  if (!pide) return null;
+  return deClase ? ACTO_POR_LA_EXIGIDA : ACTO_POR_SUBIR;
 }
 
 /**
@@ -280,7 +337,7 @@ export function decidirInicioDeSegmento(
   // Anexo IV 5.2: lo que rige desde el inicio nuevo es más que lo que regía en los días que se descartan.
   const sube =
     loQueNoSube(laQueRige.valor) !== null &&
-    tocadas.some((v) => abarcaOSubeMas(laQueRige, v) || laQueRige.via !== v.via);
+    tocadas.some((v) => !cabeEn(laQueRige, v) || diceMas(laQueRige, v) || laQueRige.via !== v.via);
   return {
     corregidos: [
       { campo: "inicio", anterior: primera.vigenteDesde, valor: inicio, vigenteDesde: inicio, vigenteHasta: null },
