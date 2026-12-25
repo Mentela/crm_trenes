@@ -2,7 +2,7 @@
 // y REQ-SUC-014) contra PostgreSQL real (ADR 0006) con `fastify.inject`, y las tareas del worker tal como las llama el
 // worker, con la hora fija. El alcance (empresa, línea y ramal) se filtra en la consulta: un usuario de otra empresa o
 // un subcontratista de otro ramal no ve sucesos ajenos en el contenido. Cada escenario usa su propia empresa. El envío
-// con constancia es de T1-72: acá se registra con SQL, como lo hará su caso de uso.
+// con constancia (T1-72) se prueba en documentosALaCnrt.test.ts: acá se registra con SQL.
 import { randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
@@ -10,6 +10,7 @@ import { nuevoId, relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DatosAlertaDeRemision } from "../contratos.ts";
+import { documentoDePrueba } from "../db/documentosALaCnrt.test-utils.ts";
 import {
   CNRT,
   CONCESION,
@@ -105,12 +106,23 @@ async function cerrar(id: string, cerradoEn: string) {
     where id = ${id}`.execute(entorno.db);
 }
 
-/** Lo que registrará el envío con constancia de T1-72. */
+/** Un envío ya registrado, de un documento emitido con SQL (el envío con constancia se prueba en documentosALaCnrt.test.ts). */
 async function enviar(empresa: string, tipo: "parte_diario" | "registro_semestral", periodo: string, en: string) {
-  await sql`insert into sucesos.envios_a_la_cnrt
-      (id, empresa_id, linea, tipo, periodo, enviado_en, registrado_por, conservar_hasta)
-    values (${nuevoId("env")}, ${empresa}, 'belgrano', ${tipo}, ${periodo}, ${new Date(en)}, 'usuario:prueba',
-      '2087-02-28')`.execute(entorno.db);
+  const documento = await documentoDePrueba(entorno.db, { empresa, linea: "belgrano", tipo, periodo, emitidoEn: en });
+  await entorno.db
+    .insertInto("sucesos.envios_a_la_cnrt")
+    .values({
+      id: nuevoId("env"),
+      empresa_id: empresa,
+      linea: "belgrano",
+      tipo,
+      periodo,
+      ...documento,
+      enviado_en: new Date(en),
+      registrado_por: "usuario:prueba",
+      conservar_hasta: "2087-02-28",
+    })
+    .execute();
 }
 
 const ids = (lista: { sucesoId: string }[]) => lista.map((s) => s.sucesoId);

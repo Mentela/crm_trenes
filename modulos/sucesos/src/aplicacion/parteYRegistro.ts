@@ -1,6 +1,6 @@
 // Contenido del parte diario de novedades y del registro semestral de accidentes e incidencias (T1-36; REQ-SUC-018 y
 // REQ-SUC-014; SO-PE-001 V.1.5, V.1.12 y formulario /01; técnico 8.4.1; contrato 7.6.5.1). Son lecturas: no auditan ni
-// publican. La plantilla versionada, la emisión y el envío con constancia son de T1-72, que arma sus archivos con esto.
+// publican. La emisión con plantilla y el envío con constancia (T1-72) están en `documentosALaCnrt.ts`, que lee con esto.
 //
 // Solo entran los sucesos que el usuario puede ver: el alcance (empresa, línea y ramal; contrato 7.2.10.2) va en la
 // consulta con `filtroDeAlcance`, así un usuario de otra empresa o un subcontratista de otro ramal no ve sucesos ajenos
@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, esIdDe } from "@crm/nucleo";
-import { fechaCivilAR, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
+import { type FechaCivil, fechaCivilAR, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
 import type { Marcas } from "../dominio/catalogos.ts";
 import {
   AVISO_DE_REMISION_POR_DEFECTO_DIAS,
@@ -32,6 +32,7 @@ import {
   semestreDeLaConcesion,
   semestresHasta,
 } from "../dominio/parteYRegistro.ts";
+import type { FilaParaEmitir } from "../dominio/remisionALaCnrt.ts";
 import { ahoraDe, type Concesion, condicionDe, type Db, hoyDe, iso } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
@@ -53,7 +54,7 @@ export const opcionesDeRemision = (concesion: Concesion): OpcionesDeRemision => 
   avisoDiasAntes: concesion.registroSemestral?.avisoDiasAntes ?? AVISO_DE_REMISION_POR_DEFECTO_DIAS,
 });
 
-const invalido = (codigo: string, titulo: string, campo: string, mensaje: string, estado = 422) =>
+export const invalido = (codigo: string, titulo: string, campo: string, mensaje: string, estado = 422) =>
   new ErrorDeDominio({ codigo, titulo, estado, errores: [{ campo, mensaje }] });
 
 const demasiados = (maximo: number) =>
@@ -68,6 +69,7 @@ const demasiados = (maximo: number) =>
 
 type FilaDeSuceso = {
   id: string;
+  empresa_id: string;
   numero: string;
   linea: string;
   ramal: string;
@@ -97,6 +99,7 @@ const consultaDeSucesos = (db: Db) =>
     .selectFrom("sucesos.sucesos as s")
     .select([
       "s.id",
+      "s.empresa_id",
       "s.numero",
       "s.linea",
       "s.ramal",
@@ -210,7 +213,7 @@ function leerCursorDelParte(cursor: string, dia: string, ahora: Date): { corte: 
   return { corte, cota };
 }
 
-function diaDelParte(deps: DependenciasDeSucesos, dia: string) {
+export function diaDelParte(deps: DependenciasDeSucesos, dia: string) {
   try {
     validarFecha(dia, "dia");
   } catch {
@@ -240,6 +243,48 @@ async function hitosDelDia(db: Db, ids: string[], desde: Date, hasta: Date): Pro
   return rows.map((r) => ({ sucesoId: r.suceso_id, tipo: r.tipo, en: fecha(r.en) }));
 }
 
+/** El número en orden binario, como lo compara el dominio (`porHora`): así el orden de la consulta es el del parte. */
+const NUMERO_EN_ORDEN = sql`s.numero collate "C"`;
+
+/** Los sucesos del parte que el usuario puede ver, en su orden: hasta el corte y sin cerrar al empezar el día. */
+function sucesosDelParte(db: Db, usuario: Usuario, pedido: { inicio: Date; corte: Date; linea?: string | undefined }) {
+  const consulta = consultaDeSucesos(db)
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where("s.hora_suceso", "<=", pedido.corte)
+    .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">=", pedido.inicio)]))
+    .orderBy("s.hora_suceso")
+    .orderBy(NUMERO_EN_ORDEN)
+    .orderBy("s.id");
+  return pedido.linea ? consulta.where("s.linea", "=", pedido.linea) : consulta;
+}
+
+/**
+ * El parte entero de la línea para emitirlo (T1-72; REQ-SUC-018): sin páginas ni tope, con lo que estaba cargado hasta
+ * `cargadoHasta`, sea cual sea la empresa que lo cargó (contrato 24: incompleto cuenta como no presentado). `db` es la foto
+ * de la que se lee todo el documento y `empresaDe`, la que cargó cada suceso. El día tiene que haber terminado.
+ */
+export async function parteParaEmitir(
+  db: Db,
+  usuario: Usuario,
+  pedido: { dia: FechaCivil; linea: string; cargadoHasta: Date },
+): Promise<{ parte: ParteDiario; empresaDe: Map<string, string> }> {
+  const { dia } = pedido;
+  const [inicio, corte] = [inicioDelDiaAR(dia), finDelDiaAR(dia)];
+  const filas: FilaDeSuceso[] = await sucesosDelParte(db, usuario, { inicio, corte, linea: pedido.linea })
+    .where("s.registrado_en", "<=", pedido.cargadoHasta)
+    .execute();
+  const hitos = await hitosDelDia(
+    db,
+    filas.map((f) => f.id),
+    inicio,
+    corte,
+  );
+  return {
+    parte: parteDiario({ dia, ahora: corte, sucesos: filas.map(delParte), hitos }),
+    empresaDe: new Map(filas.map((f) => [f.id, f.empresa_id])),
+  };
+}
+
 /**
  * El contenido del parte del día (REQ-SUC-018): los sucesos del día, los anteriores todavía abiertos, sus
  * ampliaciones y los cortes de vía vigentes, entre los que el usuario puede ver. Un día futuro responde 422. Va por
@@ -258,23 +303,14 @@ export async function contenidoDelParte(
   const finDelDia = finDelDiaAR(dia);
   const corte = cursor ? cursor.corte : ahora.getTime() < finDelDia.getTime() ? ahora : finDelDia;
   const porPagina = deps.limitesDeLectura?.sucesosPorPaginaDelParte ?? SUCESOS_POR_PAGINA_DEL_PARTE;
-  // El número en orden binario, como lo compara el dominio (`porHora`): así el orden de las páginas es el del parte.
-  const numero = sql`s.numero collate "C"`;
-  let consulta = consultaDeSucesos(deps.db)
+  let consulta = sucesosDelParte(deps.db, usuario, { inicio, corte, linea: pedido.linea })
     .select(HORA_DE_LA_COTA.as("hora_de_la_cota"))
-    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
-    .where("s.hora_suceso", "<=", corte)
-    .where((eb) => eb.or([eb("s.cerrado_en", "is", null), eb("s.cerrado_en", ">=", inicio)]))
-    .orderBy("s.hora_suceso")
-    .orderBy(numero)
-    .orderBy("s.id")
     .limit(porPagina + 1);
-  if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
   if (cursor) {
     const { cota } = cursor;
     consulta = consulta
       .where(
-        sql<boolean>`(s.hora_suceso, ${numero}, s.id) > (${cota.hora}::timestamptz, ${cota.numero}::text, ${cota.id}::text)`,
+        sql<boolean>`(s.hora_suceso, ${NUMERO_EN_ORDEN}, s.id) > (${cota.hora}::timestamptz, ${cota.numero}::text, ${cota.id}::text)`,
       )
       // El último de la página anterior ya salió: si entre medio le corrigen la hora a una posterior, no vuelve a salir.
       .where("s.id", "<>", cota.id);
@@ -314,7 +350,7 @@ export type ContenidoDelRegistro = {
   remision: { vence: string; avisoDesde: string };
 };
 
-function corteDelRegistro(deps: DependenciasDeSucesos, corte: string): Date {
+export function corteDelRegistro(deps: DependenciasDeSucesos, corte: string): Date {
   const instante = new Date(corte);
   if (Number.isNaN(instante.getTime()) || !/[zZ]|[+-]\d{2}:?\d{2}$/.test(corte)) {
     throw invalido(
@@ -411,7 +447,7 @@ async function datosDeLasFilas(db: Db, filas: FilaDeSuceso[]): Promise<DatosDelR
   });
 }
 
-function semestrePedido(concesion: Concesion, numero: number): Semestre {
+export function semestrePedido(concesion: Concesion, numero: number): Semestre {
   if (!Number.isInteger(numero) || numero < 1 || numero > 999) {
     throw invalido("semestre-invalido", "Semestre inválido", "semestre", "Es un número de 1 en adelante");
   }
@@ -428,6 +464,56 @@ export type SemestresDelRegistro = { hoy: string; semestres: SemestreElegible[] 
 export function semestresDelRegistro(deps: DependenciasDeSucesos): SemestresDelRegistro {
   const hoy = hoyDe(deps);
   return { hoy, semestres: semestresHasta(deps.concesion.tomaDePosesion, hoy) };
+}
+
+/** Los sucesos del semestre que el usuario puede ver, ocurridos y cargados hasta el corte, en el orden del registro. */
+function sucesosDelRegistro(
+  db: Db,
+  usuario: Usuario,
+  { semestre, corte, linea }: { semestre: Semestre; corte: Date; linea?: string | undefined },
+) {
+  const hasta = corte.getTime() < semestre.fin.getTime() ? corte : semestre.fin;
+  const consulta = consultaDeSucesos(db)
+    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
+    .where("s.hora_suceso", ">=", semestre.inicio)
+    .where("s.hora_suceso", "<=", hasta)
+    // Lo registrado después del corte no estaba en el registro a esa fecha: así el mismo corte da el mismo contenido.
+    .where("s.registrado_en", "<=", corte)
+    .orderBy("s.hora_suceso")
+    .orderBy("s.numero")
+    .orderBy("s.id");
+  return linea ? consulta.where("s.linea", "=", linea) : consulta;
+}
+
+/** De a cuántos sucesos se leen los detalles de las filas: la base admite 65.535 parámetros por consulta. */
+const SUCESOS_POR_LOTE = 1000;
+
+/**
+ * Las filas del registro de la línea para emitirlo (T1-72; REQ-SUC-014): sin tope, leídas de la foto `db`. Técnico 8.4.1:
+ * todos los accidentes e incidencias del semestre, sea cual sea la empresa que los cargó.
+ */
+export async function filasParaEmitir(
+  db: Db,
+  usuario: Usuario,
+  pedido: { semestre: Semestre; linea: string; corte: Date },
+): Promise<FilaParaEmitir[]> {
+  const sucesos: FilaDeSuceso[] = await sucesosDelRegistro(db, usuario, pedido).execute();
+  const filas: FilaParaEmitir[] = [];
+  for (let i = 0; i < sucesos.length; i += SUCESOS_POR_LOTE) {
+    const lote = sucesos.slice(i, i + SUCESOS_POR_LOTE);
+    const datos = await datosDeLasFilas(db, lote);
+    filas.push(
+      ...datos.map((d, j) => {
+        const normalizadoEn = d.normalizacion?.normalizadoEn;
+        return {
+          ...filaDelRegistro(d, pedido.corte),
+          empresa: (lote[j] as FilaDeSuceso).empresa_id,
+          normalizadoEn: normalizadoEn && normalizadoEn.getTime() <= pedido.corte.getTime() ? iso(normalizadoEn) : null,
+        };
+      }),
+    );
+  }
+  return filas;
 }
 
 /**
@@ -450,19 +536,9 @@ export async function contenidoDelRegistro(
       `El semestre ${semestre.numero} empieza el ${semestre.desde}`,
     );
   }
-  const hasta = corte.getTime() < semestre.fin.getTime() ? corte : semestre.fin;
-  let consulta = consultaDeSucesos(deps.db)
-    .where(condicionDe(usuario, "leer", "s", { ramal: true }))
-    .where("s.hora_suceso", ">=", semestre.inicio)
-    .where("s.hora_suceso", "<=", hasta)
-    // Lo registrado después del corte no estaba en el registro a esa fecha: así el mismo corte da el mismo contenido.
-    .where("s.registrado_en", "<=", corte)
-    .orderBy("s.hora_suceso")
-    .orderBy("s.numero")
-    .orderBy("s.id")
-    .limit(SUCESOS_MAXIMOS_DEL_REGISTRO + 1);
-  if (pedido.linea) consulta = consulta.where("s.linea", "=", pedido.linea);
-  const filas: FilaDeSuceso[] = await consulta.execute();
+  const filas: FilaDeSuceso[] = await sucesosDelRegistro(deps.db, usuario, { semestre, corte, linea: pedido.linea })
+    .limit(SUCESOS_MAXIMOS_DEL_REGISTRO + 1)
+    .execute();
   if (filas.length > SUCESOS_MAXIMOS_DEL_REGISTRO) throw demasiados(SUCESOS_MAXIMOS_DEL_REGISTRO);
   const datos = await datosDeLasFilas(deps.db, filas);
   const contenido = {
@@ -477,7 +553,7 @@ export async function contenidoDelRegistro(
 }
 
 /** Vencimiento y aviso de la remisión del semestre: no dependen de ahora ni del envío (el estado lo miran las alertas). */
-const relojDelSemestre = (concesion: Concesion, semestre: Semestre) =>
+export const relojDelSemestre = (concesion: Concesion, semestre: Semestre) =>
   relojDeRemision(semestre, opcionesDeRemision(concesion), null, semestre.fin);
 
 export type FilaDelSucesoEnElRegistro = {
