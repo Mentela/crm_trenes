@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { evaluarConfiguracionDeArranque } from "../aplicacion/arranque.ts";
 import { avisarVencimientosDeLicencias } from "../aplicacion/avisos.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
-import { tareas } from "../worker.ts";
+import { crearTareasDeStc } from "../worker.ts";
 
 let entorno: Entorno;
 
@@ -354,12 +354,17 @@ describe("avisos de vencimiento de la licencia", () => {
   });
 
   it("REQ-STC-002: la tarea programada del worker emite el aviso con la hora del sistema y una segunda corrida no suma nada", async () => {
-    const [tarea] = tareas;
-    expect(tarea).toMatchObject({ nombre: "stc.avisos-de-licencia", zonaHoraria: "America/Argentina/Buenos_Aires" });
-    // Una licencia que, con la hora real, vence en 60 días: la tarea tiene que emitir el aviso de 90.
     const hoy = fechaCivilAR(new Date());
     const dentroDe = (dias: number) =>
       new Date(Date.parse(`${hoy}T12:00:00Z`) + dias * 86_400_000).toISOString().slice(0, 10);
+    // La TdP a un año: ninguna línea llega a sus umbrales de 30 y 7 días y la licencia es lo único que se avisa.
+    const [tarea] = crearTareasDeStc({
+      empresa: "concesionaria",
+      lineas: ["belgrano", "san-martin", "urquiza"],
+      tomaDePosesion: dentroDe(365),
+    });
+    expect(tarea).toMatchObject({ nombre: "stc.avisos-de-licencia", zonaHoraria: "America/Argentina/Buenos_Aires" });
+    // Una licencia que, con la hora real, vence en 60 días: la tarea tiene que emitir el aviso de 90.
     const porVencer = await crear(USUARIOS.otraEmpresa, {
       linea: "belgrano",
       rigeDesde: dentroDe(-10),
