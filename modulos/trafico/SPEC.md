@@ -62,11 +62,26 @@ Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edi
 - La migración `0003-avisos-de-lo-vencido-y-sin-decision.sql` admite el aviso sin decisión (`decision_id` nulo) y el de lo vencido (`umbral_dias` nulo y `avisado_el`), y pasa la unicidad de la decisión a la línea. Los avisos anteriores quedan como estaban, con `falta` nulo; un umbral que ya avisaron no se repite.
 - `crm_app` tiene `select`, `insert` y `update` sobre decisiones, y `select` e `insert` sobre comunicaciones y avisos.
 
+## Textos escritos a mano en la auditoría y en los eventos
+
+T1-503; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. La auditoría no se corrige ni se borra y sale entera en la exportación final, también en la pedida sin los datos reservados. El módulo le escribe tres textos libres. Los tres quedan **en claro**, porque ninguno está para nombrar a una persona, y la ayuda del campo en OpenAPI pide no escribir nombres ni datos de personas:
+
+| Campo | Qué es | Auditoría | Eventos |
+| --- | --- | --- | --- |
+| `fundamento` | Licencias, certificaciones y adecuaciones que respaldan la decisión (contrato 5.2.1 inc. 7 y 7.7.2) | Alta y edición, en `antes` y `despues` | `trafico.decision-del-sistema-registrada` y `-actualizada` |
+| `sistema` | Nombre del sistema de tráfico (contrato 7.7.2) | Alta, edición y comunicación a la AC | Los dos anteriores y `trafico.sistema-comunicado-a-la-ac` |
+| `referencia` | Número de la nota o del expediente con que se comunicó a la AC (contrato 5.2.2 inc. 2) | Comunicación a la AC, y las comunicaciones ya hechas en cada edición | `trafico.sistema-comunicado-a-la-ac` |
+
+- El resto son ids, listas cerradas, fechas, versiones y, de la constancia, su clave, su tipo, su tamaño y su huella. El contenido de la constancia, que puede nombrar a quien la firma, está solo en el almacén. Quien registra figura con el id de su usuario, sin el nombre.
+- Los avisos del reloj no llevan ningún texto escrito a mano.
+- La ayuda es un pedido, no un control: un nombre escrito en uno de los tres campos no se detecta y queda en la auditoría.
+- Un campo de texto nuevo se clasifica antes de sumarlo. Lo que suele nombrar a una persona, y lo dudoso, va a una tabla reservada del módulo y la auditoría lleva su id. `src/http/textosDeLaAuditoria.test.ts` falla si un cuerpo suma un texto libre que no está en su lista.
+
 ## Eventos que publica
 
 Cada evento se publica con `publicar(trx, { tipo, version, datos })` de `@crm/eventos`, dentro de la transacción del caso de uso. Los tipos de TypeScript están en `src/contratos.ts` (`EVENTOS_DE_TRAFICO`). Un suscriptor de otro módulo valida los datos con su propio esquema y tolera campos de más (ADR 0009 §3); un cambio incompatible sube la versión y convive con la anterior hasta que todos los suscriptores migran.
 
-Ningún evento lleva datos personales ni el contenido de la constancia: va su huella. Las fechas van como `AAAA-MM-DD`.
+Ningún evento tiene un campo para datos personales ni lleva el contenido de la constancia: va su huella. `fundamento`, `sistema` y `referencia` los escribe una persona y salen en claro (sección anterior). Las fechas van como `AAAA-MM-DD`.
 
 ### Campos comunes
 
