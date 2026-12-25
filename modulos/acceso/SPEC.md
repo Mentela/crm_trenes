@@ -6,8 +6,8 @@ Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en e
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`) y conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`), conservación (`conservacion.ts`) y los textos que la auditoría no copia (`textosEnLaAuditoria.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`); `textosDeLaAuditoria.ts` audita sin los textos reservados |
 | `src/http/` | `crearPluginDeAcceso(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías por ahora) |
@@ -78,18 +78,51 @@ Las versiones del procedimiento y del modelo las crea, presenta, aprueba y respo
 
 Los listados filtran en SQL por el alcance del usuario sobre `operador_empresa_id` y `linea` (contrato 7.2.10.2): el operador ve lo suyo. El acceso abierto no se asigna por ramal, así que un usuario restringido a ramales no ve estos registros. Las rutas por id cargan el registro y llaman `exigir(usuario, accion, { tipo, id, empresa: operadorEmpresaId, linea })` antes de leer o escribir.
 
+## Textos que la auditoría no copia
+
+T1-502; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; `plan/decisiones.md`, 2026-12-25. La cadena de auditoría no se corrige ni se borra y sale entera en la exportación completa del final de la concesión, también sin los reservados. Por eso un texto que nombra a una persona, o que puede nombrarla, no se copia ahí:
+
+- Va a `acceso.textos_de_la_auditoria` (migración 0005), en la misma transacción que el cambio. En la auditoría el campo dice «[reservado]» y `textosGuardados`, dentro de `antes` y de `despues`, lleva su lugar y el id de la fila: `[{ "campo": "adendas[0].referencia", "id": "tau_…" }]`, nunca el valor ni su huella. La fila guarda el campo sin el número de la lista (`adendas[].referencia`), y si el recurso ya tiene ese campo con el mismo texto se usa su id en lugar de guardar otra.
+- Un registro cargado antes de la 0005 guarda lo que decía en su primer cambio. Lo que ya estaba en la auditoría no se toca.
+- El caso de uso es `auditarSinTextos` (`src/aplicacion/textosDeLaAuditoria.ts`) y los campos de cada registro están en `RESERVADOS_EN_LA_AUDITORIA` (`src/dominio/textosEnLaAuditoria.ts`).
+
+| Registro | A la tabla | En claro, con la ayuda que pide no escribir datos de personas |
+| --- | --- | --- |
+| Operador | `razonSocial`, `inscripcion.numero`, `inscripcion.constancia` | `vinculacion.fundamento`, también en su historial; `operadorEmpresaId`, que es un código |
+| Solicitud | `descripcion` | `rechazo.fundamento` |
+| Convenio | las cuatro `clausulas`, `adendas[].referencia` | |
+| Versión del procedimiento o del modelo | `titulo`, `referencia`, `presentacion.constancia`, `aprobacion.acto`, `respuesta.constancia` | `cambios`, `reemplazo.correccion` |
+
+- **Quién firma**: el módulo no guarda el nombre ni el cargo de quien firma un convenio, una adenda o un acto de la AR, solo las fechas y la referencia. Si alguien los escribe en la referencia, están en la tabla.
+- **Los eventos** tampoco llevan los textos de la tabla. Los fundamentos, `motivo` y `correccion` van en claro.
+- **La exportación completa sin los reservados** saca esas mismas columnas (comentario `reservado`): de un operador quedan el código de su empresa, la línea, las fechas de su inscripción y su marca; de una solicitud, su estado, sus fechas y el fundamento del rechazo; de un convenio, las partes por su código, las fechas y la versión del modelo; de una adenda, su fecha y la versión; de una versión, su documento, su número, su estado, sus fechas, el resumen de cambios y el motivo de una corrección. Con los reservados sale todo.
+- **Límites**: un nombre escrito en un campo que queda en claro no se detecta. La tabla no está encadenada: su fila no se puede cambiar ni borrar, pero la cadena no lo detectaría si alguien con la dueña de la base lo hiciera. Lo auditado y los eventos publicados antes de la 0005 quedan como estaban.
+
+Para reconstruir un cambio, con el rol que lee la base:
+
+```sql
+select r.secuencia, lado.nombre as lado, g ->> 'campo' as campo, t.texto
+from auditoria.registro r
+cross join lateral (values ('antes', r.antes), ('despues', r.despues)) lado(nombre, datos)
+cross join lateral jsonb_array_elements(lado.datos -> 'textosGuardados') g
+join acceso.textos_de_la_auditoria t on t.id = g ->> 'id'
+where r.recurso = 'acceso.operador/<id>'
+order by r.secuencia, lado, campo;
+```
+
 ## Datos
 
 - Toda tabla rechaza `DELETE` y `TRUNCATE` en la base (`acceso.rechazar_borrado()`, migración `0001-inalterabilidad.sql`) y lleva `conservar_hasta`: fin de la concesión más 10 años (contrato 24.3.3). Cada tabla nueva de registros lleva los dos triggers y esa columna.
 - Cada tabla lleva `empresa_id` (empresa del usuario que registró), `operador_empresa_id` y `linea`, con índice (contrato 7.2.10.2). La base rechaza el cambio de cualquiera de los tres (`acceso.empresas_inmutables()`), el cambio de una solicitud resuelta (`acceso.solicitud_resuelta_inmutable()`) y cualquier `UPDATE` del historial de la marca o de un convenio (`acceso.rechazar_cambio()`). Las reglas de la marca (causa si y solo si vinculado; la concesionaria, vinculada por ser el concesionario) y las cláusulas del convenio también están como `check`.
 - `acceso.versiones` (migración `0003-procedimiento-y-convenio-modelo.sql`) lleva `empresa_id` con índice, sin operador ni línea porque los documentos son de toda la concesión; la base rechaza cambiar su contenido o los datos ya puestos de su presentación, aprobación o reemplazo, y que el estado retroceda (`acceso.version_inmutable()`), y no admite dos aprobadas ni dos presentadas del mismo documento (índices únicos parciales). `solicitudes.procedimiento_version_id` y `convenios.modelo_version_id` apuntan a ella; un convenio nuevo sin versión del modelo no entra (`modelo_versionado`, `not valid` para los anteriores a la migración). La migración `0004-respuesta-de-la-ar-y-fecha-del-reemplazo.sql` suma la respuesta de la AR (`respondida_el`, `resultado_de_respuesta`, `constancia_de_respuesta`, `respondida_por`), la fecha efectiva del reemplazo (`reemplazada_el`, completada para los reemplazos anteriores con la presentación o la aprobación de la versión nueva) y el motivo de una corrección (`correccion`); `version_inmutable()` también rechaza cambiarlos una vez puestos. `acceso.adendas` repite la empresa del operador y la línea de su convenio con una clave foránea compuesta y no admite `UPDATE`.
-- `crm_app` tiene `select`, `insert` y `update` sobre operadores, solicitudes y versiones, y `select` e `insert` sobre vinculaciones, convenios y adendas.
+- `acceso.textos_de_la_auditoria` (migración `0005-textos-de-la-auditoria.sql`, T1-502): `recurso`, `campo`, `texto` (reservado), `empresa_id` con índice y `conservar_hasta` del registro de donde sale, quién y cuándo. No lleva operador ni línea: se autoriza por su recurso, y ninguna ruta la muestra. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`. La misma migración marca `reservado` las columnas de origen.
+- `crm_app` tiene `select`, `insert` y `update` sobre operadores, solicitudes y versiones, y `select` e `insert` sobre vinculaciones, convenios, adendas y los textos de la auditoría.
 
 ## Eventos que publica
 
 Cada evento se publica con `publicar(trx, { tipo, version, datos })` de `@crm/eventos`, dentro de la transacción del caso de uso. Los tipos de TypeScript están en `src/contratos.ts` (`EVENTOS_DE_ACCESO`). Un suscriptor de otro módulo valida los datos con su propio esquema y tolera campos de más (ADR 0009 §3); un cambio incompatible sube la versión y convive con la anterior hasta que todos los suscriptores migran.
 
-Ningún evento lleva datos personales. Las fechas van en ISO 8601 con zona horaria, salvo las que terminan en `El`, `vigenteDesde` y `conservarHasta` (`AAAA-MM-DD`).
+Ningún evento lleva los textos que pueden nombrar a una persona (T1-502, arriba); los fundamentos y los motivos piden en su campo no escribir datos de personas. Las fechas van en ISO 8601 con zona horaria, salvo las que terminan en `El`, `vigenteDesde` y `conservarHasta` (`AAAA-MM-DD`).
 
 ### Campos comunes
 
@@ -99,9 +132,9 @@ Ningún evento lleva datos personales. Las fechas van en ISO 8601 con zona horar
 | `operadorEmpresaId` | string | Empresa del operador (autorización por recurso, contrato 7.2.10.2) |
 | `linea` | string | Línea |
 
-### `acceso.operador-registrado` · versión 1
+### `acceso.operador-registrado` · versión 2
 
-Lo publica el alta de un operador (REQ-ACC-001). Datos: los campos comunes más `operadorId`, `razonSocial`, `inscripcion` (`{ numero, inscriptoEl, venceEl }`), `vinculacion` (`{ vinculado, causa, vigenteDesde, fundamento }`), `esLaConcesionaria` (boolean), `altaConfirmada` (boolean: `false` mientras el alta de la concesionaria espera al segundo usuario) y `conservarHasta`.
+Lo publica el alta de un operador (REQ-ACC-001). La versión 2 (T1-502) quita la razón social y el número de inscripción, porque el operador puede ser una persona. Datos: los campos comunes más `operadorId`, `inscripcion` (`{ inscriptoEl, venceEl }`), `vinculacion` (`{ vinculado, causa, vigenteDesde, fundamento }`), `esLaConcesionaria` (boolean), `altaConfirmada` (boolean: `false` mientras el alta de la concesionaria espera al segundo usuario) y `conservarHasta`.
 
 Reservados: ninguno.
 

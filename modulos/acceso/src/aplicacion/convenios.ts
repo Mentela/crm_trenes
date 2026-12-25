@@ -5,13 +5,11 @@
 // modifica. La versión del modelo con la que se firma tiene que haber regido a la fecha de la firma (aprobada o
 // utilizable por silencio). Si nunca se aprobó y después de la firma se aprueba otra, el convenio queda «a ajustar»
 // hasta registrar la adenda que lo lleva al modelo aprobado (técnico 5.4.2.3); cuentan las fechas, no los números.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { conflicto, ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_ACCESO } from "../contratos.ts";
-import type { TablasDeAcceso } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
   type DatosDeConvenio,
@@ -41,6 +39,7 @@ import {
 } from "./comun.ts";
 import { consultaDeOperadores } from "./operadores.ts";
 import { alcanceDeSolicitud } from "./solicitudes.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 export type NuevoConvenio = DatosDeConvenio & { solicitudId: string };
 
@@ -365,7 +364,7 @@ export async function registrarConvenio(
         deps,
         await consultaDeConvenios(trx).where("c.id", "=", id).executeTakeFirstOrThrow(),
       );
-      await auditar<TablasDeAcceso>(trx, { actor, accion: "crear", recurso: recurso(id), despues: convenio });
+      await auditarSinTextos(trx, { de: "convenio", actor, accion: "crear", recurso: recurso(id), despues: convenio });
       await publicar(trx, {
         ...EVENTOS_DE_ACCESO.convenioRegistrado,
         datos: {
@@ -518,7 +517,14 @@ export async function registrarAdenda(
       deps,
       await consultaDeConvenios(trx).where("c.id", "=", convenioId).executeTakeFirstOrThrow(),
     );
-    await auditar<TablasDeAcceso>(trx, { actor, accion: "ajustar", recurso: recurso(convenioId), antes, despues });
+    await auditarSinTextos(trx, {
+      de: "convenio",
+      actor,
+      accion: "ajustar",
+      recurso: recurso(convenioId),
+      antes,
+      despues,
+    });
     await publicar(trx, {
       ...EVENTOS_DE_ACCESO.adendaRegistrada,
       datos: {
