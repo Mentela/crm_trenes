@@ -81,14 +81,14 @@ describe("combinaciones del esquema", () => {
     const segun = objeto({
       suelto: { [combinacion]: [texto, nulo] },
       objeto: { [combinacion]: [acto, objeto({ acto: texto, nota: texto }), nulo] },
-      lista: { [combinacion]: [{ type: "array", items: acto }, texto] },
     });
     const mal = "a\u0000";
-    expect(
-      campos({ suelto: mal, objeto: { acto: mal, nota: mal }, lista: [{ acto: "bien" }, { acto: mal }] }, segun),
-    ).toEqual(["suelto", "objeto.acto", "objeto.nota", "lista[1].acto"]);
-    expect(campos({ lista: [mal] }, segun)).toEqual(["lista[0]"]);
-    expect(campos({ suelto: null, objeto: null, lista: "bien" }, segun)).toEqual([]);
+    expect(campos({ suelto: mal, objeto: { acto: mal, nota: mal } }, segun)).toEqual([
+      "suelto",
+      "objeto.acto",
+      "objeto.nota",
+    ]);
+    expect(campos({ suelto: null, objeto: null }, segun)).toEqual([]);
   });
 
   it("REQ-PLA-003: suma lo de la combinación a lo que el esquema declara al lado, también anidada", () => {
@@ -104,6 +104,40 @@ describe("combinaciones del esquema", () => {
     const segun = objeto({ dato: { anyOf: [{ type: "number" }, texto] } });
     expect(campos({ dato: [["a\u0000"]] }, segun)).toEqual(["dato"]);
     expect(campos({ dato: [[["a\u0000"]]] }, segun)).toEqual([]);
+  });
+});
+
+describe("listas en una combinación", () => {
+  const lista = { type: "array", items: texto };
+  const MEZCLA = "combina una lista con algo que no lo es";
+
+  // ajv, al probar la otra alternativa, saca un nivel de lista: `[["b","t"]]` llega entero al caso de uso, y a qué
+  // profundidad queda el texto depende del orden. Se declara `type: ["array", "null"]`.
+  it.each(["oneOf", "anyOf", "allOf"])("REQ-PLA-003: falla si %s mezcla una lista con otra cosa", (combinacion) => {
+    for (const otra of [nulo, texto, { type: "number" }, objeto({ a: texto }), { type: ["string", "null"] }]) {
+      for (const dato of [
+        { [combinacion]: [otra, lista] },
+        { [combinacion]: [lista, otra] },
+        { [combinacion]: [{ anyOf: [otra] }, lista] },
+      ]) {
+        expect(() => revisarEsquemaDeTextos(objeto({ dato })), JSON.stringify(dato)).toThrow(MEZCLA);
+      }
+    }
+    // También si la mezcla está en una clave que declaran dos alternativas.
+    const enUnaClave = { [combinacion]: [objeto({ dato: lista }), objeto({ dato: texto })] };
+    expect(() => revisarEsquemaDeTextos(enUnaClave)).toThrow(MEZCLA);
+  });
+
+  it("REQ-PLA-003: una lista que admite `null`, o que solo suma condiciones, se recorre entera", () => {
+    const mal = "a\u0000";
+    for (const dato of [
+      { type: ["array", "null"], items: texto },
+      { ...lista, anyOf: [{ minItems: 2 }, { maxItems: 1 }] },
+      { allOf: [lista, { type: "array", items: { type: "string", maxLength: 9 } }] },
+    ]) {
+      expect(campos({ dato: ["b", mal] }, objeto({ dato }))).toEqual(["dato[1]"]);
+      expect(campos({ dato: null }, objeto({ dato }))).toEqual([]);
+    }
   });
 });
 
@@ -174,6 +208,10 @@ describe("esquema que el control no sabe recorrer", () => {
     ["elementos sin forma", { type: "array", items: true }, "items"],
     ["una lista con un esquema por posición", { type: "array", items: [texto] }, "items"],
     ["un esquema vacío", {}, "no dice qué admite"],
+    // Sin `type`, ajv admite cualquier forma: con claves declaradas pasa también una lista, y al revés.
+    ["claves sin decir que es un objeto", { properties: { a: texto } }, "no dice qué admite"],
+    ["elementos sin decir que es una lista", { maxLength: 5, items: texto }, "no dice qué admite"],
+    ["una alternativa con claves y sin tipo", { anyOf: [texto, { properties: { a: texto } }] }, "anyOf[1]"],
     ["una alternativa vacía", { anyOf: [texto, { description: "lo que sea" }] }, "no dice qué admite"],
   ])("REQ-PLA-003: falla si el esquema admite algo sin declararlo: %s", (_caso, dentro, mensaje) => {
     expect(() => revisarEsquemaDeTextos(objeto({ dato: dentro }))).toThrow(mensaje);

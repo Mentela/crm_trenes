@@ -63,9 +63,8 @@ function aplanar({ esquema, ruta, encima }: Parte, arriba: readonly Esquema[] = 
   );
   const cadena = [este, ...arriba, ...alternativas.map((parte) => parte.esquema)];
   const declarado = (...palabras: string[]) => cadena.some((uno) => declara(uno, ...palabras));
-  if (!declarado("type", "const", "enum", "properties", "additionalProperties", "items")) {
-    throw falla(ruta, "no dice qué admite");
-  }
+  // Sin `type` la validación admite cualquier forma, aunque se declaren claves o elementos.
+  if (!declarado("type", "const", "enum")) throw falla(ruta, "no dice qué admite");
   if (admite(este, "object") && !declarado("properties", "additionalProperties")) {
     throw falla(ruta, "no declara las claves del objeto");
   }
@@ -75,6 +74,13 @@ function aplanar({ esquema, ruta, encima }: Parte, arriba: readonly Esquema[] = 
 
 function preparar(partes: readonly Parte[]): Nodo {
   const todas = partes.flatMap((parte) => aplanar(parte));
+  // Con `coerceTypes: "array"`, la alternativa que no es una lista le saca un nivel a lo recibido antes de probar la que
+  // sí: a qué profundidad queda un texto depende del orden. Una lista que admite `null` se declara con los dos tipos.
+  const conTipo = todas.filter(({ esquema }) => declara(esquema, "type"));
+  const otra = conTipo.find(({ esquema }) => !admite(esquema, "array"));
+  if (otra && conTipo.some(({ esquema }) => admite(esquema, "array"))) {
+    throw falla(otra.ruta, "combina una lista con algo que no lo es");
+  }
   const bajar = (elegir: (esquema: Esquema) => [string, unknown]) => {
     const elegidas = todas.flatMap(({ esquema, ruta, encima }) => {
       const [lugar, dentro] = elegir(esquema);
@@ -103,7 +109,7 @@ function preparar(partes: readonly Parte[]): Nodo {
     elementos: bajar((esquema) => ["items", esquema.items]),
     // Fastify toma `["x"]` como `"x"` donde el esquema no pide una lista (`coerceTypes: "array"`): un nivel, y con
     // alternativas, uno por cada una con `type` que prueba.
-    niveles: Math.max(1, todas.filter(({ esquema }) => declara(esquema, "type")).length),
+    niveles: Math.max(1, conTipo.length),
   };
 }
 

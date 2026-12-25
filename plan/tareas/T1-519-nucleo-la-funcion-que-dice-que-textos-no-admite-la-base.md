@@ -39,7 +39,7 @@ En `plataforma/nucleo/src/textosAdmitidos.ts`, exportado por `@crm/nucleo`:
 
 Qué recorre: `properties`, `items` con un esquema, `additionalProperties` con esquema, y `oneOf`, `anyOf` y `allOf` en cualquier nivel. Suma lo de todas las alternativas, así que cada campo sale una sola vez.
 
-Qué falla con un error que dice el lugar: toda palabra que no esté en su lista (`$ref`, `$defs`, `patternProperties`, `prefixItems`, `if`, `not`, `content` y cualquier otra), `items` como lista, un esquema vacío o `true` (también `additionalProperties: true`), un `object` sin `properties` ni `additionalProperties`, un `array` sin `items`, y un esquema que se contiene a sí mismo.
+Qué falla con un error que dice el lugar: toda palabra que no esté en su lista (`$ref`, `$defs`, `patternProperties`, `prefixItems`, `if`, `not`, `content` y cualquier otra), `items` como lista, un esquema vacío o `true` (también `additionalProperties: true`), un `object` sin `properties` ni `additionalProperties`, un `array` sin `items`, claves o elementos sin `type`, una combinación que mezcla una lista con algo que no lo es (se declara `type: ["array", "null"]`), y un esquema que se contiene a sí mismo.
 
 Diferencias con la de acceso, todas fuera de lo que usan sus esquemas o sus tests:
 
@@ -81,6 +81,6 @@ Lo que la T1-520 tiene que saber:
 - Los tests se vieron fallar antes del código: los 33 en rojo.
 - Comparada con la de acceso en 86.400 entradas al azar, sobre los 288 esquemas que solo usan `properties` e `items`: ninguna diferencia (36.363 tenían errores).
 - Costo medido: una lista de un millón de textos, 0,14 s; un objeto de un millón de claves libres, 0,9 s; un texto de 39 millones de unidades UTF-16, 0,08 s. Un test pasa 200.000 niveles anidados donde el esquema no los declara.
-- **Revisión:** la hizo quien escribió el código, con la guía del revisor. En esta sesión no había cómo lanzar revisores en contexto limpio: **falta esa revisión independiente**.
+- **Revisión:** primero la hizo quien escribió el código. Después lo leyeron revisores en contexto limpio sobre `0d4199e`, sin hallazgos graves. Encontraron dos huecos, que ninguna entrada de hoy usa: con `anyOf: [null, lista]`, un texto con un nivel de lista de más llegaba al caso de uso sin que el control lo viera; y un esquema sin `type` se daba por bueno aunque admite cualquier forma. Los dos ahora fallan al revisar el esquema, con tests vistos en rojo. Se volvió a comprobar que los esquemas de todas las rutas de hoy pasan la revisión.
 - Pasos corridos por separado: `pnpm lint`, `pnpm typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest con `--maxWorkers=2` sobre `plataforma/nucleo` y `modulos/acceso/src/dominio`. La corrida completa del repo queda para el CI.
 - No cambió ningún assert de los tests que ya existían.
