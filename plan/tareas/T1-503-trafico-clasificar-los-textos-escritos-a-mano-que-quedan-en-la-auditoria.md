@@ -71,7 +71,7 @@ Ninguno.
 
 Con la base y el almacén reales, por separado y con código de salida 0: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites`, `pnpm trazabilidad`, y Vitest sobre `modulos/trafico` (11 archivos, 127 tests) y `openapi.test.ts` y `composicion.test.ts` de `apps/api` con `stcYTrafico.test.ts` de `apps/worker` (3, 15). El test de la ayuda se vio fallar antes de agregarla, en los cinco campos. El de los lugares describe lo que ya pasaba: pasó desde el principio.
 
-**Revisión:** la sesión no tenía herramienta de subagentes. La hizo el mismo agente sobre el diff, así que no es independiente.
+**Revisión:** la hizo primero el mismo agente sobre el diff. Después lo leyeron dos revisores en contexto limpio, uno de código y uno de seguridad, sobre `8b592e2`, sin hallazgos.
 
 ## Para la revisión final
 
