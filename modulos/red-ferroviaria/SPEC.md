@@ -124,7 +124,7 @@ REQ-RED-022 y REQ-RED-023; contrato 6.1.1 a 6.1.6, 6.3.5, 9.6.7 y 1.1.1.78; téc
 REQ-RED-006; PBCP San Martín anexo 1, p. 24, notas 1 a 6; técnico anexo III, p. 523; PBCP Belgrano anexo 4; contrato 21.1 y 21.2.
 
 - **Por defecto**: cada km concesionado sin otra asignación de una función está a cargo del concesionario de la línea (`EMPRESA_CONCESIONARIA`, `"concesionaria"`, el identificador de empresa de la autorización; las apps pueden indicar otro con `crearConsultasDeRed({ empresaConcesionaria })`), con el contrato como instrumento («Contrato de concesión, art. 21») y la vigencia del tramo. Con la exclusión de la base, cada km tiene exactamente un responsable de mantenimiento y uno de circulación.
-- **Asignación** (`asignarResponsable(db, { ramal, kmDesde, kmHasta, funcion, empresa, tipo, acto, actoFecha, vigenteDesde?, vigenteHasta?, fundamento?, autorizacion? }, { actor }, reloj?)`): el acto y su fecha son el instrumento que la respalda (patrón de vigencia, REQ-RED-033). Un subcontratista exige la autorización del Concedente (`autorizacion: { acto, fecha }`, previa a la vigencia; contrato 21.1.1). Rechaza una asignación inválida (`cambio-invalido`, 422), un ramal que no existe (404), km que no son de la red concesionada que rige desde su inicio (`responsable-fuera-de-la-concesion`, 422) y otro responsable de la misma función en esos km a la vez (`responsable-superpuesto`, 409; también en paralelo, con un candado por ramal y la exclusión de la base). El tope del 30 % de REQ-RED-031 queda para su tarea.
+- **Asignación** (`asignarResponsable(db, { ramal, kmDesde, kmHasta, funcion, empresa, tipo, acto, actoFecha, vigenteDesde?, vigenteHasta?, fundamento?, autorizacion? }, { actor }, reloj?)`): el acto y su fecha son el instrumento que la respalda (patrón de vigencia, REQ-RED-033). Un subcontratista exige la autorización del Concedente (`autorizacion: { acto, fecha }`, previa a la vigencia; contrato 21.1.1). Rechaza una asignación inválida (`cambio-invalido`, 422), un ramal que no existe (404), km que algún día en que rige no son de la red concesionada (`responsable-fuera-de-la-concesion`, 422, con el primero de esos días; ver «Lo que queda fuera de los tramos») y otro responsable de la misma función en esos km a la vez (`responsable-superpuesto`, 409; también en paralelo, con un candado por ramal y la exclusión de la base). El tope del 30 % de REQ-RED-031 queda para su tarea.
 - **Baja** (`darDeBajaResponsable(db, { responsableId, acto?, actoFecha?, fundamento?, vigenteDesde? }, { actor }, reloj?)`): pone la baja desde esa fecha con su propio cambio (tipo `baja-de-responsable`); desde ahí los km vuelven al concesionario, salvo otra asignación. Una sola vez y después del inicio.
 - **Lecturas**: `responsablesALaFecha(conexion, { fecha, ramal? })` lista las asignaciones que rigen; `ramalesAsignados(conexion, { empresa, fecha })` (ADR 0009 §4, granularidad ramal) los `{ linea, ramal }` que la empresa mantiene u opera ese día: los ramales con una asignación suya y, para la concesionaria, también los que tienen km sin otra asignación en alguna función.
 
@@ -321,7 +321,7 @@ Desde T1-14 suma la **ficha de una ubicación** (REQ-RED-035 y REQ-RED-033; téc
     - _Algo que empieza después de hoy_: ninguna corrección admite una fecha futura, así que hay que esperar al día siguiente a su inicio.
     - _Un patio_ cuyo km nuevo no entra en sus límites espera a T1-420.
   - **Lo que no se controla:** una estación, un paso o una obra que sigue dentro de algún tramo, aunque el km ya no sea el suyo: no se puede saber si ya se corrigió. Tampoco se miran las zonas, la jurisdicción, los desvíos particulares y los otros activos, que ninguna ruta carga; el eje, que va por ramal; los límites de un patio, que no se corrigen (T1-420); ni lo que otros módulos guardan por ramal y km. Los límites de la concesión tienen su control aparte: el tramo no los cruza ni cambia de lado.
-  - **Solo mira al correr el tramo.** Cargar después una estación, un paso o una obra no controla que caiga en un tramo, y asignar un responsable desde antes del cambio controla los km solo del día en que empieza.
+  - **Lo que se carga o se asigna después** tiene su control aparte: ver «Lo que queda fuera de los tramos».
 - **Las capas de la vía van con su tramo** (T1-507; REQ-RED-009 a REQ-RED-011; contrato 5.4.2 y 9.6.7; `src/aplicacion/corrimientoDeCapas.ts` y `src/dominio/corrimientoDeCapas.ts`): `cambiarProgresivas` corre en la misma transacción los segmentos de las seis capas que cubren el tramo. La clase recibida que congela el acta es así la de esa vía, y no la de otra que quedó con ese km.
   - **La cuenta** es `traducirKm`, la de los responsables: un corrimiento suma lo mismo a cada km y una inversión lo refleja. El segmento que queda en los mismos km (al invertir, el que cubre el tramo entero) no cambia ni tiene versión nueva. La vía no cambia de nombre: invertir un tramo no pasa la ascendente a descendente.
   - **Desde cuándo:** todos los días en que rigen los km nuevos. La versión que regía desde antes sigue diciendo los km viejos hasta la víspera. La que empieza después se reemplaza entera, y su cambio lleva el mismo acto desde su propio inicio.
@@ -350,6 +350,17 @@ Desde T1-14 suma la **ficha de una ubicación** (REQ-RED-035 y REQ-RED-033; téc
 - **Traducción entre versiones** (REQ-RED-003): `traducirUbicacion(conexion, { ramal, km, fecha, aFecha })` lee la ubicación con la versión que regía en `fecha` y la lleva a la versión del mismo tramo que rige en `aFecha`. El punto de la vía no se mueve: conserva la fracción del recorrido desde el km desde (`traducirKm`), así un corrimiento suma lo mismo a cada km, una inversión de sentido lo refleja y una remedición lo reparte. Si no cae en un tramo o el tramo no rige en `aFecha`, queda «fuera de la concesión».
 - **La red a una fecha** (REQ-RED-033; anexo IV 5): `tramosALaFecha(conexion, { fecha, ramal? })` devuelve cada tramo en la versión que regía ese día, con el cambio que la creó; `versionesDelTramo` trae toda su historia.
 
+## Lo que queda fuera de los tramos
+
+T1-508; REQ-RED-003 y REQ-RED-006; contrato 5.4.2, 7.2.10.2 y 21.1; técnico 24.1.3; `src/dominio/fueraDeTramo.ts` y `src/aplicacion/fueraDeTramo.ts`. El extremo de un tramo es del tramo, también para un punto.
+
+- **Un responsable se rechaza.** `primerDiaFueraDeLaConcesion` mira todos los días en que rige la asignación, también los de un cambio ya registrado que rige más adelante. Si algún día una parte de sus km no cae en ningún tramo, 422 con el primero de esos días y los km, y no guarda nada. El día de `vigenteHasta` ya no rige y no cuenta.
+- **Una estación, un paso o una obra se carga igual y se avisa.** La respuesta trae `fueraDeTramo`: el tipo, el id, la línea, el ramal, el km, si está más allá de un límite de la concesión y `desde`, el primer día en que queda afuera. Repetir el archivo avisa igual. No va en el informe de la importación, que se compara al confirmar el acta, ni en el evento ni en la auditoría.
+- **La lista completa** se calcula al leer (`fueraDeTramoALaFecha`): cuenta lo que se cargó así y lo que quedó así al sacar un tramo, dar de baja un límite o desafectar. Suma los responsables y los segmentos de capa, con un renglón por cada pedazo de km sin tramo. No lleva nombres.
+- **Dónde se ve:** en `GET /red/relevar/fuera-de-los-tramos`, a cualquier fecha y antes de preparar el acta, y en el acta pendiente, **a la fecha del acta**: es la red de ese día la que se congela. Lo que queda afuera por un cambio posterior a esa fecha se ve pidiendo la otra fecha.
+- **No frena el acta ni cambia lo que congela.** Lo de más allá de un límite sale con `masAllaDeUnLimite`: ahí no tiene que haber tramo.
+- **Lo que no se controla:** que un km siga siendo de la misma vía si después de un cambio de progresivas cae en otro tramo, ni las zonas, la jurisdicción, los desvíos particulares y los otros activos.
+
 ## Rutas HTTP
 
 ### Lecturas
@@ -366,6 +377,7 @@ Son `GET`, con `config.permiso` `{ accion: "leer", recurso: "red-ferroviaria.red
 | `/red/segmentos-de-capa?fecha&ramal&capa` | Los segmentos de las capas de la vía de un ramal (REQ-RED-008), con el `versionId` que pide una corrección; sin paginar |
 | `/red/relevar/huecos?fecha&linea` | Km sin capa (REQ-RED-008), sin jurisdicción (REQ-RED-020) y sin zona (REQ-RED-021) |
 | `/red/relevar/sin-dato?fecha&linea` | Superestructura (REQ-RED-011), PaN (REQ-RED-013) y OdA (REQ-RED-017) sin dato |
+| `/red/relevar/fuera-de-los-tramos?fecha&linea` | Lo que está en km que no son de ningún tramo, sin nombres (ver «Lo que queda fuera de los tramos») |
 | `/red/relevar/calibracion?fecha&umbralM&linea&ramal` | El control del eje contra las estaciones del anexo 2 (REQ-RED-024) |
 
 En los listados para relevar, con el ramal restringido el total de km de cada línea se recalcula con lo que el usuario ve.
@@ -388,9 +400,9 @@ T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `P
 | `incorporaciones-de-filas` | El tramo de una fila cargada que no lo tiene (`incorporarFila`): `linea`, `pagina`, `fila`, `motivo` y, si se superpone, `enLugarDe` |
 | `correcciones-de-filas` | La corrección de una fila del listado de ramales (`corregirFilaDelListado`): `linea`, `pagina`, `fila`, `corregida`, `motivo` y, si hace falta, `limite` o `descartarCambios` |
 | `listados-de-ramales` | El listado de ramales: ramales que falten, tramos y su primera situación (`importarListadoDeRamales`) |
-| `estaciones` | Un lote de hasta 500 puntos de una línea, todos o ninguno (`registrarPunto`); el error dice cuál falló (`estaciones/3/km`, desde 0) |
+| `estaciones` | Un lote de hasta 500 puntos de una línea, todos o ninguno (`registrarPunto`); el error dice cuál falló (`estaciones/3/km`, desde 0). Avisa en `fueraDeTramo` |
 | `coordenadas-de-estaciones` | El anexo 2 (`importarCoordenadasDelAnexo2`) |
-| `pasos-a-nivel`, `obras-de-arte` | Los listados del anexo 1 (`importarPasosANivel`, `importarObrasDeArte`) |
+| `pasos-a-nivel`, `obras-de-arte` | Los listados del anexo 1 (`importarPasosANivel`, `importarObrasDeArte`). Avisan en `fueraDeTramo` |
 | `anexo-iii` | La clase actual y la exigida, la velocidad, la carga por eje y la intervención (`importarAnexoIII`) |
 | `activos-lineales` | La superestructura (`importarActivosLineales`) |
 | `segmentos-de-capa` | Un segmento de clase, velocidad, carga por eje o superestructura (`cargarSegmentoDeCapa`), con su acto o su fundamento; la exigida pide el acto y la recibida, el fundamento |
@@ -398,7 +410,7 @@ T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `P
 | `particiones-de-segmentos-de-clase` | Un segmento de clase partido en un km (`partirSegmentoDeClase`, T1-468): `versionId`, `km` y `motivo`. Responde las dos partes con sus versiones. Si la versión ya no vale, 409 `segmento-concurrente` |
 | `ejes` | El eje de un ramal (`registrarEjeDeRamal`) |
 | `situaciones` | La situación de un tramo distinta de la del listado (`cambiarSituacion`) |
-| `responsables` | Un responsable de mantenimiento o de circulación (`asignarResponsable`) |
+| `responsables` | Un responsable de mantenimiento o de circulación (`asignarResponsable`), con sus km en algún tramo todos los días en que rige |
 
 - **Orden desde una base recién migrada:** líneas, ramales con límite, límites, listados de ramales, estaciones, coordenadas, PaN y OdA; ejes, situaciones, responsables, anexo III y activos lineales, después del listado; la clase recibida, después del anexo III.
 - **Progresivas de las capas (T1-444):** las dos de cada segmento caen en un tramo del ramal que rija desde ese día. En una importación, la fila que no cumple se rechaza en el informe (`fuera-de-la-concesion`); en las demás rutas, 422 `segmento-invalido`. No se miran los km del medio: los listados del pliego dejan huecos entre tramos.
@@ -431,7 +443,7 @@ T1-421; REQ-RED-022; PBCG 2.1.1.1; contrato 5.4.1, 5.4.2, 6.1.4 a 6.1.6 y 9.6.7.
 | Ruta | Qué hace |
 | --- | --- |
 | `GET /red/actas-de-tdp?linea&estado&limite&cursor` | Las actas de las líneas que el usuario ve enteras, de la más nueva a la más vieja, también las descartadas. Sin los usuarios: `registradaPorVos` dice si la registró quien pregunta |
-| `GET /red/actas-de-tdp/:actaId` | Un acta y, si está pendiente, `seCongela`: cantidades por tipo, si la red cambió desde el registro, filas observadas y rechazadas (cada archivo una sola vez, por su última importación), importaciones (las 500 más nuevas), lo que está «sin dato» el día del acta (`sinDato`: PaN, PaN sin condición legal (`pasosSinCondicionLegal`), OdA, km de superestructura de la red operativa y km de clase recibida, velocidad y carga por eje de todos los tramos que se congelan; en doble vía cada vía cuenta sus km) y si coincide con la de bienes |
+| `GET /red/actas-de-tdp/:actaId` | Un acta y, si está pendiente, `seCongela`: cantidades por tipo, si la red cambió desde el registro, filas observadas y rechazadas (cada archivo una sola vez, por su última importación), importaciones (las 500 más nuevas), lo que está «sin dato» el día del acta (`sinDato`: PaN, PaN sin condición legal (`pasosSinCondicionLegal`), OdA, km de superestructura de la red operativa y km de clase recibida, velocidad y carga por eje de todos los tramos que se congelan; en doble vía cada vía cuenta sus km) y si coincide con la de bienes. Aparte, `fueraDeTramo`: lo que ese día está en km sin tramo, que avisa y no frena; `null` si no está pendiente |
 | `GET /red/actas-de-tdp/:actaId/pdf` | Un enlace de 300 segundos al PDF, solo para el concesionario con la línea entera: el PDF nombra a quienes firmaron. Cada enlace se audita antes de entregarlo (`pedir-enlace-al-pdf-del-acta-de-tdp`, sobre el recurso del acta): quién lo pidió, la clave y la versión del archivo y cuándo vence, nunca la URL (Ley 25.326). Si la auditoría falla, no se entrega |
 | `POST /red/actas-de-tdp` | La registra `pendiente`: `linea`, `fechaDelActa`, `referenciaDelActa` y `archivo` (`{ tipo, contenido }`, PDF en base64) |
 | `POST /red/actas-de-tdp/:actaId/confirmacion` | La confirma: congela la red con `registrarActaDeTdP` y cierra la carga inicial de esa línea |
