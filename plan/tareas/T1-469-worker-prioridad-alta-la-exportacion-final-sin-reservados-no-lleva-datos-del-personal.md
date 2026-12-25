@@ -3,7 +3,7 @@ id: T1-469
 titulo: Worker: prioridad alta: la exportación final sin reservados no lleva datos del personal
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: [T1-455, T1-456, T1-471, T1-473, T1-480]
 requisitos: [REQ-PLA-011]
 requiere_humano: true
@@ -31,3 +31,56 @@ La exportación completa del final de la concesión, pedida sin los datos reserv
 - **Sensible, prioridad alta:** datos personales que salen de la empresa.
 - Vista en la PR #472; la auditoría la sumó la sesión de revisión, 2026-12-25.
 - Ampliada por la sesión de revisión en la PR #480, 2026-12-25: depende de [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-una-tabla-reservada.md), de [T1-480](T1-480-worker-prioridad-alta-la-exportacion-final-reserva-lo-que-cada-evento-declara-reservado.md) y de [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md) (`sucesos.medida-registrada` publica `autoridad` sin declararla reservada), cubre todos los textos libres y evalúa las huellas de las exportaciones.
+
+### Hecho (2026-12-25)
+
+El plan fue: un escenario que carga cada campo por la API, los tests en rojo, la traducción de las listas en `apps/worker/src/exportacion/reservadosDeTextos.ts`, y buscar las copias que quedaran en otros archivos del paquete.
+
+- **Las listas:** `TEXTOS_LIBRES` y `HUELLAS_DE_TEXTOS_RESERVADOS` se leen de `@crm/sucesos/worker`. El worker no copia ninguna. Si sucesos suma un campo, sale reservado sin tocar el worker, y el test del escenario falla hasta que se cargue un valor para él.
+- **Qué queda afuera sin los datos reservados, además de lo que ya marcaban las migraciones:**
+  - Las columnas de `TEXTOS_LIBRES` que son un texto entero y las seis de `HUELLAS_DE_TEXTOS_RESERVADOS`. No salen, y el manifiesto las lista en `excluidos.columnas`.
+  - Las partes reservadas de `sucesos.magnitud`, `sucesos.no_aplica`, `informes_de_investigacion.causas`, `simulacros_del_pre.participantes` y `simulacros_del_pre.acciones`. En su lugar sale «[reservado]», y el resto igual. El manifiesto las lista en `columnasTratadas`.
+  - `informes.emitidos.datos` y `huella_datos`. El registro semestral copia ahí las causas y las medidas en las que no reconoce a una persona, y lo encontró esta tarea. No sale el de ningún informe, porque la forma la decide cada plantilla; hoy solo sucesos emite informes con ese paquete.
+  - `exportacion.pedidos.manifiesto` de un pedido anterior hecho con los reservados: lleva la huella de cada archivo con ellos adentro. Sale «[reservado]». El de un pedido sin ellos sale igual.
+- **Con los reservados, sale todo completo.** El test comprueba en cada campo que el mismo valor sí aparece.
+- **Nunca lanza por el contenido de una fila:** si un jsonb no tiene la forma esperada, se reserva entero.
+- **Formato y ADR 0015:** no cambian. Se usan `reservados.columnas` y `reglas`, que `exportarEsquemaCompleto` ya tenía.
+
+### Qué puede quedar en el paquete sin los reservados
+
+- El fundamento del descarte de un hecho relevante, en `auditoria/registro.csv`, mientras REQ-SUC-006 lo pida ahí. Puede nombrar a una persona.
+- La huella de cada archivo de las exportaciones de sucesos hechas con los reservados (punto siguiente), la de los datos de cada informe emitido, también en la auditoría, y la del PDF de cada informe, que sucesos clasificó como pública.
+- Los textos que sucesos decidió dejar públicos en `COLUMNAS_PUBLICAS`: por ejemplo, el contenido de una capacitación, el escenario de un simulacro, la denominación de un contacto, y la descripción y la base de un recurso. Si alguien escribe ahí un nombre, sale.
+- Los textos libres de los demás módulos que ninguna migración marca `reservado`, como el motivo de un pedido de exportación. Esta tarea no los revisó.
+- Los ids de usuario de quien hizo cada cosa.
+
+### La huella que la auditoría guarda de cada exportación hecha con los reservados
+
+- **Qué pasa:** `resumen` y `contenidos` de `modulos/sucesos/src/aplicacion/exportacion.ts` auditan el SHA-256 de cada archivo entregado. Lo probé con el paquete sin reservados del escenario: con los ids que trae y el contenido correcto de los cuatro documentos se arma `contenidos_de_documentos.json` y da exactamente la huella auditada. O sea que permite confirmar un candidato. Con varios datos desconocidos hay que acertarlos todos juntos; en un suceso con un solo formulario y un solo legajo desconocido alcanza con probar los legajos posibles.
+- **Qué se eligió:** declararlo acá y en la cabecera del trabajo, sin tapar nada. Taparlo en el archivo haría que la cadena no se pueda recalcular: el contenido entra en la huella de cada registro, y un test lo muestra. Eso cambiaría el ADR 0015. Declararlo no cambia nada guardado y no impide ninguna solución posterior.
+- **Qué conviene, y no es de este módulo:** que sucesos deje de auditar esas huellas cuando la exportación lleva los reservados, y las guarde en una tabla reservada con el id en la auditoría, como hizo T1-473 con los textos. No cambia la cadena ni el ADR 0015. **Tiene que estar antes de la primera exportación con los reservados sobre datos reales:** lo ya auditado no se corrige. Lo mismo vale para la huella de los datos del registro semestral.
+
+### Sin cumplir o sin probar
+
+- **El último criterio no se cumplió:** el comentario de `columnasDeLaExportacion.ts` es de `modulos/sucesos` y esta tarea es solo de `apps/worker`. Tiene que pasar a una tarea de sucesos.
+- Los eventos guardados antes de T1-456, si los hubiera, siguen como dice la nota de T1-480.
+- Lo que un archivo del almacén lleva adentro (evidencias y PDF) no va en el paquete, y no se revisó. El test comprueba que el paquete solo tiene CSV y manifiestos en texto: no hay comprimidos ni PDF. También busca cada valor en hexadecimal y en base64.
+
+### Tests y verificación
+
+- `textosDeSucesos.test.ts` (nuevo, 58 tests): la API escribe como `crm_app` y el trabajo lee como `crm_exportacion`, contra PostgreSQL y MinIO. Hay un test por cada campo y por cada huella. Antes del código fallaban 50 de los 57 que había. No fallaban los que miran el escenario, la forma del paquete, la búsqueda, el personal y la verificación, ni el del texto de `textos_de_la_auditoria`, que ya reservaba la migración.
+- La cadena se recalcula desde el génesis con el CSV del paquete, y deja de verificar si se cambia un registro. Cada archivo da la huella del manifiesto, y deja de darla si se altera.
+- `reservadosDeTextos.test.ts` (nuevo, 8 tests) se escribió después de la función. Se vieron fallar sacando o invirtiendo ocho controles, de a uno.
+- **Assert existente que cambió, uno:** en `exportacionCompleta.test.ts`, «sin los reservados, el legajo de un arrollamiento…» exigía que la única columna tratada de todo el paquete fuera `outbox.datos` de `eventos`. Ahora exige la lista exacta: esa, `pedidos.manifiesto` de `exportacion` y las cinco de `sucesos`.
+- `apps/worker` suma `fastify` y `@crm/identidad` como dependencias de desarrollo, para montar las rutas de sucesos en el test. Ya estaban en el repo, con la misma versión.
+- Con código de salida 0, por separado: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest sobre `apps/worker` completo (23 archivos, 305 tests). `exportacionDePuntaAPunta.test.ts`, los de `modulos/exportacion` y los de exportación de `plataforma/db` también pasaron. La corrida completa con cobertura queda para el CI.
+- **Revisión:** la sesión no tenía herramienta de subagentes. La revisión de código y de seguridad la hizo el mismo agente sobre el diff, así que no es independiente.
+
+## Para la revisión final
+
+- **Tema:** 7. Exportación completa
+- **Prioridad:** alta
+- **Qué cambió:** la exportación completa pedida sin los datos reservados ya no saca los textos libres de los sucesos y del plan de respuesta que el módulo de sucesos marca como reservados, ni sus huellas. Tampoco saca los datos con que se emitió cada informe, que copian causas y medidas, ni el manifiesto de una exportación anterior hecha con los reservados. El manifiesto dice qué columnas quedaron afuera. Con los datos reservados sale todo, como antes. Cambió un assert: en `apps/worker/src/exportacion/exportacionCompleta.test.ts`, un test exigía que la única columna tratada del paquete fuera la de los datos de los eventos, y ahora exige la lista exacta con las seis nuevas.
+- **Por qué es sensible:** son datos personales que salen de la empresa en la entrega final de la concesión (Ley 25.326, arts. 4 y 10; técnico 9.2.6). La auditoría sale entera, para que la cadena se pueda verificar, y lleva dos cosas que hay que conocer: el fundamento del descarte de un hecho relevante, y la huella de cada archivo de las exportaciones de sucesos hechas con los reservados. Esa huella no muestra un dato, pero sirve para confirmar si uno que se prueba es el correcto.
+- **Qué mirar:** ¿se acepta que quien reciba la exportación sin los datos reservados tenga esas huellas, o el módulo de sucesos tiene que dejar de escribirlas en la auditoría antes de cargar datos reales?
+- **Si está mal:** qué columnas quedan afuera se cambia en las listas de `modulos/sucesos/src/dominio/exportacion.ts` y en `RESERVADOS_POR_ESQUEMA` de `apps/worker/src/exportacion/exportacionCompleta.ts`, sin migración: lo guardado no cambia y se puede pedir otra exportación. Una copia ya descargada no se puede retirar. Las huellas que ya estén en la auditoría no se pueden sacar, porque la base rechaza cambiar un registro.
