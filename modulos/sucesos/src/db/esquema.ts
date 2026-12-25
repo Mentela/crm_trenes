@@ -19,7 +19,7 @@ import type { Firmante, TipoDeDocumento } from "../dominio/expediente.ts";
 import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegistro.ts";
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
-import type { TextoReservado } from "../dominio/remisionALaCnrt.ts";
+import type { CausaDeAnulacion, TextoReservado } from "../dominio/remisionALaCnrt.ts";
 import type { DecisionSobreElEnvio } from "../dominio/validacionDeEnvio.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
@@ -706,6 +706,8 @@ export type TablasDeSucesos = {
     cargo_ocupado: string;
     decidida_por: string;
     decidida_en: Instante;
+    /** El rechazo del período que tuvo a la vista quien decidió después (0034, T1-474). Una sola decisión por rechazo. */
+    rechazo_anterior_id: Opcional<string>;
   };
   /** Que un envío no valía (0032, T1-452; REQ-SUC-014 y REQ-SUC-018). Una por envío, que queda; inalterable. */
   "sucesos.anulaciones_de_envio_a_la_cnrt": Conservacion & {
@@ -715,6 +717,8 @@ export type TablasDeSucesos = {
     validacion_id: Opcional<string>;
     empresa_id: string;
     linea: string;
+    /** La ve la CNRT (0034, T1-474). La base la exige al agregar; null, «sin dato», solo en las anteriores. */
+    causa: ColumnType<CausaDeAnulacion | null, CausaDeAnulacion, never>;
     /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
     motivo: string;
     anulado_por: string;

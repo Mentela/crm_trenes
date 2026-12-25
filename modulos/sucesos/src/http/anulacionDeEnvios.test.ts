@@ -1,7 +1,7 @@
 // Anulación de un envío a la CNRT mal registrado (T1-452; REQ-SUC-014 y REQ-SUC-018; técnico 8.4.1; contrato 24; anexo
 // IV 5.5), contra PostgreSQL y un almacén reales (ADR 0006) con `fastify.inject`. La API atiende como `crm_app` (ADR 0011).
 // Cada escenario usa la empresa que emite como separador; las carreras van con conexiones distintas del pool.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "@crm/db";
 import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { relojFijo } from "@crm/nucleo";
@@ -87,12 +87,13 @@ const enviar = (usuario: Usuario, documento: Documento, cambios: Record<string, 
     ...cambios,
   });
 const anular = (usuario: Usuario, envioId: string, cuerpo: Record<string, unknown> = { motivo: MOTIVO }) =>
-  pedir(usuario, "POST", `${ENVIOS}/${envioId}/anulacion`, cuerpo);
-const validar = (usuario: Usuario, envioId: string, decision = "aprobada") =>
-  pedir(usuario, "POST", `${ENVIOS}/${envioId}/validacion`, {
-    decision,
-    fundamento: "El acuse del servidor de correo prueba la hora declarada",
-  });
+  pedir(usuario, "POST", `${ENVIOS}/${envioId}/anulacion`, { causa: "rebotado", ...cuerpo });
+const validar = (
+  usuario: Usuario,
+  envioId: string,
+  decision = "aprobada",
+  { fundamento = "El acuse del servidor de correo prueba la hora declarada", ...cambios }: Record<string, unknown> = {},
+) => pedir(usuario, "POST", `${ENVIOS}/${envioId}/validacion`, { decision, fundamento, ...cambios });
 const leer = (usuario: Usuario, documento: Documento) => ok(pedir(usuario, "GET", `${DOCUMENTOS}/${documento.id}`));
 
 /** El parte del 8, enviado en plazo según la hora declarada y cargado un día tarde con su acuse: queda a validar. */
@@ -126,6 +127,7 @@ describe("anular un envío", () => {
     const anulacion = {
       id: expect.stringMatching(/^ane_/),
       anuladoEn: iso("2027-09-10T13:00:00-03:00"),
+      causa: "rebotado",
       anuladoPor: `usuario:${usuario.id}`,
       motivo: MOTIVO,
     };
@@ -229,6 +231,7 @@ describe("anular un envío", () => {
         documento: "parte_diario",
         periodo: "2027-09-09",
         anuladoEn: iso(HOY),
+        causa: "rebotado",
         remision: {
           vence: iso("2027-09-10T23:59:59.999-03:00"),
           estado: "pendiente",
@@ -242,7 +245,11 @@ describe("anular un envío", () => {
     expect(rows).toEqual([
       {
         antes: expect.objectContaining({ anulacion: null, validacion: null }),
-        despues: expect.objectContaining({ anulacionId: anulacion.id, largoDeMotivo: MOTIVO.length }),
+        despues: expect.objectContaining({
+          anulacionId: anulacion.id,
+          largoDeMotivo: MOTIVO.length,
+          motivo: "[reservado]",
+        }),
       },
     ]);
     expect(JSON.stringify([rows, eventos])).not.toMatch(/Gómez|rebotó/);
@@ -264,15 +271,218 @@ describe("anular un envío con una decisión", () => {
       remision: { estado: "vencida" },
     });
   });
+});
 
-  it("REQ-SUC-018: anular un envío rechazado no da otra oportunidad de validar uno cargado tarde", async () => {
+describe("la causa de la anulación, a la vista de la CNRT (T1-474; contrato 7.6.5.1 y 24)", () => {
+  it("REQ-SUC-014: es obligatoria y de la lista: sin ella 422, con otra 400, y no anula", async () => {
+    const usuario = emisorDe("emp-anu-causa");
+    const parte = await emitir(usuario);
+    const envio = await ok(enviar(usuario, parte), 201);
+    await rechaza(anular(usuario, envio.id, { motivo: MOTIVO, causa: undefined }), 422, "anulacion-sin-causa");
+    await rechaza(anular(usuario, envio.id, { motivo: MOTIVO, causa: null }), 400);
+    for (const causa of ["", "sin_dato", "El correo a Ana Gómez rebotó"]) {
+      await rechaza(anular(usuario, envio.id, { motivo: MOTIVO, causa }), 400);
+    }
+    expect(await anulaciones(envio.id)).toEqual([]);
+  });
+
+  it("REQ-SUC-018: cada causa de la lista la ve quien ve el documento; el motivo y quién anuló, solo el concesionario", async () => {
+    const usuario = emisorDe("emp-anu-causas");
+    const sub: Usuario = {
+      ...subcontratistaDe(usuario.empresa, []),
+      alcance: { ...usuario.alcance, lineas: ["belgrano"] },
+    };
+    const parte = await emitir(usuario);
+    const causas = ["rebotado", "cargado_por_error", "documento_equivocado", "otra"];
+    for (const causa of causas) {
+      const envio = await ok(enviar(usuario, parte), 201);
+      await ok(anular(usuario, envio.id, { causa, motivo: MOTIVO }), 201);
+    }
+    const vistas = async (quien: Usuario) =>
+      (await leer(quien, parte)).envios.map((e: { anulacion: Record<string, unknown> }) => e.anulacion);
+    const delConcesionario = await vistas(usuario);
+    expect(delConcesionario.map((a: { causa: string }) => a.causa).sort()).toEqual([...causas].sort());
+    expect(delConcesionario).toEqual(
+      causas.map(() => expect.objectContaining({ motivo: MOTIVO, anuladoPor: `usuario:${usuario.id}` })),
+    );
+    for (const ajeno of [CNRT, sub]) {
+      expect(await vistas(ajeno)).toEqual(
+        delConcesionario.map((a: object) => ({ ...a, motivo: null, anuladoPor: null })),
+      );
+    }
+  });
+
+  it("REQ-SUC-014: la de una anulación anterior a la causa se lee sin dato", async () => {
+    const usuario = emisorDe("emp-anu-sin-causa");
+    const parte = await emitir(usuario);
+    const envio = await ok(enviar(usuario, parte), 201);
+    // Como quedaron las de antes de la 0034 (`src/db/migracion0034.test.ts`): la base ya no deja agregar una así.
+    await sql`alter table sucesos.anulaciones_de_envio_a_la_cnrt disable trigger anulacion_con_causa`.execute(
+      entorno.db,
+    );
+    try {
+      await sql`insert into sucesos.anulaciones_de_envio_a_la_cnrt
+        (id, envio_id, empresa_id, linea, motivo, anulado_por, anulado_en, conservar_hasta)
+        values (${`ane_${randomUUID()}`}, ${envio.id}, ${usuario.empresa}, 'belgrano', ${MOTIVO}, 'usuario:x', ${HOY},
+          '2099-12-31')`.execute(entorno.db);
+    } finally {
+      await sql`alter table sucesos.anulaciones_de_envio_a_la_cnrt enable trigger anulacion_con_causa`.execute(
+        entorno.db,
+      );
+    }
+    expect((await leer(CNRT, parte)).envios).toEqual([
+      expect.objectContaining({ anulacion: expect.objectContaining({ causa: null, motivo: null, anuladoPor: null }) }),
+    ]);
+  });
+});
+
+/** El fundamento con el que se rechaza el primer envío: lo lee quien decide sobre el segundo. */
+const EL_ACUSE_ES_OTRO = "El acuse que se cargó es de un correo del día anterior";
+const MAS_TARDE = "2027-09-10T13:00:00-03:00";
+const FUNDADO = { fundamento: EL_ACUSE_ES_OTRO };
+
+/** Un envío cargado tarde que un Jefe de UP rechazó y, salvo `sinAnular`, se anuló después. */
+async function rechazadoYAnulado(empresa: string, { sinAnular = false } = {}) {
+  const { usuario, parte, envio } = await cargadoTarde(empresa);
+  const { validacion } = await ok(validar(jefeDe(empresa), envio.id, "rechazada", FUNDADO), 201);
+  const anularlo = () =>
+    ok(anular(usuario, envio.id, { causa: "documento_equivocado", motivo: MOTIVO, validacionId: validacion.id }), 201);
+  if (!sinAnular) await anularlo();
+  aLas(MAS_TARDE);
+  const reenviar = async (cambios: Record<string, unknown> = {}) =>
+    ok(enviar(usuario, parte, { ...TARDIO, archivo: acuse(), ...cambios }), 201);
+  return { usuario, parte, envio, rechazo: validacion as { id: string }, jefe: jefeDe(empresa), reenviar, anularlo };
+}
+
+describe("otra validación tras un rechazo (T1-474; contrato 24; anexo IV 5.5)", () => {
+  it("REQ-SUC-018: anulado el rechazado, el que se registra después se valida una vez más, con el rechazo y su fundamento a la vista", async () => {
     const empresa = "emp-anu-rechazado";
-    const { usuario, parte, envio } = await cargadoTarde(empresa);
-    const { validacion } = await ok(validar(jefeDe(empresa), envio.id, "rechazada"), 201);
-    await ok(anular(usuario, envio.id, { motivo: MOTIVO, validacionId: validacion.id }), 201);
-    const otro = await ok(enviar(usuario, parte, { ...TARDIO, archivo: acuse() }), 201);
-    expect(otro).toMatchObject({ aValidar: false, remision: { estado: "cumplida_tarde", cumplidaEn: iso(HOY) } });
-    await rechaza(validar(jefeDe(empresa), otro.id), 409, "envio-no-validable");
+    const { usuario, parte, envio, rechazo, jefe, reenviar } = await rechazadoYAnulado(empresa);
+    const otro = await reenviar();
+    const rechazoAnterior = {
+      id: rechazo.id,
+      envioId: envio.id,
+      documentoId: parte.id,
+      decididaEn: iso(HOY),
+      fundamento: EL_ACUSE_ES_OTRO,
+    };
+    expect(otro).toMatchObject({
+      aValidar: true,
+      remision: { estado: "a_validar", aValidarEn: iso(TARDIO.enviadoEn) },
+    });
+    const visto = async (quien: Usuario) =>
+      (await leer(quien, parte)).envios.find((e: { id: string }) => e.id === otro.id);
+    expect((await visto(jefe)).rechazoAnterior).toEqual(rechazoAnterior);
+    expect((await visto(CNRT)).rechazoAnterior).toEqual(rechazoAnterior);
+    // Quien no ocupa un cargo ve que hubo un rechazo, sin su fundamento, como en `validacion`.
+    expect((await visto(usuario)).rechazoAnterior).toEqual({ ...rechazoAnterior, fundamento: null });
+
+    // Quien decide nombra el rechazo que vio.
+    await rechaza(validar(jefe, otro.id), 409, "rechazo-anterior-distinto");
+    const ajeno = { rechazoAnteriorId: `vec_${randomUUID()}` };
+    await rechaza(validar(jefe, otro.id, "aprobada", ajeno), 409, "rechazo-anterior-distinto");
+    const aprobado = await ok(validar(jefe, otro.id, "aprobada", { rechazoAnteriorId: rechazo.id }), 201);
+    expect(aprobado).toMatchObject({
+      validacion: { decision: "aprobada" },
+      rechazoAnterior: { id: rechazo.id },
+      remision: { estado: "cumplida", cumplidaEn: iso(TARDIO.enviadoEn) },
+    });
+    // El rechazo sigue en el historial, también para la CNRT.
+    expect((await leer(CNRT, parte)).envios.find((e: { id: string }) => e.id === envio.id)).toMatchObject({
+      validacion: { id: rechazo.id, decision: "rechazada", fundamento: EL_ACUSE_ES_OTRO },
+      anulacion: { causa: "documento_equivocado", motivo: null, anuladoPor: null },
+      rechazoAnterior: null,
+    });
+  });
+
+  it("REQ-SUC-014: decide un Jefe de UP que no lo registró: ni quien lo registró, ni quien no tiene el cargo", async () => {
+    const empresa = "emp-anu-rechazo-quien";
+    const { usuario, parte, rechazo, jefe } = await rechazadoYAnulado(empresa);
+    const otro = await ok(enviar(jefe, parte, { ...TARDIO, archivo: acuse() }), 201);
+    const nombrandolo = { rechazoAnteriorId: rechazo.id };
+    for (const no of [jefe, usuario, CNRT]) await rechaza(validar(no, otro.id, "aprobada", nombrandolo), 403);
+    await ok(validar({ ...jefe, id: "u-otro-jefe" }, otro.id, "aprobada", nombrandolo), 201);
+  });
+
+  it("REQ-SUC-014: sin anular el rechazado, o con un envío registrado antes de anularlo, no se valida", async () => {
+    const empresa = "emp-anu-rechazo-vigente";
+    const { usuario, parte, rechazo, jefe, reenviar, anularlo } = await rechazadoYAnulado(empresa, { sinAnular: true });
+    const nombrandolo = { rechazoAnteriorId: rechazo.id };
+    const deAntes = await reenviar({ destinatario: "mesa@cnrt.example" });
+    expect(deAntes).toMatchObject({ aValidar: false, rechazoAnterior: null, remision: { estado: "cumplida_tarde" } });
+    await rechaza(validar(jefe, deAntes.id, "aprobada", nombrandolo), 409, "envio-no-validable");
+    aLas("2027-09-10T14:00:00-03:00");
+    // Anular, por sí solo, no mejora el período: hay que registrar el envío de nuevo.
+    expect((await anularlo()).remision).toMatchObject({ estado: "cumplida_tarde", cumplidaEn: iso(MAS_TARDE) });
+    await rechaza(validar(jefe, deAntes.id, "aprobada", nombrandolo), 409, "envio-no-validable");
+
+    await ok(anular(usuario, deAntes.id), 201);
+    const denuevo = await ok(enviar(usuario, parte, { ...TARDIO, archivo: acuse() }), 201);
+    expect(denuevo.aValidar).toBe(true);
+    await ok(validar(jefe, denuevo.id, "aprobada", nombrandolo), 201);
+  });
+
+  it("REQ-SUC-018: con un segundo rechazo no hay otra, ni tampoco si se aprobó y se anuló", async () => {
+    for (const decision of ["rechazada", "aprobada"]) {
+      const empresa = `emp-anu-segunda-${decision}`;
+      const { usuario, parte, rechazo, jefe, reenviar } = await rechazadoYAnulado(empresa);
+      const segundo = await reenviar();
+      const { validacion, remision } = await ok(
+        validar(jefe, segundo.id, decision, { rechazoAnteriorId: rechazo.id }),
+        201,
+      );
+      expect(remision.estado).toBe(decision === "aprobada" ? "cumplida" : "cumplida_tarde");
+      aLas("2027-09-10T15:00:00-03:00");
+      await ok(anular(usuario, segundo.id, { motivo: MOTIVO, validacionId: validacion.id }), 201);
+      const tercero = await reenviar();
+      expect(tercero).toMatchObject({ aValidar: false, rechazoAnterior: null, remision: { estado: "cumplida_tarde" } });
+      for (const rechazoAnteriorId of [rechazo.id, validacion.id, null]) {
+        await rechaza(validar(jefe, tercero.id, "aprobada", { rechazoAnteriorId }), 409, "envio-no-validable");
+      }
+      expect((await leer(usuario, parte)).envios).toHaveLength(3);
+    }
+  });
+
+  it("REQ-SUC-014: sin un rechazo en el período no se nombra ninguno", async () => {
+    const empresa = "emp-anu-sin-rechazo";
+    const { envio } = await cargadoTarde(empresa);
+    expect(envio.rechazoAnterior).toBeNull();
+    const inventado = { rechazoAnteriorId: `vec_${randomUUID()}` };
+    await rechaza(validar(jefeDe(empresa), envio.id, "aprobada", inventado), 409, "rechazo-anterior-distinto");
+    await ok(validar(jefeDe(empresa), envio.id), 201);
+  });
+
+  it("REQ-SUC-014: la segunda decisión se audita y publica con el rechazo que nombra, y sin su fundamento, en la misma transacción", async () => {
+    const { rechazo, jefe, reenviar } = await rechazadoYAnulado("emp-anu-segunda-auditada");
+    const otro = await reenviar();
+    const evento = "sucesos.envio-a-la-cnrt-validado";
+    const nombrandolo = { rechazoAnteriorId: rechazo.id, fundamento: "Ahora el acuse es el del correo de Ana Gómez" };
+    const guardadas = async () =>
+      (await sql`select 1 from sucesos.validaciones_de_envio_a_la_cnrt where envio_id = ${otro.id}`.execute(entorno.db))
+        .rows.length;
+    await sql`create function eventos.fallar_al_validar() returns trigger language plpgsql as
+      $$ begin raise exception 'falla provocada'; end $$`.execute(entorno.db);
+    await sql`create trigger fallar_al_validar before insert on eventos.outbox
+      for each row when (new.tipo = ${sql.lit(evento)}) execute function eventos.fallar_al_validar()`.execute(
+      entorno.db,
+    );
+    try {
+      expect((await validar(jefe, otro.id, "rechazada", nombrandolo)).statusCode).toBe(500);
+    } finally {
+      await sql`drop trigger fallar_al_validar on eventos.outbox`.execute(entorno.db);
+      await sql`drop function eventos.fallar_al_validar()`.execute(entorno.db);
+    }
+    expect(await guardadas()).toBe(0);
+
+    await ok(validar(jefe, otro.id, "rechazada", nombrandolo), 201);
+    const eventos = await entorno.eventos(evento, "envioId", otro.id);
+    expect(eventos).toEqual([expect.objectContaining({ decision: "rechazada", rechazoAnteriorId: rechazo.id })]);
+    const { rows } = await sql<{ despues: unknown }>`select despues from auditoria.registro
+      where recurso = ${`sucesos.envio-a-la-cnrt/${otro.id}`} and accion = 'validar'`.execute(entorno.db);
+    expect(rows).toEqual([
+      { despues: expect.objectContaining({ rechazoAnteriorId: rechazo.id, fundamento: "[reservado]" }) },
+    ]);
+    expect(JSON.stringify([rows, eventos])).not.toMatch(/Gómez|acuse/);
   });
 });
 
@@ -312,6 +522,42 @@ describe("dos personas a la vez, cada una con su conexión", () => {
         primero === "validar",
       ]);
     }
+  });
+
+  it("REQ-SUC-014: tras un rechazo, dos validaciones a la vez de dos envíos dejan una sola", async () => {
+    const { parte, rechazo, jefe, reenviar } = await rechazadoYAnulado("emp-anu-carrera-segunda");
+    const uno = await reenviar();
+    const dos = await reenviar({ destinatario: "mesa@cnrt.example" });
+    const nombrandolo = { rechazoAnteriorId: rechazo.id };
+    const [gana, pierde] = await enFila(parte, [
+      () => validar(jefe, uno.id, "rechazada", nombrandolo),
+      () => validar({ ...jefe, id: "u-otro-jefe" }, dos.id, "aprobada", nombrandolo),
+    ]);
+    expect([gana?.statusCode, pierde?.statusCode], pierde?.body).toEqual([201, 409]);
+    expect(pierde?.json().codigo).toBe("envio-no-validable");
+    expect((await leer(jefe, parte)).envios.map((e: { validacion: unknown }) => e.validacion !== null)).toEqual(
+      expect.arrayContaining([true, true, false]),
+    );
+  });
+
+  it("REQ-SUC-018: anular el envío nuevo contra validarlo tras el rechazo: entra una; anulado sin decidir, queda la otra oportunidad", async () => {
+    const { usuario, parte, rechazo, jefe, reenviar } = await rechazadoYAnulado("emp-anu-carrera-nuevo");
+    const nombrandolo = { rechazoAnteriorId: rechazo.id };
+    const nuevo = await reenviar();
+    const [anulacion, validacion] = await enFila(parte, [
+      () => anular(usuario, nuevo.id),
+      () => validar(jefe, nuevo.id, "aprobada", nombrandolo),
+    ]);
+    expect([anulacion?.statusCode, validacion?.statusCode]).toEqual([201, 409]);
+    expect(validacion?.json().codigo).toBe("envio-anulado");
+    // Lo que se gasta es la decisión, no el envío.
+    const siguiente = await reenviar();
+    const [decidido, tarde] = await enFila(parte, [
+      () => validar(jefe, siguiente.id, "aprobada", nombrandolo),
+      () => anular(usuario, siguiente.id),
+    ]);
+    expect([decidido?.statusCode, tarde?.statusCode]).toEqual([201, 409]);
+    expect(tarde?.json().codigo).toBe("validacion-distinta");
   });
 
   it("REQ-SUC-014: dos anulaciones a la vez dejan una, auditada y publicada una vez", async () => {
@@ -475,13 +721,13 @@ describe("quién anula y quién ve la anulación (contrato 7.2.10.2 y 7.6.5.1; L
     expect(await anulaciones(envio.id)).toEqual([]);
   });
 
-  it("REQ-SUC-014: la CNRT ve que se anuló y cuándo, sin el motivo ni quién; la exportación lleva el envío y su anulación", async () => {
+  it("REQ-SUC-014: la CNRT ve que se anuló, cuándo y por qué causa, sin el motivo ni quién; la exportación lleva el envío y su anulación", async () => {
     // La anula otra persona del concesionario, sin ningún cargo.
     const { anulacion } = await ok(anular({ ...usuario, id: "u-otra-del-concesionario" }, envio.id), 201);
     expect((await leer(CNRT, parte)).envios).toEqual([
       expect.objectContaining({
         id: envio.id,
-        anulacion: { id: anulacion.id, anuladoEn: iso(HOY), anuladoPor: null, motivo: null },
+        anulacion: { id: anulacion.id, anuladoEn: iso(HOY), causa: "rebotado", anuladoPor: null, motivo: null },
       }),
     ]);
 
@@ -499,7 +745,7 @@ describe("quién anula y quién ve la anulación (contrato 7.2.10.2 y 7.6.5.1; L
     ]);
     const [fila, ...otras] = filas("anulaciones_de_envio_a_la_cnrt").filter((f) => f.empresa_id === empresa);
     expect(otras).toEqual([]);
-    expect(fila).toMatchObject({ id: anulacion.id, envio_id: envio.id, linea: "belgrano" });
+    expect(fila).toMatchObject({ id: anulacion.id, envio_id: envio.id, linea: "belgrano", causa: "rebotado" });
     // El motivo y quién son reservados: ni la columna sale.
     expect(Object.keys(fila ?? {})).not.toEqual(expect.arrayContaining(["motivo"]));
     expect(Object.keys(fila ?? {})).not.toEqual(expect.arrayContaining(["anulado_por"]));
@@ -509,9 +755,20 @@ describe("quién anula y quién ve la anulación (contrato 7.2.10.2 y 7.6.5.1; L
     expect((await exportar(limitado)).filas("anulaciones_de_envio_a_la_cnrt")).toEqual([]);
   });
 
-  it("REQ-SUC-014: el OpenAPI publica la ruta con el motivo y sus errores", () => {
-    const { paths } = entorno.app.swagger() as { paths: Record<string, { post?: { responses: object } }> };
+  it("REQ-SUC-014: el OpenAPI publica la ruta con la causa, el motivo y sus errores", () => {
+    const { paths } = entorno.app.swagger() as {
+      paths: Record<string, { post?: { responses: object; requestBody: unknown } }>;
+    };
     const ruta = paths["/sucesos/envios-a-la-cnrt/{id}/anulacion"]?.post;
     expect(Object.keys(ruta?.responses ?? {})).toEqual(expect.arrayContaining(["201", "403", "404", "409", "422"]));
+    expect(ruta?.requestBody).toMatchObject({
+      content: {
+        "application/json": {
+          schema: {
+            properties: { causa: { enum: ["rebotado", "cargado_por_error", "documento_equivocado", "otra"] } },
+          },
+        },
+      },
+    });
   });
 });

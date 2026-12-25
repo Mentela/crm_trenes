@@ -216,9 +216,34 @@ export type EnvioRegistrado = {
   /** Trae el archivo que prueba el envío (el acuse, el correo enviado). */
   conArchivo: boolean;
   decision: DecisionSobreElEnvio | null;
-  /** Se anuló: queda en el historial y no cumple nada. */
-  anulado: boolean;
+  /** La decisión es la que se admite después de un rechazo del período (T1-474). */
+  trasUnRechazo: boolean;
+  /** Cuándo se anuló: queda en el historial y no cumple nada. */
+  anuladoEn: Date | null;
 };
+
+/**
+ * Por qué dejó de valer un envío, a la vista de la CNRT (T1-474; contrato 7.6.5.1 y 24): sin esto vería un período que pasa
+ * de cumplido a vencido sin explicación. Es una lista cerrada, así no lleva nada de quien la carga (Ley 25.326). La
+ * misma lista está en la migración 0034.
+ */
+export const CAUSAS_DE_ANULACION = ["rebotado", "cargado_por_error", "documento_equivocado", "otra"] as const;
+
+export type CausaDeAnulacion = (typeof CAUSAS_DE_ANULACION)[number];
+
+/** Contrato 24: la causa es obligatoria. 422 si falta o no es de la lista. */
+export function validarCausaDeLaAnulacion(causa: string | null | undefined): CausaDeAnulacion {
+  const valida = CAUSAS_DE_ANULACION.find((c) => c === causa);
+  if (valida) return valida;
+  throw new ErrorDeDominio({
+    codigo: "anulacion-sin-causa",
+    titulo: "Anular el envío exige una causa",
+    estado: 422,
+    errores: [
+      { campo: "causa", mensaje: "Elegí por qué no vale: rebotó, cargado por error, documento equivocado u otra" },
+    ],
+  });
+}
 
 /**
  * Por qué se anula un envío (T1-452; contrato 24): sin él, el período figuraría como presentado y después no, sin que nadie
@@ -255,32 +280,44 @@ const horaComprobada = (e: EnvioRegistrado) =>
   !esEnvioRetroactivo(e.enviadoEn, e.registradoEn) || e.decision === "aprobada" ? e.enviadoEn : e.registradoEn;
 
 /** Validarlo cambia algo: no está anulado, se cargó después del plazo, con archivo y una hora declarada en plazo, y nadie decidió. */
-export const esEnvioAValidar = (e: EnvioRegistrado, vence: Date) =>
-  !e.anulado &&
+const esEnvioAValidar = (e: EnvioRegistrado, vence: Date) =>
+  e.anuladoEn === null &&
   e.decision === null &&
   e.conArchivo &&
   e.enviadoEn.getTime() <= vence.getTime() &&
   horaComprobada(e).getTime() > vence.getTime();
 
 /**
+ * Los envíos del período que otra persona puede validar. Con un rechazo no se prueba con otra persona hasta que alguien
+ * apruebe: solo si el envío rechazado se anuló, se decide una vez más, sobre uno registrado después de anularlo (T1-474;
+ * contrato 24). Esa decisión es la única, aunque se apruebe y después se anule. La base lo exige también (0034).
+ */
+export function enviosAValidar<E extends EnvioRegistrado>(envios: readonly E[], vence: Date): E[] {
+  const candidatos = envios.filter((e) => esEnvioAValidar(e, vence));
+  const rechazado = envios.find((e) => e.decision === "rechazada");
+  if (!rechazado) return candidatos;
+  const { anuladoEn } = rechazado;
+  if (!anuladoEn || envios.some((e) => e.trasUnRechazo)) return [];
+  return candidatos.filter((e) => e.registradoEn.getTime() >= anuladoEn.getTime());
+}
+
+/**
  * Cómo está la remisión de un período con todos sus envíos (técnico 8.4.1; contrato 7.6.5.1; anexo IV 5.5; SO-PE-001
- * V.1.12): cumple el primero, a su hora comprobada; un reenvío no la empeora. Con un rechazo, ningún otro envío cargado
- * tarde del mismo período queda a validar: no se prueba con otra persona hasta que alguien apruebe. Un envío anulado no
- * cumple nada, pero su rechazo sigue contando: así anular nunca mejora cómo está el período.
+ * V.1.12): cumple el primero, a su hora comprobada; un reenvío no la empeora. Un envío anulado no cumple nada, pero su
+ * rechazo sigue contando (`enviosAValidar`): así anular, por sí solo, nunca mejora cómo está el período.
  */
 export function cumplimientoDeLaRemision(
   envios: readonly EnvioRegistrado[],
   vence: Date,
   ahora: Date,
 ): CumplimientoDeLaRemision {
-  const vigentes = envios.filter((e) => !e.anulado);
+  const vigentes = envios.filter((e) => e.anuladoEn === null);
   if (vigentes.length === 0) {
     return { estado: ahora.getTime() > vence.getTime() ? "vencida" : "pendiente", cumplidaEn: null, aValidarEn: null };
   }
   const cumplidaEn = new Date(Math.min(...vigentes.map((e) => horaComprobada(e).getTime())));
   if (cumplidaEn.getTime() <= vence.getTime()) return { estado: "cumplida", cumplidaEn, aValidarEn: null };
-  const rechazada = envios.some((e) => e.decision === "rechazada");
-  const aValidar = rechazada ? [] : vigentes.filter((e) => esEnvioAValidar(e, vence));
+  const aValidar = enviosAValidar(envios, vence);
   if (aValidar.length === 0) return { estado: "cumplida_tarde", cumplidaEn, aValidarEn: null };
   return {
     estado: "a_validar",

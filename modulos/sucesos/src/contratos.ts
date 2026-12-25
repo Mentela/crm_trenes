@@ -18,6 +18,7 @@ import type { Ambito, Destino, TipoDeAviso } from "./dominio/derivacion.ts";
 import type { EstadoDeRecurso, TipoDeContacto, TipoDeRecurso } from "./dominio/emergencias.ts";
 import type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 import type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
+import type { CausaDeAnulacion } from "./dominio/remisionALaCnrt.ts";
 import type { DecisionSobreElEnvio } from "./dominio/validacionDeEnvio.ts";
 
 export type { DatoMinimoId } from "./dominio/avisoInicial.ts";
@@ -815,6 +816,8 @@ export type DatosEnvioALaCnrtValidado = DocumentoDeLaCnrt & {
   envioId: string;
   decision: DecisionSobreElEnvio;
   decididaEn: string;
+  /** Solo si es la validación que se admite tras un rechazo del período (T1-474): el id de ese rechazo. */
+  rechazoAnteriorId?: string;
   remision: RemisionALaCnrt;
 };
 
@@ -828,6 +831,8 @@ export type DatosEnvioALaCnrtAnulado = DocumentoDeLaCnrt & {
   envioId: string;
   anulacionId: string;
   anuladoEn: string;
+  /** Desde T1-474; los publicados antes no la llevan. */
+  causa?: CausaDeAnulacion;
   remision: RemisionALaCnrt;
 };
 
