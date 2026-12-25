@@ -12,6 +12,7 @@ import type { Usuario } from "@crm/identidad";
 import { conflicto, noEncontrado } from "@crm/nucleo";
 import {
   type Conexion,
+  type DatosInicioDeImportacionCorregido,
   type DatosSegmentoDeCapaCorregido,
   EVENTOS_DE_RED_FERROVIARIA,
   type SegmentoDeCapaDeLaRed,
@@ -31,9 +32,14 @@ import {
   type Via,
   validarSegmentoDeCapa,
 } from "../dominio/capas.ts";
+import { exigirVigenciaHastaHoy } from "../dominio/cargaInicial.ts";
 import {
+  abarcaOSubeMas,
+  actoPorLoQueRegia,
   type CapaDelInventario,
+  type CorreccionDeSegmento,
   decidirCorreccionDeSegmento,
+  decidirInicioDeSegmento,
   esCapaDelInventario,
   exigirDatosDeLaCapa,
   type PedidoDeCorreccionDeSegmento,
@@ -43,6 +49,7 @@ import { normalizarKm } from "../dominio/km.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
+  esFechaCivil,
   type FechaCivil,
   fechaCivilEnArgentina,
   validarCambio,
@@ -52,6 +59,7 @@ import {
   describirSegmento,
   insertarCambio,
   leerSegmentos,
+  loQueRegiaEn,
   registrarSegmentoDeCapa,
   segmentoConcurrente,
   segmentosDeCapaALaFecha,
@@ -60,7 +68,7 @@ import {
 import { candadoDeImportacion, cargar, ubicarRamal } from "./cargaInicial.ts";
 import { corregir, hoyEnArgentina } from "./correcciones.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
-import { tramosALaFecha } from "./redALaFecha.ts";
+import { tramosALaFecha, tramosPorRamal } from "./redALaFecha.ts";
 
 type Trx = Transaction<TablasDeEscritura>;
 
@@ -75,12 +83,12 @@ export function segmentoSinAutor({ cambio, ...segmento }: SegmentoDeCapaDeLaRed)
 }
 
 /** REQ-RED-003: las progresivas de un segmento caen en los tramos del ramal que rigen ese día (422 si no). */
-async function exigirDentroDelRamal(
-  trx: Trx,
+function exigirDentroDelRamal(
+  tramos: Parameters<typeof kmFueraDelRamal>[0],
   s: { ramal: string; kmDesde: number; kmHasta: number },
   fecha: FechaCivil,
-): Promise<void> {
-  const fuera = kmFueraDelRamal(await tramosALaFecha(trx, { fecha, ramal: s.ramal }), s);
+): void {
+  const fuera = kmFueraDelRamal(tramos, s);
   if (fuera === undefined) return;
   throw segmentoInvalido([
     {
@@ -130,7 +138,11 @@ export const cargarSegmentoDeCapa = (
             : entrada.valor;
       const datos = { ...entrada, valor } as DatosDeSegmentoDeCapa & Omit<DatosDelCambio, "vigenteDesde">;
       const segmento = validarSegmentoDeCapa(datos);
-      await exigirDentroDelRamal(trx, segmento, segmento.vigenteDesde);
+      const { ramal, vigenteDesde } = segmento;
+      exigirVigenciaHastaHoy(vigenteDesde, fechaCivilEnArgentina(reloj.ahora()), { que: "Un segmento" });
+      exigirDentroDelRamal(await tramosALaFecha(trx, { fecha: vigenteDesde, ramal }), segmento, vigenteDesde);
+      const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), segmento);
+      if (acto !== null && (entrada.acto ?? "").trim() === "") throw cambioInvalido([{ campo: "acto", mensaje: acto }]);
       return segmentoSinAutor(await registrarSegmentoDeCapa(trx, datos, contexto, reloj));
     },
   );
@@ -211,7 +223,8 @@ export type SegmentoCorregido = DatosSegmentoDeCapaCorregido & { versiones: Segm
 
 /**
  * Corrige la vía, los km o los datos de un segmento de las cuatro capas. «mal-cargado» vale desde el principio del dato
- * equivocado y reemplaza las versiones que lo traían; «cambio», desde `vigenteDesde`. Ninguna versión se borra.
+ * equivocado y reemplaza las versiones que lo traían; «cambio», desde `vigenteDesde`. Con `inicio`, lo que estaba mal
+ * cargado es el día desde el que rige el segmento. Ninguna versión se borra.
  */
 export const corregirSegmentoDeCapa = (
   deps: DependenciasDeEscritura,
@@ -226,6 +239,7 @@ export const corregirSegmentoDeCapa = (
     async (trx, donde, motivo) => {
       await candadoDeImportacion(donde.linea).execute(trx);
       const { motivo: _motivo, acto, actoFecha, ...pedido } = entrada;
+      exigirVigenciaHastaHoy(pedido.inicio, hoyEnArgentina(deps), { campo: "inicio" });
       return aplicar(trx, usuario, donde, pedido, {
         accion: "corregir-segmento-de-capa",
         motivo,
@@ -247,7 +261,7 @@ async function aplicar(
   respaldo: Respaldo,
 ): Promise<SegmentoCorregido> {
   const { linea, ramal, segmentoId, capa } = donde;
-  const { motivo, hoy } = respaldo;
+  const { motivo } = respaldo;
   const { actor } = contextoDe(usuario);
   // Los candados que toman el alta de un segmento y `cambiarClaseDeVia`: la segunda ve lo que dejó la primera.
   await bloquearCapasDelRamal(trx, ramal);
@@ -260,48 +274,11 @@ async function aplicar(
     throw cambioInvalido([{ campo: "versionId", mensaje: `El segmento ${segmentoId} está dado de baja` }]);
   }
   const plan = decidirCorreccionDeSegmento(versiones, pedido, { capa, linea });
-  if (plan.exigeActo !== null && (respaldo.acto ?? "").trim() === "") {
-    throw cambioInvalido([{ campo: "acto", mensaje: plan.exigeActo }]);
-  }
-  const respaldar = (vigenteDesde: FechaCivil) => {
-    const { acto, actoFecha } = respaldo;
-    const pedida = { vigenteDesde, acto, actoFecha, fundamento: motivo };
-    return validarCambio(pedida, { autor: actor, hoy, exigirActo: plan.exigeActo !== null });
-  };
-
-  const corregidas = plan.nuevas.filter((n) => n.corregida);
-  for (const nueva of corregidas) {
-    respaldar(nueva.vigenteDesde);
-    const segmento = validarSegmentoDeCapa({ ...nueva, capa, ramal } as unknown as DatosDeSegmentoDeCapa);
-    if (nueva.cambiaKm) await exigirDentroDelRamal(trx, segmento, segmento.vigenteDesde);
-    nueva.valor = segmento.valor as Record<string, unknown>;
-  }
-  // REQ-RED-008: tampoco una corrección encima dos segmentos de la misma capa y vía.
-  const otros = (await leerSegmentos(trx, sql<boolean>`s.ramal = ${ramal} and s.capa = ${capa}`)).filter(
-    (s) => s.segmentoId !== segmentoId,
-  );
-  for (const nueva of corregidas) {
-    const otro = buscarSegmentoSuperpuesto(otros, { ...nueva, capa, ramal });
-    if (otro) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(otro)}`);
-  }
-
-  // Un cambio por versión que se agrega, cada uno con su vigencia (REQ-RED-033).
-  const cambios = new Map<VersionNueva, string>();
-  for (const nueva of corregidas) {
-    const cambio = respaldar(nueva.vigenteDesde);
-    cambios.set(nueva, await insertarCambio(trx, `segmento/${segmentoId}`, `correccion-de-${capa}`, cambio));
-  }
-  if (plan.reemplazadas.length > 0) {
-    await sql`
-      update red_ferroviaria.segmentos_de_capa set reemplazada_por = ${[...cambios.values()][0]}::bigint
-       where id in (${sql.join(plan.reemplazadas.map((id) => sql`${id}::bigint`))})`.execute(trx);
-  }
-  if (plan.baja) {
-    await sql`
-      update red_ferroviaria.segmentos_de_capa set vigente_hasta = ${plan.baja.vigenteHasta}::date
-       where id = ${plan.baja.versionId}::bigint`.execute(trx);
-  }
-  for (const nueva of plan.nuevas) await copiarVersion(trx, nueva, cambios.get(nueva) ?? null);
+  await guardar(trx, actor, [{ segmentoId, versiones, plan }], {
+    ...respaldo,
+    recurso: `segmento/${segmentoId}`,
+    tipo: pedido.inicio === undefined ? `correccion-de-${capa}` : CORRECCION_DEL_INICIO,
+  });
 
   const datos: DatosSegmentoDeCapaCorregido = {
     segmentoId,
@@ -326,16 +303,212 @@ async function aplicar(
   return { ...datos, versiones: quedan };
 }
 
+/** El tipo de cambio que mira la base: solo con él se deja sin versión lo que iba antes del inicio (migración 0022). */
+const CORRECCION_DEL_INICIO = "correccion-del-inicio";
+
+type PlanDeSegmento = { segmentoId: string; versiones: SegmentoDeCapaDeLaRed[]; plan: CorreccionDeSegmento };
+
+/**
+ * Controla y guarda la corrección de uno o de varios segmentos: el acto si hace falta, los km dentro del ramal y que no
+ * se encimen con los que no se corrigen. Se llama con los candados de los ramales tomados.
+ */
+async function guardar(
+  trx: Trx,
+  actor: string,
+  planes: readonly PlanDeSegmento[],
+  respaldo: Omit<Respaldo, "accion"> & { recurso: string; tipo: string },
+): Promise<void> {
+  const { hoy, acto, actoFecha, motivo } = respaldo;
+  const deInicio = respaldo.tipo === CORRECCION_DEL_INICIO;
+  const conActo = (acto ?? "").trim() !== "";
+  let exigirActo = false;
+  const pedirActo = (porQue: string | null) => {
+    if (porQue === null) return;
+    if (!conActo) throw cambioInvalido([{ campo: "acto", mensaje: porQue }]);
+    exigirActo = true;
+  };
+  for (const { plan } of planes) pedirActo(plan.exigeActo);
+
+  const tramos = new Map<FechaCivil, ReturnType<typeof tramosPorRamal>>();
+  const corregidas: (SegmentoDeCapa & { nueva: VersionNueva; mirarAntes: boolean })[] = [];
+  for (const { plan, versiones } of planes) {
+    for (const nueva of plan.nuevas.filter((n) => n.corregida)) {
+      const era = versiones.find((v) => v.versionId === nueva.versionId) as SegmentoDeCapaDeLaRed;
+      const { capa, ramal } = era;
+      const segmento = validarSegmentoDeCapa({ ...nueva, capa, ramal } as unknown as DatosDeSegmentoDeCapa);
+      nueva.valor = segmento.valor as Record<string, unknown>;
+      if (nueva.cambiaKm || deInicio) {
+        const delRamal = tramos.get(nueva.vigenteDesde) ?? tramosPorRamal(trx, nueva.vigenteDesde);
+        tramos.set(nueva.vigenteDesde, delRamal);
+        exigirDentroDelRamal(await delRamal(ramal), segmento, nueva.vigenteDesde);
+      }
+      corregidas.push({ ...segmento, nueva, mirarAntes: deInicio || abarcaOSubeMas(nueva, era) });
+    }
+  }
+
+  // REQ-RED-008: tampoco una corrección encima dos segmentos de la misma capa y vía.
+  const propios = planes.map((p) => p.segmentoId);
+  const ramales = [...new Set(corregidas.map((c) => c.ramal))];
+  const capas = [...new Set(corregidas.map((c) => c.capa))];
+  const enLosMismos = sql<boolean>`s.ramal in (${sql.join(ramales)}) and s.capa in (${sql.join(capas)})`;
+  const otros = (await leerSegmentos(trx, enLosMismos)).filter((s) => !propios.includes(s.segmentoId));
+  for (const corregida of corregidas) {
+    const otro = buscarSegmentoSuperpuesto(otros, corregida);
+    if (otro) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(otro)}`);
+  }
+  const historia = await loQueRegiaEn(trx, ramales, propios);
+  for (const c of corregidas) if (c.mirarAntes) pedirActo(actoPorLoQueRegia(historia, c));
+
+  // Un cambio por cada día desde el que vale lo corregido, con su vigencia (REQ-RED-033).
+  const cambios = new Map<FechaCivil, string>();
+  for (const { vigenteDesde } of corregidas) {
+    if (cambios.has(vigenteDesde)) continue;
+    const pedida = { vigenteDesde, acto, actoFecha, fundamento: motivo };
+    const cambio = validarCambio(pedida, { autor: actor, hoy, exigirActo });
+    cambios.set(vigenteDesde, await insertarCambio(trx, respaldo.recurso, respaldo.tipo, cambio));
+  }
+  const reemplazadas = planes.flatMap((p) => p.plan.reemplazadas);
+  if (reemplazadas.length > 0) {
+    await sql`
+      update red_ferroviaria.segmentos_de_capa set reemplazada_por = ${[...cambios.values()][0]}::bigint
+       where id in (${sql.join(reemplazadas.map((id) => sql`${id}::bigint`))})`.execute(trx);
+  }
+  for (const { plan } of planes) {
+    if (plan.baja) {
+      await sql`
+        update red_ferroviaria.segmentos_de_capa set vigente_hasta = ${plan.baja.vigenteHasta}::date
+         where id = ${plan.baja.versionId}::bigint`.execute(trx);
+    }
+    for (const nueva of plan.nuevas) {
+      await copiarVersion(trx, nueva, nueva.corregida ? (cambios.get(nueva.vigenteDesde) ?? null) : null);
+    }
+  }
+}
+
+export type EntradaDeInicioDeImportacion = {
+  importacionId: string;
+  /** El día que quedó mal: se corrigen los segmentos de la importación que hoy empiezan ahí, y no los demás. */
+  inicioAnterior: FechaCivil;
+  inicio: FechaCivil;
+  motivo: string;
+  acto?: string;
+  actoFecha?: FechaCivil;
+};
+
+/**
+ * Corrige de una vez el día desde el que rigen los segmentos de una importación del anexo III o de los activos lineales
+ * cargada con otra fecha (REQ-RED-033), también los de intervención. Entran todos o ninguno, con el motivo y, si alguno
+ * trae la clase exigida, con el acto de la AC.
+ */
+export const corregirInicioDeImportacion = (
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: EntradaDeInicioDeImportacion,
+): Promise<InicioDeImportacionCorregido> =>
+  corregir(
+    deps,
+    usuario,
+    entrada,
+    (trx) => ubicarImportacionDeCapas(trx, entrada.importacionId),
+    async (trx, { linea, listado }, motivo) => {
+      const { importacionId, inicioAnterior, inicio, acto, actoFecha } = entrada;
+      const { actor } = contextoDe(usuario);
+      const hoy = hoyEnArgentina(deps);
+      if (!esFechaCivil(inicio)) {
+        throw cambioInvalido([{ campo: "inicio", mensaje: "La fecha va como AAAA-MM-DD" }]);
+      }
+      exigirVigenciaHastaHoy(inicio, hoy, { campo: "inicio" });
+      await candadoDeImportacion(linea).execute(trx);
+      const deLaImportacion = sql<boolean>`s.segmento_id in (
+        select x.segmento_id from red_ferroviaria.segmentos_de_capa x
+         where x.fila_del_anexo_iii_id in (
+                 select id from red_ferroviaria.filas_del_anexo_iii where importacion_id = ${importacionId}::bigint)
+            or x.fila_de_activos_lineales_id in (
+                 select id from red_ferroviaria.filas_de_activos_lineales where importacion_id = ${importacionId}::bigint))`;
+      const { rows: ramales } = await sql<{ ramal: string }>`
+        select distinct s.ramal from red_ferroviaria.segmentos_de_capa s where ${deLaImportacion} order by 1`.execute(
+        trx,
+      );
+      for (const { ramal } of ramales) await bloquearCapasDelRamal(trx, ramal);
+      await sql`select s.id from red_ferroviaria.segmentos_de_capa s where ${deLaImportacion} order by s.id for update`.execute(
+        trx,
+      );
+      const porSegmento = new Map<string, SegmentoDeCapaDeLaRed[]>();
+      for (const s of await leerSegmentos(trx, deLaImportacion)) {
+        porSegmento.set(s.segmentoId, [...(porSegmento.get(s.segmentoId) ?? []), s]);
+      }
+      const planes = [...porSegmento].flatMap(([segmentoId, leidas]): PlanDeSegmento[] => {
+        const versiones = leidas.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
+        if (versiones[0]?.vigenteDesde !== inicioAnterior) return [];
+        return [{ segmentoId, versiones, plan: decidirInicioDeSegmento(versiones, inicio) }];
+      });
+      if (planes.length === 0) {
+        throw conflicto(`Ningún segmento de la importación ${importacionId} empieza el ${inicioAnterior}`);
+      }
+      await guardar(trx, actor, planes, {
+        motivo,
+        acto,
+        actoFecha,
+        hoy,
+        recurso: `importacion/${importacionId}`,
+        tipo: CORRECCION_DEL_INICIO,
+      });
+
+      const datos: DatosInicioDeImportacionCorregido = {
+        importacionId,
+        linea,
+        listado,
+        inicioAnterior,
+        inicio,
+        segmentoIds: planes.map((p) => p.segmentoId),
+        acto: acto?.trim() || null,
+        actoFecha: actoFecha ?? null,
+        motivo,
+      };
+      await auditar<TablasDeEscritura>(trx, {
+        actor,
+        accion: "corregir-inicio-de-importacion",
+        recurso: `red-ferroviaria.importacion/${importacionId}`,
+        antes: { reemplazadas: planes.flatMap((p) => p.plan.reemplazadas) },
+        despues: datos,
+      });
+      await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inicioDeImportacionCorregido, datos });
+      const { segmentoIds, ...resto } = datos;
+      return { ...resto, segmentos: segmentoIds.length };
+    },
+  );
+
+/** Lo corregido, con cuántos segmentos cambiaron de inicio. */
+export type InicioDeImportacionCorregido = Omit<DatosInicioDeImportacionCorregido, "segmentoIds"> & {
+  segmentos: number;
+};
+
+/** La línea de una importación de capas; de otro listado, o si no existe, 404. Pide alcance sobre la línea entera. */
+async function ubicarImportacionDeCapas(trx: Trx, id: string) {
+  const { rows } = await sql<Pick<DatosInicioDeImportacionCorregido, "linea" | "listado">>`
+    select linea, listado from red_ferroviaria.importaciones
+     where id = ${id}::bigint and listado in ('anexo-iii', 'activos-lineales')`.execute(trx);
+  if (!rows[0]) throw noEncontrado("Importación de capas de la vía", id);
+  return rows[0];
+}
+
 /** Agrega una versión copiada de otra: conserva la fila del anexo y, si no se corrigió, también su cambio. */
 async function copiarVersion(trx: Trx, n: VersionNueva, cambioId: string | null): Promise<void> {
-  await sql`
+  const copia = sql`
     insert into red_ferroviaria.segmentos_de_capa (segmento_id, linea, ramal, capa, via, km_desde, km_hasta, valor,
            fila_del_anexo_iii_id, fila_de_activos_lineales_id, cambio_id, vigente_desde, vigente_hasta)
     select segmento_id, linea, ramal, capa, ${n.via}, ${normalizarKm(n.kmDesde).toFixed(3)}::numeric,
            ${normalizarKm(n.kmHasta).toFixed(3)}::numeric, ${JSON.stringify(n.valor)}::jsonb, fila_del_anexo_iii_id,
            fila_de_activos_lineales_id, coalesce(${cambioId}::bigint, cambio_id), ${n.vigenteDesde}::date,
            ${n.vigenteHasta}::date
-      from red_ferroviaria.segmentos_de_capa where id = ${n.versionId}::bigint`.execute(trx);
+      from red_ferroviaria.segmentos_de_capa where id = ${n.versionId}::bigint`;
+  try {
+    await copia.execute(trx);
+  } catch (error) {
+    // La base cuida lo mismo comparando con todo lo registrado, también lo reemplazado.
+    if ((error as { constraint?: unknown }).constraint !== "clase_exigida_sin_acto") throw error;
+    throw cambioInvalido([{ campo: "acto", mensaje: "La clase exigida no cambia sin un acto de la AC" }]);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

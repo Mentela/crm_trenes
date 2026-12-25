@@ -6,7 +6,12 @@ import type { Usuario } from "@crm/identidad";
 import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyInstance } from "fastify";
-import { cargarClaseRecibida, cargarSegmentoDeCapa, corregirSegmentoDeCapa } from "../aplicacion/capasDelInventario.ts";
+import {
+  cargarClaseRecibida,
+  cargarSegmentoDeCapa,
+  corregirInicioDeImportacion,
+  corregirSegmentoDeCapa,
+} from "../aplicacion/capasDelInventario.ts";
 import {
   cargarActivosLineales,
   cargarAnexoIII,
@@ -181,7 +186,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Clase actual y exigida, velocidad, carga por eje e intervención, cada una en su capa. No trae la Clase de Vía " +
       "recibida: va con `clase-de-via-recibida`. Rechaza la fila con una progresiva fuera de los tramos del ramal: el " +
-      `listado de ramales va antes. ${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+      `listado de ramales va antes. No rige desde después de hoy (422). ${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
     respuesta: esquemas.importacionCargada,
     ejecutar: cargarAnexoIII,
@@ -190,7 +195,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     url: "/red/carga-inicial/activos-lineales",
     summary: "Importa el listado de activos lineales del anexo 1 de una línea: la superestructura (REQ-RED-011)",
     description:
-      "Rechaza la fila con una progresiva fuera de los tramos del ramal: el listado de ramales va antes. " +
+      "Rechaza la fila con una progresiva fuera de los tramos del ramal: el listado de ramales va antes. No rige desde " +
+      "después de hoy (422). " +
       `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
     respuesta: esquemas.importacionCargada,
@@ -201,7 +207,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Carga un segmento de clase, velocidad, carga por eje o superestructura (REQ-RED-008)",
     description:
       "Con el acto o el fundamento que lo respalda. La clase exigida pide el acto de la AC, y la recibida, su " +
-      "fundamento. Dos segmentos de la misma capa y vía no se enciman (409), y las progresivas caen en los tramos del " +
+      "fundamento; una velocidad o una carga por eje mayor que la que regía antes en esos km, el que lo autoriza. No rige " +
+      "desde después de hoy (422). Dos segmentos de la misma capa y vía no se enciman (409), y las progresivas caen en los tramos del " +
       `ramal (422). De la superestructura, lo que no se manda queda «sin dato». ${CORTE}`,
     body: esquemas.altaDeSegmento,
     respuesta: esquemas.segmentoCargado,
@@ -295,11 +302,24 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "La vía, los km o los datos de la capa. Con `mal-cargado` el dato nuevo vale desde el principio del equivocado; con " +
       "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). Lleva el acto, además del " +
-      "motivo, si toca la clase exigida (contrato 9.6.7) o si sube la velocidad o la carga por eje desde un día (anexo IV " +
-      "5.2). La clase recibida se corrige solo con `mal-cargado`. Si la versión ya no vale, porque otro la corrigió antes, " +
+      "motivo, si cambia la clase exigida, o los km, la vía o el inicio de un segmento que la trae (contrato 9.6.7), y si " +
+      "desde un día sube la velocidad o la carga por eje, o las lleva a otros km u otra vía (anexo IV 5.2). La clase " +
+      "recibida se corrige solo con `mal-cargado`. Con `inicio`, solo y con `mal-cargado`, corrige el día desde el que rige " +
+      "el segmento: lo que decía antes de ese día deja de valer. Si la versión ya no vale, porque otro la corrigió antes, " +
       `responde 409. ${CORRECCION}`,
     body: esquemas.correccionDeSegmento,
     respuesta: esquemas.segmentoCorregido,
     ejecutar: corregirSegmentoDeCapa,
+  });
+  corregir({
+    url: "/red/correcciones/inicio-de-importaciones",
+    summary: "Corrige de una vez desde cuándo rige lo importado del anexo III o de los activos lineales (REQ-RED-033)",
+    description:
+      "Para un listado cargado con otra `vigenteDesde`: cambia el inicio de los segmentos de la importación que empiezan en " +
+      "`inicioAnterior`, todos o ninguno; los que ya se corrigieron a otra fecha quedan como están. Lleva el acto de la AC " +
+      `si alguno trae la clase exigida (contrato 9.6.7). Pide alcance sobre la línea entera. ${CORRECCION}`,
+    body: esquemas.correccionDeInicioDeImportacion,
+    respuesta: esquemas.inicioDeImportacionCorregido,
+    ejecutar: corregirInicioDeImportacion,
   });
 }

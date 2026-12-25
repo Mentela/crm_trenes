@@ -40,6 +40,7 @@ import {
   type ObraComprometida,
   validarCambioDeClase,
 } from "../dominio/claseDeVia.ts";
+import type { LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import {
   type CambioConVigencia,
@@ -137,6 +138,41 @@ export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolea
      where s.reemplazada_por is null and (${donde})
      order by s.ramal, s.capa, least(s.km_desde, s.km_hasta), s.via, s.vigente_desde, s.id`.execute(conexion);
   return rows.map(aSegmento);
+}
+
+/**
+ * Lo que se cargó alguna vez de clase, velocidad y carga por eje en esos ramales, también en versiones reemplazadas, sin
+ * los segmentos de `menos`. Una versión no cuenta desde antes del inicio con que quedó su segmento. Es solo para decidir
+ * si hace falta un acto (`actoPorLoQueRegia`); la red se lee con `leerSegmentos`.
+ */
+export async function loQueRegiaEn(
+  conexion: Conexion,
+  ramales: readonly string[],
+  menos: readonly string[] = [],
+): Promise<LoQueRegia[]> {
+  const { rows } = await sql<
+    Pick<FilaDeSegmento, "segmento_id" | "ramal" | "capa" | "via" | "km_desde" | "km_hasta" | "valor"> & {
+      desde: string;
+    }
+  >`
+    select s.segmento_id::text as segmento_id, s.ramal, s.capa, s.via, s.km_desde::text as km_desde,
+           s.km_hasta::text as km_hasta, s.valor,
+           greatest(s.vigente_desde, min(s.vigente_desde) filter (where s.reemplazada_por is null)
+                                       over (partition by s.segmento_id))::text as desde
+      from red_ferroviaria.segmentos_de_capa s
+     where s.ramal in (${sql.join(ramales)}) and s.capa in ('clase', 'velocidad', 'carga-por-eje')`.execute(conexion);
+  const sinEstos = new Set(menos);
+  return rows
+    .filter((f) => !sinEstos.has(f.segmento_id))
+    .map((f) => ({
+      ramal: f.ramal,
+      capa: f.capa,
+      via: f.via,
+      kmDesde: Number(f.km_desde),
+      kmHasta: Number(f.km_hasta),
+      valor: f.valor,
+      desde: f.desde,
+    }));
 }
 
 const fechaInvalida = (campo = "fecha") =>

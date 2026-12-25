@@ -662,6 +662,25 @@ describe("si cambió la red desde el registro", () => {
           motivo,
         }),
       ],
+      [
+        corrige,
+        async () => ({
+          versionId: await versionDe("velocidad"),
+          caso: "mal-cargado",
+          inicio: "2026-02-01",
+          motivo,
+        }),
+      ],
+      [
+        `${CORRIGE}/inicio-de-importaciones`,
+        async () => ({
+          importacionId: (await e.leer("/red/importaciones?linea=urquiza&listado=activos-lineales")).importaciones[0]
+            .importacionId,
+          inicioAnterior: "2026-01-01",
+          inicio: "2026-02-01",
+          motivo,
+        }),
+      ],
     ];
     const todos = [...cambios.map(([ruta, cuerpo]) => [ruta, async () => cuerpo] as const), ...deCapas];
     for (const [ruta, armar] of todos) {
@@ -731,7 +750,32 @@ describe("si cambió la red desde el registro", () => {
   });
 
   it("REQ-RED-022: lo que cambia en otra línea, o rige desde después del acta, no frena la confirmación", async () => {
+    // Una carga por eje que rige el día del acta y ya tiene su baja, para el 10 de junio.
+    const corregirCarga = async (fecha: string, vigenteDesde: string, toneladas: number) => {
+      const { segmentos } = await e.leer(`/red/segmentos-de-capa?ramal=u2&fecha=${fecha}&capa=carga-por-eje`);
+      const { versionId } = segmentos[0];
+      const valor = { toneladas };
+      await e.escribir(`${CORRIGE}/segmentos-de-capa`, {
+        versionId,
+        caso: "cambio",
+        vigenteDesde,
+        valor,
+        motivo: "Bajó",
+      });
+    };
+    await e.escribir(`${CARGA}/segmentos-de-capa`, {
+      ramal: "u2",
+      capa: "carga-por-eje",
+      kmDesde: 5,
+      kmHasta: 10,
+      valor: { toneladas: 20 },
+      vigenteDesde: "2026-05-10",
+      fundamento: "Relevamiento",
+    });
+    await corregirCarga("2026-06-10", "2026-06-10", 15);
     const { actaId } = await registrar(e, "urquiza", { fechaDelActa: "2026-06-01" });
+    // Cambia la que rige el día del acta, pero desde después: lo de ese día es lo mismo.
+    await corregirCarga("2026-06-01", "2026-06-05", 18);
     // Un archivo ya cargado que se importa otra vez no cambia nada (REQ-RED-004).
     await e.escribir(`${CARGA}/listados-de-ramales`, RAMALES_DE_URQUIZA);
     await e.escribir(`${CARGA}/ramales`, { id: "c9", linea: "belgrano", nombre: "Ramal C9" });

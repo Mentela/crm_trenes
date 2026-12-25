@@ -23,9 +23,10 @@ import {
   type InformeDelAnexoIII,
 } from "../dominio/anexoIII.ts";
 import { type Capa, kmFueraDelRamal, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
+import { actoPorLoQueRegia, type LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
-import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos } from "./capas.ts";
+import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos, loQueRegiaEn } from "./capas.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { tramosPorRamal } from "./redALaFecha.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -127,6 +128,7 @@ export async function importarAnexoIII<E>(
     const nuevas = new Set<number>();
     const tramosDelRamal = tramosPorRamal(trx, vigenteDesde);
     const segmentosCargados = new Map<string, Awaited<ReturnType<typeof leerSegmentos>>>();
+    const historias = new Map<string, LoQueRegia[]>();
     for (const f of analizado.filas) {
       const lineaDelRamal = lineaDeRamal.get(f.ramal);
       if (lineaDelRamal === undefined) {
@@ -172,6 +174,17 @@ export async function importarAnexoIII<E>(
           `Se superpone con el segmento ${superpuesto.segmentoId} de ${superpuesto.capa} del ramal ${f.ramal} ya ` +
             `cargado (km ${formatearKm(superpuesto.kmDesde)} a ${formatearKm(superpuesto.kmHasta)})`,
         );
+        continue;
+      }
+      // Contrato 9.6.7 y anexo IV 5.2: un listado no trae el acto que pide cambiar la exigida, o subir la velocidad o la
+      // carga por eje, en km que otro segmento dejó libres al corregirse.
+      const historia = historias.get(f.ramal) ?? (await loQueRegiaEn(trx, [f.ramal]));
+      historias.set(f.ramal, historia);
+      const pideActo = segmentosDeLaFila(f, vigenteDesde)
+        .map((n) => actoPorLoQueRegia(historia, n))
+        .find((porQue) => porQue !== null);
+      if (pideActo) {
+        rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${pideActo}: cargalo por segmento`);
         continue;
       }
       nuevas.add(f.lineaDelArchivo);

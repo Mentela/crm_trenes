@@ -11,23 +11,39 @@ let sinMotivo: string;
 let km = 0;
 let original: string;
 
-const cambio = async (fundamento: string | null, acto: string | null) => {
+const cambio = async (fundamento: string | null, acto: string | null, tipo = "correccion-de-clase") => {
   const { rows } = await base.pool.query(
     `insert into red_ferroviaria.cambios (recurso, tipo, vigente_desde, fundamento, acto, acto_fecha, autor, retroactivo)
-     values ('segmento/1', 'correccion-de-clase', '2026-01-01', $1, $2::text,
+     values ('segmento/1', $3, '2026-01-01', $1, $2::text,
              case when $2::text is null then null else date '2026-01-01' end, 'usuario:x', false) returning id::text`,
-    [fundamento, acto],
+    [fundamento, acto, tipo],
   );
   return rows[0].id as string;
 };
-type Fila = { de?: string; desde?: string; hasta?: string | null; exigida?: string; cambioId?: string };
+type Fila = {
+  via?: string;
+  hastaKm?: number;
+  de?: string;
+  desde?: string;
+  hasta?: string | null;
+  exigida?: string;
+  cambioId?: string;
+};
 const insertar = async (quien: { query: BaseDePrueba["poolApp"]["query"] }, fila: Fila = {}) => {
-  const { de = null, desde = "2026-01-01", hasta = null, exigida = "III", cambioId = motivo } = fila;
+  const {
+    de = null,
+    desde = "2026-01-01",
+    hasta = null,
+    exigida = "III",
+    cambioId = motivo,
+    via = "unica",
+    hastaKm = km + 10,
+  } = fila;
   const { rows } = await quien.query(
     `insert into red_ferroviaria.segmentos_de_capa
-       (segmento_id, linea, ramal, capa, km_desde, km_hasta, valor, cambio_id, vigente_desde, vigente_hasta)
-     values ($1, 'urquiza', 'uc', 'clase', $2, $3, $4::jsonb, $5, $6, $7) returning id::text`,
-    [de, km, km + 10, JSON.stringify({ recibida: null, actual: "II", exigida }), cambioId, desde, hasta],
+       (segmento_id, linea, ramal, capa, km_desde, km_hasta, valor, cambio_id, vigente_desde, vigente_hasta, via)
+     values ($1, 'urquiza', 'uc', 'clase', $2, $3, $4::jsonb, $5, $6, $7, $8) returning id::text`,
+    [de, km, hastaKm, JSON.stringify({ recibida: null, actual: "II", exigida }), cambioId, desde, hasta, via],
   );
   return rows[0].id as string;
 };
@@ -111,5 +127,28 @@ describe("versiones reemplazadas de segmentos_de_capa", () => {
     await expect(reemplazar([{ exigida: "II" }])).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
     const conActo = await cambio("Mal transcripta", "Resolución AC 2/2026");
     await reemplazar([{ exigida: "II", cambioId: conActo }]);
+  });
+
+  it("REQ-RED-009: reemplazar una versión con exigida tampoco le mueve los km ni la vía sin un acto", async () => {
+    const conActo = await cambio("Mal medida", "Resolución AC 2/2026");
+    for (const mueve of [{ hastaKm: km + 5 }, { via: "ascendente" }]) {
+      await expect(reemplazar([mueve])).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
+    }
+    await reemplazar([{ via: "ascendente", hastaKm: km + 5, cambioId: conActo }]);
+  });
+
+  it("REQ-RED-033: solo corregir el inicio deja sin versión los días de antes, y con exigida pide el acto", async () => {
+    const inicio = await cambio("Fecha mal cargada", null, "correccion-del-inicio");
+    const conActo = await cambio("Fecha mal cargada", "Resolución AC 2/2026", "correccion-del-inicio");
+    const adelante = { desde: "2026-02-01" };
+    await expect(reemplazar([adelante], inicio)).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
+    // Ni un hueco en el medio, ni quedarse sin ninguna.
+    for (const nuevas of [[], [{ hasta: "2026-02-01" }, { desde: "2026-02-02" }], [{ hasta: "2026-02-01" }]]) {
+      await expect(reemplazar(nuevas, conActo)).rejects.toMatchObject({ constraint: "reemplazo_sin_version" });
+    }
+    await expect(reemplazar([{ desde: "2025-12-01" }], inicio)).rejects.toMatchObject({
+      constraint: "clase_exigida_sin_acto",
+    });
+    await reemplazar([adelante], conActo);
   });
 });

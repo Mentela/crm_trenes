@@ -180,8 +180,10 @@ const informesPorArchivo = (linea: string) => sql`(
  * puntos fijos, la versión de cada situación (su causa y su acto), la condición legal de cada paso a nivel, que decide
  * si se expone a la multa (anexo IV 5.3.3), y la versión de cada segmento de las capas de la vía, con el fundamento de su
  * Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
- * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. Lo que no tiene ruta de
- * carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no cuenta.
+ * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. De las capas cuenta, en
+ * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
+ * dice. Una corrección que va y vuelve deja otro cambio. Lo que no tiene ruta de carga ni de corrección (jurisdicciones,
+ * zonas, desvíos y otros activos) no cuenta.
  */
 async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCivil): Promise<string> {
   const rige = sql`vigente_desde <= ${fecha}::date and (vigente_hasta is null or vigente_hasta > ${fecha}::date)`;
@@ -206,7 +208,8 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
         "red_ferroviaria.condiciones_legales_de_pasos",
         sql`paso_a_nivel_id in (select id from red_ferroviaria.pasos_a_nivel where ${deLaLinea}) and ${rige}`,
       )},
-      'capas', ${ids("red_ferroviaria.segmentos_de_capa", sql`${deLaLinea} and ${rige} and reemplazada_por is null`)},
+      'capas', (select jsonb_agg(jsonb_build_array(segmento_id, cambio_id, via, km_desde, km_hasta, valor) order by segmento_id)
+                  from red_ferroviaria.segmentos_de_capa where ${deLaLinea} and ${rige} and reemplazada_por is null),
       'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
                           from ${informesPorArchivo(linea)})
     ) as resto`.execute(conexion);

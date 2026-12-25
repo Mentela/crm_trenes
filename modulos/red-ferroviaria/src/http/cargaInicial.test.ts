@@ -388,6 +388,7 @@ describe("nada se borra", () => {
       "post /red/correcciones/condicion-legal-de-pasos-a-nivel",
       "post /red/correcciones/datos-de-pasos-a-nivel",
       "post /red/correcciones/datos-sin-dato-de-pasos-a-nivel",
+      "post /red/correcciones/inicio-de-importaciones",
       "post /red/correcciones/km-de-estaciones",
       "post /red/correcciones/nombres",
       "post /red/correcciones/pasos-a-nivel",

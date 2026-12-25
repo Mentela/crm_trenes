@@ -7,7 +7,8 @@
 -- parte de la red ni cuenta para la superposición. La marca se pone una sola vez y no se saca.
 --
 -- La base sostiene que nada se pierda: al confirmar la transacción, los días de una versión reemplazada tienen que estar
--- cubiertos por otras versiones del mismo segmento.
+-- cubiertos por otras versiones del mismo segmento. La única excepción es corregir el inicio (cambio de tipo
+-- `correccion-del-inicio`): los días de antes del inicio nuevo quedan sin versión, porque el segmento no regía.
 
 alter table segmentos_de_capa add column reemplazada_por bigint;
 comment on column segmentos_de_capa.reemplazada_por is
@@ -26,11 +27,12 @@ alter table segmentos_de_capa add constraint segmentos_de_capa_sin_superponer ex
 
 -- La clase exigida se compara con la última registrada que empieza ese día o antes, no con la última del segmento: la
 -- versión nueva puede ocupar el lugar de una del medio. La exigida solo la cambia un acto de la AC (contrato 9.6.7),
--- también cuando estaba mal cargada.
+-- también cuando estaba mal cargada. Los km y la vía dicen dónde rige, y el inicio, desde cuándo: moverlos en un segmento
+-- con exigida también pide el acto.
 create or replace function red_ferroviaria.version_de_segmento() returns trigger
 language plpgsql as $$
 declare
-  exigida_anterior text;
+  anterior record;
 begin
   if new.reemplazada_por is not null then
     raise exception using errcode = 'check_violation', constraint = 'version_nueva_ya_reemplazada',
@@ -38,12 +40,19 @@ begin
   end if;
   new.segmento_id := coalesce(new.segmento_id, new.id);
   if new.segmento_id <> new.id and new.capa = 'clase' then
-    select s.valor ->> 'exigida' into exigida_anterior
+    select s.valor ->> 'exigida' as exigida, s.rango_de_via as via, least(s.km_desde, s.km_hasta) as desde,
+           greatest(s.km_desde, s.km_hasta) as hasta
+      into anterior
       from red_ferroviaria.segmentos_de_capa s
      where s.segmento_id = new.segmento_id and s.id <> new.id and s.vigente_desde <= new.vigente_desde
      order by s.vigente_desde desc, s.id desc
      limit 1;
-    if exigida_anterior is distinct from new.valor ->> 'exigida' and not exists (
+    -- `rango_de_via` de la nueva todavía no está calculado: es una columna generada.
+    if (anterior.exigida is distinct from new.valor ->> 'exigida' or (anterior.exigida is not null and (
+      anterior.via <> case new.via when 'ascendente' then int4range(1, 2) when 'descendente' then int4range(2, 3)
+                                   else int4range(1, 3) end
+      or anterior.desde <> least(new.km_desde, new.km_hasta) or anterior.hasta <> greatest(new.km_desde, new.km_hasta)
+    ))) and not exists (
       select 1 from red_ferroviaria.cambios c where c.id = new.cambio_id and c.acto is not null
     ) then
       raise exception using errcode = 'check_violation', constraint = 'clase_exigida_sin_acto',
@@ -78,14 +87,27 @@ create trigger reemplazar before update of reemplazada_por on segmentos_de_capa
 
 create function red_ferroviaria.reemplazo_cubierto() returns trigger
 language plpgsql as $$
+declare
+  cubiertos datemultirange;
+  descubiertos datemultirange;
+  del_cambio record;
 begin
-  if not coalesce((
-    select range_agg(daterange(s.vigente_desde, s.vigente_hasta)) @> daterange(new.vigente_desde, new.vigente_hasta)
-      from red_ferroviaria.segmentos_de_capa s
-     where s.segmento_id = new.segmento_id and s.reemplazada_por is null
-  ), false) then
+  select range_agg(daterange(s.vigente_desde, s.vigente_hasta)) into cubiertos
+    from red_ferroviaria.segmentos_de_capa s
+   where s.segmento_id = new.segmento_id and s.reemplazada_por is null;
+  descubiertos := datemultirange(daterange(new.vigente_desde, new.vigente_hasta)) - coalesce(cubiertos, '{}');
+  if isempty(descubiertos) then
+    return null;
+  end if;
+  select c.tipo, c.acto into del_cambio from red_ferroviaria.cambios c where c.id = new.reemplazada_por;
+  if cubiertos is null or del_cambio.tipo <> 'correccion-del-inicio' or not descubiertos << cubiertos then
     raise exception using errcode = 'check_violation', constraint = 'reemplazo_sin_version',
       message = format('red_ferroviaria.segmentos_de_capa: los días de la versión %s quedarían sin ninguna', new.id);
+  end if;
+  if new.capa = 'clase' and new.valor ->> 'exigida' is not null and del_cambio.acto is null then
+    raise exception using errcode = 'check_violation', constraint = 'clase_exigida_sin_acto',
+      message = format('red_ferroviaria: el inicio de la clase exigida del segmento %s no cambia sin un acto de la AC',
+                       new.segmento_id);
   end if;
   return null;
 end;

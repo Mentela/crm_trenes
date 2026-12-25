@@ -243,6 +243,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
   datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
   segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
+  inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
 } as const;
 
 /** El alta de una línea de la concesión en la carga inicial (T1-379). */
@@ -608,6 +609,24 @@ export type DatosSegmentoDeCapaCorregido = {
 export type EventoSegmentoDeCapaCorregido = Evento<
   "red-ferroviaria.segmento-de-capa-corregido",
   DatosSegmentoDeCapaCorregido
+>;
+
+/** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */
+export type DatosInicioDeImportacionCorregido = {
+  importacionId: string;
+  linea: string;
+  listado: "anexo-iii" | "activos-lineales";
+  inicioAnterior: FechaCivil;
+  inicio: FechaCivil;
+  segmentoIds: string[];
+  acto: string | null;
+  actoFecha: FechaCivil | null;
+  motivo: string;
+};
+
+export type EventoInicioDeImportacionCorregido = Evento<
+  "red-ferroviaria.inicio-de-importacion-corregido",
+  DatosInicioDeImportacionCorregido
 >;
 
 /** Una importación de las tablas de clase de vía del anexo III de una línea (REQ-RED-008 y REQ-RED-009). */

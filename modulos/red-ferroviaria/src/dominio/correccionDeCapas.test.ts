@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { conLosQueFaltan } from "./activosLineales.ts";
 import { kmFueraDelRamal, kmSinDatoDeCapa, type Via } from "./capas.ts";
 import {
+  actoPorLoQueRegia,
   type CapaDelInventario,
   decidirCorreccionDeSegmento,
   exigirDatosDeLaCapa,
@@ -184,6 +185,62 @@ describe("decidirCorreccionDeSegmento", () => {
     );
     expect(plan.corregidos).toMatchObject([{ campo: "valor/conservacion", anterior: sinDato, valor: "Bueno" }]);
     expect(nuevas(plan)).toEqual([[{ balasto: "Piedra", conservacion: "Bueno" }, "2026-01-01", null, true]]);
+  });
+});
+
+describe("el inicio de un segmento", () => {
+  const conInicio = (versiones: VersionDeSegmento[], inicio: string) =>
+    decidir(versiones, { versionId: "1", caso: "mal-cargado", inicio });
+
+  it("REQ-RED-033: para atrás la primera versión empieza antes; para adelante, la que rige ese día empieza ahí", () => {
+    const atras = conInicio(conHistoria, "2025-12-01");
+    expect(atras.reemplazadas).toEqual(["1"]);
+    expect(nuevas(atras)).toEqual([[clase("II", "II"), "2025-12-01", "2026-03-01", true]]);
+    for (const inicio of ["2026-03-01", "2026-04-01"]) {
+      const adelante = conInicio(conHistoria, inicio);
+      expect(adelante.reemplazadas).toEqual(["1", "2"]);
+      expect(nuevas(adelante)).toEqual([[clase("II", "III"), inicio, null, true]]);
+      expect(adelante.exigeActo).toContain("AC");
+    }
+    expect(errorDe(() => conInicio(conHistoria, "2026-01-01")).estado).toBe(409);
+    expect(
+      conInicio([version("1", { recibida: "II", actual: null, exigida: null }, "2026-01-01")], "2026-02-01"),
+    ).toMatchObject({ exigeActo: null });
+  });
+});
+
+describe("actoPorLoQueRegia", () => {
+  const km = { ramal: "uc", kmDesde: 0, kmHasta: 10 };
+  it("REQ-RED-009: otra exigida en km que ya la tenían pide el acto; la misma, sin exigida o en otros km, no", () => {
+    const antes = { ...km, via: "unica", capa: "clase", valor: clase(null, "II", "IV"), desde: "2026-01-01" } as const;
+    const acto = (exigida: string | null, mas: object = {}) =>
+      actoPorLoQueRegia([antes], { ...antes, valor: { exigida }, vigenteDesde: "2026-01-01", ...mas });
+    expect(acto("III")).toContain("AC");
+    expect(acto("III", { via: "ascendente", kmDesde: 20, kmHasta: 9 })).toContain("AC");
+    for (const no of [
+      acto("IV"),
+      acto(null),
+      acto("III", { kmDesde: 10, kmHasta: 20 }),
+      acto("III", { ramal: "u2" }),
+    ]) {
+      expect(no).toBeNull();
+    }
+  });
+
+  it("REQ-RED-010: una velocidad mayor que la que regía desde antes pide el acto; igual, menor o desde el mismo día, no", () => {
+    const antes = {
+      ...km,
+      via: "ascendente",
+      capa: "velocidad",
+      valor: { kmPorHora: 30 },
+      desde: "2026-01-01",
+    } as const;
+    const acto = (kmPorHora: number, vigenteDesde = "2026-05-01", via: Via = "unica") =>
+      actoPorLoQueRegia([antes], { ...antes, via, valor: { kmPorHora }, vigenteDesde });
+    expect(acto(31)).toContain("5.2");
+    for (const no of [acto(30), acto(20), acto(31, "2026-01-01"), acto(31, "2026-05-01", "descendente")]) {
+      expect(no).toBeNull();
+    }
   });
 });
 
