@@ -6,14 +6,15 @@
 //   mismo, aunque los sucesos hayan cambiado; una corrección sale con otro corte. Nada emitido se modifica ni se borra.
 // - Enviar: el sistema no manda nada. Una persona anota que lo mandó, con la hora, el canal, a quién y la constancia.
 // - Validar: un envío cargado tarde con una hora declarada en plazo la aprueba o rechaza otra persona, como el hecho
-//   relevante (`plan/decisiones.md`, 2026-12-18; T1-358).
-// - Anular: un envío cargado por error, o que rebotó, deja de contar con un motivo y queda en el historial (T1-452).
+//   relevante (`plan/decisiones.md`, 2026-12-18; T1-358). Anulado el que se rechazó, uno nuevo se valida una vez más (T1-474).
+// - Anular: un envío cargado por error, o que rebotó, deja de contar con una causa de una lista y un motivo escrito, y queda
+//   en el historial (T1-452, T1-474).
 //
 // Autorización (contrato 7.2.10.2): el documento lleva todos los sucesos de la línea, sea cual sea la empresa que los cargó
 // (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
 // reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío,
-// validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, sin a quién se
-// mandó, la constancia, por qué se anuló ni quién lo hizo (Ley 25.326, art. 4).
+// validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, con la
+// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";

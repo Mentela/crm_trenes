@@ -68,7 +68,7 @@ Con [T1-452](T1-452-sucesos-anular-un-envio-a-la-cnrt-mal-registrado.md) se pued
 - **Un segundo rechazo sale más caro.** Con el envío rechazado anulado, el período cumple a la hora en que se registró el nuevo, que es más tarde que la del rechazado. Si el nuevo también se rechaza, son más días de demora (en el registro semestral, 100 UP por día; anexo IV 5.5). La API no lo avisa antes de anular.
 - **La causa no se corrige.** Como la anulación, queda como se cargó.
 - **Pantalla.** Es de T1-451. Sin pantallas tocadas, no se corrió Playwright.
-- **Revisión.** La sesión no tenía herramienta de subagentes: la revisión de código y de seguridad la hizo el mismo agente, así que no es independiente.
+- **Revisión.** La primera la hizo el mismo agente. Después la miraron revisores en contexto limpio: solo encontraron un comentario desactualizado, que se corrigió.
 - `pnpm verificar` entero, con cobertura, queda para el CI.
 
 ### Verificación
