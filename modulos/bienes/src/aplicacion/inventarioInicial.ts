@@ -27,9 +27,11 @@ import { type EstadoDeBien, fechaArgentina, fechaValida } from "../dominio/biene
 import { huellaDeContenido } from "../dominio/huella.ts";
 import {
   compararConElInicio,
+  type DatosDelActa,
   dentroDeLaLineaDeBase,
   type EntradaDelActa,
   type EstadoInicial,
+  exigirLaDeLaRed,
   finDeLaLineaDeBase,
   validarActa,
 } from "../dominio/lineaDeBase.ts";
@@ -239,12 +241,28 @@ async function conSuVersionAlCierre(
 }
 
 /**
+ * Exige que el acta sea la que confirmó la red de la línea, si ya confirmó una (contrato 5.4.2): si no, 409. La lectura
+ * toma el candado de la confirmación de la red hasta el fin de la transacción: si hay una en curso, espera y lee su
+ * resultado. Por eso se llama con los candados de bienes ya tomados y antes de auditar: auditar primero podría trabarse
+ * con la confirmación, que tiene el candado de la red cuando pide la cabeza de la auditoría.
+ */
+export async function exigirActaDeLaRed(
+  trx: Trx,
+  deps: Pick<DependenciasDeBienes, "actaDeLaRed">,
+  linea: string,
+  acta: DatosDelActa,
+): Promise<void> {
+  if (!deps.actaDeLaRed) return;
+  exigirLaDeLaRed(linea, acta, await deps.actaDeLaRed(trx, { linea }));
+}
+
+/**
  * Congela el inventario inicial de la línea de la empresa del usuario con la fecha y la referencia del Acta de TdP
  * (REQ-BIE-006). Sin las partes: la respuesta da la huella para imprimirla en el acta antes de firmarla (ADR 0017, A).
  * Exige escribir en la línea entera (404 fuera del alcance), el informe conjunto de la línea cerrado (422) y la fecha y
- * la referencia del acta (422 `acta-invalida`). Uno solo por empresa y línea (409). Todo en una transacción: la
- * auditoría encadena la huella (el inventario guarda la secuencia y la huella de ese registro), el inventario y el
- * evento.
+ * la referencia del acta (422 `acta-invalida`). Uno solo por empresa y línea (409), y con la misma acta que la red de la
+ * línea, si ya la confirmó (409 `acta-distinta-de-la-de-la-red`). Todo en una transacción: la auditoría encadena la
+ * huella (el inventario guarda la secuencia y la huella de ese registro), el inventario y el evento.
  */
 export async function congelarInventarioInicial(
   deps: DependenciasDeBienes,
@@ -268,6 +286,7 @@ export async function congelarInventarioInicial(
     if (existente) {
       throw conflicto(`El inventario inicial de la línea ${linea} ya está congelado: es uno solo (contrato 5.4.2)`);
     }
+    await exigirActaDeLaRed(trx, deps, linea, acta);
     // T1-168: lo relevado es lo del informe cerrado (su contenido guardado, que no cambia) con el maestro de ese momento.
     const informe = await trx
       .selectFrom("bienes.informes_conjuntos")
