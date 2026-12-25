@@ -82,6 +82,7 @@ describe("montaje del módulo", () => {
       `GET /sucesos/documentos-a-la-cnrt/:id/verificacion ${permiso("leer", aLaCnrt)}`,
       `POST /sucesos/documentos-a-la-cnrt/:id/envios ${permiso("escribir", aLaCnrt)}`,
       `POST /sucesos/envios-a-la-cnrt/:id/validacion ${permiso("escribir", aLaCnrt)}`,
+      `POST /sucesos/envios-a-la-cnrt/:id/anulacion ${permiso("escribir", aLaCnrt)}`,
       `GET /sucesos/envios-a-la-cnrt/:id/archivo ${permiso("leer", aLaCnrt)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,

@@ -40,8 +40,14 @@ export const erroresDeEnvio = {
 export const erroresDeValidacion = {
   ...comunes,
   403: problema("Sin el cargo de Jefe de UP de la línea, o es quien registró el envío"),
-  409: problema("El envío ya se validó o no está a validar"),
+  409: problema("El envío ya se validó, está anulado o no está a validar"),
   422: problema("Fundamento muy corto o con datos personales reservados"),
+} as const;
+export const erroresDeAnulacion = {
+  ...comunes,
+  403: problema("Ningún rol permite escribir, o el usuario no es del concesionario de la empresa"),
+  409: problema("El envío ya está anulado, o tiene una decisión que no es la de `validacionId`"),
+  422: problema("Sin motivo, o el motivo es muy corto"),
 } as const;
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
@@ -134,6 +140,20 @@ export const nuevaValidacion = {
   },
 } as const;
 
+/** El motivo no va en `required`: si falta, responde el 422 del dominio. */
+export const nuevaAnulacion = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    motivo: { type: "string", maxLength: 2000, description: "Obligatorio, de al menos 20 caracteres: por qué no vale" },
+    validacionId: {
+      type: ["string", "null"],
+      pattern: "^vec_[0-9a-f-]{36}$",
+      description: "Si el envío ya tiene una decisión, el id de su `validacion`: se anula igual, sabiéndolo",
+    },
+  },
+} as const;
+
 const remision = {
   type: "object",
   properties: {
@@ -166,6 +186,11 @@ const propiedadesDelEnvio = {
       decididaEn: instante,
       fundamento: { type: ["string", "null"], description: "Null para quien no lo puede ver" },
     },
+  },
+  anulacion: {
+    type: ["object", "null"],
+    description: "Si se anuló: el envío queda en el historial y no cuenta para la remisión",
+    properties: { id: texto, anuladoEn: instante, anuladoPor: soloDelConcesionario, motivo: soloDelConcesionario },
   },
 } as const;
 

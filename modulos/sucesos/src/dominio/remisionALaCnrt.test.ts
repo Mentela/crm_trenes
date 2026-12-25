@@ -6,8 +6,10 @@ import {
   cumplimientoDeLaRemision,
   datosDelRegistroEmitido,
   type EnvioRegistrado,
+  esEnvioAValidar,
   type FilaParaEmitir,
   validarEnvioDelDocumento,
+  validarMotivoDeLaAnulacion,
 } from "./remisionALaCnrt.ts";
 
 const VENCE = new Date("2027-09-09T23:59:59.999-03:00");
@@ -17,6 +19,7 @@ const envio = (enviadoEn: string, registradoEn: string, cambios: Partial<EnvioRe
   registradoEn: new Date(registradoEn),
   conArchivo: true,
   decision: null,
+  anulado: false,
   ...cambios,
 });
 const estado = (...envios: EnvioRegistrado[]) => {
@@ -68,6 +71,47 @@ describe("cumplimiento de la remisión", () => {
       iso("2027-09-09T18:00:00-03:00"),
       null,
     ]);
+  });
+});
+
+describe("remisión con envíos anulados (T1-452)", () => {
+  const anulado = (cambios: Partial<EnvioRegistrado> = {}) => envio(EN_PLAZO, EN_PLAZO, { anulado: true, ...cambios });
+
+  it("REQ-SUC-018: con todos los envíos anulados vuelve a pendiente, y a vencida pasado el plazo", () => {
+    expect(cumplimientoDeLaRemision([anulado()], VENCE, VENCE)).toEqual({
+      estado: "pendiente",
+      cumplidaEn: null,
+      aValidarEn: null,
+    });
+    expect(estado(anulado())).toEqual(["vencida", null, null]);
+    expect(estado(anulado({ registradoEn: new Date(TARDE), decision: "aprobada" }))).toEqual(["vencida", null, null]);
+  });
+
+  it("REQ-SUC-014: cumple con el envío que sigue valiendo, a su hora y no a la del anulado", () => {
+    expect(estado(anulado(), envio(TARDE, TARDE))).toEqual(["cumplida_tarde", iso(TARDE), null]);
+  });
+
+  it("REQ-SUC-014: un envío a validar que se anula deja de estarlo", () => {
+    const tardio = envio(EN_PLAZO, TARDE, { anulado: true });
+    expect(esEnvioAValidar(tardio, VENCE)).toBe(false);
+    expect(estado(tardio)).toEqual(["vencida", null, null]);
+  });
+
+  it("REQ-SUC-014: anular un envío rechazado no borra el rechazo: otro cargado tarde sigue sin quedar a validar", () => {
+    const rechazado = envio(EN_PLAZO, TARDE, { decision: "rechazada", anulado: true });
+    const otro = envio(EN_PLAZO, "2027-09-11T09:00:00-03:00");
+    expect(estado(rechazado, otro)).toEqual(["cumplida_tarde", iso("2027-09-11T09:00:00-03:00"), null]);
+  });
+
+  it("REQ-SUC-014: el motivo es obligatorio y se explica", () => {
+    expect(validarMotivoDeLaAnulacion("  El correo rebotó: casilla inexistente  ")).toBe(
+      "El correo rebotó: casilla inexistente",
+    );
+    for (const malo of [undefined, "", "   ", "rebotó"]) {
+      expect(() => validarMotivoDeLaAnulacion(malo)).toThrow(
+        expect.objectContaining({ estado: 422, codigo: "anulacion-sin-motivo" }),
+      );
+    }
   });
 });
 

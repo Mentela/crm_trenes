@@ -707,7 +707,23 @@ export type TablasDeSucesos = {
     decidida_por: string;
     decidida_en: Instante;
   };
-  /** El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015). Inalterable. */
+  /** Que un envío no valía (0032, T1-452; REQ-SUC-014 y REQ-SUC-018). Una por envío, que queda; inalterable. */
+  "sucesos.anulaciones_de_envio_a_la_cnrt": Conservacion & {
+    id: string;
+    envio_id: string;
+    /** La decisión que tenía el envío al anularlo, si la había. */
+    validacion_id: Opcional<string>;
+    empresa_id: string;
+    linea: string;
+    /** Texto libre: `reservado` en las exportaciones (Ley 25.326). */
+    motivo: string;
+    anulado_por: string;
+    anulado_en: Instante;
+  };
+  /**
+   * El aviso de un parte sin enviar o de un registro por vencer o vencido, uno por estado (0015) y por anulación que dejó al
+   * período sin envío (0032). Inalterable.
+   */
   "sucesos.alertas_de_remision": Conservacion & {
     id: string;
     empresa_id: string;
@@ -715,6 +731,7 @@ export type TablasDeSucesos = {
     tipo: DocumentoRemitido;
     periodo: string;
     estado: EstadoDeRemision;
+    anulacion_id: Opcional<string>;
     vence: Instante;
     avisado_en: Instante;
   };

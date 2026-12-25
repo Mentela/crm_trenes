@@ -89,6 +89,7 @@ export const EVENTOS_DE_SUCESOS = {
   documentoParaLaCnrtEmitido: { tipo: "sucesos.documento-para-la-cnrt-emitido", version: 1 },
   documentoEnviadoALaCnrt: { tipo: "sucesos.documento-enviado-a-la-cnrt", version: 1 },
   envioALaCnrtValidado: { tipo: "sucesos.envio-a-la-cnrt-validado", version: 1 },
+  envioALaCnrtAnulado: { tipo: "sucesos.envio-a-la-cnrt-anulado", version: 1 },
 } as const;
 
 /**
@@ -630,7 +631,7 @@ export type EventoDemandaAvisada = Evento<"sucesos.demanda-avisada", DatosDemand
 /**
  * `sucesos.alerta-de-remision` (REQ-SUC-018 y REQ-SUC-014): el parte de un día venció sin enviarse, o el registro de un
  * semestre está por vencer o vencido sin remitir a la CNRT. Una sola vez por empresa, línea, documento, período y
- * estado.
+ * estado, y otra vez si se anula el envío del período (T1-452).
  */
 export type DatosAlertaDeRemision = {
   empresaId: string;
@@ -642,6 +643,8 @@ export type DatosAlertaDeRemision = {
   /** ISO 8601: último instante para remitirlo. */
   vence: string;
   avisadaEn: string;
+  /** Solo si el período se quedó sin envío porque se anuló: la última anulación. */
+  anulacionId?: string;
 };
 
 export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosAlertaDeRemision>;
@@ -817,3 +820,16 @@ export type DatosEnvioALaCnrtValidado = DocumentoDeLaCnrt & {
 };
 
 export type EventoEnvioALaCnrtValidado = Evento<"sucesos.envio-a-la-cnrt-validado", DatosEnvioALaCnrtValidado>;
+
+/**
+ * `sucesos.envio-a-la-cnrt-anulado` (T1-452): un envío registrado no valía (cargado por error, o rebotó) y ya no cumple la
+ * remisión de su período. El envío queda. Sin el motivo ni quién lo anuló (reservados).
+ */
+export type DatosEnvioALaCnrtAnulado = DocumentoDeLaCnrt & {
+  envioId: string;
+  anulacionId: string;
+  anuladoEn: string;
+  remision: RemisionALaCnrt;
+};
+
+export type EventoEnvioALaCnrtAnulado = Evento<"sucesos.envio-a-la-cnrt-anulado", DatosEnvioALaCnrtAnulado>;

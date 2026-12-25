@@ -4,6 +4,7 @@
 import { usuarioDe } from "@crm/identidad";
 import type { FastifyInstance } from "fastify";
 import {
+  anularEnvioALaCnrt,
   archivoDelEnvioALaCnrt,
   type DependenciasDeSucesos,
   emitirDocumentoALaCnrt,
@@ -22,12 +23,14 @@ import {
   documentoConEnvios,
   documentoEmitido,
   envioRegistrado,
+  erroresDeAnulacion,
   erroresDeEmision,
   erroresDeEnvio,
   erroresDeLectura,
   erroresDelArchivo,
   erroresDeValidacion,
   filtroDeDocumentos,
+  nuevaAnulacion,
   nuevaValidacion,
   nuevoEnvio,
   paginaDeDocumentos,
@@ -186,6 +189,29 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
     },
     async (request, reply) => {
       const envio = await validarEnvioALaCnrt(dependencias, usuarioDe(request), request.params.id, request.body);
+      return reply.status(201).send(envio);
+    },
+  );
+
+  app.post<ConId & { Body: { motivo?: string; validacionId?: string | null } }>(
+    `${ENVIOS}/:id/anulacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Anula un envío cargado por error o que rebotó, con su motivo (contrato 24)",
+        description:
+          "El envío no se borra: queda con quién lo anuló, cuándo y por qué, y deja de contar. Sin otro envío que valga, la " +
+          "remisión vuelve a `pendiente` o `vencida` y la alerta se enciende de nuevo. Lo anula el concesionario que puede " +
+          "emitir, también quien lo registró. Una sola vez y sin vuelta atrás: si estaba bien, se registra otro. Si ya " +
+          "tiene una decisión, hay que mandar su id en `validacionId`. Anular uno rechazado no borra el rechazo.",
+        tags: TAGS,
+        params: parametroDeEnvio,
+        body: nuevaAnulacion,
+        response: { 201: envioRegistrado, ...erroresDeAnulacion },
+      },
+    },
+    async (request, reply) => {
+      const envio = await anularEnvioALaCnrt(dependencias, usuarioDe(request), request.params.id, request.body);
       return reply.status(201).send(envio);
     },
   );
