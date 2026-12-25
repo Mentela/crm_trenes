@@ -38,6 +38,7 @@ import {
   validarFirmaDeLaPlanilla,
 } from "../dominio/danos.ts";
 import { validarQuienFirma } from "../dominio/expediente.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -444,7 +445,7 @@ export async function registrarDano(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelDano(id),
-      despues: dano,
+      despues: auditado("dano", dano),
     });
     return dano;
   });
@@ -506,13 +507,12 @@ export async function registrarBienAfectado(
       actor: actorDe(usuario),
       accion: "agregar-bien",
       recurso: recursoDelDano(danoId),
-      despues: {
+      despues: auditado("bienAfectado", {
         bienId: id,
         ...bien,
         km: ubicacion.km,
-        descripcion: bien.descripcion.trim(),
         fueraDeLaConcesion: ubicacion.fuera_de_la_concesion,
-      },
+      }),
     });
     return leerDanoDe(trx, danoId);
   });

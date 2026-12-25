@@ -72,7 +72,7 @@ export const EVENTOS_DE_SUCESOS = {
   contactoDeEmergenciaActualizado: { tipo: "sucesos.contacto-de-emergencia-actualizado", version: 1 },
   recursoDeAuxilioRegistrado: { tipo: "sucesos.recurso-de-auxilio-registrado", version: 1 },
   recursoDeAuxilioActualizado: { tipo: "sucesos.recurso-de-auxilio-actualizado", version: 1 },
-  informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 1 },
+  informeDeInvestigacionFirmado: { tipo: "sucesos.informe-de-investigacion-firmado", version: 2 },
   medidaRegistrada: { tipo: "sucesos.medida-registrada", version: 1 },
   medidaActualizada: { tipo: "sucesos.medida-actualizada", version: 1 },
   alertaDeMedida: { tipo: "sucesos.alerta-de-medida", version: 1 },
@@ -82,7 +82,7 @@ export const EVENTOS_DE_SUCESOS = {
   demandaRegistrada: { tipo: "sucesos.demanda-registrada", version: 1 },
   demandaAvisada: { tipo: "sucesos.demanda-avisada", version: 1 },
   alertaDeRemision: { tipo: "sucesos.alerta-de-remision", version: 1 },
-  comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 1 },
+  comunicacionEnviada: { tipo: "sucesos.comunicacion-enviada", version: 2 },
   constanciaDeComunicacionAsociada: { tipo: "sucesos.constancia-de-comunicacion-asociada", version: 1 },
   comunicacionValidada: { tipo: "sucesos.comunicacion-validada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
@@ -147,7 +147,7 @@ export type DatosSucesoNormalizado = Recurso & {
   interrupcion: { inicio: string; fin: string } | null;
   /**
    * Número del boletín de precaución de velocidad emitido por los daños en la vía (anexo IV 5.2), o null si no hizo
-   * falta. La constancia fundada de que no hacía falta no viaja (texto libre): queda en la auditoría.
+   * falta. La constancia fundada de que no hacía falta no viaja (texto libre): queda en la normalización.
    */
   boletinDePrecaucion: string | null;
 };
@@ -491,12 +491,12 @@ export type EventoAlertaDeReloj = Evento<"sucesos.alerta-de-reloj", DatosAlertaD
 
 /**
  * `sucesos.informe-de-investigacion-firmado` (REQ-SUC-009): la investigación interna concluyó en su informe. Sin los
- * textos (causas, conclusiones), que pueden nombrar personas: solo cantidades y la huella de lo firmado.
+ * textos (causas, conclusiones), que pueden nombrar personas, ni su huella: solo cantidades. La versión 2 dejó de llevar
+ * `huella` (T1-471; Ley 25.326): está en el informe, por `informeId`.
  */
 export type DatosInformeDeInvestigacionFirmado = Recurso & {
   informeId: string;
   firmadoEn: string;
-  huella: string;
   causas: number;
   /** Ids de las medidas de su cronograma; vacío si se firmó con el fundamento de que no hacen falta. */
   medidas: string[];
@@ -649,7 +649,8 @@ export type EventoAlertaDeRemision = Evento<"sucesos.alerta-de-remision", DatosA
 /**
  * `sucesos.comunicacion-enviada` (T1-73; REQ-SUC-006, REQ-SUC-026 y REQ-SUC-028): la comunicación con constancia salió
  * a todos sus destinos (hecho relevante al Concedente y a la CNRT; arrollamiento al registro de la CNRT y a la ART;
- * informe a la CNRT con copia al operador de pasajeros). Sin los destinatarios ni el texto: solo su huella.
+ * informe a la CNRT con copia al operador de pasajeros). Sin los destinatarios, el texto ni su huella. La versión 2 dejó
+ * de llevar `huella` (T1-471; Ley 25.326): la constancia está en cada comunicación, por `comunicacionId`.
  */
 export type DatosComunicacionEnviada = Recurso & {
   tipo: TipoDeComunicacionConConstancia;
@@ -657,8 +658,6 @@ export type DatosComunicacionEnviada = Recurso & {
   canal: CanalDeComunicacion;
   /** ISO 8601. */
   enviadaEn: string;
-  /** SHA-256 del texto enviado: la constancia. */
-  huella: string;
   /** Vencimiento del reloj que cumple (hecho relevante) y si salió a tiempo; null sin reloj. */
   vence: string | null;
   /**

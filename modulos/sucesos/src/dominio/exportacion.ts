@@ -92,19 +92,39 @@ export function partesDelCampo(campo: string): { columna: string; pasos: string[
   return { columna: partes[1], pasos: partes[2]?.match(/\[\]|[a-z0-9_]+/gi) ?? [] };
 }
 
-/** `valor` con lo que hay en la ruta reservado. Si no tiene la forma de la ruta, se reserva entero: nunca pasa. */
-function reservarEnRuta(valor: unknown, pasos: readonly string[]): unknown {
+/**
+ * `valor` con lo que hay en la ruta cambiado por `transformar`. Los nulos quedan nulos. Si no tiene la forma de la ruta, se
+ * reserva entero: nunca pasa.
+ */
+export function transformarEnRuta(
+  valor: unknown,
+  pasos: readonly string[],
+  transformar: (hoja: unknown) => unknown,
+): unknown {
   if (valor === null) return null;
   const [paso, ...resto] = pasos;
-  if (paso === undefined) return MARCA_DE_RESERVADO;
+  if (paso === undefined) return transformar(valor);
   if (paso === "[]") {
-    return Array.isArray(valor) ? valor.map((elemento) => reservarEnRuta(elemento, resto)) : MARCA_DE_RESERVADO;
+    return Array.isArray(valor)
+      ? valor.map((elemento) => transformarEnRuta(elemento, resto, transformar))
+      : MARCA_DE_RESERVADO;
   }
   if (typeof valor !== "object" || Array.isArray(valor)) return MARCA_DE_RESERVADO;
   return Object.fromEntries(
-    Object.entries(valor).map(([clave, v]) => [clave, clave === paso ? reservarEnRuta(v, resto) : v]),
+    Object.entries(valor).map(([clave, v]) => [clave, clave === paso ? transformarEnRuta(v, resto, transformar) : v]),
   );
 }
+
+/** Los valores no nulos que hay en la ruta. */
+export function hojasEnRuta(valor: unknown, pasos: readonly string[]): unknown[] {
+  const hojas: unknown[] = [];
+  if (valor !== undefined) transformarEnRuta(valor, pasos, (hoja) => hojas.push(hoja));
+  return hojas;
+}
+
+/** `valor` con lo que hay en la ruta reservado. */
+const reservarEnRuta = (valor: unknown, pasos: readonly string[]) =>
+  transformarEnRuta(valor, pasos, () => MARCA_DE_RESERVADO);
 
 /** El texto exportado de cada columna con algo reservado: la marca o, en un jsonb, el mismo objeto con sus rutas. */
 function redactoresDe(campos: readonly string[]): ReadonlyMap<string, (texto: string) => string> {

@@ -172,9 +172,10 @@ describe("informe de investigación y cierre del suceso", () => {
       ],
       version: 2,
     });
-    expect(await entorno.eventos("sucesos.informe-de-investigacion-firmado", "sucesoId", id)).toEqual([
-      expect.objectContaining({ informeId: informe.id, causas: 1, medidas: [medida.id], huella: firmado.huella }),
-    ]);
+    const firmas = await entorno.eventos("sucesos.informe-de-investigacion-firmado", "sucesoId", id);
+    expect(firmas).toEqual([expect.objectContaining({ informeId: informe.id, causas: 1, medidas: [medida.id] })]);
+    // La huella está en el informe (arriba), no en el evento (T1-471).
+    expect(JSON.stringify(firmas)).not.toContain(firmado.huella);
 
     const cerrado = await ok(pedir(usuario, "POST", `/sucesos/${id}/cierre`, { version }));
     expect(cerrado).toEqual({

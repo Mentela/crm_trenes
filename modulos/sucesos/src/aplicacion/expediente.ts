@@ -9,8 +9,8 @@
 //
 // Documentos reservados (Ley 25.326; `DOCUMENTOS_RESERVADOS` de `dominio/expediente.ts`): el informe /03 y la denuncia
 // se ven como existentes, con sus firmas, y cuentan para la completitud, pero su contenido, su motivo de corrección y su
-// huella no salen por ninguna ruta, evento ni auditoría: la auditoría y los eventos guardan solo ids. Su lectura
-// auditada es T1-87.
+// huella no salen por ninguna ruta. La auditoría y los eventos no llevan el contenido, el motivo ni la huella de ningún
+// documento, reservado o no (`documentoAuditado`, T1-471). La lectura auditada de los reservados es T1-87.
 import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -819,18 +819,27 @@ export async function listarExpedientes(
 // --- Documentos, versiones y firmas -------------------------------------------------------------------------------
 
 /**
- * Lo que audita y publica un documento: ids, tipo y número de versión. El contenido y la huella solo si no es
- * reservado; el motivo de una corrección, tampoco si lo es (puede nombrar a un testigo).
+ * Lo que audita un documento, reservado o no: ids, tipo, número de versión y las claves de su contenido (T1-471). Nunca los
+ * valores, el motivo de la corrección ni la huella: los formularios /02 y /05 llevan los nombres y los legajos del
+ * personal (PETG, 06-221 y 06-224; Ley 25.326, arts. 4 y 10), la huella de un contenido corto se recupera probando
+ * candidatos, y lo auditado no se puede quitar. Todo eso está en `sucesos.versiones_de_documento`, por `versionId`.
  */
-const documentoAuditado = (d: DocumentoDelSuceso) => ({
-  id: d.id,
-  sucesoId: d.sucesoId,
-  tipo: d.tipo,
-  reservado: d.reservado,
-  versionId: d.versionId,
-  version: d.version,
-  ...(d.reservado ? {} : { contenido: d.contenido, huella: d.huella, motivo: d.motivo }),
-});
+async function documentoAuditado(trx: Trx, d: DocumentoDelSuceso) {
+  const { contenido } = await trx
+    .selectFrom("sucesos.versiones_de_documento")
+    .select("contenido")
+    .where("id", "=", d.versionId)
+    .executeTakeFirstOrThrow();
+  return {
+    id: d.id,
+    sucesoId: d.sucesoId,
+    tipo: d.tipo,
+    reservado: d.reservado,
+    versionId: d.versionId,
+    version: d.version,
+    claves: Object.keys(contenido as Record<string, unknown>).sort(),
+  };
+}
 
 const datosDelDocumento = (s: SucesoDelExpediente, d: DocumentoDelSuceso) => ({
   ...recursoDe(s),
@@ -898,7 +907,7 @@ export async function registrarDocumento(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelDocumento(id),
-      despues: documentoAuditado(documento),
+      despues: await documentoAuditado(trx, documento),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.documentoRegistrado, datos: datosDelDocumento(suceso, documento) });
     return documento;
@@ -957,8 +966,8 @@ export async function corregirDocumento(
       actor: actorDe(usuario),
       accion: "corregir",
       recurso: recursoDelDocumento(documentoId),
-      antes: documentoAuditado(anterior),
-      despues: documentoAuditado(corregido),
+      antes: await documentoAuditado(trx, anterior),
+      despues: await documentoAuditado(trx, corregido),
     });
     await publicar(trx, { ...EVENTOS_DE_SUCESOS.documentoCorregido, datos: datosDelDocumento(suceso, corregido) });
     return corregido;
@@ -1080,14 +1089,15 @@ export async function firmarDocumento(
       .where("id", "=", id)
       .executeTakeFirstOrThrow();
     const firma = firmaRegistradaDe(fila, documento, vigente.version);
+    // La huella de lo firmado es la del contenido: está en la firma y en la versión, no en la auditoría (T1-471).
+    const { huella: _huella, ...firmaAuditada } = firma;
     await auditar<TablasDeSucesos>(trx, {
       actor: actorDe(usuario),
       accion: "firmar",
       recurso: recursoDeLaFirma(id),
-      // De un documento reservado, solo ids: ni siquiera la huella de lo firmado.
       // El cargo y quién lo ocupaba al firmar (ADR 0013).
       despues: {
-        ...firma,
+        ...firmaAuditada,
         cargo: CARGO_DEL_FIRMANTE[entrada.firmante],
         reservado: documento.reservado,
         tipo: documento.tipo,

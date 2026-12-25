@@ -17,6 +17,7 @@ import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
 import { validarCierre, validarFirmaDelInforme } from "../dominio/investigacion.ts";
+import { auditado, cambioAuditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -265,7 +266,7 @@ export async function registrarInforme(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelInforme(id),
-      despues: informe,
+      despues: auditado("informeDeInvestigacion", informe),
     });
     return informe;
   });
@@ -301,8 +302,7 @@ export async function editarInforme(
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoDelInforme(informeId),
-      antes: anterior,
-      despues: informe,
+      ...cambioAuditado("informeDeInvestigacion", anterior, informe),
     });
     return informe;
   });
@@ -353,7 +353,8 @@ export async function firmarInforme(
       accion: "firmar",
       recurso: recursoDelInforme(informeId),
       antes: { version: anterior.version, firmadoEn: null },
-      despues: { version: informe.version, firmadoEn: informe.firmadoEn, huella: informe.huella },
+      // Sin la huella: se arma con los textos del informe y está en su tabla, que no cambia después de la firma (T1-471).
+      despues: { version: informe.version, firmadoEn: informe.firmadoEn },
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.informeDeInvestigacionFirmado,
@@ -361,7 +362,6 @@ export async function firmarInforme(
         ...recursoDe(suceso),
         informeId,
         firmadoEn: informe.firmadoEn as string,
-        huella: informe.huella as string,
         causas: informe.causas.length,
         medidas: informe.cronograma.map((m) => m.id),
       },
