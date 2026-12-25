@@ -10,7 +10,7 @@ Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la tr
 | `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`decisiones.ts`, `avisos.ts`) |
 | `src/http/` | `crearPluginDeTrafico(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-84), con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
-| `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (T1-85) |
+| `src/worker.ts` | `suscriptores` y `crearTareasDeTrafico`: `apps/worker` registra los suscriptores y las tareas que arma la función (T1-85, T1-389) |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 | `src/matriz.ts` | `pnpm --filter @crm/trafico matriz`: imprime la matriz en Markdown, generada desde `plan/requisitos` |
 
@@ -22,7 +22,7 @@ Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la tr
 - `almacen`: el almacén de `@crm/archivos` (S3 con bloqueo de objetos) donde quedan las constancias.
 - `reloj` (opcional): de dónde sale «hoy»; por defecto, el del sistema.
 
-En el worker, `crearTareasDeTrafico({ firmaDelContrato, tomaDePosesion, empresa, lineas, reloj?, calendario? })` (`@crm/trafico/worker`) arma las tareas con los datos de la concesión: las dos fechas son civiles (`AAAA-MM-DD`), la TdP posterior a la firma, y las líneas, del catálogo; con datos que no sirven, falla al armarlas. La lista `tareas`, sin esos datos, queda hasta que `apps/worker` use la función (T1-389): vigila solo las líneas con la transición cargada, con las fechas de ese registro.
+En el worker, `crearTareasDeTrafico({ firmaDelContrato, tomaDePosesion, empresa, lineas, reloj?, calendario? })` (`@crm/trafico/worker`) arma las tareas con los datos de la concesión: las dos fechas son civiles (`AAAA-MM-DD`), la TdP posterior a la firma, y las líneas, del catálogo; con datos que no sirven, falla al armarlas. `apps/worker` registra lo que arma esta función, con los datos de su configuración (T1-389).
 
 La transición también se carga por línea con la decisión. Esas fechas son las que muestran las rutas de la decisión (`hitos`); los avisos usan las de la concesión.
 
