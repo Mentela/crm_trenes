@@ -76,7 +76,7 @@ const tareaDeAvisos = ({ reloj = relojDelSistema, ...opciones }: Omit<OpcionesDe
 
 /**
  * Las tareas del módulo con los datos de la concesión: cada una de sus líneas avisa aunque no tenga la decisión cargada,
- * y las fechas son las de la concesión. Con datos que no sirven, falla al armarlas. Reemplaza a `tareas` (T1-389).
+ * y las fechas son las de la concesión. Con datos que no sirven, falla al armarlas. Las registra `apps/worker` (T1-389).
  */
 export function crearTareasDeTrafico({ reloj, calendario, ...datos }: ConfiguracionDeTareas): TareaDeTrafico[] {
   const { firmaDelContrato, tomaDePosesion, empresa, lineas } = datos;
@@ -92,9 +92,3 @@ export function crearTareasDeTrafico({ reloj, calendario, ...datos }: Configurac
     }),
   ];
 }
-
-/**
- * Las tareas sin los datos de la concesión, hasta que `apps/worker` use `crearTareasDeTrafico` (T1-389): vigilan solo las
- * líneas con la transición cargada, con las fechas de ese registro. Una línea sin registro no avisa con esta lista.
- */
-export const tareas: readonly TareaDeTrafico[] = [tareaDeAvisos({})];
