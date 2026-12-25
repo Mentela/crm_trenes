@@ -7,11 +7,19 @@
 -- La base no le cree al tipo del cambio: la excepción a `clase_exigida_sin_acto` vale solo para una versión igual a la
 -- que se parte (vía, valor y vigencia), dentro de sus km y en km que todavía no tuvieron su parte. Al confirmar, las
 -- partes tienen que cubrir todos los km de cada versión partida, con la exigida respaldada por el mismo cambio que antes,
--- y ser una del segmento que se parte y las demás de uno que nace ahí: si se las quedara otro segmento, sin exigida,
--- corregirlo después se la borraría a esos km. Que no se encimen ya lo cuida `segmentos_de_capa_sin_superponer`.
+-- y ser una del segmento que se parte y las demás de uno que nace en una partición de la misma transacción: si se las
+-- quedara otro segmento, sin exigida, corregirlo después se la borraría a esos km. Que no se encimen ya lo cuida
+-- `segmentos_de_capa_sin_superponer`.
 --
--- Por eso la excepción se cierra sola cuando las partes están completas, aunque se adelanten los controles con
--- `set constraints`: cualquier otra versión de esos km ya no es una parte, y pide el acto como siempre.
+-- Con las partes completas, otra versión de esos km ya no es una parte y pide el acto, también si se adelantan los
+-- controles con `set constraints`.
+--
+-- Es una segunda barrera: quien controla el acto es la aplicación. Con SQL directo quedan dos huecos conocidos:
+-- - una parte puede quedar en un segmento nacido en otra partición: se compara con cualquier versión de este segmento
+--   tocada en la transacción, no con la que se parte. Ese segmento queda con dos versiones el mismo día, y a una se le
+--   puede sacar después la exigida sin acto;
+-- - un reemplazo hecho dentro de un savepoint lleva el `xmin` de la subtransacción: no se encuentra la versión anterior y
+--   entra otra exigida sin acto. Ya era así en 0022.
 --
 -- No toca ninguna fila. Reemplaza dos funciones de 0022: `version_de_segmento` suma la excepción al principio y
 -- `reemplazo_cubierto` separa el caso de la partición; el resto de las dos es igual.
@@ -96,9 +104,10 @@ begin
     select sum(abs(s.km_hasta - s.km_desde)) as largo,
            bool_and(coalesce(s.respaldos ->> 'valor/exigida', s.cambio_id::text)
                     = coalesce(new.respaldos ->> 'valor/exigida', new.cambio_id::text)) as mismo_respaldo,
-           -- Una por segmento: con dos en el mismo, sacar una después no dejaría ningún día sin versión.
+           -- Una por segmento, entre las partes de esta versión: con dos en el mismo, sacar una después no dejaría ningún día
+           -- sin versión. No mira las de otra partición (ver arriba).
            count(*) = count(distinct s.segmento_id) and bool_and(s.segmento_id = new.segmento_id or exists (
-             -- El otro segmento nace en esta partición si su primera versión es una parte de una versión de este.
+             -- El otro segmento nace al partir si su primera versión es una parte de una versión de este, no solo de esta.
              select 1 from red_ferroviaria.segmentos_de_capa f
                join red_ferroviaria.segmentos_de_capa v
                  on v.segmento_id = new.segmento_id and v.id < f.id and v.xmin = pg_current_xact_id()::xid
