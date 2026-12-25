@@ -484,3 +484,150 @@ describe("rodeos de más de un paso", () => {
     await pideElActo(CORRIGE, { versionId: await versionEn("velocidad", 231), ...mal, kmHasta: 499 });
   });
 });
+
+describe("llevar una suba a más km o a otra vía", () => {
+  for (const [capa, dato] of [
+    ["velocidad", "kmPorHora"],
+    ["carga-por-eje", "toneladas"],
+  ] as const) {
+    /** 30 desde el principio y 45 desde mayo, con su acto, en km que ningún otro segmento tuvo. */
+    const conSuba = async (mas: object = {}) => {
+      const cargado = await e.escribir(SEGMENTOS, alta(capa, 510, 520, { [dato]: 30 }, mas));
+      const suba = { versionId: cargado.versionId, ...desde(MAYO), valor: { [dato]: 45 } };
+      const { versiones } = await e.escribir(CORRIGE, { ...suba, ...acto });
+      return versiones.map((v: SegmentoPublico) => v.versionId) as [string, string];
+    };
+    const ultima = (kmDesde = 510) => versionEn(capa, kmDesde);
+
+    it(`REQ-RED-010: ${capa}: extender como «mal cargado» un segmento que ya tenía una suba pide el acto`, async () => {
+      const [primera, segunda] = await conSuba();
+      for (const versionId of [primera, segunda]) {
+        const { errores } = await e.rechazar(422, CORRIGE, { versionId, ...mal, kmHasta: 560 });
+        expect(errores).toMatchObject([{ campo: "acto", mensaje: expect.stringContaining("trae una suba") }]);
+      }
+      expect(await valorEn(capa, 540)).toBeNull();
+      await pideElActo(CORRIGE, { versionId: segunda, ...mal, kmHasta: 560 });
+      expect(await valorEn(capa, 540)).toEqual({ [dato]: 45 });
+      expect(await valorEn(capa, 540, DESDE)).toEqual({ [dato]: 30 });
+    });
+
+    it(`REQ-RED-010: ${capa}: cambiarlo de vía ascendente a única, o a la otra vía y volver, también`, async () => {
+      await conSuba({ via: "ascendente" });
+      const via = async (a: string) => ({ versionId: await ultima(), ...mal, via: a });
+      for (const a of ["unica", "descendente"]) {
+        expect((await e.rechazar(422, CORRIGE, await via(a))).errores).toMatchObject([{ campo: "acto" }]);
+      }
+      await pideElActo(CORRIGE, await via("descendente"));
+      expect(await valorEn(capa, 515)).toBeNull();
+      await pideElActo(CORRIGE, await via("ascendente"));
+      await pideElActo(CORRIGE, await via("unica"));
+    });
+
+    it(`REQ-RED-010: ${capa}: achicarlo no lo pide, y volver a extenderlo sí`, async () => {
+      await conSuba();
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, kmHasta: 512 });
+      await pideElActo(CORRIGE, { versionId: await ultima(), ...mal, kmHasta: 520 });
+    });
+
+    it(`REQ-RED-010: ${capa}: achicarlo y extender el vecino sobre esos km pide el acto`, async () => {
+      await conSuba();
+      const vecino = await e.escribir(SEGMENTOS, alta(capa, 520, 530, { [dato]: 45 }));
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, kmHasta: 512 });
+      await pideElActo(CORRIGE, { versionId: vecino.versionId, ...mal, kmDesde: 512 });
+    });
+
+    it(`REQ-RED-010: ${capa}: bajar la suba, extender sin acto y volver a subir pide el acto al subir`, async () => {
+      await conSuba();
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, valor: { [dato]: 30 } });
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, kmHasta: 560 });
+      await pideElActo(CORRIGE, { versionId: await ultima(), ...mal, valor: { [dato]: 45 } });
+    });
+
+    it(`REQ-RED-010: ${capa}: si la suba entró corrigiendo el valor mal cargado, extenderlo también lo pide, y correr el inicio no lo esconde`, async () => {
+      const cargado = await e.escribir(SEGMENTOS, alta(capa, 510, 520, { [dato]: 30 }, { vigenteDesde: MAYO }));
+      const subir = { versionId: cargado.versionId, ...mal, valor: { [dato]: 45 } };
+      await e.escribir(CORRIGE, { ...subir, ...acto });
+      const extender = async () => ({ versionId: await ultima(), ...mal, kmHasta: 560 });
+      expect((await e.rechazar(422, CORRIGE, await extender())).errores).toMatchObject([{ campo: "acto" }]);
+      // Rige desde antes, y desde mayo un valor apenas menor: ninguna de las dos versiones es más que la de antes.
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, inicio: DESDE });
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...desde(MAYO), valor: { [dato]: 44 } });
+      await pideElActo(CORRIGE, await extender());
+    });
+
+    it(`REQ-RED-010: ${capa}: extender o cambiar de vía uno sin subas, donde nunca hubo otro valor, lleva solo el motivo`, async () => {
+      const cargado = await e.escribir(SEGMENTOS, alta(capa, 510, 520, { [dato]: 30 }, { via: "ascendente" }));
+      await e.escribir(CORRIGE, { versionId: cargado.versionId, ...desde(MAYO), valor: { [dato]: 20 } });
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, kmHasta: 560 });
+      await e.escribir(CORRIGE, { versionId: await ultima(), ...mal, via: "unica" });
+      expect(await valorEn(capa, 540, DESDE, "descendente")).toEqual({ [dato]: 30 });
+      expect(await valorEn(capa, 540, HOY, "descendente")).toEqual({ [dato]: 20 });
+    });
+  }
+});
+
+describe("una fila del anexo III que se rechaza porque una capa pide el acto", () => {
+  /** Deja libres los km 499 a 500 en las cuatro capas, con 5 km/h y 5 t cargados antes en esos km. */
+  beforeEach(async () => {
+    for (const [capa, valor] of [
+      ["velocidad", { kmPorHora: 5 }],
+      ["carga-por-eje", { toneladas: 5 }],
+    ] as const) {
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 350), ...mal, valor });
+    }
+    for (const capa of ["clase", "velocidad", "carga-por-eje"]) {
+      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 350), ...mal, kmHasta: 499, ...acto });
+    }
+  });
+  /** Las celdas: toneladas, velocidad, clase actual, intervención y clase mínima. */
+  const importar = async (celdas: string) => {
+    const fila = anexoIII([`528;9;UC;Otra;;499,000;500,000;1,000;${celdas}`]);
+    const { nuevos, informe } = await e.escribir(`${CARGA}/anexo-iii`, fila);
+    const rechazada = informe.entradas.find((x: { estado: string }) => x.estado === "rechazada");
+    return { nuevos, detalle: (rechazada?.detalle ?? null) as string | null };
+  };
+
+  for (const [cual, conTodo, celdas, sinEsa, capa, valor] of [
+    ["velocidad", "5;30;I;;IV", "esta celda vacía: velocidad", "5;;I;;IV", "velocidad", { kmPorHora: 30 }],
+    [
+      "carga por eje",
+      "20;5;I;;IV",
+      "esta celda vacía: toneladas_por_eje",
+      ";5;I;;IV",
+      "carga-por-eje",
+      { toneladas: 20 },
+    ],
+    [
+      "clase",
+      "5;5;I;;III",
+      "estas celdas vacías: clase_actual y clase_minima",
+      "5;5;;;",
+      "clase",
+      { recibida: null, actual: "I", exigida: "III" },
+    ],
+  ] as [string, string, string, string, string, object][]) {
+    it(`REQ-RED-008: por la ${cual}, el informe dice cómo seguir, y siguiéndolo entra la fila entera`, async () => {
+      const { nuevos, detalle } = await importar(conTodo);
+      expect(nuevos).toBe(0);
+      expect(detalle).toContain(`volvé a importar la fila con ${celdas}`);
+      expect(detalle).toContain("cargá esa capa por segmento, con su acto");
+      // Las otras dos capas.
+      expect(await importar(sinEsa)).toEqual({ nuevos: 2, detalle: null });
+      expect(await valorEn(capa, 499.5)).toBeNull();
+      await pideElActo(SEGMENTOS, alta(capa, 499, 500, valor));
+      expect(await valorEn(capa, 499.5)).toEqual(valor);
+      for (const otra of ["clase", "velocidad", "carga-por-eje"]) {
+        expect(await valorEn(otra, 499.5), otra).not.toBeNull();
+      }
+    });
+  }
+
+  it("REQ-RED-008: si la piden dos capas, las nombra juntas; si la fila no trae otra, va directo por segmento", async () => {
+    expect((await importar("20;30;I;;IV")).detalle).toContain(
+      "volvé a importar la fila con estas celdas vacías: velocidad y toneladas_por_eje, y cargá esas capas por segmento",
+    );
+    const { detalle } = await importar(";30;;;");
+    expect(detalle).toContain("La fila no trae nada más: cargá esa capa por segmento, con su acto");
+    expect(detalle).not.toContain("volvé a importar");
+  });
+});

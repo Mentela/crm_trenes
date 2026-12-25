@@ -177,7 +177,7 @@ export async function leerSegmentos(conexion: Conexion, donde: RawBuilder<boolea
 
 /**
  * Lo que se cargó alguna vez de clase, velocidad y carga por eje en esos ramales, también en versiones reemplazadas. Cada
- * una cuenta desde el día en que dijo empezar, aunque después se haya corrido el inicio de su segmento: si no, correrlo
+ * una va en el orden en que se cargó y cuenta desde el día en que dijo empezar, aunque después se haya corrido el inicio de su segmento: si no, correrlo
  * borraría lo que regía. Es solo para decidir si hace falta un acto; la red se lee con `leerSegmentos`. `descartada` es la
  * que dejó de valer porque el inicio se corrió para adelante y otra ya regía ese día.
  */
@@ -201,7 +201,8 @@ export async function loQueRegiaEn(
                     where d.segmento_id = s.segmento_id and d.reemplazada_por = s.reemplazada_por
                       and d.vigente_desde > s.vigente_desde) as descartada
       from red_ferroviaria.segmentos_de_capa s
-     where s.ramal in (${sql.join(ramales)}) and s.capa in ('clase', 'velocidad', 'carga-por-eje')`.execute(conexion);
+     where s.ramal in (${sql.join(ramales)}) and s.capa in ('clase', 'velocidad', 'carga-por-eje')
+     order by s.id`.execute(conexion);
   return rows.map((f) => ({
     segmentoId: f.segmento_id,
     ramal: f.ramal,

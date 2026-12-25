@@ -296,8 +296,8 @@ async function aplicar(
   const { actor } = contextoDe(usuario);
   const versiones = await bloquearVersiones(trx, donde, pedido.versionId);
   const historia = await loQueRegiaEn(trx, [ramal]);
-  const descartadas = historia.filter((h) => h.segmentoId === segmentoId && h.descartada);
-  const plan = decidirCorreccionDeSegmento(versiones, pedido, { capa, linea }, descartadas);
+  const dicho = historia.filter((h) => h.segmentoId === segmentoId);
+  const plan = decidirCorreccionDeSegmento(versiones, pedido, { capa, linea }, dicho);
   await guardar(trx, actor, [{ segmentoId, versiones, plan }], {
     ...respaldo,
     recurso: `segmento/${segmentoId}`,

@@ -121,6 +121,27 @@ export function columnasDelAnexoIII(linea: string): readonly Columna[] {
   return [...COLUMNAS_COMUNES, COLUMNA_DE_CLASE_EXIGIDA[linea as keyof typeof COLUMNA_DE_CLASE_EXIGIDA]];
 }
 
+const enLista = (textos: readonly string[]) =>
+  textos.length < 2 ? textos.join("") : `${textos.slice(0, -1).join(", ")} y ${textos.at(-1)}`;
+
+/**
+ * Cómo cargar una fila que se rechazó porque algunas de sus capas piden un acto, que un listado no trae (T1-475): con las
+ * celdas de esas capas vacías entra el resto, y esas van por segmento. La clase son dos celdas y un solo segmento: si
+ * quedara la actual, ocuparía los km y la exigida ya no se podría cargar por segmento.
+ */
+export function comoSeguirPorSegmento(linea: string, fila: FilaDelAnexoIII, capas: readonly Capa[]): string {
+  const celdas: Partial<Record<Capa, readonly Columna[]>> = {
+    clase: ["clase_actual", columnasDelAnexoIII(linea).at(-1) as Columna],
+    velocidad: ["velocidad"],
+    "carga-por-eje": ["toneladas_por_eje"],
+  };
+  const vacias = capas.flatMap((capa) => celdas[capa] ?? []);
+  const porSegmento = `${capas.length === 1 ? "esa capa" : "esas capas"} por segmento, con su acto`;
+  if (Object.keys(fila.valores).length === capas.length) return `La fila no trae nada más: cargá ${porSegmento}`;
+  const cuales = vacias.length === 1 ? "esta celda vacía" : "estas celdas vacías";
+  return `Para seguir, volvé a importar la fila con ${cuales}: ${enLista(vacias)}, y cargá ${porSegmento}`;
+}
+
 const normalizar = (texto: string) =>
   texto
     .normalize("NFD")

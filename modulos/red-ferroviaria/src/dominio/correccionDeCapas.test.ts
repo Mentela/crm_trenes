@@ -332,7 +332,7 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
     versionId: `${segmentoId}.${n}`,
     capa: "velocidad" as const,
     ramal: "uc",
-    via: "unica" as const,
+    via: "unica" as Via,
     kmDesde,
     kmHasta,
     valor: { kmPorHora },
@@ -347,6 +347,7 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
     { ...fila("b", 1, 20, 30, 20, ENERO), hasta: MARZO },
     fila("b", 2, 20, 30, 10, MARZO),
   ];
+  const conValor = (v: number) => ({ valor: { kmPorHora: v } });
   const kmPorHora = (f: Fila) => f.valor.kmPorHora as number;
   /** Lo que se lee en cada celda de km y días. */
   const leido = (filas: readonly Fila[]) =>
@@ -382,8 +383,8 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
     let plan: ReturnType<typeof decidir>;
     try {
       const versiones = propias.map((f) => ({ ...f, vigenteDesde: f.desde, vigenteHasta: f.hasta }));
-      const descartadas = filas.filter((f) => f.segmentoId === id && f.descartada);
-      plan = decidirCorreccionDeSegmento(versiones, pedido, donde, descartadas);
+      const dicho = filas.filter((f) => f.segmentoId === id);
+      plan = decidirCorreccionDeSegmento(versiones, pedido, donde, dicho);
     } catch (error) {
       if (error instanceof ErrorDeDominio) return null;
       throw error;
@@ -406,6 +407,7 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
       ...quedan,
       ...nuevas.map((n, i) => ({
         ...fila(id, total + i + 1, n.kmDesde, n.kmHasta, n.valor.kmPorHora as number, n.vigenteDesde),
+        via: n.via,
         hasta: n.vigenteHasta,
       })),
     ];
@@ -495,6 +497,147 @@ describe("ninguna secuencia de pasos esquiva el acto", () => {
     expect(esquivan.slice(0, 5)).toEqual([]);
     // Que la prueba haya recorrido de verdad: si todo se rechazara, no diría nada.
     expect(entraron).toBeGreaterThan(1000);
+  });
+
+  // T1-475. El segmento subió con un acto que nombra sus km y su vía: fuera de ahí, corrigiéndolo sin acto, no se puede
+  // leer más de lo que decía antes de subir.
+  const EN_SU_VIA = { ...fila("a", 1, 0, 20, 30, ENERO), via: "ascendente" as Via };
+  for (const [cual, inicial] of [
+    [
+      "desde marzo",
+      [
+        { ...EN_SU_VIA, hasta: MARZO },
+        { ...EN_SU_VIA, ...conValor(40), versionId: "a.2", desde: MARZO },
+      ],
+    ],
+    [
+      "como «mal cargado»",
+      [
+        { ...EN_SU_VIA, vale: false },
+        { ...EN_SU_VIA, ...conValor(40), versionId: "a.2" },
+      ],
+    ],
+    [
+      "como «mal cargado», y empezaba en marzo",
+      [
+        { ...EN_SU_VIA, desde: MARZO, vale: false },
+        { ...EN_SU_VIA, ...conValor(40), versionId: "a.2", desde: MARZO },
+      ],
+    ],
+  ] as [string, Fila[]][]) {
+    it(`REQ-RED-010: lo que subió con acto ${cual} no llega a otros km ni a otra vía en hasta tres correcciones sin acto`, () => {
+      const seEscapa = (filas: readonly Fila[]) =>
+        filas.some((f) => f.vale && kmPorHora(f) > 30 && (f.kmHasta > 20 || f.via !== "ascendente"));
+      let estados = [{ filas: inicial, camino: [] as string[] }];
+      const esquivan: string[][] = [];
+      const vistos = new Set<string>();
+      let salieron = 0;
+      for (let paso = 1; paso <= 3; paso++) {
+        const siguientes: typeof estados = [];
+        for (const { filas, camino } of estados) {
+          const deVia = deSegmento(filas, "a").flatMap(({ versionId }) =>
+            (["unica", "ascendente", "descendente"] as const).flatMap((via) =>
+              [
+                { caso: "mal-cargado" } as const,
+                ...DIAS.map((dia) => ({ caso: "cambio", vigenteDesde: dia }) as const),
+              ].map((caso): [string, Fila[] | null] => {
+                const pedido = { versionId, ...caso, via };
+                return [JSON.stringify(pedido), corregir(filas, "a", pedido)];
+              }),
+            ),
+          );
+          // Solo correcciones: el primer valor de otro segmento en km sin datos no se compara con nada.
+          const correcciones = [...pasos(filas)].filter(([que]) => !que.startsWith("alta"));
+          for (const [que, quedan] of [...correcciones, ...deVia]) {
+            if (quedan === null) continue;
+            if (quedan.some((f) => f.vale && (f.kmHasta > 20 || f.via !== "ascendente"))) salieron++;
+            if (seEscapa(quedan)) esquivan.push([...camino, que]);
+            const clave = JSON.stringify(quedan.map(({ versionId: _v, ...f }) => f));
+            if (paso === 3 || vistos.has(clave)) continue;
+            vistos.add(clave);
+            siguientes.push({ filas: quedan, camino: [...camino, que] });
+          }
+        }
+        estados = siguientes;
+      }
+      expect(esquivan.slice(0, 5)).toEqual([]);
+      // Bajado a 30 o menos sí se extiende: la prueba recorrió esos caminos.
+      expect(salieron).toBeGreaterThan(100);
+    });
+  }
+});
+
+/** El caso que faltaba en T1-444: lo que ya tuvo una suba no se lleva a km o a una vía que el acto no nombra (T1-475). */
+describe("llevar una suba a más km o a otra vía", () => {
+  const enElKm0 = { kmDesde: 0, kmHasta: 1 };
+  /** 30 km/h desde 2020 y 60 desde 2022, con su acto. */
+  const conSuba = (dato = "kmPorHora", mas: Partial<VersionDeSegmento> = {}) => [
+    version("1", { [dato]: 30 }, "2020-01-01", "2022-01-01", { ...enElKm0, ...mas }),
+    version("2", { [dato]: 60 }, "2022-01-01", null, { ...enElKm0, ...mas }),
+  ];
+  const mal = { versionId: "2", caso: "mal-cargado" } as const;
+
+  for (const [capa, dato] of [
+    ["velocidad", "kmPorHora"],
+    ["carga-por-eje", "toneladas"],
+  ] as const) {
+    it(`REQ-RED-010: ${capa}: extender como «mal cargado» un segmento que ya tenía una suba pide el acto`, () => {
+      for (const versionId of ["1", "2"]) {
+        expect(decidir(conSuba(dato), { ...mal, versionId, kmHasta: 200 }, capa).exigeActo).toContain("5.2");
+      }
+      expect(decidir(conSuba(dato), { ...mal, kmDesde: 200, kmHasta: 0 }, capa).exigeActo).toContain("5.2");
+    });
+
+    it(`REQ-RED-010: ${capa}: cambiarlo de vía también`, () => {
+      for (const [de, a] of [
+        ["ascendente", "unica"],
+        ["ascendente", "descendente"],
+        ["unica", "ascendente"],
+      ] as const) {
+        expect(decidir(conSuba(dato, { via: de }), { ...mal, via: a }, capa).exigeActo, `${de} a ${a}`).toContain(
+          "5.2",
+        );
+      }
+    });
+
+    it(`REQ-RED-010: ${capa}: achicarlo, o dar vuelta sus km, no lo pide; extender uno que nunca subió, tampoco`, () => {
+      expect(decidir(conSuba(dato), { ...mal, kmHasta: 0.5 }, capa).exigeActo).toBeNull();
+      expect(decidir(conSuba(dato), { ...mal, kmDesde: 1, kmHasta: 0 }, capa).exigeActo).toBeNull();
+      const sinSuba = [
+        [version("2", { [dato]: 30 }, "2020-01-01", null, enElKm0)],
+        // Bajó, que no es subir.
+        [
+          version("1", { [dato]: 60 }, "2020-01-01", "2022-01-01", enElKm0),
+          version("2", { [dato]: 30 }, "2022-01-01", null, enElKm0),
+        ],
+      ];
+      for (const versiones of sinSuba) {
+        expect(decidir(versiones, { ...mal, kmHasta: 200 }, capa).exigeActo).toBeNull();
+        expect(decidir(versiones, { ...mal, via: "ascendente" }, capa).exigeActo).toBeNull();
+      }
+    });
+  }
+
+  it("REQ-RED-010: también si la suba entró corrigiendo un valor mal cargado y ya no se ve entre lo que vale", () => {
+    const vale = version("2", { kmPorHora: 60 }, "2020-01-01", null, enElKm0);
+    const dijo = (kmPorHora: number, desde = "2020-01-01", hasta: string | null = null) => ({
+      ...enElKm0,
+      via: "unica" as const,
+      valor: { kmPorHora },
+      desde,
+      hasta,
+      descartada: false,
+    });
+    const acto = (...dicho: ReturnType<typeof dijo>[]) =>
+      decidirCorreccionDeSegmento([vale], { ...mal, kmHasta: 200 }, { capa: "velocidad", linea: "urquiza" }, dicho)
+        .exigeActo;
+    // Se cargaron 30 y con un acto se corrigió a 60; y lo mismo si después se bajó un poco.
+    expect(acto(dijo(30), dijo(60))).toContain("5.2");
+    expect(acto(dijo(30), dijo(70), dijo(60))).toContain("5.2");
+    // Se cargaron 70 y se bajó a 60: nunca subió.
+    expect(acto(dijo(70), dijo(60))).toBeNull();
+    // Se bajó a 30 desde 2022 y eso se reemplazó por algo menor: tampoco subió.
+    expect(acto(dijo(60, "2020-01-01", "2022-01-01"), dijo(30, "2022-01-01"), dijo(20, "2022-01-01"))).toBeNull();
   });
 });
 
