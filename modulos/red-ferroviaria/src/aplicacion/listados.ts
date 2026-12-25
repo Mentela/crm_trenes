@@ -14,7 +14,7 @@ import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { darDeAltaRamal, type TablasDeRed } from "@crm/red";
-import { type DatosListadoImportado, EVENTOS_DE_RED_FERROVIARIA } from "../contratos.ts";
+import { type Conexion, type DatosListadoImportado, EVENTOS_DE_RED_FERROVIARIA } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   analizarListadoDeRamales,
@@ -209,26 +209,7 @@ export async function importarListadoDeRamales<E>(
       }
       let tramoId: string | null = null;
       if (t.alcance === "concesion") {
-        const origen = { tipo: "anexo-i" as const, linea, pagina: t.origen.pagina, fila: t.origen.fila };
-        tramoId = (
-          await registrarTramo(
-            trx,
-            { ramal: t.ramal, kmDesde: t.kmDesde, kmHasta: t.kmHasta, origen, vigenteDesde },
-            contexto,
-          )
-        ).tramoId;
-        // REQ-RED-005: el tramo nace con la situación que imprime el listado, con la fila como fundamento.
-        await registrarSituacionDelListado(
-          trx,
-          {
-            tramoId,
-            situacion: t.situacion,
-            vigenteDesde,
-            fundamento: `Listado de ramales, PBCP ${linea} anexo 1, p. ${origen.pagina}, fila ${origen.fila} (${archivo})`,
-            hoy,
-          },
-          contexto,
-        );
+        tramoId = await registrarTramoDelListado(trx, { ...t, linea, vigenteDesde, hoy }, contexto);
       }
       await guardarFila(trx, linea, importacionId, t, tramoId);
       tramosNuevos += 1;
@@ -256,13 +237,36 @@ export async function importarListadoDeRamales<E>(
 }
 
 /**
+ * Da de alta el tramo concesionado de una fila del listado, con la fila como origen y la situación que imprime
+ * (REQ-RED-001 y REQ-RED-005). La usan la importación y la baja de un límite mal cargado (`bajaDeLimite.ts`).
+ */
+export async function registrarTramoDelListado(
+  trx: Transaction<Tablas>,
+  fila: Pick<TramoDelListado, "ramal" | "kmDesde" | "kmHasta" | "situacion" | "origen"> & {
+    linea: string;
+    vigenteDesde: FechaCivil;
+    hoy: FechaCivil;
+  },
+  contexto: ContextoDeEscritura,
+): Promise<string> {
+  const { linea, ramal, kmDesde, kmHasta, situacion, vigenteDesde, hoy } = fila;
+  const { archivo, pagina, fila: numero } = fila.origen;
+  const origen = { tipo: "anexo-i" as const, linea, pagina, fila: numero };
+  const { tramoId } = await registrarTramo(trx, { ramal, kmDesde, kmHasta, origen, vigenteDesde }, contexto);
+  // REQ-RED-005: el tramo nace con la situación que imprime el listado, con la fila como fundamento.
+  const fundamento = `Listado de ramales, PBCP ${linea} anexo 1, p. ${pagina}, fila ${numero} (${archivo})`;
+  await registrarSituacionDelListado(trx, { tramoId, situacion, vigenteDesde, fundamento, hoy }, contexto);
+  return tramoId;
+}
+
+/**
  * Los límites de la concesión que rigen desde la fecha de la carga en adelante (REQ-RED-007): un tramo cargado rige
  * sin baja, así que no puede cruzar ni uno que empiece a regir después (lo mismo que controla `registrarTramo`).
  */
-async function limitesVigentes(trx: Transaction<Tablas>, fecha: FechaCivil): Promise<LimiteParaLaCarga[]> {
+export async function limitesVigentes(trx: Conexion, fecha: FechaCivil): Promise<LimiteParaLaCarga[]> {
   const { rows } = await sql<{ ramal: string; km: string }>`
     select ramal, km::text as km from red_ferroviaria.limites
-     where vigente_hasta is null or vigente_hasta > ${fecha}::date
+     where baja_cambio_id is null and (vigente_hasta is null or vigente_hasta > ${fecha}::date)
      order by ramal, km`.execute(trx);
   return rows.map((f) => ({ ramal: f.ramal, km: Number(f.km) }));
 }

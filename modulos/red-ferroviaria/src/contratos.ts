@@ -195,6 +195,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
+  limiteDadoDeBaja: { tipo: "red-ferroviaria.limite-dado-de-baja", version: 1 },
   jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
   listadoImportado: { tipo: "red-ferroviaria.listado-importado", version: 1 },
   situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
@@ -432,6 +433,28 @@ export type LimiteDeLaConcesion = {
 export type DatosLimiteRegistrado = LimiteDeLaConcesion;
 
 export type EventoLimiteRegistrado = Evento<"red-ferroviaria.limite-registrado", DatosLimiteRegistrado>;
+
+/**
+ * La baja de un límite de la concesión que se cargó mal (REQ-RED-007; T1-433). Deja de contar a toda fecha, también
+ * anterior. Lo que se movió de lado sale entero: los tramos que entran a la concesión y, a la fecha de la baja, las
+ * estaciones y las obras de arte que cambian de alcance.
+ */
+export type DatosLimiteDadoDeBaja = {
+  limite: LimiteDeLaConcesion;
+  motivo: string;
+  /** El límite correcto, si se cargó en la misma baja. */
+  enSuLugar: LimiteDeLaConcesion | null;
+  /** Filas del listado de ramales que estaban fuera de la concesión y ahora tienen su tramo. */
+  tramosIncorporados: { tramoId: string; kmDesde: number; kmHasta: number; pagina: number; fila: number }[];
+  cambiosDeAlcance: {
+    tipo: "estacion" | "obra-de-arte";
+    id: string;
+    km: number;
+    alcance: "concesion" | "fuera-de-la-concesion";
+  }[];
+};
+
+export type EventoLimiteDadoDeBaja = Evento<"red-ferroviaria.limite-dado-de-baja", DatosLimiteDadoDeBaja>;
 
 /**
  * Una importación de un listado del pliego (REQ-RED-002 y REQ-RED-004): el archivo con su huella, la cuenta de filas

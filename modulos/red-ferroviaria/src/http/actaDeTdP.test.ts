@@ -783,6 +783,25 @@ describe("si cambió la red desde el registro", () => {
     expect(await congelada(e, "urquiza")).toBe(false);
   });
 
+  it("REQ-RED-007: dar de baja un límite que rige el día del acta frena la confirmación, aunque lo congelado sea igual", async () => {
+    // Más allá del km 610 no hay nada: el inventario es el mismo con el límite, sin él o con otro igual.
+    const limite = { km: 610, tipo: "frontera", fuente: "Circular 5, C62", vigenteDesde: "2026-01-01" };
+    const baja = { ramal: "uc", km: limite.km, vigenteDesde: limite.vigenteDesde, motivo: "Mal cargado" };
+    await e.escribir(`${CARGA}/limites`, { ramal: "uc", ...limite });
+    for (const datos of [{ ...baja, enSuLugar: limite }, baja]) {
+      const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
+      await e.escribir(`${CARGA}/bajas-de-limites`, datos);
+      const leida = await e.leer(`${ACTAS}/${actaId}`);
+      expect(leida.huellaDelInventario).toBe(huellaDelInventario);
+      expect(leida.seCongela.cambioLaRed).toBe(true);
+      const r = await confirmar(e, actaId);
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().codigo).toBe("red-cambiada");
+      await descartar(e, actaId);
+    }
+    expect(await congelada(e, "urquiza")).toBe(false);
+  });
+
   it("REQ-RED-022: una corrección de una capa que va y vuelve también frena: lo congelado sería igual, pero no es lo que se registró", async () => {
     const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
     const leer = async () => (await e.leer(`/red/segmentos-de-capa?ramal=uc&fecha=${HOY}&capa=velocidad`)).segmentos[0];

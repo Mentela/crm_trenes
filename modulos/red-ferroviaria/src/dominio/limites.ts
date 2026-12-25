@@ -109,7 +109,7 @@ export function validarLimite(entrada: DatosDeLimite): Limite {
   };
 }
 
-const rigenALaVez = (
+export const rigenALaVez = (
   a: { vigenteDesde: FechaCivil; vigenteHasta: FechaCivil | null },
   b: { vigenteDesde: FechaCivil; vigenteHasta: FechaCivil | null },
 ) =>

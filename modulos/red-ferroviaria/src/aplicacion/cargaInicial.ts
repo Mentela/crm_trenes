@@ -239,14 +239,14 @@ async function lineasDeRamales(trx: Kysely<TablasDeEscritura>, ramales: string[]
 export const cargarLimite = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
-  entrada: DatosDeLimite,
+  { volverACargar, ...entrada }: DatosDeLimite & { volverACargar?: boolean },
 ): Promise<LimiteDeLaConcesion> =>
   cargar(
     deps,
     usuario,
     entrada,
     (trx) => ubicarRamal(trx, entrada.ramal),
-    (trx, contexto) => registrarLimite(trx, entrada, contexto),
+    (trx, contexto) => registrarLimite(trx, entrada, contexto, { volverACargar }),
   );
 
 // Las tres que siguen devuelven el cambio que las respalda sin el autor: es un dato personal, como en las lecturas.

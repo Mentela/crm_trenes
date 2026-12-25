@@ -9,7 +9,7 @@ import type { ExtensionDeTramo } from "../dominio/tramos.ts";
 
 type FilaDeLimite = { id: string; ramal: string; km: string; vigente_desde: string; vigente_hasta: string | null };
 
-/** Los límites del ramal, con o sin baja, para buscar cruces con el dominio. */
+/** Los límites del ramal, rijan o no hoy, para buscar cruces con el dominio. Los dados de baja por mal cargados no cuentan. */
 export async function limitesDelRamal(
   conexion: Conexion,
   ramal: string,
@@ -18,7 +18,7 @@ export async function limitesDelRamal(
     select id::text as id, ramal, km::text as km, vigente_desde::text as vigente_desde,
            vigente_hasta::text as vigente_hasta
       from red_ferroviaria.limites
-     where ramal = ${ramal}
+     where ramal = ${ramal} and baja_cambio_id is null
      order by km, id`.execute(conexion);
   return rows.map((f) => ({
     id: f.id,

@@ -372,6 +372,7 @@ describe("nada se borra", () => {
       "post /red/actas-de-tdp/{actaId}/descarte",
       "post /red/carga-inicial/activos-lineales",
       "post /red/carga-inicial/anexo-iii",
+      "post /red/carga-inicial/bajas-de-limites",
       "post /red/carga-inicial/clase-de-via-recibida",
       "post /red/carga-inicial/coordenadas-de-estaciones",
       "post /red/carga-inicial/ejes",
