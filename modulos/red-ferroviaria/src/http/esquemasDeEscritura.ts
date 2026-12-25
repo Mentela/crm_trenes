@@ -463,15 +463,20 @@ export const altaDeSegmento = objeto(["ramal", "capa", "kmDesde", "kmHasta", "va
   ramal: codigo,
   capa: capaDelInventario,
   via,
-  kmDesde: km,
-  kmHasta: km,
+  kmDesde: { ...km, description: "En las progresivas que rigen en `vigenteDesde`" },
+  kmHasta: { ...km, description: "En las progresivas que rigen en `vigenteDesde`" },
   valor: datosDeCapa,
   vigenteDesde: fecha,
   acto,
   actoFecha: fecha,
   fundamento,
 });
-export const segmentoCargado = { description: "El segmento cargado", ...segmentoDeCapa };
+export const segmentoCargado = {
+  description:
+    "El segmento cargado. Si el tramo se corrió después de `vigenteDesde`, son los km y los días de antes de correrlo: " +
+    "`vigenteHasta` es el día desde el que está en los km nuevos",
+  ...segmentoDeCapa,
+};
 
 const versionId = { ...id, description: "La versión que se leyó con `GET /red/segmentos-de-capa`" } as const;
 export const altaDeClaseRecibida = objeto(["versionId", "recibida"], {
@@ -712,6 +717,11 @@ export const condicionLegalCorregida = respuesta("La condición legal y los día
   vigenteHasta: fechaONulo,
 });
 
+const kmDeSegmento = {
+  ...km,
+  description:
+    "Como se lee hoy; si la versión ya terminó, como se leía su último día. Con `cambio`, en las progresivas de `vigenteDesde`",
+} as const;
 const actoDeCapa = {
   ...acto,
   description: "El acto de la AC, o el que autoriza subir la velocidad o la carga por eje",
@@ -721,8 +731,8 @@ export const correccionDeSegmento = objeto(["versionId", "caso"], {
   caso,
   vigenteDesde: { ...fecha, description: "Con `cambio`, y obligatoria: el día desde el que vale (AAAA-MM-DD)" },
   via: { ...via, description: "Solo si se corrige la vía" },
-  kmDesde: km,
-  kmHasta: km,
+  kmDesde: kmDeSegmento,
+  kmHasta: kmDeSegmento,
   valor: { ...datosDeCapa, description: `Solo los datos que se corrigen. ${datosDeCapa.description}` },
   inicio: {
     ...fecha,
@@ -763,11 +773,16 @@ export const segmentoCorregido = respuesta(
 
 export const particionDeSegmento = objeto(["versionId", "km"], {
   versionId,
-  km: { ...km, description: "El km del corte: adentro del segmento, sin los bordes" },
+  km: {
+    ...km,
+    description:
+      "El km del corte: adentro del segmento, sin los bordes. Como se lee hoy; si la versión ya terminó, como se leía su " +
+      "último día",
+  },
   motivo,
 });
 export const segmentoPartido = respuesta("La partición y las dos partes, cada una con todas sus versiones", {
-  segmentoId: { ...id, description: "El segmento que se partió: queda con los km menores" },
+  segmentoId: { ...id, description: "El segmento que se partió: queda con los km menores, en las progresivas de `km`" },
   segmentoNuevoId: { ...id, description: "El segmento nuevo, con los km mayores" },
   linea: codigo,
   ramal: codigo,

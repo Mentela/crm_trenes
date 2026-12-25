@@ -29,13 +29,15 @@ import {
 import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { kmFueraDelRamal, seSuperponenSegmentos } from "../dominio/capas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
+import { type KmDeUnosDias, kmDeOtroTramo, llevarKm } from "../dominio/numeraciones.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
 import {
   bloquearCapasDelRamal,
   insertarCambio,
-  insertarSegmento,
+  insertarEnCadaNumeracion,
   leerSegmentos,
+  numeracionesPorRamal,
   segmentosDeCapaALaFecha,
 } from "./capas.ts";
 import { filasConSegmentosDadosDeBaja } from "./dadosDeBaja.ts";
@@ -112,7 +114,9 @@ export async function importarActivosLineales<E>(
     const posteriores: RechazoPosterior[] = [];
     const rechazar = (f: FilaDeActivoLineal, motivo: RechazoPosterior["motivo"], detalle: string) =>
       posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
-    const nuevas = new Set<number>();
+    /** Cada fila que se carga, con sus km en cada numeración: una parte por pedazo de vía seguido. */
+    const nuevas = new Map<number, KmDeUnosDias[][]>();
+    const numeraciones = numeracionesPorRamal(trx);
     const tramosDelRamal = tramosPorRamal(trx, vigenteDesde);
     const segmentosCargados = new Map<string, Awaited<ReturnType<typeof leerSegmentos>>>();
     for (const f of analizado.filas) {
@@ -152,6 +156,14 @@ export async function importarActivosLineales<E>(
           continue;
         }
       }
+      // T1-517: la fila trae los km del día en que empieza a regir. Si después el tramo se corrió, va con él.
+      const n = await numeraciones(f.ramal);
+      const llevados = llevarKm(n, f, vigenteDesde, { vigenteDesde, vigenteHasta: null });
+      if (llevados.ajenoDesde !== null) {
+        rechazar(f, "superposicion", kmDeOtroTramo(llevados.ajenoDesde));
+        continue;
+      }
+      const partes = llevados.partes.map((p) => p.dias);
       // REQ-RED-008: dos segmentos de superestructura no se superponen, tampoco con los ya cargados.
       if (!segmentosCargados.has(f.ramal)) {
         segmentosCargados.set(
@@ -160,7 +172,9 @@ export async function importarActivosLineales<E>(
         );
       }
       const nuevo = { ...extension(f), vigenteDesde };
-      const superpuesto = (segmentosCargados.get(f.ramal) ?? []).find((s) => seSuperponenSegmentos(s, nuevo));
+      const superpuesto = (segmentosCargados.get(f.ramal) ?? []).find((s) =>
+        partes.flat().some((km) => seSuperponenSegmentos(s, { ...nuevo, ...km })),
+      );
       if (superpuesto) {
         rechazar(
           f,
@@ -170,7 +184,7 @@ export async function importarActivosLineales<E>(
         );
         continue;
       }
-      nuevas.add(f.lineaDelArchivo);
+      nuevas.set(f.lineaDelArchivo, partes);
     }
 
     const { filas, informe } = cerrarInformeDeActivosLineales(analizado, posteriores, conParteDeBaja);
@@ -184,7 +198,8 @@ export async function importarActivosLineales<E>(
     let segmentosNuevos = 0;
     let cambioId: string | null = null;
     for (const f of filas) {
-      if (!nuevas.has(f.lineaDelArchivo)) continue;
+      const partes = nuevas.get(f.lineaDelArchivo);
+      if (!partes) continue;
       // REQ-RED-033: los segmentos de la importación se respaldan en el listado (un cambio por importación).
       cambioId ??= await insertarCambio(trx, `importacion/${importacionId}`, "activos-lineales", {
         vigenteDesde,
@@ -195,22 +210,15 @@ export async function importarActivosLineales<E>(
         retroactivo: vigenteDesde < hoy,
       });
       const filaId = await guardarFila(trx, linea, importacionId, f);
-      await insertarSegmento(trx, {
-        capa: "superestructura",
-        ramal: f.ramal,
-        via: f.via,
-        kmDesde: f.kmDesde,
-        kmHasta: f.kmHasta,
-        valor: f.valor,
-        vigenteDesde,
-        vigenteHasta: null,
-        linea,
-        cambioId,
-        filaDelAnexoIIIId: null,
-        filaDeActivosLinealesId: filaId,
-        segmentoId: null,
-      });
-      segmentosNuevos += 1;
+      const { ramal, via, valor } = f;
+      for (const dias of partes) {
+        await insertarEnCadaNumeracion(
+          trx,
+          { capa: "superestructura", ramal, via, valor, linea, cambioId, filaDeActivosLinealesId: filaId },
+          dias,
+        );
+        segmentosNuevos += 1;
+      }
     }
 
     const datos: DatosActivosLinealesImportados = {

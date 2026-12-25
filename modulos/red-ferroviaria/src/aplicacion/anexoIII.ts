@@ -27,8 +27,16 @@ import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { type Capa, kmFueraDelRamal, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
 import { actoPorLoQueRegia, type LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
+import { enLaVia, type KmDeUnosDias, kmDeOtroTramo, llevarKm } from "../dominio/numeraciones.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
-import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos, loQueRegiaEn } from "./capas.ts";
+import {
+  bloquearCapasDelRamal,
+  insertarCambio,
+  insertarEnCadaNumeracion,
+  leerSegmentos,
+  loQueRegiaEn,
+  numeracionesPorRamal,
+} from "./capas.ts";
 import { filasConSegmentosDadosDeBaja } from "./dadosDeBaja.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { tramosPorRamal } from "./redALaFecha.ts";
@@ -130,7 +138,9 @@ export async function importarAnexoIII<E>(
     const posteriores: RechazoPosterior[] = [];
     const rechazar = (f: FilaDelAnexoIII, motivo: RechazoPosterior["motivo"], detalle: string) =>
       posteriores.push({ lineaDelArchivo: f.lineaDelArchivo, motivo, detalle });
-    const nuevas = new Set<number>();
+    /** Cada fila que se carga, con sus km en cada numeración: una parte por pedazo de vía seguido. */
+    const nuevas = new Map<number, KmDeUnosDias[][]>();
+    const numeraciones = numeracionesPorRamal(trx);
     const tramosDelRamal = tramosPorRamal(trx, vigenteDesde);
     const segmentosCargados = new Map<string, Awaited<ReturnType<typeof leerSegmentos>>>();
     const historias = new Map<string, LoQueRegia[]>();
@@ -173,13 +183,23 @@ export async function importarAnexoIII<E>(
           continue;
         }
       }
+      // T1-517: la fila trae los km del día en que empieza a regir. Si después el tramo se corrió, va con él.
+      const n = await numeraciones(f.ramal);
+      const llevados = llevarKm(n, f, vigenteDesde, { vigenteDesde, vigenteHasta: null });
+      if (llevados.ajenoDesde !== null) {
+        rechazar(f, "superposicion", kmDeOtroTramo(llevados.ajenoDesde));
+        continue;
+      }
+      const partes = llevados.partes.map((p) => p.dias);
       // REQ-RED-008: dos segmentos de la misma capa no se superponen, tampoco con los ya cargados.
       if (!segmentosCargados.has(f.ramal)) {
         segmentosCargados.set(f.ramal, await leerSegmentos(trx, sql<boolean>`s.ramal = ${f.ramal}`));
       }
       const existentes = segmentosCargados.get(f.ramal) ?? [];
       const superpuesto = existentes.find((s) =>
-        segmentosDeLaFila(f, vigenteDesde).some((n) => seSuperponenSegmentos(s, n)),
+        segmentosDeLaFila(f, vigenteDesde).some((nuevo) =>
+          partes.flat().some((km) => seSuperponenSegmentos(s, { ...nuevo, ...km })),
+        ),
       );
       if (superpuesto) {
         rechazar(
@@ -194,9 +214,10 @@ export async function importarAnexoIII<E>(
       // carga por eje mayor que otra que se cargó alguna vez, en km que otro segmento dejó libres al corregirse.
       const historia = historias.get(f.ramal) ?? (await loQueRegiaEn(trx, [f.ramal]));
       historias.set(f.ramal, historia);
-      const pidenActo = segmentosDeLaFila(f, vigenteDesde).flatMap((n) => {
-        const porQue = actoPorLoQueRegia(historia, n);
-        return porQue === null ? [] : [{ capa: n.capa, porQue }];
+      const deEstaVia = enLaVia(n, f, vigenteDesde);
+      const pidenActo = segmentosDeLaFila(f, vigenteDesde).flatMap((nuevo) => {
+        const porQue = actoPorLoQueRegia(historia, { ...nuevo, enLaVia: deEstaVia });
+        return porQue === null ? [] : [{ capa: nuevo.capa, porQue }];
       });
       if (pidenActo.length > 0) {
         const porQue = [...new Set(pidenActo.map((p) => p.porQue))].join(". ");
@@ -208,7 +229,7 @@ export async function importarAnexoIII<E>(
         rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${porQue}. ${sigue}`);
         continue;
       }
-      nuevas.add(f.lineaDelArchivo);
+      nuevas.set(f.lineaDelArchivo, partes);
     }
 
     const { filas, informe } = cerrarInformeDelAnexoIII(analizado, posteriores, conParteDeBaja);
@@ -222,7 +243,8 @@ export async function importarAnexoIII<E>(
     let segmentosNuevos = 0;
     let cambioId: string | null = null;
     for (const f of filas) {
-      if (!nuevas.has(f.lineaDelArchivo)) continue;
+      const partes = nuevas.get(f.lineaDelArchivo);
+      if (!partes) continue;
       // REQ-RED-033: los segmentos de la importación se respaldan en el anexo III (un cambio por importación).
       cambioId ??= await insertarCambio(trx, `importacion/${importacionId}`, "anexo-iii", {
         vigenteDesde,
@@ -234,8 +256,10 @@ export async function importarAnexoIII<E>(
       });
       const filaId = await guardarFila(trx, linea, importacionId, f);
       for (const segmento of segmentosDeLaFila(f, vigenteDesde)) {
-        await insertarSegmento(trx, { ...segmento, linea, cambioId, filaDelAnexoIIIId: filaId, segmentoId: null });
-        segmentosNuevos += 1;
+        for (const dias of partes) {
+          await insertarEnCadaNumeracion(trx, { ...segmento, linea, cambioId, filaDelAnexoIIIId: filaId }, dias);
+          segmentosNuevos += 1;
+        }
       }
     }
 

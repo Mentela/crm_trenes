@@ -8,6 +8,8 @@ import { conflicto } from "@crm/nucleo";
 import { segmentoInvalido } from "./capas.ts";
 import type { VersionDeSegmento, VersionNueva } from "./correccionDeCapas.ts";
 import { enMetros, extremosEnMetros } from "./km.ts";
+import { type CorteDeUnosDias, cortarEn, diaDeLectura, type Numeraciones } from "./numeraciones.ts";
+import type { FechaCivil } from "./vigencia.ts";
 
 export type ParticionDeSegmento = {
   /** Las versiones que dejan de valer porque su lugar lo ocupan las partes. */
@@ -18,49 +20,120 @@ export type ParticionDeSegmento = {
   segunda: VersionNueva[];
 };
 
+/** Un km y la numeración en que se lo dice: la que regía ese día. */
+export type Corte = { km: number; dia: FechaCivil };
+
 /**
- * Las versiones con que quedan las dos partes. Se parten todas las que tienen el km adentro, también las que ya no rigen,
- * cada una con su vigencia y en el sentido en que estaban sus km. Si el segmento tuvo otros km y una versión quedó entera
- * de un lado, va entera a esa parte. Rechaza (422) un km que no esté adentro, sin contar los bordes, de la versión que se
- * leyó y de la última.
+ * Dónde se corta un segmento de clase. El km va en la numeración de hoy si la versión leída rige hoy, y si no, en la de los
+ * últimos días en que rigió. Rechaza (422) un km que no esté adentro, sin contar los bordes, de la versión que se leyó y de
+ * la última.
  */
-export function decidirParticion(
+export function ubicarCorte(
   versiones: readonly VersionDeSegmento[],
   { versionId, km }: { versionId: string; km: number },
-): ParticionDeSegmento {
+  n: Numeraciones = [],
+  hoy?: FechaCivil,
+): Corte {
   const leida = versiones.find((v) => v.versionId === versionId);
   if (!leida) throw conflicto("Esa versión del segmento ya no vale: volvé a leerlo");
-  const corte = enMetros(km);
-  for (const v of [leida, versiones.at(-1) as VersionDeSegmento]) {
-    const [desde, hasta] = extremosEnMetros(v);
-    if (desde < corte && corte < hasta) continue;
-    const mensaje = `El km ${km} no está adentro del segmento (km ${desde / 1000} a ${hasta / 1000}, sin los bordes)`;
+  const corte = { km, dia: diaDeLectura(n, leida, hoy ?? leida.vigenteDesde) };
+  const [desde, hasta] = extremosEnMetros(leida);
+  const cabe = desde < enMetros(km) && enMetros(km) < hasta;
+  const enLaUltima = cortarEn(n, versiones.at(-1) as VersionDeSegmento, corte);
+  for (const [v, adentro] of [
+    [leida, cabe],
+    [versiones.at(-1) as VersionDeSegmento, enLaUltima === null || "cortes" in enLaUltima],
+  ] as const) {
+    if (adentro) continue;
+    const [a, b] = extremosEnMetros(v);
+    const mensaje = `El km ${km} no está adentro del segmento (km ${a / 1000} a ${b / 1000}, sin los bordes)`;
     throw segmentoInvalido([{ campo: "km", mensaje }]);
   }
-
-  return partirVersiones(versiones, km);
+  return corte;
 }
 
 /**
- * Parte en un km todas las versiones de un segmento, sin mirar cuál se leyó. Alguna tiene que tener el km adentro: lo que
- * queda de ese lado sigue en el mismo segmento.
+ * Las versiones con que quedan las dos partes. Se parten todas las que tienen el km adentro, también las que ya no rigen,
+ * cada una con su vigencia y en el sentido en que estaban sus km. Si el segmento tuvo otros km y una versión quedó entera
+ * de un lado, va entera a esa parte. Si el ramal cambió de numeración, el corte cae cada día en el mismo punto de la vía.
  */
-export function partirVersiones(versiones: readonly VersionDeSegmento[], km: number): ParticionDeSegmento {
-  const corte = enMetros(km);
+export function decidirParticion(
+  versiones: readonly VersionDeSegmento[],
+  pedido: { versionId: string; km: number },
+): ParticionDeSegmento {
+  return partirVersiones(versiones, ubicarCorte(versiones, pedido));
+}
+
+/** El corte de una versión, un día; rechaza (422) el que ese día no deja dos partes seguidas. */
+function cortesDe(n: Numeraciones, v: VersionDeSegmento, corte: Corte) {
+  const cortes = cortarEn(n, v, corte);
+  if (cortes !== null) return cortes;
+  const mensaje =
+    `El km ${corte.km} no parte el segmento en dos entre el ${v.vigenteDesde} y ${v.vigenteHasta ?? "hoy"}: con las ` +
+    "progresivas de esos días, una de las partes quedaría en pedazos separados. Primero partilo donde se juntan los dos " +
+    `tramos${bordes(n, v, corte.dia)}`;
+  throw segmentoInvalido([{ campo: "km", mensaje }]);
+}
+const bordes = (n: Numeraciones, v: VersionDeSegmento, dia: FechaCivil) => {
+  const [desde, hasta] = extremosEnMetros(v);
+  const adentro = n
+    .flat()
+    .filter((t) => t.vigenteDesde <= dia && (t.vigenteHasta === null || dia < t.vigenteHasta))
+    .flatMap(extremosEnMetros)
+    .filter((m) => desde < m && m < hasta);
+  return adentro.length === 0 ? "" : ` (km ${[...new Set(adentro)].map((m) => m / 1000).join(", ")})`;
+};
+
+/**
+ * Las versiones que hay que desdoblar antes de partir: las que rigen a los dos lados de un corrimiento que las dejó en los
+ * mismos km (un tramo que se invirtió) y que se cortan en un km distinto en cada numeración.
+ */
+export function versionesADesdoblar(
+  n: Numeraciones,
+  versiones: readonly VersionDeSegmento[],
+  corte: Corte,
+): { version: VersionDeSegmento; dias: VersionNueva[] }[] {
+  return versiones.flatMap((v) => {
+    const donde = cortesDe(n, v, corte);
+    if (!("cortes" in donde) || donde.cortes.length < 2) return [];
+    const dias = donde.cortes.map(({ vigenteDesde, vigenteHasta }, i) => ({
+      ...v,
+      vigenteDesde,
+      vigenteHasta,
+      corregida: i > 0,
+      campos: [],
+      cambiaKm: false,
+    }));
+    return [{ version: v, dias }];
+  });
+}
+
+/**
+ * Parte todas las versiones de un segmento, ya desdobladas, sin mirar cuál se leyó. Alguna tiene que tener el corte adentro:
+ * los km menores, en la numeración en que se dice el corte, siguen en el mismo segmento.
+ */
+export function partirVersiones(
+  versiones: readonly VersionDeSegmento[],
+  corte: Corte,
+  n: Numeraciones = [],
+): ParticionDeSegmento {
   const plan: ParticionDeSegmento = { reemplazadas: [], primera: [], segunda: [] };
   for (const v of versiones) {
-    const [desde, hasta] = extremosEnMetros(v);
+    const donde = cortesDe(n, v, corte);
     // Entera del lado de la primera: sigue como está, en su segmento.
-    if (hasta <= corte) continue;
+    if ("entera" in donde && donde.entera === "menores") continue;
     plan.reemplazadas.push(v.versionId);
-    if (corte <= desde) {
+    if ("entera" in donde) {
       plan.segunda.push({ ...v, corregida: false, campos: [], cambiaKm: false });
       continue;
     }
-    const [primera, segunda] =
+    const { km, menoresPrimero } = donde.cortes[0] as CorteDeUnosDias;
+    const [abajo, arriba] =
       v.kmDesde < v.kmHasta ? (["kmHasta", "kmDesde"] as const) : (["kmDesde", "kmHasta"] as const);
-    plan.primera.push({ ...v, [primera]: km, corregida: true, campos: [primera], cambiaKm: true });
-    plan.segunda.push({ ...v, [segunda]: km, corregida: true, campos: [segunda], cambiaKm: true });
+    const deAbajo = { ...v, [abajo]: km, corregida: true, campos: [abajo], cambiaKm: true };
+    const deArriba = { ...v, [arriba]: km, corregida: true, campos: [arriba], cambiaKm: true };
+    plan.primera.push(menoresPrimero ? deAbajo : deArriba);
+    plan.segunda.push(menoresPrimero ? deArriba : deAbajo);
   }
   return plan;
 }
