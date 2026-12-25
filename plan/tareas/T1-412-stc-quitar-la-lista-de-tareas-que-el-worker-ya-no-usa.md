@@ -31,7 +31,7 @@ Desde [T1-389](T1-389-worker-prioridad-alta-pasa-los-datos-de-la-concesion-a-stc
   - `plugin.test.ts`: el assert del nombre, el horario y la zona horaria conserva sus valores y ahora se aplica a `crearTareasDeStc`. Cambió un assert: exigía que `crearTareasDeStc` y la lista tuvieran el mismo nombre y horario; sin la lista, exige que `crearTareasDeStc` dé ese mismo nombre y horario con otra concesión, otro reloj y otro calendario. El assert de la TdP mal escrita no cambió.
 - No hay un `it` nuevo: no hay comportamiento nuevo. Que nadie vuelva a importar la lista lo controla `pnpm typecheck`.
 - **Sin cumplir o fuera de alcance:** `docs/arquitectura.md` (párrafo «Tarea programada de un módulo, idempotente») todavía dice que `modulos/stc/src/worker.ts` exporta la tarea en `tareas`. No se corrigió porque esta tarea solo puede agregar líneas ahí; queda para otra tarea.
-- **Revisión:** en esta sesión no hubo herramienta para lanzar subagentes, así que no hay revisión independiente. Quien implementó releyó el diff contra los criterios. Falta la revisión en contexto limpio antes de integrar.
+- **Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre 1464b1d. Encontraron un solo problema, de gravedad baja: el calendario «distinto» del test era el mismo que se usa por omisión. Se cambió por el bancario; esa corrección no la miró otro revisor.
 - **Verificación:** lint, tipos, límites y trazabilidad en verde. Tests: `modulos/stc` completo, `composicion`, `stcYTrafico` y `avisosDeLaConcesion` de `apps/worker` y `avisosDeStc` de `apps/api`, 173 de 173. La corrida completa con cobertura no se hizo en esta máquina, compartida con otros agentes: queda a cargo del CI de la PR.
 
 ## Para la revisión final

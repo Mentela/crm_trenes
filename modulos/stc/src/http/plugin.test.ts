@@ -1,6 +1,6 @@
 // Montaje del módulo: la fábrica del plugin, que `apps/api` registra una sola vez, y lo que registra el worker.
 import type { Kysely } from "@crm/db";
-import { calendarioAdministrativo } from "@crm/plazos";
+import { calendarioBancario } from "@crm/plazos";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { TablasDeStc } from "../db/esquema.ts";
@@ -60,7 +60,7 @@ describe("montaje del módulo", () => {
       lineas: ["san-martin", "urquiza"],
       tomaDePosesion: "2028-06-15",
       reloj: { ahora: () => new Date("2028-06-01T12:00:00-03:00") },
-      calendario: calendarioAdministrativo(),
+      calendario: calendarioBancario(),
     };
     expect(horario(crearTareasDeStc(otra))).toEqual(horario(crearTareasDeStc(concesion)));
     expect(() => crearTareasDeStc({ ...concesion, tomaDePosesion: "2027-03-01T00:00:00-03:00" })).toThrow();
