@@ -17,6 +17,7 @@ Desde [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-
 
 - Donde se piden los datos reservados del expediente, la pantalla avisa que el paquete lleva también lo que decía cada texto antes de corregirlo. Si todavía no hay una pantalla para pedirlo, la nota lo dice y alcanza con lo demás.
 - La ayuda del motivo dice que queda guardado con el usuario y no se puede cambiar (Ley 25.326).
+- La descripción del motivo en `src/http/esquemasDeDatosReservados.ts` dice lo mismo, y su copia en `apps/web/e2e/esquema-del-aviso-de-prueba.ts` cambia igual: `onceDatosDePrueba.test.ts` las compara.
 - `apps/web/e2e/sucesos.spec.ts` exige el texto nuevo, sin aflojarse. `pnpm verificar` y e2e en verde.
 
 ## Fuentes
@@ -25,5 +26,5 @@ Desde [T1-473](T1-473-sucesos-prioridad-alta-el-valor-anterior-de-un-texto-va-a-
 
 ## Notas
 
-- **Sensible:** datos personales. Prioridad media. La API lo dice en [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md).
+- **Sensible:** datos personales. Prioridad media. Las demás descripciones de la API cambian en [T1-456](T1-456-sucesos-reservar-los-datos-personales-del-plan-de-respuesta-y-de-dos-eventos.md).
 - Pedida por la sesión de revisión en la PR #490, 2026-12-25.
