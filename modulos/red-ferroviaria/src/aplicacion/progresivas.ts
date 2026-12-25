@@ -1,7 +1,8 @@
 // Cambio de progresivas de un tramo (REQ-RED-003 y REQ-RED-033). En una sola transacción: bloquea la versión vigente,
 // valida el cambio con el dominio (acto y fecha obligatorios; fundamento si es retroactivo), rechaza que el tramo pase
-// a superponerse con otro del ramal o deje en los km viejos lo que tiene encima (`elementosEncima.ts`), registra el cambio, le pone la baja a la versión vigente, crea la nueva, audita y
-// publica `red-ferroviaria.progresivas-cambiadas`. Técnico 24.1.3: las progresivas son referenciales y la AC puede
+// a superponerse con otro del ramal o deje en los km viejos lo que tiene encima (`elementosEncima.ts`), registra el
+// cambio, le pone la baja a la versión vigente, crea la nueva, audita y publica
+// `red-ferroviaria.progresivas-cambiadas`. Técnico 24.1.3: las progresivas son referenciales y la AC puede
 // cambiarlas; la versión anterior se conserva para leer lo guardado antes con lo que regía su día (anexo IV 5).
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
@@ -34,7 +35,7 @@ const progresivas = (v: VersionDeTramo): ProgresivasDeVersion => ({
 /**
  * Cambia las progresivas de un tramo desde una fecha, con el acto que lo ordena. Devuelve la versión nueva. Rechaza un
  * tramo que no existe (404), un cambio sin acto o sin su fecha, retroactivo sin fundamento, sobre una versión con baja
- * o que no cambia nada (`cambio-invalido`, 422), uno que haría superponer el tramo con otro (`tramo-superpuesto`, 409)
+ * o que no cambia nada (`cambio-invalido`, 422), uno que haría superponer el tramo con otro (`tramo-superpuesto`, 409),
  * el que dejaría en los km viejos a un responsable, una estación, un paso a nivel o una obra de arte
  * (`tramo-con-elementos-encima`, 409, con la lista) y un tramo con un pedido de desafectación sin respuesta
  * (`pedido-en-curso`, 409; contrato 6.3.4).
