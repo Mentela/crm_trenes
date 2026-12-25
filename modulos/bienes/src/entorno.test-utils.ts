@@ -295,8 +295,11 @@ export async function prepararEntorno(
     maximoDeObservacionesPorBien?: number;
     /** T1-273: el límite de cargas de fotos por usuario (sin él, el del dominio). */
     limiteDeCargasDeFotos?: DependenciasDeBienes["limiteDeCargasDeFotos"];
-    /** T1-432: la lectura del acta confirmada de la red (sin ella, se congela sin comparar). */
-    actaDeLaRed?: DependenciasDeBienes["actaDeLaRed"];
+    /**
+     * T1-432: la lectura del acta confirmada de la red. Por omisión, una red que todavía no confirmó ninguna; con
+     * `null`, el módulo queda sin la lectura, y no congela (T1-458).
+     */
+    actaDeLaRed?: DependenciasDeBienes["actaDeLaRed"] | null;
     /** T1-356: el logger de la app (`request.log`), para mirar las alertas (sin él, no registra nada). */
     logger?: FastifyServerOptions["logger"];
   } = {},
@@ -322,6 +325,7 @@ export async function prepararEntorno(
 
   const reloj = relojFijo(inicio);
   const red = consultasDeRedEnMemoria(opciones.tramos);
+  const actaDeLaRed = opciones.actaDeLaRed === undefined ? async () => null : opciones.actaDeLaRed;
   const dependencias: DependenciasDeBienes = {
     db,
     consultasDeRed: red.implementacion,
@@ -332,7 +336,7 @@ export async function prepararEntorno(
       ? { maximoDeObservacionesPorBien: opciones.maximoDeObservacionesPorBien }
       : {}),
     ...(opciones.limiteDeCargasDeFotos ? { limiteDeCargasDeFotos: opciones.limiteDeCargasDeFotos } : {}),
-    ...(opciones.actaDeLaRed ? { actaDeLaRed: opciones.actaDeLaRed } : {}),
+    ...(actaDeLaRed ? { actaDeLaRed } : {}),
   };
   const emisor = await crearEmisorDePrueba();
   const app = Fastify(opciones.logger ? { logger: opciones.logger } : {});

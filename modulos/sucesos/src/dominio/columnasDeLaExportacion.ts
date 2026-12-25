@@ -63,12 +63,15 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   avisos_del_suceso: ["tipo", "destino", "motivo", "norma", "jurisdiccion", "canal"],
   bienes_afectados_del_dano: ["tipo"],
   cambios_significativos_del_pre: ["tipo"],
+  // Del plan de respuesta, qué se enseñó: en una capacitación lo reservado es quién y su constancia (T1-456).
+  capacitaciones_del_pre: ["contenido"],
   // La clave lleva solo ids y la extensión; la huella es la del archivo, no la de un texto.
   cargas_de_evidencia: ["clave", "tipo", "huella"],
   comunicaciones_del_suceso: ["tipo", "canal", "destino", "papel"],
   conciliaciones_de_cargas_de_evidencia: ["estado", "motivo", "version_encontrada", "huella_encontrada"],
   constancias_de_comunicacion: ["momento"],
-  contactos_de_emergencia: ["tipo", "provincia", "departamento", "municipio"],
+  // La denominación es la de la dependencia («Comisaría 3ra»); el teléfono y el canal alternativo se reservan.
+  contactos_de_emergencia: ["tipo", "denominacion", "provincia", "departamento", "municipio"],
   coordinaciones_del_pre: ["operador"],
   costos_del_dano: ["area", "rubro", "unidad"],
   cumplimientos_de_reloj: ["motivo", "comunicacion_tipo"],
@@ -100,8 +103,9 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   medidas_del_suceso: ["origen", "estado"],
   normalizaciones_del_suceso: ["boletin_de_precaucion"],
   ordenes_de_paso_del_suceso: ["orden"],
-  recursos_de_auxilio: ["tipo", "estado"],
+  recursos_de_auxilio: ["tipo", "descripcion", "base", "estado"],
   relojes_del_suceso: ["clave", "tipo"],
+  simulacros_del_pre: ["escenario"],
   // `magnitud` y `no_aplica` se reservan por ruta: el resto del objeto (vagones, dato que no aplica) sale.
   sucesos: [
     "numero",
@@ -126,20 +130,6 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   validaciones_de_difusion: ["destino"],
   validaciones_de_envio_a_la_cnrt: ["decision"],
   verificaciones_del_expediente: ["verificacion"],
-  versiones_del_pre: ["titulo", "referencia_documento", "cambios_atendidos"],
+  versiones_del_pre: ["titulo", "referencia_documento", "cambios_atendidos", "constancia_cnrt"],
   vinculos_con_convenio: ["convenio", "tren"],
-};
-
-/**
- * Se escriben a mano y podrían llevar un dato personal, pero reservarlas queda para otra tarea: hoy salen completas. Son
- * del plan de respuesta: van en la exportación general y nunca en el expediente.
- */
-export const COLUMNAS_POR_DECIDIR: Columnas = {
-  cambios_significativos_del_pre: ["descripcion"],
-  capacitaciones_del_pre: ["contenido", "instructor", "constancia"],
-  contactos_de_emergencia: ["denominacion", "telefono", "canal_alternativo"],
-  coordinaciones_del_pre: ["constancia"],
-  recursos_de_auxilio: ["descripcion", "base"],
-  simulacros_del_pre: ["escenario", "participantes", "resultados", "acciones"],
-  versiones_del_pre: ["motivo", "responsable", "constancia_cnrt"],
 };

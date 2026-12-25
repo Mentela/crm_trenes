@@ -257,6 +257,12 @@ describe("con la red cargada", () => {
       comunicaciones: unknown[];
       contenido: { bienes: { existencia: string }[] };
     }>(`/bienes/inventarios-iniciales/${inventarios[0]?.id}`);
+    // Lo pide un usuario y lo confirma otro; la ruta de un solo paso no se usa.
+    expect(inicial).toMatchObject({
+      pedidoPor: `usuario:${USUARIOS.concesionario.id}`,
+      congeladoPor: `usuario:${USUARIOS["jefe-via-belgrano"].id}`,
+    });
+    expect(despues.filter((p) => p.url === "/bienes/inventarios-iniciales")).toEqual([]);
     expect(inicial.acta).toMatchObject({
       constancias: [{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }],
     });
@@ -332,7 +338,7 @@ describe("con la red cargada", () => {
     });
   });
 
-  it("quien aprueba no es quien registró: solicitudes, alta de la concesionaria y actas de constatación", async () => {
+  it("quien aprueba no es quien registró: solicitudes, alta de la concesionaria, actas de constatación y el inventario inicial", async () => {
     const { rows } = await base.pool.query<{ que: string; registro: string; aprobo: string }>(
       `select 'solicitud' as que, registrado_por as registro, resuelta_por as aprobo from acceso.solicitudes
         where resuelta_por is not null
@@ -341,9 +347,18 @@ describe("con la red cargada", () => {
         where es_la_concesionaria and alta_confirmada_por is not null
         union all
        select 'acta', a.cargada_por, c.confirmada_por from bienes.confirmaciones_de_constatacion c
-         join bienes.constataciones_de_reclamo a on a.reclamo_id = c.reclamo_id`,
+         join bienes.constataciones_de_reclamo a on a.reclamo_id = c.reclamo_id
+        union all
+       select 'inventario', pedido_por, respondido_por from bienes.pedidos_de_congelamiento`,
     );
-    expect(rows.map((r) => r.que).sort()).toEqual(["acta", "operador", "solicitud", "solicitud", "solicitud"]);
+    expect(rows.map((r) => r.que).sort()).toEqual([
+      "acta",
+      "inventario",
+      "operador",
+      "solicitud",
+      "solicitud",
+      "solicitud",
+    ]);
     for (const { que, registro, aprobo } of rows) expect(aprobo, que).not.toBe(registro);
   });
 
@@ -440,6 +455,9 @@ describe("con la red cargada", () => {
   }
 
   const BASE = "/ambiente/linea-de-base";
+  const PEDIDOS = "/bienes/pedidos-de-congelamiento";
+  const DEL_INVENTARIO = /inventarios-iniciales|pedidos-de-congelamiento/;
+  const DEL_INVENTARIO_O_LA_RED = /^\/red|informes-conjuntos|inventarios-iniciales|pedidos-de-congelamiento/;
   it("no congela ni presenta una línea de base con registros de una persona", () =>
     conOtraBase(async ({ cargarla, cortarla, hacer }) => {
       const { cuerpo, url } = await cortarla(/linea-de-base\/puntos$/);
@@ -470,7 +488,7 @@ describe("con la red cargada", () => {
         const escrituras: Pedido[] = [];
         const { modulos } = await cargarla(escrituras);
 
-        expect(escrituras.filter((p) => /^\/red|informes-conjuntos|inventarios-iniciales/.test(p.url))).toEqual([]);
+        expect(escrituras.filter((p) => DEL_INVENTARIO_O_LA_RED.test(p.url))).toEqual([]);
         expect(modulos["Red ferroviaria"]?.pendientes).toEqual([expect.stringContaining("urquiza")]);
         expect(modulos.Bienes?.pendientes).toEqual([
           expect.stringContaining("cierre del informe conjunto"),
@@ -483,16 +501,93 @@ describe("con la red cargada", () => {
       { vacia: true },
     ));
 
-  it("no carga ni comunica el acta de un inventario inicial que congeló una persona", () =>
+  type Congelar = { id: string; estado: string; pedidoPor: string; respondidoPor: string | null };
+
+  // Con el acta de la carga y uno de sus dos usuarios: alcanza con que el otro no sea el suyo.
+  it.each<{ pide: Pedido["usuario"]; confirma: Pedido["usuario"] }>([
+    { pide: "jefe-transporte-belgrano", confirma: "jefe-via-belgrano" },
+    { pide: "concesionario", confirma: "jefe-transporte-belgrano" },
+  ])(
+    "no carga ni comunica el acta de un inventario inicial que pidió $pide y confirmó $confirma",
+    ({ pide, confirma }) =>
+      conOtraBase(async ({ cargarla, cortarla, hacer }) => {
+        const { cuerpo, url } = await cortarla(/pedidos-de-congelamiento$/);
+        const { id } = await hacer<Congelar>(pide, "POST", url, cuerpo);
+        const { inventarioId } = await hacer<{ inventarioId: string }>(confirma, "POST", `${url}/${id}/confirmacion`);
+        const inventario = `/bienes/inventarios-iniciales/${inventarioId}`;
+        const congelado = await hacer("concesionario", "GET", inventario);
+
+        const escrituras: Pedido[] = [];
+        const { modulos } = await cargarla(escrituras);
+
+        expect(escrituras.filter((p) => DEL_INVENTARIO.test(p.url))).toEqual([]);
+        expect(modulos.Bienes?.pendientes).toEqual([expect.stringContaining("acta del inventario inicial")]);
+        expect(await hacer("concesionario", "GET", inventario)).toEqual(congelado);
+      }),
+  );
+
+  it("REQ-BIE-006: cortada entre el pedido y la confirmación, al repetirla otra persona confirma ese pedido y termina igual", () =>
     conOtraBase(async ({ cargarla, cortarla, hacer }) => {
-      const { cuerpo, url } = await cortarla(/inventarios-iniciales$/);
-      await hacer("jefe-via-belgrano", "POST", url, cuerpo);
+      const confirmacion = await cortarla(/pedidos-de-congelamiento\/[^/]+\/confirmacion$/);
+      expect(confirmacion.usuario).toBe("jefe-via-belgrano");
+      const pedidos = () => hacer<{ pedidos: Congelar[] }>("concesionario", "GET", PEDIDOS);
+      const [dejado] = (await pedidos()).pedidos;
+      expect(dejado).toMatchObject({ estado: "abierto", pedidoPor: `usuario:${USUARIOS.concesionario.id}` });
+      const iniciales = "/bienes/inventarios-iniciales";
+      expect(await hacer("concesionario", "GET", iniciales)).toMatchObject({ inventarios: [] });
 
       const escrituras: Pedido[] = [];
       const { modulos } = await cargarla(escrituras);
 
-      expect(escrituras.filter((p) => p.url.includes("inventarios-iniciales"))).toEqual([]);
-      expect(modulos.Bienes?.pendientes).toEqual([expect.stringContaining("acta del inventario inicial")]);
+      expect(escrituras.filter((p) => DEL_INVENTARIO.test(p.url)).map((p) => [p.usuario, p.url])).toEqual([
+        ["jefe-via-belgrano", `${PEDIDOS}/${dejado?.id}/confirmacion`],
+        ["concesionario", expect.stringMatching(/inventarios-iniciales\/[^/]+\/acta$/)],
+        ["concesionario", expect.stringMatching(/inventarios-iniciales\/[^/]+\/comunicaciones$/)],
+      ]);
+      expect(modulos.Bienes).toEqual(conRed.modulos.Bienes);
+      expect((await pedidos()).pedidos).toEqual([
+        expect.objectContaining({
+          id: dejado?.id,
+          estado: "confirmado",
+          respondidoPor: `usuario:${USUARIOS["jefe-via-belgrano"].id}`,
+        }),
+      ]);
+
+      const alRepetirla: Pedido[] = [];
+      await cargarla(alRepetirla);
+      expect(alRepetirla).toEqual([]);
+    }));
+
+  it("REQ-BIE-006: el pedido abierto de una persona ajena no lo confirma ni lo rechaza, no congela, avisa y sigue", () =>
+    conOtraBase(async ({ cargarla, cortarla, hacer }) => {
+      const { cuerpo, url } = await cortarla(/pedidos-de-congelamiento$/);
+      const suyo = await hacer<Congelar>("jefe-transporte-belgrano", "POST", url, cuerpo);
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      expect(escrituras.filter((p) => DEL_INVENTARIO.test(p.url))).toEqual([]);
+      expect(modulos.Bienes?.pendientes).toEqual([
+        expect.stringContaining("el pedido de congelar Belgrano lo hizo o lo respondió una persona"),
+      ]);
+      expect(await hacer("concesionario", "GET", PEDIDOS)).toMatchObject({ pedidos: [suyo] });
+      expect(await hacer("concesionario", "GET", "/bienes/inventarios-iniciales")).toMatchObject({ inventarios: [] });
+      // Lo demás se carga igual.
+      expect(modulos.Bienes?.cuenta).toMatchObject({ "reclamo acta_confirmada": 1 });
+      expect(modulos.Acceso).toEqual(conRed.modulos.Acceso);
+    }));
+
+  it("si una persona rechazó el pedido de la carga, no lo vuelve a pedir", () =>
+    conOtraBase(async ({ cargarla, cortarla, hacer }) => {
+      const confirmacion = await cortarla(/pedidos-de-congelamiento\/[^/]+\/confirmacion$/);
+      const rechazo = confirmacion.url.replace(/confirmacion$/, "rechazo");
+      await hacer("jefe-transporte-belgrano", "POST", rechazo, { motivo: "la fecha no es la del acta" });
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      expect(escrituras.filter((p) => DEL_INVENTARIO.test(p.url))).toEqual([]);
+      expect(modulos.Bienes?.pendientes).toEqual([expect.stringContaining("lo respondió una persona")]);
     }));
 
   it.each<{ caso: string; corte: RegExp; congela: Pedido["usuario"]; corrige?: true; aviso: string }>([

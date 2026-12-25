@@ -41,7 +41,8 @@ export type DependenciasDeBienes = {
   consultasDeRed: ConsultasDeRed;
   /**
    * El Acta de TdP confirmada de la red (T1-432; contrato 5.4.2), para no congelar el inventario inicial con otra. Sin
-   * ella se congela sin comparar, hasta que la conecten la API y los datos de prueba (T1-458 la hace obligatoria).
+   * ella, congelarlo, pedirlo y confirmar el pedido responden 503 `acta-de-la-red-sin-conexion` y no guardan nada
+   * (T1-458).
    */
   actaDeLaRed?: LeerActaConfirmadaDeLaRed;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */

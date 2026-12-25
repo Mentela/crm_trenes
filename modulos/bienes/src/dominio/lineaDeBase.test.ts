@@ -8,6 +8,7 @@ import {
   CITA_DEL_9_6_7,
   calificarReclamo,
   compararConElInicio,
+  type DatosDelActa,
   dentroDeLaLineaDeBase,
   type EntradaDelActa,
   exigirLaDeLaRed,
@@ -83,6 +84,10 @@ describe("acta de TdP con el inventario firmado fuera del sistema (REQ-BIE-006)"
       expect(error.message).toContain("belgrano");
       expect(error.message).toContain("«Acta N.º 1» del 2027-05-31");
     }
+  });
+
+  it("REQ-BIE-006: solo `null` dice que la red no tiene acta: una lectura que no contesta nada no deja congelar", () => {
+    expect(() => exigirLaDeLaRed("belgrano", acta as DatosDelActa, undefined as never)).toThrow(TypeError);
   });
 
   it("REQ-BIE-006: la huella es la del JSON canónico: el mismo contenido da la misma huella y un cambio la altera", () => {

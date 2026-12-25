@@ -21,7 +21,8 @@ export function validarMotivoDeLectura(motivo: string | null | undefined): strin
       codigo: "motivo-obligatorio",
       titulo: "Falta el motivo de la lectura",
       estado: 422,
-      detalle: "Para ver los datos reservados del suceso hay que decir para qué (queda en la auditoría)",
+      detalle:
+        "Para ver los datos reservados del suceso hay que decir para qué (queda guardado con el usuario y no se puede cambiar)",
       errores: [{ campo: "motivo", mensaje: `Motivo de la lectura, hasta ${MOTIVO_MAXIMO} caracteres` }],
     });
   }

@@ -10,6 +10,7 @@ import { dentroDeAlcance, exigir, SIN_RESTRICCION, tieneRol, type Usuario } from
 import { conflicto, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
+import { responsableParaEventos } from "../dominio/investigacion.ts";
 import {
   ANEXO_1,
   type Comunicacion,
@@ -26,6 +27,7 @@ import {
   planVigente,
   relojAnual,
 } from "../dominio/planDeRespuesta.ts";
+import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
   actorDe,
   ahoraDe,
@@ -47,6 +49,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Versión del PRE";
 const recurso = (id: string) => `sucesos.version-del-pre/${id}`;
@@ -220,8 +223,10 @@ export async function registrarVersion(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
-      despues: version,
+      despues: auditado("versionDelPre", version),
     });
+    // Ley 25.326: el motivo es texto libre y no sale; el responsable, solo si es un cargo del catálogo (T1-456).
+    const responsable = responsableParaEventos(version.responsable);
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.versionDelPreRegistrada,
       datos: {
@@ -231,8 +236,7 @@ export async function registrarVersion(
         numero,
         revisadaEl: version.revisadaEl,
         vigenteDesde: version.vigenteDesde,
-        motivo: version.motivo,
-        responsable: version.responsable,
+        ...(responsable === undefined ? {} : { responsable }),
         cambiosAtendidos,
       },
     });
@@ -305,7 +309,7 @@ export async function comunicarVersion(
       erroresDeComunicacion(datos, { revisadaEl: fila.revisada_el }, hoyDe(deps)),
       "La comunicación a la CNRT",
     );
-    const [antes] = await armar(trx, [fila]);
+    const [antes] = (await armar(trx, [fila])) as [VersionDelPre];
     await trx
       .updateTable("sucesos.versiones_del_pre")
       .set({
@@ -317,10 +321,13 @@ export async function comunicarVersion(
       .where("id", "=", id)
       .execute();
     const version = await unaVersion(trx, id);
-    await auditar<TablasDeSucesos>(trx, {
+    await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "comunicar",
       recurso: recurso(id),
+      de: "versionDelPre",
+      origen: { tabla: "versiones_del_pre", id },
+      dueno: { empresaId: version.empresaId, linea: version.linea },
       antes,
       despues: version,
     });
@@ -379,7 +386,7 @@ export async function registrarCoordinacion(
       actor: actorDe(usuario),
       accion: "coordinar",
       recurso: recurso(versionId),
-      despues: { coordinacionId: id, ...datos },
+      despues: auditado("coordinacionDelPre", { coordinacionId: id, ...datos }),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.coordinacionDelPreRegistrada,
@@ -482,7 +489,7 @@ export async function registrarCambioSignificativo(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: `sucesos.cambio-significativo-del-pre/${id}`,
-      despues: cambio,
+      despues: auditado("cambioSignificativoDelPre", cambio),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.cambioSignificativoRegistrado,
