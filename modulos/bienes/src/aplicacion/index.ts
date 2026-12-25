@@ -18,6 +18,7 @@ export * from "./inventarioInicial.ts";
 export * from "./limiteDeCargasDeFotos.ts";
 export * from "./observaciones.ts";
 export * from "./ocupaciones.ts";
+export * from "./pedidosDeCongelamiento.ts";
 export * from "./reclamos.ts";
 export * from "./relevamientos.ts";
 export * from "./topeDeVerificacion.ts";

@@ -53,6 +53,11 @@ describe("acta de TdP con el inventario firmado fuera del sistema (REQ-BIE-006)"
     ]);
   });
 
+  it("REQ-BIE-006: una referencia con el carácter nulo, que PostgreSQL no guarda, es una falta más: 422", () => {
+    const error = errorDe(() => validarActa({ ...acta, referenciaDelActa: "Acta\0 1" }, HOY));
+    expect(error).toMatchObject({ estado: 422, codigo: "acta-invalida", errores: [{ campo: "referenciaDelActa" }] });
+  });
+
   it("REQ-BIE-006: el acta no puede ser futura", () => {
     const error = errorDe(() => validarActa({ ...acta, fechaDelActa: "2027-06-02" }, HOY));
     expect(error.errores).toEqual([{ campo: "fechaDelActa", mensaje: expect.stringContaining("futura") }]);

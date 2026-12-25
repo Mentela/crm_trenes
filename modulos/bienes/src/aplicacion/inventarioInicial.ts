@@ -8,7 +8,8 @@
 // imprime en el acta, las partes la firman fuera del sistema y el PDF se carga después (`actaDelInventario.ts`). El
 // congelamiento se encadena en la auditoría y el inventario guarda la secuencia y la huella de ese registro (ADR 0017,
 // D). Sale del informe conjunto cerrado de la línea (REQ-BIE-003): sin él no hay inventario inicial. No cambia ni se
-// borra (la base lo rechaza): los cambios posteriores son versiones nuevas del inventario vivo.
+// borra (la base lo rechaza): los cambios posteriores son versiones nuevas del inventario vivo. Lo pide una persona y lo
+// confirma otra (`pedidosDeCongelamiento.ts`, T1-476); en un solo paso, hasta T1-478.
 // La verificación recalcula la huella y la compara con la guardada y con los registros encadenados.
 //
 // Autorización por recurso (contrato 7.2.10.2): el inventario es de una empresa y una línea, sin ramal (quien está
@@ -57,6 +58,7 @@ import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
 import { historialesParaAuditar, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
 import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
 import { candadoDelInforme } from "./observaciones.ts";
+import { pedidoAbierto, terminarPedido } from "./pedidoDeCongelamientoGuardado.ts";
 import { contarVerificacion } from "./topeDeVerificacion.ts";
 
 /** Un bien tal como quedó en el inventario inicial: lo del informe conjunto más su versión del maestro y su estado. */
@@ -91,8 +93,12 @@ export type ResumenDelInventarioInicial = {
   huella: string;
   bienes: number;
   enDiscrepancia: number;
+  /** Quién lo congeló: con pedido (T1-476), quien lo confirmó. */
   congeladoPor: string;
   congeladoEn: string;
+  /** El pedido del que salió y quién lo hizo: otra persona. Nulos si se congeló en un solo paso. */
+  pedidoId: string | null;
+  pedidoPor: string | null;
 };
 
 export type InventarioInicial = ResumenDelInventarioInicial & {
@@ -158,6 +164,8 @@ function consultaDeInventarios(db: Db | Trx) {
       "i.en_discrepancia",
       "i.congelado_por",
       "i.congelado_en",
+      "i.pedido_id",
+      "i.pedido_por",
     ]);
 }
 
@@ -176,6 +184,8 @@ const resumenDe = (f: Fila): ResumenDelInventarioInicial => ({
   enDiscrepancia: f.en_discrepancia,
   congeladoPor: f.congelado_por,
   congeladoEn: instante(f.congelado_en),
+  pedidoId: f.pedido_id,
+  pedidoPor: f.pedido_por,
 });
 
 async function leerPorId(db: Db | Trx, id: string): Promise<InventarioInicial | null> {
@@ -209,13 +219,13 @@ async function inventarioAutorizado(db: Db | Trx, usuario: Usuario, id: string):
  * la versión con `vigente_desde <= cerrado_en < vigente_hasta` (o sin `vigente_hasta`), como el inventario «a una fecha».
  */
 async function conSuVersionAlCierre(
-  trx: Trx,
+  db: Db | Trx,
   empresa: string,
   cerradoEn: Date,
   bienes: BienDelInformeCerrado[],
 ): Promise<BienDelInventarioInicial[]> {
   if (bienes.length === 0) return [];
-  const versiones = await trx
+  const versiones = await db
     .selectFrom("bienes.versiones_bien")
     .select(["bien_id", "numero", sql<string | null>`km::text`.as("km"), "estado"])
     .where("vigente_desde", "<=", cerradoEn)
@@ -256,13 +266,147 @@ export async function exigirActaDeLaRed(
   exigirLaDeLaRed(linea, acta, await deps.actaDeLaRed(trx, { linea }));
 }
 
+/** Lo que se congelaría de una línea, con su huella. */
+type ACongelar = { contenido: ContenidoDelInventarioInicial; huella: string };
+
 /**
- * Congela el inventario inicial de la línea de la empresa del usuario con la fecha y la referencia del Acta de TdP
- * (REQ-BIE-006). Sin las partes: la respuesta da la huella para imprimirla en el acta antes de firmarla (ADR 0017, A).
- * Exige escribir en la línea entera (404 fuera del alcance), el informe conjunto de la línea cerrado (422) y la fecha y
- * la referencia del acta (422 `acta-invalida`). Uno solo por empresa y línea (409), y con la misma acta que la red de la
- * línea, si ya la confirmó (409 `acta-distinta-de-la-de-la-red`). Todo en una transacción: la auditoría encadena la
- * huella (el inventario guarda la secuencia y la huella de ese registro), el inventario y el evento.
+ * El contenido del inventario inicial de la línea con esa acta, y su huella. T1-168: lo relevado es lo del informe
+ * conjunto cerrado (su contenido guardado, que no cambia) con la versión del maestro que regía al cierre. Sin candados:
+ * para congelar, `loQueSeCongela`. Sin el informe cerrado o sin bienes, 422.
+ */
+export async function contenidoDelInventario(
+  db: Db | Trx,
+  empresa: string,
+  linea: string,
+  { fechaDelActa, referenciaDelActa }: DatosDelActa,
+): Promise<ACongelar> {
+  const informe = await db
+    .selectFrom("bienes.informes_conjuntos")
+    .select(["id", "contenido", "cerrado_en"])
+    .where("empresa_id", "=", empresa)
+    .where("linea", "=", linea)
+    .executeTakeFirst();
+  if (!informe) throw informeAbierto(linea);
+  const relevados = (informe.contenido as { bienes: BienDelInformeCerrado[] }).bienes;
+  const bienes = await conSuVersionAlCierre(db, empresa, new Date(informe.cerrado_en), relevados);
+  if (bienes.length === 0) {
+    throw new ErrorDeDominio({
+      codigo: "inventario-sin-bienes",
+      titulo: "La línea no tiene bienes transferidos",
+      estado: 422,
+      detalle: `No hay bienes transferidos vigentes de la línea ${linea} para congelar`,
+    });
+  }
+  const contenido: ContenidoDelInventarioInicial = {
+    empresaId: empresa,
+    linea,
+    informeConjuntoId: informe.id,
+    fechaDelActa,
+    referenciaDelActa,
+    bienes,
+  };
+  return { contenido, huella: huellaDeContenido(contenido) };
+}
+
+/**
+ * Toma el candado del informe de la empresa y la línea, que ordena los congelamientos, los pedidos y el cierre del
+ * informe, y con él exige lo que hace falta para congelar: el informe cerrado (422), que no esté congelada (409) y la
+ * misma acta que la red (409, `exigirActaDeLaRed`). Devuelve lo que se congela. Se llama antes de auditar.
+ */
+export async function loQueSeCongela(
+  trx: Trx,
+  deps: Pick<DependenciasDeBienes, "actaDeLaRed">,
+  empresa: string,
+  linea: string,
+  acta: DatosDelActa,
+): Promise<ACongelar> {
+  if (!(await candadoDelInforme(trx, empresa, linea))) throw informeAbierto(linea);
+  const existente = await trx
+    .selectFrom("bienes.inventarios_iniciales")
+    .select("id")
+    .where("empresa_id", "=", empresa)
+    .where("linea", "=", linea)
+    .executeTakeFirst();
+  if (existente) {
+    throw conflicto(`El inventario inicial de la línea ${linea} ya está congelado: es uno solo (contrato 5.4.2)`);
+  }
+  await exigirActaDeLaRed(trx, deps, linea, acta);
+  return contenidoDelInventario(trx, empresa, linea, acta);
+}
+
+/**
+ * Guarda el inventario congelado, encadenado en la auditoría, y publica su evento; devuelve su id. `autor` es quien
+ * congela; con `pedido` (T1-476), quien confirmó, y el inventario y su registro nombran también a quien lo pidió.
+ */
+export async function guardarInventarioInicial(
+  trx: Trx,
+  { contenido, huella }: ACongelar,
+  { autor: congeladoPor, ahora }: { autor: string; ahora: Date },
+  pedido: { id: string; pedidoPor: string } | null,
+): Promise<string> {
+  const { bienes, ...delActa } = contenido;
+  const enDiscrepancia = bienes.filter((b) => b.enDiscrepancia).map((b) => b.bienId);
+  const id = nuevoId("bii");
+  const congeladoEn = instante(ahora);
+  // ADR 0017 (D): primero la auditoría, así el inventario guarda la secuencia y la huella del registro que lo encadena.
+  const registro = await auditar<TablasDeBienes>(trx, {
+    actor: congeladoPor,
+    accion: ACCIONES_ENCADENADAS.congelar,
+    recurso: recurso(id),
+    despues: {
+      id,
+      ...delActa,
+      finDeLaLineaDeBase: finDeLaLineaDeBase(delActa.fechaDelActa),
+      huella,
+      bienes: bienes.length,
+      enDiscrepancia: enDiscrepancia.length,
+      bienesEnDiscrepancia: enDiscrepancia,
+      congeladoPor,
+      congeladoEn,
+      ...(pedido ? { pedidoId: pedido.id, pedidoPor: pedido.pedidoPor } : {}),
+    },
+  });
+  await trx
+    .insertInto("bienes.inventarios_iniciales")
+    .values({
+      id,
+      empresa_id: delActa.empresaId,
+      linea: delActa.linea,
+      informe_conjunto_id: delActa.informeConjuntoId,
+      fecha_del_acta: delActa.fechaDelActa,
+      referencia_del_acta: delActa.referenciaDelActa,
+      contenido: JSON.stringify(contenido),
+      huella,
+      bienes: bienes.length,
+      en_discrepancia: enDiscrepancia.length,
+      congelado_por: congeladoPor,
+      congelado_en: congeladoEn,
+      auditoria_secuencia: registro.secuencia,
+      auditoria_huella: registro.huella,
+      pedido_id: pedido?.id ?? null,
+      pedido_por: pedido?.pedidoPor ?? null,
+    })
+    .execute();
+  const datos: DatosInventarioInicialCongelado = {
+    inventarioId: id,
+    ...delActa,
+    huella,
+    bienes: bienes.length,
+    bienesEnDiscrepancia: enDiscrepancia,
+    congeladoEn,
+    autor: congeladoPor,
+  };
+  await publicar(trx, { ...EVENTOS_DE_BIENES.inventarioInicialCongelado, datos });
+  return id;
+}
+
+/**
+ * Congela en un solo paso el inventario inicial de la línea de la empresa del usuario con la fecha y la referencia del
+ * Acta de TdP (REQ-BIE-006). Sigue hasta T1-478, que lo saca: lo que vale para la primera TdP es el pedido y su
+ * confirmación por otra persona (`pedidosDeCongelamiento.ts`). Sin las partes: la respuesta da la huella para imprimirla
+ * en el acta antes de firmarla (ADR 0017, A). Exige escribir en la línea entera (404 fuera del alcance), la fecha y la
+ * referencia del acta (422 `acta-invalida`) y lo de `loQueSeCongela`. Todo en una transacción: la auditoría encadena la
+ * huella, el inventario, el evento y, si la línea tenía un pedido abierto, el pedido sin efecto, que ya no se confirma.
  */
 export async function congelarInventarioInicial(
   deps: DependenciasDeBienes,
@@ -275,107 +419,12 @@ export async function congelarInventarioInicial(
   exigir(usuario, "escribir", recursoDelInventario({ empresaId: empresa, linea }));
   const acta = validarActa(pedido, fechaArgentina(ahora));
   return enTransaccion(deps.db, async (trx) => {
-    // El candado del informe de la empresa y la línea: ordena dos congelamientos y el cierre del informe.
-    if (!(await candadoDelInforme(trx, empresa, linea))) throw informeAbierto(linea);
-    const existente = await trx
-      .selectFrom("bienes.inventarios_iniciales")
-      .select("id")
-      .where("empresa_id", "=", empresa)
-      .where("linea", "=", linea)
-      .executeTakeFirst();
-    if (existente) {
-      throw conflicto(`El inventario inicial de la línea ${linea} ya está congelado: es uno solo (contrato 5.4.2)`);
-    }
-    await exigirActaDeLaRed(trx, deps, linea, acta);
-    // T1-168: lo relevado es lo del informe cerrado (su contenido guardado, que no cambia) con el maestro de ese momento.
-    const informe = await trx
-      .selectFrom("bienes.informes_conjuntos")
-      .select(["id", "contenido", "cerrado_en"])
-      .where("empresa_id", "=", empresa)
-      .where("linea", "=", linea)
-      .executeTakeFirstOrThrow();
-    // Lo que se congela no cambia: el contenido del informe cerrado es inmutable y la versión que regía al cierre
-    // también (un cambio posterior del maestro es una versión nueva, desde después del cierre).
-    const relevados = (informe.contenido as { bienes: BienDelInformeCerrado[] }).bienes;
-    const bienes = await conSuVersionAlCierre(trx, empresa, new Date(informe.cerrado_en), relevados);
-    if (bienes.length === 0) {
-      throw new ErrorDeDominio({
-        codigo: "inventario-sin-bienes",
-        titulo: "La línea no tiene bienes transferidos",
-        estado: 422,
-        detalle: `No hay bienes transferidos vigentes de la línea ${linea} para congelar`,
-      });
-    }
-
-    const contenido: ContenidoDelInventarioInicial = {
-      empresaId: empresa,
-      linea,
-      informeConjuntoId: informe.id,
-      fechaDelActa: acta.fechaDelActa,
-      referenciaDelActa: acta.referenciaDelActa,
-      bienes,
-    };
-    const huella = huellaDeContenido(contenido);
-    const enDiscrepancia = bienes.filter((b) => b.enDiscrepancia).map((b) => b.bienId);
-    const id = nuevoId("bii");
-    const congeladoPor = actorDe(usuario);
-    const congeladoEn = instante(ahora);
-    // ADR 0017 (D): primero la auditoría, así el inventario guarda la secuencia y la huella del registro que lo encadena.
-    const registro = await auditar<TablasDeBienes>(trx, {
-      actor: congeladoPor,
-      accion: ACCIONES_ENCADENADAS.congelar,
-      recurso: recurso(id),
-      despues: {
-        id,
-        empresaId: empresa,
-        linea,
-        informeConjuntoId: informe.id,
-        fechaDelActa: acta.fechaDelActa,
-        referenciaDelActa: acta.referenciaDelActa,
-        finDeLaLineaDeBase: finDeLaLineaDeBase(acta.fechaDelActa),
-        huella,
-        bienes: bienes.length,
-        enDiscrepancia: enDiscrepancia.length,
-        bienesEnDiscrepancia: enDiscrepancia,
-        congeladoPor,
-        congeladoEn,
-      },
-    });
-    await trx
-      .insertInto("bienes.inventarios_iniciales")
-      .values({
-        id,
-        empresa_id: empresa,
-        linea,
-        informe_conjunto_id: informe.id,
-        fecha_del_acta: acta.fechaDelActa,
-        referencia_del_acta: acta.referenciaDelActa,
-        contenido: JSON.stringify(contenido),
-        huella,
-        bienes: bienes.length,
-        en_discrepancia: enDiscrepancia.length,
-        congelado_por: congeladoPor,
-        congelado_en: congeladoEn,
-        auditoria_secuencia: registro.secuencia,
-        auditoria_huella: registro.huella,
-      })
-      .execute();
-    const inventario = (await leerPorId(trx, id)) as InventarioInicial;
-    const datos: DatosInventarioInicialCongelado = {
-      inventarioId: id,
-      empresaId: empresa,
-      linea,
-      informeConjuntoId: informe.id,
-      fechaDelActa: acta.fechaDelActa,
-      referenciaDelActa: acta.referenciaDelActa,
-      huella,
-      bienes: bienes.length,
-      bienesEnDiscrepancia: enDiscrepancia,
-      congeladoEn,
-      autor: congeladoPor,
-    };
-    await publicar(trx, { ...EVENTOS_DE_BIENES.inventarioInicialCongelado, datos });
-    return inventario;
+    const aCongelar = await loQueSeCongela(trx, deps, empresa, linea, acta);
+    const quien = { autor: actorDe(usuario), ahora };
+    const id = await guardarInventarioInicial(trx, aCongelar, quien, null);
+    const abierto = await pedidoAbierto(trx, empresa, linea);
+    if (abierto) await terminarPedido(trx, abierto.id, { estado: "sin_efecto", inventarioId: id }, quien);
+    return (await leerPorId(trx, id)) as InventarioInicial;
   });
 }
 
@@ -403,6 +452,8 @@ const COLUMNAS_DEL_CONGELAMIENTO = {
   enDiscrepancia: "en_discrepancia",
   congeladoPor: "congelado_por",
   congeladoEn: "congelado_en",
+  pedidoId: "pedido_id",
+  pedidoPor: "pedido_por",
 } as const;
 
 /**
@@ -424,6 +475,9 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
     enDiscrepancia: inventario.enDiscrepancia,
     congeladoPor: inventario.congeladoPor,
     congeladoEn: inventario.congeladoEn,
+    // Un registro sin pedido, como todos los de antes de T1-476, no los nombra: se compara como nulo.
+    pedidoId: inventario.pedidoId,
+    pedidoPor: inventario.pedidoPor,
   };
   return { esperado, nombres: COLUMNAS_DEL_CONGELAMIENTO };
 }

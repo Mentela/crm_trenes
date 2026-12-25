@@ -183,8 +183,10 @@ const camposDelResumen = {
   },
   bienes: { type: "integer" },
   enDiscrepancia: { type: "integer", description: "Bienes con alguna observación (contrato 6.1.5)" },
-  congeladoPor: { type: "string" },
+  congeladoPor: { type: "string", description: "Quién lo congeló; con un pedido, quien lo confirmó" },
   congeladoEn: { type: "string", format: "date-time" },
+  pedidoId: { type: ["string", "null"], description: "El pedido del que salió; `null` si se congeló en un solo paso" },
+  pedidoPor: { type: ["string", "null"], description: "Quién pidió congelarlo: otra persona que quien confirmó" },
 } as const;
 
 const requeridosDelResumen = Object.keys(camposDelResumen);

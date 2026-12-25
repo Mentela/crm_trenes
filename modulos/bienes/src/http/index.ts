@@ -170,6 +170,7 @@ import {
   type PdfsEnCuerpo,
   pdfDesdeElCuerpo,
 } from "./fotos.ts";
+import { registrarRutasDelCongelamiento } from "./pedidosDeCongelamiento.ts";
 
 /**
  * Puertos que el módulo recibe de las apps: la base, las consultas de la red, el almacén de las fotos con su tamaño
@@ -732,7 +733,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
             "observaciones («en discrepancia») y sus ocupaciones, con la huella SHA-256 del contenido: la respuesta " +
             "la da para imprimirla en el acta antes de que las partes la firmen fuera del sistema (ADR 0017; contrato " +
             "5.4.2). Se encadena en la auditoría. Sale del informe conjunto cerrado. Uno por línea; no cambia: los " +
-            "cambios posteriores son versiones nuevas del inventario vivo.",
+            "cambios posteriores son versiones nuevas del inventario vivo. En un solo paso, sin otra persona: sigue " +
+            "hasta T1-478. Para la toma de posesión, `/bienes/pedidos-de-congelamiento`. Si la línea tenía un pedido " +
+            "abierto, queda sin efecto.",
           tags: TAGS_DE_LINEA_DE_BASE,
           body: pedidoDeCongelamiento,
           response: { 201: inventarioInicial, ...erroresDelCongelamiento },
@@ -838,6 +841,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`).send(comunicacion);
       },
     );
+
+    // T1-476: lo pide congelar una persona y lo confirma otra. La ruta de un solo paso, arriba, sigue hasta T1-478.
+    registrarRutasDelCongelamiento(app, dependencias);
 
     app.get<{ Params: { id: string }; Querystring: { fecha?: string } }>(
       `${INVENTARIO}/:id/linea-de-base`,

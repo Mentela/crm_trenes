@@ -74,6 +74,13 @@ describe("montaje del módulo", () => {
       // T1-167 (ADR 0017): el acta firmada fuera del sistema y la comunicación fehaciente de su huella.
       `POST /bienes/inventarios-iniciales/:id/acta ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `POST /bienes/inventarios-iniciales/:id/comunicaciones ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      // T1-476: lo pide congelar una persona y lo confirma otra.
+      `GET /bienes/pedidos-de-congelamiento ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `GET /bienes/pedidos-de-congelamiento/:id ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento/:id/confirmacion ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento/:id/rechazo ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      `POST /bienes/pedidos-de-congelamiento/:id/retiro ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `GET /bienes/inventario/:id/linea-de-base ${permiso("leer")}`,
       `GET /bienes/reclamos ${permisoDe("leer", "bienes.reclamo")}`,
       `POST /bienes/reclamos ${permisoDe("escribir", "bienes.reclamo")}`,
