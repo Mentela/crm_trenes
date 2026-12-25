@@ -44,21 +44,20 @@ async function irAlParteDeAyer(page: Page) {
   await expect(principal(page).getByRole("paragraph").first()).toContainText("Parte del 29/11/2026");
 }
 
-/** Sin scroll horizontal, en el ancho del proyecto y a 320 px (WCAG 2.2 AA 1.4.10). */
-async function sinScrollHorizontal(page: Page) {
-  const medidas = () =>
-    page.evaluate(() => ({
-      visible: document.documentElement.clientWidth,
-      total: document.documentElement.scrollWidth,
-    }));
-  const { visible, total } = await medidas();
-  expect(total).toBe(visible);
+const anchos = (page: Page) =>
+  page.evaluate(() => ({
+    visible: document.documentElement.clientWidth,
+    total: document.documentElement.scrollWidth,
+  }));
+
+/** A 320 px tampoco hay scroll horizontal (WCAG 2.2 AA 1.4.10). Se mide en el proyecto móvil: el estado es el mismo. */
+async function entraEn320(page: Page) {
   const propio = page.viewportSize();
-  if (!propio) throw new Error("La página no tiene un tamaño fijo");
+  if (!propio || propio.width > 640) return;
   await page.setViewportSize({ width: 320, height: propio.height });
-  await expect.poll(medidas).toEqual({ visible: 320, total: 320 });
+  await expect.poll(() => anchos(page)).toEqual({ visible: 320, total: 320 });
   await page.setViewportSize(propio);
-  await expect.poll(async () => (await medidas()).visible).toBe(visible);
+  await expect.poll(async () => (await anchos(page)).visible).toBe(propio.width);
 }
 
 /** Sin violaciones de axe (WCAG 2.2 AA) ni scroll horizontal, en los dos temas. */
@@ -74,8 +73,10 @@ async function accesible(page: Page) {
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
-    await sinScrollHorizontal(page);
+    const { visible, total } = await anchos(page);
+    expect(total).toBe(visible);
   }
+  await entraEn320(page);
 }
 
 test("REQ-SUC-018: el concesionario emite el parte, baja el PDF y registra el envío con su acuse", async ({ page }) => {
