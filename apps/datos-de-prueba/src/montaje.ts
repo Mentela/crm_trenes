@@ -20,7 +20,7 @@ import {
 } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
-import { crearAsignacionesDeRed, crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
+import { crearAsignacionesDeRed, crearConsultasDeRed, leerActaConfirmada } from "@crm/red-ferroviaria/consultas";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
@@ -110,7 +110,16 @@ export async function montarAplicacion(opciones: {
       consultasDeRed,
     }),
   );
-  await app.register(crearPluginDeBienes({ db: crearDb(pool), almacen, tamanoMaximoDeArchivo, consultasDeRed }));
+  await app.register(
+    crearPluginDeBienes({
+      db: crearDb(pool),
+      almacen,
+      tamanoMaximoDeArchivo,
+      consultasDeRed,
+      // Contrato 5.4.2: si la red de la línea ya confirmó su acta, el inventario inicial se congela solo con esa.
+      actaDeLaRed: leerActaConfirmada,
+    }),
+  );
   await app.register(crearPluginDeAmbiente({ db: crearDb(pool), almacen, concesion }));
   await app.register(crearPluginDePeaje({ db: crearDb(pool) }));
   await app.register(crearPluginDeAcceso({ db: crearDb(pool), concesion }));

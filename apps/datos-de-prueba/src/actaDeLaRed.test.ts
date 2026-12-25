@@ -1,0 +1,161 @@
+// El inventario inicial de bienes contra el Acta de Toma de Posesión de la red, con las rutas que arma la carga (T1-457;
+// REQ-BIE-006; contrato 5.4.1, 5.4.2 y 6.1.4 a 6.1.6): `montaje.ts` le da a bienes la lectura del acta confirmada de la
+// red. PostgreSQL y S3 reales, y la aplicación entra como `crm_app`.
+//
+// La carga no confirma el acta de la red y su montaje no puede (responde 503 sin la lectura de bienes): lo hace una
+// persona con la API en marcha sobre la misma base. Acá la representa el plugin real de la red, conectado como en la API.
+import path from "node:path";
+import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
+import { levantarS3DePrueba, type S3DePrueba } from "@crm/archivos/pruebas";
+import { leerActaDelInventarioInicial } from "@crm/bienes/consultas";
+import { crearDb } from "@crm/db";
+import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import type { Usuario } from "@crm/identidad";
+import { aProblema } from "@crm/nucleo";
+import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
+import Fastify from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cargarBienes } from "./bienes.ts";
+import { type CargaDeModulo, diaDeHace, leerContexto, pdf } from "./contexto.ts";
+import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
+import { cargarRed } from "./red.ts";
+import { crearCliente } from "./sucesos.ts";
+
+const REFERENCIA = new Date();
+const EMPRESA = "concesionaria";
+const TOMA_DE_POSESION = new Date(REFERENCIA.getTime() - 60 * 86_400_000);
+const INICIALES = "/bienes/inventarios-iniciales";
+const ACTA = { fechaDelActa: diaDeHace(REFERENCIA, 25), referenciaDelActa: "Acta de TdP de una persona" };
+
+let base: BaseDePrueba;
+let s3: S3DePrueba;
+let almacen: Almacen;
+let aplicacion: Aplicacion;
+let bienes: CargaDeModulo;
+const escrituras: Pedido[] = [];
+
+/** Registra el acta de Belgrano en la red y la confirma otra persona. */
+async function confirmarEnLaRed(acta: typeof ACTA) {
+  const red = Fastify();
+  let quien: Usuario = USUARIOS.concesionario;
+  red.decorateRequest("usuario", null);
+  red.addHook("onRequest", async (request) => {
+    request.usuario = quien;
+  });
+  red.setErrorHandler((error, request, reply) => {
+    const problema = aProblema(error, { instance: request.url });
+    reply.status(problema.status).send(problema);
+  });
+  await red.register(
+    crearPluginDeRedFerroviaria({
+      db: crearDb(base.poolApp),
+      almacen,
+      empresaConcesionaria: EMPRESA,
+      actaDeBienes: leerActaDelInventarioInicial,
+    }),
+  );
+  try {
+    const url = "/red/actas-de-tdp";
+    const payload = { linea: "belgrano", ...acta, archivo: pdf("Acta de Toma de Posesión") };
+    const registrada = await red.inject({ method: "POST", url, payload });
+    expect(registrada.statusCode, registrada.body).toBe(201);
+    quien = { ...USUARIOS.concesionario, id: "otra-persona" };
+    const confirmada = await red.inject({
+      method: "POST",
+      url: `${url}/${registrada.json().actaId}/confirmacion`,
+    });
+    expect(confirmada.statusCode, confirmada.body).toBe(201);
+  } finally {
+    await red.close();
+  }
+}
+
+beforeAll(async () => {
+  [base, s3] = await Promise.all([crearBaseDePrueba(), levantarS3DePrueba()]);
+  await base.migrar(path.resolve(import.meta.dirname, "../../.."));
+  const configuracion = configuracionDesdeEntorno({
+    ARCHIVOS_S3_ENDPOINT: s3.endpoint,
+    ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
+    ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
+    ARCHIVOS_S3_BUCKET: "crm-pruebas-acta-de-la-red",
+    ARCHIVOS_RETENCION_DIAS: "1",
+  });
+  almacen = crearAlmacen(configuracion);
+  await almacen.prepararBucket();
+  aplicacion = await montarAplicacion({
+    pool: base.poolApp,
+    almacen,
+    tamanoMaximoDeArchivo: configuracion.tamanoMaximo,
+    concesion: { empresa: EMPRESA, tomaDePosesion: TOMA_DE_POSESION, finDeConcesion: "2077-02-28" },
+  });
+  const cliente = crearCliente((pedido) => {
+    if (pedido.metodo !== "GET") escrituras.push(pedido);
+    return aplicacion.pedir(pedido);
+  });
+  // La red de la carga, el acta de una persona y recién después los bienes: como una carga que se cortó en el medio.
+  await cargarRed(cliente, REFERENCIA);
+  await confirmarEnLaRed(ACTA);
+  await cargarRed(cliente, REFERENCIA);
+  const contexto = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
+  bienes = await cargarBienes(cliente, contexto);
+});
+
+afterAll(async () => {
+  await aplicacion?.cerrar();
+  await base?.cerrar();
+  await s3?.detener();
+});
+
+/** Lo congelado, y todo lo auditado y lo publicado: un rechazo no suma nada. */
+async function rastros() {
+  const { rows } = await base.pool.query(
+    `select (select count(*)::int from bienes.inventarios_iniciales) as inventarios,
+            (select count(*)::int from auditoria.registro) as auditoria,
+            (select count(*)::int from eventos.outbox) as eventos`,
+  );
+  return rows[0];
+}
+
+const congelar = (acta: typeof ACTA) =>
+  aplicacion.pedir({
+    usuario: "concesionario",
+    metodo: "POST",
+    url: INICIALES,
+    cuerpo: { linea: "belgrano", ...acta },
+  });
+
+describe("con el acta de la red de Belgrano confirmada por una persona", () => {
+  it("la carga termina, no cierra el informe ni congela con su acta inventada, y dice por qué", async () => {
+    expect(bienes.pendientes).toEqual([expect.stringContaining("la red de Belgrano ya tiene su acta confirmada")]);
+    expect(escrituras.filter((p) => /informes-conjuntos|inventarios-iniciales/.test(p.url))).toEqual([]);
+    // Lo demás se carga igual.
+    expect(bienes.cuenta).toMatchObject({ "observación con foto": 9, "reclamo acta_confirmada": 1 });
+  });
+
+  it("REQ-BIE-006: con otra fecha u otra referencia congelar da 409 y no guarda nada; con la misma, congela", async () => {
+    const informe = await aplicacion.pedir({
+      usuario: "lector-datos-reservados",
+      metodo: "POST",
+      url: "/bienes/informes-conjuntos",
+      cuerpo: { linea: "belgrano", motivo: "Cierre del informe inicial" },
+    });
+    expect(informe.estado, JSON.stringify(informe.cuerpo)).toBe(201);
+
+    const antes = await rastros();
+    expect(antes.inventarios).toBe(0);
+    for (const otra of [
+      { ...ACTA, fechaDelActa: diaDeHace(REFERENCIA, 24) },
+      { ...ACTA, referenciaDelActa: "DATO DE PRUEBA: acta inventada" },
+    ]) {
+      const { estado, cuerpo } = await congelar(otra);
+      expect(estado, JSON.stringify(cuerpo)).toBe(409);
+      expect(cuerpo).toMatchObject({ codigo: "acta-distinta-de-la-de-la-red" });
+      expect((cuerpo as { detail: string }).detail).toContain(`«${ACTA.referenciaDelActa}» del ${ACTA.fechaDelActa}`);
+      expect(await rastros()).toEqual(antes);
+    }
+
+    const { estado, cuerpo } = await congelar(ACTA);
+    expect(estado, JSON.stringify(cuerpo)).toBe(201);
+    expect((await rastros()).inventarios).toBe(1);
+  });
+});

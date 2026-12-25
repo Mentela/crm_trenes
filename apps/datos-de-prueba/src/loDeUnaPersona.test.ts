@@ -53,6 +53,7 @@ async function congelarCon(cambios: Partes, informe?: object) {
       siguiente: null,
     },
     "/bienes/ocupaciones": { ocupaciones: [{ ...deLaCarga.ocupacion, ...cambios.ocupacion }], siguiente: null },
+    "/red/actas-de-tdp": { actas: [], siguiente: null },
     "/bienes/informes-conjuntos": { informes: informe ? [informe] : [], siguiente: null },
     "/bienes/inventarios-iniciales": { inventarios: [], siguiente: null },
     "/bienes/inventarios-iniciales/ini_1": { acta: null, comunicaciones: [] },
