@@ -51,6 +51,7 @@ const RAMALES = {
   "km-de-una-obra": [[10, 20]],
   arreglado: [[10, 20]],
   reasignado: [[10, 20]],
+  "empieza-despues": [[10, 20]],
   primero: [[10, 20]],
   segundo: [[10, 20]],
 } as const;
@@ -285,6 +286,41 @@ describe("lo que se puede correr", () => {
     );
     await e.escribir(PROGRESIVAS, pedido("reasignado", [15, 25]));
     await asignar("reasignado", 15, 25, { vigenteDesde: DIA });
+  });
+});
+
+describe("lo que empieza después de ese día", () => {
+  it("REQ-RED-003 y REQ-RED-006: una estación y una asignación no se arreglan desde antes de empezar; el tramo se corre desde el día siguiente", async () => {
+    const inicio = "2026-05-20";
+    const siguiente = "2026-05-21";
+    const estacionId = await cargarEstacion("empieza-despues", 11, { vigenteDesde: inicio });
+    const responsableId = await asignar("empieza-despues", 10, 20, { vigenteDesde: inicio });
+    const pasoANivelId = await cargarPaso("empieza-despues", 12, inicio);
+    const lista = [{ campo: `responsables/${responsableId}` }, { campo: `estaciones/${estacionId}` }];
+    const problema = await rechazar(pedido("empieza-despues", [15, 25]), [
+      ...lista,
+      { campo: `pasos-a-nivel/${pasoANivelId}` },
+    ]);
+    expect(problema.detail).toContain("desde uno posterior a su inicio");
+
+    const corregirEstacion = { estacionId, km: 16, motivo };
+    const darDeBaja = (vigenteDesde: string) =>
+      darDeBajaResponsable(
+        e.base.db,
+        { responsableId, vigenteDesde, fundamento: "Se corren las progresivas" },
+        { actor: "usuario:vyo-1" },
+      );
+    for (const vigenteDesde of [DIA, inicio]) {
+      await e.rechazar(409, `${CORRIGE}/km-de-estaciones`, { ...corregirEstacion, vigenteDesde });
+      await expect(darDeBaja(vigenteDesde)).rejects.toMatchObject({ codigo: "cambio-invalido" });
+    }
+    await e.escribir(`${CORRIGE}/km-de-estaciones`, { ...corregirEstacion, vigenteDesde: siguiente });
+    await darDeBaja(siguiente);
+    // El paso, en cambio, se corrige desde su inicio.
+    await e.escribir(`${CORRIGE}/datos-de-pasos-a-nivel`, { pasoANivelId, caso: "mal-cargado", km: 17, motivo });
+
+    await rechazar(pedido("empieza-despues", [15, 25]), lista);
+    await e.escribir(PROGRESIVAS, pedido("empieza-despues", [15, 25], { vigenteDesde: siguiente }));
   });
 });
 

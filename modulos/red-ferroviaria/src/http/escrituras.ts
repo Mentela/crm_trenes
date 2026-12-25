@@ -294,9 +294,11 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Lleva el acto de la AC que las fija y su fecha, además del motivo (técnico 24.1.3). Si cambia el largo, " +
       `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ` +
       "Lo que va por ramal y km no se mueve: si algún día desde la vigencia una asignación de responsable pasa a " +
-      "cubrir otra vía, o una estación, un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 `tramo-con-elementos-encima` con cada uno en " +
-      "`errores` (`estaciones/12`, y qué le pasa y desde cuándo). Antes se corrige, desde el mismo día, el km de cada " +
-      "estación, paso y obra, y se da de baja cada asignación. " +
+      "cubrir otra vía, o una estación, un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 " +
+      "`tramo-con-elementos-encima` con cada uno en `errores` (`estaciones/12`, y qué le pasa y desde cuándo). Antes se " +
+      "corrige, desde el mismo día, el km de cada estación, paso y obra, y se da de baja cada asignación. Una estación o " +
+      "una asignación que empieza ese día o después, o que ya tiene fecha de fin, no se puede arreglar desde ese día: el " +
+      "tramo se corre desde uno posterior a su inicio, ya corregida, o desde su fin. " +
       CORRECCION,
     body: esquemas.correccionDeProgresivas,
     respuesta: { description: "La versión nueva del tramo", ...tramo },
