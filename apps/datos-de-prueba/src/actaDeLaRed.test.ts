@@ -15,7 +15,7 @@ import { aProblema } from "@crm/nucleo";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cargarBienes } from "./bienes.ts";
+import { cargarBienes, congelar as congelarLaCarga } from "./bienes.ts";
 import { type CargaDeModulo, type Contexto, diaDeHace, leerContexto, pdf } from "./contexto.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
 import { cargarRed } from "./red.ts";
@@ -35,9 +35,11 @@ let cliente: ReturnType<typeof crearCliente>;
 let contexto: Contexto;
 let bienes: CargaDeModulo;
 const escrituras: Pedido[] = [];
+/** Lo que hizo la carga con el acta de la red registrada y sin confirmar. */
+const conLaPendiente = { pendientes: [] as string[], escrituras: -1 };
 
-/** Registra el acta de Belgrano en la red y la confirma otra persona. */
-async function confirmarEnLaRed(acta: typeof ACTA) {
+/** Registra el acta de Belgrano en la red y la confirma otra persona, después de `mientrasTanto`. */
+async function confirmarEnLaRed(acta: typeof ACTA, mientrasTanto: () => Promise<void>) {
   const red = Fastify();
   let quien: Usuario = USUARIOS.concesionario;
   red.decorateRequest("usuario", null);
@@ -61,6 +63,7 @@ async function confirmarEnLaRed(acta: typeof ACTA) {
     const payload = { linea: "belgrano", ...acta, archivo: pdf("Acta de Toma de Posesión") };
     const registrada = await red.inject({ method: "POST", url, payload });
     expect(registrada.statusCode, registrada.body).toBe(201);
+    await mientrasTanto();
     quien = { ...USUARIOS.concesionario, id: "otra-persona" };
     const confirmada = await red.inject({
       method: "POST",
@@ -96,7 +99,12 @@ beforeAll(async () => {
   });
   // La red de la carga, el acta de una persona y recién después los bienes: como una carga que se cortó en el medio.
   await cargarRed(cliente, REFERENCIA);
-  await confirmarEnLaRed(ACTA);
+  await confirmarEnLaRed(ACTA, async () => {
+    const hechas = escrituras.length;
+    const conLaRed = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
+    await congelarLaCarga(cliente, conLaRed, conLaPendiente.pendientes);
+    conLaPendiente.escrituras = escrituras.length - hechas;
+  });
   await cargarRed(cliente, REFERENCIA);
   contexto = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
   bienes = await cargarBienes(cliente, contexto);
@@ -125,6 +133,14 @@ const congelar = (acta: typeof ACTA) =>
     url: INICIALES,
     cuerpo: { linea: "belgrano", ...acta },
   });
+
+// Congelar con la inventada dejaría esa acta sin poder confirmarse nunca: la red exige la misma que bienes.
+it("con el acta de la red registrada y sin confirmar, la carga tampoco cierra el informe ni congela", () => {
+  expect(conLaPendiente).toEqual({
+    pendientes: [expect.stringMatching(/informe conjunto e inventario inicial: .*sin confirmar/)],
+    escrituras: 0,
+  });
+});
 
 describe("con el acta de la red de Belgrano confirmada por una persona", () => {
   it("la carga termina, no cierra el informe ni congela con su acta inventada, y dice por qué", async () => {

@@ -261,11 +261,15 @@ export async function congelar(cliente: Cliente, { referencia }: Contexto, pendi
     pendientes.push(`Bienes, ${paso}: Belgrano tiene bienes o relevamientos de una persona`);
     return;
   }
-  // Contrato 5.4.2: bienes se congela solo con el acta de la red. Esta carga nunca la confirma: si la hay, es de una
-  // persona, y la inventada daría 409 con el informe ya cerrado.
-  const actasDeLaRed = "/red/actas-de-tdp?linea=belgrano&estado=confirmada";
-  if (!existente && (await listar<object>(cliente, actasDeLaRed, "actas")).length) {
-    pendientes.push("Bienes, inventario inicial: la red de Belgrano ya tiene su acta confirmada por una persona");
+  // Contrato 5.4.2: bienes se congela solo con el acta de la red. Esta carga nunca la registra: si la hay, es de una
+  // persona. Con la inventada, congelar daría 409 si ya se confirmó, y si está pendiente no se podría confirmar nunca.
+  const actas = existente ? [] : await listar<{ estado: string }>(cliente, "/red/actas-de-tdp?linea=belgrano", "actas");
+  const vigente = actas.find((a) => a.estado === "confirmada") ?? actas.find((a) => a.estado !== "descartada");
+  if (vigente) {
+    const pasos = informe ? "inventario inicial" : "cierre del informe conjunto e inventario inicial";
+    const como =
+      vigente.estado === "confirmada" ? "confirmada por una persona" : "registrada por una persona, sin confirmar";
+    pendientes.push(`Bienes, ${pasos}: la red de Belgrano ya tiene su acta ${como}`);
     return;
   }
   if (!informe) {
