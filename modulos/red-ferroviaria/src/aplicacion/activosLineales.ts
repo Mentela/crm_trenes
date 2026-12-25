@@ -107,6 +107,7 @@ export async function importarActivosLineales<E>(
     for (const ramal of ramales) if (lineaDeRamal.get(ramal) === linea) await bloquearCapasDelRamal(trx, ramal);
     const yaCargadas = await filasYaCargadas(trx, linea);
     const dadasDeBaja = await filasConSegmentosDadosDeBaja(trx, "activos_lineales", linea);
+    const conParteDeBaja = new Map<number, string>();
 
     const posteriores: RechazoPosterior[] = [];
     const rechazar = (f: FilaDeActivoLineal, motivo: RechazoPosterior["motivo"], detalle: string) =>
@@ -125,13 +126,14 @@ export async function importarActivosLineales<E>(
         continue;
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
-      // Cada fila de este listado da un solo segmento, que no se parte: si se dio de baja, sale entera.
+      // La fila da un solo segmento, pero correr un tramo lo puede partir (T1-507): entonces puede faltar solo una parte.
       const deBaja = dadasDeBaja.get(`${f.origen.pagina}/${f.origen.fila}`);
       if (deBaja?.todos) {
         rechazar(f, "dado-de-baja", segmentosDadosDeBaja(deBaja.segmentos, true));
         continue;
       }
       if (cargada) {
+        if (deBaja) conParteDeBaja.set(f.lineaDelArchivo, segmentosDadosDeBaja(deBaja.segmentos, false));
         if (cargada.datos !== canonico(datosDeLaFila(f))) {
           rechazar(
             f,
@@ -171,7 +173,7 @@ export async function importarActivosLineales<E>(
       nuevas.add(f.lineaDelArchivo);
     }
 
-    const { filas, informe } = cerrarInformeDeActivosLineales(analizado, posteriores);
+    const { filas, informe } = cerrarInformeDeActivosLineales(analizado, posteriores, conParteDeBaja);
     const importacion = await sql<{ id: string }>`
       insert into red_ferroviaria.importaciones (linea, listado, archivo, huella, vigente_desde, informe, actor)
       values (${linea}, 'activos-lineales', ${archivo}, ${huella}, ${vigenteDesde}, ${JSON.stringify(informe)}::jsonb,

@@ -426,6 +426,37 @@ describe("dar de baja un segmento de capa", () => {
     expect(await segmentosDe("c2")).toEqual([]);
   });
 
+  it("REQ-RED-004: de una fila que un corrimiento partió, la parte que quedó en su km sale y la fila se observa", async () => {
+    await ramalConTramo("c4", 24, [
+      [0, 20],
+      [20, 50],
+    ]);
+    const lineales = deActivos("C4", 241, 0, 50);
+    const primera = await importar("activos-lineales", lineales);
+    const tramos: { tramoId: string; kmDesde: number }[] = (await e.leer(`/red/tramos?fecha=${HOY}&ramal=c4`)).tramos;
+    await e.escribir("/red/correcciones/progresivas", {
+      ...{ tramoId: tramos.find((t) => t.kmDesde === 20)?.tramoId, kmDesde: 120, kmHasta: 150 },
+      ...{ acto: "Nota AC 8/2026", actoFecha: "2026-05-01", motivo: "La AC remidió el ramal" },
+    });
+    const partes = await segmentosDe("c4");
+    expect(partes.map((s) => s.kmDesde).sort((a, b) => a - b)).toEqual([0, 120]);
+    // Partir una fila no es darla de baja: el informe sigue igual.
+    expect((await importar("activos-lineales", lineales)).informe).toEqual(primera.informe);
+
+    const [quieta, corrida] = [0, 120].map((desde) => partes.find((s) => s.kmDesde === desde)?.segmentoId as string);
+    await rechazar(409, SEGMENTOS, { segmentoId: corrida, motivo }, "elemento-con-dependencias");
+    await e.escribir(SEGMENTOS, { segmentoId: quieta, motivo });
+
+    const parte = await importar("activos-lineales", lineales);
+    expect(parte).toMatchObject({ nuevos: 0, informe: { filas: { cargadas: 1, observadas: 1, rechazadas: 0 } } });
+    const deBaja = parte.informe.entradas.filter((x: { motivo: string }) => x.motivo === "dado-de-baja");
+    expect(deBaja).toMatchObject([{ estado: "observada", pagina: 241, fila: 1 }]);
+    expect(deBaja[0].detalle).toContain(`superestructura (${quieta})`);
+    expect(deBaja[0].detalle).not.toContain(motivo);
+    expect((await importar("activos-lineales", lineales)).informe).toEqual(parte.informe);
+    expect((await segmentosDe("c4")).map((s) => s.segmentoId)).toEqual([corrida]);
+  });
+
   it("REQ-RED-009: con la clase exigida pide el acto de la AC, y ya no se corrige, no se cambia ni se parte", async () => {
     await ramalConTramo("c3", 23);
     await importar("anexo-iii", delAnexoIII("C3", 231, [[0, 50, "III"]]));

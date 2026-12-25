@@ -2,9 +2,10 @@
 -- está en km que no son de la concesión (T1-514; REQ-RED-004 y REQ-RED-007; circular 5, C62; contrato 5.4.2 y 9.6.7).
 --
 -- Como un límite (0026) y un tramo (0027), lo mal cargado nunca fue de la red: no alcanza con ponerle `vigente_hasta`. La
--- baja se agrega en una tabla aparte y no en una columna de cada elemento, porque un paso y una obra no admiten ningún
--- UPDATE (0010 y 0012) y la estación es de `plataforma/red`, que no se toca. No se borra ni se pisa nada: el elemento sigue
--- como se cargó, y ninguna lectura lo cuenta, a ninguna fecha. La baja se registra una sola vez y no se saca.
+-- baja se agrega en una tabla aparte y no en una columna de cada elemento, porque una obra no admite ningún UPDATE
+-- (0012), un paso solo admite la fecha de su cierre (0011) y la estación es de `plataforma/red`, que no se toca.
+-- No se borra ni se pisa nada: el elemento sigue como se cargó, y ninguna lectura lo cuenta, a ninguna fecha. La baja se
+-- registra una sola vez y no se saca.
 --
 -- Un segmento de capa además marca sus versiones con el cambio de la baja (`reemplazada_por`, 0022): así sus km quedan libres
 -- para la exclusión. Al confirmar, las dos cosas van juntas o no va ninguna.
