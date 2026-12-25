@@ -203,7 +203,7 @@ export type TablasDeBienes = {
     /** ADR 0017 (D): el registro de la auditoría del congelamiento; nulo solo antes de T1-167. */
     auditoria_secuencia: ColumnType<string | null, number, never>;
     auditoria_huella: Fija<string | null>;
-    /** T1-476: el pedido y quién lo pidió; nulos si se congeló en un solo paso. */
+    /** T1-476: el pedido y quién lo pidió; nulos solo si se congeló en un solo paso, antes de la 0020. */
     pedido_id: Fija<string | null>;
     pedido_por: Fija<string | null>;
   };

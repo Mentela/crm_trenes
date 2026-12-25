@@ -468,7 +468,7 @@ describe("las rutas que escriben, como crm_app", () => {
   });
 
   it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento/:id/confirmacion congela el inventario, lo audita y publica en una sola transacción", async () => {
-    // En otra línea: Belgrano se congela en un solo paso en el test que sigue.
+    // En otra línea: Belgrano se congela en el test que sigue, que mira el inventario.
     const linea = "con-dos-personas";
     await entorno.dbAdmin.transaction().execute((trx) => darDeAltaLinea(trx, { codigo: linea, nombre: linea }));
     const camioneta = await pedir(USUARIOS.concesionario, "POST", INVENTARIO, {
@@ -495,18 +495,22 @@ describe("las rutas que escriben, como crm_app", () => {
     });
   });
 
-  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/inventarios-iniciales escribe el inventario congelado, lo audita y publica en una sola transacción", async () => {
-    inventario = await escribir(
-      "POST",
-      INVENTARIOS_INICIALES,
-      { linea: "belgrano", fechaDelActa: "2027-03-10", referenciaDelActa: "Acta de TdP Belgrano N.º 1" },
-      {
-        estado: 201,
-        tabla: "inventarios_iniciales",
-        recurso: (i) => `bienes.inventario-inicial/${i.id}`,
-        evento: "bienes.inventario-inicial-congelado",
-      },
-    );
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/pedidos-de-congelamiento/:id/confirmacion escribe el inventario congelado, lo audita y publica en una sola transacción; en un solo paso no hay ruta (T1-478)", async () => {
+    const enUnPaso = await pedir(USUARIOS.concesionario, "POST", INVENTARIOS_INICIALES, {
+      linea: "belgrano",
+      fechaDelActa: "2027-03-10",
+      referenciaDelActa: "Acta de TdP N.º 1",
+    });
+    expect(enUnPaso.statusCode, enUnPaso.body).toBe(404);
+    const { id } = await pedirCongelar("belgrano");
+    const confirmado = await escribir("POST", `${PEDIDOS_DE_CONGELAMIENTO}/${id}/confirmacion`, undefined, {
+      estado: 200,
+      tabla: "inventarios_iniciales",
+      recurso: (p) => `bienes.inventario-inicial/${p.inventarioId}`,
+      evento: "bienes.inventario-inicial-congelado",
+      usuario: USUARIOS.colega,
+    });
+    inventario = { ...confirmado, id: confirmado.inventarioId as string };
   });
 
   it("REQ-PLA-004, REQ-BIE-006: POST /bienes/inventarios-iniciales/:id/acta escribe el acta, la audita y publica en una sola transacción", async () => {

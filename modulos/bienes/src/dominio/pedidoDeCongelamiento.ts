@@ -9,8 +9,8 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import type { ErrorDeCampo } from "./bienes.ts";
 
 /**
- * Un pedido nace `abierto` y termina una sola vez: otra persona lo confirma o lo rechaza, quien lo pidió lo retira, o
- * queda `sin_efecto` porque la línea se congeló por la ruta de un solo paso (hasta T1-478).
+ * Un pedido nace `abierto` y termina una sola vez: otra persona lo confirma o lo rechaza, quien lo pidió lo retira.
+ * `sin_efecto` ya no se produce: es de cuando la línea se podía congelar en un solo paso, sin el pedido (hasta T1-478).
  */
 export const ESTADOS_DE_PEDIDO_DE_CONGELAMIENTO = [
   "abierto",

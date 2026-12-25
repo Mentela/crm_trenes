@@ -3,9 +3,9 @@
 // lo que se va a congelar; no congela nada. Otro usuario del concesionario lo confirma, y ahí se congela, o lo rechaza
 // con motivo; quien pidió lo puede retirar.
 //
-// Todos los cambios toman primero el candado del informe de la empresa y la línea, el mismo del congelamiento en un solo
-// paso, y recién ahí leen el pedido: dos a la vez se ordenan y la segunda ve cómo quedó. Al pedir y al confirmar sigue el
-// orden de T1-432: ese candado, después el de la red (`loQueSeCongela`), y recién ahí auditar y escribir.
+// Todos los cambios toman primero el candado del informe de la empresa y la línea, y
+// recién ahí leen el pedido: dos a la vez se ordenan y la segunda ve cómo quedó. Al pedir y al confirmar sigue el orden de
+// T1-432: ese candado, después el de la red (`loQueSeCongela`), y recién ahí auditar y escribir.
 //
 // Autorización por recurso (contrato 7.2.10.2): solo el concesionario, los pedidos de su empresa y con alcance sobre la
 // línea entera; si no, 404 que nombra el pedido.

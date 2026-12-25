@@ -9,9 +9,16 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Trx } from "../aplicacion/comun.ts";
-import { cerrarInformeConjunto, congelarInventarioInicial, editarReclamo } from "../aplicacion/index.ts";
+import { cerrarInformeConjunto, editarReclamo } from "../aplicacion/index.ts";
 import { calificarReclamo } from "../dominio/lineaDeBase.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarEntreDos,
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -211,7 +218,7 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       { linea: "belgrano", motivo: "Cierre del informe inicial de Belgrano (contrato 6.1)" },
       USUARIOS.reservado,
     );
-    await crear("/bienes/inventarios-iniciales", {
+    await congelarPorHttp(entorno, {
       linea: "belgrano",
       fechaDelActa: "2027-03-10",
       referenciaDelActa: "Acta de TdP Belgrano N.º 1",
@@ -1723,8 +1730,8 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
         id,
         pedidoDeConstatacion({ fechaDeConstatacion: "2027-03-08" }),
         async () => {
-          // `congelarInventarioInicial` no toma la fila del reclamo: corre en otra conexión mientras la fila sigue tomada.
-          await congelarInventarioInicial(entorno.dependencias, USUARIOS.concesionario, {
+          // Congelar no toma la fila del reclamo: corre en otra conexión mientras la fila sigue tomada.
+          await congelarEntreDos(entorno.dependencias, USUARIOS.concesionario, {
             linea: "urquiza",
             fechaDelActa: "2027-03-10",
             referenciaDelActa: "Acta de TdP Urquiza N.º 1",
@@ -1796,7 +1803,7 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
           linea,
           motivo: `Cierre del informe inicial de ${linea} de la otra concesionaria (contrato 6.1)`,
         });
-        await congelarInventarioInicial(entorno.dependencias, otra, {
+        await congelarEntreDos(entorno.dependencias, otra, {
           linea,
           fechaDelActa,
           referenciaDelActa: `Acta de TdP ${linea} de la otra concesionaria`,

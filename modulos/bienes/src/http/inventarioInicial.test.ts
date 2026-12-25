@@ -25,6 +25,7 @@ const RELEVAMIENTOS = "/bienes/relevamientos";
 const OBSERVACIONES = "/bienes/observaciones";
 const INFORMES = "/bienes/informes-conjuntos";
 const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
+const PEDIDOS = "/bienes/pedidos-de-congelamiento";
 
 async function pedir(usuario: Usuario | null, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown) {
   return entorno.app.inject({
@@ -85,18 +86,20 @@ function claves(valor: unknown): string[] {
   return [];
 }
 
-const congelar = (usuario: Usuario, cuerpo: Record<string, unknown> = acta()) =>
-  pedir(usuario, "POST", INVENTARIOS_INICIALES, cuerpo);
+const pedirCongelar = (usuario: Usuario, cuerpo: Record<string, unknown> = acta()) =>
+  pedir(usuario, "POST", PEDIDOS, cuerpo);
 
 const lineaDeBase = (usuario: Usuario, bienId: string, fecha?: string) =>
   pedir(usuario, "GET", `${INVENTARIO}/${bienId}/linea-de-base${fecha ? `?fecha=${fecha}` : ""}`);
 
-async function inventariosGuardados() {
-  const { rows } = await sql<{ n: number }>`select count(*)::int as n from bienes.inventarios_iniciales`.execute(
-    entorno.dbAdmin,
-  );
-  return rows[0]?.n;
+/** Los inventarios y los pedidos de congelarlos. */
+async function guardados() {
+  const { rows } = await sql<{ inventarios: number; pedidos: number }>`
+    select (select count(*)::int from bienes.inventarios_iniciales) as inventarios,
+           (select count(*)::int from bienes.pedidos_de_congelamiento) as pedidos`.execute(entorno.dbAdmin);
+  return rows[0];
 }
+const NADA = { inventarios: 0, pedidos: 0 };
 
 /** Corre `sentencia` como dueño de la base con los triggers apagados: lo que haría quien quiera tapar algo. */
 async function saltandoTriggers(sentencia: string, parametros: unknown[]) {
@@ -142,38 +145,52 @@ describe("inventario inicial de Belgrano para el Acta de TdP", () => {
   });
 
   it("REQ-BIE-006: sin el informe conjunto cerrado de la línea no hay inventario inicial", async () => {
-    const respuesta = await congelar(USUARIOS.concesionario, acta({ linea: "urquiza" }));
+    const respuesta = await pedirCongelar(USUARIOS.concesionario, acta({ linea: "urquiza" }));
     expect(respuesta.statusCode).toBe(422);
     expect(respuesta.json()).toMatchObject({ codigo: "informe-conjunto-abierto" });
-    expect(await inventariosGuardados()).toBe(0);
+    expect(await guardados()).toEqual(NADA);
   });
 
   it("REQ-BIE-006: sin la fecha y la referencia del acta no se congela nada", async () => {
     // Reemplaza a «sin la firma de las tres partes no se congela nada» (ADR 0017): las tres partes se exigen al cargar
     // el acta firmada (`actaDelInventario.test.ts`, 422 con todas las faltas), no en el congelamiento.
-    const respuesta = await congelar(USUARIOS.concesionario, acta({ fechaDelActa: null, referenciaDelActa: " " }));
+    const respuesta = await pedirCongelar(USUARIOS.concesionario, acta({ fechaDelActa: null, referenciaDelActa: " " }));
     expect(respuesta.statusCode).toBe(422);
     expect(respuesta.json()).toMatchObject({
       codigo: "acta-invalida",
       errores: [{ campo: "fechaDelActa" }, { campo: "referenciaDelActa" }],
     });
-    expect(await inventariosGuardados()).toBe(0);
+    expect(await guardados()).toEqual(NADA);
   });
 
   it("REQ-BIE-006: el inventario se congela fechado, con la huella de su contenido encadenada en la auditoría, sin firmas armadas por el servidor y con los bienes en discrepancia", async () => {
     // El inventario es de la línea entera: quien solo ve un ramal no lo congela, y otra empresa no tiene informe.
-    expect((await congelar(USUARIOS.subcontratistaC3)).statusCode).toBe(404);
-    expect((await congelar(USUARIOS.otraEmpresa)).statusCode).toBe(422);
+    // El subcontratista, que además es de un solo ramal, no lo pide: es del concesionario (T1-476).
+    const deUnRamal: Usuario = { ...USUARIOS.concesionario, alcance: USUARIOS.subcontratistaC3.alcance };
+    expect((await pedirCongelar(deUnRamal)).statusCode).toBe(404);
+    expect((await pedirCongelar(USUARIOS.subcontratistaC3)).statusCode).toBe(403);
+    expect((await pedirCongelar(USUARIOS.otraEmpresa)).statusCode).toBe(422);
+    expect(await guardados()).toEqual(NADA);
 
     // La empresa es la del usuario: un `empresaId` en el cuerpo se descarta. Las «firmas» de T1-77, también.
-    const creada = await congelar(USUARIOS.concesionario, {
+    const pedido = await pedirCongelar(USUARIOS.concesionario, {
       ...acta(),
       empresaId: "otra-concesionaria",
       firmas: FIRMAS_DE_ANTES,
     });
-    expect(creada.statusCode, creada.body).toBe(201);
+    expect(pedido.statusCode, pedido.body).toBe(201);
+    expect(pedido.headers.location).toBe(`${PEDIDOS}/${pedido.json().id}`);
+    expect(await guardados()).toEqual({ inventarios: 0, pedidos: 1 });
+    const confirmado = await pedir(USUARIOS.colega, "POST", `${PEDIDOS}/${pedido.json().id}/confirmacion`);
+    expect(confirmado.statusCode, confirmado.body).toBe(200);
+    expect(await guardados()).toEqual({ inventarios: 1, pedidos: 1 });
+    const creada = await pedir(
+      USUARIOS.concesionario,
+      "GET",
+      `${INVENTARIOS_INICIALES}/${confirmado.json().inventarioId}`,
+    );
+    expect(creada.statusCode, creada.body).toBe(200);
     inventario = creada.json();
-    expect(creada.headers.location).toBe(`${INVENTARIOS_INICIALES}/${inventario.id}`);
     expect(inventario).toMatchObject({
       empresaId: "concesionaria",
       linea: "belgrano",
@@ -182,13 +199,18 @@ describe("inventario inicial de Belgrano para el Acta de TdP", () => {
       referenciaDelActa: "Acta de TdP Belgrano N.º 1",
       bienes: 2,
       enDiscrepancia: 1,
-      congeladoPor: "usuario:u-concesionario",
+      congeladoPor: "usuario:u-colega",
+      pedidoPor: "usuario:u-concesionario",
+      pedidoId: pedido.json().id,
     });
-    // La respuesta da la huella para imprimirla en el acta; nada dice que alguien firmó (ADR 0017, A).
+    // La huella del pedido y la del inventario son la misma: se da para imprimirla en el acta; nada dice que alguien firmó (ADR 0017, A).
     expect(inventario.huella).toBe(huellaDeContenido(inventario.contenido));
     expect(inventario).toMatchObject({ acta: null, comunicaciones: [] });
-    expect(claves(creada.json()).filter((c) => /firma/i.test(c))).toEqual([]);
-    expect(creada.body).not.toContain("Juan Gómez");
+    expect(pedido.json().huella).toBe(inventario.huella);
+    for (const respuesta of [pedido, confirmado, creada]) {
+      expect(claves(respuesta.json()).filter((c) => /firma/i.test(c))).toEqual([]);
+      expect(respuesta.body).not.toContain("Juan Gómez");
+    }
     // En orden de id del bien; el de Urquiza no es de esta línea.
     expect(inventario.contenido.bienes).toHaveLength(2);
     expect(inventario.contenido.bienes).toEqual(
@@ -230,7 +252,11 @@ describe("inventario inicial de Belgrano para el Acta de TdP", () => {
   });
 
   it("REQ-BIE-006: después de congelado no se modifica: otro congelamiento es 409 y un cambio del bien es una versión nueva del inventario vivo", async () => {
-    expect((await congelar(USUARIOS.concesionario)).statusCode).toBe(409);
+    for (const usuario of [USUARIOS.concesionario, USUARIOS.colega]) {
+      const otra = await pedirCongelar(usuario);
+      expect([otra.statusCode, otra.json().codigo]).toEqual([409, "conflicto"]);
+    }
+    expect(await guardados()).toEqual({ inventarios: 1, pedidos: 1 });
     entorno.reloj.avanzar(DIA); // 2027-03-11
     const cambio = await pedir(USUARIOS.concesionario, "PATCH", `${INVENTARIO}/${estacion}`, {
       version: 1,

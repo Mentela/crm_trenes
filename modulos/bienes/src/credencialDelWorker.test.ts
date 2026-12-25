@@ -14,7 +14,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACTOR_DE_LA_CONCILIACION_DE_FOTOS } from "./aplicacion/conciliacionDeFotos.ts";
 import { ACTOR_DE_LA_CONCILIACION_DE_PDFS_DEL_ACTA } from "./aplicacion/conciliacionDePdfsDelActa.ts";
 import { ACTOR_DEL_INFORME_CONJUNTO } from "./aplicacion/informeConjunto.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "./entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "./entorno.test-utils.ts";
 import {
   CONCILIAR_FOTOS,
   CONCILIAR_PDFS_DEL_ACTA,
@@ -143,7 +149,7 @@ beforeAll(async () => {
     { linea: "belgrano", motivo: "Cierre del informe inicial de Belgrano (contrato 6.1)" },
     USUARIOS.reservado,
   );
-  const inventario = await crear("/bienes/inventarios-iniciales", {
+  const inventario = await congelarPorHttp(entorno, {
     linea: "belgrano",
     fechaDelActa: "2027-03-10",
     referenciaDelActa: "Acta de TdP Belgrano N.º 1",
