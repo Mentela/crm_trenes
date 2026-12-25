@@ -18,6 +18,8 @@ Al corregir el km o la denominación de un paso a nivel ([T1-419](T1-419-red-fer
 - Se miran todos los días de la vigencia corregida en que cambia el km o la denominación de algún paso del ramal, también el propio. Es la misma regla que tienen las obras de arte desde [T1-482](T1-482-red-ferroviaria-prioridad-alta-corregir-los-datos-y-el-km-de-una-obra-de-arte.md), sin copiarla si se puede compartir.
 - Si coincide en cualquiera de esos días responde 409, dice con cuál paso y desde qué día, y no guarda nada.
 - Un test por ruta para cada caso: repetido el primer día, solo en días del medio por un cambio del otro paso, solo en días del medio por un cambio del propio, y hoy. Otro comprueba que dos pasos que estuvieron en el mismo km en días distintos se aceptan.
+- Completar la denominación «sin dato» (`/red/correcciones/datos-sin-dato-de-pasos-a-nivel`, `completarDatosFijosDePasoANivel` en `datosFijosDePaso.ts`) aplica la misma regla: 409 si queda igual a otro algún día, sin guardar nada, con test. Hoy no lo mira.
+- Esa ruta toma también el candado de importación de la línea, como la corrección. Hoy toma solo el del paso, y dos pasos completados a la vez no se verían. Con un test que fuerce el orden con dos conexiones.
 - Los asserts existentes no se aflojan. Tests atendidos con `crm_app`; OpenAPI y `SPEC.md` al día. `pnpm verificar` en verde.
 
 ## Fuentes
@@ -27,4 +29,4 @@ Al corregir el km o la denominación de un paso a nivel ([T1-419](T1-419-red-fer
 ## Notas
 
 - **Sensible, prioridad alta:** lo congelado con el acta no se edita.
-- Pedida por la sesión de revisión en la PR #506, 2026-12-25.
+- Pedida por la sesión de revisión en la PR #506, 2026-12-25; la ruta de los datos «sin dato» se sumó en la revisión de la PR #511.

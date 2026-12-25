@@ -28,7 +28,7 @@ Cargar la tarea que pidió la sesión de revisión en la PR #506, las filas de l
 
 - **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
 - **Prioridad:** alta
-- **Qué cambió:** se suma T1-492, para que un paso a nivel corregido no quede igual a otro en ningún día. Se asientan tres decisiones: qué se responde ante el legajo del conductor cuando hay un arrollamiento, quién corrige el estado general de una obra de arte y qué pasa con un evento que declara mal lo reservado. En el handoff se dan por cumplidas tres condiciones para cargar datos reales, y se suma revisar los rechazados por duplicado. En T1-485 y T1-490 se corrigen las notas. No cambia código.
+- **Qué cambió:** se suma T1-492, para que un paso a nivel corregido o completado no quede igual a otro en ningún día. Se asientan tres decisiones: qué se responde ante el legajo del conductor cuando hay un arrollamiento, quién corrige el estado general de una obra de arte y qué pasa con un evento que declara mal lo reservado. En el handoff se dan por cumplidas tres condiciones para cargar datos reales; la de sucesos, salvo el fundamento del descarte de un hecho relevante, que espera una decisión de Lorenzo. Se suma revisar los rechazados por duplicado. En T1-485 y T1-490 se corrigen las notas. No cambia código.
 - **Por qué es sensible:** dice qué falta y qué no falta antes de la primera toma de posesión y de cargar datos reales. Si algo figura cumplido y no lo está, nadie lo va a mirar.
 - **Qué mirar:** ¿está bien que una sola persona corrija el estado general de una obra de arte, con motivo, antes de que otra confirme el acta?
 - **Si está mal:** se pide una tarea que lo cambie. Lo que ya se haya congelado con un acta no se puede deshacer; hoy no hay datos reales.
