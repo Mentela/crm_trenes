@@ -22,6 +22,7 @@ const cambio = async (tipo: string, acto: string | null) => {
   );
   return rows[0].id as string;
 };
+type Cliente = { query: BaseDePrueba["poolApp"]["query"] };
 type Fila = {
   de?: string | null;
   km?: [number, number];
@@ -31,7 +32,7 @@ type Fila = {
   exigidaPor?: string | null;
   via?: string;
 };
-const insertar = async (quien: { query: BaseDePrueba["poolApp"]["query"] }, fila: Fila = {}) => {
+const insertar = async (quien: Cliente, fila: Fila = {}) => {
   const [kmDesde, kmHasta] = fila.km ?? [0, 10];
   const exigidaPor = fila.exigidaPor === undefined ? conActo : fila.exigidaPor;
   const { rows } = await quien.query(
@@ -51,17 +52,22 @@ const insertar = async (quien: { query: BaseDePrueba["poolApp"]["query"] }, fila
   );
   return rows[0].id as string;
 };
+const reemplazar = (quien: Cliente, id: string, cambioId: string) =>
+  quien.query("update red_ferroviaria.segmentos_de_capa set reemplazada_por = $1 where id = $2", [cambioId, id]);
 const VALOR = { recibida: null, actual: "II", exigida: "III" };
 
-async function partir(partes: Fila[], cambioId = particion) {
+/** Parte la versión original; `despues` corre en la misma transacción. */
+async function partir(
+  partes: Fila[],
+  cambioId = particion,
+  despues: (cliente: Cliente) => Promise<unknown> = async () => {},
+) {
   const cliente = await base.poolApp.connect();
   try {
     await cliente.query("begin");
-    await cliente.query("update red_ferroviaria.segmentos_de_capa set reemplazada_por = $1 where id = $2", [
-      cambioId,
-      original,
-    ]);
+    await reemplazar(cliente as never, original, cambioId);
     for (const parte of partes) await insertar(cliente as never, parte);
+    await despues(cliente as never);
     await cliente.query("commit");
   } catch (error) {
     await cliente.query("rollback");
@@ -166,5 +172,77 @@ describe("partir una versión de segmentos_de_capa", () => {
       const corre = { km: [0, extension], de: entero, cambioId: correccion } as Fila;
       await expect(partir([corre], correccion)).rejects.toMatchObject({ constraint: "clase_exigida_sin_acto" });
     }
+  });
+
+  it("REQ-RED-009: las partes son del segmento que se parte o de uno que nace al partir, no de otro que ya estaba", async () => {
+    // Otro segmento, sin exigida: si se queda con los km, después se le borra la exigida sin un acto.
+    const ajeno = await insertar(base.poolApp, {
+      km: [12, 15],
+      valor: { ...VALOR, exigida: null },
+      cambioId: correccion,
+      exigidaPor: null,
+    });
+    for (const partes of [
+      [{ km: [0, 10], de: ajeno }],
+      [
+        { ...PRIMERA, de: original },
+        { ...SEGUNDA, de: ajeno },
+      ],
+    ] as Fila[][]) {
+      await expect(partir(partes)).rejects.toMatchObject({ constraint: "particion_en_otro_segmento" });
+    }
+    // Tampoco si ese otro segmento se reemplaza en la misma transacción.
+    await expect(
+      partir([{ ...PRIMERA, de: original }], particion, async (cliente) => {
+        await reemplazar(cliente, ajeno, particion);
+        await insertar(cliente, { km: [12, 15], valor: { ...VALOR, exigida: null }, de: ajeno, exigidaPor: null });
+        await insertar(cliente, { ...SEGUNDA, de: ajeno });
+      }),
+    ).rejects.toMatchObject({ constraint: "particion_en_otro_segmento" });
+    // Ni se va todo a uno nuevo, ni quedan las dos partes en el mismo.
+    await expect(partir([{ km: [0, 10] }])).rejects.toMatchObject({ constraint: "particion_en_otro_segmento" });
+    await expect(
+      partir([
+        { ...PRIMERA, de: original },
+        { ...SEGUNDA, de: original },
+      ]),
+    ).rejects.toMatchObject({ constraint: "particion_en_otro_segmento" });
+    expect(await vigentes()).toEqual([
+      { desde: 0, hasta: 10, mismo: true },
+      { desde: 12, hasta: 15, mismo: false },
+    ]);
+  });
+
+  it("REQ-RED-009: partir y achicar una parte en la misma transacción tampoco entra sin acto", async () => {
+    // Con los controles adelantados, lo que queda por delante ya no lo mira el control de las partes.
+    const achicar = (reemplazo: string, cambioDeLaNueva: string) => async (cliente: Cliente) => {
+      await cliente.query("set constraints all immediate");
+      await cliente.query("set constraints all deferred");
+      const { rows } = await cliente.query(
+        "select id::text from red_ferroviaria.segmentos_de_capa where segmento_id = $1 and reemplazada_por is null",
+        [original],
+      );
+      await reemplazar(cliente, rows[0].id, reemplazo);
+      await insertar(cliente, { km: [0, 1], de: original, cambioId: cambioDeLaNueva });
+    };
+    const partes = [{ ...PRIMERA, de: original }, SEGUNDA];
+    // También si la segunda inserción lleva un cambio de partición: esos km ya tuvieron su parte.
+    // Y si la parte achicada se parte a su vez, tiene que quedar cubierta entera.
+    for (const [reemplazo, nueva, constraint] of [
+      [correccion, correccion, "clase_exigida_sin_acto"],
+      [correccion, particion, "clase_exigida_sin_acto"],
+      [particion, particion, "particion_incompleta"],
+    ] as const) {
+      await expect(partir(partes, particion, achicar(reemplazo, nueva))).rejects.toMatchObject({ constraint });
+    }
+    expect(await vigentes()).toEqual([{ desde: 0, hasta: 10, mismo: true }]);
+  });
+
+  it("REQ-RED-009: una parte lleva el cambio de la partición, o es la versión entera con el suyo", async () => {
+    await expect(partir([{ ...PRIMERA, de: original, cambioId: correccion }, SEGUNDA])).rejects.toMatchObject({
+      constraint: "clase_exigida_sin_acto",
+    });
+    await partir([{ km: [0, 10], de: original, cambioId: conActo, exigidaPor: null }]);
+    expect(await vigentes()).toEqual([{ desde: 0, hasta: 10, mismo: true }]);
   });
 });

@@ -1,6 +1,6 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import type { VersionDeSegmento } from "./correccionDeCapas.ts";
+import { decidirInicioDeSegmento, type VersionDeSegmento } from "./correccionDeCapas.ts";
 import { decidirParticion } from "./particionDeSegmento.ts";
 
 const version = (
@@ -108,5 +108,23 @@ describe("partir un segmento de clase de vía", () => {
     expect(estadoDe(() => decidirParticion(HISTORIA, { versionId: "1", km: 15 }))).toMatchObject({ estado: 422 });
     expect(estadoDe(() => decidirParticion(HISTORIA, { versionId: "9", km: 6 }))).toMatchObject({ estado: 409 });
     expect(decidirParticion(HISTORIA, { versionId: "3", km: 4.001 }).primera).toHaveLength(3);
+  });
+
+  it("REQ-RED-009: límite conocido: si en el medio el segmento no llegaba al corte, la segunda parte queda con un hueco de días, y correr su inicio a uno de esos días arma una versión que termina antes de empezar", () => {
+    const conHueco = [
+      version("1", [0, 20], [ENERO, MARZO]),
+      version("2", [0, 10], [MARZO, MAYO]),
+      version("3", [0, 20], [MAYO, null]),
+    ];
+    const { primera, segunda } = decidirParticion(conHueco, { versionId: "3", km: 15 });
+    expect(primera.map((v) => v.versionId)).toEqual(["1", "3"]);
+    expect(segunda.map((v) => [v.kmDesde, v.kmHasta, v.vigenteDesde, v.vigenteHasta])).toEqual([
+      [15, 20, ENERO, MARZO],
+      [15, 20, MAYO, null],
+    ]);
+    // Es lo que pasa hoy, no lo que se busca: la base la rechaza y no se guarda nada.
+    expect(decidirInicioDeSegmento(segunda, "2026-04-01").nuevas).toMatchObject([
+      { vigenteDesde: "2026-04-01", vigenteHasta: MARZO },
+    ]);
   });
 });

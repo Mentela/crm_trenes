@@ -5,9 +5,13 @@
 -- de clase ningún día, así que no hace falta un acto de la AC, aunque los km de cada parte sean otros que los del entero.
 --
 -- La base no le cree al tipo del cambio: la excepción a `clase_exigida_sin_acto` vale solo para una versión igual a la
--- que se parte (vía, valor y vigencia) y dentro de sus km. Al confirmar, las partes tienen que cubrir todos los km de
--- cada versión partida, con la exigida respaldada por el mismo cambio que antes. Que no se encimen ya lo cuida
--- `segmentos_de_capa_sin_superponer`.
+-- que se parte (vía, valor y vigencia), dentro de sus km y en km que todavía no tuvieron su parte. Al confirmar, las
+-- partes tienen que cubrir todos los km de cada versión partida, con la exigida respaldada por el mismo cambio que antes,
+-- y ser una del segmento que se parte y las demás de uno que nace ahí: si se las quedara otro segmento, sin exigida,
+-- corregirlo después se la borraría a esos km. Que no se encimen ya lo cuida `segmentos_de_capa_sin_superponer`.
+--
+-- Por eso la excepción se cierra sola cuando las partes están completas, aunque se adelanten los controles con
+-- `set constraints`: cualquier otra versión de esos km ya no es una parte, y pide el acto como siempre.
 --
 -- No toca ninguna fila. Reemplaza dos funciones de 0022: `version_de_segmento` suma la excepción al principio y
 -- `reemplazo_cubierto` separa el caso de la partición; el resto de las dos es igual.
@@ -22,15 +26,31 @@ begin
       message = 'red_ferroviaria.segmentos_de_capa: una versión no nace reemplazada';
   end if;
   new.segmento_id := coalesce(new.segmento_id, new.id);
-  -- Una parte de la versión que se parte en esta misma transacción dice lo mismo de los mismos km y días.
+  -- Una parte de la versión que se parte en esta misma transacción dice lo mismo de los mismos km y días. Lleva el cambio
+  -- de la partición; la que pasa entera a la segunda parte, porque tenía otros km, conserva el suyo.
   if exists (
     select 1 from red_ferroviaria.segmentos_de_capa s
       join red_ferroviaria.cambios c on c.id = s.reemplazada_por and c.tipo = 'particion-de-segmento'
-     where s.xmin = pg_current_xact_id()::xid and s.linea = new.linea and s.ramal = new.ramal and s.capa = new.capa
+     where s.xmin = pg_current_xact_id()::xid and s.id < new.id and s.linea = new.linea and s.ramal = new.ramal and s.capa = new.capa
        and s.via = new.via and s.valor = new.valor and s.vigente_desde = new.vigente_desde
        and s.vigente_hasta is not distinct from new.vigente_hasta
        and least(s.km_desde, s.km_hasta) <= least(new.km_desde, new.km_hasta)
        and greatest(new.km_desde, new.km_hasta) <= greatest(s.km_desde, s.km_hasta)
+       and (
+         exists (select 1 from red_ferroviaria.cambios n where n.id = new.cambio_id and n.tipo = 'particion-de-segmento')
+         or (new.cambio_id = s.cambio_id
+             and least(new.km_desde, new.km_hasta) = least(s.km_desde, s.km_hasta)
+             and greatest(new.km_desde, new.km_hasta) = greatest(s.km_desde, s.km_hasta))
+       )
+       -- Mientras `s` valió, ninguna otra ocupaba esos km y días (exclusión): una posterior es una parte que ya entró,
+       -- también si después se reemplazó.
+       and not exists (
+         select 1 from red_ferroviaria.segmentos_de_capa p
+          where p.id > s.id and p.id <> new.id and p.ramal = s.ramal and p.capa = s.capa and p.via = s.via
+            and p.vigente_desde = s.vigente_desde
+            and least(p.km_desde, p.km_hasta) < greatest(new.km_desde, new.km_hasta)
+            and least(new.km_desde, new.km_hasta) < greatest(p.km_desde, p.km_hasta)
+       )
   ) then
     return new;
   end if;
@@ -75,10 +95,23 @@ begin
     -- Las partes no se enciman (exclusión), así que cubren todos los km si suman el largo de la partida.
     select sum(abs(s.km_hasta - s.km_desde)) as largo,
            bool_and(coalesce(s.respaldos ->> 'valor/exigida', s.cambio_id::text)
-                    = coalesce(new.respaldos ->> 'valor/exigida', new.cambio_id::text)) as mismo_respaldo
+                    = coalesce(new.respaldos ->> 'valor/exigida', new.cambio_id::text)) as mismo_respaldo,
+           -- Una por segmento: con dos en el mismo, sacar una después no dejaría ningún día sin versión.
+           count(*) = count(distinct s.segmento_id) and bool_and(s.segmento_id = new.segmento_id or exists (
+             -- El otro segmento nace en esta partición si su primera versión es una parte de una versión de este.
+             select 1 from red_ferroviaria.segmentos_de_capa f
+               join red_ferroviaria.segmentos_de_capa v
+                 on v.segmento_id = new.segmento_id and v.id < f.id and v.xmin = pg_current_xact_id()::xid
+                and v.ramal = f.ramal and v.capa = f.capa and v.via = f.via and v.valor = f.valor
+                and v.vigente_desde = f.vigente_desde and v.vigente_hasta is not distinct from f.vigente_hasta
+                and least(v.km_desde, v.km_hasta) <= least(f.km_desde, f.km_hasta)
+                and greatest(f.km_desde, f.km_hasta) <= greatest(v.km_desde, v.km_hasta)
+               join red_ferroviaria.cambios c on c.id = v.reemplazada_por and c.tipo = 'particion-de-segmento'
+              where f.id = s.segmento_id
+           )) as de_la_particion
       into partes
       from red_ferroviaria.segmentos_de_capa s
-     where s.reemplazada_por is null and s.linea = new.linea and s.ramal = new.ramal and s.capa = new.capa
+     where s.reemplazada_por is null and s.id > new.id and s.linea = new.linea and s.ramal = new.ramal and s.capa = new.capa
        and s.via = new.via and s.valor = new.valor and s.vigente_desde = new.vigente_desde
        and s.vigente_hasta is not distinct from new.vigente_hasta
        and least(new.km_desde, new.km_hasta) <= least(s.km_desde, s.km_hasta)
@@ -86,6 +119,14 @@ begin
     if partes.largo is distinct from abs(new.km_hasta - new.km_desde) then
       raise exception using errcode = 'check_violation', constraint = 'particion_incompleta',
         message = format('red_ferroviaria.segmentos_de_capa: las partes de la versión %s no cubren todos sus km', new.id);
+    end if;
+    if not partes.de_la_particion or not exists (
+      select 1 from red_ferroviaria.segmentos_de_capa s
+       where s.segmento_id = new.segmento_id and s.reemplazada_por is null
+    ) then
+      raise exception using errcode = 'check_violation', constraint = 'particion_en_otro_segmento',
+        message = format('red_ferroviaria.segmentos_de_capa: las partes de la versión %s van en el segmento %s y en uno nuevo',
+                         new.id, new.segmento_id);
     end if;
     if new.valor ->> 'exigida' is not null and not partes.mismo_respaldo then
       raise exception using errcode = 'check_violation', constraint = 'clase_exigida_sin_acto',

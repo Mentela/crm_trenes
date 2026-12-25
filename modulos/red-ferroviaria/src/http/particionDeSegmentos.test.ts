@@ -259,6 +259,62 @@ describe("partir un segmento de clase", () => {
     ]);
   });
 
+  it("REQ-RED-009: una versión que tenía otros km va entera a la segunda parte, con su cambio, y esa parte se vuelve a partir", async () => {
+    // Del 231 al 350 hasta marzo, del 330 al 350 hasta mayo, y otra vez del 231 desde mayo.
+    for (const [vigenteDesde, kmDesde] of [
+      [MARZO, 330],
+      [MAYO, 231],
+    ]) {
+      const cambio = { caso: "cambio", vigenteDesde, kmDesde, motivo, ...acto };
+      await e.escribir(CORRIGE, { versionId: await versionEn(340), ...cambio });
+    }
+    // Con la recibida cargada, el último cambio de cada versión no tiene acto: la que va entera entra por ser la misma.
+    await e.escribir(RECIBIDA, { versionId: await versionEn(340), recibida: "II", fundamento: "Acta, fila 3" });
+    const leido = await loQueSeLee();
+    const enMarzo = await segmentoEn(340, MARZO);
+    const kmDe = (versiones: SegmentoPublico[]) => versiones.map((v) => [v.kmDesde, v.kmHasta, v.vigenteDesde]);
+    // El segundo corte deja otra vez entera la de marzo, que ya se había copiado una vez.
+    for (const corte of [300, 320]) {
+      const { segmentoNuevoId, partes } = await partir(340, corte);
+      expect(kmDe(partes[1].versiones), `corte ${corte}`).toEqual([
+        [corte, 350, DESDE],
+        [330, 350, MARZO],
+        [corte, 350, MAYO],
+      ]);
+      const entera = await segmentoEn(340, MARZO);
+      expect(entera).toMatchObject({ segmentoId: segmentoNuevoId, cambio: enMarzo.cambio });
+      expect(entera.respaldos).toEqual(enMarzo.respaldos);
+    }
+    expect(await loQueSeLee()).toEqual(leido);
+  });
+
+  it("REQ-RED-009: límite conocido: una parte con un hueco de días no deja correr su inicio a uno de esos días ni con el acto, y la recibida no lo cruza", async () => {
+    // Del 231 al 350 hasta marzo, del 231 al 250 hasta mayo, y otra vez hasta el 350 desde mayo.
+    for (const [vigenteDesde, kmHasta] of [
+      [MARZO, 250],
+      [MAYO, 350],
+    ]) {
+      const cambio = { caso: "cambio", vigenteDesde, kmHasta, motivo, ...acto };
+      await e.escribir(CORRIGE, { versionId: await versionEn(240), ...cambio });
+    }
+    const { segmentoNuevoId, partes } = await partir(240, 300);
+    expect(partes[1].versiones.map((v: SegmentoPublico) => [v.vigenteDesde, v.vigenteHasta])).toEqual([
+      [DESDE, MARZO],
+      [MAYO, null],
+    ]);
+    await e.escribir(RECIBIDA, { versionId: await versionEn(320), recibida: "II", fundamento: "Acta, fila 4" });
+    expect((await segmentoEn(320)).valor).toMatchObject({ recibida: "II" });
+    expect((await segmentoEn(320, DESDE)).valor).toMatchObject({ recibida: null });
+
+    // Un día de abril: 422 aunque se traiga el acto, también para la importación entera. No se guarda nada.
+    const antes = await e.asentados();
+    const abril = "2026-04-01";
+    await e.rechazar(422, CORRIGE, { versionId: await versionEn(320), ...mal, inicio: abril, ...acto });
+    await e.rechazar(422, INICIO, { importacionId, inicioAnterior: DESDE, inicio: abril, motivo, ...acto });
+    expect(await e.asentados()).toEqual(antes);
+    expect((await segmentoEn(320)).segmentoId).toBe(segmentoNuevoId);
+  });
+
   it("REQ-RED-009: un segmento sin exigida y con los km de mayor a menor se parte igual", async () => {
     const alta = { ramal: "uc", capa: "clase", kmDesde: 520, kmHasta: 510, via: "ascendente", valor: { actual: "II" } };
     await e.escribir(SEGMENTOS, { ...alta, vigenteDesde: DESDE, fundamento: "Relevamiento" });
