@@ -10,7 +10,7 @@ import { formatearKm } from "./listadoDeRamales.ts";
 import { traducirKm } from "./progresivas.ts";
 import type { FechaCivil } from "./vigencia.ts";
 
-type Progresivas = { kmDesde: number; kmHasta: number };
+export type Progresivas = { kmDesde: number; kmHasta: number };
 
 /** El punto cae en alguno de los tramos; los extremos cuentan, así que el km que comparten dos contiguos cae en los dos. */
 export const estaEnAlguno = (tramos: readonly Progresivas[], km: number): boolean =>
@@ -20,17 +20,17 @@ export const estaEnAlguno = (tramos: readonly Progresivas[], km: number): boolea
   });
 
 /** Los km que comparten, de menor a mayor; un extremo solo no es vía en común. */
-function enComun(a: Progresivas, b: Progresivas): Progresivas | null {
+export function enComun(a: Progresivas, b: Progresivas): Progresivas | null {
   const [desdeA, hastaA] = extremosEnMetros(a);
   const [desdeB, hastaB] = extremosEnMetros(b);
   const [desde, hasta] = [Math.max(desdeA, desdeB), Math.min(hastaA, hastaB)];
   return desde < hasta ? { kmDesde: desde / 1000, kmHasta: hasta / 1000 } : null;
 }
 
-const mismosKm = (a: Progresivas | null, b: Progresivas | null) =>
+export const mismosKm = (a: Progresivas | null, b: Progresivas | null) =>
   a === null || b === null ? a === b : extremosEnMetros(a).join() === extremosEnMetros(b).join();
 
-const rango = (p: Progresivas) => `km ${formatearKm(p.kmDesde)} a ${formatearKm(p.kmHasta)}`;
+export const rango = (p: Progresivas) => `km ${formatearKm(p.kmDesde)} a ${formatearKm(p.kmHasta)}`;
 
 /**
  * Qué vía del tramo deja de cubrir, o pasa a cubrir, una asignación que no se mueve, dicho en una frase; `null` si cubre la
@@ -75,7 +75,9 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
       "corregir, desde el mismo día, el km de cada estación, paso a nivel y obra de arte de la lista, y solo de esos, y " +
       "dar de baja la asignación de cada responsable, que después se vuelve a cargar en los km nuevos. Si se corren " +
       "varios tramos seguidos, va uno por vez, empezando por el que está del lado hacia el que se corren. Si algo no se " +
-      "puede corregir desde ese día, hay que correr el tramo desde uno posterior",
+      "puede corregir desde ese día, hay que correr el tramo desde uno posterior. Las capas de la vía se corren con el tramo; " +
+      "el segmento que está en la lista ocupa los km nuevos, cruza un hueco entre tramos o no se puede partir: antes hay que " +
+      "corregirle los km",
     errores: elementos,
   });
 

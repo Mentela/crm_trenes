@@ -251,6 +251,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   datosDeObraDeArteCorregidos: { tipo: "red-ferroviaria.datos-de-obra-de-arte-corregidos", version: 1 },
   segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
   segmentoDeCapaPartido: { tipo: "red-ferroviaria.segmento-de-capa-partido", version: 1 },
+  segmentosDeCapaCorridos: { tipo: "red-ferroviaria.segmentos-de-capa-corridos", version: 1 },
   inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
 } as const;
 
@@ -733,6 +734,39 @@ export type DatosSegmentoDeCapaPartido = {
 export type EventoSegmentoDeCapaPartido = Evento<
   "red-ferroviaria.segmento-de-capa-partido",
   DatosSegmentoDeCapaPartido
+>;
+
+/** Los km de unos días de un segmento, antes y después de correrse con su tramo. */
+export type CorrimientoDeSegmento = {
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  antes: { kmDesde: number; kmHasta: number };
+  despues: { kmDesde: number; kmHasta: number };
+};
+
+/**
+ * Las capas de la vía que se corrieron con su tramo (T1-507). Un segmento sin `corrimientos` es una parte que no se movió:
+ * se partió porque cubría más que el tramo. Sin el motivo ni el autor, que quedan en la auditoría.
+ */
+export type DatosSegmentosDeCapaCorridos = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  /** Desde cuándo rigen los km nuevos del tramo. */
+  vigenteDesde: FechaCivil;
+  segmentos: {
+    segmentoId: string;
+    capa: Capa;
+    via: Via;
+    /** El segmento del que salió, si nació al partirlo; trae toda su historia. */
+    partidoDe: string | null;
+    corrimientos: CorrimientoDeSegmento[];
+  }[];
+};
+
+export type EventoSegmentosDeCapaCorridos = Evento<
+  "red-ferroviaria.segmentos-de-capa-corridos",
+  DatosSegmentosDeCapaCorridos
 >;
 
 /** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */

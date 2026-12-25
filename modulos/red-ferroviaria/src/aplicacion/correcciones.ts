@@ -227,8 +227,9 @@ export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"
 /**
  * Corrige las progresivas de un tramo sin cambiarle el largo, con el acto de la AC que las fija y su fecha (técnico
  * 24.1.3; REQ-RED-003), además del motivo. Otro largo, o pasar al otro lado de un límite de la concesión, es un cambio
- * de extensión (`cambio-de-extension`, 422). Si deja en los km viejos a un responsable, una estación, un paso a nivel o una
- * obra de arte, 409 con la lista (`tramo-con-elementos-encima`; T1-434).
+ * de extensión (`cambio-de-extension`, 422). Las capas de la vía se corren con el tramo (T1-507). Si deja en los km viejos a
+ * un responsable, una estación, un paso a nivel o una obra de arte, o una capa no se puede correr, 409 con la lista
+ * (`tramo-con-elementos-encima`; T1-434).
  */
 export const corregirProgresivas = (
   deps: DependenciasDeEscritura,
