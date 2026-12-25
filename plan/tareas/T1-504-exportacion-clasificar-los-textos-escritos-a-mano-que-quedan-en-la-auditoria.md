@@ -58,13 +58,13 @@ Fuera del módulo, sobre el mismo pedido: `apps/worker` audita `exportar` sin te
 **Sin cumplir o sin probar**
 
 - La ayuda es una advertencia: nada impide escribir un nombre en un motivo. El módulo no tiene pantallas, así que hoy se lee solo en la documentación de la API; la pantalla que se haga tiene que mostrarla.
-- `motivoDeFalla`, con los reintentos agotados, lleva el mensaje del error tal como lo pasa `apps/worker` (`motivoDe` de `exportacionCompleta.ts`). Son mensajes de la base, del almacén, del disco o de la exportación; los de una regla de la exportación no citan el valor (T1-488). No se probó cada error posible de la base o del almacén. Acotarlo es del worker, fuera de esta tarea.
+- `motivoDeFalla`, si la cadena de auditoría no verifica, lleva el número del registro y un motivo técnico, en el primer intento y sin datos de personas. Con los reintentos agotados, lleva el mensaje del error tal como lo pasa `apps/worker` (`motivoDe` de `exportacionCompleta.ts`). Son mensajes de la base, del almacén, del disco o de la exportación; los de una regla de la exportación no citan el valor (T1-488). No se probó cada error posible de la base o del almacén. Acotarlo es del worker, fuera de esta tarea.
 - `pedidos.motivo`, `.motivo_de_resolucion` y `.motivo_de_falla` salen en claro en la exportación sin los reservados, igual que en la auditoría.
 - Los registros ya auditados no cambian: hoy no hay datos reales.
 
 **Verificación:** el test de la ayuda se vio en rojo antes del cambio, por los dos motivos. El otro, que carga los textos por la API, pasaba de entrada: fija lo que ya había. No se tocó ningún test existente. En verde: Vitest sobre `modulos/exportacion` y `apps/api/src/exportacionDePuntaAPunta.test.ts` (19 archivos, 254 tests), lint, tipos del módulo, límites y trazabilidad. La corrida completa de `pnpm verificar` queda para el CI. REQ-PLA-003 y REQ-PLA-011 ya estaban en `hecho`.
 
-**Revisión:** la sesión no tenía herramienta de subagentes. La hizo el mismo agente sobre el diff, así que no es independiente.
+**Revisión:** la hizo primero el mismo agente sobre el diff. Después lo leyeron dos revisores en contexto limpio, uno de código y uno de seguridad, sobre `37bbce9`. Encontraron una sola cosa, de gravedad baja, ya corregida: a la clasificación de `motivoDeFalla` le faltaba un origen.
 
 ## Para la revisión final
 

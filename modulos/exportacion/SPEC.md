@@ -119,7 +119,7 @@ T1-504; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; 
 | --- | --- | --- |
 | Motivo del pedido (`motivo` de `POST /exportacion/pedidos`) | Una persona | Auditoría `pedir` (`despues.motivo`) y `pedidos.motivo` |
 | Motivo del rechazo (`motivo` de `POST /exportacion/pedidos/:id/rechazar`) | Una persona | Auditoría `rechazar` (`despues.motivo`) y `pedidos.motivo_de_resolucion` |
-| Motivo de la falla (`motivoDeFalla`) | El sistema: una constante o, con los reintentos agotados, el mensaje del error técnico que pasa `apps/worker` a `marcarFallido` | Auditoría `fallar` (`despues.motivoDeFalla`) y `pedidos.motivo_de_falla` |
+| Motivo de la falla (`motivoDeFalla`) | El sistema: una constante; si la cadena de auditoría no verifica, el número del registro y el motivo técnico; o, con los reintentos agotados, el mensaje del error técnico. Lo pasa `apps/worker` a `marcarFallido` | Auditoría `fallar` (`despues.motivoDeFalla`) y `pedidos.motivo_de_falla` |
 
 - El módulo no tiene otro texto escrito a mano ni una tabla reservada. `alcance` llega como texto, pero solo se acepta `completa`.
 - Es una advertencia, no un control: nada impide escribir un nombre en un motivo, y después no se puede sacar de la auditoría.
