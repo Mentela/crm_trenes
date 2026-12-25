@@ -15,10 +15,10 @@ create table huellas_de_la_auditoria (
   recurso text not null check (btrim(recurso) <> ''),
   -- Distinta por registro: la misma sal en dos filas dejaría comparar sus huellas.
   sal text not null constraint una_sal_por_registro unique check (sal ~ '^[0-9a-f]{64}$'),
-  -- Nombre → SHA-256 en hexadecimal.
+  -- Nombre → SHA-256 en hexadecimal. `strict`: sin él, `jsonpath` abre una lista y mira adentro, y la acepta.
   huellas jsonb not null check (
     jsonb_typeof(huellas) = 'object' and huellas <> '{}'
-    and not jsonb_path_exists(huellas, '$.* ? (@.type() != "string" || !(@ like_regex "^[0-9a-f]{64}$"))')),
+    and not jsonb_path_exists(huellas, 'strict $.* ? (@.type() != "string" || !(@ like_regex "^[0-9a-f]{64}$"))')),
   conservar_hasta date not null,
   registrado_por text not null check (btrim(registrado_por) <> ''),
   registrado_en timestamptz not null default now()

@@ -72,6 +72,8 @@ describe("huellas_de_la_auditoria (0036)", () => {
       { ...otra, huellas: "[]" },
       { ...otra, huellas: JSON.stringify({ a: "corta" }) },
       { ...otra, huellas: JSON.stringify({ a: 1 }) },
+      { ...otra, huellas: JSON.stringify({ a: ["a".repeat(64)] }) },
+      { ...otra, huellas: JSON.stringify({ a: [] }) },
       { ...otra, huellas: JSON.stringify({ ...HUELLAS, b: { c: "a".repeat(64) } }) },
       { ...otra, recurso: " " },
     ]) {

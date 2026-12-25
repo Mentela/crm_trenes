@@ -92,6 +92,8 @@ La primera la hizo el mismo agente sobre el diff, porque la sesión no podía la
 - La consulta de `SPEC.md` daba nulo, que es lo normal en un registro sin compromiso, cuando faltaba la fila de uno que sí lo tiene. Ahora da falso, con su caso en el test, visto en rojo antes.
 - La tarea seguía `bloqueada`.
 
+La sesión de revisión, sobre `dc80dd2`, encontró una más: el control de `huellas` en la base aceptaba una lista donde va un texto. Se corrigió en la misma migración, con los dos casos en el test, vistos en rojo. La aplicación no lo producía.
+
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
