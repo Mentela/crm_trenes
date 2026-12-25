@@ -9,7 +9,7 @@
 // congelamiento se encadena en la auditoría y el inventario guarda la secuencia y la huella de ese registro (ADR 0017,
 // D). Sale del informe conjunto cerrado de la línea (REQ-BIE-003): sin él no hay inventario inicial. No cambia ni se
 // borra (la base lo rechaza): los cambios posteriores son versiones nuevas del inventario vivo. Lo pide una persona y lo
-// confirma otra (`pedidosDeCongelamiento.ts`, T1-476); en un solo paso, hasta T1-478.
+// confirma otra (`pedidosDeCongelamiento.ts`, T1-476): no hay otra forma (T1-478).
 // La verificación recalcula la huella y la compara con la guardada y con los registros encadenados.
 //
 // Autorización por recurso (contrato 7.2.10.2): el inventario es de una empresa y una línea, sin ramal (quien está
@@ -35,7 +35,6 @@ import {
   exigirLaDeLaRed,
   finDeLaLineaDeBase,
   sinControlDeLaRed,
-  validarActa,
 } from "../dominio/lineaDeBase.ts";
 import {
   ACCIONES_ENCADENADAS,
@@ -59,7 +58,6 @@ import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
 import { historialesParaAuditar, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
 import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
 import { candadoDelInforme } from "./observaciones.ts";
-import { pedidoAbierto, terminarPedido } from "./pedidoDeCongelamientoGuardado.ts";
 import { contarVerificacion } from "./topeDeVerificacion.ts";
 
 /** Un bien tal como quedó en el inventario inicial: lo del informe conjunto más su versión del maestro y su estado. */
@@ -94,10 +92,10 @@ export type ResumenDelInventarioInicial = {
   huella: string;
   bienes: number;
   enDiscrepancia: number;
-  /** Quién lo congeló: con pedido (T1-476), quien lo confirmó. */
+  /** Quién lo congeló: quien confirmó el pedido (T1-476). */
   congeladoPor: string;
   congeladoEn: string;
-  /** El pedido del que salió y quién lo hizo: otra persona. Nulos si se congeló en un solo paso. */
+  /** El pedido del que salió y quién lo hizo: otra persona. Nulos solo si se congeló en un solo paso, antes de T1-478. */
   pedidoId: string | null;
   pedidoPor: string | null;
 };
@@ -339,13 +337,14 @@ export async function loQueSeCongela(
 
 /**
  * Guarda el inventario congelado, encadenado en la auditoría, y publica su evento; devuelve su id. `autor` es quien
- * congela; con `pedido` (T1-476), quien confirmó, y el inventario y su registro nombran también a quien lo pidió.
+ * confirmó `pedido`; el inventario y su registro nombran también a quien lo pidió. Es una parte de la confirmación
+ * (`confirmarCongelamiento`): si la misma transacción no deja el pedido confirmado por otra persona, la base la rechaza.
  */
 export async function guardarInventarioInicial(
   trx: Trx,
   { contenido, huella }: ACongelar,
   { autor: congeladoPor, ahora }: { autor: string; ahora: Date },
-  pedido: { id: string; pedidoPor: string } | null,
+  pedido: { id: string; pedidoPor: string },
 ): Promise<string> {
   const { bienes, ...delActa } = contenido;
   const enDiscrepancia = bienes.filter((b) => b.enDiscrepancia).map((b) => b.bienId);
@@ -366,7 +365,8 @@ export async function guardarInventarioInicial(
       bienesEnDiscrepancia: enDiscrepancia,
       congeladoPor,
       congeladoEn,
-      ...(pedido ? { pedidoId: pedido.id, pedidoPor: pedido.pedidoPor } : {}),
+      pedidoId: pedido.id,
+      pedidoPor: pedido.pedidoPor,
     },
   });
   await trx
@@ -386,8 +386,8 @@ export async function guardarInventarioInicial(
       congelado_en: congeladoEn,
       auditoria_secuencia: registro.secuencia,
       auditoria_huella: registro.huella,
-      pedido_id: pedido?.id ?? null,
-      pedido_por: pedido?.pedidoPor ?? null,
+      pedido_id: pedido.id,
+      pedido_por: pedido.pedidoPor,
     })
     .execute();
   const datos: DatosInventarioInicialCongelado = {
@@ -401,34 +401,6 @@ export async function guardarInventarioInicial(
   };
   await publicar(trx, { ...EVENTOS_DE_BIENES.inventarioInicialCongelado, datos });
   return id;
-}
-
-/**
- * Congela en un solo paso el inventario inicial de la línea de la empresa del usuario con la fecha y la referencia del
- * Acta de TdP (REQ-BIE-006). Sigue hasta T1-478, que lo saca: lo que vale para la primera TdP es el pedido y su
- * confirmación por otra persona (`pedidosDeCongelamiento.ts`). Sin las partes: la respuesta da la huella para imprimirla
- * en el acta antes de firmarla (ADR 0017, A). Exige escribir en la línea entera (404 fuera del alcance), la fecha y la
- * referencia del acta (422 `acta-invalida`) y lo de `loQueSeCongela`. Todo en una transacción: la auditoría encadena la
- * huella, el inventario, el evento y, si la línea tenía un pedido abierto, el pedido sin efecto, que ya no se confirma.
- */
-export async function congelarInventarioInicial(
-  deps: DependenciasDeBienes,
-  usuario: Usuario,
-  pedido: PedidoDeCongelamiento,
-): Promise<InventarioInicial> {
-  const ahora = ahoraDe(deps);
-  const empresa = usuario.empresa;
-  const { linea } = pedido;
-  exigir(usuario, "escribir", recursoDelInventario({ empresaId: empresa, linea }));
-  const acta = validarActa(pedido, fechaArgentina(ahora));
-  return enTransaccion(deps.db, async (trx) => {
-    const aCongelar = await loQueSeCongela(trx, deps, empresa, linea, acta);
-    const quien = { autor: actorDe(usuario), ahora };
-    const id = await guardarInventarioInicial(trx, aCongelar, quien, null);
-    const abierto = await pedidoAbierto(trx, empresa, linea);
-    if (abierto) await terminarPedido(trx, abierto.id, { estado: "sin_efecto", inventarioId: id }, quien);
-    return (await leerPorId(trx, id)) as InventarioInicial;
-  });
 }
 
 /** El inventario inicial congelado, con su contenido; 404 si no existe o es de otra empresa o línea. */

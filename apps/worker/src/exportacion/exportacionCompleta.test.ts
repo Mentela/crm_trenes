@@ -318,9 +318,22 @@ describe("lo que cada evento declara reservado (T1-480)", () => {
     });
     expect(JSON.parse(exportados.get(sinReservados) ?? "")).toEqual(comun);
 
-    // El manifiesto dice qué columna se trató, y solo en eventos; las huellas son las de lo que sale.
+    // El manifiesto dice qué columnas se trataron, en eventos y en los demás esquemas (T1-469); las huellas son las de lo que sale.
     const tratadas = manifiesto.esquemas.filter((m) => m.columnasTratadas).map((m) => [m.esquema, m.columnasTratadas]);
-    expect(tratadas).toEqual([["eventos", ["outbox.datos"]]]);
+    expect(tratadas).toEqual([
+      ["eventos", ["outbox.datos"]],
+      ["exportacion", ["pedidos.manifiesto"]],
+      [
+        "sucesos",
+        [
+          "informes_de_investigacion.causas",
+          "simulacros_del_pre.acciones",
+          "simulacros_del_pre.participantes",
+          "sucesos.magnitud",
+          "sucesos.no_aplica",
+        ],
+      ],
+    ]);
     expect(await verificarExportacion(path.join(carpeta, "eventos"))).toEqual({
       valida: true,
       alterados: [],

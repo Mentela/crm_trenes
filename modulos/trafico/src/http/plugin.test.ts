@@ -4,7 +4,7 @@ import type { Kysely } from "@crm/db";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { TablasDeTrafico } from "../db/esquema.ts";
-import { crearTareasDeTrafico, suscriptores, tareas } from "../worker.ts";
+import { crearTareasDeTrafico, suscriptores, type TareaDeTrafico } from "../worker.ts";
 import { crearPluginDeTrafico, type DependenciasDeTrafico } from "./index.ts";
 
 // El montaje no toca la base ni el almacén: solo registra las rutas.
@@ -36,13 +36,6 @@ describe("montaje del módulo", () => {
     expect(crearPluginDeTrafico(dependencias)).not.toBe(crearPluginDeTrafico(dependencias));
   });
 
-  it("REQ-TRA-002: el worker recibe la tarea del reloj de la comunicación, con nombre del módulo, y ningún suscriptor", () => {
-    expect(suscriptores).toEqual([]);
-    expect(tareas.map(({ nombre, cron, zonaHoraria }) => ({ nombre, cron, zonaHoraria }))).toEqual([
-      { nombre: "trafico.avisos-de-comunicacion", cron: "23 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
-    ]);
-  });
-
   const concesion = {
     firmaDelContrato: "2026-11-02",
     tomaDePosesion: "2027-03-01",
@@ -50,9 +43,19 @@ describe("montaje del módulo", () => {
     lineas: ["belgrano", "san-martin", "urquiza"],
   };
 
+  it("REQ-TRA-002: el worker recibe la tarea del reloj de la comunicación, con nombre del módulo, y ningún suscriptor", () => {
+    expect(suscriptores).toEqual([]);
+    const tareas = crearTareasDeTrafico(concesion);
+    expect(tareas.map(({ nombre, cron, zonaHoraria }) => ({ nombre, cron, zonaHoraria }))).toEqual([
+      { nombre: "trafico.avisos-de-comunicacion", cron: "23 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
+    ]);
+  });
+
   it("REQ-TRA-002: las tareas armadas con la concesión tienen el nombre y el horario de las de siempre", () => {
-    const formaDe = ({ nombre, cron, zonaHoraria }: (typeof tareas)[number]) => ({ nombre, cron, zonaHoraria });
-    expect(crearTareasDeTrafico(concesion).map(formaDe)).toEqual(tareas.map(formaDe));
+    const formaDe = ({ nombre, cron, zonaHoraria }: TareaDeTrafico) => ({ nombre, cron, zonaHoraria });
+    expect(crearTareasDeTrafico(concesion).map(formaDe)).toEqual([
+      { nombre: "trafico.avisos-de-comunicacion", cron: "23 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
+    ]);
   });
 
   it.each([

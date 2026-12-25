@@ -9,11 +9,22 @@ import { cargarBienes } from "./bienes.ts";
 import { generarCasos } from "./casos.ts";
 import { type CargaDeModulo, type Contexto, contar, leerContexto } from "./contexto.ts";
 import { leerEntorno } from "./entorno.ts";
+import { cargarGestionAmbiental } from "./gestionAmbiental.ts";
 import { montarAplicacion, type Pedir } from "./montaje.ts";
 import { cargarPeaje } from "./peaje.ts";
+import { cargarPlanDeRespuesta } from "./planDeRespuesta.ts";
 import { cargarRed } from "./red.ts";
+import { cargarSeguimiento } from "./seguimientoDeSucesos.ts";
 import { cargarStc } from "./stc.ts";
-import { type Cliente, cargarCaso, crearCliente, listarSucesos, reconocer, type Suceso } from "./sucesos.ts";
+import {
+  type Cliente,
+  cargarCaso,
+  crearCliente,
+  listarSucesos,
+  reconocer,
+  type Suceso,
+  sucesosDeLaCarga,
+} from "./sucesos.ts";
 import { cargarTrafico } from "./trafico.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../..");
@@ -40,10 +51,13 @@ export type Resumen = {
 const MODULOS: readonly [string, (cliente: Cliente, contexto: Contexto) => Promise<CargaDeModulo>][] = [
   ["Bienes", cargarBienes],
   ["Ambiente", cargarAmbiente],
+  ["Gestión ambiental", cargarGestionAmbiental],
   ["Acceso", cargarAcceso],
   ["Peaje", cargarPeaje],
   ["Tráfico", cargarTrafico],
   ["STC", cargarStc],
+  ["Plan de respuesta", cargarPlanDeRespuesta],
+  ["Seguimiento de sucesos", cargarSeguimiento],
 ];
 
 export type OpcionesDeCarga = {
@@ -103,7 +117,11 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
         if (await cargarCaso(cliente, caso, existentes.get(caso.clave))) registrados += 1;
       }
       const { tomaDePosesion } = entorno.concesion;
-      const contexto = await leerContexto(cliente, { referencia: base.referencia, tomaDePosesion });
+      const contexto = await leerContexto(cliente, {
+        referencia: base.referencia,
+        tomaDePosesion,
+        sucesos: sucesosDeLaCarga(casos, await listarSucesos(cliente)),
+      });
       for (const [nombre, cargarModulo] of MODULOS) modulos[nombre] = await cargarModulo(cliente, contexto);
 
       const sucesos: Suceso[] = [];

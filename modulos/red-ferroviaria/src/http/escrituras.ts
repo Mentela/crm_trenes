@@ -6,6 +6,7 @@ import type { Usuario } from "@crm/identidad";
 import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyInstance } from "fastify";
+import { darDeBajaLimite } from "../aplicacion/bajaDeLimite.ts";
 import {
   cargarClaseRecibida,
   cargarSegmentoDeCapa,
@@ -106,10 +107,29 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Registra un límite de la concesión (REQ-RED-007)",
     description:
       "Va antes que el listado de ramales y que las obras de arte: lo que está más allá de un límite se carga marcado " +
-      `«fuera de la concesión» (circular 5, C62). ${CORTE}`,
+      "«fuera de la concesión» (circular 5, C62). No rige desde una fecha posterior a hoy (422). Donde se dio de baja uno por mal cargado responde 409 " +
+      `\`limite-dado-de-baja\` hasta que se manda \`volverACargar\`. ${CORTE}`,
     body: esquemas.altaDeLimite,
     respuesta: esquemas.limiteCargado,
     ejecutar: cargarLimite,
+  });
+  cargar({
+    url: "/red/carga-inicial/bajas-de-limites",
+    summary: "Da de baja un límite de la concesión mal cargado (REQ-RED-007)",
+    description:
+      "Con motivo (422 si falta). No se borra: deja de contar a toda fecha, también anterior, y las estaciones y las obras " +
+      "de arte que dejaba más allá vuelven a la concesión. Si con eso entran tramos del listado responde 409 " +
+      "`tramos-que-entran` con los que entran y los que no. El límite correcto, en `enSuLugar`, puede achicar la " +
+      "lista; para los que igual entran hace falta `incorporarTramos`, que no se deshace desde la aplicación. Mandado de " +
+      "entrada, incorpora sin mostrar antes la lista: conviene pedir primero sin él. Las estaciones y las obras que cambian de lado se ven solo en la respuesta. Los tramos de un ramal no se superponen: las filas se miran " +
+      "en el orden en que se cargaron (la importación más vieja primero y, en cada una, el orden del archivo) y no entra la " +
+      "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Si `enSuLugar` va en " +
+      "otro km donde se había dado de baja un límite, responde 409 `limite-dado-de-baja` hasta que lleva `volverACargar`. La fila que el listado rechazó por cruzar el límite entra al importar otra vez el " +
+      "archivo. Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después " +
+      "responde 409, porque mover un límite es un cambio de extensión, con el acto del Concedente (contrato 6.2.1).",
+    body: esquemas.bajaDeLimite,
+    respuesta: esquemas.limiteDadoDeBaja,
+    ejecutar: darDeBajaLimite,
   });
   cargar({
     url: "/red/carga-inicial/listados-de-ramales",
@@ -290,7 +310,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013)",
     description:
       "Cada dato se completa una sola vez; el que ya tiene valor responde 422 y se cambia con " +
-      `\`datos-de-pasos-a-nivel\`. ${CORRECCION}`,
+      "`datos-de-pasos-a-nivel`. Una denominación que lo deja en el mismo ramal y km que otro del mismo nombre, aunque sea " +
+      `algunos días, responde 409 y dice con cuál y desde qué día. ${CORRECCION}`,
     body: esquemas.completadoDePaso,
     respuesta: esquemas.datosCompletados,
     ejecutar: completarDatosDePaso,
@@ -302,7 +323,8 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "También lo que se completó a mano. Con `mal-cargado` el valor nuevo vale desde el principio del equivocado; con " +
       "`cambio`, desde `vigenteDesde`, y antes se sigue leyendo lo que regía (REQ-RED-033). El tipo decide si el paso se " +
       "expone a la multa del anexo IV 5.3.3. Un km del otro lado de un límite responde 422 `cambio-de-extension`. " +
-      CORRECCION,
+      "Si cualquiera de los días que se corrigen queda con el ramal, el km y la denominación de otro, responde 409 y dice " +
+      `con cuál y desde qué día. ${CORRECCION}`,
     body: esquemas.correccionDeDatosDePaso,
     respuesta: esquemas.datosDePasoCorregidos,
     ejecutar: corregirDatosDePaso,

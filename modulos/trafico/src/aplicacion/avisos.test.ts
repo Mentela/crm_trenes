@@ -5,7 +5,7 @@ import { type Kysely, sql } from "@crm/db";
 import { nuevoId, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
-import { crearTareasDeTrafico, tareas } from "../worker.ts";
+import { crearTareasDeTrafico } from "../worker.ts";
 import { avisarComunicacionesPendientes, type ConcesionVigilada } from "./avisos.ts";
 import { editarDecision, registrarComunicacion, registrarDecision } from "./decisiones.ts";
 
@@ -127,7 +127,8 @@ describe("avisos de la comunicación del sistema de tráfico", () => {
   });
 
   it("REQ-TRA-002: la tarea programada del worker corre el reloj contra la base", async () => {
-    const [tarea] = tareas;
+    // Sin `reloj`: corre con la hora del sistema, como en el worker.
+    const [tarea] = crearTareasDeTrafico({ ...transicion, empresa: "reloj-del-sistema", lineas: ["belgrano"] });
     await expect(
       tarea?.manejar({
         trabajoId: "prueba",

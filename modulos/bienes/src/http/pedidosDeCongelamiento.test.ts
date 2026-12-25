@@ -8,10 +8,13 @@ import type { Usuario } from "@crm/identidad";
 import { darDeAltaLinea } from "@crm/red";
 import type { LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cerrarInformeConjunto, registrarBien, registrarRelevamiento } from "../aplicacion/index.ts";
+import * as aplicacion from "../aplicacion/index.ts";
+import { guardarInventarioInicial, loQueSeCongela } from "../aplicacion/inventarioInicial.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+
+const { cerrarInformeConjunto, registrarBien, registrarRelevamiento } = aplicacion;
 
 type Acta = { fechaDelActa: string; referenciaDelActa: string };
 const ACTA: Acta = { fechaDelActa: "2027-03-10", referenciaDelActa: "Acta de TdP N.º 1" };
@@ -363,13 +366,15 @@ describe("pedir y confirmar", () => {
     expect(sinActa.statusCode).toBe(422);
     expect(sinActa.json().errores).toMatchObject([{ campo: "fechaDelActa" }, { campo: "referenciaDelActa" }]);
     expect((await pedir("un-pedido", { ...ACTA, fechaDelActa: "2027-03-11" })).statusCode).toBe(422);
-    // El carácter nulo no lo guarda PostgreSQL: es una falta del acta, por las dos rutas.
+    // El carácter nulo no lo guarda PostgreSQL: es una falta del acta.
     const conNulo = { ...ACTA, referenciaDelActa: "Acta\0 1" };
     expect(codigo(await pedir("un-pedido", conNulo))).toEqual([422, "acta-invalida"]);
-    expect(codigo(await http(QUIEN_PIDE, "POST", INVENTARIOS, { linea: "un-pedido", ...conNulo }))).toEqual([
+    expect(codigo(await http(OTRA_PERSONA, "POST", PEDIDOS, { linea: "un-pedido", ...conNulo }))).toEqual([
       422,
       "acta-invalida",
     ]);
+    const { pedidos } = (await http(QUIEN_PIDE, "GET", `${PEDIDOS}?linea=un-pedido`)).json();
+    expect(pedidos).toEqual([]);
 
     const { id } = await pedido("un-pedido");
     expect(codigo(await pedir("un-pedido", OTRA, OTRA_PERSONA))).toEqual([409, "pedido-de-congelamiento-abierto"]);
@@ -530,63 +535,93 @@ describe("a la vez", () => {
   });
 });
 
-describe("la ruta de un solo paso, hasta T1-478", () => {
-  const enUnPaso = (linea: string, acta: Acta = ACTA) => http(OTRA_PERSONA, "POST", INVENTARIOS, { linea, ...acta });
+describe("no se congela en un solo paso (T1-478)", () => {
+  const enUnPaso = (linea: string, usuario: Usuario = OTRA_PERSONA) =>
+    http(usuario, "POST", INVENTARIOS, { linea, ...ACTA });
 
-  it("REQ-BIE-006: congela como siempre y, si había un pedido abierto, lo deja sin efecto en la misma transacción: ya no se confirma", async () => {
+  it("REQ-BIE-006: la ruta no existe y no congela, con o sin un pedido abierto, que sigue abierto hasta que lo confirma otra persona", async () => {
     await prepararLinea("un-paso");
-    const sinPedido = await enUnPaso("un-paso");
-    expect(sinPedido.statusCode, sinPedido.body).toBe(201);
-    expect(sinPedido.json()).toMatchObject({ congeladoPor: "usuario:u-colega", pedidoId: null, pedidoPor: null });
+    for (const usuario of [QUIEN_PIDE, OTRA_PERSONA]) {
+      expect((await enUnPaso("un-paso", usuario)).statusCode).toBe(404);
+    }
+    expect(await congelados("un-paso")).toEqual(NADA);
 
-    await prepararLinea("un-paso-con-pedido");
-    const { id } = await pedido("un-paso-con-pedido", OTRA);
-    const r = await enUnPaso("un-paso-con-pedido");
-    expect(r.statusCode, r.body).toBe(201);
-    const inventario = r.json();
-    expect(inventario).toMatchObject({ ...ACTA, pedidoId: null, pedidoPor: null });
-    expect((await http(QUIEN_PIDE, "GET", `${PEDIDOS}/${id}`)).json()).toMatchObject({
-      estado: "sin_efecto",
-      inventarioId: inventario.id,
-      respondidoPor: null,
+    const { id } = await pedido("un-paso", OTRA);
+    for (const usuario of [QUIEN_PIDE, OTRA_PERSONA]) {
+      expect((await enUnPaso("un-paso", usuario)).statusCode).toBe(404);
+    }
+    expect(await congelados("un-paso")).toEqual(NADA);
+    expect(await estadoDe(id)).toBe("abierto");
+    expect(codigo(await confirmar(id, QUIEN_PIDE))).toEqual([403, "separacion-de-funciones"]);
+
+    const confirmado = await confirmar(id);
+    expect(confirmado.statusCode, confirmado.body).toBe(200);
+    const inventario = (await http(QUIEN_PIDE, "GET", `${INVENTARIOS}/${confirmado.json().inventarioId}`)).json();
+    expect(inventario).toMatchObject({
+      ...OTRA,
+      congeladoPor: "usuario:u-colega",
+      pedidoId: id,
+      pedidoPor: "usuario:u-concesionario",
     });
+    // El pedido y el inventario, en la misma transacción; después ya no se confirma ni se retira.
     const { auditoria, eventos } = await rastroDelPedido(id);
-    expect(auditoria[1]).toMatchObject({
-      accion: "dejar-sin-efecto-pedido-de-congelamiento",
-      actor: "usuario:u-colega",
-    });
-    expect(eventos[1]).toMatchObject({ tipo: "bienes.congelamiento-sin-efecto", xmin: auditoria[1]?.xmin });
+    expect(auditoria[1]).toMatchObject({ accion: "confirmar-congelamiento", actor: "usuario:u-colega" });
+    expect(eventos[1]).toMatchObject({ tipo: "bienes.congelamiento-confirmado", xmin: auditoria[1]?.xmin });
     const { rows } = await sql<{ xmin: string }>`
       select xmin::text as xmin from bienes.inventarios_iniciales where id = ${inventario.id}`.execute(entorno.dbAdmin);
     expect(rows[0]?.xmin).toBe(auditoria[1]?.xmin);
     expect(codigo(await confirmar(id))).toEqual([409, "pedido-ya-respondido"]);
     expect(codigo(await responder(id, "retiro", QUIEN_PIDE, "Tarde"))).toEqual([409, "pedido-ya-respondido"]);
-    expect(await congelados("un-paso-con-pedido")).toEqual(UNO);
+    expect(await congelados("un-paso")).toEqual(UNO);
   });
 
-  it("REQ-BIE-006: si se congela en un paso mientras se confirma el pedido, queda una sola vez, en los dos órdenes", async () => {
-    await prepararLinea("cruce-paso-primero");
-    const { id } = await pedido("cruce-paso-primero");
+  it("REQ-BIE-006: si se vuelve a pedir mientras se confirma, queda congelado una sola vez, en los dos órdenes; en un solo paso no hay ruta por donde cruzarse", async () => {
+    // Primero la confirmación: el pedido nuevo espera y encuentra la línea congelada.
+    await prepararLinea("cruce-confirmar-primero");
+    const { id } = await pedido("cruce-confirmar-primero");
     const parada = pararAlLeer();
-    const paso = enUnPaso("cruce-paso-primero");
-    await parada.adentro;
     const confirmacion = confirmar(id);
+    await parada.adentro;
+    expect((await enUnPaso("cruce-confirmar-primero")).statusCode).toBe(404);
+    const tarde = pedir("cruce-confirmar-primero", OTRA, OTRA_PERSONA);
     await esperando(1);
     parada.sigue();
-    expect((await paso).statusCode).toBe(201);
-    expect(codigo(await confirmacion)).toEqual([409, "pedido-ya-respondido"]);
-    expect(await congelados("cruce-paso-primero")).toEqual(UNO);
+    expect((await confirmacion).statusCode).toBe(200);
+    expect(codigo(await tarde)).toEqual([409, "conflicto"]);
+    expect(await congelados("cruce-confirmar-primero")).toEqual(UNO);
 
-    await prepararLinea("cruce-pedido-primero");
-    const otro = await pedido("cruce-pedido-primero");
+    // Primero el pedido nuevo: encuentra el que está abierto, y la confirmación, que esperaba, congela ese.
+    await prepararLinea("cruce-pedir-primero");
+    const otro = await pedido("cruce-pedir-primero");
     const otraParada = pararAlLeer();
-    const primera = confirmar(otro.id);
+    const nuevo = pedir("cruce-pedir-primero", OTRA, OTRA_PERSONA);
     await otraParada.adentro;
-    const tarde = enUnPaso("cruce-pedido-primero");
+    const despues = confirmar(otro.id);
     await esperando(1);
     otraParada.sigue();
-    expect((await primera).statusCode).toBe(200);
-    expect(codigo(await tarde)).toEqual([409, "conflicto"]);
-    expect(await congelados("cruce-pedido-primero")).toEqual(UNO);
+    expect(codigo(await nuevo)).toEqual([409, "pedido-de-congelamiento-abierto"]);
+    expect((await despues).statusCode).toBe(200);
+    expect(await congelados("cruce-pedir-primero")).toEqual(UNO);
+  });
+
+  it("REQ-BIE-006: guardar el inventario sin dejar confirmado su pedido por otra persona no llega al final de la transacción, ni llamando a la función", async () => {
+    await prepararLinea("a-mano");
+    const { id } = await pedido("a-mano");
+    const guardar = (autor: string, elPedido: { id: string; pedidoPor: string }) =>
+      entorno.db.transaction().execute(async (trx) => {
+        const aCongelar = await loQueSeCongela(trx, entorno.dependencias, "concesionaria", "a-mano", ACTA);
+        return guardarInventarioInicial(trx, aCongelar, { autor, ahora: entorno.reloj.ahora() }, elPedido);
+      });
+    const elPedido = { id, pedidoPor: "usuario:u-concesionario" };
+    await expect(guardar("usuario:u-colega", elPedido)).rejects.toMatchObject({ code: "23514" });
+    await expect(guardar("usuario:u-concesionario", elPedido)).rejects.toMatchObject({
+      constraint: "congela_otra_persona",
+    });
+    // Sin pedido no compila; forzado, lo rechaza la base.
+    const sinPedido = { id: null, pedidoPor: null } as unknown as typeof elPedido;
+    await expect(guardar("usuario:u-colega", sinPedido)).rejects.toMatchObject({ constraint: "congela_con_pedido" });
+    expect(Object.keys(aplicacion)).not.toContain("congelarInventarioInicial");
+    expect(await congelados("a-mano")).toEqual(NADA);
+    expect(await estadoDe(id)).toBe("abierto");
   });
 });

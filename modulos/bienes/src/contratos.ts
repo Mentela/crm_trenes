@@ -68,6 +68,7 @@ export const EVENTOS_DE_BIENES = {
   congelamientoConfirmado: { tipo: "bienes.congelamiento-confirmado", version: 1 },
   congelamientoRechazado: { tipo: "bienes.congelamiento-rechazado", version: 1 },
   congelamientoRetirado: { tipo: "bienes.congelamiento-retirado", version: 1 },
+  /** Ya no se publica (T1-478): sigue acá para leer los guardados. */
   congelamientoSinEfecto: { tipo: "bienes.congelamiento-sin-efecto", version: 1 },
 } as const;
 
@@ -375,9 +376,10 @@ export type DatosCierreDeFotos = {
 };
 
 /**
- * El pedido de congelar el inventario inicial de una línea, y cómo terminó: confirmado o rechazado por otra persona,
- * retirado por quien lo pidió, o sin efecto porque la línea se congeló en un solo paso (REQ-BIE-006; T1-476). Sin el
- * motivo, que es texto libre reservado. Confirmado, sale también `bienes.inventario-inicial-congelado`.
+ * El pedido de congelar el inventario inicial de una línea, y cómo terminó: confirmado o rechazado por otra persona, o
+ * retirado por quien lo pidió (REQ-BIE-006; T1-476). Sin efecto, porque la línea se congeló en un solo paso, solo en los
+ * guardados antes de T1-478. Sin el motivo, que es texto libre reservado. Confirmado, sale también
+ * `bienes.inventario-inicial-congelado`.
  */
 export type DatosPedidoDeCongelamiento = {
   pedidoId: string;
@@ -395,7 +397,7 @@ export type DatosPedidoDeCongelamiento = {
   inventarioId: string | null;
   /** ISO 8601 del cambio. */
   en: string;
-  /** `usuario:<id>` de quien lo pidió, lo respondió o congeló en un solo paso. */
+  /** `usuario:<id>` de quien lo pidió o lo respondió; con `sin_efecto`, de quien congeló. */
   autor: string;
 };
 

@@ -28,7 +28,8 @@ const instante = { type: "string", format: "date-time" } as const;
 const estado = {
   type: "string",
   enum: [...ESTADOS_DE_PEDIDO_DE_CONGELAMIENTO],
-  description: "`sin_efecto`: la línea se congeló en un solo paso, sin este pedido",
+  description:
+    "`sin_efecto`: la línea se congeló en un solo paso, sin este pedido; solo en los de antes de que se sacara esa ruta",
 } as const;
 
 const camposDelPedido = {
@@ -206,7 +207,9 @@ export function registrarRutasDelCongelamiento(app: FastifyInstance, dependencia
         description:
           "Vuelve a comparar con el acta de la red y a calcular la huella; si algo no es lo que se pidió, no congela " +
           "nada. El inventario queda con las dos personas; su huella es la del pedido, para imprimirla en el acta " +
-          "(contrato 5.4.2; ADR 0017).",
+          "(contrato 5.4.2; ADR 0017). Congela cada bien transferido de la línea como quedó en el informe conjunto " +
+          "cerrado, con su versión del maestro y su estado al cierre. Es uno por línea y no cambia: los cambios " +
+          "posteriores son versiones nuevas del inventario vivo. No hay otra forma de congelarlo.",
         tags: TAGS,
         params: parametroId,
         response: {

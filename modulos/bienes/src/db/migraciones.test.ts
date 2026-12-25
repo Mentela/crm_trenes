@@ -544,15 +544,52 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
   const huella = (letra: string) => letra.repeat(64);
   const constancias = JSON.stringify([{ parte: "concesionario" }, { parte: "concedente" }, { parte: "bcyl" }]);
 
-  const inventario = (n: number, informe = inc(70), linea = "urquiza") =>
-    base.pool.query(
-      `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-         referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
-         auditoria_secuencia, auditoria_huella)
-       values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, 1, 0, 'usuario:u', now(),
-         1, $5)`,
-      [bii(n), linea, informe, huella("a"), huella("c")],
-    );
+  const pci = (n: number) => `pci_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+  /**
+   * Un inventario congelado por dos personas (T1-478): el pedido, el inventario y la confirmación, en una transacción.
+   * `sinTriggers`: solo las restricciones de las tablas, sin las reglas de los triggers.
+   */
+  async function inventario(
+    n: number,
+    {
+      informe = inc(70),
+      linea = "urquiza",
+      huellaDelRegistro = huella("c") as string | null,
+      sinTriggers = false,
+    } = {},
+  ) {
+    const cliente = await base.pool.connect();
+    try {
+      await cliente.query("begin");
+      if (sinTriggers) await cliente.query("set local session_replication_role = replica");
+      await cliente.query(
+        `insert into bienes.pedidos_de_congelamiento (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, huella, pedido_por, pedido_en)
+         values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', $4, 'usuario:ana', now())`,
+        [pci(n), linea, informe, huella("a")],
+      );
+      await cliente.query(
+        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
+           auditoria_secuencia, auditoria_huella, pedido_id, pedido_por)
+         values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', '{"bienes":[]}', $4, 1, 0, 'usuario:u', now(),
+           1, $5, $6, 'usuario:ana')`,
+        [bii(n), linea, informe, huella("a"), huellaDelRegistro, pci(n)],
+      );
+      await cliente.query(
+        `update bienes.pedidos_de_congelamiento set estado = 'confirmado', respondido_por = 'usuario:u',
+           respondido_en = now(), inventario_id = $2 where id = $1`,
+        [pci(n), bii(n)],
+      );
+      await cliente.query("commit");
+    } catch (error) {
+      await cliente.query("rollback");
+      throw error;
+    } finally {
+      cliente.release();
+    }
+  }
 
   const actaFirmada = (n: number, inventarioN = 1, constanciasDelActa = constancias, pool = base.pool) =>
     pool.query(
@@ -612,18 +649,21 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
   });
 
   it("REQ-BIE-006: un inventario inicial por empresa y línea, con el registro completo de su congelamiento, y que no cambia ni se borra", async () => {
-    await expect(
-      base.pool.query(
-        `insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-           referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en,
-           auditoria_secuencia)
-         values ($1, 'concesionaria', 'urquiza', $2, '2027-05-31', 'Acta 1', '{"bienes":[]}', $3, 1, 0, 'usuario:u',
-           now(), 1)`,
-        [bii(2), inc(70), huella("a")],
-      ),
-    ).rejects.toMatchObject({ code: "23514" });
+    await expect(inventario(2, { huellaDelRegistro: null })).rejects.toMatchObject({
+      code: "23514",
+      constraint: "registro_del_congelamiento_completo",
+    });
     await inventario(1);
-    await expect(inventario(3, inc(71), "urquiza")).rejects.toMatchObject({ code: "23505" });
+    // El segundo no llega ni a pedirse; y si se saltearan los triggers, la unicidad de la tabla lo rechaza igual.
+    const segundo = { informe: inc(71), linea: "urquiza" };
+    await expect(inventario(3, segundo)).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("una línea sin inventario congelado"),
+    });
+    await expect(inventario(3, { ...segundo, sinTriggers: true })).rejects.toMatchObject({
+      code: "23505",
+      constraint: "un_inventario_inicial_por_linea",
+    });
     await expect(
       base.pool.query("update bienes.inventarios_iniciales set huella = $1", ["b".repeat(64)]),
     ).rejects.toMatchObject({ code: "42501" });
@@ -1036,15 +1076,15 @@ describe("el congelamiento con dos personas (T1-476)", () => {
   const [A, B] = ["a".repeat(64), "b".repeat(64)];
 
   /** Una línea con su informe cerrado; el mismo número para la línea, el informe, el pedido y el inventario. */
-  const informe = (n: number) =>
-    base.pool.query(
+  const informe = (n: number, en = base) =>
+    en.pool.query(
       `insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por,
          cerrado_en)
        values ($1, 'concesionaria', $2, '{"bienes":[]}', 1, 0, 'usuario:u', now())`,
       [inc(n), `linea-${n}`],
     );
-  const pedido = (n: number, linea = n) =>
-    base.poolApp.query(
+  const pedido = (n: number, linea = n, en = base) =>
+    en.poolApp.query(
       `insert into ${PEDIDOS} (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta, referencia_del_acta, huella,
          pedido_por, pedido_en)
        values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', $4, 'usuario:ana', now())`,
@@ -1089,8 +1129,8 @@ describe("el congelamiento con dos personas (T1-476)", () => {
       [pci(n), estado, por, extra.motivo ?? null, extra.inventario ?? null],
     ] as const;
   /** Con crm_app, todo en una transacción. */
-  async function juntas(...sentencias: (readonly [string, readonly unknown[]])[]) {
-    const cliente = await base.poolApp.connect();
+  async function juntasEn(en: BaseDePrueba, ...sentencias: (readonly [string, readonly unknown[]])[]) {
+    const cliente = await en.poolApp.connect();
     try {
       await cliente.query("begin");
       for (const [texto, parametros] of sentencias) await cliente.query(texto, [...parametros]);
@@ -1102,6 +1142,7 @@ describe("el congelamiento con dos personas (T1-476)", () => {
       cliente.release();
     }
   }
+  const juntas = (...sentencias: (readonly [string, readonly unknown[]])[]) => juntasEn(base, ...sentencias);
 
   beforeAll(async () => {
     for (const n of [901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911]) await informe(n);
@@ -1148,12 +1189,12 @@ describe("el congelamiento con dos personas (T1-476)", () => {
       code: "23514",
       ...mensaje("el inventario que congeló quien lo confirma"),
     });
-    // Congelar y no terminar el pedido no llega al final de la transacción, con el pedido nombrado o sin él.
+    // Congelar y no terminar el pedido no llega al final de la transacción; sin nombrarlo, ni empieza (T1-478).
     await expect(juntas([CONGELAR, valores(902)])).rejects.toMatchObject({
       message: expect.stringContaining("pedido abierto"),
     });
     await expect(juntas([CONGELAR, valores(902, { pedido: null, pedidoPor: null })])).rejects.toMatchObject({
-      message: expect.stringContaining("pedido abierto"),
+      constraint: "congela_con_pedido",
     });
     await juntas([CONGELAR, valores(902)], responder(902, "confirmado", "usuario:beto", { inventario: bii(902) }));
     await expect(juntas(responder(902, "rechazado", "usuario:beto", { motivo: "No" }))).rejects.toMatchObject({
@@ -1309,31 +1350,80 @@ describe("el congelamiento con dos personas (T1-476)", () => {
     await pedido(913, 903);
   });
 
-  it("REQ-BIE-006: congelar sin pedido sigue valiendo; con uno abierto queda sin efecto, y solo entonces", async () => {
-    await juntas([CONGELAR, valores(904, { pedido: null, pedidoPor: null })]);
-    await pedido(905);
-    await expect(juntas(responder(905, "sin_efecto", null, { inventario: bii(904) }))).rejects.toMatchObject({
-      code: "23514",
-      ...mensaje("queda sin efecto solo si la línea se congeló sin él"),
-    });
-    // Tampoco con el inventario que lo nombra, con el de otra empresa en la misma línea ni con uno que no es el que congeló.
+  it("REQ-BIE-006: congelar sin pedido no vale, ni como crm_app ni como la dueña, con un pedido abierto o sin él, y un pedido no queda sin efecto (T1-478)", async () => {
     const sinPedido = { pedido: null, pedidoPor: null };
-    for (const [otro, inventario] of [
-      [{}, bii(905)],
-      [{ ...sinPedido, empresa: "otra" }, bii(905)],
-      [sinPedido, bii(999)],
-    ] as const) {
-      await expect(
-        juntas([CONGELAR, valores(905, otro)], responder(905, "sin_efecto", null, { inventario })),
-      ).rejects.toMatchObject({
-        code: "23514",
-        ...mensaje("queda sin efecto solo si la línea se congeló sin él"),
-      });
+    const loRechaza = { code: "23514", constraint: "congela_con_pedido" };
+    await expect(juntas([CONGELAR, valores(904, sinPedido)])).rejects.toMatchObject(loRechaza);
+    await expect(base.pool.query(CONGELAR, valores(904, sinPedido))).rejects.toMatchObject(loRechaza);
+    // Nombrar solo a quien lo pidió, o solo el pedido, tampoco.
+    await expect(juntas([CONGELAR, valores(904, { pedido: null })])).rejects.toMatchObject({ code: "23514" });
+    await pedido(905);
+    await expect(juntas([CONGELAR, valores(905, { pedidoPor: null })])).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      juntas([CONGELAR, valores(905, sinPedido)], responder(905, "sin_efecto", null, { inventario: bii(905) })),
+    ).rejects.toMatchObject(loRechaza);
+    // Ni con el inventario que lo nombra, ni con el de otra línea.
+    const soloSinEl = { code: "23514", ...mensaje("queda sin efecto solo si la línea se congeló sin él") };
+    await expect(
+      juntas([CONGELAR, valores(905)], responder(905, "sin_efecto", null, { inventario: bii(905) })),
+    ).rejects.toMatchObject(soloSinEl);
+    await expect(juntas(responder(905, "sin_efecto", null, { inventario: bii(902) }))).rejects.toMatchObject(soloSinEl);
+    await juntas([CONGELAR, valores(905)], responder(905, "confirmado", "usuario:beto", { inventario: bii(905) }));
+  });
+
+  it("REQ-BIE-006: hasta la 0019 se congelaba sin pedido, y el que estaba abierto quedaba sin efecto solo con ese inventario; lo guardado así pasa la 0020 igual y desde ahí no vale más (T1-478)", async () => {
+    const vieja = await crearBaseDePrueba();
+    try {
+      const fuentes = await descubrirFuentes(raiz);
+      await vieja.migrar(fuentes.map((f) => (f.esquema === "bienes" ? { ...f, hasta: "0019" } : f)));
+      for (const n of [904, 905, 906]) await informe(n, vieja);
+      const sinPedido = { pedido: null, pedidoPor: null };
+      await juntasEn(vieja, [CONGELAR, valores(904, sinPedido)]);
+      await pedido(905, 905, vieja);
+      const soloSinEl = { code: "23514", ...mensaje("queda sin efecto solo si la línea se congeló sin él") };
+      await expect(juntasEn(vieja, responder(905, "sin_efecto", null, { inventario: bii(904) }))).rejects.toMatchObject(
+        soloSinEl,
+      );
+      // Tampoco con el inventario que lo nombra, con el de otra empresa en la misma línea ni con uno que no es el que congeló.
+      for (const [otro, inventario] of [
+        [{}, bii(905)],
+        [{ ...sinPedido, empresa: "otra" }, bii(905)],
+        [sinPedido, bii(999)],
+      ] as const) {
+        await expect(
+          juntasEn(vieja, [CONGELAR, valores(905, otro)], responder(905, "sin_efecto", null, { inventario })),
+        ).rejects.toMatchObject(soloSinEl);
+      }
+      await juntasEn(
+        vieja,
+        [CONGELAR, valores(905, sinPedido)],
+        responder(905, "sin_efecto", null, { inventario: bii(905) }),
+      );
+
+      const guardado = async () => [
+        (await vieja.poolApp.query("select * from bienes.inventarios_iniciales order by id")).rows,
+        (await vieja.poolApp.query(`select * from ${PEDIDOS} order by id`)).rows,
+      ];
+      const antes = await guardado();
+      expect(antes[0]).toHaveLength(2);
+      expect(antes[1]).toMatchObject([{ estado: "sin_efecto", inventario_id: bii(905) }]);
+      await vieja.migrar(fuentes);
+      expect(await guardado()).toEqual(antes);
+      for (const pool of [vieja.poolApp, vieja.pool]) {
+        await expect(pool.query(CONGELAR, valores(906, sinPedido))).rejects.toMatchObject({
+          code: "23514",
+          constraint: "congela_con_pedido",
+        });
+      }
+      await pedido(906, 906, vieja);
+      await juntasEn(
+        vieja,
+        [CONGELAR, valores(906)],
+        responder(906, "confirmado", "usuario:beto", { inventario: bii(906) }),
+      );
+    } finally {
+      await vieja.cerrar();
     }
-    await juntas(
-      [CONGELAR, valores(905, { pedido: null, pedidoPor: null })],
-      responder(905, "sin_efecto", null, { inventario: bii(905) }),
-    );
   });
 
   it("REQ-BIE-006: migrar no toca un inventario ya congelado por una sola persona: sigue igual y sin pedido", async () => {
