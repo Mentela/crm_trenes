@@ -459,6 +459,13 @@ describe("con la red cargada", () => {
       const { version } = await leer<{ version: number }>(url);
       await hacer("PATCH", url, { version, descripcion: "lo escribió una persona" });
     }
+    const RECLAMOS = "/ambiente/gestion-social/reclamos";
+    const { reclamos } = await leer<{ reclamos: { id: string; descripcion: string }[] }>(RECLAMOS);
+    for (const clave of ["COMUNIDAD-RESPONDIDO", "COMUNIDAD-VENCIDO"]) {
+      const url = `${RECLAMOS}/${reclamos.find((r) => r.descripcion.includes(`[${clave}]`))?.id}`;
+      const { version } = await leer<{ version: number }>(url);
+      await hacer("PATCH", url, { version, descripcion: "lo escribió una persona" });
+    }
     // Corrige la línea de base, que ya se presentó, y congela otra versión: presentarla es cosa de ella.
     const { puntos } = await leer<{ puntos: { id: string; version: number }[] }>("/ambiente/linea-de-base/puntos");
     const punto = `/ambiente/linea-de-base/puntos/${puntos[0]?.id}`;

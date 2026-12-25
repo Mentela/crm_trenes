@@ -175,7 +175,7 @@ async function cargarRetiros(cliente: Cliente, { referencia }: Contexto, lugar: 
   }
 }
 
-type ReclamoDeLaComunidad = Registro & { descripcion: string; estado: string; vencido: boolean };
+type ReclamoDeLaComunidad = Registro & { descripcion: string; recibidoEl: string; estado: string; vencido: boolean };
 
 /** Contrato 19.6.8: una reunión, un convenio y un permiso de paso, y dos reclamos, uno respondido y otro vencido. */
 async function cargarGestionSocial(cliente: Cliente, { referencia }: Contexto, lugar: Lugar, faltan: string[]) {
@@ -203,18 +203,21 @@ async function cargarGestionSocial(cliente: Cliente, { referencia }: Contexto, l
     { clave: "COMUNIDAD-VENCIDO", n: 2, hace: 25, respondido: null },
   ]) {
     const recibidoEl = diaDeHace(referencia, hace);
+    const descripcion = textoConClave(clave, "ruido inventado de noche");
     const reclamo =
       conLaClave(reclamos, clave, (r) => [r.descripcion]) ??
+      // Alguien le cambió la descripción: se lo reconoce por el día en que se recibió, que no se edita.
+      reclamos.find((r) => r.recibidoEl === recibidoEl && deEstaCarga(r.registradoPor)) ??
       (await cliente.hacer<ReclamoDeLaComunidad>(QUIEN, RECLAMOS, {
         ...lugar,
         recibidoEl,
         reclamante: NOMBRES[n],
         contacto: telefono(950 + n),
         canal: "telefono",
-        descripcion: textoConClave(clave, "ruido inventado de noche"),
+        descripcion,
       }));
     if (respondido === null || ["respondido", "cerrado"].includes(reclamo.estado)) continue;
-    if (!intacto(reclamo)) {
+    if (!intacto(reclamo) || reclamo.descripcion !== descripcion) {
       faltan.push(`Gestión ambiental, respuesta a ${clave}: lo cambió una persona`);
       continue;
     }
@@ -299,9 +302,12 @@ async function cargarRemediaciones(cliente: Cliente, contexto: Contexto, lugar: 
     });
     if (remediado === null) continue;
     const dia = diaDeHace(referencia, remediado);
-    const [tramo] = await tramosConEje(cliente, LINEA, dia);
+    // La foto, en el lugar del pasivo.
+    const tramo = (await tramosConEje(cliente, LINEA, dia)).find(
+      (t) => t.ramal === lugar.ramal && t.kmDesde === lugar.km,
+    );
     if (!tramo) {
-      faltan.push(`Gestión ambiental, cierre de ${clave}: Belgrano no tenía ningún eje calibrado ese día`);
+      faltan.push(`Gestión ambiental, cierre de ${clave}: el tramo del pasivo no tenía su eje calibrado ese día`);
       continue;
     }
     await cliente.hacer(OTRA_PERSONA, `${REMEDIACIONES}/${remediacion.id}/cierre`, {

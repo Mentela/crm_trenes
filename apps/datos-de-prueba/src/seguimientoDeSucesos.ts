@@ -114,7 +114,7 @@ type Dano = {
   descripcion: string;
   bienes: { descripcion: string }[];
   costos: Costo[];
-  planilla: { firmadoPor: string | null; inicio: string | null };
+  planilla: { firmadoPor: string | null; inicio: string | null; fin: string | null };
   reconstruccion: { estado: string; iniciadaEn: string | null };
   registradoPor: string;
   version: number;
@@ -146,6 +146,8 @@ async function cargarDanos(cliente: Cliente, contexto: Contexto, faltan: string[
     if (!sucesoDe(contexto, clave, "daño de terceros", faltan)) continue;
     const descripcion = textoConClave(`DANO-${clave}`, "daño inventado de terceros");
     const delBien = texto("tramo de vía inventado");
+    const inicio = despuesDe(suceso.horaConocimiento, 24);
+    const fin = despuesDe(suceso.horaConocimiento, 72);
     dano ??= await cliente.hacer<Dano>(QUIEN, `/sucesos/${suceso.id}/dano`, { descripcion });
     // Firmar y cerrar no se deshacen: con algo de una persona, sigue ella.
     const propio =
@@ -156,7 +158,10 @@ async function cargarDanos(cliente: Cliente, contexto: Contexto, faltan: string[
       dano.costos.length <= costos.length &&
       dano.costos.every((c) => costos.some(mismoCosto(c))) &&
       (dano.planilla.firmadoPor
-        ? firma && dano.planilla.firmadoPor === `usuario:${USUARIOS[firma].id}`
+        ? firma &&
+          dano.planilla.firmadoPor === `usuario:${USUARIOS[firma].id}` &&
+          dano.planilla.inicio === inicio &&
+          dano.planilla.fin === fin
         : dano.reconstruccion.estado === "pendiente");
     if (!propio) {
       faltan.push(`Seguimiento, daño de ${clave}: lo cargó, lo completó o lo firmó una persona`);
@@ -176,8 +181,6 @@ async function cargarDanos(cliente: Cliente, contexto: Contexto, faltan: string[
       if (!dano.costos.some(mismoCosto(costo))) dano = await cliente.hacer<Dano>(QUIEN, `${url}/costos`, costo);
     }
     if (!firma) continue;
-    const inicio = despuesDe(suceso.horaConocimiento, 24);
-    const fin = despuesDe(suceso.horaConocimiento, 72);
     if (!dano.planilla.firmadoPor) {
       dano = await cliente.hacer<Dano>(firma, `${url}/planilla/firma`, { inicio, fin, version: dano.version });
     }
@@ -188,8 +191,8 @@ async function cargarDanos(cliente: Cliente, contexto: Contexto, faltan: string[
         version: dano.version,
       });
     }
-    if (dano.planilla.inicio !== inicio || dano.reconstruccion.iniciadaEn !== inicio) {
-      faltan.push(`Seguimiento, daño de ${clave}: la planilla o la reconstrucción las lleva una persona`);
+    if (dano.reconstruccion.iniciadaEn !== inicio) {
+      faltan.push(`Seguimiento, daño de ${clave}: la reconstrucción la lleva una persona`);
       continue;
     }
     await cliente.hacer(QUIEN, `${url}/reconstruccion`, { estado: "cerrada", en: fin, version: dano.version });

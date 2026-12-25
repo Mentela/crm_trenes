@@ -26,12 +26,14 @@ function clienteFalso(lecturas: Record<string, object>) {
     if (!cuerpo) throw new Error(`lectura no prevista: ${url}`);
     return cuerpo;
   };
-  const hacer = async (usuario: string, url: string) => {
+  const cuerpos = new Map<string, unknown>();
+  const hacer = async (usuario: string, url: string, cuerpo?: unknown) => {
     mandado.push({ usuario, url });
+    cuerpos.set(url, cuerpo);
     if (url === PEDIDOS) return { id: "pci_1" };
     return url === `${PEDIDOS}/pci_1/confirmacion` ? { inventarioId: "ini_1" } : {};
   };
-  return { cliente: { leer, buscar: leer, hacer } as unknown as Cliente, mandado };
+  return { cliente: { leer, buscar: leer, hacer } as unknown as Cliente, mandado, cuerpos };
 }
 
 const deLaCarga = {
@@ -458,14 +460,15 @@ describe("la planilla de costos de un daño (SO-PE-001/04)", () => {
     descripcion: textoConClave("DANO-S16", "daño inventado de terceros"),
     bienes: [{ descripcion: texto("tramo de vía inventado") }],
     costos: [{ ...COSTO, precioUnitario: "1000.00" }, HORAS],
-    planilla: { firmadoPor: null, inicio: null },
+    planilla: { firmadoPor: null, inicio: null, fin: null },
     reconstruccion: { estado: "cerrada", iniciadaEn: null },
     registradoPor: CARGA,
     version: 4,
   };
   const inicio = new Date(Date.parse(conocido) + 24 * 3_600_000).toISOString();
   const JEFE = `usuario:${USUARIOS["jefe-up-belgrano"].id}`;
-  const FIRMADA = { firmadoPor: JEFE, inicio };
+  const fin = new Date(Date.parse(conocido) + 72 * 3_600_000).toISOString();
+  const FIRMADA = { firmadoPor: JEFE, inicio, fin };
   const EN_CURSO = { estado: "en_curso", iniciadaEn: inicio };
   const seguir = async (cambios: object, delSuceso: object = {}) => {
     const { cliente, mandado } = clienteFalso({
@@ -491,6 +494,7 @@ describe("la planilla de costos de un daño (SO-PE-001/04)", () => {
     ["con un costo de una persona", { costos: [{ ...HORAS, cantidad: 13 }] }],
     ["con la planilla que firmó una persona", { planilla: { ...FIRMADA, firmadoPor: PERSONA } }],
     ["con otro inicio en la planilla", { planilla: { ...FIRMADA, inicio: conocido } }],
+    ["con otro fin en la planilla", { planilla: { ...FIRMADA, fin: inicio } }],
     ["con la reconstrucción que abrió una persona", { reconstruccion: { ...EN_CURSO, iniciadaEn: conocido } }],
   ])("no firma ni cierra el daño %s, y lo dice", async (_caso, cambios) => {
     const { mandado, delDano } = await seguir({ planilla: FIRMADA, reconstruccion: EN_CURSO, ...cambios });
@@ -509,6 +513,18 @@ describe("la planilla de costos de un daño (SO-PE-001/04)", () => {
     });
     expect(mandado).toEqual([]);
     expect(delDano).toEqual([expect.stringContaining("se firmó antes de que estuviera completa")]);
+  });
+
+  it.each([
+    ["inicio", { inicio: conocido }],
+    ["fin", { fin: inicio }],
+  ])("no empieza la reconstrucción de una planilla firmada con otro %s, y lo dice", async (_caso, fechas) => {
+    const { mandado, delDano } = await seguir({
+      planilla: { ...FIRMADA, ...fechas },
+      reconstruccion: { estado: "pendiente", iniciadaEn: null },
+    });
+    expect(mandado).toEqual([]);
+    expect(delDano).toHaveLength(1);
   });
 
   it("no firma la planilla de una reconstrucción que ya empezó una persona, y lo dice", async () => {
@@ -692,6 +708,7 @@ describe("lo que se cierra o se contesta en la gestión ambiental (contrato 19)"
   const RECLAMO = {
     id: "c1",
     descripcion: textoConClave("COMUNIDAD-RESPONDIDO", "ruido inventado de noche"),
+    recibidoEl: diaDeHace(REFERENCIA, 40),
     estado: "recibido",
     registradoPor: CARGA,
     version: 1,
@@ -721,7 +738,7 @@ describe("lo que se cierra o se contesta en la gestión ambiental (contrato 19)"
   };
   const seguir = async (cambios: Cambios = {}) => {
     const acciones = [{ ...ACCION, ...cambios.accion }, ...(cambios.otraAccion ? [cambios.otraAccion] : [])];
-    const { cliente, mandado } = clienteFalso({
+    const { cliente, mandado, cuerpos } = clienteFalso({
       "/ambiente/licencias": { licencias: [], siguiente: null },
       "/ambiente/inspecciones": { inspecciones: [{ ...INSPECCION, ...cambios.inspeccion }], siguiente: null },
       "/ambiente/desvios": { desvios: [], siguiente: null },
@@ -737,11 +754,20 @@ describe("lo que se cierra o se contesta en la gestión ambiental (contrato 19)"
         remediaciones: cambios.remediaciones ?? [{ ...REMEDIACION, ...cambios.remediacion }],
         siguiente: null,
       },
-      "/red/capa": { features: [{ geometry: { coordinates: [[-62, -31]] }, properties: CC }] },
+      // El primero de la línea no es el del pasivo.
+      "/red/capa": {
+        features: [
+          { geometry: { coordinates: [[-60, -31]] }, properties: { ...CC, ramal: "c", kmDesde: 0, kmHasta: 100 } },
+          { geometry: { coordinates: [[-61, -31]] }, properties: { ...CC, kmDesde: 0, kmHasta: 537.5 } },
+          { geometry: { coordinates: [[-62, -31]] }, properties: CC },
+        ],
+      },
     });
     const { pendientes } = await cargarGestionAmbiental(cliente, contextoAmbiental);
     return {
       cierres: mandado.filter((m) => /verificacion$|implementacion$|cierre$|respuesta$/.test(m.url)).map((m) => m.url),
+      reclamos: mandado.filter((m) => m.url.startsWith("/ambiente/gestion-social/reclamos")).map((m) => m.url),
+      cuerpos,
       delPasivo: mandado.filter((m) => /pasivos-detectados|remediaciones/.test(m.url)).map((m) => m.url),
       pendientes,
     };
@@ -782,6 +808,25 @@ describe("lo que se cierra o se contesta en la gestión ambiental (contrato 19)"
     const { cierres, pendientes } = await seguir(cambios);
     expect(cierres).toEqual(TODOS.filter((url) => url !== suyo));
     expect(pendientes).toContainEqual(expect.stringContaining(clave));
+  });
+
+  it("la foto del cierre es del lugar del pasivo, no del primer tramo de la línea", async () => {
+    expect((await seguir()).cuerpos.get(REMEDIA)).toMatchObject({
+      fotos: [{ dispositivo: { posicion: { lon: -62, lat: -31 } } }],
+    });
+  });
+
+  it("reconoce el reclamo al que una persona le cambió la descripción: ni lo carga de nuevo ni lo contesta", async () => {
+    const { reclamos, pendientes } = await seguir({ reclamo: { descripcion: "la de una persona", version: 2 } });
+    // Solo entra el que faltaba, el vencido.
+    expect(reclamos).toEqual(["/ambiente/gestion-social/reclamos"]);
+    expect(pendientes).toContainEqual(expect.stringContaining("COMUNIDAD-RESPONDIDO"));
+  });
+
+  it("no contesta un reclamo del mismo día con otro texto, aunque lo registrara el usuario de la carga", async () => {
+    const { cierres, pendientes } = await seguir({ reclamo: { descripcion: "el de una persona" } });
+    expect(cierres).toEqual(TODOS.filter((url) => url !== RESPONDE));
+    expect(pendientes).toContainEqual(expect.stringContaining("COMUNIDAD-RESPONDIDO"));
   });
 
   const A_REMEDIAR = {

@@ -71,7 +71,8 @@ Las remediaciones y los partes emitidos solo entran si la toma de posesión de l
   - los cambios significativos entraban en una línea con el plan de una persona;
   - una planilla firmada antes de tener todos sus costos cortaba la carga con un 409, también al repetirla.
 
-  Los cuatro están corregidos, con tests que se vieron en rojo antes. Al corregirlos se encontró y se cerró otro: la carga firmaba la planilla de una reconstrucción que ya había empezado una persona. Los tests de una carga cortada que se completa pasaron también antes del arreglo, porque lo que cuidan es que no dé un falso cambio. Estas correcciones no las miró otro revisor.
+  Los cuatro están corregidos, con tests que se vieron en rojo antes. Al corregirlos se encontró y se cerró otro: la carga firmaba la planilla de una reconstrucción que ya había empezado una persona. Los tests de una carga cortada que se completa pasaron también antes del arreglo, porque lo que cuidan es que no dé un falso cambio.
+- **Revisión de esas correcciones:** los mismos dos roles, en contexto limpio, sobre 51d5088. Encontraron tres problemas más, ya corregidos, con tests que se vieron en rojo antes: un reclamo de la comunidad al que una persona le cambió la descripción se cargaba y se contestaba de nuevo; si el Jefe de UP había firmado la planilla con otras fechas, la carga empezaba la reconstrucción antes de darse cuenta; y la foto del cierre del pasivo quedaba ubicada en otro tramo de la línea. Estas últimas correcciones no las miró otro revisor.
 
 ## Para la revisión final
 
