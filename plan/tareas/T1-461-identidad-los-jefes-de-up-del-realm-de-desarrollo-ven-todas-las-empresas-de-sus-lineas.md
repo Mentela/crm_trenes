@@ -35,7 +35,7 @@ Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea (
 - `jefe-up-belgrano` y `jefe-up-san-martin-urquiza` pasan de `concesionaria` a `*` en `empresas`, en los dos archivos. No cambia nada más de ellos ni de otro usuario, ni las contraseñas.
 - El test nuevo exige que, de los usuarios con cargo, solo esos dos vean todas las empresas, con sus líneas, y que los demás vean solo la suya. Ningún test existente cambió.
 - Ningún test de otro paquete contaba con el alcance anterior. Nombra a `jefe-up-belgrano` solo `apps/datos-de-prueba` (`casos.ts` y `loDeUnaPersona.test.ts`); a `jefe-up-san-martin-urquiza`, nadie fuera de este paquete. Ningún e2e los usa.
-- **Efecto más ancho que la validación:** con `*`, estos usuarios también leen los sucesos y demás datos de las otras empresas en sus líneas, y pasan el control de alcance para escribir en ellos. La firma como Jefe de UP sigue pidiendo ser de la empresa del suceso (`validarQuienFirma`).
+- **Efecto más ancho que la validación:** con `*`, estos usuarios también leen los sucesos y demás datos de las otras empresas en sus líneas, y pasan el control de alcance para escribir en ellos. También pueden emitir el parte y el registro a la CNRT de sus líneas (`exigirEmision` no pide cargo), pero quien registró un envío no lo valida (`exigirOtroValidador`). La firma como Jefe de UP sigue pidiendo ser de la empresa del suceso (`validarQuienFirma`).
 
 ### Qué quedó sin probar o sin cumplir
 
@@ -50,6 +50,6 @@ Los documentos a la CNRT llevan los sucesos de todas las empresas de la línea (
 - **Tema:** 8. Identidad y permisos de la base
 - **Prioridad:** media
 - **Qué cambió:** en el realm de desarrollo, los dos Jefes de UP inventados (`jefe-up-belgrano` y `jefe-up-san-martin-urquiza`) ven todas las empresas de sus líneas; antes veían solo a la concesionaria.
-- **Por qué es sensible:** es un permiso: esos usuarios también leen los datos de las otras empresas en sus líneas y pasan el control de alcance para escribir en ellos (contrato 7.2.10.2). Son usuarios de prueba; no toca a ninguno real.
+- **Por qué es sensible:** es un permiso: esos usuarios también leen los datos de las otras empresas en sus líneas, pasan el control de alcance para escribir en ellos (contrato 7.2.10.2) y pueden emitir los documentos a la CNRT. Quien registró un envío sigue sin poder validarlo. Son usuarios de prueba; no toca a ninguno real.
 - **Qué mirar:** ¿está bien que el Jefe de UP de una línea vea los sucesos de todas las empresas de esa línea, y no solo los de la concesionaria?
 - **Si está mal:** se vuelve a poner `concesionaria` en los dos usuarios, y en desarrollo nadie puede validar un envío a la CNRT registrado tarde. Los usuarios reales se cargan aparte y hay que darles el alcance que se decida.
