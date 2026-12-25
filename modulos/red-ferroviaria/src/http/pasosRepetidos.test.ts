@@ -35,6 +35,10 @@ const PASOS: Record<string, [km: string, denominacion: string, tipo?: string]> =
   gemeloA: ["330,000", ""],
   gemeloB: ["330,000", "S/D"],
   sinTipo: ["340,000", "Calle Diez", ""],
+  mismoKmA: ["350,000", "Calle Once"],
+  mismoKmB: ["350,000", "Calle Doce"],
+  viejoA: ["360,000", "Calle Trece"],
+  viejoB: ["361,000", "Calle Trece"],
 };
 const listado = (archivo: string, filas: [string, string, string?][], desde = 1) =>
   importacion(
@@ -120,30 +124,54 @@ describe("POST /red/correcciones/datos-de-pasos-a-nivel", () => {
       "otroPasaB",
       "2026-04-01",
     );
-    // El otro se llama en abril como el que se corrige.
-    await corregir("otroSeLlamaB", { caso: "cambio", denominacion: "CALLE TRES", vigenteDesde: "2026-04-01" });
+    // El otro se llama en abril como el que se corrige. Cada caso tiene su propio día: si lo compartieran, el de uno
+    // taparía que falta el del otro.
+    await corregir("otroSeLlamaB", { caso: "cambio", denominacion: "CALLE TRES", vigenteDesde: "2026-04-10" });
     await corregir("otroSeLlamaB", { caso: "cambio", denominacion: "Calle Tres Bis", vigenteDesde: "2026-05-01" });
-    await repetido(DATOS, "otroSeLlamaA", { caso: "mal-cargado", km: 261 }, "otroSeLlamaB", "2026-04-01");
+    await repetido(DATOS, "otroSeLlamaA", { caso: "mal-cargado", km: 261 }, "otroSeLlamaB", "2026-04-10");
   });
 
   it("REQ-RED-004: repetido solo en días del medio por un cambio del propio, 409", async () => {
     // El que se corrige se llama en abril como el otro.
-    await corregir("propioA", { caso: "cambio", denominacion: "Calle Cuatro Bis", vigenteDesde: "2026-04-01" });
+    await corregir("propioA", { caso: "cambio", denominacion: "Calle Cuatro Bis", vigenteDesde: "2026-04-11" });
     await corregir("propioA", { caso: "cambio", denominacion: "Calle Cuatro", vigenteDesde: "2026-05-01" });
-    await repetido(DATOS, "propioA", { caso: "mal-cargado", km: 271 }, "propioB", "2026-04-01");
+    await repetido(DATOS, "propioA", { caso: "mal-cargado", km: 271 }, "propioB", "2026-04-11");
   });
 
   it("REQ-RED-004: repetido solo en días del medio con un paso que se cargó después, 409", async () => {
     const tardio = listado("urquiza-pan-abril.csv", [["281,000", "Calle Cinco"]], 101);
-    await e.escribir(`${CARGA}/pasos-a-nivel`, { ...tardio, vigenteDesde: "2026-04-01" });
+    await e.escribir(`${CARGA}/pasos-a-nivel`, { ...tardio, vigenteDesde: "2026-04-12" });
     ids.tardeB = (await pasos(HOY)).find((p) => p.origen.fila === 101)?.pasoANivelId as string;
     await corregir("tardeB", { caso: "cambio", km: 282, vigenteDesde: "2026-05-01" });
-    await repetido(DATOS, "tardeA", { caso: "mal-cargado", km: 281 }, "tardeB", "2026-04-01");
+    await repetido(DATOS, "tardeA", { caso: "mal-cargado", km: 281 }, "tardeB", "2026-04-12");
   });
 
   it("REQ-RED-004: repetido recién desde hoy, 409", async () => {
     await corregir("hoyB", { caso: "cambio", km: 292, vigenteDesde: HOY });
     await repetido(DATOS, "hoyA", { caso: "mal-cargado", km: 292 }, "hoyB", HOY);
+  });
+
+  it("REQ-RED-004: corregir solo la denominación con la del que está en el mismo km, 409", async () => {
+    await repetido(DATOS, "mismoKmA", { caso: "mal-cargado", denominacion: "CALLE DOCE" }, "mismoKmB", "2026-01-01");
+  });
+
+  it("REQ-RED-004: un período viejo se corrige aunque hoy ya haya dos iguales, porque hoy no está entre sus días", async () => {
+    await corregir("viejoA", { caso: "cambio", km: 362, vigenteDesde: "2026-03-01" });
+    await corregir("viejoB", { caso: "cambio", km: 363, vigenteDesde: "2026-06-01" });
+    // Por las rutas no se puede dejar dos iguales: se imita lo que pudo quedar guardado antes de esta regla.
+    await e.base.pool.query(
+      `insert into red_ferroviaria.correcciones_de_pasos_a_nivel
+              (paso_a_nivel_id, campo, caso, anterior, valor, vigente_desde, cambio_id)
+       select paso_a_nivel_id, campo, caso, valor, valor_de_a, '2026-06-10', cambio_id
+         from red_ferroviaria.correcciones_de_pasos_a_nivel
+        cross join (select valor as valor_de_a from red_ferroviaria.correcciones_de_pasos_a_nivel
+                     where paso_a_nivel_id = $2::bigint) as de_a
+        where paso_a_nivel_id = $1::bigint`,
+      [id("viejoB"), id("viejoA")],
+    );
+    expect([(await leer("viejoA", HOY))?.km, (await leer("viejoB", HOY))?.km]).toEqual([362, 362]);
+    await corregir("viejoA", { caso: "mal-cargado", km: 359, enFecha: "2026-02-01" });
+    expect([(await leer("viejoA", "2026-02-01"))?.km, (await leer("viejoA", HOY))?.km]).toEqual([359, 362]);
   });
 
   it("REQ-RED-004: dos pasos que estuvieron en el mismo km en días distintos se aceptan", async () => {
