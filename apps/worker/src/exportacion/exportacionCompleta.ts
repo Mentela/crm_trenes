@@ -12,7 +12,10 @@
 //  3. Abre UNA transacción REPEATABLE READ de solo lectura con `crm_exportacion` (DATABASE_URL_EXPORTACION, sin DML) y,
 //     dentro de ella, verifica la cadena de auditoría (`verificarCadena`) y exporta cada esquema con
 //     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo. Sin los datos reservados, lo
-//     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480).
+//     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480), y los textos libres
+//     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469). La auditoría sale siempre entera, para que
+//     quien recibe recalcule la cadena: con el fundamento del descarte de un hecho relevante (REQ-SUC-006) y con la
+//     huella de cada archivo de las exportaciones de sucesos hechas antes, también de las hechas con los reservados.
 //  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
 //     en streaming un tar en la carpeta temporal del intento.
 //  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento
@@ -45,7 +48,6 @@ import {
   exportarEsquemaCompleto,
   type Kysely,
   type Manifiesto,
-  type ReglaDeColumna,
   sql,
 } from "@crm/db";
 import {
@@ -64,10 +66,12 @@ import {
   PedidoNoExportable,
 } from "@crm/exportacion/worker";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
 import { reservarDatosDelEvento } from "./reservadosDeLosEventos.ts";
+import { type ReservadosDelEsquema, reservarCampos, reservarManifiestoConReservados } from "./reservadosDeTextos.ts";
 import {
   borrarRestosDeExportacion,
   INTERVALO_DE_LA_LIMPIEZA_MS,
@@ -101,12 +105,20 @@ export const CREDENCIALES_POR_ESQUEMA: Readonly<Record<string, readonly `${strin
 };
 
 /**
- * Columnas que mezclan datos comunes y reservados, por esquema: qué sale en cada una cuando el pedido no lleva los datos
- * reservados (Ley 25.326, arts. 4 y 10; T1-480), en el formato de `reglas` de `exportarEsquemaCompleto`. Con ellos, la
- * columna sale completa. El manifiesto de cada esquema las lista en `columnasTratadas`.
+ * Lo que no sale de cada esquema cuando el pedido no lleva los datos reservados (Ley 25.326, arts. 4 y 10), además de lo
+ * que la migración comenta como `reservado`. Con ellos, sale todo completo.
+ * - `columnas`: no salen. El manifiesto del esquema las lista en `excluidos.columnas`.
+ * - `reglas`: mezclan datos comunes y reservados, y sale solo una parte. El manifiesto las lista en `columnasTratadas`.
  */
-const REGLAS_POR_ESQUEMA: Readonly<Record<string, Readonly<Record<`${string}.${string}`, ReglaDeColumna>>>> = {
-  eventos: { "outbox.datos": reservarDatosDelEvento },
+const RESERVADOS_POR_ESQUEMA: Readonly<Record<string, ReservadosDelEsquema>> = {
+  // Las rutas que declara cada evento (T1-480).
+  eventos: { columnas: [], reglas: { "outbox.datos": reservarDatosDelEvento } },
+  // Los textos libres y la huella de cada uno, con las listas del módulo (T1-469).
+  sucesos: reservarCampos(TEXTOS_LIBRES, HUELLAS_DE_TEXTOS_RESERVADOS),
+  // Los datos con que se emitió cada informe: el registro semestral copia ahí las causas y las medidas de los sucesos.
+  // Es de todos los módulos y cada plantilla le da su forma, así que no sale ninguno, ni su huella (T1-469).
+  informes: { columnas: ["emitidos.datos", "emitidos.huella_datos"], reglas: {} },
+  exportacion: { columnas: [], reglas: { "pedidos.manifiesto": reservarManifiestoConReservados } },
 };
 
 /**
@@ -258,7 +270,8 @@ export function crearTrabajoDeExportacionCompleta(
                 formato: "csv",
                 incluirReservados: incluyeReservados,
                 credenciales: CREDENCIALES_POR_ESQUEMA[esquema] ?? [],
-                reglas: REGLAS_POR_ESQUEMA[esquema] ?? {},
+                reservados: { columnas: RESERVADOS_POR_ESQUEMA[esquema]?.columnas ?? [] },
+                reglas: RESERVADOS_POR_ESQUEMA[esquema]?.reglas ?? {},
                 alLeerLote: () => senal.throwIfAborted(),
               }),
             );
