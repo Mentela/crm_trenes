@@ -43,7 +43,7 @@ requiere_humano: true
 
 - El test imita los candados del cierre con SQL; no corre `cerrarSuceso` a la vez.
 - `pnpm verificar` entero queda para el CI. Acá corrieron por separado, con código de salida 0: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest sobre nueve archivos de `modulos/sucesos/src/http` (146 tests), con los de medidas, investigación, cierre y expediente.
-- **Revisión:** la sesión no tenía herramienta de subagentes. La hizo el mismo agente sobre el diff, así que no es independiente.
+- **Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre el commit d21cfa1, sin hallazgos.
 
 ## Para la revisión final
 
