@@ -11,6 +11,7 @@ import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/ci
 import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
+import type { EstadoDePedidoDeCongelamiento } from "./dominio/pedidoDeCongelamiento.ts";
 import type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 
 export type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
@@ -32,6 +33,7 @@ export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBas
 export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 export type { CaracterDeOcupacion, EstadoDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
 export { CARACTERES_DE_OCUPACION } from "./dominio/ocupacion.ts";
+export type { EstadoDePedidoDeCongelamiento } from "./dominio/pedidoDeCongelamiento.ts";
 export type { ContratoOGravamen, Existencia } from "./dominio/relevamiento.ts";
 export { EXISTENCIAS } from "./dominio/relevamiento.ts";
 
@@ -61,6 +63,12 @@ export const EVENTOS_DE_BIENES = {
   cierreDeFotosConfirmado: { tipo: "bienes.cierre-de-fotos-confirmado", version: 1 },
   cierreDeFotosRechazado: { tipo: "bienes.cierre-de-fotos-rechazado", version: 1 },
   cierreDeFotosRetirado: { tipo: "bienes.cierre-de-fotos-retirado", version: 1 },
+  // T1-476: el inventario inicial lo pide congelar una persona y lo confirma otra.
+  congelamientoPedido: { tipo: "bienes.congelamiento-pedido", version: 1 },
+  congelamientoConfirmado: { tipo: "bienes.congelamiento-confirmado", version: 1 },
+  congelamientoRechazado: { tipo: "bienes.congelamiento-rechazado", version: 1 },
+  congelamientoRetirado: { tipo: "bienes.congelamiento-retirado", version: 1 },
+  congelamientoSinEfecto: { tipo: "bienes.congelamiento-sin-efecto", version: 1 },
 } as const;
 
 /** Una versión de un bien del maestro (REQ-BIE-001), tal como se publica. */
@@ -366,6 +374,31 @@ export type DatosCierreDeFotos = {
   autor: string;
 };
 
+/**
+ * El pedido de congelar el inventario inicial de una línea, y cómo terminó: confirmado o rechazado por otra persona,
+ * retirado por quien lo pidió, o sin efecto porque la línea se congeló en un solo paso (REQ-BIE-006; T1-476). Sin el
+ * motivo, que es texto libre reservado. Confirmado, sale también `bienes.inventario-inicial-congelado`.
+ */
+export type DatosPedidoDeCongelamiento = {
+  pedidoId: string;
+  empresaId: string;
+  linea: string;
+  estado: EstadoDePedidoDeCongelamiento;
+  /** AAAA-MM-DD del Acta de TdP. */
+  fechaDelActa: string;
+  referenciaDelActa: string;
+  /** SHA-256 de lo que se pidió congelar. */
+  huella: string;
+  /** `usuario:<id>` de quien lo pidió. */
+  pedidoPor: string;
+  /** El inventario congelado, con `confirmado` o `sin_efecto`; si no, `null`. */
+  inventarioId: string | null;
+  /** ISO 8601 del cambio. */
+  en: string;
+  /** `usuario:<id>` de quien lo pidió, lo respondió o congeló en un solo paso. */
+  autor: string;
+};
+
 export type EventoBienRegistrado = Evento<"bienes.bien-registrado", DatosBienRegistrado>;
 export type EventoBienModificado = Evento<"bienes.bien-modificado", DatosBienModificado>;
 export type EventoAnexoImportado = Evento<"bienes.anexo-importado", DatosAnexoImportado>;
@@ -408,6 +441,11 @@ export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", 
 export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRetirado = Evento<"bienes.cierre-de-fotos-retirado", DatosCierreDeFotos>;
+export type EventoCongelamientoPedido = Evento<"bienes.congelamiento-pedido", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoConfirmado = Evento<"bienes.congelamiento-confirmado", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoRechazado = Evento<"bienes.congelamiento-rechazado", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoRetirado = Evento<"bienes.congelamiento-retirado", DatosPedidoDeCongelamiento>;
+export type EventoCongelamientoSinEfecto = Evento<"bienes.congelamiento-sin-efecto", DatosPedidoDeCongelamiento>;
 
 /**
  * Lectura del Acta de TdP con que se congeló el inventario inicial de una línea de una empresa (REQ-BIE-006; contrato

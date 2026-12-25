@@ -6,8 +6,8 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`); el cierre manual de las fotos perdidas (`cierreDeFotos.ts`); acta de TdP con su fecha y su referencia, escala del estado, deterioro respecto del inicio y calificación de un reclamo de la AC por el 9.6.7 (`lineaDeBase.ts`); constancia de quién firmó según el acta y comunicación fehaciente de la huella (`actaDelInventario.ts`); JSON canónico y huella SHA-256 (`huella.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre manual de las fotos perdidas, `cierreDeFotos.ts`; el cierre del informe conjunto, `informesConjuntos.ts`; el inventario inicial y la línea de base de un bien, `inventarioInicial.ts`; el acta firmada, la comunicación de la huella y lo que la verificación compara fuera de la fila, `actaDelInventario.ts`; los reclamos de la AC, `reclamos.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: clases, tipos y su forma de ubicación, validación del alta, alcance del anexo I y corte de un día (`bienes.ts`); lectura de los anexos 1 a 3, coordenadas en grados, minutos y segundos, claves de duplicado y consulta 111 (`anexos.ts`); relevamiento del informe conjunto y su reloj de 120 días (`relevamiento.ts`); zona, carácter y estado de ocupación de los inmuebles (`ocupacion.ts`); observaciones, fotos, la única oportunidad y el cierre sin bienes no relevados (`observacion.ts`); el cierre manual de las fotos perdidas (`cierreDeFotos.ts`); acta de TdP con su fecha y su referencia, escala del estado, deterioro respecto del inicio y calificación de un reclamo de la AC por el 9.6.7 (`lineaDeBase.ts`); el pedido de congelar el inventario inicial y quién lo responde (`pedidoDeCongelamiento.ts`); constancia de quién firmó según el acta y comunicación fehaciente de la huella (`actaDelInventario.ts`); JSON canónico y huella SHA-256 (`huella.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`bienes.ts`; la importación de los anexos, `anexos.ts`; el relevamiento, `relevamientos.ts`; la ocupación, `ocupaciones.ts`; los avisos del reloj del informe conjunto, `informeConjunto.ts`; las observaciones, `observaciones.ts`; el cierre manual de las fotos perdidas, `cierreDeFotos.ts`; el cierre del informe conjunto, `informesConjuntos.ts`; el inventario inicial y la línea de base de un bien, `inventarioInicial.ts`; el pedido de congelarlo, que confirma otra persona, `pedidosDeCongelamiento.ts` y `pedidoDeCongelamientoGuardado.ts`; el acta firmada, la comunicación de la huella y lo que la verificación compara fuera de la fila, `actaDelInventario.ts`; los reclamos de la AC, `reclamos.ts`) |
 | `fixtures/anexos/` | Extractos de los anexos 1 a 3 del PBCP Belgrano transcriptos a planilla, para los tests (hay que cotejarlos con el PDF antes de usarlos como dato) |
 | `src/http/` | `crearPluginDeBienes(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`, `esquemasDeRelevamiento.ts`, `esquemasDelInforme.ts` y `esquemasDeLineaDeBase.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
@@ -104,8 +104,16 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 ## Inventario inicial del Acta de TdP (REQ-BIE-006, T1-77 y T1-167)
 
 - Contrato 5.4.2 y 1.1.1.158; PBCG 2.1.1.1 y 2.1.1.16: el Acta de TdP la firman el concesionario, el Concedente y BCyL y va acompañada del inventario de la cláusula 6.1 firmado por representantes de las partes, sin decir qué tipo de firma (hallazgo C-121). [ADR 0017](../../docs/adr/0017-firma-y-huella-de-las-actas.md), opción A + D: el acta se firma fuera del sistema y el sistema no fabrica ni afirma firmas.
+- **Lo pide una persona y lo confirma otra** (T1-476; PBCG 2.1.1.1; contrato 5.4.2 y 9.6.7; `plan/decisiones.md`, 2026-12-25; `pedidosDeCongelamiento.ts`): congelar no tiene vuelta atrás y la fecha del acta abre los dos años de la línea de base. Es el camino para la toma de posesión.
+  - **Pedir** (`pedirCongelamiento`, `POST /bienes/pedidos-de-congelamiento` con `{ linea, fechaDelActa, referenciaDelActa }`): exige lo mismo que congelar (abajo) y no congela nada. Guarda la huella de lo que se congelaría. Uno solo abierto por empresa y línea: con otro, 409 `pedido-de-congelamiento-abierto`.
+  - **Mirar** (`GET /bienes/pedidos-de-congelamiento/:id`): mientras está abierto, `seCongela` trae el contenido que se congelaría ahora, su huella y `cambio`, que dice si ya no es lo que se pidió. No compara con el acta de la red: eso se hace al pedir y al confirmar.
+  - **Confirmar** (`confirmarCongelamiento`): solo otra persona (403 `separacion-de-funciones`). Con el candado tomado vuelve a comparar con la red (409 `acta-distinta-de-la-de-la-red`) y a calcular la huella: si no es la del pedido, 409 `contenido-cambiado`, no congela nada y el pedido sigue abierto hasta que se rechace o se retire. El contenido puede cambiar si el maestro de un bien suma una versión que rige desde el instante mismo del cierre del informe. El inventario, el pedido, las dos auditorías y los dos eventos van en una sola transacción. `congeladoPor` es quien confirmó y `pedidoPor`, quien pidió; el registro del congelamiento lleva a los dos y la verificación los compara.
+  - **Rechazar y retirar**: rechaza otra persona (403 `separacion-de-funciones`) y retira solo quien pidió (403 `no-es-quien-pidio`), los dos con motivo (422 `motivo-obligatorio`; hasta 1000 caracteres). La línea se puede volver a pedir. El motivo es texto libre y queda solo en su columna, marcada como reservada: no va en los eventos, y en la auditoría figura `[reservado]`.
+  - **La misma persona**: se compara el id de usuario sin espacios ni mayúsculas (`esLaMismaPersona`; en la base, `bienes.es_la_misma_persona`).
+  - **A la vez**: pedir, confirmar, rechazar, retirar y congelar en un solo paso toman primero el mismo candado, el del informe de la empresa y la línea, y con él vuelven a leer el pedido. De dos respuestas a la vez vale la primera; la otra, 409 `pedido-ya-respondido`.
+  - **En un solo paso** (`POST /bienes/inventarios-iniciales`, hasta T1-478): sigue abierta y una sola persona congela. Si la línea tenía un pedido abierto, en la misma transacción queda `sin_efecto` con el id de ese inventario y ya no se confirma.
 - **Congelar** (`congelarInventarioInicial`, `POST /bienes/inventarios-iniciales` con `{ linea, fechaDelActa, referenciaDelActa }`): uno por empresa y línea (409 el segundo). Exige escribir en la línea entera (sin ramal; 404 fuera del alcance) y toma la empresa del usuario. Sale del informe conjunto cerrado de la línea (422 `informe-conjunto-abierto` si no está cerrado; contrato 6.1) y toma el mismo candado por empresa y línea. Toma cada bien transferido vigente de la línea con lo del informe (existencia, relevamiento, observaciones con `enDiscrepancia`, ocupaciones sin la identidad de los ocupantes) más su versión del maestro, su km y su estado. Sin bienes, 422 `inventario-sin-bienes`. Sin la fecha (no futura) o la referencia del acta, 422 `acta-invalida` (`validarActa`). Guarda el contenido y su huella **sin partes ni firmas**: la respuesta da la huella para imprimirla en el acta antes de firmarla. Un cuerpo con las `firmas` de T1-77 se descarta.
-- **La misma acta que la red** (`exigirActaDeLaRed`, T1-432; contrato 5.4.1 y 5.4.2; PBCG 2.1.1.1): cada línea tiene una sola Acta de TdP. Si la red de la línea ya confirmó la suya, congelar con otra fecha u otra referencia responde 409 `acta-distinta-de-la-de-la-red`, que dice cuál es la de la red, y no congela nada. Vale para el inventario de cualquier empresa en esa línea. El caso inverso lo controla la red al confirmar, contra el inventario de la concesionaria.
+- **La misma acta que la red** (`exigirActaDeLaRed`, T1-432; vale también al pedir y al confirmar; contrato 5.4.1 y 5.4.2; PBCG 2.1.1.1): cada línea tiene una sola Acta de TdP. Si la red de la línea ya confirmó la suya, congelar con otra fecha u otra referencia responde 409 `acta-distinta-de-la-de-la-red`, que dice cuál es la de la red, y no congela nada. Vale para el inventario de cualquier empresa en esa línea. El caso inverso lo controla la red al confirmar, contra el inventario de la concesionaria.
   - **El puerto:** `actaDeLaRed`, opcional en las dependencias del plugin, con el tipo `LeerActaConfirmadaDeLaRed` de `@crm/red-ferroviaria/contratos`. Sin él **se congela sin comparar**. Hasta que lo conecten la API (T1-454) y los datos de prueba (T1-457), el control no actúa en la aplicación; T1-458 lo hace obligatorio. Si la lectura falla, sale el error y no se congela.
   - **La comparación** (`exigirLaDeLaRed`, en `dominio/lineaDeBase.ts`): la fecha y la referencia tienen que ser iguales, con la referencia sin los espacios de los bordes. Es la misma regla con que la red compara la de bienes. Los dos módulos guardan igual: la fecha `AAAA-MM-DD` y la referencia sin esos espacios, de hasta 300 caracteres. «ACTA N.º 1» y «Acta N.º 1» son actas distintas, y también dos referencias con distintos espacios adentro.
   - **Un acta de la red pendiente no frena a bienes** (decidido por la sesión de revisión en la PR #482): solo cuenta la confirmada. Si bienes se congela con otra, la que ya no se puede confirmar es la de la red: hay que descartarla y registrarla de nuevo.
@@ -152,6 +160,7 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - Los listados filtran en SQL con `filtroDeAlcance` (`condicionDeAlcance` de `@crm/db`) sobre la empresa, la línea y el ramal de cada versión.
 - Un relevamiento o una ocupación se autorizan a través de su bien (empresa, línea y ramal actuales): leer o editar por id carga el registro y su bien y llama `exigir` antes de tocarlo (404 si es de otro alcance); una ocupación, además, por su propia línea y ramal. El alta toma la empresa del usuario, que tiene que ser la del bien (si no, 404 como fuera del alcance). El listado de relevamientos filtra el alcance sobre la versión vigente del bien; el de ocupaciones, sobre la ocupación y sobre su bien.
 - El cierre manual de las fotos perdidas (pedirlo, responderlo, retirarlo y consultarlo) es solo del rol `concesionario` (403 para los demás, también el subcontratista y el operador, que sí escriben en bienes), sobre las fotos de su empresa y a través del bien actual de cada una (404). Un pedido se ve y se responde solo con alcance sobre los bienes de todas sus fotos; los dos listados lo filtran en SQL.
+- El pedido de congelar el inventario inicial (pedirlo, confirmarlo, rechazarlo, retirarlo y consultarlo) es solo del rol `concesionario` (403), de su empresa y con alcance sobre la línea entera: con un alcance restringido a algunos ramales, 404. El listado lo filtra en SQL.
 
 ## Rutas
 
@@ -194,6 +203,12 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 | `POST /bienes/inventarios-iniciales/:id/verificacion` | leer `bienes.inventario-inicial` | Recalcula la huella y la compara con la guardada, el almacén (la huella y el historial de cada PDF) y los registros encadenados en la auditoría; dice qué comprobó y contra qué; deja el resultado en la auditoría |
 | `POST /bienes/inventarios-iniciales/:id/acta` | escribir `bienes.inventario-inicial` | Carga el PDF del acta firmada fuera del sistema y la constancia de quién firmó según el acta (201); 403, 404, 409, 413, 415, 422, 502 o 503 |
 | `POST /bienes/inventarios-iniciales/:id/comunicaciones` | escribir `bienes.inventario-inicial` | Registra la comunicación fehaciente de la huella con su constancia de envío en PDF (201); 403, 404, 409, 413, 415, 422 (también `tope-de-comunicaciones`), 502 o 503 |
+| `GET /bienes/pedidos-de-congelamiento` | leer `bienes.inventario-inicial` | Pedidos de congelar el inventario inicial, filtrados por el alcance en SQL y por `linea`, `estado` y `porResponder` (abiertos y de otra persona), paginados por id; 403 si no es concesionario |
+| `POST /bienes/pedidos-de-congelamiento` | escribir `bienes.inventario-inicial` | Pide congelar el inventario inicial de una línea con `{ linea, fechaDelActa, referenciaDelActa }` (201 con `location`); no congela nada; 403, 404, 409 o 422 |
+| `GET /bienes/pedidos-de-congelamiento/:id` | leer `bienes.inventario-inicial` | El pedido y, si está abierto, lo que se congelaría con su huella; 403 o 404 |
+| `POST /bienes/pedidos-de-congelamiento/:id/confirmacion` | escribir `bienes.inventario-inicial` | Lo confirma otra persona y congela, sin vuelta atrás; 403, 404 o 409 |
+| `POST /bienes/pedidos-de-congelamiento/:id/rechazo` | escribir `bienes.inventario-inicial` | Lo rechaza otra persona con `{ motivo }`; 403, 404, 409 o 422 |
+| `POST /bienes/pedidos-de-congelamiento/:id/retiro` | escribir `bienes.inventario-inicial` | Lo retira quien lo pidió con `{ motivo }`; 403, 404, 409 o 422 |
 | `GET /bienes/inventario/:id/linea-de-base` | leer `bienes.bien` | Estado inicial y estado a una `fecha` de un bien, con el deterioro respecto del inicio (REQ-BIE-007); 404 o 422 |
 | `GET /bienes/reclamos` | leer `bienes.reclamo` | Reclamos de la AC con su calificación, filtrados por el alcance en SQL y por `bienId`, `linea` y `ramal`, paginados por id |
 | `POST /bienes/reclamos` | escribir `bienes.reclamo` | Alta de un reclamo de la AC sobre un bien (201 con `location`); 404 o 422 |
@@ -223,6 +238,8 @@ Paquete `@crm/bienes`, esquema `bienes`. Lleva el inventario de los bienes conce
 - En las tres, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE` (`bienes.constancia_inmutable()`); `crm_app` solo tiene `select` e `insert`.
 - `versiones_bien.estado` (migración `0006-inventario-inicial-y-linea-de-base.sql`): el estado de la versión, de la escala o nulo.
 - `bienes.inventarios_iniciales`: uno por empresa y línea (`un_inventario_inicial_por_linea`) y por informe conjunto, con `empresa_id` y `linea` e índice por las dos (es de la línea entera), el informe conjunto del que sale, la fecha y la referencia del acta, el contenido (JSON), su huella (`^[0-9a-f]{64}$`), cuántos bienes y cuántos en discrepancia, quién y cuándo, y desde `0009-acta-del-inventario-inicial.sql` (T1-167) la secuencia y la huella del registro de la auditoría del congelamiento (las dos o ninguna); la columna `firmas` de T1-77 se quitó.
+- `bienes.pedidos_de_congelamiento` (migración `0019-pedidos-de-congelamiento-del-inventario.sql`, T1-476): `empresa_id` y `linea` con índice, el informe conjunto, la fecha y la referencia del acta, la huella, quién y cuándo lo pidió, `estado` (`abierto`, `confirmado`, `rechazado`, `retirado` o `sin_efecto`), quién y cuándo respondió, el motivo (reservado) y `inventario_id`. Uno abierto por empresa y línea (`un_pedido_de_congelamiento_abierto`). Nace abierto y de una línea sin congelar; su único cambio, una vez, es cómo termina, y lo pedido no cambia. La base exige que confirme o rechace otra persona, que retire la misma y que se confirme con el inventario que congeló quien confirma. No se borra; `crm_app` tiene `select`, `insert` y `update`.
+- `bienes.inventarios_iniciales` suma en la misma migración `pedido_id` y `pedido_por` (los dos o ninguno): con pedido, la base exige que esté abierto, que sea de esa persona, que coincidan el informe, el acta y la huella, y que congele otra. Al terminar la transacción que congela no puede quedar un pedido abierto de la línea (`sin_pedido_colgado`). Los inventarios ya congelados quedan con los dos nulos y siguen valiendo.
 - `bienes.actas_de_inventario_inicial` (T1-167): una por inventario (`un_acta_por_inventario`), con `empresa_id` y `linea` e índice por las dos, la huella del contenido, el PDF (`archivo_clave`, `archivo_version`, `archivo_huella`, `archivo_tamano`), las tres constancias de las partes (JSON), quién y cuándo, y la secuencia y la huella del registro de la auditoría. `bienes.comunicaciones_de_la_huella` (T1-167): medio (del 34.3), destinatarios (`cnrt`, `concedente`, `bcyl`, al menos uno), fecha de envío, las huellas del contenido y del acta, la constancia de envío (`constancia_clave`, `constancia_version`, `constancia_huella`, `constancia_tamano`), quién y cuándo, y el registro de la auditoría. En las dos, la base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`. `bienes.intenciones_de_pdf_del_acta` (T1-217, `0012-intenciones-de-los-pdf-del-acta.sql`): la intención de cada PDF del acta y de sus comunicaciones, con `empresa_id` y `linea`, tipo, el id del acta o la comunicación que la nombra, `archivo_clave` (única), huella, tamaño, quién y cuándo, y `estado`; nace `pendiente` (trigger `intencion_de_pdf_nace_pendiente`) y su único cambio es pasar a `asentada`, `huerfana` o `fallida` (trigger `intencion_de_pdf_se_concilia`); desde `0014` (T1-299), también a `borrada-con-retencion` o `huella-distinta`, y una `fallida` puede pasar a `asentada`, `huerfana`, `borrada-con-retencion` o `huella-distinta` (índice parcial `intenciones_de_pdf_del_acta_fallidas`); no se borra; `crm_app` tiene `select`, `insert` y `update`.
 - `bienes.bienes_de_informe_conjunto` (migración `0007-bienes-de-informe-conjunto.sql`, T1-133): cada bien de un informe cerrado con su `empresa_id` (claves foráneas compuestas al informe y al bien), la `linea` y la `clase` que tenía al cierre. No cambia ni se borra; la migración la completa con los informes ya cerrados. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`; `crm_app` solo tiene `select` e `insert`.
 - `bienes.pedidos_de_cierre_de_fotos` (migración `0017-cierre-manual-de-fotos.sql`, T1-398): `empresa_id` y `linea` con índice, el motivo, `cantidad` (1 a 20), quién y cuándo lo pidió, `estado` (`abierto`, `confirmado`, `rechazado` o `retirado`), la respuesta (quién, cuándo y el motivo del rechazo) y el retiro (`retirado_por`, `retirado_en` y `motivo_del_retiro`, migración `0018-retiro-del-pedido-de-cierre-de-fotos.sql`, T1-417). Nace abierto y su único cambio, una vez, es la respuesta de otra persona o el retiro de quien lo pidió; se confirma solo con todas sus fotos `fallida`. `crm_app` tiene `select`, `insert` y `update`. `bienes.fotos_de_pedido_de_cierre`: cada foto del pedido con su `empresa_id` (claves foráneas compuestas) y el hallazgo del almacén; entra solo una `pendiente` que no esté en otro pedido abierto (trigger `foto_en_un_solo_pedido_abierto`) y no cambia; `crm_app` solo tiene `select` e `insert`. Ninguna de las dos se borra. El índice parcial `fotos_de_observacion_guardadas` (por `intentada_en`) es para las fotos de control.
@@ -412,7 +429,53 @@ Lo publica el congelamiento del inventario inicial de una empresa y una línea p
 | `bienes` | number | Bienes transferidos del inventario |
 | `bienesEnDiscrepancia` | string[] | Los bienes con alguna observación (contrato 6.1.5) |
 | `congeladoEn` | string | Instante del congelamiento |
-| `autor` | string | `usuario:<id>` de quien lo congeló |
+| `autor` | string | `usuario:<id>` de quien lo congeló; con un pedido, quien lo confirmó (quien pidió va en `bienes.congelamiento-confirmado`) |
+
+Reservados: ninguno.
+
+### `bienes.congelamiento-pedido` · versión 1
+
+Lo publica el pedido de congelar el inventario inicial de una línea (REQ-BIE-006; T1-476). Todavía no se congeló nada. Datos:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `pedidoId` | string | Id del pedido (`pci_…`) |
+| `empresaId` | string | Empresa del inventario |
+| `linea` | string | Línea |
+| `estado` | `abierto` \| `confirmado` \| `rechazado` \| `retirado` \| `sin_efecto` | Cómo quedó el pedido: acá, `abierto` |
+| `fechaDelActa` | string | AAAA-MM-DD del Acta de TdP |
+| `referenciaDelActa` | string | Número o identificación del acta |
+| `huella` | string | SHA-256 de lo que se pidió congelar |
+| `pedidoPor` | string | `usuario:<id>` de quien lo pidió |
+| `inventarioId` | string \| null | El inventario congelado, con `confirmado` o `sin_efecto` |
+| `en` | string | Instante del cambio |
+| `autor` | string | `usuario:<id>` de quien lo pidió, lo respondió o congeló en un solo paso |
+
+No lleva el motivo escrito, que está solo en el pedido.
+
+Reservados: ninguno.
+
+### `bienes.congelamiento-confirmado` · versión 1
+
+Lo publica la confirmación por otra persona, junto con `bienes.inventario-inicial-congelado` (REQ-BIE-006; T1-476). Datos: los mismos de `bienes.congelamiento-pedido`, con `estado: "confirmado"` y el `inventarioId`.
+
+Reservados: ninguno.
+
+### `bienes.congelamiento-rechazado` · versión 1
+
+Lo publica el rechazo por otra persona: no se congeló nada (REQ-BIE-006; T1-476). Datos: los mismos de `bienes.congelamiento-pedido`, con `estado: "rechazado"`. No lleva el motivo.
+
+Reservados: ninguno.
+
+### `bienes.congelamiento-retirado` · versión 1
+
+Lo publica el retiro por quien lo pidió: no se congeló nada (REQ-BIE-006; T1-476). Datos: los mismos de `bienes.congelamiento-pedido`, con `estado: "retirado"`. No lleva el motivo.
+
+Reservados: ninguno.
+
+### `bienes.congelamiento-sin-efecto` · versión 1
+
+Lo publica el congelamiento en un solo paso cuando la línea tenía un pedido abierto (REQ-BIE-006; T1-476; hasta T1-478). Datos: los mismos de `bienes.congelamiento-pedido`, con `estado: "sin_efecto"`, el `inventarioId` de lo congelado sin él y, en `autor`, quien congeló.
 
 Reservados: ninguno.
 
