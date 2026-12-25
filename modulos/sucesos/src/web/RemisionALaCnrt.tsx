@@ -428,7 +428,8 @@ function ParaLeer({ documento, puede }: { documento: DocumentoALaCnrt; puede: bo
         <p>
           <b>Antes de mandarlo, leé en el PDF todas las causas y las medidas.</b> El filtro de datos personales no
           reconoce todos los casos: errores de tipeo, apodos o personas que no están cargadas en el suceso. Si algún
-          texto identifica a una persona, no lo mandes: corregí la causa o la medida y emití otro registro.
+          texto identifica a una persona, no lo mandes. La causa de un informe firmado y la descripción de una medida no
+          se corrigen desde el sistema.
         </p>
       )}
       {renglones.length === 0 ? (

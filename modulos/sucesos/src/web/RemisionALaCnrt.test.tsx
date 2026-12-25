@@ -606,7 +606,9 @@ describe("remisión a la CNRT: registrar el envío", () => {
     const usuario = userEvent.setup();
     abrirElRegistro(api({ documentos: [registro] }));
     const abrir = await screen.findByRole("button", { name: "Registrar el envío" });
-    const siNoSeMando = within(panel()).getByText(/no lo mandes: corregí la causa o la medida y emití otro/);
+    const siNoSeMando = within(panel()).getByText(
+      /no lo mandes\. La causa de un informe firmado y la descripción de una medida no se corrigen/,
+    );
     expect(siNoSeMando.compareDocumentPosition(abrir) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await usuario.click(abrir);
     const casilla = screen.getByRole("checkbox", { name: CONFIRMAR });

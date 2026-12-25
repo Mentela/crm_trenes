@@ -334,8 +334,8 @@ export function FormularioDeEnvio({
                 aria-describedby={faltas.leido ? `${idDeLeido}-ayuda ${idDeLeido}` : `${idDeLeido}-ayuda`}
               />
               <PieDeAyuda id={`${idDeLeido}-ayuda`}>
-                Si algún texto identifica a una persona, no mandes el registro: corregí la causa o la medida antes de
-                emitir otro. Si ya lo mandaste, registrá igual el envío.
+                Si algún texto identifica a una persona, no mandes el registro. Si ya lo mandaste, registrá igual el
+                envío.
               </PieDeAyuda>
               {faltas.leido && <PieDeError id={idDeLeido}>{faltas.leido}</PieDeError>}
             </div>

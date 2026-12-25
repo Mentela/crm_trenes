@@ -47,7 +47,7 @@ El panel «Remisión a la CNRT» de las dos pantallas pasa a ser `RemisionALaCnr
 
 ### Sin cumplir o sin probar
 
-- **No siempre se puede corregir el texto que identifica a una persona.** La causa se corrige mientras el informe de investigación no está firmado; firmado no cambia (técnico 8.3.4), y ninguna ruta cambia la descripción de una medida. La pantalla pide no mandar ese registro y no dice qué hacer en ese caso, porque el pliego no lo dice.
+- **No se puede corregir el texto que identifica a una persona.** En el registro solo salen causas de informes firmados, que no cambian (técnico 8.3.4), y ninguna ruta cambia la descripción de una medida. La pantalla pide no mandar ese registro y dice que no se corrige desde el sistema, pero no qué hacer: el pliego no lo dice.
 - **Quien no ve todas las empresas o todos los ramales no ve el estado de la remisión.** Es lo que decidió T1-72: el documento lleva los sucesos de todas. La pantalla se lo dice.
 - **Ver un período pide la lista y después un GET por documento** (hasta 50), porque la lista no trae los envíos. Queda anotado, sin arreglar.
 - **La confirmación de lectura no queda guardada:** la API no la recibe. Guardarla pide una migración.
@@ -71,6 +71,7 @@ El panel «Remisión a la CNRT» de las dos pantallas pasa a ser `RemisionALaCnr
   - La casilla del envío exigía afirmar que ningún texto identifica a una persona: quien ya lo había mandado no podía registrarlo sin declarar algo falso.
   - A 320 px «Emitir otro registro con otra fecha de corte» se salía y daba scroll horizontal (WCAG 1.4.10).
   - El aviso de que se guardó sin poder releer decía «abajo» de algo que también está arriba.
+- **Cuarta revisión** (independiente, sobre `2591ce9`): un hallazgo medio, corregido. La pantalla mandaba corregir la causa o la medida, y ninguna de las dos se puede corregir. El test que fijaba esa frase, nuevo de esta PR, exige ahora la que dice que no se corrigen.
 
 ### Verificación
 
@@ -90,5 +91,5 @@ Tras la tercera revisión y con `desarrollo` integrado, con código de salida 0:
 - **Prioridad:** alta
 - **Qué cambió:** desde las pantallas del parte diario y del registro semestral se emite el documento para la CNRT, se baja, se registra su envío, se aprueba o rechaza la hora de uno cargado tarde y se anula. La lista de documentos de la API dice además si quien pregunta ve todas las empresas; quien no, ve el vencimiento pero no el estado ni «Emitir». Cada envío dice si quien pregunta puede decidir sobre su hora, y solo a esa persona se le ofrece; el parte dice si ese día se remite, y antes de la toma de posesión la pantalla dice que no hay nada que remitir. De los tests de antes de la PR cambió un assert, en `src/web/ParteDiario.test.tsx`: el del parte de ayer exigía el texto «El envío con constancia todavía no se registra acá» y ahora exige «Estado: Pendiente» y «No hay ningún parte emitido de Belgrano». En `src/web/RegistroSemestral.test.tsx` el test del reloj exige lo mismo que antes y ahora espera a que lleguen los documentos. En `src/web/informes.test.ts` y `ParteDiario.test.tsx` los datos de ejemplo suman `seRemite`, sin cambiar lo que exigen.
 - **Por qué es sensible:** lo que se carga acá decide si una presentación ante la autoridad figura cumplida, y el registro lleva textos que pueden nombrar a una persona (Ley 25.326).
-- **Qué mirar:** ¿alcanza con que la persona marque que leyó todas las causas y medidas, sin que quede guardado quién lo confirmó? ¿Y qué tiene que hacer si un texto identifica a una persona y ya no se puede corregir, porque el informe está firmado o es una medida? Hoy la pantalla solo le dice que no lo mande.
+- **Qué mirar:** ¿alcanza con que la persona marque que leyó todas las causas y medidas, sin que quede guardado quién lo confirmó? ¿Y qué tiene que hacer si un texto identifica a una persona, dado que las causas de un informe firmado y las medidas no se corrigen desde el sistema? Hoy la pantalla le dice eso y que no lo mande.
 - **Si está mal:** los textos y quién ve cada acción se cambian en `modulos/sucesos/src/web/`, sin migración; los tres campos nuevos se sacan de la API sin tocar datos; guardar la confirmación pide una migración y un cambio en la API. Un documento emitido no se borra, y un envío mal registrado se anula, pero queda en el historial.
