@@ -42,7 +42,7 @@ requiere_humano: true
 - **Hecho:** pedir, mirar, listar, confirmar, rechazar y retirar, con sus reglas en el dominio y también en la base (`SPEC.md`, «Lo pide una persona y lo confirma otra»). El motivo está marcado como reservado: no va en los eventos y en la auditoría figura `[reservado]`.
 - **La ruta de un solo paso sigue abierta hasta T1-478:** hasta entonces una sola persona todavía puede congelar. Lo nuevo en esa ruta es que deja `sin_efecto` el pedido abierto de la línea, y que la respuesta suma `pedidoId` y `pedidoPor`, nulos.
 - **Contenido cambiado:** el informe cerrado no cambia. La huella puede cambiar si el maestro de un bien suma una versión que rige desde el instante mismo del cierre; el test lo hace por la API.
-- **Límites:** mirar el pedido no compara con el acta de la red, porque ese puerto toma un candado; se compara al pedir y al confirmar. Como en T1-432, el control no actúa en la aplicación hasta T1-454 y T1-457.
+- **Límites:** mirar el pedido no compara con el acta de la red, porque ese puerto toma un candado; se compara al pedir y al confirmar. La API ya conecta ese control (T1-454); la carga de datos de prueba, todavía no (T1-457).
 - **Sin pantalla:** el módulo no tenía una para congelar, y esta tarea no la pide.
 
 ### Verificación
