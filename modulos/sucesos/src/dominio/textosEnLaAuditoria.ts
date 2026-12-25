@@ -9,7 +9,7 @@
 //
 // Los documentos del expediente no pasan por acá: `documentoAuditado` lleva solo ids y claves. El fundamento del descarte
 // del hecho relevante sigue en la auditoría porque REQ-SUC-006 lo pide así.
-import { hojasEnRuta, MARCA_DE_RESERVADO, partesDelCampo, transformarEnRuta } from "./exportacion.ts";
+import { MARCA_DE_RESERVADO, partesDelCampo, transformarEnRuta } from "./exportacion.ts";
 
 /**
  * Lo que se reserva de cada registro auditado, con las rutas de `TEXTOS_LIBRES` pero sobre el objeto que se audita. Un
@@ -45,14 +45,65 @@ export type RegistroAuditado = keyof typeof RESERVADOS_EN_LA_AUDITORIA;
 
 type Auditado = Record<string, unknown>;
 
-/** `registro` con cada ruta reservada; `conservar` dice qué valores de esa ruta quedan como están. */
-function reservar(de: RegistroAuditado, registro: object, conservar: (campo: string, valor: unknown) => boolean) {
+/** Las rutas que pasan por una lista. */
+type RutaDeLista = Extract<
+  (typeof RESERVADOS_EN_LA_AUDITORIA)[RegistroAuditado][number],
+  `${string}[]` | `${string}[].${string}`
+>;
+
+const delElemento = (clave: string) => (elemento: unknown) => (elemento as Auditado | null)?.[clave];
+
+/**
+ * Qué identifica a cada elemento de una lista, para comparar su texto con el del mismo elemento y no con el de otro que
+ * dice lo mismo. Una ruta de lista nueva no compila hasta que se decide acá.
+ */
+const IDENTIDAD_EN_LA_LISTA: Readonly<Record<RutaDeLista, (elemento: unknown, lugar: number) => unknown>> = {
+  // Cada dato se marca una sola vez (`erroresDeNoAplica`).
+  "noAplica[].fundamento": delElemento("dato"),
+  "bienes[].descripcion": delElemento("id"),
+  "cronograma[].descripcion": delElemento("id"),
+  "cronograma[].responsable": delElemento("id"),
+  // Una causa es un texto sin id: vale su lugar. Si se quita una, las que se corren quedan en claro en `antes`: no se sabe
+  // cuál es cuál, y perder la única copia no se puede deshacer.
+  "causas[]": (_, lugar) => lugar,
+  // El legajo identifica al asistente, y va una sola vez (`erroresDeCapacitacion`): si está en la lista nueva, sigue guardado.
+  "asistentes[]": (legajo) => legajo,
+};
+
+/** `valor` con cada texto de la ruta cambiado por `transformar`, que recibe también qué elemento de la lista lo lleva. */
+function transformarTextos(
+  campo: string,
+  valor: unknown,
+  pasos: readonly string[],
+  transformar: (texto: unknown, elemento: unknown) => unknown,
+) {
+  const lista = pasos.indexOf("[]");
+  // Un campo simple es uno solo: lo identifica su ruta.
+  if (lista < 0) return transformarEnRuta(valor, pasos, (texto) => transformar(texto, campo));
+  const identidadDe = IDENTIDAD_EN_LA_LISTA[campo as RutaDeLista];
+  return transformarEnRuta(valor, pasos.slice(0, lista), (elementos) =>
+    Array.isArray(elementos)
+      ? elementos.map((elemento, lugar) =>
+          transformarEnRuta(elemento, pasos.slice(lista + 1), (texto) =>
+            transformar(texto, identidadDe(elemento, lugar)),
+          ),
+        )
+      : MARCA_DE_RESERVADO,
+  );
+}
+
+/** `registro` con cada ruta reservada; `conservar` dice qué textos de esa ruta quedan como están. */
+function reservar(
+  de: RegistroAuditado,
+  registro: object,
+  conservar: (campo: string, texto: unknown, elemento: unknown) => boolean,
+) {
   const resultado: Auditado = { ...registro };
   for (const campo of RESERVADOS_EN_LA_AUDITORIA[de]) {
     const { columna, pasos } = partesDelCampo(campo);
     if (resultado[columna] === undefined) continue;
-    resultado[columna] = transformarEnRuta(resultado[columna], pasos, (valor) =>
-      conservar(campo, valor) ? valor : MARCA_DE_RESERVADO,
+    resultado[columna] = transformarTextos(campo, resultado[columna], pasos, (texto, elemento) =>
+      conservar(campo, texto, elemento) ? texto : MARCA_DE_RESERVADO,
     );
   }
   return resultado;
@@ -63,17 +114,19 @@ export const auditado = (de: RegistroAuditado, registro: object): Auditado => re
 
 /**
  * El `antes` y el `despues` de un cambio. `despues` es lo guardado y va reservado. De `antes` queda en claro solo el valor
- * que el cambio pisó, que ya no está en su tabla; el que sigue guardado, reservado.
+ * que el cambio pisó, que ya no está en su tabla; el que sigue guardado en el mismo elemento, reservado. Ante la duda queda
+ * en claro.
  */
 export function cambioAuditado(de: RegistroAuditado, antes: object, despues: object) {
-  const siguen = new Map<string, Set<string>>();
-  for (const campo of RESERVADOS_EN_LA_AUDITORIA[de]) {
-    const { columna, pasos } = partesDelCampo(campo);
-    const hojas = hojasEnRuta((despues as Auditado)[columna], pasos);
-    siguen.set(campo, new Set(hojas.map((hoja) => JSON.stringify(hoja))));
-  }
+  const siguen = new Set<string>();
+  const clave = (campo: string, texto: unknown, elemento: unknown) => JSON.stringify([campo, elemento, texto]);
+  // Recorre `despues` igual que `antes`: lo que junta son los textos guardados, cada uno con su elemento.
+  const guardado = reservar(de, despues, (campo, texto, elemento) => {
+    if (elemento !== undefined && elemento !== null) siguen.add(clave(campo, texto, elemento));
+    return false;
+  });
   return {
-    antes: reservar(de, antes, (campo, valor) => !siguen.get(campo)?.has(JSON.stringify(valor))),
-    despues: auditado(de, despues),
+    antes: reservar(de, antes, (campo, texto, elemento) => !siguen.has(clave(campo, texto, elemento))),
+    despues: guardado,
   };
 }

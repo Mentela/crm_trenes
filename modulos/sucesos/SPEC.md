@@ -585,8 +585,9 @@ T1-471; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 
 - Los documentos del expediente se auditan con ids, tipo, versión, si son reservados y las `claves` de su contenido; las firmas, sin la huella de lo firmado. Con el `versionId` se llega a la versión exacta en `sucesos.versiones_de_documento`, que no se borra. Las claves no se validan contra los campos del formulario: un dato personal escrito en una clave quedaría en la auditoría para siempre. No hay que ponerlos ahí.
 - Los demás registros llevan «[reservado]» en cada texto y cada huella de la tabla de arriba, y también en los legajos y nombres de `personal_del_pre` y los `asistentes` de `capacitaciones_del_pre`, que la migración marca como reservados. El nulo queda nulo. La lista es `RESERVADOS_EN_LA_AUDITORIA` de `src/dominio/textosEnLaAuditoria.ts`, y un test falla si una columna reservada en las exportaciones no está clasificada ahí.
-- En una edición, `antes` lleva en claro solo el valor que se pisó: su tabla ya no lo tiene y la auditoría es la única copia.
+- En una edición, `antes` lleva en claro solo el valor que se pisó: su tabla ya no lo tiene y la auditoría es la única copia. Cada texto se compara con el del mismo elemento, no con cualquiera que diga lo mismo: los «no aplica» por su dato, las medidas del cronograma por su id, los asistentes por su legajo y las causas del informe por su lugar en la lista. Las causas no tienen id: si se quita una, las que se corren de lugar quedan también en claro en `antes`, aunque sigan guardadas.
 - Siguen en claro el fundamento del descarte del hecho relevante (lo pide REQ-SUC-006), el motivo de una lectura de datos reservados, y la autoridad y el motivo de un pedido de expediente, que no se guardan en otra parte. También los textos de `COLUMNAS_POR_DECIDIR`, que son del plan de respuesta.
+- La auditoría de una exportación guarda el SHA-256 de cada archivo entregado, también cuando salió con los reservados: es la constancia de lo que recibió la autoridad. Quien tenga el resto del archivo podría recuperar un valor corto probando candidatos.
 
 ## Rutas de los contactos y recursos de emergencia
 

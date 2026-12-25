@@ -115,13 +115,6 @@ export function transformarEnRuta(
   );
 }
 
-/** Los valores no nulos que hay en la ruta. */
-export function hojasEnRuta(valor: unknown, pasos: readonly string[]): unknown[] {
-  const hojas: unknown[] = [];
-  if (valor !== undefined) transformarEnRuta(valor, pasos, (hoja) => hojas.push(hoja));
-  return hojas;
-}
-
 /** `valor` con lo que hay en la ruta reservado. */
 const reservarEnRuta = (valor: unknown, pasos: readonly string[]) =>
   transformarEnRuta(valor, pasos, () => MARCA_DE_RESERVADO);

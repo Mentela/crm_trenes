@@ -140,4 +140,73 @@ describe("textos que la auditoría no copia", () => {
       despues: { otrosDatos: MARCA_DE_RESERVADO },
     });
   });
+
+  // Cada caso perdía la única copia si «sigue guardado» se buscara en toda la lista y no en el mismo elemento.
+  const no = (dato: string, fundamento: string) => ({ dato, fundamento });
+  const R = MARCA_DE_RESERVADO;
+  it.each([
+    [
+      "dos fundamentos iguales y uno editado",
+      [no("clima", "No corresponde"), no("tren", "No corresponde")],
+      [no("clima", "No corresponde"), no("tren", "Lo dijo Ana")],
+      [no("clima", R), no("tren", "No corresponde")],
+    ],
+    [
+      "dos fundamentos intercambiados",
+      [no("clima", "Según Eva"), no("tren", "Según Raúl")],
+      [no("clima", "Según Raúl"), no("tren", "Según Eva")],
+      [no("clima", "Según Eva"), no("tren", "Según Raúl")],
+    ],
+    [
+      "un dato quitado con el mismo fundamento que otro",
+      [no("clima", "No corresponde"), no("tren", "No corresponde")],
+      [no("tren", "No corresponde")],
+      [no("clima", "No corresponde"), no("tren", R)],
+    ],
+    [
+      "los mismos datos en otro orden",
+      [no("clima", "Según Eva"), no("tren", "Según Raúl")],
+      [no("tren", "Según Raúl"), no("clima", "Según Eva")],
+      [no("clima", R), no("tren", R)],
+    ],
+  ])("REQ-SUC-016: los «no aplica» se comparan por su dato: %s", (_, noAplica, nuevos, esperado) => {
+    const { antes, despues } = cambioAuditado("suceso", { noAplica }, { noAplica: nuevos });
+    expect(antes).toEqual({ noAplica: esperado });
+    expect(despues).toEqual({ noAplica: nuevos.map(({ dato }) => no(dato, R)) });
+  });
+
+  it.each([
+    ["una agregada al final", ["Eva", "Raúl"], ["Eva", "Raúl", "Ana"], [R, R]],
+    ["dos iguales y una editada", ["Eva", "Eva"], ["Eva", "Ana"], [R, "Eva"]],
+    ["dos intercambiadas", ["Eva", "Raúl"], ["Raúl", "Eva"], ["Eva", "Raúl"]],
+    ["una quitada: la que se corrió queda en claro, ante la duda", ["Eva", "Raúl"], ["Raúl"], ["Eva", "Raúl"]],
+  ])("REQ-SUC-016: las causas del informe se comparan por su lugar en la lista: %s", (_, causas, nuevas, esperado) => {
+    const { antes, despues } = cambioAuditado("informeDeInvestigacion", { causas }, { causas: nuevas });
+    expect(antes).toEqual({ causas: esperado });
+    expect(despues).toEqual({ causas: nuevas.map(() => R) });
+  });
+
+  it("REQ-SUC-016: las medidas del cronograma se comparan por su id", () => {
+    const m = (id: string, descripcion: string, responsable: string) => ({ id, descripcion, responsable });
+    const { antes } = cambioAuditado(
+      "informeDeInvestigacion",
+      { cronograma: [m("a", "Cambiar riel", "Eva"), m("b", "Cambiar riel", "Raúl"), m("c", "Podar", "Eva")] },
+      { cronograma: [m("b", "Cambiar riel", "Eva"), m("a", "Cambiar riel", "Eva")] },
+    );
+    expect(antes).toEqual({ cronograma: [m("a", R, R), m("b", R, "Raúl"), m("c", "Podar", "Eva")] });
+  });
+
+  it("REQ-SUC-022: el legajo identifica al asistente: el que se quita queda en `antes` y el que cambia de lugar, no", () => {
+    const { antes } = cambioAuditado(
+      "capacitacion",
+      { asistentes: ["L-1", "L-2", "L-3"] },
+      { asistentes: ["L-3", "L-1"] },
+    );
+    expect(antes).toEqual({ asistentes: [R, "L-2", R] });
+  });
+
+  it("REQ-SUC-016: un elemento sin lo que lo identifica queda en claro en `antes`, porque no se sabe si sigue guardado", () => {
+    const noAplica = [{ fundamento: "Según Eva" }];
+    expect(cambioAuditado("suceso", { noAplica }, { noAplica }).antes).toEqual({ noAplica });
+  });
 });

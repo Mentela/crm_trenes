@@ -1,6 +1,7 @@
 // Lo que la auditoría y el outbox no copian (T1-471; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnico
 // 9.2.6): contra PostgreSQL y S3 reales (ADR 0006), por la API. La cadena de auditoría no se puede corregir y sale entera
-// en la exportación completa, así que los textos que pueden nombrar a una persona están solo en su tabla.
+// en la exportación completa, así que los textos que pueden nombrar a una persona están solo en su tabla. Falta un caso en el
+// outbox: el evento `sucesos.medida-registrada` publica la autoridad de una medida de «otra autoridad», y lo saca T1-456.
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Cargo, Usuario } from "@crm/identidad";
@@ -183,7 +184,7 @@ describe("documentos del expediente", () => {
 });
 
 describe("los demás textos reservados", () => {
-  it("REQ-SUC-016: ningún texto que las exportaciones reservan, ni su huella, queda en la auditoría ni en el outbox mientras esté en su tabla", async () => {
+  it("REQ-SUC-016: ningún texto que las exportaciones reservan, ni su huella, queda en la auditoría mientras esté en su tabla, ni en el outbox salvo la autoridad de una medida de otra autoridad (T1-456)", async () => {
     const usuario = concesionarioDe("emp-aud-textos");
     const crear = crearCon(usuario);
     /** Un texto distinto con un nombre adentro. */
@@ -294,6 +295,16 @@ describe("los demás textos reservados", () => {
         version: 2,
       }),
     );
+    // La autoridad sigue en el evento de la medida (T1-456), así que se mira aparte y solo en la auditoría.
+    const autoridad = "Juzgado a cargo de Eufrasia Togado";
+    const deOtraAutoridad = await crear(`/sucesos/${id}/medidas`, {
+      origen: "otra_autoridad",
+      autoridad,
+      descripcion: texto("medida de otra autoridad"),
+      responsable: texto("responsable de la otra medida"),
+      vence: "2027-08-31",
+    });
+    expect(deOtraAutoridad.autoridad).toBe(autoridad);
     const editado = await ok(pedir(usuario, "PATCH", `/sucesos/${id}`, { version: 1, destino: "Retiro" }));
     const informado = await ok(pedir(usuario, "POST", `/sucesos/${id}/informar`, { version: editado.version }));
     await crear(`/sucesos/${id}/normalizacion`, {
@@ -309,6 +320,7 @@ describe("los demás textos reservados", () => {
       expect(auditoria.filter((fila) => fila.includes(dato))).toEqual([]);
       expect(outbox.filter((fila) => fila.includes(dato))).toEqual([]);
     }
+    expect(auditoria.filter((fila) => fila.includes("Togado"))).toEqual([]);
 
     // Cada registro sigue diciendo que el texto estaba, y el valor está en su tabla, por el id del recurso.
     const registros = await auditadoPor(usuario);
@@ -333,6 +345,10 @@ describe("los demás textos reservados", () => {
       estado: "verificada",
       descripcion: RESERVADO,
       evaluacionDeEficacia: RESERVADO,
+    });
+    expect(de(`sucesos.medida/${deOtraAutoridad.id}`, "crear")).toMatchObject({
+      origen: "otra_autoridad",
+      autoridad: RESERVADO,
     });
     const { rows } = await sql<Record<string, string>>`
       select c.destinatario, c.huella, i.conclusiones, m.evaluacion_de_eficacia as eficacia
