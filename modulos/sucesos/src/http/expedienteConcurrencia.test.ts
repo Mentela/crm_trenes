@@ -142,6 +142,40 @@ describe("orden de los bloqueos", () => {
     }
   });
 
+  it("REQ-SUC-013: registrar una medida de investigación toma primero el suceso y después el informe, como el cierre: a la vez no se traban", async () => {
+    const usuario = concesionarioDe("emp-conc-medida-cierre");
+    const id = await suceso(usuario, incidente());
+    const informe = await pedir(usuario, "POST", `/sucesos/${id}/investigacion`, { causas: ["Lámpara quemada"] });
+    expect(informe.statusCode, informe.body).toBe(201);
+
+    // El orden de `cerrarSuceso`: el suceso y después el informe, con el registro de la medida esperando en el medio.
+    const cierre = await entorno.base.pool.connect();
+    let enCurso: Promise<LightMyRequestResponse> | undefined;
+    try {
+      await cierre.query("begin");
+      // Si se cruzan, PostgreSQL corta esta conexión y no la del pedido: el test falla con `deadlock detected`.
+      await cierre.query("set local deadlock_timeout = '10ms'");
+      await cierre.query("select 1 from sucesos.sucesos where id = $1 for update", [id]);
+      const pid = (await cierre.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid as number;
+      enCurso = pedir(usuario, "POST", `/sucesos/${id}/medidas`, {
+        origen: "investigacion",
+        descripcion: "Reemplazar la lámpara de la señal 14",
+        responsable: "Jefe de Vía y Obras",
+        vence: "2027-08-31",
+      });
+      await expect.poll(() => encolados(pid), { timeout: 5000, interval: 20 }).toBe(1);
+      await cierre.query("select 1 from sucesos.informes_de_investigacion where suceso_id = $1 for share", [id]);
+      await cierre.query("commit");
+    } finally {
+      await cierre.query("rollback");
+      cierre.release();
+      await enCurso;
+    }
+    const medida = await enCurso;
+    expect(medida.statusCode, medida.body).toBe(201);
+    expect(medida.json()).toMatchObject({ sucesoId: id, informeId: informe.json().id, estado: "pendiente" });
+  });
+
   it("REQ-SUC-008: una reclasificación simultánea no deja presentar un expediente al que le falta lo que la nueva clase exige", async () => {
     const usuario = concesionarioDe("emp-conc-reclasifica");
     const id = await suceso(usuario, colisionEntreTrenes());
