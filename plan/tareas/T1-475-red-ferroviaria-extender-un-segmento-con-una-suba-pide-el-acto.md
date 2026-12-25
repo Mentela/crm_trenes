@@ -44,7 +44,7 @@ requiere_humano: true
 - **Rojo:** 18 casos fallaban antes del cambio: en el dominio, extender, cambiar de vía, la suba que ya no se ve y las secuencias; por la ruta, los tres primeros y los del anexo III. Los de achicar y volver a extender, extender el vecino, bajar y volver a subir, y partir ya pasaban, porque los cubrían T1-444 y T1-468. El de la lectura del acta pasaba con el código actual: se vio fallar haciendo que la función devolviera `null` ante un error.
 - **Requisitos:** REQ-RED-008 ya estaba en `hecho`. REQ-RED-010 sigue `pendiente`: faltan el RTV y las precauciones de BOL, como dejó anotado T1-444.
 - **Verificación local:** lint, tipos (con `--workspace-concurrency=1`), límites, trazabilidad, los tests de `modulos/red-ferroviaria` y los de `apps/` que usan la red, más el de OpenAPI, en verde. La corrida completa con cobertura queda para el CI. No se tocó ninguna pantalla y no se corrió e2e.
-- **Revisión:** en esta sesión no había herramienta para lanzar revisores aparte. Los criterios de código y de seguridad los aplicó el mismo agente que escribió el cambio: no es una revisión en contexto limpio.
+- **Revisión:** la primera la hizo el mismo agente que escribió el cambio. Después la miraron dos revisores en contexto limpio, de código y de seguridad, sin hallazgos.
 
 ## Para la revisión final
 
