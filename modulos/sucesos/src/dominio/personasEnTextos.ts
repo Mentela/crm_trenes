@@ -2,8 +2,8 @@
 // IV.3.1.4): las causas y las medidas del registro semestral. A diferencia de una comunicación, que redacta alguien a quien
 // se le puede pedir que la corrija, acá la búsqueda es el único filtro automático antes de un documento inalterable: ante la
 // duda reserva, y quien emite recibe el aviso. No reconoce un error de tipeo, un apodo, un apellido solo de dos letras o
-// de la lista `NO_IDENTIFICAN`, un legajo de uno o dos dígitos sin la palabra «legajo» ni a quien no está cargado en el
-// suceso.
+// de la lista `NO_IDENTIFICAN`, un domicilio abreviado o en letras, un legajo de uno o dos dígitos sin la palabra «legajo»
+// ni a quien no está cargado en el suceso.
 
 import { contieneDatosReservadosEnLaComunicacion } from "./comunicaciones.ts";
 import type { DatosDePersona } from "./personas.ts";
@@ -54,31 +54,67 @@ function tieneNumero(normal: string, digitos: string): boolean {
 
 /** Los dígitos que tiene, como mínimo y como máximo, un documento o un teléfono: «4.123.456» y «+54 9 341 555-0101». */
 const DIGITOS_DE_UN_DATO = { minimo: 7, maximo: 13 };
+/** Los de un teléfono con su característica. */
+const DIGITOS_CON_CARACTERISTICA = 10;
+
+/**
+ * Qué grupos pueden ser el final de un teléfono en un campo que trae varios seguidos: los cortes que lo reparten entero en
+ * teléfonos con característica o, si no se puede, también sin ella. Si no hay ningún reparto, puede ser cualquiera.
+ */
+function finalesDeUnDato(grupos: readonly string[]): (hasta: number) => boolean {
+  const hastaAca = [0];
+  for (const g of grupos) hastaAca.push((hastaAca.at(-1) ?? 0) + g.length);
+  if ((hastaAca.at(-1) ?? 0) <= DIGITOS_DE_UN_DATO.maximo) return () => true;
+  for (const minimo of [DIGITOS_CON_CARACTERISTICA, DIGITOS_DE_UN_DATO.minimo]) {
+    const entra = (desde: number, hasta: number) => {
+      const largo = (hastaAca[hasta] ?? 0) - (hastaAca[desde] ?? 0);
+      return largo >= minimo && largo <= DIGITOS_DE_UN_DATO.maximo;
+    };
+    const desdeElInicio = new Set([0]);
+    for (let i = 1; i <= grupos.length; i++) {
+      if ([...desdeElInicio].some((desde) => entra(desde, i))) desdeElInicio.add(i);
+    }
+    const hastaElFinal = new Set([grupos.length]);
+    for (let i = grupos.length - 1; i >= 0; i--) {
+      if ([...hastaElFinal].some((hasta) => entra(i, hasta))) hastaElFinal.add(i);
+    }
+    if (hastaElFinal.has(0)) return (hasta) => desdeElInicio.has(hasta) && hastaElFinal.has(hasta);
+  }
+  return () => true;
+}
 
 /**
  * Los números de un campo que puede traer varios («341 555-0101, 341 555-0202»; «30123456 20-30123456-3»). Los separan la
  * coma, la barra, el salto de línea o una palabra. El espacio no alcanza para saber dónde termina uno («30 123 456»): se
- * toma el número entero y además cada tramo que tenga el largo de un documento o de un teléfono.
+ * toma el número entero y además cada tramo que tenga el largo de un documento o de un teléfono. El valor dice si puede
+ * terminar donde termina un teléfono: el que cruza de uno al otro («0101 341 555») no.
  */
-function numerosDe(campo: string): string[] {
-  const numeros = new Set<string>();
+function tramosDe(campo: string): Map<string, boolean> {
+  const tramos = new Map<string, boolean>();
+  const sumar = (digitos: string, termina: boolean) => tramos.set(digitos, termina || tramos.get(digitos) === true);
   // Con la coma y sin ella: también puede ser la puntuación de un solo número («30,123,456»).
   for (const separador of [/[/;|+\n\r]|\p{L}+/u, /[/;|+,\n\r]|\p{L}+/u]) {
     for (const parte of campo.split(separador)) {
-      numeros.add(parte.replace(/\D/g, ""));
-      const grupos = parte.split(/\s+/).map((g) => g.replace(/\D/g, ""));
+      sumar(parte.replace(/\D/g, ""), true);
+      const grupos = parte
+        .split(/\s+/)
+        .map((g) => g.replace(/\D/g, ""))
+        .filter((g) => g !== "");
+      const terminaEn = finalesDeUnDato(grupos);
       for (let desde = 0; desde < grupos.length; desde++) {
         let tramo = "";
         for (let i = desde; i < grupos.length && tramo.length <= DIGITOS_DE_UN_DATO.maximo; i++) {
           tramo += grupos[i];
-          if (tramo.length >= DIGITOS_DE_UN_DATO.minimo && tramo.length <= DIGITOS_DE_UN_DATO.maximo)
-            numeros.add(tramo);
+          // Sin los ceros de adelante: «011 4567» es la mitad de un teléfono, no uno de siete dígitos.
+          if (tramo.replace(/^0+/, "").length >= DIGITOS_DE_UN_DATO.minimo && tramo.length <= DIGITOS_DE_UN_DATO.maximo)
+            sumar(tramo, terminaEn(i + 1));
         }
       }
     }
   }
-  return [...numeros];
+  return tramos;
 }
+const numerosDe = (campo: string): string[] => [...tramosDe(campo).keys()];
 
 /** Un documento, un legajo o un contacto: sin puntuación, con o sin las letras que lo acompañan («L-1234», «DNI 30…»). */
 function tieneCodigo(normal: string, codigo: string): boolean {
@@ -97,7 +133,9 @@ function tieneCodigo(normal: string, codigo: string): boolean {
 const PALABRA_LEGAJO = /^(?:legajos?|legs?)$/;
 /** Lo que puede ir entre la palabra «legajo» y su número. */
 const ANUNCIA_EL_NUMERO =
-  /^(?:n|nº|º|nros?|nums?|numeros?|no|personal(?:es)?|internos?|agentes?|empleados?|empleadas?|conductor(?:a|es)?|maquinistas?|ayudantes?|guardas?)$/;
+  /^(?:n|nº|º|nros?|nums?|numeros?|no|personal(?:es)?|internos?|agentes?|empleados?|empleadas?|conductor(?:a|as|es)?|maquinistas?|ayudantes?|guardas?|jef[ea]s?|choferes|chofer|operari[oa]s?|senaler[oa]s?|guardabarreras?)$/;
+/** Lo que une «legajo» con de quién es («legajo de la conductora 45»). Detrás no valen unas letras: «legajo de la vía 45». */
+const UNE_CON_DE_QUIEN_ES = /^(?:de|del|la|las|el|los)$/;
 /** Un número, con sus puntos de miles: «1.045» es uno solo. */
 const NUMERO = /\d+(?:\.\d{3}(?!\d))*/g;
 const PARTES_DEL_TEXTO = /\p{L}+|\d+(?:\.\d{3}(?!\d))*|[^\p{L}\d]+/gu;
@@ -105,24 +143,31 @@ const sinPuntosNiCeros = (n: string) => n.replaceAll(".", "").replace(/^0+(?=\d)
 
 /**
  * Los números que siguen a la palabra «legajo» en un texto: con su «n.º», sus letras («L-7») o de quién es («legajo
- * personal 45»), y los de una lista («legajos 12, 7 y 45»; «legajos 12-45»). Se recorre el texto una sola vez, así uno
+ * personal 45»), y los de una lista («legajos 12, 7 y 45»; «legajos 12-45»). Con espacios, el guion es de una lista solo detrás del
+ * plural: «legajo 88 - 45 días» nombra uno. Se recorre el texto una sola vez, así uno
  * largo no lo traba.
  */
 function legajosNombrados(normal: string): Set<string> {
   const legajos = new Set<string>();
-  // `numero`: espera uno; `letras`: leyó las que pueden acompañarlo; `separador`: leyó uno y solo sigue si hay otro.
-  let espera: "nada" | "numero" | "letras" | "separador" = "nada";
-  for (const [parte] of normal.matchAll(PARTES_DEL_TEXTO)) {
-    if (PALABRA_LEGAJO.test(parte)) espera = "numero";
-    else if (espera === "nada") continue;
+  let plural = false;
+  // `numero`: espera uno; `union`: leyó «de», «del» o un artículo; `letras`: leyó las que pueden acompañarlo; `separador`: leyó uno y solo sigue si hay otro.
+  let espera: "nada" | "numero" | "union" | "letras" | "separador" = "nada";
+  for (const [parte] of normal.replace(/(?<!\p{L})(jef[ea]s?) de tren(?!\p{L})/gu, "$1").matchAll(PARTES_DEL_TEXTO)) {
+    if (PALABRA_LEGAJO.test(parte)) {
+      espera = "numero";
+      plural = parte.endsWith("s");
+    } else if (espera === "nada") continue;
     else if (/^\d/.test(parte)) {
       if (espera !== "separador") legajos.add(sinPuntosNiCeros(parte));
       espera = espera === "separador" ? "nada" : "separador";
     } else if (/^\p{L}/u.test(parte)) {
       if (espera === "separador") espera = /^[yeo]$/.test(parte) ? "numero" : "nada";
       else if (espera === "letras") espera = "nada";
-      else if (!ANUNCIA_EL_NUMERO.test(parte)) espera = [...parte].length <= 3 ? "letras" : "nada";
-    } else if (espera === "separador" && /[,;/–-]/.test(parte)) espera = "numero";
+      else if (UNE_CON_DE_QUIEN_ES.test(parte)) espera = "union";
+      else if (ANUNCIA_EL_NUMERO.test(parte)) espera = "numero";
+      else espera = espera === "numero" && [...parte].length <= 3 ? "letras" : "nada";
+    } else if (espera === "separador" && (/[,;/]|^[–-]$/.test(parte) || (plural && /[–-]/.test(parte))))
+      espera = "numero";
     else if (espera === "separador" && parte.trim() !== "") espera = "nada";
   }
   return legajos;
@@ -145,51 +190,128 @@ const partesDelDocumento = (documento: string) => [
 ];
 const partesDelContacto = (contacto: string) => [
   contacto,
-  ...numerosDe(contacto)
-    .filter((n) => n.length >= 10)
-    .map((n) => n.slice(-DIGITOS_DE_UN_NUMERO_LARGO)),
+  ...[...tramosDe(contacto)]
+    .filter(([n, termina]) => termina && n.length >= DIGITOS_CON_CARACTERISTICA)
+    .map(([n]) => n.slice(-DIGITOS_DE_UN_NUMERO_LARGO)),
 ];
 
 /** Lo que va delante del número de una calle que no tiene nombre («Calle 12 Nro. 742»). */
 const CALLE_CON_NUMERO = /^(?:calle|avenida|avda|av|diagonal|diag|ruta)$/;
+/** Lo que va delante de una altura aunque sea corta y no siga al nombre de la calle («Barrio Norte 2, casa 45»). */
+const ANUNCIA_LA_ALTURA = /^(?:n|nro|num|numero|altura|al|casa|lote)$/;
+/** Lo que va delante de un número que no es la altura, si es corto. */
+const ANUNCIA_EL_INTERIOR = /^(?:piso|depto|departamento|dpto|dto|oficina|of|torre|block|manzana|mza|unidad|uf|pb)$/;
+const MES = /^(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)$/;
+/** Desde acá un número de un domicilio puede ser la altura en cualquier lugar; uno más corto suele ser el piso. */
+const DIGITOS_DE_UNA_ALTURA = 3;
 
-/** Las palabras de la calle y la altura: el primer número después de una palabra que identifica («9 de Julio 742»). */
-function hastaLaAltura(partes: readonly string[], identifica: (palabra: string) => boolean) {
-  const palabras: string[] = [];
-  for (const parte of partes) {
-    if (!/^\d/.test(parte)) {
-      if (identifica(parte)) palabras.push(parte);
-    } else if (palabras.length > 0) return { palabras, numeros: [parte] };
+/** Los números y alguna de las palabras («Mitre al 742»). */
+type Calle = { palabras: string[]; numeros: string[] };
+
+/** Una palabra o un número de un domicilio, con el tramo entre comas en el que está. */
+type ParteDelDomicilio = { texto: string; esNumero: boolean; tramo: number; esOrdinal: boolean };
+
+function partesDelDomicilio(domicilio: string): ParteDelDomicilio[] {
+  let tramo = 0;
+  const partes: ParteDelDomicilio[] = [];
+  for (const [texto, ordinal] of domicilio.matchAll(/\p{L}+|\d{1,3}(?:\.\d{3})+(?!\d)|\d+(\s*[°º])?|[,;\n\r]/gu)) {
+    if (/^[,;\n\r]/.test(texto)) tramo += 1;
+    else {
+      const esNumero = /^\d/.test(texto);
+      partes.push({
+        texto: esNumero ? texto.replace(/\D/g, "") : texto,
+        esNumero,
+        tramo,
+        esOrdinal: ordinal !== undefined,
+      });
+    }
   }
-  return null;
+  return partes;
 }
 
 /**
- * Las formas de reconocer un domicilio, sin el piso ni la localidad: la altura y las palabras de la calle, o los dos números
- * de una calle sin nombre. Si no hay ninguna de las dos («Pasaje 742»), la altura y la palabra que haya.
+ * Las formas de reconocer un domicilio, sin el piso ni la localidad: cada número que puede ser la altura con las palabras
+ * de la calle, o los dos números de una calle sin nombre. Se prueba cada número porque el primero puede ser el código
+ * postal, el barrio o parte del nombre de la calle («Quilmes 1878, Mitre 742»; «Mitre y 25 de Mayo 742»).
  */
-function callesDe(domicilio: string): { palabras: string[]; numeros: string[] }[] {
-  const partes: string[] = domicilio.match(/\p{L}+|\d+/gu) ?? [];
-  const palabras = new Set(palabrasQueIdentifican(domicilio));
-  const conNombre = hastaLaAltura(partes, (p) => palabras.has(p) && !NO_IDENTIFICAN_LA_CALLE.has(p));
-  const [numero, altura] = partes.filter((p) => /^\d/.test(p));
-  const sinNombre =
-    numero !== undefined && altura !== undefined && CALLE_CON_NUMERO.test(partes[partes.indexOf(numero) - 1] ?? "")
-      ? { palabras: [], numeros: [numero, altura] }
-      : null;
-  const calles = [conNombre, sinNombre].filter((c) => c !== null);
-  if (calles.length > 0) return calles;
-  const laQueHaya = hastaLaAltura(partes, (p) => palabras.has(p));
-  return laQueHaya ? [laQueHaya] : [];
+function callesDe(domicilio: string): Calle[] {
+  const partes = partesDelDomicilio(domicilio);
+  const identifican = new Set(palabrasQueIdentifican(domicilio));
+  const esDeLaCalle = (p: ParteDelDomicilio) =>
+    !p.esNumero && identifican.has(p.texto) && !NO_IDENTIFICAN_LA_CALLE.has(p.texto);
+  const textos = (lista: readonly ParteDelDomicilio[]) => lista.map((p) => p.texto);
+  const conNombre: Calle[] = [];
+  const sinNombre: Calle[] = [];
+  let diceQueEsUnaCalle = false;
+
+  partes.forEach((numero, i) => {
+    if (!numero.esNumero) return;
+    const previa = partes[i - 1]?.texto ?? "";
+    const antes = partes.slice(0, i);
+    const esLarga = numero.texto.length >= DIGITOS_DE_UNA_ALTURA;
+    const delInterior = !esLarga && (numero.esOrdinal || ANUNCIA_EL_INTERIOR.test(previa));
+
+    const palabras = antes.filter(esDeLaCalle);
+    if (palabras.length > 0) {
+      const enSuTramo = !delInterior && palabras.some((p) => p.tramo === numero.tramo);
+      if (conNombre.length === 0 || esLarga || enSuTramo || ANUNCIA_LA_ALTURA.test(previa))
+        conNombre.push({ palabras: textos(palabras), numeros: [numero.texto] });
+    }
+
+    // La altura delante del nombre («742 Mitre»), que no es el día de una fecha («9 de Julio»).
+    const siguiente = partes.findIndex((p, j) => j > i && p.esNumero);
+    const despues = partes
+      .slice(i + 1, siguiente === -1 ? undefined : siguiente)
+      .filter((p) => p.tramo === numero.tramo);
+    const empiezaUnaFecha = despues[0] !== undefined && (despues[0].texto === "de" || MES.test(despues[0].texto));
+    if (palabras.length === 0 && !delInterior && !empiezaUnaFecha && despues.some(esDeLaCalle))
+      conNombre.push({ palabras: textos(despues.filter(esDeLaCalle)), numeros: [numero.texto] });
+
+    // La calle con número: el anterior a este, si dice que es una calle o si a este lo anuncia un «N.º».
+    const calle = antes.findLastIndex((p) => p.esNumero);
+    const anterior = partes[calle];
+    if (!anterior) return;
+    const trasUnaCalle = CALLE_CON_NUMERO.test(partes[calle - 1]?.texto ?? "");
+    if (trasUnaCalle || ANUNCIA_LA_ALTURA.test(previa))
+      sinNombre.push({ palabras: [], numeros: [anterior.texto, numero.texto] });
+    diceQueEsUnaCalle ||= trasUnaCalle;
+  });
+  const calles = [...conNombre, ...sinNombre];
+  if (conNombre.length > 0 || diceQueEsUnaCalle) return calles;
+
+  // Si no se sabe cuál es la calle («Pasaje 742»), la altura y la palabra que haya.
+  const altura = partes.findIndex((p, i) => p.esNumero && partes.slice(0, i).some((q) => identifican.has(q.texto)));
+  if (altura === -1) return calles;
+  const palabras = textos(partes.slice(0, altura)).filter((p) => identifican.has(p));
+  return [...calles, { palabras, numeros: [partes[altura]?.texto ?? ""] }];
+}
+
+/**
+ * Las palabras que identifican y los números de un domicilio, hasta el primer número que no va solo. Si el texto los lleva
+ * todos es ese domicilio, aunque no se sepa cuál es la altura («casa 742 del barrio 12» por «Barrio 12, casa 742»).
+ */
+function comienzoDelDomicilio(domicilio: string): string[] {
+  const partes: string[] = [];
+  for (const parte of domicilio.match(/\p{L}+|\d+/gu) ?? []) {
+    const esNumero = /^\d/.test(parte);
+    if (!esNumero && palabrasQueIdentifican(parte).length === 0) continue;
+    partes.push(parte);
+    if (esNumero && partes.length >= 2) break;
+  }
+  return partes.length < 2 ? [] : partes;
 }
 
 /** La altura con cualquiera de las palabras de la calle: con «Av. Bartolomé Mitre 742» cargado, «Mitre al 742». */
-const tieneDomicilio = (normal: string, domicilio: string): boolean =>
-  callesDe(domicilio).some(
-    ({ palabras, numeros }) =>
-      numeros.every((n) => tieneNumero(normal, n)) &&
-      (palabras.length === 0 || palabras.some((p) => tienePalabra(normal, p))),
+function tieneDomicilio(normal: string, domicilio: string): boolean {
+  const tieneParte = (p: string) => (/^\d/.test(p) ? tieneNumero(normal, p) : tienePalabra(normal, p));
+  const comienzo = comienzoDelDomicilio(domicilio);
+  return (
+    (comienzo.length > 0 && comienzo.every(tieneParte)) ||
+    callesDe(domicilio).some(
+      ({ palabras, numeros }) => numeros.every(tieneParte) && (palabras.length === 0 || palabras.some(tieneParte)),
+    )
   );
+}
 
 const escapado = (texto: string) => texto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

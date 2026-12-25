@@ -30,6 +30,13 @@ describe("legajos de pocos dígitos en un texto libre (Ley 25.326, art. 10)", ()
     ["Recapacitar al legajo 1045", "1045-2"],
     ["Recapacitar al legajo 1.045", "1045-2"],
     ["Recapacitar al legajo N.º 1045/2", "1045-2"],
+    ["Revisar el legajo del conductor 45", "45"],
+    ["Revisar el legajo del maquinista N° 45", "45"],
+    ["Revisar el legajo de personal 45", "45"],
+    ["Revisar el legajo de la conductora L-45", "45"],
+    ["Revisar el legajo del jefe de tren 45", "45"],
+    ["Revisar los legajos de los maquinistas 12 y 45", "45"],
+    ["Citar a los legajos 12 - 45", "45"],
   ])("REQ-SUC-014: «%s» nombra al legajo %s", (texto, legajo) => {
     expect(nombra(texto, { legajo })).toBe(true);
   });
@@ -43,6 +50,10 @@ describe("legajos de pocos dígitos en un texto libre (Ley 25.326, art. 10)", ()
     ["Recapacitar al legajo 88 y reponer 45 durmientes", "45"],
     ["Recapacitar al legajo 45", "1.045"],
     ["Reponer 1045 durmientes", "1045-2"],
+    ["Recapacitar al legajo 88 - 45 días de suspensión", "45"],
+    ["Recapacitar al legajo 88 – 45 días de suspensión", "45"],
+    ["Archivar en el legajo de la vía 45", "45"],
+    ["Archivar en el legajo del tren 45", "45"],
     ["Reponer 7 durmientes", "L-7"],
     ["Reponer 123 fijaciones", "L-123"],
   ])("REQ-SUC-014: «%s» no nombra al legajo %s", (texto, legajo) => {
@@ -56,9 +67,11 @@ describe("legajos de pocos dígitos en un texto libre (Ley 25.326, art. 10)", ()
     ["dígitos seguidos", "0"],
     ["espacios detrás de un legajo", "legajo 1                    "],
     ["miles encadenados", "1.045,"],
+    ["cargos detrás de un legajo", "legajo del jefe de tren "],
   ])("REQ-SUC-014: %s de cien mil caracteres se revisa en menos de un segundo", (_, parte) => {
     const texto = `legajo ${parte.repeat(Math.ceil(100_000 / parte.length))}x`;
-    const persona = { legajo: "L-45", documento: "30123456", contacto: "341 555-0101", domicilio: "Mitre 742" };
+    const domicilio = "Quilmes 1878, Mitre y 25 de Mayo 7.420, piso 3";
+    const persona = { legajo: "L-45", documento: "30123456", contacto: "341 555 0101 341 555 0202", domicilio };
     const desde = performance.now();
     expect(nombra(texto, persona)).toBe(false);
     expect(performance.now() - desde).toBeLessThan(1000);
@@ -79,7 +92,32 @@ describe("domicilio en un texto libre (Ley 25.326, art. 10)", () => {
     ["Vive en calle 12 N° 742", "Calle 12 Nro. 742, La Plata", true],
     ["Vive en calle 12 N° 742", "Calle 12 N° 742, La Plata 1900", true],
     ["Vive en el pasaje 742", "Pasaje 742, piso 3", true],
+    ["Vive en el pasaje 742", "Pasaje 742, casa 3", true],
     ["Vive en San Martín 742", "Piso 3 dpto. 4, San Martín 742", true],
+    // Los que ya reservaba la primera versión: todos los datos del domicilio, en cualquier orden.
+    ["Vive en la casa 742 del barrio 12", "Barrio 12, casa 742", true],
+    ["Vive en 12 N° 742", "12 N° 742, La Plata", true],
+    ["Vive en calle 12 al 742", "C. 12 N° 742", true],
+    ["Vive en el km 5 de la ruta 9", "Km 5, Ruta 9", true],
+    ["Vive en Mitre 742", "742 Mitre", true],
+    ["Vive en Mitre 742", "742 Mitre, Quilmes", true],
+    // La altura con su punto de miles.
+    ["Vive en San Martín 1.500", "Av. San Martín 1.500, piso 3", true],
+    ["Vive en San Martín 1500", "Av. San Martín 1.500, piso 3", true],
+    ["Vive en San Martín 1.500", "Av. San Martín 1500, piso 3", true],
+    // La altura no es el primer número.
+    ["Vive en Mitre 742", "Quilmes 1878, Mitre 742", true],
+    ["Vive en Mitre 742", "Barrio Norte 2, Mitre 742", true],
+    ["Vive en Mitre 742", "Edificio 3, Mitre 742", true],
+    ["Vive en Mitre 742", "Mitre y 25 de Mayo 742", true],
+    ["Vive en Mitre 5", "Edificio 3, Mitre 5", true],
+    ["Vive en la casa 45 del barrio Norte", "Barrio Norte 2, casa 45", true],
+    ["Vive en calle 12 N° 742", "Quilmes 1878, calle 12 N° 742", true],
+    ["Reponer 3 durmientes en la estación Mitre", "Mitre 742, piso 3", false],
+    ["Reponer 3 durmientes en la estación Mitre", "Mitre 742, 3° B", false],
+    ["Reponer 3 durmientes en la estación Mitre", "Piso 3, Mitre 742", false],
+    ["Reponer 12 durmientes en La Plata", "Calle 12 Nro. 742, La Plata", false],
+    ["Reponer 742 fijaciones", "Quilmes 1878, Mitre 742", false],
     ["Reponer 3 durmientes y 4 bulones", "Piso 3 dpto. 4, San Martín 742", false],
     ["Vive en San Martín 743", "Avda. San Martín 742, piso 3", false],
     ["Reponer 742 fijaciones en el pasaje a nivel", "Pje. Mitre 742", false],
@@ -101,6 +139,11 @@ describe("varios teléfonos o documentos en un mismo campo (Ley 25.326, art. 10)
     ["Llamar al 341 555-0101", "341 555-0101 341 555-0202"],
     ["Llamar al 3415550202", "341 555 0101 341 555 0202"],
     ["Llamar al 341 555-0202", "+54 341 555-0101 +54 341 555-0202"],
+    ["Llamar al 555 0101", "341 555 0101 341 555 0202"],
+    ["Llamar al 555 0202", "341 555 0101 341 555 0202"],
+    ["Llamar al 555 0101", "341 555 0101 011 4567 8901"],
+    ["Llamar al 555 0202", "555 0101 341 555 0202"],
+    ["Llamar al 555 0101", "341 555 0101 123"],
     ["Llamar al 4567-8901", "4567 8901"],
     ["Llamar al 4567-8901", "011 4567 8901"],
   ])("REQ-SUC-014: «%s» lleva un teléfono de «%s»", (texto, contacto) => {
@@ -122,6 +165,9 @@ describe("varios teléfonos o documentos en un mismo campo (Ley 25.326, art. 10)
   it.each([
     ["Se perdieron 123.456 litros", { documento: "30 123 456" }],
     ["Se repusieron 4567 fijaciones", { contacto: "011 4567 8901" }],
+    ["Ocurrió en el km 341,555", { contacto: "341 555 0101 341 555 0202" }],
+    ["Ocurrió en el km 114,567", { contacto: "011 4567 8901 011 4567 8902" }],
+    ["Ocurrió en el km 341,555", { contacto: "555 0101 341 555 0202" }],
     ["Se repusieron 341 durmientes y 555 bulones", { contacto: "341 555-0101, 341 555-0202" }],
   ])("REQ-SUC-014: «%s» no lleva un pedazo de un número escrito con espacios", (texto, dato) => {
     expect(nombra(texto, dato)).toBe(false);

@@ -150,6 +150,20 @@ const limitadoA = (empresa: string, usuario: Usuario): Usuario => ({
 const validar = (usuario: Usuario, envioId: string, decision = "aprobada", fundamento = FUNDAMENTO) =>
   pedir(usuario, "POST", `${ENVIOS}/${envioId}/validacion`, { decision, fundamento });
 
+/** Emite el parte del 8 a tiempo y registra su envío un día después del vencimiento, con hora declarada en plazo. */
+async function cargadoTarde(empresa: string, cambios: Record<string, unknown> = { archivo: acuse() }) {
+  const usuario = emisorDe(empresa);
+  aLas("2027-09-09T09:00:00-03:00");
+  const parte = await emitir(usuario, {
+    ...PARTE,
+    periodo: "2027-09-08",
+    corte: "2027-09-09T08:00:00-03:00",
+  });
+  aLas(HOY);
+  const envio = await ok(enviar(usuario, parte, { enviadoEn: "2027-09-09T09:30:00-03:00", ...cambios }), 201);
+  return { usuario, parte, envio };
+}
+
 const datosEmitidos = async (id: string) => {
   const { rows } = await sql<{ datos: string }>`select datos from informes.emitidos where id = ${id}`.execute(
     entorno.db,
@@ -673,20 +687,6 @@ describe("relojes y alertas", () => {
     expect(await alertas(conEnvio, "registro_semestral")).toEqual([]);
   });
 
-  /** Emite el parte del 8 a tiempo y registra su envío un día después del vencimiento, con hora declarada en plazo. */
-  async function cargadoTarde(empresa: string, cambios: Record<string, unknown> = { archivo: acuse() }) {
-    const usuario = emisorDe(empresa);
-    aLas("2027-09-09T09:00:00-03:00");
-    const parte = await emitir(usuario, {
-      ...PARTE,
-      periodo: "2027-09-08",
-      corte: "2027-09-09T08:00:00-03:00",
-    });
-    aLas(HOY);
-    const envio = await ok(enviar(usuario, parte, { enviadoEn: "2027-09-09T09:30:00-03:00", ...cambios }), 201);
-    return { usuario, parte, envio };
-  }
-
   it("REQ-SUC-018: un envío cargado después del plazo con hora en plazo lo valida otra persona; aprobado cumple a la hora declarada", async () => {
     const empresa = "emp-doc-validar";
     const { usuario, parte, envio } = await cargadoTarde(empresa);
@@ -764,6 +764,23 @@ describe("relojes y alertas", () => {
     await rechaza(validar(jefe, envio.id, "aprobada", conLegajo), 422, "datos-reservados");
     const dos = await Promise.all([validar(jefe, envio.id), validar(jefe, envio.id, "rechazada")]);
     expect(dos.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+  });
+});
+
+describe("fundamento sobre sucesos de otras empresas", () => {
+  it("REQ-SUC-018: el fundamento no nombra a una persona de un suceso que cargó un subcontratista", async () => {
+    const empresa = "emp-doc-fundamento-ajeno";
+    const subcontratista = subcontratistaDe("emp-doc-fundamento-sub", ["c3"]);
+    const { id } = await alta(subcontratista, incidente("2027-09-08", { conductor: { legajo: "L-7788" } }));
+    const { parte, envio } = await cargadoTarde(empresa);
+    const { rows } = await sql<{ empresa_id: string }>`select empresa_id from sucesos.sucesos where id = ${id}`.execute(
+      entorno.db,
+    );
+    expect(rows[0]?.empresa_id).not.toBe(parte.empresa);
+    const conLegajo = "El conductor L-7788 confirmó la hora declarada del envío";
+    await rechaza(validar(jefeDe(empresa), envio.id, "aprobada", conLegajo), 422, "datos-reservados");
+    // El mismo texto sin el legajo vale.
+    await ok(validar(jefeDe(empresa), envio.id, "aprobada", conLegajo.replace("L-7788 ", "")), 201);
   });
 });
 
@@ -871,6 +888,11 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
         JSON.parse(archivos.find((a) => a.archivo === `${tabla}.json`)?.contenido ?? "[]");
       return { cuerpo: r.body, filas };
     };
+    // De otra empresa, para que haya una validación que la exportación limitada tenga que dejar afuera.
+    const conValidacion = "emp-doc-alcance-validado";
+    const tardio = await cargadoTarde(conValidacion);
+    await ok(validar(jefeDe(conValidacion), tardio.envio.id), 201);
+
     const { cuerpo, filas } = await exportar(usuario);
     const propias = (tabla: string) => filas(tabla).filter((f) => f.empresa_id === empresa);
     expect(propias("documentos_a_la_cnrt").map((f) => [f.id, f.huella])).toEqual([[documento.id, documento.huella]]);
@@ -879,9 +901,13 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
     expect(cuerpo).not.toMatch(/Ana Gómez|Message-ID/);
 
     // Los ids de los sucesos y los números de los textos reservados son también de otras empresas.
-    const limitada = await exportar(limitadoA(empresa, usuario));
-    for (const tabla of ["documentos_a_la_cnrt", "envios_a_la_cnrt", "validaciones_de_envio_a_la_cnrt"]) {
-      expect(limitada.filas(tabla)).toEqual([]);
+    const TABLAS = ["documentos_a_la_cnrt", "envios_a_la_cnrt", "validaciones_de_envio_a_la_cnrt"];
+    for (const tabla of TABLAS) {
+      expect(filas(tabla).filter((f) => f.empresa_id === conValidacion)).toHaveLength(1);
+    }
+    for (const limitado of [limitadoA(empresa, usuario), limitadoA(conValidacion, tardio.usuario)]) {
+      const limitada = await exportar(limitado);
+      for (const tabla of TABLAS) expect(limitada.filas(tabla)).toEqual([]);
     }
   });
 });
