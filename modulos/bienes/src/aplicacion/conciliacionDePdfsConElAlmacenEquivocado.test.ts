@@ -8,7 +8,13 @@ import { relojFijo } from "@crm/nucleo";
 import type { KyselyPlugin } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAXIMO_DE_PERDIDAS_POR_LINEA } from "../dominio/fallaSistemica.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  congelarPorHttp,
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 import { marcarBorrado } from "../s3Directo.test-utils.ts";
 import { ConfiguracionInvalida, crearTareaDeConciliarPdfsDelActa } from "../worker.ts";
 import {
@@ -111,7 +117,7 @@ async function inventarioDe(linea: Linea): Promise<string> {
   });
   const informe = { linea, motivo: "Cierre del informe inicial (contrato 6.1)" };
   await crear("/bienes/informes-conjuntos", informe, USUARIOS.reservado);
-  const inventario = await crear("/bienes/inventarios-iniciales", {
+  const inventario = await congelarPorHttp(entorno, {
     linea,
     fechaDelActa: "2027-03-10",
     referenciaDelActa: `Acta de TdP ${linea} N.º 1`,
@@ -123,7 +129,7 @@ async function inventarioDe(linea: Linea): Promise<string> {
 const pdf = (texto: string) => new Uint8Array(Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`));
 
 const CONSTANCIAS = [
-  { parte: "concesionario", representante: "Juan Gómez, DNI 20111222", cargo: "Apoderado", fecha: "2027-03-10" },
+  { parte: "concesionario", representante: "Juan Gómez", cargo: "Apoderado", fecha: "2027-03-10" },
   { parte: "concedente", representante: "Laura Díaz", cargo: "Ministerio de Transporte", fecha: "2027-03-11" },
   { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-11" },
 ];

@@ -79,6 +79,10 @@ Permiso de alcance, acordado con la sesión de revisión: además de `modulos/bi
   - «una pendiente que está en el bucket nuevo se guarda…»: exigía que la corrida terminara sin error. Ahora exige el error por la guardada que falta, y la foto `guardada` igual que antes.
   - `apps/worker/src/conciliarPdfsDelActa.test.ts` no cambió.
 
+### Puesta al día con la rama de integración (2026-12-25)
+
+La PR #512 sacó la ruta que congelaba el inventario con una sola persona, y el test nuevo de esta tarea la usaba: con lo integrado adentro fallaban 14 de los 15 tests de `conciliacionDePdfsConElAlmacenEquivocado.test.ts`, aunque no había conflictos y el CI, anterior, estaba en verde. Ahora el inventario lo pide una persona y lo confirma otra, con `congelarPorHttp`. El nombre del representante ya no lleva un documento, porque la PR #522 lo rechaza. No cambió ningún assert ni el código.
+
 ### Límites conocidos
 
 - **Una pendiente ausente con su control cercano perdido queda trabada**, y el trabajo sigue `failed` cada hora mientras no haya otra guardada, o asentado, sano más cercano. Lo mismo una que está pero no se puede asentar, como un PDF huérfano. Ya no frena a las demás. En las fotos, el cierre manual tampoco la cierra, porque comprueba el mismo control. La salida va en otra tarea, que la sesión principal carga en el plan y que es condición de la primera toma de posesión (contrato 5.4.2 y 6.3.5).
