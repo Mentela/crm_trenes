@@ -50,7 +50,7 @@ Los tests de la aplicación armada congelan el inventario inicial de bienes con 
 
 En `src/actaDeLaRedEnBienes.test.ts`:
 
-- **Congelar anda** (cinco tests). Antes: un pedido que responde 201. Ahora: pedir responde 201, con el pedido abierto y sin inventario, y confirmar con otra persona responde 200. En los dos tests de las dos a la vez, el 201 de bienes pasa a ser el 200 de la confirmación, que es lo que responde esa ruta.
+- **Congelar anda** (cinco tests). Antes: un pedido que responde 201. Ahora: pedir responde 201, con el pedido abierto y sin inventario, y confirmar con otra persona responde 200. En los dos tests de las dos a la vez, al pedir se exige solo el 201, y el 201 de bienes pasa a ser el 200 de la confirmación, que es lo que responde esa ruta.
 - **Qué quedó congelado** (`bienesCon`). Antes: el acta, un registro de auditoría y un evento. Ahora: lo mismo, más quién pidió y quién confirmó.
 - **Un rechazo no deja rastro** (`rastros`). Antes: la misma cantidad de registros de auditoría, de eventos y de inventarios. Ahora: también la misma cantidad de pedidos y de pedidos abiertos.
 - **Primero la red.** Antes: congelar con otra fecha y con otra referencia da 409. Ahora: lo dan al pedir, y además al confirmar un pedido anterior con otra fecha.
@@ -64,7 +64,7 @@ En `src/actaDeTdPDeLaRed.test.ts` y en la preparación de `src/limiteDeSubidasDe
 - Se rompió a propósito el código de bienes de cuatro formas, sin guardarlo, y los tests dieron rojo en las cuatro: sin exigir otra persona, sin comparar con la red al confirmar, sin comparar al pedir, y auditando antes de esperar a la red (PostgreSQL corta una de las dos).
 - Local: lint, tipos, límites, trazabilidad y los tres archivos de test que cambiaron, en verde. **La corrida completa de `pnpm verificar` queda para el CI.**
 - **Sin probar acá:** pedir, no confirmar, justo mientras la red confirma. Los tests de las dos a la vez usan la confirmación, que es la que congela.
-- **Revisión:** la hizo la misma sesión con los criterios del revisor de código, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio. Sin problemas pendientes.
+- **Revisión:** la primera la hizo la misma sesión. Después la miraron revisores en contexto limpio, con una imprecisión en esta nota, que se corrigió.
 - REQ-BIE-006 ya estaba en `hecho`: no se tocó.
 
 ## Para la revisión final
