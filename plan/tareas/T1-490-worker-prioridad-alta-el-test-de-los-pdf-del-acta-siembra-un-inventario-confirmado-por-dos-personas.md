@@ -34,8 +34,8 @@ requiere_humano: true
 - **No cambió ningún assert** ni lo que prueba cada test. De código, solo cambió `apps/worker/src/conciliarPdfsDelActa.test.ts`.
 - **Con las migraciones de hoy** (hasta la 0019 de bienes): los dos tests del archivo pasan.
 - **Con el pedido obligatorio:** se sumó a mano, después de migrar la base efímera del test, `check (pedido_id is not null) not valid` en `bienes.inventarios_iniciales`. Con la siembra anterior fallan los dos tests por ese `check`; con la nueva pasan los dos. El `check` no quedó en el repo.
-- **Verificación local:** lint, tipos, límites y trazabilidad en verde, y ese archivo, que es el único de `apps/worker` que siembra el inventario o prueba los PDF del acta. **La corrida completa de `pnpm verificar` queda para el CI.**
-- **Revisión:** la hizo la misma sesión que escribió el cambio, contra este archivo y la migración 0019. No había forma de lanzar revisores en contexto limpio.
+- **Verificación local:** lint, tipos, límites y trazabilidad en verde, y ese archivo, que es el único de `apps/worker` que siembra el inventario. **La corrida completa de `pnpm verificar` queda para el CI.**
+- **Revisión:** dos revisores en contexto limpio, de código y de seguridad, sobre el commit 2af088b: un hallazgo bajo, de texto, ya corregido en esta nota.
 - REQ-BIE-006 ya estaba en `hecho`: no se tocó.
 
 ## Para la revisión final
