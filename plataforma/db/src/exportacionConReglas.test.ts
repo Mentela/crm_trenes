@@ -1,8 +1,10 @@
 // T1-479: reservar una parte de una columna con una regla del llamador (Ley 25.326, arts. 4 y 10; técnico 9.2.6;
 // REQ-PLA-011). La tabla `eventos` imita a `eventos.outbox`: datos comunes y reservados en el mismo objeto.
+import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   condicionDeAlcance,
@@ -49,6 +51,11 @@ beforeAll(async () => {
     create table reglas.testigos (id int primary key, dni text);
     comment on table reglas.testigos is 'reservado: Ley 25.326';
     insert into reglas.testigos values (1, '20111222');
+    create schema claves;
+    create table claves.personas (dni text primary key, legajo text not null unique, nota text);
+    insert into claves.personas values ('20111222', 'LEG-77123', 'a');
+    create table claves.turnos (dia date, dni text, nota text, primary key (dia, dni));
+    insert into claves.turnos values ('2026-12-25', '20111222', 'b');
   `.execute(db);
 });
 
@@ -464,5 +471,95 @@ describe("exportación con una regla sobre una tabla que el rol no puede leer", 
     } finally {
       await sql`drop owned by ${sql.id(rol)}; drop role ${sql.id(rol)}`.execute(db);
     }
+  });
+});
+
+// T1-488: en un proceso aparte, porque lo que se controla es lo que hace Node con un rechazo sin atender: escribir el
+// error, que cita el valor, y terminar con código 1. Dentro de Vitest lo atiende Vitest.
+describe("exportación con una regla que devuelve una promesa", () => {
+  const PROGRAMA = `
+    const [modulo, conexion, destino, fuente] = process.argv.slice(1);
+    const { crearDb, crearPool, exportarEsquemaCompleto } = await import(modulo);
+    const pool = crearPool({ url: conexion });
+    const regla = new Function("return " + fuente)();
+    const resultado = await exportarEsquemaCompleto(crearDb(pool), {
+      esquema: "reglas", destino, reglas: { "eventos.datos": regla },
+    }).then(() => "exportó", (error) => error.name + ": " + error.message);
+    await new Promise((seguir) => setTimeout(seguir, 100));
+    await pool.end();
+    console.log(resultado);
+  `;
+
+  for (const [caso, regla] of [
+    ["una promesa que se rechaza", "async (fila) => { throw new Error(fila.datos); }"],
+    [
+      "una promesa que se rechaza después de que la exportación falló",
+      "(fila) => new Promise((_, rechazar) => setTimeout(() => rechazar(new Error(fila.datos)), 50))",
+    ],
+    [
+      "un objeto con then que no es una promesa y se rechaza",
+      `(fila) => {
+        const interna = Promise.reject(new Error(fila.datos));
+        return { then: (cumplir, rechazar) => interna.then(cumplir, rechazar) };
+      }`,
+    ],
+    ["un objeto cuyo then lanza", "(fila) => ({ then() { throw new Error(fila.datos); } })"],
+    ["un objeto cuyo then es asincrónico y falla", "(fila) => ({ async then() { throw new Error(fila.datos); } })"],
+    ["un objeto que lanza al leerle el then", "(fila) => ({ get then() { throw new Error(fila.datos); } })"],
+  ] as const) {
+    it(`REQ-PLA-011: si la regla devuelve ${caso}, la exportación falla y el valor no llega a la consola ni termina el proceso`, async () => {
+      const carpeta = carpetaNueva();
+      const modulo = new URL("./index.ts", import.meta.url).href;
+      const hijo = spawn(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "-e", PROGRAMA, modulo, base.url, carpeta, regla],
+        { cwd: import.meta.dirname, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const [salida, errores, codigo] = await Promise.all([
+        text(hijo.stdout),
+        text(hijo.stderr),
+        new Promise<number | null>((resolver, rechazar) => hijo.once("error", rechazar).once("close", resolver)),
+      ]);
+      expect(salida + errores).not.toContain(LEGAJO);
+      expect({ salida, errores, codigo }).toEqual({
+        salida:
+          'ErrorDeExportacion: La regla de la columna "eventos.datos" no devolvió un texto ni null en la fila 1 de la exportación\n',
+        errores: "",
+        codigo: 0,
+      });
+      expect(await readdir(carpeta)).toEqual([]);
+    });
+  }
+});
+
+describe("exportación con una regla sobre la clave primaria", () => {
+  for (const [caso, columna] of [
+    ["la clave primaria", "personas.dni"],
+    ["la primera columna de una clave compuesta", "turnos.dia"],
+    ["la segunda columna de una clave compuesta", "turnos.dni"],
+  ] as const) {
+    it(`REQ-PLA-011: una regla para ${caso} falla antes de escribir nada, con o sin los datos reservados`, async () => {
+      for (const incluirReservados of [false, true]) {
+        const carpeta = carpetaNueva();
+        const intento = exportarEsquemaCompleto(db, {
+          esquema: "claves",
+          destino: carpeta,
+          incluirReservados,
+          reglas: { "personas.nota": () => null, [columna]: () => "[reservado]" },
+        });
+        await expect(intento).rejects.toBeInstanceOf(ErrorDeExportacion);
+        await expect(intento).rejects.toThrow(`La columna con regla "${columna}" es parte de la clave primaria`);
+        await expect(readdir(carpeta)).rejects.toThrow(/ENOENT/);
+      }
+    });
+  }
+
+  it("REQ-PLA-011: las demás columnas de esas tablas admiten una regla, también una única", async () => {
+    const manifiesto = await exportarEsquemaCompleto(db, {
+      esquema: "claves",
+      destino: carpetaNueva(),
+      reglas: { "personas.legajo": () => null, "turnos.nota": () => null },
+    });
+    expect(manifiesto.columnasTratadas).toEqual(["personas.legajo", "turnos.nota"]);
   });
 });
