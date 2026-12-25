@@ -4,7 +4,7 @@
 // Antes de cada paso mira qué hay. No hay lectura de una línea sin ramales ni de los límites: esos dos se vuelven a
 // pedir si la carga se cortó ahí, y la ruta contesta 409 si ya están. No se registra el Acta de TdP de la red, que cierra
 // la carga inicial (contrato 5.4.2): una persona la registra y otra la confirma por la API.
-import { type CargaDeModulo, diaDeHace, fechaCivil, LINEAS } from "./contexto.ts";
+import { type CargaDeModulo, diaDeHace, fechaCivil, LINEAS, listar } from "./contexto.ts";
 import { PREFIJO, texto } from "./ficticios.ts";
 import {
   type EstacionDePrueba,
@@ -142,19 +142,7 @@ const LISTADOS: Record<Listado, { ruta: string; contenido(linea: Linea): string 
 
 type Importacion = { linea: string; archivo: string; listado: Listado; filas: Record<string, number> };
 
-async function importaciones(cliente: Cliente): Promise<Importacion[]> {
-  const todas: Importacion[] = [];
-  let cursor: string | null = null;
-  do {
-    const pagina: { importaciones: Importacion[]; siguiente: string | null } = await cliente.leer(
-      QUIEN,
-      `/red/importaciones?limite=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-    );
-    todas.push(...pagina.importaciones);
-    cursor = pagina.siguiente;
-  } while (cursor);
-  return todas;
-}
+const importaciones = (cliente: Cliente) => listar<Importacion>(cliente, "/red/importaciones", "importaciones");
 
 /** Lo que no se puede leer antes de cargarlo: si la carga se cortó ahí, ya está y la ruta contesta 409. */
 async function hacerUnaVez(cliente: Cliente, ruta: string, cuerpo: object): Promise<void> {
@@ -328,10 +316,7 @@ async function contarRed(cliente: Cliente): Promise<Record<string, number>> {
   const cargadas = await importaciones(cliente);
   const filas = (listado: Listado) =>
     cargadas.reduce((total, i) => total + (i.listado === listado ? (i.filas.cargadas ?? 0) : 0), 0);
-  const { tramos } = await cliente.leer<{ tramos: unknown[] }>(
-    QUIEN,
-    `/red/tramos?fecha=${fechaCivil(new Date())}&limite=500`,
-  );
+  const tramos = await listar(cliente, `/red/tramos?fecha=${fechaCivil(new Date())}`, "tramos");
   return {
     líneas: lineas.length,
     ramales: lineas.reduce((total, l) => total + l.ramales.length, 0),
