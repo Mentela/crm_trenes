@@ -63,7 +63,7 @@ La carga congela el inventario inicial de Belgrano con la ruta de un solo paso. 
 - **En rojo antes del código:** 26 tests, entre ellos la repetición tras el corte entre el pedido y la confirmación, el pedido de una persona ajena, el rechazado y la paginación de la red. La paginación de bienes ya estaba bien: su caso pasó desde el principio.
 - **Mutaciones:** se sacó de a una cada condición con que la carga reconoce su pedido, su inventario y su acta: 11, y las 11 dieron rojo.
 - **Local:** lint, tipos, límites y trazabilidad de todo el repo, y los tests de `apps/datos-de-prueba` completos (888), en verde. La corrida completa del repo queda para el CI.
-- **Revisión:** la hizo la misma sesión que implementó, con los criterios de `revisor-codigo` y `revisor-seguridad`, porque no tenía cómo lanzar subagentes. **No es una revisión en contexto limpio.**
+- **Revisión:** la primera la hizo la misma sesión. Después la miraron revisores en contexto limpio, sin hallazgos.
 - **Sin cumplir o sin probar:**
   - si una persona usa los mismos dos usuarios de la carga y copia la fecha y la referencia del acta inventada, la carga no la distingue y sigue ese inventario como propio;
   - si alguien responde o cambia algo justo entre que la carga mira y confirma, la ruta contesta un error y la carga se corta. No congela nada mal; se repite y termina. No tiene test.
