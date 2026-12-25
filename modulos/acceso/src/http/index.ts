@@ -6,7 +6,7 @@
 import { usuarioDe } from "@crm/identidad";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
-import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import {
   aprobarSolicitud,
   aprobarVersion,
@@ -40,6 +40,7 @@ import {
   registrarSolicitud,
   responderVersion,
 } from "../aplicacion/index.ts";
+import { camposNoAdmitidos, textoNoAdmitido } from "../dominio/textosAdmitidos.ts";
 import {
   type Aprobacion,
   type DatosDeNuevaVersion,
@@ -55,6 +56,7 @@ import {
   convenio,
   erroresDeEscritura,
   erroresDeLectura,
+  erroresSinEntrada,
   filtroDeConvenios,
   filtroDeOperadores,
   filtroDeSolicitudes,
@@ -88,8 +90,24 @@ const TAGS = ["Acceso abierto"];
 
 type PorId = { Params: { id: string } };
 
+/**
+ * Todo texto de la entrada (la dirección, la consulta y el cuerpo) tiene que poder guardarse; si no, 422 con cada campo.
+ * Va antes de validar la forma, para que también responda 422 un campo con patrón o lista cerrada, y después de la
+ * identidad (`onRequest`): sin permiso sigue siendo 401 o 403. Vale para todas las rutas del plugin, también las nuevas.
+ */
+async function exigirTextosAdmitidos({ params, query, body, routeOptions: { schema } }: FastifyRequest) {
+  const errores = [
+    ...camposNoAdmitidos(params, schema?.params),
+    ...camposNoAdmitidos(query, schema?.querystring),
+    ...camposNoAdmitidos(body, schema?.body),
+  ];
+  if (errores.length > 0) throw textoNoAdmitido(errores);
+}
+
 export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso): FastifyPluginAsync {
   return async function acceso(app) {
+    app.addHook("preValidation", exigirTextosAdmitidos);
+
     const permiso = (accion: "leer" | "escribir", recurso: string) => ({ accion, recurso });
     const leerOperadores = permiso("leer", "acceso.operador");
     const escribirOperadores = permiso("escribir", "acceso.operador");
@@ -338,7 +356,7 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
             "ante la AR; desde la TdP sin presentación, con la exposición de 1.000 UP por día (anexo IV 5.5). Solo " +
             "el concesionario.",
           tags: TAGS,
-          response: { 200: pendientesDeTransicion, ...erroresDeLectura },
+          response: { 200: pendientesDeTransicion, ...erroresSinEntrada },
         },
       },
       (request) => pendientesDeLaTransicion(dependencias, usuarioDe(request)),
