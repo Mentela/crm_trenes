@@ -24,7 +24,8 @@
 // `reservado` en su migración para toda la columna (la exportación de @crm/db no distingue filas), así que sin el rol de
 // datos reservados la tabla sale sin él. Por eso cada exportación escribe además `contenidos_de_documentos.json`, en
 // la misma foto, con el contenido de las versiones que el filtro de `versiones_de_documento` deja pasar (las de los
-// documentos no reservados; con el rol, todas).
+// documentos no reservados; en el expediente con `incluirReservados`, todas). Lleva las claves y los valores como
+// «[reservado]»; completos, solo en el expediente con `incluirReservados` o, en la general, con el rol (T1-455).
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -43,7 +44,7 @@ import {
 import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
-import { COLUMNAS_RESERVADAS, reservarTextosLibres } from "../dominio/exportacion.ts";
+import { COLUMNAS_RESERVADAS, reservarContenidoDeDocumento, reservarTextosLibres } from "../dominio/exportacion.ts";
 import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
 import { actorDe, type Trx } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
@@ -196,12 +197,15 @@ export type ContenidosExportados = { archivo: string; versiones: number; huella:
 
 /**
  * Escribe `contenidos_de_documentos.json` con el contenido de las versiones que deja pasar `filtro` (el de
- * `versiones_de_documento` de `filtrosDeSucesos`: alcance, suceso y documentos reservados), en orden estable.
+ * `versiones_de_documento` de `filtrosDeSucesos`: alcance, suceso y documentos reservados), en orden estable. Con
+ * `reservado`, de cada contenido salen solo las claves (`reservarContenidoDeDocumento`): la huella del archivo es la de lo
+ * que sale.
  */
 async function escribirContenidos(
   trx: Trx,
   destino: string,
   filtro: FiltroDeTabla | undefined,
+  { reservado }: { reservado: boolean },
 ): Promise<ContenidosExportados> {
   if (!filtro) throw new Error("versiones_de_documento no tiene filtro de exportación");
   const { rows } = await sql<{ id: string; documento_id: string; numero: number; contenido: unknown }>`
@@ -213,7 +217,7 @@ async function escribirContenidos(
     versionId: v.id,
     documentoId: v.documento_id,
     numero: Number(v.numero),
-    contenido: v.contenido,
+    contenido: reservado ? reservarContenidoDeDocumento(v.contenido) : v.contenido,
   }));
   const contenido = `${JSON.stringify(versiones, null, 2)}\n`;
   await writeFile(path.join(destino, ARCHIVO_DE_CONTENIDOS), contenido, "utf8");
@@ -412,8 +416,9 @@ export type ExportacionDelModulo = {
 /**
  * Exporta todo el módulo que el usuario puede ver a la carpeta `destino`: un archivo por tabla y `manifiesto.json`
  * con las huellas de todos los archivos, más `contenidos_de_documentos.json` con el de los documentos no reservados.
- * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres, solo
- * con el rol de datos reservados. Queda auditada con el alcance, el formato y cada huella.
+ * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres y los
+ * valores del contenido de los documentos, solo con el rol de datos reservados. Queda auditada con el alcance, el
+ * formato y cada huella.
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
@@ -427,7 +432,9 @@ export async function exportarSucesos(
   const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
     let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
     if (textosLibres === "reservados") manifiesto = await reservarTextosLibresDelPaquete(manifiesto, opciones.destino);
-    const contenidos = await escribirContenidos(trx, opciones.destino, filtros.versiones_de_documento);
+    const contenidos = await escribirContenidos(trx, opciones.destino, filtros.versiones_de_documento, {
+      reservado: textosLibres === "reservados",
+    });
     return { manifiesto: await escribirManifiesto(opciones.destino, manifiesto, contenidos, []), contenidos };
   });
   await enTransaccion(deps.db, (trx) =>
@@ -496,7 +503,7 @@ function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string
 /**
  * Exporta el expediente del suceso para una autoridad a la carpeta `destino`: las tablas del esquema filtradas al
  * suceso, el contenido de sus documentos y el archivo de cada evidencia, con `manifiesto.json` y la huella de cada
- * archivo. Los textos libres y las huellas de los textos reservados salen como «[reservado]» salvo con
+ * archivo. Los textos libres, los valores del contenido y las huellas de lo reservado salen como «[reservado]» salvo con
  * `incluirReservados`, que entrega el expediente completo (técnico 8.4.2: «sin omisiones»; T1-359). Carga el suceso y
  * exige el alcance del usuario antes de armarla (404 si no lo ve) y que sea el concesionario de la empresa del suceso (403);
  * los datos reservados, solo con su rol (403), y el fundamento de la validación de un envío, además, solo si quien
@@ -535,7 +542,9 @@ export async function exportarExpedienteParaAutoridad(
     const { manifiesto: exportado, fundamentosReservados } = incluirReservados
       ? await reservarFundamentos(trx, usuario, suceso, completo, pedido.destino)
       : { manifiesto: await reservarTextosLibresDelPaquete(completo, pedido.destino), fundamentosReservados: [] };
-    const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento);
+    const contenidos = await escribirContenidos(trx, pedido.destino, filtros.versiones_de_documento, {
+      reservado: !incluirReservados,
+    });
     return { exportado, contenidos, filasDeEvidencias, fundamentosReservados };
   });
   const registro = {

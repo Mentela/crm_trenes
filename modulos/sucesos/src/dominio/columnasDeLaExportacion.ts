@@ -76,9 +76,10 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   envios_a_la_cnrt: ["tipo", "periodo"],
   evidencias_del_suceso: ["clave", "version_archivo", "huella", "tipo", "origen_de_captura"],
   expedientes_del_suceso: ["paso_a_nivel", "empresa_operadora"],
-  // De un documento no reservado: su contenido sale en `contenidos_de_documentos.json`, y la huella es la de él.
-  firmas_de_documento: ["firmante", "huella", "cargo_ocupado"],
-  versiones_de_documento: ["huella", "archivo_clave", "archivo_version"],
+  // De un documento no reservado. Su huella y la de sus firmas se reservan con el contenido (T1-455): en
+  // `contenidos_de_documentos.json` los valores salen como «[reservado]» sin los datos reservados.
+  firmas_de_documento: ["firmante", "cargo_ocupado"],
+  versiones_de_documento: ["archivo_clave", "archivo_version"],
   medidas_del_suceso: ["origen", "estado"],
   normalizaciones_del_suceso: ["boletin_de_precaucion"],
   ordenes_de_paso_del_suceso: ["orden"],
