@@ -9,6 +9,7 @@
 import { isUtf8 } from "node:buffer";
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { inicioDeLaConsulta } from "./direccion.ts";
 
 const cuerpoNoUtf8 = () =>
   new ErrorDeDominio({
@@ -58,10 +59,11 @@ export function instalarLectorDeJson(app: FastifyInstance): void {
 
 /**
  * Una consulta con un `%` que no se puede leer como UTF-8 (`%F3`) no se decodifica: Fastify la deja tal cual, y el texto
- * `%F3` se usaría como si alguien lo hubiera escrito. En el camino, Fastify ya responde 400.
+ * `%F3` se usaría como si alguien lo hubiera escrito. En el camino, Fastify ya responde 400. La consulta empieza donde la
+ * corta el enrutador: en el primer «?» o «#».
  */
 export function exigirConsultaEnUtf8({ url }: FastifyRequest): void {
-  const inicio = url.indexOf("?");
+  const inicio = inicioDeLaConsulta(url);
   if (inicio === -1) return;
   try {
     decodeURIComponent(url.slice(inicio + 1));

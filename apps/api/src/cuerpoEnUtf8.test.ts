@@ -307,6 +307,38 @@ describe("una consulta que no es UTF-8 válido", () => {
     expect(log).not.toContain(SECRETO);
   });
 
+  it("REQ-PLA-003: también si la dirección la separa con «#», como la corta el enrutador", async () => {
+    // Por la red: `app.inject` no manda el «#».
+    const { port } = app.server.address() as { port: number };
+    const consultarPorLaRed = (path: string) =>
+      new Promise<{ estado: number | undefined; cuerpo: string }>((listo, fallar) => {
+        pedirPorHttp({ port, host: "127.0.0.1", path, headers: autorizacion }, (respuesta) => {
+          let cuerpo = "";
+          respuesta.on("data", (parte) => {
+            cuerpo += String(parte);
+          });
+          respuesta.on("end", () => listo({ estado: respuesta.statusCode, cuerpo }));
+        })
+          .on("error", fallar)
+          .end();
+      });
+    for (const consulta of [`#texto=${SECRETO}%F3`, `#texto=${SECRETO}%F3?a=b`, `?a=b#texto=${SECRETO}%F3`]) {
+      const { estado, cuerpo } = await consultarPorLaRed(`/busqueda${consulta}`);
+      expect(estado, consulta).toBe(400);
+      expect(cuerpo).toContain("consulta-no-utf-8");
+      expect(cuerpo).not.toContain(SECRETO);
+    }
+    expect(consultas).toEqual([]);
+    expect((await consultarPorLaRed("/busqueda#texto=Raz%C3%B3n")).estado).toBe(200);
+    expect(consultas).toEqual([{ texto: "Razón" }]);
+    // Tampoco la repite la respuesta de una ruta que no existe, ni queda en el log.
+    const { estado, cuerpo } = await consultarPorLaRed(`/no-existe#texto=${SECRETO}`);
+    expect(estado).toBe(404);
+    expect(JSON.parse(cuerpo)).toMatchObject({ instance: "/no-existe" });
+    expect(log).toContain("/no-existe");
+    expect(log).not.toContain(SECRETO);
+  });
+
   it("REQ-PLA-003: una consulta bien escrita se lee como antes, también con U+FFFD", async () => {
     for (const consulta of ["texto=Raz%C3%B3n+%EF%BF%BD%25", "", "texto="]) {
       expect((await app.inject({ url: `/busqueda?${consulta}`, headers: autorizacion })).statusCode).toBe(200);

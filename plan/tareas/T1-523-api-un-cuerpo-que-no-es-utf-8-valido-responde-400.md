@@ -66,6 +66,8 @@ Se probó por la red, antes del cambio:
 - **`%F3` en el camino:** el enrutador responde 400 antes de elegir la ruta. No llega a la base ni a la auditoría. Esa respuesta no es `application/problem+json` y repite la dirección; ya era así y no se tocó.
 - **`%F3` en la consulta:** no se decodificaba y se usaba el texto `%F3` tal cual. Llegaba a la base en un caso: `GET /sucesos/plan-de-respuesta/capacitaciones/exportacion` guarda el filtro `empresa` en la auditoría. En las demás, el filtro no encontraba nada.
 - **Ahora** toda ruta que declara una consulta responde 400 `consulta-no-utf-8`. Alcanza también a un `%` suelto (`?empresa=100%`), que antes se tomaba como texto: en el camino ya era 400. Se comprueba en el mismo lugar que el 422 de la T1-520, justo antes. Ninguna ruta que escribe declara una consulta; un test lo exige.
+- **La dirección con `#`** (lo encontró la revisión de seguridad): el enrutador corta la consulta en el primer `?` o `#`, y el control buscaba solo `?`. Con `#texto=%F3`, un pedido armado a mano lo salteaba. Ahora la corta en el mismo lugar.
+- **Ya pasaba antes:** con `#`, la respuesta de error y el log de la API repetían la consulta entera, porque la cortaban solo en `?`. Ahora los cinco lugares de `apps/api` usan una sola función (`src/direccion.ts`), también el modo degradado, que para los demás pedidos hace lo mismo. **Queda uno fuera de este módulo:** `plataforma/identidad/src/plugin.ts` guarda en la auditoría la dirección de una ruta reservada con lo que siga al `#`. Hace falta un usuario con permiso que arme el pedido a mano. Se propone como otra tarea.
 
 ### Los controles de Fastify
 
@@ -93,13 +95,13 @@ La diferencia está dentro de la variación entre pedidos. Mirar los bytes tarda
 - **En rojo antes del código:** fallaron 33 de los 52 tests de los dos archivos, en su primera versión. En el recorrido de las 198 rutas que leen un cuerpo fallaron los 792 pedidos (cuatro por ruta). El alta de una persona del plan de respuesta respondió 201 y guardó «Raz�n»; quitando el control, la edición también, con 200.
 - **El recorrido** está en `apps/api/src/textosNoAdmitidos.test.ts` y tarda unos 2 segundos. Compara todas las filas de todas las tablas antes y después. Lo único que se escribe es el uso de las rutas reservadas, que la identidad audita antes de leer el cuerpo, como con un 422 (T1-520). No cambió ningún assert que ya estaba.
 - Por separado, en verde: `pnpm lint`, `pnpm typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest con `--maxWorkers=2` sobre `apps/api` (25 archivos, 302 tests). La corrida completa del repo, con cobertura, queda para el CI. No se tocaron pantallas: sin Playwright.
-- **Revisión:** la hizo quien escribió el código, con los criterios de código y de seguridad. En esta sesión no había subagentes, así que falta una lectura en contexto limpio.
+- **Revisión:** código y seguridad, por separado y en contexto limpio. Un hallazgo bajo, el del `#`, resuelto en esta misma PR.
 
 ## Para la revisión final
 
 - **Tema:** 6. Auditoría encadenada y anclas
 - **Prioridad:** alta
-- **Qué cambió:** la API rechaza, en todos los módulos, un pedido cuyo cuerpo no está en UTF-8 (400) o declara otra codificación (415), y una consulta de la dirección que no se puede leer como UTF-8 (400). La auditoría no cambió. El tema es el más cercano de la lista: ninguno habla de la entrada de datos. No cambió ningún assert de los tests que ya existían.
-- **Por qué es sensible:** toca `apps/api/src/app.ts` y el lector del cuerpo de todas las rutas. Antes, «Razón» escrita en Latin-1 se guardaba con un carácter de reemplazo y sin aviso, en registros que después no se editan (contrato 24.3.3).
+- **Qué cambió:** la API rechaza, en todos los módulos, un pedido cuyo cuerpo no está en UTF-8 (400) o declara otra codificación (415), y una consulta de la dirección que no se puede leer como UTF-8 (400). Además, la respuesta de error, el log y el modo degradado cortan la consulta en el primer `?` o `#`, como el enrutador. La auditoría no cambió. El tema es el más cercano de la lista: ninguno habla de la entrada de datos. No cambió ningún assert de los tests que ya existían.
+- **Por qué es sensible:** toca `apps/api/src/app.ts`, el lector del cuerpo de todas las rutas y una línea del modo degradado, que no cambia para un pedido sin `#`. Antes, «Razón» escrita en Latin-1 se guardaba con un carácter de reemplazo y sin aviso, en registros que después no se editan (contrato 24.3.3).
 - **Qué mirar:** un programa que cargue datos y declare otra codificación recibe un rechazo, aunque su texto no tenga acentos. ¿Está bien exigirle UTF-8, en vez de convertirle el texto?
 - **Si está mal:** el control del cuerpo se saca quitando una línea de `apps/api/src/app.ts`, y el de la consulta, una de `apps/api/src/controlDeTextos.ts`. Los pedidos vuelven a leerse como antes. Lo rechazado no se guardó: hay que volver a mandarlo.
