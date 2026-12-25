@@ -126,6 +126,7 @@ import { rutasDeInvestigacion, rutasDeMedidas } from "./investigacion.ts";
 import { rutasDeNormalizacion } from "./normalizacion.ts";
 import { rutasDelParteYElRegistro } from "./parteYRegistro.ts";
 import { rutasDelPasoANivel, rutasDePedidosDeInforme } from "./pedidosYPaso.ts";
+import { rutasDeRevisionDeUbicaciones } from "./revisionDeUbicaciones.ts";
 import { rutasDelTablero } from "./tablero.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, las fechas de la concesión y la red ferroviaria (ADR 0009 §2). */
@@ -283,6 +284,10 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
       },
       (request) => informarSuceso(dependencias, usuarioDe(request), request.params.id, request.body),
     );
+
+    // --- Revisión de los sucesos registrados antes de cargar la red (REQ-RED-001) ---------------------------------
+
+    rutasDeRevisionDeUbicaciones(app, dependencias);
 
     // --- Inicio de los trabajos y normalización con precaución de velocidad (REQ-SUC-004, 005 y 033) ---------------
 

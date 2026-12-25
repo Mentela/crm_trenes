@@ -18,6 +18,8 @@ import {
 } from "./informeDeCarga.ts";
 import { enMetros, normalizarKm } from "./km.ts";
 import { type FilaDePlanilla, leerPlanilla } from "./planilla.ts";
+import { buscarSuperpuesto, type ExtensionDeTramo } from "./tramos.ts";
+import type { FechaCivil } from "./vigencia.ts";
 
 /** Columnas de la planilla de un listado de ramales; `vias` y `km_via` van vacías en las líneas que no las imprimen. */
 export const COLUMNAS_DE_RAMALES = [
@@ -346,13 +348,35 @@ function rechazoContraLoCargado(
   return undefined;
 }
 
+type KmDeUnaFila = Pick<TramoDelListado, "ramal" | "kmDesde" | "kmHasta">;
+
+/**
+ * REQ-RED-002: el tramo ya cargado con el que se superpone una fila que entraría a la concesión, si hay. La usan la
+ * importación y la baja de un límite mal cargado (`bajaDeLimite.ts`).
+ */
+export const superpuestoConLaFila = <T extends ExtensionDeTramo>(
+  cargados: readonly T[],
+  { ramal, kmDesde, kmHasta, vigenteDesde }: KmDeUnaFila & { vigenteDesde: FechaCivil },
+): T | undefined => buscarSuperpuesto(cargados, { ramal, kmDesde, kmHasta, vigenteDesde, vigenteHasta: null });
+
+/** El límite que una fila cruza, si hay: queda estrictamente entre sus km (REQ-RED-007). */
+export function limiteQueCruza(limites: readonly LimiteParaLaCarga[], tramo: KmDeUnaFila) {
+  const [desde, hasta] = extremos(tramo);
+  return limites.find((l) => l.ramal === tramo.ramal && desde < enMetros(l.km) && enMetros(l.km) < hasta);
+}
+
+/** El límite más cercano que una fila deja atrás, si hay: por él queda fuera de la concesión (REQ-RED-007). */
+export function limiteQueDejaAtras(limites: readonly LimiteParaLaCarga[], tramo: KmDeUnaFila) {
+  const [desde] = extremos(tramo);
+  return limites.filter((l) => l.ramal === tramo.ramal && enMetros(l.km) <= desde).sort((a, b) => b.km - a.km)[0];
+}
+
 /** REQ-RED-007: ningún tramo cruza un límite de la concesión (puede terminar en él). */
 function rechazoPorLimite(
   tramo: TramoDelListado,
   limites: readonly LimiteParaLaCarga[],
 ): { motivo: MotivoDeCarga; detalle: string } | undefined {
-  const [desde, hasta] = extremos(tramo);
-  const cruzado = limites.find((l) => l.ramal === tramo.ramal && desde < enMetros(l.km) && enMetros(l.km) < hasta);
+  const cruzado = limiteQueCruza(limites, tramo);
   return cruzado
     ? { motivo: "cruza-limite", detalle: `Cruza el límite de la concesión del km ${formatearKm(cruzado.km)}` }
     : undefined;
@@ -376,10 +400,7 @@ function observar(tramo: TramoDelListado, limites: readonly LimiteParaLaCarga[],
   // REQ-RED-007: lo que está más allá de un límite (del lado de las progresivas mayores, que crecen desde el origen
   // del ramal: Garupá km 582,400 y Posadas km 598,199 en la troncal UC de Urquiza) se carga, marcado «fuera de la
   // concesión», y queda en el informe.
-  const [desde] = extremos(tramo);
-  const limite = limites
-    .filter((l) => l.ramal === tramo.ramal && enMetros(l.km) <= desde)
-    .sort((a, b) => b.km - a.km)[0];
+  const limite = limiteQueDejaAtras(limites, tramo);
   if (limite) {
     tramo.alcance = "fuera-de-la-concesion";
     anotar(

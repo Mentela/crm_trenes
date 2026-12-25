@@ -1,14 +1,16 @@
 // La auditoría con los textos que no copia (T1-473; REQ-SUC-016; Ley 25.326, arts. 4 y 10; contrato 24.3.3; técnico 9.2.6).
 // Un texto que puede nombrar a una persona y no está en ninguna otra tabla (el valor anterior de una edición, la autoridad
-// y el motivo de un acceso) se guarda en `sucesos.textos_de_la_auditoria`, y el registro auditado lleva en `textosGuardados`
-// el id de la fila y qué dato es, nunca el valor ni su huella: la de un texto corto se adivina.
+// y el motivo de un acceso, el motivo de una corrección) se guarda en `sucesos.textos_de_la_auditoria`, y el registro
+// auditado lleva en `textosGuardados` el id de la fila y qué dato es, nunca el valor ni su huella: la de un texto corto se
+// adivina.
 //
 // Todo va en la transacción del caso de uso, y primero la fila y después la auditoría, que toma la cabeza de la cadena y
 // frena a las demás escrituras. La fila de un suceso toma su `FOR KEY SHARE` por la clave foránea: quien bloquea algo más del
 // suceso lo toma antes (`BloqueoDelSuceso` en `delSuceso.ts`).
 //
-// Ninguna ruta de consulta muestra la tabla: solo la leen las exportaciones (`exportacion.ts`). Para reconstruir una edición: el `antes` del registro con cada texto de `textosGuardados` en
-// su `campo`; un «[reservado]» que no está ahí no cambió en esa edición, y su valor es el del registro siguiente o, si no hay
+// Ninguna ruta de consulta muestra sus textos. Los leen las exportaciones (`exportacion.ts`); la vista previa de la revisión de
+// ubicaciones (`revisionDeUbicaciones.ts`) lee la tabla solo para contar los pedidos de una autoridad. Para reconstruir una
+// edición: el `antes` del registro con cada texto de `textosGuardados` en su `campo`; un «[reservado]» que no está ahí no cambió en esa edición, y su valor es el del registro siguiente o, si no hay
 // otro, el que está en su tabla.
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
@@ -68,7 +70,8 @@ async function guardarTextos(
 /**
  * Audita la edición de un registro con textos reservados: `antes` y `despues` van con «[reservado]» y los valores que la
  * edición pisó quedan en la tabla, con su id en `antes.textosGuardados`. `de` dice qué textos lleva el registro
- * (`RESERVADOS_EN_LA_AUDITORIA`). Va después de escribir el cambio.
+ * (`RESERVADOS_EN_LA_AUDITORIA`). Con `motivo` (T1-442), lo que escribió quien corrigió también va a la tabla, y en
+ * `despues` queda «[reservado]» y su id. Va después de escribir el cambio.
  */
 export async function auditarCambio(
   trx: Trx,
@@ -78,12 +81,28 @@ export async function auditarCambio(
     dueno: DuenoDelTexto;
     antes: object;
     despues: object;
+    motivo?: string;
   },
 ) {
-  const { de, origen, dueno, actor, accion, recurso } = cambio;
+  const { de, origen, dueno, actor, accion, recurso, motivo } = cambio;
   const { antes, despues, pisados } = cambioAuditado(de, cambio.antes, cambio.despues);
   const guardados = await guardarTextos(trx, "valor_anterior", cambio, origen, dueno, pisados);
-  await auditar<TablasDeSucesos>(trx, { actor, accion, recurso, antes: { ...antes, ...guardados }, despues });
+  const conMotivo =
+    motivo === undefined
+      ? {}
+      : {
+          motivo: MARCA_DE_RESERVADO,
+          ...(await guardarTextos(trx, "motivo_de_correccion", cambio, origen, dueno, [
+            { campo: "motivo", texto: motivo },
+          ])),
+        };
+  await auditar<TablasDeSucesos>(trx, {
+    actor,
+    accion,
+    recurso,
+    antes: { ...antes, ...guardados },
+    despues: { ...despues, ...conMotivo },
+  });
 }
 
 /**

@@ -1,15 +1,23 @@
-// Montaje del módulo: la fábrica del plugin, que `apps/api` registra una sola vez, y las listas del worker.
+// Montaje del módulo: la fábrica del plugin, que `apps/api` registra una sola vez, y lo que registra el worker.
 import type { Kysely } from "@crm/db";
+import { calendarioBancario } from "@crm/plazos";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { TablasDeStc } from "../db/esquema.ts";
-import { crearTareasDeStc, suscriptores, tareas } from "../worker.ts";
+import { crearTareasDeStc, suscriptores, type TareaDeStc } from "../worker.ts";
 import { crearPluginDeStc, type DependenciasDeStc } from "./index.ts";
 
 // El montaje no toca la base: solo registra las rutas.
 const dependencias: DependenciasDeStc = {
   db: {} as Kysely<TablasDeStc>,
   concesion: { finDeConcesion: "2077-02-28" },
+};
+
+const concesion = {
+  empresa: "concesionaria",
+  lineas: ["belgrano"],
+  firmaDelContrato: "2026-11-01",
+  tomaDePosesion: "2027-03-01",
 };
 
 describe("montaje del módulo", () => {
@@ -40,20 +48,21 @@ describe("montaje del módulo", () => {
 
   it("REQ-STC-002: el worker recibe la tarea de avisos de la licencia, con nombre del módulo, y ningún suscriptor", () => {
     expect(suscriptores).toEqual([]);
-    expect(tareas.map((t) => [t.nombre, t.cron, t.zonaHoraria])).toEqual([
+    expect(crearTareasDeStc(concesion).map((t) => [t.nombre, t.cron, t.zonaHoraria])).toEqual([
       ["stc.avisos-de-licencia", "17 6 * * *", "America/Argentina/Buenos_Aires"],
     ]);
   });
 
-  it("REQ-STC-002: con los datos de la concesión arma la misma tarea, con el mismo nombre y horario; una TdP mal escrita falla al armarla", () => {
-    const concesion = {
-      empresa: "concesionaria",
-      lineas: ["belgrano"],
-      firmaDelContrato: "2026-11-01",
-      tomaDePosesion: "2027-03-01",
+  it("REQ-STC-002: otra concesión, otro reloj y otro calendario arman la misma tarea, con el mismo nombre y horario; una TdP mal escrita falla al armarla", () => {
+    const horario = (lista: readonly TareaDeStc[]) => lista.map((t) => [t.nombre, t.cron, t.zonaHoraria]);
+    const otra = {
+      empresa: "otra-concesionaria",
+      lineas: ["san-martin", "urquiza"],
+      tomaDePosesion: "2028-06-15",
+      reloj: { ahora: () => new Date("2028-06-01T12:00:00-03:00") },
+      calendario: calendarioBancario(),
     };
-    const horario = (lista: typeof tareas) => lista.map((t) => [t.nombre, t.cron, t.zonaHoraria]);
-    expect(horario(crearTareasDeStc(concesion))).toEqual(horario(tareas));
+    expect(horario(crearTareasDeStc(otra))).toEqual(horario(crearTareasDeStc(concesion)));
     expect(() => crearTareasDeStc({ ...concesion, tomaDePosesion: "2027-03-01T00:00:00-03:00" })).toThrow();
   });
 });

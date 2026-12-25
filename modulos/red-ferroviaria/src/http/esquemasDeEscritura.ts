@@ -132,13 +132,81 @@ export const altaDeLimite = objeto(["ramal", "km", "tipo", "fuente", "vigenteDes
   ...limite,
   vigenteDesde: fecha,
   vigenteHasta: { ...fecha, type: ["string", "null"] },
+  volverACargar: {
+    type: "boolean",
+    description: "Solo donde se dio de baja uno por mal cargado: sin esto responde 409",
+  },
 });
-export const limiteCargado = respuesta("El límite cargado", {
-  limiteId: id,
-  linea: codigo,
-  ...limite,
-  vigenteDesde: fecha,
-  vigenteHasta: fechaONulo,
+const datosDelLimite = { limiteId: id, linea: codigo, ...limite, vigenteDesde: fecha, vigenteHasta: fechaONulo };
+export const limiteCargado = respuesta("El límite cargado", datosDelLimite);
+
+export const bajaDeLimite = objeto(["ramal", "km", "vigenteDesde"], {
+  ramal: codigo,
+  km,
+  vigenteDesde: { ...fecha, description: "Desde cuándo rige el límite mal cargado, como se cargó (AAAA-MM-DD)" },
+  enSuLugar: {
+    ...objeto(["km", "tipo", "fuente", "vigenteDesde"], {
+      km,
+      tipo: limite.tipo,
+      fuente: limite.fuente,
+      descripcion: limite.descripcion,
+      vigenteDesde: fecha,
+      vigenteHasta: { ...fecha, type: ["string", "null"] },
+      volverACargar: {
+        type: "boolean",
+        description: "Solo si en ese otro km se había dado de baja uno por mal cargado: sin esto responde 409",
+      },
+    }),
+    description: "El límite correcto del mismo ramal, si el error es el km o algún otro dato",
+  },
+  incorporarTramos: {
+    type: "boolean",
+    description:
+      "Que entren a la concesión los tramos que ese límite dejaba afuera, menos los que se superponen, que quedan " +
+      "anotados sin entrar. No se deshace desde la aplicación. Sin esto, el 409 los lista; mandado de entrada, no hay aviso",
+  },
+  motivo,
+});
+export const limiteDadoDeBaja = respuesta("El límite dado de baja y todo lo que cambió de lado", {
+  limite: { type: "object", properties: datosDelLimite },
+  motivo: { type: "string" },
+  enSuLugar: { type: ["object", "null"], properties: datosDelLimite },
+  tramosIncorporados: {
+    type: "array",
+    items: {
+      type: "object",
+      properties: { tramoId: id, kmDesde: km, kmHasta: km, pagina: { type: "integer" }, fila: { type: "integer" } },
+    },
+  },
+  filasQueNoEntran: {
+    type: "array",
+    description:
+      "Las filas del listado que no entran porque se superponen con el tramo `tramoId`, cargado antes o en esta misma baja",
+    items: {
+      type: "object",
+      properties: {
+        kmDesde: km,
+        kmHasta: km,
+        pagina: { type: "integer" },
+        fila: { type: "integer" },
+        motivo: { type: "string", enum: ["superposicion"] },
+        tramoId: id,
+      },
+    },
+  },
+  cambiosDeAlcance: {
+    type: "array",
+    description: "Las estaciones y las obras de arte que hoy quedan de otro lado",
+    items: {
+      type: "object",
+      properties: {
+        tipo: { type: "string", enum: ["estacion", "obra-de-arte"] },
+        id,
+        km,
+        alcance: { type: "string", enum: ["concesion", "fuera-de-la-concesion"] },
+      },
+    },
+  },
 });
 
 const extremosDelEje = { kmInicial: km, kmFinal: km };

@@ -321,6 +321,84 @@ describe("con la red cargada", () => {
     expect(versiones).toEqual([expect.objectContaining({ cantidadDePuntos: 1, cantidadDePasivos: 1 })]);
   });
 
+  it("deja planes de respuesta, un simulacro, la capacitación, contactos y recursos de auxilio (contrato 7.6.2)", async () => {
+    expect(cuenta("Plan de respuesta")).toEqual({
+      "versión comunicada": 1,
+      "versión sin comunicar": 2,
+      "cambio atendido": 1,
+      "cambio pendiente": 1,
+      simulacro: 1,
+      "persona del padrón": 4,
+      capacitación: 1,
+      contacto: 8,
+      "recurso disponible": 3,
+      "recurso en_uso": 1,
+      "recurso fuera_de_servicio": 1,
+    });
+    type Accion = { estado: string };
+    const { simulacros } = await leer<{ simulacros: { acciones: Accion[] }[] }>(
+      "/sucesos/plan-de-respuesta/simulacros",
+    );
+    expect(simulacros[0]?.acciones.map((a) => a.estado).sort()).toEqual(["cumplida", "pendiente"]);
+  });
+
+  it("deja avisos, pedidos de informe, daños, demandas y partes diarios en los estados que muestran sus pantallas", async () => {
+    expect(cuenta("Seguimiento de sucesos")).toEqual({
+      aviso: 3,
+      "aviso validado": 2,
+      "pedido de informe cumplido": 1,
+      "pedido de informe en_curso": 1,
+      "pedido de informe vencido": 1,
+      "reconstrucción cerrada": 1,
+      "reconstrucción pendiente": 1,
+      "demanda cumplido": 1,
+      "demanda en_curso": 1,
+      "demanda vencido": 1,
+      "parte diario cumplida": 1,
+      "parte diario vencida": 1,
+    });
+    type Dano = { planilla: { firmadoPor: string | null }; registradoPor: string };
+    const { danos } = await leer<{ danos: Dano[] }>("/sucesos/danos");
+    // SO-PE-001/04: la planilla la firma el Jefe de UP, no quien la cargó.
+    expect(danos.map((d) => d.planilla.firmadoPor).sort()).toEqual(
+      [`usuario:${USUARIOS["jefe-up-belgrano"].id}`, null].sort(),
+    );
+    for (const { registradoPor } of danos) expect(registradoPor).toBe(`usuario:${USUARIOS.concesionario.id}`);
+  });
+
+  it("deja licencias, inspecciones con su desvío, residuos, gestión social y remediaciones en cada estado (contrato 19)", async () => {
+    expect(cuenta("Gestión ambiental")).toEqual({
+      "licencia vigente": 1,
+      "licencia por_vencer": 1,
+      "licencia vencido": 1,
+      "inspección conforme": 1,
+      "inspección no_conforme": 2,
+      "desvío abierto": 1,
+      "desvío cerrado": 1,
+      "acción correctiva abierta": 1,
+      "acción correctiva cerrada": 1,
+      "retiro abierto": 1,
+      "retiro cerrado": 1,
+      "registro social reunion": 1,
+      "registro social convenio": 1,
+      "registro social permiso_de_paso": 1,
+      "reclamo de la comunidad respondido": 1,
+      "reclamo de la comunidad vencido": 1,
+      "remediación planificada": 1,
+      "remediación remediada": 1,
+    });
+    // Quien verifica la acción no es quien la cargó.
+    const { acciones } = await leer<{ acciones: { id: string; estado: string; registradoPor: string }[] }>(
+      "/ambiente/acciones-correctivas",
+    );
+    const cerrada = acciones.find((a) => a.estado === "cerrada");
+    const { verificaciones } = await leer<{ verificaciones: { verificadaPor: string }[] }>(
+      `/ambiente/acciones-correctivas/${cerrada?.id}`,
+    );
+    expect(verificaciones).toHaveLength(1);
+    expect(verificaciones[0]?.verificadaPor).not.toBe(cerrada?.registradoPor);
+  });
+
   it("deja operadores, solicitudes en cada estado, un convenio, y los valores del peaje por tramo", () => {
     expect(cuenta("Acceso")).toMatchObject({
       "operador confirmado": 3,
@@ -374,12 +452,20 @@ describe("con la red cargada", () => {
       const { estado, cuerpo: error } = await aplicacion.pedir({ usuario: "concesionario", metodo, url, cuerpo });
       expect(estado, `${url}: ${JSON.stringify(error)}`).toBeLessThan(300);
     };
-    const { pasivos } = await leer<{ pasivos: { id: string }[] }>("/ambiente/pasivos-detectados");
-    const pasivo = await leer<{ version: number }>(`/ambiente/pasivos-detectados/${pasivos[0]?.id}`);
-    await hacer("PATCH", `/ambiente/pasivos-detectados/${pasivos[0]?.id}`, {
-      version: pasivo.version,
-      descripcion: "lo escribió una persona",
-    });
+    // Por su clave: la ruta los ordena por un id al azar.
+    const { pasivos } = await leer<{ pasivos: { id: string; descripcion: string }[] }>("/ambiente/pasivos-detectados");
+    for (const clave of ["PASIVO-PREEXISTENTE", "PASIVO-REMEDIADO", "PASIVO-A-REMEDIAR"]) {
+      const url = `/ambiente/pasivos-detectados/${pasivos.find((p) => p.descripcion.includes(`[${clave}]`))?.id}`;
+      const { version } = await leer<{ version: number }>(url);
+      await hacer("PATCH", url, { version, descripcion: "lo escribió una persona" });
+    }
+    const RECLAMOS = "/ambiente/gestion-social/reclamos";
+    const { reclamos } = await leer<{ reclamos: { id: string; descripcion: string }[] }>(RECLAMOS);
+    for (const clave of ["COMUNIDAD-RESPONDIDO", "COMUNIDAD-VENCIDO"]) {
+      const url = `${RECLAMOS}/${reclamos.find((r) => r.descripcion.includes(`[${clave}]`))?.id}`;
+      const { version } = await leer<{ version: number }>(url);
+      await hacer("PATCH", url, { version, descripcion: "lo escribió una persona" });
+    }
     // Corrige la línea de base, que ya se presentó, y congela otra versión: presentarla es cosa de ella.
     const { puntos } = await leer<{ puntos: { id: string; version: number }[] }>("/ambiente/linea-de-base/puntos");
     const punto = `/ambiente/linea-de-base/puntos/${puntos[0]?.id}`;
@@ -672,6 +758,138 @@ describe("con la red cargada", () => {
       expect(modulos.Tráfico?.pendientes).toEqual([expect.stringContaining("comunicación de la decisión de belgrano")]);
     }));
 
+  it("lo que una persona firmó, clasificó, comunicó o agregó en una carga cortada, la carga no lo firma, no lo cierra ni lo envía", () =>
+    conOtraBase(async ({ cargarla, cortarla, hacer }) => {
+      // Un desvío con una acción de otra persona: verificar la de la carga lo cerraría.
+      const accion = await cortarla(/acciones-correctivas$/);
+      await hacer("jefe-via-belgrano", "POST", accion.url, { ...accion.cuerpo, descripcion: "de una persona" });
+      const remediacion = await cortarla(/remediaciones$/);
+      await hacer("jefe-via-belgrano", "POST", remediacion.url, remediacion.cuerpo);
+      const comunicacion = await cortarla(/plan-de-respuesta\/versiones\/[^/]+\/comunicacion$/);
+      const coordinaciones = comunicacion.url.replace(/comunicacion$/, "coordinaciones");
+      await hacer("concesionario", "POST", coordinaciones, {
+        operador: "un operador",
+        coordinadaEl: fechaCivil(REFERENCIA),
+        constancia: "la cargó una persona",
+      });
+      const firma = await cortarla(/planilla\/firma$/);
+      const dano = firma.url.replace(/\/planilla\/firma$/, "");
+      await hacer("jefe-transporte-belgrano", "POST", `${dano}/costos`, {
+        area: "personal",
+        rubro: "lo agregó una persona",
+        cantidad: 1,
+        unidad: "HH",
+        precioUnitario: "1.00",
+      });
+      const parte = await cortarla(/documentos-a-la-cnrt$/);
+      // Nadie más del realm puede emitirlo: la persona entra con el mismo usuario que la carga.
+      await hacer("concesionario", "POST", parte.url, { ...parte.cuerpo, corte: new Date().toISOString() });
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      const suyo = new RegExp(`^${dano}/|/comunicacion$|/envios$|/verificacion$|remediaciones`);
+      expect(escrituras.filter((p) => suyo.test(p.url))).toEqual([]);
+      expect(modulos["Gestión ambiental"]?.pendientes).toEqual([
+        expect.stringContaining("acción correctiva de INSPECCION-CORREGIDA"),
+        expect.stringContaining("remediación de PASIVO-REMEDIADO"),
+      ]);
+      expect(modulos["Plan de respuesta"]?.pendientes).toEqual([
+        expect.stringContaining("comunicación de PLAN-VIGENTE"),
+      ]);
+      expect(modulos["Seguimiento de sucesos"]?.pendientes).toEqual([
+        expect.stringContaining("daño de S16"),
+        expect.stringContaining("envío del parte diario"),
+      ]);
+
+      const alRepetirla: Pedido[] = [];
+      await cargarla(alRepetirla);
+      expect(alRepetirla).toEqual([]);
+    }));
+
+  it("sobre un suceso que cambió una persona no agrega avisos, y no reemplaza el plan que ella cargó", () =>
+    conOtraBase(async ({ cargarla, hacer }) => {
+      type Lista = { sucesos: { id: string; version: number; otrosDatos: string; km: number }[] };
+      const { sucesos } = await hacer<Lista>("concesionario", "GET", "/sucesos?limite=200");
+      const suceso = sucesos.find((s) => s.otrosDatos.includes("[HR-A-TIEMPO]"));
+      await hacer("concesionario", "PATCH", `/sucesos/${suceso?.id}`, {
+        version: suceso?.version,
+        km: (suceso?.km ?? 0) + 0.01,
+      });
+      const hoy = fechaCivil(REFERENCIA);
+      await hacer("concesionario", "POST", "/sucesos/plan-de-respuesta/versiones", {
+        linea: "belgrano",
+        titulo: "el plan de una persona",
+        documento: "su documento",
+        revisadaEl: hoy,
+        motivo: "su motivo",
+        responsable: "su responsable",
+        vigenteDesde: hoy,
+      });
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      const alSuceso = new RegExp(`/sucesos/${suceso?.id}/(avisos|validaciones|pedidos)`);
+      expect(escrituras.filter((p) => alSuceso.test(p.url))).toEqual([]);
+      const { pendientes = [] } = modulos["Seguimiento de sucesos"] ?? {};
+      expect(pendientes).toHaveLength(4);
+      for (const p of pendientes) expect(p).toContain("de HR-A-TIEMPO: el suceso lo cambió una persona");
+      type Versiones = { versiones: { titulo: string }[] };
+      const { versiones } = await hacer<Versiones>(
+        "concesionario",
+        "GET",
+        "/sucesos/plan-de-respuesta/versiones?linea=belgrano",
+      );
+      expect(versiones.map((v) => v.titulo)).toEqual(["el plan de una persona"]);
+    }));
+
+  it("sobre un suceso que normalizó una persona no agrega avisos ni un pedido de informe, y lo dice", () =>
+    conOtraBase(async ({ cargarla, hacer }) => {
+      type Lista = { sucesos: { id: string; version: number; otrosDatos: string }[] };
+      const { sucesos } = await hacer<Lista>("concesionario", "GET", "/sucesos?limite=200");
+      const suceso = sucesos.find((s) => s.otrosDatos.includes("[HR-A-TIEMPO]"));
+      await hacer("concesionario", "POST", `/sucesos/${suceso?.id}/normalizacion`, {
+        version: suceso?.version,
+        normalizadoEn: new Date().toISOString(),
+      });
+
+      const escrituras: Pedido[] = [];
+      const { modulos } = await cargarla(escrituras);
+
+      expect(escrituras.filter((p) => p.url.startsWith(`/sucesos/${suceso?.id}/`))).toEqual([]);
+      const { pendientes = [] } = modulos["Seguimiento de sucesos"] ?? {};
+      expect(pendientes).toHaveLength(4);
+      for (const p of pendientes) expect(p).toContain("de HR-A-TIEMPO: el suceso lo cambió una persona");
+    }));
+
+  it("cortada mientras cierra, normaliza o avisa, al repetirla sigue sin confundir lo suyo con lo de una persona", () =>
+    conOtraBase(
+      async ({ cargarla, cortarla }) => {
+        await cortarla(/^\/sucesos\/[^/]+\/cierre$/);
+        // Entre el inicio de los trabajos y la normalización de HR-TARDE, que después lleva avisos.
+        let enCurso = "";
+        await cortarla(({ url, cuerpo }) => {
+          if (url === "/sucesos") enCurso = String((cuerpo as { otrosDatos: string }).otrosDatos);
+          return enCurso.includes("[HR-TARDE]") && url.endsWith("/normalizacion");
+        });
+        let avisos = 0;
+        await cortarla(({ url }) => /^\/sucesos\/[^/]+\/avisos$/.test(url) && ++avisos === 3);
+        await cortarla(/pedidos-de-informe\/[^/]+\/descargo$/);
+        let costos = 0;
+        await cortarla(({ url }) => /danos\/[^/]+\/costos$/.test(url) && ++costos === 2);
+        await cortarla(/\/demandas$/);
+
+        const { modulos } = await cargarla();
+        expect(modulos["Seguimiento de sucesos"]).toEqual(conRed.modulos["Seguimiento de sucesos"]);
+
+        const alRepetirla: Pedido[] = [];
+        await cargarla(alRepetirla);
+        expect(alRepetirla).toEqual([]);
+      },
+      { vacia: true },
+    ));
+
   it("no confirma ni comunica el acta de constatación que cargó otra persona", () =>
     conOtraBase(async ({ cargarla, cortarla, hacer }) => {
       // La primera acta es la de RECLAMO-ACTA-SIN-CONFIRMAR; la segunda, la que la carga confirma y comunica.
@@ -830,6 +1048,16 @@ describe("con la toma de posesión por delante, como en desarrollo", () => {
       for (const modulo of ["Red ferroviaria", "Bienes", "Acceso", "Peaje", "Tráfico", "STC"]) {
         expect(resumen.modulos[modulo], modulo).toEqual(conRed.modulos[modulo]);
       }
+      const {
+        "Plan de respuesta": plan,
+        "Gestión ambiental": gestion,
+        "Seguimiento de sucesos": seguimiento,
+      } = resumen.modulos;
+      expect(plan).toEqual(conRed.modulos["Plan de respuesta"]);
+      const antesDeLaToma = (modulo: string, propio: RegExp) =>
+        Object.fromEntries(Object.entries(cuenta(modulo) ?? {}).filter(([clave]) => !propio.test(clave)));
+      expect(gestion?.cuenta).toEqual(antesDeLaToma("Gestión ambiental", /^remediación/));
+      expect(seguimiento?.cuenta).toEqual(antesDeLaToma("Seguimiento de sucesos", /^parte diario/));
       const { rows } = await otra.pool.query(
         `select (select count(*)::int from ambiente.puntos_linea_base) as puntos, (select count(*)::int from ambiente.pasivos_linea_base) as pasivos`,
       );
@@ -837,5 +1065,6 @@ describe("con la toma de posesión por delante, como en desarrollo", () => {
     } finally {
       await otra.cerrar();
     }
-  });
+    // Son muchas cargas cortadas: con la máquina ocupada no entra en el minuto de los demás.
+  }, 120_000);
 });

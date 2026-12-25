@@ -20,13 +20,14 @@ import {
 } from "../dominio/datosDeObraDeArte.ts";
 import { iniciosQueReemplaza } from "../dominio/datosDePaso.ts";
 import { claveDeObra } from "../dominio/obrasDeArte.ts";
-import { type FechaCivil, rigeEn, validarCambio } from "../dominio/vigencia.ts";
+import { type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion } from "./cargaInicial.ts";
 import { corregir, hoyEnArgentina, type TrxDeCorreccion } from "./correcciones.ts";
 import { limitesDelRamal } from "./cruces.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
 import { candadoDeObra, datosDeLaObraEnElTiempo, insertarCalificacion, obrasDeArteALaFecha } from "./obrasDeArte.ts";
+import { primerRepetido } from "./repetidos.ts";
 
 export type EntradaDeDatosDeObra = PedidoDeDatosDeObra & { obraDeArteId: string; motivo: string };
 
@@ -37,15 +38,8 @@ async function ubicarObra(trx: TrxDeCorreccion, id: string): Promise<{ linea: st
   return rows[0];
 }
 
-/**
- * Los días en que, dentro de lo corregido, cambia lo que identifica a alguna OdA del ramal (también la propia): el inicio
- * de cada corrección de km o de tipo y el de cada OdA. Entre dos de esos días no cambia nada, así que alcanza con mirarlos.
- */
-async function diasQueIdentifican(
-  trx: TrxDeCorreccion,
-  ramal: string,
-  corregidos: readonly CampoDeObraCorregido[],
-): Promise<FechaCivil[]> {
+/** El inicio de cada OdA del ramal y el de cada corrección de su km o de su tipo: los días de `primerRepetido`. */
+async function diasQueIdentifican(trx: TrxDeCorreccion, ramal: string): Promise<FechaCivil[]> {
   const { rows } = await sql<{ dia: FechaCivil }>`
     select o.vigente_desde::text as dia from red_ferroviaria.obras_de_arte o where o.ramal = ${ramal}
     union
@@ -53,7 +47,7 @@ async function diasQueIdentifican(
       join red_ferroviaria.obras_de_arte o on o.id = c.obra_de_arte_id
      where o.ramal = ${ramal} and c.campo in ('km', 'tipo')
      order by dia`.execute(trx);
-  return rows.map((f) => f.dia).filter((dia) => corregidos.some((c) => rigeEn(c, dia)));
+  return rows.map((f) => f.dia);
 }
 
 /**
@@ -66,14 +60,14 @@ async function rechazarSiQuedaRepetida(
   ramal: string,
   corregidos: readonly CampoDeObraCorregido[],
 ) {
-  for (const fecha of await diasQueIdentifican(trx, ramal, corregidos)) {
-    const obras = await obrasDeArteALaFecha(trx, { fecha, ramal });
-    const corregida = obras.find((o) => o.obraDeArteId === id);
-    if (!corregida) continue;
-    const clave = claveDeObra(corregida);
-    const otra = obras.find((o) => o !== corregida && claveDeObra(o) === clave);
-    if (otra) throw conflicto(`El ${fecha} la obra de arte ${otra.obraDeArteId} ya está en ese km con ese tipo`);
-  }
+  const repetida = await primerRepetido(corregidos, await diasQueIdentifican(trx, ramal), {
+    leer: (fecha) => obrasDeArteALaFecha(trx, { fecha, ramal }),
+    esElPropio: (o) => o.obraDeArteId === id,
+    clave: claveDeObra,
+  });
+  if (!repetida) return;
+  const { desde, otro } = repetida;
+  throw conflicto(`El ${desde} la obra de arte ${otro.obraDeArteId} ya está en ese km con ese tipo`);
 }
 
 /**

@@ -1,6 +1,7 @@
 // Lleva cada caso a las rutas de `@crm/sucesos` (T1-375), en el orden en que lo haría una persona. Antes de cada paso
 // mira qué está hecho: repetir la carga no duplica nada y una carga cortada se completa. Las horas que pone el
 // sistema (la comunicación, la firma, la presentación, el cierre) son las reales: ninguna regla se esquiva.
+import { isDeepStrictEqual } from "node:util";
 import type { Caso, NombreDeUsuario } from "./casos.ts";
 import { claveDelTexto, correo, texto } from "./ficticios.ts";
 import { type Pedido, type Pedir, USUARIOS } from "./montaje.ts";
@@ -102,6 +103,55 @@ export function reconocer(casos: readonly Caso[], sucesos: readonly Suceso[]): M
     }
   }
   return reconocidos;
+}
+
+export type SucesoDeLaCarga = Suceso & {
+  km: number;
+  /** Sigue como lo registró la carga: a uno que cambió una persona no se le agrega nada que sale a otros. */
+  sinCambios: boolean;
+};
+
+/**
+ * Todos los datos del alta que devuelve la API: ninguna ruta de la carga los cambia después. Faltan el conductor y el
+ * jefe de tren, que son reservados y no vienen con el suceso: si una persona corrigió solo eso, acá no se ve.
+ */
+const DEL_ALTA = [
+  ...["linea", "ramal", "km", "horaSuceso", "horaConocimiento", "clase", "categoria", "subtipo", "gravedad"],
+  ...["victimas", "conTerceros", "noConformidad", "interrumpe", "afectaViaPrincipal", "marcas", "tren", "locomotora"],
+  ...["origen", "destino", "magnitud", "danosViaM", "clima", "accesoVehicular", "otrosDatos", "noAplica"],
+] as const;
+
+/**
+ * Lo que las rutas de después le cambian al suceso, como lo deja `cargarCaso` cuando termina. Se compara recién ahí
+ * (cargar.ts): una carga cortada ya se completó, y no parece que lo cambió una persona.
+ */
+const comoLoDeja = ({ informar, inicioTrabajos, normalizacion, investigacion, aprueba }: Caso) => {
+  const abierto = normalizacion ? "normalizado" : informar ? "informado" : "registrado";
+  return {
+    estado: investigacion && aprueba ? "cerrado" : abierto,
+    inicioTrabajos: inicioTrabajos ?? null,
+    normalizadoEn: normalizacion?.normalizadoEn ?? null,
+  };
+};
+
+/** Lo que el alta no manda, la API lo devuelve como `null`, `false` o una lista vacía. */
+const sinVacio = (valor: unknown) => (Array.isArray(valor) && valor.length === 0 ? null : valor || null);
+
+export function sucesosDeLaCarga(casos: readonly Caso[], sucesos: readonly Suceso[]): Map<string, SucesoDeLaCarga> {
+  const porId = new Map(sucesos.map((s) => [s.id, s as Suceso & Record<string, unknown> & { km: number }]));
+  const reconocidos = reconocer(casos, sucesos);
+  return new Map(
+    casos.flatMap((caso) => {
+      const { clave, registra, alta } = caso;
+      const suceso = porId.get(reconocidos.get(clave) ?? "");
+      if (!suceso) return [];
+      const sinCambios =
+        suceso.registradoPor === `usuario:${USUARIOS[registra].id}` &&
+        Object.entries(comoLoDeja(caso)).every(([campo, valor]) => suceso[campo] === valor) &&
+        DEL_ALTA.every((campo) => isDeepStrictEqual(sinVacio(suceso[campo]), sinVacio(alta[campo])));
+      return [[clave, { ...suceso, sinCambios }] as const];
+    }),
+  );
 }
 
 /** Registra el caso, o completa lo que le falte si ya estaba. Devuelve si lo registró. */
