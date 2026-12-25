@@ -51,6 +51,7 @@ export type NombreDeUsuario =
   | "operador"
   | "cnrt"
   | "jefe-up-belgrano"
+  | "jefe-via-belgrano"
   | "proteccion-de-datos";
 
 export function usuarioDelRealm(nombre: NombreDeUsuario): UsuarioDelRealm {

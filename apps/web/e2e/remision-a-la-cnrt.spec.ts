@@ -69,10 +69,10 @@ test("REQ-SUC-018: el concesionario emite el parte, baja el PDF y registra el en
   const api = await ingresarComo(page, "concesionario");
   await irAlParteDeAyer(page);
   const panel = remision(page);
-  // Sin documentos no se afirma el estado: con menos alcance puede haber uno enviado que no aparece.
+  // Todavía no se emitió: se dice cómo está la remisión.
   await expect(panel).toContainText("Vence el 30/11/2026 23:59");
-  await expect(panel).toContainText("No se ve ningún parte emitido de Belgrano");
-  await expect(panel).not.toContainText("Estado:");
+  await expect(panel).toContainText("No hay ningún parte emitido de Belgrano");
+  await expect(panel).toContainText("Estado: Pendiente");
   // La región de lo que quedó hecho ya existe, vacía, para el lector de pantalla (WCAG 4.1.3).
   await expect(panel.getByRole("status")).toHaveText("");
   await accesible(page);
@@ -214,7 +214,9 @@ test("REQ-SUC-014: el Jefe de UP aprueba la hora de un envío cargado tarde; si 
   await expect(panel).toContainText("Rechazada el 30/11/2026 12:00. La fecha del sello es otra");
   await expect(fundamento).toHaveValue("El acuse muestra la hora declarada");
   await accesible(page);
+  // El botón que abría el formulario ya no está: el foco queda en el envío (WCAG 2.4.3).
   await decision.getByRole("button", { name: "Cerrar" }).click();
+  await expect(panel.getByRole("article", { name: "Envío del 30/11/2026 08:00" })).toBeFocused();
 
   // Con otro envío a validar, la aprobación deja la remisión cumplida a la hora declarada.
   envio.aValidar = true;
@@ -227,6 +229,20 @@ test("REQ-SUC-014: el Jefe de UP aprueba la hora de un envío cargado tarde; si 
   await expect(hecho(page)).toContainText(
     "Aprobaste la hora declarada. La remisión quedó cumplida el 30/11/2026 08:00.",
   );
+});
+
+test("REQ-SUC-018: un concesionario limitado a su empresa ve el vencimiento y que no puede ver los documentos, sin estado ni «Emitir»", async ({
+  page,
+}) => {
+  const api = await ingresarComo(page, "jefe-via-belgrano");
+  api.enviado(api.emitido(PARTE), {});
+  await irAlParteDeAyer(page);
+  const panel = remision(page);
+  await expect(panel).toContainText("con tu alcance no se ve si ya se emitió o se envió");
+  await expect(panel).toContainText("Vence el 30/11/2026 23:59");
+  await expect(panel).not.toContainText("Estado:");
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await accesible(page);
 });
 
 test("REQ-SUC-014: la CNRT ve el documento, el envío y la causa de la anulación, sin acciones que escriban", async ({

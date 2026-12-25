@@ -1,8 +1,9 @@
 // Los formularios de la presentación a la CNRT (T1-451): emitir, registrar el envío, decidir sobre uno cargado tarde y
 // anular. Comparten el marco: cada uno se abre donde está su botón y le da el foco al primer campo; si algo falla dice
-// qué, con el foco ahí, y no borra lo cargado; al cerrarse, el foco vuelve al botón (WCAG 2.4.3 y 3.3.1).
+// qué, con el foco ahí, y no borra lo cargado; al cerrarse, el foco vuelve al botón o, si la acción ya no corresponde y el
+// botón no está, a lo que la contiene (WCAG 2.4.3 y 3.3.1).
 import { Boton, Campo, EstadoError, type Pedir, PieDeError, type VarianteBoton } from "@crm/ui";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { CampoDeSeleccion, CampoDeTextoLargo, Casilla } from "./comun.tsx";
 import { fechaHora } from "./detalle.ts";
 import { type Faltas, horaLocalOficial } from "./modelo.ts";
@@ -35,8 +36,8 @@ export type Contexto = {
   cliente: Pedir;
   /** Vuelve a pedir los documentos del período; `false` si no llegaron y lo que se ve es lo de antes. */
   recargar: () => Promise<boolean>;
-  /** Dice qué quedó hecho y lleva el foco ahí. */
-  avisar: (mensaje: string) => void;
+  /** Dice qué quedó hecho, y si lo que se ve ya lo muestra, y lleva el foco ahí. */
+  avisar: (mensaje: string, alDia: boolean) => void;
 };
 
 const opcionesDe = (catalogo: Record<string, string>) =>
@@ -47,17 +48,20 @@ const errorDe = (mensaje: string | undefined) => (mensaje ? { error: mensaje } :
 
 /**
  * Un botón que abre su formulario en el lugar. Con el formulario abierto sigue montado aunque la acción deje de
- * corresponder (otra persona ya decidió): lo cargado no se pierde.
+ * corresponder (otra persona ya decidió): lo cargado no se pierde. Al cerrarlo ya no hay botón: el foco va a `alternativa`.
  */
 export function Accion({
   etiqueta,
   variante = "secundario",
   corresponde = true,
+  alternativa,
   children,
 }: {
   etiqueta: string;
   variante?: VarianteBoton;
   corresponde?: boolean;
+  /** Dónde va el foco si al cerrar ya no corresponde: algo que sigue en la página, con `tabIndex={-1}`. */
+  alternativa?: RefObject<HTMLElement | null>;
   children: (cerrar: () => void) => ReactNode;
 }) {
   const [abierta, setAbierta] = useState(false);
@@ -66,8 +70,8 @@ export function Accion({
   useEffect(() => {
     if (abierta || !volver.current) return;
     volver.current = false;
-    boton.current?.querySelector("button")?.focus();
-  }, [abierta]);
+    (boton.current?.querySelector("button") ?? alternativa?.current)?.focus();
+  }, [abierta, alternativa]);
   if (abierta) {
     return children(() => {
       volver.current = true;
@@ -143,7 +147,7 @@ function Marco({
     setGuardando(false);
     if (r.ok) {
       alCerrar();
-      contexto.avisar(r.datos);
+      contexto.avisar(r.datos, alDia === true);
     } else {
       setFaltas(r.falla.faltas);
       const { mensaje } = r.falla;

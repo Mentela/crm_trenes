@@ -821,6 +821,23 @@ describe("quién emite, lee y registra (contrato 7.2.10.2; Ley 25.326)", () => {
     }
   });
 
+  it("REQ-SUC-018: el listado dice si está vacío porque no hay documentos o porque el usuario no ve todas las empresas", async () => {
+    const listar = async (quien: Usuario, periodo: string) =>
+      ok(pedir(quien, "GET", `${DOCUMENTOS}?tipo=parte_diario&linea=belgrano&periodo=${periodo}`));
+    const conDocumento = PARTE.periodo;
+    const sinNinguno = "2027-08-15";
+    const visto = await listar(usuario, conDocumento);
+    expect(visto.veTodasLasEmpresas).toBe(true);
+    expect(visto.documentos.map((d: { id: string }) => d.id)).toContain(documento.id);
+    expect(await listar(usuario, sinNinguno)).toEqual({ veTodasLasEmpresas: true, documentos: [], siguiente: null });
+    // Al que tiene el alcance limitado le responde lo mismo haya o no haya: no se entera de que hay uno.
+    for (const limitado of [limitadoA(empresa, usuario), subcontratistaDe(empresa, ["c3"]), deUnRamal]) {
+      for (const periodo of [conDocumento, sinNinguno]) {
+        expect(await listar(limitado, periodo)).toEqual({ veTodasLasEmpresas: false, documentos: [], siguiente: null });
+      }
+    }
+  });
+
   it("REQ-SUC-014 y REQ-SUC-018: no emite quien no ve todas las empresas o la línea entera, porque saldría incompleto", async () => {
     for (const limitado of [limitadoA(empresa, usuario), deUnRamal]) {
       // Ni uno nuevo ni el ya emitido.

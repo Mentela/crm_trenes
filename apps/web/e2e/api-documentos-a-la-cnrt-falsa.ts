@@ -44,6 +44,8 @@ const problema = (route: Route, status: number, title: string, detail?: string) 
 const claimsDe = (token: string) =>
   JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
     sub: string;
+    empresas: string[];
+    ramales: string[];
     realm_access: { roles: string[] };
   };
 
@@ -178,9 +180,11 @@ export class ApiDeDocumentosFalsa {
     if (ruta === "/documentos-a-la-cnrt") {
       const es = (d: DocumentoFalsoALaCnrt) =>
         (["tipo", "linea", "periodo"] as const).every((c) => d[c] === url.searchParams.get(c));
-      return route.fulfill({
-        json: { documentos: this.documentos.filter(es).map((d) => this.leido(d)), siguiente: null },
-      });
+      // Como la API: con el alcance limitado no ve ninguno, y se le dice que es por eso.
+      const { empresas, ramales } = claimsDe(this.token);
+      const veTodasLasEmpresas = empresas.includes("*") && ramales.includes("*");
+      const documentos = veTodasLasEmpresas ? this.documentos.filter(es).map((d) => this.leido(d)) : [];
+      return route.fulfill({ json: { veTodasLasEmpresas, documentos, siguiente: null } });
     }
     const [, id, pdf] = ruta.match(/^\/documentos-a-la-cnrt\/([^/]+)(\/pdf)?$/) ?? [];
     const documento = this.documentos.find((d) => d.id === id);

@@ -89,8 +89,14 @@ export const alDia = (remision: RemisionDelPeriodo, ahora: Date): RemisionDelPer
     ? { ...remision, estado: "vencida" }
     : remision;
 
-/** Los documentos de un período con sus envíos, y cuánto adelanta el reloj del servidor al del navegador. */
-export type DocumentosDelPeriodo = { documentos: DocumentoALaCnrt[]; desfaseDelServidor: number };
+/** Los documentos de un período con sus envíos. */
+export type DocumentosDelPeriodo = {
+  /** Si no, `documentos` va vacío aunque haya alguno: no se sabe cómo está la remisión (contrato 7.2.10.2). */
+  veTodasLasEmpresas: boolean;
+  documentos: DocumentoALaCnrt[];
+  /** Cuánto adelanta el reloj del servidor al del navegador. */
+  desfaseDelServidor: number;
+};
 
 // --- Rutas ----------------------------------------------------------------------------------------------------------
 
@@ -111,17 +117,20 @@ export async function leerDocumentos(
 ): Promise<DocumentosDelPeriodo> {
   let desfaseDelServidor = 0;
   const consulta = new URLSearchParams({ tipo, linea, periodo, limite: String(LIMITE) });
-  const { documentos } = await leer<{ documentos: { id: string }[] }>(`${RUTA_DE_DOCUMENTOS}?${consulta}`, {
-    senal,
-    cliente: conRelojDelServidor(cliente, (desfase) => {
-      desfaseDelServidor = desfase;
-    }),
-    prohibido: PROHIBIDO,
-  });
+  const { veTodasLasEmpresas, documentos } = await leer<{ veTodasLasEmpresas: boolean; documentos: { id: string }[] }>(
+    `${RUTA_DE_DOCUMENTOS}?${consulta}`,
+    {
+      senal,
+      cliente: conRelojDelServidor(cliente, (desfase) => {
+        desfaseDelServidor = desfase;
+      }),
+      prohibido: PROHIBIDO,
+    },
+  );
   const conEnvios = await Promise.all(
     documentos.map((d) => leer<DocumentoALaCnrt>(rutaDelDocumento(d.id), { senal, cliente, prohibido: PROHIBIDO })),
   );
-  return { documentos: conEnvios, desfaseDelServidor };
+  return { veTodasLasEmpresas, documentos: conEnvios, desfaseDelServidor };
 }
 
 // --- Escrituras -----------------------------------------------------------------------------------------------------

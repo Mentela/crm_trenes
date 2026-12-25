@@ -216,16 +216,19 @@ describe("lo que se revisa antes de mandar", () => {
 it("REQ-SUC-018: lee todos los documentos del período con sus envíos y anota la hora del servidor", async () => {
   const pedidas: string[] = [];
   const uno = documentoDeEjemplo();
-  const { documentos, desfaseDelServidor } = await leerDocumentos(
+  const { veTodasLasEmpresas, documentos, desfaseDelServidor } = await leerDocumentos(
     { tipo: "parte_diario", linea: "belgrano", periodo: "2027-09-09" },
     {
       cliente: async (ruta) => {
         pedidas.push(ruta);
-        const cuerpo = ruta.includes("?") ? { documentos: [{ id: uno.id }], siguiente: null } : uno;
+        const cuerpo = ruta.includes("?")
+          ? { veTodasLasEmpresas: true, documentos: [{ id: uno.id }], siguiente: null }
+          : uno;
         return Response.json(cuerpo, { headers: { date: new Date(Date.now() + 3_600_000).toUTCString() } });
       },
     },
   );
+  expect(veTodasLasEmpresas).toBe(true);
   expect(documentos).toEqual([uno]);
   expect(pedidas).toEqual([
     "/api/sucesos/documentos-a-la-cnrt?tipo=parte_diario&linea=belgrano&periodo=2027-09-09&limite=50",

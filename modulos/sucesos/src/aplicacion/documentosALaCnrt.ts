@@ -497,10 +497,11 @@ export async function listarDocumentosALaCnrt(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   filtro: FiltroDeDocumentos,
-): Promise<{ documentos: DocumentoALaCnrt[]; siguiente: string | null }> {
+): Promise<{ veTodasLasEmpresas: boolean; documentos: DocumentoALaCnrt[]; siguiente: string | null }> {
   const alcance = condicionDe(usuario, "leer", "d");
-  // Contrato 7.2.10.2: quien está limitado a unas empresas o a unos ramales no ve ninguno.
-  if (!veTodasLasEmpresas(usuario.alcance)) return { documentos: [], siguiente: null };
+  // Contrato 7.2.10.2: quien está limitado a unas empresas o a unos ramales no ve ninguno. Se le dice que es por su
+  // alcance, sin mirar si hay alguno: si no, una remisión vencida sin documentos no se distingue de una que no puede ver.
+  if (!veTodasLasEmpresas(usuario.alcance)) return { veTodasLasEmpresas: false, documentos: [], siguiente: null };
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeDocumentos(deps.db)
     .where(alcance)
@@ -517,7 +518,7 @@ export async function listarDocumentosALaCnrt(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   const ultimo = pagina.at(-1);
-  if (!ultimo) return { documentos: [], siguiente: null };
+  if (!ultimo) return { veTodasLasEmpresas: true, documentos: [], siguiente: null };
   const envios = await consultaDeEnvios(deps.db)
     .where((eb) =>
       eb.or(
@@ -534,6 +535,7 @@ export async function listarDocumentosALaCnrt(
     .execute();
   const porPeriodo = Map.groupBy(envios, claveDelPeriodo);
   return {
+    veTodasLasEmpresas: true,
     documentos: pagina.map((f) => documentoDe(deps, usuario, f, porPeriodo.get(claveDelPeriodo(f)) ?? [])),
     siguiente: filas.length > limite ? cursorDe(ultimo) : null,
   };

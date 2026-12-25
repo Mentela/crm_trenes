@@ -278,6 +278,12 @@ export const documentoEmitido = {
 export const paginaDeDocumentos = {
   type: "object",
   properties: {
+    veTodasLasEmpresas: {
+      type: "boolean",
+      description:
+        "Si el alcance del usuario tiene todas las empresas y todos los ramales, que es lo que lleva cada documento. Con " +
+        "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión",
+    },
     documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
     siguiente: { type: ["string", "null"] },
   },

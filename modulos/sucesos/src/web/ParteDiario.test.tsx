@@ -173,7 +173,7 @@ describe("parte diario: el contenido", () => {
     const r = abrir(
       porRuta({
         [PARTE]: (p) => json(parte({ dia: consultaDe(p).dia ?? "", completo: true })),
-        "/api/sucesos/documentos-a-la-cnrt": () => json({ documentos: [], siguiente: null }),
+        "/api/sucesos/documentos-a-la-cnrt": () => json({ veTodasLasEmpresas: true, documentos: [], siguiente: null }),
       }),
     );
     await screen.findByRole("table", { name: "Novedades del día" });
@@ -182,9 +182,9 @@ describe("parte diario: el contenido", () => {
     expect(reloj.textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
     expect(reloj.textContent).toContain("restan");
     const remision = screen.getByRole("region", { name: "Remisión a la CNRT" });
-    expect(within(remision).queryByText(/^Estado:/)).toBeNull();
-    expect(remision.textContent).toContain("No se ve ningún parte emitido de Belgrano");
-    expect(remision.textContent).toContain("puede haber uno enviado que acá no aparece");
+    expect(within(remision).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
+    expect(remision.textContent).toContain("No hay ningún parte emitido de Belgrano");
+    expect(within(remision).getByRole("button").textContent).toBe("Emitir el parte de Belgrano");
     expect(encabezado()).toContain("Completo");
     expect(partes(r.pedidos).map((p) => consultaDe(p).dia)).toEqual(["2027-09-10", "2027-09-09"]);
   });

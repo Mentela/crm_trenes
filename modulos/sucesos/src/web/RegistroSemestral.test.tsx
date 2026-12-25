@@ -81,7 +81,7 @@ const normal = (cambios: Record<string, (p: Pedido) => Response> = {}) =>
   porRuta({
     [SEMESTRES]: () => json(LOS_DOS),
     [REGISTRO]: (p) => json(registro(Number(consultaDe(p).semestre))),
-    [DOCUMENTOS]: () => json({ documentos: [], siguiente: null }),
+    [DOCUMENTOS]: () => json({ veTodasLasEmpresas: true, documentos: [], siguiente: null }),
     ...cambios,
   });
 
@@ -249,7 +249,7 @@ describe("registro semestral: el corte lo fija el reloj del servidor (T1-154)", 
   /** El servidor rechaza un corte futuro (422) y solo cuenta lo que pasó hasta el corte. */
   const servidor = porRuta({
     [SEMESTRES]: () => conHora(json(LOS_DOS)),
-    [DOCUMENTOS]: () => conHora(json({ documentos: [], siguiente: null })),
+    [DOCUMENTOS]: () => conHora(json({ veTodasLasEmpresas: true, documentos: [], siguiente: null })),
     [REGISTRO]: (p) => {
       const corte = consultaDe(p).corte ?? "";
       if (Date.parse(corte) > SERVIDOR.getTime()) {

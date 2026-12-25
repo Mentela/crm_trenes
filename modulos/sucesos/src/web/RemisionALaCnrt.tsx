@@ -5,7 +5,7 @@
 // La API autoriza todo (T1-72): lo que se esconde acá es lo que se sabe que no va a poder.
 import { Insignia, LINEAS, type Pedir, RelojDePlazo, useAhora, useAlcancePermitido, useUsuario } from "@crm/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BotonOcupable, CampoDeSeleccion } from "./comun.tsx";
 import { fechaHora } from "./detalle.ts";
 import {
@@ -113,25 +113,36 @@ function Presentacion({
     queryKey: clave,
     queryFn: ({ signal }) => leerDocumentos({ tipo, linea, periodo }, { senal: signal, cliente }),
   });
-  const [hecho, setHecho] = useState({ mensaje: "", vez: 0 });
+  // `sinReleer`: la lectura que se ve es de antes del cambio, y de cuándo es. Con otra que salga bien, deja de valer.
+  const [hecho, setHecho] = useState<{ mensaje: string; vez: number; sinReleer: number | null }>({
+    mensaje: "",
+    vez: 0,
+    sinReleer: null,
+  });
   const region = useRef<HTMLDivElement>(null);
+  const nota = useRef<HTMLParagraphElement>(null);
   // El formulario que tenía el foco se cierra: pasa a lo que quedó hecho (WCAG 2.4.3).
   useEffect(() => {
     if (hecho.vez > 0) region.current?.focus();
   }, [hecho]);
-  const avisar = useCallback((mensaje: string) => setHecho((h) => ({ mensaje, vez: h.vez + 1 })), []);
   const contexto: Contexto = {
     cliente,
-    avisar,
+    avisar: (mensaje, alDia) => {
+      const sinReleer = alDia ? null : (consultas.getQueryState(clave)?.dataUpdatedAt ?? null);
+      setHecho((h) => ({ mensaje, vez: h.vez + 1, sinReleer }));
+    },
+    // Se actualizó solo si llegó una lectura nueva: sin conexión el pedido queda en pausa, sin error y sin leer nada.
     recargar: async () => {
+      const lecturas = () => consultas.getQueryState(clave)?.dataUpdateCount ?? 0;
+      const antes = lecturas();
       await consultas.invalidateQueries({ queryKey: clave });
-      return consultas.getQueryState(clave)?.status !== "error";
+      return lecturas() > antes;
     },
   };
   const que = nombreDelDocumento(tipo);
   const donde = nombreDeLinea(linea);
   const plazo = { nombre, norma, inicio, vence };
-  const sinActualizar = hecho.vez > 0 && consulta.isError;
+  const sinActualizar = hecho.sinReleer !== null && hecho.sinReleer === consulta.dataUpdatedAt;
 
   if (consulta.isError && consulta.data === undefined) {
     return (
@@ -146,12 +157,17 @@ function Presentacion({
   }
   return (
     <Seccion consulta={consulta} carga={`Cargando los documentos del ${que}…`} error="No pudimos traer los documentos">
-      {({ documentos, desfaseDelServidor }) => {
+      {({ veTodasLasEmpresas, documentos, desfaseDelServidor }) => {
         const reloj = () => ahora ?? new Date(Date.now() + desfaseDelServidor);
         // La hora del servidor, que es la que decide si venció: el reloj del navegador puede estar corrido.
         const instante = ahora ?? new Date(vivo.getTime() + desfaseDelServidor);
         const delPeriodo = documentos.flatMap((d) => d.envios);
-        const remision = documentos[0]?.remision;
+        // Sin ningún documento, a quien los vería todos se le dice cómo está: no se mandó nada. A los demás no se les
+        // afirma, porque puede haber uno enviado que no ven (contrato 7.2.10.2).
+        const sinNinguno: RemisionDelPeriodo | undefined = veTodasLasEmpresas
+          ? { vence: vence.toISOString(), estado: "pendiente", cumplidaEn: null, aValidarEn: null }
+          : undefined;
+        const remision = documentos[0]?.remision ?? sinNinguno;
         return (
           <>
             {remision ? (
@@ -169,14 +185,17 @@ function Presentacion({
               {sinActualizar ? `${hecho.mensaje} ${SIN_ACTUALIZAR}` : hecho.mensaje}
             </div>
             {sinActualizar && (
-              <BotonDeActualizar recargar={contexto.recargar} alActualizar={() => region.current?.focus()} />
+              <BotonDeActualizar
+                recargar={contexto.recargar}
+                alActualizar={() => setHecho((h) => ({ ...h, sinReleer: null }))}
+                alIrse={() => region.current?.focus()}
+              />
             )}
             {documentos.length === 0 ? (
-              // Contrato 7.2.10.2: a quien no ve todas las empresas la API le devuelve la lista vacía, y la web no sabe
-              // quién es (`UsuarioWeb` no trae las empresas): no se afirma que no haya ninguno ni cómo está la remisión.
-              <p className="sucesos-detalle__nota">
-                No se ve ningún {que} emitido de {donde}. Los ve quien tiene todas las empresas y la línea entera en su
-                alcance: con menos, puede haber uno enviado que acá no aparece.
+              <p ref={nota} tabIndex={-1} className="sucesos-detalle__nota">
+                {veTodasLasEmpresas
+                  ? `No hay ningún ${que} emitido de ${donde}.`
+                  : "El documento que se manda a la CNRT lleva los sucesos de todas las empresas: con tu alcance no se ve si ya se emitió o se envió."}
               </p>
             ) : (
               <ul className="sucesos-remision__lista" aria-label={`Documentos emitidos de ${donde}`}>
@@ -195,6 +214,9 @@ function Presentacion({
                     : `Emitir otro ${que} con otra fecha de corte`
                 }
                 variante={documentos.length === 0 ? "primario" : "fantasma"}
+                // La API responde 403 a quien no ve todas: el documento le saldría incompleto (técnico 8.4.1; contrato 24).
+                corresponde={veTodasLasEmpresas}
+                alternativa={nota}
               >
                 {(cerrar) => (
                   <FormularioDeEmision
@@ -253,7 +275,25 @@ function Vencimiento({
 }
 
 /** Vuelve a leer después de un cambio que se guardó. Si no puede, lo dice al lado y el foco sigue en el botón. */
-function BotonDeActualizar({ recargar, alActualizar }: { recargar: Contexto["recargar"]; alActualizar: () => void }) {
+function BotonDeActualizar({
+  recargar,
+  alActualizar,
+  alIrse,
+}: {
+  recargar: Contexto["recargar"];
+  alActualizar: () => void;
+  /** Se fue con el foco puesto: también si la lectura llegó sola, al volver la conexión (WCAG 2.4.3). */
+  alIrse: () => void;
+}) {
+  const caja = useRef<HTMLDivElement>(null);
+  const irse = useRef(alIrse);
+  irse.current = alIrse;
+  useLayoutEffect(() => {
+    const suya = caja.current;
+    return () => {
+      if (suya?.contains(document.activeElement)) irse.current();
+    };
+  }, []);
   const [leyendo, setLeyendo] = useState(false);
   const [fallo, setFallo] = useState(false);
   async function actualizar() {
@@ -262,11 +302,10 @@ function BotonDeActualizar({ recargar, alActualizar }: { recargar: Contexto["rec
     const listo = await recargar();
     setLeyendo(false);
     setFallo(!listo);
-    // El botón se va con el aviso: el foco pasa a lo que quedó hecho (WCAG 2.4.3).
     if (listo) alActualizar();
   }
   return (
-    <div className="sucesos-remision__acciones">
+    <div ref={caja} className="sucesos-remision__acciones">
       <BotonOcupable ocupado={leyendo} alPulsar={() => void actualizar()}>
         Actualizar lo que se ve
       </BotonOcupable>
@@ -423,8 +462,14 @@ function Envio({
   const noDecide = porQueNoDecide(usuario, documento, envio, delPeriodo);
   const quien = (actor: string | null) => (esPropio(usuario, actor) ? "Vos" : "Otra persona");
   const { validacion, rechazoAnterior, anulacion, archivo } = envio;
+  const articulo = useRef<HTMLElement>(null);
   return (
-    <article className="sucesos-remision__envio" aria-label={`Envío del ${fechaHora(envio.enviadoEn)}`}>
+    <article
+      ref={articulo}
+      tabIndex={-1}
+      className="sucesos-remision__envio"
+      aria-label={`Envío del ${fechaHora(envio.enviadoEn)}`}
+    >
       <h4 className="sucesos-remision__titulo">
         Enviado el <time dateTime={envio.enviadoEn}>{fechaHora(envio.enviadoEn)}</time>
         {anulacion && <Insignia tono="alerta">Anulado</Insignia>}
@@ -470,12 +515,21 @@ function Envio({
       {envio.aValidar && noDecide && <p className="sucesos-detalle__nota">{noDecide}</p>}
       {puede && (
         <>
-          <Accion etiqueta="Aprobar o rechazar la hora" corresponde={envio.aValidar && noDecide === null}>
+          <Accion
+            etiqueta="Aprobar o rechazar la hora"
+            corresponde={envio.aValidar && noDecide === null}
+            alternativa={articulo}
+          >
             {(cerrar) => (
               <FormularioDeDecision envio={envio} noDecide={noDecide} contexto={contexto} alCerrar={cerrar} />
             )}
           </Accion>
-          <Accion etiqueta="Anular el envío" variante="fantasma" corresponde={anulacion === null}>
+          <Accion
+            etiqueta="Anular el envío"
+            variante="fantasma"
+            corresponde={anulacion === null}
+            alternativa={articulo}
+          >
             {(cerrar) => <FormularioDeAnulacion envio={envio} contexto={contexto} alCerrar={cerrar} />}
           </Accion>
         </>

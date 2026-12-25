@@ -2,6 +2,7 @@
 // La presentación del parte y del registro a la CNRT (T1-451), montada en sus dos páginas. La API no corre acá: cada
 // test dice qué responde, con las formas de `src/http/esquemasDeDocumentosALaCnrt.ts`.
 import { SIN_RESTRICCION, type UsuarioWeb } from "@crm/ui";
+import { onlineManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,7 +63,11 @@ const ALMACEN_CAIDO = {
 };
 
 /** Lo que hay en la API: el test lo cambia como lo cambiaría otra persona. */
-type Estado = { documentos: DocumentoALaCnrt[] };
+type Estado = {
+  documentos: DocumentoALaCnrt[];
+  /** Si el alcance de quien pregunta tiene todas las empresas; si no, la lista va vacía. Por omisión, sí. */
+  veTodas?: boolean;
+};
 
 const api =
   (estado: Estado, escritura: Responder = () => json({ title: "Sin respuesta prevista" }, 404)): Responder =>
@@ -71,7 +76,9 @@ const api =
     if (p.metodo === "POST") return escritura(p);
     if (ruta === DOCUMENTOS) {
       const { linea } = consultaDe(p);
-      return json({ documentos: estado.documentos.filter((d) => d.linea === linea), siguiente: null });
+      const veTodasLasEmpresas = estado.veTodas ?? true;
+      const documentos = veTodasLasEmpresas ? estado.documentos.filter((d) => d.linea === linea) : [];
+      return json({ veTodasLasEmpresas, documentos, siguiente: null });
     }
     const documento = estado.documentos.find((d) => ruta === `${DOCUMENTOS}/${d.id}`);
     if (documento) return json(documento);
@@ -184,10 +191,10 @@ describe("remisión a la CNRT: estados", () => {
   ])(
     "REQ-SUC-018: %s, a quien ve solo su empresa la lista le llega vacía: el vencimiento con su norma, sin afirmar el estado",
     async (_, ahora, texto) => {
-      // Contrato 7.2.10.2: la API no le muestra ninguno (`veTodasLasEmpresas`), y puede haber uno enviado.
+      // Contrato 7.2.10.2: la API no le muestra ninguno (`veTodasLasEmpresas`), aunque haya uno enviado.
       montar(
         (cliente) => <ParteDiario params={{}} ahora={new Date(ahora)} cliente={cliente} />,
-        api({ documentos: [] }),
+        api({ documentos: [documentoDeEjemplo({ envios: [envioDeEjemplo()] })], veTodas: false }),
         { lineas: ["belgrano"], ramales: SIN_RESTRICCION },
         { id: "u-via", nombre: "Jefe de vía", empresa: "concesionaria", roles: ["concesionario"] },
       );
@@ -195,10 +202,31 @@ describe("remisión a la CNRT: estados", () => {
       const reloj = await screen.findByRole("group", { name: "Parte diario a la CNRT" });
       expect(reloj.textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
       expect(reloj.textContent).toContain(texto);
-      expect(panel().textContent).toContain("No se ve ningún parte emitido de Belgrano");
-      expect(panel().textContent).toContain("puede haber uno enviado que acá no aparece");
+      expect(panel().textContent).toContain("lleva los sucesos de todas las empresas");
+      expect(panel().textContent).toContain("con tu alcance no se ve si ya se emitió o se envió");
+      // Emitir le daría 403.
+      expect(within(panel()).queryByRole("button")).toBeNull();
       expect(within(panel()).queryByText(/^Estado:/)).toBeNull();
       expect(panel().textContent).not.toMatch(/pendiente|vencida|vencido/i);
+    },
+  );
+
+  it.each([
+    ["en plazo", "2027-09-10T12:00:00Z", "Pendiente", "Vence el 10/09/2027 23:59"],
+    ["con el plazo pasado", "2027-09-11T12:00:00Z", "Vencida", "vencido hace"],
+  ])(
+    "REQ-SUC-018: %s y sin ningún documento emitido, a quien ve todas las empresas le dice el estado y le deja emitir",
+    async (_, ahora, estado, plazo) => {
+      montar(
+        (cliente) => <ParteDiario params={{}} ahora={new Date(ahora)} cliente={cliente} />,
+        api({ documentos: [] }),
+      );
+      fireEvent.change(await screen.findByLabelText("Día"), { target: { value: "2027-09-09" } });
+      expect((await screen.findByText(/^Estado:/)).textContent).toBe(`Estado: ${estado}`);
+      expect(vencimiento().textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
+      expect(vencimiento().textContent).toContain(plazo);
+      expect(panel().textContent).toContain("No hay ningún parte emitido de Belgrano");
+      expect(within(panel()).getByRole("button").textContent).toBe("Emitir el parte de Belgrano");
     },
   );
 
@@ -401,7 +429,7 @@ describe("remisión a la CNRT: emitir y bajar", () => {
     expect(within(panel()).getByText("Tiene que ser desde el fin del día")).toBeTruthy();
   });
 
-  it("REQ-SUC-014: a quien no ve todas las empresas, el 403 de la emisión le dice por qué", async () => {
+  it("REQ-SUC-014: si dejó de ver todas las empresas con la página abierta, el 403 de la emisión le dice por qué", async () => {
     const usuario = userEvent.setup();
     await abrirElParte(
       api({ documentos: [] }, () =>
@@ -413,6 +441,20 @@ describe("remisión a la CNRT: emitir y bajar", () => {
     const alerta = await within(panel()).findByRole("alert");
     expect(alerta.textContent).toContain("Lo emite quien ve los sucesos de todas las empresas.");
     expect(alerta.contains(document.activeElement) || document.activeElement?.contains(alerta)).toBe(true);
+  });
+
+  it("REQ-SUC-014: si con el formulario abierto se sabe que ya no ve todas las empresas, al cancelar no queda «Emitir» y el foco no se pierde", async () => {
+    const usuario = userEvent.setup();
+    const estado: Estado = { documentos: [] };
+    const { consultas } = await abrirElParte(api(estado));
+    await usuario.click(await boton("Emitir el parte de Belgrano"));
+    estado.veTodas = false;
+    await act(() => consultas.invalidateQueries({ queryKey: ["sucesos", "documentos-a-la-cnrt"] }));
+    const nota = await within(panel()).findByText(/con tu alcance no se ve si ya se emitió o se envió/);
+    expect(within(panel()).queryByText(/^Estado:/)).toBeNull();
+    await usuario.click(await boton("Cancelar"));
+    expect(within(panel()).queryByRole("button")).toBeNull();
+    expect(document.activeElement).toBe(nota);
   });
 
   describe("bajar", () => {
@@ -626,6 +668,89 @@ describe("remisión a la CNRT: registrar el envío", () => {
     expect(m.escrituras()).toHaveLength(1);
   });
 
+  it("REQ-SUC-018: si se guardó y se cortó la conexión, no dice que lo actualizó; al volver, se actualiza solo y el foco no se pierde", async () => {
+    const usuario = userEvent.setup();
+    const documento = documentoDeEjemplo();
+    const remision = { ...documento.remision, estado: "cumplida", cumplidaEn: "2027-09-10T11:30:00.000Z" } as const;
+    const estado: Estado = { documentos: [documento] };
+    try {
+      await abrirElParte(
+        api(estado, () => {
+          estado.documentos = [{ ...documento, remision, envios: [envioDeEjemplo()] }];
+          onlineManager.setOnline(false);
+          return json({ ...envioDeEjemplo(), remision }, 201);
+        }),
+      );
+      await usuario.click(await boton("Registrar el envío"));
+      await completar(usuario);
+      await usuario.click(await boton("Registrar el envío"));
+      const region = await within(panel()).findByText(/Registramos el envío del 10\/09\/2027 08:30/);
+      expect(region.textContent).toContain("no pudimos actualizar lo que se ve");
+      expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
+      await usuario.click(await boton("Actualizar lo que se ve"));
+      expect((await within(panel()).findByRole("alert")).textContent).toContain("Todavía no pudimos");
+
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Cumplida"));
+      expect(region.textContent).not.toContain("no pudimos actualizar");
+      expect(within(panel()).queryByRole("button", { name: "Actualizar lo que se ve" })).toBeNull();
+      // El foco estaba en el botón que se fue (WCAG 2.4.3).
+      expect(document.activeElement).toBe(region);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("REQ-SUC-018: si se guardó y se releyó bien, una relectura que falla después no dice que quedó sin actualizar", async () => {
+    const usuario = userEvent.setup();
+    const documento = documentoDeEjemplo();
+    const estado: Estado = { documentos: [documento] };
+    const red = conRutasQueFallan(
+      api(estado, () => {
+        estado.documentos = [{ ...documento, envios: [envioDeEjemplo()] }];
+        return json({ ...envioDeEjemplo(), remision: documento.remision }, 201);
+      }),
+    );
+    const { consultas } = await abrirElParte(red.responder);
+    await usuario.click(await boton("Registrar el envío"));
+    await completar(usuario);
+    await usuario.click(await boton("Registrar el envío"));
+    const region = await within(panel()).findByText(/Registramos el envío del 10\/09\/2027 08:30/);
+    const envio = within(panel()).getByRole("article", { name: "Envío del 10/09/2027 08:30" });
+    expect(envio.textContent).toContain("ConstanciaAcuse 4471");
+    red.romper(DOCUMENTOS);
+    await refetchFallido(consultas, ["sucesos", "documentos-a-la-cnrt"]);
+    expect(region.textContent).toContain("Registramos el envío");
+    expect(region.textContent).not.toContain("no pudimos actualizar");
+    expect(within(panel()).queryByRole("button", { name: "Actualizar lo que se ve" })).toBeNull();
+  });
+
+  it("REQ-SUC-018: si se guardó sin poder releer y una lectura posterior sale bien, saca el aviso", async () => {
+    const usuario = userEvent.setup();
+    const estado: Estado = { documentos: [documentoDeEjemplo()] };
+    let cortada = false;
+    const red = api(estado, () => {
+      cortada = true;
+      return json({ ...envioDeEjemplo(), remision: documentoDeEjemplo().remision }, 201);
+    });
+    const { consultas } = await abrirElParte((p) =>
+      cortada && p.metodo === "GET" && p.ruta.startsWith(DOCUMENTOS) ? json({ title: "Error" }, 503) : red(p),
+    );
+    await usuario.click(await boton("Registrar el envío"));
+    await completar(usuario);
+    await usuario.click(await boton("Registrar el envío"));
+    const region = await within(panel()).findByText(/no pudimos actualizar lo que se ve/);
+    cortada = false;
+    const clave = ["sucesos", "documentos-a-la-cnrt"];
+    await act(() => consultas.invalidateQueries({ queryKey: clave }));
+    await waitFor(() => expect(region.textContent).not.toContain("no pudimos actualizar"));
+    // Y no vuelve si después falla otra.
+    cortada = true;
+    await refetchFallido(consultas, clave);
+    expect(region.textContent).toContain("Registramos el envío");
+    expect(region.textContent).not.toContain("no pudimos actualizar");
+  });
+
   it("REQ-SUC-018: cancelar cierra el formulario y devuelve el foco al botón", async () => {
     const usuario = userEvent.setup();
     await abrirElParte(api({ documentos: [documentoDeEjemplo()] }));
@@ -738,7 +863,30 @@ describe("remisión a la CNRT: decidir sobre un envío cargado tarde", () => {
     expect(within(panel()).getByText(/Rechazada el 10\/09\/2027 08:50\. La fecha del sello es otra/)).toBeTruthy();
     expect(fundamento().value).toBe(FUNDAMENTO);
     expect(within(panel()).queryByRole("button", { name: "Guardar la decisión" })).toBeNull();
-    expect(await boton("Cerrar")).toBeTruthy();
+    // El botón que abría el formulario ya no está: el foco pasa al envío, no se pierde en la página (WCAG 2.4.3).
+    await usuario.click(await boton("Cerrar"));
+    expect(screen.queryByRole("textbox", { name: "Fundamento" })).toBeNull();
+    expect(within(panel()).queryByRole("button", { name: "Aprobar o rechazar la hora" })).toBeNull();
+    expect(document.activeElement).toBe(within(panel()).getByRole("article", { name: "Envío del 10/09/2027 08:30" }));
+  });
+
+  it("REQ-SUC-014: sin conexión tras el 409, no dice que actualizó lo que se ve", async () => {
+    const usuario = userEvent.setup();
+    try {
+      await abrirElParte(
+        api({ documentos: [documento] }, () => {
+          onlineManager.setOnline(false);
+          return json({ title: "El envío ya se validó" }, 409);
+        }),
+        JEFE,
+      );
+      await decidir(usuario);
+      const alerta = await within(panel()).findByRole("alert");
+      expect(alerta.textContent).toContain("Tampoco pudimos actualizar lo que se ve");
+      expect(alerta.textContent).not.toContain("Actualizamos lo que se ve");
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it("REQ-SUC-014: si tras el 409 tampoco se puede releer, no dice que lo actualizó", async () => {
@@ -809,6 +957,30 @@ describe("remisión a la CNRT: anular", () => {
     await usuario.click(await boton("Anular el envío"));
     await waitFor(() => expect(m.escrituras()).toHaveLength(2));
     expect(cuerpoDe(m.escrituras()[1])).toEqual({ causa: "rebotado", motivo: MOTIVO, validacionId: "vec_3" });
+  });
+
+  it("REQ-SUC-014: si otra persona lo anuló (409), al cerrar el formulario el foco pasa al envío", async () => {
+    const usuario = userEvent.setup();
+    const envio = envioDeEjemplo();
+    const estado: Estado = { documentos: [documentoDeEjemplo({ envios: [envio] })] };
+    await abrirElParte(
+      api(estado, () => {
+        const anulacion = {
+          id: "ane_1",
+          anuladoEn: "2027-09-10T11:50:00.000Z",
+          causa: "rebotado",
+          anuladoPor: "usuario:u-otro",
+          motivo: MOTIVO,
+        } as const;
+        estado.documentos = [documentoDeEjemplo({ envios: [{ ...envio, anulacion }] })];
+        return json({ title: "El envío ya está anulado" }, 409);
+      }),
+    );
+    await anular(usuario);
+    expect((await within(panel()).findByRole("alert")).textContent).toContain("El envío ya está anulado");
+    expect(panel().textContent).toContain("Este envío ya está anulado: no hay nada que guardar.");
+    await usuario.click(await boton("Cerrar"));
+    expect(document.activeElement).toBe(within(panel()).getByRole("article", { name: "Envío del 10/09/2027 08:30" }));
   });
 
   it.each([
