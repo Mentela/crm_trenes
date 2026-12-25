@@ -127,12 +127,16 @@ export function validarPedidoDeCorreccion(pedido: PedidoDeCorreccion): Correccio
   return { ...caso, valores };
 }
 
-/** El tramo que toca la corrección: el que rige en su fecha o, sin ella, el último. Antes de que rija el paso, 422. */
-export function tramoPedido({ caso, fecha }: CasoPedido, tramos: readonly TramoDeValor[]): TramoDeValor {
+/** El tramo que toca la corrección: el que rige en su fecha o, sin ella, el último. Antes de que rija lo corregido, 422. */
+export function tramoPedido(
+  { caso, fecha }: CasoPedido,
+  tramos: readonly TramoDeValor[],
+  que = "El paso a nivel",
+): TramoDeValor {
   const tramo = fecha === null ? tramos.at(-1) : tramos.find((t) => rigeEn(t, fecha));
   if (tramo) return tramo;
   const campo = caso === "cambio" ? "vigenteDesde" : "enFecha";
-  throw cambioInvalido([{ campo, mensaje: `El paso a nivel rige desde el ${tramos[0]?.vigenteDesde}` }]);
+  throw cambioInvalido([{ campo, mensaje: `${que} rige desde el ${tramos[0]?.vigenteDesde}` }]);
 }
 
 /**

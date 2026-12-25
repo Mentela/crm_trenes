@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { confirmarActa, type DependenciasDelActa } from "../aplicacion/actaDeTdP.ts";
 import { darDeBajaPasoANivel } from "../aplicacion/bajaDePasoANivel.ts";
 import { candadoDe, inventarioDeInicio, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
+import { obrasDeArteALaFecha } from "../aplicacion/obrasDeArte.ts";
 import { pasosANivelALaFecha } from "../aplicacion/pasosANivel.ts";
 import type { LeerActaDeBienes } from "../contratos.ts";
 import {
@@ -353,6 +354,26 @@ describe("responder el acta", () => {
       actaDeBienes: "sin-congelar",
     });
     await descartar(e, actaId);
+  });
+
+  it("REQ-RED-014: antes de confirmar se cuentan los pasos sin condición legal: baja con una cargada y sube si vuelve a «sin dato»", async () => {
+    const [paso] = await pasosANivelALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" });
+    for (const [condicion, esperados] of [
+      ["no-autorizado", 1],
+      ["sin-dato", 2],
+    ] as const) {
+      const pasoANivelId = paso?.pasoANivelId;
+      await e.escribir(`${CORRIGE}/condicion-legal-de-pasos-a-nivel`, {
+        pasoANivelId,
+        caso: "mal-cargado",
+        condicion,
+        motivo: "Mal cargado",
+      });
+      const { actaId } = await registrar(e, "urquiza");
+      const { sinDato } = (await e.leer(`${ACTAS}/${actaId}`, cnrt)).seCongela;
+      expect(sinDato, condicion).toMatchObject({ pasosANivel: 2, pasosSinCondicionLegal: esperados });
+      await descartar(e, actaId);
+    }
   });
 
   it("REQ-RED-022: los km sin clase recibida, velocidad o carga por eje bajan con lo que se carga", async () => {
@@ -732,6 +753,36 @@ describe("si cambió la red desde el registro", () => {
     expect(await congelada(e, "urquiza")).toBe(false);
   });
 
+  it("REQ-RED-022: corregir una obra de arte que rige el día del acta frena la confirmación, también si va y vuelve", async () => {
+    const [obra] = await obrasDeArteALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" });
+    const corregirObra = (datos: object) =>
+      e.escribir(`${CORRIGE}/datos-de-obras-de-arte`, {
+        obraDeArteId: obra?.obraDeArteId,
+        motivo: "Mal cargado",
+        ...datos,
+      });
+    // Un km mal cargado, un dato que cambió antes del acta, y un ida y vuelta que deja el mismo inventario.
+    for (const correcciones of [
+      [{ caso: "mal-cargado", km: 250.4 }],
+      [{ caso: "cambio", vigenteDesde: "2026-05-01", material: "Hormigón" }],
+      [
+        { caso: "mal-cargado", km: 250.5 },
+        { caso: "mal-cargado", km: 250.4 },
+      ],
+    ]) {
+      const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
+      for (const datos of correcciones) await corregirObra(datos);
+      const leida = await e.leer(`${ACTAS}/${actaId}`);
+      expect(leida.huellaDelInventario).toBe(huellaDelInventario);
+      expect(leida.seCongela.cambioLaRed).toBe(true);
+      const r = await confirmar(e, actaId);
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().codigo).toBe("red-cambiada");
+      await descartar(e, actaId);
+    }
+    expect(await congelada(e, "urquiza")).toBe(false);
+  });
+
   it("REQ-RED-022: una corrección de una capa que va y vuelve también frena: lo congelado sería igual, pero no es lo que se registró", async () => {
     const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
     const leer = async () => (await e.leer(`/red/segmentos-de-capa?ramal=uc&fecha=${HOY}&capa=velocidad`)).segmentos[0];
@@ -830,6 +881,15 @@ describe("si cambió la red desde el registro", () => {
       caso: "cambio",
       condicion: "autorizado",
       antecedente: "Res. SETOP 7/1981",
+      vigenteDesde: "2026-06-02",
+      motivo: "Relevado de nuevo",
+    });
+    // Y el material de una obra de arte.
+    const [obra] = await obrasDeArteALaFecha(e.base.db, { fecha: HOY, linea: "urquiza" });
+    await e.escribir(`${CORRIGE}/datos-de-obras-de-arte`, {
+      obraDeArteId: obra?.obraDeArteId,
+      caso: "cambio",
+      material: "Hierro",
       vigenteDesde: "2026-06-02",
       motivo: "Relevado de nuevo",
     });

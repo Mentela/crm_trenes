@@ -425,6 +425,21 @@ export type TablasDeRedFerroviaria = {
     importacion_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /**
+   * Correcciones del km y de los datos del anexo de una OdA (T1-482); `null` es «sin dato». Solo se agregan.
+   * `obras_de_arte` guarda lo cargado: para leer una OdA a una fecha se usa `aplicacion/obrasDeArte.ts`.
+   */
+  "red_ferroviaria.correcciones_de_obras_de_arte": {
+    id: GeneratedAlways<string>;
+    obra_de_arte_id: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    anterior: ColumnType<string | null, string | null, never>;
+    valor: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   /** Calificación de cada OdA con fecha, origen e inspector (REQ-RED-018). Solo se agregan. */
   "red_ferroviaria.calificaciones_de_obras_de_arte": {
     id: GeneratedAlways<string>;
