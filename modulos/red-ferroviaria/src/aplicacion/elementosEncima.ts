@@ -148,7 +148,12 @@ export async function rechazarSiQuedaAlgoSinTramo(trx: Conexion, salen: readonly
     const delRamal = salen.filter((t) => t.ramal === ramal);
     const vigenteDesde = delRamal.map((t) => t.vigenteDesde).sort()[0] as FechaCivil;
     const todosLosQueQuedan = await tramosDelRamal(trx, ramal);
-    for (const fecha of await diasQueCambian(trx, { ramal, vigenteDesde })) {
+    // También el día en que empezó cada uno: lo que tiene encima podía regir desde antes.
+    const dias = new Set([
+      ...(await diasQueCambian(trx, { ramal, vigenteDesde })),
+      ...delRamal.map((t) => t.vigenteDesde),
+    ]);
+    for (const fecha of [...dias].sort()) {
       const deEseDia = delRamal.filter((t) => rigeEn(t, fecha));
       if (deEseDia.length === 0) continue;
       const quedan = todosLosQueQuedan.filter((t) => rigeEn(t, fecha));

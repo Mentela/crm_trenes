@@ -355,6 +355,29 @@ describe("lo que el tramo tiene encima", () => {
     expect(await kmDe("b4")).toEqual([[0, 46]]);
   });
 
+  it("REQ-RED-007: en lugar de dos tramos con distinta vigencia, cuenta también el día en que empezó el más nuevo", async () => {
+    await importar(listado("b8", 61, [[10, 30]]));
+    await e.escribir(BAJAS, { tramoId: await tramoEn("b8", 10), motivo });
+    await importar(listado("b8", 62, [[0, 20]]));
+    await importar({ ...listado("b8", 63, [[20, 40]]), vigenteDesde: "2026-03-01" });
+    // Rigen desde el 2026-01-01, antes que el tramo que tienen debajo.
+    const parada = await cargarEstacion("b8", 35);
+    const paso = await cargarPaso("b8", 35);
+    await cargarObra("b8", 35);
+    const enLugarDe = [await tramoEn("b8", 0), await tramoEn("b8", 20)];
+    const r = await rechazar(409, ENTRAN, deLaFila(61, 1, { enLugarDe }), "tramo-con-elementos-encima");
+    expect(campos(r)).toEqual([
+      `estaciones/${parada}`,
+      `pasos-a-nivel/${paso}`,
+      expect.stringMatching(/^obras-de-arte\/\d+$/),
+    ]);
+    for (const mensaje of mensajes(r)) expect(mensaje).toContain("2026-03-01");
+    expect(await kmDe("b8")).toEqual([
+      [0, 20],
+      [20, 40],
+    ]);
+  });
+
   it("REQ-RED-003: si al tramo ya se le cambió algo, sacarlo se pide a propósito", async () => {
     await importar(listado("b5", 15, [[0, 50]]));
     const tramoId = await tramoEn("b5", 0);
