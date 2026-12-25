@@ -1,18 +1,21 @@
 // Escenario de los tests de la exportación completa (T1-469): un valor único y reconocible en cada texto libre de sucesos,
 // cargado por las rutas del módulo con la credencial `crm_app`, como en producción (ADR 0006 y 0011). Ningún valor se
 // escribe directo en la base. La red ferroviaria es un puerto en memoria (ADR 0009 §2): dice que toda ubicación está
-// concesionada.
+// concesionada. Suma un reclamo de ambiente, con quien lo hace: lo que otro módulo marca `reservado` y también audita.
 import { randomBytes, randomInt } from "node:crypto";
+import { crearPluginDeAmbiente } from "@crm/ambiente/http";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { sql } from "@crm/db";
 import { type Cargo, crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { darDeAltaLinea, darDeAltaRamal, registrarEje, registrarPuntoFijo } from "@crm/red";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
 import Fastify from "fastify";
 import { EMPRESA, type EntornoDeExportacion } from "./pruebas.test-utils.ts";
 
 type DependenciasDeSucesos = Parameters<typeof crearPluginDeSucesos>[0];
+type DependenciasDeAmbiente = Parameters<typeof crearPluginDeAmbiente>[0];
 
 /** El día de los sucesos, y uno con el primer semestre de la concesión ya cerrado, para emitir su registro. */
 const EL_DIA = "2027-07-08T12:00:00-03:00";
@@ -57,6 +60,8 @@ export type TextosDeSucesos = {
   porCampo: Map<string, string[]>;
   /** Los nombres y los legajos de los formularios /02 y /05, del padrón y de las personas del suceso. */
   personal: string[];
+  /** Quien hizo un reclamo de la comunidad en ambiente y su contacto: los del alta, que se editaron, y los que quedaron. */
+  reclamo: { anteriores: string[]; vigentes: string[] };
   /** El fundamento del descarte de un hecho relevante, el único que la auditoría lleva (REQ-SUC-006). */
   fundamentoDelDescarte: string;
 };
@@ -92,15 +97,19 @@ export async function cargarTextosDeSucesos(entorno: EntornoDeExportacion): Prom
     }),
     auditarConsulta: async () => {},
   });
+  const comunes = {
+    almacen,
+    concesion: { tomaDePosesion: new Date("2027-03-01T00:00:00-03:00"), finDeConcesion: "2077-02-28" },
+    reloj: { ahora: () => new Date(hora) },
+  };
   await app.register(
     crearPluginDeSucesos({
+      ...comunes,
       db: base.dbApp as unknown as DependenciasDeSucesos["db"],
-      almacen,
-      concesion: { tomaDePosesion: new Date("2027-03-01T00:00:00-03:00"), finDeConcesion: "2077-02-28" },
-      reloj: { ahora: () => new Date(hora) },
       consultasDeRed: red,
     }),
   );
+  await app.register(crearPluginDeAmbiente({ ...comunes, db: base.dbApp as unknown as DependenciasDeAmbiente["db"] }));
 
   const porCampo = new Map<string, string[]>();
   const anotar = (campo: string, valor: string) => {
@@ -382,7 +391,36 @@ export async function cargarTextosDeSucesos(entorno: EntornoDeExportacion): Prom
     await crear("/sucesos/documentos-a-la-cnrt", { ...documento, tipo: "parte_diario", periodo: "2027-09-09" });
   }
 
+  const reclamo: TextosDeSucesos["reclamo"] = { anteriores: [palabra(), palabra()], vigentes: [palabra(), palabra()] };
+  async function delReclamo() {
+    // Ambiente comprueba el ramal en el esquema `red`, que la aplicación solo lee: lo siembra la dueña de la base.
+    await base.db.transaction().execute(async (trx) => {
+      await darDeAltaLinea(trx, { codigo: "belgrano", nombre: "Belgrano Cargas" });
+      await darDeAltaRamal(trx, { id: "c3", linea: "belgrano", nombre: "Ramal C3" });
+      const [ramal, vigenteDesde, lon] = ["c3", "2027-03-01", -65.2] as const;
+      const vertices: [number, number][] = [
+        [lon, -26.8],
+        [lon, -26.7],
+      ];
+      await registrarEje(trx, { ramal, vertices, vigenteDesde });
+      await registrarPuntoFijo(trx, { ramal, km: 0, ubicacion: { wgs84: { lon, lat: -26.8 } }, vigenteDesde });
+      await registrarPuntoFijo(trx, { ramal, km: 11, ubicacion: { wgs84: { lon, lat: -26.7 } }, vigenteDesde });
+    });
+    const quien = ([reclamante, contacto]: string[]) => ({ reclamante, contacto });
+    const { id, version } = await crear("/ambiente/gestion-social/reclamos", {
+      recibidoEl: "2027-07-08",
+      linea: "belgrano",
+      ramal: "c3",
+      km: 2.5,
+      canal: "nota",
+      descripcion: "Ruido nocturno de las cuadrillas",
+      ...quien(reclamo.anteriores),
+    });
+    await editar(`/ambiente/gestion-social/reclamos/${id}`, { version, ...quien(reclamo.vigentes) });
+  }
+
   try {
+    await delReclamo();
     const id = await delSuceso();
     await delDescartado();
     await delPlan();
@@ -391,5 +429,5 @@ export async function cargarTextosDeSucesos(entorno: EntornoDeExportacion): Prom
     await app.close();
   }
   const [fundamentoDelDescarte = ""] = porCampo.get("sucesos.descarte_de_hecho_relevante") ?? [];
-  return { porCampo, personal, fundamentoDelDescarte };
+  return { porCampo, personal, reclamo, fundamentoDelDescarte };
 }

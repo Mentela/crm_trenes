@@ -14,8 +14,11 @@
 //     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo. Sin los datos reservados, lo
 //     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480), y los textos libres
 //     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469). La auditoría sale siempre entera, para que
-//     quien recibe recalcule la cadena: con el fundamento del descarte de un hecho relevante (REQ-SUC-006) y con la
-//     huella de cada archivo de las exportaciones de sucesos hechas antes, también de las hechas con los reservados.
+//     quien recibe recalcule la cadena, y con ella lo que cada módulo auditó en claro, aunque su migración lo marque
+//     `reservado` y el manifiesto lo declare excluido de su tabla. Hoy: quien hizo un reclamo de la comunidad y su
+//     contacto (ambiente, hasta T1-494), el fundamento del descarte de un hecho relevante (REQ-SUC-006), quién validó,
+//     anuló, registró o emitió un envío a la CNRT (es el `actor`), y la huella de los datos de cada informe emitido y de
+//     cada archivo de las exportaciones de sucesos hechas antes, también de las hechas con los reservados.
 //  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
 //     en streaming un tar en la carpeta temporal del intento.
 //  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento

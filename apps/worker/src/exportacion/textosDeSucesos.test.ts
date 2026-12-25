@@ -242,6 +242,21 @@ describe("las copias fuera de las tablas de sucesos", () => {
     expect(archivosCon(sinReservados, deInformes)).toEqual([]);
   });
 
+  // La auditoría también lleva los cuatro valores en claro, los del alta en `antes`: lo declara la nota de T1-469. No se
+  // exige que estén, porque dejar de auditarlos es de ambiente (T1-494), y ahí este test tiene que seguir pasando.
+  it("REQ-PLA-011: quien hizo un reclamo de ambiente y su contacto, sin los reservados, no están en ningún archivo salvo la auditoría", () => {
+    const { anteriores, vigentes } = textos.reclamo;
+    for (const valor of vigentes)
+      expect(archivosCon(conReservados, valor)).toContain("ambiente/reclamos_comunidad.csv");
+    for (const valor of [...anteriores, ...vigentes]) {
+      expect(archivosCon(sinReservados, valor).filter((archivo) => !EXCEPCION.includes(archivo))).toEqual([]);
+    }
+    expect(excluidas(sinReservados, "ambiente")).toEqual([
+      "reclamos_comunidad.contacto",
+      "reclamos_comunidad.reclamante",
+    ]);
+  });
+
   // Lo declarado en la nota de T1-469: taparla rompería la cadena, y cambiar qué se audita es de sucesos.
   it("REQ-PLA-011: la auditoría sigue llevando la huella de cada archivo de una exportación de sucesos hecha con los reservados", () => {
     const exportaciones = filas(sinReservados, "auditoria/registro.csv")
