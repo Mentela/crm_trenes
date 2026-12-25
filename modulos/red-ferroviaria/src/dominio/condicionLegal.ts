@@ -6,6 +6,14 @@
 // condición registrada queda «sin dato» (contrato 5.2.7: lo que no está no se adivina) y no se expone: la exposición
 // es de los pasos vehiculares que se sabe que no están autorizados.
 
+import {
+  type CasoPedido,
+  inicioDeLaCorreccion,
+  type PedidoDeCaso,
+  type TramoDeValor,
+  tramoPedido,
+  validarCaso,
+} from "./datosDePaso.ts";
 import { pasoANivelInvalido } from "./pasosANivel.ts";
 import { type ErrorDeCampo, esFechaCivil, type FechaCivil } from "./vigencia.ts";
 
@@ -18,6 +26,10 @@ export const MULTA_PASO_NO_AUTORIZADO_UP = 10_000;
 
 /** La condición legal de un cruce: el antecedente es obligatorio si está autorizado (técnico 25.3.10.4). */
 export type CondicionLegalDePaso = { condicion: CondicionLegal; antecedente: string | null };
+
+/** Lo que se puede decir al corregir la condición legal: también que nunca se supo (T1-446). */
+export const CONDICIONES_CORREGIBLES = [...CONDICIONES_LEGALES, "sin-dato"] as const;
+export type CondicionCorregible = (typeof CONDICIONES_CORREGIBLES)[number];
 
 /** Una acción legal iniciada por un paso no autorizado: fecha, tipo y constancia (REQ-RED-014). */
 export type AccionLegal = { fecha: FechaCivil; tipo: string; constancia: string };
@@ -50,6 +62,59 @@ export function validarCondicionLegal(entrada: { condicion?: unknown; antecedent
   }
   if (errores.length > 0) throw pasoANivelInvalido(errores);
   return { condicion, antecedente: antecedente === "" ? null : antecedente };
+}
+
+/**
+ * La condición legal como un solo valor, para ordenarla en el tiempo con `valoresEnElTiempo`: otro antecedente es otro
+ * valor. `null` es «sin dato».
+ */
+export const valorDeCondicion = (c: { condicion: string | null; antecedente: string | null } | null): string | null =>
+  c === null || c.condicion === null ? null : JSON.stringify([c.condicion, c.antecedente]);
+
+export type CondicionPedida = CasoPedido & { condicion: CondicionLegalDePaso | null };
+
+/**
+ * Valida una corrección de la condición legal (T1-446): los mismos dos casos que los datos del paso. Sin caso es
+ * «cambio». «Sin dato» va solo con «mal-cargado» (422): dice que nunca se supo, y con fecha sacaría al paso del listado
+ * de exposición (anexo IV 5.3.3) sin un hecho que lo respalde.
+ */
+export function validarPedidoDeCondicion(
+  pedido: Omit<PedidoDeCaso, "caso"> & {
+    caso?: PedidoDeCaso["caso"];
+    condicion: CondicionCorregible;
+    antecedente?: string | null;
+  },
+): CondicionPedida {
+  const caso = validarCaso({ ...pedido, caso: pedido.caso ?? "cambio" });
+  if (pedido.condicion !== "sin-dato") return { ...caso, condicion: validarCondicionLegal(pedido) };
+  const errores: ErrorDeCampo[] = [];
+  if (caso.caso === "cambio") {
+    errores.push({ campo: "condicion", mensaje: "«Sin dato» va solo con «mal-cargado»: dice que nunca se supo" });
+  }
+  if (texto(pedido.antecedente) !== "") {
+    errores.push({ campo: "antecedente", mensaje: "«Sin dato» no lleva antecedente" });
+  }
+  if (errores.length > 0) throw pasoANivelInvalido(errores);
+  return { ...caso, condicion: null };
+}
+
+/**
+ * Qué tramo se corrige y desde cuándo vale lo nuevo; `null` si ese día ya decía eso. Rechaza (422) un día en que el paso
+ * todavía no regía y un «cambio» desde el mismo día en que empieza una condición. Lo que estaba «sin dato» se registra
+ * desde cualquier día, también el primero: ahí no había un valor que desmentir.
+ */
+export function decidirCondicionLegal(
+  pedida: CondicionPedida,
+  tramos: readonly TramoDeValor[],
+): { tramo: TramoDeValor; vigenteDesde: FechaCivil } | null {
+  const tramo = tramoPedido(pedida, tramos);
+  if (tramo.valor === valorDeCondicion(pedida.condicion)) return null;
+  if (tramo.valor === null) {
+    const vigenteDesde = pedida.caso === "cambio" ? pedida.fecha : null;
+    return { tramo, vigenteDesde: vigenteDesde ?? tramo.vigenteDesde };
+  }
+  const [condicion] = JSON.parse(tramo.valor) as [string];
+  return { tramo, vigenteDesde: inicioDeLaCorreccion(pedida, tramo, condicion) };
 }
 
 /**

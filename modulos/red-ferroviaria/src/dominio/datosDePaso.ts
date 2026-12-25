@@ -34,7 +34,7 @@ export type TramoDeValor = {
  */
 export function valoresEnElTiempo(
   inicial: { valor: string | null; vigenteDesde: FechaCivil },
-  registradas: readonly Pick<CorreccionRegistrada, "valor" | "vigenteDesde">[],
+  registradas: readonly { valor: string | null; vigenteDesde: FechaCivil }[],
 ): TramoDeValor[] {
   const porInicio = new Map([[inicial.vigenteDesde, inicial.valor]]);
   for (const c of registradas) porInicio.set(c.vigenteDesde, c.valor);
@@ -60,13 +60,17 @@ export function iniciosQueReemplaza(desde: FechaCivil, tramos: readonly TramoDeV
   return [desde, ...delMedio.filter((inicio) => inicio > desde)];
 }
 
-/** Lo que pide una corrección: el caso, su fecha y los valores nuevos. */
-export type PedidoDeCorreccion = {
+/** En qué caso cae una corrección y su fecha. */
+export type PedidoDeCaso = {
   caso: CasoDeCorreccion;
   /** Con «cambio», el día desde el que vale. */
   vigenteDesde?: FechaCivil;
   /** Con «mal-cargado», un día en que regía el valor equivocado; sin ella, el último valor. */
   enFecha?: FechaCivil;
+};
+
+/** Lo que pide una corrección: el caso, su fecha y los valores nuevos. */
+export type PedidoDeCorreccion = PedidoDeCaso & {
   km?: number | string;
   denominacion?: string;
   provincia?: string;
@@ -74,17 +78,17 @@ export type PedidoDeCorreccion = {
   caracter?: string;
 };
 
-export type CorreccionPedida = {
+export type CasoPedido = {
   caso: CasoDeCorreccion;
   /** `null` en «mal-cargado» sin fecha: el último valor. */
   fecha: FechaCivil | null;
-  valores: Partial<Record<CampoCorregibleDePaso, string>>;
 };
 
-/** Valida el pedido (422 con todos los problemas juntos) y deja cada valor como se guarda. */
-export function validarPedidoDeCorreccion(pedido: PedidoDeCorreccion): CorreccionPedida {
+export type CorreccionPedida = CasoPedido & { valores: Partial<Record<CampoCorregibleDePaso, string>> };
+
+/** Valida el caso y su fecha (422 con todos los problemas juntos). */
+export function validarCaso({ caso, vigenteDesde, enFecha }: PedidoDeCaso): CasoPedido {
   const errores: ErrorDeCampo[] = [];
-  const { caso, vigenteDesde, enFecha } = pedido;
   if (!CASOS_DE_CORRECCION.includes(caso)) {
     errores.push({ campo: "caso", mensaje: `El caso es uno de ${CASOS_DE_CORRECCION.join(", ")}` });
   } else if (caso === "cambio") {
@@ -105,7 +109,12 @@ export function validarPedidoDeCorreccion(pedido: PedidoDeCorreccion): Correccio
     if (valor !== undefined && !esFechaCivil(valor)) errores.push({ campo, mensaje: "La fecha va como AAAA-MM-DD" });
   }
   if (errores.length > 0) throw cambioInvalido(errores);
+  return { caso, fecha: vigenteDesde ?? enFecha ?? null };
+}
 
+/** Valida el pedido (422 con todos los problemas juntos) y deja cada valor como se guarda. */
+export function validarPedidoDeCorreccion(pedido: PedidoDeCorreccion): CorreccionPedida {
+  const caso = validarCaso(pedido);
   const { campos, errores: malos } = validarDatosFijos(pedido);
   if (malos.length > 0) throw pasoANivelInvalido(malos);
   const valores: CorreccionPedida["valores"] = { ...campos };
@@ -115,7 +124,30 @@ export function validarPedidoDeCorreccion(pedido: PedidoDeCorreccion): Correccio
       { campo: "km", mensaje: "Indicá qué se corrige: el km, la denominación, la provincia, el tipo o el carácter" },
     ]);
   }
-  return { caso, fecha: vigenteDesde ?? enFecha ?? null, valores };
+  return { ...caso, valores };
+}
+
+/** El tramo que toca la corrección: el que rige en su fecha o, sin ella, el último. Antes de que rija el paso, 422. */
+export function tramoPedido({ caso, fecha }: CasoPedido, tramos: readonly TramoDeValor[]): TramoDeValor {
+  const tramo = fecha === null ? tramos.at(-1) : tramos.find((t) => rigeEn(t, fecha));
+  if (tramo) return tramo;
+  const campo = caso === "cambio" ? "vigenteDesde" : "enFecha";
+  throw cambioInvalido([{ campo, mensaje: `El paso a nivel rige desde el ${tramos[0]?.vigenteDesde}` }]);
+}
+
+/**
+ * Desde cuándo vale lo corregido: «mal-cargado», desde el inicio del tramo; «cambio», desde su día, que no puede ser el
+ * mismo en que empieza el valor equivocado (422): si nunca fue ese valor, es «mal-cargado».
+ */
+export function inicioDeLaCorreccion({ caso, fecha }: CasoPedido, tramo: TramoDeValor, valor: string): FechaCivil {
+  if (caso === "mal-cargado" || fecha === null) return tramo.vigenteDesde;
+  if (fecha !== tramo.vigenteDesde) return fecha;
+  throw cambioInvalido([
+    {
+      campo: "vigenteDesde",
+      mensaje: `«${valor}» rige desde ese mismo día (${fecha}): si nunca fue ese valor, es «mal-cargado»`,
+    },
+  ]);
 }
 
 /** Lo que cambia en un campo: lo que decía, lo que dice y los días en que vale. */
@@ -138,34 +170,19 @@ export function decidirCorreccion(
   enElTiempo: Record<CampoCorregibleDePaso, readonly TramoDeValor[]>,
 ): CampoCorregido[] {
   const corregidos: CampoCorregido[] = [];
-  const campoDeLaFecha = pedida.caso === "cambio" ? "vigenteDesde" : "enFecha";
   for (const campo of CAMPOS_CORREGIBLES_DE_PASO) {
     const valor = pedida.valores[campo];
     if (valor === undefined) continue;
-    const { fecha } = pedida;
-    const tramos = enElTiempo[campo];
-    const tramo = fecha === null ? tramos.at(-1) : tramos.find((t) => rigeEn(t, fecha));
-    if (!tramo) {
-      const desde = tramos[0]?.vigenteDesde;
-      throw cambioInvalido([{ campo: campoDeLaFecha, mensaje: `El paso a nivel rige desde el ${desde}` }]);
-    }
+    const tramo = tramoPedido(pedida, enElTiempo[campo]);
     if (tramo.valor === null) {
       throw pasoANivelInvalido([{ campo, mensaje: "Está sin dato: se completa, no se corrige" }]);
     }
     if (tramo.valor === valor) continue;
-    if (pedida.caso === "cambio" && fecha === tramo.vigenteDesde) {
-      throw cambioInvalido([
-        {
-          campo: "vigenteDesde",
-          mensaje: `«${tramo.valor}» rige desde ese mismo día (${fecha}): si nunca fue ese valor, es «mal-cargado»`,
-        },
-      ]);
-    }
     corregidos.push({
       campo,
       anterior: tramo.valor,
       valor,
-      vigenteDesde: pedida.caso === "cambio" ? (fecha as FechaCivil) : tramo.vigenteDesde,
+      vigenteDesde: inicioDeLaCorreccion(pedida, tramo, tramo.valor),
       vigenteHasta: tramo.vigenteHasta,
     });
   }
