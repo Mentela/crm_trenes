@@ -5,8 +5,10 @@ import { type Almacen, huellaSha256 } from "@crm/archivos";
 import { sql } from "@crm/db";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { pedirDesafectacion } from "../aplicacion/desafectacion.ts";
 import { elementosDeLaRedALaFecha, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
 import { pasosANivelALaFecha } from "../aplicacion/pasosANivel.ts";
+import { situacionesALaFecha } from "../aplicacion/situacion.ts";
 import { crearEntorno, type Entorno, estacion, HOY, importacion, USUARIOS } from "./entorno.test-utils.ts";
 
 const CARGA = "/red/carga-inicial";
@@ -199,6 +201,9 @@ describe("sacar un tramo que se incorporó por error", () => {
       expect(elementos.filter((x) => x.ramal === "a1").map((x) => `${x.tipo} ${x.kmDesde}`)).toEqual(["tramo 0"]);
     }
     expect(await situacionDe("a1", tramoId)).toBeUndefined();
+    const situaciones = await situacionesALaFecha(e.base.db, { fecha: HOY });
+    expect(situaciones.map((s) => s.tramoId)).toContain(await tramoEn("a1", 0));
+    expect(situaciones.map((s) => s.tramoId)).not.toContain(tramoId);
 
     // Sigue en la base, con quién lo sacó y por qué.
     const { rows } = await sql`
@@ -374,6 +379,28 @@ describe("lo que el tramo tiene encima", () => {
   });
 });
 
+describe("con un pedido de desafectación", () => {
+  it("REQ-RED-007: tampoco se saca un tramo que está en un pedido al Concedente", async () => {
+    await importar(listado("b7", 17, [[0, 50]]));
+    const tramoId = await tramoEn("b7", 0);
+    await pedirDesafectacion(
+      e.base.db,
+      {
+        tramoIds: [tramoId],
+        comunicacion: "Nota 101/2026",
+        razones: "Sin interés para la explotación",
+        pedidoEl: HOY,
+        obrasAdicionalesEnCurso: [],
+      },
+      { actor: "usuario:u-concesionario" },
+      relojFijo(`${HOY}T15:00:00Z`),
+    );
+    await rechazar(409, BAJAS, { tramoId, motivo }, "tramo-con-acto-del-concedente");
+    const corregida = { kmHasta: 45 };
+    await rechazar(409, CORRIGE, deLaFila(17, 1, { corregida }), "tramo-con-acto-del-concedente");
+  });
+});
+
 describe("corregir una fila mal cargada", () => {
   it("REQ-RED-004: el tramo queda con los datos corregidos, y lo que decía la fila no se pierde", async () => {
     const cuerpo = listado("c1", 21, [[0, 50]]);
@@ -427,6 +454,9 @@ describe("corregir una fila mal cargada", () => {
     expect(await tramosDe("c1")).toMatchObject([{ tramoId: r.tramoId, kmHasta: 45.5 }]);
     const otra = await importar(listado("c1", 21, [[0, 44]]));
     expect(otra.informe.entradas).toMatchObject([{ motivo: "fila-ya-cargada-con-otros-datos" }]);
+    // Otra manera de escribir el código del ramal es otro dato, como antes de poder corregir.
+    const otroCodigo = await importar(listado("C1", 21, [[0, 45.5, "sin operación"]]));
+    expect(otroCodigo.informe.entradas).toMatchObject([{ motivo: "fila-ya-cargada-con-otros-datos" }]);
   });
 
   it("REQ-RED-004: lo que no cambia el tramo no lo toca, y una segunda corrección parte de la primera", async () => {

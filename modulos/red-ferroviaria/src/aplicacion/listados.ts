@@ -137,7 +137,9 @@ export async function importarListadoDeRamales<E>(
       const cargada = yaCargadas.get(claveDeFila(t.origen));
       if (cargada) {
         const { vigente } = cargada;
-        if (!diceLoMismo(vigente, t)) {
+        // El código del ramal se compara como está impreso, salvo que la corrección haya cambiado la fila de ramal.
+        const otroCodigo = vigente.ramal === cargada.original.ramal && cargada.codigoDeRamal !== t.codigoDeRamal;
+        if (otroCodigo || !diceLoMismo(vigente, t)) {
           rechazar(
             t,
             "fila-ya-cargada-con-otros-datos",
