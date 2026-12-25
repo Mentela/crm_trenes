@@ -128,6 +128,12 @@ export const paginaDePedidos = {
 
 const motivo = { type: "string", maxLength: LARGO_MAXIMO_DEL_MOTIVO * 2 } as const;
 
+/**
+ * La ayuda de los textos que quedan en claro (plan/decisiones.md, 2026-12-25; Ley 25.326, art. 4; contrato 24.3.3): la
+ * cadena no se corrige y sale entera en la exportación final, también sin los reservados. La lista está en SPEC.md.
+ */
+const AYUDA_SIN_PERSONAS = "No escribas nombres ni datos de personas: queda en la auditoría, que no se corrige";
+
 export const nuevoPedido = {
   type: "object",
   required: ["incluyeReservados", "motivo"],
@@ -135,7 +141,10 @@ export const nuevoPedido = {
   properties: {
     alcance: { type: "string", description: "Por ahora solo `completa` (todos los esquemas de la aplicación)" },
     incluyeReservados: { type: "boolean" },
-    motivo: { ...motivo, description: "Por qué se pide (por ejemplo, la entrega a la CNRT al final de la concesión)" },
+    motivo: {
+      ...motivo,
+      description: `Por qué se pide (por ejemplo, la entrega a la CNRT al final de la concesión). ${AYUDA_SIN_PERSONAS}`,
+    },
   },
 } as const;
 
@@ -143,7 +152,7 @@ export const rechazo = {
   type: "object",
   required: ["motivo"],
   additionalProperties: false,
-  properties: { motivo: { ...motivo, description: "Por qué se rechaza" } },
+  properties: { motivo: { ...motivo, description: `Por qué se rechaza. ${AYUDA_SIN_PERSONAS}` } },
 } as const;
 
 export const parametroId = {

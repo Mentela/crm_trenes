@@ -111,6 +111,22 @@ Estados: `pedido`, `aprobado`, `rechazado`, `en-curso`, `listo`, `fallido` y `ve
 - `crm_app` tiene `select`, `insert` y `update` sobre `pedidos` (sin `delete`). `crm_exportacion` la lee como a cualquier otra tabla (ADR 0015).
 - Errores de la base: `23514` (`check_violation`) para lo incompleto o incoherente; `42501` (`insufficient_privilege`) para lo que no se permite (volver atrás, cambiar lo congelado, resolver el pedido propio, borrar).
 
+## Textos en la auditoría y en los eventos
+
+T1-504; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; contrato 24.3.3. La cadena de auditoría no se corrige y sale entera en la exportación final, también en la pedida sin los datos reservados. La regla es la de `plan/decisiones.md` (2026-12-25, «Datos de personas en la auditoría de los módulos»): los motivos quedan en claro y la ayuda del campo pide no escribir nombres ni datos de personas.
+
+| Texto | Quién lo escribe | Dónde queda en claro |
+| --- | --- | --- |
+| Motivo del pedido (`motivo` de `POST /exportacion/pedidos`) | Una persona | Auditoría `pedir` (`despues.motivo`) y `pedidos.motivo` |
+| Motivo del rechazo (`motivo` de `POST /exportacion/pedidos/:id/rechazar`) | Una persona | Auditoría `rechazar` (`despues.motivo`) y `pedidos.motivo_de_resolucion` |
+| Motivo de la falla (`motivoDeFalla`) | El sistema: una constante; si la cadena de auditoría no verifica, el número del registro y el motivo técnico; o, con los reintentos agotados, el mensaje del error técnico. Lo pasa `apps/worker` a `marcarFallido` | Auditoría `fallar` (`despues.motivoDeFalla`) y `pedidos.motivo_de_falla` |
+
+- El módulo no tiene otro texto escrito a mano ni una tabla reservada. `alcance` llega como texto, pero solo se acepta `completa`.
+- Es una advertencia, no un control: nada impide escribir un nombre en un motivo, y después no se puede sacar de la auditoría.
+- Los dos eventos llevan solo `pedidoId`. Los demás campos auditados son ids (también el del usuario que actuó, como en toda la auditoría), estados, códigos, fechas, números y la clave y la versión del archivo.
+- El módulo guarda el motivo de la falla tal como lo recibe `marcarFallido`: quien lo llama no le tiene que pasar datos de personas.
+- Un campo de texto nuevo en el cuerpo de una ruta hace fallar `src/http/textosDeLaAuditoria.test.ts` hasta que se clasifica ahí; hay que sumarlo también a esta tabla.
+
 ## Eventos que publica
 
 Cada evento se publica con `publicar(trx, { tipo, version, datos })` de `@crm/eventos`, dentro de la transacción del caso de uso. Los tipos de TypeScript y el esquema de validación están en `src/contratos.ts` (`EVENTOS_DE_EXPORTACION`, `validarDatosDePedidoAprobado`). `exportacion.pedido-fallido` todavía no tiene validador: nadie lo consume. Un cambio incompatible sube la versión.
