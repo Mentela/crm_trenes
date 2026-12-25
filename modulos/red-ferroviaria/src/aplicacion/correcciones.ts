@@ -315,7 +315,8 @@ export type EntradaDeCompletado = Omit<EntradaDeDatosFijos, "fundamento"> & { pa
 
 /**
  * Completa la denominación, la provincia, el tipo o el carácter que el anexo dejó sin dato (REQ-RED-013; T1-100). Un
- * valor ya cargado no se cambia por acá: se corrige con `corregirDatosDePaso` (`correccionesDePaso.ts`).
+ * valor ya cargado no se cambia por acá: se corrige con `corregirDatosDePaso` (`correccionesDePaso.ts`). Como ahí, 409 si
+ * la denominación lo deja igual a otro algún día.
  */
 export const completarDatosDePaso = (
   deps: DependenciasDeEscritura,
@@ -327,7 +328,10 @@ export const completarDatosDePaso = (
     usuario,
     entrada,
     (trx) => ubicarPaso(trx, entrada.pasoANivelId),
-    async (trx, _donde, motivo) => {
+    async (trx, { linea }, motivo) => {
+      // El de las importaciones y de `corregirDatosDePaso`, antes que el del paso: dos pasos que se completan con la misma
+      // denominación se ordenan, y el segundo ve al primero (REQ-RED-004).
+      await candadoDeImportacion(linea).execute(trx);
       const { motivo: _motivo, ...resto } = entrada;
       const datos = { ...resto, fundamento: motivo };
       const campos = Object.entries(validarCompletadoDeDatosFijos(datos).campos);
