@@ -175,17 +175,19 @@ async function congelado(linea: string) {
 }
 const NADA = { inventarios: [], auditorias: 0, eventos: 0 };
 
-/** Un segmento de clase de vía de Belgrano, puesto en la base: todavía no hay ruta que cargue las capas. */
-async function cargarCapa() {
-  const { rows } = await sql<{ id: string }>`
-    insert into red_ferroviaria.cambios (recurso, tipo, vigente_desde, acto, acto_fecha, autor, retroactivo)
-    values ('segmento-de-capa/nuevo', 'alta', '2026-01-01', 'Técnico anexo III', '2026-01-01', 'usuario:prueba', false)
-    returning id::text as id`.execute(base.db);
-  await sql`
-    insert into red_ferroviaria.segmentos_de_capa (linea, ramal, capa, km_desde, km_hasta, valor, cambio_id, vigente_desde)
-    values ('belgrano', 'c3', 'clase', 0, 100, ${JSON.stringify({ recibida: "II", actual: "II", exigida: "III" })}::jsonb,
-            ${rows[0]?.id}::bigint, '2026-01-01')`.execute(base.db);
-}
+/** Un segmento de clase de vía de Belgrano, con la recibida, por la ruta de la carga inicial (T1-444). */
+const cargarCapa = () =>
+  crear(ANA, `${CARGA}/segmentos-de-capa`, {
+    ramal: "c3",
+    capa: "clase",
+    kmDesde: 0,
+    kmHasta: 100,
+    valor: { recibida: "II", actual: "II", exigida: "III" },
+    vigenteDesde: "2026-01-01",
+    fundamento: "Acta de TdP, anexo de vía, fila 1",
+    acto: "Técnico anexo III",
+    actoFecha: "2026-01-01",
+  });
 
 beforeAll(async () => {
   [base, s3] = await Promise.all([baseMigrada(), levantarS3DePrueba()]);
