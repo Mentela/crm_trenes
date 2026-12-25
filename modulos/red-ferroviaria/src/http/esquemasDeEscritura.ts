@@ -152,12 +152,18 @@ export const bajaDeLimite = objeto(["ramal", "km", "vigenteDesde"], {
       descripcion: limite.descripcion,
       vigenteDesde: fecha,
       vigenteHasta: { ...fecha, type: ["string", "null"] },
+      volverACargar: {
+        type: "boolean",
+        description: "Solo si en ese otro km se había dado de baja uno por mal cargado: sin esto responde 409",
+      },
     }),
     description: "El límite correcto del mismo ramal, si el error es el km o algún otro dato",
   },
   incorporarTramos: {
     type: "boolean",
-    description: "Que entren a la concesión los tramos que ese límite dejaba afuera. No se deshace desde la aplicación",
+    description:
+      "Que entren a la concesión los tramos que ese límite dejaba afuera, menos los que se superponen, que quedan " +
+      "anotados sin entrar. No se deshace desde la aplicación",
   },
   motivo,
 });
@@ -170,6 +176,22 @@ export const limiteDadoDeBaja = respuesta("El límite dado de baja y todo lo que
     items: {
       type: "object",
       properties: { tramoId: id, kmDesde: km, kmHasta: km, pagina: { type: "integer" }, fila: { type: "integer" } },
+    },
+  },
+  filasQueNoEntran: {
+    type: "array",
+    description:
+      "Las filas del listado que no entran porque se superponen con el tramo `tramoId`, cargado antes o en esta misma baja",
+    items: {
+      type: "object",
+      properties: {
+        kmDesde: km,
+        kmHasta: km,
+        pagina: { type: "integer" },
+        fila: { type: "integer" },
+        motivo: { type: "string", enum: ["superposicion"] },
+        tramoId: id,
+      },
     },
   },
   cambiosDeAlcance: {

@@ -23,9 +23,9 @@ import {
   type InformeDeListadoDeRamales,
   type LimiteParaLaCarga,
   type RechazoPosterior,
+  superpuestoConLaFila,
   type TramoDelListado,
 } from "../dominio/listadoDeRamales.ts";
-import { buscarSuperpuesto } from "../dominio/tramos.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { registrarSituacionDelListado } from "./situacion.ts";
 import { type ContextoDeEscritura, registrarTramo, tramosDelRamal } from "./tramos.ts";
@@ -98,6 +98,8 @@ type FilaYaCargada = {
   km_via_impreso: string | null;
   situacion: string;
   importacion_id: string;
+  /** El tramo con el que se superponía al dar de baja el límite que la dejaba afuera (T1-433). */
+  superpuesta_con: string | null;
 };
 
 /** La fila ya cargada trae los mismos datos del listado que la del archivo (el alcance puede haber cambiado). */
@@ -164,24 +166,25 @@ export async function importarListadoDeRamales<E>(
               `${cargada.importacion_id}) con km ${formatearKm(Number(cargada.km_desde))} a ` +
               `${formatearKm(Number(cargada.km_hasta))} del ramal ${cargada.codigo_de_ramal}`,
           );
+        } else if (cargada.superpuesta_con !== null && t.alcance === "concesion") {
+          // T1-433: se cargó fuera de la concesión y, al dar de baja ese límite, no entró: no tiene tramo.
+          rechazar(
+            t,
+            "superposicion",
+            `Se superpone con el tramo ${cargada.superpuesta_con} del ramal ${t.ramal}: por eso no entró a la concesión`,
+          );
         }
         continue;
       }
       if (t.alcance === "concesion" && lineaDelRamal !== undefined) {
         // REQ-RED-002: los tramos de un ramal no se superponen, tampoco con los ya cargados (otro listado o un acto).
         if (!tramosCargados.has(t.ramal)) tramosCargados.set(t.ramal, await tramosDelRamal(trx, t.ramal));
-        const superpuesto = buscarSuperpuesto(tramosCargados.get(t.ramal) ?? [], {
-          ramal: t.ramal,
-          kmDesde: t.kmDesde,
-          kmHasta: t.kmHasta,
-          vigenteDesde,
-          vigenteHasta: null,
-        });
+        const superpuesto = superpuestoConLaFila(tramosCargados.get(t.ramal) ?? [], { ...t, vigenteDesde });
         if (superpuesto) {
           rechazar(
             t,
             "superposicion",
-            `Se superpone con el tramo ${superpuesto.id} del ramal ${t.ramal} ya cargado (km ` +
+            `Se superpone con el tramo ${superpuesto.tramoId} del ramal ${t.ramal} ya cargado (km ` +
               `${formatearKm(superpuesto.kmDesde)} a ${formatearKm(superpuesto.kmHasta)})`,
           );
           continue;
@@ -283,11 +286,12 @@ async function lineasDeLosRamales(trx: Transaction<Tablas>, ramales: string[]): 
 
 async function filasYaCargadas(trx: Transaction<Tablas>, linea: string): Promise<Map<string, FilaYaCargada>> {
   const { rows } = await sql<FilaYaCargada>`
-    select pagina, fila, ramal, codigo_de_ramal, entre, km_desde::text as km_desde, km_hasta::text as km_hasta,
+    select f.pagina, f.fila, f.ramal, f.codigo_de_ramal, entre, km_desde::text as km_desde, km_hasta::text as km_hasta,
            longitud_impresa::text as longitud_impresa, vias, km_via_impreso::text as km_via_impreso, situacion,
-           importacion_id::text as importacion_id
-      from red_ferroviaria.tramos_del_listado
-     where linea = ${linea}`.execute(trx);
+           importacion_id::text as importacion_id, n.superpuesta_con::text as superpuesta_con
+      from red_ferroviaria.tramos_del_listado f
+      left join red_ferroviaria.incorporaciones_del_listado n on n.fila_id = f.id
+     where f.linea = ${linea}`.execute(trx);
   return new Map(rows.map((f) => [`${f.pagina}/${f.fila}`, f]));
 }
 

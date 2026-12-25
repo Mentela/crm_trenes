@@ -19,7 +19,7 @@ import {
   filasQueEntran,
   limiteYaDadoDeBaja,
 } from "../dominio/bajaDeLimite.ts";
-import { normalizarKm } from "../dominio/km.ts";
+import { enMetros, normalizarKm } from "../dominio/km.ts";
 import type { DatosDeLimite } from "../dominio/limites.ts";
 import { formatearKm, type LimiteParaLaCarga } from "../dominio/listadoDeRamales.ts";
 import { type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
@@ -38,8 +38,11 @@ export type EntradaDeBajaDeLimite = {
   km: number;
   vigenteDesde: FechaCivil;
   /** El límite correcto del mismo ramal, si el error es el km o algún dato. */
-  enSuLugar?: Omit<DatosDeLimite, "ramal">;
-  /** Que entren a la concesión los tramos que ese límite dejaba afuera. */
+  enSuLugar?: Omit<DatosDeLimite, "ramal"> & {
+    /** Si en ese otro km se había dado de baja uno: cargarlo otra vez se pide a propósito. */
+    volverACargar?: boolean;
+  };
+  /** Que entren a la concesión los tramos que ese límite dejaba afuera, menos los que se superponen. */
   incorporarTramos?: boolean;
   motivo: string;
 };
@@ -65,7 +68,10 @@ async function alcancesDelRamal(conexion: Conexion, consulta: { fecha: FechaCivi
 
 type FilaDelRamal = FilaFueraDeLaConcesion & { linea: string };
 
-/** Las filas del listado de ramales que están fuera de la concesión y no se incorporaron. */
+/**
+ * Las filas del listado de ramales que están fuera de la concesión y sobre las que ninguna baja decidió todavía, en el
+ * orden en que se cargaron (el id: las importaciones de una línea se ordenan con su candado).
+ */
 async function filasFuera(conexion: Conexion, ramal: string): Promise<FilaDelRamal[]> {
   const { rows } = await sql<{
     id: string;
@@ -84,7 +90,7 @@ async function filasFuera(conexion: Conexion, ramal: string): Promise<FilaDelRam
       join red_ferroviaria.importaciones i on i.id = f.importacion_id
      where f.ramal = ${ramal} and f.alcance = 'fuera-de-la-concesion'
        and not exists (select 1 from red_ferroviaria.incorporaciones_del_listado n where n.fila_id = f.id)
-     order by f.pagina, f.fila`.execute(conexion);
+     order by f.id`.execute(conexion);
   return rows.map((f) => ({
     filaId: f.id,
     linea: f.linea,
@@ -100,7 +106,8 @@ async function filasFuera(conexion: Conexion, ramal: string): Promise<FilaDelRam
 /**
  * Da de baja un límite mal cargado y, en la misma transacción, carga el correcto si viene en `enSuLugar` y da de alta los
  * tramos que quedan dentro de la concesión. Rechaza un límite que no está (404) o ya dado de baja (409), el que haría
- * entrar tramos sin pedirlo (`tramos-que-entran`, 409, con la lista), la fila que cruzaría otro límite
+ * entrar tramos sin pedirlo (`tramos-que-entran`, 409, con los que entran y los que no), un límite nuevo donde se había dado
+ * de baja otro sin `volverACargar` (`limite-dado-de-baja`, 409), la fila que cruzaría otro límite
  * (`fila-cruza-limite`, 409), el límite nuevo que deja tramos de la concesión más allá (`tramos-mas-alla-del-limite`, 409)
  * y todo si la línea ya tiene su Acta de TdP (`carga-inicial-cerrada`, 409).
  */
@@ -142,31 +149,56 @@ export const darDeBajaLimite = (
 
       let enSuLugar: DatosLimiteDadoDeBaja["enSuLugar"] = null;
       if (entrada.enSuLugar) {
-        enSuLugar = await registrarLimite(trx, { ...entrada.enSuLugar, ramal }, contexto, { volverACargar: true });
-        exigirTramosDeEsteLado(await tramosDelRamal(trx, ramal), limite, enSuLugar);
+        const { volverACargar, ...correcto } = entrada.enSuLugar;
+        // En el mismo km, el dado de baja es el de este pedido; en otro, alguien decidió antes que ahí no había límite.
+        const enElMismoKm = enMetros(Number(correcto.km)) === enMetros(km);
+        enSuLugar = await registrarLimite(trx, { ...correcto, ramal }, contexto, {
+          volverACargar: enElMismoKm || volverACargar === true,
+        });
       }
+      const tramos = await tramosDelRamal(trx, ramal);
+      if (enSuLugar) exigirTramosDeEsteLado(tramos, limite, enSuLugar);
 
       const filas = await filasFuera(trx, ramal);
       const limites = new Map<FechaCivil, LimiteParaLaCarga[]>();
       for (const fecha of new Set(filas.map((f) => f.vigenteDesde)))
         limites.set(fecha, await limitesVigentes(trx, fecha));
-      const entran = filasQueEntran(filas, (fecha) => limites.get(fecha) ?? []);
-      exigirIncorporacionPedida(entran, entrada.incorporarTramos === true);
+      const decision = filasQueEntran(filas, (fecha) => limites.get(fecha) ?? [], tramos);
+      exigirIncorporacionPedida(decision, entrada.incorporarTramos === true);
+      const anotar = (filaId: string, tramoId: string | null, superpuestaCon: string | null) =>
+        sql`
+        insert into red_ferroviaria.incorporaciones_del_listado (fila_id, tramo_id, superpuesta_con, cambio_id)
+        values (${filaId}::bigint, ${tramoId}::bigint, ${superpuestaCon}::bigint, ${cambioId}::bigint)`.execute(trx);
+      const tramoDeLaFila = new Map<string, string>();
       const tramosIncorporados: DatosLimiteDadoDeBaja["tramosIncorporados"] = [];
-      for (const f of entran) {
+      for (const f of decision.entran) {
         const tramoId = await registrarTramoDelListado(trx, { ...f, hoy }, contexto);
-        await sql`
-          insert into red_ferroviaria.incorporaciones_del_listado (fila_id, tramo_id, cambio_id)
-          values (${f.filaId}::bigint, ${tramoId}::bigint, ${cambioId}::bigint)`.execute(trx);
+        await anotar(f.filaId, tramoId, null);
+        tramoDeLaFila.set(f.filaId, tramoId);
         const { pagina, fila } = f.origen;
         tramosIncorporados.push({ tramoId, kmDesde: f.kmDesde, kmHasta: f.kmHasta, pagina, fila });
+      }
+      const filasQueNoEntran: DatosLimiteDadoDeBaja["filasQueNoEntran"] = [];
+      for (const { fila: f, con } of decision.noEntran) {
+        const tramoId = "tramoId" in con ? con.tramoId : (tramoDeLaFila.get(con.filaId) as string);
+        await anotar(f.filaId, null, tramoId);
+        const { pagina, fila } = f.origen;
+        const { kmDesde, kmHasta } = f;
+        filasQueNoEntran.push({ kmDesde, kmHasta, pagina, fila, motivo: "superposicion", tramoId });
       }
 
       const despues = await alcancesDelRamal(trx, { fecha: hoy, ramal });
       const cambiosDeAlcance = [...despues].flatMap(([clave, a]) =>
         antes.get(clave)?.alcance === a.alcance ? [] : [a],
       );
-      const datos: DatosLimiteDadoDeBaja = { limite, motivo, enSuLugar, tramosIncorporados, cambiosDeAlcance };
+      const datos: DatosLimiteDadoDeBaja = {
+        limite,
+        motivo,
+        enSuLugar,
+        tramosIncorporados,
+        filasQueNoEntran,
+        cambiosDeAlcance,
+      };
       await auditar<TablasDeEscritura>(trx, {
         actor: contexto.actor,
         accion: "dar-de-baja-limite",

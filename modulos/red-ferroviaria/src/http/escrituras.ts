@@ -119,8 +119,11 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Con motivo (422 si falta). No se borra: deja de contar a toda fecha, también anterior, y las estaciones y las obras " +
       "de arte que dejaba más allá vuelven a la concesión. Si con eso entran tramos del listado responde 409 " +
-      "`tramos-que-entran` con la lista: o el límite correcto va en `enSuLugar`, o se pide con `incorporarTramos`, que no se " +
-      "deshace desde la aplicación. La fila que el listado rechazó por cruzar el límite entra al importar otra vez el " +
+      "`tramos-que-entran` con los que entran y los que no: o el límite correcto va en `enSuLugar`, o se pide con " +
+      "`incorporarTramos`, que no se deshace desde la aplicación. Los tramos de un ramal no se superponen: las filas se miran " +
+      "en el orden en que se cargaron (la importación más vieja primero y, en cada una, el orden del archivo) y no entra la " +
+      "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Si `enSuLugar` va en " +
+      "otro km donde se había dado de baja un límite, responde 409 `limite-dado-de-baja` hasta que lleva `volverACargar`. La fila que el listado rechazó por cruzar el límite entra al importar otra vez el " +
       "archivo. Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después " +
       "responde 409, porque mover un límite es un cambio de extensión, con el acto del Concedente (contrato 6.2.1).",
     body: esquemas.bajaDeLimite,

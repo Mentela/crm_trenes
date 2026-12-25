@@ -8,7 +8,8 @@
 --
 -- Una fila del listado de ramales que se cargó «fuera de la concesión» por ese límite no tiene tramo (0005) y no se pisa.
 -- Si sin él ya no queda más allá de ningún límite, su tramo se da de alta y la fila queda anotada en
--- `incorporaciones_del_listado`.
+-- `incorporaciones_del_listado`. La que se superpone con otro tramo no entra (REQ-RED-002) y queda anotada ahí mismo, con el
+-- tramo con el que se superpone.
 --
 -- No toca ninguna fila. Como en 0022, la exclusión se reemplaza por la misma sin contar lo dado de baja, y la función de
 -- 0004 suma esa condición; el resto es igual.
@@ -88,30 +89,46 @@ $$;
 create table incorporaciones_del_listado (
   id bigint generated always as identity primary key,
   fila_id bigint not null,
-  tramo_id bigint not null,
+  tramo_id bigint,
+  superpuesta_con bigint,
   cambio_id bigint not null,
   registrado_en timestamptz not null default now(),
   constraint incorporaciones_del_listado_una_por_fila unique (fila_id),
-  constraint incorporaciones_del_listado_una_por_tramo unique (tramo_id)
+  constraint incorporaciones_del_listado_una_por_tramo unique (tramo_id),
+  constraint incorporaciones_del_listado_entra_o_no check ((tramo_id is null) <> (superpuesta_con is null))
 );
 
 comment on table incorporaciones_del_listado is
-  'Filas de los listados de ramales que se cargaron fuera de la concesión por un límite mal cargado y ya tienen su tramo (REQ-RED-007)';
+  'Qué pasó, al dar de baja un límite mal cargado, con cada fila de los listados de ramales que dejaba fuera de la concesión (REQ-RED-007)';
 comment on column incorporaciones_del_listado.fila_id is
   'La fila de tramos_del_listado, que conserva el alcance con que se cargó';
 comment on column incorporaciones_del_listado.tramo_id is
-  'El tramo concesionado que se dio de alta para la fila';
+  'El tramo concesionado que se dio de alta para la fila; null si no entró';
+comment on column incorporaciones_del_listado.superpuesta_con is
+  'El tramo concesionado con el que se superpone la fila, por el que no entró (REQ-RED-002); null si entró';
 comment on column incorporaciones_del_listado.cambio_id is
   'El cambio que dio de baja el límite (tabla cambios): motivo y autor';
 comment on column tramos_del_listado.alcance is
-  'El alcance con que se cargó la fila. Si está en incorporaciones_del_listado, hoy es de la concesión (T1-433)';
+  'El alcance con que se cargó la fila. Si está en incorporaciones_del_listado, ese límite se dio de baja y vale lo que dice ahí: el tramo con que entró o el que se lo impide (T1-433)';
 comment on column obras_de_arte.alcance is
   'El alcance con que se cargó la obra. El que vale a una fecha sale de los límites que rigen ese día (T1-433)';
 
 create function red_ferroviaria.incorporacion_valida() returns trigger
 language plpgsql as $$
 begin
-  if not exists (
+  if new.superpuesta_con is not null then
+    if not exists (
+      select 1 from red_ferroviaria.tramos_del_listado f
+        join red_ferroviaria.tramos t on t.tramo_id = new.superpuesta_con and t.ramal = f.ramal
+         and greatest(least(t.km_desde, t.km_hasta), least(f.km_desde, f.km_hasta))
+           < least(greatest(t.km_desde, t.km_hasta), greatest(f.km_desde, f.km_hasta))
+       where f.id = new.fila_id and f.alcance = 'fuera-de-la-concesion'
+    ) then
+      raise exception using errcode = 'check_violation', constraint = 'fila_sin_superposicion',
+        message = format('red_ferroviaria.incorporaciones_del_listado: la fila %s, cargada fuera de la concesión, no se superpone con el tramo %s',
+                         new.fila_id, new.superpuesta_con);
+    end if;
+  elsif not exists (
     select 1 from red_ferroviaria.tramos_del_listado f
       join red_ferroviaria.tramos t on t.origen_tipo = 'anexo-i' and t.origen_linea = f.linea
        and t.origen_pagina = f.pagina and t.origen_fila = f.fila and t.ramal = f.ramal

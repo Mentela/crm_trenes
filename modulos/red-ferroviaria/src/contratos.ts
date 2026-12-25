@@ -446,6 +446,15 @@ export type DatosLimiteDadoDeBaja = {
   enSuLugar: LimiteDeLaConcesion | null;
   /** Filas del listado de ramales que estaban fuera de la concesión y ahora tienen su tramo. */
   tramosIncorporados: { tramoId: string; kmDesde: number; kmHasta: number; pagina: number; fila: number }[];
+  /** Las que siguen sin tramo porque se superponen (REQ-RED-002) con `tramoId`, cargado antes o en esta misma baja. */
+  filasQueNoEntran: {
+    kmDesde: number;
+    kmHasta: number;
+    pagina: number;
+    fila: number;
+    motivo: "superposicion";
+    tramoId: string;
+  }[];
   cambiosDeAlcance: {
     tipo: "estacion" | "obra-de-arte";
     id: string;

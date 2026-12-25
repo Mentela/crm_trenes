@@ -802,6 +802,38 @@ describe("si cambió la red desde el registro", () => {
     expect(await congelada(e, "urquiza")).toBe(false);
   });
 
+  it("REQ-RED-007: la baja de un límite que todavía no rige el día del acta frena si entran tramos que sí rigen; si no, no", async () => {
+    // Las dos bajas son de límites que empiezan a regir después del acta. Los tramos rigen desde su importación.
+    const fechaDelActa = "2026-03-01";
+    const limite = (km: number) => ({ ramal: "sm1", km, vigenteDesde: "2026-05-01" });
+    const cargarLimite = (km: number) =>
+      e.escribir(`${CARGA}/limites`, { ...limite(km), tipo: "frontera", fuente: "Circular 5, C62" });
+    await cargarLimite(420);
+    const masAlla = RAMALES_DE_SAN_MARTIN.contenido.replace(
+      "20;1;SM1;Junín – Rufino;255,000;420,000;165,000",
+      "20;2;SM1;Rufino – Laboulaye;420,000;500,000;80,000",
+    );
+    await e.escribir(`${CARGA}/listados-de-ramales`, { ...RAMALES_DE_SAN_MARTIN, contenido: masAlla });
+
+    const conTramos = await registrar(e, "san-martin", { fechaDelActa });
+    const pedido = { ...limite(420), motivo: "Mal cargado", incorporarTramos: true };
+    expect((await e.escribir(`${CARGA}/bajas-de-limites`, pedido)).tramosIncorporados).toHaveLength(1);
+    expect((await e.leer(`${ACTAS}/${conTramos.actaId}`)).seCongela.cambioLaRed).toBe(true);
+    const frenada = await confirmar(e, conTramos.actaId);
+    expect(frenada.statusCode, frenada.body).toBe(409);
+    expect(frenada.json().codigo).toBe("red-cambiada");
+    await descartar(e, conTramos.actaId);
+
+    await cargarLimite(500);
+    const sinTramos = await registrar(e, "san-martin", { fechaDelActa });
+    const otra = await e.escribir(`${CARGA}/bajas-de-limites`, { ...limite(500), motivo: "Mal cargado" });
+    expect(otra.tramosIncorporados).toEqual([]);
+    expect((await e.leer(`${ACTAS}/${sinTramos.actaId}`)).seCongela.cambioLaRed).toBe(false);
+    const confirmada = await confirmar(e, sinTramos.actaId);
+    expect(confirmada.statusCode, confirmada.body).toBeLessThan(300);
+    expect(await congelada(e, "san-martin")).toBe(true);
+  });
+
   it("REQ-RED-022: una corrección de una capa que va y vuelve también frena: lo congelado sería igual, pero no es lo que se registró", async () => {
     const { actaId, huellaDelInventario } = await registrar(e, "urquiza");
     const leer = async () => (await e.leer(`/red/segmentos-de-capa?ramal=uc&fecha=${HOY}&capa=velocidad`)).segmentos[0];

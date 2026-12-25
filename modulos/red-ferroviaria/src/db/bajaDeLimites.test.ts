@@ -120,7 +120,7 @@ describe("0026-baja-de-limites-mal-cargados", () => {
       mismo_dueno: true,
       lee_y_agrega: true,
       cambia: false,
-      comentadas: ["fila_id", "tramo_id", "cambio_id"],
+      comentadas: ["fila_id", "tramo_id", "superpuesta_con", "cambio_id"],
       de_la_baja: expect.stringContaining("mal cargado"),
     });
   });
@@ -156,6 +156,35 @@ describe("0026-baja-de-limites-mal-cargados", () => {
       [2, 999],
     ] as const) {
       await expect(incorporar(fila, tramo)).rejects.toMatchObject({ constraint: "incorporacion_de_otra_fila" });
+    }
+    // La que no entró dice con qué tramo se superpone, y tiene que ser cierto. No puede haber entrado y no.
+    const sinEntrar = (fila: number, con: string | number, tramo: string | null = null) =>
+      base.poolApp.query(
+        `insert into ${INCORPORACIONES} (fila_id, tramo_id, superpuesta_con, cambio_id) values ($1, $2, $3, 1)`,
+        [fila, tramo, con],
+      );
+    for (const [fila, con] of [
+      [1, 1],
+      [2, 1],
+      [2, 999],
+    ] as const) {
+      await expect(sinEntrar(fila, con)).rejects.toMatchObject({ constraint: "fila_sin_superposicion" });
+    }
+    await expect(sinEntrar(2, rows[0].id, rows[0].id)).rejects.toMatchObject({
+      constraint: "incorporaciones_del_listado_entra_o_no",
+    });
+    await expect(
+      base.poolApp.query(`insert into ${INCORPORACIONES} (fila_id, cambio_id) values (2, 1)`),
+    ).rejects.toMatchObject({ code: "23514" });
+    const prueba = await base.poolApp.connect();
+    try {
+      await prueba.query("begin");
+      await prueba.query(`insert into ${INCORPORACIONES} (fila_id, superpuesta_con, cambio_id) values (2, $1, 1)`, [
+        rows[0].id,
+      ]);
+      await prueba.query("rollback");
+    } finally {
+      prueba.release();
     }
     await incorporar(2, rows[0].id);
     await expect(incorporar(2, rows[0].id)).rejects.toMatchObject({ code: "23505" });

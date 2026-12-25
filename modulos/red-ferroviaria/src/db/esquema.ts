@@ -112,11 +112,15 @@ export type TablasDeRedFerroviaria = {
     importacion_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
-  /** Filas cargadas fuera de la concesión por un límite mal cargado que ya tienen su tramo (T1-433). Solo se agregan. */
+  /**
+   * Qué pasó, al dar de baja un límite mal cargado, con cada fila que dejaba fuera de la concesión (T1-433): el tramo que
+   * se le dio de alta o el tramo con el que se superpone. Solo se agregan.
+   */
   "red_ferroviaria.incorporaciones_del_listado": {
     id: GeneratedAlways<string>;
     fila_id: ColumnType<string, string, never>;
-    tramo_id: ColumnType<string, string, never>;
+    tramo_id: ColumnType<string | null, string | null, never>;
+    superpuesta_con: ColumnType<string | null, string | null, never>;
     cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };

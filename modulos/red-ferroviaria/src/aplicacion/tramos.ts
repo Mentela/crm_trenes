@@ -27,6 +27,7 @@ type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
 
 type FilaDeTramo = {
   id: string;
+  tramo_id: string;
   ramal: string;
   km_desde: string;
   km_hasta: string;
@@ -34,19 +35,20 @@ type FilaDeTramo = {
   vigente_hasta: string | null;
 };
 
-/** Tramos del ramal, con o sin baja, para buscar superposiciones con el dominio. */
+/** Tramos del ramal, con o sin baja, para buscar superposiciones con el dominio. Cada versión lleva el id de su tramo. */
 export async function tramosDelRamal(
   trx: Transaction<Tablas>,
   ramal: string,
-): Promise<(ExtensionDeTramo & { id: string })[]> {
+): Promise<(ExtensionDeTramo & { id: string; tramoId: string })[]> {
   const { rows } = await sql<FilaDeTramo>`
-    select id::text as id, ramal, km_desde::text as km_desde, km_hasta::text as km_hasta,
+    select id::text as id, tramo_id::text as tramo_id, ramal, km_desde::text as km_desde, km_hasta::text as km_hasta,
            vigente_desde::text as vigente_desde, vigente_hasta::text as vigente_hasta
       from red_ferroviaria.tramos
      where ramal = ${ramal}
      order by id`.execute(trx);
   return rows.map((fila) => ({
     id: fila.id,
+    tramoId: fila.tramo_id,
     ramal: fila.ramal,
     kmDesde: Number(fila.km_desde),
     kmHasta: Number(fila.km_hasta),

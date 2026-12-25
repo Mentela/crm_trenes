@@ -392,6 +392,168 @@ describe("lo que se cargó con ese límite", () => {
   });
 });
 
+/** Un listado de un solo ramal: cada fila, su número y sus km. */
+const listado = (archivo: string, ramal: string, pagina: number, filas: [number, number][]) =>
+  importacion(
+    "urquiza",
+    archivo,
+    [
+      "pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion",
+      ...filas.map(
+        ([desde, hasta], i) =>
+          `${pagina};${i + 1};${ramal.toUpperCase()};;${desde},000;${hasta},000;${hasta - desde},000;;;en operación`,
+      ),
+      "",
+    ].join("\n"),
+  );
+const importar = (cuerpo: object) => e.escribir(`${CARGA}/listados-de-ramales`, cuerpo);
+const nuevoRamal = (id: string) => e.escribir(`${CARGA}/ramales`, { id, linea: "urquiza", nombre: `Ramal ${id}` });
+const mensajes = (r: { errores: { mensaje: string }[] }) => r.errores.map((x) => x.mensaje);
+/** Lo que quedó anotado en cada fila del listado de un ramal que estaba fuera de la concesión. */
+const marcas = async (ramal: string) => {
+  const { rows } = await sql`
+    select f.pagina, f.fila, n.tramo_id::text as tramo, n.superpuesta_con::text as con
+      from red_ferroviaria.tramos_del_listado f
+      left join red_ferroviaria.incorporaciones_del_listado n on n.fila_id = f.id
+     where f.ramal = ${ramal} and f.alcance = ${FUERA} order by f.id`.execute(e.base.db);
+  return rows;
+};
+
+describe("filas fuera de la concesión que se superponen", () => {
+  it("REQ-RED-002: de dos filas idénticas de dos listados entra la que se cargó primero; la otra queda anotada", async () => {
+    await nuevoRamal("u7");
+    await e.escribir(LIMITES, limite("u7", 20));
+    const mal = listado("u7-p30.csv", "u7", 30, [
+      [0, 20],
+      [20, 40],
+    ]);
+    const bien = listado("u7-p31.csv", "u7", 31, [
+      [0, 20],
+      [20, 40],
+    ]);
+    await importar(mal);
+    // La fila 1 se rechaza porque ya hay un tramo; la 2 entra fuera de la concesión, que no mira superposiciones.
+    expect((await importar(bien)).nuevos).toBe(1);
+
+    const aviso = await rechazar(409, baja("u7", 20));
+    expect(aviso.type).toContain("tramos-que-entran");
+    expect(mensajes(aviso)).toEqual([
+      "la fila 2 de la página 30 (km 20,000 a 40,000)",
+      "no entra la fila 2 de la página 31 (km 20,000 a 40,000): se superpone con la fila 2 de la página 30 (km 20,000 a 40,000)",
+    ]);
+
+    const r = await e.escribir(BAJAS, baja("u7", 20, { incorporarTramos: true }));
+    expect(r.tramosIncorporados).toMatchObject([{ kmDesde: 20, kmHasta: 40, pagina: 30, fila: 2 }]);
+    const { tramoId } = r.tramosIncorporados[0];
+    expect(r.filasQueNoEntran).toEqual([
+      { kmDesde: 20, kmHasta: 40, pagina: 31, fila: 2, motivo: "superposicion", tramoId },
+    ]);
+    expect(await kmDeLosTramos("u7", HOY)).toEqual([
+      [0, 20],
+      [20, 40],
+    ]);
+    expect(await marcas("u7")).toEqual([
+      { pagina: 30, fila: 2, tramo: tramoId, con: null },
+      { pagina: 31, fila: 2, tramo: null, con: tramoId },
+    ]);
+    expect(await e.ultimoEvento()).toEqual({ tipo: "red-ferroviaria.limite-dado-de-baja", datos: r });
+    expect((await e.auditoriaDe(`red-ferroviaria.limite/${r.limite.limiteId}`)).at(-1)).toMatchObject({ despues: r });
+
+    // Al repetir la importación el informe dice por qué esa fila no tiene tramo, y nada se duplica.
+    const repetida = await importar(bien);
+    expect(repetida.nuevos).toBe(0);
+    expect(repetida.informe.filas).toMatchObject({ cargadas: 0, rechazadas: 2 });
+    expect(repetida.informe.entradas[1]).toMatchObject({
+      fila: 2,
+      motivo: "superposicion",
+      detalle: expect.stringContaining(`el tramo ${tramoId} `),
+    });
+
+    // Con un límite otra vez en ese punto la fila sale fuera de la concesión, y su baja ya no tiene nada que decidir.
+    await e.escribir(LIMITES, limite("u7", 20, { volverACargar: true }));
+    expect((await importar(bien)).informe.entradas[1]).toMatchObject({ fila: 2, motivo: FUERA });
+    const otra = await e.escribir(BAJAS, baja("u7", 20));
+    expect(otra).toMatchObject({ tramosIncorporados: [], filasQueNoEntran: [] });
+  });
+
+  it("REQ-RED-002: con superposición parcial manda el orden de carga, no la página, y una que no entró no frena a otra", async () => {
+    await nuevoRamal("u8");
+    await e.escribir(LIMITES, limite("u8", 20));
+    await importar(listado("u8-p41.csv", "u8", 41, [[20, 40]]));
+    await importar(
+      listado("u8-p40.csv", "u8", 40, [
+        [20, 30],
+        [35, 60],
+      ]),
+    );
+    // Se superpone solo con la fila 2 de la página 40, que no entra.
+    await importar(listado("u8-p39.csv", "u8", 39, [[50, 70]]));
+
+    const aviso = mensajes(await rechazar(409, baja("u8", 20)));
+    expect(aviso.map((m) => m.split(" (")[0])).toEqual([
+      "la fila 1 de la página 41",
+      "la fila 1 de la página 39",
+      "no entra la fila 1 de la página 40",
+      "no entra la fila 2 de la página 40",
+    ]);
+    const r = await e.escribir(BAJAS, baja("u8", 20, { incorporarTramos: true }));
+    const [de41] = r.tramosIncorporados;
+    expect(r.tramosIncorporados).toMatchObject([
+      { pagina: 41, fila: 1 },
+      { pagina: 39, fila: 1 },
+    ]);
+    expect(r.filasQueNoEntran).toMatchObject([
+      { pagina: 40, fila: 1, motivo: "superposicion", tramoId: de41.tramoId },
+      { pagina: 40, fila: 2, motivo: "superposicion", tramoId: de41.tramoId },
+    ]);
+    expect(await kmDeLosTramos("u8", HOY)).toEqual([
+      [20, 40],
+      [50, 70],
+    ]);
+  });
+
+  it("REQ-RED-002: la que se superpone con un tramo ya cargado no entra, y se avisa antes aunque no entre ninguna", async () => {
+    await nuevoRamal("u9");
+    await importar(listado("u9-p50.csv", "u9", 50, [[20, 40]]));
+    const { tramos } = await e.leer(`/red/tramos?fecha=${HOY}&ramal=u9`);
+    // El límite se carga después del tramo, que queda más allá.
+    await e.escribir(LIMITES, limite("u9", 20));
+    expect((await importar(listado("u9-p51.csv", "u9", 51, [[30, 50]]))).nuevos).toBe(1);
+    // La fila cruza este otro límite; como no entra, eso no frena la baja.
+    await e.escribir(LIMITES, limite("u9", 45));
+
+    const aviso = await rechazar(409, baja("u9", 20));
+    expect(aviso.type).toContain("tramos-que-entran");
+    expect(mensajes(aviso)).toEqual([
+      `no entra la fila 1 de la página 51 (km 30,000 a 50,000): se superpone con el tramo ${tramos[0].tramoId} (km 20,000 a 40,000)`,
+    ]);
+    const r = await e.escribir(BAJAS, baja("u9", 20, { incorporarTramos: true }));
+    expect(r).toMatchObject({
+      tramosIncorporados: [],
+      filasQueNoEntran: [{ pagina: 51, fila: 1, motivo: "superposicion", tramoId: tramos[0].tramoId }],
+    });
+    expect(await kmDeLosTramos("u9", HOY)).toEqual([[20, 40]]);
+    expect(await kmDeLosLimites("u9", HOY)).toEqual([45]);
+  });
+});
+
+describe("volver a cargar con `enSuLugar` un límite dado de baja", () => {
+  it("REQ-RED-007: en otro km responde 409 hasta que se pide `volverACargar`, y no guarda nada", async () => {
+    await nuevoRamal("u10");
+    await e.escribir(LIMITES, limite("u10", 10));
+    await e.escribir(BAJAS, baja("u10", 10));
+    await e.escribir(LIMITES, limite("u10", 20));
+    const { ramal: _ramal, ...en10 } = limite("u10", 10);
+    const r = await rechazar(409, baja("u10", 20, { enSuLugar: en10 }));
+    expect(r.type).toContain("limite-dado-de-baja");
+    expect(r.detail).toContain("volverACargar");
+    expect(await kmDeLosLimites("u10", HOY)).toEqual([20]);
+
+    await e.escribir(BAJAS, baja("u10", 20, { enSuLugar: { ...en10, volverACargar: true } }));
+    expect(await kmDeLosLimites("u10", HOY)).toEqual([10]);
+  });
+});
+
 describe("después del Acta de TdP", () => {
   it("REQ-RED-022: responde 409, y ni lo congelado ni la comparación con el inventario de inicio cambian", async () => {
     await registrarActaDeTdP(

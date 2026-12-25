@@ -18,6 +18,8 @@ import {
 } from "./informeDeCarga.ts";
 import { enMetros, normalizarKm } from "./km.ts";
 import { type FilaDePlanilla, leerPlanilla } from "./planilla.ts";
+import { buscarSuperpuesto, type ExtensionDeTramo } from "./tramos.ts";
+import type { FechaCivil } from "./vigencia.ts";
 
 /** Columnas de la planilla de un listado de ramales; `vias` y `km_via` van vacías en las líneas que no las imprimen. */
 export const COLUMNAS_DE_RAMALES = [
@@ -347,6 +349,15 @@ function rechazoContraLoCargado(
 }
 
 type KmDeUnaFila = Pick<TramoDelListado, "ramal" | "kmDesde" | "kmHasta">;
+
+/**
+ * REQ-RED-002: el tramo ya cargado con el que se superpone una fila que entraría a la concesión, si hay. La usan la
+ * importación y la baja de un límite mal cargado (`bajaDeLimite.ts`).
+ */
+export const superpuestoConLaFila = <T extends ExtensionDeTramo>(
+  cargados: readonly T[],
+  { ramal, kmDesde, kmHasta, vigenteDesde }: KmDeUnaFila & { vigenteDesde: FechaCivil },
+): T | undefined => buscarSuperpuesto(cargados, { ramal, kmDesde, kmHasta, vigenteDesde, vigenteHasta: null });
 
 /** El límite que una fila cruza, si hay: queda estrictamente entre sus km (REQ-RED-007). */
 export function limiteQueCruza(limites: readonly LimiteParaLaCarga[], tramo: KmDeUnaFila) {
