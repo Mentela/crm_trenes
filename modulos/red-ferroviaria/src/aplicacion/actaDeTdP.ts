@@ -40,6 +40,7 @@ import {
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
+import { kmSinDatoDeLasCapas } from "./capasDelInventario.ts";
 import { almacenDeLasActas, type PdfNuevo, subirPdf, validarPdf } from "./conformidades.ts";
 import {
   contextoDe,
@@ -176,10 +177,13 @@ const informesPorArchivo = (linea: string) => sql`(
 /**
  * Lo que cierra la carga inicial y no entra en el inventario congelado: los nombres de la línea, los ramales y las
  * estaciones; el km, los atributos y las coordenadas de las estaciones; los límites, los responsables, los ejes con sus
- * puntos fijos, la versión de cada situación (su causa y su acto) y la condición legal de cada paso a nivel, que decide
- * si se expone a la multa (anexo IV 5.3.3); y los archivos importados con su informe. De lo que tiene vigencia, lo que
- * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. Lo que no tiene ruta de
- * carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no cuenta.
+ * puntos fijos, la versión de cada situación (su causa y su acto), la condición legal de cada paso a nivel, que decide
+ * si se expone a la multa (anexo IV 5.3.3), y la versión de cada segmento de las capas de la vía, con el fundamento de su
+ * Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
+ * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. De las capas cuenta, en
+ * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
+ * dice. Una corrección que va y vuelve deja otro cambio. Lo que no tiene ruta de carga ni de corrección (jurisdicciones,
+ * zonas, desvíos y otros activos) no cuenta.
  */
 async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCivil): Promise<string> {
   const rige = sql`vigente_desde <= ${fecha}::date and (vigente_hasta is null or vigente_hasta > ${fecha}::date)`;
@@ -204,6 +208,8 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
         "red_ferroviaria.condiciones_legales_de_pasos",
         sql`paso_a_nivel_id in (select id from red_ferroviaria.pasos_a_nivel where ${deLaLinea}) and ${rige}`,
       )},
+      'capas', (select jsonb_agg(jsonb_build_array(segmento_id, cambio_id, via, km_desde, km_hasta, valor) order by segmento_id)
+                  from red_ferroviaria.segmentos_de_capa where ${deLaLinea} and ${rige} and reemplazada_por is null),
       'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
                           from ${informesPorArchivo(linea)})
     ) as resto`.execute(conexion);
@@ -425,8 +431,18 @@ export type LoQueSeCongela = {
   /** Filas de los listados del pliego que se cargaron observadas o no se cargaron: cada archivo cuenta una sola vez. */
   filas: { observadas: number; rechazadas: number };
   importaciones: ResumenDeImportacion[];
-  /** Lo que el pliego dejó sin dato el día del acta: km de superestructura, PaN y OdA. */
-  sinDato: { kmDeSuperestructura: number; pasosANivel: number; obrasDeArte: number };
+  /**
+   * Lo que se congelaría sin dato el día del acta: PaN, OdA y km de las capas de la vía. Los de superestructura son de la
+   * red operativa (REQ-RED-011); los otros tres, de todos los tramos que se congelan (contrato 9.6.7).
+   */
+  sinDato: {
+    kmDeClaseRecibida: number;
+    kmDeVelocidad: number;
+    kmDeCargaPorEje: number;
+    kmDeSuperestructura: number;
+    pasosANivel: number;
+    obrasDeArte: number;
+  };
   /** Contra el inventario inicial de bienes; `sin-conexion` si la API no lo puede leer: confirmar respondería 503. */
   actaDeBienes: ReturnType<typeof contraBienes> | "sin-conexion";
 };
@@ -489,6 +505,7 @@ export async function actaDelUsuario(
       filas: rows[0] ?? { observadas: 0, rechazadas: 0 },
       importaciones,
       sinDato: {
+        ...(await kmSinDatoDeLasCapas(deps.db, { linea, fecha })),
         kmDeSuperestructura: sinDato.superestructura.find((s) => s.linea === linea)?.km ?? 0,
         pasosANivel: sinDato.pasosANivel.length,
         obrasDeArte: sinDato.obrasDeArte.length,

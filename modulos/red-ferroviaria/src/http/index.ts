@@ -15,6 +15,7 @@ import {
   type ConsultaDeCalibracion,
   type ConsultaDeCapa,
   type ConsultaDeFichaHttp,
+  type ConsultaDeSegmentos,
   type ConsultaDeSituaciones,
   type ConsultaParaRelevar,
   calibracionParaRelevar,
@@ -26,6 +27,7 @@ import {
   importacionDelUsuario,
   importacionesDelUsuario,
   ramalesPorLinea,
+  segmentosDelUsuario,
   sinDatoParaRelevar,
   situacionesDelUsuario,
   tramosDelUsuario,
@@ -164,6 +166,23 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => situacionesDelUsuario(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaDeSegmentos }>(
+      "/red/segmentos-de-capa",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Segmentos de las capas de la vía de un ramal a una fecha (REQ-RED-008 y REQ-RED-033)",
+          description:
+            "Clase, velocidad, carga por eje, superestructura, intervención y régimen como regían ese día, con la " +
+            "versión de cada segmento, que es lo que pide una corrección. Sin el autor del cambio.",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.consultaDeSegmentos,
+          response: { 200: esquemas.segmentosDelRamal, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => segmentosDelUsuario(db, usuarioDe(request), request.query),
     );
 
     app.get<{ Querystring: ConsultaDeFichaHttp }>(

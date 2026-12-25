@@ -603,6 +603,7 @@ describe("OpenAPI", () => {
       "/red/relevar/calibracion",
       "/red/relevar/huecos",
       "/red/relevar/sin-dato",
+      "/red/segmentos-de-capa",
       "/red/situaciones",
       "/red/tramos",
       "/red/tramos/{tramoId}",

@@ -95,12 +95,17 @@ export function exigirTramoDelMismoLado(
 
 /**
  * Una corrección arregla lo que ya rige: no lleva una fecha posterior a hoy. Un año mal escrito (2062 por 2026) dejaría
- * vigente el valor viejo hasta entonces y no admitiría otra corrección antes (REQ-RED-033).
+ * vigente el valor viejo hasta entonces y no admitiría otra corrección antes (REQ-RED-033). Las capas de la vía se cargan
+ * igual (T1-444): el pliego las describe como están, y con una fecha futura el Acta de TdP las congelaría sin dato.
  */
-export function exigirVigenciaHastaHoy(vigenteDesde: FechaCivil | undefined, hoy: FechaCivil): void {
+export function exigirVigenciaHastaHoy(
+  vigenteDesde: FechaCivil | undefined,
+  hoy: FechaCivil,
+  { campo = "vigenteDesde", que = "Una corrección" } = {},
+): void {
   if (vigenteDesde === undefined || vigenteDesde <= hoy) return;
-  const mensaje = `Una corrección rige desde hoy (${hoy}) o desde antes, no desde el ${vigenteDesde}`;
-  throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
+  const mensaje = `${que} rige desde hoy (${hoy}) o desde antes, no desde el ${vigenteDesde}`;
+  throw cambioInvalido([{ campo, mensaje }]);
 }
 
 /** Corregir el km de una estación no la pasa al otro lado de un límite de la concesión (REQ-RED-007; circular 5, C62). */

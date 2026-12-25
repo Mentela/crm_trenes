@@ -19,12 +19,13 @@ import type {
   VersionDeTramo,
 } from "../contratos.ts";
 import type { SuperestructuraSinDatoPorLinea } from "../dominio/activosLineales.ts";
-import type { HuecosDeCapaPorLinea } from "../dominio/capas.ts";
+import type { Capa, HuecosDeCapaPorLinea } from "../dominio/capas.ts";
 import type { HuecoDeJurisdiccion } from "../dominio/jurisdiccion.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
 import { superestructuraSinDato } from "./activosLineales.ts";
-import { huecosDeCapasALaFecha } from "./capas.ts";
+import { huecosDeCapasALaFecha, segmentosDeCapaALaFecha } from "./capas.ts";
+import { type SegmentoPublico, segmentoSinAutor } from "./capasDelInventario.ts";
 import {
   type CapaDeLaConcesion,
   type ControlDeCalibracion,
@@ -262,6 +263,29 @@ export async function situacionesDelUsuario(
     ramal,
     situaciones: tramos.flatMap((t) => porTramo.get(t.tramoId) ?? []),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Segmentos de las capas de la vía de un ramal
+
+export type ConsultaDeSegmentos = { fecha: FechaCivil; ramal: string; capa?: Capa };
+
+export type SegmentosDelRamal = { fecha: FechaCivil; ramal: string; segmentos: SegmentoPublico[] };
+
+/**
+ * Los segmentos de las capas de la vía de un ramal que regían en `fecha` (REQ-RED-008 y REQ-RED-033), con su versión, que
+ * es lo que pide una corrección, y sin el autor del cambio. Un ramal fuera del alcance responde 404.
+ */
+export async function segmentosDelUsuario(
+  conexion: Conexion,
+  usuario: Usuario,
+  { fecha, ramal, capa }: ConsultaDeSegmentos,
+): Promise<SegmentosDelRamal> {
+  exigirFecha(fecha);
+  alcanceDeLaRed(usuario);
+  await exigirRamal(conexion, usuario, ramal);
+  const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha, ramal, ...(capa === undefined ? {} : { capa }) });
+  return { fecha, ramal, segmentos: segmentos.map(segmentoSinAutor) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
