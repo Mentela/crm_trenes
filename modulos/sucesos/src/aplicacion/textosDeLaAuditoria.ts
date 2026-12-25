@@ -7,7 +7,7 @@
 // frena a las demás escrituras. La fila de un suceso toma su `FOR KEY SHARE` por la clave foránea: quien bloquea algo más del
 // suceso lo toma antes (`BloqueoDelSuceso` en `delSuceso.ts`).
 //
-// Ninguna ruta lee la tabla. Para reconstruir una edición: el `antes` del registro con cada texto de `textosGuardados` en
+// Ninguna ruta de consulta muestra la tabla: solo la leen las exportaciones (`exportacion.ts`). Para reconstruir una edición: el `antes` del registro con cada texto de `textosGuardados` en
 // su `campo`; un «[reservado]» que no está ahí no cambió en esa edición, y su valor es el del registro siguiente o, si no hay
 // otro, el que está en su tabla.
 import { auditar } from "@crm/auditoria";

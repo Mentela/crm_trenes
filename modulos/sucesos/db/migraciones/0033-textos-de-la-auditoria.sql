@@ -36,7 +36,7 @@ create index textos_de_la_auditoria_por_suceso on textos_de_la_auditoria (suceso
 create index textos_de_la_auditoria_por_recurso on textos_de_la_auditoria (recurso);
 
 comment on column textos_de_la_auditoria.texto is
-  'reservado: texto libre, puede nombrar a una persona (Ley 25.326). Ninguna ruta lo lee; el valor anterior sale en el expediente con incluirReservados.';
+  'reservado: texto libre, puede nombrar a una persona (Ley 25.326). Ninguna ruta de consulta lo muestra; el valor anterior sale en el expediente con incluirReservados.';
 
 create trigger rechazar_borrado before delete on textos_de_la_auditoria
   for each row execute function sucesos.rechazar_borrado();

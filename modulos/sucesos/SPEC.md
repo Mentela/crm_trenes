@@ -609,7 +609,7 @@ T1-471 y T1-473; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10; técnic
 
 La tabla es inalterable (no admite `DELETE`, `TRUNCATE` ni cambios, tampoco a la dueña del esquema; `conservar_hasta` solo se extiende) y cada fila se conserva lo mismo que el dato de origen al momento de guardarla. La fila es del suceso (`suceso_id`) o, si el dato es del plan de respuesta, de una empresa y una línea, con su ramal si lo tiene. La fila, el cambio y la auditoría van en una sola transacción: `auditarCambio` y `auditarAcceso` de `src/aplicacion/textosDeLaAuditoria.ts`. Los registros de auditoría anteriores a la 0033 no se tocan: son inalterables.
 
-Ninguna ruta de la API lee la tabla. El `antes` de una edición se reconstruye con una consulta a la base:
+Ninguna ruta de consulta muestra la tabla. Solo la leen las exportaciones: el expediente con `incluirReservados` lleva el texto de los valores anteriores; la general lleva esas filas sin el texto, y ninguna de las dos lleva las de `acceso`. El `antes` de una edición se reconstruye con una consulta a la base:
 
 ```sql
 select r.secuencia, r.registrado_en, t.campo, t.texto
