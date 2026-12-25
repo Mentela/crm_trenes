@@ -17,7 +17,7 @@ La exportación completa, pedida sin los datos reservados, saca `eventos/outbox.
 
 - Sin los datos reservados, `datos` de `eventos.outbox` sale sin las rutas que la fila declara en `reservados`, con la regla de [T1-479](T1-479-base-prioridad-alta-la-exportacion-puede-reservar-una-parte-de-una-columna.md) y las mismas rutas que usa `quitarReservados` de `@crm/eventos`. Vale para los eventos de todos los módulos.
 - Con los datos reservados, sale completo.
-- Si `reservados` nombra un campo que el evento no trae, o tiene una forma inesperada, no sale nada en claro: se reserva el objeto entero o falla la exportación, y queda dicho en el manifiesto.
+- Si `reservados` nombra un campo que el evento no trae, o tiene una forma inesperada, no sale nada en claro: sale «[reservado]» en lugar del objeto entero, y el manifiesto dice que la columna se trató. La regla es sincrónica y no lanza nunca: si lanzara, el pedido fallaría en cada intento (sesión de revisión, PR #491).
 - El archivo deja ver que había un dato y cuál era, como «[reservado]» en las demás exportaciones. `quitarReservados` borra la clave: si se usa, se tiene que notar de otra forma.
 - Se revisa si los datos del evento se copian en otra tabla que también se exporta: entregas a sistemas externos, trabajos de la cola y tablas de otros módulos. Si hay copias, se tratan igual o se listan en Notas.
 - Con test: un evento con `reservados`, por ejemplo `sucesos.arrollamiento-registrado`, exportado de las dos formas, y el valor buscado en todos los archivos del paquete.

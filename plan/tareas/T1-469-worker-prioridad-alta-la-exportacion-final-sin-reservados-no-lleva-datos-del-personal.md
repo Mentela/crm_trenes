@@ -11,7 +11,7 @@ requiere_humano: true
 
 ## Objetivo
 
-La exportación completa del final de la concesión, pedida sin los datos reservados, deja afuera el contenido de los documentos de sucesos, pero lleva la huella de cada versión y de sus firmas: es el SHA-256 del contenido, y un nombre o un legajo solo se recupera probando candidatos. Además lleva `auditoria/registro.csv` entero, donde hoy el contenido sale en claro ([T1-471](T1-471-sucesos-prioridad-alta-la-auditoria-de-un-documento-no-lleva-su-contenido.md)). La nota de [T1-455](T1-455-sucesos-prioridad-alta-reservar-el-contenido-de-los-documentos-en-las-exportaciones.md) dice que quedan solo las huellas y los textos libres: falta la auditoría. **Tiene que estar antes de la primera exportación completa con datos reales.**
+La exportación completa del final de la concesión, pedida sin los datos reservados, deja afuera el contenido de los documentos de sucesos, pero lleva la huella de cada versión y de sus firmas: es el SHA-256 del contenido, y un nombre o un legajo solo se recupera probando candidatos. Además lleva `auditoria/registro.csv` entero. El contenido de los documentos ya no está ahí ([T1-471](T1-471-sucesos-prioridad-alta-la-auditoria-de-un-documento-no-lleva-su-contenido.md)). La nota de [T1-455](T1-455-sucesos-prioridad-alta-reservar-el-contenido-de-los-documentos-en-las-exportaciones.md) dice que quedan las huellas y los textos libres. En la auditoría siguen los del plan de respuesta, hasta T1-456, y el fundamento del descarte de un hecho relevante. **Tiene que estar antes de la primera exportación completa con datos reales.**
 
 ## Criterio de aceptación
 

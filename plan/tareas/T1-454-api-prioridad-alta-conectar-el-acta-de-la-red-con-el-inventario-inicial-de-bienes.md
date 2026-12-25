@@ -31,7 +31,7 @@ requiere_humano: true
 - **Plan seguido:** primero los tests con la aplicación armada (fallaron los seis que dependen de la conexión), después el puerto `actaDeLaRed` en `Puertos` (`src/registro.ts`) y la lectura `leerActaConfirmada` de `@crm/red-ferroviaria/consultas` en `src/composicion.ts`.
 - **Hecha (2026-12-25, corrida autónoma).** `src/actaDeLaRedEnBienes.test.ts` arma la aplicación como el arranque, atiende con `crm_app` y usa PostgreSQL y un S3 reales. Todo se carga y se congela por las rutas. Comprueba que:
   - primero la red y después bienes: con otra fecha o con otra referencia, bienes responde 409 `acta-distinta-de-la-de-la-red`, dice la referencia y la fecha de la red y no congela nada. No queda ni un inventario, ni un registro de auditoría, ni un evento de más. Con la misma acta se congelan los dos;
-  - otra empresa que congela en esa línea con un acta distinta también recibe el 409 y no congela nada; con la misma, congela;
+  - otra empresa que congela en esa línea con un acta distinta también recibe el 409 y no congela nada; con la misma, congela (el test arma dos API sobre la misma base);
   - primero bienes y después la red: un acta registrada en la red sin confirmar no frena a bienes. Después la red responde 409 `acta-distinta-de-la-de-bienes` con otra acta y confirma con la misma;
   - si la base no deja leer el acta de la red, bienes responde 500 y no congela nada;
   - las dos a la vez, en los dos órdenes, con actas distintas: queda una sola congelada. Con la misma acta y la red primero, quedan las dos. Ninguna se traba.
@@ -40,7 +40,7 @@ requiere_humano: true
 - **Tests existentes:** no cambió ningún assert, y ninguno congelaba bienes con otra acta que la de la red. En `src/registro.test.ts`, los puertos de prueba suman `actaDeLaRed`. La lista exacta de lecturas de `src/composicion.test.ts` no cambia: `@crm/red-ferroviaria/consultas` ya estaba.
 - **Sin cumplir o sin probar:**
   - Los datos de prueba siguen congelando bienes sin este control hasta [T1-457](T1-457-datos-de-prueba-prioridad-alta-pasar-el-acta-de-la-red-al-congelar-bienes.md), y [T1-458](T1-458-bienes-prioridad-alta-sin-la-lectura-del-acta-de-la-red-no-se-congela-el-inventario.md) lo hace obligatorio.
-  - Si otra empresa congela primero con otra acta, la red confirma igual la suya: solo compara con los bienes de la concesionaria. Es lo que ya probaba T1-440 y acá no cambia.
+  - Si otra empresa congelara primero con otra acta, la red confirmaría igual la suya, porque compara solo con los bienes de la concesionaria (T1-440). Solo podría pasar cambiando `CONCESION_EMPRESA` sobre una base con datos, o con dos API de empresas distintas sobre la misma base: congelar exige cerrar el informe conjunto de la misma empresa, que pide el rol `datos_reservados`, y el verificador lo rechaza en quien no es de la concesionaria. Queda así (sesión de revisión, PR #488).
   - El 409 le muestra a la otra empresa la referencia y la fecha del acta de la red. No le muestra el PDF.
 - **Verificación local:** lint, tipos, límites y trazabilidad de todo el repo, y los tests de `apps/api` completos, en verde. Los tests del resto del repo quedan para el CI.
 - **Revisión:** la hizo la misma sesión con los criterios de los revisores de código y de seguridad, porque no tenía cómo lanzar subagentes. No es una revisión en contexto limpio. Sin problemas encontrados.

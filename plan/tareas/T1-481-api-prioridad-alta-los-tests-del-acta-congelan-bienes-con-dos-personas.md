@@ -18,6 +18,7 @@ Los tests de la aplicación armada congelan el inventario inicial de bienes con 
 - Todos los tests de `apps/api` que congelan bienes lo hacen con el pedido de una persona y la confirmación de otra ([T1-476](T1-476-bienes-prioridad-alta-otra-persona-confirma-el-congelamiento-del-inventario-inicial.md)). Ninguno usa la ruta de un paso.
 - Comprueban lo mismo que hoy, sin asserts más débiles, y la PR los lista uno por uno.
 - Con la aplicación armada: quien pidió no puede confirmar, y con otra acta que la de la red responde 409 al pedir y al confirmar.
+- `montar`, en `apps/api/src/actaDeLaRedEnBienes.test.ts`, cierra las aplicaciones y borra la base también si falla a mitad de camino.
 - `pnpm verificar` en verde.
 
 ## Fuentes
