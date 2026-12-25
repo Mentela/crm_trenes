@@ -12,32 +12,44 @@ const json = (filas: Record<string, string | null>[]) =>
     ? "[]\n"
     : `[${filas.map((f, i) => `${i === 0 ? "\n" : ",\n"}${JSON.stringify(f)}`).join("")}\n]\n`;
 
-describe("textos libres en la exportación general del módulo", () => {
-  it("REQ-SUC-016: los textos libres de las comunicaciones, los avisos, las evidencias, el suceso y los daños son los que se reservan sin el rol", () => {
+describe("textos libres en las exportaciones del módulo", () => {
+  it("REQ-SUC-016: los textos libres de las comunicaciones, los avisos, las evidencias, el suceso, los daños, la investigación, las medidas, la normalización, las demandas y las correcciones de documentos son los que se reservan", () => {
     expect(TEXTOS_LIBRES).toEqual({
-      comunicaciones_del_suceso: ["asunto", "texto"],
+      comunicaciones_del_suceso: ["asunto", "texto", "destinatario", "constancia"],
       avisos_del_suceso: ["destinatario"],
-      evidencias_del_suceso: ["descripcion", "nombre_de_archivo"],
-      sucesos: ["otros_datos", "descarte_de_hecho_relevante"],
+      evidencias_del_suceso: ["autor", "descripcion", "nombre_de_archivo"],
+      sucesos: ["otros_datos", "descarte_de_hecho_relevante", "magnitud.detalle", "no_aplica[].fundamento"],
       relojes_del_suceso: ["fundamento_del_descarte"],
       danos_de_terceros: ["descripcion"],
       bienes_afectados_del_dano: ["descripcion"],
+      medidas_del_suceso: ["autoridad", "descripcion", "responsable", "evaluacion_de_eficacia"],
+      normalizaciones_del_suceso: ["fundamento_sin_precaucion"],
+      informes_de_investigacion: ["causas[]", "conclusiones", "fundamento_sin_medidas"],
+      demandas_del_suceso: ["referencia", "copia_nombre", "aviso_destinatario", "constancia_referencia"],
+      versiones_de_documento: ["motivo"],
     });
   });
 
-  it("REQ-SUC-016: las huellas de un texto reservado también se reservan: la de las comunicaciones, la de los avisos y la de la validación de su difusión", () => {
+  it("REQ-SUC-016: las huellas de un texto reservado también se reservan: la de las comunicaciones, la de los avisos, la de la validación de su difusión y la del informe de investigación", () => {
     expect(HUELLAS_DE_TEXTOS_RESERVADOS).toEqual({
       comunicaciones_del_suceso: ["huella"],
       avisos_del_suceso: ["huella"],
       validaciones_de_difusion: ["huella"],
+      informes_de_investigacion: ["huella"],
     });
   });
 
   it("REQ-SUC-016: lo que se reserva de cada tabla junta sus textos libres y sus huellas", () => {
-    expect(COLUMNAS_RESERVADAS.comunicaciones_del_suceso).toEqual(["asunto", "texto", "huella"]);
+    expect(COLUMNAS_RESERVADAS.comunicaciones_del_suceso).toEqual([
+      "asunto",
+      "texto",
+      "destinatario",
+      "constancia",
+      "huella",
+    ]);
     expect(COLUMNAS_RESERVADAS.avisos_del_suceso).toEqual(["destinatario", "huella"]);
     expect(COLUMNAS_RESERVADAS.validaciones_de_difusion).toEqual(["huella"]);
-    expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).toEqual(["descripcion", "nombre_de_archivo"]);
+    expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).toEqual(["autor", "descripcion", "nombre_de_archivo"]);
     // La huella de una evidencia es la de su archivo, no la de un texto: sale para verificarlo (REQ-SUC-016).
     expect(COLUMNAS_RESERVADAS.evidencias_del_suceso).not.toContain("huella");
   });
@@ -78,6 +90,42 @@ describe("textos libres en la exportación general del módulo", () => {
       ].join("\n"),
     );
     expect(reservarTextosLibres("id,texto\n", "csv", ["texto"])).toBe("id,texto\n");
+  });
+
+  it("REQ-SUC-017: en un jsonb se reserva solo la ruta, en JSON y en CSV, y el resto del objeto sale igual", () => {
+    const magnitud = '{"detalle": "Juan Pérez, \\"Juancito\\"", "vagones": [{"numero": "V-1", "posicion": 3}]}';
+    const noAplica = '[{"dato": "clima", "fundamento": "a"}, {"dato": "tren", "fundamento": null}]';
+    const campos = ["magnitud.detalle", "no_aplica[].fundamento", "causas[]"];
+    const fila = { id: "suc_1", magnitud, no_aplica: noAplica, causas: '["a, b", "c"]' };
+    const redactada = {
+      id: "suc_1",
+      magnitud: '{"detalle":"[reservado]","vagones":[{"numero":"V-1","posicion":3}]}',
+      no_aplica: '[{"dato":"clima","fundamento":"[reservado]"},{"dato":"tren","fundamento":null}]',
+      causas: '["[reservado]","[reservado]"]',
+    };
+    const nula = { id: "suc_2", magnitud: null, no_aplica: "[]", causas: null };
+    expect(reservarTextosLibres(json([fila, nula]), "json", campos)).toBe(json([redactada, nula]));
+
+    const campo = (v: string) => `"${v.replaceAll('"', '""')}"`;
+    const linea = (f: typeof fila) => `${f.id},${campo(f.magnitud)},${campo(f.no_aplica)},${campo(f.causas)}\n`;
+    const encabezado = "id,magnitud,no_aplica,causas\n";
+    expect(reservarTextosLibres(`${encabezado}${linea(fila)}suc_2,,[],\n`, "csv", campos)).toBe(
+      `${encabezado}${linea(redactada)}suc_2,,[],\n`,
+    );
+  });
+
+  it("REQ-SUC-017: un jsonb que no tiene la forma de la ruta se reserva entero, y un campo mal escrito falla", () => {
+    const reservar = (valor: string, campo: string) =>
+      JSON.parse(reservarTextosLibres(json([{ id: "x", c: valor }]), "json", [campo]))[0].c;
+    expect(reservar('"Juan Pérez"', "c.detalle")).toBe('"[reservado]"');
+    expect(reservar('["Juan Pérez"]', "c.detalle")).toBe('"[reservado]"');
+    expect(reservar('{"otro": "Juan Pérez"}', "c[]")).toBe('"[reservado]"');
+    expect(reservar('["Juan Pérez"]', "c[].fundamento")).toBe('["[reservado]"]');
+    expect(reservar('{"detalle": {"texto": "Juan Pérez"}}', "c.detalle")).toBe('{"detalle":"[reservado]"}');
+    // Sin la clave no hay nada que reservar.
+    expect(reservar('{"vagones": []}', "c.detalle")).toBe('{"vagones":[]}');
+    expect(() => reservar("{}", "c.")).toThrow();
+    expect(() => reservar("{}", "c[0]")).toThrow();
   });
 
   it("REQ-SUC-016: una columna que el archivo no tiene no cambia nada", () => {

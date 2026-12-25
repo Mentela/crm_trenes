@@ -516,6 +516,33 @@ A quien no lo ve, `validacion` le llega con `decision` y `decididaEn`, `fundamen
 
 Excepción conocida: la exportación completa del final de la concesión (ADR 0015; técnico 9.2.6; `modulos/exportacion`) es la entrega de toda la base y no aplica `veElFundamento`. Pedida con `incluyeReservados`, lleva el fundamento completo, como los demás datos reservados: exige el rol `administracion`, un motivo y la aprobación de otra persona, y queda auditada. Sin `incluyeReservados`, la columna queda afuera.
 
+## Campos reservados de las exportaciones
+
+T1-75, T1-189 y T1-359; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 2, 4 y 10; decisiones del 2026-12-01 y del 2026-12-18 en `plan/decisiones.md`. Los textos escritos a mano que pueden llevar datos personales, y sus huellas, salen como «[reservado]» en `GET /sucesos/exportacion` sin el rol `datos_reservados` y en `POST /sucesos/:id/exportacion` sin `incluirReservados`, tenga o no el rol quien exporta. Con `incluirReservados` (rol, autoridad y motivo; queda auditado) el expediente sale completo; la única excepción es el fundamento de una validación que quien exporta no puede ver (arriba). El nulo queda nulo, y la huella de cada tabla en `manifiesto.json` es la del archivo ya redactado. La pantalla no cambia: quién ve estos campos en la API sigue igual.
+
+La lista es una sola, `COLUMNAS_RESERVADAS` de `src/dominio/exportacion.ts`:
+
+| Tabla | Campos |
+| --- | --- |
+| `sucesos` | `otros_datos`, `descarte_de_hecho_relevante`, `magnitud.detalle`, `no_aplica[].fundamento` |
+| `relojes_del_suceso` | `fundamento_del_descarte` |
+| `comunicaciones_del_suceso` | `asunto`, `texto`, `destinatario`, `constancia`, `huella` |
+| `avisos_del_suceso` | `destinatario`, `huella` |
+| `validaciones_de_difusion` | `huella` |
+| `evidencias_del_suceso` | `autor`, `descripcion`, `nombre_de_archivo` |
+| `danos_de_terceros`, `bienes_afectados_del_dano` | `descripcion` |
+| `medidas_del_suceso` | `autoridad`, `descripcion`, `responsable`, `evaluacion_de_eficacia` |
+| `normalizaciones_del_suceso` | `fundamento_sin_precaucion` |
+| `informes_de_investigacion` | `causas[]`, `conclusiones`, `fundamento_sin_medidas`, `huella` |
+| `demandas_del_suceso` | `referencia`, `copia_nombre`, `aviso_destinatario`, `constancia_referencia` |
+| `versiones_de_documento` | `motivo` |
+
+En un jsonb se reserva solo la ruta (`magnitud.detalle`, cada elemento de `causas[]`) y el resto del objeto sale igual; si el valor no tiene la forma de la ruta, se reserva entero.
+
+Una columna nueva de texto o jsonb se clasifica: reservada acá o con el comentario `reservado` en su migración, o en `COLUMNAS_PUBLICAS` o `COLUMNAS_POR_DECIDIR` de `src/dominio/columnasDeLaExportacion.ts`. `src/http/expedienteReservado.test.ts` falla si falta. Las «por decidir» salen completas y podrían llevar un dato personal.
+
+El contenido de los documentos no reservados (`contenidos_de_documentos.json`) y los archivos de las evidencias salen siempre en el expediente, también sin `incluirReservados`: esta lista no los alcanza. Los formularios /02 y /05 llevan nombres y legajos del personal (PETG, 06-221 y 06-224): reservar el contenido de los documentos queda para otra tarea, antes del primer expediente real que se entregue.
+
 ## Rutas de los contactos y recursos de emergencia
 
 Bajo `/sucesos` (T1-27, `src/http/avisos.ts`), con `config.permiso` `sucesos.contacto-de-emergencia` y `sucesos.recurso-de-auxilio`: `GET /sucesos/emergencias?linea=&ramal=&km=&fecha=` (REQ-SUC-023: los contactos de emergencias de la jurisdicción del km, del más específico al más general, los del centro de control y la guardia legal, y los recursos del ramal del más cercano al más lejano por su base; los que están en uso o fuera de servicio van en `noDisponibles`, nunca en `disponibles`), `GET` y `POST /sucesos/contactos-de-emergencia`, `PATCH /sucesos/contactos-de-emergencia/:id` (nombre, teléfono, canal alternativo y `activo`, con `version`), `GET` y `POST /sucesos/recursos-de-auxilio` y `PATCH /sucesos/recursos-de-auxilio/:id` (descripción, base, km de la base y estado, con `version`). El alta toma la empresa del usuario y exige la línea y el ramal; la consulta y los listados filtran en SQL por la empresa, la línea y el ramal del alcance; un ramal fuera del alcance responde 404.
