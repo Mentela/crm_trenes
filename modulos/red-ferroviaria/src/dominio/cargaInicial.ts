@@ -96,7 +96,8 @@ export function exigirTramoDelMismoLado(
 /**
  * Una corrección arregla lo que ya rige: no lleva una fecha posterior a hoy. Un año mal escrito (2062 por 2026) dejaría
  * vigente el valor viejo hasta entonces y no admitiría otra corrección antes (REQ-RED-033). Las capas de la vía se cargan
- * igual (T1-444): el pliego las describe como están, y con una fecha futura el Acta de TdP las congelaría sin dato.
+ * igual (T1-444): el pliego las describe como están, y con una fecha futura el Acta de TdP las congelaría sin dato. Los
+ * límites de la concesión, también (T1-433): uno futuro deja afuera las filas del listado y no las estaciones ni las obras.
  */
 export function exigirVigenciaHastaHoy(
   vigenteDesde: FechaCivil | undefined,
