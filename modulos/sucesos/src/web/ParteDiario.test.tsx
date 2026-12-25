@@ -170,15 +170,20 @@ describe("parte diario: el contenido", () => {
 
   it("REQ-SUC-018: el parte de ayer muestra su reloj con la norma; el envío no se da por hecho", async () => {
     const usuario = userEvent.setup();
-    const r = abrir(porRuta({ [PARTE]: (p) => json(parte({ dia: consultaDe(p).dia ?? "", completo: true })) }));
+    const r = abrir(
+      porRuta({
+        [PARTE]: (p) => json(parte({ dia: consultaDe(p).dia ?? "", completo: true })),
+        "/api/sucesos/documentos-a-la-cnrt": () => json({ documentos: [], siguiente: null }),
+      }),
+    );
     await screen.findByRole("table", { name: "Novedades del día" });
     await usuario.click(screen.getByRole("button", { name: "Día anterior" }));
     const reloj = await screen.findByRole("group", { name: "Parte diario a la CNRT" });
     expect(reloj.textContent).toContain("SO-PE-001 V.1.5 y V.1.12");
     expect(reloj.textContent).toContain("restan");
-    expect(screen.getByRole("region", { name: "Remisión a la CNRT" }).textContent).toContain(
-      "El envío con constancia todavía no se registra acá",
-    );
+    const remision = screen.getByRole("region", { name: "Remisión a la CNRT" });
+    expect(within(remision).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
+    expect(remision.textContent).toContain("No hay ningún parte emitido de Belgrano");
     expect(encabezado()).toContain("Completo");
     expect(partes(r.pedidos).map((p) => consultaDe(p).dia)).toEqual(["2027-09-10", "2027-09-09"]);
   });

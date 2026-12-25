@@ -1,8 +1,8 @@
 // Registro semestral de accidentes e incidencias (T1-40), migrado de la demo (paginas/Registro.tsx) sobre @crm/ui y
 // las rutas de T1-36. Es una consulta: los accidentes e incidencias de un semestre de la concesión (contado desde la
 // TdP) con sus siete campos, a una fecha de corte, con la huella que permite verificar que el mismo corte da el mismo
-// contenido, y el reloj de su remisión a la CNRT (REQ-SUC-014; técnico 8.4.1; contrato 7.6.5.1). El envío con
-// constancia es de T1-72: acá el reloj nunca se da por cumplido.
+// contenido, y su presentación a la CNRT: emitirlo, registrar el envío con su constancia y ver cómo está la remisión
+// (T1-451, `RemisionALaCnrt.tsx`; REQ-SUC-014; técnico 8.4.1; contrato 7.6.5.1).
 import {
   Cargando,
   type Columna,
@@ -13,13 +13,11 @@ import {
   type Pedir,
   type PropsDePagina,
   pedir,
-  RelojDePlazo,
   Tabla,
-  useAhora,
 } from "@crm/ui";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { leer } from "./api.ts";
+import { conRelojDelServidor, leer } from "./api.ts";
 import { CampoDeSeleccion, Encabezado, RAIZ_DEL_MODULO, useAlcanceDeLaVista } from "./comun.tsx";
 import { clasificacionDe, fechaHora, ubicacionDe } from "./detalle.ts";
 import { origenDe } from "./expediente.ts";
@@ -35,6 +33,7 @@ import {
   type SemestresDelRegistro,
   semestrePorDefecto,
 } from "./informes.ts";
+import { RemisionALaCnrt } from "./RemisionALaCnrt.tsx";
 import { Fila, mensajeDe, sePuedeReintentar } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
@@ -60,29 +59,12 @@ const periodo = (s: Pick<SemestreElegible, "desde" | "hasta">) =>
 /** Los semestres, con cuánto adelanta (o atrasa) el reloj del servidor al del navegador, en milisegundos. */
 type SemestresConHora = SemestresDelRegistro & { desfaseDelServidor: number };
 
-/**
- * Un cliente que anota la diferencia entre la cabecera `Date` de la respuesta (la hora del servidor, al segundo) y el
- * reloj del navegador al recibirla. La cabecera trunca al segundo y llega después de emitida, así que la diferencia
- * nunca adelanta al servidor: un corte calculado con ella no es futuro para la API. Sin cabecera, 0 (el navegador).
- */
-function conRelojDelServidor(cliente: Pedir, anotar: (desfase: number) => void): Pedir {
-  return async (ruta, init) => {
-    const respuesta = await cliente(ruta, init);
-    const fecha = Date.parse(respuesta.headers.get("date") ?? "");
-    anotar(Number.isNaN(fecha) ? 0 : fecha - Date.now());
-    return respuesta;
-  };
-}
-
 export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
   // El corte es el momento en que se abre la página, en el reloj del servidor (T1-154): un navegador con la hora
   // adelantada no pide un corte futuro (la API lo rechaza) ni cuenta lo que todavía no pasó. Se fija una vez, con el
   // desfase que trae la respuesta de los semestres: el mismo corte da siempre el mismo contenido y la misma huella.
   const [abiertaEn] = useState(() => Date.now());
   const [corte, setCorte] = useState<string | null>(() => ahora?.toISOString() ?? null);
-  // El reloj de remisión, en cambio, corre con la hora.
-  const vivo = useAhora(30_000, ahora === undefined);
-  const instante = ahora ?? vivo;
   const { linea } = useAlcanceDeLaVista();
   const [elegido, setElegido] = useState<number | null>(null);
 
@@ -138,13 +120,17 @@ export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
   );
 
   if (semestres.isPending) return pagina(BAJADA, <Cargando etiqueta="Cargando los semestres…" lineas={4} />);
-  const error = semestres.isError ? semestres.error : registro.isError ? registro.error : null;
+  // Solo sin datos: un refetch que falla conserva `data`. Mostrar el error desmontaría lo que se está cargando para la
+  // CNRT (T1-451; WCAG 2.4.3 y 3.2.2).
+  const sinSemestres = semestres.isError && semestres.data === undefined;
+  const sinRegistro = registro.isError && registro.data === undefined;
+  const error = sinSemestres ? semestres.error : sinRegistro ? registro.error : null;
   if (error) {
-    const consulta = semestres.isError ? semestres : registro;
+    const consulta = sinSemestres ? semestres : registro;
     return pagina(
       BAJADA,
       <EstadoError
-        titulo={semestres.isError ? "No pudimos traer los semestres" : "No pudimos traer el registro"}
+        titulo={sinSemestres ? "No pudimos traer los semestres" : "No pudimos traer el registro"}
         {...(sePuedeReintentar(error) && { alReintentar: () => void consulta.refetch() })}
         reintentando={consulta.isFetching}
       >
@@ -190,7 +176,7 @@ export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
         </Panel>
       </div>
       <div className="sucesos-detalle__lateral">
-        <Remision registro={datos} cerrado={elegible?.cerrado ?? true} ahora={instante} />
+        <Remision registro={datos} cerrado={elegible?.cerrado ?? true} ahora={ahora} cliente={cliente} />
         <Panel titulo="Contenido al corte" detalle="Verificable con la huella">
           <dl className="sucesos-ficha">
             <Fila termino="Fecha de corte" dato>
@@ -212,29 +198,39 @@ export default function RegistroSemestral({ ahora, cliente = pedir }: Props) {
 
 // --- Piezas -------------------------------------------------------------------------------------------------------
 
-function Remision({ registro, cerrado, ahora }: { registro: RegistroDelSemestre; cerrado: boolean; ahora: Date }) {
+function Remision({
+  registro,
+  cerrado,
+  ahora,
+  cliente,
+}: {
+  registro: RegistroDelSemestre;
+  cerrado: boolean;
+  ahora: Date | undefined;
+  cliente: Pedir;
+}) {
+  const { linea } = useAlcanceDeLaVista();
   const { inicio, vence } = relojDeRemision(registro.semestre, registro.remision);
   return (
     <Panel titulo="Remisión a la CNRT" detalle="Anexo IV 5.5">
-      <div className="sucesos-detalle__pila">
-        {cerrado ? (
-          <RelojDePlazo
-            nombre="Remisión del registro a la CNRT"
-            norma={NORMA}
-            inicio={inicio}
-            vence={vence}
-            ahora={ahora}
-          />
-        ) : (
-          <p className="sucesos-detalle__nota">
-            El plazo para remitirlo corre desde el cierre del semestre, el {diaLegible(registro.semestre.hasta)}, y
-            vence el {fechaHora(registro.remision.vence)} ({NORMA}).
-          </p>
-        )}
+      {cerrado ? (
+        <RemisionALaCnrt
+          tipo="registro_semestral"
+          periodo={String(registro.semestre.numero)}
+          linea={linea}
+          nombre="Remisión del registro a la CNRT"
+          norma={NORMA}
+          inicio={inicio}
+          vence={vence}
+          ahora={ahora}
+          cliente={cliente}
+        />
+      ) : (
         <p className="sucesos-detalle__nota">
-          El envío con constancia todavía no se registra acá: el reloj no se da por cumplido.
+          El plazo para remitirlo corre desde el cierre del semestre, el {diaLegible(registro.semestre.hasta)}, y vence
+          el {fechaHora(registro.remision.vence)} ({NORMA}). Se emite cuando el semestre termina.
         </p>
-      </div>
+      )}
     </Panel>
   );
 }

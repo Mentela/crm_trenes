@@ -68,6 +68,8 @@ const registro = (semestre = 1, filas = [fila()]): RegistroDelSemestre => {
   };
 };
 
+const DOCUMENTOS = "/api/sucesos/documentos-a-la-cnrt";
+
 const abrir = (r: Responder) =>
   montar((cliente) => <RegistroSemestral params={{}} ahora={AHORA} cliente={cliente} />, r);
 
@@ -79,6 +81,7 @@ const normal = (cambios: Record<string, (p: Pedido) => Response> = {}) =>
   porRuta({
     [SEMESTRES]: () => json(LOS_DOS),
     [REGISTRO]: (p) => json(registro(Number(consultaDe(p).semestre))),
+    [DOCUMENTOS]: () => json({ documentos: [], siguiente: null }),
     ...cambios,
   });
 
@@ -174,7 +177,7 @@ describe("registro semestral: el contenido", () => {
   it("REQ-SUC-014: muestra el reloj de remisión del semestre cerrado con su norma, sin darlo por cumplido", async () => {
     abrir(normal());
     await tabla();
-    const reloj = screen.getByRole("group", { name: "Remisión del registro a la CNRT" });
+    const reloj = await screen.findByRole("group", { name: "Remisión del registro a la CNRT" });
     expect(reloj.textContent).toContain("Técnico 8.4.1; contrato 7.6.5.1");
     expect(reloj.textContent).toContain("restan");
   });
@@ -246,6 +249,7 @@ describe("registro semestral: el corte lo fija el reloj del servidor (T1-154)", 
   /** El servidor rechaza un corte futuro (422) y solo cuenta lo que pasó hasta el corte. */
   const servidor = porRuta({
     [SEMESTRES]: () => conHora(json(LOS_DOS)),
+    [DOCUMENTOS]: () => conHora(json({ documentos: [], siguiente: null })),
     [REGISTRO]: (p) => {
       const corte = consultaDe(p).corte ?? "";
       if (Date.parse(corte) > SERVIDOR.getTime()) {
