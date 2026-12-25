@@ -86,6 +86,7 @@ describe("el almacén de archivos en registro.ts (ADR 0009 §2; ADR 0017, A + D)
       reloj: relojDelSistema,
       concesionDeLaRed: { tomaDePosesion: "2024-12-31", empresaConcesionaria: "trenes-del-litoral" },
       consultasDeRed: crearConsultasDeRed(),
+      actaDeBienes: async () => null,
     };
     for (const modulo of modulos) modulo.plugin(puertos);
 
@@ -122,6 +123,7 @@ describe("el almacén y su tamaño máximo en bienes y sucesos (ADR 0009 §2; T1
       reloj: relojDelSistema,
       concesionDeLaRed: { tomaDePosesion: "2024-12-31", empresaConcesionaria: "trenes-del-litoral" },
       consultasDeRed: crearConsultasDeRed(),
+      actaDeBienes: async () => null,
     };
   }
 

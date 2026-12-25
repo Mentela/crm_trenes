@@ -97,6 +97,8 @@ const ALCANZADAS = [
   "POST /bienes/inventarios-iniciales/:id/comunicaciones",
   "POST /bienes/reclamos/:id/constatacion",
   "POST /bienes/reclamos/:id/constatacion/comunicaciones",
+  // Red ferroviaria: el PDF del Acta de Toma de Posesión (T1-440).
+  "POST /red/actas-de-tdp",
   // Sucesos: las evidencias y los documentos de la investigación.
   "POST /sucesos/:id/evidencias",
   "POST /sucesos/medidas/:id/evidencias",
@@ -966,6 +968,10 @@ describe("qué rutas alcanza el tope común", () => {
       .map((ruta) => `${ruta.metodo} ${ruta.url}`)
       .sort();
     expect(alcanzadas).toEqual(ALCANZADAS);
+    // El acta de la red admite un cuerpo como el del acta de bienes: los dos llevan un PDF del mismo tamaño máximo.
+    const limiteDe = (ruta: string) => rutas.find((r) => `${r.metodo} ${r.url}` === ruta)?.bodyLimit;
+    expect(limiteDe("POST /red/actas-de-tdp")).toBeDefined();
+    expect(limiteDe("POST /red/actas-de-tdp")).toBe(limiteDe("POST /bienes/inventarios-iniciales/:id/acta"));
     // Un bodyLimit propio apenas mayor que el de omisión ya la alcanza; uno igual, no.
     expect(alcanzaElTopeDeCuerposGrandes({ metodo: "POST", url: "/x", bodyLimit: UMBRAL_DE_CUERPO_GRANDE + 1 })).toBe(
       true,
