@@ -1,0 +1,77 @@
+// Lo que un tramo tiene encima cuando se corre (T1-434; REQ-RED-003 y REQ-RED-006). Reglas puras, sin base.
+//
+// Técnico 24.1.3: cambiar las progresivas mueve los números, no la vía. Los responsables, las estaciones, los pasos a nivel
+// y las obras de arte van por ramal y km, así que con los números corridos quedarían en otra vía o fuera de la red. Contrato
+// 7.2.10.2 y 21.1: el responsable de un tramo decide qué ve un subcontratista; nada de eso cambia en silencio.
+import { ErrorDeDominio } from "@crm/nucleo";
+import { enMetros, extremosEnMetros } from "./km.ts";
+import { formatearKm } from "./listadoDeRamales.ts";
+import { traducirKm } from "./progresivas.ts";
+import type { FechaCivil } from "./vigencia.ts";
+
+type Progresivas = { kmDesde: number; kmHasta: number };
+
+/** El punto cae en alguno de los tramos; los extremos cuentan, así que el km que comparten dos contiguos cae en los dos. */
+export const estaEnAlguno = (tramos: readonly Progresivas[], km: number): boolean =>
+  tramos.some((t) => {
+    const [desde, hasta] = extremosEnMetros(t);
+    return desde <= enMetros(km) && enMetros(km) <= hasta;
+  });
+
+/** Los km que comparten, de menor a mayor; un extremo solo no es vía en común. */
+function enComun(a: Progresivas, b: Progresivas): Progresivas | null {
+  const [desdeA, hastaA] = extremosEnMetros(a);
+  const [desdeB, hastaB] = extremosEnMetros(b);
+  const [desde, hasta] = [Math.max(desdeA, desdeB), Math.min(hastaA, hastaB)];
+  return desde < hasta ? { kmDesde: desde / 1000, kmHasta: hasta / 1000 } : null;
+}
+
+const mismosKm = (a: Progresivas | null, b: Progresivas | null) =>
+  a === null || b === null ? a === b : extremosEnMetros(a).join() === extremosEnMetros(b).join();
+
+const rango = (p: Progresivas) => `km ${formatearKm(p.kmDesde)} a ${formatearKm(p.kmHasta)}`;
+
+/**
+ * Qué vía del tramo deja de cubrir, o pasa a cubrir, una asignación que no se mueve, dicho en una frase; `null` si cubre la
+ * misma. La vía que cubre hoy se lleva a las progresivas nuevas (`traducirKm`) y se compara con los km de la asignación:
+ * invertir el sentido no le cambia nada a la que cubre el tramo entero, y sí a la que cubre una parte.
+ */
+export function cambioDeVia(vigente: Progresivas, nueva: Progresivas, asignacion: Progresivas): string | null {
+  const hoy = enComun(vigente, asignacion);
+  const esaMismaVia = hoy && {
+    kmDesde: traducirKm(vigente, nueva, hoy.kmDesde),
+    kmHasta: traducirKm(vigente, nueva, hoy.kmHasta),
+  };
+  const despues = enComun(nueva, asignacion);
+  if (mismosKm(esaMismaVia, despues)) return null;
+  if (!hoy || !esaMismaVia)
+    return `pasaría a cubrir vía de este tramo que hoy no cubre (${rango(despues as Progresivas)})`;
+  const [a, b] = extremosEnMetros(esaMismaVia);
+  return `la vía de este tramo que cubre hoy (${rango(hoy)}) pasa a ser ${rango({ kmDesde: a / 1000, kmHasta: b / 1000 })}`;
+}
+
+export type ElementoEncima = {
+  /** `estaciones/12`: qué es y su id. */
+  campo: string;
+  /** Qué le pasa, sin nombres: la denominación de un paso puede llevar el de una persona. */
+  mensaje: string;
+};
+
+export const puntoFueraDeLaRed = (que: string, km: number, desde: FechaCivil) =>
+  `${que} (km ${formatearKm(km)}) queda fuera de todo tramo desde el ${desde}`;
+
+export const responsableQueCambiaDeVia = (a: Progresivas & { funcion: string }, cambio: string, desde: FechaCivil) =>
+  `la asignación de ${a.funcion} (${rango(a)}): desde el ${desde}, ${cambio}`;
+
+/** Correr el tramo dejaría cosas en los km viejos: 409 con cada una en `errores`. */
+export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
+  new ErrorDeDominio({
+    codigo: "tramo-con-elementos-encima",
+    titulo: "El tramo tiene elementos que quedarían en los km viejos",
+    estado: 409,
+    detalle:
+      `Lo que quedaría mal ubicado al correr el tramo (${elementos.length} en total) va en \`errores\`. Antes hay que ` +
+      "corregir, desde el mismo día, el km de cada estación, paso a nivel y obra de arte, y dar de baja la asignación de " +
+      "cada responsable, que después se vuelve a cargar en los km nuevos",
+    errores: elementos,
+  });
