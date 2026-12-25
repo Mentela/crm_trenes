@@ -16,7 +16,9 @@
 //   `eventos.outbox.datos`), el llamador pasa en `reglas` una función pura que recibe una copia de los textos de la
 //   fila y devuelve el texto que sale. Solo sin `incluirReservados`; el manifiesto lista esas columnas en
 //   `columnasTratadas`. Nunca sale el valor sin tratar: si la regla lanza o no devuelve un texto o `null`, la
-//   exportación falla, y el error no lleva el valor ni la causa, que lo podría citar.
+//   exportación falla, y el error no lleva el valor ni la causa, que lo podría citar. T1-488: si devuelve una promesa,
+//   su rechazo queda atendido, para que Node no escriba ese error; y una regla sobre la clave primaria falla antes de
+//   escribir nada, porque el orden de las filas sigue el valor original y da una pista.
 // - Determinista: cada valor sale con su representación de texto de PostgreSQL (zona horaria y estilos fijos) y las
 //   filas en el orden de la clave primaria; los mismos datos dan las mismas huellas.
 // - Por lotes: un cursor dentro de una transacción REPEATABLE READ de solo lectura, de `tamanoDeLote` filas por vez.
@@ -39,6 +41,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import { isPromise } from "node:util/types";
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
 
 export class ErrorDeExportacion extends Error {
@@ -132,8 +135,8 @@ type OpcionesComunes = {
   credenciales?: readonly `${string}.${string}`[];
   /**
    * Qué sale en una columna que mezcla datos comunes y reservados, por `tabla.columna`. No se aplican con
-   * `incluirReservados`: la columna sale completa. Una regla para una columna que no existe, que ya está reservada o
-   * que es una credencial hace fallar la exportación, también con `incluirReservados`.
+   * `incluirReservados`: la columna sale completa. Una regla para una columna que no existe, que ya está reservada,
+   * que es una credencial o que es parte de la clave primaria hace fallar la exportación, también con `incluirReservados`.
    */
   reglas?: Readonly<Record<`${string}.${string}`, ReglaDeColumna>>;
   /** Filas por lote leído de la base (por defecto, 1000). */
@@ -527,9 +530,35 @@ function validarReglas(tablas: Tabla[], reglas: OpcionesComunes["reglas"]): Regl
     if (tabla.reservada || columna.reservada) {
       throw new ErrorDeExportacion(`La columna con regla "${nombre}" ya está reservada: no sale ninguna parte`);
     }
+    // Ley 25.326 (T1-488): las filas salen ordenadas por el valor original de la clave, y el orden da una pista.
+    if (tabla.clave.includes(columna.nombre)) {
+      throw new ErrorDeExportacion(
+        `La columna con regla "${nombre}" es parte de la clave primaria: las filas salen en el orden de su valor original`,
+      );
+    }
     if (typeof regla !== "function") throw new ErrorDeExportacion(`La regla de "${nombre}" no es una función`);
     return { nombre, tabla: tabla.nombre, columna: columna.nombre, regla };
   });
+}
+
+const nada = () => undefined;
+
+/**
+ * Ley 25.326 (T1-488): si una regla devolvió una promesa, atiende su rechazo. Sin esto, Node escribe en la consola el
+ * error, que puede citar el valor, y termina el proceso. Nunca lanza. De un objeto con `then` que no es una promesa
+ * puede fallar leer `then`, llamarlo o, si es asincrónico, la promesa que devuelve.
+ */
+function atenderRechazo(valor: unknown): void {
+  try {
+    let promesa = valor;
+    if (!isPromise(valor)) {
+      const then = (valor as { then?: unknown } | undefined)?.then;
+      if (typeof then === "function") promesa = then.call(valor, nada, nada);
+    }
+    if (isPromise(promesa)) Promise.prototype.then.call(promesa, nada, nada);
+  } catch {
+    // El error puede citar el valor: no se guarda ni se escribe.
+  }
 }
 
 /**
@@ -548,6 +577,7 @@ function aplicarReglas(fila: FilaDeTexto, reglas: ReglaValidada[], numero: numbe
     }
     // Un sustituto suelto no tiene forma en UTF-8: el archivo diría otra cosa que lo que devolvió la regla.
     if (valor !== null && !(typeof valor === "string" && valor.isWellFormed())) {
+      atenderRechazo(valor);
       throw new ErrorDeExportacion(
         `La regla de la columna "${nombre}" no devolvió un texto ni null en la fila ${numero} de la exportación`,
       );
