@@ -331,6 +331,22 @@ export type TablasDeRedFerroviaria = {
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /**
+   * Correcciones de la condición legal de un cruce (T1-446). Solo se agregan; `condicion` en `null` es «sin dato». Para
+   * leer la condición a una fecha se usa `condicionesALaFecha` (`aplicacion/condicionLegal.ts`), que junta las dos tablas.
+   */
+  "red_ferroviaria.correcciones_de_condiciones_legales": {
+    id: GeneratedAlways<string>;
+    paso_a_nivel_id: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    condicion_anterior: ColumnType<string | null, string | null, never>;
+    antecedente_anterior: ColumnType<string | null, string | null, never>;
+    condicion: ColumnType<string | null, string | null, never>;
+    antecedente: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   /** Acciones legales por un cruce no autorizado (REQ-RED-014; anexo IV 5.3.3). Solo se agregan. */
   "red_ferroviaria.acciones_legales_de_pasos": {
     id: GeneratedAlways<string>;

@@ -8,18 +8,15 @@ import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
-import { conflicto, relojDelSistema } from "@crm/nucleo";
-import {
-  type DatosDePasoANivelCorregidos,
-  EVENTOS_DE_RED_FERROVIARIA,
-  type VersionDeCondicionLegal,
-} from "../contratos.ts";
+import { conflicto } from "@crm/nucleo";
+import { type DatosDePasoANivelCorregidos, EVENTOS_DE_RED_FERROVIARIA } from "../contratos.ts";
 import { exigirMismoLadoDelLimite } from "../dominio/cargaInicial.ts";
-import { type CondicionLegal, validarCondicionLegal } from "../dominio/condicionLegal.ts";
+import { type CondicionCorregible, validarPedidoDeCondicion } from "../dominio/condicionLegal.ts";
 import {
   type CampoCorregido,
   decidirCorreccion,
   iniciosQueReemplaza,
+  type PedidoDeCaso,
   type PedidoDeCorreccion,
   seSuperponen,
   validarPedidoDeCorreccion,
@@ -29,12 +26,7 @@ import { type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { versionesDeAutoridadVial } from "./autoridadVial.ts";
 import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion } from "./cargaInicial.ts";
-import {
-  cambiarCondicionLegalDePasoANivel,
-  historiaLegalDelPasoANivel,
-  pasoParaCambiar,
-  recursoDePaso,
-} from "./condicionLegal.ts";
+import { aplicarCondicionLegal, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
 import { corregir, hoyEnArgentina, type TrxDeCorreccion, ubicarPaso } from "./correcciones.ts";
 import { limitesDelRamal } from "./cruces.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
@@ -140,17 +132,30 @@ export const corregirDatosDePaso = (
     },
   );
 
-export type EntradaDeCondicionLegal = {
+export type EntradaDeCondicionLegal = Omit<PedidoDeCaso, "caso"> & {
   pasoANivelId: string;
-  condicion: CondicionLegal;
+  /** Sin él, «cambio». */
+  caso?: PedidoDeCaso["caso"];
+  condicion: CondicionCorregible;
   antecedente?: string | null;
-  vigenteDesde: FechaCivil;
   motivo: string;
 };
 
-export type CondicionLegalCorregida = Omit<VersionDeCondicionLegal, "cambio"> & { pasoANivelId: string };
+export type CondicionLegalCorregida = {
+  pasoANivelId: string;
+  /** El id del cambio que la respalda. */
+  versionId: string;
+  condicion: CondicionCorregible;
+  antecedente: string | null;
+  vigenteDesde: FechaCivil;
+  /** El día en que empieza lo siguiente, si ya había algo; `null` si es lo último. */
+  vigenteHasta: FechaCivil | null;
+};
 
-/** Registra o corrige la condición legal de un PaN desde una fecha (REQ-RED-014), con su propia historia de versiones. */
+/**
+ * Registra o corrige la condición legal de un PaN (REQ-RED-014), con los mismos dos casos que sus datos. Con
+ * «mal-cargado» vale desde el principio de la equivocada y puede volver a «sin dato». Si ese día ya decía eso, 409.
+ */
 export const corregirCondicionLegalDePaso = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
@@ -161,23 +166,20 @@ export const corregirCondicionLegalDePaso = (
     usuario,
     entrada,
     (trx) => ubicarPaso(trx, entrada.pasoANivelId),
-    async (trx, _donde, motivo) => {
-      const { motivo: _motivo, ...datos } = entrada;
-      const { pasoANivelId } = datos;
-      const pedida = validarCondicionLegal(datos);
-      // Con el candado del paso, una corrección repetida a la vez ve la primera y responde 409.
-      await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
-      const { condiciones } = await historiaLegalDelPasoANivel(trx, { pasoANivelId });
-      const vigente = condiciones.find((c) => c.vigenteHasta === null);
-      if (vigente && vigente.condicion === pedida.condicion && vigente.antecedente === pedida.antecedente) {
-        throw conflicto(`El paso a nivel ${pasoANivelId} ya tiene esa condición legal`);
-      }
-      const { cambio: _cambio, ...version } = await cambiarCondicionLegalDePasoANivel(
-        trx,
-        { ...datos, fundamento: motivo },
-        contextoDe(usuario),
-        deps.reloj ?? relojDelSistema,
-      );
-      return { pasoANivelId, ...version };
+    async (trx, _donde, fundamento) => {
+      const { pasoANivelId } = entrada;
+      const pedida = validarPedidoDeCondicion(entrada);
+      const hoy = hoyEnArgentina(deps);
+      const aplicada = await aplicarCondicionLegal(trx, pasoANivelId, pedida, { fundamento }, contextoDe(usuario), hoy);
+      if (!aplicada) throw conflicto(`El paso a nivel ${pasoANivelId} ya tiene esa condición legal en esa fecha`);
+      const { versionId, nueva, vigenteDesde, vigenteHasta } = aplicada;
+      return {
+        pasoANivelId,
+        versionId,
+        condicion: nueva?.condicion ?? "sin-dato",
+        antecedente: nueva?.antecedente ?? null,
+        vigenteDesde,
+        vigenteHasta,
+      };
     },
   );

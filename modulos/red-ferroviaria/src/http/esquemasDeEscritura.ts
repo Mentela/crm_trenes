@@ -4,7 +4,7 @@
 import AjvCompiler from "@fastify/ajv-compiler";
 import { TIPOS_DE_LIMITE } from "../contratos.ts";
 import { CLASES_DE_VIA, VIAS } from "../dominio/capas.ts";
-import { CONDICIONES_LEGALES } from "../dominio/condicionLegal.ts";
+import { CONDICIONES_CORREGIBLES } from "../dominio/condicionLegal.ts";
 import { CASOS_DE_CORRECCION } from "../dominio/datosDePaso.ts";
 import { CAPAS_DEL_INVENTARIO } from "../dominio/inventarioDeInicio.ts";
 import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../dominio/pasosANivel.ts";
@@ -357,14 +357,19 @@ const caso = {
   enum: CASOS_DE_CORRECCION,
   description: "`mal-cargado`: nunca fue ese valor. `cambio`: era ese valor hasta un día",
 } as const;
+const desdeCuandoCambio = {
+  ...fecha,
+  description: "Con `cambio`, y obligatoria: el día desde el que vale (AAAA-MM-DD)",
+} as const;
+const enQueFecha = {
+  ...fecha,
+  description: "Solo con `mal-cargado`: un día en que regía el valor equivocado (AAAA-MM-DD). Sin ella, el último",
+} as const;
 export const correccionDeDatosDePaso = objeto(["pasoANivelId", "caso"], {
   pasoANivelId: id,
   caso,
-  vigenteDesde: { ...fecha, description: "Con `cambio`, y obligatoria: el día desde el que vale (AAAA-MM-DD)" },
-  enFecha: {
-    ...fecha,
-    description: "Solo con `mal-cargado`: un día en que regía el valor equivocado (AAAA-MM-DD). Sin ella, el último",
-  },
+  vigenteDesde: desdeCuandoCambio,
+  enFecha: enQueFecha,
   km,
   ...datosDelAnexo,
   motivo,
@@ -398,20 +403,26 @@ export const datosDePasoCorregidos = respuesta(
 );
 
 const condicionLegal = {
-  condicion: { type: "string", enum: CONDICIONES_LEGALES },
+  condicion: {
+    type: "string",
+    enum: CONDICIONES_CORREGIBLES,
+    description: "`sin-dato`, solo con `mal-cargado`: la condición que figura nunca se supo",
+  },
   antecedente: {
     type: ["string", "null"],
     maxLength: 500,
     description: "El acto, expediente o convenio que lo habilita; obligatorio si está autorizado (técnico 25.3.10.4)",
   },
 } as const;
-export const correccionDeCondicionLegal = objeto(["pasoANivelId", "condicion", "vigenteDesde"], {
+export const correccionDeCondicionLegal = objeto(["pasoANivelId", "condicion"], {
   pasoANivelId: id,
+  caso: { ...caso, description: `${caso.description} Sin él, \`cambio\`` },
   ...condicionLegal,
-  vigenteDesde: fecha,
+  vigenteDesde: desdeCuandoCambio,
+  enFecha: enQueFecha,
   motivo,
 });
-export const condicionLegalCorregida = respuesta("La condición legal que pasa a regir", {
+export const condicionLegalCorregida = respuesta("La condición legal y los días en que vale", {
   pasoANivelId: id,
   versionId: id,
   ...condicionLegal,

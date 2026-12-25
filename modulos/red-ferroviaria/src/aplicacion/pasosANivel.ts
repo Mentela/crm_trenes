@@ -473,6 +473,19 @@ export const pasosConSusDatos = (fecha: RawBuilder<unknown>, cuales: RawBuilder<
    where ${cuales}
 )`;
 
+/** El día desde el que rige un PaN: el de la primera versión de sus atributos. */
+const INICIO_DEL_PASO = sql`
+  (select min(a.vigente_desde)::text from red_ferroviaria.atributos_de_pasos_a_nivel a where a.paso_a_nivel_id = p.id)`;
+
+export async function inicioDelPaso(conexion: Conexion, pasoANivelId: string): Promise<FechaCivil> {
+  const { rows } = await sql<{ desde: FechaCivil }>`
+    select ${INICIO_DEL_PASO} as desde from red_ferroviaria.pasos_a_nivel p where p.id = ${pasoANivelId}::bigint`.execute(
+    conexion,
+  );
+  if (!rows[0]) throw noEncontrado("Paso a nivel", pasoANivelId);
+  return rows[0].desde;
+}
+
 /**
  * El km y los datos del anexo de un PaN en todo el tiempo, por campo, desde que el paso rige. Quien escribe la lee con el
  * candado del PaN tomado.
@@ -482,9 +495,7 @@ export async function datosDelPasoEnElTiempo(
   pasoANivelId: string,
 ): Promise<Record<CampoCorregibleDePaso, TramoDeValor[]>> {
   const { rows } = await sql<Record<CampoCorregibleDePaso, string | null> & { desde: FechaCivil }>`
-    select p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter,
-           (select min(a.vigente_desde)::text from red_ferroviaria.atributos_de_pasos_a_nivel a
-             where a.paso_a_nivel_id = p.id) as desde
+    select p.km::text as km, p.denominacion, p.provincia, p.tipo, p.caracter, ${INICIO_DEL_PASO} as desde
       from red_ferroviaria.pasos_a_nivel p
      where p.id = ${pasoANivelId}::bigint`.execute(trx);
   const cargado = rows[0];

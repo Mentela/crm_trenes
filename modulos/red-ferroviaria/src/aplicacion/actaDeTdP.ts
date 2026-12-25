@@ -41,6 +41,7 @@ import { huellaDeContenido } from "../dominio/huella.ts";
 import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { kmSinDatoDeLasCapas } from "./capasDelInventario.ts";
+import { CONDICIONES_REGISTRADAS } from "./condicionLegal.ts";
 import { almacenDeLasActas, type PdfNuevo, subirPdf, validarPdf } from "./conformidades.ts";
 import {
   contextoDe,
@@ -177,9 +178,9 @@ const informesPorArchivo = (linea: string) => sql`(
 /**
  * Lo que cierra la carga inicial y no entra en el inventario congelado: los nombres de la línea, los ramales y las
  * estaciones; el km, los atributos y las coordenadas de las estaciones; los límites, los responsables, los ejes con sus
- * puntos fijos, la versión de cada situación (su causa y su acto), la condición legal de cada paso a nivel, que decide
- * si se expone a la multa (anexo IV 5.3.3), y la versión de cada segmento de las capas de la vía, con el fundamento de su
- * Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
+ * puntos fijos, la versión de cada situación (su causa y su acto), el cambio que respalda la condición legal de cada
+ * paso a nivel, que decide si se expone a la multa (anexo IV 5.3.3), y la versión de cada segmento de las capas de la
+ * vía, con el fundamento de su Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
  * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. De las capas cuenta, en
  * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
  * dice. Una corrección que va y vuelve deja otro cambio. Lo que no tiene ruta de carga ni de corrección (jurisdicciones,
@@ -204,10 +205,12 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
       'ejes', ${ids("red.ejes", sql`${deSusRamales} and ${rige}`)},
       'puntosFijos', ${ids("red.puntos_fijos", sql`${deSusRamales} and ${rige}`)},
       'situaciones', ${ids("red_ferroviaria.situaciones", sql`${deLaLinea} and ${rige}`)},
-      'condicionesLegales', ${ids(
-        "red_ferroviaria.condiciones_legales_de_pasos",
-        sql`paso_a_nivel_id in (select id from red_ferroviaria.pasos_a_nivel where ${deLaLinea}) and ${rige}`,
-      )},
+      'condicionesLegales', (select jsonb_agg(jsonb_build_array(paso_a_nivel_id, cambio_id) order by paso_a_nivel_id)
+        from (select distinct on (v.paso_a_nivel_id) v.paso_a_nivel_id, v.cambio_id
+                from ${CONDICIONES_REGISTRADAS} v
+               where v.paso_a_nivel_id in (select id from red_ferroviaria.pasos_a_nivel where ${deLaLinea})
+                 and v.vigente_desde <= ${fecha}::date
+               order by v.paso_a_nivel_id, v.vigente_desde desc, v.cambio_id desc) rige),
       'capas', (select jsonb_agg(jsonb_build_array(segmento_id, cambio_id, via, km_desde, km_hasta, valor) order by segmento_id)
                   from red_ferroviaria.segmentos_de_capa where ${deLaLinea} and ${rige} and reemplazada_por is null),
       'importaciones', (select jsonb_agg(jsonb_build_array(listado, huella, informe) order by listado, huella)
@@ -216,7 +219,13 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
   return huellaDeContenido(rows[0]?.resto);
 }
 
-type FotoDeLaRed = { cantidades: CantidadesDelInventario; vacia: boolean; delInventario: string; delResto: string };
+type FotoDeLaRed = {
+  cantidades: CantidadesDelInventario;
+  pasosSinCondicionLegal: number;
+  vacia: boolean;
+  delInventario: string;
+  delResto: string;
+};
 
 /** La red que rige el día del acta: cuántos elementos se congelan y las dos huellas que se comparan al confirmar. */
 async function fotoDeLaRed(conexion: Conexion, acta: DatosDelActa): Promise<FotoDeLaRed> {
@@ -224,6 +233,7 @@ async function fotoDeLaRed(conexion: Conexion, acta: DatosDelActa): Promise<Foto
   const elementos = await elementosDeLaRedALaFecha(conexion, { linea, fecha });
   return {
     cantidades: contar(elementos),
+    pasosSinCondicionLegal: elementos.filter((e) => "sinDato" in Object(e.atributos.condicionLegal)).length,
     vacia: elementos.length === 0,
     // El mismo contenido que congela `registrarActaDeTdP`: la confirmación comprueba que la huella sea la misma.
     delInventario: huellaDeContenido({ linea, fechaDeTdP: fecha, acta: acta.referenciaDelActa, elementos }),
@@ -441,6 +451,8 @@ export type LoQueSeCongela = {
     kmDeCargaPorEje: number;
     kmDeSuperestructura: number;
     pasosANivel: number;
+    /** PaN que se congelarían sin condición legal: ni autorizados ni no autorizados (anexo IV 5.3.3). */
+    pasosSinCondicionLegal: number;
     obrasDeArte: number;
   };
   /** Contra el inventario inicial de bienes; `sin-conexion` si la API no lo puede leer: confirmar respondería 503. */
@@ -508,6 +520,7 @@ export async function actaDelUsuario(
         ...(await kmSinDatoDeLasCapas(deps.db, { linea, fecha })),
         kmDeSuperestructura: sinDato.superestructura.find((s) => s.linea === linea)?.km ?? 0,
         pasosANivel: sinDato.pasosANivel.length,
+        pasosSinCondicionLegal: foto.pasosSinCondicionLegal,
         obrasDeArte: sinDato.obrasDeArte.length,
       },
       actaDeBienes: deps.actaDeBienes
