@@ -860,6 +860,73 @@ describe("dos pedidos o dos confirmaciones a la vez (T1-398)", () => {
     expect(await eventos()).toHaveLength(2);
   });
 
+  /**
+   * Corre `paso` una sola vez, apenas la API leyó el pedido todavía abierto y antes de que lea sus fotos: el orden queda
+   * forzado, sin depender de la carga de la máquina.
+   */
+  function trasLeerElPedido(paso: () => Promise<unknown>) {
+    let corrio = false;
+    entorno.dependencias.db = entorno.db.withPlugin({
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        if (!corrio && result.rows.some((fila) => fila.estado === "abierto" && "pedido_por" in fila)) {
+          corrio = true;
+          await paso();
+        }
+        return result;
+      },
+    });
+    return () => corrio;
+  }
+  const reenviar = async (foto: Foto) => {
+    const url = `/bienes/observaciones/${foto.observacionId}/fotos`;
+    falla(await pedir(USUARIOS.concesionario, "POST", url, { fotos: [comoFoto("perdida")] }), 200);
+  };
+
+  // T1-463: el control previo a la transacción lee primero el pedido y después las fotos.
+  it.each([
+    {
+      caso: "otra persona ya lo confirmó",
+      paso: async (id: string) => falla(await confirmar(id), 200),
+      codigo: "cierre-ya-respondido",
+      foto: "fallida",
+    },
+    {
+      caso: "se rechazó y la foto ya está en otro pedido abierto",
+      paso: async (id: string, foto: Foto) => {
+        falla(await rechazar(id), 200);
+        await pedido([foto]);
+      },
+      codigo: "cierre-ya-respondido",
+      foto: "pendiente",
+    },
+    {
+      caso: "se retiró y la foto se volvió a subir",
+      paso: async (id: string, foto: Foto) => {
+        falla(await retirar(id), 200);
+        await reenviar(foto);
+      },
+      codigo: "cierre-retirado",
+      foto: "guardada",
+    },
+    {
+      caso: "sigue abierto y la foto se volvió a subir",
+      paso: async (_id: string, foto: Foto) => reenviar(foto),
+      codigo: "foto-no-pendiente",
+      foto: "guardada",
+    },
+  ])(
+    "REQ-BIE-005: si después de leer el pedido $caso, la confirmación responde $codigo (T1-463)",
+    async ({ paso, codigo, foto }) => {
+      const perdida = await conUnaPerdida();
+      const { id } = await pedido([perdida]);
+      const corrio = trasLeerElPedido(() => paso(id, perdida));
+      falla(await confirmar(id, USUARIOS.reservado), 409, codigo);
+      expect(corrio()).toBe(true);
+      expect(await estados([perdida])).toEqual([foto]);
+    },
+  );
+
   it("REQ-BIE-005: con la foto tomada por la conciliación, la confirmación no espera sin tope: 409 y sigue abierto", async () => {
     entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 100 };
     const perdida = await conUnaPerdida();

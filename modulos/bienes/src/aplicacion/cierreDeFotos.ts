@@ -506,6 +506,26 @@ async function pedidoParaResponder(db: Db | Trx, usuario: Usuario, id: string) {
   return encontrado;
 }
 
+/**
+ * `exigirCerrables` antes de la transacción, sin candados: entre que se leyó el pedido y se leen sus fotos, otra persona
+ * lo pudo responder o retirar. Si una foto no se puede cerrar, se vuelve a leer el pedido, y si ya no está abierto se
+ * informa eso y no un problema de la foto (T1-463). Confirmar escribe las fotos y el pedido en la misma transacción: si
+ * se vieron las fotos cerradas, esta lectura ve el pedido confirmado.
+ */
+async function exigirCerrablesDelPedido(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  fotos: readonly FotoDelCierre[],
+  id: string,
+): Promise<void> {
+  try {
+    await exigirCerrables(deps.db, deps, fotos, id);
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) await pedidoParaResponder(deps.db, usuario, id);
+    throw error;
+  }
+}
+
 /** El pedido para retirarlo (T1-417): abierto y pedido por el mismo usuario. El 403 es solo para quien ya lo puede ver. */
 async function pedidoParaRetirar(db: Db | Trx, usuario: Usuario, id: string) {
   const { pedido } = await pedidoAutorizado(db, usuario, "escribir", id);
@@ -672,7 +692,7 @@ export async function confirmarCierreDeFotos(
 ): Promise<PedidoDeCierreDeFotos> {
   exigirConcesionario(usuario);
   const { pedido: pedidoAntes, fotos: delPedido } = await pedidoParaResponder(deps.db, usuario, id);
-  await exigirCerrables(deps.db, deps, delPedido, id);
+  await exigirCerrablesDelPedido(deps, usuario, delPedido, id);
   const { perdidas, controles } = await consultarLasPerdidas(deps, delPedido, log);
   // Los hallazgos del pedido no cambian (`constancia_inmutable`): alcanza con mirarlos antes de la transacción.
   exigirMismoHallazgo(
