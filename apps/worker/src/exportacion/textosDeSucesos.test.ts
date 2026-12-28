@@ -274,16 +274,17 @@ describe("las copias fuera de las tablas de sucesos", () => {
     expect(archivosCon(sinReservados, deInformes)).toEqual([]);
   });
 
-  // Hasta T1-498 la auditoría también llevaba los cuatro valores en claro, los del alta en `antes`: los registros de antes
-  // siguen así, y por eso se la exceptúa. Que ya no los lleva lo prueba `auditoriaSinTextos.test.ts`, de ambiente.
-  it("REQ-PLA-011: quien hizo un reclamo de ambiente y su contacto, sin los reservados, no están en ningún archivo salvo la auditoría", () => {
+  // Tampoco en la auditoría (Ley 25.326, arts. 4, 9 y 10; T1-498): los cuatro valores están en la tabla de textos de
+  // ambiente, también los del alta, que se editaron, y esa tabla solo sale con los reservados.
+  it("REQ-PLA-011: quien hizo un reclamo de ambiente y su contacto, sin los reservados, no están en ningún archivo, tampoco en la auditoría", () => {
     const { anteriores, vigentes } = textos.reclamo;
     for (const valor of vigentes)
       expect(archivosCon(conReservados, valor)).toContain("ambiente/reclamos_comunidad.csv");
     for (const valor of [...anteriores, ...vigentes]) {
-      expect(archivosCon(sinReservados, valor).filter((archivo) => !EXCEPCION.includes(archivo))).toEqual([]);
+      expect(archivosCon(conReservados, valor)).toContain("ambiente/textos_de_la_auditoria.csv");
+      expect(archivosCon(sinReservados, valor)).toEqual([]);
     }
-    // Todas las que marcan sus migraciones, ni una más ni una menos (T1-498).
+    // Las mismas que fija `modulos/ambiente/src/db/textosDeLaAuditoria.test.ts`.
     expect(excluidas(sinReservados, "ambiente")).toEqual([
       "acciones_correctivas.analisis_de_causa",
       "acciones_correctivas.descripcion",
