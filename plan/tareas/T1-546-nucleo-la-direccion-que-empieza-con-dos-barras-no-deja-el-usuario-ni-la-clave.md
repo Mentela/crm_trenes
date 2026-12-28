@@ -60,7 +60,7 @@ Ya eran así. La regla de esta tarea no los alcanza y no se inventó otra:
 - **Tiempo:** con uno, dos, cuatro y ocho millones de caracteres crece en proporción (ocho millones, menos de 20 ms). El test usa un millón y un margen de un segundo; con una expresión que retrocede tardaría minutos.
 - No cambió ningún assert existente: los casos nuevos se agregaron al test del núcleo; el de identidad y el de la API pasan sin tocarlos.
 - En verde, con Node 24: `pnpm lint`, `pnpm typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest sobre `plataforma/nucleo`, `plataforma/identidad`, `apps/api` y `apps/worker` (65 archivos, 1005 tests). La corrida completa, con cobertura, queda para el CI.
-- **Revisión:** la hizo quien escribió el código. Falta la independiente, en la PR.
+- **Revisión:** dos revisores independientes y la sesión de revisión leyeron 580ef24f, sin hallazgos (PR #566).
 
 ## Para la revisión final
 
