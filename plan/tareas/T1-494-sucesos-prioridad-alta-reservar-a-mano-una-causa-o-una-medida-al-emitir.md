@@ -83,7 +83,7 @@ El texto original, en las rutas que lo leen (corregido tras la revisión de la P
 | Lo que devuelven las escrituras del informe y de la medida | El original | «[reservado]» |
 | Exportación del módulo y expediente | Como antes: solo con los reservados | «[reservado]», como antes |
 
-- Vale desde que se emite, y deja de valer si después se manda con `enClaro`. El rol `datos_reservados` solo se admite en la empresa concesionaria y sin un rol externo: por eso no abre nada más.
+- Vale desde que se emite, y deja de valer al emitir otro corte con `enClaro`, aunque ese corte no se mande nunca (aceptado por la sesión de revisión, 2026-12-28). El rol `datos_reservados` solo se admite en la empresa concesionaria y sin un rol externo: por eso no abre nada más.
 - El concesionario ve en `emitidoPor` quién emitió, que es quien reservó. Ninguna ruta muestra el motivo: se lee en la base o en la exportación final con los reservados.
 
 ### Asserts existentes

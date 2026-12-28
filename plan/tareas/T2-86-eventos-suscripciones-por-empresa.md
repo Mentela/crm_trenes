@@ -4,7 +4,7 @@ titulo: Eventos: suscripciones externas por empresa destinataria y empresa dueñ
 etapa: 2
 modulo: plataforma/eventos
 estado: lista
-depende: [T1-248]
+depende: [T1-248, T1-550]
 requisitos: []
 requiere_humano: true
 ---
@@ -16,9 +16,9 @@ Que una suscripción externa de `@crm/eventos` pueda pertenecer a una empresa (u
 ## Criterio de aceptación
 
 - `NuevoEvento` y `Evento` suman `empresa` opcional (la empresa dueña de los datos); `publicar` la valida (texto no vacío) y la guarda en el outbox; los handlers internos la reciben (test REQ-PLA-004).
-- `NuevaSuscripcion` y `Suscripcion` suman `empresa` opcional; no cambia después del alta (`cambiarActividad` no la toca y la base rechaza el UPDATE de la columna). Una suscripción sin empresa (los sistemas del concesionario, como hasta ahora) recibe todos los eventos que coinciden con sus tipos (test REQ-PLA-004).
+- `NuevaSuscripcion` y `Suscripcion` suman `empresa` opcional; no cambia después del alta (`cambiarActividad` no la toca y la base rechaza el UPDATE de la columna). Una suscripción sin empresa (los sistemas del concesionario, como hasta ahora) recibe todos los eventos externos que coinciden con sus tipos (test REQ-PLA-004). Uno que no está declarado externo ([T1-550](T1-550-eventos-un-evento-interno-no-sale-a-un-sistema-externo.md)) no sale, aunque coincida la empresa.
 - Al despachar, una suscripción con empresa recibe un evento solo si su tipo coincide y su `empresa` es la misma; un evento sin empresa nunca va a una suscripción con empresa. `entregar` lo vuelve a comprobar antes de enviar y, si no coincide, marca la entrega fallida sin enviarla. La entrega externa lleva `empresa` en el cuerpo firmado y sigue sin los datos reservados (test REQ-PLA-006).
-- Test de integración con dos suscripciones de empresas distintas con el filtro `*` y un receptor HTTP local: cada una recibe solo los eventos de su empresa, ninguna recibe los eventos sin empresa y la suscripción sin empresa recibe todos (test REQ-PLA-006).
+- Test de integración con dos suscripciones de empresas distintas con el filtro `*` y un receptor HTTP local: cada una recibe solo los eventos de su empresa, ninguna recibe los eventos sin empresa y la suscripción sin empresa recibe todos los externos (test REQ-PLA-006).
 - Suma `obtenerSuscripcion(db, id)` y `listarSuscripciones(db, { empresa })`, que devuelven la suscripción con su empresa y nunca el secreto, para que un módulo la cargue y llame `exigir` antes de pausarla o mostrarla (test).
 - Los cambios de esquema van en una migración nueva, con el **siguiente número libre** de `plataforma/eventos/db/migraciones/` al momento de tomar la tarea (la `0002` ya la usa T1-227 y T1-248 suma las suyas): columnas `empresa` en `eventos.outbox` y en `eventos.suscripciones`, con índice en la de suscripciones; las migraciones aplicadas no se editan.
 - **Grants de las columnas nuevas, por columna, como T1-227 y T1-248** (ADR 0011 y ADR 0018: `grant … (columnas) on … to …` explícito, sin `otorgar_por_defecto_a_app` ni privilegios por defecto): INSERT de `eventos.outbox.empresa` a `crm_app` (sin él, `publicar` como `crm_app` da 42501) y SELECT de `eventos.outbox.empresa` y de `eventos.suscripciones.empresa` a `crm_worker` (los leen el despachador y `entregar`; sin él dan 42501). Si `crearSuscripcion`, `obtenerSuscripcion` o `listarSuscripciones` corren con un rol de la aplicación, cada columna que lean o escriban lleva su grant explícito y el test lo prueba con ese rol; nunca SELECT de `secreto` a `crm_app`. Los tests de catálogo de T1-227 y T1-248 (listas cerradas) se amplían con estas columnas y nada más, y la PR lo explica. Test con la credencial de cada rol: `crm_app` publica con empresa, `crm_worker` despacha y entrega con empresa, y lo demás sigue dando 42501.

@@ -4,7 +4,7 @@ titulo: Bienes: bajar el tope de tamaño no marca como distinto un PDF del acta
 etapa: 1
 modulo: modulos/bienes
 estado: hecha
-depende: [T1-409]
+depende: [T1-409, T1-544]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
 ---
