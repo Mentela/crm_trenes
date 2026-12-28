@@ -18,6 +18,7 @@ Una foto que sigue `pendiente`, está en el almacén y no se puede asentar (tien
 - Esa foto sale de `pendiente` a mano: la pide una persona, con motivo, y la confirma otra. Quien pidió recibe 403, y también lo impide la base. Nunca es automático.
 - El almacén se comprueba con el criterio de [T1-534](T1-534-bienes-prioridad-alta-cierre-manual-de-los-pdf-del-acta-perdidos-con-registro.md) para el PDF huérfano: si en su clave está el contenido registrado, con el SHA-256 recalculado, alcanza con que esté bien la guardada más reciente. Si hay otra cosa, hace falta una sana de cada lado. Con el almacén equivocado no se cierra nada, con test contra dos buckets.
 - La nota decide, con su fundamento, en qué estado queda: las fotos no tienen `huerfana`. No puede quedar `guardada` si no lo está. Ningún archivo se borra.
+- **Orden al anotar las guardadas que faltan:** un test hace dos pedidos a la vez que saltean las mismas en orden inverso y exige 201 y 201, sin bloqueo entre ellos. Hoy, sacar el orden por id de `registrarLosPerdidos` (T1-534) no hace fallar ningún test.
 - Al confirmar se exige que el hallazgo, la versión y la huella sean los del pedido; si no, 409.
 - Los textos que puedan nombrar a una persona van a la tabla reservada, no a la auditoría ni a los eventos (T1-499).
 - Tests por ruta atendidos con `crm_app`; auditoría y outbox en la misma transacción; OpenAPI y `SPEC.md` al día. Ningún assert existente se afloja. `pnpm verificar` en verde.
