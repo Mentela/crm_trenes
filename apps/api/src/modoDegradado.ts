@@ -13,11 +13,10 @@ import { randomUUID } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
 import { dentroDeAlcance } from "@crm/identidad";
-import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, type Reloj, soloElCamino } from "@crm/nucleo";
 import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import { LINEAS_DE_LA_CONCESION } from "@crm/stc/contratos";
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
-import { sinConsulta } from "./direccion.ts";
 
 /** Una línea que no puede operar con el STC, con el motivo de `@crm/stc/arranque` o el del propio control. */
 export type LineaDegradada = Omit<ProblemaDeArranque, "motivo"> & {
@@ -510,17 +509,19 @@ function lineasDeLaRespuesta(cuerpo: unknown): string[] {
 
 /**
  * La dirección del recurso que nombra una ruta con parámetro (`/trafico/decisiones-de-sistema/:id/comunicaciones` →
- * `/trafico/decisiones-de-sistema/<id>`), o `undefined` si la ruta no tiene ninguno. Sale de la plantilla y de los
- * parámetros que ya leyó el enrutador, nunca del texto recibido, que se puede escribir de varias maneras: la forma
- * absoluta (`PATCH http://x/trafico/…`; RFC 9112, 3.2.2) esquivaba el corte (contrato 7.7.2; T1-526).
+ * `/trafico/decisiones-de-sistema/<id>`), o `undefined` si la plantilla no tiene ninguno (un alta). Sale de la plantilla
+ * y de los parámetros que ya leyó el enrutador, nunca del texto recibido, que se puede escribir de varias maneras: la
+ * forma absoluta (`PATCH http://x/trafico/…`; RFC 9112, 3.2.2) esquivaba el corte (contrato 7.7.2; T1-526).
+ *
+ * El recurso es el primer segmento variable. Si esto no lo sabe leer (`*`, `pl-:id`, `:id.pdf`, `:id(\d+)`), lanza: la
+ * escritura no pasa sin comprobar su línea (T1-538).
  */
 function recursoDe(ruta: string, params: unknown): string | undefined {
   const plantilla = ruta.split("/");
-  const indice = plantilla.findIndex((parte) => parte.startsWith(":"));
+  const indice = plantilla.findIndex((parte) => /[:*]/.test(parte));
   if (indice < 0) return undefined;
-  const nombre = (plantilla[indice] as string).slice(1);
-  const valor = (params as Record<string, unknown> | undefined)?.[nombre];
-  // Una plantilla que esto no sabe leer (`:id.pdf`, `:id(\d+)`): la escritura no pasa sin comprobar su línea.
+  const parte = plantilla[indice] as string;
+  const valor = parte.startsWith(":") ? (params as Record<string, unknown> | undefined)?.[parte.slice(1)] : undefined;
   if (valor === undefined) throw new Error(`No se puede armar el recurso de la ruta ${ruta} (ADR 0019)`);
   return [...plantilla.slice(0, indice), encodeURIComponent(String(valor))].join("/");
 }
@@ -642,7 +643,7 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
       { lineas: lineas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })) },
       "lectura de operación en una línea degradada",
     );
-    const instance = sinConsulta(request.url);
+    const instance = soloElCamino(request.url);
     const problema = aProblema(stcNoHabilitado(lineas), { instance, traceId: request.id });
     reply.code(503).type("application/problem+json");
     return JSON.stringify(problema);
