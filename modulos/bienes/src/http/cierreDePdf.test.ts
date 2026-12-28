@@ -11,6 +11,7 @@ import { cerrarInformeConjunto } from "../aplicacion/index.ts";
 import { MAXIMO_DE_CONTROLES_SALTEADOS } from "../dominio/cierreDeFotos.ts";
 import {
   congelarPorHttp,
+  cruzarRegistros,
   type Entorno,
   levantarAlmacenDePrueba,
   prepararEntorno,
@@ -898,6 +899,28 @@ describe("lo que confirma la segunda persona es lo que dice el pedido (T1-534)",
       ["usuario:u-concesionario", soloDeUno.id],
     ]);
     expect((await eventos()).filter((e) => e.tipo === "bienes.pdf-asentado-perdido")).toHaveLength(2);
+  });
+
+  it("REQ-BIE-006: dos pedidos a la vez que saltean los mismos asentados en orden inverso no se traban entre sí: 201 los dos (T1-536)", async () => {
+    await cargar("real", "primero");
+    const elQueLoPrecede = await cargar("real", "perdido 0");
+    const deAntes = await cargar("caida", "de antes");
+    const perdidos = [elQueLoPrecede, await cargar("real", "perdido 1"), await cargar("real", "perdido 2")];
+    // El de antes los encuentra en este orden (su control, y después hacia adelante), y el de después, en el inverso.
+    const deDespues = await cargar("caida", "de después");
+    await cargar("real", "último");
+    for (const perdido of perdidos) await perder(perdido);
+    esperar();
+    await cruzarRegistros(entorno.base.pool, "pdfs_asentados_perdidos");
+    const respuestas = await Promise.all([pedirCierre(deAntes), pedirCierre(deDespues, USUARIOS.colega)]);
+    expect(respuestas.map((r) => [r.statusCode, r.statusCode === 201 ? "" : r.body])).toEqual([
+      [201, ""],
+      [201, ""],
+    ]);
+    const ids = perdidos.map((p) => p.id).sort();
+    const registrados = (await auditoria()).filter((r) => r.accion === "registrar-pdf-asentado-perdido");
+    expect(registrados.map((r) => r.despues.intencionId).sort()).toEqual(ids);
+    expect((await eventos()).filter((e) => e.tipo === "bienes.pdf-asentado-perdido")).toHaveLength(3);
   });
 
   it("REQ-BIE-006: dos confirmaciones a la vez cierran una sola, y la otra recibe 409", async () => {

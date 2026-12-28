@@ -91,7 +91,10 @@ describe("textos_de_la_auditoria (0021)", () => {
       "bienes.informes_conjuntos.contenido",
       "bienes.inventarios_iniciales.contenido",
       "bienes.ocupaciones.detalle",
-      // T1-534: los motivos del cierre manual de un PDF del acta.
+      // T1-536 y T1-534: los motivos del cierre manual de las fotos y de un PDF del acta.
+      "bienes.pedidos_de_cierre_de_fotos.motivo",
+      "bienes.pedidos_de_cierre_de_fotos.motivo_del_rechazo",
+      "bienes.pedidos_de_cierre_de_fotos.motivo_del_retiro",
       "bienes.pedidos_de_cierre_de_pdf.motivo",
       "bienes.pedidos_de_cierre_de_pdf.motivo_de_la_respuesta",
       "bienes.pedidos_de_congelamiento.motivo",

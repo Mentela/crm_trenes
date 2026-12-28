@@ -1,7 +1,11 @@
 // Tipos de Kysely de las tablas del esquema `bienes` (db/migraciones). `numeric` llega de pg como texto (así no pasa
 // por coma flotante) y las columnas que no cambian nunca no se pueden escribir en un UPDATE.
 import type { ColumnType } from "kysely";
-import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "../dominio/cierreDeFotos.ts";
+import type {
+  EstadoDePedidoDeCierre,
+  HallazgoDeFotoPerdida,
+  HallazgoDelCierreDeFotos,
+} from "../dominio/cierreDeFotos.ts";
 import type { EstadoDePdfCerrado, HallazgoDePdf } from "../dominio/cierreDePdf.ts";
 import type { EstadoDePedidoDeCongelamiento } from "../dominio/pedidoDeCongelamiento.ts";
 
@@ -395,7 +399,10 @@ export type TablasDeBienes = {
     pedido_id: Fija<string>;
     foto_id: Fija<string>;
     empresa_id: Fija<string>;
-    hallazgo: Fija<HallazgoDeFotoPerdida>;
+    hallazgo: Fija<HallazgoDelCierreDeFotos>;
+    /** T1-536: el archivo que está en la clave de la foto. */
+    version_encontrada: Fija<string | null>;
+    huella_encontrada: Fija<string | null>;
   };
   /** T1-423: una foto `guardada` que ya no está en el almacén, para que alguien la investigue. No cambia. */
   "bienes.fotos_guardadas_perdidas": {

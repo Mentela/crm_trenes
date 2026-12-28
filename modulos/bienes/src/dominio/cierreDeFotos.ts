@@ -5,6 +5,7 @@
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { ErrorDeCampo } from "./bienes.ts";
+import { esTextoGuardable } from "./textosEnLaAuditoria.ts";
 
 /**
  * Tope de fotos de un pedido: 20. Alcanza para destrabar una línea (la conciliación se frena desde 11) y es una lista que
@@ -27,15 +28,39 @@ export const MOTIVO_DEL_CIERRE_MAXIMO = 1000;
 export const ESTADOS_DE_PEDIDO_DE_CIERRE = ["abierto", "confirmado", "rechazado", "retirado"] as const;
 export type EstadoDePedidoDeCierre = (typeof ESTADOS_DE_PEDIDO_DE_CIERRE)[number];
 
-/** Por qué el almacén da por perdida una foto: las únicas dos respuestas con las que se cierra a mano. */
+/** Por qué el almacén da por perdida una foto, pendiente o guardada. */
 export const HALLAZGOS_DE_FOTO_PERDIDA = ["archivo-ausente", "sin-retencion-compliance"] as const;
 export type HallazgoDeFotoPerdida = (typeof HALLAZGOS_DE_FOTO_PERDIDA)[number];
+
+/**
+ * Por qué una foto pendiente que está en el almacén no se puede asentar (T1-536): los motivos con los que la conciliación
+ * la da por `fallida` sola. `otra-huella`: el contenido o el metadato no es el registrado (contrato 6.1.5);
+ * `informe-inicial-cerrado`: el archivo está bien, pero no se asienta nada nuevo (contrato 6.3.5).
+ */
+export const HALLAZGOS_DE_FOTO_SIN_ASENTAR = [
+  "otra-huella",
+  "archivo-sin-huella",
+  "otro-tipo",
+  "informe-inicial-cerrado",
+  "bien-no-transferido",
+] as const;
+export type HallazgoDeFotoSinAsentar = (typeof HALLAZGOS_DE_FOTO_SIN_ASENTAR)[number];
+
+/** Lo que se puede encontrar de una foto que se cierra a mano. La base lleva la misma lista (0024). */
+export const HALLAZGOS_DEL_CIERRE_DE_FOTOS = [...HALLAZGOS_DE_FOTO_PERDIDA, ...HALLAZGOS_DE_FOTO_SIN_ASENTAR] as const;
+export type HallazgoDelCierreDeFotos = (typeof HALLAZGOS_DEL_CIERRE_DE_FOTOS)[number];
+
+export const esHallazgoSinAsentar = (motivo: string): motivo is HallazgoDeFotoSinAsentar =>
+  (HALLAZGOS_DE_FOTO_SIN_ASENTAR as readonly string[]).includes(motivo);
+
+/** El archivo que está en la clave de la foto: su versión y su SHA-256 recalculado, `null` si no se leyó. */
+export type ArchivoEncontrado = { version: string; huella: string | null };
 
 export type EntradaDePedidoDeCierre = { motivo?: string | null; fotos?: readonly string[] | null };
 
 const faltaElMotivo = (motivo: string | null | undefined): ErrorDeCampo[] => {
-  const largo = motivo?.trim().length ?? 0;
-  if (largo > 0 && largo <= MOTIVO_DEL_CIERRE_MAXIMO) return [];
+  const texto = motivo?.trim() ?? "";
+  if (texto !== "" && texto.length <= MOTIVO_DEL_CIERRE_MAXIMO && esTextoGuardable(texto)) return [];
   return [{ campo: "motivo", mensaje: `Motivo escrito, hasta ${MOTIVO_DEL_CIERRE_MAXIMO} caracteres` }];
 };
 
@@ -73,7 +98,7 @@ export const validarMotivoDelRechazo = (motivo: string | null | undefined): stri
   motivoObligatorio(
     motivo,
     "Falta el motivo del rechazo",
-    "Quien rechaza un pedido de cierre de fotos dice por qué (queda en la auditoría)",
+    "Quien rechaza un pedido de cierre de fotos dice por qué (se guarda reservado; la auditoría lleva solo su id)",
   );
 
 /** El motivo de quien retira su pedido (T1-417); 422 `cierre-incompleto` si falta. */
@@ -81,7 +106,7 @@ export const validarMotivoDelRetiro = (motivo: string | null | undefined): strin
   motivoObligatorio(
     motivo,
     "Falta el motivo del retiro",
-    "Quien retira su pedido de cierre de fotos dice por qué (queda en la auditoría)",
+    "Quien retira su pedido de cierre de fotos dice por qué (se guarda reservado; la auditoría lleva solo su id)",
   );
 
 /**
@@ -126,18 +151,30 @@ export function exigirQuienPidio(pedidoPor: string, actor: string): void {
   });
 }
 
-type HallazgoDeUnaFoto = { fotoId: string; hallazgo: HallazgoDeFotoPerdida };
+type HallazgoDeUnaFoto = {
+  fotoId: string;
+  hallazgo: HallazgoDelCierreDeFotos;
+  encontrado?: ArchivoEncontrado | null;
+};
 
 /**
  * Quien confirma aprueba lo que el pedido dice de cada foto. Si el almacén ahora responde otra cosa (un archivo ausente
- * que apareció sin la retención exigida, o al revés), 409 que nombra las que cambiaron: se rechaza y se pide de nuevo.
+ * que apareció sin la retención exigida, o al revés), o el archivo es otra versión o tiene otro contenido (T1-536), 409 que
+ * nombra las que cambiaron: se rechaza y se pide de nuevo.
  */
 export function exigirMismoHallazgo(
   delPedido: readonly HallazgoDeUnaFoto[],
   alConfirmar: readonly HallazgoDeUnaFoto[],
 ): void {
-  const antes = new Map(delPedido.map((f) => [f.fotoId, f.hallazgo]));
-  const cambiadas = alConfirmar.filter((f) => antes.get(f.fotoId) !== f.hallazgo);
+  const antes = new Map(delPedido.map((f) => [f.fotoId, f]));
+  const cambiadas = alConfirmar.filter((f) => {
+    const alPedir = antes.get(f.fotoId);
+    return (
+      alPedir?.hallazgo !== f.hallazgo ||
+      alPedir.encontrado?.version !== f.encontrado?.version ||
+      (alPedir.encontrado?.huella ?? null) !== (f.encontrado?.huella ?? null)
+    );
+  });
   if (cambiadas.length === 0) return;
   throw new ErrorDeDominio({
     codigo: "foto-con-otro-hallazgo",
@@ -146,7 +183,10 @@ export function exigirMismoHallazgo(
     detalle: "No se cerró ninguna foto: hay que rechazar el pedido y pedirlo de nuevo",
     errores: cambiadas.map((f) => ({
       campo: `fotos/${f.fotoId}`,
-      mensaje: `Al pedir, ${antes.get(f.fotoId)}; ahora, ${f.hallazgo}`,
+      mensaje:
+        antes.get(f.fotoId)?.hallazgo === f.hallazgo
+          ? `Sigue siendo ${f.hallazgo}, pero de otra versión o con otro contenido`
+          : `Al pedir, ${antes.get(f.fotoId)?.hallazgo}; ahora, ${f.hallazgo}`,
     })),
   });
 }

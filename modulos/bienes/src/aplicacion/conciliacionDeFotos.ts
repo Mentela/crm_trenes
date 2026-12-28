@@ -365,11 +365,17 @@ async function bienDeLaObservacion(trx: Trx, observacionId: string, empresa: str
  * bien (revisión de la PR #220) y, con el candado de la línea, el bien sigue transferido, no entró a un informe cerrado
  * y el informe inicial de su línea sigue abierto (contrato 6.3.5). Devuelve el motivo por el que no se asienta, `null`
  * si se asienta, o `ocupado` si otra transacción tiene el candado de la línea.
+ *
+ * `estaCerrado` lee el informe de la línea: el cierre manual (T1-536), que no asienta nada, lo hace sin el candado.
  */
-async function motivoParaNoAsentar(trx: Trx, foto: Pendiente): Promise<string | null | "ocupado"> {
+export async function motivoParaNoAsentar(
+  trx: Trx,
+  foto: { observacionId: string; empresaId: string },
+  estaCerrado: (trx: Trx, empresa: string, linea: string) => Promise<boolean | null> = candadoDelInformeSinEsperar,
+): Promise<string | null | "ocupado"> {
   const bien = await bienDeLaObservacion(trx, foto.observacionId, foto.empresaId);
   if (bien.empresaId !== foto.empresaId) return "bien-de-otra-empresa";
-  const cerrado = await candadoDelInformeSinEsperar(trx, bien.empresaId, bien.linea);
+  const cerrado = await estaCerrado(trx, bien.empresaId, bien.linea);
   if (cerrado === null) return "ocupado";
   try {
     await exigirObservableConCandado(trx, bien, cerrado);

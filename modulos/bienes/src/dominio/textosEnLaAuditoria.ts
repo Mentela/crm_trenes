@@ -3,8 +3,8 @@
 // copiado ahí queda para siempre. De cada registro auditado, los textos de `RESERVADOS_EN_LA_AUDITORIA` van como
 // «[reservado]», y el valor está en `bienes.textos_de_la_auditoria` con el id que lleva el registro.
 //
-// Va a la tabla lo que nombra a una persona o puede nombrarla (ante la duda, a la tabla). Quedan en claro los motivos, los
-// fundamentos y las observaciones técnicas, con una ayuda en el campo que pide no escribir datos de personas
+// Va a la tabla lo que nombra a una persona o puede nombrarla (ante la duda, a la tabla). Quedan en claro las referencias
+// y las observaciones técnicas, con una ayuda en el campo que pide no escribir datos de personas
 // (`AYUDA_SIN_PERSONAS`), y el nombre y el cargo de quien firma un acta o constata un reclamo.
 import type { ErrorDeCampo } from "./bienes.ts";
 
@@ -24,6 +24,9 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   lecturaDelOcupante: ["motivo"],
   reclamo: ["descripcion"],
   importacion: ["archivo"],
+  // T1-536: los motivos de quien pide, rechaza o retira el cierre manual de las fotos. El nombre del archivo no se copia:
+  // queda en la fila de la foto (T1-499).
+  cierreDeFotos: ["motivo", "motivoDelRechazo", "motivoDelRetiro"],
   // T1-534: los motivos de quien pide, rechaza o retira el cierre manual de un PDF del acta.
   cierreDePdf: ["motivo", "motivoDeLaRespuesta"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;

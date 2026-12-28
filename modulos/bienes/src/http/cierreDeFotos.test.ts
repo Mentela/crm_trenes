@@ -8,13 +8,21 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { FallaSistemicaDelAlmacen } from "../aplicacion/comprobacionDelAlmacen.ts";
 import { conciliarFotosPendientes } from "../aplicacion/index.ts";
 import { MAXIMO_DE_FOTOS_POR_CIERRE } from "../dominio/cierreDeFotos.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  type Entorno,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  textosDelRegistro,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 
 const HORA = 60 * 60 * 1000;
 const CIERRES = "/bienes/cierres-de-fotos";
 const SIN_CONCILIAR = "/bienes/fotos-sin-conciliar";
 const MOTIVO = "El teléfono con las fotos se rompió y no hay copia";
+/** Lo que lleva la auditoría en lugar de un motivo: su texto está en la tabla reservada (T1-536; Ley 25.326). */
+const RESERVADO = "[reservado]";
 
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 let entorno: Entorno;
@@ -247,15 +255,20 @@ describe("el cierre manual de fotos perdidas, de punta a punta (T1-398)", () => 
       ["usuario:u-colega", "cerrar-fotos-perdidas", `bienes.observacion/${ausente.observacionId}`],
     ]);
     const foto = { id: ausente.id, clave: ausente.clave, respuestaDelAlmacen: { motivo: "archivo-ausente" } };
-    expect(registros[0]?.despues).toMatchObject({ motivo: MOTIVO, pedidoEn: expect.any(String), fotos: [foto] });
+    expect(registros[0]?.despues).toMatchObject({ motivo: RESERVADO, pedidoEn: expect.any(String), fotos: [foto] });
     expect(registros[1]?.despues).toMatchObject({
-      motivo: MOTIVO,
+      motivo: RESERVADO,
       pedidoPor: "usuario:u-concesionario",
       respondidoPor: "usuario:u-colega",
       respondidoEn: expect.any(String),
       fotos: [foto],
     });
-    expect(registros[2]?.despues).toMatchObject({ cierreId: id, motivo: MOTIVO, fotos: [foto] });
+    expect(registros[2]?.despues).toMatchObject({ cierreId: id, motivo: RESERVADO, fotos: [foto] });
+    // El motivo de cada registro se lee en la tabla reservada, por el id que lleva la auditoría.
+    for (const { despues } of registros) {
+      expect(await textosDelRegistro(entorno.dbAdmin, despues)).toEqual({ motivo: MOTIVO });
+    }
+    expect(JSON.stringify(registros)).not.toContain(MOTIVO);
     const publicados = await eventos();
     expect(publicados.map((e) => e.tipo)).toEqual([
       "bienes.cierre-de-fotos-pedido",
@@ -268,7 +281,7 @@ describe("el cierre manual de fotos perdidas, de punta a punta (T1-398)", () => 
       autor: "usuario:u-colega",
       fotos: [{ fotoId: ausente.id, hallazgo: "archivo-ausente" }],
     });
-    // Los motivos no salen del módulo: están en el pedido y en la auditoría.
+    // Los motivos no salen del módulo: están en el pedido y en la tabla reservada.
     expect(JSON.stringify(publicados)).not.toContain(MOTIVO);
   });
 
@@ -285,12 +298,16 @@ describe("el cierre manual de fotos perdidas, de punta a punta (T1-398)", () => 
       actor: "usuario:u-colega",
       accion: "rechazar-cierre-de-fotos",
       despues: {
-        motivo: MOTIVO,
-        motivoDelRechazo: "Falta buscarla en la copia",
+        motivo: RESERVADO,
+        motivoDelRechazo: RESERVADO,
         pedidoPor: "usuario:u-concesionario",
         respondidoPor: "usuario:u-colega",
         fotos: [{ fotoId: perdida.id, hallazgo: "archivo-ausente" }],
       },
+    });
+    expect(await textosDelRegistro(entorno.dbAdmin, registro?.despues)).toEqual({
+      motivo: MOTIVO,
+      motivoDelRechazo: "Falta buscarla en la copia",
     });
     expect((await eventos()).at(-1)?.tipo).toBe("bienes.cierre-de-fotos-rechazado");
     falla(await confirmar(id), 409, "cierre-ya-respondido");
@@ -321,6 +338,7 @@ describe("quién pide y quién confirma (T1-398)", () => {
           nombre: "foto-perdida.jpg",
           estado: "pendiente",
           hallazgo: "archivo-ausente",
+          encontrado: null,
         },
       ],
       controlesSalteados: [],
@@ -389,19 +407,24 @@ describe("quien pidió retira su pedido (T1-417)", () => {
       motivoDelRetiro: "Apareció la copia",
     });
     expect(await estados([perdida])).toEqual(["pendiente"]);
-    expect((await auditoria()).at(-1)).toMatchObject({
+    const registro = (await auditoria()).at(-1);
+    expect(registro).toMatchObject({
       actor: "usuario:u-concesionario",
       accion: "retirar-cierre-de-fotos",
       recurso: `bienes.cierre-de-fotos/${id}`,
       despues: {
         estado: "retirado",
-        motivo: MOTIVO,
-        motivoDelRetiro: "Apareció la copia",
+        motivo: RESERVADO,
+        motivoDelRetiro: RESERVADO,
         fotos: [{ fotoId: perdida.id, estado: "pendiente", hallazgo: "archivo-ausente" }],
       },
     });
+    expect(await textosDelRegistro(entorno.dbAdmin, registro?.despues)).toEqual({
+      motivo: MOTIVO,
+      motivoDelRetiro: "Apareció la copia",
+    });
     const { id: fotoId, observacionId, bienId } = perdida;
-    // Sin ninguno de los dos motivos: están en el pedido y en la auditoría.
+    // Sin ninguno de los dos motivos: están en el pedido y en la tabla reservada.
     expect((await eventos()).at(-1)).toEqual({
       tipo: "bienes.cierre-de-fotos-retirado",
       datos: {

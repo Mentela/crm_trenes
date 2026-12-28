@@ -104,6 +104,20 @@ describe("lo que responde el almacén al confirmar (T1-398)", () => {
     expect(cambio).toThrow(expect.objectContaining({ codigo: "foto-con-otro-hallazgo", estado: 409 }));
     expect(campos(cambio)).toEqual(["fotos/fob_1", "fotos/fob_2"]);
   });
+  it("REQ-BIE-005: con el mismo hallazgo pero otra versión u otra huella también se rechaza (T1-536)", () => {
+    const con = (version: string, huella: string | null) =>
+      [{ fotoId: "fob_1", hallazgo: "otra-huella", encontrado: { version, huella } }] as const;
+    expect(() => exigirMismoHallazgo(con("v1", "aa"), con("v1", "aa"))).not.toThrow();
+    expect(() => exigirMismoHallazgo(con("v1", null), con("v1", null))).not.toThrow();
+    for (const ahora of [con("v2", "aa"), con("v1", "bb"), con("v1", null)]) {
+      const cambio = () => exigirMismoHallazgo(con("v1", "aa"), ahora);
+      expect(cambio).toThrow(expect.objectContaining({ codigo: "foto-con-otro-hallazgo", estado: 409 }));
+      expect(campos(cambio)).toEqual(["fotos/fob_1"]);
+    }
+    const sinDecirlo = [{ fotoId: "fob_1", hallazgo: "sin-retencion-compliance", encontrado: null }] as const;
+    const conElla = [{ ...sinDecirlo[0], encontrado: { version: "v1", huella: null } }];
+    expect(() => exigirMismoHallazgo(sinDecirlo, conElla)).toThrow(expect.objectContaining({ estado: 409 }));
+  });
   it("REQ-BIE-005: con un control salteado que el pedido no decía se rechaza y nombra la foto pedida, nunca el control; con menos, no (T1-423)", () => {
     const delPedido = [
       { fotoId: "fob_1", controlId: "fob_c1", hallazgo: "archivo-ausente" },

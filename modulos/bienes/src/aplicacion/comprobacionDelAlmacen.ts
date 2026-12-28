@@ -473,7 +473,7 @@ async function vecinasDe(db: Db, { guardadas, pendientes }: OrigenDeLosControles
  * no hay ninguna guardada.
  *
  * Con `origen` y `textos`, los de los PDF del acta (T1-534). `encontradas`: las pedidas que el almacén tiene en su clave
- * con el contenido que se registró. Esa prueba vale más que la de una vecina, así que por ellas no hacen falta los dos
+ * con el contenido que se registró; se pregunta por cada una solo si le falta un lado, porque hay que leerla. Esa prueba vale más que la de una vecina, así que por ellas no hacen falta los dos
  * lados: alcanza con la más reciente. Lo que se saltea se dice igual.
  */
 export async function comprobarParaElCierre(
@@ -485,7 +485,7 @@ export async function comprobarParaElCierre(
     textos = TEXTOS_DE_LAS_FOTOS,
   }: Pick<ComprobacionDeLaCorrida, "db" | "almacen" | "log" | "origen" | "textos">,
   ids: readonly string[],
-  encontradas: ReadonlySet<string> = new Set(),
+  encontradas: (id: string) => boolean | Promise<boolean> = () => false,
 ): Promise<ControlesDelCierre | null> {
   const cercanas = await fotosDeControl(db, ids, origen);
   if (cercanas.length === 0) return null;
@@ -537,7 +537,7 @@ export async function comprobarParaElCierre(
       if (!sana) {
         // Con más perdidas seguidas que el tope de este lado (se cuenta cada lado por separado), lo que falla es el
         // almacén: tampoco alcanza con haberla encontrado.
-        if (encontradas.has(fotoId) && delLado.length <= MAXIMO_DE_CONTROLES_SALTEADOS) continue;
+        if (delLado.length <= MAXIMO_DE_CONTROLES_SALTEADOS && (await encontradas(fotoId))) continue;
         const objeto = { [textos.campo]: fotoId, lado, salteadas: [...salteados.keys()] };
         alLogDeError(log, objeto, textos.cierre.faltaUnLado);
         throw noConfirma(cercana, laDeLaCercana);
@@ -644,7 +644,7 @@ const superaElTope = ({ ausentes, sinRetencion, respondidas }: CuentasDelTope) =
 export type FotoMirada =
   | { tipo: "archivo-ausente" }
   | { tipo: "sin-retencion-compliance"; version: string; retencion: RetencionDelHallazgo }
-  | { tipo: "esta"; version: string }
+  | { tipo: "esta"; version: string; tipoDeContenido: string }
   | { tipo: "error"; error: unknown };
 
 /**
@@ -657,7 +657,9 @@ export async function mirarLaFoto(almacen: AlmacenDeLaConciliacionDeFotos, clave
     if (consultado === null) return { tipo: "archivo-ausente" };
     const { version } = consultado;
     const retencion = retencionInsuficiente(almacen, consultado);
-    return retencion ? { tipo: "sin-retencion-compliance", version, retencion } : { tipo: "esta", version };
+    return retencion
+      ? { tipo: "sin-retencion-compliance", version, retencion }
+      : { tipo: "esta", version, tipoDeContenido: consultado.tipo };
   } catch (error) {
     return { tipo: "error", error };
   }
