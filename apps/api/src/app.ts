@@ -11,6 +11,8 @@ import Fastify, {
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { instalarControlDeTextos } from "./controlDeTextos.ts";
+import { sinConsulta } from "./direccion.ts";
+import { instalarLectorDeJson } from "./entradasEnUtf8.ts";
 import {
   LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
   type OpcionesDelLimite,
@@ -124,7 +126,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
     // El 422 de un texto que no se puede guardar no repite lo recibido: si vino en la dirección, va la plantilla de la ruta.
     const normalizado = normalizar(error);
     const sinRepetir = normalizado instanceof ErrorDeDominio && normalizado.codigo === "texto-no-admitido";
-    const instance = (sinRepetir && request.routeOptions.url) || (request.url.split("?")[0] ?? request.url);
+    const instance = (sinRepetir && request.routeOptions.url) || sinConsulta(request.url);
     const problema = aProblema(normalizado, { instance, traceId: request.id });
     if (!(normalizado instanceof ErrorDeDominio)) request.log.error({ err: error }, "error no controlado");
     else request.log.warn({ codigo: problema.codigo, status: problema.status }, "solicitud rechazada");
@@ -132,7 +134,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   });
 
   app.setNotFoundHandler((request, reply) => {
-    const instance = request.url.split("?")[0] ?? request.url;
+    const instance = sinConsulta(request.url);
     const problema = aProblema(
       new ErrorDeDominio({ codigo: "http-404", titulo: TITULOS_4XX[404] ?? "No encontrado", estado: 404 }),
       { instance, traceId: request.id },
@@ -145,6 +147,8 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   // La auditoría de las rutas reservadas distingue lectura de escritura por la acción que declara cada ruta.
   const acciones = crearAccionesDeRuta();
   app.addHook("onRoute", acciones.registrar);
+  // El JSON se lee solo si es UTF-8 válido (T1-523): antes de los módulos, que heredan el lector.
+  instalarLectorDeJson(app);
   // Los textos que la base no admite, en toda ruta de la API y de los módulos (T1-520): también antes de registrarlas.
   instalarControlDeTextos(app);
   app.register(identidad, {

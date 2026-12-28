@@ -18,6 +18,21 @@ const SECRETO = "Rosa Razón";
 const NULO = { caracter: "\u0000", motivo: "el carácter nulo (U+0000)" };
 const SURROGATE = { caracter: "\ud800", motivo: "un surrogate UTF-16 sin pareja" };
 
+const NO_UTF_8 = { status: 400, codigo: "cuerpo-no-utf-8" };
+/** Cuerpos JSON que se guardarían cambiados (T1-523), con lo que responde la API. */
+const JSON_COMUN = "application/json";
+const MAL_CODIFICADOS = {
+  "en Latin-1": { payload: Buffer.from('{"texto":"Rosa Raz\xf3n"}', "latin1"), tipo: JSON_COMUN, ...NO_UTF_8 },
+  "cortado al final": { payload: Buffer.from('{"texto":"Rosa Raz\xc3', "latin1"), tipo: JSON_COMUN, ...NO_UTF_8 },
+  "inválido en el medio": { payload: Buffer.from('{"a":"Ro\xff\xfesa"}', "latin1"), tipo: JSON_COMUN, ...NO_UTF_8 },
+  "que declara otra codificación": {
+    payload: Buffer.from('{"texto":"Rosa Raz\xf3n"}', "latin1"),
+    tipo: `${JSON_COMUN}; charset=iso-8859-1`,
+    status: 415,
+    codigo: "http-415",
+  },
+};
+
 /** Mínimos para que ningún test pase en vacío: lo que hay hoy, redondeado hacia abajo. Si crece, no hay que tocarlos. */
 const MINIMO = { rutas: 370, conCampos: 360, deLaDireccion: 200, deLaConsulta: 400, delCuerpo: 1_800 };
 
@@ -372,7 +387,83 @@ describe("textos que la base no admite, en todas las rutas de la API", () => {
     expect(agregadas.length).toBeGreaterThan(50);
   });
 
-  // Va último porque escribe: con un texto común el mismo pedido se guarda, así que lo que lo frena es el texto.
+  it("REQ-PLA-003: un cuerpo que no es UTF-8 válido responde 400 en todas las rutas que leen un cuerpo, sin guardar nada", async () => {
+    const documento = (await app.inject({ method: "GET", url: RUTA_OPENAPI })).json();
+    const leen = sinHead().filter((r) => ["POST", "PATCH", "PUT", "DELETE"].includes(String(r.method)));
+    expect(leen.length).toBeGreaterThan(150);
+    const antes = await todoLoGuardado();
+    const distintas: Record<string, unknown> = {};
+    const usosDeReservadas: string[] = [];
+    for (const ruta of leen) {
+      for (const [nombre, { payload, tipo, ...esperado }] of Object.entries(MAL_CODIFICADOS)) {
+        const headers = { ...autorizacion, "content-type": tipo };
+        const respuesta = await app.inject({ method: ruta.method as "POST", url: urlDe(ruta), headers, payload });
+        if (esReservada(ruta)) usosDeReservadas.push(nombreDe(ruta));
+        const obtenido = {
+          status: respuesta.statusCode,
+          codigo: respuesta.json().codigo,
+          repite: respuesta.body.includes("Rosa") || respuesta.body.includes("Raz"),
+        };
+        if (JSON.stringify(obtenido) !== JSON.stringify({ ...esperado, repite: false })) {
+          distintas[`${nombreDe(ruta)} · ${nombre}`] = obtenido;
+        }
+      }
+      if (parteDe(ruta, "body")) {
+        const camino = documento.paths[ruta.url.replace(/:([A-Za-z]+)/g, "{$1}")];
+        expect(camino[String(ruta.method).toLowerCase()].responses["400"], nombreDe(ruta)).toBeDefined();
+        // `text/plain` tiene su propio lector, y ninguna ruta acepta un texto solo.
+        const headers = { ...autorizacion, "content-type": "text/plain" };
+        const payload = MAL_CODIFICADOS["en Latin-1"].payload;
+        const texto = await app.inject({ method: ruta.method as "POST", url: urlDe(ruta), headers, payload });
+        if (esReservada(ruta)) usosDeReservadas.push(nombreDe(ruta));
+        expect(texto.statusCode, nombreDe(ruta)).toBe(400);
+      }
+    }
+    expect(distintas).toEqual({});
+
+    const despues = await todoLoGuardado();
+    // Como con un 422, solo queda el uso de las rutas reservadas, que se audita antes de leer el cuerpo (T1-86).
+    const deLaAuditoria = (tabla: string) => /^auditoria\.(registro|cabeza)/.test(tabla);
+    for (const tabla of Object.keys(antes).filter((t) => !deLaAuditoria(t))) {
+      expect(despues[tabla], tabla).toEqual(antes[tabla]);
+    }
+    const registros = (guardado: Record<string, string[]>) => guardado["auditoria.registro"]?.length ?? 0;
+    expect(registros(despues) - registros(antes)).toBe(usosDeReservadas.length);
+  });
+
+  it("REQ-PLA-003: el OpenAPI declara el 400 en toda ruta que usa la consulta, sin cambiar el que ya declara el módulo", async () => {
+    const documento = (await app.inject({ method: "GET", url: RUTA_OPENAPI })).json();
+    let agregadas = 0;
+    for (const ruta of sinHead().filter((r) => parteDe(r, "querystring"))) {
+      const { get } = documento.paths[ruta.url.replace(/:([A-Za-z]+)/g, "{$1}")];
+      const declarada = (ruta.schema?.response as Record<string, { description?: string }> | undefined)?.["400"];
+      if (declarada) expect(get.responses["400"].description, nombreDe(ruta)).toBe(declarada.description);
+      else {
+        agregadas++;
+        expect(get.responses["400"]?.description, nombreDe(ruta)).toContain("consulta-no-utf-8");
+      }
+      expect(Object.keys(get.responses)).toEqual(expect.arrayContaining(Object.keys(ruta.schema?.response ?? {})));
+    }
+    expect(agregadas).toBeGreaterThan(10);
+  });
+
+  it("REQ-PLA-003: ninguna ruta que escribe usa la consulta, y la que la audita no guarda una mal codificada", async () => {
+    const escriben = sinHead().filter((r) => r.method !== "GET");
+    expect(escriben.filter((r) => parteDe(r, "querystring")).map(nombreDe)).toEqual([]);
+    // Exportar el registro de capacitaciones audita el filtro tal como llegó.
+    const url = "/sucesos/plan-de-respuesta/capacitaciones/exportacion?anio=2026&empresa=";
+    const antes = await todoLoGuardado();
+    const mal = await app.inject({ url: `${url}Raz%F3n`, headers: autorizacion });
+    expect(mal.json(), mal.body).toMatchObject({ status: 400, codigo: "consulta-no-utf-8" });
+    expect(await todoLoGuardado()).toEqual(antes);
+    expect((await app.inject({ url: `${url}Raz%C3%B3n`, headers: autorizacion })).statusCode).toBe(200);
+    const { rows } = await base.pool.query(
+      "select despues->>'empresa' as e from auditoria.registro where accion = 'exportar' and despues->>'empresa' is not null",
+    );
+    expect(rows).toEqual([{ e: "Razón" }]);
+  });
+
+  // Desde acá los tests escriben, por eso van últimos: con un texto común el mismo pedido se guarda, así que lo que lo frena es el texto.
   it("REQ-PLA-003: un alta completa, que se guardaría, no se guarda con un surrogate suelto ni con U+0000", async () => {
     const url = "/sucesos/plan-de-respuesta/personal";
     const alta = { linea: "belgrano", legajo: "PRE-520", nombre: "Eva", categoria: "operativo" };
@@ -388,4 +479,41 @@ describe("textos que la base no admite, en todas las rutas de la API", () => {
     expect(guardada.statusCode, guardada.body).toBe(201);
     expect(guardada.json().nombre).toBe("Eva Ñandú 🚂");
   });
+
+  // «Razón» en Latin-1, con la «ó» cortada al final y con dos bytes inválidos en el medio.
+  const NOMBRES_MAL = ["Raz\xf3n", "Raz\xc3", "Ra\xff\xfezon"];
+  const PERSONAL = "/sucesos/plan-de-respuesta/personal";
+  const alta = (legajo: string, nombre: string) =>
+    `{"linea":"belgrano","legajo":"${legajo}","nombre":"${nombre}","categoria":"operativo"}`;
+  const mandar = (method: "POST" | "PATCH", url: string, payload: Buffer) =>
+    app.inject({ method, url, headers: { ...autorizacion, "content-type": "application/json" }, payload });
+
+  it.each<["POST" | "PATCH", string, (nombre: string) => string, number]>([
+    ["POST", "el alta", (nombre) => alta("PRE-523-A", nombre), 201],
+    ["PATCH", "la edición", (nombre) => `{"version":1,"nombre":"${nombre}"}`, 200],
+  ])(
+    "REQ-PLA-003: %s, %s de una persona del plan de respuesta no guarda un nombre que no es UTF-8 válido",
+    async (metodo, _, cuerpo, guardado) => {
+      let url = PERSONAL;
+      if (metodo === "PATCH") {
+        const existente = await mandar("POST", PERSONAL, Buffer.from(alta("PRE-523-B", "Eva")));
+        expect(existente.statusCode, existente.body).toBe(201);
+        url = `${PERSONAL}/${existente.json().id}`;
+      }
+      const antes = await todoLoGuardado();
+      for (const nombre of NOMBRES_MAL) {
+        const respuesta = await mandar(metodo, url, Buffer.from(cuerpo(nombre), "latin1"));
+        expect(respuesta.statusCode, respuesta.body).toBe(400);
+        expect(respuesta.json().codigo).toBe("cuerpo-no-utf-8");
+      }
+      expect(await todoLoGuardado()).toEqual(antes);
+      // El mismo pedido en UTF-8 se guarda, también con un U+FFFD escrito a propósito.
+      const respuesta = await mandar(metodo, url, Buffer.from(cuerpo("Razón \ufffd")));
+      expect(respuesta.statusCode, respuesta.body).toBe(guardado);
+      const { rows } = await base.pool.query("select nombre from sucesos.personal_del_pre where id = $1", [
+        respuesta.json().id,
+      ]);
+      expect(rows).toEqual([{ nombre: "Razón \ufffd" }]);
+    },
+  );
 });
