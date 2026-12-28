@@ -3,6 +3,7 @@
 // TdP, fundamento, línea de base aprobada) las aplica el dominio con un 422 por campo.
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { CLASIFICACIONES } from "../dominio/pasivosDetectados.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 import { comunicacion } from "./esquemasDeComunicaciones.ts";
 
@@ -35,7 +36,7 @@ const camposDePasivoDetectado = {
   kmInicio: km,
   kmFin: km,
   tipo,
-  descripcion: { type: "string", maxLength: 4000, description: "Lo que se detectó" },
+  descripcion: { type: "string", maxLength: 4000, description: `Lo que se detectó. ${AYUDA_SIN_PERSONAS}` },
   detectadoEn: instante,
 } as const;
 
@@ -59,7 +60,11 @@ export const pedidoDeClasificacion = {
   additionalProperties: false,
   properties: {
     clasificacion,
-    fundamento: { type: "string", maxLength: 4000, description: "Por qué se clasifica así (obligatorio)" },
+    fundamento: {
+      type: "string",
+      maxLength: 4000,
+      description: `Por qué se clasifica así (obligatorio). ${AYUDA_SIN_PERSONAS}`,
+    },
     pasivoLineaBaseId: {
       type: ["string", "null"],
       maxLength: 100,

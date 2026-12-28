@@ -3,13 +3,11 @@
 // respaldo con huella; una versión nueva no borra ni corrige las anteriores, y se sabe cuál regía en cada fecha. La
 // presentación a la AC con constancia es T1-78. Autorización por recurso (contrato 7.2.10.2): el SGAS es de toda la
 // empresa, así que `exigir` va sin línea ni ramal y un usuario acotado a algunas líneas o ramales no lo ve.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
 import { type DatosSgasPresentado, type DatosVersionDelSgas, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
   type DatosDeVersionDelSgas,
@@ -46,6 +44,7 @@ import {
   subirAcuse,
   validarPresentacion,
 } from "./presentaciones.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Versión del SGAS";
 const recurso = (id: string) => `ambiente.version-sgas/${id}`;
@@ -188,7 +187,9 @@ export async function registrarVersionDelSgas(
       })
       .execute();
     const version = versionDe(await consultaDeVersiones(trx).where("s.id", "=", id).executeTakeFirstOrThrow(), null);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "versionDelSgas",
+      registro: version,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -338,7 +339,9 @@ export async function presentarVersionDelSgas(
       trx,
       await consultaDeVersiones(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),
     );
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "versionDelSgas",
+      registro: version,
       actor: actorDe(usuario),
       accion: "presentar",
       recurso: recurso(id),

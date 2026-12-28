@@ -35,6 +35,7 @@ const RELEVAMIENTOS = "/bienes/relevamientos";
 const OCUPACIONES = "/bienes/ocupaciones";
 const OBSERVACIONES = "/bienes/observaciones";
 const CIERRES = "/bienes/cierres-de-fotos";
+const CIERRES_DE_PDF = "/bienes/cierres-de-pdf";
 const INFORMES = "/bienes/informes-conjuntos";
 const INVENTARIOS_INICIALES = "/bienes/inventarios-iniciales";
 const PEDIDOS_DE_CONGELAMIENTO = "/bienes/pedidos-de-congelamiento";
@@ -549,6 +550,89 @@ describe("las rutas que escriben, como crm_app", () => {
         tabla: "comunicaciones_de_la_huella",
         recurso: `bienes.inventario-inicial/${inventario.id}`,
         evento: "bienes.huella-del-inventario-comunicada",
+      },
+    );
+  });
+
+  /** Un PDF pendiente desde hace dos horas que está en el almacén y ningún documento nombra (T1-534). */
+  async function pdfHuerfano(texto: string) {
+    const documento = `chi_${randomUUID()}`;
+    const clave = `bienes/pruebas/${documento}.pdf`;
+    const contenido = new Uint8Array(Buffer.from(comoPdf(texto).contenido, "base64"));
+    if (!real) throw new Error("falta el almacén");
+    const { huella } = await real.almacen.subir({ clave, tipo: "application/pdf", contenido });
+    const id = `ipa_${randomUUID()}`;
+    await entorno.base.pool.query(
+      `insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
+         archivo_clave, huella, tamano, registrada_por, registrada_en)
+       values ($1, $2, 'concesionaria', 'belgrano', 'constancia-de-envio', $3, $4, $5, $6, 'usuario:u-concesionario', $7)`,
+      [
+        id,
+        inventario.id,
+        documento,
+        clave,
+        huella,
+        contenido.length,
+        new Date(entorno.reloj.ahora().getTime() - 2 * 60 * 60 * 1000),
+      ],
+    );
+    return id;
+  }
+  let cierreDePdf: Cuerpo;
+  const pedirElCierreDePdf = async (texto: string) =>
+    escribir(
+      "POST",
+      CIERRES_DE_PDF,
+      { motivo: "Se cortó la carga", intencionId: await pdfHuerfano(texto) },
+      {
+        estado: 201,
+        tabla: "pedidos_de_cierre_de_pdf",
+        recurso: (c) => `bienes.cierre-de-pdf/${c.id}`,
+        evento: "bienes.cierre-de-pdf-pedido",
+      },
+    );
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/cierres-de-pdf escribe el pedido, lo audita y publica en una sola transacción", async () => {
+    cierreDePdf = await pedirElCierreDePdf("cortado 1");
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/cierres-de-pdf/:id/confirmacion cierra el PDF, lo audita y publica en una sola transacción", async () => {
+    await escribir("POST", `${CIERRES_DE_PDF}/${cierreDePdf.id}/confirmacion`, undefined, {
+      estado: 200,
+      tabla: "intenciones_de_pdf_del_acta",
+      recurso: `bienes.cierre-de-pdf/${cierreDePdf.id}`,
+      evento: "bienes.cierre-de-pdf-confirmado",
+      usuario: USUARIOS.colega,
+    });
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/cierres-de-pdf/:id/rechazo escribe el rechazo, lo audita y publica en una sola transacción", async () => {
+    const { id } = await pedirElCierreDePdf("cortado 2");
+    await escribir(
+      "POST",
+      `${CIERRES_DE_PDF}/${id}/rechazo`,
+      { motivo: "Falta buscarlo" },
+      {
+        estado: 200,
+        tabla: "pedidos_de_cierre_de_pdf",
+        recurso: `bienes.cierre-de-pdf/${id}`,
+        evento: "bienes.cierre-de-pdf-rechazado",
+        usuario: USUARIOS.colega,
+      },
+    );
+  });
+
+  it("REQ-PLA-004, REQ-BIE-006: POST /bienes/cierres-de-pdf/:id/retiro escribe el retiro, lo audita y publica en una sola transacción", async () => {
+    const { id } = await pedirElCierreDePdf("cortado 3");
+    await escribir(
+      "POST",
+      `${CIERRES_DE_PDF}/${id}/retiro`,
+      { motivo: "Se pidió por error" },
+      {
+        estado: 200,
+        tabla: "pedidos_de_cierre_de_pdf",
+        recurso: `bienes.cierre-de-pdf/${id}`,
+        evento: "bienes.cierre-de-pdf-retirado",
       },
     );
   });

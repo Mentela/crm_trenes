@@ -2,6 +2,7 @@
 // por coma flotante) y las columnas que no cambian nunca no se pueden escribir en un UPDATE.
 import type { ColumnType } from "kysely";
 import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "../dominio/cierreDeFotos.ts";
+import type { EstadoDePdfCerrado, HallazgoDePdf } from "../dominio/cierreDePdf.ts";
 import type { EstadoDePedidoDeCongelamiento } from "../dominio/pedidoDeCongelamiento.ts";
 
 type Fija<T> = ColumnType<T, T, never>;
@@ -409,6 +410,43 @@ export type TablasDeBienes = {
   "bienes.controles_salteados_del_cierre": {
     pedido_id: Fija<string>;
     foto_id: Fija<string>;
+    control_id: Fija<string>;
+    hallazgo: Fija<HallazgoDeFotoPerdida>;
+  };
+  /**
+   * T1-534: el pedido de cerrar a mano un PDF del acta que quedó `pendiente`. Su único cambio, una vez, es cómo termina.
+   * Los motivos son `reservado` (Ley 25.326).
+   */
+  "bienes.pedidos_de_cierre_de_pdf": {
+    id: Fija<string>;
+    intencion_id: Fija<string>;
+    empresa_id: Fija<string>;
+    linea: Fija<string>;
+    motivo: Fija<string>;
+    hallazgo: Fija<HallazgoDePdf>;
+    quedaria: Fija<EstadoDePdfCerrado>;
+    version_encontrada: Fija<string | null>;
+    huella_encontrada: Fija<string | null>;
+    pedido_por: Fija<string>;
+    pedido_en: Fija<Date | string>;
+    estado: ColumnType<EstadoDePedidoDeCierre, never, EstadoDePedidoDeCierre>;
+    /** Quién y cuándo lo confirmó, lo rechazó o lo retiró. */
+    respondido_por: ColumnType<string | null, never, string>;
+    respondido_en: ColumnType<Date | string | null, never, Date | string>;
+    motivo_de_la_respuesta: ColumnType<string | null, never, string>;
+  };
+  /** T1-534: un PDF `asentada` que ya no está en el almacén, para que alguien lo investigue. No cambia. */
+  "bienes.pdfs_asentados_perdidos": {
+    intencion_id: Fija<string>;
+    empresa_id: Fija<string>;
+    hallazgo: Fija<HallazgoDeFotoPerdida>;
+    /** Puede ser de otra empresa que el PDF: ninguna ruta lo muestra. */
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+  };
+  /** T1-534: los asentados perdidos que se saltearon al comprobar el almacén de un pedido. No cambia. */
+  "bienes.controles_salteados_del_cierre_de_pdf": {
+    pedido_id: Fija<string>;
     control_id: Fija<string>;
     hallazgo: Fija<HallazgoDeFotoPerdida>;
   };

@@ -55,6 +55,7 @@ import {
   evidenciaDe,
   subirEvidencias,
 } from "./evidencias.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Acción correctiva";
 const TIPO_DEL_DESVIO = "Desvío";
@@ -333,7 +334,9 @@ export async function crearAccionCorrectiva(
       })
       .execute();
     const accion = await armar(trx, (await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "accionCorrectiva",
+      registro: accion,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -445,7 +448,9 @@ export async function editarAccionCorrectiva(
       .where("id", "=", id)
       .execute();
     const accion = await armar(trx, (await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "accionCorrectiva",
+      registro: accion,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -516,7 +521,9 @@ export async function implementarAccionCorrectiva(
       .where("id", "=", id)
       .execute();
     const accion = await armar(trx, (await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "accionCorrectiva",
+      registro: accion,
       actor: actorDe(usuario),
       accion: "implementar",
       recurso: recurso(id),
@@ -596,7 +603,9 @@ export async function verificarEficacia(
       .where("id", "=", id)
       .execute();
     const accion = await armar(trx, (await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "accionCorrectiva",
+      registro: accion,
       actor: actorDe(usuario),
       accion: "verificar",
       recurso: recurso(id),
@@ -651,7 +660,9 @@ export async function seguirAlDesvio(
       .where("id", "=", id)
       .execute();
     const accion = resumenDe((await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "accionCorrectiva",
+      registro: accion,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),

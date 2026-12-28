@@ -5,7 +5,6 @@
 // actividad o inmueble deja la asignación con alerta y publica el evento de la alerta. Autorización por recurso
 // (contrato 7.2.10.2): el legajo es de la empresa del usuario que lo da de alta y, si lo tiene, de su línea y ramal; sus
 // documentos y asignaciones se autorizan por el legajo, y una asignación con ubicación también por la suya.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Recurso, type Usuario } from "@crm/identidad";
@@ -16,7 +15,6 @@ import {
   EVENTOS_DE_AMBIENTE,
   type TipoDeDocumentoDeLegajo,
 } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
   AVISO_DE_VENCIMIENTO_POR_DEFECTO_DIAS,
@@ -55,6 +53,7 @@ import {
   verificarLineaYRamal,
   versionCambiada,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Legajo ambiental";
 const recurso = (id: string) => `ambiente.legajo/${id}`;
@@ -303,7 +302,9 @@ export async function registrarLegajo(
       .executeTakeFirst();
     if (!insertado) throw conflicto(`La empresa ya tiene un legajo ambiental para el CUIT ${cuit}`);
     const legajo = await armar(trx, await consultaDeLegajos(trx).where("g.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "legajo",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -416,7 +417,9 @@ export async function editarLegajo(
       .where("id", "=", id)
       .execute();
     const legajo = await armar(trx, await consultaDeLegajos(trx).where("g.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "legajo",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -478,7 +481,9 @@ export async function agregarDocumentoAlLegajo(
       .execute();
     const legajo = await armar(trx, fila, hoy);
     const agregado = legajo.documentos.find((d) => d.id === id) as DocumentoDeLegajo;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "documentoDeLegajo",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "agregar-documento",
       recurso: recurso(legajoId),
@@ -548,7 +553,9 @@ export async function asignarLegajo(
       })
       .execute();
     const asignacion = (await asignacionesDe(trx, legajoId)).find((a) => a.id === id) as Asignacion;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "asignacion",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "asignar",
       recurso: recurso(legajoId),
@@ -561,7 +568,6 @@ export async function asignarLegajo(
       linea: datos.linea,
       ramal: datos.ramal,
       destino: datos.destino as DestinoDeAsignacion,
-      objeto: datos.objeto,
       habilitado,
       faltantes,
       vencidos,

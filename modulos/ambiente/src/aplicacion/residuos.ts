@@ -6,13 +6,11 @@
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su alcance sobre la línea y
 // el ramal; la lectura, la edición y el cierre cargan el retiro y llaman `exigir`, también sobre la ubicación nueva si
 // se mueve; el listado y los totales filtran el alcance en SQL.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosRetiroDeResiduo, type DatosRetiroDeResiduoCerrado, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import type { ErrorDeCampo } from "../dominio/captura.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { exigirSinFaltas } from "../dominio/documentos.ts";
@@ -43,6 +41,7 @@ import {
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Retiro de residuos";
 const recurso = (id: string) => `ambiente.retiro-residuo/${id}`;
@@ -160,20 +159,18 @@ const retiroDe = (fila: Fila): Retiro => ({
   version: fila.version,
 });
 
+/** Sin la obra, el transportista ni el destino: pueden nombrar a una persona (Ley 25.326); están en la API, como el resto del retiro. */
 const publicado = (r: Retiro): DatosRetiroDeResiduo => ({
   retiroId: r.id,
   empresaId: r.empresaId,
   linea: r.linea,
   ramal: r.ramal,
   km: r.km,
-  obra: r.obra,
   tipo: r.tipo,
   peligroso: r.peligroso,
   cantidad: r.cantidad,
   unidad: r.unidad,
   retiradoEl: r.retiradoEl,
-  transportista: r.transportista,
-  destino: r.destino,
   manifiesto: r.manifiesto,
   estado: r.estado,
   conservarHasta: r.conservarHasta,
@@ -274,7 +271,9 @@ export async function registrarRetiro(
       })
       .execute();
     const retiro = retiroDe((await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "retiro",
+      registro: retiro,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -405,7 +404,9 @@ export async function editarRetiro(
       .where("id", "=", id)
       .execute();
     const retiro = retiroDe((await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "retiro",
+      registro: retiro,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -468,7 +469,9 @@ export async function cerrarRetiro(
       .where("id", "=", id)
       .execute();
     const retiro = retiroDe((await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "retiro",
+      registro: retiro,
       actor: actorDe(usuario),
       accion: "cerrar",
       recurso: recurso(id),

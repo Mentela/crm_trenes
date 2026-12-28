@@ -164,6 +164,15 @@ export function controlesQueElPedidoNoDice(
   return alConfirmar.filter((c) => !vistos.has(clave(c)));
 }
 
+/** Cómo dice el 409 `controles-distintos` lo que se cierra: las fotos o un PDF del acta (T1-534). */
+export type TextosDeLosControles = { titulo: string; detalle: string; campo: string; mensaje: string };
+const CONTROLES_DE_LAS_FOTOS: TextosDeLosControles = {
+  titulo: "El almacén se comprueba con otras fotos que al pedir el cierre",
+  detalle: "Falta otra foto guardada: no se cerró ninguna. Hay que rechazar el pedido y pedirlo de nuevo",
+  campo: "fotos",
+  mensaje: "Se saltearía una foto guardada que el pedido no dice",
+};
+
 /**
  * Quien confirma aprueba también con qué se comprobó el almacén. Si ahora hay que saltear una guardada que el pedido no
  * decía, 409 que nombra la foto pedida y no la guardada, que puede ser de otra empresa (contrato 7.2.10.2). Con menos que
@@ -172,17 +181,15 @@ export function controlesQueElPedidoNoDice(
 export function exigirMismosControles(
   delPedido: readonly ControlSalteadoDeUnaFoto[],
   alConfirmar: readonly ControlSalteadoDeUnaFoto[],
+  textos: TextosDeLosControles = CONTROLES_DE_LAS_FOTOS,
 ): void {
   const cambiadas = new Set(controlesQueElPedidoNoDice(delPedido, alConfirmar).map((c) => c.fotoId));
   if (cambiadas.size === 0) return;
   throw new ErrorDeDominio({
     codigo: "controles-distintos",
-    titulo: "El almacén se comprueba con otras fotos que al pedir el cierre",
+    titulo: textos.titulo,
     estado: 409,
-    detalle: "Falta otra foto guardada: no se cerró ninguna. Hay que rechazar el pedido y pedirlo de nuevo",
-    errores: [...cambiadas].map((fotoId) => ({
-      campo: `fotos/${fotoId}`,
-      mensaje: "Se saltearía una foto guardada que el pedido no dice",
-    })),
+    detalle: textos.detalle,
+    errores: [...cambiadas].map((id) => ({ campo: `${textos.campo}/${id}`, mensaje: textos.mensaje })),
   });
 }

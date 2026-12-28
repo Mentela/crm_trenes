@@ -15,6 +15,7 @@ import {
   listarPasivosDetectados,
 } from "../aplicacion/pasivosDetectados.ts";
 import { editarPedido, leerPedido, listarPedidos, registrarPedido, responderPedido } from "../aplicacion/pedidos.ts";
+import { compromisoDeHuellas } from "../dominio/compromisoDeHuellas.ts";
 import { huellaDeComunicacion, huellaDeRespuesta } from "../dominio/comunicaciones.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { enBase64, jpegConExif } from "../pruebas.test-utils.ts";
@@ -120,6 +121,14 @@ const comunicacion = (pasivo: { version: number }, cambios: Record<string, unkno
   ...cambios,
 });
 
+/** El id y el compromiso de la fila que guarda esas huellas exactas, calculado con su sal. */
+async function compromisoDe(recurso: string, huellas: Record<string, string>) {
+  const { rows } = await sql<{ id: string; sal: string; huellas: Record<string, string> }>`
+    select id, sal, huellas from ambiente.huellas_de_la_auditoria where recurso = ${recurso}`.execute(entorno.dbDuena);
+  expect(rows.map((r) => r.huellas)).toEqual([huellas]);
+  return { id: rows[0]?.id, compromiso: compromisoDeHuellas({ sal: rows[0]?.sal ?? "", huellas }) };
+}
+
 const comunicar = (usuario: Usuario, pasivo: { id: string; version: number }, cambios = {}) =>
   pedir(usuario, "POST", `${DETECTADOS}/${pasivo.id}/comunicacion`, comunicacion(pasivo, cambios));
 
@@ -179,15 +188,17 @@ describe("comunicación a la AC del pasivo preexistente no conocido", () => {
     expect(evento).toMatchObject({
       comunicacionId: comunicado.comunicacion.id,
       empresaId: "comunica-sa",
-      huella: comunicado.comunicacion.huella,
-      textoHuella,
+      huellasGuardadas: await compromisoDe(`ambiente.pasivo-detectado/${pasivo.id}`, {
+        texto: textoHuella,
+        conjunto: comunicado.comunicacion.huella,
+      }),
       fotos: [sha256(f1.bytes), sha256(f2.bytes)],
       avisoVenceEn: venceEn,
       cumplimiento: "cumplido",
       eximicionEnRiesgo: false,
     });
-    // Lo publicado lleva huellas, no el texto.
-    expect(evento).not.toHaveProperty("texto");
+    // Lo publicado no lleva el texto ni las huellas con las que se lo podría probar (Ley 25.326, T1-498).
+    for (const campo of ["texto", "textoHuella", "huella"]) expect(evento).not.toHaveProperty(campo);
   });
 
   it("REQ-AMB-007: enviada después del vencimiento queda «cumplido tarde» y el pasivo, «eximición en riesgo»", async () => {
@@ -372,12 +383,14 @@ describe("respuesta a un pedido de información de la AC", () => {
     expect(evento).toMatchObject({
       respuestaId: respondido.respuesta.id,
       empresaId: "responde-sa",
-      huella: respondido.respuesta.huella,
-      textoHuella,
+      huellasGuardadas: await compromisoDe(`ambiente.pedido-informacion/${pedido.id}`, {
+        texto: textoHuella,
+        conjunto: respondido.respuesta.huella,
+      }),
       documentos: documentos.map(({ documentoId, huella }) => ({ documentoId, huella })),
       cumplimiento: "cumplido",
     });
-    expect(evento).not.toHaveProperty("texto");
+    for (const campo of ["texto", "textoHuella", "huella"]) expect(evento).not.toHaveProperty(campo);
   });
 
   it("REQ-AMB-017: los documentos de la respuesta no se pueden reemplazar ni sumar después del envío", async () => {
@@ -796,7 +809,7 @@ describe("estado, vencimiento y filtro de vencidos con el calendario de hábiles
 });
 
 describe("exportación de los envíos a la AC", () => {
-  it("REQ-AMB-017: la comunicación y la respuesta salen en la exportación con sus huellas, solo para quien ve su registro", async () => {
+  it("REQ-AMB-017: la comunicación y la respuesta salen en la exportación con la huella de cada foto y documento y sin la del texto ni la del conjunto, solo para quien ve su registro", async () => {
     const usuario = concesionarioDe("exporta-envios-sa");
     const pasivo = await preexistente(usuario, "2027-05-03T10:00:00-03:00");
     const comunicado = (await comunicar(usuario, pasivo, { fotos: [foto().cuerpo] })).json();
@@ -810,12 +823,18 @@ describe("exportación de los envíos a la AC", () => {
       const archivo = archivos.find((a) => a.archivo === `${tabla}.json`);
       return JSON.parse(archivo?.contenido ?? "null") as Record<string, unknown>[];
     };
-    expect(await filas(usuario, "comunicaciones_pasivo")).toEqual([
-      expect.objectContaining({ id: comunicado.comunicacion.id, huella: comunicado.comunicacion.huella }),
-    ]);
-    expect(await filas(usuario, "respuestas_pedido_informacion")).toEqual([
-      expect.objectContaining({ id: respondido.respuesta.id, huella: respondido.respuesta.huella }),
-    ]);
+    // Con la huella del texto, o con la del conjunto y lo demás a la vista, se podría probar qué decía (T1-498).
+    for (const [tabla, envio, lista, enviados] of [
+      ["comunicaciones_pasivo", comunicado.comunicacion, "fotos", comunicado.comunicacion.fotos],
+      ["respuestas_pedido_informacion", respondido.respuesta, "documentos", respondido.respuesta.documentos],
+    ] as const) {
+      const salieron = await filas(usuario, tabla);
+      expect(salieron).toEqual([expect.objectContaining({ id: envio.id, referencia: envio.referencia })]);
+      const [fila] = salieron;
+      const huellas = (de: { huella: string }[]) => de.map((d) => d.huella);
+      expect(huellas(JSON.parse(String(fila?.[lista])))).toEqual(huellas(enviados));
+      for (const columna of ["texto", "texto_huella", "huella"]) expect(fila).not.toHaveProperty(columna);
+    }
     const ajenas = await filas(USUARIOS.otraEmpresa, "comunicaciones_pasivo");
     expect(ajenas.some((f) => f.id === comunicado.comunicacion.id)).toBe(false);
   });

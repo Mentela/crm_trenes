@@ -23,9 +23,26 @@ describe("eventos del módulo", () => {
     }
   });
 
-  it("ningún evento del módulo lleva datos reservados", () => {
-    expect(spec.match(/^Reservados: (.*)$/gm)).toEqual(
-      Array(Object.keys(EVENTOS_DE_AMBIENTE).length).fill("Reservados: ninguno."),
+  // El libro de obra necesita el nombre de la obra, que puede nombrar a una persona (Ley 25.326; T1-498): es lo único.
+  it("ningún evento del módulo lleva datos reservados, salvo el nombre de la obra en los dos de una inspección", () => {
+    const declarados = spec
+      .split(/^### /m)
+      .slice(1)
+      .map((seccion) => [/^`([^`]+)` · versión/.exec(seccion)?.[1], seccion.match(/^Reservados: .*$/gm)] as const)
+      .filter(([tipo]) => tipo !== undefined);
+    expect(declarados.map(([tipo]) => tipo).sort()).toEqual(
+      Object.values(EVENTOS_DE_AMBIENTE)
+        .map((e) => e.tipo)
+        .sort(),
     );
+    const { inspeccionRegistrada, inspeccionActualizada } = EVENTOS_DE_AMBIENTE;
+    const conElSitio: readonly string[] = [inspeccionRegistrada.tipo, inspeccionActualizada.tipo];
+    for (const [tipo, reservados] of declarados) {
+      expect(reservados, tipo).toEqual([
+        conElSitio.includes(tipo ?? "")
+          ? "Reservados: `sitioNombre` (puede llevar el nombre de una persona). Ninguna entrega externa ni la exportación final sin los reservados lo lleva."
+          : "Reservados: ninguno.",
+      ]);
+    }
   });
 });
