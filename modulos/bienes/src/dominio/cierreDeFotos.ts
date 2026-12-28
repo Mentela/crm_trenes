@@ -13,6 +13,13 @@ import type { ErrorDeCampo } from "./bienes.ts";
  */
 export const MAXIMO_DE_FOTOS_POR_CIERRE = 20;
 
+/**
+ * Cuántas guardadas perdidas seguidas se saltean de cada lado de una foto pedida al buscar una que esté bien (T1-423).
+ * Es el máximo de perdidas por línea de la conciliación: con más, lo que falla es el almacén y no una foto. Acota además
+ * las consultas de un pedido.
+ */
+export const MAXIMO_DE_CONTROLES_SALTEADOS = 10;
+
 /** Largo máximo del motivo del pedido, del rechazo y del retiro. */
 export const MOTIVO_DEL_CIERRE_MAXIMO = 1000;
 
@@ -140,6 +147,42 @@ export function exigirMismoHallazgo(
     errores: cambiadas.map((f) => ({
       campo: `fotos/${f.fotoId}`,
       mensaje: `Al pedir, ${antes.get(f.fotoId)}; ahora, ${f.hallazgo}`,
+    })),
+  });
+}
+
+/** Una guardada perdida que se salteó al comprobar el almacén por una foto pedida (T1-423). */
+export type ControlSalteadoDeUnaFoto = { fotoId: string; controlId: string; hallazgo: HallazgoDeFotoPerdida };
+
+/** Los que hay que saltear al confirmar y el pedido no dice, por foto pedida y con ese mismo hallazgo. */
+export function controlesQueElPedidoNoDice(
+  delPedido: readonly ControlSalteadoDeUnaFoto[],
+  alConfirmar: readonly ControlSalteadoDeUnaFoto[],
+): ControlSalteadoDeUnaFoto[] {
+  const clave = (c: ControlSalteadoDeUnaFoto) => JSON.stringify([c.fotoId, c.controlId, c.hallazgo]);
+  const vistos = new Set(delPedido.map(clave));
+  return alConfirmar.filter((c) => !vistos.has(clave(c)));
+}
+
+/**
+ * Quien confirma aprueba también con qué se comprobó el almacén. Si ahora hay que saltear una guardada que el pedido no
+ * decía, 409 que nombra la foto pedida y no la guardada, que puede ser de otra empresa (contrato 7.2.10.2). Con menos que
+ * al pedir el almacén quedó mejor comprobado, y se puede confirmar.
+ */
+export function exigirMismosControles(
+  delPedido: readonly ControlSalteadoDeUnaFoto[],
+  alConfirmar: readonly ControlSalteadoDeUnaFoto[],
+): void {
+  const cambiadas = new Set(controlesQueElPedidoNoDice(delPedido, alConfirmar).map((c) => c.fotoId));
+  if (cambiadas.size === 0) return;
+  throw new ErrorDeDominio({
+    codigo: "controles-distintos",
+    titulo: "El almacén se comprueba con otras fotos que al pedir el cierre",
+    estado: 409,
+    detalle: "Falta otra foto guardada: no se cerró ninguna. Hay que rechazar el pedido y pedirlo de nuevo",
+    errores: [...cambiadas].map((fotoId) => ({
+      campo: `fotos/${fotoId}`,
+      mensaje: "Se saltearía una foto guardada que el pedido no dice",
     })),
   });
 }
