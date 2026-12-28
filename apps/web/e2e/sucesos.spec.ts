@@ -3,7 +3,13 @@ import { expect, type Page, test } from "@playwright/test";
 import { sinAnimaciones } from "./animaciones.ts";
 import { ApiDeDocumentosFalsa } from "./api-documentos-a-la-cnrt-falsa.ts";
 import { ApiDeRedFalsa } from "./api-red-falsa.ts";
-import { type AltaDeSuceso, ApiDeSucesosFalsa, type DatosReservadosFalsos } from "./api-sucesos-falsa.ts";
+import {
+  type AltaDeSuceso,
+  ApiDeSucesosFalsa,
+  type DatosReservadosFalsos,
+  type DocumentoFalso,
+  type EvidenciaFalsa,
+} from "./api-sucesos-falsa.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 
 // Páginas de sucesos montadas en la web (ADR 0010): todas las que declara el módulo (`paginasDelModulo`, T1-66). El
@@ -514,6 +520,110 @@ test("REQ-PLA-006: la CNRT ve el tablero sin la acción del aviso nuevo y la rut
   expect(api.escrituras).toEqual([]);
 });
 
+// --- El filtro por investigación del tablero (T1-384 y T1-407; contrato 7.6.4.1 a 7.6.4.3) ------------------------
+
+const filtroDeInvestigacion = (page: Page) =>
+  principal(page).getByRole("search", { name: "Qué muestra el tablero" }).getByLabel("Investigación");
+const sucesosDelTablero = (page: Page) => panel(page, "Sucesos abiertos").getByRole("article");
+const resumenDelTablero = (page: Page) => principal(page).getByRole("paragraph").first();
+
+test("REQ-SUC-034: el tablero filtra por la investigación, muestra el resultado, lo limpia y entra al detalle", async ({
+  page,
+}) => {
+  // Cuatro pantallas con axe en cada una: más largo que los demás.
+  test.slow();
+  await page.clock.setFixedTime(new Date(AHORA));
+  const { api } = await ingresarComo(page, "concesionario");
+  api.ahora = () => Date.parse(AHORA);
+  // Uno en cada situación. Las tres por lo guardado, como en la API: nadie la elige (contrato 7.6.4.1 a 7.6.4.3).
+  const sinAbrir = await api.cargarSuceso(altaEnElKm(12.4, "2026-11-30T08:15:00-03:00"));
+  const enCurso = await api.cargarSuceso(altaEnElKm(48.1, "2026-11-30T09:40:00-03:00"));
+  const concluida = await api.cargarSuceso(altaEnElKm(63.7, "2026-11-30T10:20:00-03:00"));
+  api.abrirInvestigacion(enCurso.id);
+  api.documentar(concluida.id, DOCUMENTO_DEL_EXPEDIENTE, EVIDENCIA_DEL_EXPEDIENTE);
+  api.abrirInvestigacion(concluida.id);
+  api.firmarInvestigacion(concluida.id);
+
+  // 1. Sin filtro están los tres, cada uno con su investigación aparte de su estado.
+  await page.goto("/modulos/sucesos");
+  const tarjeta = (numero: string) => sucesosDelTablero(page).filter({ hasText: `Suceso ${numero}` });
+  await expect(sucesosDelTablero(page)).toHaveCount(3);
+  await expect(filtroDeInvestigacion(page)).toHaveValue("");
+  for (const [suceso, texto] of [
+    [sinAbrir, "Investigación sin abrir"],
+    [enCurso, "Investigación en curso"],
+    [concluida, "Investigación concluida"],
+  ] as const) {
+    await expect(tarjeta(suceso.numero)).toContainText("Registrado");
+    await expect(tarjeta(suceso.numero)).toContainText(texto);
+  }
+  await accesibleYSinDesborde(page);
+
+  // 2. Cada opción deja solo el suceso que la cumple, y la página lo dice y lo anuncia (WCAG 4.1.3).
+  for (const [suceso, opcion] of [
+    [sinAbrir, "Investigación sin abrir"],
+    [concluida, "Investigación concluida"],
+    [enCurso, "Investigación en curso"],
+  ] as const) {
+    await filtroDeInvestigacion(page).selectOption({ label: opcion });
+    await expect(sucesosDelTablero(page)).toHaveCount(1);
+    await expect(sucesosDelTablero(page)).toHaveAccessibleName(`Suceso ${suceso.numero}`);
+    await expect(sucesosDelTablero(page)).toContainText(opcion);
+    await expect(resumenDelTablero(page)).toContainText(`1 suceso abierto (solo con la ${opcion.toLowerCase()})`);
+    await expect(resumenDelTablero(page).getByRole("status")).toHaveText(
+      `Se ven solo los sucesos con la ${opcion.toLowerCase()}.`,
+    );
+  }
+  await accesibleYSinDesborde(page);
+
+  // 3. «Todas» limpia el filtro: vuelven los tres.
+  await filtroDeInvestigacion(page).selectOption({ label: "Todas" });
+  await expect(sucesosDelTablero(page)).toHaveCount(3);
+  await expect(resumenDelTablero(page)).toContainText("3 sucesos abiertos con");
+  await expect(resumenDelTablero(page).getByRole("status")).toHaveText("");
+  await accesibleYSinDesborde(page);
+
+  // 4. El detalle, por el enlace del suceso: dice la misma investigación que el tablero, aparte de su estado.
+  await tarjeta(enCurso.numero)
+    .getByRole("link", { name: `Suceso ${enCurso.numero}` })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/modulos/sucesos/${enCurso.id}$`));
+  await expect(titulo(page)).toHaveText(`Suceso ${enCurso.numero}`);
+  await expect(principal(page).getByRole("paragraph").first()).toContainText("Registrado");
+  await expect(principal(page).getByRole("paragraph").first()).toContainText("Investigación en curso");
+  await accesibleYSinDesborde(page);
+  expect(api.escrituras).toEqual([]);
+});
+
+test("REQ-SUC-034: si ningún suceso tiene esa investigación, el tablero lo dice y «Ver todos los sucesos abiertos» limpia el filtro", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date(AHORA));
+  const { api } = await ingresarComo(page, "concesionario");
+  api.ahora = () => Date.parse(AHORA);
+  // Con el informe firmado pero sin expediente todavía no consta si hubo un operador: sigue en curso (técnico 8.3.6).
+  const suceso = await api.cargarSuceso(altaEnElKm(12.4, "2026-11-30T08:15:00-03:00"));
+  api.abrirInvestigacion(suceso.id);
+  api.firmarInvestigacion(suceso.id);
+
+  await page.goto("/modulos/sucesos");
+  await expect(sucesosDelTablero(page)).toContainText("Investigación en curso");
+  await filtroDeInvestigacion(page).selectOption({ label: "Investigación concluida" });
+  const abiertos = panel(page, "Sucesos abiertos");
+  await expect(abiertos.getByRole("heading", { level: 3 })).toHaveText(
+    "Ningún suceso abierto con la investigación concluida",
+  );
+  await expect(sucesosDelTablero(page)).toHaveCount(0);
+  await accesibleYSinDesborde(page);
+
+  // El botón se va con el filtro: el foco queda en el título de la página, no en la nada (WCAG 2.4.3).
+  await abiertos.getByRole("button", { name: "Ver todos los sucesos abiertos" }).click();
+  await expect(sucesosDelTablero(page)).toHaveCount(1);
+  await expect(filtroDeInvestigacion(page)).toHaveValue("");
+  await expect(titulo(page)).toBeFocused();
+  await accesibleYSinDesborde(page);
+});
+
 // --- «Ver datos reservados» en el detalle del suceso (T1-87 y T1-214; REQ-SUC-024; Ley 25.326) -------------------
 
 /** Un alta como la que manda el aviso nuevo, con lo mínimo y sin interrumpir la circulación. */
@@ -541,6 +651,25 @@ const altaEnElKm = (km: number, hora: string): AltaDeSuceso => ({
   otrosDatos: null,
   noAplica: [],
 });
+
+/** Un documento y una evidencia sintéticos: con ellos el suceso tiene el expediente abierto (SO-PE-001 V.1.6 a V.1.11). */
+const DOCUMENTO_DEL_EXPEDIENTE: DocumentoFalso = {
+  id: "doc_e2e_1",
+  tipo: "informe_descarrilamiento",
+  nombre: "Informe sectorial de descarrilamiento",
+  formulario: "SO-PE-001/02",
+  contenido: { hechos: "Hechos sintéticos" },
+  firmas: ["jefe_via_y_obras", "jefe_transporte", "jefe_mecanica", "jefe_up"],
+  registradoEn: "2026-11-30T11:00:00-03:00",
+};
+const EVIDENCIA_DEL_EXPEDIENTE: EvidenciaFalsa = {
+  id: "evi_e2e_1",
+  nombreDeArchivo: "lugar.jpg",
+  descripcion: "El lugar del suceso",
+  tipo: "image/jpeg",
+  contenido: "foto sintética del lugar",
+  capturadaEn: "2026-11-30T10:40:00-03:00",
+};
 
 /** Datos reservados sintéticos: nombres, documentos y domicilios inventados, nunca de personas reales (Ley 25.326). */
 const RESERVADOS_DEL_PRIMERO: DatosReservadosFalsos = {
