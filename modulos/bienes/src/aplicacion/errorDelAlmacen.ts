@@ -14,7 +14,67 @@ const NOMBRE = /^(?=.*[a-z])(?:S3|[A-Z])(?:[A-Za-z.]|SHA256){1,63}$/;
 const ESTADO_COMO_NOMBRE = /^[1-5]\d\d$/;
 /** Los de Node y los de su lector de HTTP. */
 const CODIGO_DE_NODE = /^(?:ERR|HPE|UND_ERR)_(?:[A-Z_]|HTTP2){1,60}$/;
-const CODIGOS_DEL_SISTEMA = new Set([...[...getSystemErrorMap().values()].map(([nombre]) => nombre), NOTFOUND]);
+/**
+ * Los de OpenSSL que Node arma con su texto y nombran una versión. Las cifras son solo las de esos nombres. La barra
+ * no es un error: OpenSSL 3.5 escribe «ssl/tls alert handshake failure», y Node solo cambia los espacios.
+ */
+const CODIGO_DE_OPENSSL = /^ERR_SSL_(?:SSL\/TLS|SSL3|SSLV3|TLSV1|TLSV13|X509)_[A-Z_]{1,60}$/;
+/** Los de un cuerpo comprimido de otra forma: Brotli, que numera algunos con 1 o 2, y Zstandard. */
+const CODIGOS_DE_COMPRESION = [/^ERR__ERROR_[A-Z_]{1,60}_[12]$/, /^ZSTD_error_[A-Za-z_]{1,60}$/];
+/**
+ * Los de un certificado que no se acepta: «X509 certificate error codes» de la documentación de `tls` de Node 24, que
+ * son los de `X509Pointer::ErrorCode` (`deps/ncrypto/ncrypto.cc`). Es una lista cerrada porque no tienen un prefijo que
+ * los distinga de un dato. El último no está en la documentación: es lo que pone Node con cualquier otro motivo, como
+ * una clave débil.
+ */
+const CODIGOS_DE_CERTIFICADO = [
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_CRL",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECRYPT_CRL_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "CERT_SIGNATURE_FAILURE",
+  "CRL_SIGNATURE_FAILURE",
+  "CERT_NOT_YET_VALID",
+  "CERT_HAS_EXPIRED",
+  "CRL_NOT_YET_VALID",
+  "CRL_HAS_EXPIRED",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
+  "ERROR_IN_CRL_LAST_UPDATE_FIELD",
+  "ERROR_IN_CRL_NEXT_UPDATE_FIELD",
+  "OUT_OF_MEM",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "CERT_CHAIN_TOO_LONG",
+  "CERT_REVOKED",
+  "INVALID_CA",
+  "PATH_LENGTH_EXCEEDED",
+  "INVALID_PURPOSE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "HOSTNAME_MISMATCH",
+  "UNSPECIFIED",
+];
+/** Los de un cuerpo comprimido con gzip o deflate que `fetch` no puede abrir: los de `zlib.codes` que son una falla. */
+const CODIGOS_DE_ZLIB = [
+  "Z_NEED_DICT",
+  "Z_ERRNO",
+  "Z_STREAM_ERROR",
+  "Z_DATA_ERROR",
+  "Z_MEM_ERROR",
+  "Z_BUF_ERROR",
+  "Z_VERSION_ERROR",
+];
+/** Los que se reconocen enteros, uno por uno. */
+const CODIGOS_DEL_PROCESO = new Set([
+  ...[...getSystemErrorMap().values()].map(([nombre]) => nombre),
+  NOTFOUND,
+  ...CODIGOS_DE_CERTIFICADO,
+  ...CODIGOS_DE_ZLIB,
+]);
 /** 16 letras o números en S3 y en MinIO, o un UUID. Una clave de acceso de AWS tiene 20. */
 const PEDIDO = /^(?:[0-9A-Z]{16}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 
@@ -37,7 +97,10 @@ function detalleDe(error: Error): DetalleDelError & { deRed: boolean } {
     code?: unknown;
     $metadata?: { httpStatusCode?: unknown; requestId?: unknown };
   };
-  const deRed = typeof code === "string" && CODIGOS_DEL_SISTEMA.has(code) ? code : conForma(code, CODIGO_DE_NODE);
+  const deRed =
+    typeof code === "string" && CODIGOS_DEL_PROCESO.has(code)
+      ? code
+      : conForma(code, CODIGO_DE_NODE, CODIGO_DE_OPENSSL, ...CODIGOS_DE_COMPRESION);
   const estado = $metadata?.httpStatusCode;
   return {
     codigo: deRed ?? conForma(name, NOMBRE, ESTADO_COMO_NOMBRE),

@@ -68,6 +68,88 @@ describe("lo que queda de un error del almacén (T1-557)", () => {
     );
   });
 
+  // Los de «X509 certificate error codes» de la documentación de tls de Node 24, más el que pone si no lo reconoce.
+  it.each([
+    "UNABLE_TO_GET_ISSUER_CERT",
+    "UNABLE_TO_GET_CRL",
+    "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+    "UNABLE_TO_DECRYPT_CRL_SIGNATURE",
+    "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+    "CERT_SIGNATURE_FAILURE",
+    "CRL_SIGNATURE_FAILURE",
+    "CERT_NOT_YET_VALID",
+    "CERT_HAS_EXPIRED",
+    "CRL_NOT_YET_VALID",
+    "CRL_HAS_EXPIRED",
+    "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+    "ERROR_IN_CERT_NOT_AFTER_FIELD",
+    "ERROR_IN_CRL_LAST_UPDATE_FIELD",
+    "ERROR_IN_CRL_NEXT_UPDATE_FIELD",
+    "OUT_OF_MEM",
+    "DEPTH_ZERO_SELF_SIGNED_CERT",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    "CERT_CHAIN_TOO_LONG",
+    "CERT_REVOKED",
+    "INVALID_CA",
+    "PATH_LENGTH_EXCEEDED",
+    "INVALID_PURPOSE",
+    "CERT_UNTRUSTED",
+    "CERT_REJECTED",
+    "HOSTNAME_MISMATCH",
+    "UNSPECIFIED",
+    // De OpenSSL, con el nombre de la versión.
+    "ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE",
+    "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE",
+    "ERR_SSL_SSL3_EXT_INVALID_SERVERNAME",
+    "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+    "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED",
+    "ERR_SSL_X509_VERIFICATION_SETUP_PROBLEMS",
+    "ERR_SSL_WRONG_VERSION_NUMBER",
+    "ERR_TLS_CERT_ALTNAME_INVALID",
+    // De un cuerpo comprimido que no se puede abrir, por `fetch`.
+    "Z_DATA_ERROR",
+    "Z_BUF_ERROR",
+    "ZSTD_error_prefix_unknown",
+    "ERR__ERROR_FORMAT_PADDING_1",
+  ])("REQ-PLA-003: el código %s queda, directo, como causa y en un AggregateError", (code) => {
+    const error = Object.assign(new Error(ACCESO), { code, reason: "juana.perez", host: "almacen.interno", cert: {} });
+    const esperado = { codigo: code, estado: null, pedido: null };
+    expect(detalleDelError(error)).toEqual(esperado);
+    expect(detalleDelError(new TypeError("fetch failed", { cause: error }))).toEqual(esperado);
+    expect(detalleDelError(new AggregateError([new Error("juana.perez"), error], ACCESO))).toEqual(esperado);
+  });
+
+  it.each([
+    "JUANA_PEREZ",
+    "CERT_JUANA_PEREZ",
+    "CERT_HAS_EXPIRED\n",
+    "CERT_HAS_EXPIRED juana.perez",
+    "cert_has_expired",
+    // Claves de acceso: la de AWS, de 20, y las de 16 que puede tener un MinIO.
+    ACCESO,
+    "MINIOACCESSKEY01",
+    "ABCDEFGHIJKLMNOP",
+    `ERR_SSL_${ACCESO}`,
+    "ERR_SSL_MINIOACCESSKEY01",
+    `ERR_SSL_TLSV1_${ACCESO}`,
+    `ERR_SSL_TLSV13_${ACCESO}`,
+    `ERR_SSL_SSL/TLS_${ACCESO}`,
+    "ERR_SSL_TLSV20111222_ALERT",
+    "ERR_SSL_/juana",
+    `Z_${ACCESO}`,
+    "Z_JUANA_PEREZ",
+    `ZSTD_error_${ACCESO}`,
+    "ZSTD_error_juana.perez",
+    `ERR__ERROR_${ACCESO}`,
+    "ERR__ERROR_FORMAT_20111222",
+  ])("REQ-PLA-003: un dato con parecido a un código de Node no queda: %j", (code) => {
+    const error = Object.assign(new Error(ACCESO), { code, name: code });
+    expect(detalleDelError(error)).toEqual(NADA);
+    expect(detalleDelError(new TypeError("fetch failed", { cause: error }))).toEqual({ ...NADA, codigo: "TypeError" });
+  });
+
   it("REQ-PLA-003: uno en ciclo, uno que no es un Error y uno que no se deja leer no lanzan otro", () => {
     const ciclo: Error = new Error(ACCESO);
     ciclo.cause = new AggregateError([ciclo], ACCESO);
