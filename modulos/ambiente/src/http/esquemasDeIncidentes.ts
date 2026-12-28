@@ -11,6 +11,7 @@ import {
   ORIGENES_DE_INCIDENTE,
 } from "../dominio/incidentes.ts";
 import { LARGO_MAXIMO_DE_TEXTO, MAXIMO_DE_EVIDENCIAS } from "../dominio/inspecciones.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -38,7 +39,7 @@ const archivo = {
   additionalProperties: false,
   properties: {
     tipo: { type: "string", maxLength: 100, description: "application/pdf, image/jpeg o image/png" },
-    descripcion: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_TEXTO },
+    descripcion: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_TEXTO, description: AYUDA_RESERVADO },
     contenido: base64,
   },
 } as const;
@@ -71,7 +72,11 @@ export const pedidoDeEvaluacion = {
       maxItems: COMPONENTES_AFECTADOS.length,
       description: "Al menos uno, sin repetir",
     },
-    descripcion: { type: "string", maxLength: LARGO_MAXIMO_DE_TEXTO, description: "Qué se afectó y cuánto" },
+    descripcion: {
+      type: "string",
+      maxLength: LARGO_MAXIMO_DE_TEXTO,
+      description: `Qué se afectó y cuánto. ${AYUDA_RESERVADO}`,
+    },
   },
 } as const;
 
@@ -81,8 +86,16 @@ export const pedidoDeMedida = {
   additionalProperties: false,
   properties: {
     version,
-    descripcion: { type: "string", maxLength: LARGO_MAXIMO_DE_TEXTO, description: "Qué se hizo para contener" },
-    responsable: { type: "string", maxLength: LARGO_MAXIMO_DEL_RESPONSABLE, description: "Persona o área" },
+    descripcion: {
+      type: "string",
+      maxLength: LARGO_MAXIMO_DE_TEXTO,
+      description: `Qué se hizo para contener. ${AYUDA_RESERVADO}`,
+    },
+    responsable: {
+      type: "string",
+      maxLength: LARGO_MAXIMO_DEL_RESPONSABLE,
+      description: `Persona o área. ${AYUDA_RESERVADO}`,
+    },
     aplicadaEl: { ...fecha, description: "Desde el día del suceso, no futura" },
     evidencias: {
       type: "array",
@@ -104,12 +117,16 @@ export const pedidoDeAviso = {
       maxLength: 40,
       description: "ISO 8601 con zona horaria: no futura ni anterior al suceso",
     },
-    destinatario: { type: "string", maxLength: LARGO_MAXIMO_DEL_RESPONSABLE, description: "A quién se avisó" },
+    destinatario: {
+      type: "string",
+      maxLength: LARGO_MAXIMO_DEL_RESPONSABLE,
+      description: `A quién se avisó. ${AYUDA_RESERVADO}`,
+    },
     medio: { type: "string", enum: MEDIOS_DE_AVISO },
     constancia: {
       type: "string",
       maxLength: LARGO_MAXIMO_DE_LA_CONSTANCIA,
-      description: "Número de nota o de acta, registro de la llamada o del correo",
+      description: `Número de nota o de acta, registro de la llamada o del correo. ${AYUDA_RESERVADO}`,
     },
     documento: {
       type: ["object", "null"],
@@ -130,7 +147,7 @@ export const pedidoDeCierre = {
     fundamento: {
       type: ["string", "null"],
       maxLength: LARGO_MAXIMO_DE_TEXTO,
-      description: "Obligatorio si no hay medidas de contención: por qué no hacían falta",
+      description: `Obligatorio si no hay medidas de contención: por qué no hacían falta. ${AYUDA_SIN_PERSONAS}`,
     },
   },
 } as const;

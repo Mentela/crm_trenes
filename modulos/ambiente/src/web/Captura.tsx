@@ -18,6 +18,7 @@ import {
 } from "@crm/ui";
 import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { mensajeDeError } from "./api.ts";
 import { colaDeCampo } from "./cola.ts";
 import {
@@ -446,6 +447,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
               etiqueta={clase === "punto" ? "Descripción" : "Descripción (obligatoria con el tipo «Otro»)"}
               name="descripcion"
               rows={4}
+              ayuda={AYUDA_SIN_PERSONAS}
               value={datos.descripcion}
               error={faltas.descripcion}
               onChange={(e) => cambiar("descripcion")(e.target.value)}

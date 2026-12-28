@@ -4,13 +4,11 @@
 // huella. Una renovación es otra licencia sobre el mismo objeto: el tablero muestra «sin permiso vigente» lo que no
 // tiene ninguna licencia que rija hoy. Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del
 // usuario y exige su alcance sobre la línea y el ramal; la lectura y la edición cargan la licencia y llaman `exigir`.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosLicenciaAmbiental, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
   type AlcanceDeLaLicencia,
@@ -44,6 +42,7 @@ import {
   verificarLineaYRamal,
   versionCambiada,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Licencia ambiental";
 const recurso = (id: string) => `ambiente.licencia/${id}`;
@@ -147,13 +146,13 @@ const alcanceDe = (fila: Fila) => ({
   ...(fila.ramal === null ? {} : { ramal: fila.ramal }),
 });
 
+/** Sin el objeto: puede nombrar a una persona (Ley 25.326); está en la API, como el resto de la licencia. */
 const publicada = (l: Licencia): DatosLicenciaAmbiental => ({
   licenciaId: l.id,
   empresaId: l.empresaId,
   linea: l.alcance.linea,
   ramal: l.alcance.ramal,
   alcance: l.alcance.tipo as AlcanceDeLicencia,
-  objeto: l.alcance.objeto,
   autoridad: l.autoridad,
   numero: l.numero,
   emitidaEl: l.emitidaEl,
@@ -244,7 +243,9 @@ export async function registrarLicencia(
       })
       .execute();
     const licencia = licenciaDe(await consultaDeLicencias(trx).where("l.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "licencia",
+      registro: licencia,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -330,7 +331,9 @@ export async function editarLicencia(
       .where("id", "=", id)
       .execute();
     const licencia = licenciaDe(await consultaDeLicencias(trx).where("l.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "licencia",
+      registro: licencia,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),

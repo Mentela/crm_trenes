@@ -56,6 +56,7 @@ import {
   type Trx,
   versionCambiada,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Remediación";
 const TIPO_DEL_PASIVO = "Pasivo detectado";
@@ -361,7 +362,9 @@ export async function abrirRemediacion(
       .execute();
     const fila = await leerFila(trx, id);
     const remediacion = await armar(trx, fila as Fila, fechaArgentina(ahora));
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "remediacion",
+      registro: remediacion,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -473,7 +476,9 @@ export async function editarRemediacion(
       .where("id", "=", id)
       .execute();
     const remediacion = await armar(trx, (await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "remediacion",
+      registro: remediacion,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -618,7 +623,9 @@ export async function cerrarRemediacion(
       .where("id", "=", id)
       .execute();
     const remediacion = await armar(trx, (await leerFila(trx, id)) as Fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "remediacion",
+      registro: remediacion,
       actor: actorDe(usuario),
       accion: "cerrar",
       recurso: recurso(id),
@@ -683,7 +690,9 @@ export async function seguirAlPasivo(
     .where("id", "=", existe.id)
     .execute();
   const remediacion = resumenDe((await leerFila(trx, existe.id)) as Fila, hoy);
-  await auditar<TablasDeAmbiente>(trx, {
+  await auditarSinTextos(trx, {
+    de: "remediacion",
+    registro: remediacion,
     actor: actorDe(usuario),
     accion: "modificar",
     recurso: recurso(existe.id),

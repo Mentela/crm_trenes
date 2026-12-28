@@ -639,4 +639,27 @@ export type TablasDeAmbiente = {
     registrada_en: Instante;
     conservar_hasta: Fecha;
   };
+  /** Los textos que la auditoría referencia sin copiarlos: inalterable (0015-textos-de-la-auditoria.sql). */
+  "ambiente.textos_de_la_auditoria": {
+    id: string;
+    recurso: string;
+    campo: string;
+    texto: string;
+    empresa_id: string;
+    registrado_por: string;
+    registrado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  /** Las huellas que la auditoría y los eventos comprometen con sal: inalterable (0015-textos-de-la-auditoria.sql). */
+  "ambiente.huellas_de_la_auditoria": {
+    id: string;
+    recurso: string;
+    sal: string;
+    /** En la base, jsonb: se escribe como texto. */
+    huellas: ColumnType<{ texto: string; conjunto: string }, string, never>;
+    empresa_id: string;
+    registrado_por: string;
+    registrado_en: Instante;
+    conservar_hasta: Fecha;
+  };
 };

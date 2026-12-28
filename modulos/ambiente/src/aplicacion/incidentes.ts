@@ -8,7 +8,6 @@
 //
 // Autorización por recurso (contrato 7.2.10.2): la lectura y cada escritura cargan el incidente y llaman `exigir`; el
 // listado filtra el alcance en SQL (`filtroDeAlcance`). El incidente no se da de alta por la API: nace del suceso.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { type Evento, publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
@@ -21,7 +20,6 @@ import {
   type DatosMedidaDeContencion,
   EVENTOS_DE_AMBIENTE,
 } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { exigirSinFaltas } from "../dominio/documentos.ts";
 import {
@@ -68,6 +66,7 @@ import {
   evidenciaDe,
   subirEvidencias,
 } from "./evidencias.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Incidente ambiental";
 const recurso = (id: string) => `ambiente.incidente/${id}`;
@@ -419,7 +418,9 @@ export async function incidenteDesdeSuceso(
     .executeTakeFirst();
   if (insertado) {
     const incidente = resumenDe((await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "incidente",
+      registro: incidente,
       actor: ACTOR_DE_INCIDENTES,
       accion: "crear",
       recurso: recurso(id),
@@ -473,7 +474,9 @@ export async function incidenteDesdeSuceso(
     .where("id", "=", fila.id)
     .execute();
   const incidente = resumenDe((await leerFila(trx, fila.id)) as Fila);
-  await auditar<TablasDeAmbiente>(trx, {
+  await auditarSinTextos(trx, {
+    de: "incidente",
+    registro: incidente,
     actor: ACTOR_DE_INCIDENTES,
     accion: "modificar",
     recurso: recurso(fila.id),
@@ -576,7 +579,9 @@ export async function evaluarImpacto(
       .where("id", "=", id)
       .execute();
     const incidente = await armar(trx, (await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "incidente",
+      registro: incidente,
       actor: actorDe(usuario),
       accion: "evaluar",
       recurso: recurso(id),
@@ -648,7 +653,9 @@ export async function registrarMedidaDeContencion(
       .execute();
     await subirVersion(trx, id);
     const incidente = await armar(trx, (await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "medidaDeContencion",
+      registro: incidente,
       actor: actorDe(usuario),
       accion: "registrar-medida",
       recurso: recurso(id),
@@ -723,7 +730,9 @@ export async function registrarAvisoASeguridad(
       .execute();
     await subirVersion(trx, id);
     const incidente = await armar(trx, (await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "avisoASeguridad",
+      registro: incidente,
       actor: actorDe(usuario),
       accion: "registrar-aviso",
       recurso: recurso(id),
@@ -785,7 +794,9 @@ export async function cerrarIncidente(
       .where("id", "=", id)
       .execute();
     const incidente = await armar(trx, (await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "incidente",
+      registro: incidente,
       actor: actorDe(usuario),
       accion: "cerrar",
       recurso: recurso(id),

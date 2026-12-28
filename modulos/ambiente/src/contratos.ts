@@ -88,13 +88,13 @@ export const EVENTOS_DE_AMBIENTE = {
   relojDelSgasAvisado: { tipo: "ambiente.reloj-del-sgas-avisado", version: 1 },
   lineaDeBasePresentada: { tipo: "ambiente.linea-de-base-presentada-a-la-ac", version: 1 },
   sgasPresentado: { tipo: "ambiente.sgas-presentado-a-la-ac", version: 1 },
-  licenciaRegistrada: { tipo: "ambiente.licencia-ambiental-registrada", version: 1 },
-  licenciaActualizada: { tipo: "ambiente.licencia-ambiental-actualizada", version: 1 },
+  licenciaRegistrada: { tipo: "ambiente.licencia-ambiental-registrada", version: 2 },
+  licenciaActualizada: { tipo: "ambiente.licencia-ambiental-actualizada", version: 2 },
   legajoRegistrado: { tipo: "ambiente.legajo-ambiental-registrado", version: 1 },
   legajoActualizado: { tipo: "ambiente.legajo-ambiental-actualizado", version: 1 },
   documentoDeLegajoAgregado: { tipo: "ambiente.documento-de-legajo-agregado", version: 1 },
-  legajoAsignado: { tipo: "ambiente.legajo-ambiental-asignado", version: 1 },
-  terceroNoHabilitadoAsignado: { tipo: "ambiente.tercero-no-habilitado-asignado", version: 1 },
+  legajoAsignado: { tipo: "ambiente.legajo-ambiental-asignado", version: 2 },
+  terceroNoHabilitadoAsignado: { tipo: "ambiente.tercero-no-habilitado-asignado", version: 2 },
   vencimientoAvisado: { tipo: "ambiente.vencimiento-de-documento-avisado", version: 1 },
   pasivoDetectadoRegistrado: { tipo: "ambiente.pasivo-detectado-registrado", version: 1 },
   pasivoDetectadoActualizado: { tipo: "ambiente.pasivo-detectado-actualizado", version: 1 },
@@ -118,9 +118,9 @@ export const EVENTOS_DE_AMBIENTE = {
   medidaDeContencionRegistrada: { tipo: "ambiente.medida-de-contencion-registrada", version: 1 },
   derrameAvisado: { tipo: "ambiente.derrame-avisado-a-seguridad-del-trabajo", version: 1 },
   incidenteCerrado: { tipo: "ambiente.incidente-ambiental-cerrado", version: 1 },
-  retiroDeResiduoRegistrado: { tipo: "ambiente.retiro-de-residuo-registrado", version: 1 },
-  retiroDeResiduoActualizado: { tipo: "ambiente.retiro-de-residuo-actualizado", version: 1 },
-  retiroDeResiduoCerrado: { tipo: "ambiente.retiro-de-residuo-cerrado", version: 1 },
+  retiroDeResiduoRegistrado: { tipo: "ambiente.retiro-de-residuo-registrado", version: 2 },
+  retiroDeResiduoActualizado: { tipo: "ambiente.retiro-de-residuo-actualizado", version: 2 },
+  retiroDeResiduoCerrado: { tipo: "ambiente.retiro-de-residuo-cerrado", version: 2 },
   registroSocialRegistrado: { tipo: "ambiente.registro-social-registrado", version: 1 },
   registroSocialActualizado: { tipo: "ambiente.registro-social-actualizado", version: 1 },
   reclamoRecibido: { tipo: "ambiente.reclamo-de-la-comunidad-recibido", version: 1 },
@@ -130,8 +130,8 @@ export const EVENTOS_DE_AMBIENTE = {
   pedidoDeInformacionRegistrado: { tipo: "ambiente.pedido-de-informacion-registrado", version: 1 },
   pedidoDeInformacionActualizado: { tipo: "ambiente.pedido-de-informacion-actualizado", version: 1 },
   documentoAgregadoAlPedido: { tipo: "ambiente.documento-agregado-al-pedido-de-informacion", version: 1 },
-  pasivoComunicadoALaAc: { tipo: "ambiente.pasivo-preexistente-comunicado-a-la-ac", version: 1 },
-  respuestaAPedidoEnviada: { tipo: "ambiente.respuesta-a-pedido-de-informacion-enviada", version: 1 },
+  pasivoComunicadoALaAc: { tipo: "ambiente.pasivo-preexistente-comunicado-a-la-ac", version: 2 },
+  respuestaAPedidoEnviada: { tipo: "ambiente.respuesta-a-pedido-de-informacion-enviada", version: 2 },
 } as const;
 
 /** Lo que se publica de cada foto: su huella y cuándo se tomó, nunca el contenido. */
@@ -297,7 +297,7 @@ export type DatosRelojDelSgas = {
   vence: string;
 };
 
-/** Una licencia o permiso ambiental (REQ-AMB-005). */
+/** Una licencia o permiso ambiental (REQ-AMB-005). Desde la versión 2, sin el objeto: puede nombrar a una persona (T1-498). */
 export type DatosLicenciaAmbiental = {
   licenciaId: string;
   empresaId: string;
@@ -305,8 +305,6 @@ export type DatosLicenciaAmbiental = {
   /** `null` si cubre toda la línea. */
   ramal: string | null;
   alcance: AlcanceDeLicencia;
-  /** La obra, instalación o actividad que cubre. */
-  objeto: string;
   autoridad: string;
   numero: string;
   /** `AAAA-MM-DD`. */
@@ -342,7 +340,10 @@ export type DatosDocumentoDeLegajo = {
   habilitado: boolean;
 };
 
-/** La asignación de un tercero a una obra, actividad o inmueble, con su habilitación ambiental en ese momento. */
+/**
+ * La asignación de un tercero a una obra, actividad o inmueble, con su habilitación ambiental en ese momento. Desde la
+ * versión 2, sin el objeto: el nombre de una obra o de un inmueble puede ser el de una persona (T1-498).
+ */
 export type DatosAsignacionDeLegajo = {
   asignacionId: string;
   legajoId: string;
@@ -350,7 +351,6 @@ export type DatosAsignacionDeLegajo = {
   linea: string | null;
   ramal: string | null;
   destino: DestinoDeAsignacion;
-  objeto: string;
   habilitado: boolean;
   faltantes: TipoDeDocumentoDeLegajo[];
   vencidos: TipoDeDocumentoDeLegajo[];
@@ -483,7 +483,7 @@ export type DatosInspeccion = Alcance & {
   inspeccionId: string;
   km: number;
   sitio: SitioDeInspeccion;
-  /** El nombre de la obra o del obrador; `null` en la traza. */
+  /** El nombre de la obra o del obrador; `null` en la traza. Reservado: no sale en una entrega externa (Ley 25.326). */
   sitioNombre: string | null;
   /** `AAAA-MM-DD`. */
   realizadaEl: string;
@@ -627,12 +627,13 @@ export type EventoMedidaDeContencionRegistrada = Evento<
 export type EventoDerrameAvisado = Evento<"ambiente.derrame-avisado-a-seguridad-del-trabajo", DatosDerrameAvisado>;
 export type EventoIncidenteCerrado = Evento<"ambiente.incidente-ambiental-cerrado", DatosIncidenteCerrado>;
 
-/** Un retiro de residuos hasta su disposición final (REQ-AMB-011). */
+/**
+ * Un retiro de residuos hasta su disposición final (REQ-AMB-011). Desde la versión 2, sin la obra, el transportista ni el
+ * destino: pueden nombrar a una persona (Ley 25.326, art. 4; T1-498).
+ */
 export type DatosRetiroDeResiduo = Alcance & {
   retiroId: string;
   km: number;
-  /** La obra o actividad de origen. */
-  obra: string;
   /** Código del catálogo de tipos de residuo. */
   tipo: string;
   /** La marca de peligroso del catálogo al registrar el retiro. */
@@ -641,8 +642,6 @@ export type DatosRetiroDeResiduo = Alcance & {
   unidad: UnidadDeResiduo;
   /** `AAAA-MM-DD`. */
   retiradoEl: string;
-  transportista: string;
-  destino: string;
   manifiesto: string | null;
   estado: EstadoDeRetiro;
   conservarHasta: string;
@@ -752,19 +751,25 @@ export type EventoDocumentoAgregadoAlPedido = Evento<
   DatosDocumentoDePedido
 >;
 
-// Envíos a la AC con hora y constancia (T1-79). Solo huellas: ni el texto enviado ni el contenido de las fotos.
+// Envíos a la AC con hora y constancia (T1-79). Ni el texto enviado ni el contenido de las fotos. Desde
+// la versión 2 tampoco la huella del texto ni la del conjunto: la de un texto corto se adivina probando (T1-498).
 
-/** La constancia de un envío a la AC: cuándo salió, por qué medio, con qué nota y la huella de lo enviado. */
+/** Lo que va en lugar de las huellas de un envío a la AC: prueba qué se envió a quien tenga la sal de la fila. */
+export type HuellasDelEnvioGuardadas = {
+  /** La fila de `ambiente.huellas_de_la_auditoria` (`hau_…`), la misma que nombra la auditoría. */
+  id: string;
+  /** SHA-256 de la sal, la huella del texto y la del conjunto (`src/dominio/compromisoDeHuellas.ts`). */
+  compromiso: string;
+};
+
+/** La constancia de un envío a la AC: cuándo salió, por qué medio, con qué nota y el compromiso de lo enviado. */
 type ConstanciaDeEnvio = {
   /** ISO 8601 con zona horaria: cuándo salió hacia la AC. */
   enviadaEn: string;
   medio: MedioDePresentacion;
   /** La constancia de la entrega: número de nota o expediente. */
   referencia: string;
-  /** SHA-256 del conjunto enviado (el texto y cada foto o documento). */
-  huella: string;
-  /** SHA-256 del texto enviado. */
-  textoHuella: string;
+  huellasGuardadas: HuellasDelEnvioGuardadas;
   /** `cumplido` si salió hasta el vencimiento; si no, `cumplido_tarde`. */
   cumplimiento: Cumplimiento;
 };

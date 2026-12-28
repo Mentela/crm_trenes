@@ -15,8 +15,9 @@
 //     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480), y los textos libres
 //     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469). La auditoría sale siempre entera, para que
 //     quien recibe recalcule la cadena, y con ella lo que cada módulo auditó en claro, aunque su migración lo marque
-//     `reservado` y el manifiesto lo declare excluido de su tabla. Hoy: quien hizo un reclamo de la comunidad y su
-//     contacto (ambiente, hasta T1-498), otros nombres que ninguna migración marcó, y el documento de quien firma un acta
+//     `reservado` y el manifiesto lo declare excluido de su tabla. Hoy: los fundamentos y las observaciones técnicas de
+//     ambiente (los nombres, los contactos y la huella de lo enviado a la AC, solo en los registros de antes de T1-498;
+//     después llevan un id y un compromiso con sal), otros nombres que ninguna migración marcó, y el documento de quien firma un acta
 //     como representante (bienes, hasta T1-499, y la red, hasta T1-500; algunos salen también en `outbox.datos`), los
 //     fundamentos y motivos escritos a mano de acceso, tráfico y exportación (T1-502 a T1-504), el fundamento del descarte de un hecho relevante (REQ-SUC-006), quién validó, anuló, registró o emitió un
 //     envío a la CNRT (es el `actor`), y la huella de los datos del parte diario y del estado de situación, que no llevan
