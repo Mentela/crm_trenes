@@ -62,6 +62,7 @@ let medida: Texto;
 let otraMedida: Texto;
 let sinCumplir: Texto;
 let sinFirmar: Texto;
+let sucesoSinFirmar: { id: string; numero: string };
 let deOtraLinea: Texto;
 
 async function ok(usuario: Usuario, metodo: "GET" | "POST" | "PATCH", url: string, cuerpo?: unknown, estado = 200) {
@@ -92,8 +93,8 @@ const alta = (linea: string, ramal: string) =>
     201,
   );
 
-async function medidaDe(sucesoId: string, descripcion: string, cumplida = true): Promise<Texto> {
-  const cuerpo = { origen: "cnrt", descripcion, responsable: "Vía y Obras", vence: "2027-09-30" };
+async function medidaDe(sucesoId: string, descripcion: string, cumplida = true, origen = "cnrt"): Promise<Texto> {
+  const cuerpo = { origen, descripcion, responsable: "Vía y Obras", vence: "2027-09-30" };
   const creada = await ok(A, "POST", `/sucesos/${sucesoId}/medidas`, cuerpo, 201);
   if (!cumplida) return creada;
   const contenido = Buffer.from(`%PDF-1.7\n${randomUUID()}`).toString("base64");
@@ -115,8 +116,8 @@ beforeAll(async () => {
   medida = await medidaDe(suceso.id, MEDIDA);
   otraMedida = await medidaDe(suceso.id, OTRA_MEDIDA);
   sinCumplir = await medidaDe(suceso.id, "Podar el cerco", false);
-  const otro = await alta("belgrano", "c3");
-  sinFirmar = await ok(A, "POST", `/sucesos/${otro.id}/investigacion`, { causas: [CAUSA] }, 201);
+  sucesoSinFirmar = await alta("belgrano", "c3");
+  sinFirmar = await ok(A, "POST", `/sucesos/${sucesoSinFirmar.id}/investigacion`, { causas: [CAUSA] }, 201);
   deOtraLinea = await medidaDe((await alta("san-martin", "sm1")).id, MEDIDA);
   // La base pone la hora de carga con su reloj, que puede ser posterior al corte.
   await sql`update sucesos.sucesos set registrado_en = ${CARGA}`.execute(entorno.db);
@@ -345,6 +346,129 @@ describe("el documento con textos reservados a mano", () => {
   });
 });
 
+describe("las rutas que leen el texto original", () => {
+  type Leida = { id: string; descripcion: string };
+  type Informe = { id: string; causas: string[]; huella: string | null; cronograma: Leida[] };
+  type Fila = { sucesoId: string; causasPresuntas: string[] | null; medidasAdoptadas: Leida[] };
+  const RESERVADO = "[reservado]";
+  const corte = encodeURIComponent(HOY);
+
+  const deLaFila = (f: Fila | undefined) => ({
+    causas: f?.causasPresuntas,
+    medidas: f?.medidasAdoptadas.map((m) => m.descripcion).sort(),
+  });
+  const delInforme = (i: Informe | undefined) => ({ causas: i?.causas, conHuella: i?.huella !== null });
+  /** Lo que muestra cada ruta de las causas y las medidas del suceso. */
+  const RUTAS: [string, () => string, (cuerpo: never) => unknown][] = [
+    [
+      "GET /sucesos/registro-semestral",
+      () => `/sucesos/registro-semestral?semestre=1&linea=belgrano&corte=${corte}`,
+      ({ filas }: { filas: Fila[] }) => deLaFila(filas.find((f) => f.sucesoId === suceso.id)),
+    ],
+    [
+      "GET /sucesos/:id/registro-semestral",
+      () => `/sucesos/${suceso.id}/registro-semestral?corte=${corte}`,
+      ({ fila }: { fila: Fila }) => deLaFila(fila),
+    ],
+    ["GET /sucesos/:id/investigacion", () => `/sucesos/${suceso.id}/investigacion`, delInforme],
+    ["GET /sucesos/investigaciones/:id", () => `/sucesos/investigaciones/${informe.id}`, delInforme],
+    [
+      "GET /sucesos/investigaciones",
+      () => "/sucesos/investigaciones",
+      ({ informes }: { informes: Informe[] }) => delInforme(informes.find((i) => i.id === informe.id)),
+    ],
+    [
+      "GET /sucesos/:id/medidas",
+      () => `/sucesos/${suceso.id}/medidas`,
+      ({ medidas }: { medidas: Leida[] }) => ({ medida: medidas.find((m) => m.id === medida.id)?.descripcion }),
+    ],
+    [
+      "GET /sucesos/medidas/:id",
+      () => `/sucesos/medidas/${medida.id}`,
+      ({ descripcion }: Leida) => ({ medida: descripcion }),
+    ],
+    [
+      "GET /sucesos/medidas",
+      () => "/sucesos/medidas?linea=belgrano",
+      ({ medidas }: { medidas: Leida[] }) => ({ medida: medidas.find((m) => m.id === medida.id)?.descripcion }),
+    ],
+  ];
+  const visto = async (quien: Usuario, [, url, leer]: (typeof RUTAS)[number]) => {
+    const cuerpo = await ok(quien, "GET", url());
+    return { leido: leer(cuerpo as never), cuerpo: JSON.stringify(cuerpo) };
+  };
+  const loQueEspera = (nombre: string, causa: string, descripcion: string) => {
+    const causas = [OTRA_CAUSA, causa];
+    if (nombre.includes("registro-semestral")) return { causas, medidas: [OTRA_MEDIDA, descripcion].sort() };
+    // La huella del informe firmado se arma con sus textos: con uno reservado, tampoco sale.
+    return nombre.includes("investigacion") ? { causas, conHuella: causa === CAUSA } : { medida: descripcion };
+  };
+
+  it.each(RUTAS)(
+    "REQ-SUC-014: %s da «[reservado]» en lo reservado a mano a quien no es del concesionario, y lo demás en claro",
+    async (...ruta) => {
+      const [nombre] = ruta;
+      for (const [quien, usuario] of EXTERNOS) {
+        const { leido, cuerpo } = await visto(usuario, ruta);
+        expect(leido, quien).toEqual(loQueEspera(nombre, RESERVADO, RESERVADO));
+        expect(cuerpo, quien).not.toContain("Quirós");
+        // La misma causa en el informe de otro suceso no se reservó: la marca es de un texto, no de lo que dice.
+        const otros = nombre === "GET /sucesos/investigaciones" ? cuerpo.split(CAUSA).length - 1 : 0;
+        expect(cuerpo.split("Nómbrez").length - 1, quien).toBe(otros);
+      }
+    },
+  );
+
+  it.each(RUTAS)(
+    "REQ-SUC-014: %s sigue dando el texto original al concesionario, con el rol de datos reservados o sin él",
+    async (...ruta) => {
+      for (const usuario of [A, A_RESERVADOS]) {
+        expect((await visto(usuario, ruta)).leido, usuario.id).toEqual(loQueEspera(ruta[0], CAUSA, MEDIDA));
+      }
+    },
+  );
+
+  it("REQ-SUC-014: la huella del registro que ve la CNRT es la de lo que ve: no sirve para probar el texto reservado", async () => {
+    const url = `/sucesos/registro-semestral?semestre=1&corte=${corte}`;
+    const { remision: _, huella, ...contenido } = await ok(CNRT, "GET", url);
+    expect(huella).toBe(sha256(JSON.stringify(contenido)));
+    expect(huella).not.toBe((await ok(A, "GET", url)).huella);
+  });
+
+  it("REQ-SUC-014: si después vuelve a salir en claro, las rutas también lo muestran, y si se reserva otra vez lo tapan", async () => {
+    const deLaMedida = RUTAS.find(([nombre]) => nombre === "GET /sucesos/medidas/:id") as (typeof RUTAS)[number];
+    await emitir(proximoCorte(), [laCausa(), laMedida({ enClaro: true })]);
+    expect((await visto(CNRT, deLaMedida)).leido).toEqual({ medida: MEDIDA });
+    await emitir(proximoCorte(), [laCausa(), laMedida()]);
+    expect((await visto(CNRT, deLaMedida)).leido).toEqual({ medida: RESERVADO });
+  });
+
+  it("REQ-SUC-014: lo que devuelve una escritura tampoco lo muestra, y guarda el original", async () => {
+    const DEL_CRONOGRAMA = "Pedirle la llave a Teodoro Quirós";
+    const operador = (EXTERNOS[2] as [string, Usuario])[1];
+    const nueva = await medidaDe(sucesoSinFirmar.id, DEL_CRONOGRAMA, true, "investigacion");
+    const marca = { id: nueva.id, version: nueva.version, texto: DEL_CRONOGRAMA };
+    await emitir(proximoCorte(), [laCausa(), laMedida(), laMedida(marca)]);
+
+    const editado: Informe & Texto = await ok(operador, "PATCH", `/sucesos/investigaciones/${sinFirmar.id}`, {
+      conclusiones: "Falta el informe de Vía y Obras",
+      version: sinFirmar.version,
+    });
+    expect(editado.cronograma.map((m) => m.descripcion)).toEqual([RESERVADO]);
+    const verificada: Leida & Texto = await ok(operador, "POST", `/sucesos/medidas/${nueva.id}/verificacion`, {
+      verificadaEn: "2027-07-20T10:00:00-03:00",
+      evaluacionDeEficacia: "No volvió a pasar",
+      version: nueva.version,
+    });
+    expect(verificada.descripcion).toBe(RESERVADO);
+    expect((await ok(A, "GET", `/sucesos/medidas/${nueva.id}`)).descripcion).toBe(DEL_CRONOGRAMA);
+
+    // Queda como estaba para los tests que siguen.
+    const enClaro = laMedida({ ...marca, version: verificada.version, enClaro: true });
+    await emitir(proximoCorte(), [laCausa(), laMedida(), enClaro]);
+  });
+});
+
 describe("una marca que no vale", () => {
   it("REQ-SUC-014: sin motivo, corto, con un carácter que la base no admite, o repetida: 422 y no se guarda nada", async () => {
     const antes = await cuantos();
@@ -490,6 +614,8 @@ describe("emitir de nuevo", () => {
     expect(respuestas.map((r) => r.statusCode).sort()).toEqual([201, 409]);
     const { rows } = await sql`select id from sucesos.documentos_a_la_cnrt where corte = ${corte}`.execute(entorno.db);
     expect(rows).toHaveLength(1);
+    // Si ganó la que marcaba la otra medida, vuelve a salir: los tests que siguen no dependen de cuál ganó.
+    if (respuestas[1]?.statusCode === 201) await emitir(proximoCorte(), [laCausa(), { ...conMarca, enClaro: true }]);
   });
 
   it("REQ-SUC-014: una reserva que se confirma mientras se arma otro corte también lo frena", async () => {

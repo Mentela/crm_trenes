@@ -1,7 +1,11 @@
 // Lo que se guarda y se lee de los textos reservados a mano al emitir el registro semestral (T1-494; REQ-SUC-014; Ley
 // 25.326, arts. 4 y 10). Reglas en `dominio/reservasAMano.ts`; lo usa `documentosALaCnrt.ts`. La tabla es reservada entera y
 // ninguna ruta la muestra: que un texto se reservó a mano lo dice `textos_reservados` del documento, que ve la CNRT.
+//
+// Las rutas que leen el texto original (el registro semestral, el informe de investigación y las medidas) lo tapan con
+// `reservadosPara`: si no, la CNRT leería por ahí el nombre que el documento le reservó.
 
+import type { Usuario } from "@crm/identidad";
 import { nuevoId } from "@crm/nucleo";
 import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import {
@@ -10,8 +14,11 @@ import {
   type OrigenDelTexto,
   type Reserva,
   type ReservaDelSuceso,
+  type TextosReservados,
+  textosReservadosPor,
 } from "../dominio/reservasAMano.ts";
 import type { Db, Trx } from "./comun.ts";
+import { veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { guardarMotivosDeReserva } from "./textosDeLaAuditoria.ts";
 
 /** El suceso y la versión vigente de cada medida y cada informe que nombran las marcas, leídos de la foto `db`. */
@@ -58,6 +65,31 @@ export const reservasAnteriores = async (db: Db | Trx, empresa: string): Promise
 
 export const reservasDeUnDocumento = async (db: Db | Trx, documentoId: string): Promise<DecisionGuardada[]> =>
   (await consulta(db).where("r.documento_id", "=", documentoId).execute()).map(decision);
+
+/**
+ * Ley 25.326, art. 10: el texto original de lo reservado a mano lo lee solo el concesionario, que lo escribió y tiene que leerlo
+ * para reservarlo: los mismos que ven un documento sin enviar. El rol de datos reservados no hace falta nombrarlo: vale solo
+ * en la empresa concesionaria y sin un rol externo (`rolesReservadosValidos`).
+ */
+const veElOriginal = veLoEmitidoSinEnviar;
+
+/**
+ * Lo que hay que taparle al usuario de los textos de esos sucesos, o null si no hay nada que tapar. Se llama después de leer
+ * los textos: así una reserva que se confirma entre las dos lecturas también los tapa.
+ */
+export async function reservadosPara(
+  db: Db | Trx,
+  usuario: Usuario,
+  sucesos: readonly string[],
+): Promise<TextosReservados | null> {
+  if (sucesos.length === 0 || veElOriginal(usuario)) return null;
+  const filas = await consulta(db)
+    .innerJoin("sucesos.documentos_a_la_cnrt as d", "d.id", "r.documento_id")
+    .select("d.empresa_id")
+    .where("r.suceso_id", "in", [...new Set(sucesos)])
+    .execute();
+  return filas.length === 0 ? null : textosReservadosPor(filas.map((f) => ({ ...decision(f), empresa: f.empresa_id })));
+}
 
 /**
  * Guarda las reservas del documento recién registrado, cada motivo en `textos_de_la_auditoria`. Devuelve lo que lleva la

@@ -11,6 +11,7 @@ import {
   huellaDelTexto,
   type Reserva,
   reservasDelDocumento,
+  textosReservadosPor,
   validarReservas,
 } from "./reservasAMano.ts";
 
@@ -141,4 +142,22 @@ it("REQ-SUC-014: el motivo se guarda sin los espacios de los bordes y la marca r
   expect(validarReservas("registro_semestral", [pedida])).toEqual([causa()]);
   expect(validarReservas("parte_diario")).toEqual([]);
   expect(codigo(() => validarReservas("parte_diario", [pedida]))).toBe("reserva-invalida");
+});
+
+it("REQ-SUC-014: para leerlo, un texto queda reservado según la última decisión de cada empresa, y si no coinciden también", () => {
+  const de = (empresa: string, r: Reserva) => ({ ...decidida(r), empresa });
+  const reservados = textosReservadosPor([
+    de("a", causa()),
+    de("a", medida()),
+    de("a", medida({ enClaro: true })),
+    de("a", medida({ id: "med_11" })),
+    de("b", medida({ id: "med_11" })),
+    de("a", medida({ id: "med_11", enClaro: true })),
+  ]);
+  expect(reservados.causa("suc_1", CAUSA)).toBe(true);
+  // La misma frase en otro suceso y otra causa del mismo no se reservaron.
+  expect(reservados.causa("suc_2", CAUSA)).toBe(false);
+  expect(reservados.causa("suc_1", "Riel fisurado")).toBe(false);
+  expect(reservados.medida("med_10")).toBe(false);
+  expect(reservados.medida("med_11")).toBe(true);
 });

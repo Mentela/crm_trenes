@@ -15,6 +15,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosAlertaDeMedida, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import {
   type EstadoDeMedida,
   medidaVencida,
@@ -41,6 +42,7 @@ import {
 } from "./comun.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 import { type Evidencia, type NuevaEvidencia, registrarEvidencia } from "./evidencias.ts";
+import { reservadosPara } from "./reservasAMano.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
@@ -167,6 +169,20 @@ const medidaDe = (f: FilaDeMedida, hoy: string): Medida => ({
 
 const leerMedidaDe = async (deps: DependenciasDelPlan, db: Db | Trx, id: string) =>
   medidaDe(await consultaDeMedidas(db).where("m.id", "=", id).executeTakeFirstOrThrow(), hoyDe(deps));
+
+/** Ley 25.326, art. 10: la descripción reservada a mano sale «[reservado]» a quien no ve el original (T1-494). */
+async function conLoReservado(db: Db | Trx, usuario: Usuario, medidas: Medida[]): Promise<Medida[]> {
+  const reservados = await reservadosPara(
+    db,
+    usuario,
+    medidas.map((m) => m.sucesoId),
+  );
+  if (!reservados) return medidas;
+  return medidas.map((m) => (reservados.medida(m.id) ? { ...m, descripcion: MARCA_DE_RESERVADO } : m));
+}
+
+const paraElUsuario = async (db: Db | Trx, usuario: Usuario, medida: Medida) =>
+  (await conLoReservado(db, usuario, [medida]))[0] as Medida;
 
 /** La hora del suceso, para validar fechas de la medida contra ella. */
 async function horaDelSuceso(db: Db | Trx, sucesoId: string) {
@@ -366,7 +382,7 @@ export async function cumplirMedida(
       .execute();
     const medida = await leerMedidaDe(deps, trx, medidaId);
     await publicarCambio(trx, usuario, "cumplir", suceso, anterior, medida);
-    return medida;
+    return paraElUsuario(trx, usuario, medida);
   });
 }
 
@@ -404,14 +420,14 @@ export async function verificarMedida(
       .execute();
     const medida = await leerMedidaDe(deps, trx, medidaId);
     await publicarCambio(trx, usuario, "verificar", suceso, anterior, medida);
-    return medida;
+    return paraElUsuario(trx, usuario, medida);
   });
 }
 
 /** Una medida por su id: se carga el suceso del que cuelga y se autoriza antes de devolverla. */
 export async function leerMedida(deps: DependenciasDeSucesos, usuario: Usuario, medidaId: string): Promise<Medida> {
   await medidaAutorizada(deps.db, usuario, "leer", medidaId);
-  return leerMedidaDe(deps, deps.db, medidaId);
+  return paraElUsuario(deps.db, usuario, await leerMedidaDe(deps, deps.db, medidaId));
 }
 
 /** Las medidas del suceso, por vencimiento. */
@@ -427,7 +443,8 @@ export async function medidasDelSuceso(
     .orderBy("m.vence")
     .orderBy("m.id")
     .execute();
-  return { sucesoId, medidas: filas.map((f) => medidaDe(f, hoy)) };
+  const medidas = filas.map((f) => medidaDe(f, hoy));
+  return { sucesoId, medidas: await conLoReservado(deps.db, usuario, medidas) };
 }
 
 /** Las medidas que el usuario puede ver, de todos sus sucesos: el alcance se filtra en la consulta. */
@@ -453,7 +470,11 @@ export async function listarMedidas(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    medidas: pagina.map((f) => medidaDe(f, hoy)),
+    medidas: await conLoReservado(
+      deps.db,
+      usuario,
+      pagina.map((f) => medidaDe(f, hoy)),
+    ),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }

@@ -16,6 +16,7 @@ import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import { validarCierre, validarFirmaDelInforme } from "../dominio/investigacion.ts";
 import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import {
@@ -32,6 +33,7 @@ import {
 } from "./comun.ts";
 import { recursoDe, type SucesoDelExpediente, sucesoAutorizado } from "./delSuceso.ts";
 import { expedienteParaElCierre } from "./expediente.ts";
+import { reservadosPara } from "./reservasAMano.ts";
 import { consultaDeSucesos, type DependenciasDeSucesos, fotoDe, sucesoDe } from "./sucesos.ts";
 import { auditarCambio } from "./textosDeLaAuditoria.ts";
 
@@ -65,7 +67,7 @@ export type InformeDeInvestigacion = {
   firmado: boolean;
   firmadoPor: string | null;
   firmadoEn: string | null;
-  /** SHA-256 de lo firmado (causas, conclusiones, fundamento y cronograma). */
+  /** SHA-256 de lo firmado (causas, conclusiones, fundamento y cronograma). Null sin firmar, o si algo salió «[reservado]». */
   huella: string | null;
   version: number;
   registradoPor: string;
@@ -183,6 +185,37 @@ async function leerInformeDe(db: Db | Trx, informeId: string): Promise<InformeDe
   const [informe] = await armarInformes(db, [fila]);
   return informe as InformeDeInvestigacion;
 }
+
+/**
+ * Ley 25.326, art. 10: las causas y las medidas del cronograma reservadas a mano salen «[reservado]» a quien no ve el original
+ * (T1-494). La huella se arma con esos textos y permitiría probarlos: en ese caso tampoco sale.
+ */
+async function conLoReservado(
+  db: Db | Trx,
+  usuario: Usuario,
+  informes: InformeDeInvestigacion[],
+): Promise<InformeDeInvestigacion[]> {
+  const reservados = await reservadosPara(
+    db,
+    usuario,
+    informes.map((i) => i.sucesoId),
+  );
+  if (!reservados) return informes;
+  return informes.map((i) => {
+    const tapaCausa = (c: string) => reservados.causa(i.sucesoId, c);
+    const tapaMedida = (m: MedidaDelCronograma) => reservados.medida(m.id);
+    if (!i.causas.some(tapaCausa) && !i.cronograma.some(tapaMedida)) return i;
+    return {
+      ...i,
+      causas: i.causas.map((c) => (tapaCausa(c) ? MARCA_DE_RESERVADO : c)),
+      cronograma: i.cronograma.map((m) => (tapaMedida(m) ? { ...m, descripcion: MARCA_DE_RESERVADO } : m)),
+      huella: null,
+    };
+  });
+}
+
+const paraElUsuario = async (db: Db | Trx, usuario: Usuario, informe: InformeDeInvestigacion) =>
+  (await conLoReservado(db, usuario, [informe]))[0] as InformeDeInvestigacion;
 
 /** JSON con las claves ordenadas: el mismo informe da siempre la misma huella. */
 export function canonico(valor: unknown): string {
@@ -316,7 +349,7 @@ export async function editarInforme(
       antes: anterior,
       despues: informe,
     });
-    return informe;
+    return paraElUsuario(trx, usuario, informe);
   });
 }
 
@@ -378,7 +411,7 @@ export async function firmarInforme(
         medidas: informe.cronograma.map((m) => m.id),
       },
     });
-    return informe;
+    return paraElUsuario(trx, usuario, informe);
   });
 }
 
@@ -392,7 +425,7 @@ export async function informeDelSuceso(
   const fila = await consultaDeInformes(deps.db).where("i.suceso_id", "=", sucesoId).executeTakeFirst();
   if (!fila) throw noEncontrado(INFORME, sucesoId);
   const [informe] = await armarInformes(deps.db, [fila]);
-  return informe as InformeDeInvestigacion;
+  return paraElUsuario(deps.db, usuario, informe as InformeDeInvestigacion);
 }
 
 /** Un informe por su id: se carga el suceso del que cuelga y se autoriza antes de devolverlo. */
@@ -405,7 +438,7 @@ export async function leerInforme(
   if (!fila) throw noEncontrado(INFORME, informeId);
   await sucesoAutorizado(deps.db, usuario, "leer", fila.suceso_id, { tipo: INFORME, id: informeId });
   const [informe] = await armarInformes(deps.db, [fila]);
-  return informe as InformeDeInvestigacion;
+  return paraElUsuario(deps.db, usuario, informe as InformeDeInvestigacion);
 }
 
 /** Los informes que el usuario puede ver: el alcance se filtra en la consulta (contrato 7.2.10.2). */
@@ -428,7 +461,7 @@ export async function listarInformes(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    informes: await armarInformes(deps.db, pagina),
+    informes: await conLoReservado(deps.db, usuario, await armarInformes(deps.db, pagina)),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }

@@ -177,6 +177,28 @@ export function exigirLoReservadoAntes(
   );
 }
 
+/** Los textos de unos sucesos que hoy están reservados a mano. */
+export type TextosReservados = {
+  medida(id: string): boolean;
+  /** Un suceso tiene un solo informe: la causa se reconoce por el suceso y su texto. */
+  causa(sucesoId: string, texto: string): boolean;
+};
+
+/**
+ * Lo reservado a mano según la última decisión de cada empresa sobre cada texto, en el orden en que se tomaron. Si dos
+ * empresas decidieron distinto, queda reservado (Ley 25.326, art. 10).
+ */
+export function textosReservadosPor(decisiones: readonly (DecisionGuardada & { empresa: string })[]): TextosReservados {
+  const ultimas = new Map(decisiones.map((d) => [`${d.empresa} ${claveDe(d)}`, d]));
+  const reservadas = [...ultimas.values()].filter((d) => !d.enClaro);
+  const medidas = new Set(reservadas.filter((d) => d.campo === "medidas").map((d) => d.id));
+  const causas = new Set(reservadas.filter((d) => d.campo === "causas").map((d) => `${d.sucesoId} ${d.huella}`));
+  return {
+    medida: (id) => medidas.has(id),
+    causa: (sucesoId, texto) => causas.size > 0 && causas.has(`${sucesoId} ${huellaDelTexto(texto)}`),
+  };
+}
+
 /**
  * El corte ya estaba emitido y no se modifica. Sin marcas se devuelve ese, como siempre; con marcas, solo si son las suyas: si
  * no, quien presenta creería reservado un texto que salió en claro.
