@@ -1,7 +1,8 @@
 // Textos libres en las exportaciones del módulo (REQ-SUC-016 y REQ-SUC-017; técnico 8.4.1.1 y 8.4.2; contrato 7.6.4.2 y
 // 7.6.5.2; Ley 25.326, arts. 2, 4 y 10). El asunto y el texto de las comunicaciones, sus destinatarios, las causas de una
 // investigación o la descripción de un daño se escriben a mano y pueden nombrar a una persona (el conductor, un herido,
-// un vecino) o llevar sus datos de contacto. La migración no los marca `reservado` porque son del trabajo diario, así
+// un vecino) o llevar sus datos de contacto. La migración no los marca `reservado` porque son del trabajo diario (salvo el
+// fundamento del descarte de un hecho relevante y `textos_de_la_auditoria`, que sin los reservados ni salen), así
 // que la exportación de @crm/db los deja pasar y acá se reemplazan por «[reservado]» (el nulo queda nulo: no había
 // texto). La lista es una sola para las dos exportaciones: la general los reserva sin el rol `datos_reservados`, y el
 // expediente para una autoridad, salvo con `incluirReservados` (T1-359; `plan/decisiones.md`, 2026-12-18), que exige el
@@ -39,7 +40,8 @@ export const TEXTOS_LIBRES: Readonly<Record<string, readonly string[]>> = {
   // El autor lo escribe quien carga y su formato (`testigo:Ramon_Ortiz`) no impide un nombre; `cargada_por` lo pone el servidor.
   evidencias_del_suceso: ["autor", "descripcion", "nombre_de_archivo"],
   sucesos: ["otros_datos", "descarte_de_hecho_relevante", "magnitud.detalle", "no_aplica[].fundamento"],
-  // El mismo fundamento del descarte queda también en el reloj de 24 h del hecho relevante (`hechoRelevante.ts`).
+  // El mismo fundamento del descarte queda también en el reloj de 24 h del hecho relevante (`hechoRelevante.ts`). La
+  // migración 0037 además marca las dos columnas `reservado` (T1-532): sin los reservados no salen.
   relojes_del_suceso: ["fundamento_del_descarte"],
   danos_de_terceros: ["descripcion"],
   bienes_afectados_del_dano: ["descripcion"],

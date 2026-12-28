@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Esqueleto común: errores RFC 9457, ids y reloj inyectable",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./errores-en-registros": "./src/erroresEnRegistros.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

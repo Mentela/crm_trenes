@@ -47,16 +47,27 @@ export type S3DePrueba = {
 
 // Docker elige el puerto libre y lo abre después: en el medio lo puede tomar una conexión saliente de otra suite,
 // porque los dos salen del mismo rango (32768 en adelante), y `docker run` falla con «address already in use».
-const INTENTOS_DE_PUERTO = 5;
+// Los reintentos seguidos caen en la misma ráfaga de conexiones y se agotan en un par de segundos (T1-542): por eso
+// espera antes de cada uno. En total son 7,5 s, que entran en los `beforeAll` que levantan MinIO (el más corto, 60 s).
+const ESPERAS_ENTRE_INTENTOS_MS = [500, 1_000, 2_000, 4_000];
 
-/** `docker run` con un puerto que elige Docker: si otro proceso se lo gana, prueba con otro. Los demás errores salen tal cual. */
-async function correrEnUnPuertoLibre(docker: string, argumentos: readonly string[]): Promise<string> {
-  for (let intento = 1; ; intento++) {
+/**
+ * `docker run` con un puerto que elige Docker: si otro proceso se lo gana, espera y prueba con otro, cinco veces en
+ * total. Los demás errores salen tal cual, sin esperar.
+ */
+async function correrEnUnPuertoLibre(
+  docker: string,
+  pausar: (ms: number) => Promise<unknown>,
+  argumentos: readonly string[],
+): Promise<string> {
+  for (let intento = 0; ; intento++) {
     try {
       const { stdout } = await ejecutar(docker, [...argumentos]);
       return stdout.trim();
     } catch (error) {
-      if (intento === INTENTOS_DE_PUERTO || !(error as Error).message.includes("address already in use")) throw error;
+      const espera = ESPERAS_ENTRE_INTENTOS_MS[intento];
+      if (espera === undefined || !(error as Error).message.includes("address already in use")) throw error;
+      await pausar(espera);
     }
   }
 }
@@ -67,6 +78,8 @@ type Opciones = {
   docker?: string;
   /** Cuánto esperar a que MinIO responda /minio/health/ready y acepte un pedido firmado, sin contar la descarga de la imagen. */
   esperaMs?: number;
+  /** Cómo esperar entre un puerto ocupado y el siguiente (para probarlo sin tardar). */
+  esperar?: (ms: number) => Promise<unknown>;
 };
 
 // /minio/health/ready puede responder 200 antes de que MinIO termine de cargar las credenciales del root: en un
@@ -123,7 +136,7 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
   await limpiarUnaVezPorProceso(docker);
   let contenedor: string;
   try {
-    contenedor = await correrEnUnPuertoLibre(docker, [
+    contenedor = await correrEnUnPuertoLibre(docker, opciones.esperar ?? esperar, [
       "run",
       "--detach",
       "--rm",

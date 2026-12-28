@@ -111,10 +111,14 @@ const VALORES_DEL_PLAN: Record<string, Record<string, unknown>> = {
 const VALORES_DE_LA_GENERAL = { ...VALORES, ...VALORES_DEL_PLAN };
 
 /**
- * Las reservadas que además marca la migración (T1-473): sin los reservados no salen ni como «[reservado]», y la exportación
+ * Las reservadas que además marca la migración (T1-473 y T1-532): sin los reservados no salen ni como «[reservado]», y la exportación
  * general tampoco las lleva con el rol. Solo salen en el expediente con `incluirReservados`.
  */
-const MARCADAS_EN_LA_MIGRACION = ["textos_de_la_auditoria.texto"];
+const MARCADAS_EN_LA_MIGRACION = [
+  "sucesos.descarte_de_hecho_relevante",
+  "relojes_del_suceso.fundamento_del_descarte",
+  "textos_de_la_auditoria.texto",
+];
 const marcada = (tabla: string, columna: string) => MARCADAS_EN_LA_MIGRACION.includes(`${tabla}.${columna}`);
 
 /** Las huellas de los textos reservados, que tampoco salen (`plan/decisiones.md`, 2026-12-01). */
@@ -592,10 +596,16 @@ describe("exportación general: los mismos campos reservados", () => {
         ),
       ),
     );
-    const { texto: soloEnElExpediente } = VALORES.textos_de_la_auditoria as { texto: string };
-    for (const esperado of TEXTOS.filter((t) => t !== soloEnElExpediente)) expect(recibidos).toContain(esperado);
+    const soloEnElExpediente = MARCADAS_EN_LA_MIGRACION.map((nombre) => {
+      const [tabla = "", columna = ""] = nombre.split(".");
+      return VALORES[tabla]?.[columna];
+    });
+    const deLaGeneral = TEXTOS.filter((t) => !soloEnElExpediente.includes(t));
+    expect(deLaGeneral).toHaveLength(TEXTOS.length - MARCADAS_EN_LA_MIGRACION.length);
+    for (const esperado of deLaGeneral) expect(recibidos).toContain(esperado);
     expect(conRol.manifiesto.excluidos.columnas).toEqual(expect.arrayContaining(MARCADAS_EN_LA_MIGRACION));
-    expect(JSON.stringify(conRol)).not.toContain("valor anterior");
+    for (const parte of ["valor anterior", "(descarte)", "(reloj)"])
+      expect(JSON.stringify(conRol)).not.toContain(parte);
   });
 });
 

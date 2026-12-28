@@ -31,6 +31,25 @@ Actualizar pg-boss: subir la versión en `package.json`, generar el SQL con `pnp
 
 El rol `crm_worker` lo crea quien administra la base (en las pruebas, `@crm/db/pruebas`): sin él, `0003-worker-despacha.sql` falla y lo dice.
 
+## Qué queda de un trabajo que falla
+
+El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; REQ-PLA-003 y REQ-PLA-011; T1-541). pg-boss guarda en `pgboss.job.output` lo que se le lanza, con sus propiedades y su `cause`, y lo copia en `source_output` si la cola tiene una de fallidos (hoy ninguna la tiene).
+
+| Qué falla | En `pgboss.job.output` | En el log, por `alFallar` |
+| --- | --- | --- |
+| Un suscriptor interno | `IntentoFallido`: el suscriptor, la clase y el código | `FallaDeTrabajo` |
+| La base durante una entrega | `IntentoFallido`: el id de la entrega, la clase y el código | `FallaDeTrabajo` |
+| El envío, por la red, el DNS, el tiempo o la lectura de la marca | Si se reintenta, `ErrorDeEntrega` con el id, la clase y el código. Si no, nada | `FallaDeTrabajo` |
+| El receptor responde con un error | Si se reintenta, `ErrorDeEntrega` con el id y el código HTTP | Nada: no hay error, y el código queda en `ultimo_error` |
+| El trabajo vence | Un texto fijo de pg-boss | `FallaDeTrabajo`, si el suscriptor falla después |
+| El error falla al leerlo (un getter que lanza otro) | Lo mismo que en su fila, con «error ilegible» en lugar de la clase y el código | `FallaDeTrabajo` con lo que se pudo leer, o con «error ilegible» |
+| El log | Lo mismo que en su fila | Nada: la falla sale por la consola |
+| El trabajo sale bien y falla la consulta con que pg-boss lo marca terminado | El error de esa consulta, entero: si se cortó la conexión, con la dirección y el puerto de la base, sin usuario ni clave. Si el reintento sale bien, se pierde | Nada: ese error es de pg-boss y no pasa por `alFallar` |
+
+`FallaDeTrabajo` lleva la cola, el id y los datos del trabajo (que son solo ids) y, en `errors`, el error original y cada una de sus causas. Puede citar datos: es para el log y no se guarda en la base. Sale en cada intento, también en el último.
+
+Si el error trae bytes de la red o datos del pedido, en `errors` va una copia sin ellos (`src/errorParaElLog.ts`): un receptor puede devolver lo que recibió, con la firma, el token y la clave de la URL. Se sacan `rawPacket` y cualquier otro valor binario, `data` en un error `HPE_*` o `HTTPParserError` de `fetch`, `input` y `base` en `ERR_INVALID_URL`, y `cert` en `ERR_TLS_CERT_ALTNAME_INVALID`. Quedan el mensaje, `code` y `reason`.
+
 ## Una base de pruebas no entrega webhooks
 
 Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y comunicaciones que no existieron. Antes de cada envío, `entregar` lee la marca `datos_de_prueba.marca` (`src/marca.ts`, T1-408; REQ-PLA-003). Los suscriptores internos no cambian: reciben los eventos siempre.

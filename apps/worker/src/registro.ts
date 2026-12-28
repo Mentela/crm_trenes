@@ -126,8 +126,9 @@ export const modulos: readonly ModuloDelWorker[] = [
       { ...crearTareaDeConciliarFotos({ almacen }), reintentos: 0 },
       // Contrato 5.4.2: cada hora marca los PDF del acta del inventario inicial cuya carga se cortó (REQ-BIE-006;
       // T1-218). Sin reintentos: cada corrida suma las lecturas vencidas de un PDF y alerta a la tercera, y un
-      // reintento en el acto las contaría dentro de la misma hora. Con el tope de la API: sin él, bienes usa 50 MiB y un
-      // PDF válido más grande quedaría `huella-distinta` (T1-409).
+      // reintento en el acto las contaría dentro de la misma hora. Con el tope de la API; sin él, bienes usa 50 MiB
+      // (T1-409). Un archivo que no pasa el tope se baja y se decide por su huella; uno más grande que el tope y que el
+      // PDF registrado queda `huella-distinta` sin bajarlo.
       { ...crearTareaDeConciliarPdfsDelActa({ almacen, tamanoMaximoDeArchivo }), reintentos: 0 },
     ],
   },
