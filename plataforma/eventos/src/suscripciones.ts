@@ -27,14 +27,25 @@ function validar(entrada: NuevaSuscripcion, permitirHttp: boolean) {
   const nombre = entrada.nombre.trim();
   if (!nombre || nombre.length > 120) errores.push({ campo: "nombre", mensaje: "El nombre va de 1 a 120 caracteres" });
   let protocolo = "";
+  let conCredenciales = false;
   try {
-    protocolo = new URL(entrada.url).protocol;
+    const url = new URL(entrada.url);
+    protocolo = url.protocol;
+    conCredenciales = url.username !== "" || url.password !== "";
   } catch {
-    // queda vacío: no es una URL
+    // Queda vacío: no es una URL. El error no se guarda ni se pasa como causa: repite la dirección en `input`.
   }
   // Técnico 9.2.3: los datos salen cifrados. http solo para el receptor local de desarrollo.
   if (protocolo !== "https:" && !(permitirHttp && protocolo === "http:")) {
     errores.push({ campo: "url", mensaje: "La URL del webhook es https" });
+  }
+  // Ley 25.326, art. 9: una clave no se guarda en claro. No hace falta: el aviso va firmado (ADR 0003). Ningún mensaje
+  // repite la dirección.
+  if (conCredenciales) {
+    errores.push({
+      campo: "url",
+      mensaje: "Sacá de la URL el usuario y la clave (lo que está antes de la @): el aviso ya va firmado",
+    });
   }
   if (!entrada.tipos.length || !entrada.tipos.every(filtroValido)) {
     errores.push({ campo: "tipos", mensaje: "Indicá al menos un filtro: *, modulo.* o un tipo exacto" });

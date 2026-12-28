@@ -96,3 +96,7 @@ Pausar una suscripción es decir «a este receptor no le mandes más» (Ley 25.3
 - **Lo que no se frena:** un pedido HTTP que ya había salido, y uno cuya entrega se leyó antes de la pausa. Entre esa lectura y el pedido está la lectura de la marca, que tarda hasta 3 s.
 - **Lo que ya pasaba y sigue igual:** si el proceso se corta después del pedido HTTP y antes de guardar el resultado, la entrega se repite con el mismo `x-crm-entrega`, también si en el medio hubo una pausa.
 - **Al desplegar o volver atrás, un solo worker por vez.** Una versión anterior a T1-437 no conoce `reanudada`: si toma ese trabajo, lo da por terminado sin enviar y la entrega queda `reanudada` sin trabajo. Hay que parar el worker viejo antes de arrancar el nuevo, y no volver a la versión anterior con entregas `pausada` o `reanudada`.
+
+## La dirección de una suscripción no lleva usuario ni clave
+
+`crearSuscripcion` rechaza con `suscripcion-invalida` una dirección con usuario, con clave o con las dos (Ley 25.326, art. 9; T1-547; REQ-PLA-004): se guardaría en claro, y el aviso ya va firmado con el secreto de la suscripción (ADR 0003). Decide sobre la dirección ya leída por `new URL`, la misma que se usa al enviar. El error no repite la dirección. Las que ya estaban guardadas no se migran: se pueden pausar, reactivar y siguen despachando.
