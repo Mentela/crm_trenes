@@ -11,7 +11,9 @@
 //     `retenida` (marca.ts). Con la suscripción pausada tampoco manda nada y la entrega espera, `pausada` (T1-437).
 //  4. `reencolarRetenidas()` vuelve a encolar las retenidas cuando la marca dice `produccion`, y
 //     `reencolarPausadas()` las pausadas cuando se reactiva su suscripción.
-//  5. Si un trabajo falla, el error va al log por `alFallar` en cada intento, y a pg-boss, que lo guarda en la
+//  5. A un sistema externo sale solo el evento que su módulo declaró externo (T1-550; contrato 7.6.5.1; técnico 9.2.1
+//     inc. 4). Lo dice `outbox.externo`, y se mira en 1, 3 y 4: una entrega que ya estaba queda `no_realizada`.
+//  6. Si un trabajo falla, el error va al log por `alFallar` en cada intento, y a pg-boss, que lo guarda en la
 //     base, solo la clase y el código (fallas.ts; Ley 25.326, art. 4; T1-541).
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
@@ -148,7 +150,10 @@ class DestinoNoPermitido extends Error {
 
 type EstadoFrenado = "retenida" | "no_realizada" | "pausada";
 
-/** La marca de la base o la pausa de la suscripción no dejan enviar: la entrega queda en `estado` y no se reintenta. */
+/**
+ * El evento no es externo, o la marca de la base o la pausa de la suscripción no dejan enviar: la entrega queda en
+ * `estado` y no se reintenta.
+ */
 class EnvioFrenado extends Error {
   readonly estado: EstadoFrenado;
   constructor(estado: EstadoFrenado, motivo: string) {
@@ -157,6 +162,8 @@ class EnvioFrenado extends Error {
     this.estado = estado;
   }
 }
+
+const NO_DECLARADO = "el evento no está declarado externo";
 
 /** Cada cuánto se lee la marca cuando todo lo que espera es de suscripciones pausadas. */
 const LECTURA_EN_PAUSA_MS = 60_000;
@@ -287,19 +294,55 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     return colas;
   };
 
+  /** Por suscripción activa, los tipos exactos que ya se avisaron: nunca más que los que piden sus filtros. */
+  let avisados = new Map<string, ReadonlySet<string>>();
+
+  /** Avisa una vez por suscripción y tipo, sin nada del evento ni la dirección. Con `*` o `modulo.*` no hace falta. */
+  function avisarNoExternos(
+    suscripciones: readonly { id: string; tipos: string[] }[],
+    noExternos: ReadonlySet<string>,
+  ) {
+    const siguen = new Map<string, ReadonlySet<string>>();
+    const nuevos: string[] = [];
+    for (const { id, tipos } of suscripciones) {
+      const previos = avisados.get(id);
+      const vistos = new Set(tipos.filter((tipo) => previos?.has(tipo) || noExternos.has(tipo)));
+      for (const tipo of vistos) {
+        if (!previos?.has(tipo))
+          nuevos.push(`La suscripción ${id} pide ${tipo}, que no está declarado externo: no sale`);
+      }
+      if (vistos.size) siguen.set(id, vistos);
+    }
+    avisados = siguen;
+    for (const aviso of nuevos) {
+      try {
+        alFallar(new Error(aviso));
+      } catch (delLog) {
+        console.error("Despachador de eventos:", aviso, delLog);
+      }
+    }
+  }
+
   async function despacharOutbox(): Promise<number> {
     await asegurarColas();
+    const { cantidad, suscripciones, noExternos } = await despacharUnLote();
+    // Ya confirmado: si el log falla, el despacho no se deshace.
+    if (cantidad) avisarNoExternos(suscripciones, noExternos);
+    return cantidad;
+  }
+
+  function despacharUnLote() {
     return enTransaccion(db, async (trx) => {
       const pendientes = await trx
         .selectFrom("eventos.outbox")
-        .select(["id", "tipo"])
+        .select(["id", "tipo", "externo"])
         .where("despachado_en", "is", null)
         .orderBy("seq")
         .limit(lote)
         .forUpdate()
         .skipLocked()
         .execute();
-      if (!pendientes.length) return 0;
+      if (!pendientes.length) return { cantidad: 0, suscripciones: [], noExternos: new Set<string>() };
 
       const suscripciones = await trx
         .selectFrom("eventos.suscripciones")
@@ -314,6 +357,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
             internos.push({ data: { suscriptor: s.nombre, eventoId: evento.id }, ...reintentos });
           }
         }
+        if (!evento.externo) continue;
         const destinos = suscripciones.filter((s) => coincide(evento.tipo, s.tipos));
         if (!destinos.length) continue;
         const entregas = await trx
@@ -337,7 +381,8 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
           pendientes.map((e) => e.id),
         )
         .execute();
-      return pendientes.length;
+      const noExternos = new Set(pendientes.filter((e) => !e.externo).map((e) => e.tipo));
+      return { cantidad: pendientes.length, suscripciones, noExternos };
     });
   }
 
@@ -370,6 +415,15 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     actualizada_en: sql<Date>`now()`,
   });
 
+  /** Las que esperan y son de un evento no declarado externo se cierran: no pueden salir nunca (T1-550). */
+  const cerrarNoExternas = () =>
+    db
+      .updateTable("eventos.entregas")
+      .set(frenada("no_realizada", NO_DECLARADO))
+      .where("estado", "in", ["retenida", "pausada"])
+      .where("evento_id", "in", (eb) => eb.selectFrom("eventos.outbox").select("id").where("externo", "=", false))
+      .execute();
+
   /** Un lote de las que están en `espera`, solo de suscripciones activas, vuelve a la cola en estado `vuelve`. */
   async function devolverALaCola(espera: "retenida" | "pausada", vuelve: "reencolada" | "reanudada"): Promise<number> {
     await asegurarColas();
@@ -381,6 +435,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         .innerJoin("eventos.suscripciones as s", "s.id", "e.suscripcion_id")
         .select(["e.id", "e.intentos"])
         .where("e.estado", "=", espera)
+        .where("o.externo", "=", true)
         // Las de una suscripción pausada siguen esperando hasta que se reactive.
         .where("s.activa", "=", true)
         .orderBy("o.seq")
@@ -409,13 +464,17 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   }
 
   // Sin leer la marca: la lee `entregar` antes de cada envío, y ahí una dudosa la retiene.
-  const reencolarPausadas = () => devolverALaCola("pausada", "reanudada");
+  async function reencolarPausadas(): Promise<number> {
+    await cerrarNoExternas();
+    return devolverALaCola("pausada", "reanudada");
+  }
 
   let marcaLeidaEn = Number.NEGATIVE_INFINITY;
   /** La base no contestó la última vez que el barrido leyó la marca: ya se avisó. */
   let marcaMuda = false;
 
   async function reencolarRetenidas(): Promise<number> {
+    await cerrarNoExternas();
     const esperan = await db
       .selectFrom("eventos.entregas as e")
       .innerJoin("eventos.suscripciones as s", "s.id", "e.suscripcion_id")
@@ -470,6 +529,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         "o.ocurrido",
         "o.datos",
         "o.reservados",
+        "o.externo",
       ])
       .where("e.id", "=", entregaId)
       .executeTakeFirst();
@@ -496,6 +556,8 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     let error: string | null = null;
     let bloqueado = false;
     try {
+      // Antes que la marca y la pausa: no va a salir nunca, así que no espera a ninguna.
+      if (!fila.externo) throw new EnvioFrenado("no_realizada", NO_DECLARADO);
       // Acá y no al despachar: pasan por acá también las entregas y los reintentos que ya estaban encolados. Si la
       // base no contesta, cuenta como un intento con falla transitoria.
       const decision = await decidirEnvio(fila.estado === "reencolada").catch((falla: unknown): Decision => {

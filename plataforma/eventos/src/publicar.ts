@@ -2,6 +2,7 @@
 // de uso, así el evento existe si y solo si el cambio que lo origina hace commit. El despacho es asíncrono.
 import type { Kysely, Transaction } from "@crm/db";
 import { ErrorDeDominio, nuevoId, relojDelSistema } from "@crm/nucleo";
+import { motivoDeExterno } from "./definicion.ts";
 import { tipoValido } from "./filtros.ts";
 import { rutaPresente, rutaReservadaValida } from "./reservados.ts";
 import type { TablasDeEventos } from "./tablas.ts";
@@ -49,6 +50,8 @@ const esObjeto = (valor: unknown): valor is Datos =>
 /**
  * Publica un evento en el outbox, dentro de `trx`. Fuera de una transacción se rechaza: el evento quedaría
  * aunque el cambio se revierta. Devuelve el evento tal como lo van a recibir los handlers.
+ *
+ * Si puede salir a un sistema externo lo dice su definición (`eventoExterno`), no quien publica (T1-550).
  */
 export async function publicar<Esquema, Tipo extends string, D extends Datos>(
   trx: Transaction<Esquema> | Kysely<Esquema>,
@@ -81,6 +84,8 @@ export async function publicar<Esquema, Tipo extends string, D extends Datos>(
       ocurrido: publicado.ocurrido,
       datos: JSON.stringify(publicado.datos),
       reservados: [...publicado.reservados],
+      // Contrato 7.6.5.1 y técnico 9.2.1 inc. 4: sale solo lo declarado. No se mira nada más de `evento`.
+      externo: motivoDeExterno(publicado.tipo, publicado.version) !== undefined,
     })
     .execute();
   return publicado;
