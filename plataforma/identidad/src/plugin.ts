@@ -10,7 +10,7 @@
 // Con `asignacionesDeRed`, el alcance por ramal de los subcontratistas de ramal se achica a lo que les asigna la red
 // ferroviaria, consultada una vez por request al armar `usuario.alcance` (ADR 0009 §4, REQ-RED-006).
 
-import { aProblema, ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, prohibido, type Reloj, relojDelSistema, soloElCamino } from "@crm/nucleo";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import {
   ALCANCE_VACIO,
@@ -19,7 +19,6 @@ import {
   type Conexion,
   sonRamalesAsignados,
 } from "./asignaciones.ts";
-import { soloElCamino } from "./direccion.ts";
 import {
   ACCIONES,
   type Accion,
