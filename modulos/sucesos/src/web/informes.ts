@@ -83,6 +83,8 @@ export type ParteDelDia = {
   corte: string;
   /** El día ya terminó: el parte no cambia más. */
   completo: boolean;
+  /** Falso antes de la toma de posesión: ese día no se remite a la CNRT. */
+  seRemite: boolean;
   filtro: { linea: string | null };
   novedadesDelDia: NovedadDelParte[];
   novedadesAnteriores: NovedadDelParte[];

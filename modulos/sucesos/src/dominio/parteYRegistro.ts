@@ -137,6 +137,12 @@ export function relojDeRemision(
 // Día sin parte enviado (REQ-SUC-018)
 
 /**
+ * Si el parte de un día se remite a la CNRT: desde el día de la toma de posesión inclusive (SO-PE-001 V.1.12; contrato
+ * 7.6.5.1). Es la regla de la emisión, de la alerta y de lo que dice la pantalla.
+ */
+export const seRemiteElParte = (tomaDePosesion: Date, dia: FechaCivil): boolean => dia >= fechaCivilAR(tomaDePosesion);
+
+/**
  * Los días cuyo parte venció sin envío, dentro de la ventana que mira la tarea. SO-PE-001 V.1.5 y V.1.12: el parte se
  * remite a diario a la CNRT; el formulario /01 se emite al día siguiente del que informa, así que el parte del día D
  * vence al terminar D+1 («Interpretación: validar con el asesor»). Antes de la TdP no hay parte. La ventana acota lo
@@ -150,11 +156,10 @@ export function diasSinParte(entrada: {
   enviados: ReadonlySet<string>;
   ventanaDias: number;
 }): { dia: FechaCivil; vence: Date }[] {
-  const primero = fechaCivilAR(entrada.tomaDePosesion);
   const dias: { dia: FechaCivil; vence: Date }[] = [];
   for (let atras = entrada.ventanaDias + 1; atras >= 2; atras--) {
     const dia = sumarDias(entrada.hoy, -atras);
-    if (dia < primero || entrada.enviados.has(dia)) continue;
+    if (!seRemiteElParte(entrada.tomaDePosesion, dia) || entrada.enviados.has(dia)) continue;
     dias.push({ dia, vence: finDelDiaAR(sumarDias(dia, 1)) });
   }
   return dias;

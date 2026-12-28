@@ -87,6 +87,7 @@ describe("parte diario: el día y su reloj", () => {
       dia: "2027-09-10",
       corte: "2027-09-10T15:00:00.000Z",
       completo: false,
+      seRemite: true,
       filtro: { linea: null },
       novedadesDelDia: [],
       novedadesAnteriores: [],

@@ -1,13 +1,15 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { sinAnimaciones } from "./animaciones.ts";
+import { ApiDeDocumentosFalsa } from "./api-documentos-a-la-cnrt-falsa.ts";
 import { ApiDeRedFalsa } from "./api-red-falsa.ts";
 import { type AltaDeSuceso, ApiDeSucesosFalsa, type DatosReservadosFalsos } from "./api-sucesos-falsa.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 
 // Páginas de sucesos montadas en la web (ADR 0010): todas las que declara el módulo (`paginasDelModulo`, T1-66). El
 // tablero (T1-38) es la portada de /modulos/sucesos; el aviso nuevo (T1-26) es la única de escritura; el detalle
-// (T1-37), el expediente (T1-39) y el parte diario (T1-40) son de lectura. Los journeys: cargar un aviso con los datos
+// (T1-37), el expediente (T1-39) y el parte diario (T1-40) son de lectura; emitir el parte y registrar su envío (T1-451) está en
+// `remision-a-la-cnrt.spec.ts`. Los journeys: cargar un aviso con los datos
 // mínimos y registrarlo sin informar (REQ-SUC-001: los relojes corren desde el alta, aunque falten datos); seguir un
 // suceso del aviso a la normalización, el expediente, el tablero y el parte del día; y la CNRT, de solo lectura, que
 // ve el tablero pero no la acción del aviso (técnico 10.2; REQ-PLA-006); y «Ver datos reservados» del detalle (T1-87 y
@@ -49,6 +51,8 @@ async function ingresarComo(page: Page, usuario: NombreDeUsuario) {
   // El aviso ubica el suceso por ramal y km con los ramales que la red deja ver al usuario.
   const red = await new ApiDeRedFalsa(page, tokens.access_token).instalar();
   const api = await new ApiDeSucesosFalsa(page, tokens.access_token).instalar();
+  // La remisión del parte a la CNRT (T1-451): sin documentos emitidos.
+  await new ApiDeDocumentosFalsa(page, tokens.access_token).instalar();
   return { api, red, token: tokens.access_token };
 }
 

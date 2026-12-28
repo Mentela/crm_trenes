@@ -25,6 +25,7 @@ import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion } from "./cargaInicial.ts";
 import { corregir, hoyEnArgentina, type TrxDeCorreccion } from "./correcciones.ts";
 import { limitesDelRamal } from "./cruces.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
 import { candadoDeObra, datosDeLaObraEnElTiempo, insertarCalificacion, obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { primerRepetido } from "./repetidos.ts";
@@ -33,7 +34,8 @@ export type EntradaDeDatosDeObra = PedidoDeDatosDeObra & { obraDeArteId: string;
 
 async function ubicarObra(trx: TrxDeCorreccion, id: string): Promise<{ linea: string; ramal: string }> {
   const { rows } = await sql<{ linea: string; ramal: string }>`
-    select linea, ramal from red_ferroviaria.obras_de_arte where id = ${id}::bigint`.execute(trx);
+    select linea, ramal from red_ferroviaria.obras_de_arte
+     where id = ${id}::bigint and ${noDadoDeBaja("obra-de-arte", sql`${id}::bigint`)}`.execute(trx);
   if (!rows[0]) throw noEncontrado("Obra de arte", id);
   return rows[0];
 }
@@ -41,11 +43,12 @@ async function ubicarObra(trx: TrxDeCorreccion, id: string): Promise<{ linea: st
 /** El inicio de cada OdA del ramal y el de cada corrección de su km o de su tipo: los días de `primerRepetido`. */
 async function diasQueIdentifican(trx: TrxDeCorreccion, ramal: string): Promise<FechaCivil[]> {
   const { rows } = await sql<{ dia: FechaCivil }>`
-    select o.vigente_desde::text as dia from red_ferroviaria.obras_de_arte o where o.ramal = ${ramal}
+    select o.vigente_desde::text as dia from red_ferroviaria.obras_de_arte o
+     where o.ramal = ${ramal} and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
     union
     select c.vigente_desde::text from red_ferroviaria.correcciones_de_obras_de_arte c
       join red_ferroviaria.obras_de_arte o on o.id = c.obra_de_arte_id
-     where o.ramal = ${ramal} and c.campo in ('km', 'tipo')
+     where o.ramal = ${ramal} and c.campo in ('km', 'tipo') and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
      order by dia`.execute(trx);
   return rows.map((f) => f.dia);
 }

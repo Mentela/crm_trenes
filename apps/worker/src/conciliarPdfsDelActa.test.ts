@@ -19,7 +19,7 @@ const EMPRESA = "concesionaria";
 let base: BaseDePrueba;
 let worker: Worker;
 let inventario: string;
-/** Los renglones de nivel `error` del log del worker. */
+/** Los renglones del log del worker, de nivel `error` salvo que el test pida más. */
 let alertas: Record<string, unknown>[];
 
 const pdf = (texto: string) => Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`);
@@ -98,15 +98,35 @@ async function sembrarInventario() {
 }
 
 /** Una intención `pendiente` del PDF `contenido` desde hace dos horas (la conciliación toma las de más de una hora). */
-async function sembrarIntencion(contenido: Buffer) {
+async function sembrarIntencion(contenido: Buffer, horas = 2) {
   const [id, acta] = [nuevoId("ipa"), nuevoId("aii")];
-  const hace2h = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const registradaEn = new Date(Date.now() - horas * 60 * 60 * 1000).toISOString();
   const clave = `bienes/actas/${acta}.pdf`;
   await sql`
     insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
       archivo_clave, huella, tamano, registrada_por, registrada_en)
     values (${id}, ${inventario}, ${EMPRESA}, 'belgrano', 'acta', ${acta}, ${clave}, ${huellaDe(contenido)},
-      ${contenido.length}, 'usuario:prueba', ${hace2h})`.execute(base.db);
+      ${contenido.length}, 'usuario:prueba', ${registradaEn})`.execute(base.db);
+  return { id, clave, acta, registradaEn };
+}
+
+/**
+ * El acta cargada, con su PDF `asentada` y en el almacén, registrada antes que las pendientes: con ella la corrida
+ * comprueba que el almacén es el correcto antes de marcar ninguna (T1-400). La base solo admite el alta como `pendiente`.
+ */
+async function sembrarAsentada() {
+  const contenido = pdf("acta asentada");
+  const { id, clave, acta, registradaEn } = await sembrarIntencion(contenido, 3);
+  const constancias = JSON.stringify(["concesionario", "concedente", "bcyl"].map((parte) => ({ parte })));
+  await sql`
+    insert into bienes.actas_de_inventario_inicial (id, inventario_id, empresa_id, linea, huella_del_contenido,
+      archivo_clave, archivo_version, archivo_huella, archivo_tamano, constancias, cargada_por, cargada_en,
+      auditoria_secuencia, auditoria_huella)
+    values (${acta}, ${inventario}, ${EMPRESA}, 'belgrano', ${"a".repeat(64)}, ${clave}, 'v1', ${huellaDe(contenido)},
+      ${contenido.length}, ${constancias}, 'usuario:prueba', ${registradaEn}, 1, ${"b".repeat(64)})`.execute(base.db);
+  await sql`update bienes.intenciones_de_pdf_del_acta set estado = 'asentada' where id = ${id}`.execute(base.db);
+  // El almacén de prueba da a todo la versión `v1` y COMPLIANCE.
+  archivos.set(clave, contenido);
   return { id, clave };
 }
 
@@ -131,7 +151,8 @@ async function trabajos() {
   return rows.map((t) => [t.state, t.retry_count, t.retry_limit]);
 }
 
-async function iniciarWorker() {
+/** El worker con todos los módulos; `nivel`, si va, es el del log que se junta en `alertas`. */
+async function iniciarWorker(nivel: "error" | "warn" = "error") {
   const compuestos = componerModulos({ configuracion: leerConfiguracionDeLosModulos({}), almacen });
   // El cron real es de una vez por hora: si el test cayera en ese minuto, sumaría una corrida. Se lo aleja media hora.
   const cron = `${(new Date().getMinutes() + 30) % 60} * * * *`;
@@ -148,7 +169,7 @@ async function iniciarWorker() {
     },
     ...compuestos,
     tareas,
-    log: pino({ level: "error" }, { write: (linea: string) => void alertas.push(JSON.parse(linea)) }),
+    log: pino({ level: nivel }, { write: (linea: string) => void alertas.push(JSON.parse(linea)) }),
   });
   await worker.iniciar();
 }
@@ -170,6 +191,7 @@ afterEach(async () => {
 
 describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", () => {
   it("REQ-BIE-006: la tarea busca cada PDF en el almacén del punto de composición, marca su intención, la audita y alerta por el que no coincide", async () => {
+    const asentada = await sembrarAsentada();
     const huerfano = await sembrarIntencion(pdf("acta sin fila que la nombre"));
     archivos.set(huerfano.clave, pdf("acta sin fila que la nombre"));
     const ausente = await sembrarIntencion(pdf("acta que no llegó"));
@@ -180,7 +202,11 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
     await worker.ejecutarAhora(CONCILIAR_PDFS_DEL_ACTA);
 
     await expect.poll(trabajos, { timeout: 20_000 }).toEqual([["completed", 0, 0]]);
-    expect([...consultadas].sort()).toEqual([huerfano.clave, ausente.clave, cambiado.clave].sort());
+    // Una vez el PDF asentado, que comprueba el almacén; cada pendiente, al mirar el lote y al conciliarla (T1-400).
+    expect(consultadas[0]).toBe(asentada.clave);
+    expect([...consultadas].sort()).toEqual(
+      [asentada, huerfano, huerfano, ausente, ausente, cambiado, cambiado].map((i) => i.clave).sort(),
+    );
     for (const [{ id }, estado, accion] of [
       [huerfano, "huerfana", "marcar-pdf-huerfano"],
       [ausente, "fallida", "marcar-pdf-fallido"],
@@ -194,6 +220,7 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
   }, 60_000);
 
   it("REQ-BIE-006: una corrida que falla queda failed sin reintento en el acto, deja la intención pendiente y la siguiente la concilia", async () => {
+    const asentada = await sembrarAsentada();
     const intencion = await sembrarIntencion(pdf("acta que no llegó"));
     await sql`
       create function public.escritura_rota() returns trigger language plpgsql as
@@ -211,15 +238,34 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
     // Varios sondeos de la cola (cada 0,5 s) después, sigue siendo el único intento.
     await new Promise((listo) => setTimeout(listo, 2000));
     expect(await trabajos()).toEqual([["failed", 0, 0]]);
-    expect(consultadas).toEqual([intencion.clave]);
+    // El PDF asentado, que comprueba el almacén, y la pendiente al mirar el lote y al conciliarla (T1-400).
+    expect(consultadas).toEqual([asentada.clave, intencion.clave, intencion.clave]);
     expect(await estadoDe(intencion.id)).toBe("pendiente");
 
+    consultadas = [];
     await sql`drop trigger escritura_rota on bienes.intenciones_de_pdf_del_acta`.execute(base.db);
     await worker.ejecutarAhora(CONCILIAR_PDFS_DEL_ACTA);
     await expect.poll(trabajos, { timeout: 20_000 }).toEqual([
       ["failed", 0, 0],
       ["completed", 0, 0],
     ]);
+    expect(consultadas).toEqual([asentada.clave, intencion.clave, intencion.clave]);
     expect(await estadoDe(intencion.id)).toBe("fallida");
+  }, 60_000);
+
+  it("REQ-BIE-006: sin ningún PDF asentado para comprobar el almacén, la pendiente que no está sigue pendiente, sin auditoría y con un aviso en el log, y el trabajo queda completed (T1-400)", async () => {
+    const intencion = await sembrarIntencion(pdf("acta que no llegó"));
+    await iniciarWorker("warn");
+
+    await worker.ejecutarAhora(CONCILIAR_PDFS_DEL_ACTA);
+
+    // Como en las fotos: no hay con qué comprobar el almacén, pero no es una falla.
+    await expect.poll(trabajos, { timeout: 20_000 }).toEqual([["completed", 0, 0]]);
+    expect(consultadas).toEqual([intencion.clave, intencion.clave]);
+    expect(await estadoDe(intencion.id)).toBe("pendiente");
+    expect(await auditadoDe(intencion.id)).toEqual([]);
+    expect(alertas.filter((l) => String(l.msg).startsWith("No hay ningún PDF asentado"))).toMatchObject([
+      { level: pino.levels.values.warn, pendientes: 1 },
+    ]);
   }, 60_000);
 });

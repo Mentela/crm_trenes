@@ -31,6 +31,7 @@ import {
   semestreDe,
   semestreDeLaConcesion,
   semestresHasta,
+  seRemiteElParte,
 } from "../dominio/parteYRegistro.ts";
 import type { FilaParaEmitir } from "../dominio/remisionALaCnrt.ts";
 import { ahoraDe, type Concesion, condicionDe, type Db, hoyDe, iso } from "./comun.ts";
@@ -150,6 +151,8 @@ const delParte = (f: FilaDeSuceso): SucesoDelParte => ({
 
 export type PedidoDeParte = { dia: string; linea?: string; despuesDe?: string };
 export type ContenidoDelParte = ParteDiario & {
+  /** Falso antes de la toma de posesión: ese día no tiene parte que remitir y la emisión lo rechaza. */
+  seRemite: boolean;
   filtro: { linea: string | null };
   /** Cursor de la página siguiente del mismo parte (el mismo día y el mismo corte), o null si es la última. */
   siguiente: string | null;
@@ -327,6 +330,7 @@ export async function contenidoDelParte(
   const ultimo = pagina.at(-1);
   return {
     ...parteDiario({ dia, ahora: corte, sucesos, hitos }),
+    seRemite: seRemiteElParte(deps.concesion.tomaDePosesion, dia),
     filtro: { linea: pedido.linea ?? null },
     siguiente:
       filas.length > porPagina && ultimo

@@ -473,6 +473,8 @@ function textoQueLaBaseNoAdmite(t: string): string | null {
   return null;
 }
 
+export const loAdmiteLaBase = (t: string): boolean => textoQueLaBaseNoAdmite(t) === null;
+
 /**
  * Los textos de la entrada que la base no admite, en un valor o en una clave, a cualquier profundidad: el carácter
  * nulo (U+0000) y un surrogate UTF-16 sin pareja (22P05 y 22P02 en `jsonb`; mismo criterio que la auditoría, que no

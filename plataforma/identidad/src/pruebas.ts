@@ -21,7 +21,7 @@ export const USUARIOS_DE_EJEMPLO = {
     nombre: "Vía Norte Ramal C3",
     empresa: "via-norte",
     roles: ["subcontratista"],
-    alcance: { empresas: ["via-norte", "concesionaria"], lineas: ["belgrano"], ramales: ["C3"] },
+    alcance: { empresas: ["via-norte", "concesionaria"], lineas: ["belgrano"], ramales: ["c3"] },
     cargos: [],
   },
   operador: {

@@ -225,6 +225,70 @@ export const filtroDeImportaciones = {
   properties: { linea: codigo, listado: { type: "string", enum: LISTADOS }, limite, cursor },
 } as const;
 
+export const filtroDeBajasYCorrecciones = {
+  type: "object",
+  required: ["linea"],
+  additionalProperties: false,
+  properties: { linea: codigo, limite, cursor },
+} as const;
+
+const datosDeUnaFila = {
+  type: ["object", "null"],
+  properties: {
+    ramal: { type: "string" },
+    entre: { type: ["string", "null"] },
+    kmDesde: { type: "number" },
+    kmHasta: { type: "number" },
+    longitudImpresa: { type: "number" },
+    vias: { type: ["integer", "null"] },
+    kmViaImpreso: { type: ["number", "null"] },
+    situacion: { type: "string" },
+  },
+} as const;
+export const paginaDeBajasYCorrecciones = {
+  description: "Lo dado de baja y lo corregido, de lo último a lo primero",
+  type: "object",
+  properties: {
+    linea: { type: "string" },
+    elementos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          cambioId: { type: "string" },
+          que: { type: "string", enum: ["baja", "correccion"] },
+          tipo: {
+            type: "string",
+            enum: [
+              "tramo",
+              "limite",
+              "estacion",
+              "paso-a-nivel",
+              "obra-de-arte",
+              "segmento-de-capa",
+              "fila-del-listado",
+            ],
+          },
+          id: { type: "string", description: "El id de lo que se dio de baja o de la fila corregida" },
+          linea: { type: "string" },
+          ramal: { type: "string" },
+          kmDesde: { type: "number" },
+          kmHasta: { type: "number" },
+          capa: { type: ["string", "null"] },
+          pagina: { type: ["integer", "null"] },
+          fila: { type: ["integer", "null"] },
+          registradoEn: { type: "string", format: "date-time" },
+          antes: { ...datosDeUnaFila, description: "Lo que decía la fila corregida; `null` en una baja" },
+          ahora: { ...datosDeUnaFila, description: "Lo que dice desde esa corrección; `null` en una baja" },
+          motivo: { type: "string", description: "Solo si quien lee es del concesionario" },
+          autor: { type: "string", description: "Quién lo pidió. Solo si quien lee es del concesionario" },
+        },
+      },
+    },
+    siguiente,
+  },
+} as const;
+
 export const camposDeImportacion = {
   importacionId: { type: "string" },
   linea: { type: "string" },

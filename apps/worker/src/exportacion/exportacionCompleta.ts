@@ -19,9 +19,11 @@
 //     contacto (ambiente, hasta T1-498), otros nombres que ninguna migración marcó, y el documento de quien firma un acta
 //     como representante (bienes, hasta T1-499, y la red, hasta T1-500; algunos salen también en `outbox.datos`), los
 //     fundamentos y motivos escritos a mano de acceso, tráfico y exportación (T1-502 a T1-504), el fundamento del descarte de un hecho relevante (REQ-SUC-006), quién validó, anuló, registró o emitió un
-//     envío a la CNRT (es el `actor`), y la huella de los datos de cada informe emitido y de cada archivo de las
-//     exportaciones de sucesos hechas antes, también de las hechas con los reservados (hasta T1-501). La huella del PDF de
-//     cada informe sale también de las tablas: prueba qué se mandó.
+//     envío a la CNRT (es el `actor`), y la huella de los datos del parte diario y del estado de situación, que no llevan
+//     textos escritos a mano, y de cada archivo de las exportaciones de sucesos hechas sin los reservados. De las hechas
+//     con ellos y de los datos del registro semestral lleva un compromiso con sal; la sal y las huellas están en
+//     `sucesos.huellas_de_la_auditoria`, que solo sale con los reservados (T1-501). Los registros de antes de T1-501
+//     siguen con esas huellas en claro. La huella del PDF de cada informe sale también de las tablas: prueba qué se mandó.
 //  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
 //     en streaming un tar en la carpeta temporal del intento.
 //  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento
@@ -123,7 +125,8 @@ const RESERVADOS_POR_ESQUEMA: Readonly<Record<string, ReservadosDelEsquema>> = {
   sucesos: reservarCampos(TEXTOS_LIBRES, HUELLAS_DE_TEXTOS_RESERVADOS),
   // Los datos con que se emitió cada informe: el registro semestral copia ahí las causas y las medidas de los sucesos.
   // Es de todos los módulos y cada plantilla le da su forma, así que no sale ninguno, ni la columna con su huella (T1-469).
-  // Esa huella sigue en la auditoría, y la del estado de situación, que no lleva textos escritos a mano, en `outbox.datos`.
+  // En la auditoría sigue la del parte diario y la del estado de situación, que no llevan textos escritos a mano; la del
+  // estado de situación, también en `outbox.datos`. Del registro semestral la auditoría lleva un compromiso con sal (T1-501).
   informes: { columnas: ["emitidos.datos", "emitidos.huella_datos"], reglas: {} },
   exportacion: { columnas: [], reglas: { "pedidos.manifiesto": reservarManifiestoConReservados } },
 };

@@ -184,7 +184,8 @@ export async function coordenadaAKm(
 
 /**
  * Geometría, longitud y estaciones del ramal entre dos km a la fecha, en el sentido de `kmDesde` a `kmHasta`. Sin eje
- * a esa fecha, el tramo sale igual por progresivas, sin geometría.
+ * a esa fecha, el tramo sale igual por progresivas, sin geometría. No trae una estación mal cargada cuyo nombre se liberó
+ * (T1-528): si no, saldría dos veces, con la que la reemplaza.
  */
 export async function tramoEntre(db: Conexion, consulta: Tramo & { fecha: FechaDeVigencia }): Promise<TramoDeRamal> {
   const { ramal, kmDesde, kmHasta, fecha } = consulta;
@@ -221,6 +222,7 @@ export async function tramoEntre(db: Conexion, consulta: Tramo & { fecha: FechaD
       from red.km_de_estaciones k
       join red.estaciones e on e.id = k.estacion
      where ${enTramo({ ramal, kmDesde, kmHasta }, { ramal: "k.ramal", km: "k.km" })} and ${vigenteEn("k", fecha)}
+       and not e.nombre_liberado
      order by k.km ${sentido}, e.id`.execute(db);
 
   return { ramal, kmDesde, kmHasta, fecha, longitudM, geometria, estaciones: estaciones.rows };
