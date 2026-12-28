@@ -117,10 +117,11 @@ export const ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS = HORA_MS;
 export const TOPE_PARA_REEXAMINAR_UNA_FALLIDA_MS = 30 * 24 * HORA_MS;
 
 /**
- * Plazo para leer el contenido de una versión y recalcular su huella: 2 min. Un PDF del acta pesa a lo sumo el tamaño
- * máximo de archivo (50 MiB por omisión), que en la red del worker se lee en segundos; también es lo que dura la URL
- * firmada con que se lee. Pasado el plazo, es un error del almacén: la intención queda como estaba y suma una lectura
- * vencida (T1-354; desde `LECTURAS_VENCIDAS_PARA_ALERTAR`, alerta).
+ * Plazo para leer el contenido de una versión y recalcular su huella: 2 min. Se lee a lo sumo el mayor entre el
+ * tope configurado (50 MiB por omisión) y el tamaño registrado en la intención, que puede pasarlo si el tope se bajó
+ * (T1-533). 50 MiB se leen en segundos en la red del worker. También es lo que dura la URL firmada con que se lee.
+ * Pasado el plazo, es un error del almacén: la intención queda como estaba y suma una lectura vencida (T1-354; desde
+ * `LECTURAS_VENCIDAS_PARA_ALERTAR`, alerta).
  */
 export const PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS = 2 * 60 * 1000;
 
