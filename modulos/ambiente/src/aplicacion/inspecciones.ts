@@ -183,6 +183,9 @@ async function armar(db: Db | Trx, fila: Fila): Promise<Inspeccion> {
   return { ...resumenDe(fila), evidencias: evidencias.map(evidenciaDe) };
 }
 
+/** El libro de obra (OBR) necesita el nombre de la obra: va en el evento, declarado reservado (Ley 25.326; T1-498). */
+const RESERVADOS_DEL_EVENTO = ["sitioNombre"] as const;
+
 const publicado = (i: Inspeccion): DatosInspeccion => ({
   inspeccionId: i.id,
   empresaId: i.empresaId,
@@ -392,7 +395,11 @@ export async function registrarInspeccion(
       recurso: recurso(id),
       despues: { ...auditable(inspeccion), evidencias: inspeccion.evidencias },
     });
-    await publicar(trx, { ...EVENTOS_DE_AMBIENTE.inspeccionRegistrada, datos: publicado(inspeccion) });
+    await publicar(trx, {
+      ...EVENTOS_DE_AMBIENTE.inspeccionRegistrada,
+      datos: publicado(inspeccion),
+      reservados: RESERVADOS_DEL_EVENTO,
+    });
     return inspeccion;
   });
 }
@@ -542,6 +549,7 @@ export async function editarInspeccion(
     await publicar(trx, {
       ...EVENTOS_DE_AMBIENTE.inspeccionActualizada,
       datos: { ...publicado(inspeccion), cambios: cambiados, version: inspeccion.version },
+      reservados: RESERVADOS_DEL_EVENTO,
     });
     return inspeccion;
   });

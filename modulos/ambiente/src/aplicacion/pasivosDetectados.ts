@@ -64,6 +64,7 @@ import {
   subirFotosDeComunicacion,
   validarEnvio,
 } from "./comunicaciones.ts";
+import { guardarHuellasDelEnvio } from "./huellasDeLaAuditoria.ts";
 import { seguirAlPasivo, tienePlanDeRemediacion } from "./remediaciones.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
@@ -698,6 +699,12 @@ export async function comunicarPasivoALaAc(
       recurso: recurso(id),
       despues: { ...comunicacion, eximicionEnRiesgo: pasivo.eximicionEnRiesgo },
     });
+    // El evento lleva el mismo compromiso que la auditoría, nunca las huellas: con ellas se podría probar el texto.
+    const guardadas = await guardarHuellasDelEnvio(
+      trx,
+      { actor: actorDe(usuario), recurso: recurso(id), registro: pasivo },
+      comunicacion,
+    );
     const datos: DatosPasivoComunicado = {
       pasivoDetectadoId: id,
       comunicacionId,
@@ -707,8 +714,7 @@ export async function comunicarPasivoALaAc(
       enviadaEn: comunicacion.enviadaEn,
       medio: comunicacion.medio,
       referencia: comunicacion.referencia,
-      huella: comunicacion.huella,
-      textoHuella: comunicacion.textoHuella,
+      ...guardadas,
       fotos: comunicacion.fotos.map((f) => f.huella),
       avisoVenceEn: comunicacion.avisoVenceEn,
       cumplimiento: comunicacion.cumplimiento,

@@ -60,6 +60,7 @@ import {
   versionCambiada,
 } from "./comun.ts";
 import { type PedidoDeEnvio, type RespuestaALaAc, respuestasDe, salioATiempo, validarEnvio } from "./comunicaciones.ts";
+import { guardarHuellasDelEnvio } from "./huellasDeLaAuditoria.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Pedido de información de la AC";
@@ -825,6 +826,12 @@ export async function responderPedido(
       recurso: recurso(id),
       despues: respuesta,
     });
+    // El evento lleva el mismo compromiso que la auditoría, nunca las huellas: con ellas se podría probar el texto.
+    const guardadas = await guardarHuellasDelEnvio(
+      trx,
+      { actor: actorDe(usuario), recurso: recurso(id), registro: respondido },
+      respuesta,
+    );
     const datos: DatosRespuestaAPedido = {
       pedidoId: id,
       respuestaId,
@@ -834,8 +841,7 @@ export async function responderPedido(
       enviadaEn: respuesta.enviadaEn,
       medio: respuesta.medio,
       referencia: respuesta.referencia,
-      huella: respuesta.huella,
-      textoHuella: respuesta.textoHuella,
+      ...guardadas,
       cumplimiento: respuesta.cumplimiento,
       documentos: respuesta.documentos.map((d) => ({ documentoId: d.documentoId, huella: d.huella })),
       venceEn: respuesta.venceEn,

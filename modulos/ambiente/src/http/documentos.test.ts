@@ -465,7 +465,10 @@ describe("legajos ambientales de contratistas", () => {
       faltantes: ["permiso", "seguro", "plan_de_gestion_ambiental"],
     });
     const [alerta] = await eventos("ambiente.tercero-no-habilitado-asignado", "legajoId", creado.id);
-    expect(alerta).toMatchObject({ asignacionId: conAlerta.json().id, objeto: "Galpón estación Tucumán" });
+    expect(alerta).toMatchObject({ asignacionId: conAlerta.json().id, destino: "inmueble", linea: "belgrano" });
+    // Ley 25.326 (T1-498): el objeto puede nombrar a una persona; lo da la API y no el evento.
+    expect(alerta).not.toHaveProperty("objeto");
+    expect(conAlerta.json().objeto).toBe("Galpón estación Tucumán");
 
     for (const tipo of ["permiso", "seguro", "plan_de_gestion_ambiental"]) {
       await crear(usuario, `${LEGAJOS}/${creado.id}/documentos`, documentoDeLegajo(tipo));

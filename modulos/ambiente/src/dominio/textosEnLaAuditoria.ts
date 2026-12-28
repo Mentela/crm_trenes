@@ -3,9 +3,13 @@
 // copiado ahí queda para siempre. De cada registro auditado, los textos de `RESERVADOS_EN_LA_AUDITORIA` van como
 // «[reservado]», y el valor está en `ambiente.textos_de_la_auditoria` con el id que lleva el registro.
 //
-// Va a la tabla lo que nombra a una persona o puede nombrarla (ante la duda, a la tabla). Quedan en claro los fundamentos,
-// las observaciones técnicas, el nombre de una obra y los números de nota o de expediente, con una ayuda en el campo que
-// pide no escribir datos de personas (`AYUDA_SIN_PERSONAS`).
+// Va a la tabla lo que nombra a una persona o puede nombrarla (ante la duda, a la tabla), también el nombre de una obra o
+// de un inmueble. Quedan en claro los fundamentos, las observaciones técnicas, la autoridad que emite una licencia y los
+// números de nota, de expediente o de manifiesto, con una ayuda en el campo que pide no escribir datos de personas
+// (`AYUDA_SIN_PERSONAS`).
+//
+// Las huellas de lo que se envió a la AC (`ENVIO_EN_LA_AUDITORIA`) tampoco van: con la de un texto corto se prueban
+// nombres hasta que una da igual. Va un compromiso con sal (`compromisoDeHuellas.ts`).
 
 /** Lo que va en la auditoría en lugar de un texto reservado. */
 export const MARCA_DE_RESERVADO = "[reservado]";
@@ -17,7 +21,9 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   versionDelSgas: ["responsable"],
   legajo: ["razonSocial", "cuit"],
   documentoDeLegajo: ["descripcion"],
-  inspeccion: ["responsable", "evidencias[].descripcion"],
+  asignacion: ["objeto"],
+  licencia: ["alcance.objeto"],
+  inspeccion: ["responsable", "sitioNombre", "evidencias[].descripcion"],
   accionCorrectiva: [
     "analisisDeCausa",
     "descripcion",
@@ -38,7 +44,7 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   ],
   medidaDeContencion: ["descripcion", "responsable", "evidencias[].descripcion"],
   avisoASeguridad: ["destinatario", "constancia"],
-  retiro: ["transportista", "destino"],
+  retiro: ["obra", "transportista", "destino"],
   // El pedido y el pasivo repiten el texto de lo que se le envió a la AC.
   pedido: ["requirente", "asunto", "documentos[].descripcion", "respuesta.texto"],
   documentoDePedido: ["descripcion"],
@@ -48,6 +54,14 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type RegistroAuditado = keyof typeof RESERVADOS_EN_LA_AUDITORIA;
+
+/** Dónde está, en cada registro que lo lleva, el envío a la AC con sus huellas; `null` es el registro mismo. */
+export const ENVIO_EN_LA_AUDITORIA: Readonly<Partial<Record<RegistroAuditado, string | null>>> = {
+  pedido: "respuesta",
+  respuestaAPedido: null,
+  pasivoDetectado: "comunicacion",
+  comunicacionDelPasivo: null,
+};
 
 /** Un texto reservado: qué dato es (`partes[]`), dónde estaba en el registro (`partes[0]`) y qué decía. */
 export type TextoReservado = { campo: string; ruta: string; texto: string };
@@ -87,3 +101,6 @@ export const AYUDA_SIN_PERSONAS = "No escribas nombres ni datos de personas: que
 
 /** La ayuda de los campos que van a la tabla reservada. */
 export const AYUDA_RESERVADO = "Se guarda reservado (Ley 25.326): la auditoría lleva solo su id";
+
+/** La de lo que se envía a la AC, que además queda con su huella. */
+export const AYUDA_RESERVADO_CON_HUELLA = `${AYUDA_RESERVADO} y, de la huella, un compromiso con sal que no permite probar el texto`;

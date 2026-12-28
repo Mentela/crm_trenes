@@ -63,7 +63,7 @@ const camposDelRetiro = {
   linea: codigo,
   ramal: codigo,
   km,
-  obra: { ...nombre, description: `La obra o actividad que generó el residuo. ${AYUDA_SIN_PERSONAS}` },
+  obra: { ...nombre, description: `La obra o actividad que generó el residuo. ${AYUDA_RESERVADO}` },
   tipo: { type: "string", maxLength: 60, description: "Código del catálogo de tipos de residuo" },
   cantidad: { type: "number", exclusiveMinimum: 0, description: "Con hasta tres decimales" },
   unidad: { type: "string", enum: UNIDADES_DE_RESIDUO },

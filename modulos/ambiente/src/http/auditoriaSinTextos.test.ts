@@ -2,13 +2,16 @@
 // REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6). Carga por la API un valor conocido en cada campo reservado,
 // lo edita donde se puede y lo busca en toda la auditoría y en todo el outbox. Contra PostgreSQL y el almacén reales, con
 // la API atendida como `crm_app` (ADR 0006 y 0011).
+import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { crearDb, exportarEsquemaCompleto, sql } from "@crm/db";
+import { type Evento, quitarReservados } from "@crm/eventos";
 import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { nuevoId, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { compruebaElCompromiso } from "../dominio/compromisoDeHuellas.ts";
 import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { CONCESION, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
 import { enBase64, jpegConExif } from "../pruebas.test-utils.ts";
@@ -115,6 +118,10 @@ async function abrirIncidente(empresa: string) {
   }
 }
 
+/** Los dos envíos a la AC, como los lee quien los puede ver: con su texto y sus huellas. */
+let envios: { recurso: string; texto: string; textoHuella: string; huella: string }[];
+let nombreDelSitio: string;
+let inspeccionada: string;
 let reclamo: { id: string };
 let inicial: Record<"reclamante" | "contacto" | "descripcion", string>;
 let editado: string;
@@ -177,12 +184,28 @@ beforeAll(async () => {
     venceEl: "2027-12-31",
     documento: pdf(),
   });
-  await crear(`/legajos/${legajo.id}/asignaciones`, { destino: "obra", objeto: "Renovación de vía" });
+  await crear(`/legajos/${legajo.id}/asignaciones`, { destino: "inmueble", objeto: persona("asignacion.objeto") });
+
+  // Licencia.
+  const alcance = { tipo: "obra", linea: "belgrano", ramal: "c3" };
+  const licencia = await crear("/licencias", {
+    autoridad: "Secretaría de Ambiente",
+    numero: "DIA-1/2027",
+    alcance: { ...alcance, objeto: persona("licencia.objeto") },
+    emitidaEl: "2026-06-01",
+    venceEl: "2027-12-31",
+    documento: pdf(),
+  });
+  await editar(`/licencias/${licencia.id}`, {
+    version: 1,
+    alcance: { ...alcance, objeto: persona("licencia.objeto") },
+  });
 
   // Inspección con el legajo de su contratista, desvío y acción correctiva, que se muda con la inspección.
   const inspeccion = await crear("/inspecciones", {
     ...enUbicacion,
-    sitio: "traza",
+    sitio: "obra",
+    sitioNombre: persona("sitioNombre"),
     realizadaEl: "2027-04-10",
     responsable: persona("inspeccion"),
     ambito: "obra",
@@ -200,9 +223,12 @@ beforeAll(async () => {
     fechaImplementacion: "2027-05-20",
   });
   await editar(`/acciones-correctivas/${accion.id}`, { version: 1, responsable: persona("accion.responsable") });
+  inspeccionada = inspeccion.id;
+  nombreDelSitio = persona("sitioNombre");
   await editar(`/inspecciones/${inspeccion.id}`, {
     version: 1,
     ramal: "c14",
+    sitioNombre: nombreDelSitio,
     responsable: persona("inspeccion.responsable"),
   });
   await crear(`/acciones-correctivas/${accion.id}/implementacion`, {
@@ -289,6 +315,14 @@ beforeAll(async () => {
   });
   await editar(unPedido, { version: await versionDe(unPedido), requirente: persona("requirente") });
 
+  envios = [
+    {
+      recurso: `ambiente.pasivo-detectado/${comunicado}`,
+      ...(await pedir("GET", `/pasivos-detectados/${comunicado}`)).json().comunicacion,
+    },
+    { recurso: `ambiente.pedido-informacion/${pedido.id}`, ...(await pedir("GET", unPedido)).json().respuesta },
+  ];
+
   // Incidente.
   await abrirIncidente(A.empresa);
   const [incidente] = (await pedir("GET", "/incidentes")).json().incidentes;
@@ -318,7 +352,7 @@ beforeAll(async () => {
   // Retiro de residuos.
   const retiro = await crear("/residuos/retiros", {
     ...enUbicacion,
-    obra: "Obrador km 2",
+    obra: persona("retiro.obra"),
     tipo: "derivados_del_petroleo",
     cantidad: 200,
     unidad: "l",
@@ -328,6 +362,7 @@ beforeAll(async () => {
   });
   await editar(`/residuos/retiros/${retiro.id}`, {
     version: 1,
+    obra: persona("retiro.obra"),
     transportista: persona("transportista"),
     destino: persona("destino"),
   });
@@ -359,8 +394,16 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
 
   it("REQ-PLA-003: ningún valor cargado en un campo reservado está en la auditoría ni en los eventos, y todos están en la tabla", async () => {
     const auditado = JSON.stringify(await auditoria());
-    const { rows: publicados } = await sql`select tipo, datos from eventos.outbox`.execute(entorno.dbDuena);
-    const eventos = JSON.stringify(publicados);
+    // El nombre de la obra o del obrador lo necesita el libro de obra: va en el evento declarado reservado, y nada más.
+    const { rows: publicados } = await sql<{ tipo: string; reservados: string[]; datos: Evento["datos"] }>`
+      select tipo, reservados, datos from eventos.outbox`.execute(entorno.dbDuena);
+    const conReservados = publicados.filter((e) => e.reservados.length > 0);
+    expect(conReservados.map((e) => [e.tipo, e.reservados])).toEqual([
+      ["ambiente.inspeccion-ambiental-registrada", ["sitioNombre"]],
+      ["ambiente.inspeccion-ambiental-actualizada", ["sitioNombre"]],
+    ]);
+    expect(conReservados[1]?.datos).toMatchObject({ inspeccionId: inspeccionada, sitioNombre: nombreDelSitio });
+    const eventos = JSON.stringify(publicados.map((e) => quitarReservados(e.datos, e.reservados)));
     const { rows } = await sql<{ texto: string; empresa_id: string; registrado_por: string }>`
       select texto, empresa_id, registrado_por from ambiente.textos_de_la_auditoria`.execute(entorno.dbDuena);
     const guardados = new Set(rows.map((r) => r.texto));
@@ -375,6 +418,48 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
     expect(new Set(rows.map((r) => `${r.empresa_id} ${r.registrado_por}`))).toEqual(
       new Set([`${A.empresa} usuario:${A.id}`]),
     );
+  });
+
+  // Ley 25.326, art. 4: con la huella de un texto corto se prueban nombres hasta que una da igual. La del conjunto se
+  // calcula con la del texto y con datos que están a la vista, así que sirve para lo mismo.
+  it("REQ-PLA-003: ni la huella de lo que se envió a la AC ni la del conjunto están en la auditoría ni en los eventos: va un compromiso, que se comprueba con la sal guardada", async () => {
+    const registros = await auditoria();
+    const { rows: publicados } = await sql<{ tipo: string; version: number; datos: Record<string, unknown> }>`
+      select tipo, version, datos from eventos.outbox`.execute(entorno.dbDuena);
+    const { rows: guardadas } = await sql<{ id: string; recurso: string; sal: string; huellas: Huellas }>`
+      select id, recurso, sal, huellas from ambiente.huellas_de_la_auditoria`.execute(entorno.dbDuena);
+    type Huellas = Record<string, string>;
+    expect(guardadas).toHaveLength(envios.length);
+    for (const { recurso, texto, textoHuella, huella } of envios) {
+      expect(textoHuella).toBe(createHash("sha256").update(texto, "utf8").digest("hex"));
+      for (const valor of [textoHuella, huella]) {
+        expect(JSON.stringify(registros).includes(valor), `auditoría: ${recurso}`).toBe(false);
+        expect(JSON.stringify(publicados).includes(valor), `eventos: ${recurso}`).toBe(false);
+      }
+      const fila = guardadas.find((g) => g.recurso === recurso);
+      expect(fila?.huellas).toEqual({ texto: textoHuella, conjunto: huella });
+      expect(JSON.stringify([registros, publicados])).not.toContain(fila?.sal);
+      // El envío y las ediciones de después nombran la misma fila, con el mismo compromiso.
+      const nombradas = registros
+        .filter((r) => r.recurso === recurso)
+        .flatMap((r) => [r.antes, r.despues])
+        .map((lado) => lado?.huellasGuardadas ?? Object(lado?.comunicacion ?? lado?.respuesta).huellasGuardadas)
+        .filter((h) => h !== undefined);
+      expect(nombradas).toHaveLength(3);
+      const [guardada] = nombradas;
+      expect(new Set(nombradas.map((n) => JSON.stringify(n))).size).toBe(1);
+      expect(guardada).toEqual({ id: fila?.id, compromiso: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(compruebaElCompromiso({ sal: fila?.sal ?? "", huellas: fila?.huellas ?? {} }, guardada.compromiso)).toBe(
+        true,
+      );
+      const [id] = recurso.split("/").slice(-1);
+      const evento = publicados.filter(
+        (e) => e.datos.huellasGuardadas && [e.datos.pasivoDetectadoId, e.datos.pedidoId].includes(id),
+      );
+      expect(evento).toEqual([
+        expect.objectContaining({ version: 2, datos: expect.objectContaining({ huellasGuardadas: guardada }) }),
+      ]);
+    }
   });
 
   it("REQ-PLA-003: cada lugar tapado de la auditoría nombra una fila de la tabla", async () => {
@@ -404,7 +489,21 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
             esquema,
             destino,
             incluirReservados,
-            ...(esquema === "eventos" ? { credenciales: ["suscripciones.secreto"] } : {}),
+            ...(esquema === "eventos"
+              ? {
+                  credenciales: ["suscripciones.secreto"],
+                  // Como la exportación completa (`apps/worker`): lo que el evento declara reservado no sale.
+                  reglas: {
+                    "outbox.datos": ({ datos, reservados }) =>
+                      JSON.stringify(
+                        quitarReservados(
+                          JSON.parse(datos ?? "{}"),
+                          (reservados ?? "{}").slice(1, -1).split(",").filter(Boolean),
+                        ),
+                      ),
+                  },
+                }
+              : {}),
           });
           const archivos = await readdir(destino);
           return Promise.all(archivos.map((a) => readFile(path.join(destino, a), "utf8")));
@@ -414,7 +513,8 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
     };
     try {
       const [sin, con] = [await exportar(false), await exportar(true)];
-      for (const texto of secretos) {
+      const huellas = envios.flatMap((e) => [e.textoHuella, e.huella]);
+      for (const texto of [...secretos, ...huellas]) {
         expect(respuesta.body.includes(texto), `módulo: ${texto}`).toBe(false);
         expect(sin.includes(texto), `sin reservados: ${texto}`).toBe(false);
         if (texto !== CUIT) expect(con.includes(texto), `con reservados: ${texto}`).toBe(true);
@@ -444,6 +544,13 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
     const con = (ayuda: string) => [...campos].filter(([, texto]) => texto.includes(ayuda)).map(([donde]) => donde);
     expect(con(AYUDA_RESERVADO).sort()).toEqual(
       [
+        "patch /inspecciones/:id.sitioNombre",
+        "patch /licencias/:id.alcance.objeto",
+        "patch /residuos/retiros/:id.obra",
+        "post /inspecciones.sitioNombre",
+        "post /legajos/:id/asignaciones.objeto",
+        "post /licencias.alcance.objeto",
+        "post /residuos/retiros.obra",
         "patch /acciones-correctivas/:id.analisisDeCausa",
         "patch /acciones-correctivas/:id.descripcion",
         "patch /acciones-correctivas/:id.responsable",
@@ -497,8 +604,6 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
     );
     expect(con(AYUDA_SIN_PERSONAS).sort()).toEqual(
       [
-        "patch /inspecciones/:id.sitioNombre",
-        "patch /licencias/:id.alcance.objeto",
         "patch /licencias/:id.autoridad",
         "patch /licencias/:id.numero",
         "patch /linea-de-base/pasivos/:id.descripcion",
@@ -506,12 +611,8 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
         "patch /pasivos-detectados/:id.descripcion",
         "patch /pedidos-de-informacion/:id.referencia",
         "patch /residuos/retiros/:id.manifiesto",
-        "patch /residuos/retiros/:id.obra",
         "post /incidentes/:id/cierre.fundamento",
         "post /inspecciones.observaciones",
-        "post /inspecciones.sitioNombre",
-        "post /legajos/:id/asignaciones.objeto",
-        "post /licencias.alcance.objeto",
         "post /licencias.autoridad",
         "post /licencias.numero",
         "post /linea-de-base/pasivos.descripcion",
@@ -526,7 +627,6 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
         "post /pedidos-de-informacion/:id/respuesta.referencia",
         "post /remediaciones/:id/cierre.observaciones",
         "post /residuos/retiros.manifiesto",
-        "post /residuos/retiros.obra",
         "post /sgas/versiones.normasDeReferencia",
         "post /sgas/versiones/:id/presentacion.referencia",
       ].sort(),

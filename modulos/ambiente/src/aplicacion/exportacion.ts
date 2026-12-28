@@ -60,8 +60,16 @@ const DE_LINEA = [
   "presentaciones_ac",
 ] as const;
 
-/** Registros de toda la empresa (sin línea ni ramal): el SGAS, su reloj y los textos de la auditoría, sin el texto. */
-const DE_EMPRESA = ["versiones_sgas", "avisos_reloj_sgas", "textos_de_la_auditoria"] as const;
+/**
+ * Registros de toda la empresa (sin línea ni ramal): el SGAS, su reloj, los textos de la auditoría, sin el texto, y las
+ * huellas que la auditoría compromete, una tabla reservada que no sale.
+ */
+const DE_EMPRESA = [
+  "versiones_sgas",
+  "avisos_reloj_sgas",
+  "textos_de_la_auditoria",
+  "huellas_de_la_auditoria",
+] as const;
 
 /** Tablas hijas: el camino de uniones hasta su raíz (cada paso, la columna que apunta al `id` de la siguiente). */
 const HIJAS: Record<string, readonly { tabla: string; columna: string }[]> = {
@@ -115,7 +123,7 @@ export function filtrosDeAmbiente(alcance: Alcance): Record<string, FiltroDeTabl
  * Exporta los antecedentes ambientales que el usuario puede ver a la carpeta `destino`: un archivo por tabla y
  * `manifiesto.json` con sus huellas, que `verificarExportacion` de @crm/db recalcula. Sin datos personales reservados.
  * Queda auditada con el alcance, el formato y la huella de cada archivo. Las huellas van en claro porque son de archivos
- * que nunca llevan los datos reservados: si algún día el módulo los exporta, van con un compromiso con sal, como en
+ * que nunca llevan los datos reservados ni las huellas de un texto reservado: si algún día el módulo los exporta, van con un compromiso con sal, como en
  * `apps/worker/src/exportacion/exportacionCompleta.ts` (T1-501), porque un texto corto se adivina probando su huella.
  */
 export async function exportarAntecedentes(

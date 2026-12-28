@@ -69,7 +69,7 @@ const camposEditables = {
   sitioNombre: {
     type: ["string", "null"],
     maxLength: LARGO_MAXIMO_DEL_SITIO,
-    description: `La obra o el obrador. ${AYUDA_SIN_PERSONAS}`,
+    description: `La obra o el obrador. ${AYUDA_RESERVADO}, y el evento de la inspección lo lleva para el libro de obra, reservado`,
   },
   ambito: { type: "string", enum: AMBITOS_DE_INSPECCION },
   legajoId: { type: ["string", "null"], maxLength: 100, description: "Legajo ambiental del contratista (REQ-AMB-014)" },

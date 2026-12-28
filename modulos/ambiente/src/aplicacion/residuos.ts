@@ -159,14 +159,13 @@ const retiroDe = (fila: Fila): Retiro => ({
   version: fila.version,
 });
 
-/** Sin el transportista ni el destino: pueden ser personas (Ley 25.326); están en la API, como el resto del retiro. */
+/** Sin la obra, el transportista ni el destino: pueden nombrar a una persona (Ley 25.326); están en la API, como el resto del retiro. */
 const publicado = (r: Retiro): DatosRetiroDeResiduo => ({
   retiroId: r.id,
   empresaId: r.empresaId,
   linea: r.linea,
   ramal: r.ramal,
   km: r.km,
-  obra: r.obra,
   tipo: r.tipo,
   peligroso: r.peligroso,
   cantidad: r.cantidad,

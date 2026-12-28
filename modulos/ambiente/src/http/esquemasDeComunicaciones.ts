@@ -6,7 +6,7 @@
 import { LARGO_MAXIMO_DEL_TEXTO, MAXIMO_DE_FOTOS, TIPOS_DE_FOTO } from "../dominio/comunicaciones.ts";
 import { CLASES_DE_DOCUMENTO_DE_PEDIDO } from "../dominio/pedidos.ts";
 import { LARGO_MAXIMO_DE_LA_REFERENCIA, MEDIOS_DE_PRESENTACION } from "../dominio/presentaciones.ts";
-import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
+import { AYUDA_RESERVADO_CON_HUELLA, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 
 const instante = { type: "string", format: "date-time" } as const;
 
@@ -15,7 +15,7 @@ const camposDelEnvio = {
     type: "string",
     minLength: 1,
     maxLength: LARGO_MAXIMO_DEL_TEXTO,
-    description: `Lo que se envía a la AC: queda con su huella SHA-256. ${AYUDA_RESERVADO}`,
+    description: `Lo que se envía a la AC: queda con su huella SHA-256. ${AYUDA_RESERVADO_CON_HUELLA}`,
   },
   enviadaEn: {
     type: "string",
@@ -62,11 +62,19 @@ export const nuevaRespuesta = {
   properties: camposDelEnvio,
 } as const;
 
+/** Con la huella de un texto corto se prueban nombres: la ve quien ve el envío (Ley 25.326, art. 4; T1-498). */
+const HUELLA_RESERVADA =
+  "Prueba qué se envió. Reservada: no sale en la exportación sin los reservados, y la auditoría y el evento llevan un " +
+  "compromiso con sal";
+
 const constancia = {
   id: { type: "string" },
   texto: { type: "string" },
-  textoHuella: { type: "string", description: "SHA-256 del texto enviado" },
-  huella: { type: "string", description: "SHA-256 del conjunto enviado (el texto y cada foto o documento)" },
+  textoHuella: { type: "string", description: `SHA-256 del texto enviado. ${HUELLA_RESERVADA}` },
+  huella: {
+    type: "string",
+    description: `SHA-256 del conjunto enviado (el texto y cada foto o documento). ${HUELLA_RESERVADA}`,
+  },
   enviadaEn: instante,
   medio: { type: "string", enum: MEDIOS_DE_PRESENTACION },
   referencia: { type: "string" },

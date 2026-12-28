@@ -12,10 +12,16 @@
 import { auditar } from "@crm/auditoria";
 import { nuevoId } from "@crm/nucleo";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
-import { type RegistroAuditado, sinTextosReservados, type TextoReservado } from "../dominio/textosEnLaAuditoria.ts";
+import {
+  ENVIO_EN_LA_AUDITORIA,
+  type RegistroAuditado,
+  sinTextosReservados,
+  type TextoReservado,
+} from "../dominio/textosEnLaAuditoria.ts";
 import type { Trx } from "./comun.ts";
+import { guardarHuellasDelEnvio } from "./huellasDeLaAuditoria.ts";
 
-type DuenoDeLosTextos = {
+export type DuenoDeLosTextos = {
   actor: string;
   /** El `recurso` del registro de auditoría. */
   recurso: string;
@@ -61,9 +67,26 @@ async function guardarTextos(
   return textos.map((t) => ({ campo: t.ruta, id: ids.get(clave(t)) as string }));
 }
 
+type Objeto = Record<string, unknown>;
+
+/** El registro con el compromiso en lugar de las huellas del envío a la AC, si lleva uno. */
+async function sinHuellasDelEnvio(
+  trx: Trx,
+  entrada: DuenoDeLosTextos & { de: RegistroAuditado },
+  registro: Objeto,
+): Promise<Objeto> {
+  const lugar = ENVIO_EN_LA_AUDITORIA[entrada.de];
+  if (lugar === undefined) return registro;
+  const envio = (lugar === null ? registro : registro[lugar]) as Objeto | null;
+  if (!envio) return registro;
+  const { textoHuella, huella, ...resto } = envio as Objeto & { textoHuella: string; huella: string };
+  const sinHuellas = { ...resto, ...(await guardarHuellasDelEnvio(trx, entrada, { textoHuella, huella })) };
+  return lugar === null ? sinHuellas : { ...registro, [lugar]: sinHuellas };
+}
+
 /**
- * Audita un registro del módulo sin sus textos reservados. `de` dice cuáles son (`RESERVADOS_EN_LA_AUDITORIA`). Va
- * después de escribir el cambio.
+ * Audita un registro del módulo sin sus textos reservados ni las huellas de lo enviado a la AC. `de` dice cuáles son
+ * (`RESERVADOS_EN_LA_AUDITORIA` y `ENVIO_EN_LA_AUDITORIA`). Va después de escribir el cambio.
  */
 export async function auditarSinTextos(
   trx: Trx,
@@ -71,7 +94,8 @@ export async function auditarSinTextos(
 ) {
   const { de, actor, accion, recurso } = entrada;
   const sinTextos = async (valor: object) => {
-    const { auditado, textos } = sinTextosReservados(de, valor);
+    const { auditado: tapado, textos } = sinTextosReservados(de, valor);
+    const auditado = await sinHuellasDelEnvio(trx, entrada, tapado);
     const textosGuardados = await guardarTextos(trx, entrada, textos);
     return textosGuardados.length > 0 ? { ...auditado, textosGuardados } : auditado;
   };

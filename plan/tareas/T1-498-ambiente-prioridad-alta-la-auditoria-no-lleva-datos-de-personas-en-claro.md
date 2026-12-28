@@ -42,8 +42,10 @@ La auditoría no se puede cambiar y sale entera en la exportación final, tambi�
 
 - `ambiente.textos_de_la_auditoria` (migración 0015): guarda cada texto que la auditoría no copia. La base rechaza cambiar o borrar una fila; `crm_app` solo lee y agrega; `texto` está marcada `reservado`. La auditoría lleva «[reservado]» en el campo y, en `textosGuardados`, su lugar y el id de la fila.
 - Un único caso de uso, `auditarSinTextos`, tapa, guarda y audita en la transacción del cambio. `antes` y `despues` llevan los dos sus ids: el valor que se pisa no se pierde, tampoco el de un registro cargado antes de la tabla, que se guarda en su primera edición.
-- La migración solo agrega la tabla y comentarios: no toca filas ni auditoría existentes. `src/http/registrosAnteriores.test.ts` carga un reclamo con la base en la 0014 y los datos en claro, la migra y comprueba que nada cambió.
-- Los tres eventos de retiro de residuos pasan a la versión 2, sin transportista ni destino. Era el único dato de esta tarea que salía en los eventos. No tienen consumidores fuera del módulo.
+- **Huellas de lo que se envió a la AC:** la huella de un texto corto se adivina probando, y la del conjunto también, porque lo demás que entra en ella está a la vista. La auditoría y los eventos de la respuesta a un pedido y de la comunicación de un pasivo llevan un compromiso con sal, con el mismo formato de T1-501, y el id de su fila en `ambiente.huellas_de_la_auditoria`, una tabla entera reservada. Las huellas enteras quedan con el envío como prueba, con `texto_huella` y `huella` marcadas `reservado`. También se quitan de la auditoría cuando el pedido o el pasivo se edita después del envío.
+- La migración solo agrega dos tablas y comentarios: no toca filas, eventos ni auditoría existentes. `src/http/registrosAnteriores.test.ts` carga un reclamo y un pedido ya respondido con la base en la 0014 y los datos en claro, la migra, comprueba que nada cambió y los edita: la auditoría nueva no repite ni los datos ni las huellas.
+- Nueve eventos pasan a la versión 2: los tres de retiro de residuos (sin obra, transportista ni destino), los dos de licencias y los dos de asignación de un legajo (sin el objeto) y los dos envíos a la AC (con el compromiso en vez de las huellas). Ninguno tiene consumidores fuera del módulo. Los ya publicados con la versión 1 quedan como estaban.
+- El nombre de la obra sigue en los dos eventos de una inspección, porque el libro de obra lo toma de ahí (REQ-AMB-009): va declarado reservado, así que no sale en una entrega externa ni en la exportación final sin los reservados.
 - La ayuda de cada campo está en su descripción de OpenAPI, y la de la descripción de un punto o de un pasivo también en la pantalla de captura, la única del módulo que carga uno de estos textos. `SPEC.md` y una línea agregada en `docs/arquitectura.md`.
 
 ### Todos los campos revisados
@@ -59,11 +61,13 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 | Versión del SGAS | `normasDeReferencia` | En claro, con la ayuda |
 | Legajo | `razonSocial`, `cuit` | A la tabla |
 | Documento de legajo | `descripcion` | Dudoso: a la tabla |
-| Asignación de un legajo | `objeto`, también en el evento | La obra o el inmueble: en claro, con la ayuda |
-| Licencia | `autoridad`, `numero`, `alcance.objeto` | En claro, con la ayuda |
+| Asignación de un legajo | `objeto` | Texto libre, un inmueble puede llevar el nombre de su dueño: a la tabla y fuera de los dos eventos |
+| Licencia | `alcance.objeto` | Dudoso, como el de una asignación: a la tabla y fuera de los eventos, con `objeto_clave`, que dice lo mismo, también marcada |
+| Licencia | `autoridad`, `numero` | Un organismo y un número: en claro, con la ayuda |
 | Inspección | `responsable` | A la tabla |
 | Inspección | `evidencias[].descripcion` | Dudoso: a la tabla |
-| Inspección | `observaciones`, también en el evento, y `sitioNombre` | Observación técnica y nombre de una obra: en claro, con la ayuda |
+| Inspección | `sitioNombre` | Dudoso, el nombre de una obra: a la tabla; en el evento, declarado reservado |
+| Inspección | `observaciones`, también en el evento | Observación técnica: en claro, con la ayuda |
 | Desvío | `descripcion` | La copia de las observaciones de la inspección: en claro |
 | Acción correctiva | `responsable` | A la tabla |
 | Acción correctiva | `analisisDeCausa`, `descripcion`, `evidencias[].descripcion`, observaciones de la verificación | Dudosos (pueden nombrar a quien causó el desvío o a quien lo corrige): a la tabla |
@@ -78,7 +82,8 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 | Aviso de seguridad | `constancia` | Dudoso (puede decir quién atendió): a la tabla |
 | Retiro de residuos | `transportista` | A la tabla y fuera del evento |
 | Retiro de residuos | `destino` | Dudoso (el operador puede ser una persona): a la tabla y fuera del evento |
-| Retiro de residuos | `obra`, `manifiesto`, también en el evento | En claro, con la ayuda |
+| Retiro de residuos | `obra` | Dudoso, el nombre de una obra: a la tabla y fuera del evento |
+| Retiro de residuos | `manifiesto`, también en el evento | Un número: en claro, con la ayuda |
 | Pedido de información | `requirente` | A la tabla |
 | Pedido de información | `asunto`, `documentos[].descripcion`, el texto de la respuesta | Dudosos: a la tabla |
 | Pedido de información | `referencia` y la de la respuesta, también en los eventos | Número de nota o expediente: en claro, con la ayuda |
@@ -88,37 +93,46 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 | Punto y pasivo de la línea de base | `descripcion`, también en sus eventos | Observación técnica: en claro, con la ayuda |
 | Versión de la línea de base | contenido congelado | Puntos y pasivos: lo mismo que la fila anterior |
 | Presentación y acto de la AC | `referencia`, `observaciones` | En claro, con la ayuda |
-| Envíos a la AC | huella del texto y del conjunto | En claro: es la prueba de qué se envió (REQ-AMB-007 y REQ-AMB-017) |
+| Envíos a la AC | huella del texto y del conjunto, también en los eventos | Fuera de la auditoría y de los eventos, con las columnas marcadas: va un compromiso con sal |
+| Envíos a la AC | huella de cada foto y documento, también en los eventos | De un archivo, no de un texto: en claro |
 | Avisos y alertas, relojes, exportación | todos | Ids, fechas, estados, cantidades y huellas |
 | Todos | `actor`, `registradoPor` y los demás autores | Id del usuario: es la prueba de quién lo hizo |
 
 ### Límites, sin cumplir o sin probar
 
-- **Un test de `apps/worker` queda en rojo y no se tocó, porque es otro paquete.** `apps/worker/src/exportacion/textosDeSucesos.test.ts` exige que las columnas de ambiente que la exportación final deja afuera sean exactamente `reclamos_comunidad.contacto` y `reclamos_comunidad.reclamante`. Esta tarea pide marcar más, y ahora son 34. Hay que reemplazar esa lista por la de `src/db/textosDeLaAuditoria.test.ts` (sin el prefijo `ambiente.`): se probó en una copia y pasa entero (59 tests). No afloja nada: la lista sigue siendo exacta y es más larga. **Hasta que se autorice ese cambio, el CI de esta PR da rojo ahí.** El comentario «ambiente, hasta T1-498» de `exportacionCompleta.ts` también queda viejo.
-- **Compromiso con sal en la exportación del módulo:** la tarea habla de una exportación «hecha con los reservados», y ambiente no la tiene: `exportacion.ts` nunca los incluye. Las huellas que quedan en claro en la auditoría son de archivos sin esos datos, así que no hay nada que comprometer. No se agregó la opción, porque nadie la usa; el código y `SPEC.md` dicen que, si algún día se agrega, usa el compromiso de T1-501.
-- **La exportación de antecedentes (`GET /ambiente/exportacion`) lleva menos:** con las columnas marcadas dejan de salir también ahí el responsable, la razón social, el CUIT, el transportista y los textos de la tabla de arriba. Quien los necesita los ve en las pantallas y en la exportación completa con los reservados.
-- La huella de un texto enviado a la AC sigue en la auditoría y en el evento: quien tenga casi todo el texto puede comprobar un dato supuesto.
+- **Compromiso con sal en la exportación del módulo:** la tarea habla de una exportación «hecha con los reservados», y ambiente no la tiene: `exportacion.ts` nunca los incluye. Las huellas que quedan en claro en la auditoría son de archivos sin esos datos ni la huella de un texto reservado, así que no hay nada que comprometer. No se agregó la opción, porque nadie la usa; el código y `SPEC.md` dicen que, si algún día se agrega, usa el compromiso de T1-501.
+- **La exportación de antecedentes (`GET /ambiente/exportacion`) lleva menos:** con las columnas marcadas dejan de salir también ahí el responsable, la razón social, el CUIT, el transportista, el objeto de cada licencia y asignación, el nombre de cada obra, la huella del texto y del conjunto de cada envío a la AC y los textos de la tabla de arriba. Quien los necesita los ve en las pantallas y en la exportación completa con los reservados.
+- **La descripción de un punto o de un pasivo queda en claro**, como observación técnica, igual que lo encontrado en una inspección. La de la línea de base es además parte de lo que se congela con su huella y se presenta a la AC.
+- El compromiso se comprueba con la sal, que está en la base: si se perdiera esa fila, no se podría probar con la auditoría qué se envió, aunque el texto y sus huellas siguen con el envío.
+- El formato del compromiso está copiado de `modulos/sucesos`, porque un módulo no puede importar el dominio de otro. Los dos tests usan el mismo vector fijo. Pasarlo a la plataforma sería otra tarea.
 - Un nombre escrito en un texto en claro no se detecta.
 - Lo auditado y los eventos publicados antes de la 0015 no se corrigen. Hoy no hay datos reales.
-- La tabla no está encadenada: si alguien con la dueña de la base cambiara una fila, la verificación de la cadena no lo detectaría.
+- La tabla de los textos no está encadenada: si alguien con la dueña de la base cambiara una fila, la verificación de la cadena no lo detectaría. En la de las huellas sí se nota, comprobando el compromiso.
 - Un texto que se audita primero solo y después dentro de su incidente o su acción correctiva se guarda dos veces, con dos nombres de campo.
 - Falta la revisión independiente. `pnpm verificar` entero, con cobertura, y Playwright quedan para el CI.
 
 ### Asserts existentes que cambiaron
 
-Ninguno en `modulos/ambiente`. El de `apps/worker` que tiene que cambiar está en los límites.
+Ninguno se afloja. Los nuevos se vieron en rojo antes del cambio.
+
+- **`apps/worker/src/exportacion/textosDeSucesos.test.ts` (fuera del módulo).** Exigía que las columnas de ambiente que la exportación final sin los reservados deja afuera fueran exactamente 2: `reclamos_comunidad.contacto` y `reclamos_comunidad.reclamante`. Ahora exige que sean exactamente 43, también por igualdad: las 2 de antes y las 41 que marca la 0015. Se corrigieron también un comentario del test y el de `exportacionCompleta.ts`, que describían lo de antes. La PR sale de su módulo por esos dos archivos, y por eso la integra una persona.
+- `comunicaciones.test.ts`: los eventos de los dos envíos llevaban `huella` y `textoHuella`. Ahora tienen que llevar el id de la fila y el compromiso exacto, calculado con la sal guardada, y no llevar ninguna de las dos. La exportación de esos envíos exigía la huella del conjunto: ahora exige la de cada foto y documento, y que no estén el texto, su huella ni la del conjunto.
+- `documentos.test.ts`: el evento de un tercero no habilitado llevaba `objeto`. Ahora tiene que no llevarlo, y la API sí.
+- `contratos.test.ts`: exigía que ningún evento declarara datos reservados. Ahora exige exactamente uno, `sitioNombre`, en los dos eventos de una inspección, y ninguno en los demás.
 
 ### Verificación
 
-Con la base y un MinIO locales: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde; Vitest sobre `modulos/ambiente`, 51 archivos y 563 tests en verde; `apps/api`, `apps/worker` y `apps/datos-de-prueba`, en verde salvo el test de `apps/worker` de arriba (ocho de `apps/datos-de-prueba` fallan si su bucket ya existe en el almacén; con uno vacío pasan los 1311).
+Con desarrollo ya integrado en la rama, una base y un MinIO locales: `pnpm lint`, `pnpm -r typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde. Vitest: `modulos/ambiente` entero, 52 archivos y 572 tests en verde; `apps/api` y `apps/worker` enteros, 47 archivos y 560 tests en verde; `apps/datos-de-prueba`, 1311 tests (ocho de `cargar.test.ts` fallan si su bucket ya existe en el almacén, como en el compartido; con un MinIO vacío ese archivo pasa entero).
 
-El test de la fuga carga más de 40 textos por la API. Se vio fallar durante el desarrollo: mostró que las verificaciones de una acción correctiva seguían saliendo en claro, y al corregirlo se sumaron las medidas y el aviso, que se auditan con el incidente. Con el código hecho, sacar de la lista cualquiera de las 42 rutas lo hace fallar. Los tests de la tabla, del dominio y de los registros anteriores se escribieron junto con el código o después.
+El test de la fuga carga más de 40 textos por la API y los busca, con las dos huellas de cada envío, en la auditoría, los eventos y las dos exportaciones sin los reservados. Se vio fallar con el código anterior: en la exportación del módulo salía el objeto de una asignación, y en la auditoría y en los eventos, las huellas.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** en ambiente, la auditoría ya no lleva quién hizo un reclamo, su contacto, qué dijo ni qué se le contestó; tampoco las partes de un convenio o una reunión, los responsables, la razón social y el CUIT de un tercero, a quién se avisó de un derrame, quién pidió información ni quién transportó un residuo. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. El transportista y el destino de un residuo salieron también de los eventos. No cambió ningún assert existente de ambiente; hay que ampliar uno de `apps/worker`, explicado en los límites.
+- **Qué cambió:** en ambiente, la auditoría ya no lleva quién hizo un reclamo, su contacto, qué dijo ni qué se le contestó; tampoco las partes de un convenio o una reunión, los responsables, la razón social y el CUIT de un tercero, a quién se avisó de un derrame, quién pidió información ni quién transportó un residuo. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. Tampoco lleva el nombre de una obra o de un inmueble, ni la huella de lo que se envió a la AC, con la que se podía probar qué decía un texto corto: va un compromiso con sal. Los mismos datos salieron de los eventos, salvo el nombre de la obra en los de una inspección, que va declarado reservado.
+  - **Agregado: la PR toca dos archivos fuera de `modulos/ambiente`, y por eso la integra una persona.** `apps/worker/src/exportacion/textosDeSucesos.test.ts` exigía que las columnas de ambiente excluidas de la exportación final sin los reservados fueran exactamente 2 (`reclamos_comunidad.contacto` y `reclamos_comunidad.reclamante`). Ahora exige que sean exactamente 43, en una lista cerrada: es igual de estricto. En `apps/worker/src/exportacion/exportacionCompleta.ts` cambió solo un comentario, que decía «ambiente, hasta T1-498».
+  - **Asserts de ambiente que cambiaron:** tres archivos, explicados en «Asserts existentes que cambiaron».
 - **Por qué es sensible:** esos textos pueden nombrar a una persona (Ley 25.326). La auditoría no se puede corregir y sale entera en la exportación final de la concesión, también cuando se pide sin los datos reservados. Tiene que estar antes de cargar datos reales de ambiente.
-- **Qué mirar:** la exportación de antecedentes ambientales y la exportación final pedida sin los reservados ya no llevan la razón social ni el CUIT de los terceros, el transportista y el destino de cada residuo, ni los responsables. ¿Alcanza así, o la AC necesita recibir alguno de esos datos en la exportación de antecedentes? Mirar también la lista de lo que quedó en claro.
-- **Si está mal:** los datos siguen en sus tablas y la exportación completa con los reservados los lleva, así que no se pierde nada; para que uno vuelva a salir alcanza con sacarle la marca a su columna en una migración nueva. En cambio, un nombre escrito en un campo que quedó en claro (una observación de una inspección, el fundamento de una clasificación o de un cierre, la descripción de un pasivo, el nombre de una obra o una referencia) queda en la auditoría y no se puede sacar.
+- **Qué mirar:** la exportación de antecedentes ambientales y la exportación final pedida sin los reservados ya no llevan la razón social ni el CUIT de los terceros, el transportista y el destino de cada residuo, ni los responsables; tampoco el objeto de cada licencia, el nombre de cada obra ni la huella del texto de cada envío a la AC. ¿Alcanza así, o la AC necesita recibir alguno de esos datos en la exportación de antecedentes? Mirar también la lista de lo que quedó en claro.
+- **Si está mal:** los datos siguen en sus tablas y la exportación completa con los reservados los lleva, así que no se pierde nada; para que uno vuelva a salir alcanza con sacarle la marca a su columna en una migración nueva. En cambio, un nombre escrito en un campo que quedó en claro (una observación de una inspección, el fundamento de una clasificación o de un cierre, la descripción de un punto o de un pasivo, o una referencia) queda en la auditoría y no se puede sacar.

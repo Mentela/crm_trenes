@@ -274,8 +274,8 @@ describe("las copias fuera de las tablas de sucesos", () => {
     expect(archivosCon(sinReservados, deInformes)).toEqual([]);
   });
 
-  // La auditoría también lleva los cuatro valores en claro, los del alta en `antes`: lo declara la nota de T1-469. No se
-  // exige que estén, porque dejar de auditarlos es de ambiente (T1-498), y ahí este test tiene que seguir pasando.
+  // Hasta T1-498 la auditoría también llevaba los cuatro valores en claro, los del alta en `antes`: los registros de antes
+  // siguen así, y por eso se la exceptúa. Que ya no los lleva lo prueba `auditoriaSinTextos.test.ts`, de ambiente.
   it("REQ-PLA-011: quien hizo un reclamo de ambiente y su contacto, sin los reservados, no están en ningún archivo salvo la auditoría", () => {
     const { anteriores, vigentes } = textos.reclamo;
     for (const valor of vigentes)
@@ -283,9 +283,51 @@ describe("las copias fuera de las tablas de sucesos", () => {
     for (const valor of [...anteriores, ...vigentes]) {
       expect(archivosCon(sinReservados, valor).filter((archivo) => !EXCEPCION.includes(archivo))).toEqual([]);
     }
+    // Todas las que marcan sus migraciones, ni una más ni una menos (T1-498).
     expect(excluidas(sinReservados, "ambiente")).toEqual([
+      "acciones_correctivas.analisis_de_causa",
+      "acciones_correctivas.descripcion",
+      "acciones_correctivas.responsable",
+      "asignaciones_legajo.objeto",
+      "avisos_seguridad_trabajo.constancia",
+      "avisos_seguridad_trabajo.destinatario",
+      "comunicaciones_pasivo.huella",
+      "comunicaciones_pasivo.texto",
+      "comunicaciones_pasivo.texto_huella",
+      "documentos_legajo.descripcion",
+      "documentos_pedido_informacion.descripcion",
+      "evidencias_accion_correctiva.descripcion",
+      "evidencias_inspeccion.descripcion",
+      "evidencias_medida_contencion.descripcion",
+      "evidencias_remediacion.descripcion",
+      "incidentes_ambientales.impacto_descripcion",
+      "inspecciones_ambientales.responsable",
+      "inspecciones_ambientales.sitio_nombre",
+      "legajos_ambientales.cuit",
+      "legajos_ambientales.razon_social",
+      "licencias.objeto",
+      "licencias.objeto_clave",
+      "medidas_contencion.descripcion",
+      "medidas_contencion.responsable",
+      "pedidos_informacion.asunto",
+      "pedidos_informacion.requirente",
       "reclamos_comunidad.contacto",
+      "reclamos_comunidad.descripcion",
       "reclamos_comunidad.reclamante",
+      "reclamos_comunidad.respuesta",
+      "registros_sociales.asunto",
+      "registros_sociales.partes",
+      "remediaciones_pasivos.acciones",
+      "remediaciones_pasivos.responsable",
+      "respuestas_pedido_informacion.huella",
+      "respuestas_pedido_informacion.texto",
+      "respuestas_pedido_informacion.texto_huella",
+      "retiros_residuos.destino",
+      "retiros_residuos.obra",
+      "retiros_residuos.transportista",
+      "textos_de_la_auditoria.texto",
+      "verificaciones_eficacia.observaciones",
+      "versiones_sgas.responsable",
     ]);
   });
 

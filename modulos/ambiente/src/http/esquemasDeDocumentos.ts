@@ -127,7 +127,7 @@ const alcanceEnEntrada = {
     tipo: { type: "string", enum: ALCANCES_DE_LICENCIA },
     linea: codigo,
     ramal: { ...codigoONulo, description: "Obligatorio salvo en el alcance de toda una línea" },
-    objeto: { ...texto(200), description: `La obra, instalación o actividad que cubre. ${AYUDA_SIN_PERSONAS}` },
+    objeto: { ...texto(200), description: `La obra, instalación o actividad que cubre. ${AYUDA_RESERVADO}` },
   },
 } as const;
 
@@ -277,7 +277,7 @@ export const nuevaAsignacion = {
   additionalProperties: false,
   properties: {
     destino: { type: "string", enum: DESTINOS_DE_ASIGNACION },
-    objeto: { ...texto(200), description: `La obra, actividad o inmueble. ${AYUDA_SIN_PERSONAS}` },
+    objeto: { ...texto(200), description: `La obra, actividad o inmueble. ${AYUDA_RESERVADO}` },
     ...ubicacion,
   },
 } as const;
