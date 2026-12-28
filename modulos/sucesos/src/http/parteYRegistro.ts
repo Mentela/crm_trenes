@@ -64,8 +64,9 @@ export function rutasDelParteYElRegistro(app: FastifyInstance, dependencias: Dep
         description:
           "Todos los accidentes e incidencias del semestre de la concesión (contado desde la TdP) que el usuario " +
           "puede ver, con fecha, lugar, tipología, causas presuntas, consecuencias, medidas adoptadas e informe " +
-          "conjunto. Solo cuenta lo que pasó hasta el corte: el mismo corte da el mismo contenido y la misma huella. " +
-          "Técnico 8.4.1; contrato 7.6.5.1.",
+          "conjunto. Solo cuenta lo que pasó hasta el corte: el mismo corte da el mismo contenido y la misma huella. Lo " +
+          "reservado a mano al emitir para la CNRT sale «[reservado]» a quien no es del concesionario, y la " +
+          "huella es la de lo que se ve (Ley 25.326). Técnico 8.4.1; contrato 7.6.5.1.",
         tags: TAGS,
         querystring: pedidoDelRegistro,
         response: { 200: respuestaDelRegistro, ...erroresDelRegistro },
@@ -96,7 +97,9 @@ export function rutasDelParteYElRegistro(app: FastifyInstance, dependencias: Dep
       config: { permiso: leerRegistro },
       schema: {
         summary: "La fila de un suceso en el registro semestral, a una fecha de corte (REQ-SUC-014)",
-        description: "Los siete campos del suceso en el registro y su semestre. Un suceso fuera del alcance: 404.",
+        description:
+          "Los siete campos del suceso en el registro y su semestre. Un suceso fuera del alcance: 404. Lo reservado a " +
+          "mano, como en el registro del semestre.",
         tags: TAGS,
         params: parametroId,
         querystring: pedidoDeLaFila,

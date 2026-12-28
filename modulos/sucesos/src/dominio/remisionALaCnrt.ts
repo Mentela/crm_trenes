@@ -26,6 +26,7 @@ import type {
   FilaEmitida,
   NovedadEmitida,
 } from "./plantillasALaCnrt.ts";
+import { MARCA_A_MANO, type ReservaDelSuceso } from "./reservasAMano.ts";
 import type { DecisionSobreElEnvio } from "./validacionDeEnvio.ts";
 
 // --- Contenido de cada documento ------------------------------------------------------------------------------------
@@ -107,32 +108,51 @@ export function datosDelParteEmitido(
 /** Una fila del registro con lo que el documento necesita además: quién cargó el suceso y si ya se normalizó al corte. */
 export type FilaParaEmitir = FilaDelRegistro & { empresa: string; normalizadoEn: string | null };
 
-/** Un texto libre del registro que salió reservado: el del suceso `numero`, en ese campo. */
-export type TextoReservado = { numero: string; campo: "causas" | "medidas" };
+/**
+ * Un texto libre del registro que salió reservado: el del suceso `numero`, en ese campo. `aMano`: alguno de los de ese campo lo
+ * reservó una persona al emitir (T1-494); si falta, los tapó todos el filtro.
+ */
+export type TextoReservado = { numero: string; campo: "causas" | "medidas"; aMano?: true };
 
 /**
  * Lo que lleva el registro (técnico 8.4.1; contrato 7.6.5.1): los siete campos de cada suceso. Las causas y las medidas son
  * texto libre: el que nombra a una persona del suceso, o trae su documento, legajo, contacto o domicilio, sale como
  * «[reservado]» (Ley 25.326, arts. 4 y 10; SO-001 IV.3.1.4) y queda en `reservados`, para que quien emite lo sepa antes de
- * enviarlo: incompleto cuenta como no presentado (contrato 24). Qué reconoce y qué no, en `personasEnTextos.ts`.
+ * enviarlo: incompleto cuenta como no presentado (contrato 24). Qué reconoce y qué no, en `personasEnTextos.ts`. Lo que quien
+ * emite marcó en `reservas` sale como «[reservado] a mano»; con `enClaro` no se marca, y el filtro lo mira igual.
  */
 export function datosDelRegistroEmitido(
   filas: readonly FilaParaEmitir[],
   e: Encabezado & {
     semestre: { numero: number; desde: string; hasta: string };
     personasDe: ReadonlyMap<string, readonly DatosDePersona[]>;
+    reservas?: readonly ReservaDelSuceso[];
   },
 ): { datos: DatosDelRegistroEmitido; reservados: TextoReservado[] } {
   const reservados: TextoReservado[] = [];
+  // Una medida se reconoce por su id; una causa, que no tiene, por su suceso (lleva un solo informe) y su texto.
+  const claveDe = (campo: TextoReservado["campo"], de: string, valor: string) => JSON.stringify([campo, de, valor]);
+  const aMano = new Set(
+    (e.reservas ?? [])
+      .filter((r) => !r.enClaro)
+      .map((r) => claveDe(r.campo, r.campo === "medidas" ? r.id : r.sucesoId, r.texto)),
+  );
   const emitida = (f: FilaParaEmitir): FilaEmitida => {
     const numero = numeroEnElDocumento(f.numero, f.empresa, e.empresa);
     const personas = e.personasDe.get(f.sucesoId) ?? [];
     // El número y el km los cita el propio registro: un legajo igual a ellos no los reserva.
     const publicos = [f.numero, decimalArgentino(f.lugar.km, 3)];
-    const texto = (valor: string, campo: TextoReservado["campo"]) => {
-      if (!nombraAUnaPersona(valor, personas, publicos)) return valor;
-      if (!reservados.some((r) => r.numero === numero && r.campo === campo)) reservados.push({ numero, campo });
-      return MARCA_DE_RESERVADO;
+    const texto = (valor: string, campo: TextoReservado["campo"], de: string) => {
+      const marcado = aMano.has(claveDe(campo, de, valor));
+      if (!marcado && !nombraAUnaPersona(valor, personas, publicos)) return valor;
+      let reservado = reservados.find((r) => r.numero === numero && r.campo === campo);
+      if (!reservado) {
+        reservado = { numero, campo };
+        reservados.push(reservado);
+      }
+      if (!marcado) return MARCA_DE_RESERVADO;
+      reservado.aMano = true;
+      return MARCA_A_MANO;
     };
     return {
       numero,
@@ -143,7 +163,7 @@ export function datosDelRegistroEmitido(
       clase: f.tipologia.clase,
       tipologia: nombreDeTipologia(f.tipologia.categoria, f.tipologia.subtipo),
       gravedad: nombreDeGravedad(f.tipologia.gravedad),
-      causas: f.causasPresuntas?.map((c) => texto(c, "causas")) ?? null,
+      causas: f.causasPresuntas?.map((c) => texto(c, "causas", f.sucesoId)) ?? null,
       consecuencias: {
         victimas: { ...f.consecuencias.victimas },
         conTerceros: f.consecuencias.conTerceros,
@@ -154,7 +174,7 @@ export function datosDelRegistroEmitido(
         marcas: { ...f.consecuencias.marcas },
       },
       medidas: f.medidasAdoptadas.map((m) => ({
-        descripcion: texto(m.descripcion, "medidas"),
+        descripcion: texto(m.descripcion, "medidas", m.medidaId),
         cumplidaEn: m.cumplidaEn,
         verificadaEn: m.verificadaEn,
       })),

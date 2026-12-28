@@ -27,6 +27,9 @@ const idDe = (prefijo: string) => ({ type: "string", pattern: `^${prefijo}_[0-9a
 const instante = { type: "string", minLength: 1, maxLength: 40, description: "ISO 8601 con zona horaria" } as const;
 const versionLeida = (de: string) =>
   ({ type: "integer", minimum: 1, description: `Versión ${de} que se leyó (409 si cambió)` }) as const;
+/** Ley 25.326, art. 10 (T1-494): quién lee el original lo decide `aplicacion/reservasAMano.ts`. */
+const TAPADO_A_MANO =
+  "Si se reservó a mano al emitir el registro para la CNRT, «[reservado]» a quien no es del concesionario";
 const ORIGENES = ["investigacion", "cnrt", "jst", "otra_autoridad"] as const;
 const ESTADOS = ["pendiente", "cumplida", "verificada"] as const;
 
@@ -72,7 +75,7 @@ export const informe = {
     numero: { type: "string" },
     linea: { type: "string" },
     ramal: { type: "string" },
-    causas: { type: "array", items: { type: "string" } },
+    causas: { type: "array", items: { type: "string" }, description: TAPADO_A_MANO },
     conclusiones: textoONulo,
     fundamentoSinMedidas: textoONulo,
     cronograma: {
@@ -82,7 +85,7 @@ export const informe = {
         type: "object",
         properties: {
           id: { type: "string" },
-          descripcion: { type: "string" },
+          descripcion: { type: "string", description: TAPADO_A_MANO },
           responsable: { type: "string" },
           vence: { type: "string", description: "AAAA-MM-DD" },
         },
@@ -91,7 +94,7 @@ export const informe = {
     firmado: { type: "boolean" },
     firmadoPor: textoONulo,
     firmadoEn: textoONulo,
-    huella: { ...textoONulo, description: "SHA-256 de lo firmado" },
+    huella: { ...textoONulo, description: "SHA-256 de lo firmado; null si algún texto salió «[reservado]»" },
     version: { type: "integer" },
     registradoPor: { type: "string" },
     registradoEn: { type: "string" },
@@ -168,7 +171,7 @@ export const medida = {
     ramal: { type: "string" },
     origen: { type: "string", enum: ORIGENES },
     autoridad: textoONulo,
-    descripcion: { type: "string" },
+    descripcion: { type: "string", description: TAPADO_A_MANO },
     responsable: { type: "string" },
     vence: { type: "string", description: "AAAA-MM-DD" },
     estado: { type: "string", enum: ESTADOS },

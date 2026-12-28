@@ -26,17 +26,29 @@ export const erroresDeEmision = {
   403: problema(
     "Ningún rol permite escribir, el usuario no es del concesionario, o no ve todas las empresas y la línea entera",
   ),
-  409: problema("El período llegó al tope de documentos emitidos"),
-  422: problema("Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, o corte futuro"),
+  409: problema(
+    "El período llegó al tope de documentos emitidos, un texto marcado cambió después de leerlo, el corte ya está emitido " +
+      "con otras reservas, o un texto reservado a mano en un documento anterior saldría en claro",
+  ),
+  422: problema(
+    "Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, corte futuro, o una reserva sin " +
+      "motivo, repetida o sobre un texto que no sale en el documento",
+  ),
 } as const;
 export const erroresDeEnvio = {
   ...comunes,
   ...sinAlmacen,
   403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
-  409: problema("La huella no es la del documento, el envío ya está registrado o el documento llegó al tope de envíos"),
+  409: problema(
+    "La huella no es la del documento, el envío ya está registrado, el documento llegó al tope de envíos, o lleva en claro " +
+      "un texto reservado a mano y falta `confirmaEnClaro`",
+  ),
   413: problema("El archivo supera el tamaño máximo"),
   415: problema("El archivo no es un PDF, JPEG o PNG, o su contenido no es del tipo declarado"),
-  422: problema("Envío inválido: hora anterior a la emisión o futura, canal no escrito, sin destinatario o constancia"),
+  422: problema(
+    "Envío inválido: hora anterior a la emisión o futura, canal no escrito, sin destinatario o constancia, o " +
+      "`confirmaEnClaro` sin motivo o sin nada que confirmar",
+  ),
 } as const;
 export const erroresDeValidacion = {
   ...comunes,
@@ -103,6 +115,38 @@ export const pedidoDeDocumento = {
       pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
       description: "Lo cargado hasta esta hora: desde el fin del período y no posterior a ahora",
     },
+    reservas: {
+      type: "array",
+      maxItems: 200,
+      description:
+        "Solo en el registro semestral: las causas y las medidas que tienen que salir «[reservado] a mano» porque nombran a " +
+        "alguien que el filtro no reconoce (Ley 25.326)",
+      items: {
+        type: "object",
+        // Sin el motivo responde el 422 del dominio.
+        required: ["campo", "id", "version", "texto"],
+        additionalProperties: false,
+        properties: {
+          campo: { type: "string", enum: ["causas", "medidas"] },
+          id: {
+            type: "string",
+            pattern: "^(med|inv)_[0-9a-f-]{36}$",
+            description: "El de la medida o, si es una causa, el del informe de investigación que la lleva",
+          },
+          version: { type: "integer", minimum: 1, description: "La de la medida o del informe que se leyó" },
+          texto: { type: "string", minLength: 1, description: "La causa o la descripción, entera y como se leyó" },
+          enClaro: {
+            type: "boolean",
+            description: "Un documento anterior lo reservó a mano y en este vuelve a salir. El filtro lo mira igual",
+          },
+          motivo: {
+            type: "string",
+            maxLength: 2000,
+            description: "Obligatorio, de al menos 20 caracteres. Queda en una tabla reservada: no lo ve la CNRT",
+          },
+        },
+      },
+    },
   },
 } as const;
 
@@ -130,6 +174,21 @@ export const nuevoEnvio = {
       properties: {
         tipo: { type: "string", maxLength: 100, description: "image/jpeg, image/png o application/pdf" },
         contenido: { type: "string", minLength: 4, pattern: "^[A-Za-z0-9+/]+={0,2}$", description: "Base64" },
+      },
+    },
+    confirmaEnClaro: {
+      type: "object",
+      // Sin el motivo responde el 422 del dominio.
+      additionalProperties: false,
+      description:
+        "Solo si el documento lleva en claro un texto que después se reservó a mano (409 `envio-con-textos-reservados`) y ya se " +
+        "mandó así. Con el envío registrado lo ve la CNRT, y anularlo no lo vuelve a ocultar",
+      properties: {
+        motivo: {
+          type: "string",
+          maxLength: 2000,
+          description: "Obligatorio, de al menos 20 caracteres. Queda en una tabla reservada: no lo ve la CNRT",
+        },
       },
     },
   },
@@ -262,7 +321,15 @@ const propiedadesDelDocumento = {
     description: "Los textos que salieron «[reservado]» por llevar datos personales (Ley 25.326)",
     items: {
       type: "object",
-      properties: { numero: numeroEnElDocumento, campo: { type: "string", enum: ["causas", "medidas"] } },
+      properties: {
+        numero: numeroEnElDocumento,
+        campo: { type: "string", enum: ["causas", "medidas"] },
+        aMano: {
+          type: "boolean",
+          description:
+            "Alguno de los de ese campo lo reservó una persona al emitir. Si falta, los tapó todos el filtro",
+        },
+      },
     },
   },
   emitidoEn: instante,

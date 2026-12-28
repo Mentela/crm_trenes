@@ -12,6 +12,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, esIdDe } from "@crm/nucleo";
 import { type FechaCivil, fechaCivilAR, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
 import type { Marcas } from "../dominio/catalogos.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import {
   AVISO_DE_REMISION_POR_DEFECTO_DIAS,
   type DatosDelRegistro,
@@ -36,6 +37,7 @@ import {
 import type { FilaParaEmitir } from "../dominio/remisionALaCnrt.ts";
 import { ahoraDe, type Concesion, condicionDe, type Db, hoyDe, iso } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
+import { reservadosPara } from "./reservasAMano.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 /** Lo que va al parte y al registro: los accidentes y las incidencias, nunca lo del SGSO (REQ-SUC-002). */
@@ -451,6 +453,27 @@ async function datosDeLasFilas(db: Db, filas: FilaDeSuceso[]): Promise<DatosDelR
   });
 }
 
+/**
+ * Las filas del registro para leerlo: lo reservado a mano sale «[reservado]» a quien no ve el original (T1-494; Ley 25.326,
+ * art. 10). `filasParaEmitir` no pasa por acá: el documento lleva sus propias marcas.
+ */
+async function filasParaLeer(db: Db, usuario: Usuario, datos: DatosDelRegistro[], corte: Date) {
+  const filas = datos.map((d) => filaDelRegistro(d, corte));
+  const reservados = await reservadosPara(
+    db,
+    usuario,
+    filas.map((f) => f.sucesoId),
+  );
+  if (!reservados) return filas;
+  return filas.map((f) => ({
+    ...f,
+    causasPresuntas: f.causasPresuntas?.map((c) => (reservados.causa(f.sucesoId, c) ? MARCA_DE_RESERVADO : c)) ?? null,
+    medidasAdoptadas: f.medidasAdoptadas.map((m) =>
+      reservados.medida(m.medidaId) ? { ...m, descripcion: MARCA_DE_RESERVADO } : m,
+    ),
+  }));
+}
+
 export function semestrePedido(concesion: Concesion, numero: number): Semestre {
   if (!Number.isInteger(numero) || numero < 1 || numero > 999) {
     throw invalido("semestre-invalido", "Semestre inválido", "semestre", "Es un número de 1 en adelante");
@@ -523,7 +546,7 @@ export async function filasParaEmitir(
 /**
  * El contenido del registro de un semestre de la concesión a una fecha de corte (REQ-SUC-014): todos los accidentes
  * e incidencias ocurridos en el semestre hasta el corte que el usuario puede ver, cada uno con sus siete campos. El
- * mismo corte da el mismo contenido y la misma huella. Un corte futuro o anterior al semestre responde 422.
+ * mismo corte da el mismo contenido y la misma huella, salvo que después se reserve a mano un texto (T1-494). Un corte futuro o anterior al semestre responde 422.
  */
 export async function contenidoDelRegistro(
   deps: DependenciasDeSucesos,
@@ -549,8 +572,9 @@ export async function contenidoDelRegistro(
     semestre: { numero: semestre.numero, desde: semestre.desde, hasta: semestre.hasta },
     corte: iso(corte),
     filtro: { linea: pedido.linea ?? null },
-    filas: datos.map((d) => filaDelRegistro(d, corte)),
+    filas: await filasParaLeer(deps.db, usuario, datos, corte),
   };
+  // La huella es de lo que ve el usuario: con la del original se podría probar un texto reservado.
   const huella = createHash("sha256").update(JSON.stringify(contenido)).digest("hex");
   const { vence, avisoDesde } = relojDelSemestre(deps.concesion, semestre);
   return { ...contenido, huella, remision: { vence: iso(vence), avisoDesde: iso(avisoDesde) } };
@@ -601,10 +625,11 @@ export async function filaDelSucesoEnElRegistro(
       `Se cargó el ${iso(fecha(fila.registrado_en))}: usá un corte posterior`,
     );
   }
-  const [datos] = await datosDeLasFilas(deps.db, [fila]);
+  const datos = await datosDeLasFilas(deps.db, [fila]);
+  const [leida] = await filasParaLeer(deps.db, usuario, datos, corte);
   return {
     semestre: semestreDe(deps.concesion.tomaDePosesion, fechaCivilAR(fecha(fila.hora_suceso))),
     corte: iso(corte),
-    fila: filaDelRegistro(datos as DatosDelRegistro, corte),
+    fila: leida as FilaDelRegistro,
   };
 }

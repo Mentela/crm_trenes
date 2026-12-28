@@ -6,7 +6,7 @@
 // como 0025-conciliaciones-de-cargas-de-evidencia.sql). `numeric`
 // llega de pg como texto y `date` se lee con `::text` para no pasar por la zona horaria; los casos de uso los
 // convierten. Ninguna tabla admite DELETE (REQ-SUC-016): no hay casos de uso que borren.
-import type { ColumnType, Generated } from "kysely";
+import type { ColumnType, Generated, GeneratedAlways } from "kysely";
 import type { DatoMinimoId } from "../dominio/avisoInicial.ts";
 import type { Categoria, Clase, Gravedad, NoConformidad } from "../dominio/catalogos.ts";
 import type { Registro } from "../dominio/clasificacion.ts";
@@ -20,6 +20,7 @@ import type { DocumentoRemitido, EstadoDeRemision } from "../dominio/parteYRegis
 import type { AccionDerivada, CategoriaDePersonal, Participante, TipoDeCambio } from "../dominio/planDeRespuesta.ts";
 import type { PlazoDeConvenio, TipoDeReloj } from "../dominio/relojes.ts";
 import type { CausaDeAnulacion, TextoReservado } from "../dominio/remisionALaCnrt.ts";
+import type { CampoReservable } from "../dominio/reservasAMano.ts";
 import type { DecisionSobreElEnvio } from "../dominio/validacionDeEnvio.ts";
 
 /** Columna que admite null y se puede omitir al insertar. */
@@ -797,7 +798,13 @@ export type TablasDeSucesos = {
    */
   "sucesos.textos_de_la_auditoria": Conservacion & {
     id: string;
-    tipo: "valor_anterior" | "acceso" | "motivo_de_correccion" | "fundamento_de_descarte";
+    tipo:
+      | "valor_anterior"
+      | "acceso"
+      | "motivo_de_correccion"
+      | "fundamento_de_descarte"
+      | "motivo_de_reserva"
+      | "motivo_de_envio_en_claro";
     /** El recurso del registro de auditoría que nombra la fila. */
     recurso: string;
     /** Dónde estaba el texto en ese registro: su ruta en `antes`, o el campo del pedido. */
@@ -826,6 +833,25 @@ export type TablasDeSucesos = {
     huellas: Json<Record<string, string>>;
     registrado_por: string;
     registrado_en: Generated<Date>;
+  };
+  /**
+   * Qué texto se reservó a mano en un documento para la CNRT, o cuál volvió a salir, quién y cuándo (0038, T1-494; Ley 25.326).
+   * Toda la tabla es `reservado`; el motivo está en `textos_de_la_auditoria`. Inalterable; la aplicación solo agrega.
+   */
+  "sucesos.reservas_a_mano": DelSuceso & {
+    /** El orden en que se guardaron: de un mismo texto vale la última decisión. */
+    orden: GeneratedAlways<string>;
+    documento_id: string;
+    campo: CampoReservable;
+    medida_id: Opcional<string>;
+    informe_id: Opcional<string>;
+    version_del_texto: number;
+    /** SHA-256 del texto: dice cuál de las causas del informe es, sin copiarla. */
+    huella_del_texto: string;
+    en_claro: boolean;
+    motivo_id: string;
+    reservado_por: string;
+    reservado_en: Instante;
   };
   /**
    * Qué cambió cada corrección de la ubicación de un suceso (0035, T1-442): sale en el expediente también sin los reservados.

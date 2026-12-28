@@ -88,7 +88,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "pedirlo otra vez con el mismo corte devuelve el ya emitido (200, `nuevo: false`) aunque los sucesos hayan " +
           "cambiado; una corrección se emite con otro corte, hasta el tope de documentos del período (409). Emitir no lo envía. `textosReservados` dice qué causas o " +
           "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un legajo de uno o dos dígitos sin la palabra «legajo», un " +
-          "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo.",
+          "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo. La que nombra a alguien que " +
+          "no reconoció se marca en `reservas`, con el motivo, y sale «[reservado] a mano» (Ley 25.326). Con otro corte hay que " +
+          "marcarla de nuevo, o decir con `enClaro` que vuelve a salir (409 si no). Un corte ya emitido con otras marcas: 409.",
         tags: TAGS,
         body: pedidoDeDocumento,
         response: { 200: documentoEmitido, 201: documentoEmitido, ...erroresDeEmision },
@@ -160,7 +162,10 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         description:
           "El sistema no lo manda: anota que una persona lo mandó. Cargado hasta 15 minutos después, cumple a la hora " +
           "declarada. Cargado más tarde, cumple a la hora del registro, salvo que traiga el archivo que lo prueba y la " +
-          "hora declarada esté en plazo: queda `a_validar` por otra persona.",
+          "hora declarada esté en plazo: queda `a_validar` por otra persona. Si el documento lleva en claro un texto que " +
+          "después se reservó a mano, 409 con el documento y cada suceso y campo, sin el texto: se manda uno que lo reserve o, " +
+          "si ya se mandó, se registra con `confirmaEnClaro` y su motivo. Con el envío registrado lo ven la CNRT y los demás " +
+          "externos (Ley 25.326; contrato 7.6.5.1).",
         tags: TAGS,
         params: parametroDeDocumento,
         body: nuevoEnvio,
