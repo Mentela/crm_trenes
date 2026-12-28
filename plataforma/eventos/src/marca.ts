@@ -8,9 +8,11 @@ type Lectura = { marca: "ausente" | "produccion" } | { marca: "pruebas" | "dudos
 
 /** La base no contestó al leer la marca: no se envía ahora, y reintentar puede arreglarlo. */
 export class MarcaSinRespuesta extends Error {
-  constructor(codigo: unknown) {
-    // Solo el código: el mensaje original puede traer datos de la conexión.
-    super(`No se envió: no se pudo leer la marca de la base (${typeof codigo === "string" ? codigo : "sin código"})`);
+  constructor(codigo: unknown, original: unknown) {
+    // Solo el código: el mensaje se guarda en la entrega y el original puede traer datos. El original va al log (T1-541).
+    super(`No se envió: no se pudo leer la marca de la base (${typeof codigo === "string" ? codigo : "sin código"})`, {
+      cause: original,
+    });
     this.name = "MarcaSinRespuesta";
   }
 }
@@ -34,7 +36,7 @@ async function leerMarca<Esquema>(db: Kysely<Esquema>): Promise<Lectura> {
     if (typeof codigo === "string" && /^42[0-9A-Z]{3}$/.test(codigo)) {
       return dudosa(`la marca de la base existe y no se puede leer (${codigo})`);
     }
-    throw new MarcaSinRespuesta(codigo);
+    throw new MarcaSinRespuesta(codigo, error);
   }
   if (filas.some((f) => f.entorno === "pruebas")) {
     return { marca: "pruebas", motivo: "la base está marcada entorno=pruebas" };

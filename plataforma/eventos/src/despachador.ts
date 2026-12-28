@@ -11,15 +11,19 @@
 //     `retenida` (marca.ts). Con la suscripción pausada tampoco manda nada y la entrega espera, `pausada` (T1-437).
 //  4. `reencolarRetenidas()` vuelve a encolar las retenidas cuando la marca dice `produccion`, y
 //     `reencolarPausadas()` las pausadas cuando se reactiva su suscripción.
+//  5. Si un trabajo falla, el error entero va al log por `alFallar` en cada intento, y a pg-boss, que lo guarda en la
+//     base, solo la clase y el código (fallas.ts; Ley 25.326, art. 4; T1-541).
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { codigoDelError } from "@crm/nucleo/errores-en-registros";
 import { CompiledQuery } from "kysely";
 import type { JobInsert, PgBoss } from "pg-boss";
 import { opcionDeDesarrollo } from "./desarrollo.ts";
 import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
+import { FallaDeTrabajo, IntentoFallido } from "./fallas.ts";
 import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
 import { crearControlDeEnvio, type Decision, MarcaSinRespuesta } from "./marca.ts";
@@ -71,7 +75,10 @@ export type OpcionesDeDespachador<Esquema = TablasDeEventos> = {
   tiempoLimiteMs?: number;
   /** Eventos por pasada del despacho y entregas por pasada del reencolado. Por defecto, 100. */
   lote?: number;
-  /** Errores del barrido periódico y avisos de una marca de la base dudosa (el worker los manda al log). */
+  /**
+   * Va al log: errores del barrido periódico, avisos de una marca de la base dudosa y cada intento fallido de un trabajo
+   * (`FallaDeTrabajo`). Puede citar datos de una persona: no se guarda en la base.
+   */
   alFallar?: (error: unknown) => void;
 };
 
@@ -96,7 +103,7 @@ export type Despachador = {
   detener(): Promise<void>;
 };
 
-/** Error que hace que pg-boss reprograme el trabajo. */
+/** Error que hace que pg-boss reprograme el trabajo. Queda en la base: su mensaje no cita ningún error. */
 export class ErrorDeEntrega extends Error {
   constructor(mensaje: string) {
     super(mensaje);
@@ -247,6 +254,15 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   const tiempoLimiteMs = opciones.tiempoLimiteMs ?? 10_000;
   const lote = opciones.lote ?? 100;
   const alFallar = opciones.alFallar ?? ((error: unknown) => console.error("Despachador de eventos:", error));
+  /** Deja en el log un intento fallido. Si el log falla, sale por la consola: su error no puede llegar a pg-boss. */
+  const registrarFalla = (cola: string, trabajo: { id: string; data: object }, error: unknown) => {
+    const falla = new FallaDeTrabajo({ cola, id: trabajo.id, datos: trabajo.data }, error);
+    try {
+      alFallar(falla);
+    } catch (delLog) {
+      console.error("Despachador de eventos:", falla, delLog);
+    }
+  };
   const decidirEnvio = crearControlDeEnvio(db, ({ accion, motivo }) => {
     const destino =
       accion === "retener"
@@ -432,10 +448,12 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     return decision.accion === "enviar" ? devolverALaCola("retenida", "reencolada") : 0;
   }
 
-  async function entregar(
+  /** `alFallarElEnvio`: el error original de un envío que no llegó a tener respuesta; en la fila queda solo un motivo. */
+  async function intentarEntrega(
     entregaId: string,
     intentosPrevios?: number,
     trabajoId?: string,
+    alFallarElEnvio?: (error: unknown) => void,
   ): Promise<ResultadoDeEntrega> {
     const fila = await db
       .selectFrom("eventos.entregas as e")
@@ -538,6 +556,8 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         });
         return { estado, intentos: fila.intentos, codigo: fila.ultimo_codigo, reintentar: false };
       }
+      // Antes de guardar el resultado: si la base falla ahí, este error no se pierde.
+      alFallarElEnvio?.(falla);
       bloqueado = falla instanceof DestinoNoPermitido;
       error = motivoDeFalla(falla);
     }
@@ -555,6 +575,9 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       .execute();
     return { estado, intentos, codigo, reintentar };
   }
+
+  const entregar: Despachador["entregar"] = (entregaId, intentosPrevios, trabajoId) =>
+    intentarEntrega(entregaId, intentosPrevios, trabajoId);
 
   let temporizadores: ReturnType<typeof setInterval>[] = [];
   let trabajando = false;
@@ -588,14 +611,30 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     }
     const sondeo = { pollingIntervalSeconds: sondeoSegundos };
     await boss.work<TrabajoInterno>(COLA_INTERNA, sondeo, async (trabajos) => {
-      for (const t of trabajos) await procesarInterno(t.data);
+      for (const t of trabajos) {
+        try {
+          await procesarInterno(t.data);
+        } catch (error) {
+          registrarFalla(COLA_INTERNA, t, error);
+          throw new IntentoFallido(t.data.suscriptor, error);
+        }
+      }
     });
     await boss.work<TrabajoDeWebhook>(COLA_WEBHOOKS, sondeo, async (trabajos) => {
       for (const t of trabajos) {
-        const resultado = await entregar(t.data.entregaId, t.data.intentosPrevios, t.id);
-        if (resultado.reintentar) {
-          throw new ErrorDeEntrega(`Entrega ${t.data.entregaId}: ${resultado.codigo ?? "sin respuesta"}`);
+        const { entregaId, intentosPrevios } = t.data;
+        let motivo = "sin respuesta";
+        let resultado: ResultadoDeEntrega;
+        try {
+          resultado = await intentarEntrega(entregaId, intentosPrevios, t.id, (falla) => {
+            registrarFalla(COLA_WEBHOOKS, t, falla);
+            motivo = codigoDelError(falla instanceof MarcaSinRespuesta ? falla.cause : falla);
+          });
+        } catch (error) {
+          registrarFalla(COLA_WEBHOOKS, t, error);
+          throw new IntentoFallido(`la entrega ${entregaId}`, error);
         }
+        if (resultado.reintentar) throw new ErrorDeEntrega(`Entrega ${entregaId}: ${resultado.codigo ?? motivo}`);
       }
     });
     // Aparte del despacho: una marca bloqueada tarda 3 s en cada lectura y no puede demorar los eventos internos. Si la

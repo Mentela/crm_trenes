@@ -31,6 +31,20 @@ Actualizar pg-boss: subir la versión en `package.json`, generar el SQL con `pnp
 
 El rol `crm_worker` lo crea quien administra la base (en las pruebas, `@crm/db/pruebas`): sin él, `0003-worker-despacha.sql` falla y lo dice.
 
+## Qué queda de un trabajo que falla
+
+El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; REQ-PLA-003 y REQ-PLA-011; T1-541). pg-boss guarda en `pgboss.job.output` lo que se le lanza, con sus propiedades y su `cause`, y lo copia en `source_output` si la cola tiene una de fallidos (hoy ninguna la tiene).
+
+| Qué falla | En `pgboss.job.output` | En el log, por `alFallar` |
+| --- | --- | --- |
+| Un suscriptor interno | `IntentoFallido`: el suscriptor, la clase y el código | `FallaDeTrabajo` |
+| La base durante una entrega | `IntentoFallido`: el id de la entrega, la clase y el código | `FallaDeTrabajo` |
+| El envío, por la red, el DNS, el tiempo o la lectura de la marca | Si se reintenta, `ErrorDeEntrega` con el id, la clase y el código. Si no, nada | `FallaDeTrabajo` |
+| El receptor responde con un error | Si se reintenta, `ErrorDeEntrega` con el id y el código HTTP | Nada: no hay error, y el código queda en `ultimo_error` |
+| El trabajo vence | Un texto fijo de pg-boss | `FallaDeTrabajo`, si el suscriptor falla después |
+
+`FallaDeTrabajo` lleva la cola, el id y los datos del trabajo (que son solo ids) y, en `errors`, el error original y cada una de sus causas. Puede citar datos: es para el log y no se guarda en la base. Sale en cada intento, también en el último.
+
 ## Una base de pruebas no entrega webhooks
 
 Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y comunicaciones que no existieron. Antes de cada envío, `entregar` lee la marca `datos_de_prueba.marca` (`src/marca.ts`, T1-408; REQ-PLA-003). Los suscriptores internos no cambian: reciben los eventos siempre.
