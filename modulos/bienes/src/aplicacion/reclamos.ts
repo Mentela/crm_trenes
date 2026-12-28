@@ -19,13 +19,11 @@
 // estado que figura en ella, confirmada por una persona distinta de quien la cargó (`constatacionDelReclamo.ts`). El
 // `estadoConstatado` del alta queda como lo que declaró quien cargó el reclamo: sin acta no da el escudo (solo puede
 // marcar un deterioro, contra quien lo declara). Cada reclamo se lee con su acta, su confirmación y sus comunicaciones.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Recurso, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosReclamo, EVENTOS_DE_BIENES } from "../contratos.ts";
-import type { TablasDeBienes } from "../db/esquema.ts";
 import type { DestinatarioDeLaHuella, MedioFehaciente } from "../dominio/actaDelInventario.ts";
 import { aFechaArgentina, type EstadoDeBien, fechaArgentina } from "../dominio/bienes.ts";
 import {
@@ -41,6 +39,7 @@ import {
   type EvaluacionDeReclamo,
   validarReclamo,
 } from "../dominio/lineaDeBase.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
 import {
   alcanceDeLectura,
@@ -60,6 +59,7 @@ import {
   type LineaDeBaseLeida,
   lineaDeBaseEnSql,
 } from "./inventarioInicial.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 /** La calificación del reclamo en la línea de base, con lo que se comparó. */
 export type EvaluacionDelReclamo = EvaluacionDeReclamo & {
@@ -408,7 +408,8 @@ const publicado = (reclamo: Reclamo, autor: string): DatosReclamo => ({
   version: reclamo.version,
   fecha: reclamo.fecha,
   referencia: reclamo.referencia,
-  descripcion: reclamo.descripcion,
+  // T1-499 (Ley 25.326): puede nombrar a quien reclama.
+  descripcion: MARCA_DE_RESERVADO,
   estadoConstatado: reclamo.estadoConstatado,
   calificacion: reclamo.evaluacion.calificacion,
   autor,
@@ -464,10 +465,12 @@ export async function registrarReclamo(
       })
       .execute();
     const reclamo = reclamoDe((await leerPorId(trx, id)) as Fila);
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "reclamo",
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
+      empresaId: empresa,
       despues: datosAuditados(reclamo),
     });
     await publicar(trx, { ...EVENTOS_DE_BIENES.reclamoRegistrado, datos: publicado(reclamo, actorDe(usuario)) });
@@ -571,10 +574,12 @@ export async function editarReclamo(
       .where("id", "=", id)
       .execute();
     const reclamo = reclamoDe((await leerPorId(trx, id)) as Fila);
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "reclamo",
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
+      empresaId: anterior.empresaId,
       antes: datosAuditados(anterior),
       despues: datosAuditados(reclamo),
     });

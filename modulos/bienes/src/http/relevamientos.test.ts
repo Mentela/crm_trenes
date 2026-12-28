@@ -4,7 +4,7 @@
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, idDeTexto, prepararEntorno, textosDelRegistro, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -103,13 +103,31 @@ describe("alta del relevamiento", () => {
       actualizadoPor: "usuario:u-concesionario",
       actualizadoEn: "2027-03-01T15:00:00.000Z",
     });
-    expect(await auditados(relevamiento.id)).toEqual([
-      expect.objectContaining({ accion: "crear", actor: "usuario:u-concesionario", despues: relevamiento }),
+    // T1-499: los textos que pueden nombrar a una persona están en la tabla reservada; la auditoría lleva sus ids.
+    const registros = await auditados(relevamiento.id);
+    expect(registros).toEqual([
+      expect.objectContaining({
+        accion: "crear",
+        actor: "usuario:u-concesionario",
+        despues: {
+          ...relevamiento,
+          estadoJuridico: "[reservado]",
+          contratosYGravamenes: [{ tipo: "contrato", descripcion: "[reservado]", referencia: "[reservado]" }],
+          responsable: "[reservado]",
+          textosGuardados: expect.arrayContaining([{ campo: "responsable", id: idDeTexto() }]),
+        },
+      }),
     ]);
+    expect(await textosDelRegistro(entorno.dbAdmin, registros[0]?.despues)).toEqual({
+      responsable: "Ana Pérez (CNRT)",
+      estadoJuridico: "Dominio del Estado nacional, sin litigios",
+      "contratosYGravamenes[0].descripcion": "Alquiler de un local",
+      "contratosYGravamenes[0].referencia": "Expte. 1/2025",
+    });
     expect(await eventos(relevamiento.id)).toEqual([
       {
         tipo: "bienes.relevamiento-registrado",
-        version: 1,
+        version: 2,
         datos: {
           relevamientoId: relevamiento.id,
           bienId,
@@ -117,12 +135,8 @@ describe("alta del relevamiento", () => {
           version: 1,
           existencia: "verificada",
           estadoFisico: "Bueno, techo con filtraciones",
-          estadoJuridico: "Dominio del Estado nacional, sin litigios",
-          contratosYGravamenes: [
-            { tipo: "contrato", descripcion: "Alquiler de un local", referencia: "Expte. 1/2025" },
-          ],
+          contratosYGravamenes: [{ tipo: "contrato" }],
           fecha: "2027-02-25",
-          responsable: "Ana Pérez (CNRT)",
           autor: "usuario:u-concesionario",
         },
       },
@@ -193,10 +207,28 @@ describe("edición del relevamiento", () => {
       registradoPor: "usuario:u-concesionario",
       actualizadoPor: "usuario:u-colega",
     });
-    expect(await auditados(creado.id)).toEqual([
+    const registros = await auditados(creado.id);
+    expect(registros).toEqual([
       expect.objectContaining({ accion: "crear" }),
-      expect.objectContaining({ accion: "modificar", actor: "usuario:u-colega", antes: creado, despues: editado }),
+      expect.objectContaining({
+        accion: "modificar",
+        actor: "usuario:u-colega",
+        antes: creado,
+        despues: {
+          ...editado,
+          estadoJuridico: "[reservado]",
+          responsable: "[reservado]",
+          textosGuardados: [
+            { campo: "responsable", id: idDeTexto() },
+            { campo: "estadoJuridico", id: idDeTexto() },
+          ],
+        },
+      }),
     ]);
+    expect(await textosDelRegistro(entorno.dbAdmin, registros[1]?.despues)).toEqual({
+      responsable: "Equipo conjunto",
+      estadoJuridico: "Sin gravámenes",
+    });
     expect((await eventos(creado.id)).at(-1)).toMatchObject({
       tipo: "bienes.relevamiento-modificado",
       datos: { version: 2, cambios: ["existencia", "estadoFisico", "estadoJuridico", "fecha", "responsable"] },

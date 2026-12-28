@@ -59,6 +59,7 @@ import {
   subirFotos,
 } from "./fotos.ts";
 import { rechazoPorElLimiteDeCargas } from "./limiteDeCargasDeFotos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 /** Una foto de la observación, con quién la cargó y cuándo. */
 export type FotoGuardada = FotoDeObservacion & { id: string; registradaPor: string; registradaEn: string };
@@ -196,8 +197,8 @@ export async function observacionesDeBienes(
   );
 }
 
-/** Una foto como sale en los eventos: sin el id ni el registro. */
-export const sinRegistro = ({ id: _, registradaPor: __, registradaEn: ___, ...foto }: FotoGuardada) => foto;
+/** Una foto como sale en los eventos: sin el id ni el registro y (T1-499; Ley 25.326) sin su autor ni su nombre. */
+export const sinRegistro = ({ huella, capturadaEn }: FotoGuardada) => ({ huella, capturadaEn });
 
 /** Una observación como sale en los eventos `observacion-*`, con quien la escribe. */
 export const publicada = (o: Observacion, autor: string): DatosObservacion => ({
@@ -412,10 +413,12 @@ export async function registrarObservacion(
     const cargas = await registrarIntenciones(trx, usuario, id, empresa, datos.fotos, preparadas.archivos, ahora);
     const [observacion] = await observacionesPorId(trx, [id]);
     if (!observacion) throw noEncontrado(TIPO, id);
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "observacion",
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
+      empresaId: empresa,
       despues: cargas.length > 0 ? { ...observacion, fotosPendientes: cargas.map(intencion) } : observacion,
     });
     await publicar(trx, {
@@ -520,10 +523,12 @@ async function completarCarga(
     const [observacion] = await observacionesPorId(trx, [id]);
     if (!observacion) throw noEncontrado(TIPO, id);
     const nuevas = observacion.fotos.filter((f) => cargas.some((c) => c.id === f.id));
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "observacion",
       actor: actorDe(usuario),
       accion: "guardar-fotos",
       recurso: recurso(id),
+      empresaId: observacion.empresaId,
       antes: anterior,
       despues: { ...observacion, versiones: subidas },
     });

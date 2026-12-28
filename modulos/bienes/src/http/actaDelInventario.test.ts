@@ -10,6 +10,7 @@ import { huellaDeContenido } from "../dominio/huella.ts";
 import {
   congelarPorHttp,
   type Entorno,
+  idDeTexto,
   levantarAlmacenDePrueba,
   prepararEntorno,
   USUARIOS,
@@ -70,10 +71,20 @@ const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const comoPdf = (texto: string) => ({ tipo: "application/pdf", contenido: base64(pdf(texto)) });
 
 const CONSTANCIAS = [
-  { parte: "concesionario", representante: "Juan Gómez, DNI 20111222", cargo: "Apoderado", fecha: "2027-03-10" },
+  {
+    parte: "concesionario",
+    representante: "Juan Gómez",
+    documento: "DNI 20111222",
+    cargo: "Apoderado",
+    fecha: "2027-03-10",
+  },
   { parte: "concedente", representante: "Laura Díaz", cargo: "Ministerio de Transporte", fecha: "2027-03-11" },
   { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-11" },
 ];
+
+/** Las mismas, como quedan en el acta y en la auditoría: el id con que se guardó el documento, en su lugar (T1-499). */
+const conDocumentoGuardado = () =>
+  CONSTANCIAS.map(({ documento, ...c }) => (documento === undefined ? c : { ...c, documentoId: idDeTexto() }));
 
 const pedidoDeActa = (cambios: Record<string, unknown> = {}) => ({
   archivo: comoPdf("Acta de TdP Belgrano N.º 1, firmada"),
@@ -235,7 +246,7 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
     expect(acta).toMatchObject({
       huellaDelContenido: inventario.huella,
       archivo: { tamano: bytes.length },
-      constancias: CONSTANCIAS,
+      constancias: conDocumentoGuardado(),
       cargadaPor: "usuario:u-concesionario",
       cargadaEn: "2027-03-12T15:00:00.000Z",
     });
@@ -261,10 +272,17 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
         despues: expect.objectContaining({
           huellaDelContenido: inventario.huella,
           archivo: acta.archivo,
-          constancias: CONSTANCIAS,
+          constancias: conDocumentoGuardado(),
         }),
       },
     ]);
+    // T1-499: el documento de quien firmó está solo en la tabla reservada, con el id que llevan el acta y su registro.
+    const { rows: documentos } = await sql<{ id: string; texto: string }>`
+      select id, texto from bienes.textos_de_la_auditoria where campo = 'constancias[].documento'`.execute(
+      entorno.dbAdmin,
+    );
+    expect(documentos).toEqual([{ id: acta.constancias[0].documentoId, texto: "DNI 20111222" }]);
+    expect(JSON.stringify([acta, rows])).not.toContain("20111222");
     const { rows: eventos } = await sql<{ datos: Record<string, unknown> }>`
       select datos from eventos.outbox where tipo = 'bienes.acta-del-inventario-cargada'`.execute(entorno.dbAdmin);
     expect(eventos).toEqual([

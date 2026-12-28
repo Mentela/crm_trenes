@@ -118,3 +118,20 @@ describe("comunicación fehaciente de la huella (REQ-BIE-006; contrato 34.3; ADR
     expect(faltaComunicarA([{ destinatarios: ["cnrt"] }, { destinatarios: ["bcyl", "cnrt"] }])).toEqual(["concedente"]);
   });
 });
+
+describe("el documento de quien firmó (T1-499; Ley 25.326)", () => {
+  it("REQ-BIE-006: el documento va en su campo, opcional, y no se acepta dentro del nombre ni del cargo", () => {
+    const con = (cambios: object) =>
+      validarConstancias({ constancias: [{ ...concesionario, ...cambios }, concedente, bcyl] }, ACTA, HOY);
+    expect(con({ documento: " DNI 20111222 " })).toEqual({
+      constancias: [{ ...concesionario, documento: "DNI 20111222" }, concedente, bcyl],
+      errores: [],
+    });
+    expect(con({ documento: "  " }).constancias[0]).toEqual(concesionario);
+    const campos = (cambios: object) => con(cambios).errores.map((e) => e.campo);
+    expect(campos({ representante: "Juan Gómez, DNI 20111222" })).toEqual(["constancias/0/representante"]);
+    expect(campos({ cargo: "Apoderado, DNI 20111222" })).toEqual(["constancias/0/cargo"]);
+    expect(campos({ documento: "1".repeat(101) })).toEqual(["constancias/0/documento"]);
+    expect(campos({ documento: "DNI \u0000" })).toEqual(["constancias/0/documento"]);
+  });
+});
