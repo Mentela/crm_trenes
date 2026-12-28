@@ -31,7 +31,7 @@ Dos reglas para no guardar datos de personas ya están escritas en un solo lugar
 
 ### Qué se hizo (2026-12-28)
 
-- **`soloElCamino`**, en `@crm/nucleo` (`src/direccion.ts`): la función de identidad, sin cambios. No importa nada, así que sirve también en la web.
+- **`soloElCamino`**, en `@crm/nucleo` (`src/direccion.ts`): la función de identidad, sin cambios. No importa nada. Las pantallas igual no la pueden importar desde `@crm/nucleo`, que lleva `node:crypto` por los ids (ADR 0010): si una la necesita, va en una entrada propia.
 - **`codigoDelError`**, en `@crm/nucleo/errores-en-registros` (`src/erroresEnRegistros.ts`): la del worker, sin cambios. Es una entrada aparte porque importa `node:dns` y `node:util`.
 - `src/entradas.test.ts` sigue los `import` desde cada entrada y falla si la principal alcanza un módulo de Node que no sea `node:crypto`, que ya usaban los ids.
 - Una línea en `docs/arquitectura.md`.
@@ -48,7 +48,7 @@ Dos reglas para no guardar datos de personas ya están escritas en un solo lugar
 
 Son los de las funciones originales, que esta tarea no cambia:
 
-- Lo que va dentro del camino queda, también un `?` o un `#` codificados. Una dirección sin esquema (`//usuario:clave@servidor/camino` o `usuario:clave@servidor/camino`) se toma entera como camino, igual que en los tests de T1-527. Si la clave lleva una `/` sin codificar, el servidor termina ahí y lo que sigue queda como camino.
+- Lo que va dentro del camino queda, también un `?` o un `#` codificados. Una dirección sin esquema (`//usuario:clave@servidor/camino` o `usuario:clave@servidor/camino`) se toma entera como camino, igual que en los tests de T1-527. Lo mismo si hay un espacio o un salto de línea delante del esquema. Si la clave lleva una `/` sin codificar, el servidor termina ahí y lo que sigue queda como camino.
 - `codigoDelError` copia el `codigo` de un `ErrorDeDominio` tal cual: lo escribe nuestro código, y no tiene que armarse con un dato.
 
 ### Verificación

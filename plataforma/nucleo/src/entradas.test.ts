@@ -1,5 +1,6 @@
-// `@crm/nucleo` lo pueden usar las pantallas (ADR 0010): un módulo de Node en su entrada principal se nota recién al
-// cargar la página. Lo que necesita uno va en una entrada aparte del paquete (T1-537).
+// Las pantallas no importan `@crm/nucleo`: su entrada principal ya lleva `node:crypto`, por los ids, y la página falla al
+// cargar (ADR 0010). Este control evita que sume otros módulos de Node: lo que los necesita va en una entrada aparte
+// (T1-537).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
