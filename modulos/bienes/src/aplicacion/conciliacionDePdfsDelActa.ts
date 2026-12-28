@@ -69,6 +69,7 @@ import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { type DatosPdfDelActaConciliado, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { EstadoDeIntencionDePdf, TablasDeBienes, TipoDePdfDelActa } from "../db/esquema.ts";
+import type { HallazgoDePdf } from "../dominio/cierreDePdf.ts";
 import {
   type ComprobacionDeLaCorrida,
   ControlesCercanosSinComprobar,
@@ -205,6 +206,9 @@ type Examinada = {
   lecturasVencidas: number;
 };
 
+/** Lo que hace falta de una intención para buscarla en el almacén y decidir cómo queda. */
+export type IntencionBuscada = Pick<Examinada, "clave" | "huella" | "tamano" | "documentoId">;
+
 /** Una entrada del historial de la clave que no es la versión vigente (T1-354). */
 export type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado: Date };
 
@@ -212,7 +216,7 @@ export type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado
  * Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido de `version`, o `null` si el
  * contenido pasó el tamaño de la intención y se dejó de leer.
  */
-type Hallazgo =
+export type Hallazgo =
   | { tipo: "esta"; version: string; huella: string; huellaDelMetadato: string | null; historial: OtraEntrada[] }
   | { tipo: "tamano-distinto"; version: string; tamano: number | null; huellaDelMetadato: string | null }
   | { tipo: "borrada"; version: string; huella: string | null; marcaDeBorrado: string }
@@ -293,9 +297,9 @@ export const otrasEntradas = (versiones: readonly VersionDeClave[], vigente: str
     .filter((v) => v.version !== vigente)
     .map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado, modificado: v.modificado }));
 
-async function buscarEnElAlmacen(
+export async function buscarEnElAlmacen(
   almacen: AlmacenDeLaConciliacionDePdfs,
-  intencion: Examinada,
+  intencion: IntencionBuscada,
   senal: AbortSignal | undefined,
   plazoMs: number,
   tamanoMaximo: number,
@@ -354,7 +358,10 @@ async function buscarEnElAlmacen(
 }
 
 /** El acta o la comunicación que nombra la clave (según el tipo de la intención), con la versión que registró, o `null`. */
-async function documentoQueLaNombra(trx: Trx, intencion: Examinada): Promise<{ id: string; version: string } | null> {
+export async function documentoQueLaNombra(
+  trx: Db | Trx,
+  intencion: Pick<Examinada, "tipo" | "clave">,
+): Promise<{ id: string; version: string } | null> {
   const fila =
     intencion.tipo === "acta"
       ? await trx
@@ -425,7 +432,7 @@ async function marcar(
 }
 
 /** Una alerta de manipulación del almacén: nivel `error` (o `warn` si el log no lo tiene), nunca con el contenido. */
-function alertar(log: LogDeLaConciliacionDePdfs | undefined, objeto: object, mensaje: string): void {
+export function alertar(log: LogDeLaConciliacionDePdfs | undefined, objeto: object, mensaje: string): void {
   if (log?.error) log.error(objeto, mensaje);
   else log?.warn(objeto, mensaje);
 }
@@ -478,6 +485,126 @@ async function tomarIntencion(trx: Trx, { id, estado }: Examinada): Promise<bool
     .skipLocked()
     .executeTakeFirst();
   return fila !== undefined;
+}
+
+/** Lo que se decide de una intención cuyo archivo está, o estuvo, en el almacén. */
+export type Decision = {
+  estado: Exclude<Marca, "fallida">;
+  hallazgo: Exclude<HallazgoDePdf, "archivo-ausente"> | "asentado";
+  version: string;
+  /** La recalculada, o `null` si el contenido no se leyó entero. */
+  huella: string | null;
+  /** Lo que va en la auditoría. */
+  detalle: Record<string, unknown>;
+  alerta: { objeto: object; mensaje: string } | null;
+};
+
+/**
+ * En qué estado queda una intención según lo que se encontró, qué va en la auditoría y qué se alerta. No escribe nada. Es
+ * el mismo criterio para la conciliación y para el cierre manual (T1-534).
+ */
+export async function decidir(
+  hallazgo: Extract<Hallazgo, { tipo: "esta" | "tamano-distinto" | "borrada" }>,
+  intencion: IntencionBuscada,
+  documentoQueLaNombra: () => Promise<{ id: string; version: string } | null>,
+): Promise<Decision> {
+  const { version } = hallazgo;
+  if (hallazgo.tipo === "tamano-distinto") {
+    // T1-354: no es el PDF de la intención; no se bajó (pasa el tamaño máximo) o se dejó de bajar al pasar el esperado.
+    const { tamano, huellaDelMetadato } = hallazgo;
+    return {
+      estado: "huella-distinta",
+      hallazgo: "tamano-distinto",
+      version,
+      huella: null,
+      detalle: {
+        motivo: "tamano-distinto",
+        tamanoDeLaIntencion: intencion.tamano,
+        encontrado: { version, tamano, huellaDelMetadato },
+      },
+      alerta: {
+        objeto: { version, tamanoDeLaIntencion: intencion.tamano, tamanoEncontrado: tamano },
+        mensaje: "El PDF del acta en el almacén no tiene el tamaño de su intención: posible manipulación del almacén",
+      },
+    };
+  }
+  const { huella } = hallazgo;
+  if (hallazgo.tipo === "borrada") {
+    const retenida = { version, huella };
+    return {
+      estado: "borrada-con-retencion",
+      hallazgo: "marca-de-borrado",
+      version,
+      huella,
+      detalle: { retenida, marcaDeBorrado: hallazgo.marcaDeBorrado },
+      alerta: {
+        objeto: { versionRetenida: version, ...retenida },
+        mensaje:
+          "El PDF del acta tiene una marca de borrado encima de su versión retenida: posible manipulación del almacén",
+      },
+    };
+  }
+  const encontrado = { version, huella, huellaDelMetadato: hallazgo.huellaDelMetadato };
+  if (huella !== intencion.huella) {
+    return {
+      estado: "huella-distinta",
+      hallazgo: "otra-huella",
+      version,
+      huella,
+      detalle: { encontrado },
+      alerta: {
+        objeto: { version, huellaDeLaIntencion: intencion.huella, huellaRecalculada: huella },
+        mensaje: "El PDF del acta en el almacén no tiene la huella de su intención: posible manipulación del almacén",
+      },
+    };
+  }
+  const { historial } = hallazgo;
+  if (historial.length > 0) {
+    // T1-354: la clave se escribió más de una vez (`subir` escribe una sola). Con una marca de borrado en el medio,
+    // alguien borró el PDF y lo volvió a subir, aunque sean los mismos bytes.
+    const conMarca = historial.some((v) => v.marcaDeBorrado);
+    const motivo = conMarca ? "re-subida-despues-de-un-borrado" : "otras-versiones-en-la-clave";
+    return {
+      estado: conMarca ? "borrada-con-retencion" : "huella-distinta",
+      hallazgo: motivo,
+      version,
+      huella,
+      detalle: { motivo, encontrado, historial },
+      alerta: {
+        objeto: {
+          version,
+          motivo,
+          historial: historial.map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado })),
+        },
+        mensaje: "El PDF del acta se escribió más de una vez en su clave del almacén: posible manipulación del almacén",
+      },
+    };
+  }
+  const documento = await documentoQueLaNombra();
+  if (documento && (documento.id !== intencion.documentoId || documento.version !== version)) {
+    // T1-354: la fila que nombra la clave registró otra versión (u otro documento): lo vigente no es lo registrado.
+    const registrado = { documentoId: documento.id, version: documento.version };
+    const motivo = "no-es-la-version-registrada";
+    return {
+      estado: "huella-distinta",
+      hallazgo: motivo,
+      version,
+      huella,
+      detalle: { motivo, registrado, encontrado },
+      alerta: {
+        objeto: { version, registrado },
+        mensaje:
+          "El PDF del acta en el almacén no es la versión que registró el acta o la comunicación: posible manipulación del almacén",
+      },
+    };
+  }
+  if (documento) {
+    const detalle = { documentoId: documento.id, encontrado };
+    return { estado: "asentada", hallazgo: "asentado", version, huella, detalle, alerta: null };
+  }
+  // ADR 0002: el archivo queda en el almacén; la marca y la auditoría lo dejan a la vista.
+  const motivo = hallazgo.huellaDelMetadato === null ? "archivo-sin-huella" : "sin-fila-que-lo-nombre";
+  return { estado: "huerfana", hallazgo: motivo, version, huella, detalle: { motivo, encontrado }, alerta: null };
 }
 
 /** Concilia una intención con la fila ya bloqueada. Devuelve cómo quedó, o `null` si una fallida siguió igual. */
@@ -536,31 +663,6 @@ async function conciliarUna(
       deps.log?.warn(objeto, `No se pudo conciliar el PDF del acta con el almacén: sigue ${intencion.estado}`);
       return sinCambios;
     }
-    case "tamano-distinto": {
-      // T1-354: no es el PDF de la intención; no se bajó (pasa el tamaño máximo) o se dejó de bajar al pasar el esperado.
-      const encontrado = {
-        version: hallazgo.version,
-        tamano: hallazgo.tamano,
-        huellaDelMetadato: hallazgo.huellaDelMetadato,
-      };
-      const estado = await marcar(trx, deps, intencion, "huella-distinta", {
-        motivo: "tamano-distinto",
-        tamanoDeLaIntencion: intencion.tamano,
-        encontrado,
-      });
-      alertar(
-        deps.log,
-        {
-          intencionId: intencion.id,
-          clave: intencion.clave,
-          version: hallazgo.version,
-          tamanoDeLaIntencion: intencion.tamano,
-          tamanoEncontrado: hallazgo.tamano,
-        },
-        "El PDF del acta en el almacén no tiene el tamaño de su intención: posible manipulación del almacén",
-      );
-      return estado;
-    }
     case "ausente":
       // Una fallida que sigue sin estar no deja rastro: ni auditoría ni log (revisión de la PR #309).
       if (intencion.estado === "fallida") return null;
@@ -574,85 +676,14 @@ async function conciliarUna(
         return sinCambios;
       }
       return marcar(trx, deps, intencion, "fallida", { motivo: "archivo-ausente" });
-    case "borrada": {
-      const retenida = { version: hallazgo.version, huella: hallazgo.huella };
-      const estado = await marcar(trx, deps, intencion, "borrada-con-retencion", {
-        retenida,
-        marcaDeBorrado: hallazgo.marcaDeBorrado,
-      });
-      alertar(
-        deps.log,
-        { intencionId: intencion.id, clave: intencion.clave, versionRetenida: hallazgo.version, ...retenida },
-        "El PDF del acta tiene una marca de borrado encima de su versión retenida: posible manipulación del almacén",
+    default: {
+      const { estado, detalle, alerta } = await decidir(hallazgo, intencion, () =>
+        documentoQueLaNombra(trx, intencion),
       );
-      return estado;
-    }
-    case "esta": {
-      const encontrado = {
-        version: hallazgo.version,
-        huella: hallazgo.huella,
-        huellaDelMetadato: hallazgo.huellaDelMetadato,
-      };
-      if (hallazgo.huella !== intencion.huella) {
-        const estado = await marcar(trx, deps, intencion, "huella-distinta", { encontrado });
-        alertar(
-          deps.log,
-          {
-            intencionId: intencion.id,
-            clave: intencion.clave,
-            version: hallazgo.version,
-            huellaDeLaIntencion: intencion.huella,
-            huellaRecalculada: hallazgo.huella,
-          },
-          "El PDF del acta en el almacén no tiene la huella de su intención: posible manipulación del almacén",
-        );
-        return estado;
-      }
-      if (hallazgo.historial.length > 0) {
-        // T1-354: la clave se escribió más de una vez (`subir` escribe una sola). Con una marca de borrado en el medio,
-        // alguien borró el PDF y lo volvió a subir, aunque sean los mismos bytes.
-        const conMarca = hallazgo.historial.some((v) => v.marcaDeBorrado);
-        const marca = conMarca ? "borrada-con-retencion" : "huella-distinta";
-        const motivo = conMarca ? "re-subida-despues-de-un-borrado" : "otras-versiones-en-la-clave";
-        const detalle = { motivo, encontrado, historial: hallazgo.historial };
-        const estado = await marcar(trx, deps, intencion, marca, detalle);
-        alertar(
-          deps.log,
-          {
-            intencionId: intencion.id,
-            clave: intencion.clave,
-            version: hallazgo.version,
-            motivo,
-            historial: hallazgo.historial.map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado })),
-          },
-          "El PDF del acta se escribió más de una vez en su clave del almacén: posible manipulación del almacén",
-        );
-        return estado;
-      }
-      const documento = await documentoQueLaNombra(trx, intencion);
-      if (documento && (documento.id !== intencion.documentoId || documento.version !== hallazgo.version)) {
-        // T1-354: la fila que nombra la clave registró otra versión (u otro documento): lo vigente no es lo registrado.
-        const registrado = { documentoId: documento.id, version: documento.version };
-        const estado = await marcar(trx, deps, intencion, "huella-distinta", {
-          motivo: "no-es-la-version-registrada",
-          registrado,
-          encontrado,
-        });
-        alertar(
-          deps.log,
-          { intencionId: intencion.id, clave: intencion.clave, version: hallazgo.version, registrado },
-          "El PDF del acta en el almacén no es la versión que registró el acta o la comunicación: posible manipulación del almacén",
-        );
-        return estado;
-      }
-      if (documento) {
-        return marcar(trx, deps, intencion, "asentada", { documentoId: documento.id, encontrado });
-      }
-      // ADR 0002: el archivo queda en el almacén; la marca y la auditoría lo dejan a la vista.
-      return marcar(trx, deps, intencion, "huerfana", {
-        motivo: hallazgo.huellaDelMetadato === null ? "archivo-sin-huella" : "sin-fila-que-lo-nombre",
-        encontrado,
-      });
+      const quedo = await marcar(trx, deps, intencion, estado, detalle);
+      if (alerta)
+        alertar(deps.log, { intencionId: intencion.id, clave: intencion.clave, ...alerta.objeto }, alerta.mensaje);
+      return quedo;
     }
   }
 }

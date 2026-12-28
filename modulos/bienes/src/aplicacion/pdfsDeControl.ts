@@ -10,6 +10,12 @@ export const TEXTOS_DE_LOS_PDF: Textos = {
   ninguna: "ningún PDF",
   todas: "los PDF del acta",
   unidad: "PDF",
+  cierre: {
+    noConfirma:
+      "Un PDF asentado no se pudo comprobar en el almacén: no se cierra a mano ninguno. Revisá que las ARCHIVOS_* de la API sean las de siempre",
+    faltaUnLado: "No hay un PDF asentado que esté bien de ese lado del pedido, dentro del tope",
+    salteada: "Un PDF asentado se perdió y se salteó al comprobar el almacén: hay que investigarlo",
+  },
 };
 
 /** Una intención se sube una sola vez, al registrarla: `registrada_en` es su último intento. */

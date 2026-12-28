@@ -78,6 +78,8 @@ export type Textos = {
   ninguna: string;
   todas: string;
   unidad: string;
+  /** Los del cierre manual, enteros, que van al log. */
+  cierre: { noConfirma: string; faltaUnLado: string; salteada: string };
 };
 
 export const TEXTOS_DE_LAS_FOTOS: Textos = {
@@ -86,6 +88,12 @@ export const TEXTOS_DE_LAS_FOTOS: Textos = {
   ninguna: "ninguna foto",
   todas: "las fotos",
   unidad: "foto(s)",
+  cierre: {
+    noConfirma:
+      "Una foto guardada no se pudo comprobar en el almacén: no se cierra a mano ninguna. Revisá que las ARCHIVOS_* de la API sean las de siempre",
+    faltaUnLado: "No hay una foto guardada que esté bien de ese lado de la pedida, dentro del tope",
+    salteada: "Una foto guardada se perdió y se salteó al comprobar el almacén: hay que investigarla",
+  },
 };
 
 /** Por qué la foto `guardada` de la comprobación previa no confirma el almacén. */
@@ -289,10 +297,14 @@ export async function controlesDe(
   return [...controles.values()];
 }
 
-/** `controlesDe` las fotos, con la última: las del cierre manual (T1-398). Vacía si no hay ninguna `guardada`. */
-export async function fotosDeControl(db: Db, ids: readonly string[]): Promise<FotoDeControl[]> {
-  const ultima = await ultimaGuardada(db);
-  return ultima ? controlesDe(db, FOTOS, ultima, ids) : [];
+/** `controlesDe` ese origen, con la última: los del cierre manual (T1-398). Vacía si no hay ninguna `guardada`. */
+export async function fotosDeControl(
+  db: Db,
+  ids: readonly string[],
+  origen: OrigenDeLosControles = FOTOS,
+): Promise<FotoDeControl[]> {
+  const ultima = await ultimaDe(db, origen);
+  return ultima ? controlesDe(db, origen, ultima, ids) : [];
 }
 
 /** Con qué se comprueba el almacén de una corrida. */
@@ -459,12 +471,23 @@ async function vecinasDe(db: Db, { guardadas, pendientes }: OrigenDeLosControles
  * perdidas seguidas o si la más reciente no está bien: esa no se saltea, porque con el almacén equivocado es la que
  * falta. Tampoco se saltea una por la que el almacén dio error o que tiene otra versión: no se sabe si se perdió. `null` si
  * no hay ninguna guardada.
+ *
+ * Con `origen` y `textos`, los de los PDF del acta (T1-534). `encontradas`: las pedidas que el almacén tiene en su clave
+ * con el contenido que se registró. Esa prueba vale más que la de una vecina, así que por ellas no hacen falta los dos
+ * lados: alcanza con la más reciente. Lo que se saltea se dice igual.
  */
 export async function comprobarParaElCierre(
-  { db, almacen, log }: { db: Db; almacen: AlmacenConConsulta; log?: LogDeLaConciliacion },
+  {
+    db,
+    almacen,
+    log,
+    origen = FOTOS,
+    textos = TEXTOS_DE_LAS_FOTOS,
+  }: Pick<ComprobacionDeLaCorrida, "db" | "almacen" | "log" | "origen" | "textos">,
   ids: readonly string[],
+  encontradas: ReadonlySet<string> = new Set(),
 ): Promise<ControlesDelCierre | null> {
-  const cercanas = await fotosDeControl(db, ids);
+  const cercanas = await fotosDeControl(db, ids, origen);
   if (cercanas.length === 0) return null;
   const vistas = new Map<string, FallaDelControl | null>();
   const revisar = async (guardada: FotoGuardada) => {
@@ -475,12 +498,8 @@ export async function comprobarParaElCierre(
     return falla;
   };
   const noConfirma = ({ id, clave }: FotoGuardada, { motivo, codigo, detalle }: FallaDelControl) => {
-    alLogDeError(
-      log,
-      { motivo, fotoId: id, clave, ...detalle },
-      "Una foto guardada no se pudo comprobar en el almacén: no se cierra a mano ninguna. Revisá que las ARCHIVOS_* de la API sean las de siempre",
-    );
-    return new AlmacenSinComprobar(motivo, id, codigo);
+    alLogDeError(log, { motivo, [textos.campo]: id, clave, ...detalle }, textos.cierre.noConfirma);
+    return new AlmacenSinComprobar(motivo, id, codigo, textos);
   };
 
   const controles = new Map<string, FotoDeControl>();
@@ -496,13 +515,14 @@ export async function comprobarParaElCierre(
 
   const vecinas = await vecinasDe(
     db,
-    FOTOS,
+    origen,
     sinControl.map((s) => s.fotoId),
   );
   for (const { fotoId, cercana, falla: laDeLaCercana } of sinControl) {
     for (const lado of LADOS) {
       let sana: FotoGuardada | null = null;
-      for (const guardada of vecinas(fotoId, lado)) {
+      const delLado = vecinas(fotoId, lado);
+      for (const guardada of delLado) {
         const falla = await revisar(guardada);
         if (!falla) {
           sana = guardada;
@@ -515,8 +535,11 @@ export async function comprobarParaElCierre(
         salteados.set(guardada.id, salteado);
       }
       if (!sana) {
-        const objeto = { fotoId, lado, salteadas: [...salteados.keys()] };
-        alLogDeError(log, objeto, "No hay una foto guardada que esté bien de ese lado de la pedida, dentro del tope");
+        // Con más perdidas seguidas que el tope de este lado (se cuenta cada lado por separado), lo que falla es el
+        // almacén: tampoco alcanza con haberla encontrado.
+        if (encontradas.has(fotoId) && delLado.length <= MAXIMO_DE_CONTROLES_SALTEADOS) continue;
+        const objeto = { [textos.campo]: fotoId, lado, salteadas: [...salteados.keys()] };
+        alLogDeError(log, objeto, textos.cierre.faltaUnLado);
         throw noConfirma(cercana, laDeLaCercana);
       }
       const control = controles.get(sana.id) ?? { ...sana, ultimaGuardada: false, fotos: [] };
@@ -527,8 +550,8 @@ export async function comprobarParaElCierre(
   for (const { id, clave, hallazgo, fotos } of salteados.values()) {
     alLogDeError(
       log,
-      { motivo: hallazgo, fotoId: id, clave, evidenciaPerdida: true, pendientes: fotos },
-      "Una foto guardada se perdió y se salteó al comprobar el almacén: hay que investigarla",
+      { motivo: hallazgo, [textos.campo]: id, clave, evidenciaPerdida: true, pendientes: fotos },
+      textos.cierre.salteada,
     );
   }
   return { controles: [...controles.values()], salteados: [...salteados.values()] };

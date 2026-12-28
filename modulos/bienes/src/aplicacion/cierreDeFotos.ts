@@ -43,6 +43,7 @@ import {
 } from "../dominio/cierreDeFotos.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
+import { conEsperaDelCandado, errorDeAlmacenSinComprobar } from "./cierreManual.ts";
 import {
   AlmacenSinComprobar,
   alLogDeError,
@@ -62,7 +63,6 @@ import {
 } from "./conciliacionDeFotos.ts";
 import { almacenDeFotos } from "./fotos.ts";
 import { recursoDeObservacion } from "./observaciones.ts";
-import { esCandadoVencido, esperaDelCandado } from "./reclamos.ts";
 
 /** Acciones de la auditoría: ninguna es `marcar-foto-fallida`, la del worker. */
 export const ACCIONES_DEL_CIERRE_DE_FOTOS = {
@@ -310,16 +310,8 @@ async function exigirCerrables(
 // ---------------------------------------------------------------------------------------------------------------------
 // El almacén
 
-const almacenSinComprobar = (detalle: string, causa?: unknown) => {
-  const error = new ErrorDeDominio({
-    codigo: "almacen-sin-comprobar",
-    titulo: "No se pudo comprobar el almacén de las fotos",
-    estado: 503,
-    detalle: `${detalle}: no se cerró ninguna foto`,
-  });
-  error.cause = causa;
-  return error;
-};
+const almacenSinComprobar = (detalle: string, causa?: unknown) =>
+  errorDeAlmacenSinComprobar("las fotos", `${detalle}: no se cerró ninguna foto`, causa);
 
 /**
  * El mismo texto si no hay ninguna `guardada` y si una de control no se confirmó, sin el motivo ni a qué foto pedida
@@ -584,28 +576,16 @@ async function pedidoParaRetirar(db: Db | Trx, usuario: Usuario, id: string) {
   return pedido;
 }
 
-/**
- * Toma filas esperando a lo sumo `esperaDelCandado` (`lock_timeout` local, solo para esta toma): la conciliación tiene la
- * fila de una foto mientras consulta el almacén. Si vence, 409 `foto-ocupada`.
- */
-async function conEspera(trx: Trx, deps: DependenciasDeBienes, tomar: () => Promise<unknown>): Promise<void> {
-  const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
-  await sql`select set_config('lock_timeout', ${`${esperaDelCandado(deps)}ms`}, true)`.execute(trx);
-  try {
-    await tomar();
-  } catch (error) {
-    if (!esCandadoVencido(error)) throw error;
-    const ocupada = new ErrorDeDominio({
-      codigo: "foto-ocupada",
-      titulo: "Otra operación está usando las fotos o el pedido",
-      estado: 409,
-      detalle: "La conciliación, una carga u otro pedido las tiene tomadas: volvé a intentarlo",
-    });
-    ocupada.cause = error;
-    throw ocupada;
-  }
-  await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
-}
+/** Si vence la espera (la conciliación tiene la fila de una foto mientras consulta el almacén), 409 `foto-ocupada`. */
+const fotoOcupada = () =>
+  new ErrorDeDominio({
+    codigo: "foto-ocupada",
+    titulo: "Otra operación está usando las fotos o el pedido",
+    estado: 409,
+    detalle: "La conciliación, una carga u otro pedido las tiene tomadas: volvé a intentarlo",
+  });
+const conEspera = (trx: Trx, deps: DependenciasDeBienes, tomar: () => Promise<unknown>) =>
+  conEsperaDelCandado(trx, deps, tomar, fotoOcupada);
 
 const tomarPedido = (trx: Trx, id: string) =>
   trx.selectFrom("bienes.pedidos_de_cierre_de_fotos").select("id").where("id", "=", id).forUpdate().execute();

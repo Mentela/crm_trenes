@@ -5,6 +5,7 @@ import path from "node:path";
 import { descubrirFuentes } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { COMO_QUEDA_EL_PDF } from "../dominio/cierreDePdf.ts";
 import { esLaMismaPersona } from "../dominio/pedidoDeCongelamiento.ts";
 import { fuenteDeMigracionesBienes } from "./migraciones.ts";
 
@@ -200,9 +201,14 @@ describe("esquema bienes", () => {
       { table_name: "ocupaciones", column_name: "linea", is_nullable: "NO" },
       { table_name: "ocupaciones", column_name: "ramal", is_nullable: "YES" },
       { table_name: "ocupantes", column_name: "empresa_id", is_nullable: "NO" },
+      // T1-534: un PDF asentado que se perdió, con su empresa; la línea es la de su intención.
+      { table_name: "pdfs_asentados_perdidos", column_name: "empresa_id", is_nullable: "NO" },
       // T1-398: un pedido de cierre de fotos es de una línea.
       { table_name: "pedidos_de_cierre_de_fotos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "pedidos_de_cierre_de_fotos", column_name: "linea", is_nullable: "NO" },
+      // T1-534: un pedido de cierre de un PDF del acta es de la línea entera.
+      { table_name: "pedidos_de_cierre_de_pdf", column_name: "empresa_id", is_nullable: "NO" },
+      { table_name: "pedidos_de_cierre_de_pdf", column_name: "linea", is_nullable: "NO" },
       // T1-476: el pedido de congelar el inventario inicial es de la línea entera.
       { table_name: "pedidos_de_congelamiento", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "pedidos_de_congelamiento", column_name: "linea", is_nullable: "NO" },
@@ -782,8 +788,11 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     await expect(base.pool.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
       code: "42501",
     });
-    await expect(base.pool.query("truncate bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
+    // Con `cascade`: desde T1-534 otras tablas la referencian, y sin él Postgres lo rechaza antes que el trigger. El
+    // mensaje, porque el 42501 solo también lo daría el trigger de una de esas tablas.
+    await expect(base.pool.query("truncate bienes.intenciones_de_pdf_del_acta cascade")).rejects.toMatchObject({
       code: "42501",
+      message: expect.stringContaining("bienes.intenciones_de_pdf_del_acta no admite TRUNCATE"),
     });
     await expect(base.poolApp.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
       code: "42501",
@@ -1115,6 +1124,154 @@ describe("el cierre manual de fotos perdidas (T1-398)", () => {
     await expect(base.pool.query(`update ${ITEMS} set hallazgo = 'sin-retencion-compliance'`)).rejects.toMatchObject({
       code: "42501",
     });
+  });
+});
+
+describe("el cierre manual de los PDF del acta (T1-534)", () => {
+  const n36 = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const [cpd, ipa] = [(n: number) => `cpd_${n36(n)}`, (n: number) => `ipa_${n36(n)}`];
+  const PEDIDOS = "bienes.pedidos_de_cierre_de_pdf";
+  const PERDIDOS = "bienes.pdfs_asentados_perdidos";
+  const SALTEADOS = "bienes.controles_salteados_del_cierre_de_pdf";
+
+  /** Una intención más del inventario 1, que congela el describe de T1-77. */
+  const intencion = (n: number) =>
+    base.poolApp.query(
+      `insert into bienes.intenciones_de_pdf_del_acta (id, inventario_id, empresa_id, linea, tipo, documento_id,
+         archivo_clave, huella, tamano, registrada_por, registrada_en)
+       values ($1, $2, 'concesionaria', 'urquiza', 'acta', $3, $4, $5, 10, 'usuario:u', now())`,
+      [ipa(n), `bii_${n36(1)}`, `aii_${n36(n)}`, `bienes/cierre-${n}.pdf`, "c".repeat(64)],
+    );
+  const marcar = (n: number, estado: string) =>
+    base.poolApp.query("update bienes.intenciones_de_pdf_del_acta set estado = $2 where id = $1", [ipa(n), estado]);
+  type Pedido = { hallazgo?: string; quedaria?: string; version?: string | null; empresa?: string; linea?: string };
+  const pedido = (n: number, de: number, p: Pedido = {}) =>
+    base.poolApp.query(
+      `insert into ${PEDIDOS} (id, intencion_id, empresa_id, linea, motivo, hallazgo, quedaria, version_encontrada,
+         pedido_por, pedido_en)
+       values ($1, $2, $3, $4, 'Se cortó', $5, $6, $7, 'usuario:ana', now())`,
+      [
+        cpd(n),
+        ipa(de),
+        p.empresa ?? "concesionaria",
+        p.linea ?? "urquiza",
+        p.hallazgo ?? "archivo-ausente",
+        p.quedaria ?? "fallida",
+        p.version ?? null,
+      ],
+    );
+  const responder = (n: number, estado: string, por: string | null, motivo: string | null = null) =>
+    base.poolApp.query(
+      `update ${PEDIDOS} set estado = $2, respondido_por = $3, respondido_en = now(), motivo_de_la_respuesta = $4
+        where id = $1`,
+      [cpd(n), estado, por, motivo],
+    );
+  const registrar = (n: number, hallazgo = "archivo-ausente", empresa = "concesionaria") =>
+    base.poolApp.query(
+      `insert into ${PERDIDOS} (intencion_id, empresa_id, hallazgo, registrada_por, registrada_en)
+       values ($1, $2, $3, 'usuario:ana', now())`,
+      [ipa(n), empresa, hallazgo],
+    );
+  const saltear = (p: number, control: number, hallazgo = "archivo-ausente") =>
+    base.poolApp.query(`insert into ${SALTEADOS} (pedido_id, control_id, hallazgo) values ($1, $2, $3)`, [
+      cpd(p),
+      ipa(control),
+      hallazgo,
+    ]);
+
+  beforeAll(async () => {
+    for (let n = 801; n <= 806; n++) await intencion(n);
+    await marcar(803, "asentada");
+    await marcar(804, "asentada");
+  });
+
+  it("REQ-BIE-006: un pedido es de una sola intención pendiente de su empresa y su línea, uno abierto por PDF, y nunca la deja asentada", async () => {
+    await expect(pedido(1, 803)).rejects.toMatchObject({ code: "23514" });
+    await expect(pedido(1, 801, { empresa: "otra" })).rejects.toMatchObject({ code: "23514" });
+    await expect(pedido(1, 801, { linea: "belgrano" })).rejects.toMatchObject({ code: "23514" });
+    for (const [hallazgo, quedaria, version] of [
+      ["archivo-ausente", "asentada", null],
+      ["archivo-ausente", "huerfana", null],
+      ["sin-fila-que-lo-nombre", "fallida", "v1"],
+      ["sin-fila-que-lo-nombre", "asentada", "v1"],
+      ["otra-cosa", "fallida", "v1"],
+    ] as const) {
+      await expect(pedido(1, 801, { hallazgo, quedaria, version })).rejects.toMatchObject({
+        constraint: "lo_que_queda_segun_el_hallazgo",
+      });
+    }
+    await expect(pedido(1, 801, { version: "v1" })).rejects.toMatchObject({ constraint: "lo_encontrado" });
+    await expect(pedido(1, 801, { hallazgo: "sin-fila-que-lo-nombre", quedaria: "huerfana" })).rejects.toMatchObject({
+      constraint: "lo_encontrado",
+    });
+    // Los pares que admite son los del dominio.
+    for (const [n, [hallazgo, quedaria]] of Object.entries(COMO_QUEDA_EL_PDF).entries()) {
+      await pedido(10 + n, 806, { hallazgo, quedaria, version: hallazgo === "archivo-ausente" ? null : "v1" });
+      await responder(10 + n, "retirado", "usuario:ana", "Por error");
+    }
+    await pedido(1, 801);
+    await expect(pedido(2, 801)).rejects.toMatchObject({ constraint: "un_pedido_abierto_por_pdf" });
+  });
+
+  it("REQ-BIE-006: la base no deja que confirme o rechace quien pidió, ni con otras mayúsculas, ni que lo retire otra persona, ni confirmarlo sin cerrar el PDF", async () => {
+    await pedido(3, 802);
+    for (const por of ["usuario:ana", "usuario:Ana", " usuario:ana "]) {
+      await expect(responder(3, "rechazado", por, "No")).rejects.toMatchObject({ constraint: "responde_otra_persona" });
+    }
+    await expect(responder(3, "retirado", "usuario:beto", "No")).rejects.toMatchObject({
+      constraint: "retira_quien_pidio",
+    });
+    await expect(responder(3, "rechazado", "usuario:beto")).rejects.toMatchObject({ constraint: "respuesta_completa" });
+    await expect(responder(3, "confirmado", "usuario:beto")).rejects.toMatchObject({ code: "23514" });
+    // Tampoco si quedó en otro estado que el que decía.
+    await marcar(802, "huerfana");
+    await expect(responder(3, "confirmado", "usuario:beto")).rejects.toMatchObject({ code: "23514" });
+    await responder(3, "rechazado", "usuario:beto", "No");
+    await expect(responder(3, "confirmado", "usuario:beto")).rejects.toMatchObject({ code: "42501" });
+
+    await marcar(801, "fallida");
+    for (const por of ["usuario:ana", "usuario:ANA"]) {
+      await expect(responder(1, "confirmado", por)).rejects.toMatchObject({ constraint: "responde_otra_persona" });
+    }
+    for (const columna of ["pedido_por", "motivo", "hallazgo", "intencion_id"]) {
+      await expect(
+        base.poolApp.query(
+          `update ${PEDIDOS} set ${columna} = 'x', estado = 'confirmado', respondido_por = 'usuario:beto',
+             respondido_en = now() where id = $1`,
+          [cpd(1)],
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+    await responder(1, "confirmado", "usuario:beto");
+  });
+
+  it("REQ-BIE-006: un control salteado es un asentado registrado como perdido, entra solo a un pedido abierto, y nada de esto cambia ni se borra", async () => {
+    await expect(registrar(805)).rejects.toMatchObject({ code: "23514" });
+    await expect(registrar(803, "otra-cosa")).rejects.toMatchObject({ code: "23514" });
+    await expect(registrar(803, "archivo-ausente", "otra")).rejects.toMatchObject({ code: "23514" });
+    await pedido(5, 805);
+    await expect(saltear(5, 803)).rejects.toMatchObject({ code: "23503" });
+    await registrar(803);
+    await expect(saltear(5, 803, "sin-retencion-compliance")).rejects.toMatchObject({ code: "23503" });
+    await saltear(5, 803);
+    await registrar(804);
+    await responder(5, "retirado", "usuario:ana", "Apareció");
+    await expect(saltear(5, 804)).rejects.toMatchObject({ code: "23514" });
+    for (const tabla of [PERDIDOS, SALTEADOS]) {
+      for (const pool of [base.pool, base.poolApp]) {
+        await expect(pool.query(`update ${tabla} set hallazgo = hallazgo`)).rejects.toMatchObject({ code: "42501" });
+      }
+    }
+    for (const tabla of [PEDIDOS, PERDIDOS, SALTEADOS]) {
+      for (const pool of [base.pool, base.poolApp]) {
+        await expect(pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      }
+      // El mensaje, porque con `cascade` el 42501 solo también lo daría el trigger de una tabla que la referencia.
+      await expect(base.pool.query(`truncate ${tabla} cascade`)).rejects.toMatchObject({
+        code: "42501",
+        message: expect.stringContaining(`${tabla} no admite TRUNCATE`),
+      });
+    }
   });
 });
 

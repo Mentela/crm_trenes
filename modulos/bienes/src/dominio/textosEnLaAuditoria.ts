@@ -24,6 +24,8 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   lecturaDelOcupante: ["motivo"],
   reclamo: ["descripcion"],
   importacion: ["archivo"],
+  // T1-534: los motivos de quien pide, rechaza o retira el cierre manual de un PDF del acta.
+  cierreDePdf: ["motivo", "motivoDeLaRespuesta"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type RegistroAuditado = keyof typeof RESERVADOS_EN_LA_AUDITORIA;
