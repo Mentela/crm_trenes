@@ -3,7 +3,8 @@
 // audita ni publica eventos: eso lo hace el caso de uso en esa misma transacción, junto con el acto o fundamento y el
 // autor del cambio (REQ-RED-033). Un cambio nunca pisa la versión anterior: le pone la baja en la fecha del cambio y
 // crea otra, así una ubicación de antes se sigue leyendo con lo que regía su día. La excepción es el nombre, que no
-// tiene versiones: `corregirNombre` lo pisa y por eso exige el motivo y la función con que se audita.
+// tiene versiones: `corregirNombre` lo pisa y por eso exige el motivo y la función con que se audita. Lo mismo exige
+// `liberarNombreDeEstacion`, que no lo pisa: deja que lo use otra.
 import { sql } from "@crm/db";
 import { conflicto, noEncontrado } from "@crm/nucleo";
 import type { RawBuilder } from "kysely";
@@ -242,7 +243,7 @@ export async function darDeBajaPuntoFijo(
 
 /**
  * Estación como punto de la red: ramal, nombre y su km desde `vigenteDesde`. Devuelve el id estable que usa
- * `modulos/red-ferroviaria` para guardar sus atributos.
+ * `modulos/red-ferroviaria` para guardar sus atributos. El nombre de otra que vale en el ramal da 409.
  */
 export async function registrarEstacion(
   trx: Escritura,
@@ -254,7 +255,8 @@ export async function registrarEstacion(
   validarFecha(estacion.vigenteDesde, "vigenteDesde");
   await exigirRamal(trx, estacion.ramal);
   const repetida = await sql`
-    select 1 from red.estaciones where ramal = ${estacion.ramal} and nombre = ${estacion.nombre}`.execute(trx);
+    select 1 from red.estaciones
+     where ramal = ${estacion.ramal} and nombre = ${estacion.nombre} and not nombre_liberado`.execute(trx);
   const detalle = `Ya hay una estación ${estacion.nombre} en el ramal ${estacion.ramal}`;
   if (repetida.rows.length > 0) throw conflicto(detalle);
   return traducirConflictos(async () => {
@@ -269,11 +271,15 @@ export async function registrarEstacion(
   }, detalle);
 }
 
-/** Ramal de la estación, o «no encontrada». */
-async function ramalDeLaEstacion(trx: Escritura, estacion: string) {
+function exigirIdDeEstacion(estacion: string) {
   if (typeof estacion !== "string" || !/^\d{1,18}$/.test(estacion)) throw noEncontrado("Estación", String(estacion));
+}
+
+/** Ramal de la estación, o «no encontrada», también si se liberó su nombre: ya no cuenta y nada la cambia. */
+async function ramalDeLaEstacion(trx: Escritura, estacion: string) {
+  exigirIdDeEstacion(estacion);
   const { rows } = await sql<{ ramal: string }>`
-    select ramal from red.estaciones where id = ${estacion}::bigint`.execute(trx);
+    select ramal from red.estaciones where id = ${estacion}::bigint and not nombre_liberado`.execute(trx);
   if (!rows[0]) throw noEncontrado("Estación", estacion);
   return rows[0].ramal;
 }
@@ -355,7 +361,7 @@ export type RegistroDeCorreccion = {
  * si falla, el error revierte la corrección.
  *
  * Rechaza sin motivo (`motivo-obligatorio`, 422), un nombre vacío (`ubicacion-invalida`, 400), lo que no está en la red
- * (404) y el nombre que ya tiene o que ya usa otra línea, otro ramal de la línea u otra estación del ramal (409).
+ * (404) y el nombre que ya tiene o que ya usa otra línea, otro ramal de la línea u otra estación que vale del ramal (409).
  */
 export async function corregirNombre<T extends Escritura>(
   trx: T,
@@ -377,7 +383,9 @@ export async function corregirNombre<T extends Escritura>(
   if (de === "estacion") await ramalDeLaEstacion(trx, id);
 
   const { tabla, clave, tipo, recurso } = CON_NOMBRE[de];
-  const donde = sql`${sql.ref(clave)} = ${id}::${sql.raw(tipo)}`;
+  // Una estación pudo quedar con el nombre liberado mientras esto esperaba su bloqueo: se vuelve a mirar con él tomado.
+  const quePuedeCambiar = de === "estacion" ? sql` and not nombre_liberado` : sql``;
+  const donde = sql`${sql.ref(clave)} = ${id}::${sql.raw(tipo)}${quePuedeCambiar}`;
   // Bloqueada hasta el fin de la transacción: el nombre anterior que se audita es el que se reemplaza.
   const { rows } = await sql<{ id: string; nombre: string }>`
     select ${sql.ref(clave)}::text as id, nombre from ${sql.table(tabla)} where ${donde} for update`.execute(trx);
@@ -397,4 +405,71 @@ export async function corregirNombre<T extends Escritura>(
     despues: { nombre, motivo },
   });
   return { anterior, nombre };
+}
+
+export type LiberacionDeNombre = {
+  /** Id de la estación mal cargada cuyo nombre se libera. */
+  estacion: string;
+  /** Por qué se libera: queda en la auditoría. */
+  motivo: string;
+  /** Quién lo pide, como lo guarda la auditoría: `usuario:<id>`. */
+  actor: string;
+};
+
+/** Lo que se audita al liberar un nombre, con la forma de la entrada de `auditar` de `@crm/auditoria`. */
+export type RegistroDeLiberacion = {
+  actor: string;
+  accion: "liberar-nombre";
+  /** `red.estacion/<id>`. */
+  recurso: string;
+  antes: { nombre: string; nombreLiberado: false };
+  despues: { nombre: string; nombreLiberado: true; motivo: string };
+};
+
+/**
+ * Deja que otra estación del ramal use el nombre de una que se cargó mal (T1-528; REQ-RED-012), y devuelve su ramal y su
+ * nombre para volver a cargarla en la misma transacción. La estación sigue guardada con su nombre y su km, pero ya no
+ * cuenta: no sale en `tramoEntre` y nada la cambia. No tiene vuelta atrás.
+ *
+ * Este paquete no sabe qué está dado de baja (ADR 0009 §1): **quien llama comprueba antes, en la misma transacción, que
+ * la estación está dada de baja por mal cargada**. Si no, quedarían dos que valen para él.
+ *
+ * Rechaza sin motivo (`motivo-obligatorio`, 422), una estación que no está (404), una con el nombre ya liberado y una que
+ * existió y se cerró con fecha, que sigue contando para los días de antes (409).
+ */
+export async function liberarNombreDeEstacion<T extends Escritura>(
+  trx: T,
+  liberacion: LiberacionDeNombre,
+  auditar: (trx: T, registro: RegistroDeLiberacion) => Promise<unknown>,
+): Promise<{ ramal: string; nombre: string }> {
+  exigirTransaccion(trx);
+  if (typeof auditar !== "function") {
+    throw new Error("liberarNombreDeEstacion necesita la función auditar de @crm/auditoria");
+  }
+  const { estacion, actor } = liberacion;
+  const motivo = typeof liberacion.motivo === "string" ? liberacion.motivo.trim() : "";
+  if (motivo === "") throw motivoObligatorio();
+  exigirIdDeEstacion(estacion);
+  // Bloqueada hasta el fin de la transacción: de dos que liberan la misma, la segunda la ve ya liberada.
+  const { rows } = await sql<{ id: string; ramal: string; nombre: string; liberado: boolean; cerrada: boolean }>`
+    select e.id::text as id, e.ramal, e.nombre, e.nombre_liberado as liberado,
+           not exists (select 1 from red.km_de_estaciones k
+                        where k.estacion = e.id and k.vigente_hasta is null) as cerrada
+      from red.estaciones e where e.id = ${estacion}::bigint for update`.execute(trx);
+  const fila = rows[0];
+  if (!fila) throw noEncontrado("Estación", estacion);
+  const { id, ramal, nombre } = fila;
+  if (fila.liberado) throw conflicto(`El nombre ${nombre} de la estación ${id} ya se liberó`);
+  if (fila.cerrada) {
+    throw conflicto(`La estación ${id} existió y se cerró: sigue contando para los días de antes y conserva su nombre`);
+  }
+  await sql`update red.estaciones set nombre_liberado = true where id = ${id}::bigint`.execute(trx);
+  await auditar(trx, {
+    actor,
+    accion: "liberar-nombre",
+    recurso: `red.estacion/${id}`,
+    antes: { nombre, nombreLiberado: false },
+    despues: { nombre, nombreLiberado: true, motivo },
+  });
+  return { ramal, nombre };
 }
