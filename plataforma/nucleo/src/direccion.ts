@@ -1,5 +1,8 @@
-/** El esquema y el servidor (con usuario, clave y puerto) de una dirección absoluta (RFC 9112, 3.2.2). */
-const ESQUEMA_Y_SERVIDOR = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i;
+/**
+ * El servidor de una dirección, con su usuario, su clave y su puerto: con esquema (RFC 9112, 3.2.2), siempre; si empieza
+ * con «//», solo cuando lleva una «@» (RFC 3986, 3.2.1), porque sin ella no hay clave que sacar y puede ser un camino.
+ */
+const SERVIDOR = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/\/[^/?#@]*@)[^/?#]*/i;
 
 /**
  * Solo el camino de la dirección de un pedido, sin decodificarlo. La consulta puede llevar el nombre de una persona
@@ -7,7 +10,7 @@ const ESQUEMA_Y_SERVIDOR = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i;
  * Fastify: en el primer «?» o «#». No lanza: una dirección ilegible no frena el rechazo ni la auditoría.
  */
 export function soloElCamino(direccion: string): string {
-  const desdeElCamino = direccion.replace(ESQUEMA_Y_SERVIDOR, "");
+  const desdeElCamino = direccion.replace(SERVIDOR, "");
   const fin = desdeElCamino.search(/[?#]/);
   return (fin === -1 ? desdeElCamino : desdeElCamino.slice(0, fin)) || "/";
 }
