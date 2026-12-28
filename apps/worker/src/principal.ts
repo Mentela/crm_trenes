@@ -6,6 +6,7 @@ import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./c
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDelArranque } from "./configuracionDeLosModulos.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
+import { paraElLog } from "./fallas.ts";
 import { crearLog } from "./log.ts";
 import { MarcaNoAdmitida } from "./marcaDeProduccion.ts";
 import { crearWorker } from "./worker.ts";
@@ -53,6 +54,6 @@ try {
   if (error instanceof EsquemaDesactualizado) log.error({ pendientes: error.pendientes.length }, error.message);
   else if (error instanceof PgBossDesactualizado) log.error(error.message);
   else if (error instanceof MarcaNoAdmitida) log.error({ motivo: error.motivo }, error.message);
-  else log.error({ err: error }, "el worker no pudo arrancar");
+  else log.error({ err: paraElLog(error) }, "el worker no pudo arrancar");
   process.exit(1);
 }

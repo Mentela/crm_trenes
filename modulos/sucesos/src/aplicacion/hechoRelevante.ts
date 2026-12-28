@@ -12,6 +12,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import { validarDescarteDeHechoRelevante } from "../dominio/hechoRelevante.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import { actorDe, ahoraDe, conservarDe, type DependenciasDelPlan, iso, versionCambiada } from "./comun.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
@@ -52,7 +53,7 @@ export async function descartarHechoRelevante(
       .forUpdate()
       .executeTakeFirstOrThrow();
     if (pedido.version !== fila.version) throw versionCambiada();
-    // Técnico 8.3: un suceso cerrado (T1-30) no cambia más.
+    // Un suceso cerrado (T1-30) no cambia más: es una decisión nuestra, ningún artículo lo pide.
     if (fila.estado === "cerrado") throw sinRelojAbierto("El suceso está cerrado");
     const fundamento = validarDescarteDeHechoRelevante(pedido.fundamento);
     if (fila.descarte_de_hecho_relevante) throw sinRelojAbierto("El hecho relevante ya se descartó");
@@ -68,6 +69,7 @@ export async function descartarHechoRelevante(
       .executeTakeFirst();
     if (reloj?.cumplido_en) throw sinRelojAbierto("El hecho relevante ya se comunicó: el reloj está cumplido");
     const ahora = ahoraDe(deps);
+    const antes = await fotosDeSucesos(trx, [sucesoId]);
     const actualizado = await trx
       .updateTable("sucesos.sucesos")
       .set({
@@ -78,6 +80,7 @@ export async function descartarHechoRelevante(
       .where("id", "=", sucesoId)
       .returning("version")
       .executeTakeFirstOrThrow();
+    await registrarCambiosDelSuceso(trx, antes);
     if (reloj && !reloj.descartado_en) {
       await trx
         .updateTable("sucesos.relojes_del_suceso")

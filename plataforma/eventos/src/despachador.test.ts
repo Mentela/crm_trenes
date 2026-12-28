@@ -1,9 +1,11 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { enTransaccion, sql } from "@crm/db";
-import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eventoExterno } from "./definicion.ts";
 import {
   COLA_INTERNA,
   COLA_WEBHOOKS,
@@ -17,6 +19,16 @@ import { crearReceptor, desarrollo, type Entorno, prepararEntorno } from "./prue
 import { publicar } from "./publicar.ts";
 import { cambiarActividad, crearSuscripcion } from "./suscripciones.ts";
 import type { Evento, NuevoEvento } from "./tipos.ts";
+
+// Los eventos de estos tests salen por webhook: se declaran externos, como en el contrato de un módulo (T1-550).
+for (const tipo of [
+  "sucesos.suceso-registrado",
+  "sucesos.victima-registrada",
+  "trafico.tren-circulado",
+  "obras.obra-iniciada",
+]) {
+  eventoExterno({ tipo, version: 1, motivo: "Evento de prueba que sale por webhook" });
+}
 
 let entorno: Entorno;
 let receptor: Awaited<ReturnType<typeof crearReceptor>>;
@@ -517,6 +529,7 @@ describe("seguridad de las entregas externas", () => {
   async function entregaHacia(url: string, despachador: Despachador) {
     // Un tipo por destino, para que los otros tests no le creen entregas. No se pausa: no saldría (T1-437).
     const tipo = `seguridad.prueba-${++destinos}`;
+    eventoExterno({ tipo, version: 1, motivo: "Evento de prueba que sale por webhook" });
     const suscripcion = await crearSuscripcion(
       entorno.db,
       { nombre: "Destino", url, tipos: [tipo] },
@@ -550,6 +563,114 @@ describe("seguridad de las entregas externas", () => {
     await expect(
       crearSuscripcion(entorno.db, { nombre: "Local", url: receptor.url, tipos: ["*"] }, { permitirHttp: true }),
     ).resolves.toMatchObject({ url: receptor.url });
+  });
+
+  // Ley 25.326, art. 9: una clave no se guarda en claro. El aviso ya va firmado (ADR 0003).
+  const SIN_CREDENCIALES = {
+    campo: "url",
+    mensaje: "Sacá de la URL el usuario y la clave (lo que está antes de la @): el aviso ya va firmado",
+  };
+  const NO_ES_HTTPS = { campo: "url", mensaje: "La URL del webhook es https" };
+
+  it.each([
+    ["usuario y clave", "https://fulano:s3creta@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["usuario sin clave", "https://fulano@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["usuario y dos puntos, sin clave", "https://fulano:@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["clave sin usuario", "https://:s3creta@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["una arroba codificada en el usuario", "https://fulano%40correo:s3creta@erp.ejemplo/", [SIN_CREDENCIALES]],
+    ["una arroba suelta en la clave", "https://fulano:s3cr@eta@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["barras invertidas", "https:\\\\fulano:s3creta@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["ninguna barra", "https:fulano:s3creta@erp.ejemplo/avisos", [SIN_CREDENCIALES]],
+    ["espacios alrededor y un salto de línea", " https://fulano:s3\ncreta@erp.ejemplo/avisos ", [SIN_CREDENCIALES]],
+    ["http y sin permitirHttp", "http://fulano:s3creta@erp.ejemplo/avisos", [NO_ES_HTTPS, SIN_CREDENCIALES]],
+    // Con estas falla `new URL`, y su error repite la dirección entera en `input`.
+    ["la arroba del servidor codificada", "https://fulano:s3creta%40erp.ejemplo/avisos", [NO_ES_HTTPS]],
+    ["un servidor que no se puede leer", "https://fulano:s3creta@[mal/avisos", [NO_ES_HTTPS]],
+  ])(
+    "REQ-PLA-004: el alta rechaza una dirección con credenciales, no la repite ni guarda nada: %s",
+    async (_caso, url, errores) => {
+      const filas = () => entorno.db.selectFrom("eventos.suscripciones").selectAll().orderBy("id").execute();
+      const antes = await filas();
+      const salidas = [
+        ...(["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m)),
+        vi.spyOn(process.stdout, "write"),
+        vi.spyOn(process.stderr, "write"),
+      ];
+      let error: unknown;
+      let escrito: unknown[];
+      try {
+        error = await crearSuscripcion(entorno.db, { nombre: "X", url, tipos: ["*"] }).catch((e: unknown) => e);
+        escrito = salidas.flatMap((s) => s.mock.calls);
+      } finally {
+        for (const salida of salidas) salida.mockRestore();
+      }
+
+      expect(error).toBeInstanceOf(ErrorDeDominio);
+      expect(error).toMatchObject({ codigo: "suscripcion-invalida", estado: 400, errores });
+      expect((error as ErrorDeDominio).errores).toHaveLength(errores.length);
+      // Lo que sale por la API, lo que el log puede sacar del error (también lo que no es enumerable) y lo ya escrito.
+      expect(error).not.toHaveProperty("cause");
+      for (const texto of [
+        JSON.stringify(aProblema(error)),
+        inspect(error, { showHidden: true, depth: null }),
+        inspect(escrito, { depth: null }),
+      ]) {
+        expect(texto).not.toMatch(/fulano|s3|creta|erp\.ejemplo|\[mal/);
+      }
+      expect(await filas()).toEqual(antes);
+    },
+  );
+
+  it("REQ-PLA-004: el alta rechaza el usuario y la clave también con permitirHttp", async () => {
+    const url = receptor.url.replace("http://", "http://fulano:s3creta@");
+    const antes = await entorno.db.selectFrom("eventos.suscripciones").select("id").execute();
+    await expect(
+      crearSuscripcion(entorno.db, { nombre: "X", url, tipos: ["*"] }, { permitirHttp: true }),
+    ).rejects.toMatchObject({ codigo: "suscripcion-invalida", estado: 400, errores: [SIN_CREDENCIALES] });
+    expect(await entorno.db.selectFrom("eventos.suscripciones").select("id").execute()).toHaveLength(antes.length);
+  });
+
+  it.each([
+    "https://erp.ejemplo.com.ar/avisos/@crm",
+    "https://erp.ejemplo.com.ar/avisos?para=mesa@ejemplo.com.ar",
+    "https://erp.ejemplo.com.ar:8443/avisos/mesa%40ejemplo#a@b",
+  ])(
+    "REQ-PLA-004: una arroba fuera del servidor no es una credencial, y la dirección se guarda igual: %s",
+    async (url) => {
+      const { id } = await crearSuscripcion(entorno.db, { nombre: "Con arroba", url, tipos: ["*"] });
+      const fila = await entorno.db
+        .selectFrom("eventos.suscripciones")
+        .select("url")
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+      expect(fila.url).toBe(url);
+    },
+  );
+
+  it("REQ-PLA-004: una suscripción ya guardada con usuario y clave se puede reactivar y sigue despachando", async () => {
+    const tipo = `seguridad.prueba-${++destinos}`;
+    eventoExterno({ tipo, version: 1, motivo: "Evento de prueba que sale por webhook" });
+    const url = receptor.url.replace("http://", "http://fulano:s3creta@");
+    await entorno.db
+      .insertInto("eventos.suscripciones")
+      .values({ id: "sus_de_antes", nombre: "De antes", url, secreto: "whsec_de_antes", tipos: [tipo], activa: false })
+      .execute();
+    expect(await cambiarActividad(entorno.db, "sus_de_antes", true)).toMatchObject({ url, activa: true });
+    const despachador = crearDespachador({ ...desarrollo, db: entorno.db, boss: entorno.boss, reloj });
+    const evento = await publicarEvento({ tipo, version: 1, datos: {} });
+    await despachador.despacharOutbox();
+    const { id } = await entorno.db
+      .selectFrom("eventos.entregas")
+      .select("id")
+      .where("evento_id", "=", evento.id)
+      .where("suscripcion_id", "=", "sus_de_antes")
+      .executeTakeFirstOrThrow();
+
+    expect(await despachador.entregar(id)).toMatchObject({ estado: "entregada", codigo: 200 });
+    expect(receptor.recibidos).toHaveLength(1);
+    expect(receptor.recibidos[0]?.headers.authorization).toBe(
+      `Basic ${Buffer.from("fulano:s3creta").toString("base64")}`,
+    );
   });
 
   it("REQ-PLA-004: en producción las opciones de desarrollo no se pueden activar", async () => {

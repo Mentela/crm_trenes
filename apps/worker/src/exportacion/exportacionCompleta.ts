@@ -63,6 +63,7 @@ import {
   type Manifiesto,
   sql,
 } from "@crm/db";
+import { codigoSeguro } from "@crm/eventos/fallas";
 import {
   type DatosPedidoAprobado,
   EVENTOS_DE_EXPORTACION,
@@ -80,7 +81,7 @@ import {
 } from "@crm/exportacion/worker";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
-import { codigoDelError, DONDE_QUEDO_EL_MENSAJE } from "../codigoDelError.ts";
+import { DONDE_QUEDO_EL_MENSAJE, dejarEnElLog, paraElLog } from "../fallas.ts";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
@@ -219,8 +220,10 @@ const esquemasDelMonorepo = async () => (await descubrirFuentes(RAIZ_DEL_MONOREP
 
 const recursoDelPedido = (id: string) => `exportacion.pedido/${id}`;
 
+const enLaCola = ({ trabajoId }: ContextoDeTrabajo) => ({ cola: TRABAJO_DE_EXPORTACION_COMPLETA, id: trabajoId });
+
 /** Ley 25.326, art. 4; contrato 24.3.3: la auditoría no se corrige, así que va el código del error y no su mensaje. */
-const motivoDe = (error: unknown) => `reintentos agotados: ${codigoDelError(error)}. ${DONDE_QUEDO_EL_MENSAJE}`;
+const motivoDe = (error: unknown) => `reintentos agotados: ${codigoSeguro(error)}. ${DONDE_QUEDO_EL_MENSAJE}`;
 
 async function sha256De(archivo: string): Promise<string> {
   const huella = createHash("sha256");
@@ -258,7 +261,7 @@ export function crearTrabajoDeExportacionCompleta(
   /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
   async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
     const pool = crearPool({ url: dependencias.databaseUrlExportacion, max: 1 });
-    pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa de la exportación"));
+    pool.on("error", (error) => log.error({ err: paraElLog(error) }, "error en una conexión ociosa de la exportación"));
     try {
       const db = crearDb<object>(pool);
       const lista = await esquemas();
@@ -354,8 +357,11 @@ export function crearTrabajoDeExportacionCompleta(
       await marcarFallido(db, pedidoId, motivo, { reloj });
       contexto.log.error({ pedidoId, trabajoId: contexto.trabajoId, motivo }, "exportación completa fallida");
     } catch (error) {
-      contexto.log.error(
-        { err: error, pedidoId, trabajoId: contexto.trabajoId, motivo },
+      dejarEnElLog(
+        contexto.log,
+        enLaCola(contexto),
+        error,
+        { pedidoId, trabajoId: contexto.trabajoId, motivo },
         "la exportación falló y el pedido no se pudo pasar a fallido",
       );
     }
@@ -426,7 +432,9 @@ export function crearTrabajoDeExportacionCompleta(
       } catch (error) {
         // Sin el pedido `listo` nadie descargaría ni borraría la copia: se borra ya.
         await dependencias.almacen.borrar({ clave, version: guardada.version }).catch((errorAlBorrar: unknown) => {
-          log.error({ err: errorAlBorrar, pedidoId, clave }, "no se pudo borrar una exportación sin registrar");
+          const texto = "no se pudo borrar una exportación sin registrar";
+          // La clave va a propósito: es la copia que alguien tiene que borrar a mano.
+          dejarEnElLog(log, enLaCola(contexto), errorAlBorrar, { pedidoId, clave }, texto);
         });
         throw error;
       }
@@ -446,7 +454,8 @@ export function crearTrabajoDeExportacionCompleta(
           throw error;
         }
         // No se relanza: este es el único lugar donde queda el error que cortó el trabajo.
-        log.error({ err: error, pedidoId, trabajoId: contexto.trabajoId }, "la exportación completa venció");
+        const rastro = { pedidoId, trabajoId: contexto.trabajoId };
+        dejarEnElLog(log, enLaCola(contexto), error, rastro, "la exportación completa venció");
         return fallar(db, contexto, pedidoId, MOTIVO_VENCIMIENTO);
       }
       if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, motivoDe(error));
@@ -457,7 +466,7 @@ export function crearTrabajoDeExportacionCompleta(
           // Si la exportación ya había fallado, este error taparía al que la hizo fallar, y el motivo dice que ese quedó
           // en el log. La carpeta la borra después la limpieza de restos (T1-411).
           if (!fallo) throw errorAlBorrar;
-          log.error({ err: errorAlBorrar, pedidoId }, "no se pudo borrar la carpeta temporal");
+          dejarEnElLog(log, enLaCola(contexto), errorAlBorrar, { pedidoId }, "no se pudo borrar la carpeta temporal");
         });
       }
     }

@@ -159,6 +159,9 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
     "Reclama por Ulises Vecino",
     "Reclama por Vera Vecina",
     "Anexo 3 de Zulma Importadora.csv",
+    "No la encuentra Wanda Pedidora",
+    "Que la busque Ximena Buscadora",
+    "La tiene Yago Hallador",
   ];
   /** Tampoco pueden estar, y su único lugar es la tabla de donde salen (la foto pendiente, el ocupante). */
   const EN_SU_TABLA = ["Lidia Perdida", "perdida-de-lidia.jpg", "Juan Carlos Pereyra"];
@@ -226,12 +229,17 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
     entorno.reloj.avanzar(2 * HORA);
     const { rows } = await sql<{ id: string }>`
       select id from bienes.fotos_de_observacion where estado = 'pendiente'`.execute(entorno.db);
-    const pedidoDeCierre = { motivo: "No está en el almacén", fotos: rows.map((f) => f.id) };
+    const pedidoDeCierre = { motivo: "No la encuentra Wanda Pedidora", fotos: rows.map((f) => f.id) };
     const cierres = "/bienes/cierres-de-fotos";
     const rechazado = await crear(cierres, pedidoDeCierre);
-    await crear(`${cierres}/${rechazado.id}/rechazo`, { motivo: "Buscarla otra vez" }, USUARIOS.colega, 200);
+    await crear(
+      `${cierres}/${rechazado.id}/rechazo`,
+      { motivo: "Que la busque Ximena Buscadora" },
+      USUARIOS.colega,
+      200,
+    );
     const retirado = await crear(cierres, pedidoDeCierre);
-    await crear(`${cierres}/${retirado.id}/retiro`, { motivo: "Se busca otra vez" }, undefined, 200);
+    await crear(`${cierres}/${retirado.id}/retiro`, { motivo: "La tiene Yago Hallador" }, undefined, 200);
     const confirmado = await crear(cierres, pedidoDeCierre);
     await pedir(USUARIOS.colega, "POST", `${cierres}/${confirmado.id}/confirmacion`, undefined, 200);
 
@@ -313,6 +321,9 @@ describe("cada campo que puede nombrar a una persona, cargado por la API", () =>
       "fotos[].autor",
       "fotos[].nombre",
       "motivo",
+      // T1-536: los del cierre manual de las fotos.
+      "motivoDelRechazo",
+      "motivoDelRetiro",
       "responsable",
     ]);
   });
@@ -453,9 +464,6 @@ describe("la ayuda de cada campo", () => {
       ["/bienes/relevamientos", ["estadoFisico"]],
       ["/bienes/relevamientos/{id}", ["estadoFisico"], "patch"],
       ["/bienes/observaciones", ["texto", "datoDelAnexo.campo", "datoDelAnexo.valor"]],
-      ["/bienes/cierres-de-fotos", ["motivo"]],
-      ["/bienes/cierres-de-fotos/{id}/rechazo", ["motivo"]],
-      ["/bienes/cierres-de-fotos/{id}/retiro", ["motivo"]],
       ["/bienes/pedidos-de-congelamiento", ["referenciaDelActa"]],
       ["/bienes/reclamos", ["referencia"]],
     ];
@@ -463,6 +471,10 @@ describe("la ayuda de cada campo", () => {
       for (const c of campos) expect.soft(campo(cuerpo(ruta, metodo), c).description, `${ruta} ${c}`).toMatch(AYUDA);
     }
     expect(campo(cuerpo("/bienes/importaciones"), "archivo").description).toMatch(/reservad/i);
+    // T1-536: los motivos del cierre manual de las fotos ya no quedan en claro.
+    for (const ruta of ["", "/{id}/rechazo", "/{id}/retiro"]) {
+      expect(campo(cuerpo(`/bienes/cierres-de-fotos${ruta}`), "motivo").description, ruta).toMatch(/reservad/i);
+    }
     const constancia = campo(cuerpo("/bienes/inventarios-iniciales/{id}/acta"), "constancias.[]");
     expect(constancia.properties.representante?.description).toMatch(/solo el nombre/i);
     expect(constancia.properties.documento?.description).toMatch(/reservad/i);

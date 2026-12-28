@@ -8,8 +8,8 @@ Las tablas y los esquemas `eventos` y `pgboss` son de `crm_migrador` (ADR 0011).
 
 | Rol | Qué tiene | Por qué | Migración |
 | --- | --- | --- | --- |
-| `crm_app` (la API y los casos de uso) | USAGE en `eventos` e INSERT en `outbox (id, tipo, version, ocurrido, datos, reservados)`. Nada más en `eventos` y nada en `pgboss` | `publicar` solo inserta el evento en la transacción del caso de uso. La API atiende Internet: no lee los secretos HMAC, no marca eventos como despachados ni toca colas | `0002-app-publica-en-outbox.sql` (T1-227) |
-| `crm_worker` (el worker: despachador y pg-boss) | Hereda lo de `crm_app` (miembro con `inherit true, set false`, ADR 0018) y recibe, solo él: en `eventos`, SELECT de las columnas del outbox que lee el despacho y UPDATE de `despachado_en`; INSERT y SELECT de `(suscriptor, evento_id)` en `recepciones`; SELECT de `id`, `tipos`, `activa`, `url` y `secreto` en `suscripciones`; INSERT, SELECT y UPDATE por columna en `entregas`. En `pgboss`, USAGE, el DML tabla por tabla que usa pg-boss con `migrate: false` y EXECUTE de `job_now()` y `create_queue(text, jsonb)` | Es exactamente lo que hacen `despachador.ts` y pg-boss en el worker. Sin DELETE ni TRUNCATE en `eventos`, sin escritura en `suscripciones` y sin CREATE en ningún esquema ni en la base | `0003-worker-despacha.sql` y `0004-pg-boss.sql` (T1-248) |
+| `crm_app` (la API y los casos de uso) | USAGE en `eventos` e INSERT en `outbox (id, tipo, version, ocurrido, datos, reservados, externo)`. Nada más en `eventos` y nada en `pgboss` | `publicar` solo inserta el evento en la transacción del caso de uso. La API atiende Internet: no lee los secretos HMAC, no marca eventos como despachados ni toca colas | `0002-app-publica-en-outbox.sql` (T1-227) y `0007-eventos-externos.sql` (T1-550) |
+| `crm_worker` (el worker: despachador y pg-boss) | Hereda lo de `crm_app` (miembro con `inherit true, set false`, ADR 0018) y recibe, solo él: en `eventos`, SELECT de las columnas del outbox que lee el despacho y UPDATE de `despachado_en`; INSERT y SELECT de `(suscriptor, evento_id)` en `recepciones`; SELECT de `id`, `tipos`, `activa`, `url` y `secreto` en `suscripciones`; INSERT, SELECT y UPDATE por columna en `entregas`. En `pgboss`, USAGE, el DML tabla por tabla que usa pg-boss con `migrate: false` y EXECUTE de `job_now()` y `create_queue(text, jsonb)` | Es exactamente lo que hacen `despachador.ts` y pg-boss en el worker. Sin DELETE ni TRUNCATE en `eventos`, sin escritura en `suscripciones` y sin CREATE en ningún esquema ni en la base | `0003-worker-despacha.sql` y `0004-pg-boss.sql` (T1-248), `0007-eventos-externos.sql` (T1-550) |
 | `crm_migrador` | Dueño | Crea y cambia el esquema, incluido el de pg-boss | todas |
 
 El detalle de cada grant y su motivo está en el comentario de cada migración. Los tests de catálogo con las listas cerradas son `src/permisos.test.ts` (`crm_app`) y `src/permisosDelWorker.test.ts` (`crm_worker`, y que `crm_app` no recibió nada de eso).
@@ -52,6 +52,34 @@ Si el error trae bytes de la red o datos del pedido, en `errors` va una copia si
 
 Otro proceso con colas de pg-boss usa lo mismo por la entrada `@crm/eventos/fallas` (T1-549): `codigoSeguro`, `sinBytes`, `FallaDeTrabajo` y `registrarFalla`. El índice del paquete no las suma. El último parámetro de `registrarFalla` es el prefijo con que escribe en la consola si falla el log: un texto fijo de quien llama, nunca un dato. Sin él es «Despachador de eventos».
 
+## A un sistema externo sale solo lo declarado externo
+
+Un evento sale por webhook solo si su módulo lo declaró externo (contrato 7.6.5.1; técnico 9.2.1 inc. 4; REQ-PLA-004 y REQ-PLA-006; T1-550). Lo que no se declara no sale, con ningún filtro, ni crea una entrega. Los suscriptores internos reciben todo.
+
+```ts
+import { eventoExterno } from "@crm/eventos/definicion";
+
+export const EVENTOS_DE_X = {
+  avisoPresentado: eventoExterno({ tipo: "x.aviso-presentado", version: 1, motivo: "Por qué puede salir" }),
+  avisoRegistrado: { tipo: "x.aviso-registrado", version: 1 }, // interno
+} as const;
+```
+
+- **Se declara en el contrato del módulo**, o en el `dominio/eventos.ts` que el contrato reexporta. `src/definicion.test.ts` falla si otro archivo importa esa entrada. La entrada no lleva nada de Node, porque los contratos también los importa la web.
+- **Quien publica no la cambia.** `publicar` busca la declaración por tipo y versión e ignora cualquier otro campo. Si el proceso no cargó el contrato, el evento cuenta como no declarado.
+- **Es por versión.** Una versión nueva se escribe en la misma definición; la anterior, si alguien la publicara a mano, no sale.
+- **Queda en `eventos.outbox.externo`**, porque el despachador corre en otro proceso. Ningún rol tiene UPDATE sobre esa columna y un trigger rechaza el cambio también a la dueña. Declarar un evento vale para los que se publican después: los ya guardados no salen.
+
+| Dónde se mira, siempre en la base | Si no está declarado |
+| --- | --- |
+| Al despachar | No se crea la entrega |
+| Antes de cada envío, antes que la marca y la pausa | `no_realizada`, final, sin sumar un intento |
+| Al reencolar las `retenida` y `pausada` | `no_realizada`, también con la suscripción pausada |
+
+Si una suscripción activa pide por su tipo exacto un evento que no es externo, `alFallar` recibe un aviso con el tipo y el id de la suscripción. Sale una vez por suscripción y tipo en cada proceso. Puede repetirse si la suscripción se pausa y se reactiva. Con `*` o `modulo.*` no se avisa.
+
+**Al desplegar:** parar el worker anterior antes de migrar. No conoce la columna y seguiría mandando lo no declarado.
+
 ## Una base de pruebas no entrega webhooks
 
 Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y comunicaciones que no existieron. Antes de cada envío, `entregar` lee la marca `datos_de_prueba.marca` (`src/marca.ts`, T1-408; REQ-PLA-003). Los suscriptores internos no cambian: reciben los eventos siempre.
@@ -68,7 +96,7 @@ El motivo queda en `ultimo_error`. Ni `retenida` ni `no_realizada` suman un inte
 
 | Estado en `eventos.entregas` | Qué significa | Cómo sigue |
 | --- | --- | --- |
-| `no_realizada` | La base es de pruebas | Final: no sale aunque la marca cambie después |
+| `no_realizada` | La base es de pruebas, o el evento no está declarado externo (T1-550) | Final: no sale aunque la marca cambie después |
 | `retenida` | No se sabe de qué base es. No tiene trabajo en pg-boss | `reencolada` al leer `produccion`; `no_realizada` al leer `pruebas` |
 | `reencolada` | Estuvo retenida y tiene un trabajo nuevo | Como una `pendiente`, pero solo sale si se lee `produccion`; si no, vuelve a `retenida` |
 
@@ -96,3 +124,7 @@ Pausar una suscripción es decir «a este receptor no le mandes más» (Ley 25.3
 - **Lo que no se frena:** un pedido HTTP que ya había salido, y uno cuya entrega se leyó antes de la pausa. Entre esa lectura y el pedido está la lectura de la marca, que tarda hasta 3 s.
 - **Lo que ya pasaba y sigue igual:** si el proceso se corta después del pedido HTTP y antes de guardar el resultado, la entrega se repite con el mismo `x-crm-entrega`, también si en el medio hubo una pausa.
 - **Al desplegar o volver atrás, un solo worker por vez.** Una versión anterior a T1-437 no conoce `reanudada`: si toma ese trabajo, lo da por terminado sin enviar y la entrega queda `reanudada` sin trabajo. Hay que parar el worker viejo antes de arrancar el nuevo, y no volver a la versión anterior con entregas `pausada` o `reanudada`.
+
+## La dirección de una suscripción no lleva usuario ni clave
+
+`crearSuscripcion` rechaza con `suscripcion-invalida` una dirección con usuario, con clave o con las dos (Ley 25.326, art. 9; T1-547; REQ-PLA-004): se guardaría en claro, y el aviso ya va firmado con el secreto de la suscripción (ADR 0003). Decide sobre la dirección ya leída por `new URL`, la misma que se usa al enviar. El error no repite la dirección. Las que ya estaban guardadas no se migran: se pueden pausar, reactivar y siguen despachando.

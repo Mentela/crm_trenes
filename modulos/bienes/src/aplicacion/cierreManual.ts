@@ -1,10 +1,23 @@
 // Lo que comparten el cierre manual de las fotos perdidas (T1-398, `cierreDeFotos.ts`) y el de los PDF del acta (T1-534,
-// `cierreDePdf.ts`): el 503 si el almacén no se pudo comprobar y la espera de los candados.
+// `cierreDePdf.ts`): el 503 si el almacén no se pudo comprobar, el plazo para leer lo que hay y la espera de los candados.
+import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { sql } from "@crm/db";
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { DependenciasDeBienes } from "./bienes.ts";
 import type { Trx } from "./comun.ts";
+import { conRetencionMinima } from "./conciliacionDeFotos.ts";
+import type { AlmacenDeLaConciliacionDePdfs } from "./conciliacionDePdfsDelActa.ts";
 import { esCandadoVencido, esperaDelCandado } from "./reclamos.ts";
+
+/**
+ * Plazo para leer lo que hay en el almacén y recalcular su huella al pedir o confirmar: 30 s por pedido, porque hay una
+ * persona esperando la respuesta. Vencido, 503 y no se cierra nada.
+ */
+export const PLAZO_DE_LA_LECTURA_AL_CERRAR_MS = 30_000;
+
+/** Con lo que hace falta para mirar una clave, su retención y sus versiones (`buscarEnElAlmacen`). */
+export const conHistorial = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDePdfs =>
+  conRetencionMinima(almacen) && typeof (almacen as Partial<AlmacenS3>).versionesDe === "function";
 
 /** 503 `almacen-sin-comprobar`. El detalle no dice qué guardado de control falló: puede ser de otra empresa (7.2.10.2). */
 export function errorDeAlmacenSinComprobar(que: string, detalle: string, causa?: unknown): ErrorDeDominio {

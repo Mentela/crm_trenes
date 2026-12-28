@@ -8,8 +8,12 @@
 // Como todo handler, una tarea es idempotente: pg-boss la reintenta si falla, dos veces enseguida (su valor por
 // omisión) o las que diga `reintentos`. Con 0, la que falla queda `failed` y el próximo intento es la corrida siguiente
 // del cron: un trabajo fallido no ocupa la cola `singleton`.
+// El error de cada intento queda en el log, y pg-boss recibe una `TareaFallida` con el código y sin el mensaje, que puede
+// citar un dato de una persona (Ley 25.326, art. 4; T1-540).
 import type { Kysely } from "@crm/db";
+import { codigoSeguro } from "@crm/eventos/fallas";
 import { PgBoss, type SendOptions } from "pg-boss";
+import { dejarEnElLog, TrabajoFallido } from "./fallas.ts";
 import type { Log } from "./log.ts";
 
 export const ZONA_HORARIA_POR_DEFECTO = "America/Argentina/Buenos_Aires";
@@ -86,6 +90,14 @@ export type OpcionesDeRegistro = {
   sondeoSegundos: number;
 };
 
+/** Lo que pg-boss guarda de una tarea que falló. En `name` sigue la clase del error, con su código si tiene. */
+export class TareaFallida extends TrabajoFallido {
+  constructor(tarea: string, error: unknown) {
+    super(tarea, error);
+    this.name = codigoSeguro(error);
+  }
+}
+
 /** Crea la cola, el cron y el worker de cada tarea; quita el cron de las tareas que ya no están registradas. */
 export async function registrarTareas(
   tareas: readonly TareaProgramada[],
@@ -108,8 +120,15 @@ export async function registrarTareas(
     await boss.work(tarea.nombre, { pollingIntervalSeconds: sondeoSegundos }, async (trabajos) => {
       for (const trabajo of trabajos) {
         const inicio = Date.now();
-        await tarea.manejar({ trabajoId: trabajo.id, db, log, senal: trabajo.signal });
-        log.info({ tarea: tarea.nombre, trabajoId: trabajo.id, ms: Date.now() - inicio }, "tarea terminada");
+        const rastro = { tarea: tarea.nombre, trabajoId: trabajo.id };
+        try {
+          await tarea.manejar({ trabajoId: trabajo.id, db, log, senal: trabajo.signal });
+          log.info({ ...rastro, ms: Date.now() - inicio }, "tarea terminada");
+        } catch (error) {
+          const texto = `falló un intento de la tarea ${tarea.nombre}`;
+          dejarEnElLog(log, { cola: tarea.nombre, id: trabajo.id }, error, rastro, texto);
+          throw new TareaFallida(tarea.nombre, error);
+        }
       }
     });
   }

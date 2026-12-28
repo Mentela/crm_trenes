@@ -5,10 +5,13 @@
 // Una vuelta que falla queda en el log y además como un trabajo `failed`, para que se vea en la base. Ese trabajo es
 // solo el rastro: se crea y se falla en una misma transacción, en una cola que ningún worker atiende. Así otro worker,
 // en otra máquina, nunca lo toma ni puede creer que limpió este disco; `data` dice de qué máquina y proceso es. La
-// vuelta siguiente del mismo proceso es el reintento.
+// vuelta siguiente del mismo proceso es el reintento. Guarda el código del error y no su mensaje, que puede citar un dato
+// de una persona (Ley 25.326, art. 4; T1-540).
 import { hostname } from "node:os";
 import type { Kysely } from "@crm/db";
 import type { PgBoss } from "pg-boss";
+import { RestosSinBorrar } from "./exportacion/restos.ts";
+import { dejarEnElLog, TrabajoFallido } from "./fallas.ts";
 import type { Log } from "./log.ts";
 import { adaptadorDe, colaDeFallasDe, type TrabajoADemanda } from "./trabajos.ts";
 
@@ -41,7 +44,8 @@ export function crearMantenimiento({ trabajos, boss, db, log, temporizador }: Op
   const enCurso = new Set<Promise<void>>();
 
   async function dejarFallido(cola: string, error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    // El de `RestosSinBorrar` lo arma la limpieza con rutas y códigos del sistema: dice qué carpeta hay que borrar a mano.
+    const { message } = error instanceof RestosSinBorrar ? error : new TrabajoFallido(cola, error);
     await db.transaction().execute(async (trx) => {
       const opciones = { db: adaptadorDe(trx) };
       const id = await boss.send(cola, { maquina: hostname(), pid: process.pid }, { ...opciones, retryLimit: 0 });
@@ -52,14 +56,16 @@ export function crearMantenimiento({ trabajos, boss, db, log, temporizador }: Op
 
   /** Nunca lanza: una vuelta que falla no frena al worker ni a las que siguen. */
   async function correr(cola: string, mantenimiento: NonNullable<TrabajoADemanda["enCadaProceso"]>) {
+    const proceso = { cola, id: `del proceso ${process.pid}` };
+    const rastro = { mantenimiento: cola };
     try {
       await mantenimiento.correr({ log });
     } catch (error) {
-      log.error({ err: error, mantenimiento: cola }, "falló el mantenimiento de este proceso");
+      dejarEnElLog(log, proceso, error, rastro, "falló el mantenimiento de este proceso");
       try {
         await dejarFallido(cola, error);
       } catch (errorAlRegistrar) {
-        log.error({ err: errorAlRegistrar, mantenimiento: cola }, "no se pudo dejar el trabajo fallido");
+        dejarEnElLog(log, proceso, errorAlRegistrar, rastro, "no se pudo dejar el trabajo fallido");
       }
     }
   }

@@ -23,6 +23,7 @@ import {
   validarNormalizacion,
 } from "../dominio/normalizacion.ts";
 import { auditado } from "../dominio/textosEnLaAuditoria.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import {
   actorDe,
   ahoraDe,
@@ -149,11 +150,13 @@ export async function registrarInicioDeTrabajos(
       ahora: ahoraDe(deps),
     });
     const anterior = sucesoDe(fila);
+    const antes = await fotosDeSucesos(trx, [sucesoId]);
     await trx
       .updateTable("sucesos.sucesos")
       .set({ inicio_trabajos: inicio, version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
       .where("id", "=", sucesoId)
       .execute();
+    await registrarCambiosDelSuceso(trx, antes);
     const restitucion = await cumplirReloj(trx, sucesoId, "restitucion", inicio);
     const suceso = sucesoDe(await consultaDeSucesos(trx).where("s.id", "=", sucesoId).executeTakeFirstOrThrow());
     await auditar<TablasDeSucesos>(trx, {
@@ -258,6 +261,7 @@ export async function normalizarSuceso(
       sinPrecaucion: pedido.sinPrecaucion ?? null,
     });
     const anterior = sucesoDe(fila);
+    const antes = await fotosDeSucesos(trx, [sucesoId]);
     const id = nuevoId("nor");
     await trx
       .insertInto("sucesos.normalizaciones_del_suceso")
@@ -284,6 +288,7 @@ export async function normalizarSuceso(
       })
       .where("id", "=", sucesoId)
       .execute();
+    await registrarCambiosDelSuceso(trx, antes);
     await cumplirReloj(trx, sucesoId, "restablecimiento", normalizacion.normalizadoEn);
     const suceso = sucesoDe(await consultaDeSucesos(trx).where("s.id", "=", sucesoId).executeTakeFirstOrThrow());
     const registrada = normalizacionDe(
