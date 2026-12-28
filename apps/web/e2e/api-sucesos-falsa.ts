@@ -133,6 +133,13 @@ export type LecturaReservadaFalsa = { sucesoId: string; motivo: string };
 /** El mismo tope del motivo que la API real (`MOTIVO_MAXIMO` de `dominio/datosReservados.ts`). */
 const MOTIVO_MAXIMO = 500;
 
+/**
+ * La investigación del suceso, aparte de su estado (`INVESTIGACIONES` de `dominio/situacionDeInvestigacion.ts`, T1-384):
+ * `apps/web` no puede importar el dominio del módulo, así que se repite acá, como los demás catálogos.
+ */
+const INVESTIGACIONES = ["sin_abrir", "en_curso", "concluida"] as const;
+type Investigacion = (typeof INVESTIGACIONES)[number];
+
 type Normalizacion = { en: string; boletinDePrecaucion: string | null; fundamentoSinPrecaucion: string | null };
 
 type Estado = SucesoFalso & {
@@ -148,6 +155,8 @@ type Estado = SucesoFalso & {
   normalizacion: Normalizacion | null;
   documentos: DocumentoFalso[];
   evidencias: EvidenciaFalsa[];
+  /** El informe de investigación interna, si se abrió, y cuándo se firmó (contrato 7.6.4.2 y 7.6.4.3). */
+  informe: { firmadoEn: string | null } | null;
   reservados: DatosReservadosFalsos;
 };
 
@@ -227,6 +236,17 @@ function finDeCincoDiasHabiles(desde: number): number {
     if (semana !== 0 && semana !== 6) habiles++;
   }
   return Date.parse(`${dia}T23:59:59.000-03:00`);
+}
+
+/**
+ * La investigación deducida de lo guardado, con la regla de `investigacionDelSuceso` del módulo (contrato 7.6.4.1 a
+ * 7.6.4.3; técnico 8.3.6): en curso desde que se abre el informe interno; concluida con él firmado y el expediente
+ * abierto, porque sin expediente no consta si hubo un operador. Acá ninguno lo tiene (`conOperador: false`), así que el
+ * informe conjunto no entra.
+ */
+function investigacionDe(s: Estado): Investigacion {
+  if (!s.informe) return "sin_abrir";
+  return s.informe.firmadoEn && s.documentos.length > 0 ? "concluida" : "en_curso";
 }
 
 type Reloj = {
@@ -426,6 +446,21 @@ export class ApiDeSucesosFalsa {
     s.evidencias.push(evidencia);
   }
 
+  /** Abre el informe de investigación interna (contrato 7.6.4.1 y 7.6.4.2): puede ser antes de normalizar. */
+  abrirInvestigacion(id: string) {
+    const s = this.suceso(id);
+    if (s.informe) throw new Error("El informe de investigación ya está abierto");
+    s.informe = { firmadoEn: null };
+  }
+
+  /** Firma el informe de investigación interna a la hora del servidor (contrato 7.6.4.3; técnico 8.3.4). */
+  firmarInvestigacion(id: string) {
+    const s = this.suceso(id);
+    if (!s.informe) throw new Error("No hay informe de investigación que firmar");
+    if (s.informe.firmadoEn) throw new Error("El informe de investigación ya está firmado");
+    s.informe.firmadoEn = enIso(this.ahora());
+  }
+
   // --- Las rutas ------------------------------------------------------------------------------------------------
 
   private async atender(route: Route) {
@@ -459,7 +494,15 @@ export class ApiDeSucesosFalsa {
     if (metodo !== "GET") return problema(route, 404, "No existe en la API de sucesos de prueba");
 
     const consulta = url.searchParams;
-    if (ruta === "/sucesos/tablero") return route.fulfill({ json: this.tablero(consulta) });
+    if (ruta === "/sucesos/tablero") {
+      // Como `filtroDeInvestigacion` del módulo: un valor que no es del catálogo (tampoco el vacío) es un 400.
+      const filtro = consulta.get("investigacion");
+      if (filtro !== null && !INVESTIGACIONES.some((i) => i === filtro)) {
+        const errores = [{ campo: "/investigacion", mensaje: "must be equal to one of the allowed values" }];
+        return problema(route, 400, TITULO_DEL_400, { codigo: "validacion", errores });
+      }
+      return route.fulfill({ json: this.tablero(consulta) });
+    }
     if (ruta === "/sucesos/escenarios-de-peaje") return route.fulfill({ json: ESCENARIOS });
     if (ruta === "/sucesos/indicadores") return route.fulfill({ json: this.indicadores(consulta) });
     if (ruta === "/sucesos/parte-diario") return route.fulfill({ json: this.parte(consulta) });
@@ -493,7 +536,9 @@ export class ApiDeSucesosFalsa {
       case "/evidencias":
         return route.fulfill({ json: { sucesoId: s.id, evidencias: s.evidencias.map((e) => this.evidencia(s, e)) } });
       case "/investigacion":
-        return problema(route, 404, "Todavía no hay informe de investigación");
+        return s.informe
+          ? route.fulfill({ json: this.informeDe(s, s.informe) })
+          : problema(route, 404, "Todavía no hay informe de investigación");
       case "/medidas":
         return route.fulfill({ json: { sucesoId: s.id, medidas: [] } });
       case "/dano":
@@ -571,6 +616,7 @@ export class ApiDeSucesosFalsa {
       normalizacion: null,
       documentos: [],
       evidencias: [],
+      informe: null,
       reservados: { personas: [], documentos: [], pedidosDeInforme: [] },
     };
     this.sucesos.set(suceso.id, suceso);
@@ -668,6 +714,7 @@ export class ApiDeSucesosFalsa {
     const a = s.alta;
     return {
       ...this.registrado(s),
+      investigacion: investigacionDe(s),
       clase: a.clase,
       categoria: a.categoria,
       subtipo: null,
@@ -712,6 +759,26 @@ export class ApiDeSucesosFalsa {
       danosEnLaVia: this.conDanosEnLaVia(s),
       boletinDePrecaucion: n.boletinDePrecaucion,
       fundamentoSinPrecaucion: n.fundamentoSinPrecaucion,
+    };
+  }
+
+  /** `GET /sucesos/:id/investigacion` (REQ-SUC-009): el informe interno, con contenido sintético al firmarlo. */
+  private informeDe(s: Estado, { firmadoEn }: { firmadoEn: string | null }) {
+    const contenido = {
+      causas: firmadoEn ? ["Causa sintética"] : [],
+      conclusiones: firmadoEn ? "Conclusiones sintéticas" : null,
+      fundamentoSinMedidas: firmadoEn ? "Fundamento sintético" : null,
+      cronograma: [],
+    };
+    return {
+      id: `inv_${s.id}`,
+      sucesoId: s.id,
+      ...contenido,
+      firmado: firmadoEn !== null,
+      firmadoPor: firmadoEn && "u-e2e",
+      firmadoEn,
+      huella: firmadoEn && huellaDe(JSON.stringify(contenido)),
+      version: firmadoEn ? 2 : 1,
     };
   }
 
@@ -837,10 +904,15 @@ export class ApiDeSucesosFalsa {
     return [...this.sucesos.values()].filter((s) => (!linea || s.linea === linea) && (!ramal || s.ramal === ramal));
   }
 
-  /** `GET /sucesos/tablero` (REQ-SUC-034): los sucesos abiertos con sus relojes, el vencimiento más próximo primero. */
+  /**
+   * `GET /sucesos/tablero` (REQ-SUC-034): los sucesos abiertos con sus relojes, el vencimiento más próximo primero; con
+   * `investigacion`, solo los que están en esa situación (T1-384).
+   */
   private tablero(consulta: URLSearchParams) {
     const ahora = this.ahora();
-    const sucesos = this.enElAlcance(consulta).map((s) => {
+    const investigacion = consulta.get("investigacion");
+    const elegidos = this.enElAlcance(consulta).filter((s) => !investigacion || investigacionDe(s) === investigacion);
+    const sucesos = elegidos.map((s) => {
       const relojes = relojesDe(s).map((r) => ({ ...r, estado: estadoDelReloj(r, ahora), exposicion: null }));
       const pendientes = relojes.filter((r) => !r.cumplidoEn).map((r) => r.vence);
       return {
@@ -850,6 +922,7 @@ export class ApiDeSucesosFalsa {
         ramal: s.ramal,
         km: s.km,
         estado: s.estado,
+        investigacion: investigacionDe(s),
         clase: s.alta.clase,
         gravedad: s.alta.gravedad,
         horaSuceso: s.horaSuceso,
