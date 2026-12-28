@@ -81,7 +81,7 @@ export type EntradaDeRelojes = {
   interrumpe: boolean;
   /** Motivos de hecho relevante (motivosDeHechoRelevante): sin motivo no corre el reloj de la cláusula 24.3.1. */
   motivosDeHechoRelevante: readonly string[];
-  /** Quien descarta el hecho relevante lo funda; el fundamento queda en la auditoría (capa de aplicación). */
+  /** Quien descarta el hecho relevante lo funda; la auditoría lo referencia (capa de aplicación). */
   descarteDeHechoRelevante?: { fundamento: string } | null;
   horaSuceso: Date;
   horaConocimiento: Date;

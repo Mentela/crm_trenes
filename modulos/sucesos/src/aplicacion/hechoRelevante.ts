@@ -1,19 +1,21 @@
 // Descarte del hecho relevante (T1-27; REQ-SUC-006). Contrato 24.3.1: un suceso con algún motivo (víctimas fatales,
 // heridos, accidente grave, interrupción de la vía principal, incendio o derrame, incidente grave) abre el reloj de
 // 24 h desde la hora de conocimiento al darse de alta (T1-22, `sincronizarRelojes`), y corre hasta que alguien lo
-// descarta con fundamento («Interpretación: validar con el asesor»). El fundamento queda en el suceso, en el reloj y en
-// la auditoría; el evento no lo lleva (texto libre). La comunicación al Concedente y a la CNRT que cumple el reloj es
-// la de `comunicaciones.ts` (T1-73).
-import { auditar } from "@crm/auditoria";
+// descarta con fundamento («Interpretación: validar con el asesor»). El fundamento es texto libre y
+// puede nombrar a una persona (Ley 25.326): queda en el suceso, en el reloj y en `textos_de_la_auditoria`, que no se puede
+// cambiar, y la auditoría lleva el id de esa fila y un compromiso con sal de su huella (T1-532). El evento no lo lleva. La
+// comunicación al Concedente y a la CNRT que cumple el reloj es la de `comunicaciones.ts` (T1-73).
+import { createHash } from "node:crypto";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
-import type { TablasDeSucesos } from "../db/esquema.ts";
 import { validarDescarteDeHechoRelevante } from "../dominio/hechoRelevante.ts";
-import { actorDe, ahoraDe, type DependenciasDelPlan, iso, versionCambiada } from "./comun.ts";
+import { actorDe, ahoraDe, conservarDe, type DependenciasDelPlan, iso, versionCambiada } from "./comun.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
+import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
+import { auditarDescarte } from "./textosDeLaAuditoria.ts";
 
 export type DescarteDeHechoRelevante = { fundamento: string; version: number };
 
@@ -90,13 +92,21 @@ export async function descartarHechoRelevante(
       descartadoEn: iso(ahora),
       version: actualizado.version,
     };
-    // Contrato 24.3.1: el fundamento del descarte queda en la auditoría.
-    await auditar<TablasDeSucesos>(trx, {
-      actor: actorDe(usuario),
+    // Contrato 24.3.1 y REQ-SUC-006: el fundamento queda guardado sin poder cambiarse, y la auditoría lo referencia. El
+    // compromiso prueba que el texto guardado es el que se escribió; la huella sola dejaría probar un nombre (Ley 25.326, art. 4).
+    const registro = { actor: actorDe(usuario), recurso: `sucesos.suceso/${sucesoId}` };
+    const huellasGuardadas = await guardarHuellas(
+      trx,
+      { ...registro, conservarHasta: conservarDe(deps) },
+      { fundamento: createHash("sha256").update(fundamento, "utf8").digest("hex") },
+    );
+    await auditarDescarte(trx, {
+      ...registro,
       accion: "descartar-hecho-relevante",
-      recurso: `sucesos.suceso/${sucesoId}`,
+      sucesoId,
+      textos: { fundamento },
       antes: { motivos: fila.motivos_de_hecho_relevante, descarte: null, version: fila.version },
-      despues: descarte,
+      despues: { ...descarte, ...huellasGuardadas },
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.hechoRelevanteDescartado,

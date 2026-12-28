@@ -125,9 +125,13 @@ const CAMPOS = Object.entries(TEXTOS_LIBRES).flatMap(([tabla, campos]) => campos
 const HUELLAS = Object.entries(HUELLAS_DE_TEXTOS_RESERVADOS).flatMap(([tabla, columnas]) =>
   columnas.map((columna) => ({ tabla, columna })),
 );
-/** La excepción: REQ-SUC-006 pide que el fundamento del descarte quede en la auditoría. */
-const DEL_DESCARTE = ["sucesos.descarte_de_hecho_relevante", "relojes_del_suceso.fundamento_del_descarte"];
-/** El único archivo que puede llevar un texto reservado cuando el paquete va sin ellos. */
+/** Lo que la auditoría lleva del descarte de un hecho relevante: la referencia a su fundamento y el compromiso (T1-532). */
+function descarteAuditado(paquete: Paquete) {
+  const descartes = filas(paquete, "auditoria/registro.csv").filter((r) => r.accion === "descartar-hecho-relevante");
+  expect(descartes).toHaveLength(1);
+  return JSON.parse(descartes[0]?.despues || "{}");
+}
+/** La auditoría, que sale entera también cuando el paquete va sin los reservados. */
 const EXCEPCION = ["auditoria/registro.csv"];
 
 describe("cada texto libre de sucesos en el paquete", () => {
@@ -169,7 +173,7 @@ describe("cada texto libre de sucesos en el paquete", () => {
       expect(valores.length).toBeGreaterThan(0);
       for (const valor of valores) {
         expect(archivosCon(conReservados, valor)).toContain(`sucesos/${tabla}.csv`);
-        expect(archivosCon(sinReservados, valor)).toEqual(DEL_DESCARTE.includes(nombre) ? EXCEPCION : []);
+        expect(archivosCon(sinReservados, valor)).toEqual([]);
       }
       expect(
         filas(conReservados, `sucesos/${tabla}.csv`).some((f) => valores.some((v) => f[columna]?.includes(v))),
@@ -200,6 +204,26 @@ describe("cada texto libre de sucesos en el paquete", () => {
       expect(columnasDe(conReservados, "sucesos", tabla)).toContain(columna);
     });
   }
+
+  // Contrato 24.3.1 y Ley 25.326 (T1-532).
+  it("REQ-SUC-006 y REQ-PLA-011: sin los reservados, la auditoría dice que hubo un fundamento del descarte y no cuál; con ellos, su referencia lleva al texto y el compromiso se comprueba", () => {
+    const { fundamento, textosGuardados, huellasGuardadas } = descarteAuditado(sinReservados);
+    expect(fundamento).toBe(RESERVADO);
+    expect(textosGuardados).toEqual([{ campo: "fundamento", id: expect.stringMatching(/^tau_/) }]);
+    const { id } = textosGuardados[0];
+    const texto = filas(conReservados, "sucesos/textos_de_la_auditoria.csv").find((f) => f.id === id)?.texto ?? "";
+    expect(texto).toContain(textos.fundamentoDelDescarte);
+    // Es el mismo, entero, que está en el suceso.
+    expect(filas(conReservados, "sucesos/sucesos.csv").map((s) => s.descarte_de_hecho_relevante)).toContain(texto);
+    expect(filas(sinReservados, "sucesos/textos_de_la_auditoria.csv").some((f) => f.id === id && !("texto" in f))).toBe(
+      true,
+    );
+    const { sal, huellas } = guardadasEn(huellasGuardadas.id);
+    expect(huellas).toEqual({ fundamento: createHash("sha256").update(texto).digest("hex") });
+    expect(compromisoDe({ sal, huellas })).toBe(huellasGuardadas.compromiso);
+    expect(archivosCon(sinReservados, huellasGuardadas.compromiso)).toEqual(EXCEPCION);
+    for (const oculto of [sal, huellas.fundamento ?? ""]) expect(archivosCon(sinReservados, oculto)).toEqual([]);
+  });
 
   it("REQ-PLA-011: los nombres y los legajos de los formularios /02 y /05, del padrón y de las personas del suceso, tampoco", () => {
     for (const valor of textos.personal) {
@@ -347,11 +371,12 @@ describe("lo que sale sin los reservados se sigue pudiendo verificar", () => {
     const delMedio = 10;
     const alterados = registros.map((r, i) => (i === delMedio ? { ...r, actor: "usuario:otro" } : r));
     expect(recalcularCadena(alterados)).toEqual({ integra: false, en: delMedio + 1 });
-    const conFundamentoTapado = registros.map((r) => ({
+    const { compromiso } = descarteAuditado(sinReservados).huellasGuardadas;
+    const conCompromisoTapado = registros.map((r) => ({
       ...r,
-      despues: r.despues?.replace(textos.fundamentoDelDescarte, RESERVADO) ?? "",
+      despues: r.despues?.replace(compromiso, RESERVADO) ?? "",
     }));
-    expect(recalcularCadena(conFundamentoTapado)).toMatchObject({ integra: false });
+    expect(recalcularCadena(conCompromisoTapado)).toMatchObject({ integra: false });
   });
 
   it("REQ-PLA-011: cada archivo da la huella del manifiesto, y si se altera uno, deja de darla", async () => {

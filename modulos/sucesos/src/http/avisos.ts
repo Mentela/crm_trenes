@@ -172,7 +172,7 @@ export function rutasDeAvisos(app: FastifyInstance, dependencias: DependenciasDe
       schema: {
         summary: "Descarta el hecho relevante con fundamento: el reloj de 24 h deja de correr (REQ-SUC-006)",
         description:
-          "Contrato 24.3.1. El fundamento queda en la auditoría. 409 si no hay reloj abierto o cambió la versión. " +
+          "Contrato 24.3.1. El fundamento queda guardado sin poder cambiarse y la auditoría lo referencia. 409 si no hay reloj abierto o cambió la versión. " +
           "Publica `sucesos.hecho-relevante-descartado`.",
         tags: TAGS_DE_AVISOS,
         params: parametroId,
