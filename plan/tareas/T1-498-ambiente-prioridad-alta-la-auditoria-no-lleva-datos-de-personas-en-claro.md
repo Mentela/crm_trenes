@@ -122,7 +122,7 @@ Ninguno se afloja. Los nuevos se vieron en rojo antes del cambio.
 
 ### Verificación
 
-Con desarrollo ya integrado en la rama, una base y un MinIO locales: `pnpm lint`, `pnpm -r typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde. Vitest: `modulos/ambiente` entero, 52 archivos y 572 tests en verde; `apps/api` y `apps/worker` enteros, 47 archivos y 560 tests en verde; `apps/datos-de-prueba`, 1311 tests (ocho de `cargar.test.ts` fallan si su bucket ya existe en el almacén, como en el compartido; con un MinIO vacío ese archivo pasa entero).
+Con desarrollo ya integrado en la rama, una base y un MinIO locales: `pnpm lint`, `pnpm -r typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde. Vitest: `modulos/ambiente` entero, 52 archivos y 572 tests en verde; `apps/api` y `apps/worker` enteros, 48 archivos y 623 tests en verde; `apps/datos-de-prueba`, 1311 tests (ocho de `cargar.test.ts` fallan si su bucket ya existe, y contra un único MinIO lo crean los otros archivos de la misma corrida; ese archivo solo, con un MinIO vacío, pasa entero: 480).
 
 El test de la fuga carga más de 40 textos por la API y los busca, con las dos huellas de cada envío, en la auditoría, los eventos y las dos exportaciones sin los reservados. Se vio fallar con el código anterior: en la exportación del módulo salía el objeto de una asignación, y en la auditoría y en los eventos, las huellas.
 
