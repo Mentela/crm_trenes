@@ -271,6 +271,11 @@ export function exigirCopiasDecididas(
   );
 }
 
+/** El documento lleva en claro `lleva` de esas medidas, que dicen lo mismo a la misma hora, y no se puede saber cuáles. */
+type Dudosas = { lleva: number; entre: string[] };
+/** `id`, null si son `dudosas`. */
+export type MedidaEnClaro = { id: string | null; descripcion: string; dudosas?: Dudosas };
+
 /** Los textos de un suceso tal como salieron en un documento emitido. */
 export type FilaYaEmitida = {
   sucesoId: string;
@@ -278,30 +283,65 @@ export type FilaYaEmitida = {
   /** El informe que lleva las causas: un suceso tiene uno solo. */
   informeId: string | null;
   causas: string[] | null;
-  medidas: { id: string; descripcion: string }[];
+  medidas: MedidaEnClaro[];
 };
-export type TextoEnClaro = Omit<TextoDelDocumento, "texto"> & {
+export type TextoEnClaro = Omit<TextoDelDocumento, "texto" | "id"> & {
   /** No se reservó ese, sino otro que dice lo mismo (T1-559). */
   copia: boolean;
+  id: string | null;
+  dudosas?: Dudosas;
+};
+
+export type MedidaCumplida = {
+  id: string;
+  descripcion: string;
+  cumplidaEn: string;
+  /** Se cargó, o se cargó que se cumplió, después de que se leyeron los datos del documento. */
+  posterior?: boolean;
+  /** Al emitir ese documento se decidió por su id que saliera en claro. */
+  decidida?: boolean;
 };
 
 /**
- * El id de cada medida que un documento ya emitido lleva en claro, que no se guarda con él: la que dice eso y se cumplió a esa
- * hora, entre las del suceso (`delSuceso`) que el documento no tapó a mano (`tapadas`). Lo cumplido no cambia más. Si son varias
- * iguales, todas.
+ * Las medidas que un documento ya emitido lleva en claro. Su id no se guarda con él: son las que dicen eso y se cumplieron a esa
+ * hora, entre las del suceso (`delSuceso`) que el documento no tapó a mano (`tapadas`). Lo cumplido no cambia más. Nunca son más
+ * que las que el documento lleva: si hay de sobra, van primero las que él mismo decidió y se descartan las posteriores. La hora de
+ * carga la pone la base y la del documento la aplicación: si descartando faltan, los relojes no coinciden y no se descarta
+ * ninguna. Si todavía sobran, salen juntas como `dudosas`: el envío se frena igual y nadie afirma cuál era.
  */
 export function medidasEnClaro(
   emitidas: readonly { descripcion: string; cumplidaEn: string }[],
-  delSuceso: readonly { id: string; descripcion: string; cumplidaEn: string }[],
+  delSuceso: readonly MedidaCumplida[],
   tapadas: ReadonlySet<string>,
-): { id: string; descripcion: string }[] {
-  const salio = new Set(emitidas.map((m) => JSON.stringify([m.descripcion, m.cumplidaEn])));
-  return delSuceso.filter((m) => !tapadas.has(m.id) && salio.has(JSON.stringify([m.descripcion, m.cumplidaEn])));
+): MedidaEnClaro[] {
+  const claveDeLaMedida = (m: { descripcion: string; cumplidaEn: string }) =>
+    JSON.stringify([m.descripcion, m.cumplidaEn]);
+  const gemelasDe = Map.groupBy(
+    delSuceso.filter((m) => !tapadas.has(m.id)),
+    claveDeLaMedida,
+  );
+  return [...Map.groupBy(emitidas, claveDeLaMedida)].flatMap(([clave, iguales]): MedidaEnClaro[] => {
+    const gemelas = gemelasDe.get(clave) ?? [];
+    const decididas = gemelas.filter((m) => m.decidida);
+    const otras = gemelas.filter((m) => !m.decidida);
+    const lleva = iguales.length - decididas.length;
+    const aTiempo = otras.filter((m) => !m.posterior);
+    const posibles = lleva <= 0 ? [] : aTiempo.length >= lleva ? aTiempo : otras;
+    const seguras = posibles.length <= lleva ? [...decididas, ...posibles] : decididas;
+    const { descripcion } = iguales[0] as { descripcion: string };
+    return [
+      ...seguras.map(({ id }) => ({ id, descripcion })),
+      ...(posibles.length > lleva && lleva > 0
+        ? [{ id: null, descripcion, dudosas: { lleva, entre: posibles.map((m) => m.id).sort() } }]
+        : []),
+    ];
+  });
 }
 
 /**
  * Lo que un documento ya emitido lleva en claro y hoy está reservado a mano, en su lugar o en otro que dice lo mismo (T1-559). Se
- * compara con lo que se emitió: un texto que ese documento tapó, a mano o por el filtro, no cuenta; su copia, sí.
+ * compara con lo que se emitió: un texto que ese documento tapó, a mano o por el filtro, no cuenta; su copia, sí. De unas medidas
+ * dudosas alcanza con que una esté reservada o sin decidir.
  */
 export function textosEnClaro(
   filas: readonly FilaYaEmitida[],
@@ -309,19 +349,26 @@ export function textosEnClaro(
 ): TextoEnClaro[] {
   const estado = estadoDe(decisiones);
   return filas.flatMap(({ sucesoId, numero, informeId, causas, medidas }) => {
-    const textos = [
+    const textos: { campo: CampoReservable; id: string | null; texto: string; dudosas?: Dudosas }[] = [
       ...[...new Set(causas)].map((texto) => ({ campo: "causas" as const, id: informeId ?? "", texto })),
-      ...medidas.map((m) => ({ campo: "medidas" as const, id: m.id, texto: m.descripcion })),
+      ...medidas.map(({ descripcion, ...m }) => ({ campo: "medidas" as const, ...m, texto: descripcion })),
     ];
-    return textos.flatMap(({ campo, id, texto }) => {
-      const cual = { campo, id, huella: huellaDelTexto(texto) };
-      const copia = estado.copiaSinDecidir(cual);
+    return textos.flatMap(({ campo, id, texto, dudosas }) => {
+      const huella = huellaDelTexto(texto);
+      const posibles = (dudosas?.entre ?? [id ?? ""]).map((uno) => ({ campo, id: uno, huella }));
       // Con la marca en su lugar, una medida tapada tiene el id de una reservada y no dice lo mismo.
-      const reservado = estado.reservado(cual) && estado.seReservo(cual.huella);
-      return copia || reservado ? [{ sucesoId, numero, campo, id, copia }] : [];
+      const reservado = estado.seReservo(huella) && posibles.some(estado.reservado);
+      return reservado || posibles.some(estado.copiaSinDecidir)
+        ? [{ sucesoId, numero, campo, id, copia: !reservado, ...(dudosas ? { dudosas } : {}) }]
+        : [];
     });
   });
 }
+
+const cualesSon = ({ campo, id, dudosas }: TextoEnClaro) =>
+  dudosas
+    ? `lleva ${dudosas.lleva} de estas ${dudosas.entre.length} medidas iguales, y no se puede saber cuál: ${dudosas.entre.join(", ")}`
+    : cualEs({ campo, id: id ?? "" });
 
 /** Quien registra un envío dice que ese documento, con esos textos en claro, ya se mandó. */
 export type ConfirmacionEnClaro = { motivo?: string };
@@ -356,7 +403,7 @@ export function exigirConfirmacionEnClaro(
         "mandó, registralo con `confirmaEnClaro` y el motivo: desde ahí la CNRT lo ve en el sistema. No se registró nada",
       enClaro.map((t) => ({
         campo: t.campo,
-        mensaje: `${t.numero}: ${cualEs(t)}${t.copia ? ", que dice lo mismo que un texto reservado" : ""}`,
+        mensaje: `${t.numero}: ${cualesSon(t)}${t.copia ? ", que dice lo mismo que un texto reservado" : ""}`,
       })),
     );
   }

@@ -10,6 +10,7 @@ import {
   exigirLasMismasReservas,
   exigirLoReservadoAntes,
   huellaDelTexto,
+  type MedidaCumplida,
   medidasEnClaro,
   type Reserva,
   reservasDelDocumento,
@@ -271,5 +272,26 @@ describe("lo que un documento emitido lleva en claro y hoy está reservado", () 
     ];
     const delSuceso = [de("med_1"), de("med_2"), de("med_3", otraHora), { ...de("med_4"), descripcion: "Otra" }];
     expect(medidasEnClaro(emitidas, delSuceso, new Set(["med_1"])).map((m) => m.id)).toEqual(["med_2"]);
+  });
+
+  it("REQ-SUC-014: de unas medidas iguales nunca encuentra más que las que el documento lleva, y si no sabe cuáles lo dice", () => {
+    const cumplidaEn = "2027-07-02T13:00:00.000Z";
+    const de = (id: string, mas: Partial<MedidaCumplida> = {}) => ({ id, descripcion: MEDIDA, cumplidaEn, ...mas });
+    const posterior = true;
+    const decidida = true;
+    const encontradas = (lleva: number, ...delSuceso: MedidaCumplida[]) =>
+      medidasEnClaro(Array(lleva).fill({ descripcion: MEDIDA, cumplidaEn }), delSuceso, new Set()).map(
+        (m) => m.id ?? m.dudosas,
+      );
+    expect(encontradas(1, de("a"), de("b", { posterior }))).toEqual(["a"]);
+    expect(encontradas(1, de("a"), de("b"))).toEqual([{ lleva: 1, entre: ["a", "b"] }]);
+    expect(encontradas(2, de("a"), de("b"), de("c"))).toEqual([{ lleva: 2, entre: ["a", "b", "c"] }]);
+    // Todas las que lleva, aunque la hora de la base diga que alguna se cargó después.
+    expect(encontradas(2, de("a"), de("b", { posterior }))).toEqual(["a", "b"]);
+    expect(encontradas(1, de("a", { posterior }), de("b", { posterior }))).toEqual([{ lleva: 1, entre: ["a", "b"] }]);
+    // La que el propio documento decidió dejar en claro está seguro.
+    expect(encontradas(1, de("a"), de("b", { decidida }))).toEqual(["b"]);
+    expect(encontradas(2, de("a"), de("b", { decidida }), de("c"))).toEqual(["b", { lleva: 1, entre: ["a", "c"] }]);
+    expect(encontradas(0, de("a", { decidida }))).toEqual([]);
   });
 });

@@ -4,8 +4,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { sql } from "@crm/db";
 import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
-import { relojFijo } from "@crm/nucleo";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type Reloj, relojFijo } from "@crm/nucleo";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { DatosDelRegistroEmitido } from "../dominio/plantillasALaCnrt.ts";
 import { CNRT, concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
 
@@ -388,26 +388,208 @@ describe("a la vez", () => {
   });
 });
 
+describe("medidas gemelas: el mismo texto y la misma hora de cumplimiento", () => {
+  const MOTIVO_DEL_ENVIO = "El correo salió antes de advertir que nombra a Quirós";
+  /** Lo último que se decidió de cada texto en Urquiza: cada emisión lo repite. */
+  const decididas = new Map<string, Marca>();
+  let suceso: Suceso;
+  let vez = 0;
+  /** Uno por test, y ninguno del resto del archivo. */
+  const otroTexto = () => `${TEXTO}, en el paso ${++vez}`;
+  const emitirEnUrquiza = (...marcas: Marca[]) => {
+    for (const m of marcas) decididas.set(m.id, m);
+    return emitir(A, [...decididas.values()], "urquiza");
+  };
+  const reservar = (texto: string, ...cuales: Texto[]) => emitirEnUrquiza(...cuales.map((t) => marca(t, { texto })));
+  /** La base pone la hora de carga con su reloj, y los cortes de acá son de 2027: se le da a mano la que tendría. */
+  const cargadaEn = (t: Texto, en: string) =>
+    entorno.db.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update sucesos.medidas_del_suceso set registrado_en = ${en}, actualizado_en = ${en}
+        where id = ${t.id}`.execute(trx);
+    });
+  const nombradas = ({ errores }: Problema) => errores.map((e) => e.mensaje.match(/med_[0-9a-f-]{36}/g)?.sort());
+  const frenado = async (d: Documento) => {
+    const problema = esElProblema(await registrar(A, d), 409, "envio-con-textos-reservados");
+    for (const e of problema.errores) expect(e.campo).toBe("medidas");
+    return problema;
+  };
+  /** Lo asienta con la confirmación y devuelve lo que la auditoría dice que llevaba en claro. */
+  async function auditadoAlConfirmar(d: Documento) {
+    const r = await registrar(A, d, { confirmaEnClaro: { motivo: MOTIVO_DEL_ENVIO } });
+    expect(r.statusCode, r.body).toBe(201);
+    const { rows } = await sql<{ despues: { enClaro: { textos: unknown[] } } }>`select despues from auditoria.registro
+      where recurso = ${`sucesos.envio-a-la-cnrt/${r.json().id}`}`.execute(entorno.db);
+    return rows[0]?.despues.enClaro.textos;
+  }
+  afterEach(() => {
+    entorno.dependencias.reloj = relojFijo(HOY);
+  });
+  const deLaAuditoria = (t: Texto) => ({ sucesoId: suceso.id, campo: "medidas", id: t.id });
+
+  beforeAll(async () => {
+    suceso = await alta(A, "urquiza", "u1");
+    await cargadosAntes();
+  });
+
+  it("REQ-SUC-014: la que se cargó después de emitir no la llevaba el documento: ni el 409 ni la auditoría la nombran", async () => {
+    const texto = otroTexto();
+    const llevada = await medidaDe(suceso.id, texto);
+    const documento = await emitirEnUrquiza();
+    const posterior = await medidaDe(suceso.id, texto);
+    await cargadaEn(posterior, "2027-09-11T09:00:00-03:00");
+    await reservar(texto, llevada, posterior);
+    expect(nombradas(await frenado(documento))).toEqual([[llevada.id]]);
+    expect(await auditadoAlConfirmar(documento)).toEqual([deLaAuditoria(llevada)]);
+  });
+
+  it("REQ-SUC-014: tampoco la que ya estaba cargada y se cumplió después de emitir, con la misma hora declarada", async () => {
+    const texto = otroTexto();
+    const llevada = await medidaDe(suceso.id, texto);
+    const documento = await emitirEnUrquiza();
+    const despues = await medidaDe(suceso.id, texto);
+    await entorno.db.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update sucesos.medidas_del_suceso set actualizado_en = '2027-09-11T09:00:00-03:00'
+        where id = ${despues.id}`.execute(trx);
+    });
+    await reservar(texto, llevada, despues);
+    expect(nombradas(await frenado(documento))).toEqual([[llevada.id]]);
+  });
+
+  it("REQ-SUC-014: la que se cargó mientras se emitía, antes de la hora de emisión, tampoco", async () => {
+    const texto = otroTexto();
+    const llevada = await medidaDe(suceso.id, texto);
+    // Cada vez que se mira la hora pasa un minuto: entre la lectura y la emisión hay lugar para una carga.
+    let ahora = Date.parse(HOY);
+    const reloj: Reloj = {
+      ahora: () => {
+        ahora += 60_000;
+        return new Date(ahora);
+      },
+    };
+    entorno.dependencias.reloj = reloj;
+    let mientras: Texto | undefined;
+    const [emision] = await enFila(
+      [periodoDe(A, "urquiza")],
+      [() => pedirEmision(A, [...decididas.values()], "urquiza")],
+      async () => {
+        mientras = await medidaDe(suceso.id, texto);
+      },
+    );
+    entorno.dependencias.reloj = relojFijo(new Date(ahora).toISOString());
+    expect(emision?.statusCode, emision?.body).toBe(201);
+    const documento = emision?.json() as Documento;
+    expect(veces(await textosDe(documento), texto)).toBe(1);
+    const { rows } = await sql<{ leido: string; emitido: Date }>`select i.datos::json->>'leidoEn' as leido,
+      d.emitido_en as emitido from informes.emitidos i join sucesos.documentos_a_la_cnrt d using (id)
+      where id = ${documento.id}`.execute(entorno.db);
+    const cargada = Date.parse(rows[0]?.leido as string) + 1000;
+    expect(cargada).toBeLessThan(Number(rows[0]?.emitido));
+    await cargadaEn(mientras as Texto, new Date(cargada).toISOString());
+
+    await reservar(texto, llevada, mientras as Texto);
+    const enviadoEn = new Date(ahora).toISOString();
+    const r = await registrar(A, documento, { enviadoEn });
+    expect(nombradas(esElProblema(r, 409, "envio-con-textos-reservados"))).toEqual([[llevada.id]]);
+  });
+
+  it("REQ-SUC-014: si las horas no dicen cuál de las dos llevaba, el envío se frena igual y ni el 409 ni la auditoría afirman que fueran las dos", async () => {
+    const texto = otroTexto();
+    const una = await medidaDe(suceso.id, texto);
+    const documento = await emitirEnUrquiza();
+    const otraIgual = await medidaDe(suceso.id, texto);
+    await reservar(texto, una, otraIgual);
+    const dudosas = [una.id, otraIgual.id].sort();
+    const problema = await frenado(documento);
+    expect(nombradas(problema)).toEqual([dudosas]);
+    expect(problema.errores[0]?.mensaje).toContain("lleva 1 de estas 2 medidas iguales");
+    expect(await auditadoAlConfirmar(documento)).toEqual([
+      { sucesoId: suceso.id, campo: "medidas", lleva: 1, entre: dudosas },
+    ]);
+  });
+
+  it("REQ-SUC-014: si basta con que una de las dos siga reservada, también se frena", async () => {
+    const texto = otroTexto();
+    const una = await medidaDe(suceso.id, texto);
+    const documento = await emitirEnUrquiza();
+    const otraIgual = await medidaDe(suceso.id, texto);
+    await emitirEnUrquiza(marca(una, { texto }), enClaro(otraIgual, { texto }));
+    expect(nombradas(await frenado(documento))).toEqual([[una.id, otraIgual.id].sort()]);
+  });
+
+  it("REQ-SUC-014: si el documento lleva las dos, se nombran las dos, aunque el reloj de la base esté adelantado", async () => {
+    const texto = otroTexto();
+    const [una, otraIgual] = [await medidaDe(suceso.id, texto), await medidaDe(suceso.id, texto)];
+    const documento = await emitirEnUrquiza();
+    await reservar(texto, una, otraIgual);
+    const lasDos = [[una.id], [otraIgual.id]].sort();
+    expect(nombradas(await frenado(documento)).sort()).toEqual(lasDos);
+    await cargadaEn(otraIgual, "2027-09-10T12:00:05-03:00");
+    expect(nombradas(await frenado(documento)).sort()).toEqual(lasDos);
+    const auditadas = (await auditadoAlConfirmar(documento)) as { id: string }[];
+    expect(auditadas.map((t) => [t.id]).sort()).toEqual(lasDos);
+  });
+
+  it("REQ-SUC-014: si el documento tapó una y lleva su gemela, se nombra la gemela y no la tapada, tampoco otra cargada después", async () => {
+    const texto = otroTexto();
+    const [tapada, suGemela] = [await medidaDe(suceso.id, texto), await medidaDe(suceso.id, texto)];
+    const documento = await emitirEnUrquiza(marca(tapada, { texto }), enClaro(suGemela, { texto }));
+    expect(veces(await textosDe(documento), texto)).toBe(1);
+    const posterior = await medidaDe(suceso.id, texto);
+    await reservar(texto, suGemela, posterior);
+    // Sin mirar la hora: ese documento decidió por su id que la gemela saliera.
+    expect(nombradas(await frenado(documento))).toEqual([[suGemela.id]]);
+    expect(await auditadoAlConfirmar(documento)).toEqual([deLaAuditoria(suGemela)]);
+  });
+});
+
 describe("el fundamento de la validación de un envío", () => {
   const ACUSE = { tipo: "application/pdf", contenido: Buffer.from("%PDF-1.7\nacuse").toString("base64") };
-
-  it("REQ-SUC-014: lo lee la CNRT: con un texto reservado a mano entero, aunque lo haya reservado otra empresa, 422 sin repetirlo", async () => {
-    entorno.dependencias.reloj = relojFijo("2027-09-09T09:00:00-03:00");
-    const parte = {
-      tipo: "parte_diario",
-      linea: "belgrano",
-      periodo: "2027-09-08",
-      corte: "2027-09-09T08:00:00-03:00",
-    };
+  const jefe: Usuario = { ...P, id: "u-cop-jefe", cargos: [{ cargo: "jefe_up", linea: "belgrano" }] };
+  /** El envío de un parte, mandado a la mañana siguiente (`dia`) y cargado tarde: queda a validar. */
+  async function tardio(periodo = "2027-09-08", dia = "2027-09-09"): Promise<{ id: string }> {
+    entorno.dependencias.reloj = relojFijo(`${dia}T09:00:00-03:00`);
+    const parte = { tipo: "parte_diario", linea: "belgrano", periodo, corte: `${dia}T08:00:00-03:00` };
     const emitido: Documento = await ok(P, "POST", DOCUMENTOS, parte, 201);
     entorno.dependencias.reloj = relojFijo(HOY);
-    const tarde = await registrar(P, emitido, { enviadoEn: "2027-09-09T09:30:00-03:00", archivo: ACUSE });
+    const tarde = await registrar(P, emitido, { enviadoEn: `${dia}T09:30:00-03:00`, archivo: ACUSE });
     expect(tarde.json(), tarde.body).toMatchObject({ aValidar: true });
-    const jefe: Usuario = { ...P, id: "u-cop-jefe", cargos: [{ cargo: "jefe_up", linea: "belgrano" }] };
-    const validar = (fundamento: string) =>
-      entorno.pedir(jefe, "POST", `/sucesos/envios-a-la-cnrt/${tarde.json().id}/validacion`, {
-        ...{ decision: "aprobada", fundamento },
-      });
+    return tarde.json();
+  }
+  const validarEl = (envioId: string, cuerpo: { fundamento: string; rechazoAnteriorId?: string }) =>
+    entorno.pedir(jefe, "POST", `/sucesos/envios-a-la-cnrt/${envioId}/validacion`, { decision: "aprobada", ...cuerpo });
+
+  it("REQ-SUC-014: sobre un envío que ya no se puede decidir, el fundamento con un texto reservado da el mismo error que cualquier otro: no sirve para probar textos", async () => {
+    const { id } = await tardio("2027-09-07", "2027-09-08");
+    const neutro = "El acuse es del mismo día y coincide con la hora declarada";
+    const conElTexto = `El acuse es del mismo día. Quedó pendiente: ${TEXTO}.`;
+    const elMismoError = async (codigo: string, mas: { rechazoAnteriorId?: string } = {}) => {
+      const antes = await guardado();
+      const [deReservado, deNeutro] = [
+        esElProblema(await validarEl(id, { fundamento: conElTexto, ...mas }), 409, codigo),
+        esElProblema(await validarEl(id, { fundamento: neutro, ...mas }), 409, codigo),
+      ];
+      expect([deReservado.detail, deReservado.errores]).toEqual([deNeutro.detail, deNeutro.errores]);
+      expect(await guardado()).toEqual(antes);
+    };
+    // Se puede validar, pero con un rechazo anterior que no es: tampoco se decide nada.
+    await elMismoError("rechazo-anterior-distinto", { rechazoAnteriorId: `vec_${randomUUID()}` });
+    const valida = await validarEl(id, { fundamento: neutro });
+    expect(valida.statusCode, valida.body).toBe(201);
+    await elMismoError("envio-ya-validado");
+    const anulacion = {
+      causa: "rebotado",
+      motivo: "El correo rebotó y se volvió a mandar",
+      validacionId: valida.json().validacion.id,
+    };
+    await ok(P, "POST", `/sucesos/envios-a-la-cnrt/${id}/anulacion`, anulacion, 201);
+    await elMismoError("envio-anulado");
+  });
+
+  it("REQ-SUC-014: lo lee la CNRT: con un texto reservado a mano entero, aunque lo haya reservado otra empresa, 422 sin repetirlo", async () => {
+    const tarde = await tardio();
+    const validar = (fundamento: string) => validarEl(tarde.id, { fundamento });
 
     const antes = await guardado();
     for (const dicho of [TEXTO, "AVISAR  A TEODORO QUIROS, EL DUEÑO DEL CAMPO"]) {

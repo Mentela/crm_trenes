@@ -976,7 +976,7 @@ async function textosReservadosEnClaro(
     .select("sucesos")
     .where("id", "=", documento.id)
     .executeTakeFirstOrThrow();
-  const { filas } = await datosDelRegistroYaEmitido(deps, db, documento);
+  const { filas, leidoEn } = await datosDelRegistroYaEmitido(deps, db, documento);
   if (sucesos.length === 0) return [];
   const informes = await db
     .selectFrom("sucesos.informes_de_investigacion")
@@ -986,18 +986,26 @@ async function textosReservadosEnClaro(
   const cumplidas = await db
     .selectFrom("sucesos.medidas_del_suceso")
     .select(["id", "suceso_id", "descripcion", "cumplida_en"])
+    // Desde cuándo pudo salir: la carga del cumplimiento o, si ya se verificó y esa hora no quedó, la de la medida.
+    .select(sql<Date>`case when estado = 'cumplida' then actualizado_en else registrado_en end`.as("cargada_en"))
     .where("suceso_id", "=", sql<string>`any(${sucesos})`)
     .where("cumplida_en", "is not", null)
     .orderBy("cumplida_en")
     .orderBy("id")
     .execute();
   const informeDe = new Map(informes.map((i) => [i.suceso_id, i.id]));
-  const medidasDe = Map.groupBy(
-    cumplidas.map((m) => ({ ...m, cumplidaEn: iso(m.cumplida_en as Date) })),
-    (m) => m.suceso_id,
-  );
   const propias = await reservasDeUnDocumento(db, documento.id);
   const tapadas = new Set(propias.filter((d) => !d.enClaro).map((d) => d.id));
+  const dejadas = new Set(propias.filter((d) => d.enClaro).map((d) => d.id));
+  const medidasDe = Map.groupBy(
+    cumplidas.map((m) => ({
+      ...{ id: m.id, suceso_id: m.suceso_id, descripcion: m.descripcion, cumplidaEn: iso(m.cumplida_en as Date) },
+      // La de la lectura y no la de la emisión: lo que se cargó entre las dos no está en el documento.
+      posterior: m.cargada_en.getTime() > Date.parse(leidoEn),
+      decidida: dejadas.has(m.id),
+    })),
+    (m) => m.suceso_id,
+  );
   // Una fila por suceso, en el mismo orden: así los guarda la emisión.
   const emitidas = filas.map(({ numero, causas, medidas }, i) => {
     const sucesoId = sucesos[i] as string;
@@ -1122,7 +1130,11 @@ export async function registrarEnvioALaCnrt(
         ? {}
         : {
             enClaro: {
-              textos: enClaro.map(({ sucesoId, campo, id: deQue }) => ({ sucesoId, campo, id: deQue })),
+              // De unas medidas iguales que no se pueden distinguir, cuántas lleva y entre cuáles: la auditoría no se corrige.
+              textos: enClaro.map(({ sucesoId, campo, id: deQue, dudosas }) => ({
+                ...{ sucesoId, campo },
+                ...(dudosas ?? { id: deQue }),
+              })),
               motivo: MARCA_DE_RESERVADO,
             },
             ...(await guardarMotivoDeEnvioEnClaro(
@@ -1228,9 +1240,8 @@ export async function validarEnvioALaCnrt(
     const fundamento = validarFundamentoDeLaDecision(entrada.fundamento);
 
     await bloquearPeriodo(trx, visto);
-    // Con el turno de las reservas: la que se confirma mientras tanto también cuenta.
+    // Con el turno de las reservas, para comparar el fundamento: la que se confirma mientras tanto también cuenta.
     await bloquearReservas(trx);
-    await exigirFundamentoSinReservados(trx, visto.documento_id, fundamento);
     const antes = await enviosDelPeriodo(trx, visto);
     const envio = antes.find((e) => e.id === envioId) as FilaDeEnvio;
     if (envio.anulacion_id) {
@@ -1262,6 +1273,9 @@ export async function validarEnvioALaCnrt(
         "Mirá `rechazoAnterior` en el envío: si hay uno, leé su fundamento y mandá su id en `rechazoAnteriorId`",
       );
     }
+    // Lo último: compara con textos de sucesos que quien decide puede no ver. Antes, un envío que ya no se puede decidir
+    // respondería distinto según el texto, y serviría para probarlos (Ley 25.326, art. 10).
+    await exigirFundamentoSinReservados(trx, visto.documento_id, fundamento);
     const ahora = ahoraDe(deps);
     await sinDuplicado(
       trx
