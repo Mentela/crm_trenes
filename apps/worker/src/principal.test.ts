@@ -81,6 +81,34 @@ describe("proceso del worker", () => {
     expect(rows.map((r) => r.esquema)).toEqual(["eventos", "pgboss"]);
   }, 60_000);
 
+  it("REQ-BIE-006: arranca con un ARCHIVOS_TAMANO_MAXIMO_MB distinto de 50", async () => {
+    base = await crearBaseDePrueba();
+    const { salida } = lanzar({
+      DATABASE_URL: base.url,
+      NODE_ENV: "development",
+      LOG_LEVEL: "info",
+      ARCHIVOS_TAMANO_MAXIMO_MB: "51",
+    });
+
+    await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"worker iniciado"'), {
+      timeout: 45_000,
+      interval: 200,
+    });
+  }, 60_000);
+
+  it("REQ-BIE-006: con un ARCHIVOS_TAMANO_MAXIMO_MB inválido, el worker no arranca y lo nombra", async () => {
+    const { proceso, salida } = lanzar({
+      ...CONCESION_DE_PRODUCCION,
+      ...EXPORTACION_DE_PRODUCCION,
+      DATABASE_URL_WORKER: "postgres://crm_worker:clave@localhost:5432/crm",
+      NODE_ENV: "production",
+      ARCHIVOS_TAMANO_MAXIMO_MB: "0",
+    });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr).toContain("  - ARCHIVOS_TAMANO_MAXIMO_MB debe ser un entero positivo\n");
+  }, 30_000);
+
   it("en producción, sin DATABASE_URL_WORKER, sale con 1 y un mensaje claro", async () => {
     const { proceso, salida } = lanzar({ NODE_ENV: "production" });
     const [codigo] = await once(proceso, "exit");
