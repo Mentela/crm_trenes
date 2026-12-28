@@ -68,6 +68,7 @@ beforeAll(async () => {
       '2027-09-10T12:00:00-03:00', '2087-02-28')`.execute(base.dbApp);
   for (const tipo of TIPOS_ANTERIORES) await guardarTexto(tipo);
   await expect(guardarTexto("motivo_de_reserva")).rejects.toMatchObject({ code: "23514" });
+  await expect(guardarTexto("motivo_de_envio_en_claro")).rejects.toMatchObject({ code: "23514" });
   antes = await filas();
   await base.migrar([fuenteDeMigracionesSucesos]);
 }, 60_000);
@@ -122,5 +123,11 @@ describe("migración 0038: los textos reservados a mano", () => {
     ] as const) {
       await expect(reservar(cambios)).rejects.toMatchObject({ code });
     }
+  });
+
+  it("REQ-SUC-014: también admite el motivo con que se asienta el envío de un corte que lleva en claro lo reservado", async () => {
+    const id = await guardarTexto("motivo_de_envio_en_claro");
+    const { rows } = await sql`select tipo from sucesos.textos_de_la_auditoria where id = ${id}`.execute(base.db);
+    expect(rows).toEqual([{ tipo: "motivo_de_envio_en_claro" }]);
   });
 });

@@ -162,7 +162,10 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         description:
           "El sistema no lo manda: anota que una persona lo mandó. Cargado hasta 15 minutos después, cumple a la hora " +
           "declarada. Cargado más tarde, cumple a la hora del registro, salvo que traiga el archivo que lo prueba y la " +
-          "hora declarada esté en plazo: queda `a_validar` por otra persona.",
+          "hora declarada esté en plazo: queda `a_validar` por otra persona. Si el documento lleva en claro un texto que " +
+          "después se reservó a mano, 409 con el documento y cada suceso y campo, sin el texto: se manda uno que lo reserve o, " +
+          "si ya se mandó, se registra con `confirmaEnClaro` y su motivo. Con el envío registrado lo ven la CNRT y los demás " +
+          "externos (Ley 25.326; contrato 7.6.5.1).",
         tags: TAGS,
         params: parametroDeDocumento,
         body: nuevoEnvio,

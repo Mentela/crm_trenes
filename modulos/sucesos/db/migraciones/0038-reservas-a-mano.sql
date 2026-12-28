@@ -3,8 +3,8 @@
 -- medida que nombra a otra la tapa quien presenta, con un motivo. Reglas en `src/dominio/reservasAMano.ts`; lo escribe
 -- `src/aplicacion/reservasAMano.ts`, en la misma transacción que la emisión y su auditoría.
 --
--- 1. Suma un `tipo` a los que admite `textos_de_la_auditoria` (0033): el motivo es texto libre, puede nombrar a la persona y va
--- ahí. La lista nueva contiene a la anterior, así que ninguna fila cambia. La dueña, los permisos de `crm_app` y los
+-- 1. Suma dos `tipo` a los que admite `textos_de_la_auditoria` (0033): el motivo de una reserva y el de asentar el envío de un
+-- documento que lleva en claro lo reservado son texto libre, pueden nombrar a la persona y van ahí. La lista nueva contiene a la anterior, así que ninguna fila cambia. La dueña, los permisos de `crm_app` y los
 -- triggers que hacen inalterable la tabla siguen siendo los de la 0033.
 -- 2. `reservas_a_mano`: qué texto se reservó en cada documento, quién y cuándo. Toda la tabla es reservada: dice quién fue, y
 -- con la huella del texto se puede probar un nombre. Lo que ve la CNRT está en `documentos_a_la_cnrt.textos_reservados`.
@@ -15,10 +15,11 @@
 alter table textos_de_la_auditoria
   drop constraint textos_de_la_auditoria_tipo_check,
   add constraint textos_de_la_auditoria_tipo_check
-    check (tipo in ('valor_anterior', 'acceso', 'motivo_de_correccion', 'fundamento_de_descarte', 'motivo_de_reserva'));
+    check (tipo in ('valor_anterior', 'acceso', 'motivo_de_correccion', 'fundamento_de_descarte', 'motivo_de_reserva',
+      'motivo_de_envio_en_claro'));
 
 comment on column textos_de_la_auditoria.tipo is
-  '`valor_anterior`: lo que decía un texto antes de una edición; `acceso`: la autoridad y el motivo de un pedido o de una lectura de datos reservados; `motivo_de_correccion`: por qué se corrigió un dato del suceso; `fundamento_de_descarte`: por qué se descartó un hecho relevante; `motivo_de_reserva`: por qué se reservó a mano un texto en un documento para la CNRT, o por qué volvió a salir.';
+  '`valor_anterior`: lo que decía un texto antes de una edición; `acceso`: la autoridad y el motivo de un pedido o de una lectura de datos reservados; `motivo_de_correccion`: por qué se corrigió un dato del suceso; `fundamento_de_descarte`: por qué se descartó un hecho relevante; `motivo_de_reserva`: por qué se reservó a mano un texto en un documento para la CNRT, o por qué volvió a salir; `motivo_de_envio_en_claro`: por qué se registró el envío de un documento que lleva en claro un texto reservado a mano.';
 
 create table reservas_a_mano (
   id text primary key check (id ~ '^rma_[0-9a-f-]{36}$'),

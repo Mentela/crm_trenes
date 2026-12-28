@@ -6,6 +6,8 @@
 //   propio: su texto dice cuál es, nunca su lugar en la lista. Con otra versión, 409; si el texto no sale en ese documento, 422.
 // - Lo reservado una vez no vuelve a salir por descuido: un documento posterior que lleva ese texto lo tiene que marcar otra
 //   vez, o decir con `enClaro` y su motivo que vuelve a salir. Vale la última decisión.
+// - Un documento anterior que lo lleva en claro no se registra como enviado por descuido: registrarlo se lo muestra a la CNRT.
+//   Si ya se envió de verdad, quien lo registra lo confirma con un motivo (contrato 7.6.5.1).
 import { createHash } from "node:crypto";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { MARCA_DE_RESERVADO } from "./exportacion.ts";
@@ -55,6 +57,14 @@ const invalidas = (errores: ErrorDeCampo[]) =>
 const conflicto = (codigo: string, titulo: string, detalle: string, errores?: ErrorDeCampo[]) =>
   new ErrorDeDominio({ codigo, titulo, estado: 409, detalle, ...(errores ? { errores } : {}) });
 
+/** Por qué no vale un motivo ya sin espacios alrededor, o null si vale. */
+const errorDelMotivo = (motivo: string): string | null => {
+  if (motivo.length < LARGO_MINIMO_DEL_FUNDAMENTO) {
+    return `Explicá por qué (al menos ${LARGO_MINIMO_DEL_FUNDAMENTO} caracteres). No lo ve la CNRT`;
+  }
+  return motivo.includes("\u0000") || !motivo.isWellFormed() ? "Tiene un carácter que no se puede guardar" : null;
+};
+
 /** Una medida tiene un solo texto; un informe, varias causas. */
 const claveDe = (d: { campo: CampoReservable; id: string; huella: string }) =>
   JSON.stringify(d.campo === "medidas" ? [d.campo, d.id] : [d.campo, d.id, d.huella]);
@@ -74,14 +84,8 @@ export function validarReservas(tipo: DocumentoRemitido, pedidas: readonly Pedid
   const vistas = new Set<string>();
   const reservas = pedidas.map((pedida, i) => {
     const reserva: Reserva = { ...pedida, enClaro: pedida.enClaro === true, motivo: pedida.motivo?.trim() ?? "" };
-    if (reserva.motivo.length < LARGO_MINIMO_DEL_FUNDAMENTO) {
-      errores.push({
-        campo: `reservas.${i}.motivo`,
-        mensaje: `Explicá por qué (al menos ${LARGO_MINIMO_DEL_FUNDAMENTO} caracteres). No lo ve la CNRT`,
-      });
-    } else if (reserva.motivo.includes("\u0000") || !reserva.motivo.isWellFormed()) {
-      errores.push({ campo: `reservas.${i}.motivo`, mensaje: "Tiene un carácter que no se puede guardar" });
-    }
+    const delMotivo = errorDelMotivo(reserva.motivo);
+    if (delMotivo) errores.push({ campo: `reservas.${i}.motivo`, mensaje: delMotivo });
     const clave = claveDeLaReserva(reserva);
     if (vistas.has(clave)) errores.push({ campo: `reservas.${i}`, mensaje: "Ese texto está repetido en las marcas" });
     vistas.add(clave);
@@ -139,6 +143,10 @@ export function reservasDelDocumento(
   return resueltas;
 }
 
+/** Cómo se nombra un texto sin decir qué dice. */
+const cualEs = (d: { campo: CampoReservable; id: string }) =>
+  d.campo === "medidas" ? `la medida ${d.id}` : `una causa del informe ${d.id}`;
+
 /**
  * Contra lo que ya se decidió en los documentos anteriores del concesionario, en su orden (`anteriores`): un texto que sale
  * en este documento y está reservado a mano se marca otra vez o se deja salir a propósito. Sin esto, corregir el registro con
@@ -165,8 +173,7 @@ export function exigirLoReservadoAntes(
         ? fila?.medidasAdoptadas.some((m) => m.medidaId === d.id)
         : fila?.causasPresuntas?.some((c) => huellaDelTexto(c) === d.huella);
     if (!fila || !sale || d.enClaro || decididos.has(clave)) return [];
-    const cual = d.campo === "medidas" ? `la medida ${d.id}` : `una causa del informe ${d.id}`;
-    return [{ campo: "reservas", mensaje: `${fila.numero}: ${cual}` }];
+    return [{ campo: "reservas", mensaje: `${fila.numero}: ${cualEs(d)}` }];
   });
   if (faltan.length === 0) return;
   throw conflicto(
@@ -175,6 +182,70 @@ export function exigirLoReservadoAntes(
     "Marcalos otra vez o, si tienen que salir, mandalos con `enClaro` y el motivo. No se emitió nada",
     faltan,
   );
+}
+
+/** Los textos de un suceso tal como salieron en un documento emitido. */
+export type FilaYaEmitida = { sucesoId: string; numero: string; causas: string[] | null; medidas: string[] };
+export type TextoEnClaro = { sucesoId: string; numero: string; campo: CampoReservable; id: string };
+
+/**
+ * Lo que un documento ya emitido lleva en claro y la última decisión reserva a mano. Se compara con lo que se emitió: un texto
+ * que ese documento tapó, a mano (`propias`, sus decisiones) o por el filtro, no cuenta, aunque otra medida diga lo mismo.
+ */
+export function textosEnClaro(
+  filas: readonly FilaYaEmitida[],
+  decisiones: readonly DecisionGuardada[],
+  propias: readonly DecisionGuardada[],
+): TextoEnClaro[] {
+  const tapados = new Set(propias.filter((d) => !d.enClaro).map(claveDe));
+  const filaDe = new Map(filas.map((f) => [f.sucesoId, f]));
+  const vigentes = new Map(decisiones.map((d) => [claveDe(d), d]));
+  return [...vigentes].flatMap(([clave, d]) => {
+    const fila = filaDe.get(d.sucesoId);
+    if (!fila || d.enClaro || tapados.has(clave) || !fila[d.campo]?.some((t) => huellaDelTexto(t) === d.huella))
+      return [];
+    return [{ sucesoId: d.sucesoId, numero: fila.numero, campo: d.campo, id: d.id }];
+  });
+}
+
+/** Quien registra un envío dice que ese documento, con esos textos en claro, ya se mandó. */
+export type ConfirmacionEnClaro = { motivo?: string };
+
+const confirmacionInvalida = (campo: string, mensaje: string) =>
+  new ErrorDeDominio({
+    codigo: "confirmacion-invalida",
+    titulo: "No se puede confirmar así",
+    estado: 422,
+    errores: [{ campo, mensaje }],
+  });
+
+/**
+ * Registrar el envío de un documento que lleva en claro textos reservados a mano. Con un envío registrado lo ve la CNRT, y
+ * anularlo no lo vuelve a ocultar (contrato 7.6.5.1): sin confirmar, 409 (Ley 25.326, art. 4). Si ya se mandó hay que poder
+ * asentarlo, porque el registro tiene que ser fiel: se confirma con un motivo. Devuelve el motivo, o null si no hacía falta.
+ */
+export function exigirConfirmacionEnClaro(
+  documento: { id: string; corte: string },
+  enClaro: readonly TextoEnClaro[],
+  confirmacion: ConfirmacionEnClaro | undefined,
+): string | null {
+  if (enClaro.length === 0) {
+    if (!confirmacion) return null;
+    throw confirmacionInvalida("confirmaEnClaro", "El documento no lleva en claro ningún texto reservado a mano");
+  }
+  if (!confirmacion) {
+    throw conflicto(
+      "envio-con-textos-reservados",
+      "El documento lleva en claro textos que se reservaron a mano",
+      `Es el ${documento.id}, con corte ${documento.corte}. Si todavía no se mandó, mandá uno que los reserve. Si ya se ` +
+        "mandó, registralo con `confirmaEnClaro` y el motivo: desde ahí la CNRT lo ve en el sistema. No se registró nada",
+      enClaro.map((t) => ({ campo: t.campo, mensaje: `${t.numero}: ${cualEs(t)}` })),
+    );
+  }
+  const motivo = confirmacion.motivo?.trim() ?? "";
+  const error = errorDelMotivo(motivo);
+  if (error) throw confirmacionInvalida("confirmaEnClaro.motivo", error);
+  return motivo;
 }
 
 /** Los textos de unos sucesos que hoy están reservados a mano. */

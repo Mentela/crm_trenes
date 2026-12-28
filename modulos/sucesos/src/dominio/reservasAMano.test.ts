@@ -11,6 +11,7 @@ import {
   huellaDelTexto,
   type Reserva,
   reservasDelDocumento,
+  textosEnClaro,
   textosReservadosPor,
   validarReservas,
 } from "./reservasAMano.ts";
@@ -160,4 +161,32 @@ it("REQ-SUC-014: para leerlo, un texto queda reservado según la última decisi�
   expect(reservados.causa("suc_1", "Riel fisurado")).toBe(false);
   expect(reservados.medida("med_10")).toBe(false);
   expect(reservados.medida("med_11")).toBe(true);
+});
+
+describe("lo que un documento emitido lleva en claro y hoy está reservado", () => {
+  const emitida = (causas: string[] | null, medidas: string[]) => ({
+    ...{ sucesoId: "suc_1", numero: "BEL-2027-0001", causas, medidas },
+  });
+  const enClaro = (filas: ReturnType<typeof emitida>[], decisiones: Reserva[], propias: Reserva[] = []) =>
+    textosEnClaro(filas, decisiones.map(decidida), propias.map(decidida)).map((t) => [t.numero, t.campo, t.id]);
+
+  it("REQ-SUC-014: dice el suceso, el campo y el id de cada texto que salió en claro, y vale la última decisión", () => {
+    const filas = [emitida(["Riel fisurado", CAUSA], [MEDIDA])];
+    expect(enClaro(filas, [causa(), medida()])).toEqual([
+      ["BEL-2027-0001", "causas", "inv_1"],
+      ["BEL-2027-0001", "medidas", "med_10"],
+    ]);
+    expect(enClaro(filas, [causa(), medida(), causa({ enClaro: true })])).toEqual([
+      ["BEL-2027-0001", "medidas", "med_10"],
+    ]);
+    expect(enClaro(filas, [])).toEqual([]);
+  });
+
+  it("REQ-SUC-014: no cuenta lo que ese documento tapó, a mano o por el filtro, ni lo que no llevaba", () => {
+    expect(enClaro([emitida(["[reservado]"], ["[reservado] a mano"])], [causa(), medida()])).toEqual([]);
+    expect(enClaro([emitida(null, [])], [causa(), medida()])).toEqual([]);
+    expect(enClaro([{ ...emitida([CAUSA], [MEDIDA]), sucesoId: "suc_2" }], [causa(), medida()])).toEqual([]);
+    // Otra medida del suceso dice lo mismo y no se marcó: este documento ya decidió sobre la marcada.
+    expect(enClaro([emitida(null, ["[reservado] a mano", MEDIDA])], [medida()], [medida()])).toEqual([]);
+  });
 });

@@ -3,7 +3,8 @@
 // y el motivo de un acceso, el motivo de una corrección) se guarda en `sucesos.textos_de_la_auditoria`, y el registro
 // auditado lleva en `textosGuardados` el id de la fila y qué dato es, nunca el valor ni su huella: la de un texto corto se
 // adivina. También va ahí el fundamento con que se descarta un hecho relevante (T1-532), para que quede sin poder cambiarse:
-// el suceso y el reloj admiten ediciones. Y el motivo con que se reserva a mano un texto que va a la CNRT (T1-494).
+// el suceso y el reloj admiten ediciones. Y el motivo con que se reserva a mano un texto que va a la CNRT, o con que
+// se asienta el envío de un documento que lo llevaba en claro (T1-494).
 //
 // Todo va en la transacción del caso de uso, y primero la fila y después la auditoría, que toma la cabeza de la cadena y
 // frena a las demás escrituras. La fila de un suceso toma su `FOR KEY SHARE` por la clave foránea: quien bloquea algo más del
@@ -140,6 +141,25 @@ export async function guardarMotivosDeReserva(
   );
   return textosGuardados;
 }
+
+/**
+ * Por qué se asentó el envío de un documento que lleva en claro un texto reservado a mano (T1-494; contrato 7.6.5.1), con la
+ * conservación del envío. También es del documento y no de un suceso. Lo audita el registro del envío.
+ */
+export const guardarMotivoDeEnvioEnClaro = (
+  trx: Trx,
+  registro: { actor: string; recurso: string },
+  envio: { id: string; empresa: string; linea: string },
+  motivo: TextoSuelto,
+) =>
+  guardarTextos(
+    trx,
+    "motivo_de_envio_en_claro",
+    { ...registro, accion: "registrar-envio" },
+    { tabla: "envios_a_la_cnrt", id: envio.id },
+    { empresaId: envio.empresa, linea: envio.linea },
+    [motivo],
+  );
 
 /** Un registro sobre un suceso y, por su campo, lo que se escribió al hacerlo y la auditoría no copia. */
 type RegistroConTextos = Registro & {

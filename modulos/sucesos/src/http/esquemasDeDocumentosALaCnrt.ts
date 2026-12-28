@@ -39,10 +39,16 @@ export const erroresDeEnvio = {
   ...comunes,
   ...sinAlmacen,
   403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
-  409: problema("La huella no es la del documento, el envío ya está registrado o el documento llegó al tope de envíos"),
+  409: problema(
+    "La huella no es la del documento, el envío ya está registrado, el documento llegó al tope de envíos, o lleva en claro " +
+      "un texto reservado a mano y falta `confirmaEnClaro`",
+  ),
   413: problema("El archivo supera el tamaño máximo"),
   415: problema("El archivo no es un PDF, JPEG o PNG, o su contenido no es del tipo declarado"),
-  422: problema("Envío inválido: hora anterior a la emisión o futura, canal no escrito, sin destinatario o constancia"),
+  422: problema(
+    "Envío inválido: hora anterior a la emisión o futura, canal no escrito, sin destinatario o constancia, o " +
+      "`confirmaEnClaro` sin motivo o sin nada que confirmar",
+  ),
 } as const;
 export const erroresDeValidacion = {
   ...comunes,
@@ -168,6 +174,21 @@ export const nuevoEnvio = {
       properties: {
         tipo: { type: "string", maxLength: 100, description: "image/jpeg, image/png o application/pdf" },
         contenido: { type: "string", minLength: 4, pattern: "^[A-Za-z0-9+/]+={0,2}$", description: "Base64" },
+      },
+    },
+    confirmaEnClaro: {
+      type: "object",
+      // Sin el motivo responde el 422 del dominio.
+      additionalProperties: false,
+      description:
+        "Solo si el documento lleva en claro un texto que después se reservó a mano (409 `envio-con-textos-reservados`) y ya se " +
+        "mandó así. Con el envío registrado lo ve la CNRT, y anularlo no lo vuelve a ocultar",
+      properties: {
+        motivo: {
+          type: "string",
+          maxLength: 2000,
+          description: "Obligatorio, de al menos 20 caracteres. Queda en una tabla reservada: no lo ve la CNRT",
+        },
       },
     },
   },

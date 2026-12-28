@@ -92,6 +92,15 @@ export async function reservadosPara(
 }
 
 /**
+ * En orden de suceso y, dentro de él, de texto. Cada fila toma el `FOR KEY SHARE` de su suceso: con el orden de quien emite, dos
+ * marcas al revés se traban con `corregirUbicaciones`, que bloquea los sucesos en orden de id.
+ */
+const enOrden = (reservas: readonly ReservaDelSuceso[]) => {
+  const comparar = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return [...reservas].sort((a, b) => comparar(a.sucesoId, b.sucesoId) || comparar(a.id, b.id));
+};
+
+/**
  * Guarda las reservas del documento recién registrado, cada motivo en `textos_de_la_auditoria`. Devuelve lo que lleva la
  * auditoría, sin los textos ni los motivos, y las huellas de los motivos, para el compromiso con sal del registro.
  */
@@ -99,8 +108,9 @@ export async function guardarReservas(
   trx: Trx,
   documento: { id: string; empresa: string; linea: string },
   registro: { actor: string; recurso: string; conservarHasta: string; en: Date },
-  reservas: readonly ReservaDelSuceso[],
+  pedidas: readonly ReservaDelSuceso[],
 ) {
+  const reservas = enOrden(pedidas);
   if (reservas.length === 0) return { auditado: {}, huellas: {} };
   const campoDelMotivo = (i: number) => `reservasAMano.${i}.motivo`;
   const textosGuardados = await guardarMotivosDeReserva(

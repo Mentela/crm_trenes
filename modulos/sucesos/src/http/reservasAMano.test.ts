@@ -188,6 +188,18 @@ const enviar = (d: Documento) =>
     },
     201,
   );
+/** Espera a que haya esa cantidad de conexiones de esta base frenadas por un bloqueo. */
+const esperando = (cuantas: number) =>
+  expect
+    .poll(
+      async () =>
+        (
+          await sql`select distinct pid from pg_locks l join pg_stat_activity a using (pid)
+            where not l.granted and a.datname = current_database()`.execute(entorno.db)
+        ).rows.length,
+      { timeout: 20_000 },
+    )
+    .toBe(cuantas);
 const reservasDe = async (documentoId: string) =>
   (
     await sql<Record<string, unknown>>`
@@ -768,5 +780,244 @@ describe("por dónde sale", () => {
       await lectura.end();
       await rm(carpeta, { recursive: true, force: true });
     }
+  });
+});
+
+describe("registrar el envío de un corte que lleva en claro lo que después se reservó", () => {
+  // Con su empresa, así lo que se reserva acá no cambia los demás tests: los sucesos y los textos son los mismos.
+  const E: Usuario = { ...A, id: "u-rma-e", empresa: "emp-rma-e" };
+  const YA_ENVIADO = "El corte salió por correo antes de advertir que nombra a Nómbrez";
+  const emitirE = (reservas?: Marca[]): Promise<Documento> =>
+    ok(E, "POST", DOCUMENTOS, pedido(proximoCorte(), reservas), 201);
+  let envios = 0;
+  const elEnvio = (d: Documento, mas: Record<string, unknown> = {}) => ({
+    huella: d.huella,
+    enviadoEn: HOY,
+    canal: "correo_electronico",
+    destinatario: "registros@cnrt.example",
+    constancia: `Message-ID e${++envios}@concesionaria.example`,
+    ...mas,
+  });
+  const registrar = (d: Documento, mas?: Record<string, unknown>) =>
+    entorno.pedir(E, "POST", `${DOCUMENTOS}/${d.id}/envios`, elEnvio(d, mas));
+  async function rechazaElEnvio(d: Documento, mas: Record<string, unknown>, estado: number, codigo: string) {
+    const r = await registrar(d, mas);
+    expect(r.statusCode, r.body).toBe(estado);
+    expect(r.json().codigo).toBe(codigo);
+    for (const oculto of [...OCULTOS, YA_ENVIADO]) expect(r.body).not.toContain(oculto);
+    return r.json() as { detail: string; errores: { campo: string; mensaje: string }[] };
+  }
+  const guardado = async () => {
+    const { rows } = await sql`select (select count(*)::int from sucesos.envios_a_la_cnrt) as envios,
+      (select count(*)::int from sucesos.textos_de_la_auditoria) as textos,
+      (select count(*)::int from sucesos.huellas_de_la_auditoria) as huellas,
+      (select count(*)::int from auditoria.registro) as auditados,
+      (select count(*)::int from eventos.outbox) as eventos`.execute(entorno.db);
+    return rows[0];
+  };
+  const estadoPara = async (quien: Usuario, d: Documento, ruta = "") =>
+    (await entorno.pedir(quien, "GET", `${DOCUMENTOS}/${d.id}${ruta}`)).statusCode;
+
+  let viejo: Documento;
+  let nuevo: Documento;
+  beforeAll(async () => {
+    viejo = await emitirE();
+    nuevo = await emitirE([laCausa(), laMedida()]);
+  });
+
+  it("REQ-SUC-014: sin confirmarlo, 409 que dice qué documento y qué textos, sin el texto; no se guarda nada y la CNRT no lo ve", async () => {
+    const antes = await guardado();
+    const { detail, errores } = await rechazaElEnvio(viejo, {}, 409, "envio-con-textos-reservados");
+    expect(detail).toContain(viejo.id);
+    expect(errores).toEqual([
+      { campo: "causas", mensaje: expect.stringContaining(suceso.numero) },
+      { campo: "medidas", mensaje: expect.stringContaining(suceso.numero) },
+    ]);
+    expect(errores.map((e) => e.mensaje)).toEqual([
+      expect.stringContaining(informe.id),
+      expect.stringContaining(medida.id),
+    ]);
+    expect(await guardado()).toEqual(antes);
+    for (const ruta of ["", "/pdf"]) expect(await estadoPara(CNRT, viejo, ruta)).toBe(404);
+  });
+
+  it("REQ-SUC-014: el corte que los reserva se registra sin confirmar nada; y confirmar lo que no hace falta se rechaza con 422", async () => {
+    const antes = await guardado();
+    const { errores } = await rechazaElEnvio(
+      nuevo,
+      { confirmaEnClaro: { motivo: YA_ENVIADO } },
+      422,
+      "confirmacion-invalida",
+    );
+    expect(errores).toEqual([{ campo: "confirmaEnClaro", mensaje: expect.stringContaining("no lleva en claro") }]);
+    expect(await guardado()).toEqual(antes);
+    expect((await registrar(nuevo)).statusCode).toBe(201);
+  });
+
+  it("REQ-SUC-014: la confirmación sin motivo, con uno corto o con un carácter que la base no admite: 422", async () => {
+    const antes = await guardado();
+    for (const [confirmaEnClaro, mensaje] of [
+      [{}, /al menos 20 caracteres/],
+      [{ motivo: `  corto${" ".repeat(30)}` }, /al menos 20 caracteres/],
+      [{ motivo: "Ya salió por correo\u0000 el lunes" }, /no se puede guardar/],
+      [{ motivo: "Ya salió por correo\ud800 el lunes" }, /no se puede guardar/],
+    ] as const) {
+      const { errores } = await rechazaElEnvio(viejo, { confirmaEnClaro }, 422, "confirmacion-invalida");
+      expect(errores).toEqual([{ campo: "confirmaEnClaro.motivo", mensaje: expect.stringMatching(mensaje) }]);
+    }
+    expect(await guardado()).toEqual(antes);
+  });
+
+  it("REQ-SUC-014: si ya se envió de verdad se asienta con la confirmación y su motivo, que va a la tabla reservada: la auditoría lleva la referencia y el compromiso; el evento, nada", async () => {
+    const r = await registrar(viejo, { confirmaEnClaro: { motivo: YA_ENVIADO } });
+    expect(r.statusCode, r.body).toBe(201);
+    const envio: { id: string } = r.json();
+    expect(r.body).not.toContain(YA_ENVIADO);
+
+    const { rows } = await sql<{ despues: Auditado }>`select despues from auditoria.registro
+      where recurso = ${`sucesos.envio-a-la-cnrt/${envio.id}`} and accion = 'registrar-envio'`.execute(entorno.db);
+    expect(rows).toHaveLength(1);
+    const auditado = (rows[0] as { despues: Auditado }).despues;
+    expect(auditado.enClaro).toEqual({
+      textos: [
+        { sucesoId: suceso.id, campo: "causas", id: informe.id },
+        { sucesoId: suceso.id, campo: "medidas", id: medida.id },
+      ],
+      motivo: "[reservado]",
+    });
+    expect(await entorno.textosGuardados(auditado)).toEqual({ "enClaro.motivo": YA_ENVIADO });
+    const { rows: guardadas } = await sql<{ sal: string; huellas: Record<string, string> }>`
+      select sal, huellas from sucesos.huellas_de_la_auditoria
+      where id = ${auditado.huellasGuardadas.id}`.execute(entorno.db);
+    const [huellas] = guardadas;
+    if (!huellas) throw new Error("La auditoría nombra una fila de huellas que no existe");
+    expect(huellas.huellas).toEqual({ "enClaro.motivo": sha256(YA_ENVIADO) });
+    expect(compruebaElCompromiso(huellas, auditado.huellasGuardadas.compromiso)).toBe(true);
+
+    const { rows: textos } = await sql`select t.tipo, t.recurso, t.empresa_id, t.linea, t.suceso_id, t.registrado_por,
+        t.conservar_hasta = e.conservar_hasta as misma_conservacion
+      from sucesos.textos_de_la_auditoria t, sucesos.envios_a_la_cnrt e
+      where t.texto = ${YA_ENVIADO} and e.id = ${envio.id}`.execute(entorno.db);
+    expect(textos).toEqual([
+      {
+        tipo: "motivo_de_envio_en_claro",
+        recurso: `sucesos.envio-a-la-cnrt/${envio.id}`,
+        empresa_id: E.empresa,
+        linea: "belgrano",
+        suceso_id: null,
+        registrado_por: `usuario:${E.id}`,
+        misma_conservacion: true,
+      },
+    ]);
+
+    const eventos = await entorno.eventos("sucesos.documento-enviado-a-la-cnrt", "envioId", envio.id);
+    expect(eventos).toHaveLength(1);
+    expect(eventos[0]).not.toHaveProperty("enClaro");
+    const { rows: rastros } = await sql<{ fila: string }>`
+      select row_to_json(r)::text as fila from auditoria.registro r
+      union all select row_to_json(o)::text from eventos.outbox o`.execute(entorno.db);
+    const todo = rastros.map((f) => f.fila).join("\n");
+    for (const oculto of [...OCULTOS, YA_ENVIADO, sha256(YA_ENVIADO), huellas.sal]) expect(todo).not.toContain(oculto);
+  });
+
+  it("REQ-SUC-014: asentado, la CNRT ve ese corte como lo recibió, sin el motivo; las rutas del sistema siguen tapando el texto", async () => {
+    expect(await estadoPara(CNRT, viejo, "/pdf")).toBe(200);
+    const detalle = await ok(CNRT, "GET", `${DOCUMENTOS}/${viejo.id}`);
+    expect(detalle).toMatchObject({ huella: viejo.huella, textosReservados: [] });
+    // Los datos del PDF: el sistema muestra el número con la empresa que cargó el suceso si no es la del documento.
+    const fila = (await datosDe(viejo.id)).filas.find((f) => f.numero.startsWith(suceso.numero));
+    expect({ causas: fila?.causas, medidas: fila?.medidas.map((m) => m.descripcion).sort() }).toEqual({
+      causas: [OTRA_CAUSA, CAUSA],
+      medidas: [MEDIDA, OTRA_MEDIDA].sort(),
+    });
+    const exportado = await ok(CNRT, "GET", "/sucesos/exportacion?formato=json");
+    for (const oculto of [...OCULTOS, YA_ENVIADO, "motivo_de_envio_en_claro"]) {
+      expect(JSON.stringify([detalle, exportado])).not.toContain(oculto);
+    }
+    const propia = JSON.stringify(await ok(A_RESERVADOS, "GET", "/sucesos/exportacion?formato=json"));
+    for (const oculto of [YA_ENVIADO, "motivo_de_envio_en_claro"]) expect(propia).not.toContain(oculto);
+    expect((await ok(CNRT, "GET", `/sucesos/medidas/${medida.id}`)).descripcion).toBe("[reservado]");
+  });
+
+  it("REQ-SUC-014: vale la última decisión: si el texto volvió a salir en claro no hay nada que confirmar, y solo se pide por lo que sigue reservado", async () => {
+    // Hoy la causa y la medida están reservadas: en este corte las dos vuelven a salir.
+    const enClaro = await emitirE([laCausa({ enClaro: true }), laMedida({ enClaro: true })]);
+    expect((await registrar(enClaro)).statusCode).toBe(201);
+    await emitirE([laMedida()]);
+    const { errores: vigentes } = await rechazaElEnvio(
+      enClaro,
+      { destinatario: "mesa@cnrt.example" },
+      409,
+      "envio-con-textos-reservados",
+    );
+    expect(vigentes.map((e) => e.campo)).toEqual(["medidas"]);
+  });
+
+  it("REQ-SUC-014: si el corte viejo ya tenía un envío cuando se reservó, la CNRT lo sigue viendo como lo recibió", async () => {
+    const F: Usuario = { ...A, id: "u-rma-f", empresa: "emp-rma-f" };
+    const enviado: Documento = await ok(F, "POST", DOCUMENTOS, pedido(proximoCorte()), 201);
+    await ok(F, "POST", `${DOCUMENTOS}/${enviado.id}/envios`, elEnvio(enviado), 201);
+    const antes = await ok(CNRT, "GET", `${DOCUMENTOS}/${enviado.id}`);
+    await ok(F, "POST", DOCUMENTOS, pedido(proximoCorte(), [laCausa()]), 201);
+    expect(await ok(CNRT, "GET", `${DOCUMENTOS}/${enviado.id}`)).toEqual(antes);
+    expect(await estadoPara(CNRT, enviado, "/pdf")).toBe(200);
+  });
+
+  it("REQ-SUC-014: una reserva que se confirma mientras se registra el envío también lo frena", async () => {
+    const G: Usuario = { ...A, id: "u-rma-g", empresa: "emp-rma-g" };
+    const primero: Documento = await ok(G, "POST", DOCUMENTOS, pedido(proximoCorte()), 201);
+    const clave = `sucesos.a-la-cnrt:${JSON.stringify([G.empresa, "belgrano", "registro_semestral", "1"])}`;
+    let ambos: Promise<Awaited<ReturnType<Entorno["pedir"]>>>[] = [];
+    await entorno.db.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${clave}, 0))`.execute(trx);
+      // Esperan el turno del período en este orden: primero la emisión que reserva, después el envío.
+      ambos = [entorno.pedir(G, "POST", DOCUMENTOS, pedido(proximoCorte(), [laCausa()]))];
+      await esperando(1);
+      ambos.push(entorno.pedir(G, "POST", `${DOCUMENTOS}/${primero.id}/envios`, elEnvio(primero)));
+      await esperando(2);
+    });
+    const [emision, envio] = await Promise.all(ambos);
+    expect(emision?.statusCode, emision?.body).toBe(201);
+    expect(envio?.statusCode, envio?.body).toBe(409);
+    expect(envio?.json().codigo).toBe("envio-con-textos-reservados");
+    expect(await estadoPara(CNRT, primero)).toBe(404);
+  });
+});
+
+describe("reservar mientras se corrigen las ubicaciones", () => {
+  it("REQ-SUC-014: con marcas de dos sucesos en orden inverso no se traba con la corrección: entran las dos", async () => {
+    const H: Usuario = { ...A, id: "u-rma-h", empresa: "emp-rma-h" };
+    const nuevos: { id: string; medida: Texto }[] = [];
+    for (const descripcion of ["Cortar el pasto", "Pintar la señal"]) {
+      const { id } = await alta("belgrano", "c3");
+      nuevos.push({ id, medida: await medidaDe(id, descripcion) });
+    }
+    const [primero, segundo] = nuevos.sort((a, b) => (a.id < b.id ? -1 : 1)) as [
+      (typeof nuevos)[number],
+      (typeof nuevos)[number],
+    ];
+    const ids = nuevos.map((n) => n.id);
+    await sql`update sucesos.sucesos set registrado_en = ${CARGA}, fuera_de_la_concesion = true, tramo_id = null
+      where id in (${sql.join(ids)})`.execute(entorno.db);
+    const revision = await ok(A, "GET", "/sucesos/revision-de-ubicaciones?linea=belgrano");
+    const vistos = (revision.sucesos as { id: string; version: number; propuesto: { tramoId: string } }[])
+      .filter((s) => ids.includes(s.id))
+      .map(({ id, version, propuesto }) => ({ id, version, tramoId: propuesto.tramoId }));
+    expect(vistos).toHaveLength(2);
+    const marcas = [segundo, primero].map(({ medida: m }) =>
+      laMedida({ id: m.id, version: m.version, texto: (m as Texto & { descripcion: string }).descripcion }),
+    );
+    let ambas: Promise<Awaited<ReturnType<Entorno["pedir"]>>>[] = [];
+    // El primer suceso lo tiene otra conexión: la corrección lo espera, y después la emisión, que ya tomó lo que pudo.
+    await entorno.db.transaction().execute(async (trx) => {
+      await sql`select 1 from sucesos.sucesos where id = ${primero.id} for update`.execute(trx);
+      const motivo = "La red de Belgrano se cargó después";
+      ambas = [entorno.pedir(A, "POST", "/sucesos/revision-de-ubicaciones", { motivo, sucesos: vistos })];
+      await esperando(1);
+      ambas.push(entorno.pedir(H, "POST", DOCUMENTOS, pedido(proximoCorte(), marcas)));
+      await esperando(2);
+    });
+    const [correccion, emision] = await Promise.all(ambas);
+    expect([correccion?.statusCode, emision?.statusCode], `${correccion?.body} ${emision?.body}`).toEqual([200, 201]);
   });
 });
