@@ -12,6 +12,16 @@ import { type Capa, esCampoSinDato, seCruzanLasVias, segmentoInvalido, type Via 
 import type { CasoDeCorreccion } from "./datosDePaso.ts";
 import { CAPAS_DEL_INVENTARIO } from "./inventarioDeInicio.ts";
 import { extremosEnMetros, normalizarKm } from "./km.ts";
+import {
+  alReves,
+  enLaVia,
+  enSuSentido,
+  llevarSeguido,
+  type Metros,
+  mismoSentido,
+  type Numeraciones,
+  traducirSegmento,
+} from "./numeraciones.ts";
 import { cambioInvalido, type ErrorDeCampo, esFechaCivil, type FechaCivil, rigeEn } from "./vigencia.ts";
 
 /** Una de las capas que congela el Acta de TdP: las que se cargan y se corrigen por HTTP. */
@@ -31,6 +41,12 @@ export type VersionDeSegmento = {
   valor: Valor;
   vigenteDesde: FechaCivil;
   vigenteHasta: FechaCivil | null;
+  /** Qué vía es, si el ramal cambió de numeración (`enLaVia`): si falta, se comparan los km como están. */
+  enLaVia?: Metros[];
+  /** Con `enLaVia`: ahí no se puede leer, pero se sabe que no termina en ninguno de los puntos que se corrigen. */
+  enOtrosPuntos?: boolean;
+  /** Es la misma que la anterior, separada solo porque se corrió un tramo (`origenDeVersiones.ts`). Si falta, es otra. */
+  mismaCarga?: boolean;
 };
 
 /** Los datos que trae cada capa. Uno que no es de la capa se rechaza: no se descarta en silencio (contrato 5.2.7). */
@@ -97,6 +113,8 @@ export type CorreccionDeSegmento = {
   nuevas: VersionNueva[];
   /** Por qué hace falta el acto de la AC o la autorización; `null` si alcanza con el motivo. */
   exigeActo: string | null;
+  /** Los extremos corregidos, con el número de cada numeración, si esos días hubo más de una (T1-517). */
+  kmPorNumeracion?: DatoDeSegmentoCorregido[];
 };
 
 /** El mismo dato da el mismo texto; `null` y lo que no está son «sin dato». */
@@ -164,13 +182,21 @@ function validarPedido(
 
 const SIN_BAJA = "9999-12-31";
 
-type Extension = Pick<VersionDeSegmento, "via" | "kmDesde" | "kmHasta">;
+type Extension = Pick<VersionDeSegmento, "via" | "kmDesde" | "kmHasta" | "enLaVia">;
+
+/** La vía que ocupan unos km, en pedazos que se pueden comparar aunque el ramal haya cambiado de numeración. */
+export type ViaDeUnosKm = (km: Extension) => Metros[];
+
+/** La vía que ocupa, en esos pedazos o, si nada se corrió, en sus km. */
+const metrosDe = (e: Extension): readonly Metros[] => e.enLaVia ?? [extremosEnMetros(e)];
 
 /** Los km y la vía de `a` están todos en `b`; dar vuelta el desde y el hasta no cambia qué km son. */
 function cabeEn(a: Extension, b: Extension): boolean {
-  const [desdeA, hastaA] = extremosEnMetros(a);
-  const [desdeB, hastaB] = extremosEnMetros(b);
-  return desdeB <= desdeA && hastaA <= hastaB && (b.via === "unica" || a.via === b.via);
+  const deB = metrosDe(b);
+  return (
+    metrosDe(a).every(([desde, hasta]) => deB.some((m) => m[0] <= desde && hasta <= m[1])) &&
+    (b.via === "unica" || a.via === b.via)
+  );
 }
 
 /** La velocidad o la carga por eje de un valor, que son las que no suben sin autorización (anexo IV 5.2). */
@@ -204,9 +230,11 @@ export type LoQueDijo = Extension & {
 
 /** Comparten km, más que un extremo, y alguna vía. */
 function seTocan(a: Extension, b: Extension): boolean {
-  const [desdeA, hastaA] = extremosEnMetros(a);
-  const [desdeB, hastaB] = extremosEnMetros(b);
-  return seCruzanLasVias(a.via, b.via) && Math.max(desdeA, desdeB) < Math.min(hastaA, hastaB);
+  const deB = metrosDe(b);
+  return (
+    seCruzanLasVias(a.via, b.via) &&
+    metrosDe(a).some(([desde, hasta]) => deB.some((m) => Math.max(m[0], desde) < Math.min(m[1], hasta)))
+  );
 }
 
 /**
@@ -303,6 +331,10 @@ function zonaDe(e: Extension, desde: FechaCivil, hasta: FechaCivil | null): Zona
   return { desdeKm, hastaKm, desde, hasta: hasta ?? SIN_BAJA };
 }
 
+/** Uno por cada pedazo de vía, con los km de ese pedazo. */
+const enPedazos = <E extends Extension>(e: E): E[] =>
+  metrosDe(e).map(([desde, hasta]) => ({ ...e, kmDesde: desde / 1000, kmHasta: hasta / 1000, enLaVia: undefined }));
+
 /** Los que `cubren` abarcan juntos, sin huecos, todos los km y los días de la zona en esa vía. */
 function estaCubierta(zona: Zona, via: Via, cubren: readonly LoQueRegia[]): boolean {
   const zonas = cubren.filter((c) => seCruzanLasVias(c.via, via)).map((c) => zonaDe(c, c.desde, c.hasta));
@@ -349,6 +381,13 @@ export function actoPorLoQueRegia(
       : (loQueNoSube(h.valor) ?? 0) < (loQueNoSube(valor) ?? 0);
   const yaLoDice = (h: LoQueRegia) => h.vale && (deClase ? exigidaDe(h.valor) === exigidaDe(valor) : !loContradice(h));
 
+  // Cada pedazo de vía por separado: los km que se comparan son siempre de la misma numeración.
+  const suyos = metrosDe(nueva);
+  if (suyos.length > 1 || nueva.enLaVia || historia.some((h) => h.enLaVia)) {
+    const deLaHistoria = historia.flatMap(enPedazos);
+    const pide = enPedazos(nueva).map((p) => actoPorLoQueRegia(deLaHistoria, p));
+    return pide.find((porQue) => porQue !== null) ?? null;
+  }
   const suya = zonaDe(nueva, nueva.vigenteDesde, nueva.vigenteHasta ?? null);
   const enEsosKm = historia.filter((h) => {
     if (h.capa !== nueva.capa || h.ramal !== nueva.ramal || !seCruzanLasVias(h.via, nueva.via)) return false;
@@ -403,7 +442,7 @@ export function decidirInicioDeSegmento(
 }
 
 /** El inicio va con «mal cargado», solo y con una fecha que existe (422 si no). */
-function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCorreccionDeSegmento): FechaCivil {
+export function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCorreccionDeSegmento): FechaCivil {
   const solo = caso === "mal-cargado" && Object.values(resto).every((dato) => dato === undefined);
   if (solo && esFechaCivil(inicio)) return inicio;
   const mensaje = solo
@@ -415,7 +454,8 @@ function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCor
 /**
  * Qué se agrega y qué se cierra para corregir un segmento. `versiones` va de la primera a la última. `dicho` es
  * todo lo que el segmento y los demás de su capa y su ramal dijeron alguna vez, en el orden en que se cargó y también lo
- * reemplazado: solo cuenta para pedir el acto, y si falta es lo que dicen las versiones. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
+ * reemplazado: solo cuenta para pedir el acto, y si falta es lo que dicen las versiones. Si el ramal cambió de numeración,
+ * trae su `enLaVia`, y `viaDe` da la de las versiones: el acto se decide por la vía y no por el número. Cada dato se corrige en las versiones seguidas que lo traían igual: con «mal cargado», todas; con «cambio», desde ese día. Rechaza
  * (422) un «cambio» el mismo día en que empieza el valor (es «mal-cargado») y (409) uno que no cambia nada o cuya versión
  * no es la que rige ese día.
  */
@@ -429,6 +469,7 @@ export function decidirCorreccionDeSegmento(
     hasta: v.vigenteHasta,
     descartada: false,
   })),
+  viaDe?: ViaDeUnosKm,
 ): CorreccionDeSegmento {
   if (pedido.inicio !== undefined) return decidirInicioDeSegmento(versiones, exigirInicioSolo(pedido));
   const datos = validarPedido(pedido, donde);
@@ -456,9 +497,15 @@ export function decidirCorreccionDeSegmento(
   for (const [campo, valor] of datos) {
     const anterior = leerDato(piezas[inicio] as Pieza, campo);
     if (comoTexto(anterior) === comoTexto(valor)) continue;
+    // De una que no se puede leer en esta numeración no se sabe si trae los mismos km: cuenta como que sí.
+    const deKm = campo.startsWith("km");
+    const noSeLee = (i: number) => deKm && piezas[i]?.enLaVia !== undefined;
     const sigueIgual = (a: number, b: number) =>
       piezas[a]?.vigenteHasta === piezas[b]?.vigenteDesde &&
-      comoTexto(leerDato(piezas[a] as Pieza, campo)) === comoTexto(leerDato(piezas[b] as Pieza, campo));
+      !(deKm && (piezas[a]?.enOtrosPuntos || piezas[b]?.enOtrosPuntos)) &&
+      (noSeLee(a) ||
+        noSeLee(b) ||
+        comoTexto(leerDato(piezas[a] as Pieza, campo)) === comoTexto(leerDato(piezas[b] as Pieza, campo)));
     let desde = inicio;
     let hasta = inicio;
     while (desde > 0 && sigueIgual(desde - 1, desde)) desde--;
@@ -486,6 +533,7 @@ export function decidirCorreccionDeSegmento(
   }
   if (corregidos.length === 0) throw conflicto("El segmento ya tiene esos datos en esa fecha");
 
+  const conVia = (v: VersionDeSegmento): VersionDeSegmento => (viaDe ? { ...v, enLaVia: v.enLaVia ?? viaDe(v) } : v);
   // La última versión cortada queda como estaba, con su baja; las demás ya la tienen y se reemplazan enteras.
   const baja =
     corta && elegida.vigenteHasta === null ? { versionId: elegida.versionId, vigenteHasta: desdeCuando } : null;
@@ -495,6 +543,40 @@ export function decidirCorreccionDeSegmento(
     baja,
     reemplazadas: [...tocadas].filter((id) => id !== baja?.versionId),
     nuevas: piezas.filter((p) => p.corregida || (tocadas.has(p.versionId) && p.versionId !== baja?.versionId)),
-    exigeActo: actoNecesario(antes, piezas, desdes, dicho),
+    exigeActo: actoNecesario(antes.map(conVia), piezas.map(conVia), desdes, dicho),
+  };
+}
+
+/** Qué hacer con un segmento que no puede quedar entero. */
+export const COMO_SEGUIR =
+  "Antes hay que cortarlo ahí: uno de clase se parte con `particiones-de-segmentos-de-clase`; a uno de otra capa se le " +
+  "corrige el extremo y el resto se carga aparte. Las dos cosas, hasta el Acta de TdP";
+
+/**
+ * Lo mismo que `decidirInicioDeSegmento`, en un ramal que cambió de numeración (T1-517): los días que se agregan van con los
+ * km que tenía esa vía cada día, y si algún día no era un solo pedazo, 422.
+ */
+export function decidirInicioEnCadaNumeracion(
+  n: Numeraciones,
+  versiones: readonly VersionDeSegmento[],
+  inicio: FechaCivil,
+): CorreccionDeSegmento {
+  const plan = decidirInicioDeSegmento(
+    versiones.map((v) => ({ ...v, enLaVia: enLaVia(n, v, v.vigenteDesde) })),
+    inicio,
+  );
+  return {
+    ...plan,
+    nuevas: plan.nuevas.flatMap((nueva): VersionNueva[] => {
+      const era = enSuSentido(n, versiones).find((v) => v.versionId === nueva.versionId) as VersionDeSegmento;
+      const suyos = llevarSeguido(n, era, era.vigenteDesde, nueva, { campo: "inicio", comoSeguir: COMO_SEGUIR });
+      const { enLaVia: _enLaVia, ...sinLaVia } = nueva;
+      return suyos.map((km, i) => {
+        // Sus números se leen con la numeración del día en que empieza: ahí tiene que ir para el mismo lado que la que sigue.
+        const leidos = traducirSegmento(n, km, km.vigenteDesde, era.vigenteDesde)?.km ?? era;
+        const conSentido = mismoSentido(leidos, era) ? km : { ...km, ...alReves(km) };
+        return { ...sinLaVia, ...conSentido, campos: i === 0 ? nueva.campos : [] };
+      });
+    }),
   };
 }

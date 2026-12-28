@@ -700,7 +700,11 @@ export type SegmentoDeCapaDeLaRed = {
   };
 }[Capa];
 
-export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed;
+/**
+ * Con `corrimientos`, se cargó con vigencia desde antes de correr su tramo (T1-517): los km de arriba valen hasta
+ * `vigenteHasta`, y desde ahí van los de cada corrimiento.
+ */
+export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed & { corrimientos?: CorrimientoDeSegmento[] };
 
 export type EventoSegmentoDeCapaRegistrado = Evento<
   "red-ferroviaria.segmento-de-capa-registrado",
@@ -724,6 +728,12 @@ export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-camb
 /**
  * La corrección de un segmento de las capas que congela el Acta de TdP, o la carga de su clase recibida (T1-444). Cada
  * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
+ *
+ * Los km de `corregidos` van en la numeración en que se los pidió. `kmPorNumeracion` viene solo si los días corregidos tienen
+ * más de una, porque en el ramal se corrió un tramo (T1-517), o si cambió algún día que `corregidos` no dice: los dice todos,
+ * cada uno con el número que tuvo esos días.
+ * `corrimientos` viene solo si se corrigió el inicio para atrás, pasando el día en que se corrió su tramo: los días agregados
+ * van con los km de `antes`, y desde cada `vigenteDesde`, con los de `despues`.
  */
 export type DatosSegmentoDeCapaCorregido = {
   segmentoId: string;
@@ -732,6 +742,8 @@ export type DatosSegmentoDeCapaCorregido = {
   capa: CapaDelInventario;
   caso: CasoDeCorreccion;
   corregidos: DatoDeSegmentoCorregido[];
+  kmPorNumeracion?: DatoDeSegmentoCorregido[];
+  corrimientos?: CorrimientoDeSegmento[];
   acto: string | null;
   actoFecha: FechaCivil | null;
   motivo: string;
@@ -744,7 +756,9 @@ export type EventoSegmentoDeCapaCorregido = Evento<
 
 /**
  * Un segmento de clase de vía partido en un km (T1-468). Los km menores siguen en `segmentoId` y los mayores pasan a
- * `segmentoNuevoId`, con todas sus versiones. Ninguna clase cambia en ningún km ni en ningún día.
+ * `segmentoNuevoId`, con todas sus versiones. Ninguna clase cambia en ningún km ni en ningún día. `km` va en la numeración
+ * en que se lo pidió; `cortes` viene solo si en otros días el mismo punto de la vía tenía otro número (T1-517),
+ * o si el tramo se había invertido: con `invertido`, esos días `segmentoId` tiene los km mayores.
  */
 export type DatosSegmentoDeCapaPartido = {
   segmentoId: string;
@@ -753,6 +767,7 @@ export type DatosSegmentoDeCapaPartido = {
   ramal: string;
   capa: "clase";
   km: number;
+  cortes?: CorteDeSegmento[];
   motivo: string;
 };
 
@@ -760,6 +775,14 @@ export type EventoSegmentoDeCapaPartido = Evento<
   "red-ferroviaria.segmento-de-capa-partido",
   DatosSegmentoDeCapaPartido
 >;
+
+/** El km del corte de una partición, los días de una numeración. */
+export type CorteDeSegmento = {
+  km: number;
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  invertido?: true;
+};
 
 /** Los km de unos días de un segmento, antes y después de correrse con su tramo. */
 export type CorrimientoDeSegmento = {
@@ -794,7 +817,10 @@ export type EventoSegmentosDeCapaCorridos = Evento<
   DatosSegmentosDeCapaCorridos
 >;
 
-/** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */
+/**
+ * El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444).
+ * `corridos` viene solo si el inicio nuevo es de antes de correr un tramo (T1-517): los segmentos que esos días tenían otros km.
+ */
 export type DatosInicioDeImportacionCorregido = {
   importacionId: string;
   linea: string;
@@ -802,6 +828,7 @@ export type DatosInicioDeImportacionCorregido = {
   inicioAnterior: FechaCivil;
   inicio: FechaCivil;
   segmentoIds: string[];
+  corridos?: { segmentoId: string; corrimientos: CorrimientoDeSegmento[] }[];
   acto: string | null;
   actoFecha: FechaCivil | null;
   motivo: string;

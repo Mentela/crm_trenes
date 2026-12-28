@@ -11,6 +11,7 @@ import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { EVENTOS_DE_RED_FERROVIARIA, type ProgresivasDeVersion, type VersionDeTramo } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { pedidoEnCurso } from "../dominio/desafectacion.ts";
+import { numeracionesDe } from "../dominio/numeraciones.ts";
 import { type DatosDeCambioDeProgresivas, validarCambioDeProgresivas } from "../dominio/progresivas.ts";
 import { buscarSuperpuesto, tramoSuperpuesto } from "../dominio/tramos.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
@@ -149,6 +150,7 @@ export async function cambiarProgresivas<E>(
       tramoId,
       cambio,
       cambioId,
+      numeraciones: numeracionesDe([...otros, vigente]),
       hoy,
     });
     return nueva;

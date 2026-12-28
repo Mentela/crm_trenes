@@ -38,15 +38,16 @@ import {
   actoPorLoQueRegia,
   type CapaDelInventario,
   type CorreccionDeSegmento,
-  decidirCorreccionDeSegmento,
-  decidirInicioDeSegmento,
+  decidirInicioEnCadaNumeracion,
   esCapaDelInventario,
   exigirDatosDeLaCapa,
   type PedidoDeCorreccionDeSegmento,
   type VersionNueva,
 } from "../dominio/correccionDeCapas.ts";
+import { decidirCorreccionEnCadaNumeracion } from "../dominio/correccionTrasCorrer.ts";
 import { normalizarKm } from "../dominio/km.ts";
-import { decidirParticion } from "../dominio/particionDeSegmento.ts";
+import { enLaVia, type Numeraciones, tramosEn } from "../dominio/numeraciones.ts";
+import { ubicarCorte } from "../dominio/particionDeSegmento.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
@@ -57,9 +58,11 @@ import {
 import {
   bloquearCapasDelRamal,
   CORRECCION_DEL_INICIO,
+  corrimientosDe,
   describirSegmento,
   leerSegmentos,
   loQueRegiaEn,
+  numeracionesDelRamal,
   registrarSegmentoDeCapa,
   segmentoConcurrente,
   segmentosDeCapaALaFecha,
@@ -73,10 +76,11 @@ import {
   exigirMotivo,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
-import { tramosALaFecha, tramosPorRamal } from "./redALaFecha.ts";
+import { tramosALaFecha } from "./redALaFecha.ts";
 import {
+  conSuOrigen,
   copiarVersion,
-  guardarParticion,
+  partirSegmento,
   type RespaldoDeLaEscritura,
   reemplazar,
   type SegmentoPublico,
@@ -146,7 +150,8 @@ export const cargarSegmentoDeCapa = (
       const { ramal, vigenteDesde } = segmento;
       exigirVigenciaHastaHoy(vigenteDesde, fechaCivilEnArgentina(reloj.ahora()), { que: "Un segmento" });
       exigirDentroDelRamal(await tramosALaFecha(trx, { fecha: vigenteDesde, ramal }), segmento, vigenteDesde);
-      const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), segmento);
+      const deEstaVia = enLaVia(await numeracionesDelRamal(trx, ramal), segmento, vigenteDesde);
+      const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), { ...segmento, enLaVia: deEstaVia });
       if (acto !== null && (entrada.acto ?? "").trim() === "") throw cambioInvalido([{ campo: "acto", mensaje: acto }]);
       return segmentoSinAutor(await registrarSegmentoDeCapa(trx, datos, contexto, reloj));
     },
@@ -296,8 +301,19 @@ async function aplicar(
   const versiones = await bloquearVersiones(trx, donde, pedido.versionId);
   const historia = await loQueRegiaEn(trx, [ramal]);
   const dicho = historia.filter((h) => h.capa === capa).map((h) => ({ ...h, ajeno: h.segmentoId !== segmentoId }));
-  const plan = decidirCorreccionDeSegmento(versiones, pedido, { capa, linea }, dicho);
-  await guardar(trx, actor, [{ segmentoId, versiones, plan }], {
+  const n = await numeracionesDelRamal(trx, ramal);
+  const conOrigen = await conSuOrigen(trx, segmentoId, versiones);
+  const otros = (await leerSegmentos(trx, sql<boolean>`s.ramal = ${ramal} and s.capa = ${capa}`)).filter(
+    (s) => s.segmentoId !== segmentoId,
+  );
+  // Los pasos que indica un 422 pasan por los mismos controles que lo que se guarda.
+  const controlar = (ensayada: CorreccionDeSegmento) => {
+    const corregidas = corregidasDe(ensayada, { capa, ramal }, n);
+    exigirQueNoSeEncimen(corregidas, otros);
+    return corregidas.some((c) => pideActoPorLoQueRegia(historia, n, c) !== null);
+  };
+  const plan = decidirCorreccionEnCadaNumeracion(n, conOrigen, pedido, { capa, linea }, dicho, respaldo.hoy, controlar);
+  await guardar(trx, actor, [{ segmentoId, versiones, plan }], new Map([[ramal, n]]), {
     ...respaldo,
     recurso: `segmento/${segmentoId}`,
     tipo: pedido.inicio === undefined ? `correccion-de-${capa}` : CORRECCION_DEL_INICIO,
@@ -310,6 +326,8 @@ async function aplicar(
     capa,
     caso: pedido.caso,
     corregidos: plan.corregidos,
+    ...(plan.kmPorNumeracion && { kmPorNumeracion: plan.kmPorNumeracion }),
+    ...(pedido.inicio !== undefined && plan.nuevas.length > 1 && { corrimientos: corrimientosDe(plan.nuevas) }),
     acto: respaldo.acto?.trim() || null,
     actoFecha: respaldo.actoFecha ?? null,
     motivo,
@@ -326,16 +344,51 @@ async function aplicar(
   return { ...datos, versiones: quedan };
 }
 
+type Corregida = SegmentoDeCapa & { nueva: VersionNueva };
+
+/** Las versiones corregidas de un segmento: tienen que ser válidas y, cada día, con los km en un tramo (REQ-RED-003; 422). */
+const corregidasDe = (
+  plan: CorreccionDeSegmento,
+  { capa, ramal }: Pick<SegmentoDeCapaDeLaRed, "capa" | "ramal">,
+  n: Numeraciones,
+  deInicio = false,
+): Corregida[] =>
+  plan.nuevas
+    .filter((nueva) => nueva.corregida)
+    .map((nueva) => {
+      const segmento = validarSegmentoDeCapa({ ...nueva, capa, ramal } as unknown as DatosDeSegmentoDeCapa);
+      const { vigenteDesde } = nueva;
+      if (nueva.cambiaKm || deInicio) exigirDentroDelRamal(tramosEn(n, vigenteDesde), segmento, vigenteDesde);
+      return { ...segmento, nueva };
+    });
+
+/** REQ-RED-008: tampoco una corrección encima dos segmentos de la misma capa y vía (409). */
+function exigirQueNoSeEncimen(corregidas: readonly Corregida[], otros: readonly SegmentoDeCapaDeLaRed[]): void {
+  for (const corregida of corregidas) {
+    const otro = buscarSegmentoSuperpuesto(otros, corregida);
+    if (otro) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(otro)}`);
+  }
+}
+
+/** Por qué una versión corregida pide el acto, por lo que se cargó alguna vez en esa vía; `null` si no. */
+const pideActoPorLoQueRegia = (
+  historia: Parameters<typeof actoPorLoQueRegia>[0],
+  n: Numeraciones,
+  corregida: Corregida,
+): string | null =>
+  actoPorLoQueRegia(historia, { ...corregida, enLaVia: enLaVia(n, corregida, corregida.vigenteDesde) });
+
 type PlanDeSegmento = { segmentoId: string; versiones: SegmentoDeCapaDeLaRed[]; plan: CorreccionDeSegmento };
 
 /**
  * Controla y guarda la corrección de uno o de varios segmentos: el acto si hace falta, los km dentro del ramal y que no
- * se encimen con los que no se corrigen. Se llama con los candados de los ramales tomados.
+ * se encimen con los que no se corrigen. Se llama con los candados de los ramales tomados y las numeraciones de cada uno.
  */
 async function guardar(
   trx: Trx,
   actor: string,
   planes: readonly PlanDeSegmento[],
+  numeraciones: ReadonlyMap<string, Numeraciones>,
   respaldo: Omit<Respaldo, "accion"> & { recurso: string; tipo: string },
 ): Promise<void> {
   const { acto } = respaldo;
@@ -349,35 +402,18 @@ async function guardar(
   };
   for (const { plan } of planes) pedirActo(plan.exigeActo);
 
-  const tramos = new Map<FechaCivil, ReturnType<typeof tramosPorRamal>>();
-  const corregidas: (SegmentoDeCapa & { nueva: VersionNueva })[] = [];
-  for (const { plan, versiones } of planes) {
-    for (const nueva of plan.nuevas.filter((n) => n.corregida)) {
-      const era = versiones.find((v) => v.versionId === nueva.versionId) as SegmentoDeCapaDeLaRed;
-      const { capa, ramal } = era;
-      const segmento = validarSegmentoDeCapa({ ...nueva, capa, ramal } as unknown as DatosDeSegmentoDeCapa);
-      nueva.valor = segmento.valor as Record<string, unknown>;
-      if (nueva.cambiaKm || deInicio) {
-        const delRamal = tramos.get(nueva.vigenteDesde) ?? tramosPorRamal(trx, nueva.vigenteDesde);
-        tramos.set(nueva.vigenteDesde, delRamal);
-        exigirDentroDelRamal(await delRamal(ramal), segmento, nueva.vigenteDesde);
-      }
-      corregidas.push({ ...segmento, nueva });
-    }
-  }
-
-  // REQ-RED-008: tampoco una corrección encima dos segmentos de la misma capa y vía.
   const propios = planes.map((p) => p.segmentoId);
-  const ramales = [...new Set(corregidas.map((c) => c.ramal))];
-  const capas = [...new Set(corregidas.map((c) => c.capa))];
+  const deCada = planes.map(({ plan, versiones }) => ({ plan, era: versiones[0] as SegmentoDeCapaDeLaRed }));
+  const ramales = [...new Set(deCada.map(({ era }) => era.ramal))];
+  const capas = [...new Set(deCada.map(({ era }) => era.capa))];
   const enLosMismos = sql<boolean>`s.ramal in (${sql.join(ramales)}) and s.capa in (${sql.join(capas)})`;
   const otros = (await leerSegmentos(trx, enLosMismos)).filter((s) => !propios.includes(s.segmentoId));
-  for (const corregida of corregidas) {
-    const otro = buscarSegmentoSuperpuesto(otros, corregida);
-    if (otro) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(otro)}`);
-  }
+  const delRamal = (ramal: string) => numeraciones.get(ramal) ?? [];
+  const corregidas = deCada.flatMap(({ plan, era }) => corregidasDe(plan, era, delRamal(era.ramal), deInicio));
+  exigirQueNoSeEncimen(corregidas, otros);
+  for (const { nueva, valor } of corregidas) nueva.valor = valor as Record<string, unknown>;
   const historia = await loQueRegiaEn(trx, ramales);
-  for (const corregida of corregidas) pedirActo(actoPorLoQueRegia(historia, corregida));
+  for (const c of corregidas) pedirActo(pideActoPorLoQueRegia(historia, delRamal(c.ramal), c));
 
   const cambios = await reemplazar(trx, actor, {
     ...respaldo,
@@ -445,6 +481,8 @@ export const corregirInicioDeImportacion = (
       await sql`select s.id from red_ferroviaria.segmentos_de_capa s where ${deLaImportacion} order by s.id for update`.execute(
         trx,
       );
+      const numeraciones = new Map<string, Numeraciones>();
+      for (const { ramal } of ramales) numeraciones.set(ramal, await numeracionesDelRamal(trx, ramal));
       const porSegmento = new Map<string, SegmentoDeCapaDeLaRed[]>();
       for (const s of await leerSegmentos(trx, deLaImportacion)) {
         porSegmento.set(s.segmentoId, [...(porSegmento.get(s.segmentoId) ?? []), s]);
@@ -452,12 +490,13 @@ export const corregirInicioDeImportacion = (
       const planes = [...porSegmento].flatMap(([segmentoId, leidas]): PlanDeSegmento[] => {
         const versiones = leidas.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
         if (versiones[0]?.vigenteDesde !== inicioAnterior) return [];
-        return [{ segmentoId, versiones, plan: decidirInicioDeSegmento(versiones, inicio) }];
+        const n = numeraciones.get(versiones[0].ramal) ?? [];
+        return [{ segmentoId, versiones, plan: decidirInicioEnCadaNumeracion(n, versiones, inicio) }];
       });
       if (planes.length === 0) {
         throw conflicto(`Ningún segmento de la importación ${importacionId} empieza el ${inicioAnterior}`);
       }
-      await guardar(trx, actor, planes, {
+      await guardar(trx, actor, planes, numeraciones, {
         motivo,
         acto,
         actoFecha,
@@ -466,6 +505,9 @@ export const corregirInicioDeImportacion = (
         tipo: CORRECCION_DEL_INICIO,
       });
 
+      const corridos = planes
+        .filter(({ plan }) => plan.nuevas.length > 1)
+        .map(({ segmentoId, plan }) => ({ segmentoId, corrimientos: corrimientosDe(plan.nuevas) }));
       const datos: DatosInicioDeImportacionCorregido = {
         importacionId,
         linea,
@@ -473,6 +515,7 @@ export const corregirInicioDeImportacion = (
         inicioAnterior,
         inicio,
         segmentoIds: planes.map((p) => p.segmentoId),
+        ...(corridos.length > 0 && { corridos }),
         acto: acto?.trim() || null,
         actoFecha: actoFecha ?? null,
         motivo,
@@ -539,18 +582,20 @@ export const partirSegmentoDeClase = (
       exigirCapaDeClase(donde);
       const { linea, ramal, segmentoId } = donde;
       const versiones = await bloquearVersiones(trx, donde, entrada.versionId);
-      const plan = decidirParticion(versiones, { versionId: entrada.versionId, km });
-      for (const { vigenteDesde: fecha } of plan.primera) {
-        // REQ-RED-003: el corte pasa a ser una progresiva de las dos partes.
-        if (kmFueraDelRamal(await tramosALaFecha(trx, { fecha, ramal }), { kmDesde: km, kmHasta: km }) === undefined) {
-          continue;
-        }
-        const mensaje = `El km ${km} no está en ningún tramo del ramal ${ramal} que rija el ${fecha}`;
-        throw segmentoInvalido([{ campo: "km", mensaje }]);
-      }
-
       const hoy = fechaCivilEnArgentina(reloj.ahora());
-      const segmentoNuevoId = await guardarParticion(trx, actor, segmentoId, plan, { motivo, hoy });
+      const n = await numeracionesDelRamal(trx, ramal);
+      const corte = ubicarCorte(versiones, { versionId: entrada.versionId, km }, n, hoy);
+      // REQ-RED-003: el corte pasa a ser una progresiva de las dos partes, y la vía entre dos tramos no es de ninguno.
+      const exigirEnUnTramo = async (enEsosDias: number, fecha: FechaCivil) => {
+        const tramos = await tramosALaFecha(trx, { fecha, ramal });
+        if (kmFueraDelRamal(tramos, { kmDesde: enEsosDias, kmHasta: enEsosDias }) === undefined) return;
+        const mensaje = `El km ${enEsosDias} no está en ningún tramo del ramal ${ramal} que rija el ${fecha}`;
+        throw segmentoInvalido([{ campo: "km", mensaje }]);
+      };
+      await exigirEnUnTramo(km, corte.dia);
+      const partido = await partirSegmento(trx, actor, segmentoId, { versiones, corte, n }, { motivo, hoy });
+      const { segmentoNuevoId } = partido;
+      for (const { vigenteDesde, km: enEsosDias } of partido.cortes) await exigirEnUnTramo(enEsosDias, vigenteDesde);
       const datos: DatosSegmentoDeCapaPartido = {
         segmentoId,
         segmentoNuevoId,
@@ -558,6 +603,7 @@ export const partirSegmentoDeClase = (
         ramal,
         capa: "clase",
         km,
+        ...(partido.cortes.some((c) => c.km !== km || c.invertido) && { cortes: partido.cortes }),
         motivo,
       };
       const partes: SegmentoPartido["partes"] = [];

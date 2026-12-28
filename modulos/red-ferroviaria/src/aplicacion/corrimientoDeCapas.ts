@@ -23,11 +23,12 @@ import {
   type VersionCorrida,
   type VersionDelRamal,
 } from "../dominio/corrimientoDeCapas.ts";
-import { partirVersiones } from "../dominio/particionDeSegmento.ts";
+import { enMetros, extremosEnMetros } from "../dominio/km.ts";
+import type { Numeraciones } from "../dominio/numeraciones.ts";
 import { type CambioConVigencia, cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
-import { bloquearCapasDelRamal, insertarCambio, leerSegmentos } from "./capas.ts";
+import { bloquearCapasDelRamal, insertarCambio, leerSegmentos, versionesDelSegmento } from "./capas.ts";
 import type { TablasDeEscritura } from "./escrituraDelUsuario.ts";
-import { copiarVersion, guardarParticion, marcarReemplazadas, segmentoSinAutor } from "./versionesDeSegmento.ts";
+import { copiarVersion, marcarReemplazadas, partirSegmento, segmentoSinAutor } from "./versionesDeSegmento.ts";
 
 type Trx = Transaction<TablasDeEscritura>;
 
@@ -67,6 +68,8 @@ export async function correrCapas(
     cambio: CambioConVigencia;
     cambioId: string;
     segmentos: readonly SegmentoDeCapaDeLaRed[];
+    /** Las del ramal antes de este corrimiento: en ellas están los km de lo que se parte. */
+    numeraciones: Numeraciones;
     hoy: FechaCivil;
   },
 ): Promise<void> {
@@ -134,7 +137,7 @@ export async function correrCapas(
 /** Parte los que cubren más que el tramo. Devuelve de qué segmento salió cada parte nueva. */
 async function partir(
   trx: Trx,
-  { cambio, hoy, segmentos, ...c }: Parameters<typeof correrCapas>[1],
+  { cambio, hoy, segmentos, numeraciones: n, ...c }: Parameters<typeof correrCapas>[1],
   porId: Map<string, SegmentoDeCapaDeLaRed[]>,
 ): Promise<Map<string, string>> {
   const partidoDe = new Map<string, string>();
@@ -143,11 +146,18 @@ async function partir(
     let actual = segmentoId;
     let versiones = porId.get(segmentoId) as SegmentoDeCapaDeLaRed[];
     for (const km of cortes) {
-      const plan = partirVersiones(comoVersiones(versiones), km);
-      actual = await guardarParticion(trx, cambio.autor, actual, plan, { motivo, hoy });
+      const corte = { km, dia: diaDelCorte(versiones, km, c.nueva.vigenteDesde) };
+      const respaldo = { motivo, hoy };
+      ({ segmentoNuevoId: actual } = await partirSegmento(
+        trx,
+        cambio.autor,
+        actual,
+        { versiones, corte, n },
+        respaldo,
+      ));
       partidoDe.set(actual, segmentoId);
       // El segundo corte cae en la parte nueva, que tiene los km mayores.
-      versiones = await leerSegmentos(trx, sql<boolean>`s.segmento_id = ${actual}::bigint`);
+      versiones = await versionesDelSegmento(trx, { segmentoId: actual });
     }
   }
   if (partidoDe.size > 0) {
@@ -157,6 +167,15 @@ async function partir(
     await sql`set constraints red_ferroviaria.reemplazo_cubierto deferred`.execute(trx);
   }
   return partidoDe;
+}
+
+/** El primer día desde el cambio en que un segmento tiene ese km adentro: en la numeración de ese día se lo dice. */
+function diaDelCorte(versiones: readonly SegmentoDeCapaDeLaRed[], km: number, desde: FechaCivil): FechaCivil {
+  const v = versiones.find((x) => {
+    const [a, b] = extremosEnMetros(x);
+    return (x.vigenteHasta === null || desde < x.vigenteHasta) && a < enMetros(km) && enMetros(km) < b;
+  });
+  return v && v.vigenteDesde > desde ? v.vigenteDesde : desde;
 }
 
 /** La base pide el motivo de toda versión que se reemplaza (migración 0022). Por la ruta siempre viene. */

@@ -2,12 +2,14 @@
 // corre con su tramo (T1-507; REQ-RED-008 a REQ-RED-011 y REQ-RED-033): la versión que deja de valer se marca con el cambio
 // que la reemplazó y su lugar lo ocupa una copia. Se llama con el candado de las capas del ramal tomado.
 import { sql, type Transaction } from "@crm/db";
-import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
-import type { VersionNueva } from "../dominio/correccionDeCapas.ts";
+import type { Conexion, CorteDeSegmento, SegmentoDeCapaDeLaRed } from "../contratos.ts";
+import type { VersionDeSegmento, VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
-import type { ParticionDeSegmento } from "../dominio/particionDeSegmento.ts";
+import type { Numeraciones } from "../dominio/numeraciones.ts";
+import { type FilaConOrigen, siguenLaMismaCarga } from "../dominio/origenDeVersiones.ts";
+import { type Corte, partirVersiones, versionesADesdoblar } from "../dominio/particionDeSegmento.ts";
 import { cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
-import { insertarCambio, respaldosDeLaCopia } from "./capas.ts";
+import { insertarCambio, respaldosDeLaCopia, versionesDelSegmento } from "./capas.ts";
 import type { TablasDeEscritura } from "./escrituraDelUsuario.ts";
 
 type Trx = Transaction<TablasDeEscritura>;
@@ -20,6 +22,38 @@ export type SegmentoPublico = Omit<SegmentoDeCapaDeLaRed, "cambio"> & {
 export function segmentoSinAutor({ cambio, ...segmento }: SegmentoDeCapaDeLaRed): SegmentoPublico {
   const { autor: _autor, ...publico } = cambio;
   return { ...segmento, cambio: publico };
+}
+
+/**
+ * Las versiones que valen de un segmento, cada una con si es la misma que la anterior, separada solo porque se corrió un tramo
+ * (T1-517). Mira todas sus filas, también las reemplazadas, y las de los segmentos de los que salió al partirlos.
+ */
+export async function conSuOrigen(
+  trx: Conexion,
+  segmentoId: string,
+  versiones: readonly SegmentoDeCapaDeLaRed[],
+): Promise<(SegmentoDeCapaDeLaRed & { mismaCarga: boolean })[]> {
+  const { rows } = await sql<Omit<FilaConOrigen, "cambioId"> & { cambioId: string }>`
+    with recursive suyos (id) as (
+      select ${segmentoId}::bigint
+      union
+      select substr(c.recurso, length('segmento/') + 1)::bigint
+        from suyos
+        join red_ferroviaria.segmentos_de_capa s on s.segmento_id = suyos.id
+        join red_ferroviaria.cambios c on c.id = s.cambio_id
+       where c.tipo = ${PARTICION_DE_SEGMENTO}
+    )
+    select s.segmento_id::text as "segmentoId", s.id::text as "versionId", s.vigente_desde::text as "vigenteDesde",
+           s.vigente_hasta::text as "vigenteHasta", s.reemplazada_por is null as vale, c.id::text as "cambioId", c.tipo,
+           c.recurso, c.registrado_en::text as "registradoEn"
+      from red_ferroviaria.segmentos_de_capa s
+      join red_ferroviaria.cambios c on c.id = s.cambio_id
+     where s.segmento_id in (select id from suyos)`.execute(trx);
+  const siguen = siguenLaMismaCarga(
+    rows.map((f) => ({ ...f, cambioId: Number(f.cambioId) })),
+    segmentoId,
+  );
+  return versiones.map((v) => ({ ...v, mismaCarga: siguen.has(v.versionId) }));
 }
 
 /** El motivo, el acto y el día en que se registra lo que se guarda. */
@@ -96,14 +130,33 @@ export async function copiarVersion(
 /** El tipo de cambio que mira la base: solo con él dos partes cubren a la vez una versión reemplazada (migración 0023). */
 export const PARTICION_DE_SEGMENTO = "particion-de-segmento";
 
-/** Guarda una partición ya decidida (`src/dominio/particionDeSegmento.ts`). Devuelve el id del segmento nuevo. */
-export async function guardarParticion(
+/** Lo que se desdobla antes de partir: los mismos km y valores, con una versión por numeración. */
+const NUMERACION_DE_SEGMENTO = "numeracion-de-segmento";
+
+/**
+ * Parte un segmento en dos por un corte ya ubicado (`src/dominio/particionDeSegmento.ts`). Una versión que rige a los dos
+ * lados de un corrimiento y se corta en km distintos primero se desdobla (T1-517): la base pide que cada parte rija los
+ * mismos días que la versión partida (migración 0023). Devuelve el id del segmento nuevo y el km del corte de cada numeración.
+ */
+export async function partirSegmento(
   trx: Trx,
   actor: string,
   segmentoId: string,
-  { reemplazadas, primera, segunda }: ParticionDeSegmento,
+  { versiones, corte, n }: { versiones: readonly SegmentoDeCapaDeLaRed[]; corte: Corte; n: Numeraciones },
   { motivo, hoy }: Pick<RespaldoDeLaEscritura, "motivo" | "hoy">,
-): Promise<string> {
+): Promise<{ segmentoNuevoId: string; cortes: CorteDeSegmento[] }> {
+  let actuales: readonly VersionDeSegmento[] = versiones as readonly VersionDeSegmento[];
+  const desdobladas = versionesADesdoblar(n, actuales, corte);
+  if (desdobladas.length > 0) {
+    const cambios = await reemplazar(trx, actor, {
+      ...{ motivo, hoy, recurso: `segmento/${segmentoId}`, tipo: NUMERACION_DE_SEGMENTO, exigirActo: false },
+      dias: desdobladas.flatMap((d) => d.dias.map((v) => v.vigenteDesde)),
+      reemplazadas: desdobladas.map((d) => d.version.versionId),
+    });
+    for (const v of desdobladas.flatMap((d) => d.dias)) await copiarVersion(trx, v, cambios.get(v.vigenteDesde));
+    actuales = (await versionesDelSegmento(trx, { segmentoId })) as readonly VersionDeSegmento[];
+  }
+  const { reemplazadas, primera, segunda } = partirVersiones(actuales, corte, n);
   const cambios = await reemplazar(trx, actor, {
     motivo,
     hoy,
@@ -119,5 +172,15 @@ export async function guardarParticion(
     const id = await copiarVersion(trx, v, cambios.get(v.vigenteDesde), segmentoNuevoId);
     segmentoNuevoId ??= id;
   }
-  return segmentoNuevoId as string;
+  const cortes: CorteDeSegmento[] = [];
+  for (const { vigenteDesde, vigenteHasta, ...v } of primera) {
+    const enElHasta = v.campos.includes("kmHasta");
+    const km = enElHasta ? v.kmHasta : v.kmDesde;
+    const invertido = enElHasta !== v.kmDesde < v.kmHasta;
+    const anterior = cortes.at(-1);
+    const sigue = anterior?.vigenteHasta === vigenteDesde && (anterior.invertido ?? false) === invertido;
+    if (anterior?.km === km && sigue) anterior.vigenteHasta = vigenteHasta;
+    else cortes.push({ km, vigenteDesde, vigenteHasta, ...(invertido && { invertido }) });
+  }
+  return { segmentoNuevoId: segmentoNuevoId as string, cortes };
 }
