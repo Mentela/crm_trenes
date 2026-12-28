@@ -3,8 +3,8 @@ id: T1-509
 titulo: Exportación: el inventario inicial y el informe conjunto salen también sin los reservados
 etapa: 1
 modulo: apps/worker
-estado: bloqueada
-depende: [T1-499]
+estado: lista
+depende: [T1-499, T1-563, T1-564]
 requisitos: [REQ-PLA-011, REQ-PLA-003]
 requiere_humano: true
 ---
@@ -18,7 +18,8 @@ Desde [T1-499](T1-499-bienes-prioridad-alta-la-auditoria-no-lleva-datos-de-perso
 - Sin los reservados, los dos contenidos salen con «[reservado]» solo en los campos que nombran personas, y todo lo demás igual. Con los reservados no cambia nada.
 - El manifiesto dice qué campos se taparon.
 - La huella del contenido completo sigue saliendo, y dice que es la del original, no la del texto tapado.
-- La tarea declara un límite: con la huella del original y el texto tapado a la vista, alguien puede probar un nombre si acierta todos los textos tapados a la vez. Dice además qué se hace cuando hay **un solo** texto tapado, porque ahí alcanza con probar nombres de a uno.
+- El valor secreto que suma [T1-564](T1-564-bienes-prioridad-alta-la-huella-del-inventario-inicial-no-deja-probar-nombres.md) (`sal`) va en la lista de lo que se tapa: sin él, la huella no sirve para probar nombres.
+- Un inventario sin `sal` sale entero como «[reservado]», igual que el contenido de su informe conjunto, y el manifiesto lo dice. No hay un mínimo de textos tapados.
 - Un campo nuevo que nombre a una persona no puede salir sin que un test lo detecte.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
@@ -32,7 +33,13 @@ Desde [T1-499](T1-499-bienes-prioridad-alta-la-auditoria-no-lleva-datos-de-perso
 - Si hace falta que bienes diga qué campos nombran personas, va en sus contratos y en otra tarea.
 - Decidida por la sesión de revisión en la PR #522, 2026-12-25. El límite de la huella lo sumó en la PR #523.
 
-### Bloqueada (2026-12-28): `@crm/db` no deja sacar una parte de una columna marcada `reservado`
+### Decidido por la sesión de revisión (PR #574, 2026-12-28)
+
+- **Lo que frenaba** se resuelve en [T1-563](T1-563-base-una-columna-reservada-puede-salir-en-parte-con-una-regla-declarada.md), con la opción `reglasDeReservadas` como está propuesta abajo.
+- **El límite de la huella** no se resuelve con un mínimo de textos: con los datos que salen en otras tablas se puede rearmar el contenido aunque la columna salga entera como «[reservado]». Se resuelve en [T1-564](T1-564-bienes-prioridad-alta-la-huella-del-inventario-inicial-no-deja-probar-nombres.md), y reemplaza la «Decisión propuesta» de abajo.
+- **Los textos que T1-499 dejó en claro siguen en claro.** La lista blanca y el test guardián, como están propuestos.
+
+### Por qué se bloqueó (2026-12-28): `@crm/db` no deja sacar una parte de una columna marcada `reservado`
 
 No hay código en esta PR. Desde `apps/worker` no se puede cumplir el primer criterio:
 
