@@ -43,6 +43,10 @@ type Pedazo = { tramo: Tramo | null; metros: Metros };
 const versionEn = (tramo: Tramo, dia: FechaCivil) =>
   (tramo.findLast((v) => v.vigenteDesde <= dia) ?? tramo[0]) as VersionDeProgresivas;
 
+/** Los tramos que rigen ese día, con sus km. */
+export const tramosEn = (n: Numeraciones, dia: FechaCivil): VersionDeProgresivas[] =>
+  n.flat().filter((v) => rigeEn(v, dia));
+
 const enKm = ([desde, hasta]: Metros): Progresivas => ({ kmDesde: desde / 1000, kmHasta: hasta / 1000 });
 const seTocan = (a: Metros, b: Metros) => Math.max(a[0], b[0]) < Math.min(a[1], b[1]);
 
@@ -396,6 +400,17 @@ export function enLaVia(n: Numeraciones, km: Progresivas, dia: FechaCivil): Metr
   return pedazosDe(n, km, dia).flatMap((p) =>
     p.tramo === null ? [p.metros] : alNacer(p.tramo, imagen(p, dia, (p.tramo[0] as VersionDeProgresivas).vigenteDesde)),
   );
+}
+
+/** De `enLaVia`, lo que es de algún tramo: un hueco no es vía. */
+export const soloDeTramos = (via: readonly Metros[]): Metros[] => via.filter(([desde]) => desde >= LUGAR_DE_CADA_TRAMO);
+
+/** Los km que tiene un día una parte de `enLaVia` que es de un tramo. */
+export function kmDeLaVia(n: Numeraciones, [desde, hasta]: Metros, dia: FechaCivil): Progresivas {
+  const lugar = Math.floor(desde / LUGAR_DE_CADA_TRAMO);
+  const tramo = n[lugar - 1] as Tramo;
+  const metros: Metros = [desde - lugar * LUGAR_DE_CADA_TRAMO, hasta - lugar * LUGAR_DE_CADA_TRAMO];
+  return enKm(imagen({ tramo, metros }, (tramo[0] as VersionDeProgresivas).vigenteDesde, dia));
 }
 
 /** Unos km con los números de otro día. */

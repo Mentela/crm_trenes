@@ -1,10 +1,18 @@
 // Cómo se corrigen los km de una versión de un segmento sin que cambien los días de las que terminan en el mismo punto, cuando
 // de una sola vez no se puede (T1-517; REQ-RED-008 a REQ-RED-011 y REQ-RED-033). Reglas puras, sin base.
 //
-// Son las correcciones de siempre, «cambio» y «mal-cargado», a veces con un km de paso. Los pasos se ensayan enteros antes de
-// decirlos: si alguno no se puede, o cambia un día que no es de la versión que se corrige, no se indican. Esos días son los
-// que congela el acta (contrato 5.4.2 y 9.6.7).
-import { CAMPOS, type Corregida, cambian, comparten, type Entera, viaDe } from "./alcanceDeUnaCorreccion.ts";
+// Son las correcciones de siempre, «cambio» y «mal-cargado», a veces con un km de paso. Los pasos se ensayan todos juntos, en
+// orden y con los controles del guardado: si alguno no se puede, o cambia un día que no es de la versión que se corrige, no se
+// indica ninguno. Puede no haber pasos. Esos días son los que congela el acta (contrato 5.4.2 y 9.6.7).
+import {
+  CAMPOS,
+  type Corregida,
+  cambian,
+  comparten,
+  type Entera,
+  laDeAlLado,
+  viaDe,
+} from "./alcanceDeUnaCorreccion.ts";
 import type { PedidoDeCorreccionDeSegmento, VersionDeSegmento } from "./correccionDeCapas.ts";
 import type { Progresivas } from "./elementosEncima.ts";
 import { normalizarKm } from "./km.ts";
@@ -86,19 +94,22 @@ export function pasosPara(
   const despues: { v: Entera; campos: CampoDeKm[] }[] = [];
   let hasta: Corregida = corregida;
   let campos = cambian(era, van);
-  for (const v of enteras.slice(lugar + 1)) {
+  let seguidas = 0;
+  while (laDeAlLado(enteras, lugar + seguidas, 1)) seguidas++;
+  const siguen = enteras.slice(lugar + 1, lugar + 1 + seguidas);
+  for (const v of siguen) {
     campos = comparten(n, hasta, campos, v).campos;
     if (campos.length === 0) break;
     despues.push({ v, campos });
     hasta = { era: v, desde: v.vigenteDesde, seLeeDesde: v.vigenteDesde, pedida: [] };
   }
-  const anterior = pedido.caso === "cambio" ? undefined : enteras[lugar - 1];
+  const anterior = pedido.caso === "cambio" ? undefined : laDeAlLado(enteras, lugar, -1);
   const conAnterior = anterior
     ? cambian(era, van).filter((c) => comparten(n, corregida, [c], anterior).campos.length > 0)
     : [];
   if (despues.length === 0 && conAnterior.length === 0) return null;
   // Si con esas no alcanza, también las que siguen: un tramo entero invertido termina en dos puntos con el mismo número.
-  const lasQueSiguen = enteras.slice(lugar + 1 + despues.length);
+  const lasQueSiguen = siguen.slice(despues.length);
 
   // Los pasos son de los km: el valor y la vía les pueden llegar a otras versiones por su cuenta.
   const { valor, via: otraVia, ...deKm } = pedido;

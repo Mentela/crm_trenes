@@ -92,6 +92,13 @@ export function comparten(
   return { campos: CAMPOS.filter((c) => campos.includes(c) && otra[c] === era[c]), seDuda: false };
 }
 
+/** La de antes (-1) o la de después (1), si entre las dos no hay días sin el segmento: si los hay, no le llega. */
+export function laDeAlLado(enteras: readonly Entera[], i: number, paso: 1 | -1): Entera | undefined {
+  const [una, otra] = [enteras[i], enteras[i + paso]];
+  const seguidas = paso === 1 ? una?.vigenteHasta === otra?.vigenteDesde : otra?.vigenteHasta === una?.vigenteDesde;
+  return seguidas ? otra : undefined;
+}
+
 /** Junta las seguidas que cumplen `sonUna`. */
 function juntar(enteras: readonly Entera[], versionId: string, sonUna: (a: Entera, b: Entera) => boolean): Entera[] {
   const juntas: Entera[] = [];
@@ -178,10 +185,10 @@ export function lasQueLoImpiden(
   { soloDespues, deMas = false }: { soloDespues: boolean; deMas?: boolean },
 ): Entera[] {
   const { era } = corregida;
-  return (soloDespues ? [1] : [-1, 1]).flatMap((paso) => {
+  return (soloDespues ? [1 as const] : [-1 as const, 1 as const]).flatMap((paso) => {
     let campos = cambian(era, va);
     for (let i = enteras.indexOf(era) + paso; campos.length > 0; i += paso) {
-      const otra = enteras[i];
+      const otra = laDeAlLado(enteras, i - paso, paso);
       if (!otra || otra.enLaVia) return [];
       const suyos = comparten(n, corregida, campos, otra);
       const seDuda = suyos.seDuda || (deMas && seInvirtioAlgunaVez(n, corregida, otra));
