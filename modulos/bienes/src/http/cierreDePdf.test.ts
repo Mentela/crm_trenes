@@ -639,13 +639,15 @@ describe("con el almacén equivocado no se cierra nada (T1-534)", () => {
 });
 
 describe("lo que confirma la segunda persona es lo que dice el pedido (T1-534)", () => {
-  it("REQ-BIE-006: si al confirmar falta otro asentado que el pedido no decía, no se cierra: queda registrado y se pide de nuevo", async () => {
+  it("REQ-BIE-006: si al confirmar falta otro asentado y no queda uno sano de ese lado, 503: no se cierra y ese no queda registrado", async () => {
     const { anterior, control, pendiente } = await conElControlPerdido({});
     const { id } = await pedido(pendiente);
     // El anterior al que se perdió pasa a faltar también, y no hay otro antes: no se puede comprobar.
     await perder(anterior);
     falla(await confirmar(id), 503, "almacen-sin-comprobar");
     expect(await estados(pendiente, control)).toEqual(["pendiente", "asentada"]);
+    // Sin uno sano de cada lado no se sabe si se perdió o si el almacén es otro: queda solo en el log.
+    expect((await perdidos()).pdfs.map((p) => p.intencionId)).toEqual([control.id]);
   });
 
   it("REQ-BIE-006: con otro sano más allá del que ahora falta, 409 controles-distintos, y el que falta queda registrado igual", async () => {

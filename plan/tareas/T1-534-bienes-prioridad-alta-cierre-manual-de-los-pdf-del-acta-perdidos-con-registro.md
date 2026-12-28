@@ -57,7 +57,7 @@ Un PDF del acta o de una comunicación que quedó `pendiente` y falta en el alma
 - Un PDF que queda `fallida` lo vuelve a mirar la conciliación durante 30 días desde que se registró, como a cualquier otra.
 - Si un control tiene otra versión o el almacén da error por él, 503: no se sabe si se perdió.
 - Leer el PDF al pedir y al confirmar tiene un plazo de 30 s, o 503. Si al PDF pedido le falta la retención, no se mira, igual que en la conciliación.
-- La lista de asentados perdidos tiene los que se encontraron al cerrar otro: no los revisa a todos.
+- La lista de asentados perdidos tiene los que se encontraron al cerrar otro: no los revisa a todos. Si el almacén no se pudo comprobar (503), el que faltó queda solo en el log.
 - Probado contra MinIO, no contra AWS S3. No hay pantalla.
 
 ### Tests
@@ -69,7 +69,7 @@ Un PDF del acta o de una comunicación que quedó `pendiente` y falta en el alma
   - `src/db/textosDeLaAuditoria.test.ts`, columnas reservadas: exigía la lista exacta; exige la misma más los dos motivos.
 - **Orden de los tests:** el código se escribió antes que los tests, así que no hubo rojo previo. Para compensarlo se quitaron 14 controles, de a uno, y cada uno hizo fallar al menos un test: que responda otra persona, que sea el concesionario, los dos usos de `encontradas`, el tope de perdidos con el PDF encontrado, el mismo hallazgo, los mismos controles, registrar el que aparece al confirmar, tapar los ids ajenos, no cerrar uno bien guardado, los motivos reservados, el orden de los perdidos, `porResponder` y la empresa en los listados.
 - **Verificación, por separado y con dos procesos:** lint, tipos, límites y trazabilidad en verde; `modulos/bienes`, `apps/api` y `apps/worker` completos. La exportación final sin reservados no necesitó cambios fuera del módulo. La corrida completa con cobertura queda para el CI.
-- **Revisión:** la hizo quien escribió el código; no había forma de lanzar revisores aparte. Falta la independiente.
+- **Revisión:** dos revisores independientes sobre b6262871, sin hallazgos críticos, altos ni medios. Uno bajo, corregido después: el título de un test decía que un asentado perdido queda registrado cuando el almacén no se pudo comprobar, y no queda; ahora lo dice bien y lo comprueba.
 
 ## Para la revisión final
 
