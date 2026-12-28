@@ -44,12 +44,12 @@ Que haya una sola regla para sacar los datos de una dirección. Identidad deja s
 
 - **En rojo:** sin la copia y antes de cambiar los `import`, fallaban los dos archivos de test que la usan. No hay tests nuevos, porque el resultado no cambia. Para comprobar que los de T1-527 lo cuidan, se sacó `soloElCamino` de cada uso, de a uno: fallan 17 tests en el `instance` y 11 en la auditoría.
 - En verde: `pnpm lint`, `pnpm typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest con `--maxWorkers=2` sobre `plataforma/identidad`, `plataforma/nucleo`, `apps/api` y `apps/worker` (63 archivos, 973 tests).
-- **Sin hacer:** `pnpm verificar` entero, con cobertura, queda para el CI; la revisión independiente, para la sesión de revisión. No se tocaron pantallas: sin Playwright.
+- **Sin hacer:** `pnpm verificar` entero, con cobertura, queda para el CI. La leyeron dos agentes aparte, sin hallazgos; falta la sesión de revisión. No se tocaron pantallas: sin Playwright.
 
 ## Para la revisión final
 
 - **Tema:** 6. Auditoría encadenada y anclas
-- **Prioridad:** baja
+- **Prioridad:** media
 - **Qué cambió:** la regla que deja solo el camino de una dirección, antes de guardarla en la auditoría o de responder un acceso rechazado (401 y 403), estaba escrita dos veces y ahora está una sola, en el núcleo. Lo que se guarda y lo que se responde es lo mismo que antes. No cambió ningún assert; en un test cambió de dónde se importa la función.
 - **Por qué es sensible:** decide qué queda en la auditoría, que no se puede corregir (contrato 24.3.3), y una consulta puede llevar el nombre de una persona (Ley 25.326).
 - **Qué mirar:** la regla ahora es de todos: quien la cambie en el núcleo por otro motivo cambia también la auditoría. Lo avisan los tests de identidad, que siguen probando los mismos casos.
