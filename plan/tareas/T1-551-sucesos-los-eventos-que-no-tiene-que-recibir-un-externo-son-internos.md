@@ -4,7 +4,7 @@ titulo: Sucesos: declarar qué eventos puede recibir un sistema externo
 etapa: 1
 modulo: modulos/sucesos
 estado: lista
-depende: [T1-495, T1-550]
+depende: [T1-495, T1-550, T1-573]
 requisitos: [REQ-SUC-014]
 requiere_humano: true
 ---

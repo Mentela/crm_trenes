@@ -19,6 +19,8 @@ Desde [T1-499](T1-499-bienes-prioridad-alta-la-auditoria-no-lleva-datos-de-perso
 - El manifiesto dice qué campos se taparon.
 - La huella del contenido completo sigue saliendo, y dice que es la del original, no la del texto tapado.
 - El valor secreto que suma [T1-564](T1-564-bienes-prioridad-alta-la-huella-del-inventario-inicial-no-deja-probar-nombres.md) (`sal`) va en la lista de lo que se tapa: sin él, la huella no sirve para probar nombres.
+- Los tests buscan cada valor reservado en todos los archivos del paquete, no solo en los dos contenidos.
+- Ante un contenido con una forma que no espera, la regla devuelve «[reservado]» y no lanza: una fila rara no puede frenar la entrega completa.
 - Un inventario sin `sal` sale entero como «[reservado]», igual que el contenido de su informe conjunto, y el manifiesto lo dice. No hay un mínimo de textos tapados.
 - Un campo nuevo que nombre a una persona no puede salir sin que un test lo detecte.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
