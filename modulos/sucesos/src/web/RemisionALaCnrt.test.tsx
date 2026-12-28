@@ -231,6 +231,19 @@ describe("remisión a la CNRT: estados", () => {
     },
   );
 
+  it("REQ-SUC-018: a la CNRT, que ve solo lo enviado, no le dice que no hay ninguno emitido", async () => {
+    montar(
+      (cliente) => <ParteDiario params={{}} ahora={AHORA} cliente={cliente} />,
+      api({ documentos: [] }),
+      TODO,
+      CNRT,
+    );
+    fireEvent.change(await screen.findByLabelText("Día"), { target: { value: "2027-09-09" } });
+    await screen.findByText(/^Estado:/);
+    expect(panel().textContent).toContain("No hay ningún parte de Belgrano con un envío registrado.");
+    expect(panel().textContent).not.toContain("emitido");
+  });
+
   it.each([
     ["el concesionario", JEFE, TODO],
     ["la CNRT", CNRT, TODO],

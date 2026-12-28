@@ -8,7 +8,7 @@ import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/arch
 import { levantarS3DePrueba, type S3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
-import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { crearVerificador, identidad, type OpcionesIdentidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
@@ -110,6 +110,8 @@ export async function prepararEntorno(opciones: {
   empresaConcesionaria?: string;
   /** Opciones del módulo para el escenario (T1-129: archivos y evidencias; T1-142: los topes de las lecturas). */
   opciones?: Pick<DependenciasDeSucesos, "tamanoMaximoDeArchivo" | "limitesDeEvidencias" | "limitesDeLectura">;
+  /** Recibe cada consulta que la app audita (técnico 10.2); sin esto, no se guardan. */
+  auditarConsulta?: OpcionesIdentidad["auditarConsulta"];
 }): Promise<Entorno> {
   let s3: S3DePrueba | undefined;
   let almacen: Almacen | undefined;
@@ -161,7 +163,7 @@ export async function prepararEntorno(opciones: {
       claves: emisor.claves,
       ...(opciones.empresaConcesionaria ? { empresaConcesionaria: opciones.empresaConcesionaria } : {}),
     }),
-    auditarConsulta: async () => {},
+    auditarConsulta: opciones.auditarConsulta ?? (async () => {}),
   });
   await app.register(crearPluginDeSucesos(dependencias));
   await app.ready();

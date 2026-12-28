@@ -420,6 +420,36 @@ describe("lo que no se ve en el resto del módulo", () => {
     },
   );
 
+  it.each([
+    ["operador", operadorDe],
+    ["subcontratista", subcontratista],
+  ])(
+    "REQ-SUC-014 y REQ-SUC-018: a un %s que ve todas las empresas le cuenta solo los partes y registros con un envío registrado, también anulado",
+    async (_rol, usuarioDe) => {
+      const usuario = conTodasLasEmpresas(usuarioDe(A.empresa));
+      const interno = conTodasLasEmpresas(A);
+      const { id } = await alta();
+      tramos.push(C3);
+      const figuraEn = async (quien: Usuario) =>
+        (await ok(revisar(quien))).sucesos.find((s: { id: string }) => s.id === id)?.figuraEn;
+      expect(await figuraEn(usuario)).toEqual([]);
+      await emitir(id, "parte_diario", "2027-07-08", null);
+      await emitir(id, "registro_semestral", "1", null);
+      expect(await figuraEn(usuario)).toEqual([]);
+      // El concesionario los sigue viendo desde que se emiten.
+      expect(await figuraEn(interno)).toEqual([
+        { documento: "parte_diario", cantidad: 1, enviados: 0 },
+        { documento: "registro_semestral", cantidad: 1, enviados: 0 },
+      ]);
+      await emitir(id, "parte_diario", "2027-07-09", "vale");
+      await emitir(id, "registro_semestral", "2", "anulado");
+      expect(await figuraEn(usuario)).toEqual([
+        { documento: "parte_diario", cantidad: 1, enviados: 1 },
+        { documento: "registro_semestral", cantidad: 1, enviados: 0 },
+      ]);
+    },
+  );
+
   it("REQ-RED-001: una lectura de los datos reservados no se cuenta ni se dice, tampoco a quien los puede leer", async () => {
     A = concesionarioDe(CONCESIONARIA);
     const reservados: Usuario = { ...A, id: `${A.id}-res`, roles: ["concesionario", "datos_reservados"] };

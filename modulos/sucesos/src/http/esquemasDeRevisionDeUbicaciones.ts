@@ -90,7 +90,8 @@ export const paginaDeLaRevision = {
                     "`pedido_de_autoridad`: el expediente que pidió una autoridad, que lleva el dato que se corrige. Cuenta " +
                     "los pedidos registrados, no las entregas: con una evidencia que no coincidía con su huella no se " +
                     "entregó nada y el pedido quedó igual. No cuenta los anteriores a la migración 0033 (T1-473): quedaron " +
-                    "solo en la auditoría, así que puede haber más",
+                    "solo en la auditoría, así que puede haber más. `parte_diario` y `registro_semestral`: a quien no es " +
+                    "del concesionario, solo los que tienen algún envío registrado",
                 },
                 cantidad: { type: "integer" },
                 enviados: {

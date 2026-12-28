@@ -43,6 +43,9 @@ import {
 const DOCUMENTOS = "/sucesos/documentos-a-la-cnrt";
 const ENVIOS = "/sucesos/envios-a-la-cnrt";
 const TAGS = ["Sucesos · parte y registro"];
+const SIN_ENVIO =
+  "Sin ningún envío registrado lo ve solo el concesionario: a los demás les responde el mismo 404 que si no existiera " +
+  "(contrato 7.6.5.1). Un envío anulado cuenta como registrado.";
 const BINARIO = { type: "string", format: "binary" } as const;
 
 type ConId = { Params: { id: string } };
@@ -62,8 +65,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         summary: "Partes diarios y registros semestrales emitidos, con cómo está su remisión a la CNRT",
         description:
           "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío y `veTodasLasEmpresas` en `false`), " +
-          "del más reciente al más viejo. " +
-          "Paginado con `despuesDe`.",
+          "del más reciente al más viejo. A quien no es del concesionario, solo los que tienen algún envío registrado, aunque " +
+          "se haya anulado. Paginado con `despuesDe`.",
         tags: TAGS,
         querystring: filtroDeDocumentos,
         response: { 200: paginaDeDocumentos, ...erroresDeLectura },
@@ -104,6 +107,7 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       config: { permiso: leer },
       schema: {
         summary: "Un documento emitido para la CNRT, con sus envíos",
+        description: SIN_ENVIO,
         tags: TAGS,
         params: parametroDeDocumento,
         response: { 200: documentoConEnvios, ...erroresDeLectura },
@@ -118,6 +122,7 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       config: { permiso: leer },
       schema: {
         summary: "El PDF emitido, tal como quedó guardado",
+        description: SIN_ENVIO,
         tags: TAGS,
         params: parametroDeDocumento,
         response: { 200: BINARIO, ...erroresDelArchivo },
@@ -136,6 +141,7 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       config: { permiso: leer },
       schema: {
         summary: "Regenera el documento con su versión y su corte y compara las huellas (REQ-SUC-015)",
+        description: SIN_ENVIO,
         tags: TAGS,
         params: parametroDeDocumento,
         response: { 200: verificacion, ...erroresDelArchivo },

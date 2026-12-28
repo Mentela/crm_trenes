@@ -194,7 +194,8 @@ function Presentacion({
             {documentos.length === 0 ? (
               <p ref={nota} tabIndex={-1} className="sucesos-detalle__nota">
                 {veTodasLasEmpresas
-                  ? `No hay ningún ${que} emitido de ${donde}.`
+                  ? // Lo emitido y sin enviar lo ve solo el concesionario (T1-495): a los demás no se les afirma que no haya.
+                    `No hay ningún ${que} ${esDelConcesionario(usuario) ? `emitido de ${donde}` : `de ${donde} con un envío registrado`}.`
                   : "El documento que se manda a la CNRT lleva los sucesos de todas las empresas: con tu alcance no se ve si ya se emitió o se envió."}
               </p>
             ) : (
