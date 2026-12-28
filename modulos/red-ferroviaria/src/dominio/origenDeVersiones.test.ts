@@ -1,0 +1,72 @@
+// Cuándo dos versiones seguidas son una misma carga que separó un corrimiento (T1-517; REQ-RED-003 y REQ-RED-033). Por la
+// ruta, con las filas que guarda cada operación: `src/http/correccionesConTramoInvertido.test.ts`.
+import { describe, expect, it } from "vitest";
+import { type FilaConOrigen, siguenLaMismaCarga } from "./origenDeVersiones.ts";
+
+const [ENERO, MARZO, MAYO] = ["2026-01-01", "2026-03-01", "2026-05-01"] as const;
+const [CARGA, PROGRESIVAS, CORRECCION] = ["segmento-de-capa", "progresivas", "correccion-de-segmento"] as const;
+type Fila = readonly [versionId: string, desde: string, hasta: string | null, cambioId: number, tipo: string];
+
+/** Las filas del segmento 1. Las de un mismo cambio, o las que se nombran juntas en `aLaVez`, se registraron a la vez. */
+function filas(valen: readonly string[], todas: readonly Fila[], aLaVez: readonly number[] = []): FilaConOrigen[] {
+  return todas.map(([versionId, vigenteDesde, vigenteHasta, cambioId, tipo]) => ({
+    ...{ segmentoId: "1", versionId, vigenteDesde, vigenteHasta, cambioId, tipo, vale: valen.includes(versionId) },
+    recurso: tipo === PROGRESIVAS ? "tramo/9" : "segmento/1",
+    registradoEn: `2026-06-10 10:00:${String(aLaVez.includes(cambioId) ? aLaVez[0] : cambioId).padStart(2, "0")}`,
+  }));
+}
+const siguen = (f: readonly FilaConOrigen[], segmentoId = "1") => [...siguenLaMismaCarga(f, segmentoId)];
+
+const CORRIDO: readonly Fila[] = [
+  ["1", ENERO, null, 1, CARGA],
+  ["2", ENERO, MAYO, 1, CARGA],
+  ["3", MAYO, null, 2, PROGRESIVAS],
+];
+
+describe("las versiones que son una misma carga", () => {
+  it("REQ-RED-003: la que creó el corrimiento a partir de la de antes es la misma", () => {
+    expect(siguen(filas(["2", "3"], CORRIDO))).toEqual(["3"]);
+  });
+
+  it("REQ-RED-003: si una corrección llegó a las dos, siguen siendo la misma; si llegó a una sola, ya no", () => {
+    const enLasDos: readonly Fila[] = [...CORRIDO, ["4", ENERO, MAYO, 3, CORRECCION], ["5", MAYO, null, 4, CORRECCION]];
+    expect(siguen(filas(["4", "5"], enLasDos, [3, 4]))).toEqual(["5"]);
+    // Dos correcciones, una para cada una, aunque dejen los mismos km.
+    expect(siguen(filas(["4", "5"], enLasDos))).toEqual([]);
+    expect(siguen(filas(["2", "5"], [...CORRIDO, ["5", MAYO, null, 3, CORRECCION]]))).toEqual([]);
+    expect(siguen(filas(["4", "3"], [...CORRIDO, ["4", ENERO, MAYO, 3, CORRECCION]]))).toEqual([]);
+  });
+
+  it("REQ-RED-003: la que empieza con un «cambio» es otra, y la que la sigue por un corrimiento es la misma que ella", () => {
+    const todas: readonly Fila[] = [
+      ["1", ENERO, null, 1, CARGA],
+      ["2", ENERO, MARZO, 1, CARGA],
+      ["3", MARZO, null, 2, CORRECCION],
+      ["4", MARZO, MAYO, 2, CORRECCION],
+      ["5", MAYO, null, 3, PROGRESIVAS],
+    ];
+    expect(siguen(filas(["2", "4", "5"], todas))).toEqual(["5"]);
+  });
+
+  it("REQ-RED-003: si se cargó desde antes de un corrimiento ya registrado, es la misma, y si se cargó desde ese día, no hay otra", () => {
+    const todas: readonly Fila[] = [
+      ["1", ENERO, MAYO, 5, CARGA],
+      ["2", MAYO, null, 2, PROGRESIVAS],
+    ];
+    expect(siguen(filas(["1", "2"], todas))).toEqual(["2"]);
+    expect(siguen(filas(["1"], [["1", MAYO, null, 5, CARGA]]))).toEqual([]);
+  });
+
+  it("REQ-RED-003: al partir vale lo que eran en el segmento entero, y después cada parte sigue por su cuenta", () => {
+    const delEntero = filas([], CORRIDO);
+    const parte = (cambioId: number, versionId: string, desde: string, hasta: string | null): FilaConOrigen => ({
+      ...{ segmentoId: "7", versionId, vigenteDesde: desde, vigenteHasta: hasta, vale: true, cambioId },
+      ...{ tipo: "particion-de-segmento", recurso: "segmento/1", registradoEn: "2026-06-11 10:00:00" },
+    });
+    const partes = [parte(8, "7", ENERO, MAYO), parte(9, "8", MAYO, null)];
+    expect(siguen([...delEntero, ...partes], "7")).toEqual(["8"]);
+    // Si en el entero ya se había corregido una sola, las partes también son dos.
+    const corregida = filas([], [["5", MAYO, null, 3, CORRECCION]]);
+    expect(siguen([...delEntero, ...corregida, ...partes], "7")).toEqual([]);
+  });
+});

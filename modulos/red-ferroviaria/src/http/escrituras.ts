@@ -495,7 +495,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "o su fundamento, en `respaldos`. La clase " +
       "recibida se corrige solo con `mal-cargado`. Con `inicio`, solo y con `mal-cargado`, corrige el día desde el que rige " +
       "el segmento: lo que decía antes de ese día deja de valer. Si el tramo se corrió, lo corregido queda en los km de cada " +
-      "día, y si algún día serían pedazos separados responde 422 con el km en que hay que cortarlo. " +
+      "día, y si algún día serían pedazos separados responde 422 con el km en que hay que cortarlo. También 422, con los pasos " +
+      "para seguir, si la corrección de los km le llegaría a otra versión y entre las dos se invirtió un tramo; los días que " +
+      "un corrimiento separó de una misma carga se corrigen juntos (interpretación: validar con el asesor). " +
       "Si la versión ya no vale, porque otro la corrigió antes, " +
       `responde 409. ${CORRECCION}`,
     body: esquemas.correccionDeSegmento,

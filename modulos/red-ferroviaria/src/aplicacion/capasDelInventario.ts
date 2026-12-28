@@ -78,6 +78,7 @@ import {
 } from "./escrituraDelUsuario.ts";
 import { tramosALaFecha, tramosPorRamal } from "./redALaFecha.ts";
 import {
+  conSuOrigen,
   copiarVersion,
   partirSegmento,
   type RespaldoDeLaEscritura,
@@ -301,7 +302,8 @@ async function aplicar(
   const historia = await loQueRegiaEn(trx, [ramal]);
   const dicho = historia.filter((h) => h.capa === capa).map((h) => ({ ...h, ajeno: h.segmentoId !== segmentoId }));
   const n = await numeracionesDelRamal(trx, ramal);
-  const plan = decidirCorreccionEnCadaNumeracion(n, versiones, pedido, { capa, linea }, dicho, respaldo.hoy);
+  const conOrigen = await conSuOrigen(trx, segmentoId, versiones);
+  const plan = decidirCorreccionEnCadaNumeracion(n, conOrigen, pedido, { capa, linea }, dicho, respaldo.hoy);
   await guardar(trx, actor, [{ segmentoId, versiones, plan }], new Map([[ramal, n]]), {
     ...respaldo,
     recurso: `segmento/${segmentoId}`,

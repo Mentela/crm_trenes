@@ -6,6 +6,7 @@ import type { Conexion, CorteDeSegmento, SegmentoDeCapaDeLaRed } from "../contra
 import type { VersionDeSegmento, VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import type { Numeraciones } from "../dominio/numeraciones.ts";
+import { type FilaConOrigen, siguenLaMismaCarga } from "../dominio/origenDeVersiones.ts";
 import { type Corte, partirVersiones, versionesADesdoblar } from "../dominio/particionDeSegmento.ts";
 import { cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio, respaldosDeLaCopia, versionesDelSegmento } from "./capas.ts";
@@ -21,6 +22,38 @@ export type SegmentoPublico = Omit<SegmentoDeCapaDeLaRed, "cambio"> & {
 export function segmentoSinAutor({ cambio, ...segmento }: SegmentoDeCapaDeLaRed): SegmentoPublico {
   const { autor: _autor, ...publico } = cambio;
   return { ...segmento, cambio: publico };
+}
+
+/**
+ * Las versiones que valen de un segmento, cada una con si es la misma que la anterior, separada solo porque se corrió un tramo
+ * (T1-517). Mira todas sus filas, también las reemplazadas, y las de los segmentos de los que salió al partirlos.
+ */
+export async function conSuOrigen(
+  trx: Conexion,
+  segmentoId: string,
+  versiones: readonly SegmentoDeCapaDeLaRed[],
+): Promise<(SegmentoDeCapaDeLaRed & { mismaCarga: boolean })[]> {
+  const { rows } = await sql<Omit<FilaConOrigen, "cambioId"> & { cambioId: string }>`
+    with recursive suyos (id) as (
+      select ${segmentoId}::bigint
+      union
+      select substr(c.recurso, length('segmento/') + 1)::bigint
+        from suyos
+        join red_ferroviaria.segmentos_de_capa s on s.segmento_id = suyos.id
+        join red_ferroviaria.cambios c on c.id = s.cambio_id
+       where c.tipo = ${PARTICION_DE_SEGMENTO}
+    )
+    select s.segmento_id::text as "segmentoId", s.id::text as "versionId", s.vigente_desde::text as "vigenteDesde",
+           s.vigente_hasta::text as "vigenteHasta", s.reemplazada_por is null as vale, c.id::text as "cambioId", c.tipo,
+           c.recurso, c.registrado_en::text as "registradoEn"
+      from red_ferroviaria.segmentos_de_capa s
+      join red_ferroviaria.cambios c on c.id = s.cambio_id
+     where s.segmento_id in (select id from suyos)`.execute(trx);
+  const siguen = siguenLaMismaCarga(
+    rows.map((f) => ({ ...f, cambioId: Number(f.cambioId) })),
+    segmentoId,
+  );
+  return versiones.map((v) => ({ ...v, mismaCarga: siguen.has(v.versionId) }));
 }
 
 /** El motivo, el acto y el día en que se registra lo que se guarda. */

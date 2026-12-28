@@ -7,6 +7,18 @@
 // como si se hubiera corregido antes de correr: si no, los días anteriores, que son los que congela el acta (contrato 5.4.2 y
 // 9.6.7), dirían la clase de otra vía.
 import { ErrorDeDominio } from "@crm/nucleo";
+import {
+  CAMPOS,
+  type Corregida,
+  cambian,
+  conLaAnteriorEnSentido,
+  conLasDeOtrosPuntos,
+  conLasIguales,
+  type Entera,
+  elOtro,
+  enterasEn,
+  lasQueLoImpiden,
+} from "./alcanceDeUnaCorreccion.ts";
 import { segmentoInvalido } from "./capas.ts";
 import {
   type CapaDelInventario,
@@ -30,63 +42,56 @@ import {
   type Dias,
   diaDeLectura,
   enLaVia,
-  enSuSentido,
   extremosEn,
   type KmLlevados,
   kmSeparados,
-  leerEn,
   llevarKm,
   menos,
   mismoSentido,
   type Numeraciones,
   porQueNoSeLlevan,
   seCorrio,
+  seInvirtio,
   sonIguales,
   traducirSegmento,
   unidos,
 } from "./numeraciones.ts";
 import { bordesAdentro } from "./particionDeSegmento.ts";
+import { type Pedido as PedidoLeido, pasosPara } from "./pasosDeUnaCorreccion.ts";
 import { esFechaCivil, type FechaCivil, rigeEn } from "./vigencia.ts";
 
-const CAMPOS = ["kmDesde", "kmHasta"] as const;
-const esCampoDeKm = (campo: string): campo is CampoDeKm => campo === "kmDesde" || campo === "kmHasta";
-const elOtro = (campo: CampoDeKm): CampoDeKm => (campo === "kmDesde" ? "kmHasta" : "kmDesde");
-/** Los extremos que cambian de unos km a otros. */
-const cambian = (era: Progresivas, va: Progresivas) => CAMPOS.filter((campo) => era[campo] !== va[campo]);
-const soloKm = ({ kmDesde, kmHasta }: Progresivas): Progresivas => ({ kmDesde, kmHasta });
-
-/** Otra corrección del mismo segmento, según cómo lo dejaron las que van antes. */
-type OtroPedido = (versiones: readonly VersionDeSegmento[]) => PedidoDeCorreccionDeSegmento;
-
-/** Lo que se pide, en la numeración de `dia`. */
-type Pedido = {
-  leida: VersionDeSegmento;
-  km: Progresivas;
-  dia: FechaCivil;
-  /**
-   * Cómo quedaría el segmento con estas otras correcciones, una después de la otra; `null` si alguna no se puede: un 422 no
-   * manda a una que tampoco entra.
-   */
-  ensayar: (otras: readonly OtroPedido[]) => readonly VersionDeSegmento[] | null;
-  /** En la numeración de qué día se leen los km de una versión mal cargada. */
-  seLee: (v: VersionDeSegmento) => FechaCivil;
+/** Lo que se pide, y los pasos con que se puede guardar si de una vez no se puede. En un ensayo no se buscan. */
+type Pedido = PedidoLeido & {
+  pasos: (base: FechaCivil, que: Parameters<typeof pasosPara>[2]) => string | null;
 };
 
-/** Las versiones después de una corrección, sin guardarla. */
-const conCorreccion = (versiones: readonly VersionDeSegmento[], plan: CorreccionDeSegmento): VersionDeSegmento[] =>
-  [
+const esCampoDeKm = (campo: string): campo is CampoDeKm => campo === "kmDesde" || campo === "kmHasta";
+
+/**
+ * Las versiones después de una corrección, sin guardarla. Cada una sigue siendo la misma que la anterior si lo era y la
+ * corrección llegó a las dos o a ninguna, o si las separó la corrección misma.
+ */
+function conCorreccion(versiones: readonly VersionDeSegmento[], plan: CorreccionDeSegmento): VersionDeSegmento[] {
+  const quedan = [
     ...versiones
       .filter((v) => !plan.reemplazadas.includes(v.versionId))
-      .map((v) => (plan.baja?.versionId === v.versionId ? { ...v, vigenteHasta: plan.baja.vigenteHasta } : v)),
-    ...plan.nuevas.map((v) => ({ ...v, versionId: `${v.versionId}/${v.vigenteDesde}` })),
+      .map((v) => ({
+        ...(plan.baja?.versionId === v.versionId ? { ...v, vigenteHasta: plan.baja.vigenteHasta } : v),
+        era: v,
+        corregida: false,
+      })),
+    ...plan.nuevas.map((v) => ({
+      ...v,
+      era: versiones.find((x) => x.versionId === v.versionId) as VersionDeSegmento,
+      versionId: `${v.versionId}/${v.vigenteDesde}`,
+    })),
   ].sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
-
-/** Todas las versiones en la numeración de `base`, cada una en su sentido. Con `enLaVia`, la que ahí no se puede leer. */
-const versionesEn = (n: Numeraciones, versiones: readonly VersionDeSegmento[], base: FechaCivil) =>
-  enSuSentido(n, versiones).map((v): VersionDeSegmento => {
-    const km = leerEn(n, v, v.vigenteDesde, base);
-    return km ? { ...v, ...km, enLaVia: undefined } : { ...v, enLaVia: unidos(enLaVia(n, v, v.vigenteDesde)) };
+  return quedan.map(({ era, corregida, ...v }, i) => {
+    const anterior = quedan[i - 1];
+    const eraLaMisma = anterior?.era === era || era.mismaCarga === true;
+    return { ...v, mismaCarga: anterior?.corregida === corregida && eraLaMisma };
   });
+}
 
 /** Los km pedidos en la numeración de `base`, y si ahí `kmDesde` es el que se leyó como `kmHasta`; `null` si no se leen. */
 function pedidoEn(
@@ -156,30 +161,42 @@ export function decidirCorreccionEnCadaNumeracion(
   // Sin largo no hay nada que llevar: lo rechaza (422) la validación del segmento.
   if (km.kmDesde === km.kmHasta) return comoEstan();
 
-  const ensayar: Pedido["ensayar"] = (otras) => {
-    if (ensayo) return null;
+  const ensayar = (vs: readonly VersionDeSegmento[], otra: typeof pedido) => {
     try {
-      return otras.reduce<readonly VersionDeSegmento[]>(
-        (vs, otra) => conCorreccion(vs, decidirCorreccionEnCadaNumeracion(n, vs, otra(vs), donde, dicho, hoy, true)),
-        versiones,
-      );
+      const plan = decidirCorreccionEnCadaNumeracion(n, vs, otra, donde, dicho, hoy, true);
+      return { versiones: conCorreccion(vs, plan), pideActo: plan.exigeActo !== null };
     } catch (error) {
       if (error instanceof ErrorDeDominio) return null;
       throw error;
     }
   };
-  const pide = { leida, km, dia, ensayar, seLee: (v: VersionDeSegmento) => diaDeLectura(n, v, hoy) };
+  const pide: Pedido = {
+    leida,
+    km,
+    dia,
+    pasos: (base, que) => (ensayo ? null : pasosPara(n, base, que, versiones, pedido, pide, ensayar)),
+    seLee: (v: VersionDeSegmento) => diaDeLectura(n, v, hoy),
+  };
   const { vigenteDesde } = versiones[0] as VersionDeSegmento;
-  for (const base of comienzos(n, { vigenteDesde, vigenteHasta: null })) {
-    const plan = decidirEn(n, base, versiones, pedido, pide, donde, dicho);
-    if (plan) return plan;
+  const bases = comienzos(n, { vigenteDesde, vigenteHasta: null });
+  // Con un tramo invertido, primero donde cambian los mismos extremos que se pidieron: en otra pueden parecer más.
+  let porque: ErrorDeDominio | null = null;
+  for (const soloLosPedidos of seInvirtio(n) ? [true, false] : [false]) {
+    for (const base of bases) {
+      const plan = decidirEn(n, base, versiones, pedido, pide, donde, dicho, soloLosPedidos);
+      if (plan instanceof ErrorDeDominio) porque ??= plan;
+      else if (plan) {
+        if (seInvirtio(n) && (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined))
+          for (const otra of bases) exigirQueNoLesLlegue(n, otra, versiones, pedido, pide);
+        return plan;
+      }
+    }
   }
-  throw noSeLee(n, versiones, pedido, pide);
+  throw porque ?? noSeLee(n, versiones, pedido, pide);
 }
 
-const SEPARARLOS =
-  "Terminan en el mismo punto de la vía que la versión que se corrige. Si estaban bien, antes hay que separarlos con un " +
-  "«cambio» a un km de paso, desde el día en que empieza la que se corrige y desde el día en que empieza la que sigue";
+/** Los pasos que no se pudieron comprobar no se indican. */
+const SIN_PASOS = "No se encontraron pasos comprobados para corregirla sin cambiar los demás días";
 
 /** `COMO_SEGUIR`, con los km donde se juntan los tramos, en los de lo que se leyó y se pidió. */
 function comoCortarlo(n: Numeraciones, { leida, km, dia }: Pedido): string {
@@ -198,135 +215,87 @@ function noSeLee(
 ) {
   // En su propia numeración, la versión y el pedido se leen.
   const vigenteDesde = (versiones[0] as VersionDeSegmento).vigenteDesde;
-  const base = comienzos(n, { vigenteDesde, vigenteHasta: null }).findLast((d) => d <= pide.dia) ?? vigenteDesde;
-  const enteras = juntar(n, versiones, versionesEn(n, versiones, base), pedido.versionId);
-  const era = enteras.find((v) => v.versionId === pedido.versionId) as Entera;
+  const inicios = comienzos(n, { vigenteDesde, vigenteHasta: null });
+  const base = inicios.findLast((d) => d <= pide.dia) ?? vigenteDesde;
+  const suyas = enterasEn(n, versiones, base, pedido.versionId);
+  const era = suyas.find((v) => v.versionId === pedido.versionId) as Entera;
   const van = pedidoEn(n, pide, era, base);
-  const susDias = {
-    vigenteDesde: pedido.caso === "cambio" ? pide.dia : era.vigenteDesde,
-    vigenteHasta: era.vigenteHasta,
-  };
-  const pedidos = llevarKm(n, pide.km, pide.dia, susDias);
+  const corregida = loCorregido(n, era, pedido, pide);
+  const enteras = conLasDeOtrosPuntos(n, suyas, pide);
+  const pedidos = llevarKm(n, pide.km, pide.dia, { vigenteDesde: corregida.desde, vigenteHasta: era.vigenteHasta });
   if (pedidos.partes.length > 1) return kmSeparados(campoPedido(pedido), pedidos, COMO_SEGUIR);
+  // El primer día en que lo que se lee de un lado no se puede leer del otro.
+  const leidos = [...versiones.map((v) => ({ km: v, dia: v.vigenteDesde })), pide];
+  const seLeeIgual = (d: FechaCivil, i: number) =>
+    leidos.every(({ km, dia }) => {
+      const [a, b] = dia < d ? [dia, d] : [dia, inicios[i] as FechaCivil];
+      return traducirSegmento(n, km, a, b)?.mismosExtremos === true;
+    });
+  const desde = inicios.slice(1).find((d, i) => !seLeeIgual(d, i)) ?? base;
+  const cual = enteras.length > 1 ? "todas las versiones del segmento" : "el segmento y los km pedidos";
   const mensaje =
-    "El segmento tiene versiones de antes y de después de correr un tramo, y en ninguna numeración se las puede leer " +
-    "todas como un solo pedazo de vía: no se sabe a qué días llega la corrección. " +
-    [van && comoCambio(n, base, enteras, era, van.km, pedido, pide), comoCortarlo(n, pide)].filter((x) => x).join(". ");
+    `Por las progresivas que rigen desde el ${desde}, en ninguna numeración se puede leer ${cual} como un solo pedazo de ` +
+    "vía: no se sabe a qué días llega la corrección. " +
+    [van && pide.pasos(base, { enteras, corregida, van: van.km }), comoCortarlo(n, pide)].filter((x) => x).join(". ");
   return segmentoInvalido([{ campo: campoPedido(pedido), mensaje }]);
 }
 
+/** La versión que se corrige, desde el día en que vale lo pedido. */
+const loCorregido = (
+  n: Numeraciones,
+  era: Entera,
+  { caso }: PedidoDeCorreccionDeSegmento,
+  { leida, km, dia }: Pedido,
+): Corregida => ({
+  era,
+  desde: caso === "cambio" ? dia : era.vigenteDesde,
+  seLeeDesde: caso === "cambio" ? leida.vigenteDesde : era.vigenteDesde,
+  pedida: unidos(enLaVia(n, km, dia)),
+});
+
 /**
- * Cómo se corrige sin tocar los días de antes de la versión: como «cambio» desde su primer día, que se admite porque el
- * extremo es el que traía la anterior. El que no compartían no es un cambio, y va aparte. `null` si no hay una anterior o si
- * así tampoco se puede.
+ * Contrato 5.4.2 y 9.6.7: la corrección le llegaría a otra versión y entre las dos se invirtió un tramo, así que no se sabe
+ * cuál de sus puntas es cada una. Dice cuáles son, con sus días y sus km, y cómo seguir.
  */
-function comoCambio(
+function leLlegaria(otras: readonly Entera[], pedido: PedidoDeCorreccionDeSegmento, pasos: string | null) {
+  const cuales = otras.map(({ partes, vigenteDesde, vigenteHasta }) => {
+    const [{ kmDesde, kmHasta }] = partes as [VersionDeSegmento];
+    const hasta = vigenteHasta === null ? "" : ` hasta el ${vigenteHasta}`;
+    return `la que rige desde el ${vigenteDesde}${hasta}, del km ${kmDesde} al ${kmHasta}`;
+  });
+  const mensaje =
+    `La corrección también le llegaría a otra versión del segmento: ${cuales.join("; y ")}. Entre sus días y los que se ` +
+    `corrigen se invirtió un tramo, y no se sabe cuál de sus extremos es el que se corrige. ${pasos ?? SIN_PASOS}. Si esos ` +
+    "días también estaban mal, se corrigen después, aparte";
+  return segmentoInvalido([{ campo: campoPedido(pedido), mensaje }]);
+}
+
+/** Rechaza (422) si, en la numeración de `base`, le llegaría a otra versión con una inversión en el medio. */
+function exigirQueNoLesLlegue(
   n: Numeraciones,
   base: FechaCivil,
-  enteras: readonly Entera[],
-  era: Entera,
-  van: Progresivas,
-  { caso }: PedidoDeCorreccionDeSegmento,
-  { ensayar, seLee }: Pedido,
-): string | null {
-  const dia = era.vigenteDesde;
-  const anterior = enteras.find((v) => v.vigenteHasta === dia);
-  if (caso === "cambio" || !anterior) return null;
-  const comparten = CAMPOS.filter((c) => van[c] !== era[c] && (anterior.enLaVia || anterior[c] === era[c]));
-  const primero = { ...soloKm(era), ...Object.fromEntries(comparten.map((c) => [c, van[c]])) };
-  const cambio = traducirSegmento(n, primero, base, dia)?.km;
-  if (comparten.length === 0 || !cambio || !mismoSentido(primero, era)) return null;
-  // Con los km para el mismo lado en que está guardada: si no, parecería que cambian los dos extremos.
-  const guardada = era.partes[0] as VersionDeSegmento;
-  const suyos = (km: Progresivas) => (mismoSentido(km, guardada) ? km : alReves(km));
-  const rango = (km: Progresivas) => `del ${suyos(km).kmDesde} al ${suyos(km).kmHasta}`;
-  const comoCambia = { versionId: guardada.versionId, caso: "cambio", vigenteDesde: dia, ...suyos(cambio) } as const;
-  // El segundo paso se lee en la numeración de la versión que deja el primero, que puede ser la de días más nuevos.
-  const cambiada = ensayar([() => comoCambia])?.find((v) => v.vigenteDesde === dia);
-  const final = cambiada && traducirSegmento(n, van, base, seLee(cambiada))?.km;
-  if (!final) return null;
-  return (
-    `Si los días de antes estaban bien, va como «cambio», desde el ${dia} y con los km de ese día: ${rango(cambio)}` +
-    (sonIguales(primero, van) ? "" : `, y después, como «mal-cargado», ${rango(final)}`)
-  );
+  versiones: readonly VersionDeSegmento[],
+  pedido: PedidoDeCorreccionDeSegmento,
+  pide: Pedido,
+): void {
+  const suyas = enterasEn(n, versiones, base, pedido.versionId);
+  const era = suyas.find((v) => v.versionId === pedido.versionId) as Entera;
+  const corregida = loCorregido(n, era, pedido, pide);
+  const van = pedidoEn(n, pide, era, base);
+  if (!van || cambian(era, van.km).length <= cambian(pide.leida, pide.km).length) return;
+  const enteras = conLasDeOtrosPuntos(n, suyas, pide);
+  const otras = lasQueLoImpiden(n, enteras, corregida, van.km, { soloDespues: pedido.caso === "cambio", deMas: true });
+  if (otras.length === 0) return;
+  const suyos = llevarKm(n, pide.km, pide.dia, { vigenteDesde: corregida.desde, vigenteHasta: era.vigenteHasta });
+  if (suyos.partes.length > 1 || porQueNoSeLlevan(suyos) !== null)
+    throw kmSeparados(campoPedido(pedido), suyos, COMO_SEGUIR);
+  throw leLlegaria(otras, pedido, pide.pasos(base, { enteras, corregida, van: van.km }));
 }
 
 /**
- * Cómo se corrige si los días de otra versión, desde `dia`, estaban bien y terminan en el mismo punto: con un km de paso se
- * los separa, y así la corrección no les llega. Si son los de después, el paso va en ellos y al final vuelven al km que
- * tenían; si son los de antes, va en la versión que se corrige. `null` si así tampoco se puede o si esos días cambian.
+ * La corrección, decidida en la numeración de `base`; `null` si ahí no se puede leer, y un error si lo que no va seguido
+ * desde ahí es la versión que se corrige: en otra puede ir.
  */
-function conUnKmDePaso(
-  n: Numeraciones,
-  versiones: readonly VersionDeSegmento[],
-  dia: FechaCivil,
-  pedido: PedidoDeCorreccionDeSegmento,
-  { km, dia: leidoEl, ensayar }: Pedido,
-  losDe: "antes" | "despues",
-): string | null {
-  const v = versiones.find((x) => x.vigenteDesde === dia) as VersionDeSegmento;
-  const el = (vs: readonly VersionDeSegmento[], d: FechaCivil) => vs.find((x) => rigeEn(x, d)) as VersionDeSegmento;
-  const via = (x: VersionDeSegmento) => unidos(enLaVia(n, x, x.vigenteDesde)).join();
-  const bien = (vs: readonly VersionDeSegmento[]) =>
-    unidos(enLaVia(n, el(vs, leidoEl), leidoEl)).join() === unidos(enLaVia(n, km, leidoEl)).join() &&
-    [...versiones, ...vs]
-      .map((x) => x.vigenteDesde)
-      .filter((d) => (losDe === "antes" ? d < dia : dia <= d))
-      .every((d) => via(el(vs, d)) === via(el(versiones, d)));
-  const largo = v.kmHasta - v.kmDesde;
-  const paso = normalizarKm(Math.min(1, Math.abs(largo) / 4)) * Math.sign(largo);
-  const [masDesde, menosHasta] = [normalizarKm(v.kmDesde + paso), normalizarKm(v.kmHasta - paso)];
-  // Un paso de un kilómetro o, si el segmento no queda en un solo pedazo, hasta donde se juntan dos tramos.
-  const bordes = bordesAdentro(n, v, dia);
-  const pasos = [
-    ...[masDesde, ...bordes].map((kmDesde) => ({ ...soloKm(v), kmDesde })),
-    ...[menosHasta, ...bordes].map((kmHasta) => ({ ...soloKm(v), kmHasta })),
-    { kmDesde: masDesde, kmHasta: menosHasta },
-  ];
-  for (const dePaso of pasos) {
-    const mal = (d: FechaCivil, van: Progresivas) => (vs: readonly VersionDeSegmento[]) =>
-      ({ versionId: el(vs, d).versionId, caso: "mal-cargado", ...soloKm(van) }) as const;
-    const quedan = ensayar([
-      () => ({ versionId: v.versionId, caso: "cambio", vigenteDesde: dia, ...dePaso }),
-      ...(losDe === "antes" ? [mal(leidoEl, km)] : [() => pedido, mal(dia, v)]),
-    ]);
-    if (!quedan || !bien(quedan)) continue;
-    const primero = `un «cambio» desde el ${dia}, del ${dePaso.kmDesde} al ${dePaso.kmHasta}, que es solo de paso`;
-    return losDe === "antes"
-      ? `Si los días de antes estaban bien, va en dos pasos: ${primero}, y después la versión que rige el ${leidoEl}, como ` +
-          `«mal-cargado», del ${km.kmDesde} al ${km.kmHasta}`
-      : `Si los días desde el ${dia} estaban bien, va en tres pasos: ${primero}; después esta misma corrección, y al final ` +
-          `la versión que empieza el ${dia}, como «mal-cargado», del ${v.kmDesde} al ${v.kmHasta}`;
-  }
-  return null;
-}
-
-/** Una versión en la numeración de `base`, con las que solo están aparte porque se corrió un tramo. */
-type Entera = VersionDeSegmento & { partes: VersionDeSegmento[] };
-
-/** Junta las versiones seguidas que en la misma numeración dicen lo mismo: las separó un corrimiento. */
-function juntar(
-  n: Numeraciones,
-  versiones: readonly VersionDeSegmento[],
-  enBase: readonly VersionDeSegmento[],
-  versionId: string,
-): Entera[] {
-  const enteras: Entera[] = [];
-  const dice = ({ via, kmDesde, kmHasta, valor }: VersionDeSegmento) => JSON.stringify([via, kmDesde, kmHasta, valor]);
-  for (const [i, v] of enBase.entries()) {
-    const parte = versiones[i] as VersionDeSegmento;
-    const u = enteras.at(-1);
-    const seCorrioAhi = n.some((tramo) => tramo.some((t, x) => x > 0 && t.vigenteDesde === v.vigenteDesde));
-    if (u && seCorrioAhi && !u.enLaVia && !v.enLaVia && u.vigenteHasta === v.vigenteDesde && dice(u) === dice(v)) {
-      u.vigenteHasta = v.vigenteHasta;
-      u.partes.push(parte);
-      if (v.versionId === versionId) u.versionId = versionId;
-    } else enteras.push({ ...v, partes: [parte] });
-  }
-  return enteras;
-}
-
-/** La corrección, decidida en la numeración de `base`; `null` si ahí no se puede leer. */
 function decidirEn(
   n: Numeraciones,
   base: FechaCivil,
@@ -335,22 +304,39 @@ function decidirEn(
   pide: Pedido,
   donde: { capa: CapaDelInventario; linea: string },
   dicho: readonly LoQueDijo[],
-): CorreccionDeSegmento | null {
-  const enteras = juntar(n, versiones, versionesEn(n, versiones, base), pedido.versionId);
-  const eraLeida = enteras.find((v) => v.versionId === pedido.versionId) as Entera;
+  soloLosPedidos: boolean,
+): CorreccionDeSegmento | ErrorDeDominio | null {
+  const laLeida = (de: readonly Entera[]) => de.find((v) => v.versionId === pedido.versionId) as Entera;
+  const suyas = enterasEn(n, versiones, base, pedido.versionId);
+  const corregida = loCorregido(n, laLeida(suyas), pedido, pide);
+  const propias = conLasDeOtrosPuntos(n, suyas, pide);
+  const enteras = conLasIguales(n, propias, pedido.versionId);
+  const eraLeida = laLeida(enteras);
   const conKm = pedido.kmDesde !== undefined || pedido.kmHasta !== undefined;
   const van = conKm ? pedidoEn(n, pide, eraLeida, base) : null;
   if (conKm && !van) return null;
+  if (soloLosPedidos && van && cambian(eraLeida, van.km).length > cambian(pide.leida, pide.km).length) return null;
+  const pasos = () => van && pide.pasos(base, { enteras: propias, corregida, van: van.km });
   const plan = decidirCorreccionDeSegmento(
-    enteras,
+    van && pedido.caso === "cambio" ? conLaAnteriorEnSentido(n, enteras, corregida, van.km) : enteras,
     { ...pedido, ...van?.km },
     donde,
     dicho.map((d) => ({ ...d, enLaVia: unidos(d.enLaVia ?? enLaVia(n, d, d.desde)) })),
     (e) => unidos(enLaVia(n, e, base)),
   );
+  if (van) {
+    const otras = lasQueLoImpiden(n, propias, corregida, van.km, { soloDespues: pedido.caso === "cambio" });
+    if (otras.length > 0) {
+      const dias = { vigenteDesde: corregida.desde, vigenteHasta: corregida.era.vigenteHasta };
+      const suyos = llevarKm(n, pide.km, pide.dia, dias);
+      if (suyos.partes.length > 1 || porQueNoSeLlevan(suyos) !== null)
+        throw kmSeparados(campoPedido(pedido), suyos, COMO_SEGUIR);
+      throw leLlegaria(otras, pedido, pasos());
+    }
+  }
   const deKm = plan.corregidos.filter((c) => esCampoDeKm(c.campo));
   // Si no se puede leer una a la que le llegaría, no se sabe si le llega.
-  if (plan.nuevas.some((v) => v.cambiaKm && v.enLaVia)) return null;
+  if (plan.nuevas.some((v) => v.cambiaKm && v.enLaVia && !v.enOtrosPuntos)) return null;
 
   let baja: CorreccionDeSegmento["baja"] = null;
   const reemplazadas: string[] = [];
@@ -358,17 +344,8 @@ function decidirEn(
   const cambios: DatoDeSegmentoCorregido[] = [];
   const seDaVuelta = van !== null && !mismoSentido(eraLeida, van.km);
   // A una versión de antes, o de después, no le tiene que llegar si sus días estaban bien.
-  const salida = (v: Entera, siNo = SEPARARLOS) => {
-    if (!van || v === eraLeida) return COMO_SEGUIR;
-    const { vigenteDesde } = eraLeida;
-    const porPaso =
-      v.vigenteDesde > vigenteDesde
-        ? conUnKmDePaso(n, versiones, v.vigenteDesde, pedido, pide, "despues")
-        : (comoCambio(n, base, enteras, eraLeida, van.km, pedido, pide) ??
-          (pedido.caso === "cambio" ? null : conUnKmDePaso(n, versiones, vigenteDesde, pedido, pide, "antes")));
-    return porPaso ?? siNo;
-  };
-  for (const { corregida, campos, cambiaKm, ...nueva } of plan.nuevas.filter((p) => p.corregida)) {
+  const salida = (v: Entera, siNo = SIN_PASOS) => (v === eraLeida ? COMO_SEGUIR : (pasos() ?? siNo));
+  for (const { corregida: _corregida, campos, cambiaKm, ...nueva } of plan.nuevas.filter((p) => p.corregida)) {
     const estaba = enteras.find((v) => v.versionId === nueva.versionId) as Entera;
     for (const era of estaba.partes.filter((v) => v.vigenteHasta === null || nueva.vigenteDesde < v.vigenteHasta)) {
       const { versionId, vigenteHasta } = era;
@@ -379,22 +356,25 @@ function decidirEn(
       if (corta && vigenteHasta !== null) {
         nuevas.push({ ...era, vigenteHasta: vigenteDesde, corregida: false, campos: [], cambiaKm: false });
       }
-      const suya = { ...era, via: nueva.via, valor: nueva.valor, vigenteDesde, corregida, campos, cambiaKm };
+      const suya = { ...era, via: nueva.via, valor: nueva.valor, vigenteDesde, corregida: true, campos, cambiaKm };
       if (!cambiaKm) {
         nuevas.push(suya);
         continue;
       }
       // Un extremo pasó para el otro lado del que sigue igual: de los km que tenía esos días no queda ninguno.
-      const alReves = !mismoSentido(estaba, nueva);
+      const cambiaDeLado = !mismoSentido(estaba, nueva);
       const sinLargo = nueva.kmDesde === nueva.kmHasta;
-      if (sinLargo || (alReves && !(seDaVuelta && mismosKm(estaba, eraLeida))))
+      if (sinLargo || (cambiaDeLado && !(seDaVuelta && mismosKm(estaba, eraLeida))))
         throw noLeQuedaVia(n, suya, pedido, pide, salida(estaba));
       const llevados = llevarKm(n, nueva, base, suya);
       if (llevados.partes.length !== 1 || porQueNoSeLlevan(llevados) !== null) {
         const pedidos = llevarKm(n, pide.km, pide.dia, suya);
-        throw era === pide.leida && (pedidos.partes.length > 1 || porQueNoSeLlevan(pedidos) !== null)
-          ? kmSeparados(campoPedido(pedido), pedidos, COMO_SEGUIR)
-          : quedaSeparado(llevados, pedido, salida(estaba, COMO_SEGUIR));
+        if (era === pide.leida && (pedidos.partes.length > 1 || porQueNoSeLlevan(pedidos) !== null))
+          throw kmSeparados(campoPedido(pedido), pedidos, COMO_SEGUIR);
+        const separado = quedaSeparado(llevados, pedido, salida(estaba, COMO_SEGUIR));
+        // Si su tramo salió de la concesión y volvió, en la numeración de un día en que ya había vuelto se puede.
+        if (llevados.reincorporadoDesde !== null || (era === pide.leida && seInvirtio(n))) return separado;
+        throw separado;
       }
       for (const suyos of llevados.partes[0]?.dias ?? []) {
         nuevas.push({ ...suya, ...suyos });
@@ -405,13 +385,26 @@ function decidirEn(
   if (van) exigirSoloLoPedido(n, base, { enteras, eraLeida, va: van.km, nuevas: plan.nuevas }, pedido, pide, salida);
   const conSuCampo = <C extends { campo: string }>(c: C): C =>
     van?.cruzados && esCampoDeKm(c.campo) ? { ...c, campo: elOtro(c.campo) } : c;
+  const corregidos = comoSePidio(plan.corregidos.map(conSuCampo), pide);
+  // Quien guarda una copia tiene que saber todos los días que cambiaron, también si esos días hubo una sola numeración.
+  const faltanDias = cambios.some(
+    (c) =>
+      !corregidos.some(
+        (x) =>
+          esCampoDeKm(x.campo) &&
+          x.vigenteDesde <= c.vigenteDesde &&
+          (x.vigenteHasta === null || (c.vigenteHasta !== null && c.vigenteHasta <= x.vigenteHasta)),
+      ),
+  );
   return {
-    corregidos: comoSePidio(plan.corregidos.map(conSuCampo), pide),
+    corregidos,
     baja,
     reemplazadas,
     nuevas,
     exigeActo: plan.exigeActo,
-    ...(deKm.some((c) => comienzos(n, c).length > 1) && { kmPorNumeracion: enOrden(cambios.map(conSuCampo)) }),
+    ...((faltanDias || deKm.some((c) => comienzos(n, c).length > 1)) && {
+      kmPorNumeracion: enOrden(cambios.map(conSuCampo)),
+    }),
   };
 }
 

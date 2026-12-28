@@ -118,6 +118,25 @@ export function comienzos(n: Numeraciones, { vigenteDesde, vigenteHasta }: Dias)
   return [vigenteDesde, ...[...new Set(cambian)].sort()];
 }
 
+/** Los días en que un tramo se da vuelta. */
+const inversionesDe = (tramo: Tramo): VersionDeProgresivas[] =>
+  tramo.filter((v, i) => {
+    const antes = tramo[i - 1];
+    return antes !== undefined && antes.kmDesde < antes.kmHasta !== v.kmDesde < v.kmHasta;
+  });
+export const seInvirtio = (n: Numeraciones): boolean => n.some((tramo) => inversionesDe(tramo).length > 0);
+
+/** Si esos días se da vuelta algún tramo de esa vía (`enLaVia`). Uno solo alcanza, aunque después se dé vuelta de nuevo. */
+export const hayInversion = (n: Numeraciones, via: readonly Metros[], dias: Dias): boolean =>
+  n.some((tramo) =>
+    inversionesDe(tramo).some(
+      (v) =>
+        dias.vigenteDesde < v.vigenteDesde &&
+        (dias.vigenteHasta === null || v.vigenteDesde < dias.vigenteHasta) &&
+        enLaVia(n, v, v.vigenteDesde).some((suya) => via.some((otra) => seTocan(suya, otra))),
+    ),
+  );
+
 /** Las numeraciones por las que se pasa para ir de la de un día a la de otro, para adelante o para atrás. */
 function camino(n: Numeraciones, dia: FechaCivil, aDia: FechaCivil): FechaCivil[] {
   const [vigenteDesde, vigenteHasta] = [dia, aDia].sort() as [FechaCivil, FechaCivil];
@@ -322,6 +341,17 @@ export function extremosEn(
   return enKm(sentido.kmDesde > sentido.kmHasta ? [metros[1], metros[0]] : metros);
 }
 
+/** El punto de la vía donde empieza y donde termina, con los números de otro día: aunque ese día no sea un solo pedazo. */
+export function puntasEn(n: Numeraciones, km: Progresivas, dia: FechaCivil, aDia: FechaCivil): Progresivas {
+  const pedazos = pedazosDe(n, km, dia);
+  const [primero, ultimo] = [pedazos[0], pedazos.at(-1)] as [Pedazo, Pedazo];
+  const puntas = enKm([
+    puntoEn(primero.tramo, primero.metros[0], dia, aDia),
+    puntoEn(ultimo.tramo, ultimo.metros[1], dia, aDia),
+  ]);
+  return km.kmDesde < km.kmHasta ? puntas : alReves(puntas);
+}
+
 /** Un extremo de un segmento. */
 export type CampoDeKm = keyof Progresivas;
 
@@ -413,29 +443,11 @@ export function leerEn(n: Numeraciones, km: Progresivas, dia: FechaCivil, base: 
 }
 
 /**
- * Al invertir un tramo, el segmento que lo cubre entero, o que está justo en el medio, queda en los mismos km, y al cambiar
- * el orden de los tramos un extremo deja de serlo. Una versión que empieza después puede haberse cargado antes o después de
- * registrar el corrimiento, así que por los números no se sabe si `kmDesde` es una punta o la otra. La inversión se mira
- * tramo por tramo, en los de las puntas: si otro se corrió el mismo día, comparar los km del segmento entero no la muestra.
+ * Al cambiar el orden de los tramos un extremo deja de serlo, y los km de una versión que empieza después no dicen para qué
+ * lado iba.
  */
-const puedeEstarAlReves = (n: Numeraciones, v: Progresivas & Dias, desde: FechaCivil): boolean => {
-  const sube = (t: VersionDeProgresivas) => t.kmDesde < t.kmHasta;
-  const pedazos = pedazosDe(n, v, v.vigenteDesde);
-  const seInvirtioEnUnaPunta = [pedazos[0], pedazos.at(-1)].some((p) =>
-    (p?.tramo ?? []).some((t, i, versiones) => {
-      const antes = versiones[i - 1];
-      if (!antes || t.vigenteDesde > v.vigenteDesde || sube(antes) === sube(t)) return false;
-      const [era, es] = [antes, t].map((x) => imagen(p as Pedazo, v.vigenteDesde, x.vigenteDesde)) as [Metros, Metros];
-      return iguales(era, es);
-    }),
-  );
-  return (
-    seInvirtioEnUnaPunta ||
-    camino(n, desde, v.vigenteDesde).some(
-      (dia) => traducirSegmento(n, v, v.vigenteDesde, dia)?.mismosExtremos === false,
-    )
-  );
-};
+const puedeEstarAlReves = (n: Numeraciones, v: Progresivas & Dias, desde: FechaCivil): boolean =>
+  camino(n, desde, v.vigenteDesde).some((dia) => traducirSegmento(n, v, v.vigenteDesde, dia)?.mismosExtremos === false);
 
 /**
  * Las versiones de un segmento, de la primera a la última, sin tocar qué vía cubre ninguna: la que puede estar al revés va

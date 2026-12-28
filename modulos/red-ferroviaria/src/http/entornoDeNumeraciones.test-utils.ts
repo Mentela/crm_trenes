@@ -2,7 +2,7 @@
 // con `crm_app`, y la búsqueda en la base de lo que no puede quedar nunca.
 import { expect } from "vitest";
 import type { SegmentoPublico } from "../aplicacion/capasDelInventario.ts";
-import { crearEntorno, HOY, importacion } from "./entorno.test-utils.ts";
+import { crearEntorno, HOY, importacion, USUARIOS } from "./entorno.test-utils.ts";
 
 export const CARGA = "/red/carga-inicial";
 export const SEGMENTOS = `${CARGA}/segmentos-de-capa`;
@@ -27,6 +27,35 @@ export const VALORES: Record<Capa, object> = {
 /** Los km de menor a mayor y lo que dicen. */
 export type Dicho = [desde: number, hasta: number, valor: unknown];
 const enTexto = (n: number) => n.toFixed(3).replace(".", ",");
+
+const FECHA = "(\\d{4}-\\d\\d-\\d\\d)";
+const KM = "del (\\d+(?:\\.\\d+)?) al (\\d+(?:\\.\\d+)?)";
+/** Un paso del 422: el caso, el día en que vale o uno de la versión que rige, y los km; `null` es la corrección pedida. */
+export type PasoDel422 = { caso: "cambio" | "mal-cargado"; dia: string; kmDesde: number; kmHasta: number } | null;
+/** Los pasos que indica un 422 (REQ-RED-008), como los leería quien corrige. */
+export function pasosDel422(mensaje: string): PasoDel422[] {
+  const paso = (caso: "cambio" | "mal-cargado", dia?: string, a?: string, b?: string): PasoDel422 => {
+    if (!dia || !a || !b) throw new Error(mensaje);
+    return { caso, dia, kmDesde: Number(a), kmHasta: Number(b) };
+  };
+  const aparte = `(?:, y después, como «mal-cargado», ${KM})?`;
+  const corto = mensaje.match(
+    new RegExp(`va como «cambio», desde el ${FECHA} y con los km de ese día: ${KM}${aparte}`),
+  );
+  if (corto) {
+    const [, dia, a, b, c, d] = corto;
+    return [paso("cambio", dia, a, b), ...(c ? [paso("mal-cargado", dia, c, d)] : [])];
+  }
+  const [, largo] = mensaje.match(/va en \S+ pasos: (.*?)(?:\. |$)(?=Si esos|Los pasos|Antes|$)/) ?? [];
+  if (!largo) throw new Error(`No indica pasos: ${mensaje}`);
+  return largo.split(/; después |, y al final /).map((dicho) => {
+    if (dicho.includes("esta misma corrección")) return null;
+    const cambio = dicho.match(new RegExp(`un «cambio» desde el ${FECHA}, ${KM}`));
+    if (cambio) return paso("cambio", cambio[1], cambio[2], cambio[3]);
+    const mal = dicho.match(new RegExp(`la versión que rige el ${FECHA}, como «mal-cargado», ${KM}`)) ?? [];
+    return paso("mal-cargado", mal[1], mal[2], mal[3]);
+  });
+}
 
 /** `ramales`: los km de los tramos de cada uno, en el sentido en que van en el listado. */
 export async function crearEntornoDeNumeraciones(
@@ -62,8 +91,43 @@ export async function crearEntornoDeNumeraciones(
   const leer = async (ramal: string, fecha: string, capa?: string): Promise<SegmentoPublico[]> =>
     (await e.leer(`/red/segmentos-de-capa?ramal=${ramal}&fecha=${fecha}${capa ? `&capa=${capa}` : ""}`)).segmentos;
 
+  /** Una versión que rige ese día. */
+  const versionDel = async (ramal: string, capa: string, dia: string): Promise<string> => {
+    const [s, otra] = await leer(ramal, dia, capa);
+    if (!s || otra) throw new Error(`En ${ramal} no hay una sola versión de ${capa} el ${dia}`);
+    return s.versionId;
+  };
+
   return {
     ...e,
+    versionDel,
+    /** Con qué estado responde, cuando no se sabe de antemano. */
+    responde: async (url: string, cuerpo: object) =>
+      (await e.pedir("POST", USUARIOS.concesionario, url, cuerpo)).statusCode,
+    /**
+     * Pide una corrección de la versión que rige ese día, que se rechaza (422) sin guardar nada, y sigue los pasos que dice
+     * el mensaje hasta el último. Devuelve el mensaje y la última respuesta.
+     */
+    async rechazarYSeguir(ramal: string, capa: Capa, dia: string, pedido: object) {
+      const pedida = async () => ({ motivo, ...ACTO, ...pedido, versionId: await versionDel(ramal, capa, dia) });
+      const antes = await e.asentados();
+      const { errores } = await e.rechazar(422, CORRIGE, await pedida());
+      expect(await e.asentados(), ramal).toEqual(antes);
+      const mensaje: string = errores[0].mensaje;
+      let ultima = null;
+      for (const paso of pasosDel422(mensaje)) {
+        const { dia: elDia, ...suyos } = paso ?? { dia };
+        ultima = await e.escribir(CORRIGE, {
+          ...(paso === null
+            ? await pedida()
+            : {
+                ...{ versionId: await versionDel(ramal, capa, elDia), motivo, ...ACTO, ...suyos },
+                ...(paso.caso === "cambio" ? { vigenteDesde: elDia } : {}),
+              }),
+        });
+      }
+      return { mensaje, ultima };
+    },
     leer: e.leer,
     segmentos: leer,
     /** El cuerpo de cargar un segmento; el acto va siempre que haya clase exigida. */

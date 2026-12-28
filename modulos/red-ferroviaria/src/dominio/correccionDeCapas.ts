@@ -43,6 +43,10 @@ export type VersionDeSegmento = {
   vigenteHasta: FechaCivil | null;
   /** Qué vía es, si el ramal cambió de numeración (`enLaVia`): si falta, se comparan los km como están. */
   enLaVia?: Metros[];
+  /** Con `enLaVia`: ahí no se puede leer, pero se sabe que no termina en ninguno de los puntos que se corrigen. */
+  enOtrosPuntos?: boolean;
+  /** Es la misma que la anterior, separada solo porque se corrió un tramo (`origenDeVersiones.ts`). Si falta, es otra. */
+  mismaCarga?: boolean;
 };
 
 /** Los datos que trae cada capa. Uno que no es de la capa se rechaza: no se descarta en silencio (contrato 5.2.7). */
@@ -494,9 +498,11 @@ export function decidirCorreccionDeSegmento(
     const anterior = leerDato(piezas[inicio] as Pieza, campo);
     if (comoTexto(anterior) === comoTexto(valor)) continue;
     // De una que no se puede leer en esta numeración no se sabe si trae los mismos km: cuenta como que sí.
-    const noSeLee = (i: number) => campo.startsWith("km") && piezas[i]?.enLaVia !== undefined;
+    const deKm = campo.startsWith("km");
+    const noSeLee = (i: number) => deKm && piezas[i]?.enLaVia !== undefined;
     const sigueIgual = (a: number, b: number) =>
       piezas[a]?.vigenteHasta === piezas[b]?.vigenteDesde &&
+      !(deKm && (piezas[a]?.enOtrosPuntos || piezas[b]?.enOtrosPuntos)) &&
       (noSeLee(a) ||
         noSeLee(b) ||
         comoTexto(leerDato(piezas[a] as Pieza, campo)) === comoTexto(leerDato(piezas[b] as Pieza, campo)));

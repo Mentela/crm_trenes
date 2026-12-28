@@ -2,6 +2,9 @@
 // antes y después correrlo (T1-517; REQ-RED-003 y REQ-RED-008 a REQ-RED-011). Cada caso son dos ramales iguales, uno por
 // orden. Los km de cada orden los calcula el test por su cuenta, desde el punto de la vía, sin `src/dominio`.
 //
+// Si la corrección le llegaría a otra versión y en el medio se invirtió un tramo, tiene que rechazarse (422) sin guardar nada,
+// y siguiendo los pasos que dice el mensaje cambia solo la versión que se corrige.
+//
 // Los casos salen de una semilla fija: son siempre los mismos.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HOY, importacion } from "./entorno.test-utils.ts";
@@ -62,6 +65,12 @@ type Rige = { desde: string; km: Extremos };
 /** Un punto de la vía: metros desde donde empieza el tramo en el listado. No cambia al correrlo. */
 type Punto = { tramo: number; m: number };
 type Mudanza = { tramo: number; km: Extremos; dia: string };
+/** Las que invierten un tramo, según cómo iba hasta ahí. */
+const lasQueInvierten = (tramos: readonly Extremos[], mudanzas: readonly Mudanza[]) =>
+  mudanzas.filter((m, i) => {
+    const antes = mudanzas.slice(0, i).findLast((x) => x.tramo === m.tramo)?.km ?? (tramos[m.tramo] as Extremos);
+    return antes[0] < antes[1] !== m.km[0] < m.km[1];
+  });
 
 /** Cuántos metros de vía tiene cada tramo. */
 const LARGO = 10_000;
@@ -172,8 +181,21 @@ type Operacion = {
   ) => Hacer & {
     /** Lo que se hace en los dos ramales antes de empezar, si hace falta algo más que el segmento cargado. */
     preparar?: Hacer;
+    /** Si no se puede de una vez, después de correr: lo que se pide y cómo queda cada día siguiendo los pasos. */
+    impedida?: {
+      capa: Capa;
+      pedido: (r: Ramal) => Promise<object>;
+      queda: (dia: string) => { de: Punto; a: Punto };
+    } | null;
   };
 };
+/** Si, después de correr, `corregidos` son puntos donde termina la de antes y se invirtió uno de los tramos de las dos. */
+const seImpide = (caso: Caso, corregidos: readonly Punto[], deAntes: readonly Punto[], vaA: readonly Punto[]) =>
+  corregidos.some((p) => deAntes.some((q) => mismoPunto(p, q))) &&
+  lasQueInvierten(caso.tramos, caso.mudanzas).some((m) =>
+    [...corregidos, ...deAntes, ...vaA].some((p) => p.tramo === m.tramo),
+  );
+const mismoPunto = (p: Punto, q: Punto) => p.tramo === q.tramo && p.m === q.m;
 type Hacer = (r: Ramal, i: number) => Promise<void>;
 type Previo = NonNullable<Caso["previo"]>;
 const previoDe = (caso: Caso) => caso.previo as Previo;
@@ -321,20 +343,30 @@ const EXTREMO_QUE_CRUZABA: Operacion = {
     const corregido = aDistancia(corrigeElComun ? azar.uno([LARGO, azar.entre(8001, 9999)]) : azar.entre(1501, 1900));
     const acortado = aDistancia(azar.entre(2600, 2999));
     const aDonde = corrigeElComun && azar.si() ? acortado : corregido;
-    const mover = async (r: Ramal, dia: string, desde: Punto, hasta: Punto, donde: Punto, pedido: object) => {
+    const loPedido = async (r: Ramal, dia: string, desde: Punto, hasta: Punto, donde: Punto, pedido: object) => {
       const s = await r.en(caso.capa, donde, dia);
       const campo = s.kmDesde === r.km(desde, dia) ? "kmDesde" : "kmHasta";
       expect(s[campo], `${r.id}: el extremo que se corrige`).toBe(r.km(desde, dia));
-      await e.escribir(CORRIGE, { versionId: s.versionId, ...pedido, ...ACTO, [campo]: r.km(hasta, dia) });
+      return { versionId: s.versionId, ...pedido, ...ACTO, [campo]: r.km(hasta, dia) };
     };
+    const mover = async (...que: Parameters<typeof loPedido>) => e.escribir(CORRIGE, await loPedido(...que));
     const enElMedio = aDistancia(2500);
     const preparar = async (r: Ramal) => {
       await e.escribir(SEGMENTOS, e.alta(r.id, caso.capa, r.extremos({ de, a, alReves }, DESDE)));
       const cambio = { caso: "cambio", vigenteDesde: "2026-03-01", motivo };
       await mover(r, DESDE, cambiado, nuevo, enElMedio, cambio);
     };
-    const hacer = (r: Ramal) => mover(r, HOY, corrigeElComun ? comun : nuevo, aDonde, enElMedio, mal);
-    return Object.assign(hacer, { preparar });
+    const seCorrige = corrigeElComun ? comun : nuevo;
+    const hacer = (r: Ramal) => mover(r, HOY, seCorrige, aDonde, enElMedio, mal);
+    const sigue = corrigeElComun ? nuevo : comun;
+    const impedida = seImpide(caso, [seCorrige], [de, a], [aDonde, sigue])
+      ? {
+          capa: caso.capa,
+          pedido: (r: Ramal) => loPedido(r, HOY, seCorrige, aDonde, enElMedio, mal),
+          queda: (dia: string) => (dia < "2026-03-01" ? { de, a } : { de: aDonde, a: sigue }),
+        }
+      : null;
+    return Object.assign(hacer, { preparar, impedida });
   },
 };
 
@@ -368,13 +400,14 @@ const LOS_DOS_EXTREMOS: Operacion = {
               de: en(azar.uno([0, azar.entre(100, 4000)]), lejos),
               a: en(azar.uno([LARGO, azar.entre(5000, 9900)]), lejos),
             };
-    const mover = async (r: Ramal, dia: string, era: Puntas, va: Puntas, mas: object) => {
+    const loPedido = async (r: Ramal, dia: string, era: Puntas, va: Puntas, mas: object) => {
       const s = await r.en("velocidad", en((era.de.m + era.a.m) / 2), dia);
       const derecho = s.kmDesde === r.km(era.de, dia);
       expect([s.kmDesde, s.kmHasta].sort(), r.id).toEqual([r.km(era.de, dia), r.km(era.a, dia)].sort());
       const [kmDesde, kmHasta] = (derecho ? [va.de, va.a] : [va.a, va.de]).map((p) => r.km(p, dia));
-      await e.escribir(CORRIGE, { versionId: s.versionId, kmDesde, kmHasta, motivo, ...ACTO, ...mas });
+      return { versionId: s.versionId, kmDesde, kmHasta, motivo, ...ACTO, ...mas };
     };
+    const mover = async (...que: Parameters<typeof loPedido>) => e.escribir(CORRIGE, await loPedido(...que));
     const { alReves } = previoDe(caso);
     const preparar = async (r: Ramal) => {
       await e.escribir(SEGMENTOS, e.alta(r.id, "velocidad", r.extremos({ ...enero, alReves }, DESDE)));
@@ -392,7 +425,15 @@ const LOS_DOS_EXTREMOS: Operacion = {
       const [[desde, hasta] = []] = await e.dice(r.id, "velocidad", DESDE);
       expect([desde, hasta], `${r.id}: comparte ${comparte}`).toEqual(r.extremos({ ...queda, alReves: false }, DESDE));
     };
-    return Object.assign(hacer, { preparar });
+    const seCorrigen = (["de", "a"] as const).filter((x) => !mismoPunto(marzo[x], pedido[x])).map((x) => marzo[x]);
+    const impedida = seImpide(caso, seCorrigen, [enero.de, enero.a], [pedido.de])
+      ? {
+          capa: "velocidad" as const,
+          pedido: (r: Ramal) => loPedido(r, HOY, marzo, pedido, mal),
+          queda: (dia: string) => (dia < "2026-03-01" ? enero : pedido),
+        }
+      : null;
+    return Object.assign(hacer, { preparar, impedida });
   },
 };
 
@@ -465,8 +506,15 @@ type Lugar = { tramo: number; x: number };
 type Version = { desde: string; de: Lugar; a: Lugar; kmPorHora: number };
 type Paso =
   | { que: "correr"; mudanza: Mudanza }
-  | { que: "corregir"; dia: string; desde: string | null; va: Omit<Version, "desde"> };
-type Historia = { tramos: Extremos[]; inicio: Version; pasos: { paso: Paso; quedan: Version[] }[] };
+  | { que: "corregir"; dia: string; desde: string | null; va: Omit<Version, "desde">; seRechaza: SeRechaza };
+/**
+ * `puede`: desde el día en que vale no se invirtió nada, pero sí antes, y las dos se tocan. Una de tramo entero conserva los km
+ * al invertirse, así que pueden haber quedado para lados opuestos: se guarda en las dos, o se rechaza y va en una.
+ */
+type SeRechaza = "si" | "no" | "puede";
+/** Cada paso con las versiones que deja si se guarda y si se rechaza; sigue desde las que quedaron. */
+type Pasos = Generator<{ paso: Paso; siSeGuarda: Version[]; siSeRechaza: Version[] }, void, Version[]>;
+type Historia = { tramos: Extremos[]; inicio: Version; pasos: () => Pasos };
 
 const CORRIDAS = ["2026-04-20", "2026-05-01", "2026-06-01"];
 const DIAS_DE_LA_HISTORIA = [...DIAS, "2026-04-19", "2026-04-20", "2026-05-10", "2026-06-05"].sort();
@@ -493,6 +541,74 @@ function corregirLugares(versiones: readonly Version[], dia: string, desde: stri
     if (desde === null) for (let j = i - 1; quedan[j] && cambiar(quedan[j] as Version); j--);
   }
   return quedan;
+}
+
+/**
+ * Si le llegaría a otra versión con una inversión en el medio: desde la que se corrige y para cada lado, mientras terminen en
+ * lo que cambia. Con una inversión en el medio cuenta terminar ahí con cualquiera de las dos puntas.
+ */
+function leLlegaDelOtroLado(
+  versiones: readonly Version[],
+  [dia, desde, va]: [string, string | null, Omit<Version, "desde">],
+  inversiones: readonly Mudanza[],
+) {
+  const i = versionDel(versiones, dia);
+  const era = versiones[i] as Version;
+  const hasta = (j: number) => versiones[j + 1]?.desde ?? "9999-12-31";
+  return (desde === null ? [-1, 1] : [1]).some((lado) => {
+    let cambian = (["de", "a"] as const).filter((x) => !mismoLugar(era[x], va[x]));
+    for (let j = i + lado; versiones[j] && cambian.length > 0; j += lado) {
+      const otra = versiones[j] as Version;
+      const [primera, ultima] = lado === 1 ? [desde ?? era.desde, hasta(j)] : [otra.desde, hasta(i)];
+      const enElMedio = inversiones.some(
+        (m) =>
+          primera < m.dia &&
+          m.dia < ultima &&
+          [era, otra, va].some((v) => v.de.tramo === m.tramo || v.a.tramo === m.tramo),
+      );
+      cambian = cambian.filter((x) =>
+        enElMedio ? mismoLugar(era[x], otra.de) || mismoLugar(era[x], otra.a) : mismoLugar(era[x], otra[x]),
+      );
+      if (enElMedio && cambian.length > 0) return true;
+    }
+    return false;
+  });
+}
+
+/** Si una de las de al lado se toca con ella alguna vez, y se invirtió un tramo de las dos o de lo que se pide. */
+function seToca(
+  versiones: readonly Version[],
+  [dia, desde, va]: [string, string | null, Omit<Version, "desde">],
+  tramos: readonly Extremos[],
+  mudanzas: readonly Mudanza[],
+) {
+  const i = versionDel(versiones, dia);
+  const era = versiones[i] as Version;
+  const kmEl = ({ tramo, x }: Lugar, hasta: number) => {
+    const [a, b] = tramos[tramo] as Extremos;
+    const km = mudanzas.slice(0, hasta).findLast((m) => m.tramo === tramo)?.km ?? [a, b];
+    return kmDe(km as Extremos, a < b ? x : LARGO - x);
+  };
+  const seTocan = (p: Lugar, q: Lugar) => [0, 1, 2, 3].some((h) => kmEl(p, h) === kmEl(q, h));
+  return [versiones[i + 1], desde === null ? versiones[i - 1] : undefined].some(
+    (otra) =>
+      otra !== undefined &&
+      [era.de, era.a].some((p) => seTocan(p, otra.de) || seTocan(p, otra.a)) &&
+      lasQueInvierten(tramos, mudanzas).some((m) => [era, otra, va].some((v) => v.de.tramo === m.tramo)),
+  );
+}
+
+/** Solo cambia los km de esa versión, desde el primer día o desde `desde`. */
+function corregirSoloEsa(versiones: readonly Version[], dia: string, desde: string | null, va: Omit<Version, "desde">) {
+  const i = versionDel(versiones, dia);
+  const corregida = { ...(versiones[i] as Version), de: va.de, a: va.a };
+  const antes = desde === null ? [] : [versiones[i] as Version];
+  return [
+    ...versiones.slice(0, i),
+    ...antes,
+    { ...corregida, desde: desde ?? corregida.desde },
+    ...versiones.slice(i + 1),
+  ];
 }
 
 /** Un segmento con varias versiones, y corrimientos y correcciones mezclados: unas se cargan antes de correr, y otras después. */
@@ -522,7 +638,8 @@ function armarHistoria(azar: Azar): Historia {
   const tramo = azar.entre(0, 1);
   const inicio: Version = { desde: DESDE, de: { tramo, x: de() }, a: { tramo, x: a() }, kmPorHora: 30 };
   let versiones = [inicio];
-  const corregir = (): Historia["pasos"][number] => {
+  const mudanzas: Mudanza[] = [];
+  const corregir = () => {
     for (;;) {
       const dia = azar.uno(DIAS_DE_LA_HISTORIA);
       const desde = azar.si() ? dia : null;
@@ -536,27 +653,37 @@ function armarHistoria(azar: Azar): Historia {
         a: cuales === 2 ? era.a : { tramo: suyo, x: a() },
         kmPorHora: azar.uno([era.kmPorHora, 20, 25, 30]),
       };
+      const suKm = !mismoLugar(va.de, era.de) || !mismoLugar(va.a, era.a);
+      const seRechaza: SeRechaza = leLlegaDelOtroLado(versiones, [dia, desde, va], lasQueInvierten(tramos, mudanzas))
+        ? "si"
+        : suKm && seToca(versiones, [dia, desde, va], tramos, mudanzas)
+          ? "puede"
+          : "no";
       const quedan = corregirLugares(versiones, dia, desde, va);
-      const cambiaAlgo = !mismoLugar(va.de, era.de) || !mismoLugar(va.a, era.a) || va.kmPorHora !== era.kmPorHora;
+      const cambiaAlgo = suKm || va.kmPorHora !== era.kmPorHora;
       // Una parte en cada tramo puede quedar separada al correr: eso tiene sus propios casos.
       if (!cambiaAlgo || quedan.some((v) => v.de.tramo !== v.a.tramo)) continue;
-      versiones = quedan;
-      return { paso: { que: "corregir", dia, desde, va }, quedan };
+      const siSeRechaza = corregirSoloEsa(versiones, dia, desde, va);
+      return { paso: { que: "corregir" as const, dia, desde, va, seRechaza }, siSeGuarda: quedan, siSeRechaza };
     }
   };
-  const pasos: Historia["pasos"] = [];
-  const corridas = CORRIDAS.slice(azar.entre(0, 1));
-  while (corridas.length > 0 || pasos.length < 7) {
-    const dia = azar.entre(0, 2) === 0 || pasos.length >= 7 ? corridas.shift() : undefined;
-    pasos.push(dia ? { paso: { que: "correr", mudanza: correr(dia) }, quedan: versiones } : corregir());
+  function* pasos(): Pasos {
+    const corridas = CORRIDAS.slice(azar.entre(0, 1));
+    for (let van = 0; corridas.length > 0 || van < 7; van++) {
+      const dia = azar.entre(0, 2) === 0 || van >= 7 ? corridas.shift() : undefined;
+      if (dia) {
+        const mudanza = correr(dia);
+        mudanzas.push(mudanza);
+        versiones = yield { paso: { que: "correr", mudanza }, siSeGuarda: versiones, siSeRechaza: versiones };
+      } else versiones = yield corregir();
+    }
+    yield corregir();
   }
-  pasos.push(corregir());
   return { tramos, inicio, pasos };
 }
-const azarDeHistorias = crearAzar(SEMILLA + 3);
 const historias = Array.from({ length: 5 * CASOS_POR_OPERACION }, (_, i) => ({
   ramal: `historia-${i + 1}`,
-  ...armarHistoria(azarDeHistorias),
+  ...armarHistoria(crearAzar(SEMILLA + 3 + i)),
 }));
 
 beforeAll(async () => {
@@ -576,7 +703,7 @@ describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA, LOS_DOS_EXTREMOS].map((o) =>
   "%s",
   (_nombre, operacion) => {
     it.each(casos.filter((c) => c.operacion === operacion).map((c) => [c.i, c] as const))(
-      "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: caso %i, correr y después hacerlo da lo mismo que al revés",
+      "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: caso %i, correr y después hacerlo da lo mismo que al revés, o se rechaza y dice cómo",
       async (i, { caso, hacer }) => {
         const contexto = JSON.stringify(caso);
         const [antes, despues] = [new Ramal(`correr-antes-${i}`, caso), new Ramal(`correr-al-final-${i}`, caso)];
@@ -589,6 +716,17 @@ describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA, LOS_DOS_EXTREMOS].map((o) =>
           }
         }
         await antes.correr();
+        const { impedida } = hacer;
+        if (impedida) {
+          const { capa, pedido, queda } = impedida;
+          await e.rechazarYSeguir(antes.id, capa, HOY, await pedido(antes));
+          for (const dia of DIAS) {
+            const km = (await e.dice(antes.id, capa, dia)).map(([a, b]) => [a, b]);
+            expect(km, `${dia} ${contexto}`).toEqual([antes.extremos({ ...queda(dia), alReves: false }, dia)]);
+          }
+          await e.sinNadaSuelto(antes.id);
+          return;
+        }
         await hacer(antes, 2 * i);
         await hacer(despues, 2 * i + 1);
         await despues.correr();
@@ -606,9 +744,11 @@ describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA, LOS_DOS_EXTREMOS].map((o) =>
   },
 );
 
+/** Si se rechazó cada corrección de las historias. */
+const correcciones: boolean[] = [];
 describe("un segmento con una historia cualquiera", () => {
   it.each(historias.map((h) => [h.ramal, h] as const))(
-    "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: %s, cada corrección llega a los días que terminaban en el mismo punto de la vía",
+    "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: %s, cada corrección llega a los días que terminaban en el mismo punto de la vía, o se rechaza y dice cómo",
     async (ramal, { tramos, inicio, pasos }) => {
       const r = new Ramal(ramal, { tramos, mudanzas: [], previo: null, capa: "velocidad" });
       const punto = ({ tramo, x }: Lugar): Punto => {
@@ -619,8 +759,13 @@ describe("un segmento con una historia cualquiera", () => {
       const corridas: string[] = [];
       await e.escribir(SEGMENTOS, e.alta(ramal, "velocidad", kmEl(inicio, DESDE) as [number, number]));
       let versiones = [inicio];
-      for (const [i, { paso, quedan }] of pasos.entries()) {
-        const contexto = `paso ${i + 1} de ${JSON.stringify({ tramos, inicio, pasos: pasos.slice(0, i + 1) })}`;
+      const hechos: Paso[] = [];
+      const historia = pasos();
+      for (let sigue = historia.next(); !sigue.done; sigue = historia.next(versiones)) {
+        const { paso, siSeGuarda, siSeRechaza } = sigue.value;
+        hechos.push(paso);
+        let quedan = siSeGuarda;
+        const contexto = `paso ${hechos.length} de ${JSON.stringify({ tramos, inicio, hechos })}`;
         if (paso.que === "correr") {
           const { tramo, km, dia } = paso.mudanza;
           const [desde, hasta] = tramos[tramo] as Extremos;
@@ -637,10 +782,20 @@ describe("un segmento con una historia cualquiera", () => {
           expect([s.kmDesde, s.kmHasta].sort(), contexto).toEqual([...eran].sort());
           const van = kmEl(paso.va, lee);
           const [kmDesde, kmHasta] = s.kmDesde === eran[0] ? van : [van[1], van[0]];
-          await e.escribir(CORRIGE, {
-            ...{ versionId: s.versionId, kmDesde, kmHasta, valor: { kmPorHora: paso.va.kmPorHora }, motivo, ...ACTO },
+          const pedido = {
+            ...{ kmDesde, kmHasta, motivo, ...ACTO },
             ...(paso.desde === null ? { caso: "mal-cargado" } : { caso: "cambio", vigenteDesde: paso.desde }),
-          });
+          };
+          const conValor = { versionId: s.versionId, ...pedido, valor: { kmPorHora: paso.va.kmPorHora } };
+          const seRechaza =
+            paso.seRechaza === "puede" ? (await e.responde(CORRIGE, conValor)) !== 201 : paso.seRechaza === "si";
+          if (seRechaza) {
+            // Los pasos que dice el 422 son de los km: la velocidad iría aparte.
+            quedan = siSeRechaza;
+            const { mensaje } = await e.rechazarYSeguir(ramal, "velocidad", paso.dia, pedido);
+            expect(mensaje, contexto).toContain("también le llegaría a otra versión");
+          } else if (paso.seRechaza === "no") await e.escribir(CORRIGE, conValor);
+          correcciones.push(seRechaza);
         }
         versiones = quedan;
         for (const dia of DIAS_DE_LA_HISTORIA) {
@@ -654,4 +809,12 @@ describe("un segmento con una historia cualquiera", () => {
       await e.sinNadaSuelto(ramal);
     },
   );
+});
+
+it("REQ-RED-008: entre los casos y entre las historias hay de los que se guardan y de los que se rechazan", () => {
+  const deDosVersiones = casos.filter((c) => [EXTREMO_QUE_CRUZABA, LOS_DOS_EXTREMOS].includes(c.operacion));
+  for (const impedidas of [deDosVersiones.map((c) => !!c.hacer.impedida), correcciones]) {
+    expect(impedidas.filter((x) => x).length).toBeGreaterThan(4);
+    expect(impedidas.filter((x) => !x).length).toBeGreaterThan(4);
+  }
 });

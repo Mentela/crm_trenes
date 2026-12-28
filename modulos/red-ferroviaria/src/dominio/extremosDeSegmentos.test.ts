@@ -52,35 +52,65 @@ const rechazo = (n: Numeraciones, versiones: VersionDeSegmento[], pedido: Km) =>
   throw new Error("Se guardó");
 };
 
+const LE_LLEGARIA = { estado: 422, message: expect.stringContaining("también le llegaría a otra versión") };
+type PedidoDeKm = { versionId: string; caso: "cambio" | "mal-cargado"; vigenteDesde?: string } & Partial<
+  Record<"kmDesde" | "kmHasta", number>
+>;
+/** Las versiones que quedan, para seguir corrigiendo: la que empieza cada día lleva ese día de identificador. */
+function seguir(n: Numeraciones, versiones: VersionDeSegmento[], pedido: PedidoDeKm, hoy: string = HOY) {
+  const donde = { capa: "velocidad", linea: "urquiza" } as const;
+  const plan = decidirCorreccionEnCadaNumeracion(n, versiones, pedido, donde, [], hoy);
+  const quedan = [...versiones.filter((v) => !plan.reemplazadas.includes(v.versionId)), ...plan.nuevas];
+  quedan.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
+  return quedan.map((v) => ({ ...v, versionId: v.vigenteDesde })) as VersionDeSegmento[];
+}
+/** Los km de cada día, de menor a mayor. */
+const kmDe = (versiones: readonly VersionDeSegmento[]) =>
+  Object.fromEntries(versiones.map((v) => [v.vigenteDesde, [v.kmDesde, v.kmHasta].sort((a, b) => a - b)]));
+
 describe("corregir los km de un segmento después de correr un tramo", () => {
   it("REQ-RED-009: un extremo es el mismo si es el mismo punto de la vía, aunque su número sea otro", () => {
     // El 20 de hoy es el km 10 de antes: ahí empezaba también la de enero.
     const versiones = versionesDe([ENERO, [10, 32]], [MARZO, [10, 20]]);
-    const { km, kmPorNumeracion } = corregir(CON_HUECO, versiones, [10, 18]);
-    expect(km).toEqual({ [ENERO]: [12, 32], [MARZO]: [12, 20], [MAYO]: [18, 10] });
-    expect(kmPorNumeracion).toEqual([
-      { campo: "kmHasta", anterior: 10, valor: 12, vigenteDesde: ENERO, vigenteHasta: MAYO },
-      { campo: "kmHasta", anterior: 20, valor: 18, vigenteDesde: MAYO, vigenteHasta: null },
-    ]);
+    const error = rechazo(CON_HUECO, versiones, [10, 18]);
+    expect(error).toMatchObject(LE_LLEGARIA);
+    expect(String(error)).toContain(`va como «cambio», desde el ${MARZO} y con los km de ese día: del 12 al 20`);
+    const cambio = { versionId: MARZO, caso: "cambio", vigenteDesde: MARZO, kmDesde: 12, kmHasta: 20 } as const;
+    expect(kmDe(seguir(CON_HUECO, versiones, cambio))).toEqual({
+      ...{ [ENERO]: [10, 32], [MARZO]: [12, 20], [MAYO]: [10, 18] },
+    });
   });
 
   it("REQ-RED-009: donde termina uno y empieza el otro no es el mismo extremo", () => {
     // En mayo, el [15, 20] de marzo pasó a ser el [15, 10].
-    const versiones = versionesDe([ENERO, [10, 15]], [MARZO, [15, 20]], [MAYO, [15, 10]]);
-    expect(corregir(CON_HUECO, versiones, [14, 10]).km).toEqual({
-      ...{ [ENERO]: [10, 15], [MARZO]: [16, 20], [MAYO]: [14, 10] },
+    const [enero, marzo, mayo] = versionesDe([ENERO, [10, 15]], [MARZO, [15, 20]], [MAYO, [15, 10]]) as [
+      ...[VersionDeSegmento, VersionDeSegmento, VersionDeSegmento],
+    ];
+    // Se cruzan en el km 15 y el tramo se invirtió: no se sabe para cuál es, y no se guarda en ninguna de antes.
+    expect(rechazo(CON_HUECO, [enero, marzo, mayo], [14, 10])).toMatchObject(LE_LLEGARIA);
+    const versiones = [enero, marzo, { ...mayo, mismaCarga: true }];
+    const error = rechazo(CON_HUECO, versiones, [14, 10]);
+    expect(error).toMatchObject(LE_LLEGARIA);
+    expect(String(error)).toContain(`va como «cambio», desde el ${MARZO} y con los km de ese día: del 16 al 20`);
+    const cambio = { versionId: MARZO, caso: "cambio", vigenteDesde: MARZO, kmDesde: 16, kmHasta: 20 } as const;
+    expect(kmDe(seguir(CON_HUECO, versiones, cambio))).toEqual({
+      ...{ [ENERO]: [10, 15], [MARZO]: [16, 20], [MAYO]: [10, 14] },
     });
   });
 
-  it("REQ-RED-010: a la de antes le saca la misma vía, para el lado que esté cargada", () => {
+  it("REQ-RED-010: a la de antes no le saca vía si se invirtió el tramo; si es la misma carga, le saca la misma, para el lado que esté cargada", () => {
     // Hoy del 12 al 20 en vez del 10 al 20: salen los km 18 a 20 de antes.
     const derecha = versionesDe([ENERO, [10, 20]], [MAYO, [20, 10]]);
-    expect(corregir(CON_HUECO, derecha, [20, 12]).km).toEqual({ [ENERO]: [10, 18], [MAYO]: [20, 12] });
+    expect(rechazo(CON_HUECO, derecha, [20, 12])).toMatchObject(LE_LLEGARIA);
+    const misma = (vs: VersionDeSegmento[]) => vs.map((v, i) => (i === 0 ? v : { ...v, mismaCarga: true }));
+    expect(corregir(CON_HUECO, misma(derecha), [20, 12]).km).toEqual({ [ENERO]: [10, 18], [MAYO]: [20, 12] });
     const alReves = versionesDe([ENERO, [20, 15]], [MAYO, [10, 20]]);
-    expect(corregir(CON_HUECO, alReves, [12, 20]).km).toEqual({ [ENERO]: [18, 15], [MAYO]: [12, 20] });
-    // Sale todo el segundo tramo: lo que queda termina en el primero, no en el hueco.
+    expect(rechazo(CON_HUECO, alReves, [12, 20])).toMatchObject(LE_LLEGARIA);
+    // Sale todo el segundo tramo: la de enero queda como estaba.
     const losDos = versionesDe([ENERO, [15, 32]], [MARZO, [10, 32]]);
-    expect(corregir(CON_HUECO, losDos, [10, 20]).km).toEqual({ [ENERO]: [15, 20], [MARZO]: [10, 20] });
+    expect(rechazo(CON_HUECO, losDos, [10, 20])).toMatchObject(LE_LLEGARIA);
+    const cambio = { versionId: MARZO, caso: "cambio", vigenteDesde: MARZO, kmDesde: 10, kmHasta: 20 } as const;
+    expect(kmDe(seguir(CON_HUECO, losDos, cambio))).toEqual({ [ENERO]: [15, 32], [MARZO]: [10, 20] });
   });
 
   it("REQ-RED-010: correrla entera a otros km no deja nada de donde estaba", () => {
@@ -107,11 +137,16 @@ describe("corregir los km de un segmento después de correr un tramo", () => {
     expect(plan).not.toHaveProperty("kmPorNumeracion");
   });
 
-  it("REQ-RED-010: con el tramo invertido, el extremo que era compartido se corrige también en las de antes", () => {
+  it("REQ-RED-010: con el tramo invertido, el extremo que era compartido no se corrige en las de antes: 422, y los pasos llegan", () => {
     const n = numeracionesDe([tramo("1", 0, 10, ENERO), tramo("2", 10, 20, ENERO, MAYO), tramo("2", 20, 10, MAYO)]);
     const versiones = versionesDe([ENERO, [10, 20]], [MARZO, [10, 15]], [MAYO, [20, 19]]);
     // Hoy la vía del 1 al 20 es la misma que antes, con el segundo tramo al revés: el 10 era el extremo de las tres.
-    expect(corregir(n, versiones, [20, 1]).km).toEqual({ [ENERO]: [1, 20], [MARZO]: [1, 15], [MAYO]: [1, 20] });
+    expect(rechazo(n, versiones, [20, 1])).toMatchObject(LE_LLEGARIA);
+    const dePaso = { versionId: MAYO, caso: "cambio", vigenteDesde: MAYO, kmDesde: 19.75, kmHasta: 19 } as const;
+    const quedan = seguir(n, versiones, dePaso);
+    expect(kmDe(seguir(n, quedan, { versionId: MAYO, caso: "mal-cargado", kmDesde: 20, kmHasta: 1 }))).toEqual({
+      ...{ [ENERO]: [10, 20], [MARZO]: [10, 15], [MAYO]: [1, 20] },
+    });
   });
 
   it("REQ-RED-010: lo que guardó una corrección se sigue leyendo en el mismo sentido si después se invierte un tramo", () => {
@@ -119,14 +154,8 @@ describe("corregir los km de un segmento después de correr un tramo", () => {
     const quietos = [tramo("1", 0, 10, ENERO), tramo("2", 10, 20, ENERO, SETIEMBRE), tramo("2", 50, 40, SETIEMBRE)];
     const unaVez = numeracionesDe([...quietos, tramo("3", 30, 40, ENERO)]);
     const [cargada] = versionesDe([JULIO, [30, 40]]) as [VersionDeSegmento];
-    const donde = { capa: "velocidad", linea: "urquiza" } as const;
-    const pedir = (n: Numeraciones, vs: readonly VersionDeSegmento[], versionId: string, km: object) => {
-      const pedido = { versionId, caso: "mal-cargado", ...km } as const;
-      const plan = decidirCorreccionEnCadaNumeracion(n, vs, pedido, donde, [], "2026-10-01");
-      const quedan = [...vs.filter((v) => !plan.reemplazadas.includes(v.versionId)), ...plan.nuevas];
-      quedan.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
-      return quedan.map((v, i) => ({ ...v, versionId: `${v.vigenteDesde}/${i}` })) as VersionDeSegmento[];
-    };
+    const pedir = (n: Numeraciones, vs: VersionDeSegmento[], versionId: string, km: object) =>
+      seguir(n, vs, { versionId, caso: "mal-cargado", ...km }, "2026-10-01");
     const extendidas = pedir(unaVez, [cargada], cargada.versionId, { kmDesde: 30, kmHasta: 49 });
     expect(extendidas.map((v) => [v.vigenteDesde, v.kmDesde, v.kmHasta])).toEqual([
       [JULIO, 11, 40],
@@ -134,7 +163,10 @@ describe("corregir los km de un segmento después de correr un tramo", () => {
     ]);
     // Se invierte en el lugar: a los km del segmento, que lo cubre entero, no les pasa nada.
     const dosVeces = numeracionesDe([...quietos, tramo("3", 30, 40, ENERO, SETIEMBRE), tramo("3", 40, 30, SETIEMBRE)]);
-    const quedan = pedir(dosVeces, extendidas, extendidas[0]?.versionId as string, { kmHasta: 20 });
+    // Cargadas aparte, serían dos versiones.
+    expect(() => pedir(dosVeces, extendidas, JULIO, { kmHasta: 20 })).toThrow("también le llegaría a otra versión");
+    const deUnaCarga = extendidas.map((v, i) => ({ ...v, mismaCarga: i > 0 }));
+    const quedan = pedir(dosVeces, deUnaCarga, JULIO, { kmHasta: 20 });
     // Queda la vía del 11 al 20 de antes, que ahora va del 49 al 40.
     expect(quedan.map((v) => [v.vigenteDesde, Math.min(v.kmDesde, v.kmHasta), Math.max(v.kmDesde, v.kmHasta)])).toEqual(
       [
@@ -142,6 +174,17 @@ describe("corregir los km de un segmento después de correr un tramo", () => {
         [SETIEMBRE, 40, 49],
       ],
     );
+  });
+
+  it("REQ-RED-009 y REQ-RED-033: con versiones cruzadas en un tramo invertido no se guarda una corrección que cambie a las dos", () => {
+    const [FEBRERO, JUNIO] = ["2026-02-01", "2026-06-01"];
+    const n = numeracionesDe([
+      tramo("1", 11, 3, ENERO, FEBRERO),
+      tramo("1", 3, 11, FEBRERO),
+      tramo("2", 11, 18, ENERO),
+    ]);
+    const versiones = versionesDe([ENERO, [16, 18]], [FEBRERO, [3, 11]], [JUNIO, [3, 16]]);
+    expect(rechazo(n, versiones, [3, 5])).toMatchObject({ estado: 422 });
   });
 
   it("REQ-RED-008: si una versión de antes no se puede leer en ninguna numeración, 422, y el «cambio» que indica se admite", () => {
@@ -153,11 +196,15 @@ describe("corregir los km de un segmento después de correr un tramo", () => {
       tramo("2", 25, 15, MARZO, MAYO),
       tramo("2", 40, 50, MAYO),
     ]);
-    const versiones = versionesDe([ENERO, [12, 16]], [FEBRERO, [23, 19]], [MARZO, [23, 19]], [MAYO, [42, 46]]);
+    const dias = versionesDe([ENERO, [12, 16]], [FEBRERO, [23, 19]], [MARZO, [23, 19]], [MAYO, [42, 46]]);
+    // La de mayo es la de marzo, que se corrió.
+    const versiones = dias.map((v) => (v.vigenteDesde === MAYO ? { ...v, mismaCarga: true } : v));
     expect(rechazo(n, versiones, [42, 45])).toMatchObject({
       estado: 422,
       message: expect.stringMatching(
-        new RegExp(`en ninguna numeración.*va como «cambio», desde el ${MARZO} y con los km de ese día: del 23 al 20`),
+        new RegExp(
+          `también le llegaría a otra versión.*va como «cambio», desde el ${MARZO} y con los km de ese día: del 23 al 20`,
+        ),
       ),
     });
     const plan = decidirCorreccionEnCadaNumeracion(
