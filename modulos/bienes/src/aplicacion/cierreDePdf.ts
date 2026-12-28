@@ -554,29 +554,38 @@ const porElPdf = (intencionId: string, salteados: readonly { id: string; hallazg
   salteados.map(({ id, hallazgo }): ControlSalteadoDeUnaFoto => ({ fotoId: intencionId, controlId: id, hallazgo }));
 
 /**
- * Registra cada asentado que se perdió, para que alguien lo investigue: no cambia su estado. Una vez por PDF y hallazgo, y
- * en orden de id, así dos pedidos a la vez no se traban. Lo que se audita y se publica es de la empresa del asentado: no
- * nombra el pedido ni el PDF por los que se supo, que pueden ser de otra (contrato 7.2.10.2).
+ * Registra cada asentado que se perdió, para que alguien lo investigue: no cambia su estado. Una vez por PDF y hallazgo.
+ * Primero se insertan todos, en orden de id, y recién después se audita y se publica: auditar toma la cabeza de la
+ * auditoría hasta el fin de la transacción, y con un insert después dos pedidos a la vez se traban entre sí.
+ *
+ * Lo que se audita y se publica es de la empresa del asentado: no nombra el pedido ni el PDF por los que se supo, que
+ * pueden ser de otra (contrato 7.2.10.2).
  */
 async function registrarLosPerdidos(trx: Trx, actor: string, ahora: Date, salteados: readonly ControlSalteado[]) {
+  if (salteados.length === 0) return;
+  const perdidos: { pdf: Intencion; visto: Pick<ControlSalteado, "hallazgo" | "clave" | "version"> }[] = [];
   for (const { id, fotos: _pedidas, ...visto } of salteados.toSorted((a, b) => (a.id < b.id ? -1 : 1))) {
     const pdf = await intencionPorId(trx, id);
     if (!pdf) throw noEncontrado(TIPO_DEL_PDF, id);
-    const { hallazgo } = visto;
-    const nuevo = await trx
-      .insertInto("bienes.pdfs_asentados_perdidos")
-      .values({
-        intencion_id: id,
+    perdidos.push({ pdf, visto });
+  }
+  const nuevos = await trx
+    .insertInto("bienes.pdfs_asentados_perdidos")
+    .values(
+      perdidos.map(({ pdf, visto }) => ({
+        intencion_id: pdf.id,
         empresa_id: pdf.empresaId,
-        hallazgo,
+        hallazgo: visto.hallazgo,
         registrada_por: actor,
         registrada_en: ahora,
-      })
-      .onConflict((oc) => oc.columns(["intencion_id", "hallazgo"]).doNothing())
-      .returning("intencion_id")
-      .executeTakeFirst();
-    if (!nuevo) continue;
-    const { inventarioId, tipo, documentoId, empresaId, linea, huella } = pdf;
+      })),
+    )
+    .onConflict((oc) => oc.columns(["intencion_id", "hallazgo"]).doNothing())
+    .returning("intencion_id")
+    .execute();
+  const registrados = new Set(nuevos.map((n) => n.intencion_id));
+  for (const { pdf, visto } of perdidos.filter((p) => registrados.has(p.pdf.id))) {
+    const { id, inventarioId, tipo, documentoId, empresaId, linea, huella } = pdf;
     await auditar<TablasDeBienes>(trx, {
       actor,
       accion: ACCIONES_DEL_CIERRE_DE_PDF.registrarPerdido,
@@ -592,7 +601,7 @@ async function registrarLosPerdidos(trx: Trx, actor: string, ahora: Date, saltea
         documentoId,
         empresaId,
         linea,
-        hallazgo,
+        hallazgo: visto.hallazgo,
         en: instante(ahora),
       } satisfies DatosPdfAsentadoPerdido,
     });

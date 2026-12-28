@@ -44,6 +44,8 @@ type Lugar = { usuario?: Usuario; linea?: Linea };
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 let entorno: Entorno;
 let subida: Modo = "real";
+/** Lo que la app dejó en el log de error. */
+let logDeError: Record<string, unknown>[];
 /** Reemplaza `consultar` del almacén de la API mientras no es nulo. */
 let consultar: AlmacenS3["consultar"] | null = null;
 /** El almacén que usa la API: el real o, con la configuración equivocada, el de otro bucket. */
@@ -59,6 +61,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   subida = "real";
+  logDeError = [];
   consultar = null;
   inventarios = new Map();
   conActa = new Set();
@@ -77,7 +80,10 @@ beforeEach(async () => {
       return guardado;
     },
   };
-  entorno = await prepararEntorno("2027-03-12T12:00:00-03:00", { almacen: deLaApi });
+  entorno = await prepararEntorno("2027-03-12T12:00:00-03:00", {
+    almacen: deLaApi,
+    logger: { level: "error", stream: { write: (linea: string) => void logDeError.push(JSON.parse(linea)) } },
+  });
 });
 afterEach(async () => {
   await entorno?.cerrar();
@@ -203,6 +209,16 @@ async function conElControlPerdido({ modo = "caida", delControl = {} }: { modo?:
   await perder(control);
   esperar();
   return { anterior, control, pendiente, posterior, ultimo };
+}
+
+/** Una pendiente anterior al acta asentada, que se perdió: no hay ninguno sano antes, y después está el último. */
+async function sinNingunoSanoAntes(modo: Modo) {
+  const pendiente = await cargar(modo, "acta cortada");
+  const acta = await cargar("real", "acta");
+  await cargar("real", "último");
+  await perder(acta);
+  esperar();
+  return { acta, pendiente };
 }
 
 type Pedido = {
@@ -534,6 +550,27 @@ describe("un PDF que está en el almacén pero no se puede asentar, con su contr
     expect(await estados(pendiente, control)).toEqual(["huella-distinta", "asentada"]);
   });
 
+  it("REQ-BIE-006: con otro contenido en su clave y ninguno sano antes no se cierra: lo que hay no prueba que el almacén sea el suyo", async () => {
+    const { pendiente } = await sinNingunoSanoAntes("caida");
+    await escribirDirecto(elReal().directo, pendiente.clave, contenidoDe("otra cosa"), { tipo: "application/pdf" });
+    falla(await pedirCierre(pendiente), 503, "almacen-sin-comprobar");
+    await nadaCambio(pendiente);
+  });
+
+  it("REQ-BIE-006: tapado por una marca de borrado, con el contenido registrado y ninguno sano antes, sale igual", async () => {
+    const { acta, pendiente } = await sinNingunoSanoAntes("cortada");
+    await perder(pendiente);
+    const creado = await pedido(pendiente);
+    expect(creado).toMatchObject({
+      hallazgo: "marca-de-borrado",
+      quedaria: "borrada-con-retencion",
+      encontrado: { huella: pendiente.huella },
+      controlesSalteados: [{ intencionId: acta.id }],
+    });
+    falla(await confirmar(creado.id), 200);
+    expect(await estados(pendiente, acta)).toEqual(["borrada-con-retencion", "asentada"]);
+  });
+
   it("REQ-BIE-006: tapado por una marca de borrado queda borrada-con-retencion, con la versión retenida en el pedido", async () => {
     const { pendiente } = await conElControlPerdido({ modo: "cortada" });
     const antes = await elReal().almacen.consultar(pendiente.clave);
@@ -610,7 +647,7 @@ describe("con el almacén equivocado no se cierra nada (T1-534)", () => {
     await nadaCambio(primera);
   });
 
-  it(`REQ-BIE-006: con más de ${MAXIMO_DE_CONTROLES_SALTEADOS} asentados seguidos perdidos no se cierra nada: es otro almacén`, async () => {
+  it(`REQ-BIE-006: con más de ${MAXIMO_DE_CONTROLES_SALTEADOS} asentados seguidos perdidos de un lado no se cierra nada: es otro almacén`, async () => {
     await cargar("real", "sano");
     const perdidosSeguidos: Pdf[] = [];
     for (let n = 0; n <= MAXIMO_DE_CONTROLES_SALTEADOS; n++)
@@ -623,6 +660,17 @@ describe("con el almacén equivocado no se cierra nada (T1-534)", () => {
     falla(await pedirCierre(pendiente), 503, "almacen-sin-comprobar");
     falla(await pedirCierre(huerfano), 503, "almacen-sin-comprobar");
     await nadaCambio(pendiente, huerfano);
+  });
+
+  it(`REQ-BIE-006: con ${MAXIMO_DE_CONTROLES_SALTEADOS} perdidos de un lado, justo el tope, y ninguno sano de ese lado, el huérfano se cierra`, async () => {
+    const perdidosSeguidos: Pdf[] = [];
+    for (let n = 0; n < MAXIMO_DE_CONTROLES_SALTEADOS; n++) perdidosSeguidos.push(await cargar("real", `perdido ${n}`));
+    const huerfano = await cargar("cortada", "huérfano");
+    await cargar("real", "último");
+    for (const pdf of perdidosSeguidos) await perder(pdf);
+    esperar();
+    const { controlesSalteados } = await pedido(huerfano);
+    expect(controlesSalteados.map((c) => c.intencionId)).toEqual(perdidosSeguidos.map((p) => p.id));
   });
 
   it("REQ-BIE-006: si el almacén no responde por el PDF, 503 sin decir más y sin escribir nada", async () => {
@@ -692,6 +740,104 @@ describe("lo que confirma la segunda persona es lo que dice el pedido (T1-534)",
     await poner("otra más larga 5678");
     falla(await confirmar(id), 409, "pdf-con-otro-hallazgo");
     expect(await estados(pendiente)).toEqual(["pendiente"]);
+  });
+
+  it("REQ-BIE-006: huérfano al pedir y tapado por una marca de borrado al confirmar: es la misma versión, pero otro hallazgo, y no se cierra", async () => {
+    const { pendiente } = await conElControlPerdido({ modo: "cortada" });
+    const { id, hallazgo } = await pedido(pendiente);
+    expect(hallazgo).toBe("sin-fila-que-lo-nombre");
+    const antes = await auditoria();
+    await perder(pendiente);
+    falla(await confirmar(id), 409, "pdf-con-otro-hallazgo");
+    expect(await estados(pendiente)).toEqual(["pendiente"]);
+    expect(await leer(`${CIERRES}/${id}`)).toMatchObject({ estado: "abierto" });
+    expect(await auditoria()).toEqual(antes);
+  });
+
+  it("REQ-BIE-006: si otra operación lo deja fallido mientras se mira el almacén, 409 y no se audita un segundo cierre", async () => {
+    const { pendiente } = await conElControlPerdido();
+    const { id } = await pedido(pendiente);
+    const antes = [await auditoria(), await eventos()];
+    // Entre que se comprobó que sigue pendiente y la transacción que lo cierra: queda igual que como lo dejaría el pedido.
+    consultar = async (clave) => {
+      if (clave === pendiente.clave) {
+        await entorno.base.pool.query(
+          "update bienes.intenciones_de_pdf_del_acta set estado = 'fallida' where id = $1 and estado = 'pendiente'",
+          [pendiente.id],
+        );
+      }
+      return elReal().almacen.consultar(clave);
+    };
+    falla(await confirmar(id), 409, "pdf-no-pendiente");
+    expect(await estados(pendiente)).toEqual(["fallida"]);
+    expect(await leer(`${CIERRES}/${id}`)).toMatchObject({ estado: "abierto" });
+    expect([await auditoria(), await eventos()]).toEqual(antes);
+  });
+
+  it("REQ-BIE-006: al confirmar uno tapado por una marca de borrado se alerta la posible manipulación del almacén, una vez", async () => {
+    const { pendiente } = await conElControlPerdido({ modo: "cortada" });
+    await perder(pendiente);
+    const { id, encontrado } = await pedido(pendiente);
+    const alertas = () => logDeError.filter((l) => String(l.msg).includes("posible manipulación del almacén"));
+    expect(alertas()).toEqual([]);
+    falla(await confirmar(id), 200);
+    expect(alertas()).toMatchObject([
+      { intencionId: pendiente.id, clave: pendiente.clave, versionRetenida: encontrado?.version },
+    ]);
+  });
+
+  it("REQ-BIE-006: dos pedidos a la vez con un asentado perdido en común salen los dos, y cada perdido se registra una vez", async () => {
+    await cargar("real", "sano");
+    // Los perdidos se registran en orden de id: el que comparten los dos pedidos tiene que ir después del otro.
+    let [soloDeUno, comun] = [await cargar("real", "control 0"), await cargar("real", "control 1")];
+    for (let n = 2; comun.id < soloDeUno.id; n++) [soloDeUno, comun] = [comun, await cargar("real", `control ${n}`)];
+    const deUno = await cargar("caida", "de uno");
+    const delOtro = await cargar("caida", "del otro");
+    await cargar("real", "último");
+    esperar();
+    // El cruce: el colega registra el común y no sigue hasta que el concesionario, que ya registró el suyo, llega al común.
+    const { pool } = entorno.base;
+    await pool.query(`
+      create schema cruce;
+      create sequence cruce.el_colega_registro;
+      create sequence cruce.el_concesionario_llego;
+      create function cruce.avisar() returns trigger language plpgsql security definer as $$
+      begin
+        perform nextval('cruce.el_concesionario_llego');
+        return new;
+      end $$;
+      create function cruce.esperar() returns trigger language plpgsql security definer as $$
+      begin
+        perform nextval('cruce.el_colega_registro');
+        for i in 1..2000 loop
+          if (select is_called from cruce.el_concesionario_llego) then return null; end if;
+          perform pg_sleep(0.01);
+        end loop;
+        raise exception 'El otro pedido no llegó';
+      end $$;
+      create trigger cruce_avisar before insert on bienes.pdfs_asentados_perdidos for each row
+        when (new.registrada_por = 'usuario:u-concesionario' and new.intencion_id = '${comun.id}')
+        execute function cruce.avisar();
+      create trigger cruce_esperar after insert on bienes.pdfs_asentados_perdidos for each row
+        when (new.registrada_por = 'usuario:u-colega') execute function cruce.esperar()`);
+    await perder(comun);
+    const delColega = pedirCierre(delOtro, USUARIOS.colega);
+    await expect
+      .poll(async () => (await pool.query("select is_called from cruce.el_colega_registro")).rows, { timeout: 15_000 })
+      .toEqual([{ is_called: true }]);
+    await perder(soloDeUno);
+    const respuestas = await Promise.all([pedirCierre(deUno), delColega]);
+    expect(respuestas.map((r) => r.statusCode)).toEqual([201, 201]);
+    expect(respuestas.map((r) => r.json<Pedido>().controlesSalteados.map((c) => c.intencionId))).toEqual([
+      [soloDeUno.id, comun.id],
+      [comun.id],
+    ]);
+    const registrados = (await auditoria()).filter((r) => r.accion === "registrar-pdf-asentado-perdido");
+    expect(registrados.map((r) => [r.actor, r.despues.intencionId])).toEqual([
+      ["usuario:u-colega", comun.id],
+      ["usuario:u-concesionario", soloDeUno.id],
+    ]);
+    expect((await eventos()).filter((e) => e.tipo === "bienes.pdf-asentado-perdido")).toHaveLength(2);
   });
 
   it("REQ-BIE-006: dos confirmaciones a la vez cierran una sola, y la otra recibe 409", async () => {

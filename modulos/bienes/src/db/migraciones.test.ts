@@ -788,9 +788,11 @@ describe("inventario inicial y reclamos de la AC (T1-77)", () => {
     await expect(base.pool.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
       code: "42501",
     });
-    // Con `cascade`: desde T1-534 otras tablas la referencian, y sin él Postgres lo rechaza antes que el trigger.
+    // Con `cascade`: desde T1-534 otras tablas la referencian, y sin él Postgres lo rechaza antes que el trigger. El
+    // mensaje, porque el 42501 solo también lo daría el trigger de una de esas tablas.
     await expect(base.pool.query("truncate bienes.intenciones_de_pdf_del_acta cascade")).rejects.toMatchObject({
       code: "42501",
+      message: expect.stringContaining("bienes.intenciones_de_pdf_del_acta no admite TRUNCATE"),
     });
     await expect(base.poolApp.query("delete from bienes.intenciones_de_pdf_del_acta")).rejects.toMatchObject({
       code: "42501",
@@ -1264,7 +1266,11 @@ describe("el cierre manual de los PDF del acta (T1-534)", () => {
       for (const pool of [base.pool, base.poolApp]) {
         await expect(pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
       }
-      await expect(base.pool.query(`truncate ${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+      // El mensaje, porque con `cascade` el 42501 solo también lo daría el trigger de una tabla que la referencia.
+      await expect(base.pool.query(`truncate ${tabla} cascade`)).rejects.toMatchObject({
+        code: "42501",
+        message: expect.stringContaining(`${tabla} no admite TRUNCATE`),
+      });
     }
   });
 });

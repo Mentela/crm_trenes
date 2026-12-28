@@ -535,7 +535,8 @@ export async function comprobarParaElCierre(
         salteados.set(guardada.id, salteado);
       }
       if (!sana) {
-        // Con más perdidas seguidas que el tope, lo que falla es el almacén: tampoco alcanza con haberla encontrado.
+        // Con más perdidas seguidas que el tope de este lado (se cuenta cada lado por separado), lo que falla es el
+        // almacén: tampoco alcanza con haberla encontrado.
         if (encontradas.has(fotoId) && delLado.length <= MAXIMO_DE_CONTROLES_SALTEADOS) continue;
         const objeto = { [textos.campo]: fotoId, lado, salteadas: [...salteados.keys()] };
         alLogDeError(log, objeto, textos.cierre.faltaUnLado);
