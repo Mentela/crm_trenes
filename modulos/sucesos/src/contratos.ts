@@ -450,7 +450,7 @@ export type DatosDifusionValidada = Recurso & {
   validadaEn: string;
 };
 
-/** `sucesos.hecho-relevante-descartado`: se descartó con fundamento (el fundamento va solo a la auditoría). */
+/** `sucesos.hecho-relevante-descartado`: se descartó con fundamento (sin el fundamento, que puede nombrar a una persona). */
 export type DatosHechoRelevanteDescartado = Recurso & {
   descartadoEn: string;
   motivos: string[];

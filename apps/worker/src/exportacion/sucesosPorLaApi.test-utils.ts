@@ -62,7 +62,7 @@ export type TextosDeSucesos = {
   personal: string[];
   /** Quien hizo un reclamo de la comunidad en ambiente y su contacto: los del alta, que se editaron, y los que quedaron. */
   reclamo: { anteriores: string[]; vigentes: string[] };
-  /** El fundamento del descarte de un hecho relevante, el único que la auditoría lleva (REQ-SUC-006). */
+  /** El fundamento del descarte de un hecho relevante: la auditoría lo referencia, sin copiarlo (REQ-SUC-006, T1-532). */
   fundamentoDelDescarte: string;
 };
 

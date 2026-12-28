@@ -9,7 +9,7 @@
 // autoridad y el motivo de un acceso. Los escribe `aplicacion/textosDeLaAuditoria.ts`, que es lo que usa cada caso de uso.
 //
 // Los documentos del expediente no pasan por acá: `documentoAuditado` lleva solo ids y claves. El fundamento del descarte
-// del hecho relevante sigue en la auditoría porque REQ-SUC-006 lo pide así.
+// del hecho relevante, tampoco: `auditarDescarte` lo guarda en `textos_de_la_auditoria` y audita su id (REQ-SUC-006, T1-532).
 import { MARCA_DE_RESERVADO, partesDelCampo, transformarEnRuta } from "./exportacion.ts";
 
 /**

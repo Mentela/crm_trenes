@@ -19,7 +19,8 @@
 //     ambiente (los nombres, los contactos y la huella de lo enviado a la AC, solo en los registros de antes de T1-498;
 //     después llevan un id y un compromiso con sal), otros nombres que ninguna migración marcó, y el documento de quien firma un acta
 //     como representante (bienes, hasta T1-499, y la red, hasta T1-500; algunos salen también en `outbox.datos`), los
-//     fundamentos y motivos escritos a mano de acceso, tráfico y exportación (T1-502 a T1-504), el fundamento del descarte de un hecho relevante (REQ-SUC-006), quién validó, anuló, registró o emitió un
+//     fundamentos y motivos escritos a mano de acceso, tráfico y exportación (T1-502 a T1-504), el fundamento del descarte de un hecho relevante (REQ-SUC-006;
+//     solo en los descartes de antes de T1-532: después lleva un id y un compromiso con sal), quién validó, anuló, registró o emitió un
 //     envío a la CNRT (es el `actor`), y la huella de los datos del parte diario y del estado de situación, que no llevan
 //     textos escritos a mano, y de cada archivo de las exportaciones de sucesos hechas sin los reservados. De las hechas
 //     con ellos y de los datos del registro semestral lleva un compromiso con sal; la sal y las huellas están en

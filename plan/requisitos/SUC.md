@@ -54,7 +54,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Fuente: Contrato 24.3.1 y 4.1.1 inc. 20
 - Obligación: Informar al Concedente y a la CNRT dentro de las 24 h de conocido todo hecho que pueda afectar significativamente la continuidad del servicio, la seguridad operacional, el cumplimiento del contrato o la conservación de los bienes
 - Plazo y multa: 24 h desde el conocimiento; 100 UP por día de demora y 1.000 UP por día si la información no se presenta (anexo IV 5.5). El reloj arranca solo cuando el suceso tiene un motivo (víctimas fatales, heridos, accidente grave, interrupción de la vía principal, incendio o derrame, incidente grave) y corre hasta que alguien lo descarta con fundamento («Interpretación: validar con el asesor»)
-- Criterio de aceptación: Un suceso con alguno de esos motivos abre el reloj de 24 h desde la hora de conocimiento; descartarlo exige un fundamento que queda en la auditoría; el reloj se cumple cuando la comunicación al Concedente y a la CNRT sale con hora y constancia (huella del texto enviado)
+- Criterio de aceptación: Un suceso con alguno de esos motivos abre el reloj de 24 h desde la hora de conocimiento; descartarlo exige un fundamento que queda guardado sin poder cambiarse, y la auditoría lo referencia; el reloj se cumple cuando la comunicación al Concedente y a la CNRT sale con hora y constancia (huella del texto enviado)
 - Etapa: 1
 - Estado: hecho
 

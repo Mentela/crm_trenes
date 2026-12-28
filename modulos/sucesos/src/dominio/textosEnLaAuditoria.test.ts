@@ -23,11 +23,11 @@ const DONDE: Record<string, Record<string, [RegistroAuditado, string] | string>>
   },
   sucesos: {
     otros_datos: ["suceso", "otrosDatos"],
-    descarte_de_hecho_relevante: "REQ-SUC-006 pide que el fundamento del descarte quede en la auditoría",
+    descarte_de_hecho_relevante: "`auditarDescarte` lleva el id de la fila (REQ-SUC-006, T1-532)",
     "magnitud.detalle": ["suceso", "magnitud.detalle"],
     "no_aplica[].fundamento": ["suceso", "noAplica[].fundamento"],
   },
-  relojes_del_suceso: { fundamento_del_descarte: "Es el mismo fundamento del descarte (REQ-SUC-006)" },
+  relojes_del_suceso: { fundamento_del_descarte: "Es el mismo fundamento del descarte (T1-532)" },
   danos_de_terceros: { descripcion: ["dano", "descripcion"] },
   bienes_afectados_del_dano: { descripcion: ["bienAfectado", "descripcion"] },
   medidas_del_suceso: {

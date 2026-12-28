@@ -393,7 +393,7 @@ describe("hecho relevante", () => {
     expect(sinReloj.map((r: { clave: string }) => r.clave)).not.toContain("hecho_relevante");
   });
 
-  it("REQ-SUC-006: descartarlo exige fundamento, que queda en la auditoría; el reloj deja de correr y la derivación lo quita", async () => {
+  it("REQ-SUC-006: descartarlo exige fundamento, que queda guardado y la auditoría referencia; el reloj deja de correr y la derivación lo quita", async () => {
     const usuario = concesionarioDe("emp-hr-desc");
     const { id, version } = await suceso(usuario);
     const url = `/sucesos/${id}/hecho-relevante/descarte`;
@@ -423,7 +423,11 @@ describe("hecho relevante", () => {
     const { rows } = await sql<{ accion: string; despues: { fundamento: string } }>`
       select accion, despues from auditoria.registro where recurso = ${`sucesos.suceso/${id}`}
         and accion = 'descartar-hecho-relevante'`.execute(entorno.db);
-    expect(rows).toEqual([{ accion: "descartar-hecho-relevante", despues: expect.objectContaining({ fundamento }) }]);
+    expect(rows).toEqual([
+      { accion: "descartar-hecho-relevante", despues: expect.objectContaining({ fundamento: "[reservado]" }) },
+    ]);
+    expect(await entorno.textosGuardados(rows[0]?.despues)).toEqual({ fundamento });
+    expect(JSON.stringify(rows)).not.toContain("tercero con lesión");
     const [evento] = await entorno.eventos("sucesos.hecho-relevante-descartado", "sucesoId", id);
     expect(evento).toMatchObject({ sucesoId: id, descartadoEn: iso(HOY), motivos: ["Personas heridas"] });
     expect(JSON.stringify(evento)).not.toContain("tercero con lesión");

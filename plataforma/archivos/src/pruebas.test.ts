@@ -30,8 +30,11 @@ const PUERTO_OCUPADO =
   "docker: Error response from daemon: failed to set up container networking: driver failed programming external " +
   "connectivity on endpoint x: failed to bind host port 127.0.0.1:32831/tcp: address already in use";
 
-/** Un `docker` que falla los primeros `fallos` `run` con `mensaje` y después llama al de verdad; `corridas` los cuenta. */
-async function dockerQueFalla(fallos: number, mensaje: string) {
+/**
+ * Un `docker` que falla los primeros `fallos` `run` con `mensaje` y después llama al de verdad, o falla con
+ * `mensajeSiguiente` si se lo pasa; `corridas` los cuenta.
+ */
+async function dockerQueFalla(fallos: number, mensaje: string, mensajeSiguiente?: string) {
   const carpeta = await mkdtemp(path.join(tmpdir(), "crm-docker-"));
   const [cuenta, docker] = [path.join(carpeta, "corridas"), path.join(carpeta, "docker")];
   await writeFile(cuenta, "");
@@ -41,6 +44,7 @@ async function dockerQueFalla(fallos: number, mensaje: string) {
 if [ "$1" = run ]; then
   echo >> "${cuenta}"
   if [ "$(wc -l < "${cuenta}")" -le ${fallos} ]; then echo "${mensaje}" >&2; exit 125; fi
+  ${mensajeSiguiente === undefined ? "" : `echo "${mensajeSiguiente}" >&2; exit 125`}
 fi
 exec docker "$@"
 `,
@@ -50,6 +54,17 @@ exec docker "$@"
     docker,
     corridas: async () => (await readFile(cuenta, "utf8")).length,
     borrar: () => rm(carpeta, { recursive: true }),
+  };
+}
+
+/** Una espera que no tarda: anota cuánto le pidieron. */
+function esperaAnotada() {
+  const esperas: number[] = [];
+  return {
+    esperas,
+    esperar: async (ms: number) => {
+      esperas.push(ms);
+    },
   };
 }
 
@@ -148,7 +163,7 @@ describe("S3 de prueba", () => {
   it("si el puerto sigue ocupado cinco veces, falla con el error de Docker", async () => {
     const falso = await dockerQueFalla(99, PUERTO_OCUPADO);
     try {
-      const error = await errorDe(levantarS3DePrueba({ entorno: {}, docker: falso.docker }));
+      const error = await errorDe(levantarS3DePrueba({ entorno: {}, docker: falso.docker, esperar: async () => {} }));
 
       expect(error.message).toContain("address already in use");
       expect(await falso.corridas()).toBe(5);
@@ -164,6 +179,38 @@ describe("S3 de prueba", () => {
 
       expect(error.message).toContain("no space left on device");
       expect(await falso.corridas()).toBe(1);
+    } finally {
+      await falso.borrar();
+    }
+  });
+
+  it("con el puerto ocupado espera el doble cada vez antes de probar otro, y no espera después del último intento", async () => {
+    const falso = await dockerQueFalla(99, PUERTO_OCUPADO);
+    const { esperas, esperar } = esperaAnotada();
+    try {
+      const error = await errorDe(levantarS3DePrueba({ entorno: {}, docker: falso.docker, esperar }));
+
+      expect(error.message).toContain("address already in use");
+      expect(await falso.corridas()).toBe(5);
+      expect(esperas).toEqual([500, 1_000, 2_000, 4_000]);
+    } finally {
+      await falso.borrar();
+    }
+  });
+
+  it("si después de un puerto ocupado aparece otro error de Docker, falla con ese error sin esperar ni reintentar más", async () => {
+    const falso = await dockerQueFalla(
+      1,
+      PUERTO_OCUPADO,
+      "docker: Error response from daemon: no space left on device",
+    );
+    const { esperas, esperar } = esperaAnotada();
+    try {
+      const error = await errorDe(levantarS3DePrueba({ entorno: {}, docker: falso.docker, esperar }));
+
+      expect(error.message).toContain("no space left on device");
+      expect(await falso.corridas()).toBe(2);
+      expect(esperas).toEqual([500]);
     } finally {
       await falso.borrar();
     }

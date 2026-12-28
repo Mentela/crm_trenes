@@ -131,7 +131,11 @@ const auditoriaDe = async (recurso: string, accion: string) =>
   ).rows;
 
 type Archivo = { archivo: string; contenido: string; codificacion: "utf8" | "base64" };
-type Exportacion = { textosLibres?: "completos" | "reservados"; archivos: Archivo[] };
+type Exportacion = {
+  textosLibres?: "completos" | "reservados";
+  manifiesto: { excluidos: { columnas: string[] } };
+  archivos: Archivo[];
+};
 
 const filas = (exportacion: Exportacion, tabla: string): Record<string, unknown>[] => {
   const archivo = exportacion.archivos.find((a) => a.archivo === `${tabla}.json`);
@@ -240,7 +244,9 @@ describe("exportación general: textos libres y huellas reservados (Ley 25.326)"
     }
     const sucesos = filas(sinRol, "sucesos");
     expect(sucesos.find((s) => s.id === completo.id)?.otros_datos).toBe(RESERVADO);
-    expect(sucesos.map((s) => s.descarte_de_hecho_relevante)).toContain(RESERVADO);
+    // La migración 0037 marca la columna `reservado` (T1-532): no sale, ni como «[reservado]».
+    for (const s of sucesos) expect(s).not.toHaveProperty("descarte_de_hecho_relevante");
+    expect(sinRol.manifiesto.excluidos.columnas).toContain("sucesos.descarte_de_hecho_relevante");
     expect(filas(sinRol, "danos_de_terceros").map((d) => d.descripcion)).toEqual([RESERVADO]);
     expect(filas(sinRol, "bienes_afectados_del_dano").map((b) => b.descripcion)).toEqual([RESERVADO]);
     const comunicaciones = filas(sinRol, "comunicaciones_del_suceso");
@@ -273,7 +279,10 @@ describe("exportación general: textos libres y huellas reservados (Ley 25.326)"
     ]);
     const sucesos = filas(exportacion, "sucesos");
     expect(sucesos.find((s) => s.id === completo.id)?.otros_datos).toBe(OTROS_DATOS);
-    expect(sucesos.map((s) => s.descarte_de_hecho_relevante)).toContain(FUNDAMENTO_DEL_DESCARTE);
+    // El fundamento del descarte está marcado `reservado` en su migración (T1-532): sale solo en el expediente con los reservados.
+    for (const s of sucesos) expect(s).not.toHaveProperty("descarte_de_hecho_relevante");
+    expect(exportacion.manifiesto.excluidos.columnas).toContain("sucesos.descarte_de_hecho_relevante");
+    expect(JSON.stringify(exportacion)).not.toContain(FUNDAMENTO_DEL_DESCARTE);
     expect(filas(exportacion, "danos_de_terceros").map((d) => d.descripcion)).toEqual([DESCRIPCION_DEL_DANO]);
     expect(filas(exportacion, "bienes_afectados_del_dano").map((b) => b.descripcion)).toEqual([DESCRIPCION_DEL_BIEN]);
     for (const c of filas(exportacion, "comunicaciones_del_suceso")) expect(c.huella).toMatch(/^[0-9a-f]{64}$/);
