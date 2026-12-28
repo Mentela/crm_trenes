@@ -64,7 +64,7 @@ Ajv y Fastify no son dependencias de este paquete: los tests usan casos escritos
 ### Lo que cambia y lo que queda
 
 - Una lista que pasa su tope y además tiene un texto no admitido responde 400 donde respondía 422. No se guarda nada en ningún caso.
-- En las rutas de hoy (todos los módulos de `apps/api/src/registro.ts`), las 43 listas que el control recorre en las entradas tienen un tope que vale.
+- En las rutas del 25/12/2026 (todos los módulos de `apps/api/src/registro.ts`), las 44 listas que el control recorre en las entradas tienen un tope que vale.
 - La función supone que después se valida el mismo esquema. Todas las rutas lo hacen; quedó escrito en su comentario.
 - No se limita el costo de un objeto con muchas claves libres ni el de leer el JSON.
 
