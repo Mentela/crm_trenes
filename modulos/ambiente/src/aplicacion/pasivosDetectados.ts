@@ -5,7 +5,6 @@
 // comunicación con hora y constancia (`comunicarPasivoALaAc`, T1-79): enviada tarde, la eximición queda en riesgo.
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su alcance sobre la línea
 // y el ramal; la lectura, la edición, la clasificación y la comunicación cargan el pasivo y llaman `exigir`.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
@@ -18,7 +17,6 @@ import {
   EVENTOS_DE_AMBIENTE,
   type TipoDePasivo,
 } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import {
   type EstadoDelRelojDeEnvio,
   estadoDelRelojConEnvio,
@@ -66,7 +64,9 @@ import {
   subirFotosDeComunicacion,
   validarEnvio,
 } from "./comunicaciones.ts";
+import { guardarHuellasDelEnvio } from "./huellasDeLaAuditoria.ts";
 import { seguirAlPasivo, tienePlanDeRemediacion } from "./remediaciones.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Pasivo detectado";
 const recurso = (id: string) => `ambiente.pasivo-detectado/${id}`;
@@ -368,7 +368,9 @@ export async function registrarPasivoDetectado(
       .execute();
     const fila = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
     const pasivo = await armar(deps, trx, fila, ahora);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "pasivoDetectado",
+      registro: pasivo,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -517,7 +519,9 @@ export async function editarPasivoDetectado(
     }
     const nueva = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
     const pasivo = await armar(deps, trx, nueva, ahora);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "pasivoDetectado",
+      registro: pasivo,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -595,7 +599,9 @@ export async function clasificarPasivoDetectado(
       .execute();
     const nueva = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
     const pasivo = await armar(deps, trx, nueva, ahora);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "pasivoDetectado",
+      registro: pasivo,
       actor: actorDe(usuario),
       accion: "clasificar",
       recurso: recurso(id),
@@ -685,12 +691,20 @@ export async function comunicarPasivoALaAc(
     const comunicada = await consultaDePasivosDetectados(trx).where("d.id", "=", id).executeTakeFirstOrThrow();
     const pasivo = await armar(deps, trx, comunicada, ahora);
     const comunicacion = pasivo.comunicacion as ComunicacionALaAc;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "comunicacionDelPasivo",
+      registro: pasivo,
       actor: actorDe(usuario),
       accion: "comunicar-a-la-ac",
       recurso: recurso(id),
       despues: { ...comunicacion, eximicionEnRiesgo: pasivo.eximicionEnRiesgo },
     });
+    // El evento lleva el mismo compromiso que la auditoría, nunca las huellas: con ellas se podría probar el texto.
+    const guardadas = await guardarHuellasDelEnvio(
+      trx,
+      { actor: actorDe(usuario), recurso: recurso(id), registro: pasivo },
+      comunicacion,
+    );
     const datos: DatosPasivoComunicado = {
       pasivoDetectadoId: id,
       comunicacionId,
@@ -700,8 +714,7 @@ export async function comunicarPasivoALaAc(
       enviadaEn: comunicacion.enviadaEn,
       medio: comunicacion.medio,
       referencia: comunicacion.referencia,
-      huella: comunicacion.huella,
-      textoHuella: comunicacion.textoHuella,
+      ...guardadas,
       fotos: comunicacion.fotos.map((f) => f.huella),
       avisoVenceEn: comunicacion.avisoVenceEn,
       cumplimiento: comunicacion.cumplimiento,

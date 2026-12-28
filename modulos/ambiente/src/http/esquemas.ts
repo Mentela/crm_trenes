@@ -2,6 +2,7 @@
 // publica `apps/api` en `/api/openapi.json`.
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { MAXIMO_DE_FOTOS } from "../dominio/lineaDeBase.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { ESTADOS_DE_VERSION, RESULTADOS_DE_ACTO } from "../dominio/versiones.ts";
 import { presentacion } from "./esquemasDePresentaciones.ts";
 
@@ -102,7 +103,7 @@ export const filtroDePasivos = {
   properties: { linea: codigo, ramal: codigo, tipo: { type: "string", enum: TIPOS_DE_PASIVO }, ...paginado },
 } as const;
 
-const descripcion = { type: "string", maxLength: 4000 } as const;
+const descripcion = { type: "string", maxLength: 4000, description: AYUDA_SIN_PERSONAS } as const;
 
 export const nuevoPunto = {
   type: "object",
@@ -131,7 +132,7 @@ const camposDePasivo = {
   kmInicio: km,
   kmFin: km,
   tipo: { type: "string", enum: TIPOS_DE_PASIVO },
-  descripcion: { type: ["string", "null"], maxLength: 4000 },
+  descripcion: { type: ["string", "null"], maxLength: 4000, description: AYUDA_SIN_PERSONAS },
   extensionEstimadaM: { type: "number", exclusiveMinimum: 0 },
   relevadoEl: fecha,
 } as const;
@@ -267,8 +268,13 @@ export const nuevoActo = {
   properties: {
     resultado: { type: "string", enum: RESULTADOS_DE_ACTO },
     fecha: { ...fecha, description: "Fecha del acto de la AC" },
-    referencia: { type: "string", minLength: 1, maxLength: 200, description: "Nota o resolución de la AC" },
-    observaciones: { type: ["string", "null"], maxLength: 4000 },
+    referencia: {
+      type: "string",
+      minLength: 1,
+      maxLength: 200,
+      description: `Nota o resolución de la AC. ${AYUDA_SIN_PERSONAS}`,
+    },
+    observaciones: { type: ["string", "null"], maxLength: 4000, description: AYUDA_SIN_PERSONAS },
     version: { type: "integer", minimum: 1, description: "Versión del registro que se vio" },
   },
 } as const;

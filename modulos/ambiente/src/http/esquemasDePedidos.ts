@@ -11,6 +11,7 @@ import {
   PLAZO_MAXIMO_DIAS,
   UNIDADES_DE_PLAZO,
 } from "../dominio/pedidos.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 import { respuesta } from "./esquemasDeComunicaciones.ts";
 
@@ -49,13 +50,21 @@ const camposDelPedido = {
     maxLength: 40,
     description: "ISO 8601 con zona horaria: cuándo llegó el pedido (no futuro). Desde ahí corre el plazo",
   },
-  requirente: { type: "string", maxLength: LARGO_MAXIMO_DEL_REQUIRENTE, description: "Quién lo pide en la AC" },
+  requirente: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DEL_REQUIRENTE,
+    description: `Quién lo pide en la AC. ${AYUDA_RESERVADO}`,
+  },
   referencia: {
     type: ["string", "null"],
     maxLength: LARGO_MAXIMO_DE_LA_REFERENCIA,
-    description: "Nota, expediente o acta de la AC",
+    description: `Nota, expediente o acta de la AC. ${AYUDA_SIN_PERSONAS}`,
   },
-  asunto: { type: "string", maxLength: LARGO_MAXIMO_DEL_ASUNTO, description: "Qué información pide" },
+  asunto: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DEL_ASUNTO,
+    description: `Qué información pide. ${AYUDA_RESERVADO}`,
+  },
   plazo,
   linea: { ...codigoONulo, description: "Sin línea ni ramal, el pedido es de toda la empresa" },
   ramal: codigoONulo,
@@ -90,7 +99,7 @@ export const nuevoDocumentoDePedido = {
     },
     origenId: { type: "string", maxLength: 100 },
     clase: { type: "string", enum: CLASES_DE_DOCUMENTO_DE_PEDIDO, description: "Solo para un documento subido" },
-    descripcion: { type: "string", maxLength: LARGO_MAXIMO_DE_LA_DESCRIPCION },
+    descripcion: { type: "string", maxLength: LARGO_MAXIMO_DE_LA_DESCRIPCION, description: AYUDA_RESERVADO },
     documento: {
       type: "object",
       required: ["tipo", "contenido"],

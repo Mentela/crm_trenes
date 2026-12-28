@@ -6,7 +6,7 @@ import path from "node:path";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
 import { crearDb, descubrirFuentes, type Kysely } from "@crm/db";
-import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { type BaseDePrueba, crearBaseDePrueba, type FuenteDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
@@ -107,8 +107,19 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-/** `reloj`: hora fija para las reglas que miran la fecha de hoy (el acto de la AC no puede ser futuro). */
-export async function prepararEntorno(opciones: { reloj?: Reloj } = {}): Promise<Entorno> {
+/** Las migraciones del entorno; con `ambienteHasta`, las de ambiente solo hasta esa versión (T1-498). */
+export async function fuentesDelEntorno(ambienteHasta?: string): Promise<FuenteDePrueba[]> {
+  const raiz = path.resolve(import.meta.dirname, "../../..");
+  return (await descubrirFuentes(raiz))
+    .filter((f) => ["red", "auditoria", "eventos", "ambiente"].includes(f.esquema))
+    .map((f) => (f.esquema === "ambiente" && ambienteHasta ? { ...f, hasta: ambienteHasta } : f));
+}
+
+/**
+ * `reloj`: hora fija para las reglas que miran la fecha de hoy (el acto de la AC no puede ser futuro). `ambienteHasta`:
+ * migra ambiente solo hasta esa versión; el resto, después, con `fuentesDelEntorno()`.
+ */
+export async function prepararEntorno(opciones: { reloj?: Reloj; ambienteHasta?: string } = {}): Promise<Entorno> {
   const s3 = await levantarS3DePrueba();
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({
@@ -122,12 +133,8 @@ export async function prepararEntorno(opciones: { reloj?: Reloj } = {}): Promise
   await almacen.prepararBucket();
 
   const base = await crearBaseDePrueba();
-  const raiz = path.resolve(import.meta.dirname, "../../..");
-  const fuentes = (await descubrirFuentes(raiz)).filter((f) =>
-    ["red", "auditoria", "eventos", "ambiente"].includes(f.esquema),
-  );
   // Migra como crm_migrador, igual que en producción: crm_app tiene solo lo que le otorgan las migraciones.
-  await base.migrar(fuentes);
+  await base.migrar(await fuentesDelEntorno(opciones.ambienteHasta));
   // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
   // credencial, así un privilegio que falte en `ambiente`, `red`, `auditoria` o `eventos` falla acá y no en producción.
   const db = crearDb<TablasDeAmbiente>(base.poolApp);

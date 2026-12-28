@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   exigirConcesionario,
   exigirMismoHallazgo,
+  exigirMismosControles,
   exigirOtraPersona,
   exigirQuienPidio,
   MAXIMO_DE_FOTOS_POR_CIERRE,
@@ -102,5 +103,22 @@ describe("lo que responde el almacén al confirmar (T1-398)", () => {
       ]);
     expect(cambio).toThrow(expect.objectContaining({ codigo: "foto-con-otro-hallazgo", estado: 409 }));
     expect(campos(cambio)).toEqual(["fotos/fob_1", "fotos/fob_2"]);
+  });
+  it("REQ-BIE-005: con un control salteado que el pedido no decía se rechaza y nombra la foto pedida, nunca el control; con menos, no (T1-423)", () => {
+    const delPedido = [
+      { fotoId: "fob_1", controlId: "fob_c1", hallazgo: "archivo-ausente" },
+      { fotoId: "fob_2", controlId: "fob_c1", hallazgo: "archivo-ausente" },
+    ] as const;
+    expect(() => exigirMismosControles(delPedido, delPedido)).not.toThrow();
+    expect(() => exigirMismosControles(delPedido, delPedido.slice(1))).not.toThrow();
+    const otro = () =>
+      exigirMismosControles(delPedido, [
+        delPedido[0],
+        { fotoId: "fob_2", controlId: "fob_c1", hallazgo: "sin-retencion-compliance" },
+        { fotoId: "fob_2", controlId: "fob_c2", hallazgo: "archivo-ausente" },
+      ]);
+    expect(otro).toThrow(expect.objectContaining({ codigo: "controles-distintos", estado: 409 }));
+    expect(campos(otro)).toEqual(["fotos/fob_2"]);
+    expect(otro).toThrow(expect.not.objectContaining({ detalle: expect.stringContaining("fob_c") }));
   });
 });

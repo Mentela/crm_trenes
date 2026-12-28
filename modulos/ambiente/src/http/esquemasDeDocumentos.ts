@@ -8,6 +8,7 @@ import {
   TIPOS_DE_DOCUMENTO_DE_LEGAJO,
   TIPOS_DE_TERCERO,
 } from "../dominio/documentos.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 import { presentacion } from "./esquemasDePresentaciones.ts";
 
@@ -71,8 +72,8 @@ export const nuevaVersionDelSgas = {
   additionalProperties: false,
   properties: {
     vigenteDesde: { ...fecha, description: "Desde cuándo rige (no antes que la versión anterior)" },
-    responsable: texto(200),
-    normasDeReferencia: { type: "array", items: texto(200), maxItems: 30 },
+    responsable: { ...texto(200), description: AYUDA_RESERVADO },
+    normasDeReferencia: { type: "array", items: texto(200), maxItems: 30, description: AYUDA_SIN_PERSONAS },
     documento: documentoNuevo,
   },
 } as const;
@@ -126,13 +127,13 @@ const alcanceEnEntrada = {
     tipo: { type: "string", enum: ALCANCES_DE_LICENCIA },
     linea: codigo,
     ramal: { ...codigoONulo, description: "Obligatorio salvo en el alcance de toda una línea" },
-    objeto: { ...texto(200), description: "La obra, instalación o actividad que cubre" },
+    objeto: { ...texto(200), description: `La obra, instalación o actividad que cubre. ${AYUDA_RESERVADO}` },
   },
 } as const;
 
 const datosDeLicencia = {
-  autoridad: texto(200),
-  numero: texto(100),
+  autoridad: { ...texto(200), description: AYUDA_SIN_PERSONAS },
+  numero: { ...texto(100), description: AYUDA_SIN_PERSONAS },
   alcance: alcanceEnEntrada,
   emitidaEl: fecha,
   venceEl: { ...fecha, description: "El último día en que rige" },
@@ -237,8 +238,8 @@ export const nuevoLegajo = {
   required: ["razonSocial", "cuit", "tipo"],
   additionalProperties: false,
   properties: {
-    razonSocial: texto(200),
-    cuit: { type: "string", maxLength: 13, description: "11 dígitos, con o sin guiones" },
+    razonSocial: { ...texto(200), description: AYUDA_RESERVADO },
+    cuit: { type: "string", maxLength: 13, description: `11 dígitos, con o sin guiones. ${AYUDA_RESERVADO}` },
     tipo: { type: "string", enum: TIPOS_DE_TERCERO },
     ...ubicacion,
   },
@@ -249,7 +250,7 @@ export const cambiosDeLegajo = {
   required: ["version"],
   additionalProperties: false,
   properties: {
-    razonSocial: texto(200),
+    razonSocial: { ...texto(200), description: AYUDA_RESERVADO },
     tipo: { type: "string", enum: TIPOS_DE_TERCERO },
     ...ubicacion,
     version: { type: "integer", minimum: 1 },
@@ -262,7 +263,7 @@ export const nuevoDocumentoDeLegajo = {
   additionalProperties: false,
   properties: {
     tipo: { type: "string", enum: TIPOS_DE_DOCUMENTO_DE_LEGAJO },
-    descripcion: texto(500),
+    descripcion: { ...texto(500), description: AYUDA_RESERVADO },
     emitidoEl: { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     venceEl: fecha,
     avisoDiasAntes: aviso,
@@ -276,7 +277,7 @@ export const nuevaAsignacion = {
   additionalProperties: false,
   properties: {
     destino: { type: "string", enum: DESTINOS_DE_ASIGNACION },
-    objeto: { ...texto(200), description: "La obra, actividad o inmueble" },
+    objeto: { ...texto(200), description: `La obra, actividad o inmueble. ${AYUDA_RESERVADO}` },
     ...ubicacion,
   },
 } as const;

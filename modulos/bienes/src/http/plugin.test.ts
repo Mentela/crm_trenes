@@ -55,6 +55,8 @@ describe("montaje del módulo", () => {
       `POST /bienes/observaciones/:id/fotos ${permisoDe("escribir", "bienes.observacion")}`,
       // T1-398: el cierre manual de las fotos perdidas (REQ-BIE-005).
       `GET /bienes/fotos-sin-conciliar ${permisoDe("leer", "bienes.observacion")}`,
+      // T1-423: las guardadas que ya no están en el almacén.
+      `GET /bienes/fotos-guardadas-perdidas ${permisoDe("leer", "bienes.observacion")}`,
       `GET /bienes/cierres-de-fotos ${permisoDe("leer", "bienes.observacion")}`,
       `POST /bienes/cierres-de-fotos ${permisoDe("escribir", "bienes.observacion")}`,
       `GET /bienes/cierres-de-fotos/:id ${permisoDe("leer", "bienes.observacion")}`,

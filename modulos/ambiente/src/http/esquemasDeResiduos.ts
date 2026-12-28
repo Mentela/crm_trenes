@@ -18,6 +18,7 @@ import {
   PERIODOS_DE_TOTALES,
   UNIDADES_DE_RESIDUO,
 } from "../dominio/residuos.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -62,14 +63,18 @@ const camposDelRetiro = {
   linea: codigo,
   ramal: codigo,
   km,
-  obra: { ...nombre, description: "La obra o actividad que generó el residuo" },
+  obra: { ...nombre, description: `La obra o actividad que generó el residuo. ${AYUDA_RESERVADO}` },
   tipo: { type: "string", maxLength: 60, description: "Código del catálogo de tipos de residuo" },
   cantidad: { type: "number", exclusiveMinimum: 0, description: "Con hasta tres decimales" },
   unidad: { type: "string", enum: UNIDADES_DE_RESIDUO },
   retiradoEl: { ...fecha, description: "El día del retiro: no futuro" },
-  transportista: nombre,
-  destino: { ...nombre, description: "Destino de disposición final (operador o planta)" },
-  manifiesto: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DEL_MANIFIESTO, description: "Manifiesto o remito" },
+  transportista: { ...nombre, description: AYUDA_RESERVADO },
+  destino: { ...nombre, description: `Destino de disposición final (operador o planta). ${AYUDA_RESERVADO}` },
+  manifiesto: {
+    type: ["string", "null"],
+    maxLength: LARGO_MAXIMO_DEL_MANIFIESTO,
+    description: `Manifiesto o remito. ${AYUDA_SIN_PERSONAS}`,
+  },
 } as const;
 
 export const nuevoRetiro = {
@@ -234,8 +239,8 @@ const camposDelRegistro = {
   linea: codigo,
   ramal: codigo,
   km,
-  partes: { type: "array", items: nombre, minItems: 1, maxItems: MAXIMO_DE_PARTES },
-  asunto: texto,
+  partes: { type: "array", items: nombre, minItems: 1, maxItems: MAXIMO_DE_PARTES, description: AYUDA_RESERVADO },
+  asunto: { ...texto, description: AYUDA_RESERVADO },
   venceEl: { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Solo convenio o permiso" },
   avisoDiasAntes: { type: "integer", minimum: 0, maximum: AVISO_MAXIMO_DIAS, description: "30 por omisión" },
 } as const;
@@ -321,10 +326,10 @@ const camposDelReclamo = {
   linea: codigo,
   ramal: codigo,
   km,
-  reclamante: { ...nombre, description: "Quién reclama: persona, vecinos u organización" },
-  contacto: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_NOMBRE },
+  reclamante: { ...nombre, description: `Quién reclama: persona, vecinos u organización. ${AYUDA_RESERVADO}` },
+  contacto: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_NOMBRE, description: AYUDA_RESERVADO },
   canal: { type: "string", enum: CANALES_DE_RECLAMO },
-  descripcion: texto,
+  descripcion: { ...texto, description: AYUDA_RESERVADO },
 } as const;
 
 export const nuevoReclamo = {
@@ -355,7 +360,7 @@ export const respuestaAReclamo = {
   additionalProperties: false,
   properties: {
     version,
-    respuesta: texto,
+    respuesta: { ...texto, description: AYUDA_RESERVADO },
     respondidoEl: { ...fecha, description: "No anterior a la recepción ni futura" },
   },
 } as const;
