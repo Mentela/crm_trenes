@@ -50,6 +50,8 @@ El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; R
 
 Si el error trae bytes de la red o datos del pedido, en `errors` va una copia sin ellos (`src/errorParaElLog.ts`): un receptor puede devolver lo que recibió, con la firma, el token y la clave de la URL. Se sacan `rawPacket` y cualquier otro valor binario, `data` en un error `HPE_*` o `HTTPParserError` de `fetch`, `input` y `base` en `ERR_INVALID_URL`, y `cert` en `ERR_TLS_CERT_ALTNAME_INVALID`. Quedan el mensaje, `code` y `reason`.
 
+Otro proceso con colas de pg-boss usa lo mismo por la entrada `@crm/eventos/fallas` (T1-549): `codigoSeguro`, `sinBytes`, `FallaDeTrabajo` y `registrarFalla`. El índice del paquete no las suma. El último parámetro de `registrarFalla` es el prefijo con que escribe en la consola si falla el log: un texto fijo de quien llama, nunca un dato. Sin él es «Despachador de eventos».
+
 ## Una base de pruebas no entrega webhooks
 
 Los datos de prueba publican sus eventos como cualquier otro, y son accidentes y comunicaciones que no existieron. Antes de cada envío, `entregar` lee la marca `datos_de_prueba.marca` (`src/marca.ts`, T1-408; REQ-PLA-003). Los suscriptores internos no cambian: reciben los eventos siempre.

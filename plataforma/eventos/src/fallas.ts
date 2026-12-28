@@ -57,11 +57,15 @@ export class FallaDeTrabajo extends AggregateError {
 /**
  * Manda a `alFallar` un intento fallido. Nunca lanza un error, porque ese también llegaría a pg-boss: si el original no
  * se puede leer va un texto fijo en su lugar, y si el log falla, sale por la consola.
+ *
+ * `prefijo` dice en la consola de quién es la falla. Es un texto fijo de quien llama y nunca lleva un dato: ni un id, ni
+ * el mensaje de un error.
  */
 export function registrarFalla(
   alFallar: (falla: unknown) => void,
   trabajo: { cola: string; id: string; datos: object },
   error: unknown,
+  prefijo = "Despachador de eventos",
 ): void {
   try {
     let falla: FallaDeTrabajo;
@@ -73,11 +77,11 @@ export function registrarFalla(
     try {
       alFallar(falla);
     } catch (delLog) {
-      console.error("Despachador de eventos:", falla, delLog);
+      console.error(`${prefijo}:`, falla, delLog);
     }
   } catch {
     try {
-      console.error("Despachador de eventos: falló un trabajo y no se pudo escribir su error");
+      console.error(`${prefijo}: falló un trabajo y no se pudo escribir su error`);
     } catch {
       // Tampoco hay consola: no queda dónde avisar, y pg-boss igual guarda la clase y el código.
     }

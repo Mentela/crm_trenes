@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Eventos entre módulos y con sistemas externos: outbox transaccional, despacho con pg-boss y webhooks firmados con HMAC",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fallas": "./src/entradaDeFallas.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."
