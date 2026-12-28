@@ -185,6 +185,8 @@ describe("esquema bienes", () => {
       { table_name: "fotos_de_observacion", column_name: "empresa_id", is_nullable: "NO" },
       // T1-398: las fotos de un pedido de cierre se autorizan a través de su bien.
       { table_name: "fotos_de_pedido_de_cierre", column_name: "empresa_id", is_nullable: "NO" },
+      // T1-423: una guardada que se perdió se autoriza a través de su bien.
+      { table_name: "fotos_guardadas_perdidas", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "empresa_id", is_nullable: "NO" },
       { table_name: "informes_conjuntos", column_name: "linea", is_nullable: "NO" },
       // T1-217: la intención de cada PDF del acta es de la línea, como el acta.
@@ -1053,6 +1055,55 @@ describe("el cierre manual de fotos perdidas (T1-398)", () => {
     await expect(responder(6, "rechazado", "usuario:beto", "No")).rejects.toMatchObject({ code: "42501" });
     await pedido(7);
     await item(7, 984);
+  });
+
+  it("REQ-BIE-005: un control salteado es una guardada registrada como perdida, entra solo a un pedido abierto y ninguno de los dos registros cambia ni se borra (T1-423)", async () => {
+    const REGISTRADAS = "bienes.fotos_guardadas_perdidas";
+    const SALTEADOS = "bienes.controles_salteados_del_cierre";
+    const registrar = (f: number, hallazgo = "archivo-ausente", empresa = "concesionaria") =>
+      base.poolApp.query(
+        `insert into ${REGISTRADAS} (foto_id, empresa_id, hallazgo, registrada_por, registrada_en)
+         values ($1, $2, $3, 'usuario:ana', now())`,
+        [fob(f), empresa, hallazgo],
+      );
+    const saltear = (p: number, f: number, control: number, hallazgo = "archivo-ausente") =>
+      base.poolApp.query(
+        `insert into ${SALTEADOS} (pedido_id, foto_id, control_id, hallazgo) values ($1, $2, $3, $4)`,
+        [cdf(p), fob(f), fob(control), hallazgo],
+      );
+    for (const n of [985, 986]) await foto(n);
+    // Una pendiente no es una guardada que se perdió.
+    await expect(registrar(986)).rejects.toMatchObject({ code: "23514" });
+    await base.poolApp.query(
+      "update bienes.fotos_de_observacion set estado = 'guardada', archivo_version = 'v1' where id = $1",
+      [fob(986)],
+    );
+    await expect(registrar(986, "otra-cosa")).rejects.toMatchObject({ code: "23514" });
+    await expect(registrar(986, "archivo-ausente", "otra")).rejects.toMatchObject({ code: "23503" });
+    await pedido(8);
+    await item(8, 985);
+    await expect(saltear(8, 985, 986)).rejects.toMatchObject({ code: "23503" });
+    await registrar(986);
+    await expect(saltear(8, 985, 986, "sin-retencion-compliance")).rejects.toMatchObject({ code: "23503" });
+    await expect(saltear(8, 982, 986)).rejects.toMatchObject({ code: "23503" });
+    await saltear(8, 985, 986);
+    await registrar(986, "sin-retencion-compliance");
+    await responder(8, "rechazado", "usuario:beto", "No");
+    await foto(987);
+    await base.poolApp.query(
+      "update bienes.fotos_de_observacion set estado = 'guardada', archivo_version = 'v1' where id = $1",
+      [fob(987)],
+    );
+    await registrar(987);
+    // Respondido, ya no se le agrega nada que quien respondió no haya visto.
+    await expect(saltear(8, 985, 987)).rejects.toMatchObject({ code: "23514" });
+    for (const tabla of [REGISTRADAS, SALTEADOS]) {
+      for (const pool of [base.pool, base.poolApp]) {
+        await expect(pool.query(`update ${tabla} set hallazgo = hallazgo`)).rejects.toMatchObject({ code: "42501" });
+        await expect(pool.query(`delete from ${tabla}`)).rejects.toMatchObject({ code: "42501" });
+      }
+      await expect(base.pool.query(`truncate ${tabla} cascade`)).rejects.toMatchObject({ code: "42501" });
+    }
   });
 
   it("REQ-BIE-005: el pedido y sus fotos no se borran, y las fotos del pedido no cambian", async () => {

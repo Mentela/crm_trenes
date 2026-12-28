@@ -33,3 +33,67 @@ Desde [T1-400](T1-400-bienes-prioridad-alta-la-conciliacion-de-los-pdf-del-acta-
 
 - **Sensible, prioridad alta:** es evidencia del acta firmada y del estado de los bienes recibidos.
 - Pedida por la sesión de revisión en la PR #441, 2026-12-24. Si no entra en una PR, se parte en fotos y PDF.
+- **Partida (2026-12-28):** los PDF necesitan su propio pedido, con tablas, rutas y eventos nuevos: no entraban en la misma PR. Esta parte cierra la de las fotos y el recorte de la descripción. **La tarea sigue `lista` porque falta la de los PDF** (abajo, «Lo que falta»).
+
+### Hecho: las fotos (2026-12-28)
+
+- Si la guardada más cercana a una foto pedida ya no está o no tiene la retención COMPLIANCE, el almacén se comprueba con la siguiente que esté bien de cada lado: una anterior y una posterior. Con un solo lado, 503 como antes. De cada lado se saltean hasta 10 perdidas seguidas (`MAXIMO_DE_CONTROLES_SALTEADOS`), el máximo de perdidas por línea de la conciliación.
+- El pedido lleva `controlesSalteados`: qué foto, su observación, su bien, qué respondió el almacén y por cuáles de las pedidas. Si es de otra empresa o está fuera del alcance de quien lee, los tres ids van en `null`: se ve que se salteó una, no cuál. En la auditoría del pedido y de la confirmación están todas.
+- Al confirmar no se saltea ninguna que el pedido no diga: 409 `controles-distintos`. Con menos que al pedir sí se confirma.
+- La guardada que se perdió queda en `bienes.fotos_guardadas_perdidas` (migración 0022) en la transacción del pedido, con su auditoría y el evento `bienes.foto-guardada-perdida`, y sigue `guardada`. Su empresa la consulta en `GET /bienes/fotos-guardadas-perdidas`. Ni la consulta ni el evento dicen quién hizo el pedido, que puede ser de otra empresa.
+- La base exige que cada salteada esté registrada como perdida y no deja agregar una a un pedido ya respondido. Que no confirme quien pidió ya lo impedía desde la 0017.
+- La migración 0022 agrega dos tablas; no toca filas ni restricciones que ya existan.
+- Ningún texto escrito por una persona se agrega a la auditoría ni al evento: solo ids, claves, versiones y huellas (T1-499).
+- El recorte de la descripción de un anexo a 4.000 ya no parte un emoji ni otro carácter de dos unidades: si no entra entero, queda afuera.
+
+### Decisiones de esta tarea
+
+- **La guardada más reciente no se saltea.** Con el almacén equivocado es la que falta, así que saltearla sacaría el control. Si se perdió de verdad, hay que esperar a que se guarde otra foto.
+- **«Se perdió» es que no está o que no tiene la retención**, lo mismo que se exige a una pedida. Una que tiene otra versión, o por la que el almacén da error, no se saltea: 503.
+- Si el pedido no se puede hacer, la guardada perdida queda solo en el log: sin una sana de cada lado no se sabe si se perdió o si el almacén es otro.
+
+### Límites
+
+- Si la API usó otro almacén durante un tiempo y después volvió, las fotos de ese tiempo parecen perdidas y tienen una guardada sana de cada lado. Dos personas podrían cerrar una foto que está en el otro almacén. Quien confirma ve qué se salteó, pero el sistema no lo distingue.
+- Solo se registran las perdidas que se encuentran al pedir un cierre: nadie revisa todas las guardadas.
+- No hay forma de anotar qué se investigó ni de cerrar la investigación. Tampoco pantalla: el pedido con sus salteadas se ve por la API.
+- No se probó contra S3 de AWS, solo contra MinIO.
+
+### Lo que falta, para una tarea nueva (sin crear)
+
+Título propuesto: «Bienes: prioridad alta: cierre manual de los PDF del acta perdidos, con registro». **Es condición de la primera toma de posesión**, como esta. Con ella esta tarea pasa a `hecha`.
+
+- Una intención de PDF del acta o de una comunicación que sigue `pendiente` se cierra a mano: la pide una persona con motivo, la confirma otra (403 quien pidió, y también la base), como en las fotos.
+- El almacén se comprueba igual que acá, con los PDF `asentada`: el más cercano o, si se perdió, el siguiente sano de cada lado. `comprobarParaElCierre` hoy lee solo las fotos: hay que pasarle `PDFS_DEL_ACTA` y `TEXTOS_DE_LOS_PDF`.
+- El asentado que se perdió queda registrado, sin cambiar de estado, y el pedido dice cuál se salteó.
+- Decidir qué pasa con un PDF que está en el almacén pero es huérfano y tiene el control perdido: hoy tampoco sale de `pendiente` (T1-400).
+- Con el almacén equivocado no se cierra nada, con test contra dos buckets, y al cerrar la pendiente la conciliación siguiente termina bien.
+
+### Asserts que cambiaron en tests existentes
+
+Los cuatro exigen más que antes; ninguno se quitó.
+
+- `modulos/bienes/src/http/cierreDeFotos.test.ts`, el pedido leído por otro usuario: exigía trece campos exactos y ahora esos más `controlesSalteados` vacío.
+- El mismo archivo, las rutas del OpenAPI: exigía siete y ahora esas más la de las guardadas perdidas (cambió «siete» por «ocho» en el título).
+- `modulos/bienes/src/http/plugin.test.ts`, la lista exacta de rutas con su permiso: exigía las que había y ahora esas más la nueva.
+- `modulos/bienes/src/db/migraciones.test.ts`, la lista exacta de columnas de alcance: suma `fotos_guardadas_perdidas.empresa_id`.
+
+### Verificación
+
+Con PostgreSQL y MinIO reales: lint, tipos, límites y trazabilidad en verde; `modulos/bienes` completo, 762 de 762 (64 archivos); `apps/api`, `apps/worker` y `apps/datos-de-prueba`, 1863 de 1871. Los 8 que fallan son de `apps/datos-de-prueba/src/cargar.test.ts`: exigen que no exista un bucket que en el MinIO compartido de esta máquina ya estaba. Fallan igual sin estos cambios. La corrida completa con cobertura queda para el CI.
+
+Los tests se escribieron antes y se vieron en rojo. Después, con el código hecho, quitar cada control hizo fallar el suyo: exigir los dos lados, no saltear la más reciente, no saltear una con otra versión, comparar las salteadas al confirmar y tapar los ids ajenos.
+
+Falta la revisión independiente: en esta sesión no había forma de lanzar subagentes, así que el diff lo releyó el mismo agente.
+
+## Para la revisión final
+
+- **Tema:** 9. Evidencias que no se pueden borrar
+- **Prioridad:** alta
+- **Qué cambió:** para dar por perdida una foto a mano, el sistema comprueba que el almacén es el correcto buscando en él la foto guardada más cercana en el tiempo. Si esa también se había perdido, no había salida. Ahora usa la siguiente que esté bien de cada lado, una anterior y una posterior; con una sola no se cierra. El pedido dice qué foto guardada se salteó, y quien confirma lo ve; si es de otra empresa o de una línea que no le toca, ve que se salteó una pero no cuál. La foto guardada que se perdió queda en una lista para que su empresa la investigue, y sigue figurando como guardada. Si al confirmar falta otra que el pedido no decía, no se cierra ninguna. Siguen haciendo falta dos personas. Los PDF del acta todavía no tienen esta salida: van en otra tarea, que también es condición de la primera toma de posesión.
+  En `modulos/bienes/src/http/cierreDeFotos.test.ts` cambiaron dos asserts: el pedido leído exigía trece campos y ahora exige esos más la lista de fotos salteadas vacía; las rutas publicadas eran siete y ahora son esas más la de las fotos guardadas que se perdieron.
+  En `modulos/bienes/src/http/plugin.test.ts` la lista exacta de rutas exigía las que había y ahora exige esas más la nueva.
+  En `modulos/bienes/src/db/migraciones.test.ts` la lista exacta de columnas de empresa y línea exigía las que había y ahora exige esas más la de la tabla nueva.
+- **Por qué es sensible:** las fotos respaldan el estado de los bienes recibidos, que solo se puede observar hasta cerrar el informe inicial (contrato 6.3.5), y una foto dada por perdida no vuelve atrás. Esta tarea afloja un control: antes, si faltaba la guardada más cercana, no se cerraba nada.
+- **Qué mirar:** ¿se acepta que, si el sistema usó otro almacén durante un tiempo y después volvió, dos personas puedan dar por perdida una foto que está en ese otro almacén? ¿Quién investiga las fotos guardadas que aparecen en la lista nueva?
+- **Si está mal:** se pueden dar por perdidas fotos que existen en otro almacén. El archivo no se borra, y quedan registrados quién lo pidió, quién lo confirmó y qué fotos se saltearon, pero la foto sigue fallida. Para frenarlo, hay que volver a exigir que la guardada más cercana esté bien: es un cambio en una sola función.

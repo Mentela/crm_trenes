@@ -7,9 +7,11 @@ import {
   confirmarCierreDeFotos,
   type DependenciasDeBienes,
   type FiltroDeCierresDeFotos,
+  type FiltroDeFotosGuardadasPerdidas,
   type FiltroDeFotosSinConciliar,
   leerCierreDeFotos,
   listarCierresDeFotos,
+  listarFotosGuardadasPerdidas,
   listarFotosSinConciliar,
   pedirCierreDeFotos,
   rechazarCierreDeFotos,
@@ -26,12 +28,14 @@ import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema, parametroId } from "./esquemas.ts";
 
 const SIN_CONCILIAR = "/bienes/fotos-sin-conciliar";
+const GUARDADAS_PERDIDAS = "/bienes/fotos-guardadas-perdidas";
 const CIERRES = "/bienes/cierres-de-fotos";
 const TAGS = ["Bienes · observaciones y discrepancias"];
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
 const texto = { type: "string" } as const;
+const idONulo = { type: ["string", "null"] } as const;
 const instante = { type: "string", format: "date-time" } as const;
 const paginado = {
   despuesDe: { type: "string", maxLength: 60 },
@@ -80,6 +84,7 @@ const cierre = {
     "estado",
     "motivo",
     "fotos",
+    "controlesSalteados",
     "pedidoPor",
     "pedidoEn",
     "respondidoPor",
@@ -112,6 +117,24 @@ const cierre = {
             enum: [...HALLAZGOS_DE_FOTO_PERDIDA],
             description: "Lo que respondió el almacén al pedir",
           },
+        },
+      },
+    },
+    controlesSalteados: {
+      type: "array",
+      description:
+        "Las fotos guardadas que se saltearon al comprobar el almacén, porque también se perdieron: se usó la siguiente " +
+        "que estaba bien de cada lado. Vacía si la más cercana a cada foto estaba bien",
+      items: {
+        type: "object",
+        required: ["fotoId", "observacionId", "bienId", "hallazgo", "fotos"],
+        additionalProperties: false,
+        properties: {
+          fotoId: { ...idONulo, description: "`null` si es de otra empresa o está fuera del alcance de quien lee" },
+          observacionId: idONulo,
+          bienId: idONulo,
+          hallazgo: { type: "string", enum: [...HALLAZGOS_DE_FOTO_PERDIDA] },
+          fotos: { type: "array", items: texto, description: "Por cuáles de las fotos del pedido se la miró" },
         },
       },
     },
@@ -177,6 +200,43 @@ const paginaDeFotosSinConciliar = {
   },
 } as const;
 
+const paginaDeGuardadasPerdidas = {
+  type: "object",
+  required: ["fotos", "siguiente"],
+  additionalProperties: false,
+  properties: {
+    fotos: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["fotoId", "observacionId", "bien", "linea", "ramal", "nombre", "huella", "hallazgo", "registradaEn"],
+        additionalProperties: false,
+        properties: {
+          fotoId: texto,
+          observacionId: texto,
+          bien: {
+            type: "object",
+            required: ["id", "tipo", "descripcion"],
+            additionalProperties: false,
+            properties: { id: texto, tipo: texto, descripcion: texto },
+          },
+          linea: texto,
+          ramal: idONulo,
+          nombre: texto,
+          huella: { type: "string", description: "SHA-256 del archivo que se guardó" },
+          hallazgo: {
+            type: "string",
+            enum: [...HALLAZGOS_DE_FOTO_PERDIDA],
+            description: "Lo último que respondió el almacén",
+          },
+          registradaEn: { ...instante, description: "Cuándo se encontró" },
+        },
+      },
+    },
+    siguiente,
+  },
+} as const;
+
 const erroresDeLectura = {
   400: problema("Filtro mal formado"),
   401: problema("Sin token o token inválido"),
@@ -222,6 +282,27 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
     (request) => listarFotosSinConciliar(dependencias, usuarioDe(request), request.query),
   );
 
+  app.get<{ Querystring: FiltroDeFotosGuardadasPerdidas }>(
+    GUARDADAS_PERDIDAS,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Fotos guardadas que ya no están en el almacén, para investigarlas (REQ-BIE-005)",
+        description:
+          "Solo el concesionario, las de su empresa y su alcance. Son las que se encontraron al comprobar el almacén en " +
+          "un pedido de cierre: no revisa todas las guardadas. La foto sigue guardada. Paginadas por id.",
+        tags: TAGS,
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { linea: codigo, ...paginado },
+        },
+        response: { 200: paginaDeGuardadasPerdidas, ...erroresDeLectura },
+      },
+    },
+    (request) => listarFotosGuardadasPerdidas(dependencias, usuarioDe(request), request.query),
+  );
+
   app.get<{ Querystring: FiltroDeCierresDeFotos }>(
     CIERRES,
     {
@@ -259,6 +340,9 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
         summary: "Pide dar por perdidas fotos pendientes, con motivo escrito (REQ-BIE-005)",
         description:
           "Solo el concesionario. Comprueba el almacén y cada foto: solo entra la que no está o no cumple la retención. " +
+          "El almacén se comprueba con la foto guardada más cercana a cada una; si esa también se perdió, con la " +
+          "siguiente que esté bien de cada lado (hacen falta una anterior y una posterior): queda en " +
+          "`controlesSalteados` y registrada para investigarla. " +
           "No cambia ninguna foto: lo tiene que confirmar otro usuario del concesionario con alcance sobre la línea.",
         tags: TAGS,
         body: pedidoDeCierre,
@@ -320,7 +404,7 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           409: problema(
             "No se puede confirmar: ya se respondió (`cierre-ya-respondido`) o se retiró (`cierre-retirado`), el almacén " +
               "responde por una foto otra cosa que al pedir (`foto-con-otro-hallazgo`, que nombra cuáles: se rechaza y se " +
-              "pide de nuevo), " +
+              "pide de nuevo) o se perdió otra foto guardada que el pedido no dice (`controles-distintos`, igual), " +
               noCerrables,
           ),
           422: problema("Una foto está en el almacén (`foto-en-el-almacen`): sigue pendiente para la conciliación"),

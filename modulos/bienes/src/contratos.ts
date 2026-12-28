@@ -66,6 +66,8 @@ export const EVENTOS_DE_BIENES = {
   cierreDeFotosConfirmado: { tipo: "bienes.cierre-de-fotos-confirmado", version: 1 },
   cierreDeFotosRechazado: { tipo: "bienes.cierre-de-fotos-rechazado", version: 1 },
   cierreDeFotosRetirado: { tipo: "bienes.cierre-de-fotos-retirado", version: 1 },
+  // T1-423: una foto guardada que ya no está en el almacén.
+  fotoGuardadaPerdida: { tipo: "bienes.foto-guardada-perdida", version: 1 },
   // T1-476: el inventario inicial lo pide congelar una persona y lo confirma otra.
   congelamientoPedido: { tipo: "bienes.congelamiento-pedido", version: 1 },
   congelamientoConfirmado: { tipo: "bienes.congelamiento-confirmado", version: 1 },
@@ -405,6 +407,23 @@ export type DatosCierreDeFotos = {
 };
 
 /**
+ * Una foto `guardada` que ya no está en el almacén o no tiene la retención (REQ-BIE-005; T1-423): es una pérdida de
+ * evidencia que alguien tiene que investigar. Su estado no cambió. Se supo al pedir el cierre de otra foto, que puede ser
+ * de otra empresa: el evento no dice quién lo pidió ni de cuál (contrato 7.2.10.2).
+ */
+export type DatosFotoGuardadaPerdida = {
+  fotoId: string;
+  observacionId: string;
+  bienId: string;
+  /** Empresa dueña de la foto: con esto autoriza quien recibe. */
+  empresaId: string;
+  linea: string;
+  hallazgo: HallazgoDeFotoPerdida;
+  /** ISO 8601. */
+  en: string;
+};
+
+/**
  * El pedido de congelar el inventario inicial de una línea, y cómo terminó: confirmado o rechazado por otra persona, o
  * retirado por quien lo pidió (REQ-BIE-006; T1-476). Sin efecto, porque la línea se congeló en un solo paso, solo en los
  * guardados antes de T1-478. Sin el motivo, que es texto libre reservado. Confirmado, sale también
@@ -473,6 +492,7 @@ export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", 
 export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRetirado = Evento<"bienes.cierre-de-fotos-retirado", DatosCierreDeFotos>;
+export type EventoFotoGuardadaPerdida = Evento<"bienes.foto-guardada-perdida", DatosFotoGuardadaPerdida>;
 export type EventoCongelamientoPedido = Evento<"bienes.congelamiento-pedido", DatosPedidoDeCongelamiento>;
 export type EventoCongelamientoConfirmado = Evento<"bienes.congelamiento-confirmado", DatosPedidoDeCongelamiento>;
 export type EventoCongelamientoRechazado = Evento<"bienes.congelamiento-rechazado", DatosPedidoDeCongelamiento>;

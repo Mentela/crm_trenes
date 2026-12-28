@@ -249,6 +249,21 @@ describe("lectura de un anexo", () => {
     expect(entradas[0]?.texto).toBe("1;1;VEHICULOS DE CALLE;AA000AA;IVECO;X;2017;CAMION");
   });
 
+  it("REQ-BIE-002: el recorte de la descripción a 4000 no parte un emoji ni otro carácter de dos unidades (T1-423)", () => {
+    const leer = (nombre: string) =>
+      analizarAnexo(
+        2,
+        `pagina;fila;nombre;ramal;provincia;estado;latitud;longitud;descripcion\n1;1;${nombre};;;;;;`,
+        "belgrano",
+      ).filas[0]?.descripcion;
+    for (const caracter of ["🚂", "𝐀"]) {
+      // Queda en las unidades 4000 y 4001: entra entero o no entra.
+      expect(leer(`${"x".repeat(3999)}${caracter}fin`)).toBe("x".repeat(3999));
+      expect(leer(`${"x".repeat(3998)}${caracter}fin`)).toBe(`${"x".repeat(3998)}${caracter}`);
+    }
+    expect(leer("x".repeat(4001))).toBe("x".repeat(4000));
+  });
+
   it("REQ-BIE-002: un archivo sin el encabezado del anexo se rechaza entero", () => {
     const error = errorDe(() => analizarAnexo(2, "pagina;fila;patente\n1;1;AA000AA", "belgrano"));
     expect(error).toMatchObject({ codigo: "planilla-invalida", estado: 422 });
