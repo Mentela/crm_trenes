@@ -6,6 +6,7 @@
   "description": "Eventos entre módulos y con sistemas externos: outbox transaccional, despacho con pg-boss y webhooks firmados con HMAC",
   "exports": {
     ".": "./src/index.ts",
+    "./definicion": "./src/definicion.ts",
     "./fallas": "./src/entradaDeFallas.ts"
   },
   "scripts": {

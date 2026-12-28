@@ -11,6 +11,7 @@ import { crearDb, crearPool, enTransaccion, sql, type Transaction } from "@crm/d
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { PgBoss } from "pg-boss";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eventoExterno } from "./definicion.ts";
 import {
   COLA_INTERNA,
   COLA_WEBHOOKS,
@@ -22,6 +23,9 @@ import { crearReceptor, desarrollo } from "./pruebas.test-utils.ts";
 import { publicar } from "./publicar.ts";
 import { cambiarActividad, crearSuscripcion } from "./suscripciones.ts";
 import type { TablasDeEventos } from "./tablas.ts";
+
+// Los eventos de estos tests salen por webhook: se declaran externos, como en el contrato de un módulo (T1-550).
+eventoExterno({ tipo: "sucesos.suceso-registrado", version: 1, motivo: "Evento de prueba que sale por webhook" });
 
 const VALOR = "Juana Pérez, DNI 20111222";
 const PARTES = [VALOR, "Juana", "20111222"];
