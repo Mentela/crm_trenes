@@ -11,19 +11,18 @@
 //     `retenida` (marca.ts). Con la suscripción pausada tampoco manda nada y la entrega espera, `pausada` (T1-437).
 //  4. `reencolarRetenidas()` vuelve a encolar las retenidas cuando la marca dice `produccion`, y
 //     `reencolarPausadas()` las pausadas cuando se reactiva su suscripción.
-//  5. Si un trabajo falla, el error entero va al log por `alFallar` en cada intento, y a pg-boss, que lo guarda en la
+//  5. Si un trabajo falla, el error va al log por `alFallar` en cada intento, y a pg-boss, que lo guarda en la
 //     base, solo la clase y el código (fallas.ts; Ley 25.326, art. 4; T1-541).
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
-import { codigoDelError } from "@crm/nucleo/errores-en-registros";
 import { CompiledQuery } from "kysely";
 import type { JobInsert, PgBoss } from "pg-boss";
 import { opcionDeDesarrollo } from "./desarrollo.ts";
 import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
-import { FallaDeTrabajo, IntentoFallido } from "./fallas.ts";
+import { codigoSeguro, IntentoFallido, registrarFalla } from "./fallas.ts";
 import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
 import { crearControlDeEnvio, type Decision, MarcaSinRespuesta } from "./marca.ts";
@@ -204,7 +203,12 @@ function motivoDeFalla(falla: unknown): string {
   if (falla instanceof Error && (falla.name === "TimeoutError" || falla.name === "AbortError")) {
     return "Tiempo agotado";
   }
-  const codigo = (falla as { code?: unknown } | null)?.code;
+  let codigo: unknown;
+  try {
+    codigo = (falla as { code?: unknown } | null)?.code;
+  } catch {
+    // Un error que falla al leerle el código: la entrega sigue su curso, sin citarlo.
+  }
   if (typeof codigo !== "string" || !/^[A-Z0-9_]{2,40}$/.test(codigo)) return "Error de red";
   if (codigo === "ENOTFOUND" || codigo === "EAI_AGAIN") return `No se pudo resolver el host del receptor (${codigo})`;
   return `Error de red (${codigo})`;
@@ -254,15 +258,8 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   const tiempoLimiteMs = opciones.tiempoLimiteMs ?? 10_000;
   const lote = opciones.lote ?? 100;
   const alFallar = opciones.alFallar ?? ((error: unknown) => console.error("Despachador de eventos:", error));
-  /** Deja en el log un intento fallido. Si el log falla, sale por la consola: su error no puede llegar a pg-boss. */
-  const registrarFalla = (cola: string, trabajo: { id: string; data: object }, error: unknown) => {
-    const falla = new FallaDeTrabajo({ cola, id: trabajo.id, datos: trabajo.data }, error);
-    try {
-      alFallar(falla);
-    } catch (delLog) {
-      console.error("Despachador de eventos:", falla, delLog);
-    }
-  };
+  const registrar = (cola: string, trabajo: { id: string; data: object }, error: unknown) =>
+    registrarFalla(alFallar, { cola, id: trabajo.id, datos: trabajo.data }, error);
   const decidirEnvio = crearControlDeEnvio(db, ({ accion, motivo }) => {
     const destino =
       accion === "retener"
@@ -615,7 +612,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         try {
           await procesarInterno(t.data);
         } catch (error) {
-          registrarFalla(COLA_INTERNA, t, error);
+          registrar(COLA_INTERNA, t, error);
           throw new IntentoFallido(t.data.suscriptor, error);
         }
       }
@@ -627,11 +624,11 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         let resultado: ResultadoDeEntrega;
         try {
           resultado = await intentarEntrega(entregaId, intentosPrevios, t.id, (falla) => {
-            registrarFalla(COLA_WEBHOOKS, t, falla);
-            motivo = codigoDelError(falla instanceof MarcaSinRespuesta ? falla.cause : falla);
+            registrar(COLA_WEBHOOKS, t, falla);
+            motivo = codigoSeguro(falla instanceof MarcaSinRespuesta ? falla.cause : falla);
           });
         } catch (error) {
-          registrarFalla(COLA_WEBHOOKS, t, error);
+          registrar(COLA_WEBHOOKS, t, error);
           throw new IntentoFallido(`la entrega ${entregaId}`, error);
         }
         if (resultado.reintentar) throw new ErrorDeEntrega(`Entrega ${entregaId}: ${resultado.codigo ?? motivo}`);

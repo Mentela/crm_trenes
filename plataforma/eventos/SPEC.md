@@ -42,8 +42,13 @@ El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; R
 | El envío, por la red, el DNS, el tiempo o la lectura de la marca | Si se reintenta, `ErrorDeEntrega` con el id, la clase y el código. Si no, nada | `FallaDeTrabajo` |
 | El receptor responde con un error | Si se reintenta, `ErrorDeEntrega` con el id y el código HTTP | Nada: no hay error, y el código queda en `ultimo_error` |
 | El trabajo vence | Un texto fijo de pg-boss | `FallaDeTrabajo`, si el suscriptor falla después |
+| El error falla al leerlo (un getter que lanza otro) | Lo mismo que en su fila, con «error ilegible» en lugar de la clase y el código | `FallaDeTrabajo` con lo que se pudo leer, o con «error ilegible» |
+| El log | Lo mismo que en su fila | Nada: la falla sale por la consola |
+| El trabajo sale bien y falla la consulta con que pg-boss lo marca terminado | El error de esa consulta, entero: si se cortó la conexión, con la dirección y el puerto de la base, sin usuario ni clave. Si el reintento sale bien, se pierde | Nada: ese error es de pg-boss y no pasa por `alFallar` |
 
 `FallaDeTrabajo` lleva la cola, el id y los datos del trabajo (que son solo ids) y, en `errors`, el error original y cada una de sus causas. Puede citar datos: es para el log y no se guarda en la base. Sale en cada intento, también en el último.
+
+Si el error trae bytes de la red o datos del pedido, en `errors` va una copia sin ellos (`src/errorParaElLog.ts`): un receptor puede devolver lo que recibió, con la firma, el token y la clave de la URL. Se sacan `rawPacket` y cualquier otro valor binario, `data` en un error `HPE_*` de `fetch`, `input` y `base` en `ERR_INVALID_URL`, y `cert` en `ERR_TLS_CERT_ALTNAME_INVALID`. Quedan el mensaje, `code` y `reason`.
 
 ## Una base de pruebas no entrega webhooks
 

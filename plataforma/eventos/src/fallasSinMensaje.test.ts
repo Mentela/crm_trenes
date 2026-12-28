@@ -2,6 +2,9 @@
 // de un error de la base puede citar un valor, por ejemplo el nombre de una persona: va solo al log (`alFallar`), y
 // pg-boss guarda la clase y el código. PostgreSQL y pg-boss reales, con los roles de producción: publica crm_app y
 // despacha crm_worker.
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import path from "node:path";
 import { inspect } from "node:util";
 import { crearDb, crearPool, enTransaccion, sql, type Transaction } from "@crm/db";
@@ -23,6 +26,14 @@ import type { TablasDeEventos } from "./tablas.ts";
 const VALOR = "Juana Pérez, DNI 20111222";
 const PARTES = [VALOR, "Juana", "20111222"];
 const SUSCRIPTOR = "regulatorio.hechos";
+
+/** El pino del worker, que es quien escribe estos avisos: este paquete no depende de él. */
+const pino: (
+  opciones: object,
+  destino: { write(linea: string): void },
+) => { error(objeto: object, texto: string): void } = createRequire(
+  new URL("../../../apps/worker/package.json", import.meta.url),
+)("pino");
 
 let base: BaseDePrueba<TablasDeEventos>;
 let poolWorker: ReturnType<typeof crearPool>;
@@ -168,6 +179,17 @@ const romperAlGuardar = () =>
       declare n integer; begin n := '${VALOR}'::text::integer; return new; end $$;
     create trigger romper before update on eventos.entregas for each row execute function public.romper()`);
 
+/** Un error que falla, citando el dato, cuando se le lee la causa o el código. */
+function ilegible() {
+  const lanzar = () => {
+    throw new Error(VALOR);
+  };
+  return Object.defineProperties(new Error("se pudo leer"), {
+    cause: { get: lanzar },
+    code: { get: lanzar, enumerable: true },
+  });
+}
+
 describe("falla un suscriptor interno", () => {
   it("REQ-PLA-003 y REQ-PLA-011: un error de la base que cita a una persona no queda en ninguna tabla; el error entero, en el log en cada intento, y se reintenta igual", async () => {
     const original = vi.fn(consultaQueCita);
@@ -282,9 +304,136 @@ describe("falla un suscriptor interno", () => {
     await sinRastros();
     expect(inspect(consola.mock.calls, { depth: 8 })).toContain(MENSAJE);
   }, 40_000);
+
+  it("REQ-PLA-003: un error que falla al leerle la causa o el código deja un texto fijo en la cola", async () => {
+    await iniciar(
+      async () => {
+        throw ilegible();
+      },
+      { maxIntentos: 0 },
+    );
+    await publicarComoApp();
+
+    const { output, id } = await trabajoEn(COLA_INTERNA, "failed");
+    expect(output).toMatchObject(salida(SUSCRIPTOR, "error ilegible"));
+    await sinRastros("se pudo leer");
+    expect(enElLog()).toMatchObject([{ trabajoId: id, errors: [{ message: "se pudo leer" }, "no se pudo leer"] }]);
+  }, 40_000);
+
+  it("REQ-PLA-003: si no se puede leer nada del error, el log recibe el trabajo y un texto fijo", async () => {
+    const lanzar = () => {
+      throw new Error(VALOR);
+    };
+    const opaco = new Proxy(new Error(VALOR), { get: lanzar, ownKeys: lanzar, getPrototypeOf: lanzar });
+    await iniciar(
+      async () => {
+        throw opaco;
+      },
+      { maxIntentos: 0 },
+    );
+    await publicarComoApp();
+
+    const { output, id } = await trabajoEn(COLA_INTERNA, "failed");
+    expect(output).toMatchObject(salida(SUSCRIPTOR, "error ilegible"));
+    await sinRastros();
+    expect(enElLog()).toMatchObject([{ trabajoId: id, errors: ["error ilegible"] }]);
+  }, 40_000);
+
+  it("REQ-PLA-003: si fallan el log y la consola, tampoco llega nada a la cola", async () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {
+      throw new Error(`no se pudo escribir ${VALOR}`);
+    });
+    await iniciar(consultaQueCita, {
+      maxIntentos: 0,
+      alFallar: () => {
+        throw new Error(VALOR);
+      },
+    });
+    await publicarComoApp();
+
+    const { output } = await trabajoEn(COLA_INTERNA, "failed");
+    expect(output).toMatchObject(salida(SUSCRIPTOR, "DatabaseError 22P02"));
+    await sinRastros();
+    expect(consola).toHaveBeenCalled();
+  }, 40_000);
 });
 
 describe("falla la entrega de un webhook", () => {
+  it("REQ-PLA-003: si el receptor devuelve en crudo lo que recibe, el log lleva el código y no esos bytes", async () => {
+    const abiertos = new Set<Socket>();
+    let recibido = "";
+    const eco = createServer((conexion) => {
+      abiertos.add(conexion);
+      conexion.on("error", () => {});
+      conexion.on("data", (parte) => {
+        recibido += parte;
+        conexion.write(parte);
+      });
+    }).listen(0, "127.0.0.1");
+    await once(eco, "listening");
+    try {
+      const { port } = eco.address() as AddressInfo;
+      await base.pool.query("update eventos.suscripciones set url = $1", [
+        `http://usuario:clave@127.0.0.1:${port}/webhooks?token=secreto`,
+      ]);
+      const lineas: string[] = [];
+      const log = pino({}, { write: (linea) => void lineas.push(linea) });
+      await iniciar(undefined, {
+        maxIntentos: 1,
+        alFallar: (error) => {
+          avisos.push(error);
+          log.error({ err: error }, "aviso");
+        },
+      });
+      await publicarComoApp();
+
+      await trabajoEn(COLA_WEBHOOKS, "completed");
+      // El receptor recibió, y devolvió, lo que no puede estar en el log.
+      for (const parte of [/token=secreto/, /authorization: Basic/i, /x-crm-firma/i, /suc_1/]) {
+        expect(recibido).toMatch(parte);
+      }
+      expect(enElLog()).toHaveLength(1);
+      expect(enElLog()[0]?.errors).toMatchObject([
+        {
+          code: expect.stringMatching(/^HPE_/),
+          message: expect.stringContaining("Parse Error"),
+          reason: expect.any(String),
+        },
+      ]);
+      expect(enElLog()[0]?.errors[0]).not.toHaveProperty("rawPacket");
+      expect(lineas).toHaveLength(1);
+      expect(JSON.parse(lineas[0] as string).err.aggregateErrors[0].code).toMatch(/^HPE_/);
+      // Ni con su nombre ni como lista de números.
+      expect(lineas[0]).not.toMatch(/rawPacket|"Buffer"|\d+,\d+,\d+|token|secreto/);
+    } finally {
+      for (const conexion of abiertos) conexion.destroy();
+      eco.close();
+    }
+  }, 40_000);
+
+  it("REQ-PLA-003: un error de red que falla al leerlo deja un texto fijo en la cola, y la entrega sigue su curso", async () => {
+    await base.pool.query("update eventos.suscripciones set url = 'http://receptor.prueba/webhooks'");
+    await iniciar(undefined, {
+      maxIntentos: 2,
+      resolver: async () => {
+        throw ilegible();
+      },
+    });
+    await publicarComoApp();
+
+    const { output } = await trabajoEn(COLA_WEBHOOKS, "retry");
+    expect(output).toMatchObject({
+      name: "ErrorDeEntrega",
+      message: expect.stringMatching(/^Entrega ent_\S+: error ilegible$/),
+    });
+    await trabajoEn(COLA_WEBHOOKS, "completed");
+    expect(
+      await base.db.selectFrom("eventos.entregas").select(["estado", "intentos", "ultimo_error"]).execute(),
+    ).toEqual([{ estado: "fallida", intentos: 2, ultimo_error: "Error de red" }]);
+    await sinRastros("se pudo leer");
+    expect(enElLog()).toHaveLength(2);
+  }, 60_000);
+
   it("REQ-PLA-003 y REQ-PLA-011: una falla de la base al guardar el resultado no deja el dato en ninguna tabla; el error entero, en el log en cada intento, y se reintenta igual", async () => {
     await romperAlGuardar();
     await iniciar();
