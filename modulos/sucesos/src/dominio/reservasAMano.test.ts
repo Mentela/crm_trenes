@@ -6,9 +6,11 @@ import type { DatosDePersona } from "./personas.ts";
 import { datosDelRegistroEmitido, type FilaParaEmitir } from "./remisionALaCnrt.ts";
 import {
   type DecisionGuardada,
+  exigirCopiasDecididas,
   exigirLasMismasReservas,
   exigirLoReservadoAntes,
   huellaDelTexto,
+  medidasEnClaro,
   type Reserva,
   reservasDelDocumento,
   textosEnClaro,
@@ -25,6 +27,7 @@ const fila = (n: number, causas: string[] | null, medidas: string[]) =>
     sucesoId: `suc_${n}`,
     numero: `BEL-2027-000${n}`,
     empresa: "e",
+    informeId: `inv_${n}`,
     lugar: { linea: "belgrano", ramal: "c3", km: 210.5 },
     tipologia: {
       registro: "accidentes",
@@ -47,7 +50,9 @@ const origenes = new Map([
   ["inv_1", { sucesoId: "suc_1", version: 2 }],
   ["med_10", { sucesoId: "suc_1", version: 3 }],
 ]);
-const decidida = (r: Reserva): DecisionGuardada => ({
+/** `i`: cada decisión, en su documento. */
+const decidida = (r: Reserva, i = 0): DecisionGuardada => ({
+  ...{ empresa: "e", documentoId: `inf_${i}` },
   ...{ sucesoId: "suc_1", campo: r.campo, id: r.id, huella: huellaDelTexto(r.texto), enClaro: r.enClaro },
 });
 const codigo = (hacer: () => unknown) => {
@@ -100,12 +105,62 @@ describe("qué sale en el documento", () => {
   });
 });
 
+describe("el mismo texto en otro lugar del documento (T1-559)", () => {
+  const copias = (filas: FilaParaEmitir[], marcas: Reserva[], anteriores: Reserva[] = [], personas = "Nadie") => {
+    const { enClaro } = datosDelRegistroEmitido(filas, {
+      ...{ empresa: "e", linea: "belgrano", corte: new Date(0), leidoEn: new Date(0) },
+      semestre: { numero: 1, desde: "2027-03-01", hasta: "2027-08-31" },
+      personasDe: new Map(filas.map((f) => [f.sucesoId, [{ nombre: personas }]])),
+      reservas: marcas.map((m) => ({ ...m, sucesoId: "suc_1" })),
+    });
+    try {
+      exigirCopiasDecididas(marcas, enClaro, anteriores.map(decidida), "e");
+    } catch (error) {
+      if (error instanceof ErrorDeDominio) return error.errores?.map((e) => e.mensaje);
+      throw error;
+    }
+    return [];
+  };
+
+  it("REQ-SUC-014: nombra la copia en causa y en medida, cruzadas o no, de cualquier suceso, y una causa repetida una sola vez", () => {
+    const filas = [fila(1, [CAUSA, MEDIDA], [MEDIDA, MEDIDA]), fila(2, [MEDIDA, MEDIDA], [CAUSA])];
+    expect(copias(filas, [medida()])).toEqual([
+      "BEL-2027-0001: una causa del informe inv_1",
+      "BEL-2027-0001: la medida med_11",
+      "BEL-2027-0002: una causa del informe inv_2",
+    ]);
+    expect(copias(filas, [causa()])).toEqual(["BEL-2027-0002: la medida med_20"]);
+  });
+
+  it("REQ-SUC-014: la que ya tapa el filtro de personas no sale en claro: no hay nada que decidir", () => {
+    expect(copias([fila(1, null, [MEDIDA, MEDIDA])], [medida()], [], "Quirós")).toEqual([]);
+  });
+
+  it("REQ-SUC-014: idéntico es sin que cambie un carácter, como al marcar: con otra mayúscula, otro espacio, un punto o la tilde escrita aparte es otro texto", () => {
+    const otros = [MEDIDA.toUpperCase(), "Avisar  a Quirós", `${MEDIDA}.`, MEDIDA.normalize("NFD")];
+    expect(copias([fila(1, null, [MEDIDA, ...otros])], [medida()])).toEqual([]);
+    expect(copias([fila(1, null, [MEDIDA, ...otros, MEDIDA])], [medida()])).toEqual([
+      "BEL-2027-0001: la medida med_15",
+    ]);
+  });
+
+  it("REQ-SUC-014: la que se dejó en claro vale para los que siguen, hasta que el texto se reserva en un lugar nuevo; y si el original deja de estar reservado, no se pregunta", () => {
+    const filas = [fila(1, null, [MEDIDA, MEDIDA, MEDIDA])];
+    const [segunda, tercera] = [medida({ id: "med_11" }), medida({ id: "med_12" })];
+    const dejada = { ...segunda, enClaro: true };
+    expect(copias(filas, [medida(), dejada, { ...tercera, enClaro: true }])).toEqual([]);
+    expect(copias(filas, [medida()], [medida(), dejada, medida()])).toEqual(["BEL-2027-0001: la medida med_12"]);
+    expect(copias(filas, [medida(), tercera], [medida(), dejada])).toEqual(["BEL-2027-0001: la medida med_11"]);
+    expect(copias(filas, [medida({ enClaro: true })], [medida()])).toEqual([]);
+  });
+});
+
 describe("lo que se decidió antes", () => {
   const filas = [fila(1, [CAUSA, "Riel fisurado"], [MEDIDA])];
 
   it("REQ-SUC-014: vale la última decisión sobre cada texto, y la de un texto que no sale en este documento no frena", () => {
     const exigir = (reservas: Reserva[], anteriores: Reserva[], enFilas = filas) =>
-      codigo(() => exigirLoReservadoAntes(reservas, enFilas, anteriores.map(decidida)));
+      codigo(() => exigirLoReservadoAntes(reservas, enFilas, anteriores.map(decidida), "e"));
     const enClaro = causa({ enClaro: true });
     expect(exigir([], [])).toBeNull();
     expect(exigir([], [causa()])).toBe("reserva-anterior-sin-decidir");
@@ -164,11 +219,12 @@ it("REQ-SUC-014: para leerlo, un texto queda reservado según la última decisi�
 });
 
 describe("lo que un documento emitido lleva en claro y hoy está reservado", () => {
-  const emitida = (causas: string[] | null, medidas: string[]) => ({
-    ...{ sucesoId: "suc_1", numero: "BEL-2027-0001", causas, medidas },
+  const emitida = (causas: string[] | null, medidas: string[], n = 1) => ({
+    ...{ sucesoId: `suc_${n}`, numero: `BEL-2027-000${n}`, informeId: `inv_${n}`, causas },
+    medidas: medidas.map((descripcion, i) => ({ id: `med_${n}${i}`, descripcion })),
   });
-  const enClaro = (filas: ReturnType<typeof emitida>[], decisiones: Reserva[], propias: Reserva[] = []) =>
-    textosEnClaro(filas, decisiones.map(decidida), propias.map(decidida)).map((t) => [t.numero, t.campo, t.id]);
+  const enClaro = (filas: ReturnType<typeof emitida>[], decisiones: Reserva[]) =>
+    textosEnClaro(filas, decisiones.map(decidida)).map((t) => [t.numero, t.campo, t.id]);
 
   it("REQ-SUC-014: dice el suceso, el campo y el id de cada texto que salió en claro, y vale la última decisión", () => {
     const filas = [emitida(["Riel fisurado", CAUSA], [MEDIDA])];
@@ -185,8 +241,35 @@ describe("lo que un documento emitido lleva en claro y hoy está reservado", () 
   it("REQ-SUC-014: no cuenta lo que ese documento tapó, a mano o por el filtro, ni lo que no llevaba", () => {
     expect(enClaro([emitida(["[reservado]"], ["[reservado] a mano"])], [causa(), medida()])).toEqual([]);
     expect(enClaro([emitida(null, [])], [causa(), medida()])).toEqual([]);
-    expect(enClaro([{ ...emitida([CAUSA], [MEDIDA]), sucesoId: "suc_2" }], [causa(), medida()])).toEqual([]);
-    // Otra medida del suceso dice lo mismo y no se marcó: este documento ya decidió sobre la marcada.
-    expect(enClaro([emitida(null, ["[reservado] a mano", MEDIDA])], [medida()], [medida()])).toEqual([]);
+  });
+
+  it("REQ-SUC-014: la copia que lleva en claro sí cuenta, en otro suceso o en el mismo, también si ese documento tapó la marcada", () => {
+    expect(enClaro([emitida([CAUSA], [MEDIDA], 2)], [causa(), medida()])).toEqual([
+      ["BEL-2027-0002", "causas", "inv_2"],
+      ["BEL-2027-0002", "medidas", "med_20"],
+    ]);
+    expect(enClaro([emitida(null, ["[reservado] a mano", MEDIDA])], [medida()])).toEqual([
+      ["BEL-2027-0001", "medidas", "med_11"],
+    ]);
+    // Cruzada: una causa que dice lo que se reservó en una medida.
+    expect(enClaro([emitida([MEDIDA], [], 2)], [medida()])).toEqual([["BEL-2027-0002", "causas", "inv_2"]]);
+    // La copia que alguien dejó en claro, no; si después se reserva en un lugar nuevo, sí.
+    const copia = medida({ id: "med_11", enClaro: true });
+    const filas = [emitida(null, ["[reservado] a mano", MEDIDA])];
+    expect(enClaro(filas, [medida(), copia, medida()])).toEqual([]);
+    expect(enClaro(filas, [medida(), copia, medida({ id: "med_20" })])).toEqual([
+      ["BEL-2027-0001", "medidas", "med_11"],
+    ]);
+  });
+
+  it("REQ-SUC-014: a cada medida emitida le encuentra su id por lo que dice y su hora, sin las que ese documento tapó", () => {
+    const [h, otraHora] = ["2027-07-02T13:00:00.000Z", "2027-07-03T13:00:00.000Z"];
+    const de = (id: string, cumplidaEn = h) => ({ id, descripcion: MEDIDA, cumplidaEn });
+    const emitidas = [
+      { descripcion: "[reservado] a mano", cumplidaEn: h },
+      { descripcion: MEDIDA, cumplidaEn: h },
+    ];
+    const delSuceso = [de("med_1"), de("med_2"), de("med_3", otraHora), { ...de("med_4"), descripcion: "Otra" }];
+    expect(medidasEnClaro(emitidas, delSuceso, new Set(["med_1"])).map((m) => m.id)).toEqual(["med_2"]);
   });
 });

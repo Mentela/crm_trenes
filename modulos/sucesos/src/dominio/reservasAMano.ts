@@ -5,7 +5,10 @@
 // - Qué texto: la medida o el informe por su id y su versión, y además el texto que leyó quien marca. Una causa no tiene id
 //   propio: su texto dice cuál es, nunca su lugar en la lista. Con otra versión, 409; si el texto no sale en ese documento, 422.
 // - Lo reservado una vez no vuelve a salir por descuido: un documento posterior que lleva ese texto lo tiene que marcar otra
-//   vez, o decir con `enClaro` y su motivo que vuelve a salir. Vale la última decisión.
+//   vez, o decir con `enClaro` y su motivo que vuelve a salir. Vale la última decisión de cada empresa y, si no coinciden,
+//   queda reservado: la misma regla para emitir, para registrar un envío y para leer (`reservadasPor`, T1-559).
+// - El mismo texto en otro lugar es una copia, sea causa o medida y de cualquier suceso (T1-559). El sistema no la tapa por su
+//   cuenta: si va a salir en claro, alguien la marca o la deja con `enClaro`. Es el mismo si no cambia ningún carácter.
 // - Un documento anterior que lo lleva en claro no se registra como enviado por descuido: registrarlo se lo muestra a la CNRT.
 //   Si ya se envió de verdad, quien lo registra lo confirma con un motivo (contrato 7.6.5.1).
 import { createHash } from "node:crypto";
@@ -28,7 +31,7 @@ export type PedidoDeReserva = {
   version: number;
   /** El texto entero, tal como se leyó. */
   texto: string;
-  /** Un documento anterior lo reservó a mano y en este vuelve a salir. */
+  /** Está reservado a mano, o dice lo mismo que uno que lo está, y en este documento sale igual. */
   enClaro?: boolean;
   motivo?: string;
 };
@@ -38,12 +41,18 @@ export type ReservaDelSuceso = Reserva & { sucesoId: string };
 
 /** Una decisión ya guardada sobre un texto. */
 export type DecisionGuardada = {
+  /** La empresa del documento con el que se tomó, y ese documento. */
+  empresa: string;
+  documentoId: string;
   sucesoId: string;
   campo: CampoReservable;
   id: string;
   huella: string;
   enClaro: boolean;
 };
+
+/** Un texto del registro semestral que el documento lleva en claro. `numero`, el del suceso como sale en él. */
+export type TextoDelDocumento = { sucesoId: string; numero: string; campo: CampoReservable; id: string; texto: string };
 
 /** De qué suceso es cada medida o informe que nombran las marcas, y su versión vigente. */
 export type OrigenDelTexto = { sucesoId: string; version: number };
@@ -147,32 +156,87 @@ export function reservasDelDocumento(
 const cualEs = (d: { campo: CampoReservable; id: string }) =>
   d.campo === "medidas" ? `la medida ${d.id}` : `una causa del informe ${d.id}`;
 
+/** La última decisión de cada empresa sobre cada texto, de las que lo reservan. `decisiones`: en el orden en que se tomaron. */
+const reservadasPor = (decisiones: readonly DecisionGuardada[]): DecisionGuardada[] =>
+  [...new Map(decisiones.map((d) => [JSON.stringify([d.empresa, claveDe(d)]), d])).values()].filter((d) => !d.enClaro);
+
+/** Qué textos están reservados a mano, en su lugar o en otro. */
+function estadoDe(decisiones: readonly DecisionGuardada[]) {
+  const reservadas = reservadasPor(decisiones);
+  const claves = new Set(reservadas.map(claveDe));
+  const huellas = new Set(reservadas.map((d) => d.huella));
+  // Las copias que alguien dejó en claro, por su texto. Si después se lo reserva en un lugar nuevo, se vuelven a decidir: quien
+  // las dejó no lo sabía. En un mismo documento, lo reservado va primero: las dos decisiones se tomaron juntas.
+  const dejadas = new Map<string, Set<string>>();
+  const quienesLoReservan = new Map<string, Set<string>>();
+  for (const juntas of Map.groupBy(decisiones, (d) => d.documentoId).values()) {
+    for (const d of [...juntas.filter((x) => !x.enClaro), ...juntas.filter((x) => x.enClaro)]) {
+      const clave = claveDe(d);
+      const empresas = quienesLoReservan.get(clave) ?? new Set();
+      quienesLoReservan.set(clave, empresas);
+      if (d.enClaro) {
+        dejadas.set(d.huella, (dejadas.get(d.huella) ?? new Set()).add(clave));
+        empresas.delete(d.empresa);
+      } else {
+        if (empresas.size === 0) dejadas.delete(d.huella);
+        empresas.add(d.empresa);
+      }
+    }
+  }
+  return {
+    reservadas,
+    /** Ese texto, en ese lugar. */
+    reservado: (d: { campo: CampoReservable; id: string; huella: string }) => claves.has(claveDe(d)),
+    /** Ese texto, en cualquier lugar. */
+    seReservo: (huella: string) => huellas.has(huella),
+    /** Dice lo mismo que uno reservado, y nadie decidió que salga igual. */
+    copiaSinDecidir: (d: { campo: CampoReservable; id: string; huella: string }) =>
+      !claves.has(claveDe(d)) && huellas.has(d.huella) && !dejadas.get(d.huella)?.has(claveDe(d)),
+  };
+}
+
+/** Lo ya decidido y, como lo último que decidió la empresa, las marcas de este documento. */
+const conLasMarcas = (
+  anteriores: readonly DecisionGuardada[],
+  marcas: readonly Reserva[],
+  empresa: string,
+): DecisionGuardada[] => [
+  ...anteriores,
+  ...marcas.map(({ campo, id, texto, enClaro }) => ({
+    ...{ empresa, documentoId: "", sucesoId: "", campo, id, huella: huellaDelTexto(texto), enClaro },
+  })),
+];
+
 /**
- * Contra lo que ya se decidió en los documentos anteriores del concesionario, en su orden (`anteriores`): un texto que sale
- * en este documento y está reservado a mano se marca otra vez o se deja salir a propósito. Sin esto, corregir el registro con
- * otro corte mandaría en claro el nombre que quien presenta cree reservado (Ley 25.326, art. 4).
+ * Contra lo que ya se decidió en los documentos anteriores, en su orden (`anteriores`), sean de la empresa que emite o de otra:
+ * un texto que sale en este documento y está reservado a mano se marca otra vez o se deja salir a propósito. Sin esto, corregir
+ * el registro con otro corte mandaría en claro el nombre que quien presenta cree reservado (Ley 25.326, art. 4). `enClaro` vale
+ * solo para uno reservado y para el que dice lo mismo que uno reservado (T1-559).
  */
 export function exigirLoReservadoAntes(
   reservas: readonly Reserva[],
   filas: readonly FilaDelRegistro[],
   anteriores: readonly DecisionGuardada[],
+  empresa: string,
 ): void {
-  const vigentes = new Map(anteriores.map((d) => [claveDe(d), d]));
-  const errores = reservas.flatMap((r, i) =>
-    r.enClaro && vigentes.get(claveDeLaReserva(r))?.enClaro !== false
+  const antes = estadoDe(anteriores);
+  const despues = estadoDe(conLasMarcas(anteriores, reservas, empresa));
+  const errores = reservas.flatMap((r, i) => {
+    const huella = huellaDelTexto(r.texto);
+    return r.enClaro && !antes.reservado({ ...r, huella }) && !despues.seReservo(huella)
       ? [{ campo: `reservas.${i}`, mensaje: "Ese texto no está reservado a mano: sale en claro sin marcarlo" }]
-      : [],
-  );
+      : [];
+  });
   if (errores.length > 0) throw invalidas(errores);
   const decididos = new Set(reservas.map(claveDeLaReserva));
   const filaDe = new Map(filas.map((f) => [f.sucesoId, f]));
-  const faltan = [...vigentes].flatMap(([clave, d]) => {
+  const faltan = [...new Map(antes.reservadas.map((d) => [claveDe(d), d]))].flatMap(([clave, d]) => {
     const fila = filaDe.get(d.sucesoId);
     const sale =
       d.campo === "medidas"
         ? fila?.medidasAdoptadas.some((m) => m.medidaId === d.id)
         : fila?.causasPresuntas?.some((c) => huellaDelTexto(c) === d.huella);
-    if (!fila || !sale || d.enClaro || decididos.has(clave)) return [];
+    if (!fila || !sale || decididos.has(clave)) return [];
     return [{ campo: "reservas", mensaje: `${fila.numero}: ${cualEs(d)}` }];
   });
   if (faltan.length === 0) return;
@@ -184,27 +248,78 @@ export function exigirLoReservadoAntes(
   );
 }
 
+/**
+ * Ley 25.326, arts. 4, 9 y 10 (T1-559): lo reservado a mano nombra a una persona en cualquier lugar que diga lo mismo. Si el
+ * documento lleva una copia en claro que nadie decidió, no se emite. `enClaro`: lo que armó `datosDelRegistroEmitido`, así lo que
+ * se compara es lo que sale. Se nombran solo las copias de este documento, que quien emite ve entero.
+ */
+export function exigirCopiasDecididas(
+  marcas: readonly Reserva[],
+  enClaro: readonly TextoDelDocumento[],
+  anteriores: readonly DecisionGuardada[],
+  empresa: string,
+): void {
+  const { copiaSinDecidir } = estadoDe(conLasMarcas(anteriores, marcas, empresa));
+  const copias = enClaro.filter((t) => copiaSinDecidir({ ...t, huella: huellaDelTexto(t.texto) }));
+  if (copias.length === 0) return;
+  throw conflicto(
+    "texto-repetido-sin-decidir",
+    "Un texto reservado a mano se repite en el documento y saldría en claro",
+    "Marcá también cada copia o, si tiene que salir, mandala con `enClaro` y el motivo. No se emitió nada",
+    // Una causa repetida en su informe es una sola.
+    [...new Set(copias.map((t) => `${t.numero}: ${cualEs(t)}`))].map((mensaje) => ({ campo: "reservas", mensaje })),
+  );
+}
+
 /** Los textos de un suceso tal como salieron en un documento emitido. */
-export type FilaYaEmitida = { sucesoId: string; numero: string; causas: string[] | null; medidas: string[] };
-export type TextoEnClaro = { sucesoId: string; numero: string; campo: CampoReservable; id: string };
+export type FilaYaEmitida = {
+  sucesoId: string;
+  numero: string;
+  /** El informe que lleva las causas: un suceso tiene uno solo. */
+  informeId: string | null;
+  causas: string[] | null;
+  medidas: { id: string; descripcion: string }[];
+};
+export type TextoEnClaro = Omit<TextoDelDocumento, "texto"> & {
+  /** No se reservó ese, sino otro que dice lo mismo (T1-559). */
+  copia: boolean;
+};
 
 /**
- * Lo que un documento ya emitido lleva en claro y la última decisión reserva a mano. Se compara con lo que se emitió: un texto
- * que ese documento tapó, a mano (`propias`, sus decisiones) o por el filtro, no cuenta, aunque otra medida diga lo mismo.
+ * El id de cada medida que un documento ya emitido lleva en claro, que no se guarda con él: la que dice eso y se cumplió a esa
+ * hora, entre las del suceso (`delSuceso`) que el documento no tapó a mano (`tapadas`). Lo cumplido no cambia más. Si son varias
+ * iguales, todas.
+ */
+export function medidasEnClaro(
+  emitidas: readonly { descripcion: string; cumplidaEn: string }[],
+  delSuceso: readonly { id: string; descripcion: string; cumplidaEn: string }[],
+  tapadas: ReadonlySet<string>,
+): { id: string; descripcion: string }[] {
+  const salio = new Set(emitidas.map((m) => JSON.stringify([m.descripcion, m.cumplidaEn])));
+  return delSuceso.filter((m) => !tapadas.has(m.id) && salio.has(JSON.stringify([m.descripcion, m.cumplidaEn])));
+}
+
+/**
+ * Lo que un documento ya emitido lleva en claro y hoy está reservado a mano, en su lugar o en otro que dice lo mismo (T1-559). Se
+ * compara con lo que se emitió: un texto que ese documento tapó, a mano o por el filtro, no cuenta; su copia, sí.
  */
 export function textosEnClaro(
   filas: readonly FilaYaEmitida[],
   decisiones: readonly DecisionGuardada[],
-  propias: readonly DecisionGuardada[],
 ): TextoEnClaro[] {
-  const tapados = new Set(propias.filter((d) => !d.enClaro).map(claveDe));
-  const filaDe = new Map(filas.map((f) => [f.sucesoId, f]));
-  const vigentes = new Map(decisiones.map((d) => [claveDe(d), d]));
-  return [...vigentes].flatMap(([clave, d]) => {
-    const fila = filaDe.get(d.sucesoId);
-    if (!fila || d.enClaro || tapados.has(clave) || !fila[d.campo]?.some((t) => huellaDelTexto(t) === d.huella))
-      return [];
-    return [{ sucesoId: d.sucesoId, numero: fila.numero, campo: d.campo, id: d.id }];
+  const estado = estadoDe(decisiones);
+  return filas.flatMap(({ sucesoId, numero, informeId, causas, medidas }) => {
+    const textos = [
+      ...[...new Set(causas)].map((texto) => ({ campo: "causas" as const, id: informeId ?? "", texto })),
+      ...medidas.map((m) => ({ campo: "medidas" as const, id: m.id, texto: m.descripcion })),
+    ];
+    return textos.flatMap(({ campo, id, texto }) => {
+      const cual = { campo, id, huella: huellaDelTexto(texto) };
+      const copia = estado.copiaSinDecidir(cual);
+      // Con la marca en su lugar, una medida tapada tiene el id de una reservada y no dice lo mismo.
+      const reservado = estado.reservado(cual) && estado.seReservo(cual.huella);
+      return copia || reservado ? [{ sucesoId, numero, campo, id, copia }] : [];
+    });
   });
 }
 
@@ -239,7 +354,10 @@ export function exigirConfirmacionEnClaro(
       "El documento lleva en claro textos que se reservaron a mano",
       `Es el ${documento.id}, con corte ${documento.corte}. Si todavía no se mandó, mandá uno que los reserve. Si ya se ` +
         "mandó, registralo con `confirmaEnClaro` y el motivo: desde ahí la CNRT lo ve en el sistema. No se registró nada",
-      enClaro.map((t) => ({ campo: t.campo, mensaje: `${t.numero}: ${cualEs(t)}` })),
+      enClaro.map((t) => ({
+        campo: t.campo,
+        mensaje: `${t.numero}: ${cualEs(t)}${t.copia ? ", que dice lo mismo que un texto reservado" : ""}`,
+      })),
     );
   }
   const motivo = confirmacion.motivo?.trim() ?? "";
@@ -259,9 +377,8 @@ export type TextosReservados = {
  * Lo reservado a mano según la última decisión de cada empresa sobre cada texto, en el orden en que se tomaron. Si dos
  * empresas decidieron distinto, queda reservado (Ley 25.326, art. 10).
  */
-export function textosReservadosPor(decisiones: readonly (DecisionGuardada & { empresa: string })[]): TextosReservados {
-  const ultimas = new Map(decisiones.map((d) => [`${d.empresa} ${claveDe(d)}`, d]));
-  const reservadas = [...ultimas.values()].filter((d) => !d.enClaro);
+export function textosReservadosPor(decisiones: readonly DecisionGuardada[]): TextosReservados {
+  const reservadas = reservadasPor(decisiones);
   const medidas = new Set(reservadas.filter((d) => d.campo === "medidas").map((d) => d.id));
   const causas = new Set(reservadas.filter((d) => d.campo === "causas").map((d) => `${d.sucesoId} ${d.huella}`));
   return {
