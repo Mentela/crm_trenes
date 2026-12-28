@@ -14,6 +14,7 @@ import type { ErrorDeCampo } from "../dominio/bienes.ts";
 import { jsonCanonico } from "../dominio/huella.ts";
 import type { DependenciasDeBienes } from "./bienes.ts";
 import type { Trx } from "./comun.ts";
+import { ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import { tamanoMaximoDe } from "./fotos.ts";
 
 /** Las actas y las constancias de envío: solo PDF (el almacén acepta también JPEG y PNG). */
@@ -143,7 +144,7 @@ export async function subirPdf(
       estado: 502,
       detalle: "El almacén no confirmó la subida: no se guardó el registro; volvé a intentarlo",
     });
-    error.cause = causa;
+    error.cause = new ErrorDelAlmacen(causa, clave);
     throw error;
   } finally {
     clearTimeout(plazo);
@@ -273,8 +274,8 @@ function motivoDelError(error: ErrorDeDominio): MotivoDelContenido | undefined {
 
 /**
  * Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada;
- * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) se relanza; si es de dominio, sin su
- * mensaje.
+ * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) sale como `ErrorDelAlmacen`, sin lo que
+ * contestó (T1-557); si es de dominio, sin su mensaje.
  */
 export async function contenidoContraElAlmacen(
   almacen: Almacen,
@@ -285,7 +286,7 @@ export async function contenidoContraElAlmacen(
     if (leido.huella === archivo.huella) return null;
     return problemaDe("otro-archivo");
   } catch (error) {
-    if (!(error instanceof ErrorDeDominio)) throw error;
+    if (!(error instanceof ErrorDeDominio)) throw new ErrorDelAlmacen(error, archivo.clave);
     const motivo = motivoDelError(error);
     if (!motivo) throw sinSuMensaje(error);
     return problemaDe(motivo);
