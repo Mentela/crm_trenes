@@ -6,6 +6,7 @@
 // congela el acta (contrato 5.4.2 y 9.6.7).
 import type { VersionDeSegmento } from "./correccionDeCapas.ts";
 import type { Progresivas } from "./elementosEncima.ts";
+import { extremosEnMetros } from "./km.ts";
 import {
   alReves,
   type CampoDeKm,
@@ -18,6 +19,7 @@ import {
   type Numeraciones,
   puntasEn,
   seInvirtio,
+  soloDeTramos,
   unidos,
 } from "./numeraciones.ts";
 import type { FechaCivil } from "./vigencia.ts";
@@ -99,6 +101,11 @@ export function laDeAlLado(enteras: readonly Entera[], i: number, paso: 1 | -1):
   return seguidas ? otra : undefined;
 }
 
+const largo = ({ kmDesde, kmHasta }: Progresivas) => {
+  const [inicio, fin] = extremosEnMetros({ kmDesde, kmHasta });
+  return fin - inicio;
+};
+
 /** Junta las seguidas que cumplen `sonUna`. */
 function juntar(enteras: readonly Entera[], versionId: string, sonUna: (a: Entera, b: Entera) => boolean): Entera[] {
   const juntas: Entera[] = [];
@@ -111,7 +118,11 @@ function juntar(enteras: readonly Entera[], versionId: string, sonUna: (a: Enter
     if (u.enLaVia && !v.enLaVia) Object.assign(u, { kmDesde: v.kmDesde, kmHasta: v.kmHasta, enLaVia: undefined });
     u.vigenteHasta = v.vigenteHasta;
     u.partes = [...u.partes, ...v.partes];
-    if (v.versionId === versionId) u.versionId = versionId;
+    if (v.versionId === versionId) {
+      u.versionId = versionId;
+      // La misma vía, con otro largo sin tramo en una punta: valen los de la que se lee, que son los que se corrigen.
+      if (!v.enLaVia && largo(v) !== largo(u)) Object.assign(u, { kmDesde: v.kmDesde, kmHasta: v.kmHasta });
+    }
   }
   return juntas;
 }
@@ -127,12 +138,14 @@ export function enterasEn(
     const km = leerEn(n, parte, parte.vigenteDesde, base);
     return { ...parte, ...(km ?? {}), enLaVia: km ? undefined : viaDe(n, parte), partes: [parte] };
   });
-  const primera = (v: Entera) => v.partes[0] as VersionDeSegmento;
-  return juntar(
-    sueltas,
-    versionId,
-    (a, b) => b.mismaCarga === true && viaDe(n, primera(a)).join() === viaDe(n, primera(b)).join(),
-  );
+  // Los km sin tramo del medio, o de una punta, cambian de número al correr lo que tienen al lado: lo que dice si es la misma
+  // carga es la vía (T1-556).
+  const suVia = ({ partes: [primera] }: Entera) => {
+    const todo = viaDe(n, primera as VersionDeSegmento);
+    const deTramos = soloDeTramos(todo);
+    return (deTramos.length > 0 ? deTramos : todo).join();
+  };
+  return juntar(sueltas, versionId, (a, b) => b.mismaCarga === true && suVia(a) === suVia(b));
 }
 
 /**

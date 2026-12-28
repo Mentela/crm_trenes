@@ -61,7 +61,8 @@ function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: Fec
 
   // Al partir ya eran dos: vale lo que eran en el segmento entero.
   const delEntero =
-    nacio && filas.some((f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.cambioId < nacio.cambioId);
+    nacio &&
+    filas.some((f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.registradoEn < nacio.registradoEn);
   if (nacio && delEntero) {
     return esLaMisma(filas, nacio.de, dia, nacio.cambioId) && siguenIguales(nacio.cambioId, nacio.registradoEn);
   }

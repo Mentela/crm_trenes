@@ -776,8 +776,8 @@ export const segmentoCorregido = respuesta(
     kmPorNumeracion: {
       ...datosCorregidos,
       description:
-        "Solo si los días corregidos tienen más de una numeración, porque se corrió un tramo, o si cambió algún día que " +
-        "`corregidos` no dice: los km de todos, con el número de cada uno",
+        "Solo si los días corregidos tienen más de una numeración, porque se corrió un tramo, o si `corregidos` no " +
+        "dice lo mismo que quedó guardado: los km de todos, con el número de cada uno y en el extremo que cambió esos días",
     },
     corrimientos: {
       ...corrimientos,

@@ -69,4 +69,19 @@ describe("las versiones que son una misma carga", () => {
     const corregida = filas([], [["5", MAYO, null, 3, CORRECCION]]);
     expect(siguen([...delEntero, ...corregida, ...partes], "7")).toEqual([]);
   });
+
+  it("REQ-RED-003: si se partió al correr el tramo, en la misma operación, cada parte de los dos lados es la misma", () => {
+    const alCorrer = { registradoEn: "2026-06-11 10:00:00", vale: true, recurso: "segmento/1" };
+    const particion = { ...alCorrer, tipo: "particion-de-segmento", cambioId: 5 };
+    const corrida = { ...alCorrer, tipo: PROGRESIVAS, recurso: "tramo/9", cambioId: 4, vigenteDesde: MAYO };
+    const todas: FilaConOrigen[] = [
+      ...filas([], [["1", ENERO, null, 1, CARGA]]),
+      { ...particion, segmentoId: "1", versionId: "2", vigenteDesde: ENERO, vigenteHasta: MAYO },
+      { ...corrida, segmentoId: "1", versionId: "3", vigenteHasta: null },
+      { ...particion, segmentoId: "7", versionId: "4", vigenteDesde: ENERO, vigenteHasta: MAYO },
+      { ...corrida, segmentoId: "7", versionId: "5", vigenteHasta: null },
+    ];
+    expect(siguen(todas, "1")).toEqual(["3"]);
+    expect(siguen(todas, "7")).toEqual(["5"]);
+  });
 });

@@ -610,9 +610,19 @@ describe("los km que se publican", () => {
     await e.correr(r, 10, [20, 10], DIA);
     const { versionId } = await e.en(r, "velocidad", 15);
     const corregido = await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 18, valor: { kmPorHora: 25 } });
+    // El extremo es el que está guardado ese día (T1-556): en enero, el 10 a 12 es el `kmDesde`.
+    const guardado = async (dia: string) => {
+      const [suyo] = await e.segmentos(r, dia, "velocidad");
+      return [suyo?.kmDesde, suyo?.kmHasta];
+    };
+    expect([await guardado(DESDE), await guardado(DIA)]).toEqual([
+      [12, 20],
+      [18, 10],
+    ]);
     expect(corregido.kmPorNumeracion).toEqual([
-      { campo: "kmHasta", anterior: 10, valor: 12, vigenteDesde: DESDE, vigenteHasta: DIA },
-      { campo: "kmHasta", anterior: 20, valor: 18, vigenteDesde: DIA, vigenteHasta: null },
+      { campo: "kmDesde", anterior: 10, valor: 12, vigenteDesde: DESDE, vigenteHasta: DIA },
+      { campo: "kmDesde", anterior: 10, valor: 18, vigenteDesde: DIA, vigenteHasta: null },
+      { campo: "kmHasta", anterior: 20, valor: 10, vigenteDesde: DIA, vigenteHasta: null },
     ]);
   });
 
