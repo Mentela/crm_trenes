@@ -7,6 +7,10 @@
 // Quien agrega una columna de texto elige: si se escribe a mano y puede nombrar a una persona, `TEXTOS_LIBRES` (o el
 // comentario `reservado` en la migración, si nunca tiene que salir sin los reservados); si sale de un catálogo, de un
 // código o la arma el sistema, `COLUMNAS_PUBLICAS`.
+//
+// Pública no quiere decir que nadie la escriba: en `COLUMNAS_PUBLICAS` hay también textos escritos a mano que se decidió no
+// reservar, como `tren`, `origen` y `clima` de un suceso, la denominación de un contacto o el contenido de una capacitación.
+// Salen enteros sin los datos reservados: no hay que escribir ahí el nombre de una persona.
 
 type Columnas = Readonly<Record<string, readonly string[]>>;
 
@@ -52,7 +56,10 @@ export const QUIEN_LO_HIZO: readonly string[] = [
   "validado_por",
 ];
 
-/** Catálogos, códigos, datos operativos y textos que arma el sistema: salen completos en las dos exportaciones. */
+/**
+ * Catálogos, códigos, datos operativos, textos que arma el sistema y los escritos a mano que se decidió no reservar: salen
+ * completos en las dos exportaciones.
+ */
 export const COLUMNAS_PUBLICAS: Columnas = {
   alertas_de_reloj_del_suceso: ["estado"],
   alertas_de_remision: ["tipo", "periodo", "estado"],
@@ -62,6 +69,9 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   // El motivo y la norma los arma la derivación (`derivacion.ts`), no quien carga el aviso.
   avisos_del_suceso: ["tipo", "destino", "motivo", "norma", "jurisdiccion", "canal"],
   bienes_afectados_del_dano: ["tipo"],
+  // Los valores son solo de campos que no escribe una persona; los demás figuran como cambiados y van nulos (T1-496;
+  // `cambiosDelInformado.ts`, y la migración 0039 lo exige).
+  cambios_del_suceso_informado: ["campo", "valor_anterior", "valor_nuevo"],
   cambios_significativos_del_pre: ["tipo"],
   // Del plan de respuesta, qué se enseñó: en una capacitación lo reservado es quién y su constancia (T1-456).
   capacitaciones_del_pre: ["contenido"],
