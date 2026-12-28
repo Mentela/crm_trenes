@@ -3,6 +3,7 @@
 // 422 que junta todas las faltas; acá solo la forma.
 import { CAUSAS_DE_VINCULACION, ESTADOS_DE_SOLICITUD, MOTIVOS_DE_RECHAZO } from "../dominio/catalogos.ts";
 import { CLAUSULAS_OBLIGATORIAS } from "../dominio/convenios.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { DOCUMENTOS, ESTADOS_DE_VERSION, ESTADOS_DEL_SILENCIO, RESULTADOS_DE_RESPUESTA } from "../dominio/versiones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
@@ -30,10 +31,16 @@ export const esquemaDeProblema = {
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
-export const erroresDeLectura = {
+/** Los de una lectura que no recibe ningún texto. */
+export const erroresSinEntrada = {
   401: problema("Sin token o token inválido"),
   403: problema("Ningún rol permite leer"),
   404: problema("No existe o es de otro operador o línea"),
+} as const;
+
+export const erroresDeLectura = {
+  ...erroresSinEntrada,
+  422: problema("Un texto con un carácter que no se puede guardar (el campo, en `errores`)"),
 } as const;
 
 export const erroresDeEscritura = {
@@ -42,12 +49,16 @@ export const erroresDeEscritura = {
   403: problema("El rol no permite la acción (separación de funciones)"),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
   409: problema("Ya resuelto o ya registrado"),
-  422: problema("No cumple con el pliego (todas las faltas en `errores`)"),
+  422: problema(
+    "No cumple con el pliego, o un texto con un carácter que no se puede guardar (las faltas en `errores`)",
+  ),
 } as const;
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
 const fecha = { type: "string", maxLength: 10, description: "AAAA-MM-DD" } as const;
-const texto = { type: "string", maxLength: 4000 } as const;
+/** Todo texto escrito a mano dice en su descripción qué pasa con él en la auditoría (T1-502; Ley 25.326). */
+const texto = (ayuda: string, que?: string) =>
+  ({ type: "string", maxLength: 4000, description: que ? `${que}. ${ayuda}` : ayuda }) as const;
 const causa = { type: ["string", "null"], enum: [...CAUSAS_DE_VINCULACION, null] } as const;
 
 export const parametroId = {
@@ -67,7 +78,7 @@ const vinculacion = {
   type: "object",
   required: ["vinculado", "vigenteDesde", "fundamento"],
   additionalProperties: false,
-  properties: { vinculado: { type: "boolean" }, causa, vigenteDesde: fecha, fundamento: texto },
+  properties: { vinculado: { type: "boolean" }, causa, vigenteDesde: fecha, fundamento: texto(AYUDA_SIN_PERSONAS) },
 } as const;
 
 export const nuevoOperador = {
@@ -75,8 +86,12 @@ export const nuevoOperador = {
   required: ["operadorEmpresaId", "razonSocial", "linea", "inscripcion", "vinculacion"],
   additionalProperties: false,
   properties: {
-    operadorEmpresaId: { ...codigo, description: "Empresa del operador en la identidad" },
-    razonSocial: texto,
+    operadorEmpresaId: {
+      ...codigo,
+      description:
+        "Código de la empresa del operador en la identidad. Queda en claro en la auditoría: no uses el nombre de una persona",
+    },
+    razonSocial: texto(AYUDA_RESERVADO),
     linea: codigo,
     inscripcion: {
       type: "object",
@@ -84,9 +99,9 @@ export const nuevoOperador = {
       additionalProperties: false,
       description: "Inscripción en el RNOF (contrato 1.1.1.115)",
       properties: {
-        numero: texto,
+        numero: texto(AYUDA_RESERVADO),
         inscriptoEl: fecha,
-        constancia: { ...texto, description: "Referencia del acto o documento que la acredita" },
+        constancia: texto(AYUDA_RESERVADO, "Referencia del acto o documento que la acredita"),
         venceEl: { type: ["string", "null"], maxLength: 10 },
       },
     },
@@ -106,13 +121,13 @@ export const nuevaSolicitud = {
   type: "object",
   required: ["linea", "descripcion"],
   additionalProperties: false,
-  properties: { linea: codigo, descripcion: texto },
+  properties: { linea: codigo, descripcion: texto(AYUDA_RESERVADO, "Qué servicio pide el operador") },
 } as const;
 
 export const rechazo = {
   type: "object",
   additionalProperties: false,
-  properties: { fundamento: texto },
+  properties: { fundamento: texto(AYUDA_SIN_PERSONAS) },
 } as const;
 
 export const filtroDeSolicitudes = {
@@ -133,7 +148,7 @@ export const nuevoConvenio = {
       type: "object",
       additionalProperties: false,
       description: "Técnico 2.1.1.8 y 5.4.2.3: las cuatro son obligatorias",
-      properties: Object.fromEntries(CLAUSULAS_OBLIGATORIAS.map((c) => [c, texto])),
+      properties: Object.fromEntries(CLAUSULAS_OBLIGATORIAS.map((c) => [c, texto(AYUDA_RESERVADO)])),
     },
     modeloVersionId: {
       type: "string",
@@ -324,9 +339,9 @@ export const nuevaVersion = {
   required: ["titulo", "referencia"],
   additionalProperties: false,
   properties: {
-    titulo: texto,
-    referencia: { ...texto, description: "Dónde está el texto: expediente, archivo o enlace" },
-    cambios: { ...texto, description: "Qué cambia respecto de la versión anterior" },
+    titulo: texto(AYUDA_RESERVADO),
+    referencia: texto(AYUDA_RESERVADO, "Dónde está el texto: expediente, archivo o enlace"),
+    cambios: texto(AYUDA_SIN_PERSONAS, "Qué cambia respecto de la versión anterior"),
   },
 } as const;
 
@@ -336,12 +351,11 @@ export const presentacion = {
   additionalProperties: false,
   properties: {
     presentadaEl: fecha,
-    constancia: { ...texto, description: "Constancia de la presentación ante la AR (nota, expediente o cargo)" },
-    correccion: {
-      ...texto,
-      description:
-        "Motivo, si corrige la fecha mal cargada de la presentada pendiente: la reemplaza desde su propia presentación",
-    },
+    constancia: texto(AYUDA_RESERVADO, "Constancia de la presentación ante la AR (nota, expediente o cargo)"),
+    correccion: texto(
+      AYUDA_SIN_PERSONAS,
+      "Motivo, si corrige la fecha mal cargada de la presentada pendiente: la reemplaza desde su propia presentación",
+    ),
   },
 } as const;
 
@@ -352,7 +366,7 @@ export const respuestaDeLaAR = {
   properties: {
     resultado: { type: "string", enum: RESULTADOS_DE_RESPUESTA, description: "La AR observa o rechaza la versión" },
     respondidaEl: { ...fecha, description: "Fecha de la respuesta de la AR (AAAA-MM-DD)" },
-    constancia: { ...texto, description: "Constancia de la respuesta (nota o expediente de la AR)" },
+    constancia: texto(AYUDA_RESERVADO, "Constancia de la respuesta (nota o expediente de la AR)"),
   },
 } as const;
 
@@ -362,7 +376,7 @@ export const aprobacion = {
   additionalProperties: false,
   properties: {
     aprobadaEl: { ...fecha, description: "Fecha del acto de aprobación de la AR (AAAA-MM-DD)" },
-    acto: { ...texto, description: "Acto de aprobación (resolución o nota de la AR)" },
+    acto: texto(AYUDA_RESERVADO, "Acto de aprobación (resolución o nota de la AR)"),
   },
 } as const;
 
@@ -453,7 +467,7 @@ export const nuevaAdenda = {
   properties: {
     modeloVersionId: { type: "string", maxLength: 100, description: "La versión aprobada vigente del modelo" },
     firmadaEl: fecha,
-    referencia: { ...texto, description: "Referencia de la adenda firmada" },
+    referencia: texto(AYUDA_RESERVADO, "Referencia de la adenda firmada"),
   },
 } as const;
 

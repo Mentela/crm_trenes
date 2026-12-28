@@ -5,14 +5,12 @@
 // cualquier usuario autenticado lee la versión vigente (la aprobada o, del modelo, la utilizable por silencio de la
 // AR), y las demás solo el concesionario.
 // Son textos con efecto legal: el sistema registra su trámite, el contenido lo aprueba una persona.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { type Alcance, exigir, filtroDeAlcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { conflicto, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import { EVENTOS_DE_ACCESO } from "../contratos.ts";
-import type { TablasDeAcceso } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { exigirSinErrores } from "../dominio/operadores.ts";
 import { actorDe } from "../dominio/separacion.ts";
@@ -51,6 +49,7 @@ import {
   limiteDeListado,
   type Trx,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 export type VersionDeDocumento = {
   id: string;
@@ -284,7 +283,13 @@ export async function crearVersion(
         })
         .execute();
       const version = versionDe(deps, await consultaDeVersiones(trx).where("v.id", "=", id).executeTakeFirstOrThrow());
-      await auditar<TablasDeAcceso>(trx, { actor, accion: "crear", recurso: recurso(documento, id), despues: version });
+      await auditarSinTextos(trx, {
+        de: "version",
+        actor,
+        accion: "crear",
+        recurso: recurso(documento, id),
+        despues: version,
+      });
       await publicar(trx, {
         ...EVENTOS_DE_ACCESO.versionCreada,
         datos: { ...datosPublicados(version), conservarHasta: version.conservarHasta },
@@ -346,7 +351,8 @@ async function reemplazar(
       .where("id", "=", anterior.id)
       .execute();
     const despues = await consultaDeVersiones(trx).where("v.id", "=", anterior.id).executeTakeFirstOrThrow();
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "version",
       actor: actorDe(usuario),
       accion: "reemplazar",
       recurso: recurso(fila.documento as Documento, anterior.id),
@@ -433,7 +439,8 @@ export async function presentarVersion(
       .where("id", "=", id)
       .execute();
     const version = versionDe(deps, await consultaDeVersiones(trx).where("v.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "version",
       actor: actorDe(usuario),
       accion: "presentar",
       recurso: recurso(documento, id),
@@ -501,7 +508,8 @@ export async function aprobarVersion(
       .where("id", "=", id)
       .execute();
     const version = versionDe(deps, await consultaDeVersiones(trx).where("v.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "version",
       actor: actorDe(usuario),
       accion: "aprobar",
       recurso: recurso(documento, id),
@@ -562,7 +570,8 @@ export async function responderVersion(
       .where("id", "=", id)
       .execute();
     const version = versionDe(deps, await consultaDeVersiones(trx).where("v.id", "=", id).executeTakeFirstOrThrow());
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "version",
       actor: actorDe(usuario),
       accion: "responder",
       recurso: recurso(documento, id),

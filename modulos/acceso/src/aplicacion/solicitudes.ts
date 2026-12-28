@@ -3,14 +3,12 @@
 // concesionario (separación de funciones). Una solicitud de un operador sin inscripción vigente en el RNOF se recibe,
 // pero no se aprueba, y su rechazo cita ese motivo (contrato 7.2.1.1). Aprobar abre el reloj de 60 días corridos para
 // firmar el convenio.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { conflicto, ErrorDeDominio, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import { EVENTOS_DE_ACCESO } from "../contratos.ts";
-import type { TablasDeAcceso } from "../db/esquema.ts";
 import type { EstadoDeSolicitud, MotivoDeRechazo } from "../dominio/catalogos.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { estadoDelPlazo, type PlazoDelConvenio, relojDelConvenio } from "../dominio/convenios.ts";
@@ -32,6 +30,7 @@ import {
   type Trx,
 } from "./comun.ts";
 import { consultaDeOperadores, operadorDe } from "./operadores.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import { aprobadaVigente } from "./versiones.ts";
 
 export type NuevaSolicitud = { linea: string; descripcion: string };
@@ -180,7 +179,7 @@ export async function registrarSolicitud(
       deps,
       await consultaDeSolicitudes(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),
     );
-    await auditar<TablasDeAcceso>(trx, { actor, accion: "crear", recurso: recurso(id), despues: solicitud });
+    await auditarSinTextos(trx, { de: "solicitud", actor, accion: "crear", recurso: recurso(id), despues: solicitud });
     await publicar(trx, {
       ...EVENTOS_DE_ACCESO.solicitudRecibida,
       datos: {
@@ -248,7 +247,8 @@ export async function aprobarSolicitud(deps: DependenciasDeAcceso, usuario: Usua
       deps,
       await consultaDeSolicitudes(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),
     );
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "solicitud",
       actor: actorDe(usuario),
       accion: "aprobar",
       recurso: recurso(id),
@@ -308,7 +308,8 @@ export async function rechazarSolicitud(
       deps,
       await consultaDeSolicitudes(trx).where("s.id", "=", id).executeTakeFirstOrThrow(),
     );
-    await auditar<TablasDeAcceso>(trx, {
+    await auditarSinTextos(trx, {
+      de: "solicitud",
       actor: actorDe(usuario),
       accion: "rechazar",
       recurso: recurso(id),

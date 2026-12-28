@@ -6,6 +6,12 @@ import type { Usuario } from "@crm/identidad";
 import { usuarioDe } from "@crm/identidad";
 import type {} from "@fastify/swagger";
 import type { FastifyInstance } from "fastify";
+import {
+  darDeBajaEstacion,
+  darDeBajaObraDeArte,
+  darDeBajaPasoMalCargado,
+  darDeBajaSegmentoDeCapa,
+} from "../aplicacion/bajaDeElementos.ts";
 import { darDeBajaLimite } from "../aplicacion/bajaDeLimite.ts";
 import {
   cargarClaseRecibida,
@@ -39,18 +45,26 @@ import {
 import { corregirDatosDeObraDeArte } from "../aplicacion/correccionesDeObra.ts";
 import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
+import { corregirFilaDelListado, darDeBajaTramo, incorporarFila } from "../aplicacion/tramosMalCargados.ts";
 import { tramo } from "./esquemas.ts";
 import * as esquemas from "./esquemasDeEscritura.ts";
 
 const CORTE =
   "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
   "409, porque lo que se agrega es un cambio de extensión.";
+const CORTE_CON_ACTA_PENDIENTE = `${CORTE} Con un acta registrada y sin confirmar también: 409 \`acta-de-tdp-pendiente\`.`;
+const ENCIMA =
+  "Si algo de lo que tiene encima quedaría sin tramo algún día en que regía (un responsable, una estación, un paso a " +
+  "nivel, una obra de arte o una capa de la vía) responde 409 `tramo-con-elementos-encima` con la lista, y no guarda nada.";
 const CORRECCION =
   "Solo el concesionario, con motivo obligatorio (422 si falta). No cambia la extensión de la concesión ni lo ya " +
   "congelado en el inventario inicial.";
 const LISTADO =
   "La planilla lleva la página y la fila del PDF. Nada se corrige en silencio: cada fila rechazada u observada queda en " +
   "el informe con su motivo (contrato 5.2.7). Repetir el mismo archivo da el mismo informe y no duplica (REQ-RED-004).";
+
+const AVISO =
+  "Lo que queda en un km que no es de ningún tramo se carga igual, como viene en el anexo, y sale en `fueraDeTramo`.";
 
 type Ruta<E> = {
   url: string;
@@ -120,16 +134,110 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Con motivo (422 si falta). No se borra: deja de contar a toda fecha, también anterior, y las estaciones y las obras " +
       "de arte que dejaba más allá vuelven a la concesión. Si con eso entran tramos del listado responde 409 " +
       "`tramos-que-entran` con los que entran y los que no. El límite correcto, en `enSuLugar`, puede achicar la " +
-      "lista; para los que igual entran hace falta `incorporarTramos`, que no se deshace desde la aplicación. Mandado de " +
+      "lista; para los que igual entran hace falta `incorporarTramos` (el que entre por error se saca con `bajas-de-tramos`). Mandado de " +
       "entrada, incorpora sin mostrar antes la lista: conviene pedir primero sin él. Las estaciones y las obras que cambian de lado se ven solo en la respuesta. Los tramos de un ramal no se superponen: las filas se miran " +
       "en el orden en que se cargaron (la importación más vieja primero y, en cada una, el orden del archivo) y no entra la " +
-      "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Si `enSuLugar` va en " +
+      "que se superpone con un tramo ya cargado o con otra que ya entró; sale en `filasQueNoEntran`. Ahí sale también, sin entrar, la fila cuyo tramo se dio de baja y que " +
+      "estaba más allá de ese límite: si es de la concesión, se pide con `incorporaciones-de-filas`. Si `enSuLugar` va en " +
       "otro km donde se había dado de baja un límite, responde 409 `limite-dado-de-baja` hasta que lleva `volverACargar`. La fila que el listado rechazó por cruzar el límite entra al importar otra vez el " +
       "archivo. Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después " +
       "responde 409, porque mover un límite es un cambio de extensión, con el acto del Concedente (contrato 6.2.1).",
     body: esquemas.bajaDeLimite,
     respuesta: esquemas.limiteDadoDeBaja,
     ejecutar: darDeBajaLimite,
+  });
+  cargar({
+    url: "/red/carga-inicial/bajas-de-tramos",
+    summary: "Saca de la concesión un tramo incorporado por error (REQ-RED-007)",
+    description:
+      "Con motivo (422 si falta). No se borra: deja de contar a toda fecha, también anterior, y repetir la importación no lo " +
+      `trae de vuelta; para eso está \`incorporaciones-de-filas\`. ${ENCIMA} Un tramo con un acto del Concedente (afectado, ` +
+      `desafectado o con un pedido) responde 409 \`tramo-con-acto-del-concedente\`. ${CORTE_CON_ACTA_PENDIENTE}`,
+    body: esquemas.bajaDeTramo,
+    respuesta: esquemas.tramoDadoDeBaja,
+    ejecutar: darDeBajaTramo,
+  });
+  for (const { url, que, ayuda, body, ejecutar } of [
+    {
+      ...{ url: "bajas-de-estaciones", que: "una estación mal cargada (REQ-RED-007)", body: esquemas.bajaDeEstacion },
+      ayuda: "Su nombre sigue ocupado en el ramal: no se puede cargar otra que se llame igual (409).",
+      ejecutar: darDeBajaEstacion as Ruta<never>["ejecutar"],
+    },
+    {
+      ...{
+        url: "bajas-de-pasos-a-nivel",
+        que: "un paso a nivel mal cargado (REQ-RED-004)",
+        body: esquemas.bajaDePasoANivel,
+      },
+      ayuda:
+        "No es la baja de un paso que existió y se cerró, que va por acto y sigue contando para los días de antes.",
+      ejecutar: darDeBajaPasoMalCargado as Ruta<never>["ejecutar"],
+    },
+    {
+      ...{
+        url: "bajas-de-obras-de-arte",
+        que: "una obra de arte mal cargada (REQ-RED-004)",
+        body: esquemas.bajaDeObraDeArte,
+      },
+      ayuda: "",
+      ejecutar: darDeBajaObraDeArte as Ruta<never>["ejecutar"],
+    },
+    {
+      url: "bajas-de-segmentos-de-capa",
+      que: "un segmento mal cargado de una capa de la vía (REQ-RED-004)",
+      body: esquemas.bajaDeSegmentoDeCapa,
+      ayuda:
+        "Vale para las seis capas, también la intervención y el régimen. Sale el segmento entero, con todas sus versiones. " +
+        "Si tiene la Clase de Vía exigida lleva el acto de la AC y su fecha (422 si faltan; contrato 9.6.7), y cargar después " +
+        "en esos km otra clase exigida, o más velocidad o carga por eje, también pide el acto. Si la exigida se cargó " +
+        "distinta de lo que dice el anexo III no hace falta conseguir un acto nuevo: la clase que se mantiene es la del anexo " +
+        "(contrato 9.2.1.1) y corregir la planilla no la cambia. Se cita el acto que aprobó el pliego, con la página y la fila " +
+        "del anexo III, y su fecha. Si se quiere otra clase que la del anexo, sí hace falta un acto de la AC. Interpretación: " +
+        "validar con el asesor. El segmento que se vuelve a cargar con acto queda con ese acto: si tiene otro error se corrige, " +
+        "con acto, pero ya no se da de baja. Tampoco sale con el motivo la parte de un segmento que tenía un acto al partirse.",
+      ejecutar: darDeBajaSegmentoDeCapa as Ruta<never>["ejecutar"],
+    },
+  ]) {
+    cargar({
+      url: `/red/carga-inicial/${url}`,
+      summary: `Da de baja ${que}`,
+      description:
+        "Con motivo (422 si falta), para lo que se cargó por error o está en km que no son de la concesión. No se borra: deja " +
+        "de contar a toda fecha, también anterior, y repetir la importación no lo trae de vuelta; el informe lo dice con " +
+        "`dado-de-baja`. No hay una ruta que lo deshaga. Si tiene un acto del Concedente o de él dependen otros registros " +
+        "responde 409 `elemento-con-dependencias` con lo que lo impide en `errores`. Primero sale el elemento y después el " +
+        `tramo que lo sostiene (\`bajas-de-tramos\`). ${ayuda} ${CORTE_CON_ACTA_PENDIENTE}`,
+      body,
+      respuesta: esquemas.elementoDadoDeBaja,
+      ejecutar,
+    });
+  }
+  cargar({
+    url: "/red/carga-inicial/incorporaciones-de-filas",
+    summary: "Incorpora una fila del listado que quedó sin tramo, también en lugar de otra (REQ-RED-002 y REQ-RED-007)",
+    description:
+      "Con motivo (422 si falta). Para volver a incorporar un tramo dado de baja o para elegir, de dos filas superpuestas, la " +
+      "que no entró: los tramos de un ramal no se superponen, y al dar de baja un límite entra la que se cargó primero. Si se " +
+      "superpone responde 409 `tramo-superpuesto` con los tramos, que se nombran en `enLugarDe` y se dan de baja en el mismo " +
+      `pedido. ${ENCIMA} La fila que cruza un límite o queda más allá de uno responde 409. Una que la importación rechazó no ` +
+      "está cargada (404): se saca el tramo con que se superpone y se importa otra vez el archivo. " +
+      CORTE_CON_ACTA_PENDIENTE,
+    body: esquemas.incorporacionDeFila,
+    respuesta: esquemas.filaIncorporada,
+    ejecutar: incorporarFila,
+  });
+  cargar({
+    url: "/red/carga-inicial/correcciones-de-filas",
+    summary: "Corrige una fila mal cargada del listado de ramales (REQ-RED-004)",
+    description:
+      "Con motivo (422 si falta). Lo que decía la fila queda guardado, y al repetir la importación vale lo corregido. Si la " +
+      "fila tiene tramo y cambian el ramal, los km o la situación, ese tramo se da de baja y entra otro, con otro `tramoId`; " +
+      `si no tiene, sigue sin tramo. ${ENCIMA} Responde 409 si la fila cruza un límite que vale (\`fila-cruza-limite\`), si ` +
+      "con tramo queda más allá de uno (`fila-fuera-de-la-concesion`) o si se superpone con otro tramo. Una fila que la " +
+      `importación rechazó no está cargada (404): se corrige la planilla y se importa. ${CORTE_CON_ACTA_PENDIENTE}`,
+    body: esquemas.correccionDeFila,
+    respuesta: esquemas.filaCorregida,
+    ejecutar: corregirFilaDelListado,
   });
   cargar({
     url: "/red/carga-inicial/listados-de-ramales",
@@ -146,7 +254,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     summary: "Carga un lote de estaciones, apeaderos, puertos y patios de una línea (REQ-RED-012)",
     description:
       "Entran todas o ninguna, hasta 500 por pedido; el error dice cuál falló. Una estación ya cargada, también si se " +
-      `corrigió su nombre, responde 409. ${CORTE}`,
+      `corrigió su nombre, responde 409. ${AVISO} ${CORTE}`,
     body: esquemas.altaDeEstaciones,
     respuesta: esquemas.estaciones,
     ejecutar: cargarEstaciones,
@@ -165,17 +273,17 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/pasos-a-nivel",
     summary: "Importa el listado de pasos a nivel del anexo 1 de una línea (REQ-RED-013)",
-    description: `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    description: `${LISTADO} ${AVISO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
-    respuesta: esquemas.importacionCargada,
+    respuesta: esquemas.importacionDePuntosCargada,
     ejecutar: cargarPasosANivel,
   });
   cargar({
     url: "/red/carga-inicial/obras-de-arte",
     summary: "Importa el listado de obras de arte del anexo 1 de una línea (REQ-RED-017)",
-    description: `${LISTADO} Pide alcance sobre la línea entera. ${CORTE}`,
+    description: `${LISTADO} ${AVISO} Pide alcance sobre la línea entera. ${CORTE}`,
     body: esquemas.importacion,
-    respuesta: esquemas.importacionCargada,
+    respuesta: esquemas.importacionDePuntosCargada,
     ejecutar: cargarObrasDeArte,
   });
   cargar({
@@ -197,7 +305,10 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/responsables",
     summary: "Asigna un responsable de mantenimiento o de circulación (REQ-RED-006)",
-    description: `Los km sin asignación son del concesionario. ${CORTE}`,
+    description:
+      "Los km sin asignación son del concesionario. Todos tienen que ser de algún tramo todos los días en que rige la " +
+      "asignación: si no, 422 `responsable-fuera-de-la-concesion` con el primer día en que una parte queda afuera y no " +
+      `guarda nada. ${CORTE}`,
     body: esquemas.altaDeResponsable,
     respuesta: esquemas.responsableCargado,
     ejecutar: cargarResponsable,
@@ -293,12 +404,15 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Lleva el acto de la AC que las fija y su fecha, además del motivo (técnico 24.1.3). Si cambia el largo, " +
       `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ` +
-      "Lo que va por ramal y km no se mueve: si algún día desde la vigencia una asignación de responsable pasa a " +
-      "cubrir otra vía, o una estación, un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 " +
+      "Las capas de la vía (clase, velocidad, carga por eje, superestructura, intervención y régimen) se corren con el " +
+      "tramo, y el segmento que cubre más que el tramo se parte. Lo demás que va por ramal y km no se mueve: si algún " +
+      "día desde la vigencia una asignación de responsable pasa a cubrir otra vía, o una estación, un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 " +
       "`tramo-con-elementos-encima` con cada uno en `errores` (`estaciones/12`, y qué le pasa y desde cuándo). Antes se " +
       "corrige, desde el mismo día, el km de cada estación, paso y obra de la lista, y solo de esos, y se da de baja cada " +
       "asignación. Varios tramos seguidos se corren uno por vez, empezando por el que está del lado hacia el que se " +
-      "corren. Si algo no se puede corregir desde ese día, el tramo se corre desde uno posterior. " +
+      "corren. Si algo no se puede corregir desde ese día, el tramo se corre desde uno posterior. En la misma lista va, " +
+      "como `segmentos-de-capa/9`, el segmento de una capa que no se puede correr: ocupa los km nuevos sin ser del tramo, " +
+      "cruza un hueco entre tramos o habría que partirlo y la línea ya tiene su Acta de TdP. " +
       CORRECCION,
     body: esquemas.correccionDeProgresivas,
     respuesta: { description: "La versión nueva del tramo", ...tramo },

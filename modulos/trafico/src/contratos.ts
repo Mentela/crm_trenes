@@ -29,6 +29,7 @@ export type DatosDecisionDelSistema = Alcance & {
   /** `null` mientras la línea no decidió. */
   decision: DecisionDeSistema | null;
   decididaEl: string | null;
+  /** Escrito a mano y en claro, como `fundamento` y `referencia`: la ayuda del campo pide no nombrar personas (T1-503). */
   sistema: string | null;
   fundamento: string | null;
   /** La AC conoce la decisión y el sistema actuales (contrato 5.2.2 inc. 2). */

@@ -23,11 +23,13 @@ import {
   type FilaDelAnexoIII,
   type InformeDelAnexoIII,
 } from "../dominio/anexoIII.ts";
+import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { type Capa, kmFueraDelRamal, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
 import { actoPorLoQueRegia, type LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { bloquearCapasDelRamal, insertarCambio, insertarSegmento, leerSegmentos, loQueRegiaEn } from "./capas.ts";
+import { filasConSegmentosDadosDeBaja } from "./dadosDeBaja.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { tramosPorRamal } from "./redALaFecha.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -122,6 +124,8 @@ export async function importarAnexoIII<E>(
     // Los ramales de la línea se bloquean en orden (sin abrazo mortal con un alta de segmento en paralelo).
     for (const ramal of ramales) if (lineaDeRamal.get(ramal) === linea) await bloquearCapasDelRamal(trx, ramal);
     const yaCargadas = await filasYaCargadas(trx, linea);
+    const dadasDeBaja = await filasConSegmentosDadosDeBaja(trx, "anexo_iii", linea);
+    const conParteDeBaja = new Map<number, { detalle: string; capasSinNinguno: Capa[] }>();
 
     const posteriores: RechazoPosterior[] = [];
     const rechazar = (f: FilaDelAnexoIII, motivo: RechazoPosterior["motivo"], detalle: string) =>
@@ -141,7 +145,16 @@ export async function importarAnexoIII<E>(
         continue;
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      const deBaja = dadasDeBaja.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (deBaja?.todos) {
+        rechazar(f, "dado-de-baja", segmentosDadosDeBaja(deBaja.segmentos, true));
+        continue;
+      }
       if (cargada) {
+        if (deBaja) {
+          const detalle = segmentosDadosDeBaja(deBaja.segmentos, false);
+          conParteDeBaja.set(f.lineaDelArchivo, { detalle, capasSinNinguno: deBaja.capasSinNinguno });
+        }
         if (cargada.datos !== canonico(datosDeLaFila(f))) {
           rechazar(
             f,
@@ -198,7 +211,7 @@ export async function importarAnexoIII<E>(
       nuevas.add(f.lineaDelArchivo);
     }
 
-    const { filas, informe } = cerrarInformeDelAnexoIII(analizado, posteriores);
+    const { filas, informe } = cerrarInformeDelAnexoIII(analizado, posteriores, conParteDeBaja);
     const importacion = await sql<{ id: string }>`
       insert into red_ferroviaria.importaciones (linea, listado, archivo, huella, vigente_desde, informe, actor)
       values (${linea}, 'anexo-iii', ${archivo}, ${huella}, ${vigenteDesde}, ${JSON.stringify(informe)}::jsonb,

@@ -37,12 +37,14 @@ import {
   sinControlDeBienes,
   validarActa,
 } from "../dominio/actaDeTdP.ts";
+import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { kmSinDatoDeLasCapas } from "./capasDelInventario.ts";
 import { CONDICIONES_REGISTRADAS } from "./condicionLegal.ts";
 import { almacenDeLasActas, type PdfNuevo, subirPdf, validarPdf } from "./conformidades.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import {
   contextoDe,
   type DependenciasDeEscritura,
@@ -51,6 +53,7 @@ import {
   exigirTextosAdmitidos,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
+import { fueraDeTramoALaFecha } from "./fueraDeTramo.ts";
 import {
   candadoDelActaDeTdP,
   contar,
@@ -185,7 +188,7 @@ const informesPorArchivo = (linea: string) => sql`(
  * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
  * dice. Una corrección que va y vuelve deja otro cambio. También las correcciones de las obras de arte, que alcanzan a las
  * de fuera de la concesión; su clave va solo si hay alguna, para que un acta registrada antes de que existieran se pueda
- * confirmar (T1-482). Lo que no tiene ruta de carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no
+ * confirmar (T1-482). Lo dado de baja por mal cargado no cuenta (T1-514). Lo que no tiene ruta de carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no
  * cuenta.
  */
 async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCivil): Promise<string> {
@@ -198,10 +201,10 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
     select jsonb_build_object(
       'linea', (select nombre from red.lineas where codigo = ${linea}),
       'ramales', (select jsonb_agg(jsonb_build_array(id, nombre) order by id) from red.ramales where ${deLaLinea}),
-      'estaciones', (select jsonb_agg(jsonb_build_array(id, nombre) order by id) from red.estaciones where ${deSusRamales}),
-      'kmDeEstaciones', ${ids("red.km_de_estaciones", sql`${deSusRamales} and ${rige}`)},
-      'puntos', ${ids("red_ferroviaria.puntos_de_la_red", deLaLinea)},
-      'coordenadas', ${ids("red_ferroviaria.coordenadas_de_puntos", deLaLinea)},
+      'estaciones', (select jsonb_agg(jsonb_build_array(id, nombre) order by id) from red.estaciones where ${deSusRamales} and ${noDadoDeBaja("estacion", sql`estaciones.id`)}),
+      'kmDeEstaciones', ${ids("red.km_de_estaciones", sql`${deSusRamales} and ${rige} and ${noDadoDeBaja("estacion", sql`estacion`)}`)},
+      'puntos', ${ids("red_ferroviaria.puntos_de_la_red", sql`${deLaLinea} and ${noDadoDeBaja("estacion", sql`estacion_id`)}`)},
+      'coordenadas', ${ids("red_ferroviaria.coordenadas_de_puntos", sql`${deLaLinea} and ${noDadoDeBaja("estacion", sql`estacion_id`)}`)},
       'limites', ${ids("red_ferroviaria.limites", sql`${deLaLinea} and ${rige} and baja_cambio_id is null`)},
       'responsables', ${ids("red_ferroviaria.responsables", sql`${deLaLinea} and ${rige}`)},
       'ejes', ${ids("red.ejes", sql`${deSusRamales} and ${rige}`)},
@@ -211,6 +214,7 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
         from (select distinct on (v.paso_a_nivel_id) v.paso_a_nivel_id, v.cambio_id
                 from ${CONDICIONES_REGISTRADAS} v
                where v.paso_a_nivel_id in (select id from red_ferroviaria.pasos_a_nivel where ${deLaLinea})
+                 and ${noDadoDeBaja("paso-a-nivel", sql`v.paso_a_nivel_id`)}
                  and v.vigente_desde <= ${fecha}::date
                order by v.paso_a_nivel_id, v.vigente_desde desc, v.cambio_id desc) rige),
       'capas', (select jsonb_agg(jsonb_build_array(segmento_id, cambio_id, via, km_desde, km_hasta, valor) order by segmento_id)
@@ -223,6 +227,7 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
         from (select distinct on (c.obra_de_arte_id, c.campo) c.obra_de_arte_id, c.campo, c.cambio_id
                 from red_ferroviaria.correcciones_de_obras_de_arte c
                where c.obra_de_arte_id in (select id from red_ferroviaria.obras_de_arte where ${deLaLinea})
+                 and ${noDadoDeBaja("obra-de-arte", sql`c.obra_de_arte_id`)}
                  and c.vigente_desde <= ${fecha}::date
                order by c.obra_de_arte_id, c.campo, c.vigente_desde desc, c.id desc) rige
       having count(*) > 0), '{}') as resto`.execute(conexion);
@@ -502,15 +507,19 @@ async function actaVisible(conexion: Conexion, usuario: Usuario, id: string): Pr
   return rows[0];
 }
 
-/** Un acta y, si está pendiente, lo que se va a congelar. */
+/**
+ * Un acta y, si está pendiente, lo que se va a congelar y lo que el día del acta está en km que no son de ningún tramo
+ * (T1-508). Eso es un aviso: no frena la confirmación ni entra en las huellas. Va a la fecha del acta y no a la de hoy porque
+ * es la red que se congela.
+ */
 export async function actaDelUsuario(
   deps: DependenciasDelActa,
   usuario: Usuario,
   id: string,
-): Promise<ActaDeTdP & { seCongela: LoQueSeCongela | null }> {
+): Promise<ActaDeTdP & { seCongela: LoQueSeCongela | null; fueraDeTramo: FueraDeTramo[] | null }> {
   const fila = await actaVisible(deps.db, usuario, id);
   const acta = aActa(fila, usuario);
-  if (fila.estado !== "pendiente") return { ...acta, seCongela: null };
+  if (fila.estado !== "pendiente") return { ...acta, seCongela: null, fueraDeTramo: null };
   const { linea, fecha } = fila;
   const foto = await fotoDeLaRed(deps.db, datosDe(fila));
   const { importaciones } = await importacionesDelUsuario(deps.db, usuario, { linea, limite: 500 });
@@ -537,6 +546,7 @@ export async function actaDelUsuario(
         ? contraBienes(datosDe(fila), await leerBienes(deps.db, deps, linea))
         : "sin-conexion",
     },
+    fueraDeTramo: await fueraDeTramoALaFecha(deps.db, { linea, fecha }),
   };
 }
 

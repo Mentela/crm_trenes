@@ -26,7 +26,7 @@ import {
   EMPRESA_CONCESIONARIA,
   type FuncionDeResponsable,
   INSTRUMENTO_POR_DEFECTO,
-  kmFueraDeLaConcesion,
+  primerDiaFueraDeLaConcesion,
   ramalesDeLaEmpresa,
   responsableEn,
   responsableFueraDeLaConcesion,
@@ -43,7 +43,7 @@ import {
   validarCambio,
 } from "../dominio/vigencia.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
-import type { ContextoDeEscritura } from "./tramos.ts";
+import { type ContextoDeEscritura, tramosDelRamal } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
 
@@ -126,9 +126,9 @@ const describir = (r: ResponsableDeLaRed) =>
 /**
  * Asigna un responsable de mantenimiento o de circulación a un segmento ramal + km. Rechaza una asignación inválida
  * (`cambio-invalido`, 422: sin instrumento o su fecha, un subcontratista sin la autorización del Concedente previa,
- * retroactiva sin fundamento), un ramal que no está en la red (404), km fuera de la red concesionada que rige desde su
- * inicio (`responsable-fuera-de-la-concesion`, 422) y otro responsable de la misma función en esos km a la vez
- * (`responsable-superpuesto`, 409; también si otra alta lo gana en paralelo).
+ * retroactiva sin fundamento), un ramal que no está en la red (404), km que algún día en que rige quedan fuera de la red
+ * concesionada (`responsable-fuera-de-la-concesion`, 422, con el primero de esos días) y otro responsable de la misma
+ * función en esos km a la vez (`responsable-superpuesto`, 409; también si otra alta lo gana en paralelo).
  */
 export async function asignarResponsable<E>(
   db: Kysely<E> | Transaction<E>,
@@ -150,13 +150,13 @@ export async function asignarResponsable<E>(
       .executeTakeFirst();
     if (!ramal) throw noEncontrado("Ramal", asignacion.ramal);
 
-    // REQ-RED-006: el responsable es de km de la red concesionada.
-    const tramos = await tramosALaFecha(trx, { fecha: asignacion.vigenteDesde, ramal: asignacion.ramal });
-    const fuera = kmFueraDeLaConcesion(asignacion, tramos);
-    if (fuera.length > 0) {
+    // REQ-RED-006 y contrato 7.2.10.2: el responsable es de km de la red concesionada todos los días en que rige, también
+    // después de un cambio de progresivas o de una baja.
+    const sinTramo = primerDiaFueraDeLaConcesion(asignacion, await tramosDelRamal(trx, asignacion.ramal));
+    if (sinTramo) {
       throw responsableFueraDeLaConcesion(
-        `Los km ${fuera.map((f) => `${f.kmDesde} a ${f.kmHasta}`).join(", ")} del ramal ${asignacion.ramal} no son ` +
-          `de la red concesionada el ${asignacion.vigenteDesde}`,
+        `Los km ${sinTramo.fuera.map((f) => `${f.kmDesde} a ${f.kmHasta}`).join(", ")} del ramal ${asignacion.ramal} no ` +
+          `son de la red concesionada desde el ${sinTramo.desde}`,
       );
     }
     // REQ-RED-006: exactamente un responsable de cada función por km.

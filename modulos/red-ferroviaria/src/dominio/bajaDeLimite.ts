@@ -3,6 +3,7 @@
 // Circular 5, C62: lo que queda más allá de un límite no es de la concesión. Un límite mal cargado dejó afuera filas del
 // listado de ramales que, sin él, son de la concesión: entran con la misma regla con que las habría cargado la importación.
 import { conflicto, ErrorDeDominio } from "@crm/nucleo";
+import { kmQueQuedanSinTramo } from "./elementosEncima.ts";
 import { enMetros, extremosEnMetros } from "./km.ts";
 import { type ExtensionDeLimite, rigenALaVez } from "./limites.ts";
 import {
@@ -95,7 +96,7 @@ export function filasQueEntran<F extends FilaFueraDeLaConcesion>(
     throw conLista(
       "fila-cruza-limite",
       "Una fila del listado quedaría cruzando otro límite de la concesión",
-      "Antes hay que corregir el otro límite",
+      "Antes hay que corregir el otro límite o, si lo mal cargado es la fila, la fila",
       "km",
       cruzadas,
     );
@@ -104,7 +105,27 @@ export function filasQueEntran<F extends FilaFueraDeLaConcesion>(
 }
 
 /**
- * Que un tramo entre a la concesión, o que una fila quede sin entrar, no se deshace desde la aplicación: se pide a
+ * Las filas sin tramo que llegan más allá del límite dado de baja, no quedan más allá de otro y tienen km que ningún tramo
+ * cubre. La baja del límite no las incorpora: alguien les sacó el tramo a propósito (T1-497). Pero sus km vuelven a ser de
+ * la concesión, y lo que haya en ellos queda sin tramo debajo: hay que decirlo.
+ */
+export const filasQueSiguenSinTramo = <F extends FilaFueraDeLaConcesion>(
+  filas: readonly F[],
+  kmDelLimite: number,
+  limites: (vigenteDesde: FechaCivil) => readonly LimiteParaLaCarga[],
+  tramos: readonly ExtensionDeTramo[],
+): F[] => {
+  const vigentes = tramos.filter((t) => t.vigenteHasta === null);
+  return filas.filter(
+    (f) =>
+      extremosEnMetros(f)[1] > enMetros(kmDelLimite) &&
+      !limiteQueDejaAtras(limites(f.vigenteDesde), f) &&
+      kmQueQuedanSinTramo(f, [f], vigentes) !== null,
+  );
+};
+
+/**
+ * Que un tramo entre a la concesión, o que una fila quede sin entrar, no pasa en silencio: se pide a
  * propósito (`tramos-que-entran`, 409), con la lista de los que entran y de los que no, con su porqué.
  */
 export function exigirIncorporacionPedida<F extends FilaFueraDeLaConcesion>(
@@ -125,21 +146,25 @@ export function exigirIncorporacionPedida<F extends FilaFueraDeLaConcesion>(
   );
 }
 
-/** Un tramo ya cargado como de la concesión no puede quedar más allá del límite que va en lugar del dado de baja (409). */
+/**
+ * Un tramo ya cargado como de la concesión no puede quedar más allá del límite que se carga (409). No cuenta el que ya
+ * estaba más allá del dado de baja que reemplaza, si reemplaza uno.
+ */
 export function exigirTramosDeEsteLado(
   tramos: readonly (ExtensionDeTramo & { id: string })[],
-  dadoDeBaja: ExtensionDeLimite,
+  dadoDeBaja: ExtensionDeLimite | null,
   enSuLugar: ExtensionDeLimite,
+  campo = "enSuLugar/km",
 ): void {
   const masAlla = (t: ExtensionDeTramo, l: ExtensionDeLimite) =>
     t.ramal === l.ramal && rigenALaVez(t, l) && extremosEnMetros(t)[0] >= enMetros(l.km);
-  const afuera = tramos.filter((t) => masAlla(t, enSuLugar) && !masAlla(t, dadoDeBaja));
+  const afuera = tramos.filter((t) => masAlla(t, enSuLugar) && !(dadoDeBaja && masAlla(t, dadoDeBaja)));
   if (afuera.length === 0) return;
   throw conLista(
     "tramos-mas-alla-del-limite",
     "Hay tramos de la concesión más allá del límite nuevo",
     `Más allá del km ${formatearKm(enSuLugar.km)} ya hay tramos cargados como de la concesión`,
-    "enSuLugar/km",
+    campo,
     afuera.map((t) => `el tramo ${t.id} (km ${formatearKm(t.kmDesde)} a ${formatearKm(t.kmHasta)})`),
   );
 }

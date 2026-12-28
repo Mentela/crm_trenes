@@ -10,6 +10,7 @@ import type { Reloj } from "@crm/nucleo";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
+import { bajasYCorreccionesDelUsuario, type FiltroDeBajasYCorrecciones } from "../aplicacion/bajasYCorrecciones.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import {
   type ConsultaDeCalibracion,
@@ -23,6 +24,7 @@ import {
   type FiltroDeImportaciones,
   type FiltroDeTramos,
   fichaDelUsuario,
+  fueraDeTramoParaRelevar,
   huecosParaRelevar,
   importacionDelUsuario,
   importacionesDelUsuario,
@@ -258,6 +260,27 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
       (request) => importacionDelUsuario(db, usuarioDe(request), request.params.importacionId),
     );
 
+    app.get<{ Querystring: FiltroDeBajasYCorrecciones }>(
+      "/red/bajas-y-correcciones",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Lo que se dio de baja y lo que se corrigió de la carga de una línea (REQ-RED-004 y REQ-RED-007)",
+          description:
+            "Los tramos, los límites, las estaciones, los pasos a nivel, las obras de arte y los segmentos de capa dados de " +
+            "baja por mal cargados, y las filas corregidas del listado de ramales con lo que decían, de lo último a lo " +
+            "primero y paginado con cursor. Para verlo antes de confirmar el Acta de TdP, que congela la red (contrato " +
+            "5.4.2). El motivo y quién lo pidió salen solo si quien lee es del concesionario. Solo los ramales que el " +
+            "usuario ve.",
+          tags: TAGS_DE_LA_CARGA,
+          querystring: esquemas.filtroDeBajasYCorrecciones,
+          response: { 200: esquemas.paginaDeBajasYCorrecciones, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) =>
+        bajasYCorreccionesDelUsuario(db, usuarioDe(request), deEscritura.empresaConcesionaria, request.query),
+    );
+
     app.get<{ Querystring: ConsultaParaRelevar }>(
       "/red/relevar/huecos",
       {
@@ -290,6 +313,25 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => sinDatoParaRelevar(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaParaRelevar }>(
+      "/red/relevar/fuera-de-los-tramos",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Lo que está en km que no son de ningún tramo a una fecha (REQ-RED-003 y REQ-RED-006)",
+          description:
+            "Responsables, estaciones, pasos a nivel, obras de arte y segmentos de capa, con el tipo, el id y los km, sin " +
+            "nombres. Cuenta lo que se cargó así y lo que quedó así al sacar un tramo o dar de baja un límite. Para mirarlo " +
+            "antes de preparar el Acta de TdP va la fecha del acta: es la misma lista que trae después el acta pendiente. " +
+            "Solo los ramales que el usuario ve.",
+          tags: TAGS_PARA_RELEVAR,
+          querystring: esquemas.consultaParaRelevar,
+          response: { 200: esquemas.fueraDeTramoParaRelevar, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => fueraDeTramoParaRelevar(db, usuarioDe(request), request.query),
     );
 
     app.get<{ Querystring: ConsultaDeCalibracion }>(

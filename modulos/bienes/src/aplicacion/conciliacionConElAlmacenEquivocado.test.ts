@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type Almacen, type AlmacenS3, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { relojFijo } from "@crm/nucleo";
+import type { KyselyPlugin } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MINIMO_DE_SOSPECHOSAS_PARA_LA_FALLA_SISTEMICA } from "../dominio/fallaSistemica.ts";
 import { MAXIMO_DE_FOTOS_POR_PEDIDO } from "../dominio/observacion.ts";
@@ -26,11 +27,14 @@ let entorno: Entorno;
 let subida: "real" | "caida" | "cortada" = "real";
 const elReal = () => real as NonNullable<typeof real>;
 
+/** El almacén al que sube la API: el real o, con la configuración equivocada, el de otro bucket (T1-400). */
+let destino: AlmacenS3;
+
 const almacenDeLaApi: Almacen = {
   prepararBucket: () => elReal().almacen.prepararBucket(),
   async subir(entrada) {
     if (subida === "caida") throw new Error("El S3 no responde");
-    const guardado = await elReal().almacen.subir(entrada);
+    const guardado = await destino.subir(entrada);
     if (subida === "cortada") throw new Error("Se cortó la conexión");
     return guardado;
   },
@@ -43,6 +47,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   subida = "real";
+  destino = elReal().almacen;
   entorno = await prepararEntorno(INICIO, { almacen: almacenDeLaApi });
 });
 afterEach(async () => {
@@ -189,7 +194,7 @@ async function auditadas() {
   return rows.map((r) => r.accion);
 }
 
-function correr(almacen: AlmacenDeLaConciliacionDeFotos, opciones: { senal?: AbortSignal } = {}) {
+function correr(almacen: AlmacenDeLaConciliacionDeFotos, opciones: { senal?: AbortSignal; db?: Entorno["db"] } = {}) {
   const log = { warn: [] as unknown[][], error: [] as unknown[][] };
   const corrida = conciliarFotosPendientes({
     db: entorno.db,
@@ -202,6 +207,20 @@ function correr(almacen: AlmacenDeLaConciliacionDeFotos, opciones: { senal?: Abo
     (error: unknown) => ({ resultado: null, error }),
   );
   return corrida.then((r) => ({ ...r, log }));
+}
+
+/** Como `correr`, y cuenta las consultas SQL que buscan guardadas de control (las únicas con `cross join lateral`). */
+async function correrContando(almacen: AlmacenDeLaConciliacionDeFotos) {
+  let consultasDeControles = 0;
+  const contar: KyselyPlugin = {
+    transformQuery({ node }) {
+      if (JSON.stringify(node).includes("cross join lateral")) consultasDeControles++;
+      return node;
+    },
+    transformResult: async ({ result }) => result,
+  };
+  const corrida = await correr(almacen, { db: entorno.db.withPlugin(contar) });
+  return { ...corrida, consultasDeControles };
 }
 
 describe("la comprobación previa del almacén con una foto guardada (T1-393)", () => {
@@ -246,16 +265,22 @@ describe("la comprobación previa del almacén con una foto guardada (T1-393)", 
     expect(await auditadas()).toEqual([]);
   });
 
-  it("REQ-BIE-005: con más días de retención en el worker que los que usó la API, la corrida no marca ninguna y termina con error", async () => {
+  it("REQ-BIE-005: con más días de retención que los que tenía la foto guardada, la comprobación pasa igual (T1-400); a la pendiente sí se le exigen", async () => {
     await cargarUna("real", "guardada");
+    const perdida = await cargarUna("caida", "perdida");
     const cortada = await cargarUna("cortada", "cortada");
     const { almacen: conMasDias } = await otroBucket("30");
-    const { error } = await correr({
+    const { resultado, error } = await correr({
       ...elReal().almacen,
       retencionMinimaDesde: (desde) => conMasDias.retencionMinimaDesde(desde),
     });
-    expect(error).toMatchObject({ name: "AlmacenSinComprobar", motivo: "sin-retencion-compliance" });
-    expect(await estados([cortada])).toEqual(["pendiente"]);
+    expect(error).toBeNull();
+    expect(new Set(resultado?.fallidas)).toEqual(new Set([perdida.id, cortada.id]));
+    const { rows } = await entorno.base.pool.query<{ motivo: string }>(
+      "select despues->>'motivo' as motivo from auditoria.registro where actor = $1",
+      [ACTOR_DE_LA_CONCILIACION_DE_FOTOS],
+    );
+    expect(rows.map((r) => r.motivo).sort()).toEqual(["archivo-ausente", "sin-retencion-compliance"]);
   });
 
   it("REQ-BIE-005: un almacén que no responde la comprobación termina la corrida con error; el error que guarda pg-boss no lleva el mensaje del almacén", async () => {
@@ -305,6 +330,222 @@ describe("la comprobación previa del almacén con una foto guardada (T1-393)", 
         senal: new AbortController().signal,
       }),
     ).rejects.toBeInstanceOf(AlmacenSinComprobar);
+  });
+});
+
+describe("el almacén cambió de bucket y ya se guardó otra foto (T1-400)", () => {
+  /** Un minuto después, para que el orden de los últimos intentos sea el de las cargas. */
+  const despues = () => entorno.reloj.avanzar(60_000);
+
+  it("REQ-BIE-005: la última guardada está en el bucket nuevo y la anterior a la ausente no: no se marca ninguna ausente, la que está se guarda y la corrida termina con error", async () => {
+    const anterior = await cargarUna("real", "anterior");
+    despues();
+    // Dos que sí se subieron, al bucket de siempre: desde el nuevo parecen perdidas.
+    const subidas = [await cargarUna("cortada", "subida-1"), await cargarUna("cortada", "subida-2", URQUIZA)];
+    despues();
+    destino = (await otroBucket()).almacen;
+    const posterior = await cargarUna("real", "posterior");
+    const sana = await cargarUna("cortada", "sana");
+    const consultadas: string[] = [];
+    const { error, log } = await correr({
+      ...destino,
+      async consultar(clave) {
+        consultadas.push(clave);
+        return destino.consultar(clave);
+      },
+    });
+    expect(error).toBeInstanceOf(AlmacenSinComprobar);
+    expect(error).toMatchObject({ motivo: "archivo-ausente", fotoId: anterior.id });
+    expect(await estados([...subidas, sana])).toEqual(["pendiente", "pendiente", "guardada"]);
+    expect(await auditadas()).toEqual(["guardar-fotos"]);
+    expect(log.error[0]?.[0]).toMatchObject({ motivo: "archivo-ausente", fotoId: anterior.id });
+    // La anterior es la más cercana de las dos: se consulta una sola vez.
+    expect(consultadas.filter((c) => c === posterior.clave)).toHaveLength(1);
+    expect(consultadas.filter((c) => c === anterior.clave)).toHaveLength(1);
+    // Siguen en su bucket.
+    for (const { clave } of subidas) expect(await elReal().almacen.consultar(clave)).not.toBeNull();
+  });
+
+  it("REQ-BIE-005: sin ninguna guardada anterior a la ausente, comprueba con la más cercana posterior", async () => {
+    const subida = await cargarUna("cortada", "subida");
+    despues();
+    const enseguida = await cargarUna("real", "enseguida");
+    despues();
+    destino = (await otroBucket()).almacen;
+    await cargarUna("real", "ultima");
+    expect((await correr(destino)).error).toMatchObject({ name: "AlmacenSinComprobar", fotoId: enseguida.id });
+    expect(await estados([subida])).toEqual(["pendiente"]);
+  });
+
+  it("REQ-BIE-005: una pendiente que está en el bucket nuevo se guarda, aunque la guardada anterior a ella esté en el otro; la corrida termina con error por esa guardada", async () => {
+    const anterior = await cargarUna("real", "anterior");
+    despues();
+    destino = (await otroBucket()).almacen;
+    const sana = await cargarUna("cortada", "sana");
+    despues();
+    await cargarUna("real", "ultima");
+    const { error } = await correr(destino);
+    expect(error).toMatchObject({
+      name: "AlmacenSinComprobar",
+      fotoId: anterior.id,
+      resultado: { guardadas: [sana.id], fallidas: [], pendientes: [] },
+    });
+    expect(await estados([sana])).toEqual(["guardada"]);
+  });
+
+  it("REQ-BIE-005: busca las guardadas más cercanas de todas las ausentes en una sola consulta SQL", async () => {
+    await cargarUna("real", "anterior");
+    despues();
+    const perdidas = await cargar("caida", "perdida-1", "perdida-2", "perdida-3");
+    despues();
+    await cargarUna("real", "ultima");
+    const { resultado, error, consultasDeControles } = await correrContando(elReal().almacen);
+    expect(error).toBeNull();
+    expect(new Set(resultado?.fallidas)).toEqual(new Set(perdidas.map((f) => f.id)));
+    expect(consultasDeControles).toBe(1);
+  });
+});
+
+describe("la guardada más cercana a una pendiente se perdió (T1-400)", () => {
+  const despues = () => entorno.reloj.avanzar(60_000);
+
+  /** El archivo de una guardada desaparece del almacén: una marca de borrado encima. */
+  const perder = ({ clave }: { clave: string }) => marcarBorrado(elReal().directo, clave);
+
+  /** Una guardada que se va a perder, lo que `cargarTrabadas` deja cerca de ella y, después, otra guardada que sigue. */
+  async function conElControlPerdido<T>(cargarTrabadas: () => Promise<T>) {
+    const control = await cargarUna("real", "control");
+    despues();
+    const trabadas = await cargarTrabadas();
+    despues();
+    const ultima = await cargarUna("real", "ultima");
+    despues();
+    await perder(control);
+    return { control, trabadas, ultima };
+  }
+
+  it("REQ-BIE-005: la ausente sigue pendiente y sin auditoría, la trabada que está se guarda, las de otra línea se concilian y la corrida termina con error", async () => {
+    const { control, trabadas } = await conElControlPerdido(async () => ({
+      ausente: await cargarUna("caida", "ausente"),
+      presente: await cargarUna("cortada", "presente"),
+    }));
+    const sana = await cargarUna("cortada", "sana", URQUIZA);
+    const perdida = await cargarUna("caida", "perdida", URQUIZA);
+    const { error, log } = await correr(elReal().almacen);
+    expect(await estados([trabadas.ausente, trabadas.presente, sana, perdida])).toEqual([
+      "pendiente",
+      "guardada",
+      "guardada",
+      "fallida",
+    ]);
+    expect((await auditadas()).sort()).toEqual(["guardar-fotos", "guardar-fotos", "marcar-foto-fallida"]);
+    expect(error).toBeInstanceOf(AlmacenSinComprobar);
+    expect(error).toMatchObject({
+      motivo: "archivo-ausente",
+      fotoId: control.id,
+      resultado: { fallidas: [perdida.id], pendientes: [trabadas.ausente.id] },
+    });
+    expect((error as Error).message).not.toContain("no marcó ninguna foto");
+    // La evidencia perdida tiene su propio renglón; el otro dice a qué pendientes traba.
+    expect(log.error).toHaveLength(2);
+    expect(log.error[0]).toEqual([
+      { motivo: "archivo-ausente", fotoId: control.id, clave: control.clave, evidenciaPerdida: true },
+      expect.stringMatching(/pérdida de evidencia/),
+    ]);
+    expect(log.error[1]).toEqual([
+      {
+        control: "cercano",
+        motivo: "archivo-ausente",
+        fotoId: control.id,
+        clave: control.clave,
+        pendientes: expect.arrayContaining([trabadas.ausente.id, trabadas.presente.id]),
+      },
+      expect.stringMatching(/las demás se concilian/),
+    ]);
+  });
+
+  it("REQ-BIE-005: una trabada que está sin retención, con otro contenido, con otro tipo o sin huella no se marca: sigue pendiente y su hallazgo va al log", async () => {
+    const { trabadas } = await conElControlPerdido(async () => [
+      await cargarUna("caida", "sin-retencion"),
+      await cargarUna("caida", "otro-contenido"),
+      await cargarUna("caida", "otro-tipo"),
+      await cargarUna("caida", "sin-huella"),
+    ]);
+    const [sinRetencion, conOtroContenido, conOtroTipo, sinHuella] = trabadas;
+    if (!sinRetencion || !conOtroContenido || !conOtroTipo || !sinHuella) throw new Error("faltan fotos");
+    const { directo, almacen } = elReal();
+    await escribirDirecto(directo, sinRetencion.clave, sinRetencion.contenido, { sha256: sinRetencion.huella });
+    const otro = contenido("otro");
+    await almacen.subir({ clave: conOtroContenido.clave, contenido: otro, tipo: "image/jpeg" });
+    await escribirDirecto(directo, conOtroTipo.clave, conOtroTipo.contenido, {
+      tipo: "image/png",
+      sha256: conOtroTipo.huella,
+      bloqueo: { modo: "COMPLIANCE", hasta: new Date(Date.now() + 48 * HORA) },
+    });
+    await escribirDirecto(directo, sinHuella.clave, sinHuella.contenido, {});
+    const { error, log } = await correr(almacen);
+    expect(error).toBeInstanceOf(AlmacenSinComprobar);
+    expect(await estados(trabadas)).toEqual(trabadas.map(() => "pendiente"));
+    expect(await auditadas()).toEqual([]);
+    const hallazgos = log.error.map(([objeto]) => objeto as Record<string, unknown>).filter((o) => o.trabada);
+    expect(new Set(hallazgos.map((o) => `${o.fotoId} ${o.motivo}`))).toEqual(
+      new Set([
+        `${sinRetencion.id} sin-retencion-compliance`,
+        `${conOtroContenido.id} otra-huella`,
+        `${conOtroTipo.id} otro-tipo`,
+        `${sinHuella.id} archivo-sin-huella`,
+      ]),
+    );
+  });
+
+  it("REQ-BIE-005: las trabadas sin archivo cuentan para el máximo por línea: con ellas la línea lo supera y no se marca ninguna", async () => {
+    const { control, trabadas } = await conElControlPerdido(() => cargar("caida", "trabada-1", "trabada-2"));
+    const letras = Array.from({ length: MAXIMO_DE_FOTOS_POR_PEDIDO - 1 }, (_, i) => `perdida-${i}`);
+    const perdidas = await cargar("caida", ...letras);
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toBeInstanceOf(FallaSistemicaDelAlmacen);
+    expect(error).toMatchObject({ ausentes: MAXIMO_DE_FOTOS_POR_PEDIDO + 1, loteEntero: true });
+    expect(new Set(await estados([...trabadas, ...perdidas]))).toEqual(new Set(["pendiente"]));
+    expect(await auditadas()).toEqual([]);
+    // La evidencia perdida va al log aunque la línea haya superado el tope.
+    expect(log.error.map(([objeto]) => objeto)).toContainEqual(
+      expect.objectContaining({ evidenciaPerdida: true, fotoId: control.id }),
+    );
+  });
+
+  it("REQ-BIE-005: si la que se perdió es la guardada más reciente, no se marca ni se guarda ninguna, y el log lo distingue", async () => {
+    await cargarUna("real", "vieja");
+    despues();
+    const pendientes = [await cargarUna("caida", "ausente"), await cargarUna("cortada", "sana", URQUIZA)];
+    despues();
+    const ultima = await cargarUna("real", "ultima");
+    await perder(ultima);
+    const { error, log } = await correr(elReal().almacen);
+    expect(error).toMatchObject({ name: "AlmacenSinComprobar", motivo: "archivo-ausente", fotoId: ultima.id });
+    expect(await estados(pendientes)).toEqual(["pendiente", "pendiente"]);
+    expect(await auditadas()).toEqual([]);
+    expect(log.error).toEqual([
+      [
+        expect.objectContaining({ control: "mas-reciente", evidenciaPerdida: true, fotoId: ultima.id }),
+        expect.stringMatching(/pérdida de evidencia/),
+      ],
+    ]);
+  });
+
+  it("REQ-BIE-005: un error del almacén por la guardada cercana traba a su pendiente, sin darla por evidencia perdida", async () => {
+    const { control, trabadas } = await conElControlPerdido(() => cargarUna("caida", "ausente"));
+    const { error, log } = await correr({
+      ...elReal().almacen,
+      async consultar(clave) {
+        if (clave === control.clave) throw Object.assign(new Error("reservado"), { name: "AccessDenied" });
+        return elReal().almacen.consultar(clave);
+      },
+    });
+    expect(error).toMatchObject({ motivo: "error-del-almacen", codigo: "AccessDenied", fotoId: control.id });
+    expect((error as Error).message).not.toContain("reservado");
+    expect(await estados([trabadas])).toEqual(["pendiente"]);
+    expect(log.error).toHaveLength(1);
+    expect(log.error[0]?.[0]).not.toHaveProperty("evidenciaPerdida");
   });
 });
 

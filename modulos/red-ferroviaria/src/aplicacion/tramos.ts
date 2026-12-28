@@ -7,7 +7,7 @@ import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { noEncontrado } from "@crm/nucleo";
 import type { TablasDeRed } from "@crm/red";
-import { EVENTOS_DE_RED_FERROVIARIA, type TramoConcesionado } from "../contratos.ts";
+import { type Conexion, EVENTOS_DE_RED_FERROVIARIA, type TramoConcesionado } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import {
   buscarSuperpuesto,
@@ -35,16 +35,19 @@ type FilaDeTramo = {
   vigente_hasta: string | null;
 };
 
-/** Tramos del ramal, con o sin baja, para buscar superposiciones con el dominio. Cada versión lleva el id de su tramo. */
+/**
+ * Tramos del ramal, rijan o no hoy, para buscar superposiciones con el dominio. Cada versión lleva el id de su tramo. Los
+ * dados de baja por mal incorporados no cuentan (T1-497).
+ */
 export async function tramosDelRamal(
-  trx: Transaction<Tablas>,
+  trx: Conexion,
   ramal: string,
 ): Promise<(ExtensionDeTramo & { id: string; tramoId: string })[]> {
   const { rows } = await sql<FilaDeTramo>`
     select id::text as id, tramo_id::text as tramo_id, ramal, km_desde::text as km_desde, km_hasta::text as km_hasta,
            vigente_desde::text as vigente_desde, vigente_hasta::text as vigente_hasta
       from red_ferroviaria.tramos
-     where ramal = ${ramal}
+     where ramal = ${ramal} and baja_cambio_id is null
      order by id`.execute(trx);
   return rows.map((fila) => ({
     id: fila.id,

@@ -39,7 +39,8 @@ export type FilaDeVersion = {
 
 /**
  * Las versiones de tramo que cumplen `donde` (alias `t`), con su cambio, ordenadas por ramal, km y vigencia (con
- * `limite`, solo las primeras; no se combina con `ultima`, que ya trae una).
+ * `limite`, solo las primeras; no se combina con `ultima`, que ya trae una). Un tramo dado de baja por mal incorporado no
+ * sale a ninguna fecha: nunca fue de la concesión (T1-497).
  */
 export async function leerVersiones(
   conexion: Conexion,
@@ -59,7 +60,7 @@ export async function leerVersiones(
            c.retroactivo as cambio_retroactivo
       from red_ferroviaria.tramos t
       left join red_ferroviaria.cambios c on c.id = t.cambio_id
-     where ${donde}
+     where ${donde} and t.baja_cambio_id is null
      ${orden}
      ${opciones.limite === undefined ? sql`` : sql`limit ${opciones.limite}`}
      ${opciones.bloquear ? sql`for update of t` : sql``}`.execute(conexion);

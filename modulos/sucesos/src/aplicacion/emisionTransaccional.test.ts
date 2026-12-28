@@ -3,14 +3,15 @@
 // de `Informes` que cumple el contrato de `src/aplicacion/informes.ts` (registra la fila en una tabla de prueba dentro
 // de la transacción y llama a `alRegistrar`) y con el @crm/informes real (MinIO real) envuelto para ocultar el contrato
 // (descarta `alRegistrar` y `registradoEnTransaccion`): así el respaldo de `emitirConRegistro` se prueba con el real
-// antes y después de que T1-143 lo haga cumplir el contrato, que si no dejaría de pasar por ese camino (T1-337).
+// antes y después de que T1-143 lo haga cumplir el contrato, que si no dejaría de pasar por ese camino (T1-337). Desde
+// T1-143 el real cumple el contrato, y ese camino se prueba con el real completo, sin envolver (T1-338).
 // Las fallas de la auditoría y del outbox se provocan con triggers de prueba que solo rechazan un corte dado.
 import { createHash } from "node:crypto";
 import { enTransaccion, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { crearInformes, crearRegistroDePlantillas } from "@crm/informes";
 import { nuevoId, relojFijo } from "@crm/nucleo";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import { estadoDeSituacionV1 } from "../dominio/plantillaDeEstadoDeSituacion.ts";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
@@ -131,24 +132,29 @@ async function hastaQueOtraEspereUnBloqueo() {
 const emitir = (usuario: Usuario, corte: string, informes?: EmisionTransaccional) =>
   emitirEstadoDeSituacion(entorno.dependencias, usuario, { linea: "belgrano", corte }, informes);
 
-/**
- * El @crm/informes real, armado como lo arma `tablero.ts`, con el contrato oculto: el mismo objeto, con un `emitir` que
- * descarta `alRegistrar` y no devuelve `registradoEnTransaccion`. Así `emitirConRegistro` siempre toma el respaldo,
- * cumpla o no el real el contrato (T1-143).
- */
-function realSinContrato(): EmisionTransaccional {
+/** El @crm/informes real completo, armado como lo arma `tablero.ts`. */
+function real(): EmisionTransaccional {
   const { db, almacen, reloj } = entorno.dependencias;
   if (!almacen) throw new Error("el entorno de este test se prepara con almacén");
-  const real: EmisionTransaccional = crearInformes({
+  return crearInformes({
     db,
     almacen,
     plantillas: crearRegistroDePlantillas([estadoDeSituacionV1]),
     ...(reloj ? { reloj } : {}),
   });
+}
+
+/**
+ * El @crm/informes real con el contrato oculto: el mismo objeto, con un `emitir` que descarta `alRegistrar` y no
+ * devuelve `registradoEnTransaccion`. Así `emitirConRegistro` siempre toma el respaldo, cumpla o no el real el contrato
+ * (T1-143).
+ */
+function realSinContrato(): EmisionTransaccional {
+  const informes = real();
   return {
-    ...real,
+    ...informes,
     emitir: ({ alRegistrar: _ignorado, ...entrada }) =>
-      real.emitir(entrada).then(({ registradoEnTransaccion: _ignorado, ...resto }) => resto),
+      informes.emitir(entrada).then(({ registradoEnTransaccion: _ignorado, ...resto }) => resto),
   };
 }
 
@@ -236,6 +242,64 @@ describe("con una emisión que cumple el contrato", () => {
     expect(await registradosDelDoble(empresa)).toEqual([]);
     expect(await auditoriasDelCorte(corte)).toEqual([]);
     expect(await entorno.eventos(EMITIDO, "empresaId", empresa)).toEqual([]);
+  });
+});
+
+describe("con el @crm/informes real, que cumple el contrato", () => {
+  const emitidosPorElReal = async (empresa: string) =>
+    (await sql<{ id: string }>`select id from informes.emitidos where empresa = ${empresa}`.execute(entorno.db)).rows;
+
+  // Sin inyectar nada: el `Informes` es el que arma `tablero.ts`, el mismo que usa la aplicación.
+  it.each([
+    { falla: "la auditoría", tabla: "auditoria.registro", columna: "despues", corte: "2027-08-09T15:00:00-03:00" },
+    { falla: "la publicación", tabla: "eventos.outbox", columna: "datos", corte: "2027-08-09T14:00:00-03:00" },
+  ])(
+    "REQ-SUC-034: con el real, si falla $falla no queda el informe ni su auditoría ni su evento, y la reemisión es nueva y se audita y publica una vez",
+    async ({ tabla, columna, corte }) => {
+      const empresa = `emp-emision-real-${columna}`;
+      const usuario = concesionarioDe(empresa);
+      await sql`create trigger rechazar_en_el_real before insert on ${sql.table(tabla)} for each row
+        when (new.${sql.ref(columna)}->>'corte' = ${sql.lit(iso(corte))})
+        execute function sucesos.rechazar_corte_de_prueba()`.execute(entorno.db);
+
+      await expect(emitir(usuario, corte)).rejects.toThrow(`falla de prueba: ${tabla.split(".")[1]}`);
+      expect(await emitidosPorElReal(empresa)).toEqual([]);
+      expect(await auditoriasDelCorte(corte)).toEqual([]);
+      expect(await entorno.eventos(EMITIDO, "empresaId", empresa)).toEqual([]);
+
+      await sql`drop trigger rechazar_en_el_real on ${sql.table(tabla)}`.execute(entorno.db);
+      const reemision = await emitir(usuario, corte);
+
+      expect(reemision).toMatchObject({ linea: "belgrano", corte: iso(corte), nuevo: true });
+      expect(await emitidosPorElReal(empresa)).toEqual([{ id: reemision.id }]);
+      expect(await auditoriasDelCorte(corte)).toEqual([{ recurso: `sucesos.estado-de-situacion/${reemision.id}` }]);
+      expect(await entorno.eventos(EMITIDO, "empresaId", empresa)).toEqual([
+        expect.objectContaining({ informeId: reemision.id, corte: iso(corte) }),
+      ]);
+    },
+  );
+
+  it("REQ-SUC-034: con el real, la emisión nueva se registra en la transacción que la audita y publica; la repetida no es nueva ni vuelve a auditar o publicar", async () => {
+    const empresa = "emp-emision-real-repetida";
+    const usuario = concesionarioDe(empresa);
+    const corte = "2027-08-09T13:00:00-03:00";
+    const informes = real();
+    // Solo observa lo que devuelve el real (`emitirEstadoDeSituacion` no expone la marca): no cambia lo que recibe ni
+    // lo que hace.
+    const emisiones = vi.spyOn(informes, "emitir");
+
+    const primero = await emitir(usuario, corte, informes);
+    const segundo = await emitir(usuario, corte, informes);
+
+    expect(primero.nuevo).toBe(true);
+    expect(segundo).toEqual({ ...primero, nuevo: false });
+    expect(emisiones.mock.settledResults.map((r) => r.value)).toEqual([
+      expect.objectContaining({ id: primero.id, nuevo: true, registradoEnTransaccion: true }),
+      expect.objectContaining({ id: primero.id, nuevo: false, registradoEnTransaccion: true }),
+    ]);
+    expect(await emitidosPorElReal(empresa)).toEqual([{ id: primero.id }]);
+    expect(await auditoriasDelCorte(corte)).toEqual([{ recurso: `sucesos.estado-de-situacion/${primero.id}` }]);
+    expect(await entorno.eventos(EMITIDO, "empresaId", empresa)).toHaveLength(1);
   });
 });
 

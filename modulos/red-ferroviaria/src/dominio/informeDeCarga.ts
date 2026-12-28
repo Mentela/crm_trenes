@@ -4,6 +4,11 @@
 // `eje-de-estacion` (T1-12, REQ-RED-017): la fila de «eje de estación» del listado de OdA de Urquiza, que es una
 // referencia y no se carga como OdA. `nombre-anterior` (T1-379, REQ-RED-012): la fila del anexo 2 cargada en una estación
 // que se llamaba así antes de corregirse; se carga observada, porque puede ser de otra que todavía no está en la red.
+// `fila-corregida` y `fila-sin-tramo` (T1-497): la fila del listado de ramales que alguien corrigió, que vale como quedó, y
+// la que está cargada pero no tiene tramo en la concesión, porque se dio de baja o porque nadie pidió que entre.
+// `dado-de-baja` (T1-514): la fila de una estación, un paso, una obra o un segmento de capa que alguien dio de baja por mal
+// cargado: repetir la importación no lo trae de vuelta. También observa la fila de un paso o de una obra que se carga en el
+// km de uno dado de baja: puede ser el mismo error, que vuelve por otra fila.
 //
 // Contrato 5.2.7: la información de los bienes que entrega el Concedente es «completa, verificable y utilizable», sin
 // garantía de exactitud; hallazgos 09, 10, 12 y 13: los anexos tienen filas sin ramal, de longitud cero, con celdas
@@ -41,6 +46,9 @@ export const MOTIVOS_DE_CARGA = [
   "provincia-distinta",
   "eje-de-estacion",
   "nombre-anterior",
+  "fila-corregida",
+  "fila-sin-tramo",
+  "dado-de-baja",
 ] as const;
 export type MotivoDeCarga = (typeof MOTIVOS_DE_CARGA)[number];
 

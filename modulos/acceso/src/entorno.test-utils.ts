@@ -7,7 +7,7 @@ import { crearDb, descubrirFuentes, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
-import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
+import { aProblema, camposNoAdmitidos, ErrorDeDominio, type Reloj, textoNoAdmitido } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { Concesion, DependenciasDeAcceso } from "./aplicacion/index.ts";
@@ -129,6 +129,16 @@ export async function prepararEntorno(): Promise<Entorno> {
   await app.register(identidad, {
     verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
     auditarConsulta: async () => {},
+  });
+  // El control de textos lo monta `apps/api` para todas las rutas (controlDeTextos.ts, T1-520) y el módulo no puede
+  // importarlo. Esto lo representa con la misma regla de `@crm/nucleo`; el montaje real lo prueban los tests de la API.
+  app.addHook("preValidation", async ({ params, query, body, routeOptions: { schema } }) => {
+    const errores = [
+      ...camposNoAdmitidos(params, schema?.params),
+      ...camposNoAdmitidos(query, schema?.querystring),
+      ...camposNoAdmitidos(body, schema?.body),
+    ];
+    if (errores.length > 0) throw textoNoAdmitido(errores);
   });
   await app.register(crearPluginDeAcceso(dependencias));
   await app.ready();

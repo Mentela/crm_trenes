@@ -3,6 +3,7 @@
 // respuestas declaran sus campos de primer nivel; lo anidado que ya describe `contratos.ts` va como objeto abierto, para
 // que el serializador no descarte nada.
 import { CAPAS, VIAS } from "../dominio/capas.ts";
+import { TIPOS_FUERA_DE_TRAMO } from "../dominio/fueraDeTramo.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -224,6 +225,70 @@ export const filtroDeImportaciones = {
   properties: { linea: codigo, listado: { type: "string", enum: LISTADOS }, limite, cursor },
 } as const;
 
+export const filtroDeBajasYCorrecciones = {
+  type: "object",
+  required: ["linea"],
+  additionalProperties: false,
+  properties: { linea: codigo, limite, cursor },
+} as const;
+
+const datosDeUnaFila = {
+  type: ["object", "null"],
+  properties: {
+    ramal: { type: "string" },
+    entre: { type: ["string", "null"] },
+    kmDesde: { type: "number" },
+    kmHasta: { type: "number" },
+    longitudImpresa: { type: "number" },
+    vias: { type: ["integer", "null"] },
+    kmViaImpreso: { type: ["number", "null"] },
+    situacion: { type: "string" },
+  },
+} as const;
+export const paginaDeBajasYCorrecciones = {
+  description: "Lo dado de baja y lo corregido, de lo último a lo primero",
+  type: "object",
+  properties: {
+    linea: { type: "string" },
+    elementos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          cambioId: { type: "string" },
+          que: { type: "string", enum: ["baja", "correccion"] },
+          tipo: {
+            type: "string",
+            enum: [
+              "tramo",
+              "limite",
+              "estacion",
+              "paso-a-nivel",
+              "obra-de-arte",
+              "segmento-de-capa",
+              "fila-del-listado",
+            ],
+          },
+          id: { type: "string", description: "El id de lo que se dio de baja o de la fila corregida" },
+          linea: { type: "string" },
+          ramal: { type: "string" },
+          kmDesde: { type: "number" },
+          kmHasta: { type: "number" },
+          capa: { type: ["string", "null"] },
+          pagina: { type: ["integer", "null"] },
+          fila: { type: ["integer", "null"] },
+          registradoEn: { type: "string", format: "date-time" },
+          antes: { ...datosDeUnaFila, description: "Lo que decía la fila corregida; `null` en una baja" },
+          ahora: { ...datosDeUnaFila, description: "Lo que dice desde esa corrección; `null` en una baja" },
+          motivo: { type: "string", description: "Solo si quien lee es del concesionario" },
+          autor: { type: "string", description: "Quién lo pidió. Solo si quien lee es del concesionario" },
+        },
+      },
+    },
+    siguiente,
+  },
+} as const;
+
 export const camposDeImportacion = {
   importacionId: { type: "string" },
   linea: { type: "string" },
@@ -292,6 +357,43 @@ export const sinDatoParaRelevar = {
     pasosANivel: lista("REQ-RED-013: los PaN con algún atributo sin dato"),
     obrasDeArte: lista("REQ-RED-017: las OdA con algún dato por relevar"),
   },
+} as const;
+
+const deFueraDeTramo = {
+  tipo: { type: "string", enum: TIPOS_FUERA_DE_TRAMO },
+  id: { type: "string" },
+  linea: codigo,
+  ramal: codigo,
+  kmDesde: { type: "number" },
+  kmHasta: { type: "number", description: "El mismo que `kmDesde` si es un punto" },
+  masAllaDeUnLimite: {
+    type: "boolean",
+    description:
+      "Está más allá de un límite de la concesión que rige ese día: ahí no tiene que haber tramo (REQ-RED-007)",
+  },
+} as const;
+/** Lo que está en km sin tramo a una fecha (T1-508): sin nombres, que se buscan con el id. */
+export const fueraDeTramo = {
+  type: "array",
+  description:
+    "Cada responsable, estación, paso a nivel, obra de arte o segmento de capa con km que ese día no son de ningún tramo. " +
+    "De un responsable o un segmento van los km sin tramo, un renglón por pedazo",
+  items: { type: "object", required: Object.keys(deFueraDeTramo), properties: deFueraDeTramo },
+} as const;
+/** Lo que se cargó recién y quedó en un km sin tramo, con el primer día en que le pasa. */
+export const avisoDeCarga = {
+  type: "array",
+  description: "Lo cargado que queda en un km que no es de ningún tramo. Se guardó igual: es un aviso",
+  items: {
+    type: "object",
+    required: [...Object.keys(deFueraDeTramo), "desde"],
+    properties: { ...deFueraDeTramo, desde: { ...fecha, description: "El primer día en que queda sin tramo" } },
+  },
+} as const;
+export const fueraDeTramoParaRelevar = {
+  type: "object",
+  required: ["fecha", "fueraDeTramo"],
+  properties: { fecha, fueraDeTramo },
 } as const;
 
 export const consultaDeCalibracion = {

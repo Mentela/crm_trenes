@@ -4,7 +4,7 @@ titulo: Ambiente: prioridad alta: la auditoría no lleva datos de personas en cl
 etapa: 1
 modulo: modulos/ambiente
 estado: lista
-depende: [T1-473]
+depende: [T1-473, T1-501]
 requisitos: [REQ-PLA-003, REQ-PLA-011]
 requiere_humano: true
 ---
@@ -33,5 +33,7 @@ La auditoría no se puede cambiar y sale entera en la exportación final, tambi�
 ## Notas
 
 - **Sensible, prioridad alta:** lo que entra en la auditoría no se puede sacar.
+- Cambia solo la auditoría, los eventos y la exportación sin los reservados. Quién ve en las pantallas el transportista, la razón social y el CUIT queda como está.
+- Depende de T1-501 porque usa su compromiso con sal.
 - Si no entra en una PR, se frena y se propone cómo partirla. Los reclamos van primero.
 - Pedida por la sesión de revisión en la PR #514, 2026-12-25.

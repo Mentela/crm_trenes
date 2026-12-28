@@ -194,6 +194,10 @@ export type { HuecoDeZona, KmSinZonaPorLinea } from "./dominio/zonas.ts";
 export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
+  tramoDadoDeBaja: { tipo: "red-ferroviaria.tramo-dado-de-baja", version: 1 },
+  elementoDadoDeBaja: { tipo: "red-ferroviaria.elemento-dado-de-baja", version: 1 },
+  filaDelListadoIncorporada: { tipo: "red-ferroviaria.fila-del-listado-incorporada", version: 1 },
+  filaDelListadoCorregida: { tipo: "red-ferroviaria.fila-del-listado-corregida", version: 1 },
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
   limiteDadoDeBaja: { tipo: "red-ferroviaria.limite-dado-de-baja", version: 1 },
   jurisdiccionRegistrada: { tipo: "red-ferroviaria.jurisdiccion-registrada", version: 1 },
@@ -248,6 +252,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   datosDeObraDeArteCorregidos: { tipo: "red-ferroviaria.datos-de-obra-de-arte-corregidos", version: 1 },
   segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
   segmentoDeCapaPartido: { tipo: "red-ferroviaria.segmento-de-capa-partido", version: 1 },
+  segmentosDeCapaCorridos: { tipo: "red-ferroviaria.segmentos-de-capa-corridos", version: 1 },
   inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
 } as const;
 
@@ -446,15 +451,14 @@ export type DatosLimiteDadoDeBaja = {
   enSuLugar: LimiteDeLaConcesion | null;
   /** Filas del listado de ramales que estaban fuera de la concesión y ahora tienen su tramo. */
   tramosIncorporados: { tramoId: string; kmDesde: number; kmHasta: number; pagina: number; fila: number }[];
-  /** Las que siguen sin tramo porque se superponen (REQ-RED-002) con `tramoId`, cargado antes o en esta misma baja. */
-  filasQueNoEntran: {
-    kmDesde: number;
-    kmHasta: number;
-    pagina: number;
-    fila: number;
-    motivo: "superposicion";
-    tramoId: string;
-  }[];
+  /**
+   * Las que siguen sin tramo: porque se superponen (REQ-RED-002) con `tramoId`, cargado antes o en esta misma baja, o porque
+   * ya estaban sin tramo a propósito (T1-497). `detalle` dice por qué y cómo se incorporan esas últimas.
+   */
+  filasQueNoEntran: ({ kmDesde: number; kmHasta: number; pagina: number; fila: number } & (
+    | { motivo: "superposicion"; tramoId: string }
+    | { motivo: "fila-sin-tramo"; detalle: string }
+  ))[];
   cambiosDeAlcance: {
     tipo: "estacion" | "obra-de-arte";
     id: string;
@@ -464,6 +468,91 @@ export type DatosLimiteDadoDeBaja = {
 };
 
 export type EventoLimiteDadoDeBaja = Evento<"red-ferroviaria.limite-dado-de-baja", DatosLimiteDadoDeBaja>;
+
+/** Dónde está una fila en el listado de ramales del PBCP de su línea (anexo 1). */
+type OrigenEnElListado = { linea: string; pagina: number; fila: number };
+
+/**
+ * La baja de un tramo que se incorporó por error (REQ-RED-007; T1-497). Deja de contar a toda fecha, también anterior. No
+ * lleva el motivo, que es texto libre: está en la auditoría.
+ */
+export type DatosTramoDadoDeBaja = OrigenEnElListado & {
+  tramoId: string;
+  ramal: string;
+  /** Los km que tenía al darlo de baja. */
+  kmDesde: number;
+  kmHasta: number;
+  /** Desde cuándo regía. */
+  vigenteDesde: FechaCivil;
+  /** El tramo que entró en su lugar en la misma operación. */
+  reemplazadoPor: string | null;
+};
+export type EventoTramoDadoDeBaja = Evento<"red-ferroviaria.tramo-dado-de-baja", DatosTramoDadoDeBaja>;
+
+/** Lo que se da de baja por mal cargado además de un tramo o un límite (T1-514). */
+export type TipoDeElementoDadoDeBaja = "estacion" | "paso-a-nivel" | "obra-de-arte" | "segmento-de-capa";
+
+/**
+ * La baja de una estación, un paso a nivel, una obra de arte o un segmento de capa que se cargó por error (REQ-RED-004 y
+ * REQ-RED-007; T1-514). Deja de contar a toda fecha, también anterior: no es la de un paso que existió y se cerró
+ * (`red-ferroviaria.paso-a-nivel-dado-de-baja`). No lleva el motivo, que es texto libre: está en la auditoría.
+ */
+export type DatosElementoDadoDeBaja = {
+  tipo: TipoDeElementoDadoDeBaja;
+  /** El `estacionId`, el `pasoANivelId`, el `obraDeArteId` o el `segmentoId`. */
+  elementoId: string;
+  linea: string;
+  ramal: string;
+  /** Dónde estaba al darlo de baja; los dos iguales si es un punto. */
+  kmDesde: number;
+  kmHasta: number;
+  /** La capa del segmento; `null` en los demás. */
+  capa: string | null;
+  /** Desde cuándo regía. */
+  vigenteDesde: FechaCivil;
+};
+export type EventoElementoDadoDeBaja = Evento<"red-ferroviaria.elemento-dado-de-baja", DatosElementoDadoDeBaja>;
+
+/** Una fila cargada sin tramo que entra a la concesión, sola o en lugar de los tramos con que se superpone (T1-497). */
+export type DatosFilaDelListadoIncorporada = OrigenEnElListado & {
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  tramoId: string;
+  /** Los tramos que se dieron de baja para que entre. */
+  enLugarDe: string[];
+};
+export type EventoFilaDelListadoIncorporada = Evento<
+  "red-ferroviaria.fila-del-listado-incorporada",
+  DatosFilaDelListadoIncorporada
+>;
+
+/** Lo que dice una fila del listado de ramales (REQ-RED-004). */
+export type FilaDelListadoDeRamales = {
+  ramal: string;
+  entre: string | null;
+  kmDesde: number;
+  kmHasta: number;
+  /** La longitud como está impresa, aunque no coincida con los km. */
+  longitudImpresa: number;
+  vias: number | null;
+  kmViaImpreso: number | null;
+  situacion: "en-operacion" | "sin-operacion";
+};
+
+/** La corrección de una fila mal cargada (REQ-RED-004; T1-497). Tampoco lleva el motivo. */
+export type DatosFilaDelListadoCorregida = OrigenEnElListado & {
+  antes: FilaDelListadoDeRamales;
+  ahora: FilaDelListadoDeRamales;
+  /** El tramo de la fila, ya corregida; `null` si no tiene. */
+  tramoId: string | null;
+  /** El que tenía, si la corrección lo cambió por otro. */
+  tramoDadoDeBaja: string | null;
+};
+export type EventoFilaDelListadoCorregida = Evento<
+  "red-ferroviaria.fila-del-listado-corregida",
+  DatosFilaDelListadoCorregida
+>;
 
 /**
  * Una importación de un listado del pliego (REQ-RED-002 y REQ-RED-004): el archivo con su huella, la cuenta de filas
@@ -670,6 +759,39 @@ export type DatosSegmentoDeCapaPartido = {
 export type EventoSegmentoDeCapaPartido = Evento<
   "red-ferroviaria.segmento-de-capa-partido",
   DatosSegmentoDeCapaPartido
+>;
+
+/** Los km de unos días de un segmento, antes y después de correrse con su tramo. */
+export type CorrimientoDeSegmento = {
+  vigenteDesde: FechaCivil;
+  vigenteHasta: FechaCivil | null;
+  antes: { kmDesde: number; kmHasta: number };
+  despues: { kmDesde: number; kmHasta: number };
+};
+
+/**
+ * Las capas de la vía que se corrieron con su tramo (T1-507). Un segmento sin `corrimientos` es una parte que no se movió:
+ * se partió porque cubría más que el tramo. Sin el motivo ni el autor, que quedan en la auditoría.
+ */
+export type DatosSegmentosDeCapaCorridos = {
+  tramoId: string;
+  linea: string;
+  ramal: string;
+  /** Desde cuándo rigen los km nuevos del tramo. */
+  vigenteDesde: FechaCivil;
+  segmentos: {
+    segmentoId: string;
+    capa: Capa;
+    via: Via;
+    /** El segmento del que salió, si nació al partirlo; trae toda su historia. */
+    partidoDe: string | null;
+    corrimientos: CorrimientoDeSegmento[];
+  }[];
+};
+
+export type EventoSegmentosDeCapaCorridos = Evento<
+  "red-ferroviaria.segmentos-de-capa-corridos",
+  DatosSegmentosDeCapaCorridos
 >;
 
 /** El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444). */

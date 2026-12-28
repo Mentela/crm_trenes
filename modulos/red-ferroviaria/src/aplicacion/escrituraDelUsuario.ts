@@ -44,14 +44,15 @@ export function exigirEscrituraDeLaRed(
   }
 }
 
+/** Con el rol `concesionario` y de su empresa: solo él ve el motivo y el autor de una baja (T1-514). */
+export const esDelConcesionario = (usuario: Usuario, empresaConcesionaria: string): boolean =>
+  tieneRol(usuario, "concesionario") &&
+  rolesDelConcesionarioValidos(usuario) &&
+  usuario.empresa === empresaConcesionaria;
+
 /** El rol y la empresa, sin mirar todavía de qué línea es: va antes de leer nada. */
 export function exigirConcesionarioDeLaRed(usuario: Usuario, empresaConcesionaria: string): void {
-  if (
-    !tieneRol(usuario, "concesionario") ||
-    !rolesDelConcesionarioValidos(usuario) ||
-    !rolPermite(usuario, "escribir") ||
-    usuario.empresa !== empresaConcesionaria
-  ) {
+  if (!esDelConcesionario(usuario, empresaConcesionaria) || !rolPermite(usuario, "escribir")) {
     throw prohibido("La red la carga y la corrige el concesionario; los demás solo la leen");
   }
 }

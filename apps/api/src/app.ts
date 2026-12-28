@@ -10,6 +10,7 @@ import Fastify, {
   LogController,
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
+import { instalarControlDeTextos } from "./controlDeTextos.ts";
 import {
   LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
   type OpcionesDelLimite,
@@ -120,8 +121,10 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
 
   app.setErrorHandler((error, request, reply) => {
     // instance sin query string: no refleja tokens ni datos personales que vengan en la URL.
-    const instance = request.url.split("?")[0] ?? request.url;
+    // El 422 de un texto que no se puede guardar no repite lo recibido: si vino en la dirección, va la plantilla de la ruta.
     const normalizado = normalizar(error);
+    const sinRepetir = normalizado instanceof ErrorDeDominio && normalizado.codigo === "texto-no-admitido";
+    const instance = (sinRepetir && request.routeOptions.url) || (request.url.split("?")[0] ?? request.url);
     const problema = aProblema(normalizado, { instance, traceId: request.id });
     if (!(normalizado instanceof ErrorDeDominio)) request.log.error({ err: error }, "error no controlado");
     else request.log.warn({ codigo: problema.codigo, status: problema.status }, "solicitud rechazada");
@@ -142,6 +145,8 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   // La auditoría de las rutas reservadas distingue lectura de escritura por la acción que declara cada ruta.
   const acciones = crearAccionesDeRuta();
   app.addHook("onRoute", acciones.registrar);
+  // Los textos que la base no admite, en toda ruta de la API y de los módulos (T1-520): también antes de registrarlas.
+  instalarControlDeTextos(app);
   app.register(identidad, {
     verificar: opciones.verificar,
     auditarConsulta: auditarConsultasEn(opciones.db, acciones),

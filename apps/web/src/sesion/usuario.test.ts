@@ -49,7 +49,7 @@ const alcanceDe = (usuario: Usuario) => alcanceDesdeToken(token(claimsDe(usuario
 describe("alcance permitido, leído del token de acceso", () => {
   it("REQ-PLA-006: lee líneas y ramales de los usuarios de prueba igual que la API", () => {
     expect(alcanceDe(USUARIOS_DE_EJEMPLO.cnrt)).toEqual({ lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION });
-    expect(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista)).toEqual({ lineas: ["belgrano"], ramales: ["C3"] });
+    expect(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista)).toEqual({ lineas: ["belgrano"], ramales: ["c3"] });
     expect(alcanceDe(USUARIOS_DE_EJEMPLO.operador)).toEqual({
       lineas: ["belgrano", "urquiza"],
       ramales: SIN_RESTRICCION,

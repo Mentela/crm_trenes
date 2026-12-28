@@ -27,6 +27,7 @@ import {
   validarCompletadoDeDatosFijos,
 } from "../dominio/pasosANivel.ts";
 import { idDePaso, pasoParaCambiar, recursoDePaso } from "./condicionLegal.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { inicioDelPaso, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import { rechazarPasoRepetido } from "./repetidos.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -165,6 +166,7 @@ export async function datosFijosCompletadosDelPasoANivel(
     select campo, valor, texto_del_anexo, fundamento, actor
       from red_ferroviaria.datos_fijos_completados_de_pasos
      where paso_a_nivel_id = ${consulta.pasoANivelId}::bigint
+       and ${noDadoDeBaja("paso-a-nivel", sql`paso_a_nivel_id`)}
      order by id`.execute(conexion);
   return rows.map((f) => ({
     campo: f.campo,

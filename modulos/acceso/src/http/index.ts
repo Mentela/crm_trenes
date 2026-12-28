@@ -55,6 +55,7 @@ import {
   convenio,
   erroresDeEscritura,
   erroresDeLectura,
+  erroresSinEntrada,
   filtroDeConvenios,
   filtroDeOperadores,
   filtroDeSolicitudes,
@@ -338,7 +339,7 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
             "ante la AR; desde la TdP sin presentación, con la exposición de 1.000 UP por día (anexo IV 5.5). Solo " +
             "el concesionario.",
           tags: TAGS,
-          response: { 200: pendientesDeTransicion, ...erroresDeLectura },
+          response: { 200: pendientesDeTransicion, ...erroresSinEntrada },
         },
       },
       (request) => pendientesDeLaTransicion(dependencias, usuarioDe(request)),

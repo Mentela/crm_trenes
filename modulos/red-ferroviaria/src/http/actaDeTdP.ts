@@ -16,7 +16,7 @@ import {
 } from "../aplicacion/actaDeTdP.ts";
 import { type EntradaDelActa, ESTADOS_DEL_ACTA, MOTIVO_MAXIMO } from "../dominio/actaDeTdP.ts";
 import { TIPOS_DE_ELEMENTO } from "../dominio/inventarioDeInicio.ts";
-import { camposDeImportacion, cursor, erroresDeLectura, limite, siguiente } from "./esquemas.ts";
+import { camposDeImportacion, cursor, erroresDeLectura, fueraDeTramo, limite, siguiente } from "./esquemas.ts";
 import {
   codigo,
   erroresDeEscritura,
@@ -94,6 +94,13 @@ const actaConLoQueSeCongela = respuesta("El acta y, si está pendiente, lo que s
         description: "Contra el inventario inicial de bienes; con `sin-conexion`, confirmar responde 503",
       },
     },
+  },
+  fueraDeTramo: {
+    ...fueraDeTramo,
+    type: ["array", "null"],
+    description:
+      `A la fecha del acta. ${fueraDeTramo.description}. Es un aviso: no frena la confirmación. ` +
+      "`null` si el acta no está pendiente",
   },
 });
 
@@ -190,7 +197,9 @@ export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa
       config: { permiso: leer },
       schema: {
         summary: "Un acta y, si está pendiente, lo que se congela al confirmarla (REQ-RED-022)",
-        description: "Cantidades por tipo, filas observadas, datos «sin dato» y si la red cambió desde el registro.",
+        description:
+          "Cantidades por tipo, filas observadas, datos «sin dato», lo que está en km sin tramo el día del acta y si " +
+          "la red cambió desde el registro.",
         tags,
         params,
         response: { 200: actaConLoQueSeCongela, ...erroresDeLectura },

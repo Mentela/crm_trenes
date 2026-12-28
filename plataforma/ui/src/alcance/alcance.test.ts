@@ -49,8 +49,8 @@ describe("opciones del selector de alcance", () => {
 
   it("REQ-PLA-006: el subcontratista solo ve su línea y su ramal", () => {
     const { opciones } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista));
-    expect(opciones.map((o) => `${o.texto} · ${o.detalle}`)).toEqual(["Belgrano · Ramal C3"]);
-    expect(opciones[0]).toMatchObject({ linea: "belgrano", ramal: "C3", sigla: "LB" });
+    expect(opciones.map((o) => `${o.texto} · ${o.detalle}`)).toEqual(["Belgrano · Ramal c3"]);
+    expect(opciones[0]).toMatchObject({ linea: "belgrano", ramal: "c3", sigla: "LB" });
     // Sin catálogo, su ramal sale del claim: no queda esperando el listado de la red.
     expect(estadoDeRamales(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista))).toEqual({ estado: "sin-catalogo" });
   });
@@ -155,6 +155,21 @@ const CATALOGO: CatalogoDeRamales = {
   ],
 };
 
+/** El mismo catálogo con el ramal en minúscula, como lo guarda la red y como lo tiene el subcontratista de prueba. */
+const CATALOGO_EN_MINUSCULA: CatalogoDeRamales = {
+  estado: "listo",
+  lineas: [
+    {
+      codigo: "belgrano",
+      ramales: [
+        { id: "c3", nombre: "c3" },
+        { id: "F1", nombre: "F1" },
+      ],
+    },
+    { codigo: "urquiza", ramales: [{ id: "U1", nombre: "U1" }] },
+  ],
+};
+
 const leerCon = (permitido: AlcancePermitido, catalogo?: CatalogoDeRamales) =>
   opcionesDeAlcance(permitido, catalogo).opciones.map((o) => `${o.texto} · ${o.detalle}`);
 
@@ -191,7 +206,9 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
   });
 
   it("REQ-PLA-006: el subcontratista de un ramal ve solo ese ramal aunque el catálogo traiga otros", () => {
-    expect(leerCon(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), CATALOGO)).toEqual(["Belgrano · Ramal C3"]);
+    expect(leerCon(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), CATALOGO_EN_MINUSCULA)).toEqual([
+      "Belgrano · Ramal c3",
+    ]);
   });
 
   it("con varios ramales suyos en una línea ofrece todos juntos y cada uno", () => {
@@ -238,7 +255,7 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
           "Urquiza · Todos los ramales",
         ],
       ],
-      [alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), ["Belgrano · Ramal C3"]],
+      [alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), ["Belgrano · Ramal c3"]],
       [
         alcanceDe(USUARIOS_DE_EJEMPLO.operador),
         ["Todas tus líneas · Todos los ramales", "Belgrano · Todos los ramales", "Urquiza · Todos los ramales"],
@@ -275,8 +292,8 @@ describe("opciones del selector con el catálogo de ramales (ADR 0014)", () => {
     for (const catalogo of catalogos) {
       // Como sin catálogo: el subcontratista no pierde su ramal mientras la red no responde.
       const { opciones } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), catalogo);
-      expect(opciones.map((o) => `${o.texto} · ${o.detalle}`)).toEqual(["Belgrano · Ramal C3"]);
-      expect(opciones[0]).toMatchObject({ linea: "belgrano", ramal: "C3", sigla: "LB" });
+      expect(opciones.map((o) => `${o.texto} · ${o.detalle}`)).toEqual(["Belgrano · Ramal c3"]);
+      expect(opciones[0]).toMatchObject({ linea: "belgrano", ramal: "c3", sigla: "LB" });
       expect(leerCon({ lineas: ["urquiza"], ramales: ["U1", "U2"] }, catalogo)).toEqual([
         "Urquiza · Todos tus ramales",
         "Urquiza · Ramal U1",
@@ -338,13 +355,13 @@ describe("estado de los ramales del selector (ADR 0014)", () => {
 
 describe("alcance vigente con el catálogo (ADR 0014)", () => {
   it("REQ-PLA-006: acepta un ramal del catálogo que el claim permite y descarta uno que no, aunque esté en el catálogo", () => {
-    const { opciones } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), CATALOGO);
-    expect(opcionVigente({ linea: "belgrano", ramal: "C3" }, opciones)).toMatchObject({
+    const { opciones } = opcionesDeAlcance(alcanceDe(USUARIOS_DE_EJEMPLO.subcontratista), CATALOGO_EN_MINUSCULA);
+    expect(opcionVigente({ linea: "belgrano", ramal: "c3" }, opciones)).toMatchObject({
       linea: "belgrano",
-      ramal: "C3",
+      ramal: "c3",
     });
-    // F1 viene en el catálogo de Belgrano, pero el subcontratista solo tiene C3: no rige.
-    expect(opcionVigente({ linea: "belgrano", ramal: "F1" }, opciones)?.ramal).toBe("C3");
+    // F1 viene en el catálogo de Belgrano, pero el subcontratista solo tiene c3: no rige.
+    expect(opcionVigente({ linea: "belgrano", ramal: "F1" }, opciones)?.ramal).toBe("c3");
     expect(opciones.some((o) => o.ramal === "F1")).toBe(false);
   });
 

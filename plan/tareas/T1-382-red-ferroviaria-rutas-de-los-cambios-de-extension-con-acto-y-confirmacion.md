@@ -30,4 +30,5 @@ El concesionario no decide solo qué forma parte de la concesión: cada alta o b
 ## Notas
 
 - **Sensible:** cambia el alcance de la concesión.
+- Desafectar un tramo también puede dejar responsables, estaciones, pasos y obras fuera de la red, y no pasa por el control de [T1-434](T1-434-red-ferroviaria-prioridad-alta-correr-un-tramo-no-deja-colgado-lo-que-tiene-encima.md), que mira solo al correrlo. Esta tarea lo tiene que resolver. Lo pidió la sesión de revisión en la PR #520, 2026-12-25.
 - La situación, los responsables, el eje y las acciones legales no cambian la extensión: van en [T1-422](T1-422-red-ferroviaria-rutas-de-la-situacion-los-responsables-el-eje-y-las-acciones-legales.md).

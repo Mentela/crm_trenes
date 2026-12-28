@@ -20,23 +20,26 @@ import type {
 } from "../contratos.ts";
 import type { SuperestructuraSinDatoPorLinea } from "../dominio/activosLineales.ts";
 import type { Capa, HuecosDeCapaPorLinea } from "../dominio/capas.ts";
+import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
+import { loAdmiteLaBase } from "../dominio/inventarioDeInicio.ts";
 import type { HuecoDeJurisdiccion } from "../dominio/jurisdiccion.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import type { KmSinZonaPorLinea } from "../dominio/zonas.ts";
 import { superestructuraSinDato } from "./activosLineales.ts";
 import { huecosDeCapasALaFecha, segmentosDeCapaALaFecha } from "./capas.ts";
-import { type SegmentoPublico, segmentoSinAutor } from "./capasDelInventario.ts";
 import {
   type CapaDeLaConcesion,
   type ControlDeCalibracion,
   calibracionContraEstaciones,
   capaDeLaConcesion,
 } from "./eje.ts";
+import { fueraDeTramoALaFecha } from "./fueraDeTramo.ts";
 import { huecosDeJurisdiccion } from "./jurisdicciones.ts";
 import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
 import { leerVersiones, tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
 import { situacionesALaFecha } from "./situacion.ts";
+import { type SegmentoPublico, segmentoSinAutor } from "./versionesDeSegmento.ts";
 import { kmSinZonaALaFecha } from "./zonas.ts";
 
 /** El alcance con que se lee la red: el del usuario para leer, sin la dimensión empresa. Sin rol que lea, 403. */
@@ -147,7 +150,7 @@ async function exigirRamal(conexion: Conexion, usuario: Usuario, ramal: string):
 }
 
 /** La línea está en el alcance del usuario; si no, 404. */
-function exigirLinea(usuario: Usuario, linea: string): void {
+export function exigirLinea(usuario: Usuario, linea: string): void {
   const { lineas } = alcanceDeLaRed(usuario);
   if (lineas !== SIN_RESTRICCION && !lineas.includes(linea)) throw noEncontrado("Línea", linea);
 }
@@ -195,6 +198,7 @@ export async function tramosDelUsuario(
     const [ramal, km, vigenteDesde, id] = deCursor(filtro.cursor);
     if (
       typeof ramal !== "string" ||
+      !loAdmiteLaBase(ramal) ||
       typeof km !== "string" ||
       !/^-?\d{1,6}(\.\d{1,3})?$/.test(km) ||
       !esFechaCivil(vigenteDesde) ||
@@ -594,6 +598,26 @@ export async function sinDatoParaRelevar(
     pasosANivel: pasosANivel.filter(propio),
     obrasDeArte: obrasDeArte.filter(propio),
   };
+}
+
+export type FueraDeTramoParaRelevar = { fecha: FechaCivil; fueraDeTramo: FueraDeTramo[] };
+
+/**
+ * Lo que está en km que no son de ningún tramo a la fecha (T1-508), de los ramales que el usuario ve. Con la fecha del Acta
+ * de TdP es la misma lista que trae el acta pendiente: se puede mirar antes de prepararla.
+ */
+export async function fueraDeTramoParaRelevar(
+  conexion: Conexion,
+  usuario: Usuario,
+  consulta: ConsultaParaRelevar,
+): Promise<FueraDeTramoParaRelevar> {
+  const visibles = await visiblesParaRelevar(conexion, usuario, consulta);
+  const { fecha } = consulta;
+  const fueraDeTramo: FueraDeTramo[] = [];
+  for (const linea of new Set(visibles.values())) {
+    fueraDeTramo.push(...(await fueraDeTramoALaFecha(conexion, { fecha, linea })));
+  }
+  return { fecha, fueraDeTramo: fueraDeTramo.filter((f) => visibles.get(f.ramal) === f.linea) };
 }
 
 export type ConsultaDeCalibracion = ConsultaParaRelevar & { umbralM: number; ramal?: string };
