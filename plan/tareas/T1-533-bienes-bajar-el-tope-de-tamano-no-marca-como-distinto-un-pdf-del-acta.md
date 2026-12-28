@@ -4,7 +4,7 @@ titulo: Bienes: bajar el tope de tamaño no marca como distinto un PDF del acta
 etapa: 1
 modulo: modulos/bienes
 estado: hecha
-depende: [T1-409, T1-544]
+depende: [T1-409]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
 ---
@@ -38,7 +38,7 @@ Desde [T1-409](T1-409-worker-pasa-el-tope-de-tamano-a-la-conciliacion-de-los-pdf
 - **Tests:** seis nuevos de la conciliación en `src/aplicacion/conciliacionDePdfsDelActa.test.ts` (el del worker con un tope menor corre la tarea como `crm_worker`; el sexto es el del punto siguiente) y cuatro del cierre manual en `src/http/cierreDePdf.test.ts`, por ruta y con `crm_app`. En `modulos/bienes` no cambió ningún assert existente.
 - **Un test de T1-400 perdió parte de su efecto:** «un PDF de más de 50 MiB no queda huella-distinta si la tarea recibe un tope mayor» sigue pasando, pero ya no detecta que la tarea deje de pasar el tope, porque ahora vale el tamaño registrado. No se cambió. Lo cuida el sexto test, «con un tope %s que el de omisión, la tarea lee otro archivo del tamaño del tope y no baja uno de un byte más», con un tope de 1 MiB y otro de 51 MiB. Quitando el paso del tope en `src/worker.ts` fallan los dos casos, y ningún otro de los dos archivos de tests de la conciliación.
 - **Rojo antes del código:** siete de los primeros nueve. Los otros dos, los del archivo más grande que los dos topes, cuidan algo que ya andaba y por eso nacieron en verde: se vieron en rojo quitando la comparación. También se probó con `>=`, solo con el registrado y con la suma de los dos: cada una hizo fallar al menos un test.
-- **Qué queda para otra PR:** `plan/handoff-cierre.md` todavía pide no bajar `ARCHIVOS_TAMANO_MAXIMO_MB` hasta que esté esta tarea. Esa instrucción la saca la próxima PR de plan.
+- **Qué queda para la PR de plan:** `plan/handoff-cierre.md` todavía pide no bajar `ARCHIVOS_TAMANO_MAXIMO_MB` hasta que esté esta tarea. Esa instrucción se saca ahí. La misma PR suma T1-544 a `depende`: una PR de implementación no cambia ese campo.
 - **Lo que ya se haya marcado `huella-distinta` por un tope bajado no se corrige:** la marca es final. Con 50 en todos lados no debería haber ninguna.
 - **Verificación del primer commit, por separado y con dos procesos:** lint, tipos, límites y trazabilidad en verde. `modulos/bienes`, `apps/api` y `apps/worker` completos: 1497 de 1499 tests; los dos que fallaban son los casos del test que corrigió T1-544. La corrida completa con cobertura queda para el CI.
 - **Verificación del segundo commit** (un test, un comentario y esta nota): lint, tipos del módulo, límites y trazabilidad en verde; los tests de conciliación, historial y cierre de los PDF, 138 de 138.
