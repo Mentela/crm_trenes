@@ -7,6 +7,7 @@ export * from "./anexos.ts";
 export * from "./bienes.ts";
 export * from "./capa.ts";
 export * from "./cierreDeFotos.ts";
+export * from "./cierreDePdf.ts";
 export * from "./conciliacionDeFotos.ts";
 export * from "./conciliacionDePdfsDelActa.ts";
 export * from "./constatacionDelReclamo.ts";

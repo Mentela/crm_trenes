@@ -74,6 +74,7 @@ import {
   versionesDeBien,
 } from "../aplicacion/index.ts";
 import { registrarRutasDelCierreDeFotos } from "./cierreDeFotos.ts";
+import { registrarRutasDelCierreDePdf } from "./cierreDePdf.ts";
 import {
   bien,
   cambiosDeBien,
@@ -816,6 +817,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
 
     // T1-476: lo pide congelar una persona y lo confirma otra. Es la única forma de congelarlo (T1-478).
     registrarRutasDelCongelamiento(app, dependencias);
+
+    // T1-534: el cierre manual de los PDF del acta y de sus comunicaciones que quedaron pendientes.
+    registrarRutasDelCierreDePdf(app, dependencias);
 
     app.get<{ Params: { id: string }; Querystring: { fecha?: string } }>(
       `${INVENTARIO}/:id/linea-de-base`,

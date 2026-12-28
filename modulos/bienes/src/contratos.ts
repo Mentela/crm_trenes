@@ -8,6 +8,7 @@ import type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelI
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
 import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
+import type { EstadoDePdfCerrado, HallazgoDePdf } from "./dominio/cierreDePdf.ts";
 import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
 import type { CaracterDeOcupacion, ZonaDeOcupacion } from "./dominio/ocupacion.ts";
@@ -28,6 +29,7 @@ export type {
 } from "./dominio/bienes.ts";
 export { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
 export type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
+export type { EstadoDePdfCerrado, HallazgoDePdf } from "./dominio/cierreDePdf.ts";
 export type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBase.ts";
 export type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
@@ -68,6 +70,12 @@ export const EVENTOS_DE_BIENES = {
   cierreDeFotosRetirado: { tipo: "bienes.cierre-de-fotos-retirado", version: 1 },
   // T1-423: una foto guardada que ya no está en el almacén.
   fotoGuardadaPerdida: { tipo: "bienes.foto-guardada-perdida", version: 1 },
+  // T1-534: el cierre manual de un PDF del acta que quedó pendiente, y un asentado que ya no está en el almacén.
+  cierreDePdfPedido: { tipo: "bienes.cierre-de-pdf-pedido", version: 1 },
+  cierreDePdfConfirmado: { tipo: "bienes.cierre-de-pdf-confirmado", version: 1 },
+  cierreDePdfRechazado: { tipo: "bienes.cierre-de-pdf-rechazado", version: 1 },
+  cierreDePdfRetirado: { tipo: "bienes.cierre-de-pdf-retirado", version: 1 },
+  pdfAsentadoPerdido: { tipo: "bienes.pdf-asentado-perdido", version: 1 },
   // T1-476: el inventario inicial lo pide congelar una persona y lo confirma otra.
   congelamientoPedido: { tipo: "bienes.congelamiento-pedido", version: 1 },
   congelamientoConfirmado: { tipo: "bienes.congelamiento-confirmado", version: 1 },
@@ -424,6 +432,51 @@ export type DatosFotoGuardadaPerdida = {
 };
 
 /**
+ * El pedido de cerrar a mano un PDF del acta del inventario inicial o de una comunicación que quedó `pendiente`, su
+ * confirmación o su rechazo por otra persona, o su retiro por quien lo pidió (REQ-BIE-006; T1-534). Sin los motivos, que
+ * son texto libre reservado.
+ */
+export type DatosCierreDePdf = {
+  cierreId: string;
+  empresaId: string;
+  linea: string;
+  estado: EstadoDePedidoDeCierre;
+  /** La intención de la carga (`ipa_…`). */
+  intencionId: string;
+  inventarioId: string;
+  tipo: "acta" | "constancia-de-envio";
+  /** Lo que se encontró en el almacén al pedir. */
+  hallazgo: HallazgoDePdf;
+  /** En qué estado queda la intención si se confirma; con `confirmado`, ya quedó así. */
+  quedaria: EstadoDePdfCerrado;
+  /** `usuario:<id>` de quien lo pidió. */
+  pedidoPor: string;
+  /** ISO 8601 del pedido, de la respuesta o del retiro. */
+  en: string;
+  /** `usuario:<id>` de quien lo pidió, lo confirmó, lo rechazó o lo retiró. */
+  autor: string;
+};
+
+/**
+ * Un PDF `asentada` que ya no está en el almacén o no tiene la retención (REQ-BIE-006; T1-534): es una pérdida de
+ * evidencia que alguien tiene que investigar. Su estado no cambió. Se supo al pedir o confirmar el cierre de otro PDF,
+ * que puede ser de otra empresa: el evento no dice quién lo hizo ni de cuál (contrato 7.2.10.2).
+ */
+export type DatosPdfAsentadoPerdido = {
+  intencionId: string;
+  inventarioId: string;
+  tipo: "acta" | "constancia-de-envio";
+  /** El acta (`aii_…`) o la comunicación (`chi_…`) que lo nombra. */
+  documentoId: string;
+  /** Empresa dueña del PDF: con esto autoriza quien recibe. */
+  empresaId: string;
+  linea: string;
+  hallazgo: HallazgoDeFotoPerdida;
+  /** ISO 8601. */
+  en: string;
+};
+
+/**
  * El pedido de congelar el inventario inicial de una línea, y cómo terminó: confirmado o rechazado por otra persona, o
  * retirado por quien lo pidió (REQ-BIE-006; T1-476). Sin efecto, porque la línea se congeló en un solo paso, solo en los
  * guardados antes de T1-478. Sin el motivo, que es texto libre reservado. Confirmado, sale también
@@ -493,6 +546,11 @@ export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confi
 export type EventoCierreDeFotosRechazado = Evento<"bienes.cierre-de-fotos-rechazado", DatosCierreDeFotos>;
 export type EventoCierreDeFotosRetirado = Evento<"bienes.cierre-de-fotos-retirado", DatosCierreDeFotos>;
 export type EventoFotoGuardadaPerdida = Evento<"bienes.foto-guardada-perdida", DatosFotoGuardadaPerdida>;
+export type EventoCierreDePdfPedido = Evento<"bienes.cierre-de-pdf-pedido", DatosCierreDePdf>;
+export type EventoCierreDePdfConfirmado = Evento<"bienes.cierre-de-pdf-confirmado", DatosCierreDePdf>;
+export type EventoCierreDePdfRechazado = Evento<"bienes.cierre-de-pdf-rechazado", DatosCierreDePdf>;
+export type EventoCierreDePdfRetirado = Evento<"bienes.cierre-de-pdf-retirado", DatosCierreDePdf>;
+export type EventoPdfAsentadoPerdido = Evento<"bienes.pdf-asentado-perdido", DatosPdfAsentadoPerdido>;
 export type EventoCongelamientoPedido = Evento<"bienes.congelamiento-pedido", DatosPedidoDeCongelamiento>;
 export type EventoCongelamientoConfirmado = Evento<"bienes.congelamiento-confirmado", DatosPedidoDeCongelamiento>;
 export type EventoCongelamientoRechazado = Evento<"bienes.congelamiento-rechazado", DatosPedidoDeCongelamiento>;
