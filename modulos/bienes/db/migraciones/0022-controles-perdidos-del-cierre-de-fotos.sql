@@ -12,7 +12,7 @@ create table fotos_guardadas_perdidas (
   foto_id text not null,
   empresa_id text not null check (empresa_id <> ''),
   hallazgo text not null check (hallazgo in ('archivo-ausente', 'sin-retencion-compliance')),
-  -- Quién hizo el pedido con el que se supo: puede ser de otra empresa que la foto, y ninguna ruta lo muestra (7.2.10.2).
+  -- Quién pidió o confirmó el cierre con el que se supo: puede ser de otra empresa que la foto, y ninguna ruta lo muestra (7.2.10.2).
   registrada_por text not null check (btrim(registrada_por) <> ''),
   registrada_en timestamptz not null,
   primary key (foto_id, hallazgo),

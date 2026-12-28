@@ -10,9 +10,11 @@
 // El almacén se comprueba al pedir y de nuevo al confirmar, con lo mismo que usa la conciliación: primero
 // `comprobarParaElCierre`, con las fotos de control, y después `mirarLaFoto` por cada pedida. Si la guardada más cercana a
 // una pedida también se perdió, se usa la siguiente que esté bien de cada lado: el pedido dice cuál se salteó y la perdida
-// queda registrada (T1-423). Esa E/S va antes de la transacción, sin filas ni candados tomados: un almacén que no responde no frena a la conciliación ni a las cargas. Lo que se vio sigue valiendo adentro
-// porque, con la fila de la foto bloqueada, se vuelve a exigir que siga `pendiente` y que su último intento sea más viejo
-// que `ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS`: una subida empezada después de mirar habría adelantado esa marca.
+// queda registrada (T1-423), también la que aparece recién al confirmar, aunque por eso no se confirme. Esa E/S va antes
+// de la transacción, sin filas ni candados tomados: un almacén que no responde no frena a la conciliación ni a las cargas.
+// Lo que se vio sigue valiendo adentro porque, con la fila de la foto bloqueada, se vuelve a exigir que siga `pendiente` y
+// que su último intento sea más viejo que `ANTIGUEDAD_MINIMA_DE_UNA_PENDIENTE_MS`: una subida empezada después de mirar
+// habría adelantado esa marca.
 //
 // Orden de los candados: el pedido, los bienes `FOR SHARE` y las fotos `FOR UPDATE`, por id; bien y foto van en el orden
 // de `agregarFotos` y del reintento de la conciliación.
@@ -25,6 +27,7 @@ import { type DatosCierreDeFotos, type DatosFotoGuardadaPerdida, EVENTOS_DE_BIEN
 import type { EstadoDeFoto, TablasDeBienes } from "../db/esquema.ts";
 import {
   type ControlSalteadoDeUnaFoto,
+  controlesQueElPedidoNoDice,
   type EntradaDePedidoDeCierre,
   type EstadoDePedidoDeCierre,
   exigirConcesionario,
@@ -102,13 +105,19 @@ export type PedidoDeCierreDeFotos = {
   }[];
   /**
    * Las fotos guardadas que se saltearon al comprobar el almacén, porque también se perdieron (T1-423), y por cuáles de
-   * las pedidas. Los ids van en `null` si es de otra empresa o está fuera del alcance de quien lee (contrato 7.2.10.2).
+   * las pedidas, de la que se subió antes a la que se subió después. Los ids van en `null` si es de otra empresa o está
+   * fuera del alcance de quien lee (contrato 7.2.10.2).
    */
   controlesSalteados: {
     fotoId: string | null;
     observacionId: string | null;
     bienId: string | null;
     hallazgo: HallazgoDeFotoPerdida;
+    /**
+     * El último intento de subirla, que es el que la guardó y con el que se decide cuál es la más cercana. Va siempre,
+     * también con los ids en `null`: quien confirma la compara con los cambios de configuración del almacén.
+     */
+    subidaEn: string;
     fotos: string[];
   }[];
   pedidoPor: string;
@@ -406,13 +415,15 @@ const sinNombres = (pedido: PedidoDeCierreDeFotos) => ({
 
 /**
  * Los controles salteados de esos pedidos, uno por guardada (T1-423). El que es de otra empresa o está fuera del alcance de
- * lectura del usuario sale sin sus ids.
+ * lectura del usuario sale sin sus ids, pero con cuándo se subió: varias seguidas pueden ser un período con otro almacén.
  */
 async function controlesSalteados(db: Db | Trx, usuario: Usuario, pedidos: readonly string[]) {
   const filas = await db
     .selectFrom("bienes.controles_salteados_del_cierre as c")
-    .select(["c.pedido_id", "c.foto_id", "c.control_id", "c.hallazgo"])
+    .innerJoin("bienes.fotos_de_observacion as g", "g.id", "c.control_id")
+    .select(["c.pedido_id", "c.foto_id", "c.control_id", "c.hallazgo", "g.intentada_en"])
     .where("c.pedido_id", "in", [...pedidos])
+    .orderBy("g.intentada_en")
     .orderBy("c.control_id")
     .orderBy("c.foto_id")
     .execute();
@@ -433,11 +444,12 @@ async function controlesSalteados(db: Db | Trx, usuario: Usuario, pedidos: reado
     return [...new Set(delPedido.map((f) => f.control_id))].flatMap((controlId) => {
       const suyas = delPedido.filter((f) => f.control_id === controlId);
       const visible = visibles.find((v) => v.id === controlId);
-      return suyas.slice(0, 1).map(({ hallazgo }) => ({
+      return suyas.slice(0, 1).map(({ hallazgo, intentada_en }) => ({
         fotoId: visible?.id ?? null,
         observacionId: visible?.observacion_id ?? null,
         bienId: visible?.bien_id ?? null,
         hallazgo,
+        subidaEn: instante(intentada_en),
         fotos: suyas.map((f) => f.foto_id),
       }));
     });
@@ -704,6 +716,33 @@ async function registrarLasPerdidas(trx: Trx, actor: string, ahora: Date, saltea
   }
 }
 
+/**
+ * Las que se saltean al confirmar y el pedido no decía: quedan registradas en su propia transacción, porque la confirmación
+ * va a dar 409 y sin esto la pérdida quedaría solo en el log. Va después de autorizar a quien confirma, y repetir la
+ * confirmación no las registra de nuevo. Devuelve lo que decía el pedido.
+ */
+async function registrarLasQueNoDice(
+  deps: DependenciasDeBienes,
+  usuario: Usuario,
+  pedidoId: string,
+  salteados: readonly ControlSalteado[],
+): Promise<ControlSalteadoDeUnaFoto[]> {
+  if (salteados.length === 0) return [];
+  const delPedido = await salteadosAlPedir(deps.db, pedidoId);
+  const otras = new Set(controlesQueElPedidoNoDice(delPedido, porFotoPedida(salteados)).map((c) => c.controlId));
+  if (otras.size > 0) {
+    await enTransaccion(deps.db, (trx) =>
+      registrarLasPerdidas(
+        trx,
+        actorDe(usuario),
+        ahoraDe(deps),
+        salteados.filter((s) => otras.has(s.id)),
+      ),
+    );
+  }
+  return delPedido;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Escritura
 
@@ -802,7 +841,8 @@ function exigirUnaLinea(fotos: readonly FotoDelCierre[]): string {
  * todas `fallida`, que no vuelve atrás. Todo o nada: si una ya no está pendiente (409), está en el almacén (422) o el
  * almacén no respondió (503), no cierra ninguna y el pedido sigue abierto. Tampoco si el almacén responde por una foto
  * otra cosa que al pedir (409 `foto-con-otro-hallazgo`) o si para comprobarlo hay que saltear una guardada que el pedido no
- * decía (409 `controles-distintos`): hay que rechazarlo y pedirlo de nuevo. Si lo pidió el mismo usuario, 403.
+ * decía (409 `controles-distintos`; esa guardada queda registrada como perdida igual): hay que rechazarlo y pedirlo de
+ * nuevo. Si lo pidió el mismo usuario, 403.
  */
 export async function confirmarCierreDeFotos(
   deps: DependenciasDeBienes,
@@ -814,12 +854,13 @@ export async function confirmarCierreDeFotos(
   const { pedido: pedidoAntes, fotos: delPedido } = await pedidoParaResponder(deps.db, usuario, id);
   await exigirCerrablesDelPedido(deps, usuario, delPedido, id);
   const { perdidas, controles, salteados } = await consultarLasPerdidas(deps, delPedido, log);
+  const delPedidoSalteados = await registrarLasQueNoDice(deps, usuario, id, salteados);
   // Lo que dice el pedido no cambia (`constancia_inmutable`): alcanza con mirarlo antes de la transacción.
   exigirMismoHallazgo(
     pedidoAntes.fotos,
     perdidas.map(({ foto, respuesta }) => ({ fotoId: foto.id, hallazgo: respuesta.tipo })),
   );
-  if (salteados.length > 0) exigirMismosControles(await salteadosAlPedir(deps.db, id), porFotoPedida(salteados));
+  exigirMismosControles(delPedidoSalteados, porFotoPedida(salteados));
   return enTransaccion(deps.db, async (trx) => {
     await conEspera(trx, deps, async () => {
       await tomarPedido(trx, id);
@@ -1078,7 +1119,7 @@ export async function listarFotosSinConciliar(
 
 /**
  * Las fotos `guardada` de la empresa que ya no están en el almacén o no tienen la retención, para investigarlas (T1-423;
- * REQ-BIE-005; contrato 6.3.5). Son las que se encontraron al pedir un cierre: no es una revisión de todas las guardadas.
+ * REQ-BIE-005; contrato 6.3.5). Son las que se encontraron al pedir o confirmar un cierre: no es una revisión de todas las guardadas.
  * De cada una, lo último que se registró. Con el alcance de lectura sobre su bien, y paginadas por id.
  */
 export async function listarFotosGuardadasPerdidas(
@@ -1103,6 +1144,8 @@ export async function listarFotosGuardadasPerdidas(
     .where(alcanceDeLectura(usuario).enAlias("b"))
     .orderBy("p.foto_id")
     .orderBy("p.registrada_en", "desc")
+    // Si las dos son del mismo instante, la que dice que no está.
+    .orderBy("p.hallazgo")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("b.linea", "=", filtro.linea);
   if (filtro.despuesDe) consulta = consulta.where("p.foto_id", ">", filtro.despuesDe);

@@ -71,13 +71,30 @@ async function crear(usuario: Usuario, url: string, cuerpo: object, esperado = 2
 }
 
 const contenido = (letra: string) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Buffer.from(`foto ${letra}`)]);
-type Foto = { id: string; clave: string; huella: string; observacionId: string; bienId: string };
+type Foto = {
+  id: string;
+  clave: string;
+  huella: string;
+  observacionId: string;
+  bienId: string;
+  /** Cuándo se intentó subir, por el reloj del test. */
+  subidaEn: string;
+};
 type Lugar = { usuario?: Usuario; linea?: string; ramal?: string };
+
+const enviada = (letra: string) => ({
+  tipo: "image/jpeg",
+  contenido: Buffer.from(contenido(letra)).toString("base64"),
+  nombre: `foto-${letra}.jpg`,
+  autor: "Ana Pérez (concesionario)",
+  capturadaEn: "2027-03-09T10:30:00-03:00",
+});
 
 /** Fotos en un bien nuevo, un minuto después de las anteriores: `real` las deja guardadas; si no, pendientes. */
 async function cargar(modo: typeof subida, letras: string[], lugar: Lugar = {}): Promise<Foto[]> {
   const { usuario = USUARIOS.concesionario, linea = "belgrano", ramal = "c3" } = lugar;
   entorno.reloj.avanzar(60_000);
+  const subidaEn = entorno.reloj.ahora().toISOString();
   const bien = await crear(usuario, "/bienes/inventario", {
     clase: "transferido",
     linea,
@@ -92,13 +109,7 @@ async function cargar(modo: typeof subida, letras: string[], lugar: Lugar = {}):
     datoDelAnexo: { campo: "estado", valor: "Bueno" },
   });
   subida = modo;
-  const fotos = letras.map((letra) => ({
-    tipo: "image/jpeg",
-    contenido: Buffer.from(contenido(letra)).toString("base64"),
-    nombre: `foto-${letra}.jpg`,
-    autor: "Ana Pérez (concesionario)",
-    capturadaEn: "2027-03-09T10:30:00-03:00",
-  }));
+  const fotos = letras.map(enviada);
   await crear(usuario, `/bienes/observaciones/${observacion.id}/fotos`, { fotos }, modo === "real" ? 200 : 502);
   subida = "real";
   const filas = await entorno.dbAdmin
@@ -110,7 +121,8 @@ async function cargar(modo: typeof subida, letras: string[], lugar: Lugar = {}):
     const huella = createHash("sha256").update(contenido(letra)).digest("hex");
     const fila = filas.find((f) => f.huella === huella);
     if (!fila) throw new Error(`falta la foto ${letra}`);
-    return { id: fila.id, clave: String(fila.archivo_clave), huella, observacionId: observacion.id, bienId: bien.id };
+    const clave = String(fila.archivo_clave);
+    return { id: fila.id, clave, huella, observacionId: observacion.id, bienId: bien.id, subidaEn };
   });
 }
 async function cargarUna(modo: typeof subida, letra: string, lugar: Lugar = {}): Promise<Foto> {
@@ -143,6 +155,7 @@ type ControlSalteado = {
   observacionId: string | null;
   bienId: string | null;
   hallazgo: string;
+  subidaEn: string;
   fotos: string[];
 };
 type Pedido = { id: string; controlesSalteados: ControlSalteado[] };
@@ -209,6 +222,7 @@ describe("la pendiente cuyo control también se perdió, de punta a punta (T1-42
       observacionId: control.observacionId,
       bienId: control.bienId,
       hallazgo: "archivo-ausente",
+      subidaEn: control.subidaEn,
       fotos: [pendiente.id],
     };
     expect(creado.controlesSalteados).toEqual([salteado]);
@@ -308,7 +322,37 @@ describe("la pendiente cuyo control también se perdió, de punta a punta (T1-42
         ] as const
       ).toSorted(([a], [b]) => a.localeCompare(b)),
     );
+    // De la que se subió antes a la que se subió después: así se ve si son de un mismo período.
+    expect(controlesSalteados.map((c) => c.subidaEn)).toEqual(
+      [sinRetencion, ausente, despues].map((foto) => foto.subidaEn),
+    );
     expect((await pedido([otra])).controlesSalteados).toEqual([]);
+  });
+
+  it("REQ-BIE-005: de una salteada que se subió al reenviarla, la fecha es la del reenvío y no la del registro", async () => {
+    await cargarUna("real", "anterior");
+    const control = await cargarUna("caida", "control");
+    entorno.reloj.avanzar(HORA);
+    const reenviadaEn = entorno.reloj.ahora().toISOString();
+    const reenvio = { fotos: [enviada("control")] };
+    await crear(USUARIOS.concesionario, `/bienes/observaciones/${control.observacionId}/fotos`, reenvio, 200);
+    const pendiente = await cargarUna("caida", "pendiente");
+    await cargarUna("real", "posterior");
+    await cargarUna("real", "ultima");
+    await perder(control);
+    esperar();
+    expect((await pedido([pendiente])).controlesSalteados).toMatchObject([
+      { fotoId: control.id, subidaEn: reenviadaEn },
+    ]);
+    expect(reenviadaEn).not.toBe(control.subidaEn);
+  });
+
+  it("REQ-BIE-005: el OpenAPI dice, a quien confirma, que varias salteadas seguidas pueden ser de otro almacén", () => {
+    const { paths } = entorno.app.swagger() as { paths: Record<string, { post?: { description?: string } }> };
+    const descripcion = paths[`${CIERRES}/{id}/confirmacion`]?.post?.description;
+    expect(descripcion).toContain("`controlesSalteados`");
+    expect(descripcion).toContain("`subidaEn`");
+    expect(descripcion).toMatch(/otro almacén.*buscar.*ahí antes de confirmar/);
   });
 
   it("REQ-BIE-005: un segundo pedido con la misma perdida no la registra ni la avisa otra vez", async () => {
@@ -418,6 +462,27 @@ describe("cuándo no alcanza (T1-423)", () => {
     const { id } = await pedido([pendiente]);
     const ausentes = new Set([anterior.clave, control.clave]);
     consultar = async (clave) => (ausentes.has(clave) ? null : elReal().almacen.consultar(clave));
+    const registradas = async () => ({
+      perdidas: (await perdidas(USUARIOS.concesionario)).fotos.map((f) => f.fotoId).sort(),
+      auditadas: (await auditoria())
+        .filter((r) => r.accion === "registrar-foto-guardada-perdida")
+        .map((r) => [r.actor, r.recurso, r.despues.fotoId, r.despues.clave]),
+      avisadas: (await eventos()).filter((e) => e.tipo === "bienes.foto-guardada-perdida").map((e) => e.datos.fotoId),
+    });
+    const alPedir = {
+      perdidas: [control.id],
+      auditadas: [
+        ["usuario:u-concesionario", `bienes.observacion/${control.observacionId}`, control.id, control.clave],
+      ],
+      avisadas: [control.id],
+    };
+    // Quien pidió y quien no tiene permiso o alcance no hacen que quede registrada.
+    falla(await responder(id, "confirmacion", USUARIOS.concesionario), 403, "separacion-de-funciones");
+    falla(await responder(id, "confirmacion", USUARIOS.operadorDeLaConcesionaria), 403);
+    falla(await responder(id, "confirmacion", USUARIOS.cnrt), 403);
+    falla(await responder(id, "confirmacion", USUARIOS.soloUrquiza), 404);
+    falla(await responder(id, "confirmacion", USUARIOS.otraEmpresa), 404);
+    expect(await registradas()).toEqual(alPedir);
     const respuesta = await responder(id, "confirmacion");
     falla(respuesta, 409, "controles-distintos");
     expect(respuesta.json<{ errores: { campo: string }[] }>().errores.map((e) => e.campo)).toEqual([
@@ -425,6 +490,21 @@ describe("cuándo no alcanza (T1-423)", () => {
     ]);
     expect(respuesta.body).not.toContain(anterior.id);
     expect(await estados(pendiente)).toEqual(["pendiente"]);
+    // La otra que se perdió queda registrada aunque no se cierre nada, y una sola vez.
+    const conLaOtra = {
+      perdidas: [anterior.id, control.id].sort(),
+      auditadas: [
+        ...alPedir.auditadas,
+        ["usuario:u-colega", `bienes.observacion/${anterior.observacionId}`, anterior.id, anterior.clave],
+      ],
+      avisadas: [control.id, anterior.id],
+    };
+    expect(await registradas()).toEqual(conLaOtra);
+    falla(await responder(id, "confirmacion"), 409, "controles-distintos");
+    const aLaVez = await Promise.all([responder(id, "confirmacion"), responder(id, "confirmacion")]);
+    for (const otra of aLaVez) falla(otra, 409, "controles-distintos");
+    expect(await registradas()).toEqual(conLaOtra);
+    expect(await estados(pendiente, anterior)).toEqual(["pendiente", "guardada"]);
 
     // El control aparece, con su versión: el almacén quedó mejor comprobado que al pedir.
     const { rows } = await entorno.base.pool.query<{ version: string }>(
@@ -450,6 +530,40 @@ describe("cuándo no alcanza (T1-423)", () => {
     falla(await pedirCierre([pendiente]), 500);
     await nadaCambio(pendiente);
   });
+
+  it("REQ-BIE-005: si al confirmar falla la publicación de otra perdida, tampoco queda el registro ni la auditoría", async () => {
+    await cargarUna("real", "vieja");
+    const { anterior, control, pendiente } = await conElControlPerdido();
+    const { id } = await pedido([pendiente]);
+    const antes = { auditoria: await auditoria(), eventos: await eventos() };
+    await perder(anterior);
+    await entorno.base.pool.query(`
+      create function public.outbox_roto() returns trigger language plpgsql as
+        $$ begin raise exception 'outbox roto a propósito'; end $$;
+      create trigger outbox_roto before insert on eventos.outbox
+        for each row when (new.tipo = 'bienes.foto-guardada-perdida') execute function public.outbox_roto();`);
+    falla(await responder(id, "confirmacion"), 500);
+    expect((await perdidas(USUARIOS.concesionario)).fotos.map((f) => f.fotoId)).toEqual([control.id]);
+    expect({ auditoria: await auditoria(), eventos: await eventos() }).toEqual(antes);
+    expect(await estados(pendiente)).toEqual(["pendiente"]);
+  });
+
+  it("REQ-BIE-005: si al confirmar cambió lo que el almacén dice de la pedida, la otra guardada perdida también queda registrada", async () => {
+    await cargarUna("real", "vieja");
+    const { anterior, control, pendiente } = await conElControlPerdido();
+    const { id } = await pedido([pendiente]);
+    await perder(anterior);
+    const ultimaSana = (await cargarUna("real", "otra-ultima")).clave;
+    consultar = async (clave) => {
+      if (clave !== pendiente.clave) return elReal().almacen.consultar(clave);
+      const visto = await elReal().almacen.consultar(ultimaSana);
+      return visto && { ...visto, modoBloqueo: "GOVERNANCE" };
+    };
+    falla(await responder(id, "confirmacion"), 409, "foto-con-otro-hallazgo");
+    expect((await perdidas(USUARIOS.concesionario)).fotos.map((f) => f.fotoId).sort()).toEqual(
+      [anterior.id, control.id].sort(),
+    );
+  });
 });
 
 describe("la guardada perdida de otra empresa o fuera del alcance (T1-423)", () => {
@@ -462,6 +576,7 @@ describe("la guardada perdida de otra empresa o fuera del alcance (T1-423)", () 
       observacionId: null,
       bienId: null,
       hallazgo: "archivo-ausente",
+      subidaEn: control.subidaEn,
       fotos: [pendiente.id],
     };
     expect(creado.controlesSalteados).toEqual([anonimo]);

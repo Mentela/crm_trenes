@@ -408,8 +408,8 @@ export type DatosCierreDeFotos = {
 
 /**
  * Una foto `guardada` que ya no está en el almacén o no tiene la retención (REQ-BIE-005; T1-423): es una pérdida de
- * evidencia que alguien tiene que investigar. Su estado no cambió. Se supo al pedir el cierre de otra foto, que puede ser
- * de otra empresa: el evento no dice quién lo pidió ni de cuál (contrato 7.2.10.2).
+ * evidencia que alguien tiene que investigar. Su estado no cambió. Se supo al pedir o confirmar el cierre de otra foto,
+ * que puede ser de otra empresa: el evento no dice quién lo hizo ni de cuál (contrato 7.2.10.2).
  */
 export type DatosFotoGuardadaPerdida = {
   fotoId: string;

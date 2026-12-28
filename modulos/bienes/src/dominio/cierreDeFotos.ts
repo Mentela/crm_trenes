@@ -154,6 +154,16 @@ export function exigirMismoHallazgo(
 /** Una guardada perdida que se salteó al comprobar el almacén por una foto pedida (T1-423). */
 export type ControlSalteadoDeUnaFoto = { fotoId: string; controlId: string; hallazgo: HallazgoDeFotoPerdida };
 
+/** Los que hay que saltear al confirmar y el pedido no dice, por foto pedida y con ese mismo hallazgo. */
+export function controlesQueElPedidoNoDice(
+  delPedido: readonly ControlSalteadoDeUnaFoto[],
+  alConfirmar: readonly ControlSalteadoDeUnaFoto[],
+): ControlSalteadoDeUnaFoto[] {
+  const clave = (c: ControlSalteadoDeUnaFoto) => JSON.stringify([c.fotoId, c.controlId, c.hallazgo]);
+  const vistos = new Set(delPedido.map(clave));
+  return alConfirmar.filter((c) => !vistos.has(clave(c)));
+}
+
 /**
  * Quien confirma aprueba también con qué se comprobó el almacén. Si ahora hay que saltear una guardada que el pedido no
  * decía, 409 que nombra la foto pedida y no la guardada, que puede ser de otra empresa (contrato 7.2.10.2). Con menos que
@@ -163,9 +173,7 @@ export function exigirMismosControles(
   delPedido: readonly ControlSalteadoDeUnaFoto[],
   alConfirmar: readonly ControlSalteadoDeUnaFoto[],
 ): void {
-  const clave = (c: ControlSalteadoDeUnaFoto) => JSON.stringify([c.fotoId, c.controlId, c.hallazgo]);
-  const vistos = new Set(delPedido.map(clave));
-  const cambiadas = new Set(alConfirmar.filter((c) => !vistos.has(clave(c))).map((c) => c.fotoId));
+  const cambiadas = new Set(controlesQueElPedidoNoDice(delPedido, alConfirmar).map((c) => c.fotoId));
   if (cambiadas.size === 0) return;
   throw new ErrorDeDominio({
     codigo: "controles-distintos",
