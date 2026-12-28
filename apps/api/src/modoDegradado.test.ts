@@ -4,6 +4,7 @@
 // sistema conectado (/stc/sistemas-conectados) siguen normales. Antes de la TdP, «sin-sistema» no degrada.
 
 import { randomUUID } from "node:crypto";
+import { request as pedirPorHttp } from "node:http";
 import { crearDb, crearPool } from "@crm/db";
 import type { BaseDePrueba } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
@@ -202,6 +203,42 @@ describe("rutas en modo degradado (ADR 0019)", () => {
     expect((await pedir("GET", `${DECISIONES}/${decisionDeUrquiza.id}`)).statusCode).toBe(200);
     expect((await pedir("GET", "/salud")).statusCode).toBe(200);
     expect((await pedir("GET", "/sucesos")).statusCode).toBe(200);
+  });
+
+  // ADR 0019 §1; contrato 7.7.2: el corte y su respuesta no cambian porque la dirección separe la consulta con «#».
+  it("REQ-STC-002: una dirección con «#» se corta donde la corta el enrutador: el 503 es el mismo y no repite la consulta", async () => {
+    // Por la red: `app.inject` no manda el «#».
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as { port: number };
+    const pedirPorLaRed = (method: "GET" | "PATCH", path: string, payload?: object) =>
+      new Promise<{ estado: number | undefined; cuerpo: string }>((listo, fallar) => {
+        const headers = { ...autorizacion, ...(payload ? { "content-type": "application/json" } : {}) };
+        pedirPorHttp({ port, host: "127.0.0.1", method, path, headers }, (respuesta) => {
+          let cuerpo = "";
+          respuesta.on("data", (parte) => {
+            cuerpo += String(parte);
+          });
+          respuesta.on("end", () => listo({ estado: respuesta.statusCode, cuerpo }));
+        })
+          .on("error", fallar)
+          .end(payload && JSON.stringify(payload));
+      });
+
+    const recurso = `${DECISIONES}/${decisionDeBelgrano.id}`;
+    for (const consulta of ["#dato=reservado", "#dato=reservado?a=b", "?a=b#dato=reservado", "#a/dato=reservado"]) {
+      const cambio = { version: decisionDeBelgrano.version, decision: "mantener_bcyl", decididaEl: "2025-12-01" };
+      for (const respuesta of [
+        await pedirPorLaRed("GET", `${recurso}${consulta}`),
+        await pedirPorLaRed("PATCH", `${recurso}${consulta}`, cambio),
+      ]) {
+        expect(respuesta.estado, `${consulta} ${respuesta.cuerpo}`).toBe(503);
+        expect(JSON.parse(respuesta.cuerpo)).toMatchObject({ codigo: "stc-no-habilitado", instance: recurso });
+        expect(respuesta.cuerpo).not.toContain("reservado");
+      }
+    }
+    // Lo que sigue al «#» es la consulta: el filtro por línea vale igual que con «?».
+    expect((await pedirPorLaRed("GET", `${DECISIONES}#linea=belgrano`)).estado).toBe(503);
+    expect((await pedirPorLaRed("GET", `${DECISIONES}#linea=urquiza`)).estado).toBe(200);
   });
 
   it("REQ-STC-002: sin token sigue siendo 401, no 503: el modo degradado no dice nada a quien no se autenticó", async () => {
