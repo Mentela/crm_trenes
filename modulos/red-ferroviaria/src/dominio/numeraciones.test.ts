@@ -155,4 +155,22 @@ describe("cortar en un punto de la vía", () => {
     expect(cortarEn(INVERTIDO, entero, { km: 15, dia: MAYO })).toEqual({ entera: "mayores" });
     expect(cortarEn(INVERTIDO, { ...km(10, 30), ...SIEMPRE }, { km: 15, dia: MAYO })).toBeNull();
   });
+
+  it("REQ-RED-009: en el hueco entre dos tramos el corte va en el km pedido, y los días en que ese km no está ahí, en el borde", () => {
+    const n = numeracionesDe([
+      version("1", [0, 10]),
+      version("2", [20, 30], ENERO, MAYO),
+      version("2", [40, 50], MAYO),
+    ]);
+    const corte = (hasta: number, km_: number, dia: string) =>
+      cortarEn(
+        n,
+        { ...km(5, hasta), vigenteDesde: dia, vigenteHasta: dia === ENERO ? MAYO : null },
+        { km: km_, dia: ENERO },
+      );
+    expect(corte(25, 20, ENERO)).toMatchObject({ cortes: [{ km: 20 }] });
+    expect(corte(25, 10, ENERO)).toMatchObject({ cortes: [{ km: 10 }] });
+    // En mayo el hueco va del 10 al 40.
+    expect(corte(45, 20, MAYO)).toMatchObject({ cortes: [{ km: 20 }] });
+  });
 });
