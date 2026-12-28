@@ -7,7 +7,6 @@
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su alcance sobre la línea y
 // el ramal; la lectura y las escrituras cargan el pedido y llaman `exigir`, también sobre la ubicación nueva si se mueve
 // y sobre el registro de donde sale un documento; el listado filtra el alcance en SQL.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
@@ -19,7 +18,6 @@ import {
   type DatosRespuestaAPedido,
   EVENTOS_DE_AMBIENTE,
 } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import {
   type EstadoDelRelojDeEnvio,
   estadoDelRelojConEnvio,
@@ -62,6 +60,7 @@ import {
   versionCambiada,
 } from "./comun.ts";
 import { type PedidoDeEnvio, type RespuestaALaAc, respuestasDe, salioATiempo, validarEnvio } from "./comunicaciones.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Pedido de información de la AC";
 const recurso = (id: string) => `ambiente.pedido-informacion/${id}`;
@@ -329,7 +328,9 @@ export async function registrarPedido(
       })
       .execute();
     const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "pedido",
+      registro: pedido,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -524,7 +525,9 @@ export async function editarPedido(
       .where("id", "=", id)
       .execute();
     const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "pedido",
+      registro: pedido,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -732,7 +735,9 @@ export async function agregarDocumentoAlPedido(
       .execute();
     const pedido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     const agregado = pedido.documentos.find((d) => d.id === documentoId) as DocumentoDePedido;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "documentoDePedido",
+      registro: pedido,
       actor: actorDe(usuario),
       accion: "agregar-documento",
       recurso: recurso(id),
@@ -812,7 +817,9 @@ export async function responderPedido(
       .execute();
     const respondido = (await cargar(trx, id, ahora, calendarioDe(deps))) as Pedido;
     const respuesta = respondido.respuesta as RespuestaALaAc;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "respuestaAPedido",
+      registro: respondido,
       actor: actorDe(usuario),
       accion: "responder",
       recurso: recurso(id),

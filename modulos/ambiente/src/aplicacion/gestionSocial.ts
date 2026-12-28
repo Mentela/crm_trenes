@@ -59,6 +59,7 @@ import {
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const iso = (instante: Date | string) => new Date(instante).toISOString();
 const textoONulo = (texto: string | null | undefined) => texto?.trim() || null;
@@ -240,7 +241,9 @@ export async function registrarRegistroSocial(
       .execute();
     const fila = await consultaDeRegistros(trx).where("g.id", "=", id).executeTakeFirstOrThrow();
     const registro = registroDe(fila, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "registroSocial",
+      registro,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoRegistro(id),
@@ -358,7 +361,9 @@ export async function editarRegistroSocial(
       .where("id", "=", id)
       .execute();
     const registro = registroDe(await consultaDeRegistros(trx).where("g.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "registroSocial",
+      registro,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoRegistro(id),
@@ -556,7 +561,9 @@ export async function recibirReclamo(
       })
       .execute();
     const reclamo = reclamoDe((await leerReclamoFila(trx, id)) as FilaDeReclamo, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "reclamo",
+      registro: reclamo,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoReclamo(id),
@@ -683,7 +690,9 @@ export async function editarReclamo(
       .where("id", "=", id)
       .execute();
     const reclamo = reclamoDe((await leerReclamoFila(trx, id)) as FilaDeReclamo, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "reclamo",
+      registro: reclamo,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoReclamo(id),
@@ -730,7 +739,9 @@ export async function responderReclamo(
       .where("id", "=", id)
       .execute();
     const reclamo = reclamoDe((await leerReclamoFila(trx, id)) as FilaDeReclamo, hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "reclamo",
+      registro: reclamo,
       actor: actorDe(usuario),
       accion: "responder",
       recurso: recursoReclamo(id),

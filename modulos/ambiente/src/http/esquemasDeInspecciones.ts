@@ -16,6 +16,7 @@ import {
   RESULTADOS_DE_INSPECCION,
   SITIOS_DE_INSPECCION,
 } from "../dominio/inspecciones.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -43,7 +44,7 @@ const evidenciaNueva = {
   additionalProperties: false,
   properties: {
     tipo: { type: "string", maxLength: 100, description: "application/pdf, image/jpeg o image/png" },
-    descripcion: texto,
+    descripcion: { ...texto, description: AYUDA_RESERVADO },
     contenido: base64,
   },
 } as const;
@@ -56,12 +57,20 @@ const evidencias = {
 } as const;
 
 const camposEditables = {
-  responsable: { type: "string", maxLength: LARGO_MAXIMO_DEL_RESPONSABLE, description: "Quién hizo la inspección" },
+  responsable: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DEL_RESPONSABLE,
+    description: `Quién hizo la inspección. ${AYUDA_RESERVADO}`,
+  },
   linea: codigo,
   ramal: codigo,
   km: { type: "number", minimum: 0 },
   sitio: { type: "string", enum: SITIOS_DE_INSPECCION, description: "Traza, obra u obrador" },
-  sitioNombre: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DEL_SITIO, description: "La obra o el obrador" },
+  sitioNombre: {
+    type: ["string", "null"],
+    maxLength: LARGO_MAXIMO_DEL_SITIO,
+    description: `La obra o el obrador. ${AYUDA_SIN_PERSONAS}`,
+  },
   ambito: { type: "string", enum: AMBITOS_DE_INSPECCION },
   legajoId: { type: ["string", "null"], maxLength: 100, description: "Legajo ambiental del contratista (REQ-AMB-014)" },
 } as const;
@@ -86,7 +95,7 @@ export const nuevaInspeccion = {
     realizadaEl: { ...fecha, description: "Fecha de la inspección: no futura" },
     aspecto: { type: "string", maxLength: 60, description: "Código del catálogo vigente a la fecha" },
     resultado: { type: "string", enum: RESULTADOS_DE_INSPECCION, description: "«no_conforme» abre un desvío" },
-    observaciones: { ...texto, description: "Lo encontrado; obligatorio en un «no conforme»" },
+    observaciones: { ...texto, description: `Lo encontrado; obligatorio en un «no conforme». ${AYUDA_SIN_PERSONAS}` },
     evidencias,
   },
 } as const;
@@ -135,9 +144,21 @@ export const filtroDeDesvios = {
 } as const;
 
 const camposDeLaAccion = {
-  analisisDeCausa: { type: "string", maxLength: LARGO_MAXIMO_DE_TEXTO, description: "Por qué ocurrió el desvío" },
-  descripcion: { type: "string", maxLength: LARGO_MAXIMO_DE_TEXTO, description: "Qué se hace para corregirlo" },
-  responsable: { type: "string", maxLength: LARGO_MAXIMO_DEL_RESPONSABLE, description: "Persona o área" },
+  analisisDeCausa: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DE_TEXTO,
+    description: `Por qué ocurrió el desvío. ${AYUDA_RESERVADO}`,
+  },
+  descripcion: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DE_TEXTO,
+    description: `Qué se hace para corregirlo. ${AYUDA_RESERVADO}`,
+  },
+  responsable: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DEL_RESPONSABLE,
+    description: `Persona o área. ${AYUDA_RESERVADO}`,
+  },
   fechaImplementacion: { ...fecha, description: "Plazo de implementación: no anterior al desvío" },
 } as const;
 
@@ -174,7 +195,7 @@ export const pedidoDeVerificacion = {
     version: { type: "integer", minimum: 1 },
     verificadaEl: { ...fecha, description: "No anterior a la implementación ni futura" },
     resultado: { type: "string", enum: RESULTADOS_DE_VERIFICACION, description: "«no_eficaz» la reabre" },
-    observaciones: { ...texto, description: "Obligatorias si no fue eficaz" },
+    observaciones: { ...texto, description: `Obligatorias si no fue eficaz. ${AYUDA_RESERVADO}` },
   },
 } as const;
 

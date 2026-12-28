@@ -7,13 +7,11 @@
 // Autorización por recurso (contrato 7.2.10.2): el alta toma la empresa del usuario y exige su alcance sobre la línea y
 // el ramal; la lectura y la edición cargan la inspección y llaman `exigir`, también sobre la ubicación nueva si se
 // mueve; el listado filtra el alcance en SQL.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { dentroDeAlcance, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { type DatosInspeccion, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
-import type { TablasDeAmbiente } from "../db/esquema.ts";
 import type { ErrorDeCampo } from "../dominio/captura.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { exigirSinFaltas, type TipoDeTercero } from "../dominio/documentos.ts";
@@ -50,6 +48,7 @@ import {
   evidenciaDe,
   subirEvidencias,
 } from "./evidencias.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Inspección";
 const recurso = (id: string) => `ambiente.inspeccion/${id}`;
@@ -385,7 +384,9 @@ export async function registrarInspeccion(
       });
     }
     const inspeccion = await armar(trx, (await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "inspeccion",
+      registro: inspeccion,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -529,7 +530,9 @@ export async function editarInspeccion(
       .execute();
     if (mueve) await seguirALaInspeccion(trx, usuario, id, { linea: despues.linea, ramal: despues.ramal }, hoy);
     const inspeccion = await armar(trx, (await leerFila(trx, id)) as Fila);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "inspeccion",
+      registro: inspeccion,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),

@@ -2,6 +2,7 @@
 // entrada (ajv de Fastify) y alimentan el OpenAPI. Las reglas (fecha no futura, constancia) las aplica el dominio con
 // un 422 por campo; acá solo la forma.
 import { LARGO_MAXIMO_DE_LA_REFERENCIA, MEDIOS_DE_PRESENTACION } from "../dominio/presentaciones.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 
 export const nuevaPresentacion = {
   type: "object",
@@ -18,7 +19,7 @@ export const nuevaPresentacion = {
       type: "string",
       minLength: 1,
       maxLength: LARGO_MAXIMO_DE_LA_REFERENCIA,
-      description: "La constancia de la entrega: número de nota, de expediente o de mesa de entradas",
+      description: `La constancia de la entrega: número de nota, de expediente o de mesa de entradas. ${AYUDA_SIN_PERSONAS}`,
     },
     documento: {
       type: ["object", "null"],

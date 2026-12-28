@@ -6,8 +6,8 @@ Paquete `@crm/ambiente`, esquema `ambiente`. Registra la línea de base ambienta
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), presentación a la AC con constancia (`presentaciones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`), lectura del evento de sucesos, evaluación, contención, aviso del derrame y cierre del incidente ambiental (`incidentes.ts`), retiro de residuos y su cierre con certificado (`residuos.ts`), reuniones, convenios, permisos de paso y reclamos de la comunidad (`gestionSocial.ts`), pedidos de información de la AC, su plazo y los documentos de la respuesta (`pedidos.ts`), envíos a la AC con hora y constancia, su huella, su cumplimiento y la eximición en riesgo (`comunicaciones.ts`) y fecha de conservación (`conservacion.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, con lo común de la presentación a la AC en `presentaciones.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, `incidentes.ts`, `residuos.ts`, `gestionSocial.ts`, `pedidos.ts`, con la subida de evidencias en `evidencias.ts`), y la exportación auditada de los antecedentes (`exportacion.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogo de pasivos (`catalogos.ts`), lectura del EXIF (`exif.ts`), captura de cada foto (`captura.ts`), reglas de la línea de base (`lineaDeBase.ts`), versiones, acto de la AC y reloj de la TdP (`versiones.ts`), presentación a la AC con constancia (`presentaciones.ts`), CSV de la exportación (`exportacion.ts`), vigencia del SGAS, las licencias y los legajos (`documentos.ts`), clasificación de los pasivos detectados, sus coincidencias con la línea de base y el reloj de 20 días hábiles (`pasivosDetectados.ts`), plan, cierre con evidencia, vencimiento y listado de abiertos de la remediación (`remediacion.ts`), inspecciones y desvío del «no conforme» (`inspecciones.ts`), ciclo de la acción correctiva y estado del desvío (`accionesCorrectivas.ts`), lectura del evento de sucesos, evaluación, contención, aviso del derrame y cierre del incidente ambiental (`incidentes.ts`), retiro de residuos y su cierre con certificado (`residuos.ts`), reuniones, convenios, permisos de paso y reclamos de la comunidad (`gestionSocial.ts`), pedidos de información de la AC, su plazo y los documentos de la respuesta (`pedidos.ts`), envíos a la AC con hora y constancia, su huella, su cumplimiento y la eximición en riesgo (`comunicaciones.ts`), textos que la auditoría no copia (`textosEnLaAuditoria.ts`) y fecha de conservación (`conservacion.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`puntos.ts`, `pasivos.ts`, `versiones.ts`, `reloj.ts`, `sgas.ts`, con lo común de la presentación a la AC en `presentaciones.ts`, `licencias.ts`, `legajos.ts`, `vencimientos.ts`, `pasivosDetectados.ts`, `remediaciones.ts`, `inspecciones.ts`, `desvios.ts`, `accionesCorrectivas.ts`, `incidentes.ts`, `residuos.ts`, `gestionSocial.ts`, `pedidos.ts`, con la subida de evidencias en `evidencias.ts` y la auditoría sin textos reservados en `textosDeLaAuditoria.ts`), y la exportación auditada de los antecedentes (`exportacion.ts`) |
 | `src/http/` | `crearPluginDeAmbiente(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de los documentos con vencimiento, en `documentos.ts` con `esquemasDeDocumentos.ts`; las de los pasivos detectados, en `pasivosDetectados.ts` con `esquemasDePasivosDetectados.ts`; las de la remediación, en `remediaciones.ts` con `esquemasDeRemediaciones.ts`; las de las inspecciones, los desvíos y las acciones correctivas, en `inspecciones.ts` con `esquemasDeInspecciones.ts`; las de los incidentes ambientales, en `incidentes.ts` con `esquemasDeIncidentes.ts`; las de los retiros de residuos y la gestión social, en `residuos.ts` con `esquemasDeResiduos.ts`; las de los pedidos de información de la AC y la exportación, en `pedidos.ts` con `esquemasDePedidos.ts`; las de la presentación a la AC de la línea de base y del SGAS, en `presentaciones.ts` con `esquemasDePresentaciones.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/web/` | Pantallas: `paginas` (descriptores de `@crm/ui`) que monta `apps/web` bajo `/modulos/ambiente`. La app de campo de la línea de base (T1-55): `/campo` (portada: capturar, pendientes y rechazos de la cola, lo relevado en la vista), `/campo/punto` y `/campo/pasivo` (captura con fotos, sin conexión con la cola de `@crm/ui`), las tres de escritura. Lógica pura en `modelo.ts`; la cola del módulo en `cola.ts` |
@@ -138,8 +138,30 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 
 - `GET /ambiente/exportacion?formato=csv|json` exporta con `exportarEsquema` de `@crm/db` (T1-56) cada tabla del esquema `ambiente` en un archivo abierto (CSV o JSON) y `manifiesto.json` con la huella SHA-256 de cada uno; la respuesta trae el manifiesto y los archivos con su contenido en UTF-8, para guardarlos tal cual y verificarlos con `verificarExportacion`. Las filas de las fotos y los documentos llevan la clave, la versión y la huella de su archivo en el almacén.
 - **Alcance** (contrato 7.2.10.2): cada tabla se filtra en SQL con `condicionDeAlcance` de `@crm/db` armada con `filtroDeAlcance` del usuario (`filtrosDeAmbiente` en `src/aplicacion/exportacion.ts`): las raíces por su empresa, línea y ramal; las versiones de la línea de base, sus actos y avisos por empresa y línea; el SGAS por empresa (quien está restringido a algunas líneas o ramales no los recibe, como en la lectura); las tablas hijas por su camino hasta la raíz (las fotos, por su punto o su pasivo); los catálogos, enteros. Una tabla nueva sin filtro hace fallar la exportación: quien la agrega, agrega su filtro.
-- **Datos reservados**: lo marcado con el comentario `reservado` en la migración no sale (opción por omisión de T1-56): hoy, quien reclama y su contacto (`reclamos_comunidad.reclamante` y `.contacto`, Ley 25.326). El manifiesto lo lista en `excluidos`.
-- **Auditoría**: cada exportación queda en la auditoría (`exportar` sobre `ambiente.exportacion`) con el alcance, el formato, lo excluido y la huella de cada archivo.
+- **Datos reservados**: lo marcado con el comentario `reservado` en la migración no sale (opción por omisión de T1-56): quien reclama, su contacto y las columnas de «Textos que la auditoría no copia» (Ley 25.326). El manifiesto lo lista en `excluidos`. El módulo no tiene una exportación con los reservados: para eso está la exportación completa (`apps/worker`).
+- **Auditoría**: cada exportación queda en la auditoría (`exportar` sobre `ambiente.exportacion`) con el alcance, el formato, lo excluido y la huella de cada archivo. Las huellas van en claro porque esos archivos nunca llevan lo reservado; una exportación con los reservados tendría que usar el compromiso con sal de T1-501.
+
+## Textos que la auditoría no copia (REQ-PLA-003)
+
+La auditoría no se corrige y sale entera en la exportación final (Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; ADR 0015). Un texto que puede nombrar a una persona se guarda en `ambiente.textos_de_la_auditoria` y el registro auditado lleva «[reservado]» en su lugar y, en `textosGuardados`, dónde estaba (`campo`, por ejemplo `partes[0]`) y el id de la fila (`tau_…`). `antes` y `despues` llevan cada uno sus ids, así que al editar no se pierde el valor anterior, tampoco el de un registro cargado antes de la tabla. Ninguna ruta muestra la tabla.
+
+Todo caso de uso que audita uno de estos registros llama `auditarSinTextos` (`src/aplicacion/textosDeLaAuditoria.ts`), en la transacción del cambio y después de escribirlo. La lista es `RESERVADOS_EN_LA_AUDITORIA` (`src/dominio/textosEnLaAuditoria.ts`), y cada columna de origen está marcada `reservado`:
+
+| Registro | Va a la tabla |
+| --- | --- |
+| Reclamo | reclamante, contacto, descripción y respuesta |
+| Reunión, convenio o permiso | partes y asunto |
+| Versión del SGAS | responsable |
+| Legajo | razón social, CUIT y la descripción de cada documento |
+| Inspección | responsable y la descripción de cada evidencia |
+| Acción correctiva | análisis de causa, descripción, responsable, la descripción de cada evidencia y las observaciones de la verificación |
+| Remediación | responsable, acciones y la descripción de cada evidencia |
+| Incidente | descripción del impacto; descripción, responsable y evidencias de cada medida; destinatario y constancia del aviso |
+| Retiro de residuos | transportista y destino |
+| Pedido de información | requirente, asunto, la descripción de cada documento y el texto de la respuesta |
+| Pasivo detectado | el texto de la comunicación a la AC |
+
+Quedan en claro, con una ayuda en el campo que pide no escribir nombres ni datos de personas: los fundamentos, las observaciones técnicas (la descripción de un punto o de un pasivo, lo encontrado en una inspección, las del acto de la AC y las del cierre de una remediación), el nombre de una obra o de un sitio, los datos de una licencia, las normas del SGAS y los números de nota, expediente o manifiesto. También la huella SHA-256 de lo que se envió a la AC, que es la prueba de qué se envió.
 
 ## Avisos de vencimiento
 
@@ -237,6 +259,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia, cada docum
 - Los pedidos de información (migración `0010-pedidos-de-informacion.sql`): `pedidos_informacion` lleva `empresa_id`, `linea` y `ramal` (los dos opcionales, el ramal con su línea) con índice, el plazo y su vencimiento (`vence_en`, posterior a la recepción); `documentos_pedido_informacion`, `empresa_id` y el pedido, con el origen (y su `origen_id`, salvo un documento subido) y el archivo, uno por pedido y archivo. La base rechaza el cambio de empresa de un pedido y cualquier `UPDATE` de un documento vinculado. `crm_app` tiene `select`, `insert` y `update` sobre los pedidos, y `select` e `insert` sobre los documentos. La misma migración marca como `reservado` el reclamante y el contacto de los reclamos.
 - Las presentaciones a la AC (migración `0011-presentaciones-a-la-ac.sql`): `presentaciones_ac` lleva `empresa_id` y, la de la línea de base, `linea`, con índice; una por versión (de la línea de base o del SGAS, nunca las dos), con la huella de lo presentado y el acuse completo o ausente. La base rechaza cualquier `UPDATE`, una versión de la línea de base `presentada` sin `presentada_en` (`presentada_con_fecha`) y el cambio de `presentada_en` una vez fijado (`ambiente.presentacion_unica()`). `crm_app` tiene `select` e `insert`.
 - Los envíos a la AC (migración `0012-comunicaciones-a-la-ac.sql`): `comunicaciones_pasivo` (una por pasivo detectado) y `respuestas_pedido_informacion` (una por pedido) llevan `empresa_id`, `linea` y `ramal` (los del pasivo o el pedido) con índice, el texto con su huella, las fotos o los documentos enviados (JSON con su huella), la huella del conjunto, la hora, el medio, la constancia, el vencimiento a esa hora y `a_tiempo` (que la base exige coherente con los dos). La base rechaza cualquier `UPDATE` de un envío, cambiar la clasificación, la detección o el vencimiento de un pasivo comunicado (`ambiente.pasivo_comunicado_inmutable()`), la recepción, el plazo o el vencimiento de un pedido respondido (`ambiente.pedido_respondido_inmutable()`) y vincular un documento a un pedido respondido (`ambiente.respuesta_enviada_cerrada()`). `crm_app` tiene `select` e `insert`.
+- Los textos que la auditoría no copia (migración `0015-textos-de-la-auditoria.sql`, T1-498): `textos_de_la_auditoria` lleva `empresa_id`, el recurso y el campo de la auditoría, el texto (marcado `reservado`), quién hizo el cambio y cuándo, con índice por empresa y recurso. La base rechaza cualquier `UPDATE`. `crm_app` tiene `select` e `insert`. La misma migración marca `reservado` las columnas de donde salen esos textos; no toca ninguna fila ni ningún registro de auditoría.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica
@@ -658,9 +681,9 @@ Lo publica el cierre. Datos: los de `ambiente.incidente-ambiental-abierto` con `
 
 Reservados: ninguno.
 
-### `ambiente.retiro-de-residuo-registrado` · versión 1
+### `ambiente.retiro-de-residuo-registrado` · versión 2
 
-Lo publica el alta de un retiro de residuos (REQ-AMB-011). Datos:
+Lo publica el alta de un retiro de residuos (REQ-AMB-011). Desde la versión 2 no lleva el transportista ni el destino, que pueden ser personas (T1-498). Datos:
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
@@ -673,20 +696,19 @@ Lo publica el alta de un retiro de residuos (REQ-AMB-011). Datos:
 | `cantidad` | number | Cantidad retirada, con hasta tres decimales |
 | `unidad` | `kg` \| `t` \| `m3` \| `l` \| `unidad` | Unidad de la cantidad |
 | `retiradoEl` | string | Fecha del retiro (`AAAA-MM-DD`) |
-| `transportista`, `destino` | string | Transportista y destino de disposición final |
 | `manifiesto` | string \| null | Manifiesto o remito de transporte |
 | `estado` | `abierto` \| `cerrado` | Estado |
 | `conservarHasta` | string | Fin de la concesión más 10 años (`AAAA-MM-DD`) |
 
 Reservados: ninguno.
 
-### `ambiente.retiro-de-residuo-actualizado` · versión 1
+### `ambiente.retiro-de-residuo-actualizado` · versión 2
 
 Lo publica la edición de un retiro abierto. Datos: los de `ambiente.retiro-de-residuo-registrado`, más `cambios` y `version`.
 
 Reservados: ninguno.
 
-### `ambiente.retiro-de-residuo-cerrado` · versión 1
+### `ambiente.retiro-de-residuo-cerrado` · versión 2
 
 Lo publica el cierre con la disposición final (REQ-AMB-011). Datos: los de `ambiente.retiro-de-residuo-registrado` (con `estado: cerrado`), más `dispuestoEl` (`AAAA-MM-DD`) y `certificadoHuella` (SHA-256 del certificado de disposición final; siempre presente en un peligroso, `null` si uno no peligroso se cerró sin certificado).
 

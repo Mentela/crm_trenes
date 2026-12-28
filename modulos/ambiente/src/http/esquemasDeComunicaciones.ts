@@ -6,6 +6,7 @@
 import { LARGO_MAXIMO_DEL_TEXTO, MAXIMO_DE_FOTOS, TIPOS_DE_FOTO } from "../dominio/comunicaciones.ts";
 import { CLASES_DE_DOCUMENTO_DE_PEDIDO } from "../dominio/pedidos.ts";
 import { LARGO_MAXIMO_DE_LA_REFERENCIA, MEDIOS_DE_PRESENTACION } from "../dominio/presentaciones.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 
 const instante = { type: "string", format: "date-time" } as const;
 
@@ -14,7 +15,7 @@ const camposDelEnvio = {
     type: "string",
     minLength: 1,
     maxLength: LARGO_MAXIMO_DEL_TEXTO,
-    description: "Lo que se envía a la AC: queda con su huella SHA-256",
+    description: `Lo que se envía a la AC: queda con su huella SHA-256. ${AYUDA_RESERVADO}`,
   },
   enviadaEn: {
     type: "string",
@@ -26,7 +27,7 @@ const camposDelEnvio = {
     type: "string",
     minLength: 1,
     maxLength: LARGO_MAXIMO_DE_LA_REFERENCIA,
-    description: "La constancia de la entrega: número de nota, de expediente o de mesa de entradas",
+    description: `La constancia de la entrega: número de nota, de expediente o de mesa de entradas. ${AYUDA_SIN_PERSONAS}`,
   },
   version: { type: "integer", minimum: 1, description: "Versión del registro que se vio" },
 } as const;

@@ -55,6 +55,7 @@ import {
   verificarLineaYRamal,
   versionCambiada,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 const TIPO = "Legajo ambiental";
 const recurso = (id: string) => `ambiente.legajo/${id}`;
@@ -303,7 +304,9 @@ export async function registrarLegajo(
       .executeTakeFirst();
     if (!insertado) throw conflicto(`La empresa ya tiene un legajo ambiental para el CUIT ${cuit}`);
     const legajo = await armar(trx, await consultaDeLegajos(trx).where("g.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "legajo",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
@@ -416,7 +419,9 @@ export async function editarLegajo(
       .where("id", "=", id)
       .execute();
     const legajo = await armar(trx, await consultaDeLegajos(trx).where("g.id", "=", id).executeTakeFirstOrThrow(), hoy);
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "legajo",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
@@ -478,7 +483,9 @@ export async function agregarDocumentoAlLegajo(
       .execute();
     const legajo = await armar(trx, fila, hoy);
     const agregado = legajo.documentos.find((d) => d.id === id) as DocumentoDeLegajo;
-    await auditar<TablasDeAmbiente>(trx, {
+    await auditarSinTextos(trx, {
+      de: "documentoDeLegajo",
+      registro: legajo,
       actor: actorDe(usuario),
       accion: "agregar-documento",
       recurso: recurso(legajoId),

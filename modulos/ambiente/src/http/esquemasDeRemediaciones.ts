@@ -12,6 +12,7 @@ import {
   LARGO_MAXIMO_DEL_RESPONSABLE,
   MAXIMO_DE_DOCUMENTOS,
 } from "../dominio/remediacion.ts";
+import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -35,9 +36,13 @@ const camposDelPlan = {
   responsable: {
     type: "string",
     maxLength: LARGO_MAXIMO_DEL_RESPONSABLE,
-    description: "Persona o área responsable de la remediación",
+    description: `Persona o área responsable de la remediación. ${AYUDA_RESERVADO}`,
   },
-  acciones: { type: "string", maxLength: LARGO_MAXIMO_DE_TEXTO, description: "Qué se hace para remediar" },
+  acciones: {
+    type: "string",
+    maxLength: LARGO_MAXIMO_DE_TEXTO,
+    description: `Qué se hace para remediar. ${AYUDA_RESERVADO}`,
+  },
   fechaComprometida: {
     ...fecha,
     description: "Último día comprometido para remediar: no anterior a la detección ni posterior a la reversión",
@@ -106,7 +111,7 @@ const documentoNuevo = {
   additionalProperties: false,
   properties: {
     clase: { type: "string", enum: CLASES_DE_DOCUMENTO_DE_CIERRE },
-    descripcion: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_TEXTO },
+    descripcion: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_TEXTO, description: AYUDA_RESERVADO },
     tipo: { type: "string", maxLength: 100, description: "application/pdf, image/jpeg o image/png" },
     contenido: base64,
   },
@@ -119,7 +124,7 @@ export const pedidoDeCierre = {
   properties: {
     version: { type: "integer", minimum: 1 },
     remediadoEl: { ...fecha, description: "Cuándo quedó remediado: no anterior a la detección ni futuro" },
-    observaciones: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_TEXTO },
+    observaciones: { type: ["string", "null"], maxLength: LARGO_MAXIMO_DE_TEXTO, description: AYUDA_SIN_PERSONAS },
     fotos: {
       type: "array",
       items: fotoNueva,

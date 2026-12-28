@@ -639,4 +639,15 @@ export type TablasDeAmbiente = {
     registrada_en: Instante;
     conservar_hasta: Fecha;
   };
+  /** Los textos que la auditoría referencia sin copiarlos: inalterable (0015-textos-de-la-auditoria.sql). */
+  "ambiente.textos_de_la_auditoria": {
+    id: string;
+    recurso: string;
+    campo: string;
+    texto: string;
+    empresa_id: string;
+    registrado_por: string;
+    registrado_en: Instante;
+    conservar_hasta: Fecha;
+  };
 };

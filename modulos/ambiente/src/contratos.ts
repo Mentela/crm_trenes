@@ -118,9 +118,9 @@ export const EVENTOS_DE_AMBIENTE = {
   medidaDeContencionRegistrada: { tipo: "ambiente.medida-de-contencion-registrada", version: 1 },
   derrameAvisado: { tipo: "ambiente.derrame-avisado-a-seguridad-del-trabajo", version: 1 },
   incidenteCerrado: { tipo: "ambiente.incidente-ambiental-cerrado", version: 1 },
-  retiroDeResiduoRegistrado: { tipo: "ambiente.retiro-de-residuo-registrado", version: 1 },
-  retiroDeResiduoActualizado: { tipo: "ambiente.retiro-de-residuo-actualizado", version: 1 },
-  retiroDeResiduoCerrado: { tipo: "ambiente.retiro-de-residuo-cerrado", version: 1 },
+  retiroDeResiduoRegistrado: { tipo: "ambiente.retiro-de-residuo-registrado", version: 2 },
+  retiroDeResiduoActualizado: { tipo: "ambiente.retiro-de-residuo-actualizado", version: 2 },
+  retiroDeResiduoCerrado: { tipo: "ambiente.retiro-de-residuo-cerrado", version: 2 },
   registroSocialRegistrado: { tipo: "ambiente.registro-social-registrado", version: 1 },
   registroSocialActualizado: { tipo: "ambiente.registro-social-actualizado", version: 1 },
   reclamoRecibido: { tipo: "ambiente.reclamo-de-la-comunidad-recibido", version: 1 },
@@ -627,7 +627,10 @@ export type EventoMedidaDeContencionRegistrada = Evento<
 export type EventoDerrameAvisado = Evento<"ambiente.derrame-avisado-a-seguridad-del-trabajo", DatosDerrameAvisado>;
 export type EventoIncidenteCerrado = Evento<"ambiente.incidente-ambiental-cerrado", DatosIncidenteCerrado>;
 
-/** Un retiro de residuos hasta su disposición final (REQ-AMB-011). */
+/**
+ * Un retiro de residuos hasta su disposición final (REQ-AMB-011). Desde la versión 2, sin el transportista ni el destino:
+ * pueden ser personas (Ley 25.326, art. 4; T1-498).
+ */
 export type DatosRetiroDeResiduo = Alcance & {
   retiroId: string;
   km: number;
@@ -641,8 +644,6 @@ export type DatosRetiroDeResiduo = Alcance & {
   unidad: UnidadDeResiduo;
   /** `AAAA-MM-DD`. */
   retiradoEl: string;
-  transportista: string;
-  destino: string;
   manifiesto: string | null;
   estado: EstadoDeRetiro;
   conservarHasta: string;
