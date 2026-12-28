@@ -1,5 +1,5 @@
+import { soloElCamino } from "@crm/nucleo";
 import { describe, expect, it } from "vitest";
-import { soloElCamino } from "./direccion.ts";
 
 // Lo que llega por la red se prueba en plugin.test.ts. Acá, además, lo que Node o el enrutador rechazan antes.
 describe("soloElCamino", () => {
