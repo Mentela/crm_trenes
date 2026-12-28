@@ -309,7 +309,9 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       const vistos = new Set(tipos.filter((tipo) => previos?.has(tipo) || noExternos.has(tipo)));
       for (const tipo of vistos) {
         if (!previos?.has(tipo))
-          nuevos.push(`La suscripción ${id} pide ${tipo}, que no está declarado externo: no sale`);
+          nuevos.push(
+            `La suscripción ${id} pide ${tipo}: un evento de ese tipo se guardó sin estar declarado externo y no sale`,
+          );
       }
       if (vistos.size) siguen.set(id, vistos);
     }
