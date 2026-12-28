@@ -505,7 +505,7 @@ describe("fallas del trabajo", () => {
 
     const fila = await filaDelPedido(entorno.base, pedidoId);
     expect(fila.estado).toBe("fallido");
-    expect(fila.motivo_de_falla).toBe("reintentos agotados: el almacén no responde");
+    expect(fila.motivo_de_falla).toBe("reintentos agotados: Error. El mensaje del error quedó en el log del worker");
     expect(await carpetasTemporales(entorno)).toEqual([]);
   });
 
