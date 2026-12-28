@@ -14,7 +14,14 @@ import {
   documentoDelInformeConjunto,
   identidadesDeOcupantes,
 } from "../aplicacion/index.ts";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  type Entorno,
+  idDeTexto,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  textosDelRegistro,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -125,6 +132,12 @@ async function auditoria(recurso: string, en = entorno) {
 /** Las lecturas auditadas de la identidad de un ocupante (T1-88), sin el alta de la ocupación. */
 const lecturas = async (ocupacionId: string, en = entorno) =>
   (await auditoria(`bienes.ocupante/${ocupacionId}`, en)).filter((r) => r.accion === "leer");
+
+/** El motivo de cada una de esas lecturas, leído de la tabla reservada con el id que lleva la auditoría (T1-499). */
+const motivosDe = async (ocupacionId: string, en = entorno) =>
+  Promise.all(
+    (await lecturas(ocupacionId, en)).map(async (r) => (await textosDelRegistro(en.dbAdmin, r.despues)).motivo),
+  );
 
 /** Las lecturas auditadas de identidades de ocupantes que hizo un usuario. */
 async function lecturasDe(usuario: Usuario, en = entorno) {
@@ -239,9 +252,20 @@ describe("cierre del informe conjunto de Belgrano", () => {
     ]);
 
     // La identidad entró por la lectura auditada de T1-88: con el usuario, la ocupación y el motivo, sin el valor.
-    expect(await lecturas(ocupacion)).toEqual([
-      { accion: "leer", actor: "usuario:u-reservado", despues: { ocupacionId: ocupacion, motivo: MOTIVO } },
+    // T1-499: el motivo está en la tabla reservada y la auditoría lleva su id.
+    const leidas = await lecturas(ocupacion);
+    expect(leidas).toEqual([
+      {
+        accion: "leer",
+        actor: "usuario:u-reservado",
+        despues: {
+          ocupacionId: ocupacion,
+          motivo: "[reservado]",
+          textosGuardados: [{ campo: "motivo", id: idDeTexto() }],
+        },
+      },
     ]);
+    expect(await textosDelRegistro(entorno.dbAdmin, leidas[0]?.despues)).toEqual({ motivo: MOTIVO });
     const cierre = await auditoria(`bienes.informe-conjunto/${informe.id}`);
     expect(cierre.map((r) => [r.accion, r.actor])).toEqual([["cerrar", "usuario:u-reservado"]]);
     const { rows: eventos } = await sql<{ tipo: string; version: number; datos: Record<string, unknown> }>`
@@ -300,10 +324,7 @@ describe("cierre del informe conjunto de Belgrano", () => {
     expect(documento.statusCode, documento.body).toBe(200);
     expect(documento.headers["cache-control"]).toBe("no-store");
     expect(documento.json()).toEqual(informe);
-    expect((await lecturas(ocupacion)).map((r) => (r.despues as { motivo: string }).motivo)).toEqual([
-      MOTIVO,
-      "Envío al Concedente",
-    ]);
+    expect(await motivosDe(ocupacion)).toEqual([MOTIVO, "Envío al Concedente"]);
   });
 
   it("REQ-BIE-003: cerrado el informe, el reloj de los 120 días está cumplido y no avisa por esa línea", async () => {
@@ -450,10 +471,7 @@ describe("ocupantes que no son del informe (Ley 25.326, art. 4; contrato 6.1.2 i
     expect(documento.body).not.toContain(ocupacionAjena);
     expect(documento.body).not.toContain(ocupacionFueraDelInforme);
 
-    expect((await lecturas(ocupacionPropia, propio)).map((r) => (r.despues as { motivo: string }).motivo)).toEqual([
-      MOTIVO,
-      "Envío al Concedente",
-    ]);
+    expect(await motivosDe(ocupacionPropia, propio)).toEqual([MOTIVO, "Envío al Concedente"]);
     expect(await lecturas(ocupacionAjena, propio)).toEqual([]);
     expect(await lecturas(ocupacionFueraDelInforme, propio)).toEqual([]);
   });
@@ -507,13 +525,19 @@ describe("ocupantes de un bien que cambió de línea antes del cierre (T1-199; c
     expect(informe.contenido.bienes[0]?.ocupaciones).toEqual([
       expect.objectContaining({ id: mudado.ocupacionId, identidad: `${IDENTIDAD} (u-concesionario)` }),
     ]);
-    expect(await lecturas(mudado.ocupacionId, propio)).toEqual([
+    const leidas = await lecturas(mudado.ocupacionId, propio);
+    expect(leidas).toEqual([
       {
         accion: "leer",
         actor: "usuario:u-reservado-urquiza",
-        despues: { ocupacionId: mudado.ocupacionId, motivo: MOTIVO_URQUIZA },
+        despues: {
+          ocupacionId: mudado.ocupacionId,
+          motivo: "[reservado]",
+          textosGuardados: [{ campo: "motivo", id: idDeTexto() }],
+        },
       },
     ]);
+    expect(await motivosDe(mudado.ocupacionId, propio)).toEqual([MOTIVO_URQUIZA]);
     expect(respuesta.body).not.toContain(quedoEnBelgrano.ocupacionId);
     expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
   });
@@ -528,12 +552,11 @@ describe("ocupantes de un bien que cambió de línea antes del cierre (T1-199; c
     );
     expect(documento.statusCode, documento.body).toBe(200);
     expect(documento.json()).toEqual(informe);
-    expect(
-      (await lecturas(mudado.ocupacionId, propio)).map((r) => [r.actor, (r.despues as { motivo: string }).motivo]),
-    ).toEqual([
-      ["usuario:u-reservado-urquiza", MOTIVO_URQUIZA],
-      ["usuario:u-reservado-urquiza", "Envío al Concedente"],
+    expect((await lecturas(mudado.ocupacionId, propio)).map((r) => r.actor)).toEqual([
+      "usuario:u-reservado-urquiza",
+      "usuario:u-reservado-urquiza",
     ]);
+    expect(await motivosDe(mudado.ocupacionId, propio)).toEqual([MOTIVO_URQUIZA, "Envío al Concedente"]);
     expect(documento.body).not.toContain(quedoEnBelgrano.ocupacionId);
     expect(await lecturas(quedoEnBelgrano.ocupacionId, propio)).toEqual([]);
   });

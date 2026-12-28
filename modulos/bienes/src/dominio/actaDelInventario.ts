@@ -10,28 +10,44 @@
 // nota con cargo o correo electrónico) a la CNRT, al Concedente y a BCyL, con la constancia de envío o recepción.
 import { type ErrorDeCampo, fechaValida } from "./bienes.ts";
 import { esParte, PARTES_DEL_ACTA, type ParteDelActa, texto } from "./lineaDeBase.ts";
+import { esTextoGuardable, faltasDeLaPersona } from "./textosEnLaAuditoria.ts";
 
 /** La constancia de quién firmó según el acta, por parte: lo que figura en el PDF, tal como lo carga una persona. */
 export type ConstanciaDeParte = {
   parte: ParteDelActa;
-  /** Nombre (y documento) del representante que figura en el acta. */
+  /** Nombre del representante que figura en el acta; el documento va aparte. */
   representante: string;
   /** Cargo o poder con que figura en el acta. */
   cargo: string;
   /** AAAA-MM-DD que figura en el acta junto a la parte: no antes del acta ni futura. */
   fecha: string;
+  /** T1-499: el documento con que figura, si se carga. Dato personal: va a la tabla reservada (Ley 25.326). */
+  documento?: string;
 };
+
+/**
+ * La constancia como queda en el acta y en la auditoría: nombre, cargo y a quién representa y, si se cargó el documento, el
+ * id con que está en `bienes.textos_de_la_auditoria`. Las cargadas antes de T1-499 no llevan el id.
+ */
+export type ConstanciaGuardada = Omit<ConstanciaDeParte, "documento"> & { documentoId?: string };
 
 export type EntradaDeConstancias = {
   constancias?:
-    | { parte?: string | null; representante?: string | null; cargo?: string | null; fecha?: string | null }[]
+    | {
+        parte?: string | null;
+        representante?: string | null;
+        documento?: string | null;
+        cargo?: string | null;
+        fecha?: string | null;
+      }[]
     | null;
 };
 
 /**
  * Valida la constancia de quién firmó según el acta: una por cada parte del contrato 5.4.2 (concesionario, Concedente y
- * BCyL), con representante, cargo y fecha (no antes del acta ni futura). Devuelve las constancias válidas y todas las
- * faltas, para juntarlas con las del PDF en un solo 422.
+ * BCyL), con representante, cargo y fecha (no antes del acta ni futura) y, si se carga, su documento. El nombre y el cargo
+ * quedan en claro en la auditoría: no llevan documento, teléfono ni correo (T1-499; Ley 25.326). Devuelve las constancias
+ * válidas y todas las faltas, para juntarlas con las del PDF en un solo 422.
  */
 export function validarConstancias(
   entrada: EntradaDeConstancias,
@@ -54,20 +70,29 @@ export function validarConstancias(
     if (representante === null || representante.length > 300) {
       errores.push({
         campo: campo("representante"),
-        mensaje: "Nombre y documento del representante que figura en el acta, hasta 300 caracteres",
+        mensaje: "Nombre del representante que figura en el acta, hasta 300 caracteres; el documento va en `documento`",
       });
+    }
+    const documento = texto(constancia.documento);
+    if (documento !== null && (documento.length > 100 || !esTextoGuardable(documento))) {
+      errores.push({ campo: campo("documento"), mensaje: "Documento del representante, hasta 100 caracteres" });
     }
     const cargo = texto(constancia.cargo);
     if (cargo === null || cargo.length > 300) {
       errores.push({ campo: campo("cargo"), mensaje: "Cargo o poder que figura en el acta, hasta 300 caracteres" });
     }
+    errores.push(
+      ...faltasDeLaPersona({ nombre: representante, cargo }, { nombre: campo("representante"), cargo: campo("cargo") }),
+    );
     const fecha = constancia.fecha ?? null;
     if (fecha === null || !fechaValida(fecha) || fecha > hoy) {
       errores.push({ campo: campo("fecha"), mensaje: "Fecha AAAA-MM-DD que figura en el acta, no futura" });
     } else if (fecha < fechaDelActa) {
       errores.push({ campo: campo("fecha"), mensaje: "La fecha que figura en el acta no puede ser anterior al acta" });
     }
-    if (esParte(parte) && representante && cargo && fecha) constancias.push({ parte, representante, cargo, fecha });
+    if (esParte(parte) && representante && cargo && fecha) {
+      constancias.push({ parte, representante, cargo, fecha, ...(documento === null ? {} : { documento }) });
+    }
   });
   for (const parte of PARTES_DEL_ACTA) {
     if (!vistas.has(parte)) {

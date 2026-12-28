@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { type Entorno, idDeTexto, prepararEntorno, textosDelRegistro, USUARIOS } from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 
@@ -93,7 +93,20 @@ describe("alta de una ocupación", () => {
       select accion, despues from auditoria.registro where recurso = ${`bienes.ocupacion/${ocupacion.id}`}`.execute(
       entorno.dbAdmin,
     );
-    expect(auditoria).toEqual([{ accion: "crear", despues: ocupacion }]);
+    // T1-499: el detalle puede nombrar a quien ocupa; va a la tabla reservada y la auditoría lleva su id.
+    expect(auditoria).toEqual([
+      {
+        accion: "crear",
+        despues: {
+          ...ocupacion,
+          detalle: "[reservado]",
+          textosGuardados: [{ campo: "detalle", id: idDeTexto() }],
+        },
+      },
+    ]);
+    expect(await textosDelRegistro(entorno.dbAdmin, auditoria[0]?.despues)).toEqual({
+      detalle: "Viviendas precarias sobre el lote",
+    });
     const { rows: eventos } = await sql<{ tipo: string; datos: Record<string, unknown> }>`
       select tipo, datos from eventos.outbox where datos->>'ocupacionId' = ${ocupacion.id}`.execute(entorno.dbAdmin);
     expect(eventos).toEqual([
@@ -357,7 +370,7 @@ describe("identidad del ocupante (reservada)", () => {
     expect(guardada).toEqual([{ identidad: null }]);
 
     const { rows: registros } = await sql<{ recurso: string; accion: string; antes: unknown; despues: unknown }>`
-      select recurso, accion, antes, despues from auditoria.registro`.execute(entorno.dbAdmin);
+      select recurso, accion, antes, despues from auditoria.registro order by secuencia`.execute(entorno.dbAdmin);
     expect(registros.filter((r) => r.recurso === `bienes.ocupante/${ocupacion.id}`)).toEqual([
       {
         recurso: `bienes.ocupante/${ocupacion.id}`,

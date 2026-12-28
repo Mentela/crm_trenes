@@ -9,7 +9,14 @@ import type { Almacen } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import {
+  type Entorno,
+  idDeTexto,
+  levantarAlmacenDePrueba,
+  prepararEntorno,
+  textosDelRegistro,
+  USUARIOS,
+} from "../entorno.test-utils.ts";
 
 let entorno: Entorno;
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -200,9 +207,22 @@ describe("alta de una observación", () => {
         accion: "guardar-fotos",
         actor: "usuario:u-concesionario",
         antes: sinFotos,
-        despues: { ...observacion, versiones: [{ id: observacion.fotos[0].id, version: fila?.archivo_version }] },
+        // T1-499: el autor y el nombre del archivo están en la tabla reservada; la auditoría lleva sus ids.
+        despues: {
+          ...observacion,
+          fotos: [{ ...observacion.fotos[0], autor: "[reservado]", nombre: "[reservado]" }],
+          versiones: [{ id: observacion.fotos[0].id, version: fila?.archivo_version }],
+          textosGuardados: [
+            { campo: "fotos[0].autor", id: idDeTexto() },
+            { campo: "fotos[0].nombre", id: idDeTexto() },
+          ],
+        },
       },
     ]);
+    expect(await textosDelRegistro(entorno.dbAdmin, (await auditados(observacion.id))[1]?.despues)).toEqual({
+      "fotos[0].autor": "Ana Pérez (concesionario)",
+      "fotos[0].nombre": "foto-a.jpg",
+    });
     const datos = {
       observacionId: observacion.id,
       bienId,
@@ -213,21 +233,11 @@ describe("alta de una observación", () => {
       autor: "usuario:u-concesionario",
     };
     expect(await eventos(observacion.id)).toEqual([
-      { tipo: "bienes.observacion-registrada", version: 1, datos: { ...datos, fotos: [] } },
+      { tipo: "bienes.observacion-registrada", version: 2, datos: { ...datos, fotos: [] } },
       {
         tipo: "bienes.observacion-ampliada",
-        version: 1,
-        datos: {
-          ...datos,
-          fotos: [
-            {
-              huella: huella("a"),
-              nombre: "foto-a.jpg",
-              autor: "Ana Pérez (concesionario)",
-              capturadaEn: "2027-03-09T13:30:00.000Z",
-            },
-          ],
-        },
+        version: 2,
+        datos: { ...datos, fotos: [{ huella: huella("a"), capturadaEn: "2027-03-09T13:30:00.000Z" }] },
       },
     ]);
   });

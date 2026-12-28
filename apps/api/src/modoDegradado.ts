@@ -17,6 +17,7 @@ import { aProblema, ErrorDeDominio, type Reloj } from "@crm/nucleo";
 import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import { LINEAS_DE_LA_CONCESION } from "@crm/stc/contratos";
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
+import { sinConsulta } from "./direccion.ts";
 
 /** Una línea que no puede operar con el STC, con el motivo de `@crm/stc/arranque` o el del propio control. */
 export type LineaDegradada = Omit<ProblemaDeArranque, "motivo"> & {
@@ -501,9 +502,8 @@ function recursoDe(ruta: string, url: string): string | undefined {
   const plantilla = ruta.split("/");
   const indice = plantilla.findIndex((parte) => parte.startsWith(":"));
   if (indice < 0) return undefined;
-  return url
-    .split("?")[0]
-    ?.split("/")
+  return sinConsulta(url)
+    .split("/")
     .slice(0, indice + 1)
     .join("/");
 }
@@ -618,7 +618,7 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
       { lineas: lineas.map(({ linea, motivo, detalle }) => ({ linea, motivo, detalle })) },
       "lectura de operación en una línea degradada",
     );
-    const instance = request.url.split("?")[0] ?? request.url;
+    const instance = sinConsulta(request.url);
     const problema = aProblema(stcNoHabilitado(lineas), { instance, traceId: request.id });
     reply.code(503).type("application/problem+json");
     return JSON.stringify(problema);

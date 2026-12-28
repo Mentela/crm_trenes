@@ -200,3 +200,23 @@ describe("la fecha del acta de constatación frente al reclamo y al Acta de TdP 
     expect(tdpQueRige(null, null)).toBeNull();
   });
 });
+
+describe("quién constató queda en claro en la auditoría (T1-499; Ley 25.326)", () => {
+  it("REQ-BIE-007: el nombre y el cargo no llevan documento, teléfono ni correo", () => {
+    const con = (constatadaPor: object) =>
+      validarConstatacion(
+        { estadoConstatado: "regular", constatadaPor, fechaDeConstatacion: "2020-01-01" },
+        "2027-06-01",
+      );
+    const persona = { nombre: "Ana Pérez", cargo: "Inspectora de la CNRT" };
+    expect(con(persona).errores).toEqual([]);
+    for (const [cambios, campo] of [
+      [{ nombre: "Ana Pérez, DNI 20.111.222" }, "constatadaPor/nombre"],
+      [{ cargo: "Inspectora, ana@ejemplo.com" }, "constatadaPor/cargo"],
+    ] as const) {
+      const { datos, errores } = con({ ...persona, ...cambios });
+      expect(datos).toBeNull();
+      expect(errores.map((e) => e.campo)).toEqual([campo]);
+    }
+  });
+});

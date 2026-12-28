@@ -327,7 +327,8 @@ describe("anexo 3: vehículos y máquinas viales", () => {
           empresaId: "concesionaria",
           linea: "belgrano",
           anexo: 3,
-          archivo: "PBCP Belgrano anexo 3.pdf",
+          // T1-499: el nombre lo escribe quien importa y puede nombrar a una persona.
+          archivo: "[reservado]",
           huella: informe.huella,
           filas: informe.filas,
           bienesNuevos: informe.bienes.map((b) => b.bienId),
@@ -430,6 +431,9 @@ describe("autorización y entrada", () => {
     const sinArchivo = await pedir(USUARIOS.concesionario, "POST", IMPORTACIONES, { ...cuerpo, archivo: "  " });
     expect(sinArchivo.statusCode).toBe(422);
     expect(sinArchivo.json().codigo).toBe("importacion-invalida");
+    const conNulo = await pedir(USUARIOS.concesionario, "POST", IMPORTACIONES, { ...cuerpo, archivo: "a\u0000.csv" });
+    expect(conNulo.statusCode).toBe(422);
+    expect(conNulo.json().codigo).toBe("importacion-invalida");
   });
 
   it("la ruta está en el OpenAPI con sus errores", async () => {

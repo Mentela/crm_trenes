@@ -43,6 +43,7 @@ import {
   registroCambiado,
   type Trx,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 /** Una ocupación tal como la devuelven las rutas: nunca lleva la identidad del ocupante. */
 export type Ocupacion = DatosDeOcupacion & {
@@ -158,6 +159,7 @@ const datosDe = (o: Ocupacion): DatosDeOcupacion => ({
   liberadaEl: o.liberadaEl,
 });
 
+/** Lo que publican los eventos: sin el detalle, que puede nombrar a quien ocupa (T1-499; Ley 25.326). */
 const publicada = (o: Ocupacion): DatosOcupacion => ({
   ocupacionId: o.id,
   bienId: o.bienId,
@@ -165,7 +167,10 @@ const publicada = (o: Ocupacion): DatosOcupacion => ({
   linea: o.linea,
   ramal: o.ramal,
   version: o.version,
-  ...datosDe(o),
+  zona: o.zona,
+  caracter: o.caracter,
+  desde: o.desde,
+  liberadaEl: o.liberadaEl,
   autor: o.actualizadaPor,
 });
 
@@ -278,10 +283,12 @@ export async function registrarOcupacion(
       })
       .execute();
     const ocupacion = (await leerPorId(trx, id)) as Ocupacion;
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "ocupacion",
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
+      empresaId: empresa,
       despues: ocupacion,
     });
     if (identidad !== null) await guardarOcupante(trx, usuario, id, empresa, identidad, ahora, true);
@@ -345,10 +352,12 @@ export async function editarOcupacion(
       .where("id", "=", id)
       .execute();
     const ocupacion = (await leerPorId(trx, id)) as Ocupacion;
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "ocupacion",
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
+      empresaId: anterior.empresaId,
       antes: anterior,
       despues: ocupacion,
     });
@@ -494,12 +503,17 @@ function exigirRolDeDatosReservados(usuario: Usuario) {
   }
 }
 
-/** Cada lectura queda en la auditoría con el usuario, la ocupación y el motivo; nunca con el valor leído. */
-const auditarLectura = (trx: Trx, usuario: Usuario, ocupacionId: string, motivo: string) =>
-  auditar<TablasDeBienes>(trx, {
+/**
+ * Cada lectura queda en la auditoría con el usuario, la ocupación y el id del motivo (T1-499: puede nombrar a quien se
+ * consulta, y va a la tabla reservada); nunca con el valor leído.
+ */
+const auditarLectura = (trx: Trx, usuario: Usuario, empresaId: string, ocupacionId: string, motivo: string) =>
+  auditarSinTextos(trx, {
+    de: "lecturaDelOcupante",
     actor: actorDe(usuario),
     accion: "leer",
     recurso: recursoDelOcupante(ocupacionId),
+    empresaId,
     despues: { ocupacionId, motivo },
   });
 
@@ -526,7 +540,7 @@ export async function leerOcupante(
       .where("ocupacion_id", "=", ocupacion.id)
       .where("empresa_id", "=", ocupacion.empresaId)
       .executeTakeFirst();
-    await auditarLectura(trx, usuario, ocupacion.id, motivoValido);
+    await auditarLectura(trx, usuario, ocupacion.empresaId, ocupacion.id, motivoValido);
     return { ocupacionId: ocupacion.id, bienId: ocupacion.bienId, identidad: ocupante?.identidad ?? null };
   });
 }
@@ -584,7 +598,7 @@ export async function identidadesDeOcupantes(
       : consulta.where("b.linea", "=", linea);
     if (ocupacionIds) consulta = consulta.where("o.id", "in", [...ocupacionIds]);
     const filas = await consulta.execute();
-    for (const fila of filas) await auditarLectura(trx, usuario, fila.id, motivo);
+    for (const fila of filas) await auditarLectura(trx, usuario, empresa, fila.id, motivo);
     return filas.map((f) => ({ ocupacionId: f.id, bienId: f.bien_id, identidad: f.identidad ?? null }));
   });
 }

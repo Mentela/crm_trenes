@@ -141,6 +141,113 @@ describe("listas en una combinación", () => {
   });
 });
 
+// El largo máximo de cada esquema es el que acepta Ajv con las opciones de Fastify: se comprobó en la T1-524 con rutas de
+// Fastify, que no es una dependencia de este paquete.
+describe("listas que ya pasan su tope", () => {
+  const mal = "a\u0000";
+  const lista = (maxItems?: unknown, items: unknown = texto) => ({
+    type: "array",
+    items,
+    ...(maxItems === undefined ? {} : { maxItems }),
+  });
+  const conMalAlFinal = (largo: number) => [...new Array(largo - 1).fill("b"), mal];
+  const LARGA = 50;
+
+  it("REQ-PLA-010: no lee ningún elemento de una lista con más elementos que su maxItems", () => {
+    let leidos = 0;
+    const espiada = (largo: number) =>
+      new Proxy(new Array(largo).fill("b"), {
+        get: (todos, clave, este) => {
+          if (typeof clave === "string" && /^\d+$/.test(clave)) leidos++;
+          return Reflect.get(todos, clave, este);
+        },
+      });
+    const segun = objeto({ fotos: lista(3) });
+    expect(campos({ fotos: espiada(4) }, segun)).toEqual([]);
+    expect(leidos).toBe(0);
+    campos({ fotos: espiada(3) }, segun);
+    expect(leidos).toBe(3);
+  });
+
+  it.each<[string, unknown, number]>([
+    ["un tope", lista(3), 3],
+    ["un tope y `null`", { ...lista(3), type: ["array", "null"] }, 3],
+    ["anyOf: vale el mayor", { anyOf: [lista(2), lista(5), lista(3)] }, 5],
+    ["oneOf: vale el mayor", { oneOf: [lista(5), lista(2)] }, 5],
+    ["allOf: vale el mayor", { allOf: [lista(5), lista(5)] }, 5],
+    ["alternativas anidadas", { anyOf: [lista(2), { oneOf: [lista(3), { allOf: [lista(6)] }] }] }, 6],
+    ["el tope solo en las alternativas", { ...lista(), anyOf: [{ maxItems: 2 }, { maxItems: 4 }] }, 4],
+    ["el tope de quien combina alcanza a las condiciones", { ...lista(4), anyOf: [{ minItems: 1 }] }, 4],
+  ])("REQ-PLA-003: mira entera la lista justo en el tope y no la que lo pasa: %s", (_caso, dato, tope) => {
+    const segun = objeto({ dato });
+    for (let largo = 1; largo <= tope; largo++) {
+      expect(campos({ dato: conMalAlFinal(largo) }, segun), `${largo}`).toEqual([`dato[${largo - 1}]`]);
+    }
+    expect(campos({ dato: conMalAlFinal(tope + 1) }, segun)).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([
+    ["sin tope", lista()],
+    ["una alternativa de lista sin tope", { anyOf: [lista(2), lista()] }],
+    ["una alternativa que solo suma otra condición", { ...lista(), anyOf: [{ maxItems: 1 }, { minItems: 2 }] }],
+    ["una alternativa sin tope, anidada", { oneOf: [lista(2), { anyOf: [lista(3), lista()] }] }],
+    ...[-1, 2.5, "2", null, Number.NaN, { $data: "1/x" }].map((tope): [string, unknown] => [
+      `un tope que no es un entero válido: ${JSON.stringify(tope)}`,
+      lista(tope),
+    ]),
+  ])("REQ-PLA-003: si algo no limita la lista, la mira entera: %s", (_caso, dato) => {
+    expect(campos({ dato: conMalAlFinal(LARGA) }, objeto({ dato }))).toEqual([`dato[${LARGA - 1}]`]);
+  });
+
+  it("REQ-PLA-003: si otra alternativa acepta la clave o los elementos sin declararlos, su tope no vale", () => {
+    const larga = conMalAlFinal(LARGA);
+    const corta = lista(2);
+    const casos: [unknown, unknown, string][] = [
+      // La segunda alternativa acepta `dato` sin decir nada de él.
+      [{ dato: larga }, { anyOf: [objeto({ dato: corta }), objeto({ otro: texto })] }, "dato"],
+      [{ x: { dato: larga } }, { anyOf: [objeto({ x: objeto({ dato: corta }) }), objeto({ otro: texto })] }, "x.dato"],
+      [
+        { x: larga },
+        { anyOf: [{ type: "object", additionalProperties: corta }, objeto({ otro: corta })] },
+        "[clave 1]",
+      ],
+      [{ x: [larga] }, objeto({ x: { type: "array", anyOf: [{ items: corta }, { minItems: 1 }] } }), "x[0]"],
+    ];
+    for (const [valor, segun, campo] of casos) expect(campos(valor, segun)).toEqual([`${campo}[${LARGA - 1}]`]);
+  });
+
+  it("REQ-PLA-003: el tope vale si las demás alternativas no aceptan la clave o ya la limita quien las combina", () => {
+    const corta = lista(2);
+    for (const segun of [
+      { anyOf: [nulo, objeto({ dato: corta })] },
+      { anyOf: [objeto({ dato: corta }), { ...objeto({ otro: texto }), additionalProperties: false }] },
+      { ...objeto({ dato: corta }), anyOf: [{ required: ["dato"] }, { required: ["otro"] }] },
+    ]) {
+      expect(campos({ dato: ["b", mal] }, segun)).toEqual(["dato[1]"]);
+      expect(campos({ dato: ["b", "b", mal] }, segun)).toEqual([]);
+    }
+  });
+
+  it("REQ-PLA-003: en una lista de listas cada una tiene su tope", () => {
+    const segun = objeto({ dato: lista(2, lista(3)) });
+    expect(campos({ dato: [conMalAlFinal(4), conMalAlFinal(3)] }, segun)).toEqual(["dato[1][2]"]);
+    expect(campos({ dato: [[mal], [mal], [mal]] }, segun)).toEqual([]);
+    expect(campos({ dato: [conMalAlFinal(LARGA)] }, objeto({ dato: lista(1, lista()) }))).toEqual([
+      `dato[0][${LARGA - 1}]`,
+    ]);
+  });
+
+  it("REQ-PLA-003: con la conversión de tipos, el valor suelto y la lista de uno se miran igual", () => {
+    // Ajv toma `"x"` como `["x"]` donde se pide una lista, y `[{…}]` como `{…}` donde se pide un objeto.
+    for (const tope of [0, 1]) expect(campos({ dato: mal }, objeto({ dato: lista(tope) }))).toEqual(["dato"]);
+    const enObjeto = objeto({ x: objeto({ dato: lista(2) }) });
+    expect(campos({ x: [{ dato: ["b", mal] }] }, enObjeto)).toEqual(["x.dato[1]"]);
+    expect(campos([{ x: { dato: ["b", mal] } }], enObjeto)).toEqual(["x.dato[1]"]);
+    // Un `maxItems` donde no se pide una lista no impide sacarla de la lista de uno.
+    expect(campos({ dato: [mal] }, objeto({ dato: { ...texto, maxItems: 0 } }))).toEqual(["dato"]);
+  });
+});
+
 describe("objetos cuyas claves son datos del usuario", () => {
   const formulario = objeto({ contenido: { type: "object", additionalProperties: texto } });
 
