@@ -30,7 +30,7 @@ export const LARGO_MINIMO_DEL_FUNDAMENTO = 20;
 
 /**
  * Contrato 24.3.1: el reloj del hecho relevante corre hasta que alguien lo descarta con fundamento («Interpretación:
- * validar con el asesor»). El fundamento queda en la auditoría.
+ * validar con el asesor»). El fundamento queda guardado sin poder cambiarse y la auditoría lo referencia.
  */
 export function validarDescarteDeHechoRelevante(fundamento: string): string {
   const limpio = fundamento?.trim() ?? "";

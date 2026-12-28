@@ -2,7 +2,8 @@
 // Un texto que puede nombrar a una persona y no está en ninguna otra tabla (el valor anterior de una edición, la autoridad
 // y el motivo de un acceso, el motivo de una corrección) se guarda en `sucesos.textos_de_la_auditoria`, y el registro
 // auditado lleva en `textosGuardados` el id de la fila y qué dato es, nunca el valor ni su huella: la de un texto corto se
-// adivina.
+// adivina. También va ahí el fundamento con que se descarta un hecho relevante (T1-532), para que quede sin poder cambiarse:
+// el suceso y el reloj admiten ediciones.
 //
 // Todo va en la transacción del caso de uso, y primero la fila y después la auditoría, que toma la cabeza de la cadena y
 // frena a las demás escrituras. La fila de un suceso toma su `FOR KEY SHARE` por la clave foránea: quien bloquea algo más del
@@ -27,6 +28,7 @@ export type DuenoDelTexto = { sucesoId: string } | { empresaId: string; linea: s
 export type OrigenDelTexto = { tabla: string; id: string };
 
 type Registro = { actor: string; accion: string; recurso: string };
+type TipoDeTexto = TablasDeSucesos["sucesos.textos_de_la_auditoria"]["tipo"];
 
 /** Lo que `jsonb` no admite y antes rechazaba la auditoría (422): que no llegue a la base como un error suyo. */
 function exigirTextosGuardables(textos: readonly TextoSuelto[]) {
@@ -39,7 +41,7 @@ function exigirTextosGuardables(textos: readonly TextoSuelto[]) {
 /** Guarda los textos y devuelve lo que lleva la auditoría en su lugar: el campo y el id de cada fila. */
 async function guardarTextos(
   trx: Trx,
-  tipo: TablasDeSucesos["sucesos.textos_de_la_auditoria"]["tipo"],
+  tipo: TipoDeTexto,
   registro: Registro,
   origen: OrigenDelTexto,
   dueno: DuenoDelTexto,
@@ -109,25 +111,35 @@ export async function auditarCambio(
  * Audita un acceso a los datos de un suceso (la exportación para una autoridad o la lectura de los datos reservados) con lo
  * que escribió quien lo hizo: cada uno de `textos` va a la tabla y en `despues` queda «[reservado]» y su id.
  */
-export async function auditarAcceso(
-  trx: Trx,
-  acceso: Registro & { sucesoId: string; textos: Readonly<Record<string, string>>; despues: object },
-) {
-  const { actor, accion, recurso, sucesoId } = acceso;
-  const textos = Object.entries(acceso.textos).map(([campo, texto]) => ({ campo, texto }));
-  const guardados = await guardarTextos(
-    trx,
-    "acceso",
-    acceso,
-    { tabla: "sucesos", id: sucesoId },
-    { sucesoId },
-    textos,
-  );
+export const auditarAcceso = (trx: Trx, acceso: RegistroConTextos) => auditarConTextos(trx, "acceso", acceso);
+
+/**
+ * Audita el descarte de un hecho relevante con su fundamento (contrato 24.3.1; REQ-SUC-006, T1-532), que va a la tabla: en
+ * `despues` queda «[reservado]» y su id.
+ */
+export const auditarDescarte = (trx: Trx, descarte: RegistroConTextos & { textos: { fundamento: string } }) =>
+  auditarConTextos(trx, "fundamento_de_descarte", descarte);
+
+/** Un registro sobre un suceso y, por su campo, lo que se escribió al hacerlo y la auditoría no copia. */
+type RegistroConTextos = Registro & {
+  sucesoId: string;
+  textos: Readonly<Record<string, string>>;
+  antes?: object;
+  despues: object;
+};
+
+async function auditarConTextos(trx: Trx, tipo: TipoDeTexto, registro: RegistroConTextos) {
+  const { actor, accion, recurso, sucesoId, antes } = registro;
+  const textos = Object.entries(registro.textos).map(([campo, texto]) => ({ campo, texto }));
+  const origen = { tabla: "sucesos", id: sucesoId };
+  const guardados = await guardarTextos(trx, tipo, registro, origen, { sucesoId }, textos);
   const marcas = Object.fromEntries(textos.map(({ campo }) => [campo, MARCA_DE_RESERVADO]));
   await auditar<TablasDeSucesos>(trx, {
     actor,
     accion,
     recurso,
-    despues: { ...marcas, ...acceso.despues, ...guardados },
+    ...(antes === undefined ? {} : { antes }),
+    // Las marcas van después: un texto que también venga en `despues` no pasa.
+    despues: { ...registro.despues, ...marcas, ...guardados },
   });
 }
