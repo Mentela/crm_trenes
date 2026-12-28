@@ -385,16 +385,19 @@ export const RESERVADOS_DE_SUCESOS = {
 
 /**
  * Cómo se lee la tabla `cambios_del_suceso` de una exportación (T1-496; contrato 7.6.4.2; Ley 25.326): va en `notas` del
- * manifiesto. Quien recibe el paquete no tiene que leer que no hubo cambios donde no se sabe, ni que un cambio de la carga lo
- * fue de lo informado.
+ * manifiesto. Quien recibe el paquete no tiene que leer que no hubo cambios donde no se sabe, ni tomar por una corrección de la
+ * carga el cambio de algo ya informado: el parte diario y el registro semestral llevan datos del suceso y su envío no cuelga
+ * de él (contrato 24.3.3). Habla solo de esa tabla: la auditoría, que va en la completa, lleva en claro los valores anteriores.
  */
 export const NOTA_DE_LOS_CAMBIOS_DEL_SUCESO =
-  "cambios_del_suceso lista cada dato del suceso que cambió desde el alta, con la hora del cambio. Un cambio anterior al " +
-  "primer envío es una corrección de la carga: las horas de envío están en comunicaciones_del_suceso y avisos_del_suceso, y " +
-  "la fila del campo estado dice cuándo el suceso pasó a informado. Los cambios se guardan desde que existe esa tabla: una " +
+  "cambios_del_suceso lista cada dato del suceso que cambió desde el alta, con la hora del cambio. La lista " +
+  "no dice si lo que decía antes ya se había informado. Las horas de las comunicaciones y los avisos del suceso están en " +
+  "comunicaciones_del_suceso y avisos_del_suceso, y la fila del campo estado dice cuándo el suceso pasó a informado; pero el " +
+  "suceso pudo haberse informado antes por otros envíos, como el parte diario y el registro semestral a la CNRT, que llevan " +
+  "datos suyos y no figuran en el expediente de un suceso. Los cambios se guardan desde que existe esa tabla: una " +
   "lista vacía no prueba que no haya habido cambios antes. Una fila con con_valores en false dice que el dato se cargó, se " +
-  "modificó o se volvió a cargar, y no muestra qué decía ni qué dice, porque es reservado o lo escribe una persona. De esos, " +
-  "los valores de tren, locomotora, origen, destino, clima y magnitud.vagones salen solo con los datos reservados, en " +
+  "modificó o se volvió a cargar, y no muestra qué decía ni qué dice, porque es reservado o lo escribe una persona. En " +
+  "esta tabla, los valores de tren, locomotora, origen, destino, clima y magnitud.vagones salen solo con los datos reservados, en " +
   "valor_anterior_reservado y valor_nuevo_reservado, donde un valor nulo quiere decir que no había dato.";
 
 export type EventoSucesoRegistrado = Evento<"sucesos.suceso-registrado", DatosSucesoRegistrado>;

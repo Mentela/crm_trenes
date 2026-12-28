@@ -136,7 +136,8 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "`cambios_del_suceso` lista cada dato del suceso que cambió desde el alta, también antes de informarlo, con el " +
           "valor anterior, el nuevo y la fecha, sin quién ni por qué; lo reservado y lo que escribe una persona figura " +
           "como cambiado, sin los valores. Los del tren, la locomotora, el origen, el destino, el clima y los vagones " +
-          "salen solo con `incluirReservados`. " +
+          "salen en esa tabla solo con `incluirReservados`. No dice si lo anterior ya se había informado: el parte diario y el " +
+          "registro semestral, que llevan datos del suceso, no figuran en su expediente. " +
           "Los textos libres que pueden llevar datos personales, los valores del contenido de los documentos y sus " +
           "huellas salen como «[reservado]». " +
           "`incluirReservados` los entrega completos y suma los datos personales reservados (Ley 25.326); exige el " +

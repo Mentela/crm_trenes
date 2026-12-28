@@ -4,7 +4,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { exportarEsquemaCompleto, sql } from "@crm/db";
-import type { Cargo, Usuario } from "@crm/identidad";
+import { type Cargo, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { conCargos } from "@crm/identidad/pruebas";
 import { relojFijo } from "@crm/nucleo";
 import type { TramoDeLaUbicacion } from "@crm/red-ferroviaria/contratos";
@@ -31,6 +31,8 @@ beforeAll(async () => {
     reloj: relojFijo("2027-07-08T12:00:00-03:00"),
     red: crearRedEnMemoria(tramos),
     empresaConcesionaria: CONCESIONARIA,
+    // El parte diario se guarda en el almacén al emitirlo.
+    conAlmacen: true,
   });
   // La API atiende con la credencial de la aplicación; las inspecciones van con la dueña (`entorno.db`).
   entorno.dependencias.db = entorno.base.dbApp;
@@ -414,8 +416,8 @@ describe("la edición de un suceso", () => {
 
 describe("lo que se corrige alrededor de una comunicación", () => {
   /** Un accidente grave: lleva la comunicación del hecho relevante (contrato 24.3.1). */
-  const relevante = () =>
-    alta({ gravedad: "accidente_grave", victimas: { fatales: 1, heridosGraves: 0, heridosLeves: 0 } });
+  const relevante = (cambios: object = {}) =>
+    alta({ gravedad: "accidente_grave", victimas: { fatales: 1, heridosGraves: 0, heridosLeves: 0 }, ...cambios });
   /** Registra ahora un envío hecho a las 10:00, con la hora que declara quien lo registra. */
   async function registrarEnvioDeLas10({ id }: Suceso) {
     const { comunicaciones } = await ok(entorno.pedir(A, "GET", `/sucesos/${id}/comunicaciones`));
@@ -453,6 +455,51 @@ describe("lo que se corrige alrededor de una comunicación", () => {
     await informar(await editar(suceso, { km: 99.5 }));
     expect(await cambiosDe(suceso.id)).toEqual({ 2: { km: ["210.5", "99.5"] }, 3: AL_INFORMAR });
     expect(await horasDeEnvio(suceso.id)).toEqual([LAS_10, LAS_10]);
+  });
+
+  // Contrato 24.3.3: el parte diario lleva el km del suceso y su envío no cuelga de él. El primer envío que se ve en el
+  // expediente no es siempre el primero que hubo.
+  it("REQ-SUC-017: el parte ya enviado a la CNRT con el km anterior no está en el expediente, y la nota lo avisa en vez de tomar el cambio por una corrección de la carga", async () => {
+    const ayer = { horaSuceso: "2027-07-07T06:00:00-03:00", horaConocimiento: "2027-07-07T06:10:00-03:00" };
+    const suceso = await relevante(ayer);
+    const emisor: Usuario = { ...A, alcance: { ...A.alcance, empresas: SIN_RESTRICCION } };
+    const parte = await ok(
+      entorno.pedir(emisor, "POST", "/sucesos/documentos-a-la-cnrt", {
+        tipo: "parte_diario",
+        linea: "belgrano",
+        periodo: "2027-07-07",
+        corte: "2027-07-08T07:00:00-03:00",
+      }),
+      201,
+    );
+    const envio = await ok(
+      entorno.pedir(emisor, "POST", `/sucesos/documentos-a-la-cnrt/${parte.id}/envios`, {
+        huella: parte.huella,
+        // La hora de la emisión: un envío no puede ser anterior al documento.
+        enviadoEn: "2027-07-08T12:00:00-03:00",
+        canal: "correo_electronico",
+        destinatario: "partes@cnrt.example",
+        constancia: "Message-ID 20270708.1@concesionaria.example",
+      }),
+      201,
+    );
+    const { rows } = await sql<{ datos: string }>`
+      select datos from informes.emitidos where id = ${parte.id}`.execute(entorno.db);
+    expect(JSON.parse(rows[0]?.datos ?? "null").novedadesDelDia).toMatchObject([{ km: 210.5 }]);
+
+    await editar(suceso, { km: 99.5 });
+    const paquete = await expediente(suceso.id);
+    expect(await cambiosDe(suceso.id)).toEqual({ 2: { km: ["210.5", "99.5"] } });
+    for (const id of [parte.id, envio.id]) {
+      expect(id).toEqual(expect.any(String));
+      expect(JSON.stringify(paquete)).not.toContain(id);
+    }
+    const nota = paquete.manifiesto.notas?.[0];
+    expect(nota).toContain("no dice si lo que decía antes ya se había informado");
+    expect(nota).toMatch(
+      /el parte diario y el registro semestral a la CNRT[^.]*no figuran en el expediente de un suceso/,
+    );
+    expect(nota).not.toMatch(/corrección de la carga|primer envío/);
   });
 });
 
@@ -562,10 +609,12 @@ describe("lo que el expediente no afirma y quién lo ve", () => {
     for (const parte of [
       TABLA,
       "desde el alta",
-      "anterior al primer envío",
-      "corrección de la carga",
+      "no dice si lo que decía antes ya se había informado",
+      "no figuran en el expediente de un suceso",
       "no prueba que no haya habido cambios",
       "con_valores en false",
+      // Solo de esta tabla: el valor vigente sale siempre en la del suceso, y la auditoría lleva también los anteriores.
+      "En esta tabla, los valores de tren",
       "solo con los datos reservados",
       ...CON_VALORES_RESERVADOS,
     ]) {
