@@ -58,6 +58,7 @@ import {
 import {
   bloquearCapasDelRamal,
   CORRECCION_DEL_INICIO,
+  corrimientosDe,
   describirSegmento,
   leerSegmentos,
   loQueRegiaEn,
@@ -315,6 +316,7 @@ async function aplicar(
     caso: pedido.caso,
     corregidos: plan.corregidos,
     ...(plan.kmPorNumeracion && { kmPorNumeracion: plan.kmPorNumeracion }),
+    ...(pedido.inicio !== undefined && plan.nuevas.length > 1 && { corrimientos: corrimientosDe(plan.nuevas) }),
     acto: respaldo.acto?.trim() || null,
     actoFecha: respaldo.actoFecha ?? null,
     motivo,
@@ -478,6 +480,9 @@ export const corregirInicioDeImportacion = (
         tipo: CORRECCION_DEL_INICIO,
       });
 
+      const corridos = planes
+        .filter(({ plan }) => plan.nuevas.length > 1)
+        .map(({ segmentoId, plan }) => ({ segmentoId, corrimientos: corrimientosDe(plan.nuevas) }));
       const datos: DatosInicioDeImportacionCorregido = {
         importacionId,
         linea,
@@ -485,6 +490,7 @@ export const corregirInicioDeImportacion = (
         inicioAnterior,
         inicio,
         segmentoIds: planes.map((p) => p.segmentoId),
+        ...(corridos.length > 0 && { corridos }),
         acto: acto?.trim() || null,
         actoFecha: actoFecha ?? null,
         motivo,
@@ -572,7 +578,7 @@ export const partirSegmentoDeClase = (
         ramal,
         capa: "clase",
         km,
-        ...(partido.cortes.some((c) => c.km !== km) && { cortes: partido.cortes }),
+        ...(partido.cortes.some((c) => c.km !== km || c.invertido) && { cortes: partido.cortes }),
         motivo,
       };
       const partes: SegmentoPartido["partes"] = [];

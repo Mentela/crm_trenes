@@ -7,9 +7,10 @@
 import { conflicto } from "@crm/nucleo";
 import { segmentoInvalido } from "./capas.ts";
 import type { VersionDeSegmento, VersionNueva } from "./correccionDeCapas.ts";
+import type { Progresivas } from "./elementosEncima.ts";
 import { enMetros, extremosEnMetros } from "./km.ts";
 import { type CorteDeUnosDias, cortarEn, diaDeLectura, enSuSentido, type Numeraciones } from "./numeraciones.ts";
-import type { FechaCivil } from "./vigencia.ts";
+import { type FechaCivil, rigeEn } from "./vigencia.ts";
 
 export type ParticionDeSegmento = {
   /** Las versiones que dejan de valer porque su lugar lo ocupan las partes. */
@@ -74,14 +75,19 @@ function cortesDe(n: Numeraciones, v: VersionDeSegmento, corte: Corte) {
     `tramos${bordes(n, v, corte.dia)}`;
   throw segmentoInvalido([{ campo: "km", mensaje }]);
 }
-const bordes = (n: Numeraciones, v: VersionDeSegmento, dia: FechaCivil) => {
-  const [desde, hasta] = extremosEnMetros(v);
+/** Los km donde empieza o termina un tramo adentro de esos, con los números de ese día. */
+export function bordesAdentro(n: Numeraciones, km: Progresivas, dia: FechaCivil): number[] {
+  const [desde, hasta] = extremosEnMetros(km);
   const adentro = n
     .flat()
-    .filter((t) => t.vigenteDesde <= dia && (t.vigenteHasta === null || dia < t.vigenteHasta))
+    .filter((t) => rigeEn(t, dia))
     .flatMap(extremosEnMetros)
     .filter((m) => desde < m && m < hasta);
-  return adentro.length === 0 ? "" : ` (km ${[...new Set(adentro)].map((m) => m / 1000).join(", ")})`;
+  return [...new Set(adentro)].sort((a, b) => a - b).map((m) => m / 1000);
+}
+const bordes = (n: Numeraciones, v: VersionDeSegmento, dia: FechaCivil) => {
+  const adentro = bordesAdentro(n, v, dia);
+  return adentro.length === 0 ? "" : ` (km ${adentro.join(", ")})`;
 };
 
 /**

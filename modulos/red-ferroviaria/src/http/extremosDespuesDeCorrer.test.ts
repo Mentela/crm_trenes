@@ -402,10 +402,10 @@ describe("un segmento de tramo entero, o justo en el medio, que al invertirlo co
     const { errores } = await e.rechazar(422, CORRIGE, { versionId: s?.versionId, ...mal, kmHasta: 12 });
     expect(errores[0].mensaje).toContain(`va como «cambio», desde el ${MARZO} y con los km de ese día: del 8 al 20`);
     await e.escribir(CORRIGE, {
-      ...{ versionId: s?.versionId, caso: "cambio", vigenteDesde: "2026-03-02", kmDesde: 8, motivo },
+      ...{ versionId: s?.versionId, caso: "cambio", vigenteDesde: MARZO, kmDesde: 8, kmHasta: 20, motivo },
     });
     expect(await km(r, "velocidad", FEBRERO)).toEqual([[0, 5]]);
-    expect(await km(r, "velocidad", VISPERA)).toEqual([[8, 20]]);
+    for (const dia of [MARZO, VISPERA]) expect(await km(r, "velocidad", dia), dia).toEqual([[8, 20]]);
     expect(await km(r, "velocidad", HOY)).toEqual([[0, 12]]);
     await e.sinNadaSuelto(r);
   });

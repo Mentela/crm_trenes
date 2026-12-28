@@ -97,7 +97,7 @@ export function unidos(partes: readonly Metros[]): Metros[] {
   return juntos;
 }
 /** Lo de `partes` que no está en `sin`. */
-const menos = (partes: readonly Metros[], sin: readonly Metros[]): Metros[] =>
+export const menos = (partes: readonly Metros[], sin: readonly Metros[]): Metros[] =>
   sin.reduce<Metros[]>(
     (quedan, [desde, hasta]) =>
       quedan

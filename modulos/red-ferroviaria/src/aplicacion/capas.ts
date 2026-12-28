@@ -329,7 +329,7 @@ async function cambioQueCorrio(trx: Conexion, ramal: string, suyos: KmDeUnosDias
 }
 
 /** Lo que cambió de km un segmento que se cargó con vigencia desde antes de uno o más corrimientos. */
-const corrimientosDe = (dias: readonly KmDeUnosDias[]): CorrimientoDeSegmento[] =>
+export const corrimientosDe = (dias: readonly KmDeUnosDias[]): CorrimientoDeSegmento[] =>
   dias.slice(1).map(({ vigenteDesde, vigenteHasta, kmDesde, kmHasta }, i) => {
     const antes = dias[i] as KmDeUnosDias;
     return {

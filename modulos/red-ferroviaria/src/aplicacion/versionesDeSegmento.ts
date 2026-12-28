@@ -2,10 +2,10 @@
 // corre con su tramo (T1-507; REQ-RED-008 a REQ-RED-011 y REQ-RED-033): la versión que deja de valer se marca con el cambio
 // que la reemplazó y su lugar lo ocupa una copia. Se llama con el candado de las capas del ramal tomado.
 import { sql, type Transaction } from "@crm/db";
-import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
+import type { Conexion, CorteDeSegmento, SegmentoDeCapaDeLaRed } from "../contratos.ts";
 import type { VersionDeSegmento, VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
-import type { Dias, Numeraciones } from "../dominio/numeraciones.ts";
+import type { Numeraciones } from "../dominio/numeraciones.ts";
 import { type Corte, partirVersiones, versionesADesdoblar } from "../dominio/particionDeSegmento.ts";
 import { cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio, respaldosDeLaCopia, versionesDelSegmento } from "./capas.ts";
@@ -111,7 +111,7 @@ export async function partirSegmento(
   segmentoId: string,
   { versiones, corte, n }: { versiones: readonly SegmentoDeCapaDeLaRed[]; corte: Corte; n: Numeraciones },
   { motivo, hoy }: Pick<RespaldoDeLaEscritura, "motivo" | "hoy">,
-): Promise<{ segmentoNuevoId: string; cortes: (Dias & { km: number })[] }> {
+): Promise<{ segmentoNuevoId: string; cortes: CorteDeSegmento[] }> {
   let actuales: readonly VersionDeSegmento[] = versiones as readonly VersionDeSegmento[];
   const desdobladas = versionesADesdoblar(n, actuales, corte);
   if (desdobladas.length > 0) {
@@ -139,12 +139,15 @@ export async function partirSegmento(
     const id = await copiarVersion(trx, v, cambios.get(v.vigenteDesde), segmentoNuevoId);
     segmentoNuevoId ??= id;
   }
-  const cortes: (Dias & { km: number })[] = [];
+  const cortes: CorteDeSegmento[] = [];
   for (const { vigenteDesde, vigenteHasta, ...v } of primera) {
-    const km = v.campos.includes("kmHasta") ? v.kmHasta : v.kmDesde;
+    const enElHasta = v.campos.includes("kmHasta");
+    const km = enElHasta ? v.kmHasta : v.kmDesde;
+    const invertido = enElHasta !== v.kmDesde < v.kmHasta;
     const anterior = cortes.at(-1);
-    if (anterior?.km === km && anterior.vigenteHasta === vigenteDesde) anterior.vigenteHasta = vigenteHasta;
-    else cortes.push({ km, vigenteDesde, vigenteHasta });
+    const sigue = anterior?.vigenteHasta === vigenteDesde && (anterior.invertido ?? false) === invertido;
+    if (anterior?.km === km && sigue) anterior.vigenteHasta = vigenteHasta;
+    else cortes.push({ km, vigenteDesde, vigenteHasta, ...(invertido && { invertido }) });
   }
   return { segmentoNuevoId: segmentoNuevoId as string, cortes };
 }

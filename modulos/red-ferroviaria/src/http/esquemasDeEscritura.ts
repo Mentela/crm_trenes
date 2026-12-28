@@ -756,6 +756,14 @@ const datosCorregidos = {
     },
   },
 } as const;
+const deUnosDias = { type: "object", properties: { kmDesde: km, kmHasta: km } } as const;
+const corrimientos = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: { vigenteDesde: fecha, vigenteHasta: fechaONulo, antes: deUnosDias, despues: deUnosDias },
+  },
+} as const;
 export const segmentoCorregido = respuesta(
   "Cada dato corregido, con lo que decía y los días en que vale el nuevo, y las versiones con que queda el segmento",
   {
@@ -769,6 +777,11 @@ export const segmentoCorregido = respuesta(
       ...datosCorregidos,
       description:
         "Solo si los días corregidos tienen más de una numeración, porque se corrió un tramo: los km, con el número de cada una",
+    },
+    corrimientos: {
+      ...corrimientos,
+      description:
+        "Solo si el inicio se corrigió para atrás, pasando el día en que se corrió su tramo: desde qué día va en otros km",
     },
     acto: { type: ["string", "null"] },
     actoFecha: fechaONulo,
@@ -797,8 +810,12 @@ export const segmentoPartido = respuesta("La partición y las dos partes, cada u
   cortes: {
     type: "array",
     description:
-      "Solo si el tramo se corrió y en otros días ese punto de la vía tenía otro km: el km del corte de cada día",
-    items: { type: "object", properties: { km, vigenteDesde: fecha, vigenteHasta: fechaONulo } },
+      "Solo si el tramo se corrió y en otros días ese punto de la vía tenía otro km, o el tramo iba al revés: el km del corte " +
+      "de cada día. Con `invertido`, esos días `segmentoId` tiene los km mayores",
+    items: {
+      type: "object",
+      properties: { km, vigenteDesde: fecha, vigenteHasta: fechaONulo, invertido: { type: "boolean" } },
+    },
   },
   motivo: { type: "string" },
   partes: {
@@ -828,6 +845,11 @@ export const inicioDeImportacionCorregido = respuesta("Lo corregido y cuántos s
   inicioAnterior: fecha,
   inicio: fecha,
   segmentos: { type: "integer" },
+  corridos: {
+    type: "array",
+    description: "Solo si el inicio nuevo es de antes de correr un tramo: los segmentos que esos días tenían otros km",
+    items: { type: "object", properties: { segmentoId: id, corrimientos } },
+  },
   acto: { type: ["string", "null"] },
   actoFecha: fechaONulo,
   motivo: { type: "string" },
