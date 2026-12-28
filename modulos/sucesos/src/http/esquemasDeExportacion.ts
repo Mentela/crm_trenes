@@ -101,8 +101,8 @@ const manifiesto = {
     notas: {
       type: "array",
       description:
-        "Lo que hay que saber para leer el paquete: que `cambios_del_suceso_informado` vacía no prueba que no hubo " +
-        "cambios, y qué quiere decir una fila sin valores",
+        "Lo que hay que saber para leer el paquete: que `cambios_del_suceso` empieza en el alta, que vacía no prueba que " +
+        "no hubo cambios, y qué quiere decir una fila sin valores",
       items: { type: "string" },
     },
   },

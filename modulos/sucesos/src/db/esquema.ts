@@ -867,17 +867,20 @@ export type TablasDeSucesos = {
     corregido_en: Generated<Date>;
   };
   /**
-   * Qué cambió de un suceso desde que se informó (0039, T1-496), una fila por dato: sale en el expediente también sin los
-   * reservados, sin el motivo ni quién. Inalterable; la aplicación solo agrega. Los campos, en `dominio/cambiosDelInformado.ts`.
+   * Qué cambió de un suceso desde el alta (0039, T1-496), una fila por dato: sale en el expediente también sin los reservados,
+   * sin el motivo ni quién. Inalterable; la aplicación solo agrega. Los campos, en `dominio/cambiosDelSuceso.ts`.
    */
-  "sucesos.cambios_del_suceso_informado": DelSuceso & {
+  "sucesos.cambios_del_suceso": DelSuceso & {
     /** La versión con la que quedó el suceso. */
     version: number;
     campo: string;
-    /** Falso: el dato es reservado o lo escribe una persona, y los dos valores van nulos. */
+    /** Falso: el dato es reservado o lo escribe una persona, y los dos valores públicos van nulos. */
     con_valores: boolean;
     valor_anterior: Opcional<string>;
     valor_nuevo: Opcional<string>;
+    /** Lo que se escribe a mano (`CON_VALORES_RESERVADOS`): sale solo con los datos reservados (Ley 25.326). */
+    valor_anterior_reservado: Opcional<string>;
+    valor_nuevo_reservado: Opcional<string>;
     cambiado_en: Generated<Date>;
   };
 };

@@ -55,7 +55,7 @@ import {
   exigirSinArrollamientoParaElLegajo,
   registrarArrollamientoSiCorresponde,
 } from "./arrollamientos.ts";
-import { fotosDeSucesos, registrarCambiosDelInformado } from "./cambiosDelInformado.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import {
   actorDe,
   ahoraDe,
@@ -1034,8 +1034,8 @@ export async function editarSuceso(
       .set({ version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
       .where("id", "=", id)
       .execute();
-    // Contrato 7.6.4.2: si ya se informó, el expediente dice qué cambió desde entonces (T1-496).
-    await registrarCambiosDelInformado(
+    // Contrato 7.6.4.2: el expediente dice qué cambió desde el alta (T1-496).
+    await registrarCambiosDelSuceso(
       trx,
       antes,
       personas.map(({ cambio }) => (cambio.campo === "jefeTren" ? "jefe_tren" : "conductor")),
@@ -1095,11 +1095,14 @@ export async function informarSuceso(
       throw faltantesComoError(fila.datos_faltantes, "El suceso no pasa a «informado» mientras falte un dato");
     }
     const anterior = sucesoDe(fila);
+    const antes = await fotosDeSucesos(trx, [id]);
     await trx
       .updateTable("sucesos.sucesos")
       .set({ estado: "informado", version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
       .where("id", "=", id)
       .execute();
+    // La fila del estado marca cuándo se informó: lo que cambió antes y después se lee contra ella (T1-496).
+    await registrarCambiosDelSuceso(trx, antes);
     const suceso = sucesoDe(await leerFila(trx, id));
     await auditarCambio(trx, {
       actor: actorDe(usuario),

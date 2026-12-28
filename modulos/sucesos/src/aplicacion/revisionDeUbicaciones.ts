@@ -27,7 +27,7 @@ import {
   SUCESOS_POR_REVISION,
   validarMotivoDeLaCorreccion,
 } from "../dominio/revisionDeUbicaciones.ts";
-import { fotosDeSucesos, registrarCambiosDelInformado } from "./cambiosDelInformado.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import { actorDe, condicionDe, enFoto, exigirAlta, type Trx, veTodasLasEmpresas } from "./comun.ts";
 import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { esConcesionarioDelSuceso } from "./exportacion.ts";
@@ -319,8 +319,8 @@ export async function corregirUbicaciones(
         }),
       )
       .execute();
-    // También en la lista de lo que cambió desde que se informó (T1-496): tiene que estar completa por sí sola.
-    await registrarCambiosDelInformado(trx, antes);
+    // También en la lista de lo que cambió desde el alta (T1-496): tiene que estar completa por sí sola.
+    await registrarCambiosDelSuceso(trx, antes);
     // La auditoría va al final: toma la cabeza de la cadena y frena a las demás escrituras.
     const corregidos: UbicacionCorregida[] = [];
     for (const suceso of corregidas) {

@@ -12,7 +12,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import { validarDescarteDeHechoRelevante } from "../dominio/hechoRelevante.ts";
-import { fotosDeSucesos, registrarCambiosDelInformado } from "./cambiosDelInformado.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import { actorDe, ahoraDe, conservarDe, type DependenciasDelPlan, iso, versionCambiada } from "./comun.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
 import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
@@ -80,7 +80,7 @@ export async function descartarHechoRelevante(
       .where("id", "=", sucesoId)
       .returning("version")
       .executeTakeFirstOrThrow();
-    await registrarCambiosDelInformado(trx, antes);
+    await registrarCambiosDelSuceso(trx, antes);
     if (reloj && !reloj.descartado_en) {
       await trx
         .updateTable("sucesos.relojes_del_suceso")

@@ -19,7 +19,7 @@ import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import { validarCierre, validarFirmaDelInforme } from "../dominio/investigacion.ts";
 import { auditado } from "../dominio/textosEnLaAuditoria.ts";
-import { fotosDeSucesos, registrarCambiosDelInformado } from "./cambiosDelInformado.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import {
   actorDe,
   ahoraDe,
@@ -506,7 +506,7 @@ export async function cerrarSuceso(
       })
       .where("id", "=", sucesoId)
       .execute();
-    await registrarCambiosDelInformado(trx, antes);
+    await registrarCambiosDelSuceso(trx, antes);
     const cerrado = sucesoDe(await consultaDeSucesos(trx).where("s.id", "=", sucesoId).executeTakeFirstOrThrow());
     const informeId = (informe as { id: string }).id;
     await auditar<TablasDeSucesos>(trx, {

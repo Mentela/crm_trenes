@@ -133,9 +133,10 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "archivo. Registra la autoridad y el motivo, y queda auditada. Solo la exporta un usuario `concesionario` " +
           "de la empresa del suceso (403 para operadores, subcontratistas y la CNRT, que lo pide por su vía; " +
           "contrato 7.6.4.2). " +
-          "`cambios_del_suceso_informado` lista cada dato del suceso que cambió desde que se informó, con el valor " +
-          "anterior, el nuevo y la fecha, sin quién ni por qué; lo reservado y lo que escribe una persona figura como " +
-          "cambiado, sin ninguno de los dos valores. " +
+          "`cambios_del_suceso` lista cada dato del suceso que cambió desde el alta, también antes de informarlo, con el " +
+          "valor anterior, el nuevo y la fecha, sin quién ni por qué; lo reservado y lo que escribe una persona figura " +
+          "como cambiado, sin los valores. Los del tren, la locomotora, el origen, el destino, el clima y los vagones " +
+          "salen solo con `incluirReservados`. " +
           "Los textos libres que pueden llevar datos personales, los valores del contenido de los documentos y sus " +
           "huellas salen como «[reservado]». " +
           "`incluirReservados` los entrega completos y suma los datos personales reservados (Ley 25.326); exige el " +

@@ -383,6 +383,20 @@ export const RESERVADOS_DE_SUCESOS = {
   arrollamientoRegistrado: ["conductor"],
 } as const;
 
+/**
+ * Cómo se lee la tabla `cambios_del_suceso` de una exportación (T1-496; contrato 7.6.4.2; Ley 25.326): va en `notas` del
+ * manifiesto. Quien recibe el paquete no tiene que leer que no hubo cambios donde no se sabe, ni que un cambio de la carga lo
+ * fue de lo informado.
+ */
+export const NOTA_DE_LOS_CAMBIOS_DEL_SUCESO =
+  "cambios_del_suceso lista cada dato del suceso que cambió desde el alta, con la hora del cambio. Un cambio anterior al " +
+  "primer envío es una corrección de la carga: las horas de envío están en comunicaciones_del_suceso y avisos_del_suceso, y " +
+  "la fila del campo estado dice cuándo el suceso pasó a informado. Los cambios se guardan desde que existe esa tabla: una " +
+  "lista vacía no prueba que no haya habido cambios antes. Una fila con con_valores en false dice que el dato se cargó, se " +
+  "modificó o se volvió a cargar, y no muestra qué decía ni qué dice, porque es reservado o lo escribe una persona. De esos, " +
+  "los valores de tren, locomotora, origen, destino, clima y magnitud.vagones salen solo con los datos reservados, en " +
+  "valor_anterior_reservado y valor_nuevo_reservado, donde un valor nulo quiere decir que no había dato.";
+
 export type EventoSucesoRegistrado = Evento<"sucesos.suceso-registrado", DatosSucesoRegistrado>;
 export type EventoSucesoActualizado = Evento<"sucesos.suceso-actualizado", DatosSucesoActualizado>;
 export type EventoSucesoNormalizado = Evento<"sucesos.suceso-normalizado", DatosSucesoNormalizado>;

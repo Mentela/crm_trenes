@@ -69,9 +69,9 @@ export const COLUMNAS_PUBLICAS: Columnas = {
   // El motivo y la norma los arma la derivación (`derivacion.ts`), no quien carga el aviso.
   avisos_del_suceso: ["tipo", "destino", "motivo", "norma", "jurisdiccion", "canal"],
   bienes_afectados_del_dano: ["tipo"],
-  // Los valores son solo de campos que no escribe una persona; los demás figuran como cambiados y van nulos (T1-496;
-  // `cambiosDelInformado.ts`, y la migración 0039 lo exige).
-  cambios_del_suceso_informado: ["campo", "valor_anterior", "valor_nuevo"],
+  // Los valores son solo de campos que no escribe una persona; los que sí van en dos columnas marcadas `reservado`, que sin los
+  // reservados no salen (T1-496; `cambiosDelSuceso.ts`, y la migración 0039 lo exige).
+  cambios_del_suceso: ["campo", "valor_anterior", "valor_nuevo"],
   cambios_significativos_del_pre: ["tipo"],
   // Del plan de respuesta, qué se enseñó: en una capacitación lo reservado es quién y su constancia (T1-456).
   capacitaciones_del_pre: ["contenido"],

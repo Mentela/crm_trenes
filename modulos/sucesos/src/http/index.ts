@@ -258,8 +258,8 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
             "informado no puede quedar con datos faltantes. Con el arrollamiento registrado no se reclasifica a algo " +
             "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Con bienes afectados cargados no cambia " +
             "la línea ni la fecha civil del suceso (409 `suceso-con-bienes-afectados`; REQ-SUC-027): se corrigen antes " +
-            "de cargar los bienes. Si el suceso ya se informó, cada dato que cambia queda en `cambios_del_suceso_informado` " +
-            "y sale en su expediente (contrato 7.6.4.2). Publica `sucesos.suceso-actualizado`. " +
+            "de cargar los bienes. Cada dato que cambia desde el alta queda en `cambios_del_suceso` y sale en " +
+            "su expediente (contrato 7.6.4.2). Publica `sucesos.suceso-actualizado`. " +
             `${PERSONAS_VACIAS} ${DATOS_DE_LA_PERSONA_EN_LA_EDICION}`,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,

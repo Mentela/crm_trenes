@@ -1,14 +1,14 @@
-// La migración 0039 (T1-496; REQ-SUC-016 y REQ-SUC-017; contrato 24.3.3): qué cambió de un suceso desde que se informó, en
-// una tabla a la que solo se agrega y que no admite el valor de un texto reservado. Contra PostgreSQL real (ADR 0006).
+// La migración 0039 (T1-496; REQ-SUC-016 y REQ-SUC-017; contrato 24.3.3): qué cambió de un suceso desde el alta, en una
+// tabla a la que solo se agrega y que admite valores solo de dos listas cerradas, la pública y la reservada. Contra PostgreSQL real (ADR 0006).
 import path from "node:path";
 import { descubrirFuentes, type Insertable, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { nuevoId } from "@crm/nucleo";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { CON_VALORES, NO_SE_LISTAN, SIN_VALORES } from "../dominio/cambiosDelInformado.ts";
+import { CON_VALORES, CON_VALORES_RESERVADOS, NO_SE_LISTAN, SIN_VALORES } from "../dominio/cambiosDelSuceso.ts";
 import type { TablasDeSucesos } from "./esquema.ts";
 
-const TABLA = "sucesos.cambios_del_suceso_informado";
+const TABLA = "sucesos.cambios_del_suceso";
 const tabla = sql.table(TABLA);
 const SUCESO = `suc_${crypto.randomUUID()}`;
 let base: BaseDePrueba<TablasDeSucesos>;
@@ -29,7 +29,7 @@ const agregar = (cambios: Partial<Insertable<TablasDeSucesos[typeof TABLA]>> = {
   base.dbApp
     .insertInto(TABLA)
     .values({
-      id: nuevoId("csi"),
+      id: nuevoId("cds"),
       suceso_id: SUCESO,
       version: 3,
       campo: "km",
@@ -60,14 +60,30 @@ it("REQ-SUC-016: crm_app la lee y le agrega, nada más; ni la dueña cambia, bor
   }
 });
 
-it("REQ-SUC-017: la base rechaza el valor de un campo sin valores, el de uno que no conoce y un cambio que no cambia nada", async () => {
+it("REQ-SUC-017: la base rechaza un valor fuera de las dos listas o en la columna de la otra, el de un campo que no conoce y un cambio que no cambia nada", async () => {
   const conValor = { valor_anterior: null, valor_nuevo: "Ramón Ortiz" };
-  for (const campo of [...SIN_VALORES, "otro_campo"]) {
-    await expect(agregar({ campo, ...conValor }), campo).rejects.toMatchObject({ code: "23514" });
-    await expect(agregar({ campo, con_valores: false, ...conValor }), campo).rejects.toMatchObject({ code: "23514" });
-    await agregar({ campo, con_valores: false, valor_anterior: null, valor_nuevo: null });
+  const sinValor = { con_valores: false, valor_anterior: null, valor_nuevo: null };
+  const conReservado = { ...sinValor, valor_anterior_reservado: "Ramón Ortiz", valor_nuevo_reservado: null };
+  const rechazado = { code: "23514" };
+  for (const campo of [...SIN_VALORES, ...CON_VALORES_RESERVADOS, "otro_campo"]) {
+    await expect(agregar({ campo, ...conValor }), campo).rejects.toMatchObject(rechazado);
+    await expect(agregar({ campo, con_valores: false, ...conValor }), campo).rejects.toMatchObject(rechazado);
   }
-  for (const campo of CON_VALORES) await agregar({ campo, version: 4 });
+  for (const campo of [...SIN_VALORES, "otro_campo"]) {
+    await expect(agregar({ campo, ...conReservado }), campo).rejects.toMatchObject(rechazado);
+    await agregar({ campo, ...sinValor });
+  }
+  for (const campo of CON_VALORES_RESERVADOS) {
+    await agregar({ campo, version: 4, ...conReservado });
+    // Sin ninguno de los dos valores no dice qué cambió.
+    await expect(agregar({ campo, version: 5, ...sinValor }), campo).rejects.toMatchObject(rechazado);
+  }
+  for (const campo of CON_VALORES) {
+    await agregar({ campo, version: 4 });
+    // Un valor público no se guarda también, ni en su lugar, como reservado.
+    await expect(agregar({ campo, version: 5, ...conReservado }), campo).rejects.toMatchObject(rechazado);
+    await expect(agregar({ campo, version: 5, valor_nuevo_reservado: "3" }), campo).rejects.toMatchObject(rechazado);
+  }
   await expect(agregar({ version: 5, valor_nuevo: "1" })).rejects.toMatchObject({ code: "23514" });
   // Un mismo dato, una vez por versión; y la 1 es la del alta.
   await expect(agregar({ version: 4 })).rejects.toMatchObject({ code: "23505" });
@@ -80,16 +96,16 @@ it("REQ-SUC-017: toda columna del suceso está clasificada: una nueva sin clasif
     select attname as columna from pg_attribute
     where attrelid = 'sucesos.sucesos'::regclass and attnum > 0 and not attisdropped`.execute(base.db);
   const columnas = rows.map((r) => r.columna).sort();
-  const clasificadas = [...CON_VALORES, ...SIN_VALORES, ...NO_SE_LISTAN].map((c) => c.split("[")[0] as string);
+  const campos = [...CON_VALORES, ...CON_VALORES_RESERVADOS, ...SIN_VALORES, ...NO_SE_LISTAN];
+  const clasificadas = campos.map((c) => c.split(/[.[]/)[0] as string);
   // El conductor y el jefe de tren son datos del aviso y están en `personas_del_suceso`.
   const delSuceso = [...new Set(clasificadas)].filter((c) => c !== "conductor" && c !== "jefe_tren");
   expect(delSuceso.sort()).toEqual(columnas);
-  // Una sola clasificación por campo; `no_aplica` tiene dos, una por cada parte.
-  const campos = [...CON_VALORES, ...SIN_VALORES, ...NO_SE_LISTAN];
+  // Una sola clasificación por campo; `magnitud` y `no_aplica` tienen dos, una por cada parte.
   expect(new Set(campos).size).toBe(campos.length);
 });
 
-it("REQ-SUC-016: cada columna dice qué guarda, y ninguna es reservada ni dice quién cambió el dato ni por qué", async () => {
+it("REQ-SUC-016: cada columna dice qué guarda, las de los valores reservados están marcadas para la exportación, y ninguna dice quién cambió el dato ni por qué", async () => {
   const { rows } = await sql<{ columna: string; comentario: string | null }>`
     select attname as columna, col_description(attrelid, attnum) as comentario from pg_attribute
     where attrelid = ${TABLA}::regclass and attnum > 0 and not attisdropped order by attnum`.execute(base.db);
@@ -101,11 +117,14 @@ it("REQ-SUC-016: cada columna dice qué guarda, y ninguna es reservada ni dice q
     "con_valores",
     "valor_anterior",
     "valor_nuevo",
+    "valor_anterior_reservado",
+    "valor_nuevo_reservado",
     "cambiado_en",
     "conservar_hasta",
   ]);
   for (const { columna, comentario } of rows) {
     expect(comentario, columna).toMatch(/\S/);
-    expect(comentario, columna).not.toMatch(/^\s*reservado/i);
+    // El formato que lee la exportación de @crm/db.
+    expect(/^\s*reservado\b/i.test(comentario ?? ""), columna).toBe(columna.endsWith("_reservado"));
   }
 });
