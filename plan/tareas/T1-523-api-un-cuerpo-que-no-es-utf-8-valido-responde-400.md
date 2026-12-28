@@ -68,6 +68,7 @@ Se probó por la red, antes del cambio:
 - **Ahora** toda ruta que declara una consulta responde 400 `consulta-no-utf-8`. Alcanza también a un `%` suelto (`?empresa=100%`), que antes se tomaba como texto: en el camino ya era 400. Se comprueba en el mismo lugar que el 422 de la T1-520, justo antes. Ninguna ruta que escribe declara una consulta; un test lo exige.
 - **La dirección con `#`** (lo encontró la revisión de seguridad): el enrutador corta la consulta en el primer `?` o `#`, y el control buscaba solo `?`. Con `#texto=%F3`, un pedido armado a mano lo salteaba. Ahora la corta en el mismo lugar.
 - **Ya pasaba antes:** con `#`, la respuesta de error y el log de la API repetían la consulta entera, porque la cortaban solo en `?`. Ahora los cinco lugares de `apps/api` usan una sola función (`src/direccion.ts`), también el modo degradado, que para los demás pedidos hace lo mismo. **Queda uno fuera de este módulo:** `plataforma/identidad/src/plugin.ts` guarda en la auditoría la dirección de una ruta reservada con lo que siga al `#`. Hace falta un usuario con permiso que arme el pedido a mano. Se propone como otra tarea.
+- **El modo degradado con `#` quedó probado** (`apps/api/src/modoDegradado.test.ts`): por la red, una lectura y una escritura responden el mismo 503 y no repiten la consulta. El test falla si la respuesta de la lectura deja de usar la función de `src/direccion.ts`. En la lectura previa a una escritura ese cambio no se nota, porque `app.inject` descarta lo que sigue al `#`.
 
 ### Los controles de Fastify
 
