@@ -1,6 +1,6 @@
 // Las huellas que la auditoría no lleva en claro (T1-501; REQ-PLA-003; contrato 7.6.4.2; Ley 25.326, art. 4). Con la
-// de un archivo entregado con los datos reservados se puede probar un nombre. Van a
-// `sucesos.huellas_de_la_auditoria`, con una sal al azar por registro, y la auditoría lleva en `huellasGuardadas` el
+// de un archivo entregado con los datos reservados, o la del fundamento de un descarte (T1-532), se puede probar un
+// nombre. Van a `sucesos.huellas_de_la_auditoria`, con una sal al azar por registro, y la auditoría lleva en `huellasGuardadas` el
 // id de la fila y el compromiso (`compromisoDeHuellas`): sigue encadenado qué se entregó.
 //
 // La fila va en la transacción que audita, y antes que la auditoría, que toma la cabeza de la cadena y frena a las

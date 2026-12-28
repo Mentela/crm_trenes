@@ -797,7 +797,7 @@ export type TablasDeSucesos = {
    */
   "sucesos.textos_de_la_auditoria": Conservacion & {
     id: string;
-    tipo: "valor_anterior" | "acceso" | "motivo_de_correccion";
+    tipo: "valor_anterior" | "acceso" | "motivo_de_correccion" | "fundamento_de_descarte";
     /** El recurso del registro de auditoría que nombra la fila. */
     recurso: string;
     /** Dónde estaba el texto en ese registro: su ruta en `antes`, o el campo del pedido. */
