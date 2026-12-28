@@ -3,8 +3,9 @@
 // evidencias que concilian las tareas (`@crm/archivos`, T1-207). Son las mismas variables que lee la API
 // (`apps/api/src/configuracionDeLosModulos.ts`), y las ARCHIVOS_* tienen que valer lo mismo en las dos: con otro bucket o
 // con más ARCHIVOS_RETENCION_DIAS que la API, la conciliación daría por fallida una foto que sí se subió, y con menos
-// ARCHIVOS_TAMANO_MAXIMO_MB marcaría como manipulado un PDF del acta que la API aceptó (T1-409). Va aparte de
-// configuracion.ts porque es de los módulos, no del proceso; principal.ts nombra juntos los problemas de las dos.
+// ARCHIVOS_TAMANO_MAXIMO_MB no bajaría un archivo más grande que ese tope y que el PDF del acta registrado, y la auditoría
+// quedaría sin la huella de lo que se encontró (T1-409). Va aparte de configuracion.ts porque es de los módulos, no del
+// proceso; principal.ts nombra juntos los problemas de las dos.
 import { type ConfiguracionArchivos, configuracionDesdeEntorno } from "@crm/archivos";
 import { ConfiguracionInvalida, crearTareasDeTrafico } from "@crm/trafico/worker";
 import { fechaCivilDeLaTomaDePosesion } from "./composicion.ts";
