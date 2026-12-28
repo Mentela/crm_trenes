@@ -1,4 +1,4 @@
-// Tablas del esquema `red` (db/migraciones/0001 y 0002) para Kysely. Se escriben con las funciones de escritura.ts,
+// Tablas del esquema `red` (db/migraciones/0001, 0002 y 0006) para Kysely. Se escriben con las funciones de escritura.ts,
 // dentro de la transacción del caso de uso de `modulos/red-ferroviaria`, que audita y publica; acá están los tipos
 // para leerlas y para los tests. Las fechas (`date`) se leen como texto con `::text` para no pasar por la zona horaria.
 import type { ColumnType, GeneratedAlways } from "kysely";
@@ -36,7 +36,13 @@ export type TablasDeRed = {
   /** Posición (0 a 1) de cada punto fijo sobre cada versión del eje con la que comparte vigencia; la mantiene la base. */
   "red.calibracion": { eje: string; punto_fijo: string; fraccion: number };
   /** Identidad de cada estación, a la que referencian los atributos de `modulos/red-ferroviaria`. */
-  "red.estaciones": { id: GeneratedAlways<string>; ramal: string; nombre: string };
+  "red.estaciones": {
+    id: GeneratedAlways<string>;
+    ramal: string;
+    nombre: string;
+    /** Se cargó mal y su nombre lo puede usar otra (T1-528): ya no cuenta. Lo marca `liberarNombreDeEstacion`. */
+    nombre_liberado: ColumnType<boolean, never, true>;
+  };
   /** Versiones del km de cada estación. */
   "red.km_de_estaciones": { id: GeneratedAlways<string>; estacion: string; ramal: string; km: Km } & Vigencia;
 };

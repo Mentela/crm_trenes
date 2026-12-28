@@ -1,8 +1,8 @@
-// Permisos de crm_app sobre el esquema red (ADR 0011; ADR 0009 §1; T1-230, T1-378 y T1-401), con la base migrada como
+// Permisos de crm_app sobre el esquema red (ADR 0011; ADR 0009 §1; T1-230, T1-378, T1-401 y T1-528), con la base migrada como
 // crm_migrador (`base.migrar()`), la red sembrada con la credencial dueña (`base.db`) y leída y escrita como crm_app
 // (`base.dbApp`). La API atiende como crm_app: lee la red igual que la dueña y la escribe solo con lo que usan las
 // funciones de escritura.ts que montan las rutas de red-ferroviaria (T1-379 y T1-382): agregar filas, poner la baja a
-// una versión y corregir el nombre de una línea, un ramal o una estación. No agrega una versión ya cerrada, no pisa otra
+// una versión, corregir el nombre de una línea, un ramal o una estación y liberar el de una estación. No agrega una versión ya cerrada, no pisa otra
 // cosa, no borra, no vacía, no toca la calibración (la ponen los triggers, con los derechos de su dueño) y no tiene en
 // el esquema nada más que USAGE.
 import { enTransaccion, type Kysely, sql } from "@crm/db";
@@ -45,7 +45,7 @@ const COLUMNA: Record<(typeof TABLAS)[number], string> = {
   km_de_estaciones: "km",
 };
 
-/** Las tablas donde crm_app agrega filas con cualquier columna; lo único que cambia en ellas es el nombre. */
+/** Las tablas donde crm_app agrega filas con cualquier columna; lo único que cambia en ellas es el nombre y si se liberó. */
 const DE_ALTA_ENTERA = ["lineas", "ramales", "estaciones"] as const;
 
 /** Las tablas por versiones: crm_app agrega versiones abiertas y lo único que cambia en ellas es la baja. */
@@ -249,17 +249,18 @@ describe("crm_app no pisa ni borra la red", () => {
   });
 
   it.each([
-    ["lineas", ["codigo"]],
-    ["ramales", ["id", "linea"]],
-    ["estaciones", ["id", "ramal"]],
+    ["lineas", ["codigo"], ["nombre"]],
+    ["ramales", ["id", "linea"], ["nombre"]],
+    // Además del nombre, si se liberó para que lo use otra estación (T1-528).
+    ["estaciones", ["id", "ramal"], ["nombre", "nombre_liberado"]],
   ] as const)(
-    "REQ-PLA-007: como crm_app, en red.%s se cambia el nombre y ninguna otra columna, el código incluido, ni junto con el nombre",
-    async (tabla, otras) => {
+    "REQ-PLA-007: como crm_app, en red.%s se cambia lo del nombre y ninguna otra columna, el código incluido, ni junto con el nombre",
+    async (tabla, otras, delNombre) => {
       const { rows } = await sql<{ columna: string }>`
         select attname as columna from pg_attribute
          where attrelid = ${`red.${tabla}`}::regclass and attnum > 0 and not attisdropped
          order by attnum`.execute(duena);
-      expect(rows.map((f) => f.columna)).toEqual([...otras, "nombre"]);
+      expect(rows.map((f) => f.columna)).toEqual([...otras, ...delNombre]);
       expect(await codigoDe(base.poolApp.query(`update red.${tabla} set nombre = nombre`))).toBeUndefined();
       for (const columna of otras) {
         // `default` es lo único que PostgreSQL deja asignar a una identity: así el rechazo es por permiso.
@@ -384,7 +385,7 @@ describe("el catálogo no le da a crm_app más que leer, agregar, poner la baja 
     ]);
   });
 
-  it("REQ-PLA-007: las únicas columnas de red que crm_app puede cambiar son las tres vigente_hasta y los tres nombres", async () => {
+  it("REQ-PLA-007: las únicas columnas de red que crm_app puede cambiar son las tres vigente_hasta, los tres nombres y si se liberó el de una estación", async () => {
     const { rows } = await sql<{ columna: string }>`
       select c.relname || '.' || a.attname as columna
         from pg_class c join pg_attribute a on a.attrelid = c.oid
@@ -395,6 +396,7 @@ describe("el catálogo no le da a crm_app más que leer, agregar, poner la baja 
     expect(rows.map((f) => f.columna)).toEqual([
       "ejes.vigente_hasta",
       "estaciones.nombre",
+      "estaciones.nombre_liberado",
       "km_de_estaciones.vigente_hasta",
       "lineas.nombre",
       "puntos_fijos.vigente_hasta",

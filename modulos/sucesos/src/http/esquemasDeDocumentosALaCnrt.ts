@@ -40,7 +40,9 @@ export const erroresDeEnvio = {
 } as const;
 export const erroresDeValidacion = {
   ...comunes,
-  403: problema("Sin el cargo de Jefe de UP de la línea, o es quien registró el envío"),
+  403: problema(
+    "Sin el cargo de Jefe de UP de la línea, o es quien registró el envío o, tras un rechazo, quien registró el rechazado",
+  ),
   409: problema(
     "El envío ya se validó, está anulado o no está a validar, o el rechazo anterior no es el de `rechazoAnteriorId`",
   ),
@@ -195,6 +197,13 @@ const propiedadesDelEnvio = {
   registradoPor: soloDelConcesionario,
   archivo: { type: ["object", "null"], properties: { huella: texto, tipo: texto } },
   aValidar: { type: "boolean", description: "La hora declarada en plazo la tiene que decidir otra persona" },
+  puedeValidar: {
+    type: "boolean",
+    description:
+      "Está a validar y quien pregunta lo puede decidir, con la misma regla que la validación: Jefe de UP de la línea en " +
+      "la empresa del documento, que no registró este envío ni, tras un rechazo, el rechazado. Con `false`, validarlo " +
+      "responde 403, o 409 si no está a validar",
+  },
   validacion: {
     type: ["object", "null"],
     properties: {
@@ -276,6 +285,12 @@ export const documentoEmitido = {
 export const paginaDeDocumentos = {
   type: "object",
   properties: {
+    veTodasLasEmpresas: {
+      type: "boolean",
+      description:
+        "Si el alcance del usuario tiene todas las empresas y todos los ramales, que es lo que lleva cada documento. Con " +
+        "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión",
+    },
     documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
     siguiente: { type: ["string", "null"] },
   },

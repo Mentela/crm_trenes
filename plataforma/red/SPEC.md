@@ -29,13 +29,32 @@ await enTransaccion(db, (trx) =>
 );
 ```
 
+### Liberar el nombre de una estación mal cargada
+
+`liberarNombreDeEstacion(trx, { estacion, motivo, actor }, auditar)` deja que otra estación del ramal use el nombre de una que se cargó mal (T1-528, REQ-RED-012) y devuelve `{ ramal, nombre }`.
+
+- Es un acto explícito de quien llama: ni la baja ni el alta liberan nada. `registrarEstacion` con el nombre de una estación que no se liberó sigue dando 409.
+- La estación queda guardada con su nombre y su km, marcada con `nombre_liberado`. Desde ahí ya no cuenta para este paquete: no sale en `tramoEntre`, y corregirle el nombre, cambiarle el km o darla de baja responde 404. No tiene vuelta atrás.
+- **Quien llama comprueba antes, en la misma transacción, que la estación está dada de baja por mal cargada.** Este paquete no puede: esa baja la guarda `modulos/red-ferroviaria`.
+- Audita como `corregirNombre`: acción `liberar-nombre`, recurso `red.estacion/<id>`, el motivo en `despues`. No publica ningún evento.
+- La base impide que dos que valen se llamen igual en un ramal (índice único parcial `estaciones_nombre_que_vale`, `0006`), que un nombre liberado se vuelva a ocupar o se cambie, y que una estación nazca liberada.
+
+| Rechazo | Código | Estado |
+| --- | --- | --- |
+| Sin motivo, o en blanco | `motivo-obligatorio` | 422 |
+| No está en la red | `no-encontrado` | 404 |
+| Ya se liberó, o la estación existió y se cerró con fecha (sigue contando para los días de antes) | `conflicto` | 409 |
+
+Quien lea `red.estaciones` por nombre puede encontrar, además de la que vale, las liberadas: si espera una sola, agrega `and not nombre_liberado`.
+
 ## Permisos de `crm_app`
 
-Los fijan las migraciones `0003` a `0005` y los comprueba [src/permisos.test.ts](src/permisos.test.ts) ([ADR 0011](../../docs/adr/0011-roles-de-base-separados.md)). `crm_worker` los hereda (ADR 0018).
+Los fijan las migraciones `0003` a `0006` y los comprueba [src/permisos.test.ts](src/permisos.test.ts) ([ADR 0011](../../docs/adr/0011-roles-de-base-separados.md)). `crm_worker` los hereda (ADR 0018).
 
 | Tablas | Leer | Agregar | Cambiar |
 | --- | --- | --- | --- |
-| `lineas`, `ramales`, `estaciones` | Sí | Sí | Solo `nombre` |
+| `lineas`, `ramales` | Sí | Sí | Solo `nombre` |
+| `estaciones` | Sí | Sí, sin el nombre liberado | Solo `nombre` y `nombre_liberado` |
 | `ejes`, `puntos_fijos`, `km_de_estaciones` | Sí | Sí, sin `vigente_hasta` | Solo `vigente_hasta` |
 | `calibracion` | Sí | No: la escriben los triggers | No |
 

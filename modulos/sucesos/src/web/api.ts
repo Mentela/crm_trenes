@@ -12,7 +12,7 @@ export function mensajeDeError(estado: number, detalle?: string): string {
   return detalle ?? `La API respondió ${estado}.`;
 }
 
-async function problemaDe(respuesta: Response): Promise<Problema> {
+export async function problemaDe(respuesta: Response): Promise<Problema> {
   try {
     return (await respuesta.json()) as Problema;
   } catch {
@@ -67,6 +67,20 @@ export const leer = async <T>(ruta: string, opciones: OpcionesDeLectura = {}) =>
 /** Como `leer`, pero un 404 es «todavía no existe» (la normalización, el convenio) y devuelve `null`. */
 export const leerSiExiste = async <T>(ruta: string, opciones: OpcionesDeLectura = {}) =>
   (await pedirLectura(ruta, opciones, true)) as T | null;
+
+/**
+ * Un cliente que anota la diferencia entre la cabecera `Date` de la respuesta (la hora del servidor, al segundo) y el
+ * reloj del navegador al recibirla. La cabecera trunca al segundo y llega después de emitida, así que la diferencia
+ * nunca adelanta al servidor: un corte calculado con ella no es futuro para la API. Sin cabecera, 0 (el navegador).
+ */
+export function conRelojDelServidor(cliente: Pedir, anotar: (desfase: number) => void): Pedir {
+  return async (ruta, init) => {
+    const respuesta = await cliente(ruta, init);
+    const fecha = Date.parse(respuesta.headers.get("date") ?? "");
+    anotar(Number.isNaN(fecha) ? 0 : fecha - Date.now());
+    return respuesta;
+  };
+}
 
 /** Los ramales por línea que el usuario puede ver (los filtra la API de la red por su alcance). */
 export const obtenerRamales = (senal?: AbortSignal, cliente: Pedir = pedir) =>
