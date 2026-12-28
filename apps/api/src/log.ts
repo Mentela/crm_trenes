@@ -1,12 +1,11 @@
 // Logs estructurados en JSON con pino (docs/arquitectura.md#observabilidad). Fastify agrega a cada línea de un
 // request su `traceId` (el mismo que va en los problem+json y en el encabezado x-trace-id).
 import pino, { type DestinationStream, type Logger } from "pino";
-
-const sinQuery = (url: string) => url.split("?")[0] ?? url;
+import { sinConsulta } from "./direccion.ts";
 
 /** La dirección sin la consulta. Con un carácter nulo se rechaza con 422 (T1-520): queda la ruta, no lo recibido. */
 const urlParaElLog = (url: string, ruta: string | undefined) =>
-  ruta !== undefined && sinQuery(url).includes("%00") ? ruta : sinQuery(url);
+  ruta !== undefined && sinConsulta(url).includes("%00") ? ruta : sinConsulta(url);
 
 /**
  * `destino` es para los tests (por defecto, stdout). La URL se registra sin query string, que puede traer tokens o
