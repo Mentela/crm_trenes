@@ -1,8 +1,8 @@
 // Seguir a cada extremo de un segmento entre dos numeraciones (T1-517; técnico 24.1.3). Por la ruta:
 // `src/http/extremosDespuesDeCorrer.test.ts`.
 import { describe, expect, it } from "vitest";
-import { moverComo, puntasDe } from "./extremosDeSegmentos.ts";
-import { numeracionesDe } from "./numeraciones.ts";
+import { type Correccion, moverComoLaDeAlLado, puntasDe } from "./extremosDeSegmentos.ts";
+import { type Numeraciones, numeracionesDe } from "./numeraciones.ts";
 
 const [ENERO, MARZO, MAYO] = ["2026-01-01", "2026-03-01", "2026-05-01"] as const;
 const tramo = (tramoId: string, kmDesde: number, kmHasta: number, desde: string, hasta: string | null = null) => ({
@@ -40,6 +40,14 @@ describe("seguir a un extremo", () => {
     expect(new Set(ids).size).toBe(4);
   });
 });
+
+/** Sin mirar en qué campo está cada extremo: acá las versiones se comparan con una leída en otra numeración. */
+function moverComo(n: Numeraciones, v: ReturnType<typeof version>, correccion: Correccion) {
+  const derecho = moverComoLaDeAlLado(n, v, correccion);
+  if (derecho !== undefined) return derecho;
+  const alReves = moverComoLaDeAlLado(n, { ...v, kmDesde: v.kmHasta, kmHasta: v.kmDesde }, correccion);
+  return alReves ? km(alReves.kmHasta, alReves.kmDesde) : null;
+}
 
 describe("mover una versión como la que se leyó", () => {
   it("REQ-RED-010: le saca la misma vía, y el hueco entre los tramos no queda suelto", () => {

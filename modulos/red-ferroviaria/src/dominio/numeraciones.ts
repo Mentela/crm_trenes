@@ -31,6 +31,10 @@ export function numeracionesDe(versiones: readonly VersionDeProgresivas[]): Nume
 }
 
 type Tramo = Numeraciones[number];
+
+/** Si algún tramo tuvo otras progresivas: si no, el mismo número es la misma vía todos los días. */
+export const seCorrio = (n: Numeraciones): boolean =>
+  n.some((tramo) => tramo.some((v) => v.kmDesde !== tramo[0]?.kmDesde || v.kmHasta !== tramo[0]?.kmHasta));
 export type Metros = readonly [desde: number, hasta: number];
 /** Una parte de unos km que es toda de un tramo, o de ninguno. En metros y de menor a mayor. */
 type Pedazo = { tramo: Tramo | null; metros: Metros };

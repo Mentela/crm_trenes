@@ -338,6 +338,64 @@ const EXTREMO_QUE_CRUZABA: Operacion = {
   },
 };
 
+/** Desde marzo tiene otros km, u otra velocidad; hoy se corrigen los dos extremos a la vez, en su tramo o en el otro. */
+const LOS_DOS_EXTREMOS: Operacion = {
+  nombre: "corregir los dos extremos a la vez, con una versión de antes que comparte uno, los dos o ninguno",
+  sinPrevio: true,
+  elegir: (azar, caso) => {
+    const { tramo } = previoDe(caso).de;
+    const en = (m: number, t = tramo): Punto => ({ tramo: t, m });
+    type Puntas = { de: Punto; a: Punto };
+    const comparte = azar.uno(["de", "a", "los dos", "ninguno"] as const);
+    // El extremo que no se comparte queda siempre más allá de los km corregidos: si no, a la de antes no le queda vía.
+    const enero: Puntas = {
+      de: en(comparte === "de" || comparte === "los dos" ? azar.uno([0, 3000]) : azar.entre(0, 1000)),
+      a: en(comparte === "a" || comparte === "los dos" ? azar.uno([7000, LARGO]) : azar.entre(9000, LARGO)),
+    };
+    const marzo: Puntas = {
+      de: comparte === "de" || comparte === "los dos" ? enero.de : en(azar.entre(1500, 3500)),
+      a: comparte === "a" || comparte === "los dos" ? enero.a : en(azar.entre(6500, 8500)),
+    };
+    // A veces los pedidos no tocan a los leídos: es donde se confundía qué se saca y qué se suma.
+    const alOtro = (comparte === "los dos" || comparte === "ninguno") && azar.si();
+    const lejos = alOtro ? 1 - tramo : tramo;
+    const pedido: Puntas =
+      comparte === "de"
+        ? { de: en(azar.si() ? azar.entre(3600, 8600) : 8600), a: en(azar.entre(8700, 8900)) }
+        : comparte === "a"
+          ? { de: en(azar.entre(1100, 1300)), a: en(azar.si() ? azar.entre(1400, 6400) : 1400) }
+          : {
+              de: en(azar.uno([0, azar.entre(100, 4000)]), lejos),
+              a: en(azar.uno([LARGO, azar.entre(5000, 9900)]), lejos),
+            };
+    const mover = async (r: Ramal, dia: string, era: Puntas, va: Puntas, mas: object) => {
+      const s = await r.en("velocidad", en((era.de.m + era.a.m) / 2), dia);
+      const derecho = s.kmDesde === r.km(era.de, dia);
+      expect([s.kmDesde, s.kmHasta].sort(), r.id).toEqual([r.km(era.de, dia), r.km(era.a, dia)].sort());
+      const [kmDesde, kmHasta] = (derecho ? [va.de, va.a] : [va.a, va.de]).map((p) => r.km(p, dia));
+      await e.escribir(CORRIGE, { versionId: s.versionId, kmDesde, kmHasta, motivo, ...ACTO, ...mas });
+    };
+    const { alReves } = previoDe(caso);
+    const preparar = async (r: Ramal) => {
+      await e.escribir(SEGMENTOS, e.alta(r.id, "velocidad", r.extremos({ ...enero, alReves }, DESDE)));
+      const vigenteDesde = "2026-03-01";
+      await mover(r, vigenteDesde, enero, marzo, { caso: "cambio", vigenteDesde, valor: { kmPorHora: 25 } });
+    };
+    /** Cómo tiene que quedar la de antes: solo se le mueve lo que comparte. */
+    const queda: Puntas = {
+      de: comparte === "de" || comparte === "los dos" ? pedido.de : enero.de,
+      a: comparte === "a" || comparte === "los dos" ? pedido.a : enero.a,
+    };
+    const hacer = async (r: Ramal) => {
+      await mover(r, HOY, marzo, pedido, mal);
+      // Los dos órdenes podrían equivocarse igual.
+      const [[desde, hasta] = []] = await e.dice(r.id, "velocidad", DESDE);
+      expect([desde, hasta], `${r.id}: comparte ${comparte}`).toEqual(r.extremos({ ...queda, alReves: false }, DESDE));
+    };
+    return Object.assign(hacer, { preparar });
+  },
+};
+
 /** El borde donde se juntan los dos tramos del listado, visto desde uno de los dos. */
 const bordeDe = (caso: Caso, tramo: number): Punto => {
   const [desde, hasta] = caso.tramos[tramo] as Extremos;
@@ -382,6 +440,7 @@ function armarElQueCruzaba() {
     if (previoDe(caso).de.tramo !== previoDe(caso).a.tramo) return caso;
   }
 }
+const azarDeLosDos = crearAzar(SEMILLA + 2);
 const casos = [
   ...OPERACIONES.flatMap((operacion) =>
     Array.from({ length: CASOS_POR_OPERACION }, () => {
@@ -393,6 +452,10 @@ const casos = [
     const caso = armarElQueCruzaba();
     const operacion = EXTREMO_QUE_CRUZABA;
     return { operacion, caso, hacer: operacion.elegir(azarDelQueCruzaba, caso) };
+  }),
+  ...Array.from({ length: 2 * CASOS_POR_OPERACION }, () => {
+    const caso = armarCaso(azarDeLosDos, LOS_DOS_EXTREMOS);
+    return { operacion: LOS_DOS_EXTREMOS, caso, hacer: LOS_DOS_EXTREMOS.elegir(azarDeLosDos, caso) };
   }),
 ].map((c, i) => ({ ...c, i: i + 1 }));
 
@@ -408,33 +471,36 @@ beforeAll(async () => {
 });
 afterAll(() => e?.cerrar());
 
-describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA].map((o) => [o.nombre, o] as const))("%s", (_nombre, operacion) => {
-  it.each(casos.filter((c) => c.operacion === operacion).map((c) => [c.i, c] as const))(
-    "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: caso %i, correr y después hacerlo da lo mismo que al revés",
-    async (i, { caso, hacer }) => {
-      const contexto = JSON.stringify(caso);
-      const [antes, despues] = [new Ramal(`correr-antes-${i}`, caso), new Ramal(`correr-al-final-${i}`, caso)];
-      for (const r of [antes, despues]) {
-        await hacer.preparar?.(r, i);
-        if (operacion.sinPrevio) continue;
-        const { vigenteDesde, ...que } = previoDe(caso);
-        for (const capa of CAPAS) {
-          await e.escribir(SEGMENTOS, e.alta(r.id, capa, r.extremos(que, DESDE), { vigenteDesde }));
+describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA, LOS_DOS_EXTREMOS].map((o) => [o.nombre, o] as const))(
+  "%s",
+  (_nombre, operacion) => {
+    it.each(casos.filter((c) => c.operacion === operacion).map((c) => [c.i, c] as const))(
+      "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: caso %i, correr y después hacerlo da lo mismo que al revés",
+      async (i, { caso, hacer }) => {
+        const contexto = JSON.stringify(caso);
+        const [antes, despues] = [new Ramal(`correr-antes-${i}`, caso), new Ramal(`correr-al-final-${i}`, caso)];
+        for (const r of [antes, despues]) {
+          await hacer.preparar?.(r, i);
+          if (operacion.sinPrevio) continue;
+          const { vigenteDesde, ...que } = previoDe(caso);
+          for (const capa of CAPAS) {
+            await e.escribir(SEGMENTOS, e.alta(r.id, capa, r.extremos(que, DESDE), { vigenteDesde }));
+          }
         }
-      }
-      await antes.correr();
-      await hacer(antes, 2 * i);
-      await hacer(despues, 2 * i + 1);
-      await despues.correr();
-      const leer = (r: Ramal) => Promise.all(DIAS.map((dia) => loQueSeLee(r.id, dia)));
-      const [leido, esperado] = [await leer(antes), await leer(despues)];
-      let leidos = 0;
-      for (const [d, dia] of DIAS.entries()) {
-        leidos += esperado[d]?.length ?? 0;
-        expect(leido[d], `${dia} ${contexto}`).toEqual(esperado[d]);
-      }
-      expect(leidos, contexto).toBeGreaterThan(0);
-      await Promise.all([antes, despues].map((r) => e.sinNadaSuelto(r.id)));
-    },
-  );
-});
+        await antes.correr();
+        await hacer(antes, 2 * i);
+        await hacer(despues, 2 * i + 1);
+        await despues.correr();
+        const leer = (r: Ramal) => Promise.all(DIAS.map((dia) => loQueSeLee(r.id, dia)));
+        const [leido, esperado] = [await leer(antes), await leer(despues)];
+        let leidos = 0;
+        for (const [d, dia] of DIAS.entries()) {
+          leidos += esperado[d]?.length ?? 0;
+          expect(leido[d], `${dia} ${contexto}`).toEqual(esperado[d]);
+        }
+        expect(leidos, contexto).toBeGreaterThan(0);
+        await Promise.all([antes, despues].map((r) => e.sinNadaSuelto(r.id)));
+      },
+    );
+  },
+);
