@@ -36,7 +36,7 @@ El fundamento con que se descarta un hecho relevante queda escrito en claro en l
 
 ### Por qué la integra una persona
 
-- **La PR sale de su módulo por dos archivos de tests de `apps/worker/src/exportacion`.** Sin ellos CI no queda en verde: `textosDeSucesos.test.ts` exigía que el fundamento estuviera en la auditoría exportada sin los reservados, que es lo que esta tarea quita. `sucesosPorLaApi.test-utils.ts` cambia solo un comentario. Ningún otro archivo de `apps/` cambió.
+- **La PR sale de su módulo por tres archivos de `apps/worker/src/exportacion`:** dos de tests y `exportacionCompleta.ts`, donde cambia solo un comentario. Sin los de tests CI no queda en verde: `textosDeSucesos.test.ts` exigía que el fundamento estuviera en la auditoría exportada sin los reservados, que es lo que esta tarea quita. `sucesosPorLaApi.test-utils.ts` cambia solo un comentario. El encabezado de `exportacionCompleta.ts` decía que la auditoría lleva este fundamento en claro; ahora dice que eso vale solo para los descartes anteriores. Ningún otro archivo de `apps/` cambió.
 - Cambia el texto de REQ-SUC-006 en `plan/requisitos/SUC.md`, como lo aprobó Lorenzo el 2026-12-28, y nada más del requisito.
 
 ### Qué se hizo
@@ -60,7 +60,7 @@ El fundamento con que se descarta un hecho relevante queda escrito en claro en l
 | Exportación final sin los reservados | En la auditoría | En ningún archivo |
 | Exportación final con los reservados | Completo | Completo |
 
-- Que deje de salir en la exportación general con el rol es consecuencia de marcar la columna de origen, como pide el criterio: esa exportación nunca lleva lo que marca una migración. Quien tiene el rol lo lee en el expediente.
+- Que deje de salir en la exportación general con el rol es consecuencia de marcar la columna de origen, como pide el criterio: esa exportación nunca lleva lo que marca una migración. Quien tiene el rol lo lee en el expediente. **Lo aceptó la sesión de revisión, por delegación, el 2026-12-28 («Interpretación: validar con el asesor»):** lo que se entrega a la autoridad sin omisiones es el expediente del suceso (contrato 7.6.4.2; técnico 8.4.2), donde sale completo y quedan guardados la autoridad y el motivo; la exportación final con los reservados también lo lleva (técnico 9.2.6), así que no se pierde (contrato 24.3.3); y la general lo dice en `excluidos`. Es el criterio que ya rige para `textos_de_la_auditoria.texto`.
 - Ningún otro módulo consume `sucesos.hecho-relevante-descartado` ni lee el fundamento: se buscó en `modulos/`, `apps/` y `plataforma/`. Por eso no cambia la versión del evento.
 
 ### Asserts existentes que cambiaron
@@ -78,7 +78,6 @@ El fundamento con que se descarta un hecho relevante queda escrito en claro en l
 ### Sin cubrir
 
 - Los descartes anteriores siguen con el fundamento en claro en la auditoría, que es inalterable, y no tienen fila en la tabla. Hoy son datos de prueba.
-- **Comentario viejo fuera del módulo:** el encabezado de `apps/worker/src/exportacion/exportacionCompleta.ts` todavía nombra el fundamento del descarte entre lo que la auditoría lleva en claro. No se tocó para no chocar con las PR #545 (T1-498) y #550 (T1-512), que cambian esas líneas. Hay que quitarlo cuando entren.
 
 ### Verificación
 
@@ -87,7 +86,7 @@ El fundamento con que se descarta un hecho relevante queda escrito en claro en l
 - `apps/datos-de-prueba`, que descarta hechos relevantes por la API: fallan 8 tests de `cargar.test.ts` («no escribe nada… ni el bucket»), con el almacén local compartido. Sobre `origin/desarrollo` sin este cambio, en la misma máquina, fallan los mismos 8; los demás pasan. Lo confirma CI.
 - La corrida completa de `pnpm verificar`, con cobertura, queda para CI. Sin pantallas tocadas, no se corrió Playwright.
 
-La revisión del diff la hizo el mismo agente que lo escribió: no es independiente.
+La revisaron dos revisores independientes sobre 335adeca, sin hallazgos críticos, altos ni medios. Lo que cambió después es el comentario de `exportacionCompleta.ts` y esta nota.
 
 ## Para la revisión final
 
