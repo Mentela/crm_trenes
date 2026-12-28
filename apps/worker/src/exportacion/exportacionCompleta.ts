@@ -385,6 +385,7 @@ export function crearTrabajoDeExportacionCompleta(
     }
 
     let carpeta: string | undefined;
+    let fallo = false;
     try {
       // El inicio, con si pide los reservados, auditado antes de abrir la foto: el archivo ya lo contiene.
       const pedido = await enTransaccion(db, async (trx) => {
@@ -432,6 +433,7 @@ export function crearTrabajoDeExportacionCompleta(
         "exportación completa lista",
       );
     } catch (error) {
+      fallo = true;
       // Su mensaje lo arma `verificarCadena` con textos fijos y números de registro: no cita lo auditado.
       if (error instanceof CadenaRota) return fallar(db, contexto, pedidoId, error.message);
       if (senal.aborted) {
@@ -448,7 +450,14 @@ export function crearTrabajoDeExportacionCompleta(
       if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, motivoDe(error));
       throw error;
     } finally {
-      if (carpeta) await rm(carpeta, { recursive: true, force: true });
+      if (carpeta) {
+        await rm(carpeta, { recursive: true, force: true }).catch((errorAlBorrar: unknown) => {
+          // Si la exportación ya había fallado, este error taparía al que la hizo fallar, y el motivo dice que ese quedó
+          // en el log. La carpeta la borra después la limpieza de restos (T1-411).
+          if (!fallo) throw errorAlBorrar;
+          log.error({ err: errorAlBorrar, pedidoId }, "no se pudo borrar la carpeta temporal");
+        });
+      }
     }
   }
 

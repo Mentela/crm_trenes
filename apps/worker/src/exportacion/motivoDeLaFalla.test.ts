@@ -1,6 +1,7 @@
 // Lo que queda guardado cuando una exportación agota los reintentos (T1-512; Ley 25.326, art. 4; contrato 24.3.3;
 // técnico 9.2.6). El mensaje de un error de la base puede citar un valor: solo va al log del worker. PostgreSQL y
 // pg-boss reales, con el worker como en producción: `crm_worker` atiende la cola y escribe por la capa de aplicación.
+import { rm } from "node:fs/promises";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { marcarBase } from "../pruebas.test-utils.ts";
@@ -14,6 +15,12 @@ import {
   logDePrueba,
   pedidoAprobado,
 } from "./pruebas.test-utils.ts";
+
+// El `rm` de siempre, salvo en el test que lo hace fallar.
+vi.mock("node:fs/promises", async (importar) => {
+  const real = await importar<typeof import("node:fs/promises")>();
+  return { ...real, rm: vi.fn(real.rm) };
+});
 
 const TRABAJO = "exportacion.completa";
 /** El valor de una fila que PostgreSQL cita en su mensaje; otro en cada test, porque lo auditado no se borra. */
@@ -156,6 +163,37 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
     expect(await tablasCon(valor)).toEqual([]);
     expect(erroresEn(lineas, "falló un intento del trabajo").map((l) => l.err.message)).toEqual([
       `invalid input syntax for type integer: "${valor}"`,
+    ]);
+  }, 60_000);
+
+  it("REQ-PLA-011: si además no se puede borrar la carpeta temporal, los dos errores quedan en el log", async () => {
+    const valor = valorDe("20777888");
+    let carpeta = "";
+    const lineas = await iniciar(
+      { reintentos: 0 },
+      {
+        async alCrearCarpeta(creada: string) {
+          carpeta = creada;
+          vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("EBUSY: ocupada"), { code: "EBUSY" }));
+        },
+        async alAbrirFoto() {
+          throw new RangeError(`causa con ${valor}`);
+        },
+      },
+    );
+    const pedidoId = await pedidoAprobado(base, { publicarEvento: true });
+
+    const salida = await trabajoFallido();
+    expect(vi.mocked(rm)).toHaveBeenCalledWith(carpeta, expect.anything());
+    await rm(carpeta, { recursive: true, force: true });
+
+    expect(salida?.message).toContain("falló exportacion.completa: RangeError.");
+    expect(await filaDelPedido(base, pedidoId)).toMatchObject({
+      motivo_de_falla: "reintentos agotados: RangeError. El mensaje del error quedó en el log del worker",
+    });
+    expect(erroresEn(lineas, "falló un intento del trabajo").map((l) => l.err.message)).toEqual([`causa con ${valor}`]);
+    expect(erroresEn(lineas, "no se pudo borrar la carpeta temporal").map((l) => l.err.message)).toEqual([
+      "EBUSY: ocupada",
     ]);
   }, 60_000);
 

@@ -36,6 +36,7 @@ Cuando una exportación agota los reintentos, `motivoDe` (`src/exportacion/expor
 - El código sale de `src/codigoDelError.ts`: la clase del error (de su prototipo) y un código solo si es de un vocabulario cerrado (SQLSTATE de un error de `pg`, código del sistema o `ERR_…` de Node, código de un `ErrorDeDominio`, estado HTTP del almacén). `message`, `detail` y `name` no se copian nunca.
 - **También la cola:** pg-boss guarda en `pgboss.job.output` el error que se le lanza, con todas sus propiedades. Ahora recibe un `TrabajoFallido` con el código, sin el error original. Vale para todo trabajo a demanda (`src/trabajos.ts`); hoy el único es `exportacion.completa`.
 - El error entero queda en el log en **cada** intento fallido («falló un intento del trabajo», con el id del trabajo), también cuando no se pudo cargar el pedido. Antes el log no lo tenía: llevaba el motivo, y solo en el último intento. Si el trabajo vence, el error que lo cortó queda en «la exportación completa venció».
+- Si además no se puede borrar la carpeta temporal, los dos errores quedan en el log; antes el del borrado tapaba la causa. La carpeta la borra después la limpieza de restos (T1-411).
 - No cambian los otros motivos, que ya eran textos fijos: vencimiento, apagado, carga fallida y cadena rota (este suma números de registro, que arma `verificarCadena`).
 
 ### A dónde va el log del worker
@@ -58,7 +59,9 @@ A la salida estándar del proceso, en JSON (`src/log.ts`: pino sin `transport`).
 
 Los tests nuevos y el assert cambiado se vieron fallar antes del código. `src/exportacion/motivoDeLaFalla.test.ts` corre el worker en modo producción como `crm_worker`: el evento encola la exportación, PostgreSQL falla citando «Juana Pérez, DNI …», y el test busca ese texto en todas las tablas de la base, incluidas las de pg-boss, y lo encuentra solo en el log.
 
-Con código de salida 0: `pnpm lint`, los tipos de `@crm/worker` y `@crm/api`, `pnpm limites`, `pnpm trazabilidad`, y Vitest sobre `apps/worker` (25 archivos, 337 tests) y `apps/api` (25, 304), con PostgreSQL y MinIO reales. `pnpm verificar` entero queda para el CI.
+La revisión independiente (dos revisores) encontró el caso de la carpeta temporal, corregido después con su test en rojo antes.
+
+Con código de salida 0, antes de esa corrección: `pnpm lint`, los tipos de `@crm/worker` y `@crm/api`, `pnpm limites`, `pnpm trazabilidad`, y Vitest sobre `apps/worker` (25 archivos, 337 tests) y `apps/api` (25, 304), con PostgreSQL y MinIO reales. `pnpm verificar` entero queda para el CI.
 
 ## Para la revisión final
 
