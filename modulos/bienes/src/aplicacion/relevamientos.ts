@@ -4,13 +4,11 @@
 //
 // Autorización por recurso (contrato 7.2.10.2): un relevamiento se autoriza a través de su bien (empresa, línea y ramal
 // actuales); el alta toma la empresa del usuario; el listado filtra el alcance en SQL.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosRelevamiento, EVENTOS_DE_BIENES } from "../contratos.ts";
-import type { TablasDeBienes } from "../db/esquema.ts";
 import { fechaArgentina } from "../dominio/bienes.ts";
 import {
   type ContratoOGravamen,
@@ -32,6 +30,7 @@ import {
   registroCambiado,
   type Trx,
 } from "./comun.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 
 /** El relevamiento de un bien transferido, tal como lo devuelven las rutas. */
 export type Relevamiento = DatosDeRelevamiento & {
@@ -122,10 +121,9 @@ const publicado = (r: Relevamiento): DatosRelevamiento => ({
   version: r.version,
   existencia: r.existencia,
   estadoFisico: r.estadoFisico,
-  estadoJuridico: r.estadoJuridico,
-  contratosYGravamenes: r.contratosYGravamenes,
+  // T1-499 (Ley 25.326): sin el responsable, el estado jurídico ni los textos de cada contrato o gravamen.
+  contratosYGravamenes: r.contratosYGravamenes.map(({ tipo }) => ({ tipo })),
   fecha: r.fecha,
-  responsable: r.responsable,
   autor: r.actualizadoPor,
 });
 
@@ -196,10 +194,12 @@ export async function registrarRelevamiento(
       .executeTakeFirst();
     if (!insertado) throw registroCambiado(`el relevamiento del bien ${bien.id}`);
     const relevamiento = (await leerPorId(trx, id)) as Relevamiento;
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "relevamiento",
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recurso(id),
+      empresaId: empresa,
       despues: relevamiento,
     });
     await publicar(trx, { ...EVENTOS_DE_BIENES.relevamientoRegistrado, datos: publicado(relevamiento) });
@@ -256,10 +256,12 @@ export async function editarRelevamiento(
       .where("id", "=", id)
       .execute();
     const relevamiento = (await leerPorId(trx, id)) as Relevamiento;
-    await auditar<TablasDeBienes>(trx, {
+    await auditarSinTextos(trx, {
+      de: "relevamiento",
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recurso(id),
+      empresaId: anterior.empresaId,
       antes: anterior,
       despues: relevamiento,
     });

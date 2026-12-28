@@ -86,7 +86,13 @@ const comoPdf = (texto: string) => ({
 });
 
 const CONSTANCIAS = [
-  { parte: "concesionario", representante: "Juan Gómez, DNI 20111222", cargo: "Apoderado", fecha: "2027-03-10" },
+  {
+    parte: "concesionario",
+    representante: "Juan Gómez",
+    documento: "DNI 20111222",
+    cargo: "Apoderado",
+    fecha: "2027-03-10",
+  },
   { parte: "concedente", representante: "Laura Díaz", cargo: "Ministerio de Transporte", fecha: "2027-03-11" },
   { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-11" },
 ];

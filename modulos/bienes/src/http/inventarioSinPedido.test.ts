@@ -16,7 +16,6 @@ import {
   contenidoDelInventario,
   pedirCongelamiento,
   registrarBien,
-  registrarRelevamiento,
 } from "../aplicacion/index.ts";
 import { leerActaDelInventarioInicial } from "../consultas.ts";
 import { type DatosPedidoDeCongelamiento, EVENTOS_DE_BIENES } from "../contratos.ts";
@@ -27,6 +26,7 @@ import {
   fuentesDelEntorno,
   levantarAlmacenDePrueba,
   prepararEntorno,
+  relevarComoAntes,
   USUARIOS,
 } from "../entorno.test-utils.ts";
 
@@ -70,12 +70,9 @@ async function prepararLinea(linea: Linea) {
     km: 20,
     estado: "bueno",
   });
-  await registrarRelevamiento(deps, USUARIOS.reservado, {
-    bienId: bien.id,
-    existencia: "verificada",
-    estadoFisico: "Bueno",
+  // Por la base: el caso de uso de hoy guarda los textos aparte, en una tabla que la 0019 todavía no tiene (T1-499).
+  await relevarComoAntes(entorno.db, USUARIOS.reservado, bien.id, {
     estadoJuridico: "Dominio del Estado nacional",
-    fecha: "2027-03-05",
     responsable: "Ana Pérez (CNRT)",
   });
   await cerrarInformeConjunto(deps, USUARIOS.reservado, { linea, motivo: "Cierre del informe (contrato 6.1)" });

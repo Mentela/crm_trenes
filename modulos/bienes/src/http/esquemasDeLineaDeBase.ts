@@ -7,6 +7,12 @@ import { ESTADOS_DE_BIEN } from "../dominio/bienes.ts";
 import { APOYOS_DE_LA_CONSTATACION } from "../dominio/constatacion.ts";
 import { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "../dominio/lineaDeBase.ts";
 import { EXISTENCIAS } from "../dominio/relevamiento.ts";
+import {
+  AYUDA_RESERVADO,
+  AYUDA_SIN_PERSONAS,
+  AYUDA_SOLO_EL_CARGO,
+  AYUDA_SOLO_EL_NOMBRE,
+} from "../dominio/textosEnLaAuditoria.ts";
 import { esquemaDeProblema } from "./esquemas.ts";
 import { informeConjunto } from "./esquemasDelInforme.ts";
 
@@ -28,7 +34,7 @@ export const pedidoDeCongelamiento = {
   properties: {
     linea: codigo,
     fechaDelActa: textoONulo(10, "AAAA-MM-DD del Acta de TdP: desde ahí corren los 2 años del contrato 9.6.7"),
-    referenciaDelActa: textoONulo(300, "Número o identificación del acta"),
+    referenciaDelActa: textoONulo(300, `Número o identificación del acta. ${AYUDA_SIN_PERSONAS}`),
   },
 } as const;
 
@@ -61,8 +67,13 @@ export const pedidoDeActa = {
         additionalProperties: false,
         properties: {
           parte: textoONulo(30, PARTES_DEL_ACTA.join(", ")),
-          representante: textoONulo(300, "Nombre y documento del representante que figura en el acta"),
-          cargo: textoONulo(300, "Cargo o poder que figura en el acta"),
+          representante: textoONulo(300, `Nombre del representante que figura en el acta. ${AYUDA_SOLO_EL_NOMBRE}`),
+          documento: textoONulo(
+            100,
+            "Opcional: el documento del representante que figura en el acta. Dato personal reservado (Ley 25.326): se " +
+              "guarda pero ninguna ruta lo devuelve, y la auditoría lleva solo el id con que se guardó",
+          ),
+          cargo: textoONulo(300, `Cargo o poder que figura en el acta. ${AYUDA_SOLO_EL_CARGO}`),
           fecha: textoONulo(10, "AAAA-MM-DD que figura en el acta junto a la parte"),
         },
       },
@@ -129,6 +140,10 @@ export const actaDelInventario = {
         properties: {
           parte: { type: "string", enum: PARTES_DEL_ACTA },
           representante: { type: "string" },
+          documentoId: {
+            type: "string",
+            description: "Con qué id quedó guardado el documento, si se cargó: el documento no sale por ninguna ruta",
+          },
           cargo: { type: "string" },
           fecha: { type: "string" },
         },
@@ -416,8 +431,8 @@ const camposDeReclamo = {
     40,
     "AAAA-MM-DD del reclamo de la AC, o fecha y hora ISO 8601 (sin zona, hora argentina): se guarda la fecha argentina",
   ),
-  referencia: textoONulo(300, "Nota, acta o expediente de la AC"),
-  descripcion: textoONulo(4000, "Qué reclama la AC sobre el bien"),
+  referencia: textoONulo(300, `Nota, acta o expediente de la AC. ${AYUDA_SIN_PERSONAS}`),
+  descripcion: textoONulo(4000, `Qué reclama la AC sobre el bien. ${AYUDA_RESERVADO}`),
   estadoConstatado: textoONulo(
     30,
     `El estado constatado que declara quien carga el reclamo (${ESTADOS_DE_BIEN.join(", ")}). Sin el acta de ` +
@@ -652,8 +667,8 @@ export const pedidoDeConstatacion = {
       type: ["object", "null"],
       additionalProperties: false,
       properties: {
-        nombre: textoONulo(300, "Nombre de quien constató según el acta"),
-        cargo: textoONulo(300, "Cargo en la AC que figura en el acta"),
+        nombre: textoONulo(300, `Nombre de quien constató según el acta. ${AYUDA_SOLO_EL_NOMBRE}`),
+        cargo: textoONulo(300, `Cargo en la AC que figura en el acta. ${AYUDA_SOLO_EL_CARGO}`),
       },
     },
     fechaDeConstatacion: textoONulo(10, "AAAA-MM-DD de la constatación que figura en el acta"),
