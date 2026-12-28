@@ -47,7 +47,7 @@ import {
 } from "./detalle.ts";
 import { LecturaReservada } from "./LecturaReservada.tsx";
 import { RUTA_DE_SUCESOS } from "./modelo.ts";
-import { Fila, mensajeDe, PROHIBIDO, Seccion } from "./secciones.tsx";
+import { Fila, mensajeDe, PROHIBIDO, RelojAValidar, Seccion } from "./secciones.tsx";
 
 type Props = PropsDePagina & {
   /** La hora con que se evalúan los relojes (los tests la fijan); sin ella, corre sola cada 30 s. */
@@ -199,38 +199,6 @@ function Relojes({ suceso, ahora }: { suceso: SucesoDelDetalle; ahora: Date | un
         </div>
       )}
     </Panel>
-  );
-}
-
-/**
- * El reloj del hecho relevante con la hora declarada de un envío retroactivo, a validar por otro usuario (T1-172;
- * Contrato 24.3.1): ni cumplido ni vencido. No se dibuja el reloj de @crm/ui, que con el cumplimiento comprobado (la
- * hora del registro) lo daría por cumplido o cumplido tarde: un renglón quieto con la norma, la insignia y la hora.
- */
-function RelojAValidar({
-  nombre,
-  norma,
-  aValidarEn,
-  vence,
-}: {
-  nombre: string;
-  norma: string;
-  aValidarEn: string;
-  vence: string;
-}) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: no es un formulario; role="group" nombra el renglón, como el reloj.
-    <div role="group" aria-label={nombre} className="sucesos-relojes__a-validar">
-      <p className="sucesos-relojes__a-validar-cabeza">
-        <span className="sucesos-relojes__a-validar-nombre">{nombre}</span>
-        <span className="sucesos-relojes__norma">{norma}</span>
-        <Insignia tono="neutro">A validar</Insignia>
-      </p>
-      <p className="sucesos-relojes__a-validar-pie">
-        Envío declarado <time dateTime={aValidarEn}>{fechaHora(aValidarEn)}</time>, a validar por otro usuario. Vencía
-        el {fechaHora(vence)}.
-      </p>
-    </div>
   );
 }
 

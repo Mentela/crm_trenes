@@ -1,8 +1,8 @@
 // Parte diario de novedades (T1-40), migrado de la demo (paginas/ParteDiario.tsx) sobre @crm/ui y la ruta de T1-36.
-// Es una consulta: el contenido del parte de un día (los sucesos de ese día, los anteriores todavía abiertos, sus
+// El contenido del parte de un día (los sucesos de ese día, los anteriores todavía abiertos, sus
 // ampliaciones y los cortes de vía vigentes; SO-PE-001 V.1.5, V.1.12 y formulario /01) y el reloj de su remisión a la
-// CNRT, que corre durante el día siguiente (REQ-SUC-018). La emisión con plantilla y el envío con constancia son de
-// T1-72: acá el reloj nunca se da por cumplido.
+// CNRT, que corre durante el día siguiente (REQ-SUC-018). Un día terminado se emite, se registra su envío con la constancia y se
+// ve cómo está la remisión (T1-451, `RemisionALaCnrt.tsx`).
 import {
   Boton,
   Campo,
@@ -17,7 +17,6 @@ import {
   type Pedir,
   type PropsDePagina,
   pedir,
-  RelojDePlazo,
   Tabla,
   useAhora,
 } from "@crm/ui";
@@ -42,6 +41,7 @@ import {
   sumarDias,
   victimasDe,
 } from "./informes.ts";
+import { RemisionALaCnrt } from "./RemisionALaCnrt.tsx";
 import { mensajeDe, sePuedeReintentar } from "./secciones.tsx";
 import "./parte.css";
 
@@ -208,7 +208,7 @@ export default function ParteDiario({ ahora, cliente = pedir }: Props) {
           </Panel>
         </div>
         <div className="sucesos-detalle__lateral">
-          <Remision dia={parte.dia} ahora={instante} />
+          <Remision parte={parte} linea={linea} instante={instante} ahora={ahora} cliente={cliente} />
           <Panel titulo="Cortes de vía" detalle="Vigentes al corte">
             {parte.cortesDeVia.length === 0 ? (
               <p className="sucesos-detalle__nota">No hay cortes de vía vigentes.</p>
@@ -311,30 +311,47 @@ function Corte({ corte }: { corte: CorteDeVia }) {
   );
 }
 
-/** El reloj de la remisión del parte: corre durante el día siguiente; antes, se dice cuándo empieza. */
-function Remision({ dia, ahora }: { dia: string; ahora: Date }) {
+/**
+ * La remisión del parte: corre durante el día siguiente; antes, se dice cuándo empieza. De un día anterior a la toma de
+ * posesión no hay parte que remitir (REQ-SUC-018): ni estado, ni plazo, ni «Emitir».
+ */
+function Remision({
+  parte: { dia, seRemite },
+  linea,
+  instante,
+  ahora,
+  cliente,
+}: {
+  parte: ParteDelDia;
+  linea: string | null;
+  instante: Date;
+  ahora: Date | undefined;
+  cliente: Pedir;
+}) {
   const { inicio, vence } = relojDelParte(dia);
-  const siguiente = diaLegible(sumarDias(dia, 1));
   return (
     <Panel titulo="Remisión a la CNRT" detalle="Formulario SO-PE-001/01">
-      <div className="sucesos-detalle__pila">
-        {ahora.getTime() < inicio.getTime() ? (
-          <p className="sucesos-detalle__nota">
-            El parte de este día se emite el {siguiente} y vence al terminar ese día ({NORMA_DEL_PARTE}).
-          </p>
-        ) : (
-          <RelojDePlazo
-            nombre="Parte diario a la CNRT"
-            norma={NORMA_DEL_PARTE}
-            inicio={inicio}
-            vence={vence}
-            ahora={ahora}
-          />
-        )}
+      {!seRemite ? (
+        <p className="sucesos-detalle__nota">No hay nada que remitir: este día es anterior a la toma de posesión.</p>
+      ) : instante.getTime() < inicio.getTime() ? (
         <p className="sucesos-detalle__nota">
-          El envío con constancia todavía no se registra acá: el reloj no se da por cumplido.
+          El parte de este día se emite el {diaLegible(sumarDias(dia, 1))} y vence al terminar ese día (
+          {NORMA_DEL_PARTE}
+          ).
         </p>
-      </div>
+      ) : (
+        <RemisionALaCnrt
+          tipo="parte_diario"
+          periodo={dia}
+          linea={linea}
+          nombre="Parte diario a la CNRT"
+          norma={NORMA_DEL_PARTE}
+          inicio={inicio}
+          vence={vence}
+          ahora={ahora}
+          cliente={cliente}
+        />
+      )}
     </Panel>
   );
 }

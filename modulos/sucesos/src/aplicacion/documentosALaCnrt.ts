@@ -21,6 +21,7 @@ import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import {
   type Alcance,
+  type CargoOcupado,
   exigir,
   rolesDelConcesionarioValidos,
   SIN_RESTRICCION,
@@ -43,7 +44,7 @@ import { contieneDatosReservadosEnLaComunicacion, exigirInstanteConZona } from "
 import { validarQuienFirma } from "../dominio/expediente.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import { LINEAS_DE_LA_CONCESION, type LineaDeLaConcesion, lineaDeLaConcesion } from "../dominio/lineas.ts";
-import type { DocumentoRemitido } from "../dominio/parteYRegistro.ts";
+import { type DocumentoRemitido, seRemiteElParte } from "../dominio/parteYRegistro.ts";
 import { PLANTILLA_DEL_DOCUMENTO, PLANTILLAS_A_LA_CNRT } from "../dominio/plantillasALaCnrt.ts";
 import {
   type CausaDeAnulacion,
@@ -114,6 +115,8 @@ export type EnvioDelDocumentoALaCnrt = {
   archivo: { huella: string; tipo: string } | null;
   /** La hora declarada en plazo la tiene que decidir otra persona. */
   aValidar: boolean;
+  /** Está a validar y lo puede decidir quien pregunta (`exigirQuienValida`). */
+  puedeValidar: boolean;
   validacion: { id: string; decision: DecisionSobreElEnvio; decididaEn: string; fundamento: string | null } | null;
   /**
    * Con el envío a validar, el rechazo del período que lo precede: hay que nombrarlo al decidir. Con el envío ya decidido, el
@@ -258,6 +261,34 @@ function exigirConcesionario(usuario: Usuario, recurso: DeUnaLinea & { tipo: str
   exigir(usuario, "escribir", recurso);
   if (!esDelConcesionario(usuario, recurso.empresa)) {
     throw prohibido("Lo que se presenta a la CNRT es del concesionario obligado a remitirlo (contrato 7.6.5.1)");
+  }
+}
+
+/**
+ * Quién decide sobre un envío a validar, con el cargo que ocupa (contrato 24; anexo IV 5.5; ADR 0013): el concesionario que
+ * es Jefe de UP de la línea y no registró el envío ni, tras un rechazo, el rechazado: quien declaró la hora rechazada no la
+ * aprueba en el envío que cargó otra persona. 403 si no.
+ */
+function exigirQuienValida(usuario: Usuario, envio: FilaDeEnvio, rechazado?: FilaDeEnvio): CargoOcupado {
+  const { id, empresa_id: empresa, linea } = envio;
+  exigirConcesionario(usuario, { tipo: ENVIO, id, empresa, linea });
+  const cargo = validarQuienFirma("jefe_up", usuario, { empresaDelSuceso: empresa, empresaOperadora: null, linea });
+  const actor = actorDe(usuario);
+  exigirOtroValidador(actor, { registradoPor: envio.registrado_por, evidencias: [] });
+  if (rechazado?.registrado_por === actor) {
+    throw prohibido("Tras un rechazo decide otra persona: tampoco quien registró el envío rechazado (contrato 24)");
+  }
+  return cargo;
+}
+
+/** La misma regla, dicha sin intentarlo: para que la pantalla no ofrezca lo que se va a rechazar. */
+function puedeDecidir(usuario: Usuario, envio: FilaDeEnvio, rechazado?: FilaDeEnvio): boolean {
+  try {
+    exigirQuienValida(usuario, envio, rechazado);
+    return true;
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) return false;
+    throw error;
   }
 }
 
@@ -419,6 +450,7 @@ function envioDe(
     registradoPor: propio ? e.registrado_por : null,
     archivo: e.archivo_huella && e.archivo_tipo ? { huella: e.archivo_huella, tipo: e.archivo_tipo } : null,
     aValidar,
+    puedeValidar: aValidar && puedeDecidir(usuario, e, rechazo),
     validacion:
       e.validacion_id && e.decision && e.decidida_en
         ? {
@@ -497,10 +529,11 @@ export async function listarDocumentosALaCnrt(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
   filtro: FiltroDeDocumentos,
-): Promise<{ documentos: DocumentoALaCnrt[]; siguiente: string | null }> {
+): Promise<{ veTodasLasEmpresas: boolean; documentos: DocumentoALaCnrt[]; siguiente: string | null }> {
   const alcance = condicionDe(usuario, "leer", "d");
-  // Contrato 7.2.10.2: quien está limitado a unas empresas o a unos ramales no ve ninguno.
-  if (!veTodasLasEmpresas(usuario.alcance)) return { documentos: [], siguiente: null };
+  // Contrato 7.2.10.2: quien está limitado a unas empresas o a unos ramales no ve ninguno. Se le dice que es por su
+  // alcance, sin mirar si hay alguno: si no, una remisión vencida sin documentos no se distingue de una que no puede ver.
+  if (!veTodasLasEmpresas(usuario.alcance)) return { veTodasLasEmpresas: false, documentos: [], siguiente: null };
   const limite = limiteDeListado(filtro.limite);
   let consulta = consultaDeDocumentos(deps.db)
     .where(alcance)
@@ -517,7 +550,7 @@ export async function listarDocumentosALaCnrt(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   const ultimo = pagina.at(-1);
-  if (!ultimo) return { documentos: [], siguiente: null };
+  if (!ultimo) return { veTodasLasEmpresas: true, documentos: [], siguiente: null };
   const envios = await consultaDeEnvios(deps.db)
     .where((eb) =>
       eb.or(
@@ -534,6 +567,7 @@ export async function listarDocumentosALaCnrt(
     .execute();
   const porPeriodo = Map.groupBy(envios, claveDelPeriodo);
   return {
+    veTodasLasEmpresas: true,
     documentos: pagina.map((f) => documentoDe(deps, usuario, f, porPeriodo.get(claveDelPeriodo(f)) ?? [])),
     siguiente: filas.length > limite ? cursorDe(ultimo) : null,
   };
@@ -576,7 +610,7 @@ type PeriodoPedido =
 function periodoPedido(deps: DependenciasDeSucesos, pedido: PedidoDeDocumento): PeriodoPedido {
   if (pedido.tipo === "parte_diario") {
     const dia = diaDelParte(deps, pedido.periodo);
-    if (dia < fechaCivilAR(deps.concesion.tomaDePosesion)) {
+    if (!seRemiteElParte(deps.concesion.tomaDePosesion, dia)) {
       throw invalido("dia-anterior-a-la-concesion", "Día inválido", "periodo", "Es anterior a la toma de posesión");
     }
     return { tipo: pedido.tipo, periodo: dia, fin: finDelDiaAR(dia) };
@@ -660,11 +694,13 @@ export async function emitirDocumentoALaCnrt(
   const periodo = periodoPedido(deps, pedido);
   const corte = corteDelRegistro(deps, pedido.corte);
   if (corte.getTime() < periodo.fin.getTime()) {
+    // En hora argentina y al minuto, como se carga el corte en la pantalla.
+    const desde = sumarDias(fechaCivilAR(periodo.fin), 1).split("-").reverse().join("/");
     throw invalido(
       "periodo-sin-terminar",
       "El período no terminó a la fecha de corte",
       "corte",
-      `Tiene que ser desde ${iso(periodo.fin)}: antes, el documento saldría incompleto`,
+      `Tiene que ser desde el ${desde} 00:00, hora argentina: antes, el documento saldría incompleto`,
     );
   }
   const plantilla = PLANTILLA_DEL_DOCUMENTO[periodo.tipo];
@@ -969,12 +1005,8 @@ export async function validarEnvioALaCnrt(
   return enTransaccion(deps.db, async (trx) => {
     const visto = await envioVisible(trx, usuario, envioId);
     const { empresa_id: empresa, linea } = visto;
-    exigirConcesionario(usuario, { tipo: ENVIO, id: envioId, empresa, linea });
-    const cargo = textoDeCargo(
-      validarQuienFirma("jefe_up", usuario, { empresaDelSuceso: empresa, empresaOperadora: null, linea }),
-    );
+    const cargo = textoDeCargo(exigirQuienValida(usuario, visto));
     const actor = actorDe(usuario);
-    exigirOtroValidador(actor, { registradoPor: visto.registrado_por, evidencias: [] });
     const fundamento = validarFundamentoDeLaDecision(entrada.fundamento);
     await exigirFundamentoSinReservados(trx, visto.documento_id, fundamento);
 
@@ -996,10 +1028,12 @@ export async function validarEnvioALaCnrt(
           "tras un rechazo se valida una vez más, sobre un envío registrado después de anular el rechazado",
       );
     }
-    // Contrato 24; anexo IV 5.5: quien declaró la hora rechazada no la aprueba en el envío que cargó otra persona.
-    if (rechazoAnterior && antes.some((e) => e.id === rechazoAnterior.envioId && e.registrado_por === actor)) {
-      throw prohibido("Tras un rechazo decide otra persona: tampoco quien registró el envío rechazado (contrato 24)");
-    }
+    // Otra vez, ya con el período bloqueado: recién acá se sabe qué rechazo lo precede.
+    exigirQuienValida(
+      usuario,
+      envio,
+      antes.find((e) => e.id === rechazoAnterior?.envioId),
+    );
     const rechazoAnteriorId = rechazoAnterior?.id ?? null;
     if (rechazoAnteriorId !== (entrada.rechazoAnteriorId ?? null)) {
       throw conflicto(
