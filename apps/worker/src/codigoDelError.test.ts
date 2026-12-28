@@ -1,7 +1,8 @@
-// El código de un error, sin su mensaje (T1-512; Ley 25.326, art. 4): REQ-PLA-003 y REQ-PLA-011.
+// El código de un error, sin su mensaje (T1-512; Ley 25.326, art. 4): REQ-PLA-003 y REQ-PLA-011. Desde T1-540 el worker
+// usa el de @crm/nucleo (T1-537): los asserts son los mismos.
 import { conflicto } from "@crm/nucleo";
+import { codigoDelError } from "@crm/nucleo/errores-en-registros";
 import { describe, expect, it } from "vitest";
-import { codigoDelError } from "./codigoDelError.ts";
 
 const PERSONA = "Juana Pérez, DNI 20111222";
 

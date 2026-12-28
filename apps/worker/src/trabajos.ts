@@ -9,14 +9,14 @@
 //  - `encoladoPor`: el evento que lo encola. El worker arma un suscriptor del despachador que valida los datos del
 //    evento con el esquema del trabajo y lo encola dentro de la transacción de la recepción (idempotente por
 //    `evento.id`, ADR 0003: si la recepción ya existe, el despachador no lo vuelve a correr).
-// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. El error de cada intento queda entero en el
+// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. El error de cada intento queda en el
 // log; pg-boss guarda en `pgboss.job.output` lo que se lanza, con todas sus propiedades, así que recibe un
 // `TrabajoFallido` con el código y sin el mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; T1-512).
 import type { Kysely, Transaction } from "@crm/db";
 import type { Evento, Suscriptor } from "@crm/eventos";
 import { CompiledQuery } from "kysely";
 import type { PgBoss, QueuePolicy, SendOptions } from "pg-boss";
-import { codigoDelError, DONDE_QUEDO_EL_MENSAJE } from "./codigoDelError.ts";
+import { dejarEnElLog, TrabajoFallido } from "./fallas.ts";
 import type { Log } from "./log.ts";
 import type { ContextoDeTarea } from "./tareas.ts";
 
@@ -47,7 +47,7 @@ export type MantenimientoDelProceso = {
   proposito: string;
   /** Espera entre el final de una vuelta y la siguiente. */
   cadaMs: number;
-  /** Si lanza, la vuelta queda fallida con el mensaje del error; el worker sigue y la repite en la próxima. */
+  /** Si lanza, la vuelta queda fallida con el código del error; el worker sigue y la repite en la próxima. */
   correr(contexto: { log: Log }): Promise<void>;
 };
 
@@ -188,14 +188,6 @@ export class PoliticaDeColaDistinta extends Error {
   }
 }
 
-/** Lo que pg-boss guarda de un intento que falló: sin el error original ni como `cause`, que también se guardaría. */
-export class TrabajoFallido extends Error {
-  constructor(trabajo: string, error: unknown) {
-    super(`falló ${trabajo}: ${codigoDelError(error)}. ${DONDE_QUEDO_EL_MENSAJE}`);
-    this.name = "TrabajoFallido";
-  }
-}
-
 /** Crea la cola de cada trabajo, verifica su política y la atiende. */
 export async function registrarTrabajos(
   trabajos: readonly TrabajoADemanda[],
@@ -214,43 +206,45 @@ export async function registrarTrabajos(
       { pollingIntervalSeconds: sondeoSegundos, batchSize: 1, includeMetadata: true },
       async (lote) => {
         for (const job of lote) {
-          let payload: unknown;
-          try {
-            payload = trabajo.validar(job.data);
-          } catch (error) {
-            // Sin reintento: el mismo payload no va a validar la próxima vez.
-            log.error(
-              { err: error, trabajo: trabajo.nombre, trabajoId: job.id },
-              "payload inválido: trabajo rechazado",
-            );
-            await boss.cancel(trabajo.nombre, job.id);
-            continue;
-          }
-          const inicio = Date.now();
+          const enLaCola = { cola: trabajo.nombre, id: job.id };
+          const rastro = { trabajo: trabajo.nombre, trabajoId: job.id };
           const intento = job.retryCount + 1;
           const ultimoIntento = job.retryCount >= job.retryLimit;
-          const manejando = trabajo.manejar(payload, {
-            trabajoId: job.id,
-            db,
-            log,
-            senal: job.signal,
-            intento,
-            ultimoIntento,
-            apagando,
-          });
-          enCurso.add(manejando);
           try {
-            await manejando;
+            let payload: unknown;
+            try {
+              payload = trabajo.validar(job.data);
+            } catch (error) {
+              // Sin reintento: el mismo payload no va a validar la próxima vez.
+              dejarEnElLog(log, enLaCola, error, rastro, "payload inválido: trabajo rechazado");
+              await boss.cancel(trabajo.nombre, job.id);
+              continue;
+            }
+            const inicio = Date.now();
+            // En una función `async`: si `manejar` lanza de forma síncrona, también es una promesa rechazada.
+            const manejando = (async () =>
+              trabajo.manejar(payload, {
+                trabajoId: job.id,
+                db,
+                log,
+                senal: job.signal,
+                intento,
+                ultimoIntento,
+                apagando,
+              }))();
+            enCurso.add(manejando);
+            try {
+              await manejando;
+            } finally {
+              enCurso.delete(manejando);
+            }
+            log.info({ ...rastro, ms: Date.now() - inicio }, "trabajo terminado");
           } catch (error) {
-            log.error(
-              { err: error, trabajo: trabajo.nombre, trabajoId: job.id, intento, ultimoIntento },
-              "falló un intento del trabajo",
-            );
+            // Todo lo que falle acá, también al cancelar o al escribir en el log, llega a pg-boss solo como su código.
+            const campos = { ...rastro, intento, ultimoIntento };
+            dejarEnElLog(log, enLaCola, error, campos, "falló un intento del trabajo");
             throw new TrabajoFallido(trabajo.nombre, error);
-          } finally {
-            enCurso.delete(manejando);
           }
-          log.info({ trabajo: trabajo.nombre, trabajoId: job.id, ms: Date.now() - inicio }, "trabajo terminado");
         }
       },
     );
