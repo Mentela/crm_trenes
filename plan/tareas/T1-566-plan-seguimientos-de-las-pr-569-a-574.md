@@ -29,7 +29,7 @@ Anotar en la revisión final las PR integradas desde la #569, dar por cumplido l
 
 - **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
 - **Prioridad:** media
-- **Qué cambió:** se suman cuatro tareas y cambian las condiciones. Antes de la primera toma de posesión se agrega T1-564, sobre la huella del inventario inicial. Antes de la primera suscripción externa se agrega T1-562. Se dan por cumplidas T1-536, T1-540 y T1-547. En T1-509 cambia un criterio: en lugar de declarar un límite cuando hay pocos nombres tapados, espera el valor secreto de T1-564. Cambian también T1-554 y T2-26. No cambia código.
+- **Qué cambió:** se suman cuatro tareas y cambian las condiciones. Antes de la primera toma de posesión se agrega T1-564, sobre la huella del inventario inicial. Antes de la primera suscripción externa se agrega T1-562. Se dan por cumplidas T1-536, T1-540 y T1-547. Cambia el estado de una tarea, T1-509: bloqueada → lista. También cambia su criterio: en lugar de declarar un límite cuando hay pocos nombres tapados, espera el valor secreto de T1-564. Cambian también T1-554 y T2-26. No cambia código.
 - **Por qué es sensible:** dice qué falta antes de registrar un acta que después no se puede cambiar (contrato 9.6.7) y qué datos de personas salen del sistema (Ley 25.326).
 - **Qué mirar:** ¿está bien que el inventario inicial lleve un valor secreto, y que quien reciba la copia sin los datos reservados no pueda comprobar la huella por su cuenta?
 - **Si está mal:** se cambia en otra PR de plan. Ningún dato cambia.
