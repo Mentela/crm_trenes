@@ -3,7 +3,7 @@ id: T1-556
 titulo: Red ferroviaria: prioridad alta: ninguna corrección cambia o deja atrás otra versión sin avisar
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-517]
 requisitos: [REQ-RED-010, REQ-RED-033]
 requiere_humano: true
@@ -32,3 +32,27 @@ Después de [T1-517](T1-517-red-ferroviaria-prioridad-alta-despues-de-correr-un-
 - **Sensible, prioridad alta.** Lleva la sección «Para la revisión final»: tema 1 (Actas, inventario inicial y escudo del 9.6.7).
 - Lo congelado en un acta confirmada no cambia en ninguno de estos casos, y con un acta registrada sin confirmar la corrección da 409. El riesgo es registrarla después.
 - Decidida por la sesión de revisión en la PR #543, 2026-12-28.
+- **Cómo quedó.** Ya decidida la corrección, y antes de devolverla, `lasQueCambianOQuedanAtras` (`src/dominio/versionesQueNoSeCorrigen.ts`) mira cada una de las otras versiones del segmento. Con una inversión en el medio, 422 si cambiaría o si algún día termina en el punto que se corrige y quedaría como estaba. También si cambiaría solo por cómo se lee en la numeración de antes. Los controles anteriores quedan: al sacar `exigirQueNoLesLlegue` fallaban 7 tests que ya había.
+- **La misma carga.** `delEntero` comparaba números de cambio: al partir en la misma operación en que se corre, el del corrimiento es menor que el de la partición y parecía de antes. Ahora compara cuándo se registró cada uno. `enterasEn` compara la vía sin los km sin tramo; si el segmento termina en un hueco, cada día conserva el km que tenía en esa punta, salvo que sea la que se corrige.
+- **Lo publicado.** `kmPorNumeracion` sale de comparar cada fila guardada con la que reemplaza, extremo por extremo. Viene también cuando `corregidos`, que va como se pidió, no dice lo mismo que quedó. Quien guarda una copia usa `kmPorNumeracion` si viene, como antes.
+- **Visto en rojo.** `src/http/correccionesSinDejarAtras.test.ts`, por ruta y con `crm_app`: contra el código de `desarrollo` fallan 7 de 9. Los otros dos ya daban bien: «al revés» y el hueco partido en su borde.
+- **Un assert existente cambió, porque la tarea lo pide.** `extremosDespuesDeCorrer.test.ts`, `publicado-invertido`: exigía `kmHasta` 10 → 12 en enero y `kmHasta` 20 → 18 desde mayo. En la base cambiaba el otro extremo: enero queda guardado 12 a 20, y mayo 18 a 10. Exige `kmDesde` 10 → 12 en enero y, desde mayo, `kmDesde` 10 → 18 y `kmHasta` 20 → 10, y además mira lo guardado.
+- **Comparación al azar, fuera del repo** (180.000 casos, contra `desarrollo` con las mismas semillas):
+  - Otra versión que cambia o queda atrás con una inversión en el medio y sin aviso: de 239 a **0**.
+  - Lo publicado distinto de lo guardado: de 4.634 a **0**, sobre 44.482 correcciones guardadas. Por ruta, contra la base, en 1.177 correcciones guardadas: 0 en la respuesta, la auditoría y el evento.
+  - Guardadas que difieren de corregir antes y correr después: **4, no cero**; en `desarrollo` también eran 4. En las cuatro, antes se había vuelto a cargar una versión para el otro lado (`kmDesde` y `kmHasta` al revés), y no se invirtió nada de esa vía en el medio. El resultado es el de la regla de siempre con los números de hoy. Queda como límite en `SPEC.md`.
+  - Válidas que se rechazan de más, porque corregidas antes no le llegan a ninguna otra: de 3.369 a 3.663 (294 más). En total, 402 que antes se guardaban ahora dan 422.
+  - Rechazos de la regla sin pasos para seguir: de 1 a 304, de unos 35.900. En esas, el sistema no encuentra cómo separar primero la otra versión. Sirve para T1-561.
+  - Con huecos (otros 120.000 casos): 1.517 que se rechazaban ahora se guardan y quedan bien. 107 que se guardaban dan 422, y 97 quedan distinto porque ahora llegan a todos los días de la misma carga. Quedan 2 casos del límite ya escrito sobre un hueco en lo que se pide.
+  - Sin ningún corrimiento (100.000 casos): idéntico a `desarrollo`, también los errores.
+- **La API detenida.** En lo que se decide sin la base, el peor caso medido (30 tramos, 12 versiones y 8 inversiones) baja de 23,9 a 7,9 segundos, y con 12 tramos y 8 versiones, de 11,2 a 4,6. Es porque `traducirSegmento` recuerda lo ya traducido. Sigue siendo mucho para una ruta: es el ensayo de los pasos.
+- Sin migración. Lo de `versionId` al invertir un tramo entero es T1-560 y los mensajes, T1-561.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** Un segmento puede tener varias versiones, una por período. Si en el medio se invirtió un tramo, corregir el km de una punta podía cambiar otra versión, o dejarla con el km viejo, sin decirlo. Ahora el sistema rechaza esa corrección, no guarda nada y dice qué versión es y en qué días rige. Además, la auditoría y los avisos a los otros módulos dicen el km que quedó guardado cada día y en qué punta.
+- **Por qué es sensible:** El Acta de Toma de Posesión congela la clase y el estado de cada km a su fecha (contrato 5.4.2). Esa copia es la defensa del concesionario por el estado en que recibió la vía (contrato 9.6.7), y respalda las velocidades (anexo IV 5.2).
+- **Qué mirar:** ¿Está bien rechazar siempre que otra versión termine en el mismo punto y haya una inversión en el medio, aunque alguna de esas correcciones fuera válida? En las pruebas pasa en pocas, y en algunas el sistema no encuentra pasos para seguir. ¿Alcanza con la regla de siempre cuando dos versiones se cargaron para lados opuestos y no se invirtió nada entre ellas? Ahí corregir una no cambia la otra, y no avisa.
+- **Si está mal:** Un período quedaría con km que nadie corrigió y, si después se registra un acta con una fecha de esos días, los congela así. Lo ya congelado no cambia. Las versiones anteriores quedan guardadas, con su motivo y en la auditoría.
