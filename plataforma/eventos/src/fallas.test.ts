@@ -46,9 +46,21 @@ describe("FallaDeTrabajo", () => {
     expect(error.cause.data).toContain("POST / HTTP/1.1");
 
     const { errors } = falla(error);
-    expect(errors).toMatchObject([{ message: "fetch failed" }, { code: "HPE_INVALID_CONSTANT" }]);
+    // El código depende de la versión: el fetch de Node 22 trae HPE_INVALID_CONSTANT y el de Node 24, ninguno.
+    expect(errors).toMatchObject([{ message: "fetch failed" }, { name: "HTTPParserError", code: error.cause.code }]);
+    expect(errors[1].message).toBe(error.cause.message);
     expect(errors[1]).not.toHaveProperty("data");
   });
+
+  it.each(["HPE_INVALID_CONSTANT", undefined])(
+    "REQ-PLA-003: data de un HTTPParserError con código %s no llega",
+    (code) => {
+      const cause = Object.assign(new Error("respuesta que no es HTTP"), { name: "HTTPParserError", code, data: DATO });
+      const { errors } = falla(new TypeError("fetch failed", { cause }));
+      expect(errors[1]).toMatchObject({ name: "HTTPParserError", message: "respuesta que no es HTTP" });
+      expect(errors[1]).not.toHaveProperty("data");
+    },
+  );
 
   it("REQ-PLA-003: tampoco la dirección entera de una URL inválida, el certificado del receptor ni otros bytes", () => {
     const { error } = (() => {

@@ -11,12 +11,14 @@ const MAX_OBJETOS = 10_000;
 const esBinario = (valor: unknown) => ArrayBuffer.isView(valor) || valor instanceof ArrayBuffer;
 const esObjeto = (valor: unknown): valor is object => typeof valor === "object" && valor !== null;
 
-/** Lo que Node y su `fetch` cuelgan de un error con lo enviado o lo recibido. Con nombres comunes, solo por su código. */
-function sobra(clave: PropertyKey, valor: unknown, codigo: unknown): boolean {
+/** Lo que Node y su `fetch` cuelgan de un error con lo enviado o lo recibido. Con nombres comunes, solo por su código o su nombre. */
+function sobra(clave: PropertyKey, valor: unknown, codigo: unknown, nombre: unknown): boolean {
   if (clave === "rawPacket" || esBinario(valor)) return true;
+  // `fetch` deja en `data` la respuesta como texto. En Node 24 ese error viene sin código: se reconoce por el nombre.
+  if (nombre === "HTTPParserError" && clave === "data") return true;
   if (typeof codigo !== "string") return false;
-  // `fetch` deja en `data` la respuesta como texto; una URL inválida va entera, con su usuario y su clave.
   if (codigo.startsWith("HPE_")) return clave === "data";
+  // Una URL inválida va entera, con su usuario y su clave.
   if (codigo === "ERR_INVALID_URL") return clave === "input" || clave === "base";
   return codigo === "ERR_TLS_CERT_ALTNAME_INVALID" && clave === "cert";
 }
@@ -46,8 +48,9 @@ function propiedadesDe(objeto: object): { propiedades: Propiedad[]; cambia: bool
     }
     leidas.push({ clave, valor, enumerable: Object.prototype.propertyIsEnumerable.call(objeto, clave) });
   }
-  const codigo = leidas.find((p) => p.clave === "code")?.valor;
-  const propiedades = leidas.filter((p) => !sobra(p.clave, p.valor, codigo));
+  const propia = (clave: string) => leidas.find((p) => p.clave === clave)?.valor;
+  const [codigo, nombre] = [propia("code"), propia("name")];
+  const propiedades = leidas.filter((p) => !sobra(p.clave, p.valor, codigo, nombre));
   return { propiedades, cambia: cambia || propiedades.length < leidas.length };
 }
 

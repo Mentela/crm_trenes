@@ -48,7 +48,7 @@ El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; R
 
 `FallaDeTrabajo` lleva la cola, el id y los datos del trabajo (que son solo ids) y, en `errors`, el error original y cada una de sus causas. Puede citar datos: es para el log y no se guarda en la base. Sale en cada intento, también en el último.
 
-Si el error trae bytes de la red o datos del pedido, en `errors` va una copia sin ellos (`src/errorParaElLog.ts`): un receptor puede devolver lo que recibió, con la firma, el token y la clave de la URL. Se sacan `rawPacket` y cualquier otro valor binario, `data` en un error `HPE_*` de `fetch`, `input` y `base` en `ERR_INVALID_URL`, y `cert` en `ERR_TLS_CERT_ALTNAME_INVALID`. Quedan el mensaje, `code` y `reason`.
+Si el error trae bytes de la red o datos del pedido, en `errors` va una copia sin ellos (`src/errorParaElLog.ts`): un receptor puede devolver lo que recibió, con la firma, el token y la clave de la URL. Se sacan `rawPacket` y cualquier otro valor binario, `data` en un error `HPE_*` o `HTTPParserError` de `fetch`, `input` y `base` en `ERR_INVALID_URL`, y `cert` en `ERR_TLS_CERT_ALTNAME_INVALID`. Quedan el mensaje, `code` y `reason`.
 
 ## Una base de pruebas no entrega webhooks
 
