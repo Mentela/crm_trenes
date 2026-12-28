@@ -186,7 +186,7 @@
         "empresa": ["via-norte"],
         "empresas": ["via-norte", "concesionaria"],
         "lineas": ["belgrano"],
-        "ramales": ["C3"]
+        "ramales": ["c3"]
       },
       "credentials": [{ "type": "password", "value": "crm-desarrollo", "temporary": false }],
       "realmRoles": ["subcontratista"]
