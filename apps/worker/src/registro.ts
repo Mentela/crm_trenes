@@ -63,6 +63,11 @@ export type Puertos = {
    */
   almacen: Almacen;
   /**
+   * Bytes de un archivo que acepta el almacén: `configuracion.archivos.tamanoMaximo` (`ARCHIVOS_TAMANO_MAXIMO_MB`), la
+   * misma variable con que la API acepta los PDF del acta (T1-409).
+   */
+  tamanoMaximoDeArchivo: number;
+  /**
    * Lo que necesita el trabajo `exportacion.completa` (ADR 0015): la credencial de `crm_exportacion` y el almacén de
    * exportaciones. `null` fuera de producción si falta su configuración: el trabajo no se registra.
    */
@@ -114,15 +119,16 @@ export const modulos: readonly ModuloDelWorker[] = [
     suscriptores: () => suscriptoresDeBienes,
     // `crearTareasDeBienes` ya incluye las `tareas` del módulo. Contrato 5.2.1 inc. 1 y PBCG 3.2.2.2: el informe
     // conjunto vence a los 120 días de la firma del contrato y avisa 30 días antes (REQ-BIE-003; T1-208).
-    tareas: ({ concesion, almacen }) => [
+    tareas: ({ concesion, almacen, tamanoMaximoDeArchivo }) => [
       ...crearTareasDeBienes({ firmaDelContrato: concesion.firmaDelContrato }),
       // Contrato 6.3.5: cada hora cierra las fotos de observaciones cuya subida se cortó (REQ-BIE-005; T1-207). Sin
       // reintentos: si alguna foto falla, la corrida termina `failed` y el reintento es la de la hora siguiente.
       { ...crearTareaDeConciliarFotos({ almacen }), reintentos: 0 },
       // Contrato 5.4.2: cada hora marca los PDF del acta del inventario inicial cuya carga se cortó (REQ-BIE-006;
       // T1-218). Sin reintentos: cada corrida suma las lecturas vencidas de un PDF y alerta a la tercera, y un
-      // reintento en el acto las contaría dentro de la misma hora.
-      { ...crearTareaDeConciliarPdfsDelActa({ almacen }), reintentos: 0 },
+      // reintento en el acto las contaría dentro de la misma hora. Con el tope de la API: sin él, bienes usa 50 MiB y un
+      // PDF válido más grande quedaría `huella-distinta` (T1-409).
+      { ...crearTareaDeConciliarPdfsDelActa({ almacen, tamanoMaximoDeArchivo }), reintentos: 0 },
     ],
   },
   {

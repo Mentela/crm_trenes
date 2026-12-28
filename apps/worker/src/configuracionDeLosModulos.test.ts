@@ -79,12 +79,26 @@ describe("configuración de los módulos que registra el worker", () => {
     ]);
   });
 
-  it.each(["20", "51"])("REQ-BIE-006: con un tamaño máximo de archivo de %s MB no arranca, y dice por qué", (mb) => {
-    expect(() => leerConfiguracionDeLosModulos({ ARCHIVOS_TAMANO_MAXIMO_MB: mb })).toThrow(
-      /ARCHIVOS_TAMANO_MAXIMO_MB: por ahora tiene que ser 50/,
-    );
-    expect(() => leerConfiguracionDeLosModulos({ ARCHIVOS_TAMANO_MAXIMO_MB: "50" })).not.toThrow();
+  it.each([20, 50, 51])("REQ-BIE-006: con un tamaño máximo de archivo de %i MB arranca, y ese es el tope", (mb) => {
+    const entorno = { ...PRODUCCION, ARCHIVOS_TAMANO_MAXIMO_MB: String(mb) };
+    expect(leerConfiguracionDeLosModulos(entorno).archivos.tamanoMaximo).toBe(mb * 1024 * 1024);
+    expect(leerConfiguracionDelArranque(entorno).archivos.tamanoMaximo).toBe(mb * 1024 * 1024);
   });
+
+  it("REQ-BIE-006: sin tamaño máximo de archivo, el tope es de 50 MB, como en la API", () => {
+    for (const vacio of [{}, { ARCHIVOS_TAMANO_MAXIMO_MB: "" }]) {
+      expect(leerConfiguracionDelArranque({ ...PRODUCCION, ...vacio }).archivos.tamanoMaximo).toBe(50 * 1024 * 1024);
+    }
+  });
+
+  // El último es un entero, pero en bytes ya no se puede contar con exactitud: la tarea lo rechazaría al componer.
+  it.each(["0", "-1", "1.5", "50MB", "cincuenta", "9007199254740991"])(
+    "REQ-BIE-006: un tamaño máximo de archivo de %s no arranca, y nombra solo esa variable",
+    (valor) => {
+      const { problemas } = errorDe({ ...PRODUCCION, ARCHIVOS_TAMANO_MAXIMO_MB: valor }, leerConfiguracionDelArranque);
+      expect(problemas).toEqual([expect.stringMatching(/^ARCHIVOS_TAMANO_MAXIMO_MB\b/)]);
+    },
+  );
 
   it("en producción, la concesión es obligatoria y nombra todas las variables juntas", () => {
     expect(errorDe({ NODE_ENV: "production" }).problemas).toEqual([

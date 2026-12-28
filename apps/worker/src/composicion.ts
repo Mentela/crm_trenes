@@ -97,6 +97,7 @@ export function componerModulos({
     diaDeLaTomaDePosesion: fechaCivilDeLaTomaDePosesion(configuracion.concesion.tomaDePosesion),
     reloj,
     almacen,
+    tamanoMaximoDeArchivo: configuracion.archivos.tamanoMaximo,
     exportacion: dependenciasDeExportacion(exportacion),
     trabajosDelPedido: crearTrabajosDelPedido(() => {
       if (!boss) throw new Error("pg-boss no está iniciado: falta pasar `alIniciarPgBoss` a crearWorker");
