@@ -100,6 +100,20 @@ export function stcNoHabilitado(
   });
 }
 
+/**
+ * 503 de una escritura cuyo recurso no se pudo leer antes: no se sabe si su línea es una de las degradadas, así que no
+ * pasa (contrato 7.7.2). No nombra ninguna línea ni dice qué falló.
+ */
+const lineaNoComprobada = () =>
+  new ErrorDeDominio({
+    codigo: "linea-no-comprobada",
+    titulo: "No se pudo comprobar la línea del recurso",
+    estado: 503,
+    detalle:
+      "Hay líneas que hoy no pueden operar con el STC (contrato 7.7.2) y no se pudo comprobar de cuál es este recurso. " +
+      "No se guardó nada: volvé a intentarlo.",
+  });
+
 export type ModoDegradado = {
   /** Evalúa por primera vez, audita y loguea qué líneas quedan degradadas y por qué. La API no escucha antes. */
   iniciar(): Promise<readonly LineaDegradada[]>;
@@ -495,17 +509,20 @@ function lineasDeLaRespuesta(cuerpo: unknown): string[] {
 }
 
 /**
- * La URL del recurso que nombra una ruta con parámetro (`/trafico/decisiones-de-sistema/:id/comunicaciones` →
- * `/trafico/decisiones-de-sistema/<id>`), o `undefined` si la ruta no tiene ninguno.
+ * La dirección del recurso que nombra una ruta con parámetro (`/trafico/decisiones-de-sistema/:id/comunicaciones` →
+ * `/trafico/decisiones-de-sistema/<id>`), o `undefined` si la ruta no tiene ninguno. Sale de la plantilla y de los
+ * parámetros que ya leyó el enrutador, nunca del texto recibido, que se puede escribir de varias maneras: la forma
+ * absoluta (`PATCH http://x/trafico/…`; RFC 9112, 3.2.2) esquivaba el corte (contrato 7.7.2; T1-526).
  */
-function recursoDe(ruta: string, url: string): string | undefined {
+function recursoDe(ruta: string, params: unknown): string | undefined {
   const plantilla = ruta.split("/");
   const indice = plantilla.findIndex((parte) => parte.startsWith(":"));
   if (indice < 0) return undefined;
-  return sinConsulta(url)
-    .split("/")
-    .slice(0, indice + 1)
-    .join("/");
+  const nombre = (plantilla[indice] as string).slice(1);
+  const valor = (params as Record<string, unknown> | undefined)?.[nombre];
+  // Una plantilla que esto no sabe leer (`:id.pdf`, `:id(\d+)`): la escritura no pasa sin comprobar su línea.
+  if (valor === undefined) throw new Error(`No se puede armar el recurso de la ruta ${ruta} (ADR 0019)`);
+  return [...plantilla.slice(0, indice), encodeURIComponent(String(valor))].join("/");
 }
 
 /** La ruta acepta filtrar por `linea` en la query (su esquema la declara): es un listado que se puede pedir por línea. */
@@ -521,7 +538,8 @@ function filtraPorLinea(request: FastifyRequest): boolean {
  * demás les responde el handler (lista vacía, 404 o 403), sin enterarse de la configuración del STC del concesionario.
  * Cómo se conoce la línea de un pedido:
  * - una escritura sobre un recurso por id: primero se lee el recurso por su GET, con la misma credencial; si no existe
- *   o no es del usuario, responde el handler; si existe, se corta por la línea del recurso o por la del cuerpo;
+ *   o no es del usuario (404 o 403), responde el handler; si existe, se corta por la línea del recurso o por la del
+ *   cuerpo; si la lectura falla de otra manera, 503 `linea-no-comprobada`;
  * - otra escritura (un alta): por la `linea` del cuerpo (la preValidation de la ruta ya exigió el alcance);
  * - una lectura con `linea` en la query: se corta antes del handler;
  * - un listado que acepta `linea` y no la trae: 503 siempre que haya una línea degradada en el alcance, aunque la página
@@ -579,7 +597,7 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
       return;
     }
 
-    const recurso = recursoDe(ruta as string, request.url);
+    const recurso = recursoDe(ruta as string, request.params);
     if (!recurso) {
       const porCuerpo = afectadas(degradadas, lineaDe(request.body));
       if (porCuerpo.length) return cortar(request, porCuerpo);
@@ -594,7 +612,13 @@ export function instalarModoDegradado(app: FastifyInstance, modo: ModoDegradado)
       },
     });
     // Si el GET no lo encuentra (404, otra empresa, fuera del alcance), el handler responde lo suyo.
-    if (lectura.statusCode !== 200) return;
+    if (lectura.statusCode === 404 || lectura.statusCode === 403) return;
+    // Cualquier otra respuesta no dice de qué línea es: la base que falló (5xx) o el token que venció mientras llegaba
+    // el cuerpo (401). Contrato 7.7.2: sin comprobarlo, la escritura no pasa.
+    if (lectura.statusCode !== 200) {
+      request.log.warn({ estadoDeLaLectura: lectura.statusCode }, "no se pudo comprobar la línea de un recurso");
+      throw lineaNoComprobada();
+    }
     const porRecurso = afectadas(degradadas, [...lineasDeLaRespuesta(lectura.json()), ...lineaDe(request.body)]);
     if (porRecurso.length) return cortar(request, porRecurso);
   });

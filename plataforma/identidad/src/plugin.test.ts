@@ -1,3 +1,5 @@
+import { request as pedirPorHttp } from "node:http";
+import type { AddressInfo } from "node:net";
 import { aProblema, relojFijo } from "@crm/nucleo";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -626,6 +628,118 @@ describe("rutas de administración y de datos reservados", () => {
       expect(() => instancia.get(`/raro-${i}`, { config: { permiso: permiso as never } }, async () => ({}))).toThrow(
         /permiso/,
       );
+    });
+  });
+
+  // Por la red y no con `app.inject`, que descarta lo que sigue al «#» y no manda la forma absoluta (T1-527).
+  describe("la dirección que se guarda y se devuelve es solo el camino", () => {
+    const CON_CONSULTA = [
+      ["con «?»", "/exportacion?nombre=Ana-Gomez"],
+      ["con «#»", "/exportacion#nombre=Ana-Gomez"],
+      ["con «#» antes de «?»", "/exportacion#nombre=Ana-Gomez?pagina=2"],
+      ["con «?» antes de «#»", "/exportacion?pagina=2#nombre=Ana-Gomez"],
+      ["en forma absoluta", "http://crm.ejemplo:4100/exportacion"],
+      ["en forma absoluta, con «?»", "http://crm.ejemplo/exportacion?nombre=Ana-Gomez"],
+      ["en forma absoluta, con una barra en la consulta", "HTTPS://crm.ejemplo/exportacion?nombre=/Ana-Gomez"],
+      ["en forma absoluta, con usuario y clave", "http://Ana-Gomez:clave@crm.ejemplo/exportacion?pagina=2"],
+    ] as const;
+
+    /** Manda la dirección tal cual, sin que el cliente la acomode. */
+    async function pedirPorLaRed(instancia: FastifyInstance, direccion: string, token?: string) {
+      if (!instancia.server.listening) await instancia.listen({ port: 0, host: "127.0.0.1" });
+      const { port } = instancia.server.address() as AddressInfo;
+      return new Promise<{ estado: number | undefined; tipo: string | undefined; cuerpo: string }>((listo, falla) => {
+        const headers = token ? conToken(token) : {};
+        pedirPorHttp({ host: "127.0.0.1", port, path: direccion, headers, agent: false }, (respuesta) => {
+          let cuerpo = "";
+          respuesta.setEncoding("utf8");
+          respuesta.on("data", (parte: string) => {
+            cuerpo += parte;
+          });
+          respuesta.on("end", () =>
+            listo({ estado: respuesta.statusCode, tipo: respuesta.headers["content-type"], cuerpo }),
+          );
+        })
+          .on("error", falla)
+          .end();
+      });
+    }
+
+    it.each(CON_CONSULTA)(
+      "REQ-PLA-001: el instance de un 401 no lleva la consulta ni el servidor, %s",
+      async (_, direccion) => {
+        const instancia = await crearAppReservada();
+        for (const token of [undefined, "no-es-un-token"]) {
+          const respuesta = await pedirPorLaRed(instancia, direccion, token);
+          expect(respuesta.estado).toBe(401);
+          expect(respuesta.tipo).toContain("application/problem+json");
+          expect(JSON.parse(respuesta.cuerpo)).toMatchObject({ status: 401, instance: "/exportacion" });
+          expect(respuesta.cuerpo).not.toMatch(/Ana-Gomez|crm\.ejemplo/);
+        }
+        expect(auditadas).toHaveLength(0);
+      },
+    );
+
+    it.each(CON_CONSULTA)(
+      "REQ-PLA-001: el instance de un 403 no lleva la consulta ni el servidor, %s",
+      async (_, direccion) => {
+        const instancia = await crearAppReservada();
+        // Sin el rol, y con un rol reservado que no le corresponde (lo rechaza el verificador).
+        for (const usuario of [concesionario, conRoles(USUARIOS_DE_EJEMPLO.operador, "datos_reservados")]) {
+          const respuesta = await pedirPorLaRed(instancia, direccion, await emisor.tokenDe(usuario));
+          expect(respuesta.estado).toBe(403);
+          expect(respuesta.tipo).toContain("application/problem+json");
+          expect(JSON.parse(respuesta.cuerpo)).toMatchObject({ status: 403, instance: "/exportacion" });
+          expect(respuesta.cuerpo).not.toMatch(/Ana-Gomez|crm\.ejemplo/);
+        }
+        expect(auditadas).toHaveLength(0);
+      },
+    );
+
+    it.each(CON_CONSULTA)(
+      "REQ-PLA-003: la auditoría de una ruta reservada guarda solo el camino, %s",
+      async (_, direccion) => {
+        const instancia = await crearAppReservada();
+        const token = await emisor.tokenDe(conRoles(concesionario, "administracion"));
+        expect((await pedirPorLaRed(instancia, direccion, token)).estado).toBe(200);
+        expect(auditadas).toEqual([
+          expect.objectContaining({ ruta: "/exportacion", url: "/exportacion", motivo: "administracion" }),
+        ]);
+        expect(JSON.stringify(auditadas)).not.toMatch(/Ana-Gomez|crm\.ejemplo/);
+      },
+    );
+
+    it("REQ-PLA-003: la auditoría de una consulta de la CNRT guarda solo el camino", async () => {
+      const instancia = await crearApp();
+      const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.cnrt);
+      for (const direccion of ["/sucesos/C14#nombre=Ana-Gomez", "http://crm.ejemplo/sucesos/C14?nombre=Ana-Gomez"]) {
+        expect((await pedirPorLaRed(instancia, direccion, token)).estado).toBe(200);
+      }
+      expect(auditadas.map((a) => [a.motivo, a.url])).toEqual([
+        ["consulta-cnrt", "/sucesos/C14"],
+        ["consulta-cnrt", "/sucesos/C14"],
+      ]);
+    });
+
+    it("REQ-PLA-003: una dirección que ya se guardaba bien no cambia, tampoco con «?» o «#» codificados en el camino", async () => {
+      const instancia = await crearAppReservada();
+      const token = await emisor.tokenDe(conRoles(concesionario, "datos_reservados"));
+      // Un parámetro codificado es parte del camino: queda como vino, sin decodificar.
+      const caminos = ["/testigos/C3", "/testigos/C%2014", "/testigos/a%3Fb", "/testigos/a%23b"];
+      for (const camino of caminos) await pedirPorLaRed(instancia, camino, token);
+      expect(auditadas.map((a) => a.url)).toEqual(caminos);
+    });
+
+    it("REQ-PLA-003: una dirección que el enrutador no puede leer responde 400 y no se audita", async () => {
+      const instancia = await crearAppReservada();
+      const token = await emisor.tokenDe(conRoles(concesionario, "administracion"));
+      // La forma absoluta con «#» es una de ellas: nunca llega al rechazo ni a la auditoría.
+      const ilegibles = ["http://crm.ejemplo/exportacion#nombre=Ana-Gomez", "http://a:99999/exportacion", "/%zz"];
+      for (const direccion of ilegibles) {
+        expect((await pedirPorLaRed(instancia, direccion, token)).estado, direccion).toBe(400);
+        expect((await pedirPorLaRed(instancia, direccion)).estado, direccion).toBe(400);
+      }
+      expect(auditadas).toHaveLength(0);
     });
   });
 });
