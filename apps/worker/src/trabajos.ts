@@ -9,11 +9,14 @@
 //  - `encoladoPor`: el evento que lo encola. El worker arma un suscriptor del despachador que valida los datos del
 //    evento con el esquema del trabajo y lo encola dentro de la transacción de la recepción (idempotente por
 //    `evento.id`, ADR 0003: si la recepción ya existe, el despachador no lo vuelve a correr).
-// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza.
+// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. El error de cada intento queda entero en el
+// log; pg-boss guarda en `pgboss.job.output` lo que se lanza, con todas sus propiedades, así que recibe un
+// `TrabajoFallido` con el código y sin el mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; T1-512).
 import type { Kysely, Transaction } from "@crm/db";
 import type { Evento, Suscriptor } from "@crm/eventos";
 import { CompiledQuery } from "kysely";
 import type { PgBoss, QueuePolicy, SendOptions } from "pg-boss";
+import { codigoDelError, DONDE_QUEDO_EL_MENSAJE } from "./codigoDelError.ts";
 import type { Log } from "./log.ts";
 import type { ContextoDeTarea } from "./tareas.ts";
 
@@ -185,6 +188,14 @@ export class PoliticaDeColaDistinta extends Error {
   }
 }
 
+/** Lo que pg-boss guarda de un intento que falló: sin el error original ni como `cause`, que también se guardaría. */
+export class TrabajoFallido extends Error {
+  constructor(trabajo: string, error: unknown) {
+    super(`falló ${trabajo}: ${codigoDelError(error)}. ${DONDE_QUEDO_EL_MENSAJE}`);
+    this.name = "TrabajoFallido";
+  }
+}
+
 /** Crea la cola de cada trabajo, verifica su política y la atiende. */
 export async function registrarTrabajos(
   trabajos: readonly TrabajoADemanda[],
@@ -216,18 +227,26 @@ export async function registrarTrabajos(
             continue;
           }
           const inicio = Date.now();
+          const intento = job.retryCount + 1;
+          const ultimoIntento = job.retryCount >= job.retryLimit;
           const manejando = trabajo.manejar(payload, {
             trabajoId: job.id,
             db,
             log,
             senal: job.signal,
-            intento: job.retryCount + 1,
-            ultimoIntento: job.retryCount >= job.retryLimit,
+            intento,
+            ultimoIntento,
             apagando,
           });
           enCurso.add(manejando);
           try {
             await manejando;
+          } catch (error) {
+            log.error(
+              { err: error, trabajo: trabajo.nombre, trabajoId: job.id, intento, ultimoIntento },
+              "falló un intento del trabajo",
+            );
+            throw new TrabajoFallido(trabajo.nombre, error);
           } finally {
             enCurso.delete(manejando);
           }

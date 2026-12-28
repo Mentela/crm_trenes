@@ -36,6 +36,9 @@
 // no es una falla del pedido: pg-boss devuelve el trabajo a la cola y el reintento lo retoma (`en-curso` → `en-curso`).
 // En el último intento no hay quien lo retome: ninguna falla, ni el apagado ni la carga del pedido, relanza sin pasar
 // antes el pedido a `fallido` (T1-221).
+// El motivo de la falla queda para siempre en la auditoría y sale en la exportación final: lleva un texto fijo y el
+// código del error, nunca su mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; contrato 24.3.3). El
+// mensaje queda en el log, que escribe trabajos.ts en cada intento fallido (T1-512).
 // La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos. Si el proceso muere sin correrlo,
 // la borra el worker de esa máquina, al arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento
 // del trabajo (restos.ts, T1-411).
@@ -75,6 +78,7 @@ import {
 } from "@crm/exportacion/worker";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
+import { codigoDelError, DONDE_QUEDO_EL_MENSAJE } from "../codigoDelError.ts";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
@@ -145,7 +149,7 @@ export const MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO = "el worker se apagó en el ú
 
 /**
  * Motivo de la falla cuando el último intento no pudo ni cargar el pedido (T1-221). Sin el texto del error, que puede
- * traer datos del pedido: queda en la salida del trabajo de pg-boss.
+ * traer datos del pedido: queda en el log del worker (T1-512).
  */
 export const MOTIVO_CARGA_FALLIDA = "reintentos agotados: no se pudo cargar el pedido";
 
@@ -154,7 +158,6 @@ export const ARCHIVO_DEL_MANIFIESTO = "manifiesto.json";
 export const FORMATO_DEL_PAQUETE = "crm-exportacion-completa";
 
 const DIA_MS = 24 * 60 * 60 * 1000;
-const LARGO_MAXIMO_DEL_MOTIVO = 4000;
 
 /** El manifiesto único del paquete (`manifiesto.json` en su raíz). */
 export type ManifiestoDelPaquete = {
@@ -214,10 +217,8 @@ const esquemasDelMonorepo = async () => (await descubrirFuentes(RAIZ_DEL_MONOREP
 
 const recursoDelPedido = (id: string) => `exportacion.pedido/${id}`;
 
-const motivoDe = (error: unknown) => {
-  const texto = error instanceof Error ? error.message : String(error);
-  return texto.length > LARGO_MAXIMO_DEL_MOTIVO ? `${texto.slice(0, LARGO_MAXIMO_DEL_MOTIVO - 1)}…` : texto;
-};
+/** Ley 25.326, art. 4; contrato 24.3.3: la auditoría no se corrige, así que va el código del error y no su mensaje. */
+const motivoDe = (error: unknown) => `reintentos agotados: ${codigoDelError(error)}. ${DONDE_QUEDO_EL_MENSAJE}`;
 
 async function sha256De(archivo: string): Promise<string> {
   const huella = createHash("sha256");
@@ -431,6 +432,7 @@ export function crearTrabajoDeExportacionCompleta(
         "exportación completa lista",
       );
     } catch (error) {
+      // Su mensaje lo arma `verificarCadena` con textos fijos y números de registro: no cita lo auditado.
       if (error instanceof CadenaRota) return fallar(db, contexto, pedidoId, error.message);
       if (senal.aborted) {
         // Un corte (apagado del worker): pg-boss lo devuelve a la cola y el reintento lo retoma.
@@ -439,9 +441,11 @@ export function crearTrabajoDeExportacionCompleta(
           if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
           throw error;
         }
+        // No se relanza: este es el único lugar donde queda el error que cortó el trabajo.
+        log.error({ err: error, pedidoId, trabajoId: contexto.trabajoId }, "la exportación completa venció");
         return fallar(db, contexto, pedidoId, MOTIVO_VENCIMIENTO);
       }
-      if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, `reintentos agotados: ${motivoDe(error)}`);
+      if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, motivoDe(error));
       throw error;
     } finally {
       if (carpeta) await rm(carpeta, { recursive: true, force: true });
