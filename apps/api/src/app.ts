@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "@crm/db";
 import { identidad, type OpcionesAsignacionesDeRed, type Verificador } from "@crm/identidad";
-import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, soloElCamino } from "@crm/nucleo";
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyError,
@@ -11,7 +11,6 @@ import Fastify, {
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { instalarControlDeTextos } from "./controlDeTextos.ts";
-import { sinConsulta } from "./direccion.ts";
 import { instalarLectorDeJson } from "./entradasEnUtf8.ts";
 import {
   LIMITE_DE_SUBIDAS_DE_LA_CONSTATACION,
@@ -122,11 +121,11 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   });
 
   app.setErrorHandler((error, request, reply) => {
-    // instance sin query string: no refleja tokens ni datos personales que vengan en la URL.
+    // instance es solo el camino: no refleja tokens, claves ni datos personales que vengan en la URL (Ley 25.326, art. 4).
     // El 422 de un texto que no se puede guardar no repite lo recibido: si vino en la dirección, va la plantilla de la ruta.
     const normalizado = normalizar(error);
     const sinRepetir = normalizado instanceof ErrorDeDominio && normalizado.codigo === "texto-no-admitido";
-    const instance = (sinRepetir && request.routeOptions.url) || sinConsulta(request.url);
+    const instance = (sinRepetir && request.routeOptions.url) || soloElCamino(request.url);
     const problema = aProblema(normalizado, { instance, traceId: request.id });
     if (!(normalizado instanceof ErrorDeDominio)) request.log.error({ err: error }, "error no controlado");
     else request.log.warn({ codigo: problema.codigo, status: problema.status }, "solicitud rechazada");
@@ -134,7 +133,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   });
 
   app.setNotFoundHandler((request, reply) => {
-    const instance = sinConsulta(request.url);
+    const instance = soloElCamino(request.url);
     const problema = aProblema(
       new ErrorDeDominio({ codigo: "http-404", titulo: TITULOS_4XX[404] ?? "No encontrado", estado: 404 }),
       { instance, traceId: request.id },
