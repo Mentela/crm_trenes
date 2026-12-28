@@ -19,6 +19,7 @@ import {
   type Conexion,
   sonRamalesAsignados,
 } from "./asignaciones.ts";
+import { soloElCamino } from "./direccion.ts";
 import {
   ACCIONES,
   type Accion,
@@ -52,8 +53,8 @@ declare module "fastify" {
 export type MotivoDeAuditoria = "consulta-cnrt" | RolReservado;
 
 /**
- * Lo que se audita de cada consulta de la CNRT y de cada uso de una ruta reservada. `url` va sin query string: no se
- * guardan datos que viajen ahí. `momento` es la hora del uso.
+ * Lo que se audita de cada consulta de la CNRT y de cada uso de una ruta reservada. `url` es solo el camino
+ * (`soloElCamino`): no se guardan datos que viajen en la consulta. `momento` es la hora del uso.
  */
 export type ConsultaAuditable = {
   usuario: Usuario;
@@ -138,10 +139,8 @@ const accionDe = (permiso: Exclude<PermisoDeRuta, "publico">): Accion => permiso
 const rolDe = (permiso: Exclude<PermisoDeRuta, "publico">): RolReservado | undefined =>
   "rol" in permiso ? permiso.rol : undefined;
 
-const sinQuery = (url: string) => url.split("?")[0] ?? url;
-
 function rechazar(request: FastifyRequest, reply: FastifyReply, error: ErrorDeDominio, conToken: boolean) {
-  const problema = aProblema(error, { instance: sinQuery(request.url), traceId: request.id });
+  const problema = aProblema(error, { instance: soloElCamino(request.url), traceId: request.id });
   if (problema.status === 401) {
     // RFC 6750: el cliente sabe que tiene que mandar (o renovar) un Bearer token.
     reply.header("www-authenticate", conToken ? 'Bearer realm="crm", error="invalid_token"' : 'Bearer realm="crm"');
@@ -201,7 +200,7 @@ const plugin: FastifyPluginAsync<OpcionesIdentidad> = async (app, opciones) => {
         usuario,
         metodo: request.method,
         ruta: request.routeOptions.url,
-        url: sinQuery(request.url),
+        url: soloElCamino(request.url),
         recurso: permiso.recurso,
         traceId: request.id,
         motivo,
