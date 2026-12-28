@@ -55,6 +55,7 @@ Un cuerpo JSON escrito en otra codificación se guarda cambiado y sin aviso. La 
 - **BOM de UTF-8:** se acepta y se ignora, como antes.
 - **U+FFFD bien escrito,** en bytes o como `\ufffd`: se acepta.
 - **Rutas sin cuerpo declarado** (las 13 de la T1-520): también 400 y 415. Ya leían el cuerpo que les mandaran, y respondían 400 a un JSON mal escrito.
+- **Una dirección que no existe:** con el cuerpo mal codificado responde 400 o 415 en vez de 404, porque el cuerpo se lee antes. Con un cuerpo bien escrito sigue en 404.
 - **`text/plain`:** tiene su propio lector, que no se tocó. Toda ruta con cuerpo responde 400, porque ninguna acepta un texto solo.
 - **Un `GET` con cuerpo:** Fastify no lo lee.
 
