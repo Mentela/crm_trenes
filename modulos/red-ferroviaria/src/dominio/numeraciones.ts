@@ -80,14 +80,14 @@ function imagen({ tramo, metros }: Pedazo, de: FechaCivil, a: FechaCivil): Metro
   return x < y ? [x, y] : [y, x];
 }
 
-export const abarcan = (partes: readonly Metros[]): Metros => [
+const abarcan = (partes: readonly Metros[]): Metros => [
   Math.min(...partes.map((p) => p[0])),
   Math.max(...partes.map((p) => p[1])),
 ];
 const iguales = (a: Metros, b: Metros) => a[0] === b[0] && a[1] === b[1];
 
 /** De menor a mayor, y en uno solo los que se tocan. */
-export function unidos(partes: readonly Metros[]): Metros[] {
+function unidos(partes: readonly Metros[]): Metros[] {
   const juntos: Metros[] = [];
   for (const [desde, hasta] of [...partes].sort((a, b) => a[0] - b[0])) {
     const ultimo = juntos.at(-1);
@@ -97,7 +97,7 @@ export function unidos(partes: readonly Metros[]): Metros[] {
   return juntos;
 }
 /** Lo de `partes` que no está en `sin`. */
-export const menos = (partes: readonly Metros[], sin: readonly Metros[]): Metros[] =>
+const menos = (partes: readonly Metros[], sin: readonly Metros[]): Metros[] =>
   sin.reduce<Metros[]>(
     (quedan, [desde, hasta]) =>
       quedan
@@ -109,9 +109,14 @@ export const menos = (partes: readonly Metros[], sin: readonly Metros[]): Metros
     [...partes],
   );
 
-/** Cada parte de unos km, con los números de otro día. */
-export const imagenes = (n: Numeraciones, km: Progresivas, dia: FechaCivil, aDia: FechaCivil): Metros[] =>
-  pedazosDe(n, km, dia).map((p) => imagen(p, dia, aDia));
+/** Los pedazos de vía de unos km, con los números de otro día. No entra lo que ese día es de otro tramo. */
+export const pedazosEn = (n: Numeraciones, km: Progresivas, dia: FechaCivil, aDia: FechaCivil): Metros[] =>
+  unidos(
+    pedazosDe(n, km, dia)
+      .map((p) => ({ metros: imagen(p, dia, aDia), via: enLaVia(n, enKm(p.metros), dia) }))
+      .filter(({ metros, via }) => unidos(enLaVia(n, enKm(metros), aDia)).join() === unidos(via).join())
+      .map((p) => p.metros),
+  );
 
 /** Los días en que empieza a regir cada numeración entre esos: el primero, y cada uno en que algo del ramal cambia. */
 export function comienzos(n: Numeraciones, { vigenteDesde, vigenteHasta }: Dias): FechaCivil[] {
@@ -120,6 +125,13 @@ export function comienzos(n: Numeraciones, { vigenteDesde, vigenteHasta }: Dias)
     .flatMap((v) => [v.vigenteDesde, v.vigenteHasta])
     .filter((d): d is FechaCivil => d !== null && vigenteDesde < d && (vigenteHasta === null || d < vigenteHasta));
   return [vigenteDesde, ...[...new Set(cambian)].sort()];
+}
+
+/** Las numeraciones por las que se pasa para ir de la de un día a la de otro, para adelante o para atrás. */
+function camino(n: Numeraciones, dia: FechaCivil, aDia: FechaCivil): FechaCivil[] {
+  const [vigenteDesde, vigenteHasta] = [dia, aDia].sort() as [FechaCivil, FechaCivil];
+  const dias = [...comienzos(n, { vigenteDesde, vigenteHasta }), vigenteHasta];
+  return dia <= aDia ? dias : dias.reverse();
 }
 
 /**
@@ -209,23 +221,41 @@ export function llevarKm(n: Numeraciones, km: Progresivas, dia: FechaCivil, dias
     else grupos.at(-1)?.push(i);
   }
 
-  const alReves = km.kmDesde > km.kmHasta;
+  const descendente = km.kmDesde > km.kmHasta;
   const partes = grupos.map((grupo): ParteSeguida => {
     const [primero, ultimo] = [grupo[0], grupo.at(-1)] as [number, number];
     const suyos = abarcan(grupo.map((i) => (pedazos[i] as Pedazo).metros));
     const enOrden = ([desde, hasta]: Metros, invertido: boolean): Progresivas =>
-      enKm(alReves !== invertido ? [hasta, desde] : [desde, hasta]);
+      enKm(descendente !== invertido ? [hasta, desde] : [desde, hasta]);
+    // Como en `correrVersiones`, un corrimiento por vez: el que queda en los mismos km conserva los números, y si no, cada
+    // extremo sigue a su punto de la vía. Si cambia el orden de los tramos, van del menor al mayor, como se dieron.
+    const seInvierte = (hasta: FechaCivil): boolean => {
+      let invertido = false;
+      let antes = suyos;
+      for (const paso of camino(n, dia, hasta)) {
+        const [abajo, arriba] = abarcan(grupo.map((i) => imagen(pedazos[i] as Pedazo, dia, paso)));
+        const ahi: Metros = [
+          puntoEn((pedazos[primero] as Pedazo).tramo, suyos[0], dia, paso),
+          puntoEn((pedazos[ultimo] as Pedazo).tramo, suyos[1], dia, paso),
+        ];
+        if (!ahi.includes(abajo) || !ahi.includes(arriba)) {
+          invertido = false;
+          antes = [abajo, arriba];
+          continue;
+        }
+        const seDaVuelta = ahi[0] < ahi[1] !== antes[0] < antes[1];
+        if (seDaVuelta && !iguales([ahi[1], ahi[0]], antes)) invertido = !invertido;
+        antes = ahi;
+      }
+      return invertido;
+    };
     const suyas: KmDeUnosDias[] = [];
     for (const [i, { desde, partes: van }] of dondeVan.entries()) {
       const metros = abarcan(grupo.map((x) => van[x] as Metros));
-      const invertido =
-        !iguales(metros, suyos) &&
-        puntoEn((pedazos[primero] as Pedazo).tramo, suyos[0], dia, desde) === metros[1] &&
-        puntoEn((pedazos[ultimo] as Pedazo).tramo, suyos[1], dia, desde) === metros[0];
       const vigenteHasta = dondeVan[i + 1]?.desde ?? dias.vigenteHasta;
       const anterior = suyas.at(-1);
       if (anterior && iguales(extremosEnMetros(anterior), metros)) anterior.vigenteHasta = vigenteHasta;
-      else suyas.push({ ...enOrden(metros, invertido), vigenteDesde: desde, vigenteHasta });
+      else suyas.push({ ...enOrden(metros, seInvierte(desde)), vigenteDesde: desde, vigenteHasta });
     }
     return { km: enOrden(suyos, false), dias: suyas };
   });
@@ -280,7 +310,7 @@ export function llevarSeguido(
 
 /**
  * Los extremos de unos km en la numeración de otro día, para mostrarlos: de menor a mayor, o al revés según `sentido`. No
- * dicen qué punta de la vía es cada uno: para seguir a una de un día a otro va `puntasDe` (`extremosDeSegmentos.ts`).
+ * dicen qué punta de la vía es cada uno: para eso va `traducirSegmento`.
  */
 export function extremosEn(
   n: Numeraciones,
@@ -345,6 +375,85 @@ export function enLaVia(n: Numeraciones, km: Progresivas, dia: FechaCivil): Metr
   return pedazosDe(n, km, dia).flatMap((p) =>
     p.tramo === null ? [p.metros] : alNacer(p.tramo, imagen(p, dia, (p.tramo[0] as VersionDeProgresivas).vigenteDesde)),
   );
+}
+
+/** Unos km con los números de otro día. */
+export type KmTraducidos = {
+  km: Progresivas;
+  /** Cada extremo es el mismo punto de la vía. Si no, cubren la misma vía, pero en otro orden: son el menor y el mayor. */
+  mismosExtremos: boolean;
+};
+
+/** Los mismos km de vía con los números de otro día; `null` si ese día no son un solo pedazo. */
+export function traducirSegmento(
+  n: Numeraciones,
+  km: Progresivas,
+  dia: FechaCivil,
+  aDia: FechaCivil,
+): KmTraducidos | null {
+  const pedazos = pedazosDe(n, km, dia);
+  if (pedazos.some((p) => perdioLaVia(n, p, dia, aDia))) return null;
+  const metros = abarcan(pedazos.map((p) => imagen(p, dia, aDia)));
+  const via = (e: Progresivas, d: FechaCivil) => unidos(enLaVia(n, e, d)).join();
+  if (via(enKm(metros), aDia) !== via(km, dia)) return null;
+  const [primero, ultimo] = [pedazos[0], pedazos.at(-1)] as [Pedazo, Pedazo];
+  const extremos: Metros = [
+    puntoEn(primero.tramo, primero.metros[0], dia, aDia),
+    puntoEn(ultimo.tramo, ultimo.metros[1], dia, aDia),
+  ];
+  const mismosExtremos = extremos.includes(metros[0]) && extremos.includes(metros[1]);
+  const traducidos = enKm(mismosExtremos ? extremos : metros);
+  return { km: km.kmDesde < km.kmHasta ? traducidos : alReves(traducidos), mismosExtremos };
+}
+export const alReves = ({ kmDesde, kmHasta }: Progresivas): Progresivas => ({ kmDesde: kmHasta, kmHasta: kmDesde });
+
+export const sonIguales = (a: Progresivas, b: Progresivas) => a.kmDesde === b.kmDesde && a.kmHasta === b.kmHasta;
+export const mismoSentido = (a: Progresivas, b: Progresivas) => a.kmDesde < a.kmHasta === b.kmDesde < b.kmHasta;
+
+/**
+ * Los km de una versión en la numeración de `base`, o `null` si ahí no se los puede leer. Si por el corrimiento cubre la
+ * misma vía en otro orden, cuenta como la dejó el corrimiento, que no le cambió los números; para atrás no se sabe.
+ */
+export function leerEn(n: Numeraciones, km: Progresivas, dia: FechaCivil, base: FechaCivil): Progresivas | null {
+  const leidos = traducirSegmento(n, km, dia, base);
+  if (!leidos || !(leidos.mismosExtremos || base <= dia)) return null;
+  // Tiene que poder volver: la vía de un tramo que salió y se incorporó de nuevo no se sigue desde los días del primero.
+  return traducirSegmento(n, leidos.km, base, dia) && leidos.km;
+}
+
+/**
+ * Al invertir un tramo, el segmento que lo cubre entero, o que está justo en el medio, queda en los mismos km, y al cambiar
+ * el orden de los tramos un extremo deja de serlo. Una versión que empieza después puede haberse cargado antes o después de
+ * registrar el corrimiento, así que por los números no se sabe si `kmDesde` es una punta o la otra.
+ */
+const puedeEstarAlReves = (n: Numeraciones, v: Progresivas & Dias, desde: FechaCivil): boolean => {
+  const lecturas = camino(n, desde, v.vigenteDesde).map((dia) => traducirSegmento(n, v, v.vigenteDesde, dia));
+  return lecturas.some((l, i) => {
+    const antes = lecturas[i - 1];
+    return l && (!l.mismosExtremos || (antes && sonIguales(l.km, alReves(antes.km))));
+  });
+};
+
+/**
+ * Las versiones de un segmento, de la primera a la última, sin tocar qué vía cubre ninguna: la que puede estar al revés va
+ * en el sentido de la anterior o, si no hay, de la primera que se sabe para qué lado va.
+ */
+export function enSuSentido<V extends Progresivas & Dias>(n: Numeraciones, versiones: readonly V[]): V[] {
+  const [primera] = versiones;
+  if (!primera) return [];
+  const { vigenteDesde } = primera;
+  const origen = n.reduce((dia, [t]) => (t && t.vigenteDesde < dia ? t.vigenteDesde : dia), vigenteDesde);
+  const leidas = versiones.map((v) => ({
+    v,
+    km: leerEn(n, v, v.vigenteDesde, vigenteDesde),
+    dudosa: puedeEstarAlReves(n, v, origen),
+  }));
+  let anterior = leidas.find((l) => l.km && !l.dudosa)?.km;
+  return leidas.map(({ v, km, dudosa }) => {
+    const alContrario = dudosa && km && anterior && !mismoSentido(anterior, km);
+    if (km) anterior = alContrario ? alReves(km) : km;
+    return alContrario ? { ...v, ...alReves(v) } : v;
+  });
 }
 
 /** Dónde queda un corte en unos días: el km, y si los km menores de la numeración en que se pidió son también los menores. */

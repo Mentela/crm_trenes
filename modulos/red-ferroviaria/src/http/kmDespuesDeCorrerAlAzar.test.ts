@@ -459,15 +459,116 @@ const casos = [
   }),
 ].map((c, i) => ({ ...c, i: i + 1 }));
 
+/** Un punto por su distancia al km menor del tramo en el listado, para que los dos tramos crezcan para el mismo lado. */
+type Lugar = { tramo: number; x: number };
+/** Lo que tiene que decir el segmento desde un día, hasta la que sigue. */
+type Version = { desde: string; de: Lugar; a: Lugar; kmPorHora: number };
+type Paso =
+  | { que: "correr"; mudanza: Mudanza }
+  | { que: "corregir"; dia: string; desde: string | null; va: Omit<Version, "desde"> };
+type Historia = { tramos: Extremos[]; inicio: Version; pasos: { paso: Paso; quedan: Version[] }[] };
+
+const CORRIDAS = ["2026-04-20", "2026-05-01", "2026-06-01"];
+const DIAS_DE_LA_HISTORIA = [...DIAS, "2026-04-19", "2026-04-20", "2026-05-10", "2026-06-05"].sort();
+const mismoLugar = (p: Lugar, q: Lugar) => p.tramo === q.tramo && p.x === q.x;
+const versionDel = (versiones: readonly Version[], dia: string) => versiones.findLastIndex((v) => v.desde <= dia);
+
+/**
+ * Cómo tiene que quedar: cada dato que cambia, cambia también en las versiones seguidas que decían lo mismo. Se decide con los
+ * puntos de la vía, sin km ni numeraciones. Con `desde`, solo de ese día en adelante.
+ */
+function corregirLugares(versiones: readonly Version[], dia: string, desde: string | null, va: Omit<Version, "desde">) {
+  const quedan = versiones.map((v) => ({ ...v }));
+  if (desde !== null)
+    quedan.splice(versionDel(quedan, dia) + 1, 0, { ...(quedan[versionDel(quedan, dia)] as Version), desde });
+  const i = versionDel(quedan, dia);
+  const era = { ...(quedan[i] as Version) };
+  const cambia = {
+    de: (v: Version) => mismoLugar(v.de, era.de) && Object.assign(v, { de: va.de }),
+    a: (v: Version) => mismoLugar(v.a, era.a) && Object.assign(v, { a: va.a }),
+    kmPorHora: (v: Version) => v.kmPorHora === era.kmPorHora && Object.assign(v, { kmPorHora: va.kmPorHora }),
+  };
+  for (const cambiar of Object.values(cambia)) {
+    for (let j = i; quedan[j] && cambiar(quedan[j] as Version); j++);
+    if (desde === null) for (let j = i - 1; quedan[j] && cambiar(quedan[j] as Version); j--);
+  }
+  return quedan;
+}
+
+/** Un segmento con varias versiones, y corrimientos y correcciones mezclados: unas se cargan antes de correr, y otras después. */
+function armarHistoria(azar: Azar): Historia {
+  const tramos = [
+    [10, 20],
+    [20, 30],
+  ].map(([a, b]) => (azar.si() ? [b, a] : [a, b]) as Extremos);
+  const actuales = [...tramos];
+  const correr = (dia: string): Mudanza => {
+    for (;;) {
+      const tramo = azar.entre(0, 1);
+      const antes = actuales[tramo] as Extremos;
+      const otro = actuales[1 - tramo] as Extremos;
+      // Invertido en el lugar, del otro lado del otro tramo, o lejos.
+      const lo = azar.uno([Math.min(...antes), Math.min(...antes), Math.max(...otro), azar.entre(1, 60)]);
+      const km: Extremos = azar.si() ? [lo, lo + 10] : [lo + 10, lo];
+      const seEncima = lo < Math.max(...otro) && Math.min(...otro) < lo + 10;
+      if (seEncima || (km[0] === antes[0] && km[1] === antes[1])) continue;
+      actuales[tramo] = km;
+      return { tramo, km, dia };
+    }
+  };
+  /** Con estos, el segmento es seguido el tramo entero o queda justo en el medio: invertirlo no le cambia los km. */
+  const de = () => azar.uno([0, 0, 2000, 3000]);
+  const a = () => azar.uno([LARGO, LARGO, 8000, 7000]);
+  const tramo = azar.entre(0, 1);
+  const inicio: Version = { desde: DESDE, de: { tramo, x: de() }, a: { tramo, x: a() }, kmPorHora: 30 };
+  let versiones = [inicio];
+  const corregir = (): Historia["pasos"][number] => {
+    for (;;) {
+      const dia = azar.uno(DIAS_DE_LA_HISTORIA);
+      const desde = azar.si() ? dia : null;
+      // El primer día de una versión no hay un valor de antes: eso no es un cambio.
+      if (desde !== null && versiones.some((v) => v.desde === desde)) continue;
+      const era = versiones[versionDel(versiones, dia)] as Version;
+      const suyo = azar.entre(0, 3) === 0 ? 1 - era.de.tramo : era.de.tramo;
+      const cuales = azar.entre(0, 2);
+      const va = {
+        de: cuales === 1 ? era.de : { tramo: suyo, x: de() },
+        a: cuales === 2 ? era.a : { tramo: suyo, x: a() },
+        kmPorHora: azar.uno([era.kmPorHora, 20, 25, 30]),
+      };
+      const quedan = corregirLugares(versiones, dia, desde, va);
+      const cambiaAlgo = !mismoLugar(va.de, era.de) || !mismoLugar(va.a, era.a) || va.kmPorHora !== era.kmPorHora;
+      // Una parte en cada tramo puede quedar separada al correr: eso tiene sus propios casos.
+      if (!cambiaAlgo || quedan.some((v) => v.de.tramo !== v.a.tramo)) continue;
+      versiones = quedan;
+      return { paso: { que: "corregir", dia, desde, va }, quedan };
+    }
+  };
+  const pasos: Historia["pasos"] = [];
+  const corridas = CORRIDAS.slice(azar.entre(0, 1));
+  while (corridas.length > 0 || pasos.length < 7) {
+    const dia = azar.entre(0, 2) === 0 || pasos.length >= 7 ? corridas.shift() : undefined;
+    pasos.push(dia ? { paso: { que: "correr", mudanza: correr(dia) }, quedan: versiones } : corregir());
+  }
+  pasos.push(corregir());
+  return { tramos, inicio, pasos };
+}
+const azarDeHistorias = crearAzar(SEMILLA + 3);
+const historias = Array.from({ length: 5 * CASOS_POR_OPERACION }, (_, i) => ({
+  ramal: `historia-${i + 1}`,
+  ...armarHistoria(azarDeHistorias),
+}));
+
 beforeAll(async () => {
-  e = await crearEntornoDeNumeraciones(
-    Object.fromEntries(
+  e = await crearEntornoDeNumeraciones({
+    ...Object.fromEntries(
       casos.flatMap(({ caso, i }) => [
         [`correr-antes-${i}`, caso.tramos],
         [`correr-al-final-${i}`, caso.tramos],
       ]),
     ),
-  );
+    ...Object.fromEntries(historias.map(({ ramal, tramos }) => [ramal, tramos])),
+  });
 });
 afterAll(() => e?.cerrar());
 
@@ -504,3 +605,53 @@ describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA, LOS_DOS_EXTREMOS].map((o) =>
     );
   },
 );
+
+describe("un segmento con una historia cualquiera", () => {
+  it.each(historias.map((h) => [h.ramal, h] as const))(
+    "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: %s, cada corrección llega a los días que terminaban en el mismo punto de la vía",
+    async (ramal, { tramos, inicio, pasos }) => {
+      const r = new Ramal(ramal, { tramos, mudanzas: [], previo: null, capa: "velocidad" });
+      const punto = ({ tramo, x }: Lugar): Punto => {
+        const [desde, hasta] = tramos[tramo] as Extremos;
+        return { tramo, m: desde < hasta ? x : LARGO - x };
+      };
+      const kmEl = ({ de, a }: Pick<Version, "de" | "a">, dia: string) => [de, a].map((l) => r.km(punto(l), dia));
+      const corridas: string[] = [];
+      await e.escribir(SEGMENTOS, e.alta(ramal, "velocidad", kmEl(inicio, DESDE) as [number, number]));
+      let versiones = [inicio];
+      for (const [i, { paso, quedan }] of pasos.entries()) {
+        const contexto = `paso ${i + 1} de ${JSON.stringify({ tramos, inicio, pasos: pasos.slice(0, i + 1) })}`;
+        if (paso.que === "correr") {
+          const { tramo, km, dia } = paso.mudanza;
+          const [desde, hasta] = tramos[tramo] as Extremos;
+          await e.correr(ramal, `${desde} a ${hasta}`, km, dia);
+          r.historia[tramo]?.push({ desde: dia, km });
+          corridas.push(dia);
+        } else {
+          const [s] = await e.segmentos(ramal, paso.dia, "velocidad");
+          if (!s) throw new Error(`Sin segmento: ${contexto}`);
+          // Los km se piden como los ve quien corrige: en la numeración de hoy, o en la última de la versión que ya terminó.
+          const ultima = corridas.findLast((d) => s.vigenteDesde < d && s.vigenteHasta && d < s.vigenteHasta);
+          const lee = paso.desde ?? (s.vigenteHasta === null ? HOY : (ultima ?? s.vigenteDesde));
+          const eran = kmEl(versiones[versionDel(versiones, paso.dia)] as Version, lee);
+          expect([s.kmDesde, s.kmHasta].sort(), contexto).toEqual([...eran].sort());
+          const van = kmEl(paso.va, lee);
+          const [kmDesde, kmHasta] = s.kmDesde === eran[0] ? van : [van[1], van[0]];
+          await e.escribir(CORRIGE, {
+            ...{ versionId: s.versionId, kmDesde, kmHasta, valor: { kmPorHora: paso.va.kmPorHora }, motivo, ...ACTO },
+            ...(paso.desde === null ? { caso: "mal-cargado" } : { caso: "cambio", vigenteDesde: paso.desde }),
+          });
+        }
+        versiones = quedan;
+        for (const dia of DIAS_DE_LA_HISTORIA) {
+          const v = versiones[versionDel(versiones, dia)] as Version;
+          const [desde, hasta] = kmEl(v, dia).sort((p, q) => p - q);
+          expect(await e.dice(ramal, "velocidad", dia, "kmPorHora"), `${dia}, ${contexto}`).toEqual([
+            [desde, hasta, v.kmPorHora],
+          ]);
+        }
+      }
+      await e.sinNadaSuelto(ramal);
+    },
+  );
+});

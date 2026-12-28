@@ -38,13 +38,13 @@ import {
   actoPorLoQueRegia,
   type CapaDelInventario,
   type CorreccionDeSegmento,
-  decidirCorreccionEnCadaNumeracion,
   decidirInicioEnCadaNumeracion,
   esCapaDelInventario,
   exigirDatosDeLaCapa,
   type PedidoDeCorreccionDeSegmento,
   type VersionNueva,
 } from "../dominio/correccionDeCapas.ts";
+import { decidirCorreccionEnCadaNumeracion } from "../dominio/correccionTrasCorrer.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import { enLaVia, type Numeraciones } from "../dominio/numeraciones.ts";
 import { ubicarCorte } from "../dominio/particionDeSegmento.ts";

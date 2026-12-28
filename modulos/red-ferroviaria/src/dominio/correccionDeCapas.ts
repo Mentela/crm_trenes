@@ -10,18 +10,17 @@ import { conflicto } from "@crm/nucleo";
 import { camposImpresos } from "./activosLineales.ts";
 import { type Capa, esCampoSinDato, seCruzanLasVias, segmentoInvalido, type Via } from "./capas.ts";
 import type { CasoDeCorreccion } from "./datosDePaso.ts";
-import { extremosPorNumeracion, seguirCorreccion } from "./extremosDeSegmentos.ts";
 import { CAPAS_DEL_INVENTARIO } from "./inventarioDeInicio.ts";
 import { extremosEnMetros, normalizarKm } from "./km.ts";
 import {
-  type CampoDeKm,
-  diaDeLectura,
+  alReves,
   enLaVia,
-  extremosEn,
-  type KmDeUnosDias,
+  enSuSentido,
   llevarSeguido,
+  type Metros,
+  mismoSentido,
   type Numeraciones,
-  seCorrio,
+  traducirSegmento,
 } from "./numeraciones.ts";
 import { cambioInvalido, type ErrorDeCampo, esFechaCivil, type FechaCivil, rigeEn } from "./vigencia.ts";
 
@@ -44,14 +43,7 @@ export type VersionDeSegmento = {
   vigenteHasta: FechaCivil | null;
   /** Qué vía es, si el ramal cambió de numeración (`enLaVia`): si falta, se comparan los km como están. */
   enLaVia?: Metros[];
-  /**
-   * Hasta dónde llega la corrección de cada extremo, si el ramal cambió de numeración (`seguirCorreccion`): dos versiones
-   * seguidas tienen el mismo si le llega a las dos, tengan el número que tengan. Si falta, se comparan los números.
-   */
-  puntas?: Readonly<Record<CampoDeKm, number>>;
 };
-
-type Metros = readonly [desde: number, hasta: number];
 
 /** Los datos que trae cada capa. Uno que no es de la capa se rechaza: no se descarta en silencio (contrato 5.2.7). */
 function errorDeNombres(capa: CapaDelInventario, linea: string, valor: Valor): ErrorDeCampo[] {
@@ -117,7 +109,7 @@ export type CorreccionDeSegmento = {
   nuevas: VersionNueva[];
   /** Por qué hace falta el acto de la AC o la autorización; `null` si alcanza con el motivo. */
   exigeActo: string | null;
-  /** Los extremos corregidos, con el número de cada numeración: solo si `corregidos` no los dice todos (T1-517). */
+  /** Los extremos corregidos, con el número de cada numeración, si esos días hubo más de una (T1-517). */
   kmPorNumeracion?: DatoDeSegmentoCorregido[];
 };
 
@@ -129,14 +121,6 @@ type Pieza = VersionNueva;
 
 const leerDato = (p: VersionDeSegmento, campo: string): unknown =>
   campo.startsWith("valor/") ? (p.valor[campo.slice("valor/".length)] ?? null) : p[campo as "via" | "kmDesde"];
-
-const esCampoDeKm = (campo: string): campo is CampoDeKm => campo === "kmDesde" || campo === "kmHasta";
-
-/** Dicen lo mismo en ese campo; en un extremo, si terminan en el mismo punto de la vía (técnico 24.1.3). */
-const dicenLoMismo = (a: VersionDeSegmento, b: VersionDeSegmento, campo: string): boolean =>
-  esCampoDeKm(campo) && a.puntas && b.puntas
-    ? a.puntas[campo] === b.puntas[campo]
-    : comoTexto(leerDato(a, campo)) === comoTexto(leerDato(b, campo));
 
 function conDato(p: Pieza, campo: string, valor: unknown): Pieza {
   const corregida = { ...p, corregida: true, campos: [...p.campos, campo] };
@@ -451,7 +435,7 @@ export function decidirInicioDeSegmento(
 }
 
 /** El inicio va con «mal cargado», solo y con una fecha que existe (422 si no). */
-function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCorreccionDeSegmento): FechaCivil {
+export function exigirInicioSolo({ versionId: _v, caso, inicio, ...resto }: PedidoDeCorreccionDeSegmento): FechaCivil {
   const solo = caso === "mal-cargado" && Object.values(resto).every((dato) => dato === undefined);
   if (solo && esFechaCivil(inicio)) return inicio;
   const mensaje = solo
@@ -477,7 +461,6 @@ export function decidirCorreccionDeSegmento(
     hasta: v.vigenteHasta,
     descartada: false,
   })),
-  laViaDe?: (v: VersionDeSegmento) => Metros[],
 ): CorreccionDeSegmento {
   if (pedido.inicio !== undefined) return decidirInicioDeSegmento(versiones, exigirInicioSolo(pedido));
   const datos = validarPedido(pedido, donde);
@@ -507,7 +490,7 @@ export function decidirCorreccionDeSegmento(
     if (comoTexto(anterior) === comoTexto(valor)) continue;
     const sigueIgual = (a: number, b: number) =>
       piezas[a]?.vigenteHasta === piezas[b]?.vigenteDesde &&
-      dicenLoMismo(piezas[a] as Pieza, piezas[b] as Pieza, campo);
+      comoTexto(leerDato(piezas[a] as Pieza, campo)) === comoTexto(leerDato(piezas[b] as Pieza, campo));
     let desde = inicio;
     let hasta = inicio;
     while (desde > 0 && sigueIgual(desde - 1, desde)) desde--;
@@ -534,7 +517,6 @@ export function decidirCorreccionDeSegmento(
     for (let i = desde; i <= hasta; i++) piezas[i] = conDato(piezas[i] as Pieza, campo, valor);
   }
   if (corregidos.length === 0) throw conflicto("El segmento ya tiene esos datos en esa fecha");
-  const conSuVia = (v: VersionDeSegmento) => (laViaDe ? { ...v, enLaVia: laViaDe(v) } : v);
 
   // La última versión cortada queda como estaba, con su baja; las demás ya la tienen y se reemplazan enteras.
   const baja =
@@ -545,103 +527,14 @@ export function decidirCorreccionDeSegmento(
     baja,
     reemplazadas: [...tocadas].filter((id) => id !== baja?.versionId),
     nuevas: piezas.filter((p) => p.corregida || (tocadas.has(p.versionId) && p.versionId !== baja?.versionId)),
-    exigeActo: actoNecesario(antes.map(conSuVia), piezas.map(conSuVia), desdes, dicho),
+    exigeActo: actoNecesario(antes, piezas, desdes, dicho),
   };
 }
 
-const COMO_SEGUIR =
+/** Qué hacer con un segmento que no puede quedar entero. */
+export const COMO_SEGUIR =
   "Antes hay que cortarlo ahí: uno de clase se parte con `particiones-de-segmentos-de-clase`; a uno de otra capa se le " +
   "corrige el extremo y el resto se carga aparte. Las dos cosas, hasta el Acta de TdP";
-
-/**
- * Lo mismo que `decidirCorreccionDeSegmento`, en un ramal que cambió de numeración (T1-517; técnico 24.1.3). Los km del
- * pedido se leen en la numeración de hoy si la versión leída rige hoy, y si no, en la de los últimos días en que rigió; con
- * «cambio», en la del día desde el que vale. Un extremo se corrige en las versiones seguidas que terminan en el mismo punto
- * de la vía, y cada una queda con los km de sus propios días. Rechaza (422) los km que algún día no son un solo pedazo.
- */
-export function decidirCorreccionEnCadaNumeracion(
-  n: Numeraciones,
-  versiones: readonly VersionDeSegmento[],
-  pedido: PedidoDeCorreccionDeSegmento,
-  donde: { capa: CapaDelInventario; linea: string },
-  dicho: readonly LoQueDijo[],
-  hoy: FechaCivil,
-): CorreccionDeSegmento {
-  // Si nada se corrió, un número es la misma vía todos los días: alcanza con compararlos.
-  if (!seCorrio(n)) {
-    const comoEstan = dicho.map(({ enLaVia: _enLaVia, ...d }) => d);
-    return decidirCorreccionDeSegmento(versiones, pedido, donde, comoEstan);
-  }
-  if (pedido.inicio !== undefined) return decidirInicioEnCadaNumeracion(n, versiones, exigirInicioSolo(pedido));
-  const leida = versiones.find((v) => v.versionId === pedido.versionId);
-  const dia =
-    pedido.caso === "cambio" && esFechaCivil(pedido.vigenteDesde)
-      ? pedido.vigenteDesde
-      : leida && diaDeLectura(n, leida, hoy);
-  if (!leida || dia === undefined) return decidirCorreccionDeSegmento(versiones, pedido, donde, dicho);
-  const campo = pedido.kmDesde === undefined ? "kmHasta" : "kmDesde";
-
-  const pedidos = {
-    kmDesde: normalizarKm(pedido.kmDesde ?? leida.kmDesde, "kmDesde"),
-    kmHasta: normalizarKm(pedido.kmHasta ?? leida.kmHasta, "kmHasta"),
-  };
-  // Sin largo no hay nada que llevar: lo rechaza (422) la validación del segmento.
-  if (pedidos.kmDesde === pedidos.kmHasta) return decidirCorreccionDeSegmento(versiones, pedido, donde, dicho);
-  const alcance = seguirCorreccion(n, versiones, versiones.indexOf(leida), { de: leida, a: pedidos, dia });
-
-  /** Los km corregidos de una versión, y el día en cuya numeración están. */
-  const kmDe = (p: VersionDeSegmento & Partial<Pieza>): { km: Pick<Pieza, CampoDeKm>; dia: FechaCivil } => {
-    const { kmDesde, kmHasta } = p;
-    if (!p.cambiaKm) return { km: { kmDesde, kmHasta }, dia: p.vigenteDesde };
-    if (p.versionId === leida.versionId) return { km: { kmDesde, kmHasta }, dia };
-    const i = versiones.findIndex((v) => v.versionId === p.versionId);
-    const era = versiones[i] as VersionDeSegmento;
-    const suya = alcance[i] as (typeof alcance)[number];
-    if (suya.km !== null) return { km: suya.km, dia: suya.dia };
-    const [desde, hasta] = extremosEnMetros(extremosEn(n, pedidos, dia, era.vigenteDesde)).map((m) => m / 1000);
-    const mensaje =
-      `La corrección también llega a los días desde el ${era.vigenteDesde}, cuando el segmento iba del km ${era.kmDesde} al ` +
-      `${era.kmHasta}. Con las progresivas de ese día los km pedidos son del ${desde} al ${hasta}, y el segmento no quedaría ` +
-      `en un solo pedazo de vía. ${COMO_SEGUIR}`;
-    throw segmentoInvalido([{ campo, mensaje }]);
-  };
-
-  const plan = decidirCorreccionDeSegmento(
-    versiones.map((v, i) => ({ ...v, puntas: alcance[i]?.ids })),
-    pedido,
-    donde,
-    dicho,
-    (v) => {
-      const suyos = kmDe(v);
-      return enLaVia(n, suyos.km, suyos.dia);
-    },
-  );
-  const movidas: Parameters<typeof extremosPorNumeracion>[1][number][] = [];
-  const nuevas = plan.nuevas.flatMap(({ puntas: _puntas, ...nueva }): VersionNueva[] => {
-    if (!nueva.cambiaKm) return [nueva];
-    const i = versiones.findIndex((v) => v.versionId === nueva.versionId);
-    const era = versiones[i] as VersionDeSegmento;
-    const suyos = kmDe(nueva);
-    const dias: KmDeUnosDias[] = llevarSeguido(n, suyos.km, suyos.dia, nueva, { campo, comoSeguir: COMO_SEGUIR });
-    movidas.push({
-      era,
-      ...suyos,
-      dias,
-      campos: nueva.campos.filter(esCampoDeKm),
-      bajoEn: alcance[i]?.bajoEn ?? [],
-    });
-    if (era === leida) return dias.map((km) => ({ ...nueva, ...km }));
-    // En esos días el extremo que cambió puede ser el otro: el respaldo va con el que cambió (REQ-RED-033).
-    const cambiaron = (["kmDesde", "kmHasta"] as const).filter((c) => suyos.km[c] !== era[c]);
-    const campos = [...nueva.campos.filter((c) => !esCampoDeKm(c)), ...cambiaron];
-    if (campos.length === 0) return [{ ...nueva, ...suyos.km, corregida: false, campos, cambiaKm: false }];
-    return dias.map((km) => ({ ...nueva, ...km, campos }));
-  });
-  const deKm = plan.corregidos.filter((c) => esCampoDeKm(c.campo));
-  const kmPorNumeracion = extremosPorNumeracion(n, movidas);
-  const yaLoDice = comoTexto(kmPorNumeracion) === comoTexto(deKm);
-  return { ...plan, nuevas, ...(yaLoDice ? {} : { kmPorNumeracion }) };
-}
 
 /**
  * Lo mismo que `decidirInicioDeSegmento`, en un ramal que cambió de numeración (T1-517): los días que se agregan van con los
@@ -659,10 +552,15 @@ export function decidirInicioEnCadaNumeracion(
   return {
     ...plan,
     nuevas: plan.nuevas.flatMap((nueva): VersionNueva[] => {
-      const era = versiones.find((v) => v.versionId === nueva.versionId) as VersionDeSegmento;
+      const era = enSuSentido(n, versiones).find((v) => v.versionId === nueva.versionId) as VersionDeSegmento;
       const suyos = llevarSeguido(n, era, era.vigenteDesde, nueva, { campo: "inicio", comoSeguir: COMO_SEGUIR });
       const { enLaVia: _enLaVia, ...sinLaVia } = nueva;
-      return suyos.map((km, i) => ({ ...sinLaVia, ...km, campos: i === 0 ? nueva.campos : [] }));
+      return suyos.map((km, i) => {
+        // Sus números se leen con la numeración del día en que empieza: ahí tiene que ir para el mismo lado que la que sigue.
+        const leidos = traducirSegmento(n, km, km.vigenteDesde, era.vigenteDesde)?.km ?? era;
+        const conSentido = mismoSentido(leidos, era) ? km : { ...km, ...alReves(km) };
+        return { ...sinLaVia, ...conSentido, campos: i === 0 ? nueva.campos : [] };
+      });
     }),
   };
 }

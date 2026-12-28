@@ -729,8 +729,8 @@ export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-camb
  * La corrección de un segmento de las capas que congela el Acta de TdP, o la carga de su clase recibida (T1-444). Cada
  * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
  *
- * Los km de `corregidos` van en la numeración en que se los pidió. `kmPorNumeracion` viene solo si en otros días esos extremos
- * tenían otro número, porque el tramo se corrió (T1-517): los dice todos, cada uno con el que tuvo esos días.
+ * Los km de `corregidos` van en la numeración en que se los pidió. `kmPorNumeracion` viene solo si los días corregidos tienen
+ * más de una, porque en el ramal se corrió un tramo (T1-517): los dice todos, cada uno con el número que tuvo esos días.
  */
 export type DatosSegmentoDeCapaCorregido = {
   segmentoId: string;

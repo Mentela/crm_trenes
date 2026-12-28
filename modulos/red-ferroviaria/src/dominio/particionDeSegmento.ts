@@ -8,7 +8,7 @@ import { conflicto } from "@crm/nucleo";
 import { segmentoInvalido } from "./capas.ts";
 import type { VersionDeSegmento, VersionNueva } from "./correccionDeCapas.ts";
 import { enMetros, extremosEnMetros } from "./km.ts";
-import { type CorteDeUnosDias, cortarEn, diaDeLectura, type Numeraciones } from "./numeraciones.ts";
+import { type CorteDeUnosDias, cortarEn, diaDeLectura, enSuSentido, type Numeraciones } from "./numeraciones.ts";
 import type { FechaCivil } from "./vigencia.ts";
 
 export type ParticionDeSegmento = {
@@ -118,7 +118,7 @@ export function partirVersiones(
   n: Numeraciones = [],
 ): ParticionDeSegmento {
   const plan: ParticionDeSegmento = { reemplazadas: [], primera: [], segunda: [] };
-  for (const v of versiones) {
+  for (const v of enSuSentido(n, versiones)) {
     const donde = cortesDe(n, v, corte);
     // Entera del lado de la primera: sigue como está, en su segmento.
     if ("entera" in donde && donde.entera === "menores") continue;
