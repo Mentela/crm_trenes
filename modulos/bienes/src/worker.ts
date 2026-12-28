@@ -8,7 +8,7 @@ import type { Almacen } from "@crm/archivos";
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import type { Reloj } from "@crm/nucleo";
-import { conConsulta, conciliarFotosPendientes, conRetencionMinima } from "./aplicacion/conciliacionDeFotos.ts";
+import { conciliarFotosPendientes, conRetencionMinima } from "./aplicacion/conciliacionDeFotos.ts";
 import { type AlmacenDeLaConciliacionDePdfs, conciliarPdfsDelActa } from "./aplicacion/conciliacionDePdfsDelActa.ts";
 import { avisarInformeConjunto } from "./aplicacion/informeConjunto.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
@@ -90,9 +90,17 @@ export type ConfiguracionDeLaConciliacion = {
   reloj?: Reloj;
 };
 
-/** Con `consultar` y `versionesDe` (T1-298), para ver una marca de borrado encima de la versión retenida (T1-299). */
+export type ConfiguracionDeLaConciliacionDePdfs = ConfiguracionDeLaConciliacion & {
+  /** Bytes: el tope con que la API aceptó los PDF (T1-400). Por omisión, `TAMANO_MAXIMO_PREDETERMINADO` (50 MiB). */
+  tamanoMaximoDeArchivo?: number;
+};
+
+/**
+ * Con `consultar`, `versionesDe` (T1-298), para ver una marca de borrado encima de la versión retenida (T1-299), y
+ * `retencionMinimaDesde`, para el tope de falla sistémica (T1-400).
+ */
 const conVersiones = (almacen: Almacen): almacen is AlmacenDeLaConciliacionDePdfs =>
-  conConsulta(almacen) && typeof (almacen as Partial<AlmacenDeLaConciliacionDePdfs>).versionesDe === "function";
+  conRetencionMinima(almacen) && typeof (almacen as Partial<AlmacenDeLaConciliacionDePdfs>).versionesDe === "function";
 
 /**
  * La tarea que concilia las fotos `pendiente` de las observaciones con el almacén (REQ-BIE-005; contrato 6.3.5; T1-206):
@@ -130,13 +138,23 @@ export const CONCILIAR_PDFS_DEL_ACTA = "bienes.conciliar-pdfs-del-acta";
  * La tarea que concilia las intenciones `pendiente` de los PDF del acta del inventario inicial y de sus comunicaciones
  * con el almacén (REQ-BIE-006; ADR 0002; T1-217): marca los huérfanos sin borrarlos. Cada hora en el minuto 37 (fuera
  * de la hora en punto y del minuto 23 de las otras dos), en la hora de Buenos Aires. Exige que el almacén traiga
- * `consultar` y `versionesDe` (T1-299): sin ellos, falla al armarse.
+ * `consultar`, `versionesDe` (T1-299) y `retencionMinimaDesde` (T1-400): sin ellos, o con un tope de tamaño que no es
+ * una cantidad de bytes, falla al armarse. `tamanoMaximoDeArchivo` tiene que ser el de la API: un PDF más grande queda
+ * `huella-distinta`.
  */
-export function crearTareaDeConciliarPdfsDelActa(configuracion: ConfiguracionDeLaConciliacion): TareaDeBienes {
-  const { almacen, reloj } = configuracion;
+export function crearTareaDeConciliarPdfsDelActa(configuracion: ConfiguracionDeLaConciliacionDePdfs): TareaDeBienes {
+  const { almacen, reloj, tamanoMaximoDeArchivo } = configuracion;
   if (!conVersiones(almacen)) {
     throw new ConfiguracionInvalida(
-      `La tarea ${CONCILIAR_PDFS_DEL_ACTA} necesita un almacén con consultar y versionesDe (crearAlmacen de @crm/archivos los trae)`,
+      `La tarea ${CONCILIAR_PDFS_DEL_ACTA} necesita un almacén con consultar, versionesDe y retencionMinimaDesde (crearAlmacen de @crm/archivos los trae)`,
+    );
+  }
+  if (
+    tamanoMaximoDeArchivo !== undefined &&
+    !(Number.isSafeInteger(tamanoMaximoDeArchivo) && tamanoMaximoDeArchivo > 0)
+  ) {
+    throw new ConfiguracionInvalida(
+      `La tarea ${CONCILIAR_PDFS_DEL_ACTA} necesita un tamanoMaximoDeArchivo en bytes: ${tamanoMaximoDeArchivo}`,
     );
   }
   return {
@@ -149,6 +167,7 @@ export function crearTareaDeConciliarPdfsDelActa(configuracion: ConfiguracionDeL
         almacen,
         senal,
         ...(reloj ? { reloj } : {}),
+        ...(tamanoMaximoDeArchivo === undefined ? {} : { tamanoMaximoDeArchivo }),
         ...(log ? { log } : {}),
       });
     },

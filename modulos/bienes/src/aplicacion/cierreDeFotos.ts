@@ -42,10 +42,10 @@ import {
   codigoDelErrorDelAlmacen,
   comprobarLaGuardada,
   detalleDelError,
-  type FotoGuardada,
+  type FotoDeControl,
   type FotoMirada,
+  fotosDeControl,
   mirarLaFoto,
-  ultimaGuardada,
 } from "./comprobacionDelAlmacen.ts";
 import { alcanceDeLectura, type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
 import {
@@ -284,49 +284,6 @@ const almacenSinComprobar = (detalle: string, causa?: unknown) => {
  */
 const SIN_CONTROL = "El almacén no se pudo comprobar con las fotos que ya están guardadas";
 
-/** Una `guardada` con la que se comprobó el almacén, y las fotos pedidas de las que es la más cercana. */
-type FotoDeControl = FotoGuardada & { ultimaGuardada: boolean; fotos: string[] };
-
-/**
- * Las `guardada` con las que se comprueba el almacén, de cualquier empresa y sin repetir: la última y, por cada foto
- * pedida, la más cercana anterior a su último intento (o del mismo instante) o, si no hay, la más cercana posterior. La
- * última sola no alcanza: si la API pasó por error a otro bucket y ya guardó ahí, está bien, y una pedida que quedó en el
- * bucket anterior parece perdida. Vacía si no hay ninguna `guardada`. Una consulta SQL para todas las pedidas.
- */
-async function fotosDeControl(db: Db, fotos: readonly FotoDelCierre[]): Promise<FotoDeControl[]> {
-  const ultima = await ultimaGuardada(db);
-  if (!ultima) return [];
-  const { rows } = await sql<FotoGuardada & { foto_id: string }>`
-    select p.id as foto_id, c.id, c.clave, c.version
-      from bienes.fotos_de_observacion p
-      cross join lateral (
-        select * from (
-          (select g.id, g.archivo_clave as clave, g.archivo_version as version, 1 as orden
-             from bienes.fotos_de_observacion g
-            where g.estado = 'guardada' and g.archivo_version is not null and g.intentada_en <= p.intentada_en
-            order by g.intentada_en desc, g.id desc
-            limit 1)
-          union all
-          (select g.id, g.archivo_clave, g.archivo_version, 2
-             from bienes.fotos_de_observacion g
-            where g.estado = 'guardada' and g.archivo_version is not null and g.intentada_en > p.intentada_en
-            order by g.intentada_en, g.id
-            limit 1)
-        ) as cercanas
-        order by orden
-        limit 1
-      ) as c
-     where p.id in (${sql.join(fotos.map((f) => f.id))})
-     order by p.id`.execute(db);
-  const controles = new Map<string, FotoDeControl>([[ultima.id, { ...ultima, ultimaGuardada: true, fotos: [] }]]);
-  for (const { foto_id, id, clave, version } of rows) {
-    const control = controles.get(id) ?? { id, clave, version, ultimaGuardada: false, fotos: [] };
-    control.fotos.push(foto_id);
-    controles.set(id, control);
-  }
-  return [...controles.values()];
-}
-
 /** Una foto que el almacén da por perdida, con lo que respondió. */
 type Perdida = { foto: FotoDelCierre; respuesta: Extract<FotoMirada, { tipo: HallazgoDeFotoPerdida }> };
 
@@ -346,7 +303,10 @@ async function consultarLasPerdidas(
 ): Promise<Consulta> {
   const almacen = almacenDeFotos(deps);
   if (!conRetencionMinima(almacen)) throw almacenSinComprobar("El almacén no permite consultar la retención");
-  const controles = await fotosDeControl(deps.db, fotos);
+  const controles = await fotosDeControl(
+    deps.db,
+    fotos.map((f) => f.id),
+  );
   if (controles.length === 0) {
     log?.warn({ fotos: fotos.map((f) => f.id) }, "No hay ninguna foto guardada: no se cierra a mano ninguna");
     throw almacenSinComprobar(SIN_CONTROL);
