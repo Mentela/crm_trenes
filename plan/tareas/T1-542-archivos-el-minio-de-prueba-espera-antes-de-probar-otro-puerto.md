@@ -6,7 +6,7 @@ modulo: plataforma/archivos
 estado: hecha
 depende: []
 requisitos: []
-requiere_humano: true
+requiere_humano: false
 ---
 
 ## Objetivo
@@ -27,7 +27,7 @@ requiere_humano: true
 
 - Prioridad baja. No cambia nada del producto: es un ayudante de tests.
 - Acordada con la sesión de revisión, 2026-12-28.
-- **Sensible, prioridad baja:** por la ruta (`plataforma/`), aunque cambia solo el ayudante de los tests. La marca se corrigió al hacerla.
+- **Sensible por la ruta** (`plataforma/`), aunque cambia solo el ayudante de los tests. Por eso lleva «Para la revisión final».
 
 ### Qué se hizo
 
@@ -44,7 +44,7 @@ requiere_humano: true
 ## Para la revisión final
 
 - **Tema:** 9. Evidencias que no se pueden borrar
-- **Prioridad:** baja
+- **Prioridad:** media
 - **Qué cambió:** el MinIO que levantan los tests espera un poco más cada vez (7,5 segundos en total) antes de probar otro puerto, cuando otro proceso le ganó el que eligió Docker.
 - **Por qué es sensible:** `plataforma/archivos` guarda evidencias y es zona marcada, aunque el cambio está solo en el ayudante de los tests.
 - **Qué mirar:** que `correrEnUnPuertoLibre` espere y reintente solo con `address already in use`, y que el almacén (`s3.ts`, `almacen.ts`) no haya cambiado.
