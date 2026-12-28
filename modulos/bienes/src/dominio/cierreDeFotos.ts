@@ -98,7 +98,7 @@ export const validarMotivoDelRechazo = (motivo: string | null | undefined): stri
   motivoObligatorio(
     motivo,
     "Falta el motivo del rechazo",
-    "Quien rechaza un pedido de cierre de fotos dice por qué (queda en la auditoría)",
+    "Quien rechaza un pedido de cierre de fotos dice por qué (se guarda reservado; la auditoría lleva solo su id)",
   );
 
 /** El motivo de quien retira su pedido (T1-417); 422 `cierre-incompleto` si falta. */
@@ -106,7 +106,7 @@ export const validarMotivoDelRetiro = (motivo: string | null | undefined): strin
   motivoObligatorio(
     motivo,
     "Falta el motivo del retiro",
-    "Quien retira su pedido de cierre de fotos dice por qué (queda en la auditoría)",
+    "Quien retira su pedido de cierre de fotos dice por qué (se guarda reservado; la auditoría lleva solo su id)",
   );
 
 /**
