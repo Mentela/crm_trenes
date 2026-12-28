@@ -94,7 +94,6 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 
 ### Límites, sin cumplir o sin probar
 
-- **Un test de `apps/worker` queda en rojo y no se tocó, porque es otro paquete.** `apps/worker/src/exportacion/textosDeSucesos.test.ts` exige que las columnas de ambiente que la exportación final deja afuera sean exactamente `reclamos_comunidad.contacto` y `reclamos_comunidad.reclamante`. Esta tarea pide marcar más, y ahora son 34. Hay que reemplazar esa lista por la de `src/db/textosDeLaAuditoria.test.ts` (sin el prefijo `ambiente.`): se probó en una copia y pasa entero (59 tests). No afloja nada: la lista sigue siendo exacta y es más larga. **Hasta que se autorice ese cambio, el CI de esta PR da rojo ahí.** El comentario «ambiente, hasta T1-498» de `exportacionCompleta.ts` también queda viejo.
 - **Compromiso con sal en la exportación del módulo:** la tarea habla de una exportación «hecha con los reservados», y ambiente no la tiene: `exportacion.ts` nunca los incluye. Las huellas que quedan en claro en la auditoría son de archivos sin esos datos, así que no hay nada que comprometer. No se agregó la opción, porque nadie la usa; el código y `SPEC.md` dicen que, si algún día se agrega, usa el compromiso de T1-501.
 - **La exportación de antecedentes (`GET /ambiente/exportacion`) lleva menos:** con las columnas marcadas dejan de salir también ahí el responsable, la razón social, el CUIT, el transportista y los textos de la tabla de arriba. Quien los necesita los ve en las pantallas y en la exportación completa con los reservados.
 - La huella de un texto enviado a la AC sigue en la auditoría y en el evento: quien tenga casi todo el texto puede comprobar un dato supuesto.
@@ -106,11 +105,16 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 
 ### Asserts existentes que cambiaron
 
-Ninguno en `modulos/ambiente`. El de `apps/worker` que tiene que cambiar está en los límites.
+Uno, en otro paquete: `apps/worker/src/exportacion/textosDeSucesos.test.ts`, el del reclamo de ambiente sin los reservados. Lo marcó la revisión de la PR y va acá porque, por separado, una de las dos PR quedaría en rojo. Exige más que antes:
+
+- **Columnas de ambiente que la exportación final deja afuera:** exigía exactamente dos, `reclamos_comunidad.contacto` y `reclamos_comunidad.reclamante`. Exige exactamente las 34 que marca la 0015, las mismas de `src/db/textosDeLaAuditoria.test.ts`.
+- **Quien reclama y su contacto:** exigía que no estuvieran en ningún archivo salvo la auditoría. Exige que no estén en ninguno, tampoco en la auditoría, y que con los reservados salgan en `ambiente/textos_de_la_auditoria.csv`, también los valores que se editaron. El título cambió igual.
+
+En el mismo paquete, el encabezado de `exportacionCompleta.ts` ya no dice que la auditoría lleva a quien reclama; no cambia código.
 
 ### Verificación
 
-Con la base y un MinIO locales: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde; Vitest sobre `modulos/ambiente`, 51 archivos y 563 tests en verde; `apps/api`, `apps/worker` y `apps/datos-de-prueba`, en verde salvo el test de `apps/worker` de arriba (ocho de `apps/datos-de-prueba` fallan si su bucket ya existe en el almacén; con uno vacío pasan los 1311).
+Con la base y un MinIO locales: `pnpm lint`, `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde; Vitest sobre `modulos/ambiente`, 51 archivos y 563 tests en verde; `apps/api`, `apps/worker` y `apps/datos-de-prueba`, en verde salvo el test de `apps/worker` de arriba, que se corrigió después: con el cambio, `apps/worker/src/exportacion` pasa entero (171), y con `modulos/ambiente` anterior a esta tarea ese test falla. Ocho de `apps/datos-de-prueba` fallan si su bucket ya existe en el almacén; con uno vacío pasan los 1311.
 
 El test de la fuga carga más de 40 textos por la API. Se vio fallar durante el desarrollo: mostró que las verificaciones de una acción correctiva seguían saliendo en claro, y al corregirlo se sumaron las medidas y el aviso, que se auditan con el incidente. Con el código hecho, sacar de la lista cualquiera de las 42 rutas lo hace fallar. Los tests de la tabla, del dominio y de los registros anteriores se escribieron junto con el código o después.
 
@@ -118,7 +122,7 @@ El test de la fuga carga más de 40 textos por la API. Se vio fallar durante el 
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** en ambiente, la auditoría ya no lleva quién hizo un reclamo, su contacto, qué dijo ni qué se le contestó; tampoco las partes de un convenio o una reunión, los responsables, la razón social y el CUIT de un tercero, a quién se avisó de un derrame, quién pidió información ni quién transportó un residuo. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. El transportista y el destino de un residuo salieron también de los eventos. No cambió ningún assert existente de ambiente; hay que ampliar uno de `apps/worker`, explicado en los límites.
+- **Qué cambió:** en ambiente, la auditoría ya no lleva quién hizo un reclamo, su contacto, qué dijo ni qué se le contestó; tampoco las partes de un convenio o una reunión, los responsables, la razón social y el CUIT de un tercero, a quién se avisó de un derrame, quién pidió información ni quién transportó un residuo. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. El transportista y el destino de un residuo salieron también de los eventos. No cambió ningún assert existente de ambiente; uno de `apps/worker` exige ahora más que antes, explicado en «Asserts existentes que cambiaron».
 - **Por qué es sensible:** esos textos pueden nombrar a una persona (Ley 25.326). La auditoría no se puede corregir y sale entera en la exportación final de la concesión, también cuando se pide sin los datos reservados. Tiene que estar antes de cargar datos reales de ambiente.
 - **Qué mirar:** la exportación de antecedentes ambientales y la exportación final pedida sin los reservados ya no llevan la razón social ni el CUIT de los terceros, el transportista y el destino de cada residuo, ni los responsables. ¿Alcanza así, o la AC necesita recibir alguno de esos datos en la exportación de antecedentes? Mirar también la lista de lo que quedó en claro.
 - **Si está mal:** los datos siguen en sus tablas y la exportación completa con los reservados los lleva, así que no se pierde nada; para que uno vuelva a salir alcanza con sacarle la marca a su columna en una migración nueva. En cambio, un nombre escrito en un campo que quedó en claro (una observación de una inspección, el fundamento de una clasificación o de un cierre, la descripción de un pasivo, el nombre de una obra o una referencia) queda en la auditoría y no se puede sacar.
