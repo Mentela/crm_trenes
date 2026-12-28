@@ -97,7 +97,8 @@ const recurso = recursoDeObservacion;
 
 const claveDelCandado = (empresa: string, linea: string) => `bienes.informe-conjunto/${empresa}/${linea}`;
 
-async function informeCerrado(trx: Trx, empresa: string, linea: string): Promise<boolean> {
+/** Si el informe inicial de la línea ya se cerró, sin tomar el candado: un «sí» no cambia; un «no» puede ser viejo. */
+export async function informeCerrado(trx: Trx, empresa: string, linea: string): Promise<boolean> {
   const cerrado = await trx
     .selectFrom("bienes.informes_conjuntos")
     .select("id")

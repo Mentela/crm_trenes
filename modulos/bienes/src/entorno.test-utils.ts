@@ -290,6 +290,44 @@ export async function levantarAlmacenDePrueba(): Promise<{
   return { almacen, directo, enOtroBucket, detener: () => s3.detener() };
 }
 
+/**
+ * Cruza a dos personas que registran a la vez las mismas guardadas perdidas, dos o más (T1-536): cada una espera, antes de
+ * insertar la segunda, a que la otra también vaya por la segunda o esté esperando una fila. Si cada una empieza por una
+ * distinta, se traban entre sí siempre; si las dos empiezan por la misma, la segunda espera a la primera y no.
+ */
+export const cruzarRegistros = (
+  pool: Entorno["base"]["pool"],
+  tabla: "fotos_guardadas_perdidas" | "pdfs_asentados_perdidos",
+) =>
+  pool.query(`
+    create schema cruce;
+    create sequence cruce.del_concesionario;
+    create sequence cruce.del_colega;
+    create function cruce.esperar_al_otro() returns trigger language plpgsql security definer as $$
+    declare
+      van bigint;
+      del_otro bigint;
+    begin
+      if new.registrada_por = 'usuario:u-concesionario' then van := nextval('cruce.del_concesionario');
+      else van := nextval('cruce.del_colega');
+      end if;
+      if van < 2 then return new; end if;
+      for i in 1..2000 loop
+        if new.registrada_por = 'usuario:u-concesionario' then select last_value into del_otro from cruce.del_colega;
+        else select last_value into del_otro from cruce.del_concesionario;
+        end if;
+        perform pg_stat_clear_snapshot();
+        if del_otro >= 2 or exists (
+          select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+           where not l.granted and a.datname = current_database()
+        ) then return new; end if;
+        perform pg_sleep(0.01);
+      end loop;
+      raise exception 'El otro pedido no llegó';
+    end $$;
+    create trigger cruce_esperar before insert on bienes.${tabla}
+      for each row execute function cruce.esperar_al_otro()`);
+
 /** Los esquemas del entorno; con `bienesHasta`, el de bienes solo hasta esa migración (T1-478). */
 export async function fuentesDelEntorno(bienesHasta?: string) {
   const fuentes = await descubrirFuentes(path.resolve(import.meta.dirname, "../../.."));

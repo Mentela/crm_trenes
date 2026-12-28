@@ -7,7 +7,11 @@ import type { Conexion } from "@crm/red";
 import type { DestinatarioDeLaHuella, MedioFehaciente } from "./dominio/actaDelInventario.ts";
 import type { Anexo } from "./dominio/anexos.ts";
 import type { ActoDeAfectacion, ClaseDeBien, Coordenadas, EstadoDeBien, TipoDeBien } from "./dominio/bienes.ts";
-import type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
+import type {
+  EstadoDePedidoDeCierre,
+  HallazgoDeFotoPerdida,
+  HallazgoDelCierreDeFotos,
+} from "./dominio/cierreDeFotos.ts";
 import type { EstadoDePdfCerrado, HallazgoDePdf } from "./dominio/cierreDePdf.ts";
 import type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 import type { DatoDelAnexo, FotoDeObservacion } from "./dominio/observacion.ts";
@@ -28,7 +32,11 @@ export type {
   UbicacionDelTipo,
 } from "./dominio/bienes.ts";
 export { CLASES_DE_BIEN, ESTADOS_DE_BIEN, TIPOS_DE_BIEN, ubicacionDelTipo } from "./dominio/bienes.ts";
-export type { EstadoDePedidoDeCierre, HallazgoDeFotoPerdida } from "./dominio/cierreDeFotos.ts";
+export type {
+  EstadoDePedidoDeCierre,
+  HallazgoDeFotoPerdida,
+  HallazgoDelCierreDeFotos,
+} from "./dominio/cierreDeFotos.ts";
 export type { EstadoDePdfCerrado, HallazgoDePdf } from "./dominio/cierreDePdf.ts";
 export type { CalificacionDeReclamo, ParteDelActa } from "./dominio/lineaDeBase.ts";
 export { CALIFICACIONES_DE_RECLAMO, PARTES_DEL_ACTA } from "./dominio/lineaDeBase.ts";
@@ -396,7 +404,7 @@ export type DatosHuellaDeLaConstatacionComunicada = {
 
 /**
  * El pedido de cerrar a mano fotos perdidas de las observaciones, su confirmación o su rechazo por otra persona, o su
- * retiro por quien lo pidió (REQ-BIE-005; T1-398 y T1-417). Sin los motivos escritos: están en el pedido y en la auditoría.
+ * retiro por quien lo pidió (REQ-BIE-005; T1-398 y T1-417). Sin los motivos escritos: están en el pedido y en la tabla reservada.
  */
 export type DatosCierreDeFotos = {
   cierreId: string;
@@ -404,8 +412,8 @@ export type DatosCierreDeFotos = {
   /** La línea de los bienes de las fotos al pedir. */
   linea: string;
   estado: EstadoDePedidoDeCierre;
-  /** Cada foto, con lo que el almacén respondió al pedir. Con `confirmado`, quedaron `fallida`: no se recuperan. */
-  fotos: { fotoId: string; observacionId: string; bienId: string; hallazgo: HallazgoDeFotoPerdida }[];
+  /** Cada foto, con lo que se encontró al pedir: perdida o, desde T1-536, en el almacén sin poder asentarse. Con `confirmado`, quedaron `fallida`: no se recuperan. */
+  fotos: { fotoId: string; observacionId: string; bienId: string; hallazgo: HallazgoDelCierreDeFotos }[];
   /** `usuario:<id>` de quien lo pidió. */
   pedidoPor: string;
   /** ISO 8601 del pedido, de la respuesta o del retiro. */

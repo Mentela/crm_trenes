@@ -16,7 +16,6 @@
 // nombra un PDF pasa su intención a `asentada` en su misma transacción.
 //
 // Orden de los candados: el pedido y después la intención.
-import type { AlmacenS3 } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { condicionDeAlcance, enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -46,7 +45,12 @@ import {
 } from "../dominio/cierreDePdf.ts";
 import { recursoDelInventario } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
-import { conEsperaDelCandado, errorDeAlmacenSinComprobar } from "./cierreManual.ts";
+import {
+  conEsperaDelCandado,
+  conHistorial,
+  errorDeAlmacenSinComprobar,
+  PLAZO_DE_LA_LECTURA_AL_CERRAR_MS,
+} from "./cierreManual.ts";
 import {
   AlmacenSinComprobar,
   alLogDeError,
@@ -57,9 +61,8 @@ import {
   detalleDelError,
 } from "./comprobacionDelAlmacen.ts";
 import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
-import { conRetencionMinima, type LogDeLaConciliacion } from "./conciliacionDeFotos.ts";
+import type { LogDeLaConciliacion } from "./conciliacionDeFotos.ts";
 import {
-  type AlmacenDeLaConciliacionDePdfs,
   ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS,
   alertar,
   buscarEnElAlmacen,
@@ -98,12 +101,6 @@ const EVENTOS = {
  * período de la tarea.
  */
 export const ESPERA_DE_LA_CONCILIACION_DE_PDFS_MS = ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS + 60 * 60 * 1000;
-
-/**
- * Plazo para leer el PDF y recalcular su huella al pedir o confirmar: 30 s, porque hay una persona esperando la
- * respuesta. Vencido, 503 y no se cierra nada.
- */
-export const PLAZO_DE_LA_LECTURA_AL_CERRAR_MS = 30_000;
 
 const TIPO = "PedidoDeCierreDePdf";
 const TIPO_DEL_PDF = "PdfDelActa";
@@ -303,9 +300,6 @@ const almacenSinComprobar = (detalle: string, causa?: unknown) =>
 /** El mismo texto sin ningún asentado y con uno de control que falló: puede ser de otra empresa. El detalle, al log. */
 const SIN_CONTROL = "El almacén no se pudo comprobar con los PDF que ya están asentados";
 
-const conHistorial = (almacen: ReturnType<typeof almacenDeLasActas>): almacen is AlmacenDeLaConciliacionDePdfs =>
-  conRetencionMinima(almacen) && typeof (almacen as Partial<AlmacenS3>).versionesDe === "function";
-
 type Cerrable = LoEncontrado & Pick<Decision, "detalle" | "alerta">;
 
 /** Lo que se vio en el almacén: qué hay del PDF, con cuáles se comprobó y cuáles se saltearon. */
@@ -362,7 +356,7 @@ async function consultar(
     comprobado = await comprobarParaElCierre(
       { db: deps.db, almacen, origen: PDFS_DEL_ACTA, textos: TEXTOS_DE_LOS_PDF, ...(log ? { log } : {}) },
       [intencion.id],
-      new Set(esElRegistrado ? [intencion.id] : []),
+      () => esElRegistrado,
     );
   } catch (error) {
     if (!(error instanceof AlmacenSinComprobar)) throw error;
