@@ -138,18 +138,18 @@ test("REQ-PLA-006: la CNRT ve las tres líneas y, sin el listado de la red, el m
   await sinViolacionesDeAxe(page);
 });
 
-test("REQ-PLA-006: el subcontratista solo ve Belgrano y su ramal C3", async ({ page }) => {
+test("REQ-PLA-006: el subcontratista solo ve Belgrano y su ramal c3", async ({ page }) => {
   await ingresarComo(page, "subcontratista");
   await page.goto("/modulos/erp");
   const boton = disparador(await barra(page));
-  await expect(boton).toHaveAccessibleName("Alcance: Belgrano Ramal C3");
+  await expect(boton).toHaveAccessibleName("Alcance: Belgrano Ramal c3");
   await boton.click();
   await expect(habilitadas(page)).toHaveCount(1);
   await expect(habilitadas(page)).toContainText("Belgrano");
-  await expect(habilitadas(page)).toContainText("Ramal C3");
+  await expect(habilitadas(page)).toContainText("Ramal c3");
   await expect(lista(page).getByRole("option", { name: "Todos los ramales", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("main")).toContainText("Va a mostrar lo de Belgrano · Ramal C3");
+  await expect(page.getByRole("main")).toContainText("Va a mostrar lo de Belgrano · Ramal c3");
 });
 
 test("REQ-PLA-006: el operador solo ve sus líneas, sin San Martín", async ({ page }) => {

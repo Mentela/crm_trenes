@@ -195,6 +195,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   tramoRegistrado: { tipo: "red-ferroviaria.tramo-registrado", version: 1 },
   progresivasCambiadas: { tipo: "red-ferroviaria.progresivas-cambiadas", version: 1 },
   tramoDadoDeBaja: { tipo: "red-ferroviaria.tramo-dado-de-baja", version: 1 },
+  elementoDadoDeBaja: { tipo: "red-ferroviaria.elemento-dado-de-baja", version: 1 },
   filaDelListadoIncorporada: { tipo: "red-ferroviaria.fila-del-listado-incorporada", version: 1 },
   filaDelListadoCorregida: { tipo: "red-ferroviaria.fila-del-listado-corregida", version: 1 },
   limiteRegistrado: { tipo: "red-ferroviaria.limite-registrado", version: 1 },
@@ -487,6 +488,30 @@ export type DatosTramoDadoDeBaja = OrigenEnElListado & {
   reemplazadoPor: string | null;
 };
 export type EventoTramoDadoDeBaja = Evento<"red-ferroviaria.tramo-dado-de-baja", DatosTramoDadoDeBaja>;
+
+/** Lo que se da de baja por mal cargado además de un tramo o un límite (T1-514). */
+export type TipoDeElementoDadoDeBaja = "estacion" | "paso-a-nivel" | "obra-de-arte" | "segmento-de-capa";
+
+/**
+ * La baja de una estación, un paso a nivel, una obra de arte o un segmento de capa que se cargó por error (REQ-RED-004 y
+ * REQ-RED-007; T1-514). Deja de contar a toda fecha, también anterior: no es la de un paso que existió y se cerró
+ * (`red-ferroviaria.paso-a-nivel-dado-de-baja`). No lleva el motivo, que es texto libre: está en la auditoría.
+ */
+export type DatosElementoDadoDeBaja = {
+  tipo: TipoDeElementoDadoDeBaja;
+  /** El `estacionId`, el `pasoANivelId`, el `obraDeArteId` o el `segmentoId`. */
+  elementoId: string;
+  linea: string;
+  ramal: string;
+  /** Dónde estaba al darlo de baja; los dos iguales si es un punto. */
+  kmDesde: number;
+  kmHasta: number;
+  /** La capa del segmento; `null` en los demás. */
+  capa: string | null;
+  /** Desde cuándo regía. */
+  vigenteDesde: FechaCivil;
+};
+export type EventoElementoDadoDeBaja = Evento<"red-ferroviaria.elemento-dado-de-baja", DatosElementoDadoDeBaja>;
 
 /** Una fila cargada sin tramo que entra a la concesión, sola o en lugar de los tramos con que se superpone (T1-497). */
 export type DatosFilaDelListadoIncorporada = OrigenEnElListado & {

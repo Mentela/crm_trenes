@@ -34,6 +34,7 @@ import {
   type ObraDeArteParaRelevar,
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import { filaDadaDeBaja } from "../dominio/bajaDeElementos.ts";
 import type { CampoSinDato } from "../dominio/capas.ts";
 import {
   CAMPOS_CORREGIBLES_DE_OBRA,
@@ -70,6 +71,7 @@ import { provinciaDistinta } from "../dominio/pasosANivel.ts";
 import { puntosAMenosDe } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
+import { avisosDeLugaresConBajas, noDadoDeBaja } from "./dadosDeBaja.ts";
 import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { limitesALaFecha } from "./limites.ts";
@@ -160,6 +162,7 @@ export async function importarObrasDeArte<E>(
     }
     const yaCargadas = await filasYaCargadas(trx, linea);
     const cargadas = await obrasCargadas(trx, ramales);
+    const avisos = await avisosDeLugaresConBajas(trx, "obra-de-arte", { linea, listado: "obras-de-arte" });
     // REQ-RED-020: la jurisdicción de cada km a la vigencia de la importación.
     const jurisdicciones = await jurisdiccionesALaFecha(trx, { fecha: vigenteDesde });
 
@@ -179,6 +182,10 @@ export async function importarObrasDeArte<E>(
         continue;
       }
       const cargada = yaCargadas.get(`${f.origen.pagina}/${f.origen.fila}`);
+      if (cargada?.dado_de_baja) {
+        rechazar("dado-de-baja", filaDadaDeBaja("La obra de arte", cargada.id));
+        continue;
+      }
       if (cargada && cargada.datos !== canonico(datosDeLaFila(f))) {
         rechazar(
           "fila-ya-cargada-con-otros-datos",
@@ -206,6 +213,12 @@ export async function importarObrasDeArte<E>(
       );
       if (detalle !== null) {
         observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "provincia-distinta", detalle });
+      }
+      const aviso = cargada
+        ? avisos.yaCargada({ importacionId: cargada.importacion_id, ...f.origen })
+        : avisos.alCargar(f);
+      if (aviso !== undefined) {
+        observaciones.push({ lineaDelArchivo: f.lineaDelArchivo, motivo: "dado-de-baja", detalle: aviso });
       }
     }
 
@@ -317,13 +330,14 @@ export async function calificarObraDeArte<E>(
   if (!RE_ID.test(obraDeArteId)) throw noEncontrado("Obra de arte", obraDeArteId);
   const valida = validarCalificacion(entrada, hoy);
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+    // Dos calificaciones de la misma OdA se ordenan, y también con su baja por mal cargada.
+    await candadoDeObra(obraDeArteId).execute(trx);
     const obra = (
       await sql<{ linea: string; ramal: string }>`
-        select linea, ramal from red_ferroviaria.obras_de_arte where id = ${obraDeArteId}::bigint`.execute(trx)
+        select o.linea, o.ramal from red_ferroviaria.obras_de_arte o
+         where o.id = ${obraDeArteId}::bigint and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}`.execute(trx)
     ).rows[0];
     if (!obra) throw noEncontrado("Obra de arte", obraDeArteId);
-    // Dos calificaciones de la misma OdA se ordenan.
-    await candadoDeObra(obraDeArteId).execute(trx);
     const inicial = (await calificacionesDeObraDeArte(trx, { obraDeArteId })).find(
       (c) => c.origen === "inventario-inicial",
     );
@@ -399,7 +413,7 @@ async function leerCalificaciones(conexion: Conexion, obraIds: readonly string[]
          where k.obra_de_arte_id = o.id and k.campo = 'estado.general' and k.vigente_desde = o.vigente_desde
          order by k.id desc limit 1
       ) g on c.origen = 'inventario-inicial'
-     where c.obra_de_arte_id = any(${[...obraIds]}::bigint[])
+     where c.obra_de_arte_id = any(${[...obraIds]}::bigint[]) and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
      order by c.fecha, c.origen = 'inspeccion', c.id`.execute(conexion);
   return rows.flatMap(({ corregido, estado_general, ...f }) => {
     if (!corregido) return [f];
@@ -483,8 +497,9 @@ const COLUMNAS_DE_OBRA = sql`
  * Las OdA con el km que regía en `fecha` y, en `corregidos`, el valor de ese día de cada campo corregido (REQ-RED-033;
  * T1-482). Es la única forma de leerlas a una fecha: la fila cargada no tiene las correcciones. Por campo vale la del
  * inicio más cercano a la fecha y, con el mismo inicio, la última registrada (`0025-correcciones-de-obras-de-arte.sql`).
+ * Nunca una que se dio de baja por mal cargada (T1-514).
  */
-const obrasConSusDatos = (fecha: FechaCivil) => sql`(
+export const obrasConSusDatos = (fecha: FechaCivil | RawBuilder<unknown>) => sql`(
   select b.id, b.linea, b.ramal, coalesce((d.corregidos ->> 'km')::numeric(9, 3), b.km) as km, b.tipo, b.tablero,
          b.longitud_m, b.luz_m, b.material, b.provincia, b.estados, b.observaciones, b.sin_dato,
          b.vigente_desde, b.archivo, b.pagina, b.fila, coalesce(d.corregidos, '{}') as corregidos
@@ -498,6 +513,7 @@ const obrasConSusDatos = (fecha: FechaCivil) => sql`(
            order by c.campo, c.vigente_desde desc, c.id desc
         ) v
     ) d
+   where ${noDadoDeBaja("obra-de-arte", sql`b.id`)}
 )`;
 
 /**
@@ -509,7 +525,8 @@ export async function datosDeLaObraEnElTiempo(
   obraDeArteId: string,
 ): Promise<Record<CampoCorregibleDeObra, TramoDeValor[]>> {
   const { rows } = await sql<FilaDeObra>`
-    select ${COLUMNAS_DE_OBRA} from red_ferroviaria.obras_de_arte o where o.id = ${obraDeArteId}::bigint`.execute(trx);
+    select ${COLUMNAS_DE_OBRA} from red_ferroviaria.obras_de_arte o
+     where o.id = ${obraDeArteId}::bigint and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}`.execute(trx);
   const cargada = rows[0];
   if (!cargada) throw noEncontrado("Obra de arte", obraDeArteId);
   const valores = valoresCargados(cargada);
@@ -660,24 +677,22 @@ export async function obrasDeArteCercanas(
   }));
 }
 
-async function filasYaCargadas(
-  trx: Transaction<Tablas>,
-  linea: string,
-): Promise<Map<string, { datos: string; importacion_id: string }>> {
-  const { rows } = await sql<{ pagina: number; fila: number; datos: unknown; importacion_id: string }>`
-    select pagina, fila, datos - 'alcance' as datos, importacion_id::text as importacion_id
-      from red_ferroviaria.obras_de_arte
-     where linea = ${linea}`.execute(trx);
-  return new Map(
-    rows.map((f) => [`${f.pagina}/${f.fila}`, { datos: canonico(f.datos), importacion_id: f.importacion_id }]),
-  );
+type FilaCargada = { id: string; datos: string; importacion_id: string; dado_de_baja: boolean };
+
+async function filasYaCargadas(trx: Transaction<Tablas>, linea: string): Promise<Map<string, FilaCargada>> {
+  const { rows } = await sql<Omit<FilaCargada, "datos"> & { pagina: number; fila: number; datos: unknown }>`
+    select o.id::text as id, o.pagina, o.fila, o.datos - 'alcance' as datos, o.importacion_id::text as importacion_id,
+           not ${noDadoDeBaja("obra-de-arte", sql`o.id`)} as dado_de_baja
+      from red_ferroviaria.obras_de_arte o
+     where o.linea = ${linea}`.execute(trx);
+  return new Map(rows.map((f) => [`${f.pagina}/${f.fila}`, { ...f, datos: canonico(f.datos) }]));
 }
 
 /**
  * Las OdA ya cargadas de esos ramales, por su clave (ramal, km y tipo), con la fila de la que salen: como las imprimió el
  * anexo y, si se corrigieron, con cada km y cada tipo que tuvieron, en todas las combinaciones. Así ningún listado, con lo
  * viejo, lo nuevo o una mezcla, carga la misma OdA dos veces: la repetida quedaría en el inventario congelado
- * (REQ-RED-004; T1-482).
+ * (REQ-RED-004; T1-482). La que se dio de baja por mal cargada no cuenta: otra fila puede traer la correcta (T1-514).
  */
 async function obrasCargadas(
   trx: Transaction<Tablas>,
@@ -699,7 +714,7 @@ async function obrasCargadas(
            o.tipo || array(select c.valor from red_ferroviaria.correcciones_de_obras_de_arte c
                             where c.obra_de_arte_id = o.id and c.campo = 'tipo' order by c.id) as tipos
       from red_ferroviaria.obras_de_arte o
-     where o.ramal in (${sql.join(ramales)})
+     where o.ramal in (${sql.join(ramales)}) and ${noDadoDeBaja("obra-de-arte", sql`o.id`)}
      order by o.id`.execute(trx);
   const porClave = new Map<string, { pagina: number; fila: number; importacion_id: string }>();
   const agregar = (f: (typeof rows)[number], km: string, tipo: TipoDeObraDeArte | null) => {

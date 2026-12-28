@@ -5,6 +5,7 @@ import { conflicto } from "@crm/nucleo";
 import type { Conexion } from "../contratos.ts";
 import { claveDePaso } from "../dominio/pasosANivel.ts";
 import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
+import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { pasosANivelALaFecha } from "./pasosANivel.ts";
 
 /** Los días en que vale lo que se escribió. */
@@ -43,12 +44,12 @@ async function diasQueIdentificanPasos(trx: Conexion, ramal: string): Promise<Fe
   const { rows } = await sql<{ dia: FechaCivil }>`
     select min(a.vigente_desde)::text as dia from red_ferroviaria.atributos_de_pasos_a_nivel a
       join red_ferroviaria.pasos_a_nivel p on p.id = a.paso_a_nivel_id
-     where p.ramal = ${ramal}
+     where p.ramal = ${ramal} and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}
      group by p.id
     union
     select c.vigente_desde::text from red_ferroviaria.correcciones_de_pasos_a_nivel c
       join red_ferroviaria.pasos_a_nivel p on p.id = c.paso_a_nivel_id
-     where p.ramal = ${ramal} and c.campo in ('km', 'denominacion')
+     where p.ramal = ${ramal} and c.campo in ('km', 'denominacion') and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}
      order by dia`.execute(trx);
   return rows.map((f) => f.dia);
 }

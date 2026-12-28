@@ -327,20 +327,18 @@ export const extension = (f: Pick<FilaDeActivoLineal, "ramal" | "via" | "kmDesde
 export function cerrarInformeDeActivosLineales(
   analizado: ActivosLinealesAnalizados,
   posteriores: readonly RechazoPosterior[],
+  /** Las filas ya cargadas con una parte dada de baja (T1-514), por su línea del archivo, con el detalle. */
+  conParteDeBaja: ReadonlyMap<number, string> = new Map(),
 ): { filas: FilaDeActivoLineal[]; informe: InformeDeActivosLineales } {
   const porLinea = new Map(posteriores.map((r) => [r.lineaDelArchivo, r]));
   const filas = analizado.filas.filter((f) => !porLinea.has(f.lineaDelArchivo));
   const entradas = analizado.entradas.filter((e) => !porLinea.has(e.lineaDelArchivo));
   for (const f of analizado.filas) {
+    const donde = { lineaDelArchivo: f.lineaDelArchivo, pagina: f.origen.pagina, fila: f.origen.fila, texto: f.texto };
     const posterior = porLinea.get(f.lineaDelArchivo);
-    if (!posterior) continue;
-    entradas.push(
-      rechazo(
-        { lineaDelArchivo: f.lineaDelArchivo, pagina: f.origen.pagina, fila: f.origen.fila, texto: f.texto },
-        posterior.motivo,
-        posterior.detalle,
-      ),
-    );
+    const deBaja = conParteDeBaja.get(f.lineaDelArchivo);
+    if (posterior) entradas.push(rechazo(donde, posterior.motivo, posterior.detalle));
+    else if (deBaja) entradas.push(observacion(donde, "dado-de-baja", deBaja));
   }
   const ordenadas = ordenarEntradas(entradas).map((e) => ({ archivo: analizado.archivo, ...e }));
   return {
@@ -351,7 +349,7 @@ export function cerrarInformeDeActivosLineales(
       filas: {
         leidas: analizado.leidas,
         cargadas: filas.length,
-        observadas: filas.filter((f) => f.observaciones.length > 0).length,
+        observadas: filas.filter((f) => f.observaciones.length > 0 || conParteDeBaja.has(f.lineaDelArchivo)).length,
         rechazadas: new Set(ordenadas.filter((e) => e.estado === "rechazada").map((e) => e.lineaDelArchivo)).size,
       },
       entradas: ordenadas,

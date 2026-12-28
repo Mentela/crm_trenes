@@ -38,6 +38,7 @@ import { cambioInvalido, type FechaCivil, fechaCivilEnArgentina, validarCambio }
 import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion, ubicarRamal, ubicarTramo } from "./cargaInicial.ts";
 import { limitesDelRamal } from "./cruces.ts";
+import { exigirQueValga, noDadoDeBaja } from "./dadosDeBaja.ts";
 import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 import {
   contextoDe,
@@ -87,14 +88,15 @@ export async function corregir<T, D extends Donde>(
 async function ubicarEstacion(trx: Trx, estacionId: string): Promise<{ linea: string; ramal: string }> {
   const { rows } = await sql<{ linea: string; ramal: string }>`
     select r.linea, e.ramal from red.estaciones e join red.ramales r on r.id = e.ramal
-     where e.id = ${estacionId}::bigint`.execute(trx);
+     where e.id = ${estacionId}::bigint and ${noDadoDeBaja("estacion", sql`e.id`)}`.execute(trx);
   if (!rows[0]) throw noEncontrado("Estación", estacionId);
   return rows[0];
 }
 
 export async function ubicarPaso(trx: Trx, pasoANivelId: string): Promise<{ linea: string; ramal: string }> {
   const { rows } = await sql<{ linea: string; ramal: string }>`
-    select linea, ramal from red_ferroviaria.pasos_a_nivel where id = ${pasoANivelId}::bigint`.execute(trx);
+    select linea, ramal from red_ferroviaria.pasos_a_nivel p
+     where p.id = ${pasoANivelId}::bigint and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)}`.execute(trx);
   if (!rows[0]) throw noEncontrado("Paso a nivel", pasoANivelId);
   return rows[0];
 }
@@ -131,6 +133,7 @@ export const corregirNombreDeLaRed = (
       const { de } = entrada;
       // «007» encuentra la estación 7: se guarda y se publica el id como está en la red.
       const id = de === "estacion" ? BigInt(entrada.id).toString() : entrada.id;
+      if (de === "estacion") await exigirQueValga(trx, "estacion", id);
       const { anterior, nombre } = await corregirNombre(
         trx,
         { de, id, nombre: entrada.nombre, motivo, actor },
@@ -176,6 +179,8 @@ export const corregirKmDeEstacion = (
         { autor: actor, hoy: hoyEnArgentina(deps) },
       );
       const { vigenteDesde } = cambio;
+      // Pudo darse de baja mientras este pedido esperaba el candado del acta, que la baja también toma.
+      await exigirQueValga(trx, "estacion", entrada.estacionId);
       // Bloqueada hasta el fin: dos correcciones de la misma estación se ordenan y la segunda ve el km de la primera.
       const { rows } = await sql<{ id: string; km: string }>`
         select estacion::text as id, km::text as km from red.km_de_estaciones

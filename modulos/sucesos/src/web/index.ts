@@ -42,7 +42,7 @@ const expediente: DescriptorDePagina = {
 
 // Las consultas del parte diario, del registro semestral y del plan de respuesta (T1-40) son de lectura: la CNRT
 // también las ve (técnico 10.2). El parte y el registro van a todo el ancho por sus tablas; el plan, a ancho de lectura.
-// El envío con constancia del parte y del registro es de T1-72.
+// Emitirlos y registrar su envío a la CNRT (T1-451) se ofrece adentro solo al concesionario: por eso la página es de lectura.
 const parteDiario: DescriptorDePagina = {
   ruta: "/parte-diario",
   miga: "Parte diario",

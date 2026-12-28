@@ -361,28 +361,31 @@ export function analizarAnexoIII(entrada: { linea: string; archivo: string; cont
   return { archivo: entrada.archivo, linea: entrada.linea, leidas: leidas.length + rechazos.length, filas, entradas };
 }
 
-/** Cierra el informe: saca las filas que la aplicación rechazó con datos de la base y cuenta filas y segmentos. */
+/**
+ * Cierra el informe: saca las filas que la aplicación rechazó con datos de la base y cuenta filas y segmentos. Una fila con
+ * una parte de sus segmentos dados de baja (`dadasDeBaja`, por línea del archivo; T1-514) queda observada.
+ */
 export function cerrarInformeDelAnexoIII(
   analizado: AnexoIIIAnalizado,
   posteriores: readonly RechazoPosterior[],
+  dadasDeBaja: ReadonlyMap<number, { detalle: string; capasSinNinguno: readonly Capa[] }> = new Map(),
 ): { filas: FilaDelAnexoIII[]; informe: InformeDelAnexoIII } {
   const porLinea = new Map(posteriores.map((r) => [r.lineaDelArchivo, r]));
   const filas = analizado.filas.filter((f) => !porLinea.has(f.lineaDelArchivo));
   const entradas = analizado.entradas.filter((e) => !porLinea.has(e.lineaDelArchivo));
   for (const f of analizado.filas) {
+    const donde = { lineaDelArchivo: f.lineaDelArchivo, pagina: f.origen.pagina, fila: f.origen.fila, texto: f.texto };
     const posterior = porLinea.get(f.lineaDelArchivo);
-    if (!posterior) continue;
-    entradas.push(
-      rechazo(
-        { lineaDelArchivo: f.lineaDelArchivo, pagina: f.origen.pagina, fila: f.origen.fila, texto: f.texto },
-        posterior.motivo,
-        posterior.detalle,
-      ),
-    );
+    const deBaja = dadasDeBaja.get(f.lineaDelArchivo);
+    if (posterior) entradas.push(rechazo(donde, posterior.motivo, posterior.detalle));
+    else if (deBaja) entradas.push(observacion(donde, "dado-de-baja", deBaja.detalle));
   }
   const ordenadas = ordenarEntradas(entradas).map((e) => ({ archivo: analizado.archivo, ...e }));
+  const laTiene = (f: FilaDelAnexoIII, capa: Capa) =>
+    f.valores[capa as keyof ValoresDelAnexoIII] !== undefined &&
+    !dadasDeBaja.get(f.lineaDelArchivo)?.capasSinNinguno.includes(capa);
   const segmentos = Object.fromEntries(
-    CAPAS.map((capa) => [capa, filas.filter((f) => f.valores[capa as keyof ValoresDelAnexoIII] !== undefined).length]),
+    CAPAS.map((capa) => [capa, filas.filter((f) => laTiene(f, capa)).length]),
   ) as Record<Capa, number>;
   return {
     filas,
@@ -392,7 +395,7 @@ export function cerrarInformeDelAnexoIII(
       filas: {
         leidas: analizado.leidas,
         cargadas: filas.length,
-        observadas: filas.filter((f) => f.observaciones.length > 0).length,
+        observadas: filas.filter((f) => f.observaciones.length > 0 || dadasDeBaja.has(f.lineaDelArchivo)).length,
         rechazadas: new Set(ordenadas.filter((e) => e.estado === "rechazada").map((e) => e.lineaDelArchivo)).size,
       },
       segmentos,

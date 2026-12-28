@@ -61,7 +61,7 @@ export const actaPendienteQueFrena = (linea: string) =>
     409,
     "acta-de-tdp-pendiente",
     "La línea tiene un acta pendiente",
-    `${linea} tiene un Acta de Toma de Posesión sin confirmar: para sacar un tramo o corregir una fila hay que descartarla antes`,
+    `${linea} tiene un Acta de Toma de Posesión sin confirmar: para sacar un tramo u otro elemento o corregir una fila hay que descartarla antes`,
   );
 
 export const actaYaRespondida = (estado: EstadoDelActa) =>

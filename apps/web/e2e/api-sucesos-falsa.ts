@@ -926,6 +926,7 @@ export class ApiDeSucesosFalsa {
       dia,
       corte: new Date(corte).toISOString(),
       completo: corte === finDelDia(dia),
+      seRemite: true,
       filtro: { linea: consulta.get("linea") },
       novedadesDelDia: visibles.filter((s) => Date.parse(s.horaSuceso) >= inicio).map(novedad),
       novedadesAnteriores: visibles.filter((s) => Date.parse(s.horaSuceso) < inicio).map(novedad),
