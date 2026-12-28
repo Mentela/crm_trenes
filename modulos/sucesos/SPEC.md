@@ -638,7 +638,7 @@ T1-471, T1-473 y T1-456; REQ-SUC-016 y REQ-SUC-017; Ley 25.326, arts. 4, 9 y 10;
 - La autoridad y el motivo de un pedido de expediente (también del rechazado por una evidencia alterada) y el motivo de una lectura de datos reservados van a la misma tabla, con `tipo` `acceso` y el id en `despues.textosGuardados`. La autoridad es texto libre de hasta 200 caracteres, no un organismo de un catálogo, y puede nombrar a quien la representa: por eso no queda en claro.
 - El motivo de una corrección (T1-442) va a la misma tabla con `tipo` `motivo_de_correccion` (migración 0035), una fila por suceso corregido; en la auditoría, `despues.motivo` es «[reservado]» y el id está en `despues.textosGuardados`. Lo guarda `auditarCambio` con `motivo`.
 - Sigue en claro el fundamento del descarte del hecho relevante, porque lo pide REQ-SUC-006.
-- La auditoría de una exportación guarda el SHA-256 de cada archivo entregado, también cuando salió con los reservados: es la constancia de lo que recibió la autoridad. Quien tenga el resto del archivo podría recuperar un valor corto probando candidatos.
+- La auditoría de una exportación hecha sin los reservados guarda el SHA-256 de cada archivo entregado. La de una hecha con ellos guarda un compromiso con sal de esas huellas, y la del registro semestral, uno de la huella de sus datos (T1-501, «Huellas que la auditoría compromete con sal»).
 
 La tabla es inalterable (no admite `DELETE`, `TRUNCATE` ni cambios, tampoco a la dueña del esquema; `conservar_hasta` solo se extiende) y cada fila se conserva lo mismo que el dato de origen al momento de guardarla. La fila es del suceso (`suceso_id`) o, si el dato es del plan de respuesta, de una empresa y una línea, con su ramal si lo tiene. La fila, el cambio y la auditoría van en una sola transacción: `auditarCambio` y `auditarAcceso` de `src/aplicacion/textosDeLaAuditoria.ts`. Los registros de auditoría anteriores a la 0033 no se tocan: son inalterables. Tampoco los del plan de respuesta anteriores a T1-456, ni los eventos que ya estaban en el outbox.
 
@@ -658,6 +658,55 @@ Para el conductor o el jefe de tren, el `recurso` es `'sucesos.persona/per_…'`
 Cada `texto` va en su `campo` de `antes`. Un «[reservado]» que no figura en `textosGuardados` no cambió en esa edición: vale lo que diga la edición siguiente que lo pisó o, si no hay otra, su tabla. El `despues` es el `antes` de la edición siguiente o, en la última, lo que hay en la tabla. Para los asistentes de una capacitación se reconstruye quiénes eran, no en qué orden.
 
 `@crm/sucesos/worker` expone `TEXTOS_LIBRES` y `HUELLAS_DE_TEXTOS_RESERVADOS` para que la exportación completa del worker reserve las mismas columnas (T1-469).
+
+## Huellas que la auditoría compromete con sal
+
+T1-501; REQ-PLA-003, REQ-SUC-014, REQ-SUC-016 y REQ-SUC-017; contrato 7.6.4.2 y 24.3.3; técnico 9.2.6; Ley 25.326, art. 4; decisión del 2026-12-25 en `plan/decisiones.md`. La auditoría tiene que probar qué se le entregó a la autoridad, y sale entera en la exportación final, también sin los reservados. Con el SHA-256 de un archivo que lleva datos de personas se puede probar un nombre y ver si da el mismo. Por eso las huellas van a `sucesos.huellas_de_la_auditoria` (migración 0036), con una sal de 32 bytes al azar distinta por registro, y la auditoría lleva en `despues.huellasGuardadas` el `id` de la fila y el `compromiso`.
+
+| Registro | Va a la tabla | Sigue en claro en la auditoría |
+| --- | --- | --- |
+| `exportar` de `sucesos.suceso/<id>` con `incluirReservados` | La huella de cada archivo del paquete, como en `manifiesto.archivos` | Qué tablas y archivos salieron, cuántas filas y cuántas versiones de documento |
+| `exportar` de `sucesos.exportacion` con el rol `datos_reservados` (`textosLibres: "completos"`) | Lo mismo | Lo mismo |
+| `emitir` de `sucesos.documento-a-la-cnrt/<id>`, registro semestral | La de los datos, con el nombre `datos` | La del PDF, que prueba qué se mandó a la CNRT |
+| Las dos exportaciones sin los reservados | Nada | La huella de cada archivo |
+| El parte diario y el estado de situación | Nada: no llevan textos escritos a mano ni datos de personas | La del PDF y la de los datos |
+
+Formato del compromiso, versión 1 (`compromisoDeHuellas` de `src/dominio/compromisoDeHuellas.ts`): el SHA-256, en hexadecimal minúsculo, de este texto en UTF-8. Cada renglón termina en `\n`, también el último; hay uno por huella, ordenados por los bytes del nombre; el nombre lleva solo letras y números ASCII, punto, guion y guion bajo.
+
+```text
+crm-compromiso-de-huellas-v1
+<sal, en hexadecimal minúsculo>
+<nombre>=<SHA-256 en hexadecimal minúsculo>
+```
+
+El formato no se cambia: lo ya auditado se comprueba con él hasta diez años después de la concesión. Uno nuevo lleva otra versión. El vector fijo está en `src/dominio/compromisoDeHuellas.test.ts`.
+
+Para probar que un paquete es el entregado se calcula el SHA-256 de cada archivo y se compara con `huellas`; `coincide` dice que esas huellas son las que comprometió la auditoría. Lo hace quien lee la base: ninguna ruta entrega la sal ni las huellas guardadas.
+
+```sql
+select r.secuencia, r.registrado_en, r.actor,
+  coalesce(
+    h.huellas,
+    (select jsonb_object_agg(a ->> 'archivo', a ->> 'huella') from jsonb_array_elements(r.despues -> 'archivos') a),
+    jsonb_build_object('datos', r.despues ->> 'huellaDatos')) as huellas,
+  case when r.despues ? 'huellasGuardadas' then coalesce(
+    encode(sha256(convert_to(
+      E'crm-compromiso-de-huellas-v1\n' || h.sal || E'\n' || (
+        select string_agg(nombre || '=' || valor || E'\n', '' order by nombre collate "C")
+        from jsonb_each_text(h.huellas) as e (nombre, valor)),
+      'UTF8')), 'hex') = r.despues -> 'huellasGuardadas' ->> 'compromiso',
+    false) end as coincide
+from auditoria.registro r
+left join sucesos.huellas_de_la_auditoria h on h.id = r.despues -> 'huellasGuardadas' ->> 'id'
+where r.recurso = 'sucesos.suceso/suc_…' and r.accion in ('exportar', 'emitir')
+order by r.secuencia;
+```
+
+`coincide` falso es un problema: el registro tiene un compromiso, y su fila falta o no es la que se comprometió. Nulo es solo un registro sin compromiso: una entrega sin los reservados, el documento de un parte diario o un registro anterior a T1-501. Los registros anteriores llevan las huellas en claro, no se tocan porque la auditoría es inalterable, y la consulta los lee igual. Ningún código del módulo lee esas huellas de la auditoría.
+
+La tabla entera es `reservado`: la exportación final sin los reservados no la lleva y la lista en `excluidos.tablas`; con ellos sale completa. Las dos exportaciones del módulo no sacan ninguna de sus filas, ni con los reservados: lo que se le entregó a una autoridad no es del expediente. Es inalterable, como `textos_de_la_auditoria`; `crm_app` solo agrega y lee. La fila va en la misma transacción que la auditoría y antes que ella (`guardarHuellas` de `src/aplicacion/huellasDeLaAuditoria.ts`), y se conserva lo mismo que los demás registros del módulo (`conservarHasta`).
+
+Límite: la huella del PDF del registro semestral queda en claro por decisión, y el PDF se regenera igual a partir de sus datos (así funciona la verificación). Quien tenga la plantilla y los demás datos del documento puede probar con ella un texto del registro, igual que con la huella de los datos: lo demás de cada suceso está en la exportación, y la hora de la lectura, que va al milisegundo, está a poco de `emitidoEn`, que se audita. El compromiso cierra un camino y este queda abierto. El PDF ya sale con «[reservado]» en las causas y las medidas que nombran a una persona cargada en el suceso.
 
 ## Rutas de los contactos y recursos de emergencia
 

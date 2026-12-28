@@ -18,7 +18,8 @@
 // Alcance (contrato 7.2.10.2): cada tabla se filtra en SQL con `condicionDeAlcance` de @crm/db armada con
 // `filtroDeAlcance` del usuario, sobre sus columnas o, en las tablas hijas, sobre el suceso al que llegan por su
 // `suceso_id`. Una tabla nueva sin filtro hace fallar la exportación: quien la agrega, agrega su filtro acá. Cada
-// exportación queda auditada después de escribir los archivos, con sus huellas y nunca los valores.
+// exportación queda auditada después de escribir los archivos, y nunca con los valores: con la huella de cada archivo
+// o, si salió con los datos reservados, con un compromiso con sal de esas huellas (`huellasDeLaAuditoria.ts`, T1-501).
 //
 // Contenido de los documentos (REQ-SUC-016 y REQ-SUC-017): `versiones_de_documento.contenido` está marcada
 // `reservado` en su migración para toda la columna (la exportación de @crm/db no distingue filas), así que sin el rol de
@@ -46,9 +47,10 @@ import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { COLUMNAS_RESERVADAS, reservarContenidoDeDocumento, reservarTextosLibres } from "../dominio/exportacion.ts";
 import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
-import { actorDe, enFoto, type Trx, veTodasLasEmpresas } from "./comun.ts";
+import { actorDe, conservarDe, enFoto, type Trx, veTodasLasEmpresas } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
 import { almacenDeEvidencias, tamanoMaximoDeArchivoDe } from "./evidencias.ts";
+import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 import { auditarAcceso } from "./textosDeLaAuditoria.ts";
 
@@ -136,8 +138,11 @@ const DE_TODAS_LAS_EMPRESAS = [
 
 const NADA: CondicionDeAlcance = condicionDeAlcance(null, {});
 
-/** Estado técnico de una tarea, sin suceso ni línea: no sale en la exportación por alcance. */
+/** Tablas sin suceso ni línea: ninguna de sus filas sale en la exportación por alcance. */
 const TECNICAS = [
+  // Las huellas de cada entrega con los reservados y su sal (0036, T1-501): respaldan la auditoría y no son del
+  // expediente, que ya lleva las suyas en el manifiesto. Las de otra entrega no salen, ni con los reservados.
+  "huellas_de_la_auditoria",
   // El cursor de la conciliación de las cargas (0026, T1-346): una fila con el id de la última carga mirada.
   "cursor_de_la_conciliacion_de_cargas",
 ] as const;
@@ -212,12 +217,34 @@ export type ArchivoDelPaquete = {
 /** El manifiesto de @crm/db (con `tablas`, que verifica `verificarExportacion`) más todos los archivos del paquete. */
 export type ManifiestoDelPaquete = Manifiesto & { archivos: ArchivoDelPaquete[] };
 
-const resumen = (manifiesto: ManifiestoDelPaquete) => ({
-  incluyeReservados: manifiesto.incluyeReservados,
-  excluidos: manifiesto.excluidos,
-  tablas: manifiesto.tablas.map(({ tabla, filas, huella }) => ({ tabla, filas, huella })),
-  archivos: manifiesto.archivos.map(({ archivo, huella }) => ({ archivo, huella })),
-});
+/**
+ * Lo que la auditoría dice de lo que se entregó. Con los datos reservados, la huella de un archivo permite probar un
+ * nombre (Ley 25.326, art. 4): las de todos van a su tabla y acá queda el compromiso con sal (T1-501). Sin ellos, la de
+ * cada archivo. `archivos` del manifiesto las tiene todas: también las de las tablas y la de los contenidos.
+ */
+async function resumen(
+  trx: Trx,
+  registro: Parameters<typeof guardarHuellas>[1] & { conDatosReservados: boolean },
+  { manifiesto, contenidos }: { manifiesto: ManifiestoDelPaquete; contenidos: ContenidosExportados },
+) {
+  const { incluyeReservados, excluidos } = manifiesto;
+  const tablas = manifiesto.tablas.map(({ tabla, filas, huella }) => ({ tabla, filas, huella }));
+  const archivos = manifiesto.archivos.map(({ archivo, huella }) => ({ archivo, huella }));
+  if (!registro.conDatosReservados) return { incluyeReservados, excluidos, tablas, archivos, contenidos };
+  const guardadas = await guardarHuellas(
+    trx,
+    registro,
+    Object.fromEntries(archivos.map(({ archivo, huella }) => [archivo, huella])),
+  );
+  return {
+    incluyeReservados,
+    excluidos,
+    tablas: tablas.map(({ tabla, filas }) => ({ tabla, filas })),
+    archivos: archivos.map(({ archivo }) => ({ archivo })),
+    contenidos: { archivo: contenidos.archivo, versiones: contenidos.versiones },
+    ...guardadas,
+  };
+}
 
 const sha256 = (contenido: string | Uint8Array) => createHash("sha256").update(contenido).digest("hex");
 
@@ -443,7 +470,7 @@ export type ExportacionDelModulo = {
  * con las huellas de todos los archivos, más `contenidos_de_documentos.json` con el de los documentos no reservados.
  * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres y los
  * valores del contenido de los documentos, solo con el rol de datos reservados. Queda auditada con el alcance, el
- * formato y cada huella.
+ * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`).
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
@@ -462,14 +489,20 @@ export async function exportarSucesos(
     });
     return { manifiesto: await escribirManifiesto(opciones.destino, manifiesto, contenidos, []), contenidos };
   });
-  await enTransaccion(deps.db, (trx) =>
-    auditar<TablasDeSucesos>(trx, {
-      actor: actorDe(usuario),
+  const registro = { actor: actorDe(usuario), recurso: RECURSO_DE_EXPORTACION };
+  await enTransaccion(deps.db, async (trx) => {
+    const conDatosReservados = textosLibres === "completos";
+    const deLoEntregado = await resumen(
+      trx,
+      { ...registro, conservarHasta: conservarDe(deps), conDatosReservados },
+      { manifiesto, contenidos },
+    );
+    await auditar<TablasDeSucesos>(trx, {
+      ...registro,
       accion: "exportar",
-      recurso: RECURSO_DE_EXPORTACION,
-      despues: { alcance, formato, textosLibres, ...resumen(manifiesto), contenidos },
-    }),
-  );
+      despues: { alcance, formato, textosLibres, ...deLoEntregado },
+    });
+  });
   return { manifiesto, contenidos, textosLibres };
 }
 
@@ -538,9 +571,9 @@ function exigirConcesionarioDelSuceso(usuario: Usuario, empresaDelSuceso: string
  * los datos reservados, solo con su rol (403), y el fundamento de la validación de un envío, además, solo si quien
  * exporta lo puede ver (`reservarFundamentos`). Antes de armar nada, 413 si las evidencias suman más que
  * `topeDeEvidenciasDelExpediente` y 503 si hay evidencias y no hay almacén (T1-189). Todo se lee en una sola foto de la
- * base. Queda auditada sobre el suceso con las huellas y los ids de la autoridad y el motivo, que van a su tabla
- * (`textos_de_la_auditoria`); si una evidencia no coincide con su
- * huella, 409 y queda auditado el intento (`exportar-rechazada`).
+ * base. Queda auditada sobre el suceso con las huellas (con los reservados, su compromiso con sal) y los ids de la
+ * autoridad y el motivo, que van a su tabla (`textos_de_la_auditoria`); si una evidencia no coincide con su huella, 409
+ * y queda auditado el intento (`exportar-rechazada`).
  */
 export async function exportarExpedienteParaAutoridad(
   deps: DependenciasDeSucesos,
@@ -599,19 +632,24 @@ export async function exportarExpedienteParaAutoridad(
   );
   const manifiesto = await escribirManifiesto(pedido.destino, exportado, contenidos, evidencias);
 
-  await enTransaccion(deps.db, (trx) =>
-    auditarAcceso(trx, {
+  await enTransaccion(deps.db, async (trx) => {
+    const { actor, recurso } = acceso;
+    // Contrato 7.6.4.2: la constancia de qué se entregó, nunca los valores (Ley 25.326).
+    const deLoEntregado = await resumen(
+      trx,
+      { actor, recurso, conservarHasta: conservarDe(deps), conDatosReservados: incluirReservados },
+      { manifiesto, contenidos },
+    );
+    await auditarAcceso(trx, {
       ...acceso,
       accion: "exportar",
-      // Las huellas de lo entregado; nunca los valores (Ley 25.326).
       despues: {
         formato,
-        ...resumen(manifiesto),
-        contenidos,
+        ...deLoEntregado,
         // Las validaciones cuyo fundamento salió como «[reservado]» aunque el paquete lleve los reservados.
         ...(fundamentosReservados.length > 0 ? { fundamentosReservados } : {}),
       },
-    }),
-  );
+    });
+  });
   return { manifiesto, contenidos, evidencias };
 }
