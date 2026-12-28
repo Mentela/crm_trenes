@@ -208,6 +208,17 @@ async function nadaCambio(...pendientes: Foto[]) {
   expect(await auditoria()).toEqual([]);
   expect(await eventos()).toEqual([]);
 }
+/** El almacén contesta que `foto`, que se borró, está con su versión y sin COMPLIANCE; los demás datos, los de `sana`. */
+async function sinRetencion(foto: Foto, sana: Foto): Promise<AlmacenS3["consultar"]> {
+  const { rows } = await entorno.base.pool.query<{ version: string }>(
+    "select archivo_version as version from bienes.fotos_de_observacion where id = $1",
+    [foto.id],
+  );
+  return async (clave) => {
+    const visto = await elReal().almacen.consultar(clave === foto.clave ? sana.clave : clave);
+    return visto && clave === foto.clave ? { ...visto, version: String(rows[0]?.version), modoBloqueo: null } : visto;
+  };
+}
 const conciliar = () => conciliarFotosPendientes({ db: entorno.db, almacen: elReal().almacen, reloj: entorno.reloj });
 
 describe("la pendiente cuyo control también se perdió, de punta a punta (T1-423)", () => {
@@ -353,6 +364,7 @@ describe("la pendiente cuyo control también se perdió, de punta a punta (T1-42
     expect(descripcion).toContain("`controlesSalteados`");
     expect(descripcion).toContain("`subidaEn`");
     expect(descripcion).toMatch(/Una sola alcanza.*otro almacén.*buscar.*ahí antes de confirmar/);
+    expect(descripcion).toMatch(/lista esté vacía no descarta otro almacén: siempre hay que mirar antes/);
     expect(descripcion).toContain("`pendienteDesde`");
   });
 
@@ -596,6 +608,10 @@ describe("la guardada perdida de otra empresa o fuera del alcance (T1-423)", () 
     // En la auditoría sí dice cuál fue.
     const registro = (await auditoria()).find((r) => r.accion === "confirmar-cierre-de-fotos");
     expect(registro?.despues.controlesSalteados).toMatchObject([{ id: control.id, clave: control.clave }]);
+    // La de la perdida es de la otra empresa: no nombra las fotos ni el pedido por los que se supo (contrato 7.2.10.2).
+    const deLaPerdida = (await auditoria()).filter((r) => r.accion === "registrar-foto-guardada-perdida");
+    expect(deLaPerdida.map((r) => r.despues.fotoId)).toEqual([control.id]);
+    for (const dato of [creado.id, pendiente.id]) expect(JSON.stringify(deLaPerdida)).not.toContain(dato);
 
     expect((await perdidas(concesionario)).fotos).toEqual([]);
     const deLaOtra = await perdidas(otraEmpresa);
@@ -649,16 +665,7 @@ describe("la guardada perdida de otra empresa o fuera del alcance (T1-423)", () 
   it("REQ-BIE-005: si la guardada sin retención después ya no está, queda registrado también eso", async () => {
     const { anterior, control, pendiente } = await conElControlPerdido();
     // La versión borrada sigue ahí: se simula que primero estaba sin COMPLIANCE.
-    const { rows } = await entorno.base.pool.query<{ version: string }>(
-      "select archivo_version as version from bienes.fotos_de_observacion where id = $1",
-      [control.id],
-    );
-    consultar = async (clave) => {
-      const visto = await elReal().almacen.consultar(clave === control.clave ? anterior.clave : clave);
-      return visto && clave === control.clave
-        ? { ...visto, version: String(rows[0]?.version), modoBloqueo: null }
-        : visto;
-    };
+    consultar = await sinRetencion(control, anterior);
     const primero = await pedido([pendiente]);
     consultar = null;
     falla(await responder(primero.id, "confirmacion"), 409, "controles-distintos");
@@ -670,5 +677,21 @@ describe("la guardada perdida de otra empresa o fuera del alcance (T1-423)", () 
     );
     expect(registradas).toEqual([{ hallazgo: "archivo-ausente" }, { hallazgo: "sin-retencion-compliance" }]);
     expect((await perdidas(USUARIOS.concesionario)).fotos).toMatchObject([{ hallazgo: "archivo-ausente" }]);
+  });
+
+  it("REQ-BIE-005: si la que no estaba aparece sin la retención, la lista muestra ese hallazgo, que es el último nuevo", async () => {
+    const { anterior, control, pendiente } = await conElControlPerdido();
+    falla(await responder((await pedido([pendiente])).id, "rechazo"), 200);
+    entorno.reloj.avanzar(60_000);
+    const desde = entorno.reloj.ahora().toISOString();
+    consultar = await sinRetencion(control, anterior);
+    falla(await responder((await pedido([pendiente])).id, "rechazo"), 200);
+    const ultimo = [{ fotoId: control.id, hallazgo: "sin-retencion-compliance", registradaEn: desde }];
+    expect((await perdidas(USUARIOS.concesionario)).fotos).toMatchObject(ultimo);
+    // Vuelve a no estar: esa respuesta ya estaba registrada, así que se sigue viendo la anterior.
+    consultar = null;
+    entorno.reloj.avanzar(60_000);
+    await pedido([pendiente]);
+    expect((await perdidas(USUARIOS.concesionario)).fotos).toMatchObject(ultimo);
   });
 });

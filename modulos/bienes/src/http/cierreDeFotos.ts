@@ -234,9 +234,11 @@ const paginaDeGuardadasPerdidas = {
           hallazgo: {
             type: "string",
             enum: [...HALLAZGOS_DE_FOTO_PERDIDA],
-            description: "Lo último que respondió el almacén",
+            description:
+              "El último hallazgo nuevo. Si el almacén repite una respuesta que ya estaba registrada, no se registra de " +
+              "nuevo y se sigue viendo este",
           },
-          registradaEn: { ...instante, description: "Cuándo se encontró" },
+          registradaEn: { ...instante, description: "Desde cuándo se conoce ese hallazgo" },
         },
       },
     },
@@ -361,8 +363,8 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           409: problema(`No se puede pedir: ${noCerrables}`),
           422: problema(
             "Falta el motivo, no hay fotos, se repiten o pasan el tope (`cierre-incompleto`), son de más de una línea " +
-              "(`cierre-de-varias-lineas`) o una está en el almacén (`foto-en-el-almacen`): sigue pendiente para la " +
-              "conciliación",
+              "(`cierre-de-varias-lineas`) o una está en el almacén (`foto-en-el-almacen`): no se cierra a " +
+              "mano y sigue pendiente",
           ),
           ...erroresDelAlmacen,
         },
@@ -404,7 +406,8 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           "Antes de confirmar hay que mirar `controlesSalteados`: son fotos que el sistema guardó y ahora no encuentra " +
           "en el almacén, o encuentra sin la retención, y `subidaEn` dice cuándo fue el último intento de " +
           "subir cada una. Una sola alcanza para sospechar que en ese período el sistema usó otro almacén, y entonces " +
-          "las fotos del pedido pueden estar en ese otro almacén: hay que buscarlas ahí antes de confirmar. Cuándo se " +
+          "las fotos del pedido pueden estar en ese otro almacén: hay que buscarlas ahí antes de confirmar. Que la lista esté vacía " +
+          "no descarta otro almacén: siempre hay que mirar antes si cambió la configuración del almacén. Cuándo se " +
           "intentó subir cada foto del pedido está en `pendienteDesde`, en el listado de fotos sin conciliar. El " +
           "sistema no distingue ese caso de una pérdida.",
         tags: TAGS,
@@ -421,7 +424,7 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
               "la perdida queda registrada en `/bienes/fotos-guardadas-perdidas`), " +
               noCerrables,
           ),
-          422: problema("Una foto está en el almacén (`foto-en-el-almacen`): sigue pendiente para la conciliación"),
+          422: problema("Una foto está en el almacén (`foto-en-el-almacen`): no se cierra a mano y sigue pendiente"),
           ...erroresDelAlmacen,
         },
       },

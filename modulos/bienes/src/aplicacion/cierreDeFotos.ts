@@ -337,7 +337,7 @@ type Consulta = { perdidas: Perdida[] } & ControlesDelCierre;
  * Comprueba el almacén y después cada foto (REQ-BIE-005; ADR 0002). 503 si el almacén no se pudo comprobar
  * (`comprobarParaElCierre`; también si todavía no hay ninguna foto guardada) o no respondió por alguna de las pedidas. 422
  * `foto-en-el-almacen` si alguna está y cumple la retención, con cualquier contenido, o si su archivo no tiene huella,
- * cumpla o no la retención: esas las resuelve la conciliación. No escribe nada.
+ * cumpla o no la retención: esas siguen pendientes. No escribe nada.
  */
 async function consultarLasPerdidas(
   deps: DependenciasDeBienes,
@@ -384,8 +384,8 @@ async function consultarLasPerdidas(
       codigo: "foto-en-el-almacen",
       titulo: "Una foto está en el almacén",
       estado: 422,
-      detalle: "Solo se cierra a mano una foto perdida: la que está en el almacén sigue pendiente para la conciliación",
-      errores: porFoto(estan, "Está en el almacén: la resuelve la conciliación"),
+      detalle: "Solo se cierra a mano una foto perdida: la que está en el almacén sigue pendiente",
+      errores: porFoto(estan, "Está en el almacén: no se cierra a mano"),
     });
   }
   return { perdidas, ...comprobado };
