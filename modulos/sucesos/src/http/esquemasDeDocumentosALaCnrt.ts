@@ -289,7 +289,8 @@ export const paginaDeDocumentos = {
       type: "boolean",
       description:
         "Si el alcance del usuario tiene todas las empresas y todos los ramales, que es lo que lleva cada documento. Con " +
-        "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión",
+        "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión. Con `true` y sin ser " +
+        "del concesionario, vacío quiere decir que no hay ninguno con un envío registrado, no que no se haya emitido",
     },
     documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
     siguiente: { type: ["string", "null"] },

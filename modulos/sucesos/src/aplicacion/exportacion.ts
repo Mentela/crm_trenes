@@ -49,6 +49,7 @@ import { COLUMNAS_RESERVADAS, reservarContenidoDeDocumento, reservarTextosLibres
 import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
 import { actorDe, conservarDe, enFoto, type Trx, veTodasLasEmpresas } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
+import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { almacenDeEvidencias, tamanoMaximoDeArchivoDe } from "./evidencias.ts";
 import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
@@ -117,8 +118,6 @@ const DE_LINEA = [
   "cambios_significativos_del_pre",
   "capacitaciones_del_pre",
   "coordinaciones_del_pre",
-  // Qué informes emitidos ya se auditaron y publicaron (0023, T1-144): solo ids, empresa, línea y horas.
-  "informes_registrados",
   "personal_del_pre",
   "versiones_del_pre",
 ] as const;
@@ -127,10 +126,10 @@ const DE_LINEA = [
  * Lo emitido para la CNRT, su envío, la decisión sobre un envío a validar (0031, T1-72) y su anulación (0032, T1-452): llevan sucesos de todas las
  * empresas de la línea, así que salen solo para quien las ve todas, como en la lectura. El destinatario, la constancia y
  * quién registró el envío, el fundamento de la decisión y quién la tomó, y el motivo de la anulación y quién anuló, son
- * `reservado` en la migración; la causa de la anulación (0034, T1-474) sale.
+ * `reservado` en la migración; la causa de la anulación (0034, T1-474) sale. Los documentos mismos, `documentos_a_la_cnrt`,
+ * tienen además su propio filtro (abajo).
  */
 const DE_TODAS_LAS_EMPRESAS = [
-  "documentos_a_la_cnrt",
   "envios_a_la_cnrt",
   "validaciones_de_envio_a_la_cnrt",
   "anulaciones_de_envio_a_la_cnrt",
@@ -150,11 +149,12 @@ const TECNICAS = [
 /**
  * El filtro de cada tabla del esquema para el alcance del usuario. Con `sucesoId`, solo lo de ese suceso (lo de la
  * línea queda fuera). Sin `incluirReservados`, las versiones y las firmas de los documentos reservados (informe /03
- * y denuncia) no salen: su huella es la de un contenido con datos personales.
+ * y denuncia) no salen: su huella es la de un contenido con datos personales. Sin `conLoEmitidoSinEnviar`, no salen los
+ * documentos para la CNRT que no tienen un envío registrado ni la fila que dice que se emitieron (T1-495).
  */
 export function filtrosDeSucesos(
   alcance: Alcance,
-  opciones: { sucesoId?: string; incluirReservados?: boolean } = {},
+  opciones: { sucesoId?: string; incluirReservados?: boolean; conLoEmitidoSinEnviar?: boolean } = {},
 ): Record<string, FiltroDeTabla> {
   const delAlcance = condicionDeAlcance(alcance, { empresa: "empresa_id", linea: "linea", ramal: "ramal" });
   const { sucesoId } = opciones;
@@ -183,6 +183,20 @@ export function filtrosDeSucesos(
     ) => sql<boolean>`(${sql.ref(`${alias}.tipo`)} in ('valor_anterior', 'motivo_de_correccion', 'fundamento_de_descarte') and (${conRamal.enAlias(alias)} or exists (
       select 1 from sucesos.sucesos as ts where ts.id = ${sql.ref(`${alias}.suceso_id`)} and ${raiz.enAlias("ts")})))`,
   };
+  // Contrato 7.6.5.1 (T1-495): lo emitido y sin enviar es del concesionario.
+  const enviado = (documento: ReturnType<typeof sql.ref>) =>
+    enviadoOVisible(opciones.conLoEmitidoSinEnviar === true, documento);
+  const deTodasLasEmpresas = veTodasLasEmpresas(alcance) ? deLinea : NADA;
+  const documentosALaCnrt: CondicionDeAlcance = {
+    enAlias: (alias) => sql<boolean>`(${deTodasLasEmpresas.enAlias(alias)} and ${enviado(sql.ref(`${alias}.id`))})`,
+  };
+  // Qué informes emitidos ya se auditaron y publicaron (0023, T1-144): solo ids, empresa, línea y horas. También los de los
+  // documentos para la CNRT, con el mismo id.
+  const informesRegistrados: CondicionDeAlcance = {
+    enAlias: (alias) => sql<boolean>`(${deLinea.enAlias(alias)} and not exists (
+      select 1 from sucesos.documentos_a_la_cnrt as dc
+      where dc.id = ${sql.ref(`${alias}.informe_id`)} and not ${enviado(sql.ref("dc.id"))}))`,
+  };
   const camino = [{ tabla: "sucesos", columna: "suceso_id" }] as const;
   return {
     sucesos: { condicion: raiz },
@@ -192,9 +206,9 @@ export function filtrosDeSucesos(
     textos_de_la_auditoria: { condicion: textosDeLaAuditoria },
     ...Object.fromEntries(CON_RAMAL.map((t) => [t, { condicion: conRamal }])),
     ...Object.fromEntries(DE_LINEA.map((t) => [t, { condicion: deLinea }])),
-    ...Object.fromEntries(
-      DE_TODAS_LAS_EMPRESAS.map((t) => [t, { condicion: veTodasLasEmpresas(alcance) ? deLinea : NADA }]),
-    ),
+    informes_registrados: { condicion: informesRegistrados },
+    ...Object.fromEntries(DE_TODAS_LAS_EMPRESAS.map((t) => [t, { condicion: deTodasLasEmpresas }])),
+    documentos_a_la_cnrt: { condicion: documentosALaCnrt },
     ...Object.fromEntries(TECNICAS.map((t) => [t, { condicion: NADA }])),
   };
 }
@@ -470,7 +484,8 @@ export type ExportacionDelModulo = {
  * con las huellas de todos los archivos, más `contenidos_de_documentos.json` con el de los documentos no reservados.
  * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres y los
  * valores del contenido de los documentos, solo con el rol de datos reservados. Queda auditada con el alcance, el
- * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`).
+ * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`). Lo emitido para la CNRT y sin enviar sale solo para
+ * el concesionario (T1-495).
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
@@ -480,7 +495,7 @@ export async function exportarSucesos(
   const alcance = alcanceDeLectura(usuario);
   const formato = opciones.formato ?? "csv";
   const textosLibres = conRolDeDatosReservados(usuario) ? "completos" : "reservados";
-  const filtros = filtrosDeSucesos(alcance);
+  const filtros = filtrosDeSucesos(alcance, { conLoEmitidoSinEnviar: veLoEmitidoSinEnviar(usuario) });
   const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
     let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
     if (textosLibres === "reservados") manifiesto = await reservarTextosLibresDelPaquete(manifiesto, opciones.destino);

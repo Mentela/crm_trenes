@@ -28,6 +28,7 @@ import {
   validarMotivoDeLaCorreccion,
 } from "../dominio/revisionDeUbicaciones.ts";
 import { actorDe, condicionDe, enFoto, exigirAlta, type Trx, veTodasLasEmpresas } from "./comun.ts";
+import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { esConcesionarioDelSuceso } from "./exportacion.ts";
 import {
   alcanceDe,
@@ -120,7 +121,8 @@ type SinFigurar = Omit<SucesoPorRevisar, "figuraEn" | "noSeMuestran">;
 /**
  * Suma a cada suceso en qué figura, solo tipos y cantidades: ni a quién se envió, ni qué decía, ni quién lo pidió (Ley
  * 25.326). Lo que el usuario no ve no se consulta: va en `noSeMuestran`, con el mismo valor haya o no documentos. Los pedidos
- * de una autoridad anteriores a la migración 0033 (T1-473) no se cuentan: quedaron solo en la auditoría, de otro esquema.
+ * de una autoridad anteriores a la migración 0033 (T1-473) no se cuentan: quedaron solo en la auditoría, de otro esquema. Un
+ * parte o un registro emitido y sin enviar se cuenta solo para el concesionario (T1-495).
  */
 async function conLoQueLosLleva(
   trx: Trx,
@@ -139,8 +141,9 @@ async function conLoQueLosLleva(
           select 1 from sucesos.envios_a_la_cnrt v where v.documento_id = d.id
             and not exists (select 1 from sucesos.anulaciones_de_envio_a_la_cnrt a where a.envio_id = v.id)) as enviado
         from sucesos.documentos_a_la_cnrt d cross join lateral jsonb_array_elements_text(d.sucesos) as e (id)
-        where (d.tipo = 'parte_diario' and e.id = any(${queVen("parte_diario")}))
-          or (d.tipo = 'registro_semestral' and e.id = any(${queVen("registro_semestral")}))
+        where ((d.tipo = 'parte_diario' and e.id = any(${queVen("parte_diario")}))
+          or (d.tipo = 'registro_semestral' and e.id = any(${queVen("registro_semestral")})))
+          and ${enviadoOVisible(veLoEmitidoSinEnviar(usuario), sql.ref("d.id"))}
       union all select suceso_id, 'comunicacion', true from sucesos.comunicaciones_del_suceso
         where suceso_id = any(${ids}) and enviada_en is not null
       union all select suceso_id, 'aviso', true from sucesos.avisos_del_suceso

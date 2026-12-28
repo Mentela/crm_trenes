@@ -14,7 +14,8 @@
 // (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
 // reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío,
 // validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, con la
-// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4).
+// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4). Hasta
+// que tenga un envío registrado lo ve solo el concesionario: a los demás, 404 y fuera del listado (`documentosEnviados.ts`).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -79,6 +80,7 @@ import {
   type Trx,
   veTodasLasEmpresas,
 } from "./comun.ts";
+import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { almacenDeEvidencias } from "./evidencias.ts";
 import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
 import { emitirConRegistro } from "./informes.ts";
@@ -295,9 +297,11 @@ function puedeDecidir(usuario: Usuario, envio: FilaDeEnvio, rechazado?: FilaDeEn
 
 // --- Lectura --------------------------------------------------------------------------------------------------------
 
-const consultaDeDocumentos = (db: Db | Trx) =>
+/** Los documentos que el usuario puede ver según su envío (contrato 7.6.5.1). Falta el alcance, que mira cada lectura. */
+const consultaDeDocumentos = (db: Db | Trx, usuario: Usuario) =>
   db
     .selectFrom("sucesos.documentos_a_la_cnrt as d")
+    .where(enviadoOVisible(veLoEmitidoSinEnviar(usuario), sql.ref("d.id")))
     .select([
       "d.id",
       "d.empresa_id",
@@ -484,9 +488,9 @@ function envioDe(
   };
 }
 
-/** El documento, si el usuario ve todo lo que lleva; si no, o si no existe, el mismo 404. */
+/** El documento, si el usuario ve todo lo que lleva; si no, si no lo ve por no estar enviado o si no existe, el mismo 404. */
 async function documentoVisible(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaDeDocumento> {
-  const fila = await consultaDeDocumentos(db).where("d.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeDocumentos(db, usuario).where("d.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(DOCUMENTO, id);
   exigirLectura(usuario, { tipo: DOCUMENTO, id, empresa: fila.empresa_id, linea: fila.linea });
   return fila;
@@ -525,7 +529,10 @@ function leerCursor(cursor: string): { emitidoEn: Date; id: string } {
   return { emitidoEn, id };
 }
 
-/** Los documentos emitidos de las líneas que el usuario ve enteras y con todas las empresas, del más reciente al más viejo. */
+/**
+ * Los documentos emitidos de las líneas que el usuario ve enteras y con todas las empresas, del más reciente al más viejo. A
+ * quien no es del concesionario, solo los que tienen un envío registrado.
+ */
 export async function listarDocumentosALaCnrt(
   deps: DependenciasDeSucesos,
   usuario: Usuario,
@@ -536,7 +543,7 @@ export async function listarDocumentosALaCnrt(
   // alcance, sin mirar si hay alguno: si no, una remisión vencida sin documentos no se distingue de una que no puede ver.
   if (!veTodasLasEmpresas(usuario.alcance)) return { veTodasLasEmpresas: false, documentos: [], siguiente: null };
   const limite = limiteDeListado(filtro.limite);
-  let consulta = consultaDeDocumentos(deps.db)
+  let consulta = consultaDeDocumentos(deps.db, usuario)
     .where(alcance)
     .orderBy("d.emitido_en", "desc")
     .orderBy("d.id", "desc")
