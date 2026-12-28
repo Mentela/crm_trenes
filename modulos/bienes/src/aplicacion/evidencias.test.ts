@@ -32,12 +32,17 @@ describe("contraElAlmacen", () => {
     }
   });
 
-  it("REQ-BIE-006: un error del almacén que no dice nada del archivo (sin conexión) se relanza", async () => {
+  it("REQ-BIE-006: un error del almacén que no dice nada del archivo (sin conexión) sale como error, con la clave y sin el original (T1-557)", async () => {
     const sinConexion = new Error("connect ECONNREFUSED 127.0.0.1:9000");
     const almacen = almacenQue(async () => {
       throw sinConexion;
     });
-    await expect(contraElAlmacen(almacen, archivo("bienes/acta.pdf"))).rejects.toBe(sinConexion);
+    await expect(contraElAlmacen(almacen, archivo("bienes/acta.pdf"))).rejects.toMatchObject({
+      name: "ErrorDelAlmacen",
+      message: "El almacén falló: Error",
+      clave: "bienes/acta.pdf",
+      codigo: "Error",
+    });
   });
 });
 

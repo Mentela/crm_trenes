@@ -90,6 +90,7 @@ import {
   type LogDeLaConciliacion,
   registrarError,
 } from "./conciliacionDeFotos.ts";
+import { ClaveCambiada, detalleDelError, LecturaRechazada } from "./errorDelAlmacen.ts";
 import { TAMANO_MAXIMO_PREDETERMINADO } from "./fotos.ts";
 import { recursoDeIntencionDePdf } from "./intencionesDePdfDelActa.ts";
 import { PDFS_DEL_ACTA, TEXTOS_DE_LOS_PDF } from "./pdfsDeControl.ts";
@@ -262,7 +263,7 @@ async function huellaDelContenido(
     const respuesta = await fetch(url, { signal: senal ? AbortSignal.any([senal, plazo]) : plazo });
     if (!respuesta.ok || !respuesta.body) {
       await respuesta.body?.cancel();
-      throw new Error(`El almacén respondió ${respuesta.status} al leer la versión ${version} de ${clave}`);
+      throw new LecturaRechazada(respuesta);
     }
     const hash = createHash("sha256");
     let leidos = 0;
@@ -336,7 +337,7 @@ export async function buscarEnElAlmacen(
     const versiones = await listar();
     const encima = versiones.find((v) => v.ultima);
     if (consultado === "sin-huella") {
-      if (!encima || encima.marcaDeBorrado) throw new Error(`La clave ${clave} cambió mientras se conciliaba`);
+      if (!encima || encima.marcaDeBorrado) throw new ClaveCambiada(`La clave ${clave} cambió mientras se conciliaba`);
       const huella = await leer(encima.version);
       if (huella === null) {
         return { tipo: "tamano-distinto", version: encima.version, tamano: null, huellaDelMetadato: null };
@@ -346,7 +347,7 @@ export async function buscarEnElAlmacen(
     }
     if (versiones.length === 0) return { tipo: "ausente" };
     // Con versiones, alguna está encima; si no es una marca, el objeto apareció entre las dos consultas.
-    if (!encima?.marcaDeBorrado) throw new Error(`La clave ${clave} cambió mientras se conciliaba`);
+    if (!encima?.marcaDeBorrado) throw new ClaveCambiada(`La clave ${clave} cambió mientras se conciliaba`);
     // La versión retenida más reciente debajo de la marca (`subir` escribe una sola vez por clave: normalmente, la única).
     const retenida = versiones
       .filter((v) => !v.marcaDeBorrado)
@@ -629,14 +630,15 @@ async function conciliarUna(
   if (hallazgo.tipo !== "error" && deps.mirado.protegidas.has(intencion.id)) return sinCambios;
   switch (hallazgo.tipo) {
     case "error": {
-      // Red, credenciales, bucket, plazo: queda como estaba para la próxima corrida. En el log, nunca el contenido.
+      // Red, credenciales, bucket, plazo: queda como estaba para la próxima corrida. En el log, nunca el contenido ni lo que
+      // contestó el almacén (T1-557).
       const { error, motivo } = hallazgo;
       const objeto = {
         intencionId: intencion.id,
         clave: intencion.clave,
         estado: intencion.estado,
         motivo,
-        error: error instanceof Error ? { nombre: error.name, mensaje: error.message } : String(error),
+        error: detalleDelError(error),
       };
       if (motivo === "demasiadas-versiones") {
         // T1-354: `subir` escribe una sola vez por clave; más de 100 entradas son reescrituras o marcas a propósito.

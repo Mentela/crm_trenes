@@ -94,10 +94,8 @@ import {
   alLogDeError,
   ControlesCercanosSinComprobar,
   codigoDelError,
-  codigoDelErrorDelAlmacen,
   comprobarElAlmacen,
   comprobarLosControles,
-  detalleDelError,
   FallaSistemicaDelAlmacen,
   type LoteMirado,
   mirarElLote,
@@ -109,6 +107,7 @@ import {
   type Textos,
 } from "./comprobacionDelAlmacen.ts";
 import type { BienDeReferencia, Db, Trx } from "./comun.ts";
+import { codigoDelErrorDelAlmacen, detalleDelError } from "./errorDelAlmacen.ts";
 import {
   candadoDelInforme,
   candadoDelInformeSinEsperar,

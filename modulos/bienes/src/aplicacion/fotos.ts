@@ -9,6 +9,7 @@ import { type Almacen, huellaSha256, type TipoArchivo, validarArchivo, validarCl
 import { ErrorDeDominio, nuevoId } from "@crm/nucleo";
 import type { ErrorDeCampo } from "../dominio/bienes.ts";
 import type { DependenciasDeBienes } from "./bienes.ts";
+import { ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 
 /**
  * Tamaño máximo de una foto, en bytes, si el módulo no recibe `tamanoMaximoDeArchivo`: 50 MiB, el valor por omisión de
@@ -231,7 +232,7 @@ export async function subirFotos(
       // `conflicto` es el de `@crm/nucleo` que lanza el almacén cuando la clave ya existe (412 del S3).
       if (error instanceof ErrorDeDominio && error.codigo === "conflicto")
         throw pendienteDeConciliar(cargas, carga, error);
-      throw noSubida(cargas, error);
+      throw noSubida(cargas, new ErrorDelAlmacen(error, carga.clave));
     }
     if (guardado.clave !== carga.clave || guardado.huella !== carga.huella) {
       throw new ErrorDeDominio({

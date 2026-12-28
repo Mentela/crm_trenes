@@ -21,7 +21,12 @@ import {
   type UbicacionEnLaRed,
 } from "@crm/red-ferroviaria/contratos";
 import swagger from "@fastify/swagger";
-import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyServerOptions,
+} from "fastify";
 import { expect } from "vitest";
 import {
   confirmarCongelamiento,
@@ -460,6 +465,8 @@ export async function prepararEntorno(
     bienesHasta?: string;
     /** T1-356: el logger de la app (`request.log`), para mirar las alertas (sin él, no registra nada). */
     logger?: FastifyServerOptions["logger"];
+    /** T1-557: recibe el error que llega al manejador de la app, que en `apps/api` lo escribe en el log. */
+    alFallar?: (error: unknown, log: FastifyBaseLogger) => void;
   } = {},
 ): Promise<Entorno> {
   const base = await crearBaseDePrueba();
@@ -495,6 +502,7 @@ export async function prepararEntorno(
   const emisor = await crearEmisorDePrueba();
   const app = Fastify(opciones.logger ? { logger: opciones.logger } : {});
   app.setErrorHandler((error, request, reply) => {
+    opciones.alFallar?.(error, request.log);
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
     reply.status(problema.status).type("application/problem+json").send(problema);
   });

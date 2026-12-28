@@ -56,9 +56,7 @@ import {
   alLogDeError,
   type ControlesDelCierre,
   type ControlSalteado,
-  codigoDelErrorDelAlmacen,
   comprobarParaElCierre,
-  detalleDelError,
 } from "./comprobacionDelAlmacen.ts";
 import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
 import type { LogDeLaConciliacion } from "./conciliacionDeFotos.ts";
@@ -71,6 +69,7 @@ import {
   documentoQueLaNombra,
   type EstadoDeLaConciliacionDePdf,
 } from "./conciliacionDePdfsDelActa.ts";
+import { codigoDelErrorDelAlmacen, detalleDelError, ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import { almacenDeLasActas } from "./evidencias.ts";
 import { tamanoMaximoDe } from "./fotos.ts";
 import { recursoDeIntencionDePdf } from "./intencionesDePdfDelActa.ts";
@@ -328,9 +327,10 @@ async function consultar(
   );
   if (hallado.tipo === "error") {
     const { error, motivo } = hallado;
-    const objeto = { intencionId: intencion.id, motivo, codigo: codigoDelErrorDelAlmacen(error) };
+    const { id: intencionId, clave } = intencion;
+    const objeto = { intencionId, clave, motivo, codigo: codigoDelErrorDelAlmacen(error) };
     alLogDeError(log, { ...objeto, error: detalleDelError(error) }, "No se pudo mirar el PDF del cierre manual");
-    throw almacenSinComprobar("El almacén no respondió por el PDF", error);
+    throw almacenSinComprobar("El almacén no respondió por el PDF", new ErrorDelAlmacen(error, clave));
   }
   let encontrado: Cerrable;
   if (hallado.tipo === "ausente") {

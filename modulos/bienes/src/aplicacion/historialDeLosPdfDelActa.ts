@@ -8,6 +8,7 @@
 import { type AlmacenS3, esErrorDeVersionesExcedidas, MAXIMO_DE_VERSIONES_POR_CLAVE } from "@crm/archivos";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { type OtraEntrada, otrasEntradas } from "./conciliacionDePdfsDelActa.ts";
+import { ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import type { ArchivoGuardadoDelActa, MotivoDelContenido } from "./evidencias.ts";
 
 /** Por qué el historial de una clave no es el de una evidencia sana. Los nombres son los de la conciliación (T1-354). */
@@ -96,7 +97,7 @@ const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones"
 /**
  * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
  * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Otro error
- * que no dice nada de la clave (el almacén caído) se relanza, como en `contenidoContraElAlmacen`.
+ * que no dice nada de la clave (el almacén caído) sale como `ErrorDelAlmacen`, como en `contenidoContraElAlmacen`.
  */
 export async function contraElHistorial(
   almacen: Pick<AlmacenS3, "versionesDe">,
@@ -113,7 +114,7 @@ export async function contraElHistorial(
         problema: "no se pudo verificar su historial, el almacén no da permiso para verlo",
       };
     }
-    if (!esErrorDeVersionesExcedidas(error)) throw error;
+    if (!esErrorDeVersionesExcedidas(error)) throw new ErrorDelAlmacen(error, clave);
     return {
       motivo: "demasiadas-versiones",
       problema: `tiene más de ${MAXIMO_DE_VERSIONES_POR_CLAVE} versiones y marcas de borrado, y el almacén escribe una sola`,
