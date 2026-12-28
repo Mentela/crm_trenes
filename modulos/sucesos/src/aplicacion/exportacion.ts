@@ -142,6 +142,9 @@ const TECNICAS = [
   // Las huellas de cada entrega con los reservados y su sal (0036, T1-501): respaldan la auditoría y no son del
   // expediente, que ya lleva las suyas en el manifiesto. Las de otra entrega no salen, ni con los reservados.
   "huellas_de_la_auditoria",
+  // Qué se reservó a mano en un documento para la CNRT y quién (0038, T1-494): es del documento, no del expediente. La CNRT ve
+  // la marca en `documentos_a_la_cnrt.textos_reservados`. El motivo tampoco sale (`textosDeLaAuditoria`, abajo).
+  "reservas_a_mano",
   // El cursor de la conciliación de las cargas (0026, T1-346): una fila con el id de la última carga mirada.
   "cursor_de_la_conciliacion_de_cargas",
 ] as const;
@@ -176,7 +179,8 @@ export function filtrosDeSucesos(
   };
   // El valor anterior de un texto editado, el motivo de una corrección (T1-442) y el fundamento del descarte de un hecho
   // relevante (T1-532; contrato 24.3.1): lo del suceso, con su alcance de hoy; lo del plan, por su empresa y su línea. La
-  // autoridad y el motivo de un acceso no son del expediente: dicen quién lo pidió o lo leyó, y no salen por acá (T1-473).
+  // autoridad y el motivo de un acceso no son del expediente: dicen quién lo pidió o lo leyó, y no salen por acá (T1-473). El
+  // motivo de una reserva a mano tampoco (T1-494): su fila diría quién la hizo y nombraría un documento que quizá no se envió.
   const textosDeLaAuditoria: CondicionDeAlcance = {
     enAlias: (
       alias,

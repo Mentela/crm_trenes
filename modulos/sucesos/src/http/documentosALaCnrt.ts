@@ -88,7 +88,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "pedirlo otra vez con el mismo corte devuelve el ya emitido (200, `nuevo: false`) aunque los sucesos hayan " +
           "cambiado; una corrección se emite con otro corte, hasta el tope de documentos del período (409). Emitir no lo envía. `textosReservados` dice qué causas o " +
           "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un legajo de uno o dos dígitos sin la palabra «legajo», un " +
-          "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo.",
+          "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo. La que nombra a alguien que " +
+          "no reconoció se marca en `reservas`, con el motivo, y sale «[reservado] a mano» (Ley 25.326). Con otro corte hay que " +
+          "marcarla de nuevo, o decir con `enClaro` que vuelve a salir (409 si no). Un corte ya emitido con otras marcas: 409.",
         tags: TAGS,
         body: pedidoDeDocumento,
         response: { 200: documentoEmitido, 201: documentoEmitido, ...erroresDeEmision },

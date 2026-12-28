@@ -4,6 +4,8 @@
 // - Emitir: se lee todo el período de una sola foto de la base, sin páginas ni topes, y `@crm/informes` guarda los datos
 //   (JSON canónico) y el PDF. Uno por empresa, línea, período, versión de plantilla y corte: pedirlo de nuevo devuelve el
 //   mismo, aunque los sucesos hayan cambiado; una corrección sale con otro corte. Nada emitido se modifica ni se borra.
+// - Reservar a mano: quien emite marca la causa o la medida que nombra a alguien que el filtro no reconoce, con un motivo
+//   (T1-494; `reservasAMano.ts`). La CNRT ve que se reservó a mano, sin el motivo ni quién.
 // - Enviar: el sistema no manda nada. Una persona anota que lo mandó, con la hora, el canal, a quién y la constancia.
 // - Validar: un envío cargado tarde con una hora declarada en plazo la aprueba o rechaza otra persona, como el hecho
 //   relevante (`plan/decisiones.md`, 2026-12-18; T1-358). Anulado el que se rechazó, uno nuevo se valida una vez más (T1-474).
@@ -61,6 +63,14 @@ import {
   validarMotivoDeLaAnulacion,
 } from "../dominio/remisionALaCnrt.ts";
 import {
+  exigirLasMismasReservas,
+  exigirLoReservadoAntes,
+  type PedidoDeReserva,
+  type Reserva,
+  reservasDelDocumento,
+  validarReservas,
+} from "../dominio/reservasAMano.ts";
+import {
   type DecisionSobreElEnvio,
   exigirOtroValidador,
   validarFundamentoDeLaDecision,
@@ -93,6 +103,7 @@ import {
   relojDelSemestre,
   semestrePedido,
 } from "./parteYRegistro.ts";
+import { guardarReservas, origenesDe, reservasAnteriores, reservasDeUnDocumento } from "./reservasAMano.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
 export type PedidoDeDocumento = {
@@ -102,6 +113,8 @@ export type PedidoDeDocumento = {
   periodo: string;
   /** Instante ISO 8601 con zona: lo cargado hasta ahí. Desde el fin del período y no posterior a ahora. */
   corte: string;
+  /** Las causas y las medidas que tienen que salir reservadas aunque el filtro no las reconozca (Ley 25.326; T1-494). */
+  reservas?: PedidoDeReserva[];
 };
 
 export type EnvioDelDocumentoALaCnrt = {
@@ -662,6 +675,7 @@ const leerContenido = (
   { id: linea, nombre }: LineaDeLaConcesion,
   periodo: PeriodoPedido,
   corte: Date,
+  marcas: readonly Reserva[],
 ) =>
   enFoto(deps, async (trx) => {
     const encabezado = { empresa, linea: nombre, corte, leidoEn: ahoraDe(deps) };
@@ -669,26 +683,33 @@ const leerContenido = (
       const pedido = { dia: periodo.periodo, linea, cargadoHasta: corte };
       const { parte, empresaDe } = await parteParaEmitir(trx, usuario, pedido);
       const sucesos = [...parte.novedadesDelDia, ...parte.novedadesAnteriores].map((n) => n.sucesoId);
-      return { datos: datosDelParteEmitido(parte, { ...encabezado, empresaDe }), sucesos, reservados: [] };
+      const datos = datosDelParteEmitido(parte, { ...encabezado, empresaDe });
+      return { datos, sucesos, reservados: [], reservas: [], filas: [] };
     }
     const { semestre } = periodo;
     const filas = await filasParaEmitir(trx, usuario, { semestre, linea, corte });
     const sucesos = filas.map((f) => f.sucesoId);
     const { numero, desde, hasta } = semestre;
+    // De la misma foto que los textos: lo que se comprueba es lo que se emite.
+    const reservas = reservasDelDocumento(marcas, filas, await origenesDe(trx, marcas));
+    exigirLoReservadoAntes(marcas, filas, await reservasAnteriores(trx, empresa));
     return {
       ...datosDelRegistroEmitido(filas, {
         ...encabezado,
         semestre: { numero, desde, hasta },
         personasDe: await personasReservadasDe(trx, sucesos),
+        reservas,
       }),
       sucesos,
+      reservas,
+      filas,
     };
   });
 
 /**
  * Emite el parte de un día o el registro de un semestre ya terminados (contrato 24: incompleto cuenta como no presentado),
- * con lo cargado hasta el corte. `nuevo: false` si ya estaba emitido con esa versión y ese corte. La emisión, su auditoría
- * y su evento confirman juntos.
+ * con lo cargado hasta el corte. `nuevo: false` si ya estaba emitido con esa versión y ese corte. La emisión, las reservas a
+ * mano, su auditoría y su evento confirman juntos.
  */
 export async function emitirDocumentoALaCnrt(
   deps: DependenciasDeSucesos,
@@ -699,6 +720,7 @@ export async function emitirDocumentoALaCnrt(
   const deLaLinea = { empresa: usuario.empresa, linea: pedido.linea };
   exigirEmision(usuario, pedido.linea);
   const linea = lineaPedida(pedido.linea);
+  const marcas = validarReservas(pedido.tipo, pedido.reservas);
   const periodo = periodoPedido(deps, pedido);
   const corte = corteDelRegistro(deps, pedido.corte);
   if (corte.getTime() < periodo.fin.getTime()) {
@@ -733,11 +755,23 @@ export async function emitirDocumentoALaCnrt(
   // Se cuenta antes de buscar el ya emitido: si otra emisión de este corte ocupa ahora el último lugar, se devuelve esa.
   const lleno = (await documentosDelPeriodo(deps.db, delPeriodo)) >= DOCUMENTOS_MAXIMOS_POR_PERIODO;
   const existente = await yaEmitido();
-  if (existente) return { ...(await leerDocumentoALaCnrt(deps, usuario, existente.id)), nuevo: false };
+  const elYaEmitido = async (id: string) => {
+    exigirLasMismasReservas(marcas, await reservasDeUnDocumento(deps.db, id));
+    return { ...(await leerDocumentoALaCnrt(deps, usuario, id)), nuevo: false };
+  };
+  if (existente) return elYaEmitido(existente.id);
   if (lleno) throw demasiadosDocumentos();
 
   const informes = informesDe(deps, plantillas);
-  const { datos, sucesos, reservados } = await leerContenido(deps, usuario, deLaLinea.empresa, linea, periodo, corte);
+  const { datos, sucesos, reservados, reservas, filas } = await leerContenido(
+    deps,
+    usuario,
+    deLaLinea.empresa,
+    linea,
+    periodo,
+    corte,
+    marcas,
+  );
   try {
     const { id, nuevo } = await emitirConRegistro(
       { db: deps.db, conservarHasta: conservarDe(deps) },
@@ -767,6 +801,10 @@ export async function emitirDocumentoALaCnrt(
         // Con el período bloqueado y esta fila ya contada: dos emisiones a la vez no pasan el tope.
         if ((await documentosDelPeriodo(trx, delPeriodo)) > DOCUMENTOS_MAXIMOS_POR_PERIODO)
           throw demasiadosDocumentos();
+        // Otra vez, con el período bloqueado: otra emisión pudo reservar un texto después de la lectura.
+        if (periodo.tipo === "registro_semestral") {
+          exigirLoReservadoAntes(marcas, filas, await reservasAnteriores(trx, deLaLinea.empresa));
+        }
         const evento: DatosDocumentoParaLaCnrtEmitido = {
           documentoId: informe.id,
           empresaId: deLaLinea.empresa,
@@ -781,6 +819,12 @@ export async function emitirDocumentoALaCnrt(
           emitidoEn: iso(informe.emitidoEn),
         };
         const registro = { actor: actorDe(usuario), recurso: recursoDelDocumento(informe.id) };
+        const deLasReservas = await guardarReservas(
+          trx,
+          { id: informe.id, ...deLaLinea },
+          { ...registro, conservarHasta: conservarDe(deps), en: informe.emitidoEn },
+          reservas,
+        );
         // Ley 25.326, art. 4: el registro semestral lleva causas y medidas escritas a mano, y con la huella de sus datos se
         // puede probar un nombre (T1-501). El parte no lleva textos: su huella queda. La del PDF también: prueba qué se mandó.
         const deLosDatos =
@@ -788,24 +832,24 @@ export async function emitirDocumentoALaCnrt(
             ? await guardarHuellas(
                 trx,
                 { ...registro, conservarHasta: conservarDe(deps) },
-                { datos: informe.huellaDatos },
+                { datos: informe.huellaDatos, ...deLasReservas.huellas },
               )
             : { huellaDatos: informe.huellaDatos };
         await auditar<TablasDeSucesos>(trx, {
           ...registro,
           accion: "emitir",
-          despues: { ...evento, ...deLosDatos, textosReservados: reservados.length },
+          despues: { ...evento, ...deLosDatos, ...deLasReservas.auditado, textosReservados: reservados.length },
         });
         await publicar(trx, { ...EVENTOS_DE_SUCESOS.documentoParaLaCnrtEmitido, datos: evento });
       },
     );
     // `nuevo: false` si otra emisión idéntica ganó la carrera dentro de `emitir`.
-    return { ...(await leerDocumentoALaCnrt(deps, usuario, id)), nuevo };
+    return nuevo ? { ...(await leerDocumentoALaCnrt(deps, usuario, id)), nuevo } : elYaEmitido(id);
   } catch (error) {
     if (!(error instanceof YaEmitido)) throw error;
     const ganador = await yaEmitido();
     if (!ganador) throw error;
-    return { ...(await leerDocumentoALaCnrt(deps, usuario, ganador.id)), nuevo: false };
+    return elYaEmitido(ganador.id);
   }
 }
 

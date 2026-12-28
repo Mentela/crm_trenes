@@ -3,7 +3,7 @@ id: T1-494
 titulo: Sucesos: prioridad alta: reservar a mano una causa o una medida al emitir
 etapa: 1
 modulo: modulos/sucesos
-estado: lista
+estado: hecha
 depende: [T1-465]
 requisitos: [REQ-SUC-014]
 requiere_humano: true
@@ -30,3 +30,64 @@ Antes de mandar un registro a la CNRT, el sistema tapa en las causas y las medid
 
 - **Sensible, prioridad alta:** decide qué datos personales salen hacia la autoridad.
 - Pedida por la sesión de revisión en la PR #505, 2026-12-25.
+
+### Qué se hizo
+
+- `POST /sucesos/documentos-a-la-cnrt` acepta `reservas`: por cada texto, el campo, el id, la versión que se leyó, el texto y el motivo. El texto sale entero como «[reservado] a mano». Cómo se usa está en `modulos/sucesos/SPEC.md`, «Reservar a mano».
+- Migración `0038-reservas-a-mano.sql`: la tabla `reservas_a_mano` (toda `reservado`; `crm_app` solo agrega y lee) y el tipo `motivo_de_reserva` en `textos_de_la_auditoria`. No cambia ninguna fila; con test sobre una base con un registro ya emitido y textos cargados.
+- El motivo va a la tabla reservada, como en T1-532. La auditoría de la emisión lleva qué se reservó, el id de la fila y el compromiso con sal. El evento no cambió: sigue en la versión 1.
+
+### Lo que había que resolver
+
+| Punto | Cómo quedó |
+| --- | --- |
+| A qué texto se refiere la marca | A la medida o al informe, por id y versión. Una causa no tiene id propio: la identifica su texto entero, no su lugar en la lista |
+| El texto cambia entre que se lee y se emite | 409 `texto-cambiado` y no se emite. Se comprueba en la misma foto de la base de la que sale el documento |
+| La marca es sobre un texto que no entra en el documento | 422 `reserva-invalida`, que dice qué medidas y qué causas salen. No distingue si el id no existe o es de otra línea |
+| Reemitir el mismo corte | Sin marcas o con las mismas, devuelve el ya emitido. Con otras, 409 `ya-emitido-con-otras-reservas`: si no, quien presenta creería reservado un texto que salió en claro |
+| Corregir con otro corte | Lo reservado antes no se hereda en silencio ni vuelve a salir por descuido: si la emisión no lo nombra, 409 `reserva-anterior-sin-decidir`, con el suceso y el id. Se marca otra vez, o se manda con `enClaro` y su motivo |
+| Volver a generar el PDF igual | La marca es parte del contenido emitido, que se guarda. La verificación lo regenera con la misma huella |
+
+- **Por qué «[reservado] a mano» y no «[reservado]» solo.** El criterio pide que la CNRT vea que se reservó a mano, y el PDF es lo que recibe. Así se ve en el lugar del texto, sin cambiar la plantilla, que es inmutable: sigue en la versión 1 y lo ya emitido se regenera igual.
+- **`enClaro` no estaba en el criterio.** Hace falta para corregir una marca puesta por error: sin eso, un texto marcado una vez no podría volver a salir nunca. Exige motivo, queda guardado igual que una reserva y no saltea el filtro de personas.
+
+### Quién ve qué
+
+| Lugar | «[reservado] a mano» o `aMano` | Motivo, quién reservó y huella del texto |
+| --- | --- | --- |
+| PDF, detalle, listado y verificación | Sí. A la CNRT, desde que hay un envío registrado (T1-495) | No |
+| Exportación del módulo, con y sin el rol `datos_reservados` | Sí, en `documentos_a_la_cnrt.textos_reservados` | No: la tabla figura en `excluidos.tablas` |
+| Expediente, con y sin reservados | No lleva los documentos | No |
+| Exportación final sin los reservados | Sí | La tabla no sale. Del motivo sale la fila sin el texto, con quién la registró, como las demás de `textos_de_la_auditoria` |
+| Exportación final con los reservados | Sí | Sí |
+| Auditoría | Campo, id y versión de cada uno | «[reservado]», la referencia y el compromiso. Quién emitió, como siempre. La huella del texto no está |
+| Evento | No | No |
+
+- El texto original no cambia y se lee donde siempre, con los mismos permisos.
+- El concesionario ve en `emitidoPor` quién emitió, que es quien reservó. Ninguna ruta muestra el motivo: se lee en la base o en la exportación final con los reservados.
+
+### Asserts existentes
+
+No cambió ninguno.
+
+### Sin cubrir
+
+- **La pantalla no entró en esta PR.** Se propone una tarea nueva, «Sucesos: marcar en la pantalla las causas y las medidas que se reservan a mano», de prioridad alta y también anterior al primer envío real: mostrar los textos antes de emitir, marcarlos con su motivo, decir qué hacer cuando uno nombra a alguien y resolver los tres 409. Mientras tanto se hace por la API. Un registro con textos reservados a mano en un corte anterior no se puede volver a emitir desde la pantalla: recibe el 409.
+- Reservar en un corte nuevo no toca los ya emitidos: uno anterior, con el nombre en claro, todavía se puede registrar como enviado. Hay que enviar el último.
+- El sistema no avisa si un texto nombra a alguien que no está cargado: lo tiene que ver quien emite.
+
+### Verificación
+
+- Los tests por ruta (`src/http/reservasAMano.test.ts`) se escribieron antes del código y se vieron en rojo: 22 de 26. Los otros cuatro fijan cosas que ya valían. Los de dominio y el de la migración se escribieron después.
+- Se probó que los tests por ruta fallan si se saca el segundo control con el período bloqueado, la comparación con las marcas del ya emitido, la exclusión de la tabla en las exportaciones o el compromiso de los motivos.
+- Con Node 24, la base y S3 reales y `--maxWorkers=2`: `modulos/sucesos`, `apps/api` y `apps/worker`, 181 archivos y 2888 tests en verde. `pnpm lint`, tipos, `pnpm limites` y `pnpm trazabilidad`, en verde.
+- La corrida completa de `pnpm verificar`, con cobertura, queda para CI. Sin pantallas tocadas, no se corrió Playwright. Falta la revisión independiente del diff.
+
+## Para la revisión final
+
+- **Tema:** 3. Datos personales y reservados
+- **Prioridad:** alta
+- **Qué cambió:** al emitir el registro semestral para la CNRT, quien lo presenta puede marcar una causa o una medida para que no salga, con un motivo obligatorio. En el documento aparece «[reservado] a mano». Quién lo reservó, cuándo y por qué queda en dos tablas reservadas que no se pueden cambiar ni borrar; la auditoría solo las menciona. Si después se corrige el registro, el sistema no deja que ese texto vuelva a salir sin que alguien lo decida. Por ahora se hace por la API: la pantalla es otra tarea.
+- **Por qué es sensible:** decide qué datos personales salen hacia la autoridad (Ley 25.326, arts. 4 y 10). Si falla, la CNRT recibe el nombre de una persona ajena al hecho. Y si se reserva de más, el registro puede contar como incompleto, que es como no presentado (contrato 24).
+- **Qué mirar:** la CNRT lee «[reservado] a mano» en el lugar del texto, sin el motivo. ¿Alcanza así, o conviene que el documento explique qué quiere decir? ¿Está bien que cualquiera que puede emitir pueda también volver a dejar en claro un texto reservado, con un motivo y sin que lo apruebe otra persona?
+- **Si está mal:** un documento ya enviado no se puede corregir: se emite otro con otro corte y se manda ese. Para dejar de aceptar marcas alcanza con quitar `reservas` de la ruta, pero no el control de lo ya reservado: sin él, el siguiente corte lo mandaría en claro. Los motivos guardados no se pueden borrar; si una persona pide suprimir su nombre de ahí, hace falta una migración.

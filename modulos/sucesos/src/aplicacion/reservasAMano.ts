@@ -1,0 +1,105 @@
+// Lo que se guarda y se lee de los textos reservados a mano al emitir el registro semestral (T1-494; REQ-SUC-014; Ley
+// 25.326, arts. 4 y 10). Reglas en `dominio/reservasAMano.ts`; lo usa `documentosALaCnrt.ts`. La tabla es reservada entera y
+// ninguna ruta la muestra: que un texto se reservó a mano lo dice `textos_reservados` del documento, que ve la CNRT.
+
+import { nuevoId } from "@crm/nucleo";
+import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
+import {
+  type DecisionGuardada,
+  huellaDelTexto,
+  type OrigenDelTexto,
+  type Reserva,
+  type ReservaDelSuceso,
+} from "../dominio/reservasAMano.ts";
+import type { Db, Trx } from "./comun.ts";
+import { guardarMotivosDeReserva } from "./textosDeLaAuditoria.ts";
+
+/** El suceso y la versión vigente de cada medida y cada informe que nombran las marcas, leídos de la foto `db`. */
+export async function origenesDe(
+  db: Db | Trx,
+  reservas: readonly Reserva[],
+): Promise<ReadonlyMap<string, OrigenDelTexto>> {
+  const leer = async (tabla: "medidas_del_suceso" | "informes_de_investigacion", campo: Reserva["campo"]) => {
+    const ids = reservas.filter((r) => r.campo === campo).map((r) => r.id);
+    if (ids.length === 0) return [];
+    return db.selectFrom(`sucesos.${tabla}`).select(["id", "suceso_id", "version"]).where("id", "in", ids).execute();
+  };
+  const filas = [
+    ...(await leer("medidas_del_suceso", "medidas")),
+    ...(await leer("informes_de_investigacion", "causas")),
+  ];
+  return new Map(filas.map((f) => [f.id, { sucesoId: f.suceso_id, version: f.version }]));
+}
+
+const consulta = (db: Db | Trx) =>
+  db
+    .selectFrom("sucesos.reservas_a_mano as r")
+    .select(["r.suceso_id", "r.campo", "r.medida_id", "r.informe_id", "r.huella_del_texto", "r.en_claro"])
+    .orderBy("r.orden");
+
+type Fila = Awaited<ReturnType<ReturnType<typeof consulta>["executeTakeFirstOrThrow"]>>;
+const decision = (f: Fila): DecisionGuardada => ({
+  sucesoId: f.suceso_id,
+  campo: f.campo,
+  // La base exige uno de los dos, según el campo.
+  id: f.medida_id ?? (f.informe_id as string),
+  huella: f.huella_del_texto,
+  enClaro: f.en_claro,
+});
+
+/** Las decisiones de los documentos que ya emitió la empresa, de la primera a la última. Son pocas: se cargan a mano. */
+export const reservasAnteriores = async (db: Db | Trx, empresa: string): Promise<DecisionGuardada[]> =>
+  (
+    await consulta(db)
+      .innerJoin("sucesos.documentos_a_la_cnrt as d", "d.id", "r.documento_id")
+      .where("d.empresa_id", "=", empresa)
+      .execute()
+  ).map(decision);
+
+export const reservasDeUnDocumento = async (db: Db | Trx, documentoId: string): Promise<DecisionGuardada[]> =>
+  (await consulta(db).where("r.documento_id", "=", documentoId).execute()).map(decision);
+
+/**
+ * Guarda las reservas del documento recién registrado, cada motivo en `textos_de_la_auditoria`. Devuelve lo que lleva la
+ * auditoría, sin los textos ni los motivos, y las huellas de los motivos, para el compromiso con sal del registro.
+ */
+export async function guardarReservas(
+  trx: Trx,
+  documento: { id: string; empresa: string; linea: string },
+  registro: { actor: string; recurso: string; conservarHasta: string; en: Date },
+  reservas: readonly ReservaDelSuceso[],
+) {
+  if (reservas.length === 0) return { auditado: {}, huellas: {} };
+  const campoDelMotivo = (i: number) => `reservasAMano.${i}.motivo`;
+  const textosGuardados = await guardarMotivosDeReserva(
+    trx,
+    registro,
+    documento,
+    reservas.map((r, i) => ({ campo: campoDelMotivo(i), texto: r.motivo })),
+  );
+  const motivoDe = new Map(textosGuardados.map((t) => [t.campo, t.id]));
+  const filas = reservas.map((r, i) => ({
+    id: nuevoId("rma"),
+    documento_id: documento.id,
+    suceso_id: r.sucesoId,
+    campo: r.campo,
+    medida_id: r.campo === "medidas" ? r.id : null,
+    informe_id: r.campo === "causas" ? r.id : null,
+    version_del_texto: r.version,
+    huella_del_texto: huellaDelTexto(r.texto),
+    en_claro: r.enClaro,
+    motivo_id: motivoDe.get(campoDelMotivo(i)) as string,
+    reservado_por: registro.actor,
+    reservado_en: registro.en,
+    conservar_hasta: registro.conservarHasta,
+  }));
+  await trx.insertInto("sucesos.reservas_a_mano").values(filas).execute();
+  const reservasAMano = reservas.map(({ campo, id, version, enClaro }) => ({
+    ...{ campo, id, version, enClaro },
+    motivo: MARCA_DE_RESERVADO,
+  }));
+  return {
+    auditado: { reservasAMano, textosGuardados },
+    huellas: Object.fromEntries(reservas.map((r, i) => [campoDelMotivo(i), huellaDelTexto(r.motivo)])),
+  };
+}

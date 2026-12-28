@@ -26,8 +26,14 @@ export const erroresDeEmision = {
   403: problema(
     "Ningún rol permite escribir, el usuario no es del concesionario, o no ve todas las empresas y la línea entera",
   ),
-  409: problema("El período llegó al tope de documentos emitidos"),
-  422: problema("Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, o corte futuro"),
+  409: problema(
+    "El período llegó al tope de documentos emitidos, un texto marcado cambió después de leerlo, el corte ya está emitido " +
+      "con otras reservas, o un texto reservado a mano en un documento anterior saldría en claro",
+  ),
+  422: problema(
+    "Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, corte futuro, o una reserva sin " +
+      "motivo, repetida o sobre un texto que no sale en el documento",
+  ),
 } as const;
 export const erroresDeEnvio = {
   ...comunes,
@@ -102,6 +108,38 @@ export const pedidoDeDocumento = {
       maxLength: 40,
       pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
       description: "Lo cargado hasta esta hora: desde el fin del período y no posterior a ahora",
+    },
+    reservas: {
+      type: "array",
+      maxItems: 200,
+      description:
+        "Solo en el registro semestral: las causas y las medidas que tienen que salir «[reservado] a mano» porque nombran a " +
+        "alguien que el filtro no reconoce (Ley 25.326)",
+      items: {
+        type: "object",
+        // Sin el motivo responde el 422 del dominio.
+        required: ["campo", "id", "version", "texto"],
+        additionalProperties: false,
+        properties: {
+          campo: { type: "string", enum: ["causas", "medidas"] },
+          id: {
+            type: "string",
+            pattern: "^(med|inv)_[0-9a-f-]{36}$",
+            description: "El de la medida o, si es una causa, el del informe de investigación que la lleva",
+          },
+          version: { type: "integer", minimum: 1, description: "La de la medida o del informe que se leyó" },
+          texto: { type: "string", minLength: 1, description: "La causa o la descripción, entera y como se leyó" },
+          enClaro: {
+            type: "boolean",
+            description: "Un documento anterior lo reservó a mano y en este vuelve a salir. El filtro lo mira igual",
+          },
+          motivo: {
+            type: "string",
+            maxLength: 2000,
+            description: "Obligatorio, de al menos 20 caracteres. Queda en una tabla reservada: no lo ve la CNRT",
+          },
+        },
+      },
     },
   },
 } as const;
@@ -262,7 +300,15 @@ const propiedadesDelDocumento = {
     description: "Los textos que salieron «[reservado]» por llevar datos personales (Ley 25.326)",
     items: {
       type: "object",
-      properties: { numero: numeroEnElDocumento, campo: { type: "string", enum: ["causas", "medidas"] } },
+      properties: {
+        numero: numeroEnElDocumento,
+        campo: { type: "string", enum: ["causas", "medidas"] },
+        aMano: {
+          type: "boolean",
+          description:
+            "Alguno de los de ese campo lo reservó una persona al emitir. Si falta, los tapó todos el filtro",
+        },
+      },
     },
   },
   emitidoEn: instante,

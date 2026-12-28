@@ -1,0 +1,144 @@
+// Reglas de reservar a mano una causa o una medida al emitir el registro semestral (T1-494; Ley 25.326, arts. 4 y 10). El
+// camino entero, por ruta, en `src/http/reservasAMano.test.ts`.
+import { ErrorDeDominio } from "@crm/nucleo";
+import { describe, expect, it } from "vitest";
+import type { DatosDePersona } from "./personas.ts";
+import { datosDelRegistroEmitido, type FilaParaEmitir } from "./remisionALaCnrt.ts";
+import {
+  type DecisionGuardada,
+  exigirLasMismasReservas,
+  exigirLoReservadoAntes,
+  huellaDelTexto,
+  type Reserva,
+  reservasDelDocumento,
+  validarReservas,
+} from "./reservasAMano.ts";
+
+const CAUSA = "Tranquera abierta por la vecina Nómbrez";
+const MEDIDA = "Avisar a Quirós";
+const MOTIVO = "Nombra a una persona ajena al hecho";
+
+const fila = (n: number, causas: string[] | null, medidas: string[]) =>
+  ({
+    sucesoId: `suc_${n}`,
+    numero: `BEL-2027-000${n}`,
+    empresa: "e",
+    lugar: { linea: "belgrano", ramal: "c3", km: 210.5 },
+    tipologia: {
+      registro: "accidentes",
+      clase: "accidente",
+      categoria: "descarrilamiento",
+      subtipo: null,
+      gravedad: "grave",
+    },
+    causasPresuntas: causas,
+    consecuencias: { victimas: {}, marcas: {} },
+    medidasAdoptadas: medidas.map((descripcion, i) => ({ medidaId: `med_${n}${i}`, descripcion })),
+  }) as unknown as FilaParaEmitir;
+const causa = (cambios: Partial<Reserva> = {}): Reserva => ({
+  ...{ campo: "causas", id: "inv_1", version: 2, texto: CAUSA, motivo: MOTIVO, enClaro: false },
+  ...cambios,
+});
+const medida = (cambios: Partial<Reserva> = {}): Reserva =>
+  causa({ campo: "medidas", id: "med_10", version: 3, texto: MEDIDA, ...cambios });
+const origenes = new Map([
+  ["inv_1", { sucesoId: "suc_1", version: 2 }],
+  ["med_10", { sucesoId: "suc_1", version: 3 }],
+]);
+const decidida = (r: Reserva): DecisionGuardada => ({
+  ...{ sucesoId: "suc_1", campo: r.campo, id: r.id, huella: huellaDelTexto(r.texto), enClaro: r.enClaro },
+});
+const codigo = (hacer: () => unknown) => {
+  try {
+    hacer();
+  } catch (error) {
+    if (error instanceof ErrorDeDominio) return error.codigo;
+    throw error;
+  }
+  return null;
+};
+
+describe("qué sale en el documento", () => {
+  const emitir = (filas: FilaParaEmitir[], reservas: Reserva[], personas: DatosDePersona[] = []) => {
+    const { datos, reservados } = datosDelRegistroEmitido(filas, {
+      ...{ empresa: "e", linea: "belgrano", corte: new Date(0), leidoEn: new Date(0) },
+      semestre: { numero: 1, desde: "2027-03-01", hasta: "2027-08-31" },
+      personasDe: new Map([["suc_1", personas]]),
+      reservas: reservasDelDocumento(reservas, filas, origenes),
+    });
+    return { filas: datos.filas.map((f) => [f.causas, f.medidas.map((m) => m.descripcion)]), reservados };
+  };
+
+  it("REQ-SUC-014: tapa el texto marcado y no el de otro suceso que dice lo mismo; una causa repetida en el informe, las dos veces", () => {
+    const filas = [fila(1, [CAUSA, "Riel fisurado", CAUSA], [MEDIDA, MEDIDA]), fila(2, [CAUSA], [MEDIDA])];
+    expect(emitir(filas, [causa(), medida()])).toEqual({
+      filas: [
+        [
+          ["[reservado] a mano", "Riel fisurado", "[reservado] a mano"],
+          ["[reservado] a mano", MEDIDA],
+        ],
+        [[CAUSA], [MEDIDA]],
+      ],
+      reservados: [
+        { numero: "BEL-2027-0001", campo: "causas", aMano: true },
+        { numero: "BEL-2027-0001", campo: "medidas", aMano: true },
+      ],
+    });
+  });
+
+  it("REQ-SUC-014: lo que tapa el filtro sale «[reservado]» y lo marcado, «a mano»; `enClaro` no saltea el filtro", () => {
+    const filas = [fila(1, ["Omisión de Pérez", CAUSA], [MEDIDA])];
+    expect(emitir(filas, [causa(), medida({ enClaro: true })], [{ nombre: "Pérez" }, { nombre: "Quirós" }])).toEqual({
+      filas: [[["[reservado]", "[reservado] a mano"], ["[reservado]"]]],
+      reservados: [
+        { numero: "BEL-2027-0001", campo: "causas", aMano: true },
+        { numero: "BEL-2027-0001", campo: "medidas" },
+      ],
+    });
+  });
+});
+
+describe("lo que se decidió antes", () => {
+  const filas = [fila(1, [CAUSA, "Riel fisurado"], [MEDIDA])];
+
+  it("REQ-SUC-014: vale la última decisión sobre cada texto, y la de un texto que no sale en este documento no frena", () => {
+    const exigir = (reservas: Reserva[], anteriores: Reserva[], enFilas = filas) =>
+      codigo(() => exigirLoReservadoAntes(reservas, enFilas, anteriores.map(decidida)));
+    const enClaro = causa({ enClaro: true });
+    expect(exigir([], [])).toBeNull();
+    expect(exigir([], [causa()])).toBe("reserva-anterior-sin-decidir");
+    expect(exigir([causa()], [causa()])).toBeNull();
+    expect(exigir([enClaro], [causa()])).toBeNull();
+    expect(exigir([], [causa(), enClaro])).toBeNull();
+    expect(exigir([], [causa(), enClaro, causa()])).toBe("reserva-anterior-sin-decidir");
+    // La decisión sobre una causa no es la de otra del mismo informe.
+    expect(exigir([causa({ texto: "Riel fisurado" })], [causa()])).toBe("reserva-anterior-sin-decidir");
+    expect(exigir([], [causa(), medida()], [fila(1, null, [])])).toBeNull();
+    expect(exigir([], [causa()], [fila(2, [CAUSA], [])])).toBeNull();
+    // Solo se deja salir lo que está reservado.
+    expect(exigir([enClaro], [])).toBe("reserva-invalida");
+    expect(exigir([enClaro], [causa(), enClaro])).toBe("reserva-invalida");
+  });
+
+  it("REQ-SUC-014: el corte ya emitido vale para las mismas marcas, sin mirar el orden, y no para otras", () => {
+    const mismas = (reservas: Reserva[], guardadas: Reserva[]) =>
+      codigo(() => exigirLasMismasReservas(reservas, guardadas.map(decidida)));
+    expect(mismas([], [causa()])).toBeNull();
+    expect(mismas([medida(), causa({ motivo: "Otro motivo, igual de largo" })], [causa(), medida()])).toBeNull();
+    for (const [pedidas, guardadas] of [
+      [[causa()], []],
+      [[causa()], [causa(), medida()]],
+      [[causa({ enClaro: true })], [causa()]],
+      [[causa({ texto: "Riel fisurado" })], [causa()]],
+    ] as Reserva[][][]) {
+      expect(mismas(pedidas ?? [], guardadas ?? [])).toBe("ya-emitido-con-otras-reservas");
+    }
+  });
+});
+
+it("REQ-SUC-014: el motivo se guarda sin los espacios de los bordes y la marca reserva si no se dice otra cosa", () => {
+  const { enClaro: _, ...pedida } = causa({ motivo: `  ${MOTIVO}\n` });
+  expect(validarReservas("registro_semestral", [pedida])).toEqual([causa()]);
+  expect(validarReservas("parte_diario")).toEqual([]);
+  expect(codigo(() => validarReservas("parte_diario", [pedida]))).toBe("reserva-invalida");
+});
