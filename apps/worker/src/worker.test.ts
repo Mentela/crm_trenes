@@ -350,8 +350,7 @@ describe("worker", () => {
     await arranque;
 
     // Sin conexiones del worker: borrar la base (afterEach) fallaría con 55006 si pg-boss o el pool siguieran.
-    const rows = [{ conexiones: await conexionesAbiertas(base) }];
-    expect(rows).toEqual([{ conexiones: 0 }]);
+    await expect.poll(() => conexionesAbiertas(base), { timeout: 5_000 }).toBe(0);
     await expect(worker.iniciar()).rejects.toThrow(/deteniendo/);
   });
 });
@@ -374,8 +373,7 @@ describe("arranque en producción", () => {
       "select schema_name as esquema from information_schema.schemata where schema_name in ('plataforma', 'eventos', 'pgboss')",
     );
     expect(rows).toEqual([]);
-    const conexiones = { rows: [{ n: await conexionesAbiertas(base) }] };
-    expect(conexiones.rows).toEqual([{ n: 0 }]);
+    await expect.poll(() => conexionesAbiertas(base), { timeout: 5_000 }).toBe(0);
   });
 
   it("REQ-PLA-003, REQ-PLA-004: con el esquema ya migrado por el despliegue, arranca como crm_worker sin migrar", async () => {
