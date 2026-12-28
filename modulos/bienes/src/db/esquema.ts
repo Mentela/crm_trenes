@@ -396,4 +396,20 @@ export type TablasDeBienes = {
     empresa_id: Fija<string>;
     hallazgo: Fija<HallazgoDeFotoPerdida>;
   };
+  /** T1-423: una foto `guardada` que ya no está en el almacén, para que alguien la investigue. No cambia. */
+  "bienes.fotos_guardadas_perdidas": {
+    foto_id: Fija<string>;
+    empresa_id: Fija<string>;
+    hallazgo: Fija<HallazgoDeFotoPerdida>;
+    /** Puede ser de otra empresa que la foto: ninguna ruta lo muestra. */
+    registrada_por: Fija<string>;
+    registrada_en: Fija<Date | string>;
+  };
+  /** T1-423: por cada foto de un pedido de cierre, las guardadas perdidas que se saltearon al comprobar el almacén. */
+  "bienes.controles_salteados_del_cierre": {
+    pedido_id: Fija<string>;
+    foto_id: Fija<string>;
+    control_id: Fija<string>;
+    hallazgo: Fija<HallazgoDeFotoPerdida>;
+  };
 };

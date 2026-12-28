@@ -323,6 +323,7 @@ describe("quién pide y quién confirma (T1-398)", () => {
           hallazgo: "archivo-ausente",
         },
       ],
+      controlesSalteados: [],
       pedidoPor: "usuario:u-concesionario",
       pedidoEn: entorno.reloj.ahora().toISOString(),
       respondidoPor: null,
@@ -1110,14 +1111,17 @@ describe("los listados del cierre manual (T1-398)", () => {
     );
   });
 
-  it("REQ-BIE-005: el OpenAPI publica las siete rutas del cierre manual", () => {
+  it("REQ-BIE-005: el OpenAPI publica las ocho rutas del cierre manual", () => {
     const { paths } = entorno.app.swagger() as { paths: Record<string, Record<string, unknown>> };
     expect(
       Object.entries(paths).flatMap(([ruta, metodos]) =>
-        /cierres-de-fotos|fotos-sin-conciliar/.test(ruta) ? Object.keys(metodos).map((m) => `${m} ${ruta}`) : [],
+        /cierres-de-fotos|fotos-sin-conciliar|fotos-guardadas-perdidas/.test(ruta)
+          ? Object.keys(metodos).map((m) => `${m} ${ruta}`)
+          : [],
       ),
     ).toEqual([
       `get ${SIN_CONCILIAR}`,
+      "get /bienes/fotos-guardadas-perdidas",
       `get ${CIERRES}`,
       `post ${CIERRES}`,
       `get ${CIERRES}/{id}`,

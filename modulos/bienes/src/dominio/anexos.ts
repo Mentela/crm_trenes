@@ -261,7 +261,11 @@ function leerPlanilla<A extends Anexo>(anexo: A, contenido: string) {
 const juntar = (partes: (string | null | undefined)[], separador = " ") =>
   partes.filter((p): p is string => typeof p === "string" && p.trim() !== "").join(separador);
 
-const recortar = (texto: string) => texto.slice(0, LARGO_DE_DESCRIPCION);
+/** Sin partir un carácter de dos unidades (un emoji) en el borde: la base guardaría U+FFFD (T1-423). */
+const recortar = (texto: string) => {
+  const corte = texto.slice(0, LARGO_DE_DESCRIPCION);
+  return texto.length > LARGO_DE_DESCRIPCION ? corte.replace(/[\uD800-\uDBFF]$/, "") : corte;
+};
 
 type Base = Pick<FilaDelAnexo, "lineaDelArchivo" | "pagina" | "fila" | "texto">;
 const sinUbicacion = { ramal: null, km: null, coordenadas: null, coordenadasImpresas: null, sinUbicar: null };
