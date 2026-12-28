@@ -31,7 +31,7 @@ export function numeracionesDe(versiones: readonly VersionDeProgresivas[]): Nume
 }
 
 type Tramo = Numeraciones[number];
-type Metros = readonly [desde: number, hasta: number];
+export type Metros = readonly [desde: number, hasta: number];
 /** Una parte de unos km que es toda de un tramo, o de ninguno. En metros y de menor a mayor. */
 type Pedazo = { tramo: Tramo | null; metros: Metros };
 
@@ -76,14 +76,41 @@ function imagen({ tramo, metros }: Pedazo, de: FechaCivil, a: FechaCivil): Metro
   return x < y ? [x, y] : [y, x];
 }
 
-const abarcan = (partes: readonly Metros[]): Metros => [
+export const abarcan = (partes: readonly Metros[]): Metros => [
   Math.min(...partes.map((p) => p[0])),
   Math.max(...partes.map((p) => p[1])),
 ];
 const iguales = (a: Metros, b: Metros) => a[0] === b[0] && a[1] === b[1];
 
+/** De menor a mayor, y en uno solo los que se tocan. */
+export function unidos(partes: readonly Metros[]): Metros[] {
+  const juntos: Metros[] = [];
+  for (const [desde, hasta] of [...partes].sort((a, b) => a[0] - b[0])) {
+    const ultimo = juntos.at(-1);
+    if (ultimo && desde <= ultimo[1]) juntos[juntos.length - 1] = [ultimo[0], Math.max(ultimo[1], hasta)];
+    else juntos.push([desde, hasta]);
+  }
+  return juntos;
+}
+/** Lo de `partes` que no está en `sin`. */
+export const menos = (partes: readonly Metros[], sin: readonly Metros[]): Metros[] =>
+  sin.reduce<Metros[]>(
+    (quedan, [desde, hasta]) =>
+      quedan
+        .flatMap(([a, b]): Metros[] => [
+          [a, Math.min(b, desde)],
+          [Math.max(a, hasta), b],
+        ])
+        .filter(([a, b]) => a < b),
+    [...partes],
+  );
+
+/** Cada parte de unos km, con los números de otro día. */
+export const imagenes = (n: Numeraciones, km: Progresivas, dia: FechaCivil, aDia: FechaCivil): Metros[] =>
+  pedazosDe(n, km, dia).map((p) => imagen(p, dia, aDia));
+
 /** Los días en que empieza a regir cada numeración entre esos: el primero, y cada uno en que algo del ramal cambia. */
-function comienzos(n: Numeraciones, { vigenteDesde, vigenteHasta }: Dias): FechaCivil[] {
+export function comienzos(n: Numeraciones, { vigenteDesde, vigenteHasta }: Dias): FechaCivil[] {
   const cambian = n
     .flat()
     .flatMap((v) => [v.vigenteDesde, v.vigenteHasta])
@@ -114,7 +141,27 @@ export type KmLlevados = {
   ajenoDesde: FechaCivil | null;
   /** El primer día en que se separan, si hay más de una parte. */
   separadosDesde: FechaCivil | null;
+  /** El primer día en que esa vía es de un tramo vuelto a incorporar y con otros km (`perdioLaVia`); `null` si ninguno. */
+  reincorporadoDesde: FechaCivil | null;
 };
+
+/**
+ * La vía salió de la concesión y volvió como otro tramo, y uno de los dos se corrió: los números de un tramo no dicen dónde
+ * está en los días del otro. Se rechaza en vez de guardar km que son de otra vía o de ninguna (contrato 5.4.2 y 9.6.7).
+ */
+function perdioLaVia(n: Numeraciones, p: Pedazo, dia: FechaCivil, aDia: FechaCivil): boolean {
+  if (p.tramo === null || !n.some((t) => (t.at(-1) as VersionDeProgresivas).vigenteHasta !== null)) return false;
+  const via = enLaVia(n, enKm(p.metros), dia);
+  const [desde, hasta] = imagen(p, dia, aDia);
+  return n.some((tramo) => {
+    const version = versionEn(tramo, aDia);
+    if (tramo === p.tramo || !rigeEn(version, aDia)) return false;
+    const suyos = extremosEnMetros(version);
+    const comun = menos(via, menos(via, enLaVia(n, version, aDia)));
+    const ahi: Metros = [Math.max(desde, suyos[0]), Math.min(hasta, suyos[1])];
+    return menos(comun, ahi[0] < ahi[1] ? enLaVia(n, enKm(ahi), aDia) : []).length > 0;
+  });
+}
 
 /**
  * **La cuenta que usan todas las operaciones.** Lleva unos km, dados en la numeración de `dia`, a la de cada uno de esos
@@ -178,21 +225,30 @@ export function llevarKm(n: Numeraciones, km: Progresivas, dia: FechaCivil, dias
     }
     return { km: enOrden(suyos, false), dias: suyas };
   });
-  return { partes, ajenoDesde, separadosDesde };
+  const reincorporadoDesde =
+    dondeVan.find(({ desde }) => pedazos.some((p) => perdioLaVia(n, p, dia, desde)))?.desde ?? null;
+  return { partes, ajenoDesde, separadosDesde, reincorporadoDesde };
 }
 
-/** Por qué no se puede cargar algo en esos km: otro tramo se corrió hasta ahí. */
-export const kmDeOtroTramo = (desde: FechaCivil) =>
-  `Desde el ${desde}, parte de esos km es de otro tramo que se corrió hasta ahí`;
+/** Por qué no se puede cargar nada en esos km, ni por partes; `null` si se puede. */
+export function porQueNoSeLlevan({ ajenoDesde, reincorporadoDesde }: KmLlevados): string | null {
+  if (reincorporadoDesde !== null) {
+    return (
+      `Con las progresivas que rigen desde el ${reincorporadoDesde}, parte de esa vía tiene otros km: su tramo se ` +
+      "desafectó, se volvió a incorporar y se corrió. El segmento no puede regir a los dos lados"
+    );
+  }
+  return ajenoDesde && `Desde el ${ajenoDesde}, parte de esos km es de otro tramo que se corrió hasta ahí`;
+}
 
 /** Los km no son un solo pedazo de vía todos los días (422): dice desde cuándo y en qué km cortarlo. */
-export function kmSeparados(campo: string, { partes, ajenoDesde, separadosDesde }: KmLlevados, comoSeguir: string) {
+export function kmSeparados(campo: string, llevados: KmLlevados, comoSeguir: string) {
+  const { partes, separadosDesde } = llevados;
   const cortes = partes.slice(1).map(({ km }) => formatearKm(Math.min(km.kmDesde, km.kmHasta)));
   const mensaje =
-    ajenoDesde === null
-      ? `Esos km no son un solo pedazo de vía todos los días: por las progresivas que rigen desde el ${separadosDesde}, se ` +
-        `separan en el km ${cortes.join(" y en el ")}. ${comoSeguir}`
-      : kmDeOtroTramo(ajenoDesde);
+    porQueNoSeLlevan(llevados) ??
+    `Esos km no son un solo pedazo de vía todos los días: por las progresivas que rigen desde el ${separadosDesde}, se ` +
+      `separan en el km ${cortes.join(" y en el ")}. ${comoSeguir}`;
   return new ErrorDeDominio({
     codigo: "segmento-invalido",
     titulo: "El segmento no se puede cargar",
@@ -212,15 +268,15 @@ export function llevarSeguido(
 ): KmDeUnosDias[] {
   const llevados = llevarKm(n, km, dia, dias);
   const [unica, otra] = llevados.partes;
-  if (!unica || otra || llevados.ajenoDesde !== null) {
+  if (!unica || otra || porQueNoSeLlevan(llevados) !== null) {
     throw kmSeparados(siSeSepara.campo, llevados, siSeSepara.comoSeguir);
   }
   return unica.dias;
 }
 
 /**
- * Los extremos de unos km en la numeración de otro día, para comparar un dato corregido con el de otra versión. `sentido`
- * los da de menor a mayor o al revés: dar vuelta el desde y el hasta no cambia qué km son.
+ * Los extremos de unos km en la numeración de otro día, para mostrarlos: de menor a mayor, o al revés según `sentido`. No
+ * dicen qué punta de la vía es cada uno: para seguir a una de un día a otro va `puntasDe` (`extremosDeSegmentos.ts`).
  */
 export function extremosEn(
   n: Numeraciones,
@@ -240,6 +296,9 @@ export function extremosEn(
   const metros = seguidos || puntas[0] === puntas[1] ? abarcan(partes) : puntas;
   return enKm(sentido.kmDesde > sentido.kmHasta ? [metros[1], metros[0]] : metros);
 }
+
+/** Un extremo de un segmento. */
+export type CampoDeKm = keyof Progresivas;
 
 /** Más que todos los metros de un ramal: cada tramo tiene su propio lugar en el eje. */
 const LUGAR_DE_CADA_TRAMO = 4_000_000_000;
@@ -304,6 +363,7 @@ export function cortarEn(
     const menores: Metros[] = [];
     const mayores: Metros[] = [];
     for (const p of pedazosDe(n, v, desde)) {
+      if (perdioLaVia(n, p, desde, corte.dia)) return null;
       const [a, b] = imagen(p, desde, corte.dia);
       if (b <= enElCorte) menores.push(p.metros);
       else if (enElCorte <= a) mayores.push(p.metros);

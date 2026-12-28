@@ -434,7 +434,11 @@ describe("el acto por lo que ya se cargó en esa vía", () => {
     await e.escribir(CORRIGE, { versionId, ...mal, inicio: JUNIO });
     expect(await e.segmentos(r, "2026-05-31")).toEqual([]);
     expect(await e.dice(r, "velocidad", HOY, "kmPorHora")).toEqual([[15, 25, 30]]);
-    // Y extenderlo después a donde ya llegaba no se confunde con lo que decía el mismo número antes de correr.
+    // Y extenderlo después a donde ya llegaba no se confunde con lo que decía el mismo número antes de correr: del 20 al 25
+    // de hoy el segmento ya estaba, aunque antes ningún km suyo pasara de 20.
+    await e.escribir(CORRIGE, { versionId: (await e.en(r, "velocidad", 15)).versionId, ...mal, kmHasta: 20 });
+    await e.escribir(CORRIGE, { versionId: (await e.en(r, "velocidad", 15)).versionId, ...mal, kmHasta: 25 });
+    expect(await e.dice(r, "velocidad", HOY, "kmPorHora")).toEqual([[15, 25, 30]]);
     await e.sinNadaSuelto(r);
   });
 });
@@ -535,6 +539,15 @@ describe("el Acta de TdP", () => {
     const congelado = await inventarioDeInicio(e.base.db, { linea: "urquiza" });
     const texto = JSON.stringify(congelado);
     expect(texto).toContain('"recibida":"I"');
+    // Los km del día del acta, y no los de hoy (15 a 20 y 20 a 25).
+    const clases = congelado?.contenido.elementos
+      .filter((x) => x.ramal === r && x.atributos.capa === "clase")
+      .map((x) => [x.kmDesde, x.kmHasta, (x.atributos.clase as { recibida: string }).recibida])
+      .sort(([a], [b]) => Number(a) - Number(b));
+    expect(clases).toEqual([
+      [10, 15, "I"],
+      [15, 20, "II"],
+    ]);
     await e.escribir(CORRIGE, { versionId: (await e.en(r, "clase", 15)).versionId, ...mal, kmDesde: 16, ...ACTO });
     expect((await e.dice(r, "clase", VISPERA)).map(([a, b]) => [a, b])).toEqual([
       [11, 15],

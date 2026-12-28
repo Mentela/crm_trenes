@@ -314,6 +314,7 @@ async function aplicar(
     capa,
     caso: pedido.caso,
     corregidos: plan.corregidos,
+    ...(plan.kmPorNumeracion && { kmPorNumeracion: plan.kmPorNumeracion }),
     acto: respaldo.acto?.trim() || null,
     actoFecha: respaldo.actoFecha ?? null,
     motivo,
@@ -563,7 +564,7 @@ export const partirSegmentoDeClase = (
       await exigirEnUnTramo(km, corte.dia);
       const partido = await partirSegmento(trx, actor, segmentoId, { versiones, corte, n }, { motivo, hoy });
       const { segmentoNuevoId } = partido;
-      for (const { fecha, km: enEsosDias } of partido.cortes) await exigirEnUnTramo(enEsosDias, fecha);
+      for (const { vigenteDesde, km: enEsosDias } of partido.cortes) await exigirEnUnTramo(enEsosDias, vigenteDesde);
       const datos: DatosSegmentoDeCapaPartido = {
         segmentoId,
         segmentoNuevoId,
@@ -571,6 +572,7 @@ export const partirSegmentoDeClase = (
         ramal,
         capa: "clase",
         km,
+        ...(partido.cortes.some((c) => c.km !== km) && { cortes: partido.cortes }),
         motivo,
       };
       const partes: SegmentoPartido["partes"] = [];

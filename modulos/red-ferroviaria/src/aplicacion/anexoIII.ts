@@ -27,7 +27,7 @@ import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { type Capa, kmFueraDelRamal, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
 import { actoPorLoQueRegia, type LoQueRegia } from "../dominio/correccionDeCapas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
-import { enLaVia, type KmDeUnosDias, kmDeOtroTramo, llevarKm } from "../dominio/numeraciones.ts";
+import { enLaVia, type KmDeUnosDias, llevarKm, porQueNoSeLlevan } from "../dominio/numeraciones.ts";
 import { fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import {
   bloquearCapasDelRamal,
@@ -186,8 +186,9 @@ export async function importarAnexoIII<E>(
       // T1-517: la fila trae los km del día en que empieza a regir. Si después el tramo se corrió, va con él.
       const n = await numeraciones(f.ramal);
       const llevados = llevarKm(n, f, vigenteDesde, { vigenteDesde, vigenteHasta: null });
-      if (llevados.ajenoDesde !== null) {
-        rechazar(f, "superposicion", kmDeOtroTramo(llevados.ajenoDesde));
+      const noSeLlevan = porQueNoSeLlevan(llevados);
+      if (noSeLlevan !== null) {
+        rechazar(f, "superposicion", noSeLlevan);
         continue;
       }
       const partes = llevados.partes.map((p) => p.dias);

@@ -166,8 +166,15 @@ type Operacion = {
   /** Si el segmento no está cargado: lo carga la operación. */
   sinPrevio?: boolean;
   /** Elige lo que se va a hacer, igual para los dos ramales. */
-  elegir: (azar: Azar, caso: Caso) => (r: Ramal, i: number) => Promise<void>;
+  elegir: (
+    azar: Azar,
+    caso: Caso,
+  ) => Hacer & {
+    /** Lo que se hace en los dos ramales antes de empezar, si hace falta algo más que el segmento cargado. */
+    preparar?: Hacer;
+  };
 };
+type Hacer = (r: Ramal, i: number) => Promise<void>;
 type Previo = NonNullable<Caso["previo"]>;
 const previoDe = (caso: Caso) => caso.previo as Previo;
 
@@ -297,6 +304,40 @@ const OPERACIONES: Operacion[] = [
   },
 ];
 
+/** Hasta marzo el segmento cruzaba al otro tramo; desde ahí termina en el suyo. Se corrige uno de sus dos extremos. */
+const EXTREMO_QUE_CRUZABA: Operacion = {
+  nombre: "corregir un extremo de un segmento que antes llegaba a otro tramo",
+  cruza: true,
+  sinPrevio: true,
+  elegir: (azar, caso) => {
+    const { de, a, alReves } = previoDe(caso);
+    // El que sigue igual lo comparten las dos versiones; el que cambió, no.
+    const [comun, cambiado] = azar.si() ? [de, a] : [a, de];
+    const { tramo, m: borde } = bordeDe(caso, comun.tramo);
+    /** A esos metros del borde con el otro tramo. */
+    const aDistancia = (metros: number): Punto => ({ tramo, m: Math.abs(borde - metros) });
+    const nuevo = aDistancia(azar.uno([0, azar.entre(500, 1500)]));
+    const corrigeElComun = azar.si();
+    const corregido = aDistancia(corrigeElComun ? azar.uno([LARGO, azar.entre(8001, 9999)]) : azar.entre(1501, 1900));
+    const acortado = aDistancia(azar.entre(2600, 2999));
+    const aDonde = corrigeElComun && azar.si() ? acortado : corregido;
+    const mover = async (r: Ramal, dia: string, desde: Punto, hasta: Punto, donde: Punto, pedido: object) => {
+      const s = await r.en(caso.capa, donde, dia);
+      const campo = s.kmDesde === r.km(desde, dia) ? "kmDesde" : "kmHasta";
+      expect(s[campo], `${r.id}: el extremo que se corrige`).toBe(r.km(desde, dia));
+      await e.escribir(CORRIGE, { versionId: s.versionId, ...pedido, ...ACTO, [campo]: r.km(hasta, dia) });
+    };
+    const enElMedio = aDistancia(2500);
+    const preparar = async (r: Ramal) => {
+      await e.escribir(SEGMENTOS, e.alta(r.id, caso.capa, r.extremos({ de, a, alReves }, DESDE)));
+      const cambio = { caso: "cambio", vigenteDesde: "2026-03-01", motivo };
+      await mover(r, DESDE, cambiado, nuevo, enElMedio, cambio);
+    };
+    const hacer = (r: Ramal) => mover(r, HOY, corrigeElComun ? comun : nuevo, aDonde, enElMedio, mal);
+    return Object.assign(hacer, { preparar });
+  },
+};
+
 /** El borde donde se juntan los dos tramos del listado, visto desde uno de los dos. */
 const bordeDe = (caso: Caso, tramo: number): Punto => {
   const [desde, hasta] = caso.tramos[tramo] as Extremos;
@@ -333,12 +374,27 @@ async function loQueSeLee(ramal: string, dia: string) {
 }
 
 const azar = crearAzar(SEMILLA);
-const casos = OPERACIONES.flatMap((operacion) =>
-  Array.from({ length: CASOS_POR_OPERACION }, () => {
-    const caso = armarCaso(azar, operacion);
-    return { operacion, caso, hacer: operacion.elegir(azar, caso) };
+/** Con su propia semilla: los casos de las demás operaciones no cambian. */
+const azarDelQueCruzaba = crearAzar(SEMILLA + 1);
+function armarElQueCruzaba() {
+  for (;;) {
+    const caso = armarCaso(azarDelQueCruzaba, EXTREMO_QUE_CRUZABA);
+    if (previoDe(caso).de.tramo !== previoDe(caso).a.tramo) return caso;
+  }
+}
+const casos = [
+  ...OPERACIONES.flatMap((operacion) =>
+    Array.from({ length: CASOS_POR_OPERACION }, () => {
+      const caso = armarCaso(azar, operacion);
+      return { operacion, caso, hacer: operacion.elegir(azar, caso) };
+    }),
+  ),
+  ...Array.from({ length: CASOS_POR_OPERACION }, () => {
+    const caso = armarElQueCruzaba();
+    const operacion = EXTREMO_QUE_CRUZABA;
+    return { operacion, caso, hacer: operacion.elegir(azarDelQueCruzaba, caso) };
   }),
-).map((c, i) => ({ ...c, i: i + 1 }));
+].map((c, i) => ({ ...c, i: i + 1 }));
 
 beforeAll(async () => {
   e = await crearEntornoDeNumeraciones(
@@ -352,13 +408,14 @@ beforeAll(async () => {
 });
 afterAll(() => e?.cerrar());
 
-describe.each(OPERACIONES.map((o) => [o.nombre, o] as const))("%s", (_nombre, operacion) => {
+describe.each([...OPERACIONES, EXTREMO_QUE_CRUZABA].map((o) => [o.nombre, o] as const))("%s", (_nombre, operacion) => {
   it.each(casos.filter((c) => c.operacion === operacion).map((c) => [c.i, c] as const))(
     "REQ-RED-003 y REQ-RED-008 a REQ-RED-011: caso %i, correr y después hacerlo da lo mismo que al revés",
     async (i, { caso, hacer }) => {
       const contexto = JSON.stringify(caso);
       const [antes, despues] = [new Ramal(`correr-antes-${i}`, caso), new Ramal(`correr-al-final-${i}`, caso)];
       for (const r of [antes, despues]) {
+        await hacer.preparar?.(r, i);
         if (operacion.sinPrevio) continue;
         const { vigenteDesde, ...que } = previoDe(caso);
         for (const capa of CAPAS) {
@@ -369,14 +426,15 @@ describe.each(OPERACIONES.map((o) => [o.nombre, o] as const))("%s", (_nombre, op
       await hacer(antes, 2 * i);
       await hacer(despues, 2 * i + 1);
       await despues.correr();
+      const leer = (r: Ramal) => Promise.all(DIAS.map((dia) => loQueSeLee(r.id, dia)));
+      const [leido, esperado] = [await leer(antes), await leer(despues)];
       let leidos = 0;
-      for (const dia of DIAS) {
-        const esperado = await loQueSeLee(despues.id, dia);
-        leidos += esperado.length;
-        expect(await loQueSeLee(antes.id, dia), `${dia} ${contexto}`).toEqual(esperado);
+      for (const [d, dia] of DIAS.entries()) {
+        leidos += esperado[d]?.length ?? 0;
+        expect(leido[d], `${dia} ${contexto}`).toEqual(esperado[d]);
       }
       expect(leidos, contexto).toBeGreaterThan(0);
-      for (const r of [antes, despues]) await e.sinNadaSuelto(r.id);
+      await Promise.all([antes, despues].map((r) => e.sinNadaSuelto(r.id)));
     },
   );
 });

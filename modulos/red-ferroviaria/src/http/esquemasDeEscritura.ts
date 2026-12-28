@@ -743,6 +743,19 @@ export const correccionDeSegmento = objeto(["versionId", "caso"], {
   motivo,
 });
 const datoDeSegmento = { type: ["string", "number", "object", "null"], additionalProperties: true } as const;
+const datosCorregidos = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      campo: { type: "string", description: "`via`, `kmDesde`, `kmHasta`, `inicio` o `valor/<dato>`" },
+      anterior: datoDeSegmento,
+      valor: datoDeSegmento,
+      vigenteDesde: fecha,
+      vigenteHasta: fechaONulo,
+    },
+  },
+} as const;
 export const segmentoCorregido = respuesta(
   "Cada dato corregido, con lo que decía y los días en que vale el nuevo, y las versiones con que queda el segmento",
   {
@@ -751,18 +764,11 @@ export const segmentoCorregido = respuesta(
     ramal: codigo,
     capa: capaDelInventario,
     caso,
-    corregidos: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          campo: { type: "string", description: "`via`, `kmDesde`, `kmHasta`, `inicio` o `valor/<dato>`" },
-          anterior: datoDeSegmento,
-          valor: datoDeSegmento,
-          vigenteDesde: fecha,
-          vigenteHasta: fechaONulo,
-        },
-      },
+    corregidos: { ...datosCorregidos, description: "Los km, en las progresivas en que se pidieron" },
+    kmPorNumeracion: {
+      ...datosCorregidos,
+      description:
+        "Solo si el tramo se corrió y en otros días esos extremos tenían otro km: todos, cada uno con el km que tuvo esos días",
     },
     acto: { type: ["string", "null"] },
     actoFecha: fechaONulo,
@@ -788,6 +794,12 @@ export const segmentoPartido = respuesta("La partición y las dos partes, cada u
   ramal: codigo,
   capa: capaDelInventario,
   km,
+  cortes: {
+    type: "array",
+    description:
+      "Solo si el tramo se corrió y en otros días ese punto de la vía tenía otro km: el km del corte de cada día",
+    items: { type: "object", properties: { km, vigenteDesde: fecha, vigenteHasta: fechaONulo } },
+  },
   motivo: { type: "string" },
   partes: {
     type: "array",

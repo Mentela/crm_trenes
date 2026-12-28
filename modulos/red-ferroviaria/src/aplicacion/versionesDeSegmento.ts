@@ -5,7 +5,7 @@ import { sql, type Transaction } from "@crm/db";
 import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
 import type { VersionDeSegmento, VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
-import type { Numeraciones } from "../dominio/numeraciones.ts";
+import type { Dias, Numeraciones } from "../dominio/numeraciones.ts";
 import { type Corte, partirVersiones, versionesADesdoblar } from "../dominio/particionDeSegmento.ts";
 import { cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio, respaldosDeLaCopia, versionesDelSegmento } from "./capas.ts";
@@ -103,7 +103,7 @@ const NUMERACION_DE_SEGMENTO = "numeracion-de-segmento";
 /**
  * Parte un segmento en dos por un corte ya ubicado (`src/dominio/particionDeSegmento.ts`). Una versión que rige a los dos
  * lados de un corrimiento y se corta en km distintos primero se desdobla (T1-517): la base pide que cada parte rija los
- * mismos días que la versión partida (migración 0023). Devuelve el id del segmento nuevo y el km del corte de cada versión.
+ * mismos días que la versión partida (migración 0023). Devuelve el id del segmento nuevo y el km del corte de cada numeración.
  */
 export async function partirSegmento(
   trx: Trx,
@@ -111,7 +111,7 @@ export async function partirSegmento(
   segmentoId: string,
   { versiones, corte, n }: { versiones: readonly SegmentoDeCapaDeLaRed[]; corte: Corte; n: Numeraciones },
   { motivo, hoy }: Pick<RespaldoDeLaEscritura, "motivo" | "hoy">,
-): Promise<{ segmentoNuevoId: string; cortes: { fecha: FechaCivil; km: number }[] }> {
+): Promise<{ segmentoNuevoId: string; cortes: (Dias & { km: number })[] }> {
   let actuales: readonly VersionDeSegmento[] = versiones as readonly VersionDeSegmento[];
   const desdobladas = versionesADesdoblar(n, actuales, corte);
   if (desdobladas.length > 0) {
@@ -139,9 +139,12 @@ export async function partirSegmento(
     const id = await copiarVersion(trx, v, cambios.get(v.vigenteDesde), segmentoNuevoId);
     segmentoNuevoId ??= id;
   }
-  const cortes = primera.map((v) => ({
-    fecha: v.vigenteDesde,
-    km: v.campos.includes("kmHasta") ? v.kmHasta : v.kmDesde,
-  }));
+  const cortes: (Dias & { km: number })[] = [];
+  for (const { vigenteDesde, vigenteHasta, ...v } of primera) {
+    const km = v.campos.includes("kmHasta") ? v.kmHasta : v.kmDesde;
+    const anterior = cortes.at(-1);
+    if (anterior?.km === km && anterior.vigenteHasta === vigenteDesde) anterior.vigenteHasta = vigenteHasta;
+    else cortes.push({ km, vigenteDesde, vigenteHasta });
+  }
   return { segmentoNuevoId: segmentoNuevoId as string, cortes };
 }

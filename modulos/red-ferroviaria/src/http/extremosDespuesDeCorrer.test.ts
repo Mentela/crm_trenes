@@ -1,0 +1,306 @@
+// Qué extremo de un segmento es cada uno después de correr un tramo, y qué km se publican (T1-517; REQ-RED-003, REQ-RED-008
+// a REQ-RED-010), por la ruta y con `crm_app`. El número de un extremo cambia con el tramo; el punto de la vía, no: si se
+// confunden, una corrección le llega a la punta equivocada los días de antes y un acta la congela (contrato 5.4.2 y 9.6.7).
+// HOY es 2026-06-15.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { desafectarTramo } from "../aplicacion/desafectacion.ts";
+import { registrarTramo } from "../aplicacion/tramos.ts";
+import { HOY, importacion } from "./entorno.test-utils.ts";
+import {
+  ACTO,
+  ANEXO_III,
+  type Capa,
+  CORRIGE,
+  crearEntornoDeNumeraciones,
+  DESDE,
+  type EntornoDeNumeraciones,
+  motivo,
+  PARTE,
+  PROGRESIVAS,
+  SEGMENTOS,
+} from "./entornoDeNumeraciones.test-utils.ts";
+
+const FEBRERO = "2026-02-15";
+const MARZO = "2026-03-01";
+const VISPERA = "2026-04-30";
+const DIA = "2026-05-01";
+const JUNIO = "2026-06-01";
+const mal = { caso: "mal-cargado", motivo };
+
+const UNO = [[10, 20]] as const;
+const DOS = [
+  [10, 20],
+  [20, 30],
+] as const;
+const RAMALES = {
+  "cruza-hasta": DOS,
+  "cruza-desde": DOS,
+  "cruza-los-dos": DOS,
+  "cruza-hasta-mudado": DOS,
+  "cruza-desde-mudado": DOS,
+  "cruza-los-dos-mudado": DOS,
+  "cruza-y-extiende": DOS,
+  "entero-y-parte": UNO,
+  "extiende-lo-que-ya-tenia": DOS,
+  "sin-nada-de-antes": UNO,
+  publicado: UNO,
+  "publicado-invertido": UNO,
+  "publicado-sin-correr": UNO,
+  "cortes-publicados": UNO,
+  "cortes-sin-correr": UNO,
+  reincorporado: UNO,
+  "reincorporado-y-partido": UNO,
+  "reincorporado-ya-corrido": UNO,
+} as const;
+
+let e: EntornoDeNumeraciones;
+beforeAll(async () => {
+  e = await crearEntornoDeNumeraciones(RAMALES);
+});
+afterAll(() => e?.cerrar());
+
+const km = async (ramal: string, capa: Capa, dia: string) => (await e.dice(ramal, capa, dia)).map(([a, b]) => [a, b]);
+
+/** Del 10 al 30 desde enero y del 10 al 20 desde marzo; en mayo el primer tramo se invierte en el lugar. */
+async function cruzabaHastaMarzo(ramal: string, capa: Capa) {
+  const s = await e.escribir(SEGMENTOS, e.alta(ramal, capa, [10, 30]));
+  await e.escribir(CORRIGE, {
+    ...{ versionId: s.versionId, caso: "cambio", vigenteDesde: MARZO, kmHasta: 20, motivo },
+    ...ACTO,
+  });
+}
+
+describe("un segmento que antes cruzaba a otro tramo", () => {
+  it.each([
+    // El 20 de hoy es el 10 de antes: ahí empezaba también la versión de enero.
+    { r: "cruza-hasta", pedido: { kmHasta: 18 }, enero: [12, 30], marzo: [12, 20], hoy: [10, 18] },
+    // El 10 de hoy es el 20 de antes: la de enero no terminaba ahí.
+    { r: "cruza-desde", pedido: { kmDesde: 12 }, enero: [10, 30], marzo: [10, 18], hoy: [12, 20] },
+    { r: "cruza-los-dos", pedido: { kmDesde: 12, kmHasta: 18 }, enero: [12, 30], marzo: [12, 18], hoy: [12, 18] },
+  ])(
+    "REQ-RED-009 y REQ-RED-010: $r, corregir un extremo llega a las versiones que terminaban en ese punto de la vía",
+    async ({ r, pedido, enero, marzo, hoy }) => {
+      for (const [ramal, mudado] of [
+        [r, false],
+        [`${r}-mudado`, true],
+      ] as const) {
+        for (const capa of ["clase", "velocidad"] as const) await cruzabaHastaMarzo(ramal, capa);
+        await e.correr(ramal, 10, [20, 10], DIA);
+        if (mudado) await e.correr(ramal, 20, [0, 10], DIA);
+        for (const capa of ["clase", "velocidad"] as const) {
+          const { versionId } = await e.en(ramal, capa, 15);
+          await e.escribir(CORRIGE, { versionId, ...mal, ...pedido, ...ACTO });
+          expect(await km(ramal, capa, FEBRERO), `${ramal} ${capa} enero`).toEqual([enero]);
+          expect(await km(ramal, capa, VISPERA), `${ramal} ${capa} marzo`).toEqual([marzo]);
+          expect(await km(ramal, capa, HOY), `${ramal} ${capa} hoy`).toEqual([hoy]);
+        }
+        await e.sinNadaSuelto(ramal);
+      }
+    },
+  );
+
+  it("REQ-RED-033: el dato corregido de la versión de antes queda respaldado por la corrección, y el otro extremo no", async () => {
+    // Lo dejó así el caso anterior: el km que se corrigió hoy como `kmHasta` es el `kmDesde` de enero.
+    const [enero] = await e.segmentos("cruza-hasta", FEBRERO, "velocidad");
+    expect(enero).toMatchObject({ kmDesde: 12, kmHasta: 30 });
+    const respaldo = (campo: string) => enero?.respaldos.find((x) => x.campos.includes(campo));
+    expect(respaldo("kmDesde")).toMatchObject({ fundamento: motivo });
+    expect(respaldo("kmHasta")).toMatchObject({ fundamento: "Listado de velocidad" });
+  });
+
+  it("REQ-RED-010: extender el extremo que comparten también llega a la de enero, y conserva el resto", async () => {
+    const r = "cruza-y-extiende";
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [12, 30]));
+    const cambio = { caso: "cambio", vigenteDesde: MARZO, kmHasta: 20, motivo, ...ACTO };
+    await e.escribir(CORRIGE, { versionId: s.versionId, ...cambio });
+    await e.correr(r, 10, [20, 10], DIA);
+    // El 18 de hoy es el 12 de antes.
+    const { versionId, kmDesde } = await e.en(r, "velocidad", 15);
+    const campo = kmDesde === 18 ? "kmDesde" : "kmHasta";
+    await e.escribir(CORRIGE, { versionId, ...mal, [campo]: 20, ...ACTO });
+    expect(await km(r, "velocidad", FEBRERO)).toEqual([[10, 30]]);
+    expect(await km(r, "velocidad", VISPERA)).toEqual([[10, 20]]);
+    expect(await km(r, "velocidad", HOY)).toEqual([[10, 20]]);
+    await e.sinNadaSuelto(r);
+  });
+
+  it("REQ-RED-010: con dos versiones enteras de antes y de después de invertirlo, la corrección llega a las dos", async () => {
+    const r = "entero-y-parte";
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [10, 15]));
+    const cambio = { caso: "cambio", vigenteDesde: MARZO, kmHasta: 20, motivo, ...ACTO };
+    await e.escribir(CORRIGE, { versionId: s.versionId, ...cambio });
+    await e.correr(r, 10, [20, 10], DIA);
+    // Hoy va del 10 al 20 y el 20 es el 10 de antes, donde empezaban las dos.
+    const { versionId } = await e.en(r, "velocidad", 15);
+    await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 19 });
+    expect(await km(r, "velocidad", FEBRERO)).toEqual([[11, 15]]);
+    expect(await km(r, "velocidad", VISPERA)).toEqual([[11, 20]]);
+    expect(await km(r, "velocidad", HOY)).toEqual([[10, 19]]);
+    await e.sinNadaSuelto(r);
+  });
+
+  it("REQ-RED-008: extenderlo a la vía que la de enero ya tenía no la cambia, y conserva su respaldo", async () => {
+    const r = "extiende-lo-que-ya-tenia";
+    await cruzabaHastaMarzo(r, "velocidad");
+    await e.correr(r, 10, [20, 10], DIA);
+    const { versionId } = await e.en(r, "velocidad", 15);
+    const { kmPorNumeracion } = await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 25, ...ACTO });
+    expect(await km(r, "velocidad", FEBRERO)).toEqual([[10, 30]]);
+    expect(await km(r, "velocidad", VISPERA)).toEqual([[10, 25]]);
+    expect(await km(r, "velocidad", HOY)).toEqual([[10, 25]]);
+    expect((await e.segmentos(r, FEBRERO, "velocidad"))[0]?.respaldos).toHaveLength(1);
+    expect(kmPorNumeracion).toEqual([
+      { campo: "kmHasta", anterior: 20, valor: 25, vigenteDesde: MARZO, vigenteHasta: null },
+    ]);
+    await e.sinNadaSuelto(r);
+  });
+
+  it("REQ-RED-008: si los días de antes se quedarían sin vía, 422 con los km de esos días, y no se guarda nada", async () => {
+    const r = "sin-nada-de-antes";
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [10, 12]));
+    const cambio = { caso: "cambio", vigenteDesde: MARZO, kmHasta: 20, motivo, ...ACTO };
+    await e.escribir(CORRIGE, { versionId: s.versionId, ...cambio });
+    await e.correr(r, 10, [20, 10], DIA);
+    const { versionId } = await e.en(r, "velocidad", 15);
+    const antes = await e.asentados();
+    // El 15 de hoy es el 15 de antes: la de enero, del 10 al 12, estaba toda en lo que se saca.
+    const { errores } = await e.rechazar(422, CORRIGE, { versionId, ...mal, kmHasta: 15 });
+    expect(errores[0]).toMatchObject({ campo: "kmHasta" });
+    expect(errores[0].mensaje).toContain("los km pedidos son del 15 al 20");
+    expect(await e.asentados()).toEqual(antes);
+  });
+});
+
+describe("los km que se publican", () => {
+  it("REQ-RED-003 y REQ-RED-033: un extremo corregido lleva sus km en cada numeración, en la respuesta, la auditoría y el evento", async () => {
+    const r = "publicado";
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [10, 20]));
+    await e.correr(r, 10, [100, 110], DIA);
+    const { versionId } = await e.en(r, "velocidad", 105);
+    const corregido = await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 108 });
+    const kmPorNumeracion = [
+      { campo: "kmHasta", anterior: 20, valor: 18, vigenteDesde: DESDE, vigenteHasta: DIA },
+      { campo: "kmHasta", anterior: 110, valor: 108, vigenteDesde: DIA, vigenteHasta: null },
+    ];
+    expect(corregido).toMatchObject({ kmPorNumeracion });
+    expect((await e.ultimoEvento())?.datos).toMatchObject({ kmPorNumeracion });
+    const asentado = (await e.auditoriaDe(`red-ferroviaria.segmento-de-capa/${s.segmentoId}`)).at(-1);
+    expect(asentado?.despues).toMatchObject({ kmPorNumeracion });
+  });
+
+  it("REQ-RED-003: si el tramo se invirtió y el segmento lo cubre entero, el mismo extremo lleva el número de cada día", async () => {
+    const r = "publicado-invertido";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [10, 20]));
+    await e.correr(r, 10, [20, 10], DIA);
+    const { versionId } = await e.en(r, "velocidad", 15);
+    const corregido = await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 18, valor: { kmPorHora: 25 } });
+    expect(corregido.kmPorNumeracion).toEqual([
+      { campo: "kmHasta", anterior: 10, valor: 12, vigenteDesde: DESDE, vigenteHasta: DIA },
+      { campo: "kmHasta", anterior: 20, valor: 18, vigenteDesde: DIA, vigenteHasta: null },
+    ]);
+  });
+
+  it("REQ-RED-033: sin correr el tramo, no hay nada que agregar", async () => {
+    const s = await e.escribir(SEGMENTOS, e.alta("publicado-sin-correr", "velocidad", [10, 20]));
+    const corregido = await e.escribir(CORRIGE, { versionId: s.versionId, ...mal, kmHasta: 18 });
+    expect(corregido).not.toHaveProperty("kmPorNumeracion");
+    const c = await e.escribir(SEGMENTOS, e.alta("cortes-sin-correr", "clase", [10, 20]));
+    const partido = await e.escribir(PARTE, { versionId: c.versionId, km: 14, motivo });
+    expect(partido).not.toHaveProperty("cortes");
+  });
+
+  it("REQ-RED-003 y REQ-RED-009: una partición lleva el km del corte de cada numeración", async () => {
+    const r = "cortes-publicados";
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "clase", [10, 20]));
+    // Una versión más en la misma numeración no agrega un corte.
+    await e.escribir(CORRIGE, {
+      ...{ versionId: s.versionId, caso: "cambio", vigenteDesde: MARZO, valor: { actual: "I" }, motivo },
+    });
+    await e.correr(r, 10, [100, 110], DIA);
+    const partido = await e.escribir(PARTE, { versionId: (await e.en(r, "clase", 105)).versionId, km: 104, motivo });
+    const cortes = [
+      { km: 14, vigenteDesde: DESDE, vigenteHasta: DIA },
+      { km: 104, vigenteDesde: DIA, vigenteHasta: null },
+    ];
+    expect(partido).toMatchObject({ km: 104, cortes });
+    expect((await e.ultimoEvento())?.datos).toMatchObject({ km: 104, cortes });
+    const asentado = (await e.auditoriaDe(`red-ferroviaria.segmento-de-capa/${partido.segmentoNuevoId}`)).at(-1);
+    expect(asentado?.despues).toMatchObject({ cortes });
+  });
+});
+
+describe("un tramo desafectado que se volvió a incorporar y después se corrió", () => {
+  const actor = { actor: "usuario:u-concesionario" };
+  const tramoEn = async (ramal: string) =>
+    (
+      await e.base.pool.query<{ id: string }>(
+        "select tramo_id::text as id from red_ferroviaria.tramos where ramal = $1 and vigente_hasta is null",
+        [ramal],
+      )
+    ).rows[0]?.id as string;
+  const correr = async (ramal: string, [kmDesde, kmHasta]: [number, number], actoFecha: string) =>
+    e.escribir(PROGRESIVAS, { tramoId: await tramoEn(ramal), kmDesde, kmHasta, acto: "Nota 9", actoFecha, motivo });
+  async function reincorporar(ramal: string, [kmDesde, kmHasta]: [number, number], vigenteDesde: string) {
+    const acto = "Resolución del Concedente 3/2026";
+    const tramoId = await tramoEn(ramal);
+    const baja = { tramoId, acto, actoFecha: vigenteDesde, vigenteDesde, fundamento: "Contrato 6.3.6" };
+    await desafectarTramo(e.base.db, baja, actor);
+    const origen = { tipo: "acto-de-afectacion", acto, fecha: vigenteDesde } as const;
+    await registrarTramo(e.base.db, { ramal, kmDesde, kmHasta, vigenteDesde, origen }, actor);
+  }
+
+  it("REQ-RED-008: cargar una capa desde antes se rechaza (422): quedaría en km sin tramo", async () => {
+    const r = "reincorporado";
+    await reincorporar(r, [10, 20], DIA);
+    // Mientras no se corra, es la misma vía con los mismos km.
+    await e.escribir(SEGMENTOS, e.alta(r, "carga-por-eje", [12, 15]));
+    await correr(r, [40, 50], JUNIO);
+    expect(await km(r, "carga-por-eje", HOY)).toEqual([[42, 45]]);
+    const antes = await e.asentados();
+    const { errores } = await e.rechazar(422, SEGMENTOS, e.alta(r, "velocidad", [12, 15]));
+    expect(errores[0].mensaje).toContain(JUNIO);
+    expect(await e.asentados()).toEqual(antes);
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [12, 15], { vigenteDesde: DIA }));
+    expect(await km(r, "velocidad", HOY)).toEqual([[42, 45]]);
+    // La importación tampoco: rechaza la fila.
+    const columnas =
+      "pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;clase_minima";
+    const fila = `528;1;${r};A – B;;16,000;18,000;2,000;20;30;II;ML;III`;
+    const archivo = importacion("urquiza", "urquiza-anexo3-1.csv", [columnas, fila, ""].join("\n"));
+    const { nuevos, informe } = await e.escribir(ANEXO_III, archivo);
+    expect(nuevos).toBe(0);
+    expect(JSON.stringify(informe)).toContain("se volvió a incorporar");
+    await e.sinNadaSuelto(r);
+  });
+
+  it("REQ-RED-009: partirlo se rechaza (422) si los días del tramo de antes quedarían enteros de un lado", async () => {
+    const r = "reincorporado-y-partido";
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "clase", [12, 16]));
+    await reincorporar(r, [10, 20], DIA);
+    await e.escribir(CORRIGE, {
+      ...{ versionId: s.versionId, caso: "cambio", vigenteDesde: DIA, valor: { actual: "I" }, motivo },
+    });
+    await correr(r, [40, 50], JUNIO);
+    const { versionId } = await e.en(r, "clase", 43);
+    const antes = await e.asentados();
+    await e.rechazar(422, PARTE, { versionId, km: 44, motivo });
+    expect(await e.asentados()).toEqual(antes);
+    // Corregirle un extremo, sí: el punto es el mismo todos los días.
+    await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 45, ...ACTO });
+    expect(await km(r, "clase", VISPERA)).toEqual([[12, 15]]);
+    expect(await km(r, "clase", HOY)).toEqual([[42, 45]]);
+    await e.sinNadaSuelto(r);
+  });
+
+  it("REQ-RED-033: y si se había corrido antes de salir, llevar el inicio a los días del tramo de antes tampoco (422)", async () => {
+    const r = "reincorporado-ya-corrido";
+    await correr(r, [15, 25], MARZO);
+    await reincorporar(r, [15, 25], DIA);
+    const s = await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [16, 18], { vigenteDesde: JUNIO }));
+    const antes = await e.asentados();
+    await e.rechazar(422, CORRIGE, { versionId: s.versionId, ...mal, inicio: DESDE });
+    expect(await e.asentados()).toEqual(antes);
+    await e.escribir(CORRIGE, { versionId: s.versionId, ...mal, inicio: DIA });
+    expect(await km(r, "velocidad", DIA)).toEqual([[16, 18]]);
+  });
+});
