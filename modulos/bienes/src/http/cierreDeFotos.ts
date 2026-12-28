@@ -124,8 +124,8 @@ const cierre = {
       type: "array",
       description:
         "Las fotos guardadas que se saltearon al comprobar el almacén, porque también se perdieron: se usó la siguiente " +
-        "que estaba bien de cada lado. Van de la que se subió antes a la que se subió después: varias seguidas pueden " +
-        "ser un período en que el sistema usó otro almacén. Vacía si la más cercana a cada foto estaba bien",
+        "que estaba bien de cada lado. Van de la que se subió antes a la que se subió después. Una o varias pueden ser " +
+        "de un período en que el sistema usó otro almacén. Vacía si la más cercana a cada foto estaba bien",
       items: {
         type: "object",
         required: ["fotoId", "observacionId", "bienId", "hallazgo", "subidaEn", "fotos"],
@@ -294,7 +294,7 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
     {
       config: { permiso: leer },
       schema: {
-        summary: "Fotos guardadas que ya no están en el almacén, para investigarlas (REQ-BIE-005)",
+        summary: "Fotos guardadas que no se encontraron en el almacén, para investigarlas (REQ-BIE-005)",
         description:
           "Solo el concesionario, las de su empresa y su alcance. Son las que se encontraron al comprobar el almacén para " +
           "pedir o confirmar un cierre: no revisa todas las guardadas. La foto sigue guardada. Paginadas por id.",
@@ -402,10 +402,11 @@ export function registrarRutasDelCierreDeFotos(app: FastifyInstance, dependencia
           "No vuelve atrás. Comprueba de nuevo el almacén y cada foto; todo o nada: si una no se puede cerrar, o el " +
           "almacén responde por ella otra cosa que al pedir, no se cierra ninguna y el pedido sigue abierto. " +
           "Antes de confirmar hay que mirar `controlesSalteados`: son fotos que el sistema guardó y ahora no encuentra " +
-          "en el almacén, o encuentra sin la retención, y `subidaEn` dice cuándo subió cada una. Varias salteadas " +
-          "seguidas pueden ser un período en que el sistema usó otro almacén, y entonces las fotos del pedido pueden " +
-          "estar en ese otro almacén: hay que buscarlas ahí antes de confirmar. El sistema no lo distingue de una " +
-          "pérdida.",
+          "en el almacén, o encuentra sin la retención, y `subidaEn` dice cuándo fue el último intento de " +
+          "subir cada una. Una sola alcanza para sospechar que en ese período el sistema usó otro almacén, y entonces " +
+          "las fotos del pedido pueden estar en ese otro almacén: hay que buscarlas ahí antes de confirmar. Cuándo se " +
+          "intentó subir cada foto del pedido está en `pendienteDesde`, en el listado de fotos sin conciliar. El " +
+          "sistema no distingue ese caso de una pérdida.",
         tags: TAGS,
         params: parametroId,
         response: {

@@ -114,8 +114,9 @@ export type PedidoDeCierreDeFotos = {
     bienId: string | null;
     hallazgo: HallazgoDeFotoPerdida;
     /**
-     * El último intento de subirla, que es el que la guardó y con el que se decide cuál es la más cercana. Va siempre,
-     * también con los ids en `null`: quien confirma la compara con los cambios de configuración del almacén.
+     * El último intento de subirla, con el que se decide cuál es la más cercana. Si un intento anterior llegó al almacén y
+     * este no, el archivo es de antes. Va siempre, también con los ids en `null`: quien confirma la compara con los
+     * cambios de configuración del almacén.
      */
     subidaEn: string;
     fotos: string[];
@@ -415,7 +416,7 @@ const sinNombres = (pedido: PedidoDeCierreDeFotos) => ({
 
 /**
  * Los controles salteados de esos pedidos, uno por guardada (T1-423). El que es de otra empresa o está fuera del alcance de
- * lectura del usuario sale sin sus ids, pero con cuándo se subió: varias seguidas pueden ser un período con otro almacén.
+ * lectura del usuario sale sin sus ids, pero con cuándo se subió: una o varias pueden ser de un período con otro almacén.
  */
 async function controlesSalteados(db: Db | Trx, usuario: Usuario, pedidos: readonly string[]) {
   const filas = await db

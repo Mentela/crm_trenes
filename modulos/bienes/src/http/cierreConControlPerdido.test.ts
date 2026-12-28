@@ -347,12 +347,13 @@ describe("la pendiente cuyo control también se perdió, de punta a punta (T1-42
     expect(reenviadaEn).not.toBe(control.subidaEn);
   });
 
-  it("REQ-BIE-005: el OpenAPI dice, a quien confirma, que varias salteadas seguidas pueden ser de otro almacén", () => {
+  it("REQ-BIE-005: el OpenAPI dice, a quien confirma, que una sola salteada ya puede ser de otro almacén", () => {
     const { paths } = entorno.app.swagger() as { paths: Record<string, { post?: { description?: string } }> };
     const descripcion = paths[`${CIERRES}/{id}/confirmacion`]?.post?.description;
     expect(descripcion).toContain("`controlesSalteados`");
     expect(descripcion).toContain("`subidaEn`");
-    expect(descripcion).toMatch(/otro almacén.*buscar.*ahí antes de confirmar/);
+    expect(descripcion).toMatch(/Una sola alcanza.*otro almacén.*buscar.*ahí antes de confirmar/);
+    expect(descripcion).toContain("`pendienteDesde`");
   });
 
   it("REQ-BIE-005: un segundo pedido con la misma perdida no la registra ni la avisa otra vez", async () => {
@@ -483,8 +484,10 @@ describe("cuándo no alcanza (T1-423)", () => {
     falla(await responder(id, "confirmacion", USUARIOS.soloUrquiza), 404);
     falla(await responder(id, "confirmacion", USUARIOS.otraEmpresa), 404);
     expect(await registradas()).toEqual(alPedir);
-    const respuesta = await responder(id, "confirmacion");
+    // Dos a la vez, cuando la otra perdida todavía no está registrada: las dos quieren registrarla.
+    const [respuesta, aLaPar] = await Promise.all([responder(id, "confirmacion"), responder(id, "confirmacion")]);
     falla(respuesta, 409, "controles-distintos");
+    falla(aLaPar, 409, "controles-distintos");
     expect(respuesta.json<{ errores: { campo: string }[] }>().errores.map((e) => e.campo)).toEqual([
       `fotos/${pendiente.id}`,
     ]);
