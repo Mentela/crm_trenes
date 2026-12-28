@@ -91,7 +91,10 @@ export type ConfiguracionDeLaConciliacion = {
 };
 
 export type ConfiguracionDeLaConciliacionDePdfs = ConfiguracionDeLaConciliacion & {
-  /** Bytes: el tope con que la API aceptó los PDF (T1-400). Por omisión, `TAMANO_MAXIMO_PREDETERMINADO` (50 MiB). */
+  /**
+   * Bytes: el tope de la API (T1-400). Si es menor que el tamaño registrado en la intención, vale el registrado
+   * (T1-533). Por omisión, `TAMANO_MAXIMO_PREDETERMINADO` (50 MiB).
+   */
   tamanoMaximoDeArchivo?: number;
 };
 
@@ -139,8 +142,8 @@ export const CONCILIAR_PDFS_DEL_ACTA = "bienes.conciliar-pdfs-del-acta";
  * con el almacén (REQ-BIE-006; ADR 0002; T1-217): marca los huérfanos sin borrarlos. Cada hora en el minuto 37 (fuera
  * de la hora en punto y del minuto 23 de las otras dos), en la hora de Buenos Aires. Exige que el almacén traiga
  * `consultar`, `versionesDe` (T1-299) y `retencionMinimaDesde` (T1-400): sin ellos, o con un tope de tamaño que no es
- * una cantidad de bytes, falla al armarse. `tamanoMaximoDeArchivo` tiene que ser el de la API: un PDF más grande queda
- * `huella-distinta`.
+ * una cantidad de bytes, falla al armarse. Un PDF más grande que `tamanoMaximoDeArchivo` y que el tamaño registrado en su
+ * intención queda `huella-distinta`; uno del tamaño registrado se decide por su huella, aunque el tope sea menor (T1-533).
  */
 export function crearTareaDeConciliarPdfsDelActa(configuracion: ConfiguracionDeLaConciliacionDePdfs): TareaDeBienes {
   const { almacen, reloj, tamanoMaximoDeArchivo } = configuracion;
