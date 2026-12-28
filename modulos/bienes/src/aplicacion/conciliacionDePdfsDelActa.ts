@@ -28,8 +28,9 @@
 //     y `subir` escribe una sola. Con una marca de borrado en el historial (alguien lo borró y lo volvió a subir, aun
 //     con los mismos bytes) es `borrada-con-retencion`; sin marca, `huella-distinta`. Final y con alerta;
 //   - una fila nombra la clave con otra versión (o es otro documento que el de la intención): `huella-distinta`;
-//   - el tamaño de HEAD pasa el tamaño máximo de archivo: `huella-distinta` sin bajar el contenido (ningún PDF que el
-//     sistema aceptó es tan grande). Si es otro pero cabe, se baja para dejar su huella recalculada en la auditoría
+//   - el tamaño de HEAD pasa el tamaño máximo de archivo y el de la intención: `huella-distinta` sin bajar el contenido
+//     (no es el PDF que se aceptó). Se compara con el mayor de los dos porque el tope configurado se puede haber bajado
+//     después de aceptar el PDF, o ser menor que el de la API (T1-533). Si es otro pero cabe, se baja para dejar su huella recalculada en la auditoría
 //     (como pide la de T1-299). Y la lectura se corta al pasar el tamaño esperado (el de la intención, o el de HEAD si
 //     es otro): un objeto enorme sin ContentLength, o debajo de una marca, no agota el plazo;
 //   - la lectura que vence el plazo suma una lectura vencida (`lecturas_vencidas`, 0015); desde
@@ -116,10 +117,11 @@ export const ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS = HORA_MS;
 export const TOPE_PARA_REEXAMINAR_UNA_FALLIDA_MS = 30 * 24 * HORA_MS;
 
 /**
- * Plazo para leer el contenido de una versión y recalcular su huella: 2 min. Un PDF del acta pesa a lo sumo el tamaño
- * máximo de archivo (50 MiB por omisión), que en la red del worker se lee en segundos; también es lo que dura la URL
- * firmada con que se lee. Pasado el plazo, es un error del almacén: la intención queda como estaba y suma una lectura
- * vencida (T1-354; desde `LECTURAS_VENCIDAS_PARA_ALERTAR`, alerta).
+ * Plazo para leer el contenido de una versión y recalcular su huella: 2 min. Se lee a lo sumo el mayor entre el
+ * tope configurado (50 MiB por omisión) y el tamaño registrado en la intención, que puede pasarlo si el tope se bajó
+ * (T1-533). 50 MiB se leen en segundos en la red del worker. También es lo que dura la URL firmada con que se lee.
+ * Pasado el plazo, es un error del almacén: la intención queda como estaba y suma una lectura vencida (T1-354; desde
+ * `LECTURAS_VENCIDAS_PARA_ALERTAR`, alerta).
  */
 export const PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS = 2 * 60 * 1000;
 
@@ -153,7 +155,10 @@ export type DependenciasDeLaConciliacionDePdfs = {
   senal?: AbortSignal;
   /** Plazo de la lectura de cada versión, en ms (por omisión, `PLAZO_DE_LA_LECTURA_DE_UN_PDF_MS`). */
   plazoDeLectura?: number;
-  /** El tope de `ARCHIVOS_TAMANO_MAXIMO_MB` con que se cargaron los PDF (por omisión, `TAMANO_MAXIMO_PREDETERMINADO`). */
+  /**
+   * El tope de `ARCHIVOS_TAMANO_MAXIMO_MB` (por omisión, `TAMANO_MAXIMO_PREDETERMINADO`). Con uno menor que el tamaño
+   * registrado en la intención, vale el registrado (T1-533).
+   */
   tamanoMaximoDeArchivo?: number;
 };
 
@@ -297,6 +302,7 @@ export const otrasEntradas = (versiones: readonly VersionDeClave[], vigente: str
     .filter((v) => v.version !== vigente)
     .map((v) => ({ version: v.version, marcaDeBorrado: v.marcaDeBorrado, modificado: v.modificado }));
 
+/** Mira la clave en el almacén. La usan la conciliación y el cierre manual (T1-534), los dos con su tope configurado. */
 export async function buscarEnElAlmacen(
   almacen: AlmacenDeLaConciliacionDePdfs,
   intencion: IntencionBuscada,
@@ -313,9 +319,11 @@ export async function buscarEnElAlmacen(
     if (consultado !== null && consultado !== "sin-huella") {
       const { version } = consultado;
       const huellaDelMetadato = consultado.huella;
-      // Antes de bajar nada (T1-354): más grande que cualquier PDF aceptado, no se baja. `consultar` da 0 si HEAD no
-      // trajo ContentLength: entonces se lee con el tope de la intención (que nunca es 0: `tamano > 0`, 0012).
-      if (consultado.tamano > tamanoMaximo) {
+      // Antes de bajar nada (T1-354): más grande que el tope y que el PDF que se registró, no se baja. Uno del tamaño
+      // registrado se decide siempre por su huella (T1-533; contrato 5.4.2): se aceptó con el tope de su momento, que
+      // puede ser mayor que el de hoy. `consultar` da 0 si HEAD no trajo ContentLength: entonces se lee con el tope de
+      // la intención (que nunca es 0: `tamano > 0`, 0012).
+      if (consultado.tamano > Math.max(tamanoMaximo, intencion.tamano)) {
         return { tipo: "tamano-distinto", version, tamano: consultado.tamano, huellaDelMetadato };
       }
       const huella = await leer(version, Math.max(intencion.tamano, consultado.tamano));
@@ -510,7 +518,7 @@ export async function decidir(
 ): Promise<Decision> {
   const { version } = hallazgo;
   if (hallazgo.tipo === "tamano-distinto") {
-    // T1-354: no es el PDF de la intención; no se bajó (pasa el tamaño máximo) o se dejó de bajar al pasar el esperado.
+    // T1-354: no es el PDF de la intención; no se bajó (pasa el tope y el registrado) o se dejó de bajar al pasar el esperado.
     const { tamano, huellaDelMetadato } = hallazgo;
     return {
       estado: "huella-distinta",

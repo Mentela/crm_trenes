@@ -3,7 +3,7 @@ id: T1-533
 titulo: Bienes: bajar el tope de tamaño no marca como distinto un PDF del acta
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-409]
 requisitos: [REQ-BIE-006]
 requiere_humano: true
@@ -29,3 +29,27 @@ Desde [T1-409](T1-409-worker-pasa-el-tope-de-tamano-a-la-conciliacion-de-los-pdf
 - **Sensible, prioridad media:** hoy el valor es 50 en todos lados. No es condición de la primera toma de posesión mientras quede fijo. Mientras no esté, el handoff pide no bajarlo.
 - Lleva la sección «Para la revisión final»: tema 9 (Evidencias que no se pueden borrar).
 - Seguimiento de la revisión de la PR #544, 2026-12-28.
+- **Estuvo bloqueada por un test de `apps/worker` (2026-12-28)** que registraba un PDF más grande que el tope y exigía que, intacto, quedara `huella-distinta`: lo contrario de esta tarea. Lo resolvió [T1-544](T1-544-worker-el-test-del-tope-de-tamano-de-los-pdf-del-acta-usa-un-archivo-distinto-del-registrado.md) (PR #559): cambió lo que prepara ese test, dejó sus asserts iguales y sumó otro, que comprueba con 1 y 51 MB que el worker pasa el tope.
+- **Qué se hizo (2026-12-28):** `buscarEnElAlmacen` compara el tamaño del archivo con el mayor entre el tope configurado y el tamaño registrado en la intención. Es una sola condición; `decidir`, la comprobación del almacén y las fotos no cambian. Uno del tamaño registrado se baja y se decide por su SHA-256 recalculado.
+- **El cierre manual de [T1-534](T1-534-bienes-prioridad-alta-cierre-manual-de-los-pdf-del-acta-perdidos-con-registro.md) queda corregido por el mismo cambio**, porque usa la misma función al pedir y al confirmar. Sin él, con el tope bajado, un PDF legítimo se cerraba como `huella-distinta`; si se bajaba entre el pedido y la confirmación, daba 409; y el anterior a la primera acta asentada, 503. Cada caso tiene su test por ruta.
+- **Ese 409 queda corregido solo para el PDF legítimo.** Con uno adulterado, más grande que lo registrado, cambiar el tope entre el pedido y la confirmación todavía puede dar 409 `pdf-con-otro-hallazgo`, aunque el almacén no haya cambiado: con un tope entra y se informa su huella (`otra-huella`), y con el otro no se baja (`tamano-distinto`). No se cierra nada mal: el PDF sigue pendiente. Hay que rechazar el pedido y pedirlo de nuevo con el tope ya fijo; los dos hallazgos terminan en `huella-distinta`, con su alerta.
+- **La lectura sigue teniendo límite.** Se corta al pasar el tamaño que informa el almacén o el registrado, y el primero ya no pasa del mayor de los dos topes. Además vence a los 2 minutos en la conciliación y a los 30 segundos en el cierre manual.
+- **Máximo que se puede registrar en una intención:** el tope que tenía la API al recibir ese PDF, 50 MiB por omisión. Se registran los bytes recibidos, no un dato que declare quien sube, después de rechazar con 413 los que lo pasan; la base no deja cambiarlos después (`0012`). `ARCHIVOS_TAMANO_MAXIMO_MB` no tiene un máximo propio. Por alto que se ponga, el PDF viaja en base64 dentro de un texto JSON, y Node no admite textos de más de 536.870.888 caracteres: unos 384 MiB de PDF. Ese número es una cuenta, no se probó. La columna solo exige que sea mayor que cero.
+- **Tests:** seis nuevos de la conciliación en `src/aplicacion/conciliacionDePdfsDelActa.test.ts` (el del worker con un tope menor corre la tarea como `crm_worker`; el sexto es el del punto siguiente) y cuatro del cierre manual en `src/http/cierreDePdf.test.ts`, por ruta y con `crm_app`. En `modulos/bienes` no cambió ningún assert existente.
+- **Un test de T1-400 perdió parte de su efecto:** «un PDF de más de 50 MiB no queda huella-distinta si la tarea recibe un tope mayor» sigue pasando, pero ya no detecta que la tarea deje de pasar el tope, porque ahora vale el tamaño registrado. No se cambió. Lo cuida el sexto test, «con un tope %s que el de omisión, la tarea lee otro archivo del tamaño del tope y no baja uno de un byte más», con un tope de 1 MiB y otro de 51 MiB. Quitando el paso del tope en `src/worker.ts` fallan los dos casos, y ningún otro de los dos archivos de tests de la conciliación.
+- **Rojo antes del código:** siete de los primeros nueve. Los otros dos, los del archivo más grande que los dos topes, cuidan algo que ya andaba y por eso nacieron en verde: se vieron en rojo quitando la comparación. También se probó con `>=`, solo con el registrado y con la suma de los dos: cada una hizo fallar al menos un test.
+- **Qué queda para la PR de plan:** `plan/handoff-cierre.md` todavía pide no bajar `ARCHIVOS_TAMANO_MAXIMO_MB` hasta que esté esta tarea. Esa instrucción se saca ahí. La misma PR suma T1-544 a `depende`: una PR de implementación no cambia ese campo.
+- **Lo que ya se haya marcado `huella-distinta` por un tope bajado no se corrige:** la marca es final. Con 50 en todos lados no debería haber ninguna.
+- **Verificación del primer commit, por separado y con dos procesos:** lint, tipos, límites y trazabilidad en verde. `modulos/bienes`, `apps/api` y `apps/worker` completos: 1497 de 1499 tests; los dos que fallaban son los casos del test que corrigió T1-544. La corrida completa con cobertura queda para el CI.
+- **Verificación del segundo commit** (un test, un comentario y esta nota): lint, tipos del módulo, límites y trazabilidad en verde; los tests de conciliación, historial y cierre de los PDF, 138 de 138.
+- **Con T1-544 adentro (Node 24):** los tests de la conciliación, los trabajos programados y el cierre de los PDF en `modulos/bienes`, y `conciliarPdfsDelActa.test.ts` de `apps/worker`: 171 de 171. La corrida completa queda para el CI.
+- **Revisión:** dos revisores independientes leyeron el primer commit. No encontraron ningún archivo distinto que pase por legítimo ni uno legítimo que siga marcado como distinto. Sus hallazgos, uno medio (el test de T1-400) y tres bajos (el 409, el caso de 51 MB y el comentario del plazo de lectura), quedaron corregidos o explicados acá. Falta la sesión de revisión.
+
+## Para la revisión final
+
+- **Tema:** 9. Evidencias que no se pueden borrar
+- **Prioridad:** media
+- **Qué cambió:** si se baja el tamaño máximo de archivo, o el worker tiene uno menor que la API, un PDF del acta que ya se había aceptado deja de quedar marcado como distinto, con una alerta de posible manipulación. Ahora se lee y se decide por su contenido, tanto en la revisión automática de cada hora como en el cierre a mano. Uno más grande que el máximo y que lo que se registró al subirlo sigue marcado, con su alerta. En `modulos/bienes` no cambió ningún test que ya existiera. Uno de `apps/worker` que exigía la marca falsa se corrigió antes, en T1-544.
+- **Por qué es sensible:** esa marca es final y queda en la auditoría, sobre el acta firmada o las comunicaciones de su huella (contrato 5.4.2). Una marca falsa acusa una manipulación que no hubo.
+- **Qué mirar:** ¿está bien que un PDF aceptado con un máximo anterior siga valiendo después de bajarlo? El máximo nuevo rige solo para lo que se sube desde entonces.
+- **Si está mal:** un PDF legítimo puede quedar marcado como distinto, y esa marca no vuelve atrás; el archivo no se borra. Mientras el máximo siga en 50 en la API y en el worker, nada cambia respecto de antes.

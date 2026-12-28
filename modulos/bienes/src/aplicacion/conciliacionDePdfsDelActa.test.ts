@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Almacen, AlmacenS3 } from "@crm/archivos";
-import { crearDb, sql } from "@crm/db";
+import { crearDb, crearPool, sql } from "@crm/db";
 import { ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -879,5 +879,205 @@ describe("PDF del acta re-subidos, que no se leen en plazo o con más de 100 ver
     ).rejects.toMatchObject({ code: "42501" });
     await actualizar("estado = 'fallida'", una.id);
     expect(await lecturasVencidas(una.id)).toBe(1);
+  });
+});
+
+describe("el tope de tamaño configurado es menor que un PDF que ya se había aceptado (T1-533)", () => {
+  const alertas: unknown[] = [];
+  const log = { warn: () => {}, error: (objeto: object) => void alertas.push(objeto) };
+  const alertasDe = (id: string) => alertas.filter((a) => JSON.stringify(a).includes(id));
+  const conTope = (tamanoMaximoDeArchivo: number) =>
+    conciliarPdfsDelActa({
+      db: entorno.db,
+      almacen: almacenDeLaConciliacion(),
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + ANTIGUEDAD_MINIMA_DE_UNA_INTENCION_MS + MINUTO)),
+      log,
+      tamanoMaximoDeArchivo,
+    });
+  const directo = () => (real as NonNullable<typeof real>).directo;
+
+  it("REQ-BIE-006: se baja el tope con cargas cortadas pendientes: los PDF legítimos quedan huérfano y asentado por su huella, sin alerta", async () => {
+    const cortada = await comunicarCon("cortada", "aceptada con el tope anterior");
+    // La transacción de la comunicación se confirmó y la marca de su intención no.
+    const nombrada = await comunicarCon("real", "aceptada con el tope anterior y nombrada");
+    await saltandoTriggers("update bienes.intenciones_de_pdf_del_acta set estado = 'pendiente' where id = $1", [
+      nombrada.id,
+    ]);
+    const tope = Number(cortada.tamano) - 1;
+    entorno.dependencias.tamanoMaximoDeArchivo = tope;
+    try {
+      // La API ya no acepta uno de ese tamaño.
+      await expect(
+        registrarComunicacionDeLaHuella(
+          entorno.dependencias,
+          USUARIOS.concesionario,
+          inventarioId,
+          pedidoDeComunicacion("aceptada con el tope anterior"),
+        ),
+      ).rejects.toMatchObject({ codigo: "archivo-demasiado-grande", estado: 413 });
+      const resultado = await conTope(tope);
+      expect(resultado.huellasDistintas ?? []).toEqual([]);
+      expect(resultado.huerfanas).toContain(cortada.id);
+      expect(resultado.asentadas).toContain(nombrada.id);
+    } finally {
+      delete entorno.dependencias.tamanoMaximoDeArchivo;
+    }
+    expect((await intencion(cortada.id))?.estado).toBe("huerfana");
+    expect((await intencion(nombrada.id))?.estado).toBe("asentada");
+    expect(await deLaConciliacion(cortada.id)).toMatchObject([
+      { accion: "marcar-pdf-huerfano", despues: { encontrado: { huella: cortada.huella } } },
+    ]);
+    expect([...alertasDe(cortada.id), ...alertasDe(nombrada.id)]).toEqual([]);
+  });
+
+  it("REQ-BIE-006: el worker tiene un tope menor que la API: su tarea no marca como distinto un PDF que la API aceptó", async () => {
+    const cortada = await comunicarCon("cortada", "aceptada por la API con un tope mayor");
+    const tarea = crearTareaDeConciliarPdfsDelActa({
+      almacen: almacenDeLaConciliacion(),
+      reloj: relojFijo(new Date(new Date(INICIO).getTime() + 2 * HORA)),
+      tamanoMaximoDeArchivo: Number(cortada.tamano) - 1,
+    });
+    // Como crm_worker, la credencial con que el worker corre la tarea (T1-304).
+    const poolDelWorker = crearPool({ url: entorno.base.urlWorker, max: 2 });
+    try {
+      await tarea.manejar({
+        trabajoId: "t-533",
+        db: crearDb<object>(poolDelWorker),
+        senal: new AbortController().signal,
+        log,
+      });
+    } finally {
+      await poolDelWorker.end();
+    }
+    expect((await intencion(cortada.id))?.estado).toBe("huerfana");
+    expect(alertasDe(cortada.id)).toEqual([]);
+  });
+
+  it("REQ-BIE-006: con el tamaño registrado pero otro contenido, queda huella-distinta por su huella recalculada", async () => {
+    const pendiente = await comunicarCon("caida", "contenido registrado");
+    const otro = pdf("contenido cambiado!!".slice(0, "contenido registrado".length));
+    expect(otro.length).toBe(Number(pendiente.tamano));
+    await escribirDirecto(directo(), pendiente.archivo_clave, otro, {
+      tipo: "application/pdf",
+      sha256: pendiente.huella,
+    });
+    expect((await conTope(otro.length - 1)).huellasDistintas).toEqual([pendiente.id]);
+    const huella = createHash("sha256").update(otro).digest("hex");
+    expect(await deLaConciliacion(pendiente.id)).toMatchObject([
+      { accion: "marcar-pdf-con-huella-distinta", despues: { encontrado: { huella } } },
+    ]);
+    expect(alertasDe(pendiente.id)).toHaveLength(1);
+  });
+
+  it("REQ-BIE-006: un byte más que el configurado y que el registrado sigue siendo huella-distinta con su alerta, sin bajarlo", async () => {
+    // El tope que manda es el mayor: primero el registrado y después el configurado.
+    for (const [texto, diferencia] of [
+      ["manda el registrado", -1],
+      ["manda el configurado", 10],
+    ] as const) {
+      const pendiente = await comunicarCon("caida", texto);
+      const tope = Number(pendiente.tamano) + diferencia;
+      const mayor = Math.max(tope, Number(pendiente.tamano));
+      const grande = new Uint8Array(mayor + 1).fill(0x20);
+      grande.set(pdf(texto));
+      await escribirDirecto(directo(), pendiente.archivo_clave, grande, {
+        tipo: "application/pdf",
+        sha256: pendiente.huella,
+      });
+      leidas.length = 0;
+      expect((await conTope(tope)).huellasDistintas).toEqual([pendiente.id]);
+      expect(leidas).not.toContain(pendiente.archivo_clave);
+      expect(await deLaConciliacion(pendiente.id)).toMatchObject([
+        {
+          accion: "marcar-pdf-con-huella-distinta",
+          despues: { motivo: "tamano-distinto", encontrado: { tamano: mayor + 1 } },
+        },
+      ]);
+      expect(alertasDe(pendiente.id)).toHaveLength(1);
+    }
+  });
+
+  // Contrato 5.4.2: de otro archivo se guarda la huella si cabe en el tope que recibe la tarea; si no, no se baja. Hacen
+  // falta un tope menor y uno mayor que el de omisión (50 MiB): si la tarea dejara de pasarlo, en el menor se bajaría el
+  // que lo pasa y en el mayor no se bajaría el que cabe.
+  it.each([
+    ["menor", 1024 * 1024],
+    ["mayor", 51 * 1024 * 1024],
+  ])(
+    "REQ-BIE-006: con un tope %s que el de omisión, la tarea lee otro archivo del tamaño del tope y no baja uno de un byte más",
+    async (cual, tope) => {
+      const enElTope = await comunicarCon("caida", `registrada chica, tope ${cual}, otro archivo en el tope`);
+      const pasada = await comunicarCon("caida", `registrada chica, tope ${cual}, otro archivo que lo pasa`);
+      const otro = new Uint8Array(tope).fill(0x20);
+      for (const [pendiente, contenido] of [
+        [enElTope, otro],
+        [pasada, new Uint8Array(tope + 1).fill(0x20)],
+      ] as const) {
+        await escribirDirecto(directo(), pendiente.archivo_clave, contenido, {
+          tipo: "application/pdf",
+          sha256: pendiente.huella,
+        });
+      }
+      leidas.length = 0;
+      await crearTareaDeConciliarPdfsDelActa({
+        almacen: almacenDeLaConciliacion(),
+        reloj: relojFijo(new Date(new Date(INICIO).getTime() + 2 * HORA)),
+        tamanoMaximoDeArchivo: tope,
+      }).manejar({ trabajoId: "t-533", db: entorno.db as never, senal: new AbortController().signal, log });
+
+      expect((await intencion(enElTope.id))?.estado).toBe("huella-distinta");
+      expect(leidas).toContain(enElTope.archivo_clave);
+      const [leida, ...masDeLaLeida] = await deLaConciliacion(enElTope.id);
+      expect(masDeLaLeida).toEqual([]);
+      const huella = createHash("sha256").update(otro).digest("hex");
+      expect(leida).toMatchObject({
+        accion: "marcar-pdf-con-huella-distinta",
+        despues: { encontrado: { huella } },
+      });
+      expect(leida?.despues).not.toHaveProperty("motivo", "tamano-distinto");
+      expect(alertasDe(enElTope.id)).toHaveLength(1);
+
+      expect((await intencion(pasada.id))?.estado).toBe("huella-distinta");
+      expect(leidas).not.toContain(pasada.archivo_clave);
+      expect(await deLaConciliacion(pasada.id)).toMatchObject([
+        {
+          accion: "marcar-pdf-con-huella-distinta",
+          despues: { motivo: "tamano-distinto", encontrado: { tamano: tope + 1 } },
+        },
+      ]);
+      expect(alertasDe(pasada.id)).toHaveLength(1);
+    },
+  );
+
+  it("REQ-BIE-006: la lectura de uno del tamaño registrado tiene límite: si el contenido no termina, se corta al pasarlo", async () => {
+    const pendiente = await comunicarCon("cortada", "del tamaño registrado y sin fin");
+    let servidos = 0;
+    const servidor = createServer((_, respuesta) => {
+      respuesta.writeHead(200, { "content-type": "application/pdf" });
+      const trozo = Buffer.alloc(64 * 1024, 0x41);
+      const escribir = () => {
+        while (!respuesta.destroyed) {
+          servidos += trozo.length;
+          if (!respuesta.write(trozo)) return void respuesta.once("drain", escribir);
+        }
+      };
+      escribir();
+    });
+    await new Promise<void>((r) => servidor.listen(0, "127.0.0.1", r));
+    lecturasDesviadas.set(
+      pendiente.archivo_clave,
+      `http://127.0.0.1:${(servidor.address() as AddressInfo).port}/sin-fin`,
+    );
+    leidas.length = 0;
+    try {
+      expect((await conTope(Number(pendiente.tamano) - 1)).huellasDistintas).toEqual([pendiente.id]);
+    } finally {
+      lecturasDesviadas.delete(pendiente.archivo_clave);
+      servidor.closeAllConnections();
+      await new Promise((r) => servidor.close(r));
+    }
+    expect(leidas).toContain(pendiente.archivo_clave);
+    expect(servidos).toBeLessThan(16 * 1024 * 1024);
+    expect(alertasDe(pendiente.id)).toHaveLength(1);
   });
 });

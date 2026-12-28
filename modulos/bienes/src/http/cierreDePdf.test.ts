@@ -604,6 +604,66 @@ describe("un PDF que está en el almacén pero no se puede asentar, con su contr
   });
 });
 
+describe("el tope de tamaño configurado es menor que un PDF que ya se había aceptado (T1-533)", () => {
+  /** La API vuelve a arrancar con un tope de un byte menos que ese PDF. */
+  const bajarElTope = ({ tamano }: Pdf) => {
+    entorno.dependencias.tamanoMaximoDeArchivo = tamano - 1;
+  };
+  const alertas = () => logDeError.filter((l) => String(l.msg).includes("posible manipulación del almacén"));
+
+  it("REQ-BIE-006: con el tope ya bajado al pedir y al confirmar, el PDF legítimo sale como huérfano, sin alerta", async () => {
+    const { pendiente } = await conElControlPerdido({ modo: "cortada" });
+    bajarElTope(pendiente);
+    const creado = await pedido(pendiente);
+    expect(creado).toMatchObject({
+      hallazgo: "sin-fila-que-lo-nombre",
+      quedaria: "huerfana",
+      encontrado: { huella: pendiente.huella },
+    });
+    falla(await confirmar(creado.id), 200);
+    expect(await estados(pendiente)).toEqual(["huerfana"]);
+    expect(alertas()).toEqual([]);
+  });
+
+  it("REQ-BIE-006: si el tope se baja entre el pedido y la confirmación, se confirma lo mismo que se pidió", async () => {
+    const { pendiente } = await conElControlPerdido({ modo: "cortada" });
+    const { id } = await pedido(pendiente);
+    bajarElTope(pendiente);
+    falla(await confirmar(id), 200);
+    expect(await estados(pendiente)).toEqual(["huerfana"]);
+    expect(alertas()).toEqual([]);
+  });
+
+  it("REQ-BIE-006: el anterior a la primera acta asentada también sale: su contenido sigue probando que el almacén es el suyo", async () => {
+    const { pendiente } = await sinNingunoSanoAntes("cortada");
+    bajarElTope(pendiente);
+    const creado = await pedido(pendiente);
+    expect(creado.quedaria).toBe("huerfana");
+    falla(await confirmar(creado.id), 200);
+    expect(await estados(pendiente)).toEqual(["huerfana"]);
+  });
+
+  it("REQ-BIE-006: uno más grande que el configurado y que el registrado queda huella-distinta, con su alerta al confirmar", async () => {
+    const { pendiente } = await conElControlPerdido();
+    const grande = new Uint8Array(pendiente.tamano + 1).fill(0x20);
+    grande.set(contenidoDe("pendiente"));
+    const version = await escribirDirecto(elReal().directo, pendiente.clave, grande, {
+      tipo: "application/pdf",
+      sha256: pendiente.huella,
+    });
+    bajarElTope(pendiente);
+    const creado = await pedido(pendiente);
+    expect(creado).toMatchObject({
+      hallazgo: "tamano-distinto",
+      quedaria: "huella-distinta",
+      encontrado: { version, huella: null },
+    });
+    falla(await confirmar(creado.id), 200);
+    expect(await estados(pendiente)).toEqual(["huella-distinta"]);
+    expect(alertas()).toMatchObject([{ intencionId: pendiente.id, tamanoEncontrado: grande.length }]);
+  });
+});
+
 describe("con el almacén equivocado no se cierra nada (T1-534)", () => {
   it("REQ-BIE-006: con la API apuntando a otro bucket no se pide ni se confirma ninguno, y no se registra ningún perdido", async () => {
     const { pendiente } = await conElControlPerdido();
