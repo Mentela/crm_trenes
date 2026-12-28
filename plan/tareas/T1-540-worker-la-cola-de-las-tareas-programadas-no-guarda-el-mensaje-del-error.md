@@ -49,7 +49,7 @@ Cuando falla una tarea programada (`apps/worker/src/tareas.ts`), pg-boss guarda 
 
 ### El error del almacén
 
-`sinBytes` saca los bytes de una respuesta que no es HTTP, pero no alcanza con un error de S3 bien formado: el cliente copia en su error todos los campos que contestó el almacén. Con una firma que no coincide venían en claro `AWSAccessKeyId`, `Key` y `StringToSign`, y en un permiso negado el mensaje nombra al usuario y al objeto. `paraElLog` deja la clase, el código de S3, el estado HTTP y el id del pedido, también si el error viene como causa de otro. **El texto que contestó el almacén no queda en ningún lado.** Está en el worker porque esta tarea no toca `plataforma/`.
+`sinBytes` saca los bytes de una respuesta que no es HTTP, pero no alcanza con un error de S3 bien formado: el cliente copia en su error todos los campos que contestó el almacén. Con una firma que no coincide venían en claro `AWSAccessKeyId`, `Key` y `StringToSign`, y en un permiso negado el mensaje nombra al usuario y al objeto. `paraElLog` deja la clase, el código de S3, el estado HTTP y el id del pedido, también si el error viene como causa de otro. **De lo que pasa por este filtro, el texto que contestó el almacén no queda en ningún lado.** No pasan los avisos que escriben por su cuenta las conciliaciones de bienes y de sucesos (ver «Límites»). Está en el worker porque esta tarea no toca `plataforma/`.
 
 ### Qué lleva cada cola
 
@@ -69,7 +69,8 @@ Ninguna trae hoy un texto escrito por una persona, un correo ni una dirección c
 - Si el trabajo sale bien y falla la consulta con que pg-boss lo marca terminado, pg-boss guarda ese error suyo, entero (el mismo límite de T1-541). La fila lleva ids, fechas y opciones.
 - `__pgboss__send-it` es de pg-boss: si falla al encolar una tarea, guarda su propio error.
 - Un error `HPE_*` (respuesta que no es HTTP) queda como «Error» en la cola; el código está en el log. Aceptado por la sesión de revisión.
-- La clave del objeto sí está en el log en tres casos a propósito, para que alguien encuentre el archivo: «exportación completa lista», «no se pudo borrar una exportación sin registrar» y los avisos de las conciliaciones de bienes. Esos avisos llevan también el mensaje de S3 (`detalleDelError`, en `modulos/bienes`), que no pasa por este filtro: es de otro módulo.
+- La clave del objeto sí está en el log en tres casos a propósito, para que alguien encuentre el archivo: «exportación completa lista», «no se pudo borrar una exportación sin registrar» y los avisos de las conciliaciones de bienes y de sucesos.
+- **Los avisos de esas conciliaciones llevan también el mensaje de S3**, que puede nombrar al usuario del almacén y el objeto. Los escriben los módulos y no pasan por este filtro: `detalleDelError` en `modulos/bienes` (fotos y PDF del acta) y `conciliacionDeCargasDeEvidencia.ts` en `modulos/sucesos`. Se proponen dos tareas, una por módulo, para que lleven solo el código.
 - `RestosSinBorrar` deja en la base la ruta de la carpeta temporal y el código del sistema.
 - Con `LOG_LEVEL` en `fatal` o `silent` el error no queda en ningún lado. A dónde va el log lo define el despliegue (ver T1-512).
 - La línea de T1-512 en `docs/arquitectura.md` enlaza `codigoDelError.ts`, que ya no existe: ese documento solo admite agregar líneas, y la nueva lo dice.
@@ -81,14 +82,14 @@ Ninguna trae hoy un texto escrito por una persona, un correo ni una dirección c
 
 ### Verificación
 
-- `src/fallasSinMensaje.test.ts` (19 tests) corre el worker en modo producción como `crm_worker`, con PostgreSQL y pg-boss reales, y busca el dato en todas las tablas de la base. Antes del código fallaban 18. El otro, el del almacén que contesta un 400 en texto, ya pasaba: queda como control. `src/fallas.test.ts` se escribió después del código.
+- `src/fallasSinMensaje.test.ts` (20 tests) corre el worker en modo producción como `crm_worker`, con PostgreSQL y pg-boss reales, y busca el dato en todas las tablas de la base. Antes del código fallaban 18. El otro, el del almacén que contesta un 400 en texto, ya pasaba: queda como control. El del suscriptor al que le falla el almacén se agregó después de la revisión independiente, y falla si se saca el filtro de `alFallar`. `src/fallas.test.ts` se escribió después del código.
 - Con Node 24.24, en verde: `pnpm lint`, `pnpm limites`, `pnpm trazabilidad`, los tipos de `@crm/worker`, y Vitest sobre `apps/worker` (27 archivos, 368 tests) y `apps/api` (28, 353), con PostgreSQL y MinIO reales. `pnpm verificar` entero queda para el CI.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** media
-- **Qué cambió:** cuando falla una tarea automática del sistema (los avisos de plazos, las conciliaciones, la limpieza de archivos), la cola de trabajos guarda el tipo y el código del error, no su mensaje. El error queda en el log del worker, sin lo que contestó el almacén de archivos. No cambió ningún assert existente.
+- **Qué cambió:** cuando falla una tarea automática del sistema (los avisos de plazos, las conciliaciones, la limpieza de archivos), la cola de trabajos guarda el tipo y el código del error, no su mensaje. El error queda en el log del worker, sin lo que contestó el almacén de archivos. La excepción son los avisos de las conciliaciones de bienes y de evidencias de sucesos, que todavía llevan ese mensaje: se propone una tarea para cada módulo. No cambió ningún assert existente.
 - **Por qué es sensible:** un error de la base puede citar el dato que lo causó, por ejemplo el nombre o el documento de una persona (Ley 25.326). La cola está en la base y en sus copias de respaldo.
 - **Qué mirar:** el log del worker lleva ahora también los errores de las tareas programadas, y puede citar datos de personas. Falta definir quién lo lee, cuánto se guarda y si sale del equipo: hoy va a la salida estándar del proceso y el despliegue todavía no lo dice.
 - **Si está mal:** si el log no se guarda, la causa de una falla se pierde y hay que esperar a que se repita; no se pierde ningún aviso, porque los reintentos no cambian. Si se guarda en un servicio externo, los datos que cite un error salen con él.

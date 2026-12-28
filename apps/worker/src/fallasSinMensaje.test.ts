@@ -377,6 +377,36 @@ describe("falla el despachador de eventos", () => {
     expect(linea?.err.aggregateErrors).toMatchObject([{ message: MENSAJE }]);
   }, 40_000);
 
+  it("REQ-PLA-003: si el almacén le falla a un suscriptor, el log no lleva la clave del objeto ni la de acceso", async () => {
+    const objeto = "sucesos/suc_1/ev_540.pdf";
+    const acceso = "IDDEACCESODELSUSCRIPTOR";
+    const { lineas } = await iniciar({
+      suscriptores: [
+        {
+          nombre: "regulatorio.hechos",
+          tipos: ["sucesos.*"],
+          manejar: async () => {
+            throw Object.assign(new Error(`${acceso} no puede leer ${objeto}`), {
+              name: "SignatureDoesNotMatch",
+              $fault: "client",
+              $metadata: { httpStatusCode: 403 },
+              Key: objeto,
+              AWSAccessKeyId: acceso,
+            });
+          },
+        },
+      ],
+    });
+    await publicarComoApp();
+
+    await vi.waitFor(() => expect(errores(lineas)).toHaveLength(1), { timeout: 15_000, interval: 100 });
+    const escrito = JSON.stringify(errores(lineas));
+    expect(escrito).toContain("El almacén contestó SignatureDoesNotMatch (HTTP 403)");
+    expect(escrito).not.toContain(objeto);
+    expect(escrito).not.toContain(acceso);
+    await sinRastros(objeto, acceso);
+  }, 40_000);
+
   it("REQ-PLA-003: un error del barrido dice que falló el despacho", async () => {
     const { lineas } = await iniciar({});
     await base.pool.query("revoke select on eventos.outbox from crm_worker");
