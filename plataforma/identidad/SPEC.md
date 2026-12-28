@@ -5,7 +5,7 @@ Identidad de la plataforma ([ADR 0004](../../docs/adr/0004-identidad-oidc-keyclo
 ## Entradas
 
 - `crearVerificador(opciones)` (`src/verificador.ts`): convierte el token en `Usuario` o lanza un `ErrorDeDominio` (ver «Errores del verificador»).
-- El plugin de Fastify (`src/plugin.ts`): toda ruta declara `config.permiso`; autentica, autoriza por rol y audita las consultas de la CNRT y las rutas reservadas.
+- El plugin de Fastify (`src/plugin.ts`): toda ruta declara `config.permiso`; autentica, autoriza por rol y audita las consultas de la CNRT y las rutas reservadas. La dirección que guarda la auditoría y la del `instance` de un 401 o un 403 son solo el camino, sin consulta ni servidor (`src/direccion.ts`, T1-527).
 - `exigir()`, `filtroDeAlcance()` y el catálogo de roles (`src/permisos.ts`); cargos (`src/cargos.ts`); alcance por la red (`src/asignaciones.ts`).
 - `@crm/identidad/pruebas`: emisor de tokens de prueba y usuarios de ejemplo.
 
