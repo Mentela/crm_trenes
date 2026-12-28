@@ -31,6 +31,8 @@ const huellaDe = (contenido: Buffer) => createHash("sha256").update(contenido).d
  */
 let archivos: Map<string, Buffer>;
 let consultadas: string[];
+/** Las claves cuyo contenido se bajó. */
+let bajadas: string[];
 const noSeUsa = async (): Promise<never> => {
   throw new Error("El worker no usa esta operación del almacén");
 };
@@ -61,6 +63,7 @@ const almacen = {
   },
   // `fetch` lee una URL `data:` sin red.
   async urlFirmada({ clave }: { clave: string }) {
+    bajadas.push(clave);
     return `data:application/pdf;base64,${archivos.get(clave)?.toString("base64")}`;
   },
 } satisfies Almacen & Record<"versionesDe" | "retencionMinimaDesde", unknown>;
@@ -143,6 +146,13 @@ async function auditadoDe(id: string) {
   return rows;
 }
 
+/** El detalle que la conciliación auditó de una intención: el motivo y lo que encontró en su clave. */
+async function detalleAuditadoDe(id: string) {
+  const { rows } = await sql<{ despues: unknown }>`
+    select despues from auditoria.registro where recurso = ${`bienes.pdf-del-acta/${id}`}`.execute(base.db);
+  return rows.map((r) => r.despues);
+}
+
 /** Los trabajos de la tarea en pg-boss, del más viejo al más nuevo: estado, reintentos y tope de reintentos. */
 async function trabajos() {
   const { rows } = await sql<{ state: string; retry_count: number; retry_limit: number }>`
@@ -177,6 +187,7 @@ async function iniciarWorker(nivel: "error" | "warn" = "error", entorno: Record<
 beforeEach(async () => {
   archivos = new Map();
   consultadas = [];
+  bajadas = [];
   alertas = [];
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
@@ -269,7 +280,8 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
     ]);
   }, 60_000);
 
-  // Contrato 5.4.2: el tope es el que lee la API; con otro, un PDF válido quedaría marcado como manipulado (T1-409).
+  // Contrato 5.4.2: el tope es el que lee la API (T1-409). En la clave de `excedido` queda un archivo más grande que el
+  // tope y que el PDF registrado: no es el que se cargó (T1-544).
   it.each([1, 51])(
     "REQ-BIE-006: con ARCHIVOS_TAMANO_MAXIMO_MB en %i, ese es el tope con que la conciliación mira cada PDF",
     async (mb) => {
@@ -279,7 +291,7 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
       const pasado = Buffer.alloc(tope + 1, "b");
       const valido = await sembrarIntencion(enElTope);
       archivos.set(valido.clave, enElTope);
-      const excedido = await sembrarIntencion(pasado);
+      const excedido = await sembrarIntencion(pdf("acta más chica que lo que hay en su clave"));
       archivos.set(excedido.clave, pasado);
       await iniciarWorker("error", { ARCHIVOS_TAMANO_MAXIMO_MB: String(mb) });
 
@@ -292,6 +304,37 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
       expect(alertas).toEqual([
         expect.objectContaining({ level: 50, intencionId: excedido.id, tamanoEncontrado: tope + 1 }),
       ]);
+    },
+    90_000,
+  );
+
+  // Contrato 5.4.2: un archivo distinto del registrado se baja si no pasa el tope configurado, para dejar en la auditoría
+  // la huella de lo que se encontró; uno que lo pasa no se baja. Con 1 y con 51, el tope de 50 MB por omisión daría otro
+  // resultado en una de las dos cargas (T1-544).
+  it.each([1, 51])(
+    "REQ-BIE-006: con ARCHIVOS_TAMANO_MAXIMO_MB en %i, la conciliación baja un archivo distinto del registrado que mide justo el tope y no baja uno de un byte más",
+    async (mb) => {
+      const tope = mb * 1024 * 1024;
+      await sembrarAsentada();
+      const enElTope = Buffer.alloc(tope, "a");
+      const leido = await sembrarIntencion(pdf("acta más chica"));
+      archivos.set(leido.clave, enElTope);
+      const sinLeer = await sembrarIntencion(pdf("otra acta más chica"));
+      archivos.set(sinLeer.clave, Buffer.alloc(tope + 1, "b"));
+      await iniciarWorker("error", { ARCHIVOS_TAMANO_MAXIMO_MB: String(mb) });
+
+      await worker.ejecutarAhora(CONCILIAR_PDFS_DEL_ACTA);
+
+      await expect.poll(trabajos, { timeout: 40_000 }).toEqual([["completed", 0, 0]]);
+      expect(await estadoDe(leido.id)).toBe("huella-distinta");
+      expect(await estadoDe(sinLeer.id)).toBe("huella-distinta");
+      const [delLeido] = await detalleAuditadoDe(leido.id);
+      expect(delLeido).toMatchObject({ encontrado: { huella: huellaDe(enElTope) } });
+      expect(delLeido).not.toMatchObject({ motivo: "tamano-distinto" });
+      const [delSinLeer] = await detalleAuditadoDe(sinLeer.id);
+      expect(delSinLeer).toMatchObject({ motivo: "tamano-distinto", encontrado: { tamano: tope + 1 } });
+      expect(bajadas).toContain(leido.clave);
+      expect(bajadas).not.toContain(sinLeer.clave);
     },
     90_000,
   );
