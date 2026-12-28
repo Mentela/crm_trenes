@@ -151,9 +151,9 @@ async function trabajos() {
   return rows.map((t) => [t.state, t.retry_count, t.retry_limit]);
 }
 
-/** El worker con todos los módulos; `nivel`, si va, es el del log que se junta en `alertas`. */
-async function iniciarWorker(nivel: "error" | "warn" = "error") {
-  const compuestos = componerModulos({ configuracion: leerConfiguracionDeLosModulos({}), almacen });
+/** El worker con todos los módulos; `nivel` es el del log que se junta en `alertas`, y `entorno`, las variables. */
+async function iniciarWorker(nivel: "error" | "warn" = "error", entorno: Record<string, string> = {}) {
+  const compuestos = componerModulos({ configuracion: leerConfiguracionDeLosModulos(entorno), almacen });
   // El cron real es de una vez por hora: si el test cayera en ese minuto, sumaría una corrida. Se lo aleja media hora.
   const cron = `${(new Date().getMinutes() + 30) % 60} * * * *`;
   const tareas = compuestos.tareas.map((t) => (t.nombre === CONCILIAR_PDFS_DEL_ACTA ? { ...t, cron } : t));
@@ -268,4 +268,31 @@ describe("conciliación de los PDF pendientes del acta en el worker (T1-218)", (
       { level: pino.levels.values.warn, pendientes: 1 },
     ]);
   }, 60_000);
+
+  // Contrato 5.4.2: el tope es el que lee la API; con otro, un PDF válido quedaría marcado como manipulado (T1-409).
+  it.each([1, 51])(
+    "REQ-BIE-006: con ARCHIVOS_TAMANO_MAXIMO_MB en %i, ese es el tope con que la conciliación mira cada PDF",
+    async (mb) => {
+      const tope = mb * 1024 * 1024;
+      await sembrarAsentada();
+      const enElTope = Buffer.alloc(tope, "a");
+      const pasado = Buffer.alloc(tope + 1, "b");
+      const valido = await sembrarIntencion(enElTope);
+      archivos.set(valido.clave, enElTope);
+      const excedido = await sembrarIntencion(pasado);
+      archivos.set(excedido.clave, pasado);
+      await iniciarWorker("error", { ARCHIVOS_TAMANO_MAXIMO_MB: String(mb) });
+
+      await worker.ejecutarAhora(CONCILIAR_PDFS_DEL_ACTA);
+
+      await expect.poll(trabajos, { timeout: 40_000 }).toEqual([["completed", 0, 0]]);
+      expect(await estadoDe(valido.id)).toBe("huerfana");
+      expect(await estadoDe(excedido.id)).toBe("huella-distinta");
+      // La única alerta es la del que pasa el tope, y es por el tamaño.
+      expect(alertas).toEqual([
+        expect.objectContaining({ level: 50, intencionId: excedido.id, tamanoEncontrado: tope + 1 }),
+      ]);
+    },
+    90_000,
+  );
 });

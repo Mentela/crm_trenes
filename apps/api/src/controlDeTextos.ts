@@ -10,6 +10,7 @@
 // en medio de un pedido sería un 500.
 import { camposNoAdmitidos, revisarEsquemaDeTextos, textoNoAdmitido } from "@crm/nucleo";
 import type { FastifyInstance, FastifyRequest, RouteOptions } from "fastify";
+import { exigirConsultaEnUtf8 } from "./entradasEnUtf8.ts";
 
 /** Las tres entradas de un pedido, con el nombre que les da el esquema de la ruta. */
 const ENTRADAS = [
@@ -28,8 +29,11 @@ export const recibeEntradas = (esquema: unknown) =>
 const esBinario = (cuerpo: unknown) =>
   ArrayBuffer.isView(cuerpo) || typeof (cuerpo as { pipe?: unknown } | null | undefined)?.pipe === "function";
 
-async function exigirTextosAdmitidos({ params, query, body, routeOptions }: FastifyRequest): Promise<void> {
+async function exigirTextosAdmitidos(request: FastifyRequest): Promise<void> {
+  const { params, query, body, routeOptions } = request;
   const esquemas = (routeOptions.schema ?? {}) as Esquemas;
+  // Primero, que la consulta se haya podido leer (T1-523): si no, sus textos no son los que llegaron.
+  if (esquemas.querystring !== undefined) exigirConsultaEnUtf8(request);
   const errores = [
     ...camposNoAdmitidos(params, esquemas.params),
     ...camposNoAdmitidos(query, esquemas.querystring),

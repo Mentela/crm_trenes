@@ -2,7 +2,8 @@
 // (ADR 0008): los datos de la concesión que usan los relojes y avisos de sucesos, bienes, ambiente, STC y tráfico, y el almacén de
 // evidencias que concilian las tareas (`@crm/archivos`, T1-207). Son las mismas variables que lee la API
 // (`apps/api/src/configuracionDeLosModulos.ts`), y las ARCHIVOS_* tienen que valer lo mismo en las dos: con otro bucket o
-// con más ARCHIVOS_RETENCION_DIAS que la API, la conciliación daría por fallida una foto que sí se subió. Va aparte de
+// con más ARCHIVOS_RETENCION_DIAS que la API, la conciliación daría por fallida una foto que sí se subió, y con menos
+// ARCHIVOS_TAMANO_MAXIMO_MB marcaría como manipulado un PDF del acta que la API aceptó (T1-409). Va aparte de
 // configuracion.ts porque es de los módulos, no del proceso; principal.ts nombra juntos los problemas de las dos.
 import { type ConfiguracionArchivos, configuracionDesdeEntorno } from "@crm/archivos";
 import { ConfiguracionInvalida, crearTareasDeTrafico } from "@crm/trafico/worker";
@@ -79,12 +80,6 @@ function fechaValida(texto: string): boolean {
 }
 
 const vacia = (valor: string | undefined) => valor === undefined || valor === "";
-
-/**
- * El tope con que la conciliación de los PDF del acta lee cada archivo (T1-218): `@crm/bienes/worker` todavía no lo
- * recibe y usa 50 MiB fijos. Con otro valor en la API, un PDF legítimo quedaría marcado `huella-distinta`, que es final.
- */
-const TAMANO_MAXIMO_DE_LA_CONCILIACION_MB = 50;
 
 /** La fecha civil `dias` días antes de `fecha` (las dos `AAAA-MM-DD`). */
 function diasAntes(fecha: string, dias: number): string {
@@ -182,11 +177,11 @@ function leer(entorno: Record<string, string | undefined>): Lectura {
   }
 
   const archivos = leerArchivos(entorno, produccion, problemas);
-  if (archivos && archivos.tamanoMaximo !== TAMANO_MAXIMO_DE_LA_CONCILIACION_MB * 1024 * 1024) {
-    problemas.push(
-      `ARCHIVOS_TAMANO_MAXIMO_MB: por ahora tiene que ser ${TAMANO_MAXIMO_DE_LA_CONCILIACION_MB}, acá y en la API; ` +
-        "la conciliación de los PDF del acta (bienes) usa ese tope fijo y con otro marcaría por error un PDF válido",
-    );
+
+  // Contrato 5.4.2: es el tope con que se concilian los PDF del acta. Uno que en bytes no es un entero exacto lo
+  // rechazaría la tarea al componer, sin nombrar la variable.
+  if (archivos && !Number.isSafeInteger(archivos.tamanoMaximo)) {
+    problemas.push("ARCHIVOS_TAMANO_MAXIMO_MB: es demasiado grande");
   }
 
   const parciales = { problemas, ...(transicion ? { transicion } : {}), ...(lineasBienEscritas ? { lineas } : {}) };
