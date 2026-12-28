@@ -476,6 +476,19 @@ describe("la auditoría y los eventos de ambiente, sin datos de personas", () =>
     expect(tapados).toBeGreaterThan(secretos.size);
   });
 
+  it("REQ-AMB-021: los textos y las huellas de la auditoría se conservan hasta 10 años después del fin de la concesión", async () => {
+    // Contrato 24.3.3: el fin de la concesión de `entorno.test-utils.ts` es el 28/02/2077.
+    const { rows } = await sql<{ tabla: string; conservar_hasta: string }>`
+      select distinct 'textos' as tabla, conservar_hasta::text from ambiente.textos_de_la_auditoria
+      union all
+      select distinct 'huellas', conservar_hasta::text from ambiente.huellas_de_la_auditoria
+      order by tabla`.execute(entorno.dbDuena);
+    expect(rows).toEqual([
+      { tabla: "huellas", conservar_hasta: "2087-02-28" },
+      { tabla: "textos", conservar_hasta: "2087-02-28" },
+    ]);
+  });
+
   it("REQ-PLA-011: ninguno sale en la exportación del módulo ni en la final pedida sin los reservados; con ellos, todos", async () => {
     const respuesta = await pedir("GET", "/exportacion?formato=json");
     expect(respuesta.statusCode, respuesta.body).toBe(200);

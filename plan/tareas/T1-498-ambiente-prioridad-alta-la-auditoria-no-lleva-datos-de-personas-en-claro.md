@@ -58,12 +58,12 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 | Reunión, convenio o permiso | `partes[]` | A la tabla |
 | Reunión, convenio o permiso | `asunto` | Dudoso (puede nombrar a las partes): a la tabla |
 | Versión del SGAS | `responsable` | A la tabla |
-| Versión del SGAS | `normasDeReferencia` | En claro, con la ayuda |
+| Versión del SGAS | `normasDeReferencia`, también en el evento | En claro, con la ayuda |
 | Legajo | `razonSocial`, `cuit` | A la tabla |
 | Documento de legajo | `descripcion` | Dudoso: a la tabla |
 | Asignación de un legajo | `objeto` | Texto libre, un inmueble puede llevar el nombre de su dueño: a la tabla y fuera de los dos eventos |
 | Licencia | `alcance.objeto` | Dudoso, como el de una asignación: a la tabla y fuera de los eventos, con `objeto_clave`, que dice lo mismo, también marcada |
-| Licencia | `autoridad`, `numero` | Un organismo y un número: en claro, con la ayuda |
+| Licencia | `autoridad`, `numero`, también en los eventos | Un organismo y un número: en claro, con la ayuda |
 | Inspección | `responsable` | A la tabla |
 | Inspección | `evidencias[].descripcion` | Dudoso: a la tabla |
 | Inspección | `sitioNombre` | Dudoso, el nombre de una obra: a la tabla; en el evento, declarado reservado |
@@ -88,11 +88,12 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. «A la tabla» e
 | Pedido de información | `asunto`, `documentos[].descripcion`, el texto de la respuesta | Dudosos: a la tabla |
 | Pedido de información | `referencia` y la de la respuesta, también en los eventos | Número de nota o expediente: en claro, con la ayuda |
 | Pasivo detectado | texto de la comunicación a la AC | Dudoso: a la tabla |
-| Pasivo detectado | `descripcion`, también en el evento, y `fundamento` | En claro, con la ayuda |
+| Pasivo detectado | `descripcion` y `fundamento`, también en los eventos | En claro, con la ayuda |
 | Pasivo detectado | `referencia` de la comunicación, también en el evento | En claro, con la ayuda |
 | Punto y pasivo de la línea de base | `descripcion`, también en sus eventos | Observación técnica: en claro, con la ayuda |
 | Versión de la línea de base | contenido congelado | Puntos y pasivos: lo mismo que la fila anterior |
-| Presentación y acto de la AC | `referencia`, `observaciones` | En claro, con la ayuda |
+| Presentación y acto de la AC | `referencia`, también en los eventos | En claro, con la ayuda |
+| Presentación y acto de la AC | `observaciones` | En claro, con la ayuda |
 | Envíos a la AC | huella del texto y del conjunto, también en los eventos | Fuera de la auditoría y de los eventos, con las columnas marcadas: va un compromiso con sal |
 | Envíos a la AC | huella de cada foto y documento, también en los eventos | De un archivo, no de un texto: en claro |
 | Avisos y alertas, relojes, exportación | todos | Ids, fechas, estados, cantidades y huellas |
@@ -124,7 +125,7 @@ Ninguno se afloja. Los nuevos se vieron en rojo antes del cambio.
 
 Con desarrollo ya integrado en la rama, una base y un MinIO locales: `pnpm lint`, `pnpm -r typecheck`, `pnpm limites` y `pnpm trazabilidad` en verde. Vitest: `modulos/ambiente` entero, 52 archivos y 572 tests en verde; `apps/api` y `apps/worker` enteros, 48 archivos y 623 tests en verde; `apps/datos-de-prueba`, 1311 tests (ocho de `cargar.test.ts` fallan si su bucket ya existe, y contra un único MinIO lo crean los otros archivos de la misma corrida; ese archivo solo, con un MinIO vacío, pasa entero: 480).
 
-El test de la fuga carga más de 40 textos por la API y los busca, con las dos huellas de cada envío, en la auditoría, los eventos y las dos exportaciones sin los reservados. Se vio fallar con el código anterior: en la exportación del módulo salía el objeto de una asignación, y en la auditoría y en los eventos, las huellas.
+El test de la fuga carga más de 40 textos por la API y los busca, con las dos huellas de cada envío, en la auditoría, los eventos y las dos exportaciones sin los reservados. Otro test comprueba hasta cuándo se conservan las dos tablas nuevas (REQ-AMB-021): se vio fallar con una fecha fija en cada una. El de la fuga se vio fallar con el código anterior: en la exportación del módulo salía el objeto de una asignación, y en la auditoría y en los eventos, las huellas.
 
 ## Para la revisión final
 
@@ -135,4 +136,4 @@ El test de la fuga carga más de 40 textos por la API y los busca, con las dos h
   - **Asserts de ambiente que cambiaron:** tres archivos, explicados en «Asserts existentes que cambiaron».
 - **Por qué es sensible:** esos textos pueden nombrar a una persona (Ley 25.326). La auditoría no se puede corregir y sale entera en la exportación final de la concesión, también cuando se pide sin los datos reservados. Tiene que estar antes de cargar datos reales de ambiente.
 - **Qué mirar:** la exportación de antecedentes ambientales y la exportación final pedida sin los reservados ya no llevan la razón social ni el CUIT de los terceros, el transportista y el destino de cada residuo, ni los responsables; tampoco el objeto de cada licencia, el nombre de cada obra ni la huella del texto de cada envío a la AC. La sesión de revisión no encontró una norma que pida entregarlos por esa vía: ¿lo confirma el asesor legal? Mirar también la lista de lo que quedó en claro.
-- **Si está mal:** los datos siguen en sus tablas y la exportación completa con los reservados los lleva, así que no se pierde nada; para que uno vuelva a salir alcanza con sacarle la marca a su columna en una migración nueva. En cambio, un nombre escrito en un campo que quedó en claro (una observación de una inspección, el fundamento de una clasificación o de un cierre, la descripción de un punto o de un pasivo, o una referencia) queda en la auditoría y no se puede sacar.
+- **Si está mal:** los datos siguen en sus tablas y la exportación completa con los reservados los lleva, así que no se pierde nada; para que uno vuelva a salir alcanza con sacarle la marca a su columna en una migración nueva. En cambio, un nombre escrito en un campo que quedó en claro (una observación de una inspección, el fundamento de una clasificación o de un cierre, la descripción de un punto o de un pasivo, las normas de referencia, la autoridad o el número de una licencia, o una referencia) queda en la auditoría y no se puede sacar. Salvo el fundamento de un cierre y las observaciones de una presentación, un acto o el cierre de una remediación, queda además en el evento.
