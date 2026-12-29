@@ -116,13 +116,13 @@ export function useAlcanceDeLaVista() {
   return { linea: actual?.linea ?? null, ramal: actual?.ramal ?? null };
 }
 
-/** Ids de ayuda y error de un campo, como los arma `Campo` de @crm/ui. */
-function useDescripcion(id: string | undefined, ayuda?: ReactNode, error?: string) {
+/** Ids de ayuda y error de un campo, como los arma `Campo` de @crm/ui. `delGrupo` es la ayuda que comparte con otros. */
+function useDescripcion(id: string | undefined, ayuda?: ReactNode, error?: string, delGrupo?: string) {
   const generado = `campo-${useId()}`;
   const idCampo = id ?? generado;
   const idAyuda = ayuda ? `${idCampo}-ayuda` : undefined;
   const idError = error ? `${idCampo}-error` : undefined;
-  return { idCampo, idAyuda, idError, describe: [idAyuda, idError].filter(Boolean).join(" ") || undefined };
+  return { idCampo, idAyuda, idError, describe: [idAyuda, delGrupo, idError].filter(Boolean).join(" ") || undefined };
 }
 
 /** El pie de ayuda, como el de `Campo` de @crm/ui: un solo lugar para el id que nombra `aria-describedby`. */
@@ -132,6 +132,15 @@ export function PieDeAyuda({ id, children }: { id: string; children: ReactNode }
       {children}
     </small>
   );
+}
+
+/**
+ * Lo que pide no escribir nombres en un dato cuyo valor sale en claro en las exportaciones (Ley 25.326, arts. 4 y 9;
+ * T1-586). Va una vez por grupo de campos, y cada campo la nombra con `descritoPor`. No valida ni frena el guardado.
+ * Toda pantalla que cargue o edite uno de esos datos la lleva (SPEC.md, «Rutas del suceso»).
+ */
+export function AyudaSinNombres({ id }: { id: string }) {
+  return <PieDeAyuda id={id}>No escribas nombres de personas: lo que pongas acá queda a la vista.</PieDeAyuda>;
 }
 
 const clasesDeCampo = (error?: string, extra?: string) =>
@@ -183,15 +192,44 @@ export function CampoDeSeleccion({
   );
 }
 
+type PropsDeTexto = InputHTMLAttributes<HTMLInputElement> & {
+  etiqueta: string;
+  error?: string;
+  /** El id de la ayuda que el campo comparte con los de su grupo. */
+  descritoPor: string;
+};
+
+/** Un `Campo` de @crm/ui de texto con la ayuda de su grupo: `Campo` solo se describe con una ayuda propia. */
+export function CampoDeTexto({ etiqueta, error, descritoPor, id, className, ...resto }: PropsDeTexto) {
+  const d = useDescripcion(id, undefined, error, descritoPor);
+  return (
+    <div className={clasesDeCampo(error, className)}>
+      <label className="campo__etiqueta" htmlFor={d.idCampo}>
+        {etiqueta}
+      </label>
+      <input
+        {...resto}
+        id={d.idCampo}
+        className="campo__control"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={d.describe}
+      />
+      {d.idError && <PieDeError id={d.idError}>{error}</PieDeError>}
+    </div>
+  );
+}
+
 type PropsDeTextoLargo = TextareaHTMLAttributes<HTMLTextAreaElement> & {
   etiqueta: string;
   ayuda?: ReactNode;
   error?: string;
+  /** El id de una ayuda que está fuera del campo (la de su grupo). */
+  descritoPor?: string;
 };
 
 /** Texto largo con la forma de los campos del design system. */
-export function CampoDeTextoLargo({ etiqueta, ayuda, error, id, className, ...resto }: PropsDeTextoLargo) {
-  const d = useDescripcion(id, ayuda, error);
+export function CampoDeTextoLargo({ etiqueta, ayuda, error, descritoPor, id, className, ...resto }: PropsDeTextoLargo) {
+  const d = useDescripcion(id, ayuda, error, descritoPor);
   return (
     <div className={clasesDeCampo(error, className)}>
       <label className="campo__etiqueta" htmlFor={d.idCampo}>
