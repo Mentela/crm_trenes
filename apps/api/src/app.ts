@@ -8,7 +8,6 @@ import Fastify, {
   type FastifyError,
   type FastifyInstance,
   type FastifyPluginAsync,
-  LogController,
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { instalarControlDeTextos } from "./controlDeTextos.ts";
@@ -26,6 +25,7 @@ import {
 import { crearLog } from "./log.ts";
 import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
+import { LogConRespuestaFija, tolerarEncabezadosNulos } from "./respuestaFija.ts";
 import { rutasDeSalud } from "./salud.ts";
 import { type OpcionesDelTopeDeCuerposGrandes, reglaDeCuerposGrandes } from "./topeDeCuerposGrandes.ts";
 import { instalarTopesAntesDeParsear, type PlazosDelCuerpo } from "./topesAntesDeParsear.ts";
@@ -123,7 +123,8 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
     // El traceId lo genera siempre la API: uno que mande el cliente podría repetirse o imitar el de otro.
     genReqId: () => randomUUID(),
     requestIdHeader: false,
-    logController: new LogController({ requestIdLogLabel: "traceId" }),
+    // Además de sus líneas, la respuesta que sale si también falla el envío de la de error (T1-593).
+    logController: new LogConRespuestaFija({ requestIdLogLabel: "traceId" }),
   });
 
   app.addHook("onRequest", async (request, reply) => {
@@ -131,6 +132,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   });
 
   app.setErrorHandler((error, request, reply) => {
+    tolerarEncabezadosNulos(reply);
     // instance es solo el camino: no refleja tokens, claves ni datos personales que vengan en la URL (Ley 25.326, art. 4).
     // El 422 de un texto que no se puede guardar no repite lo recibido: si vino en la dirección, va la plantilla de la ruta.
     const normalizado = normalizar(error);
