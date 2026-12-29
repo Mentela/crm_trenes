@@ -80,8 +80,8 @@ import {
   comunicacionPublica,
   inventarioPublico,
   reclamoPublico,
-  registrarRutasDeLosEnlaces,
-} from "./enlacesDeLosPdf.ts";
+  registrarRutasDeLosPdf,
+} from "./descargaDeLosPdf.ts";
 import {
   bien,
   cambiosDeBien,
@@ -829,8 +829,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
     );
 
-    // T1-381: el enlace de descarga de cada PDF del inventario y del reclamo.
-    registrarRutasDeLosEnlaces(app, dependencias, {
+    // T1-381: la descarga de cada PDF del inventario y del reclamo.
+    registrarRutasDeLosPdf(app, dependencias, {
       inventarios: INVENTARIOS_INICIALES,
       reclamos: RECLAMOS,
       tags: TAGS_DE_LINEA_DE_BASE,

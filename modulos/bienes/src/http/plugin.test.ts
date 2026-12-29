@@ -75,7 +75,7 @@ describe("montaje del módulo", () => {
       // T1-167 (ADR 0017): el acta firmada fuera del sistema y la comunicación fehaciente de su huella.
       `POST /bienes/inventarios-iniciales/:id/acta ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `POST /bienes/inventarios-iniciales/:id/comunicaciones ${permisoDe("escribir", "bienes.inventario-inicial")}`,
-      // T1-381: el enlace de descarga de cada PDF del inventario y del reclamo.
+      // T1-381: la descarga de cada PDF del inventario y del reclamo.
       `GET /bienes/inventarios-iniciales/:id/acta/pdf ${permisoDe("leer", "bienes.inventario-inicial")}`,
       `GET /bienes/inventarios-iniciales/:id/comunicaciones/:comunicacionId/pdf ${permisoDe("leer", "bienes.inventario-inicial")}`,
       `GET /bienes/reclamos/:id/constatacion/pdf ${permisoDe("leer", "bienes.reclamo")}`,

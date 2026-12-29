@@ -1,6 +1,8 @@
-// Leer el inventario inicial o un reclamo no dice dónde está guardado cada PDF, y el documento se baja por un enlace
-// firmado de corta duración (T1-381; REQ-BIE-006 y REQ-BIE-007; contrato 5.4.2 y 9.6.7; Ley 25.326, art. 9), contra
+// Leer el inventario inicial o un reclamo no dice dónde está guardado cada PDF, y el documento lo entrega la API, con la
+// sesión de siempre (T1-381; REQ-BIE-006 y REQ-BIE-007; contrato 5.4.2 y 9.6.7; Ley 25.326, arts. 4 y 9), contra
 // PostgreSQL real y el MinIO de `@crm/archivos/pruebas` (ADR 0006: sin mocks), con `fastify.inject` y la conexión crm_app.
+// El archivo conserva el nombre con que se creó: renombrar un test cuenta como borrarlo.
+import { configuracionDesdeEntorno, crearAlmacen, huellaSha256 } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,6 +14,7 @@ import {
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { escribirDirecto } from "../s3Directo.test-utils.ts";
 
 const INVENTARIOS = "/bienes/inventarios-iniciales";
 const RECLAMOS = "/bienes/reclamos";
@@ -23,16 +26,19 @@ const TEXTO_DEL_ACTA = `Acta de TdP firmada por ${DNI}`;
 let entorno: Entorno;
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
 let bucket: string;
+/** Todo lo que la app escribió en el log, con los errores enteros: más de lo que escribe `apps/api`, que los resume. */
+const log: string[] = [];
 
 /** Un documento con PDF: dónde está guardado, qué dice y las rutas que lo leen. */
 type Documento = {
   nombre: "acta" | "constancia del inventario" | "constatacion" | "constancia del reclamo";
   id: string;
   texto: string;
-  enlace: string;
+  ruta: string;
   recurso: string;
   clave: string;
   version: string;
+  huella: string;
 };
 const documentos: Documento[] = [];
 let inventarioId: string;
@@ -59,27 +65,71 @@ async function crear(url: string, cuerpo?: object, usuario: Usuario = USUARIOS.c
   return respuesta.json();
 }
 
-async function anotar(documento: Omit<Documento, "clave" | "version">) {
-  const { clave, version } = await pdfGuardado(entorno.dbAdmin, documento.id);
-  documentos.push({ ...documento, clave, version });
+async function anotar(documento: Omit<Documento, "clave" | "version" | "huella">) {
+  const { clave, version, huella } = await pdfGuardado(entorno.dbAdmin, documento.id);
+  documentos.push({ ...documento, clave, version, huella });
 }
 
-/** Los registros de la auditoría de los enlaces pedidos sobre un recurso, del más viejo al más nuevo. */
-async function enlacesAuditados(recurso: string) {
+/** Los registros de la auditoría de los PDF entregados sobre un recurso, del más viejo al más nuevo. */
+async function descargasAuditadas(recurso: string) {
   const { rows } = await sql<{ actor: string; despues: Record<string, unknown> }>`
     select actor, despues from auditoria.registro
-     where accion = 'pedir-enlace-al-pdf' and recurso = ${recurso} order by secuencia`.execute(entorno.dbAdmin);
+     where accion = 'descargar-pdf' and recurso = ${recurso} order by secuencia`.execute(entorno.dbAdmin);
   return rows;
 }
 
 /** Busca en el texto entero de la respuesta, no campo por campo. */
 function sinDondeEsta(cuerpo: string, de: string) {
   expect(cuerpo, de).not.toContain(bucket);
-  expect(cuerpo, de).not.toMatch(/"(clave|bucket)"/);
+  expect(cuerpo, de).not.toMatch(/"(clave|bucket)":"/);
+  expect(cuerpo, de).not.toContain(new URL((real as NonNullable<typeof real>).directo.endpoint).host);
+  expect(cuerpo, de).not.toContain("X-Amz");
   for (const { clave, version } of documentos) {
     expect(cuerpo, de).not.toContain(clave);
     expect(cuerpo, de).not.toContain(version);
   }
+}
+
+type Respuesta = Awaited<ReturnType<typeof pedir>>;
+
+/** Un rechazo: ni un byte de un PDF, ni dónde está guardado, en el cuerpo, en los encabezados ni en el log. */
+function sinEntregar(respuesta: Respuesta, estado: number, de: string) {
+  expect(respuesta.statusCode, `${de}: ${respuesta.body}`).toBe(estado);
+  expect(respuesta.headers["content-type"], de).toContain("application/problem+json");
+  expect(respuesta.headers["content-disposition"], de).toBeUndefined();
+  expect(respuesta.body, de).not.toContain("%PDF");
+  sinDondeEsta(respuesta.body, de);
+  sinDondeEsta(JSON.stringify(respuesta.headers), de);
+  sinDondeEsta(log.join(""), de);
+}
+
+/** Reescribe la fila de la constatación salteando sus triggers, como quien tiene la dueña de la base. */
+async function reescribirLaConstatacion(
+  columna: "archivo_clave" | "archivo_version" | "archivo_huella",
+  valor: string,
+) {
+  const cliente = await entorno.base.pool.connect();
+  try {
+    await cliente.query("set session_replication_role = replica");
+    await cliente.query(`update bienes.constataciones_de_reclamo set ${columna} = $1 where id = $2`, [
+      valor,
+      documentoDe("constatacion").id,
+    ]);
+  } finally {
+    await cliente.query("reset session_replication_role");
+    cliente.release();
+  }
+}
+
+/** Pide un PDF que no se puede entregar: el error, y ningún registro que diga que se entregó. */
+async function noSeEntrega(documento: Documento, estado: number, codigo: string) {
+  const antes = await descargasAuditadas(documento.recurso);
+  const respuesta = await pedir(USUARIOS.concesionario, "GET", documento.ruta);
+  sinEntregar(respuesta, estado, documento.nombre);
+  expect(respuesta.json()).toMatchObject({ codigo });
+  expect(respuesta.headers["cache-control"]).toBe("no-store");
+  expect(await descargasAuditadas(documento.recurso)).toEqual(antes);
+  return respuesta;
 }
 
 const documentoDe = (nombre: Documento["nombre"]) => documentos.find((d) => d.nombre === nombre) as Documento;
@@ -87,7 +137,12 @@ const documentoDe = (nombre: Documento["nombre"]) => documentos.find((d) => d.no
 beforeAll(async () => {
   real = await levantarAlmacenDePrueba();
   bucket = real.directo.bucket;
-  entorno = await prepararEntorno("2027-03-12T12:00:00-03:00", { almacen: real.almacen });
+  entorno = await prepararEntorno("2027-03-12T12:00:00-03:00", {
+    almacen: real.almacen,
+    logger: { level: "trace", stream: { write: (linea: string) => void log.push(linea) } },
+    alFallar: (error, delPedido) =>
+      delPedido.error({ err: error, causa: error instanceof Error ? error.cause : null }, "solicitud rechazada"),
+  });
 
   const bien = await crear("/bienes/inventario", {
     clase: "transferido",
@@ -134,7 +189,7 @@ beforeAll(async () => {
     nombre: "acta",
     id: acta.id,
     texto: TEXTO_DEL_ACTA,
-    enlace: `${INVENTARIOS}/${inventarioId}/acta/pdf`,
+    ruta: `${INVENTARIOS}/${inventarioId}/acta/pdf`,
     recurso: delInventario,
   });
   const comunicacion = (texto: string) => ({
@@ -148,7 +203,7 @@ beforeAll(async () => {
     nombre: "constancia del inventario",
     id: delActa.id,
     texto: "Nota del inventario",
-    enlace: `${INVENTARIOS}/${inventarioId}/comunicaciones/${delActa.id}/pdf`,
+    ruta: `${INVENTARIOS}/${inventarioId}/comunicaciones/${delActa.id}/pdf`,
     recurso: delInventario,
   });
 
@@ -171,7 +226,7 @@ beforeAll(async () => {
     nombre: "constatacion",
     id: constatacion.id,
     texto: "Acta de constatación",
-    enlace: `${RECLAMOS}/${reclamoId}/constatacion/pdf`,
+    ruta: `${RECLAMOS}/${reclamoId}/constatacion/pdf`,
     recurso: delReclamo,
   });
   const deLaConstatacion = await crear(
@@ -182,7 +237,7 @@ beforeAll(async () => {
     nombre: "constancia del reclamo",
     id: deLaConstatacion.id,
     texto: "Nota del reclamo",
-    enlace: `${RECLAMOS}/${reclamoId}/constatacion/comunicaciones/${deLaConstatacion.id}/pdf`,
+    ruta: `${RECLAMOS}/${reclamoId}/constatacion/comunicaciones/${deLaConstatacion.id}/pdf`,
     recurso: delReclamo,
   });
   // La confirmación responde el reclamo entero, con su acta y sus comunicaciones.
@@ -203,7 +258,19 @@ const LECTORES = [
   ["subcontratista con la línea entera", USUARIOS.contratista, true],
 ] as const;
 
-/** Leen el registro y no bajan sus PDF, que nombran a quienes firmaron (Ley 25.326; contrato 7.2.10.2). */
+const CONSTANCIAS: readonly Documento["nombre"][] = ["constancia del inventario", "constancia del reclamo"];
+const ACTAS: readonly Documento["nombre"][] = ["acta", "constatacion"];
+
+/**
+ * Qué baja cada uno (Ley 25.326, arts. 4, 5, 9 y 11; contrato 5.4.2, 7.2.10.2 y 9.6.7): el concesionario de la empresa, los
+ * cuatro; la CNRT, las dos actas y no las constancias de envío, que pueden nombrar a personas de cualquier destinatario.
+ */
+const DESCARGAN = [
+  ["concesionario", USUARIOS.concesionario, [...ACTAS, ...CONSTANCIAS]],
+  ["cnrt", USUARIOS.cnrt, ACTAS],
+] as const satisfies readonly (readonly [string, Usuario, readonly Documento["nombre"][]])[];
+
+/** Leen el registro y no bajan ninguno de sus PDF, tampoco combinando roles (Ley 25.326; contrato 7.2.10.2). */
 const SIN_LOS_PDF: readonly (readonly [string, Usuario, boolean])[] = [
   ["operador de la concesionaria", USUARIOS.operadorDeLaConcesionaria, true],
   ["operador de otra empresa", USUARIOS.operador, true],
@@ -211,6 +278,14 @@ const SIN_LOS_PDF: readonly (readonly [string, Usuario, boolean])[] = [
   ["subcontratista de un ramal", USUARIOS.subcontratistaC3, false],
   ["concesionario de otra empresa con alcance sobre esta", { ...USUARIOS.colega, empresa: "otra-concesionaria" }, true],
   ["cnrt combinado con operador", { ...USUARIOS.cnrt, roles: ["cnrt", "operador"] }, true],
+  ["cnrt combinado con subcontratista", { ...USUARIOS.cnrt, roles: ["cnrt", "subcontratista"] }, true],
+];
+
+/** El concesionario no se combina con estos roles: con los dos no pasa la entrada de ninguna ruta (contrato 7.2.10.2). */
+const MAL_COMBINADOS: readonly (readonly [string, Usuario])[] = [
+  ["operador", { ...USUARIOS.colega, roles: ["concesionario", "operador"] }],
+  ["subcontratista", { ...USUARIOS.colega, roles: ["concesionario", "subcontratista"] }],
+  ["cnrt", { ...USUARIOS.colega, roles: ["concesionario", "cnrt"] }],
 ];
 
 describe("la lectura del inventario y del reclamo no dice dónde está guardado cada PDF", () => {
@@ -226,6 +301,7 @@ describe("la lectura del inventario y del reclamo no dice dónde está guardado 
       expect(reclamos.json().reclamos).toHaveLength(1);
       for (const respuesta of [inventario, reclamo, inventarios, reclamos]) {
         sinDondeEsta(respuesta.body, rol);
+        sinDondeEsta(JSON.stringify(respuesta.headers), rol);
         // T1-499: del documento de quien firmó sale solo el id.
         expect(respuesta.body, rol).not.toContain(DNI);
       }
@@ -237,11 +313,14 @@ describe("la lectura del inventario y del reclamo no dice dónde está guardado 
       const { constatacion } = reclamo.json();
       expect(constatacion.archivo).toEqual(archivo("Acta de constatación"));
       expect(constatacion.comunicaciones[0].constanciaDeEnvio).toEqual(archivo("Nota del reclamo"));
+      // Quien no baja la constancia igual ve que la comunicación existe, con su fecha y su huella (contrato 9.6.7).
+      expect(constatacion.comunicaciones[0]).toMatchObject({ fechaDeEnvio: "2027-03-12", medio: "nota_con_cargo" });
       expect(reclamos.json().reclamos[0].constatacion).toEqual(constatacion);
       if (veElInventario) {
         const { acta, comunicaciones } = inventario.json();
         expect(acta.archivo).toEqual(archivo(TEXTO_DEL_ACTA));
         expect(comunicaciones[0].constanciaDeEnvio).toEqual(archivo("Nota del inventario"));
+        expect(comunicaciones[0]).toMatchObject({ fechaDeEnvio: "2027-03-12", medio: "nota_con_cargo" });
       }
     },
   );
@@ -253,59 +332,67 @@ describe("la lectura del inventario y del reclamo no dice dónde está guardado 
   });
 });
 
-describe("el enlace de descarga de cada PDF", () => {
-  it.each([
-    ["cnrt", USUARIOS.cnrt],
-    ["concesionario", USUARIOS.concesionario],
-  ] as const)(
-    "REQ-BIE-007: el rol %s baja cada documento con un enlace firmado de 5 minutos, y cada pedido queda en la auditoría",
-    async (_, usuario) => {
-      for (const { nombre, id, texto, enlace, recurso, clave, version } of documentos) {
-        const antes = await enlacesAuditados(recurso);
-        const respuesta = await pedir(usuario, "GET", enlace);
-        expect(respuesta.statusCode, respuesta.body).toBe(200);
-        expect(respuesta.headers["cache-control"]).toBe("no-store");
-        const { url, ...resto } = respuesta.json();
-        // Una URL firmada de S3 lleva adentro el objeto que abre: es el único lugar donde aparece.
-        expect(resto).toEqual({ expiraEnSegundos: 300 });
-        expect(new URL(url).searchParams.get("X-Amz-Expires")).toBe("300");
-        const bajado = await fetch(url);
-        expect(bajado.status, nombre).toBe(200);
-        expect(Buffer.from(await bajado.arrayBuffer()).equals(pdf(texto)), nombre).toBe(true);
-        // Sin la firma no abre nada.
-        const { origin, pathname } = new URL(url);
-        expect((await fetch(`${origin}${pathname}`)).status, nombre).toBe(403);
+/** El nombre con que se guarda cada uno: fijo, sin datos de personas ni el id. */
+const NOMBRE_DEL_ARCHIVO: Record<Documento["nombre"], string> = {
+  acta: "acta-del-inventario-inicial.pdf",
+  constatacion: "acta-de-constatacion.pdf",
+  "constancia del inventario": "constancia-de-envio.pdf",
+  "constancia del reclamo": "constancia-de-envio.pdf",
+};
 
-        const auditados = await enlacesAuditados(recurso);
-        expect(auditados, nombre).toHaveLength(antes.length + 1);
-        expect(auditados.at(-1)).toEqual({
+describe("la descarga de cada PDF, por la API", () => {
+  it.each(DESCARGAN)(
+    "REQ-BIE-007: el rol %s baja byte por byte lo que se subió, solo de los documentos que le tocan, y cada entrega queda en la auditoría",
+    async (_, usuario, suyos) => {
+      for (const documento of documentos) {
+        const { nombre, id, texto, ruta, recurso, huella } = documento;
+        const antes = await descargasAuditadas(recurso);
+        const respuesta = await pedir(usuario, "GET", ruta);
+        if (!suyos.some((suyo) => suyo === nombre)) {
+          sinEntregar(respuesta, 403, nombre);
+          expect(await descargasAuditadas(recurso), nombre).toEqual(antes);
+          continue;
+        }
+        expect(respuesta.statusCode, nombre).toBe(200);
+        expect(respuesta.rawPayload.equals(pdf(texto)), nombre).toBe(true);
+        expect(respuesta.headers).toMatchObject({
+          "content-type": "application/pdf",
+          "content-disposition": `attachment; filename="${NOMBRE_DEL_ARCHIVO[nombre]}"`,
+          "content-length": String(pdf(texto).length),
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        sinDondeEsta(respuesta.body, nombre);
+        sinDondeEsta(JSON.stringify(respuesta.headers), nombre);
+
+        const auditadas = await descargasAuditadas(recurso);
+        expect(auditadas, nombre).toHaveLength(antes.length + 1);
+        // Que el usuario lo recibió no se puede saber: dice que lo entregó la API.
+        expect(auditadas.at(-1)).toEqual({
           actor: `usuario:${usuario.id}`,
           despues: {
             documento: nombre.startsWith("constancia") ? "constancia-de-envio" : nombre,
             documentoId: id,
-            clave,
-            version,
-            urlVenceEn: "2027-03-12T15:05:00.000Z",
+            huella,
+            entrega: "entregado por la API",
           },
         });
-        expect(JSON.stringify(auditados)).not.toContain("X-Amz-Signature");
+        sinDondeEsta(JSON.stringify(auditadas), nombre);
       }
+      sinDondeEsta(log.join(""), usuario.id);
     },
   );
 
   it.each(SIN_LOS_PDF)(
-    "REQ-BIE-006 y REQ-BIE-007: %s lee el registro y no recibe el enlace a ningún PDF, que muestra el documento de quien firmó",
+    "REQ-BIE-006 y REQ-BIE-007: %s lee el registro y no baja ningún PDF, que muestra el documento de quien firmó",
     async (_, usuario, veElInventario) => {
-      for (const { nombre, enlace, recurso } of documentos) {
-        const antes = await enlacesAuditados(recurso);
-        const visible = veElInventario || !enlace.startsWith(INVENTARIOS);
-        const [registro = ""] = enlace.split(/\/(?:acta|constatacion|comunicaciones)\//);
+      for (const { nombre, ruta, recurso } of documentos) {
+        const antes = await descargasAuditadas(recurso);
+        const visible = veElInventario || !ruta.startsWith(INVENTARIOS);
+        const [registro = ""] = ruta.split(/\/(?:acta|constatacion|comunicaciones)\//);
         expect((await pedir(usuario, "GET", registro)).statusCode, nombre).toBe(visible ? 200 : 404);
-        const respuesta = await pedir(usuario, "GET", enlace);
-        expect(respuesta.statusCode, `${nombre}: ${respuesta.body}`).toBe(visible ? 403 : 404);
-        expect(respuesta.body, nombre).not.toContain("X-Amz");
-        sinDondeEsta(respuesta.body, nombre);
-        expect(await enlacesAuditados(recurso), nombre).toHaveLength(antes.length);
+        sinEntregar(await pedir(usuario, "GET", ruta), visible ? 403 : 404, nombre);
+        expect(await descargasAuditadas(recurso), nombre).toHaveLength(antes.length);
       }
       // El 403 es el mismo si el documento no existe: no dice qué hay cargado.
       const inexistente = `${RECLAMOS}/${reclamoId}/constatacion/comunicaciones/chr_${NO_EXISTE}/pdf`;
@@ -313,27 +400,39 @@ describe("el enlace de descarga de cada PDF", () => {
     },
   );
 
-  it("REQ-BIE-007: fuera del alcance, sin un rol que lea o con un documento de otro registro no hay enlace ni registro en la auditoría", async () => {
+  it.each(MAL_COMBINADOS)(
+    "REQ-BIE-007: el concesionario combinado con %s no baja ningún PDF ni deja un registro de entrega",
+    async (_, usuario) => {
+      for (const { nombre, ruta, recurso } of documentos) {
+        const antes = await descargasAuditadas(recurso);
+        sinEntregar(await pedir(usuario, "GET", ruta), 403, nombre);
+        expect(await descargasAuditadas(recurso), nombre).toEqual(antes);
+      }
+    },
+  );
+
+  it("REQ-BIE-007: fuera del alcance, sin un rol que lea o con un documento de otro registro no hay PDF ni registro en la auditoría", async () => {
     const recursos = [...new Set(documentos.map((d) => d.recurso))];
-    const cuantos = async () => (await Promise.all(recursos.map(enlacesAuditados))).flat().length;
+    const cuantos = async () => (await Promise.all(recursos.map(descargasAuditadas))).flat().length;
     const antes = await cuantos();
     const rechazado = async (usuario: Usuario, url: string, estado: number) => {
-      const respuesta = await pedir(usuario, "GET", url);
-      expect(respuesta.statusCode, `${usuario.id} ${url}`).toBe(estado);
-      sinDondeEsta(respuesta.body, `${usuario.id} ${url}`);
-      expect(respuesta.body).not.toContain("X-Amz");
+      sinEntregar(await pedir(usuario, "GET", url), estado, `${usuario.id} ${url}`);
     };
-    for (const { enlace } of documentos) {
-      await rechazado(USUARIOS.otraEmpresa, enlace, 404);
-      await rechazado(USUARIOS.soloUrquiza, enlace, 404);
-      await rechazado(USUARIOS.soloReservado, enlace, 403);
-      expect((await entorno.app.inject({ method: "GET", url: enlace })).statusCode).toBe(401);
+    for (const { ruta } of documentos) {
+      await rechazado(USUARIOS.otraEmpresa, ruta, 404);
+      await rechazado(USUARIOS.soloUrquiza, ruta, 404);
+      await rechazado(USUARIOS.soloReservado, ruta, 403);
+      expect((await entorno.app.inject({ method: "GET", url: ruta })).statusCode).toBe(401);
     }
     // El id de una comunicación vale solo dentro de su inventario o de su reclamo.
     const delInventario = documentoDe("constancia del inventario").id;
     const delReclamo = documentoDe("constancia del reclamo").id;
-    await rechazado(USUARIOS.cnrt, `${INVENTARIOS}/${inventarioId}/comunicaciones/${delReclamo}/pdf`, 404);
-    await rechazado(USUARIOS.cnrt, `${RECLAMOS}/${reclamoId}/constatacion/comunicaciones/${delInventario}/pdf`, 404);
+    await rechazado(USUARIOS.concesionario, `${INVENTARIOS}/${inventarioId}/comunicaciones/${delReclamo}/pdf`, 404);
+    await rechazado(
+      USUARIOS.concesionario,
+      `${RECLAMOS}/${reclamoId}/constatacion/comunicaciones/${delInventario}/pdf`,
+      404,
+    );
     await rechazado(USUARIOS.cnrt, `${INVENTARIOS}/bii_${NO_EXISTE}/acta/pdf`, 404);
     await rechazado(USUARIOS.cnrt, `${RECLAMOS}/rac_${NO_EXISTE}/constatacion/pdf`, 404);
     // Un reclamo que existe y todavía no tiene su acta de constatación.
@@ -348,62 +447,112 @@ describe("el enlace de descarga de cada PDF", () => {
     expect(await cuantos()).toBe(antes);
   });
 
-  it("REQ-BIE-007: si el pedido no se puede auditar, el enlace no se entrega", async () => {
+  it("REQ-BIE-007: si la entrega no se puede auditar, no sale ni un byte del PDF", async () => {
     await entorno.base.pool.query(`
-      create function public.frenar_enlaces() returns trigger language plpgsql as $$
+      create function public.frenar_descargas() returns trigger language plpgsql as $$
       begin raise exception 'sin auditoría'; end $$;
-      create trigger frenar_enlaces before insert on auditoria.registro
-        for each row when (new.accion = 'pedir-enlace-al-pdf') execute function public.frenar_enlaces()`);
+      create trigger frenar_descargas before insert on auditoria.registro
+        for each row when (new.accion = 'descargar-pdf') execute function public.frenar_descargas()`);
     try {
-      for (const { enlace, nombre } of documentos) {
-        const respuesta = await pedir(USUARIOS.concesionario, "GET", enlace);
-        expect(respuesta.statusCode, nombre).toBe(500);
-        sinDondeEsta(respuesta.body, nombre);
-      }
+      for (const documento of documentos) await noSeEntrega(documento, 500, "error-interno");
     } finally {
       await entorno.base.pool.query(
-        "drop trigger frenar_enlaces on auditoria.registro; drop function public.frenar_enlaces()",
+        "drop trigger frenar_descargas on auditoria.registro; drop function public.frenar_descargas()",
       );
     }
   });
 
-  it("REQ-BIE-007: si la fila guarda una clave que no es de este almacén, 502 sin nombrarla; sin almacén, 503", async () => {
-    const { enlace, id, clave } = documentoDe("constatacion");
-    const deOtroAlmacen = "exportaciones/bienes/acta.pdf";
-    const conLaClave = async (nueva: string) => {
-      const cliente = await entorno.base.pool.connect();
-      try {
-        await cliente.query("set session_replication_role = replica");
-        await cliente.query("update bienes.constataciones_de_reclamo set archivo_clave = $1 where id = $2", [
-          nueva,
-          id,
-        ]);
-      } finally {
-        await cliente.query("reset session_replication_role");
-        cliente.release();
-      }
-    };
-    await conLaClave(deOtroAlmacen);
+  it("REQ-BIE-007: si la huella de la fila no es la del archivo guardado, 502 sin un byte y sin registro de la entrega", async () => {
+    const documento = documentoDe("constatacion");
+    await reescribirLaConstatacion("archivo_huella", "0".repeat(64));
     try {
-      const respuesta = await pedir(USUARIOS.cnrt, "GET", enlace);
-      expect(respuesta.statusCode, respuesta.body).toBe(502);
-      expect(respuesta.json()).toMatchObject({ codigo: "enlace-no-disponible" });
-      expect(respuesta.body).not.toContain(deOtroAlmacen);
+      const respuesta = await noSeEntrega(documento, 502, "pdf-no-coincide");
+      expect(respuesta.json().detail).toBe("El almacén tiene otro archivo, con otra huella que la registrada");
     } finally {
-      await conLaClave(clave);
+      await reescribirLaConstatacion("archivo_huella", documento.huella);
     }
+    expect((await pedir(USUARIOS.cnrt, "GET", documento.ruta)).rawPayload.equals(pdf(documento.texto))).toBe(true);
+  });
+
+  it("REQ-BIE-007: si el almacén tiene otro contenido en la versión de la fila, 502 y queda en el log qué documento es", async () => {
+    const documento = documentoDe("constatacion");
+    const { directo } = real as NonNullable<typeof real>;
+    // Con el metadato de su propio contenido, para el almacén está sano; con el de la fila, no.
+    const otro = pdf("Otra acta");
+    for (const metadato of [huellaSha256(otro), documento.huella]) {
+      const otraVersion = await escribirDirecto(directo, documento.clave, otro, { sha256: metadato });
+      await reescribirLaConstatacion("archivo_version", otraVersion);
+      try {
+        const desde = log.length;
+        const respuesta = await noSeEntrega(documento, 502, "pdf-no-coincide");
+        expect(respuesta.body).not.toContain(otraVersion);
+        const escrito = log.slice(desde).join("");
+        expect(escrito).toContain(`"documentoId":"${documento.id}"`);
+        expect(escrito).not.toContain(otraVersion);
+      } finally {
+        await reescribirLaConstatacion("archivo_version", documento.version);
+      }
+    }
+  });
+
+  it("REQ-BIE-007: si la fila guarda una clave que no es de este almacén o una versión que no existe, 502 sin nombrarlas", async () => {
+    const documento = documentoDe("constatacion");
+    for (const [columna, valor, original] of [
+      ["archivo_clave", "exportaciones/bienes/acta.pdf", documento.clave],
+      ["archivo_clave", "bienes/concesionaria/no-esta.pdf", documento.clave],
+      ["archivo_version", NO_EXISTE, documento.version],
+    ] as const) {
+      await reescribirLaConstatacion(columna, valor);
+      try {
+        const desde = log.length;
+        const respuesta = await noSeEntrega(documento, 502, "pdf-no-coincide");
+        expect(respuesta.body).not.toContain(valor);
+        expect(log.slice(desde).join("")).not.toContain(valor);
+      } finally {
+        await reescribirLaConstatacion(columna, original);
+      }
+    }
+  });
+
+  it("REQ-BIE-007: con el almacén caído, 502; sin almacén configurado, 503; ninguno dice dónde está el PDF", async () => {
     const { almacen } = entorno.dependencias;
-    delete entorno.dependencias.almacen;
+    // Un puerto donde no escucha nadie, con el mismo bucket.
+    entorno.dependencias.almacen = crearAlmacen(
+      configuracionDesdeEntorno({
+        ARCHIVOS_S3_ENDPOINT: "http://127.0.0.1:1",
+        ARCHIVOS_S3_ACCESS_KEY_ID: "acceso-de-prueba",
+        ARCHIVOS_S3_SECRET_ACCESS_KEY: "secreto-de-prueba",
+        ARCHIVOS_S3_BUCKET: bucket,
+      }),
+    );
     try {
-      const respuesta = await pedir(USUARIOS.cnrt, "GET", enlace);
-      expect(respuesta.statusCode, respuesta.body).toBe(503);
-      expect(respuesta.json()).toMatchObject({ codigo: "almacen-no-configurado" });
+      const desde = log.length;
+      for (const documento of documentos) {
+        const respuesta = await noSeEntrega(documento, 502, "pdf-no-disponible");
+        expect(respuesta.body).not.toContain("127.0.0.1");
+      }
+      const escrito = log.slice(desde).join("");
+      expect(escrito).toContain("ECONNREFUSED");
+      expect(escrito).not.toContain("127.0.0.1:1");
+      expect(escrito).not.toContain("acceso-de-prueba");
+      delete entorno.dependencias.almacen;
+      for (const documento of documentos) await noSeEntrega(documento, 503, "almacen-no-configurado");
     } finally {
       if (almacen) entorno.dependencias.almacen = almacen;
     }
   });
 
-  it("REQ-BIE-007: el OpenAPI describe el archivo sin la clave ni la versión, y las cuatro rutas del enlace", async () => {
+  it("REQ-BIE-007: un HEAD no entrega nada, así que no existe ni deja un registro de entrega", async () => {
+    for (const { ruta, recurso } of documentos) {
+      const antes = await descargasAuditadas(recurso);
+      const authorization = `Bearer ${await entorno.token(USUARIOS.concesionario)}`;
+      const respuesta = await entorno.app.inject({ method: "HEAD", url: ruta, headers: { authorization } });
+      expect(respuesta.statusCode, ruta).toBe(404);
+      expect(await descargasAuditadas(recurso), ruta).toEqual(antes);
+    }
+  });
+
+  it("REQ-BIE-007: el OpenAPI describe el archivo sin la clave ni la versión, y las cuatro rutas que entregan un PDF", async () => {
     // Los nombres de las propiedades de los esquemas de respuesta, a cualquier profundidad.
     const propiedades = (esquema: unknown): string[] => {
       if (Array.isArray(esquema)) return esquema.flatMap(propiedades);
@@ -419,6 +568,7 @@ describe("el enlace de descarga de cada PDF", () => {
       for (const [metodo, operacion] of Object.entries(metodos)) {
         const { responses } = operacion as { responses?: unknown };
         expect(propiedades(responses), `${metodo} ${ruta}`).not.toContain("clave");
+        expect(propiedades(responses), `${metodo} ${ruta}`).not.toContain("url");
       }
     }
     expect(
@@ -432,5 +582,18 @@ describe("el enlace de descarga de cada PDF", () => {
       `${RECLAMOS}/{id}/constatacion/comunicaciones/{comunicacionId}/pdf`,
       `${RECLAMOS}/{id}/constatacion/pdf`,
     ]);
+    const descargas = deEstasRutas.filter(([ruta]) => ruta.endsWith("/pdf"));
+    expect(descargas).toHaveLength(4);
+    for (const [ruta, metodos] of descargas) {
+      const { responses, description } = metodos.get as {
+        responses: Record<string, { content: Record<string, unknown> }>;
+        description: string;
+      };
+      expect(responses[200]?.content, ruta).toEqual({
+        "application/pdf": { schema: { type: "string", format: "binary" } },
+      });
+      expect(Object.keys(responses), ruta).toEqual(expect.arrayContaining(["403", "404", "502", "503"]));
+      expect(description, ruta).toContain("ARCHIVOS_TAMANO_MAXIMO_MB");
+    }
   });
 });

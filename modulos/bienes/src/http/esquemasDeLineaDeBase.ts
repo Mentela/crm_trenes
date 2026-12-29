@@ -107,7 +107,7 @@ const archivoGuardado = {
   type: "object",
   required: ["huella", "tamano"],
   additionalProperties: false,
-  description: "El PDF guardado: se baja con su enlace (`…/pdf`). No dice dónde está en el almacén",
+  description: "El PDF guardado: se baja por su ruta (`…/pdf`). No dice dónde está en el almacén",
   properties: {
     huella: { type: "string", description: "SHA-256 que calculó el servidor; `almacen.leer` la verifica" },
     tamano: { type: "integer", description: "En bytes" },
@@ -379,7 +379,7 @@ export const erroresDeLaComunicacion = {
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// El enlace a cada PDF del inventario y del reclamo (T1-381)
+// La descarga de cada PDF del inventario y del reclamo (T1-381)
 
 export const parametrosDeLaComunicacion = {
   type: "object",
@@ -387,21 +387,17 @@ export const parametrosDeLaComunicacion = {
   properties: { id: { type: "string", maxLength: 60 }, comunicacionId: { type: "string", maxLength: 60 } },
 } as const;
 
-export const enlaceAlPdf = {
-  description: "El enlace vence solo",
-  type: "object",
-  required: ["url", "expiraEnSegundos"],
-  additionalProperties: false,
-  properties: {
-    url: { type: "string", description: "URL firmada del almacén: baja el PDF sin otra credencial hasta que vence" },
-    expiraEnSegundos: { type: "integer" },
-  },
+export const pdfEntregado = {
+  description: "El PDF, byte por byte como se cargó",
+  content: { "application/pdf": { schema: { type: "string", format: "binary" } } },
 } as const;
 
-export const erroresDelEnlace = {
-  403: problema("Los PDF los bajan solo el concesionario dueño del registro y la CNRT"),
+export const erroresDeLaDescarga = {
+  403: problema("El rol no baja este PDF, aunque lea el registro"),
   404: problema("El inventario, el reclamo o el documento no existe, o es de otra empresa, línea o ramal"),
-  502: problema("El almacén no aceptó la clave o la versión que guarda el registro (`enlace-no-disponible`)"),
+  502: problema(
+    "El almacén no respondió (`pdf-no-disponible`), o lo que tiene no es lo que dice el registro (`pdf-no-coincide`)",
+  ),
   503: problema("La API no tiene configurado el almacén (`almacen-no-configurado`)"),
 } as const;
 
