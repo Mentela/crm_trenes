@@ -1,6 +1,7 @@
 // Logs estructurados en JSON con pino (docs/arquitectura.md#observabilidad). Fastify agrega a cada línea de un
 // request su `traceId` (el mismo que va en los problem+json y en el encabezado x-trace-id).
 import { soloElCamino } from "@crm/nucleo";
+import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import pino, { type DestinationStream, type Logger } from "pino";
 import { sinErroresEnteros } from "./sinErroresEnteros.ts";
 
@@ -30,6 +31,8 @@ export function crearLog(nivel: string, destino?: DestinationStream): Logger {
         },
       },
       serializers: {
+        // Los datos fijos de un logger hijo no pasan por el gancho: `child({ err })`. En otra clave no se cubre.
+        err: resumenDelError,
         req: (request: { method: string; url: string; routeOptions?: { url?: string }; ip?: string }) => ({
           method: request.method,
           url: urlParaElLog(request.url, request.routeOptions?.url),

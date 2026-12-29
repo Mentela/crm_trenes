@@ -194,6 +194,33 @@ describe("un error no controlado en una ruta", () => {
     expect(linea("solicitud rechazada")).toMatchObject({ codigo: "plazo-vencido", status: 409 });
     expect(linea("solicitud rechazada")).not.toHaveProperty("falla");
   });
+
+  // Los módulos cuelgan ese fallo del error del pedido para que se vea en el log (T1-258): puede quedar un archivo que no
+  // se puede borrar y sin auditoría.
+  it("REQ-PLA-003: si además falló la auditoría del intento, el log dice las dos fallas, sin datos", async () => {
+    const instancia = await crear((a) => {
+      a.post("/quinientos", publica, async () => {
+        throw Object.assign(await errorReal(RECHAZADO), { falloDeLaAuditoria: await errorReal() });
+      });
+      a.post("/dominio", publica, async () => {
+        const rechazo = new ErrorDeDominio({ codigo: "plazo-vencido", titulo: "El plazo venció", estado: 409 });
+        throw Object.assign(rechazo, { falloDeLaAuditoria: await errorReal() });
+      });
+    });
+    for (const [url, estado] of [
+      ["/quinientos", 500],
+      ["/dominio", 409],
+    ] as const) {
+      const respuesta = await instancia.inject({ method: "POST", url, payload: {} });
+      expect(respuesta.statusCode).toBe(estado);
+      expect(respuesta.body).not.toContain("falloDeLaAuditoria");
+      sinDatos(respuesta.body);
+    }
+    sinDatos();
+    const falloDeLaAuditoria = { clase: "DatabaseError", codigo: "23505", restriccion: "personas_nombre_unico" };
+    expect(linea("error no controlado")).toMatchObject({ falla: { codigo: "23514" }, falloDeLaAuditoria });
+    expect(linea("solicitud rechazada")).toMatchObject({ codigo: "plazo-vencido", falloDeLaAuditoria });
+  });
 });
 
 describe("lo que Fastify escribe por su cuenta", () => {
@@ -298,6 +325,14 @@ describe("lo que alguien escribe a mano con el log de la API", () => {
     expect(linea("con otra clave")).toMatchObject({ error: queda, otro: 1 });
     expect(linea("en una lista")).toMatchObject({ fallas: [queda, "texto"] });
     expect(linea("con el error de argumento: DatabaseError 23505")).toBeDefined();
+  });
+
+  it("REQ-PLA-003: un log hijo que lleva el error en sus datos escribe el resumen en cada línea", async () => {
+    logDePrueba()
+      .child({ err: await errorReal() })
+      .info("del hijo");
+    expect(linea("del hijo").err).toMatchObject({ clase: "DatabaseError", codigo: "23505" });
+    for (const dato of ["Juana", DNI, "duplicate key", "already exists"]) expect(escrito).not.toContain(dato);
   });
 
   it("lo que no es un error se escribe como siempre", () => {

@@ -38,6 +38,8 @@ Cuando algo falla y la respuesta es un 500, `apps/api/src/app.ts` escribe el err
 - **Una red en el log de la API** (`src/sinErroresEnteros.ts`, montada en `crearLog`): si alguien le pasa un error entero, se escribe su resumen. Alcanza a Fastify y a los módulos, porque los logs de cada pedido son hijos de ese. Cambia `log.error(error)` y la clave `err` por `falla`, los errores en cualquier otra clave o en una lista, y los que van como dato del texto. Si la línea no trae texto, o su texto es el mensaje del error, dice «error sin descripción»: pino usaba el mensaje.
 - **La clave es `falla`, no `err`.** Conviene que T1-582 use la misma.
 
+- **Si además falló la auditoría del intento**, la línea suma `falloDeLaAuditoria`, también resumido. Conformidades y constataciones lo cuelgan del error del pedido para que se vea (T1-258), y con solo el resumen del error se perdía sin aviso. Ahora también sale cuando el pedido se rechaza con un error de dominio, que antes no lo mostraba. Lo encontró la revisión independiente.
+
 ### Los lugares de `apps/api` que escriben un error
 
 | Lugar | Qué se hizo |
@@ -68,6 +70,7 @@ Cuando algo falla y la respuesta es un 500, `apps/api/src/app.ts` escribe el err
 ### Límites
 
 - La red no busca un error más adentro que una clave o una lista del objeto, ni en un texto armado con el mensaje (`` `falló: ${error.message}` ``). Eso queda en la tarea de cada módulo.
+- De un logger hijo, la red cubre el error que se pasa en cada línea y el de la clave `err` de sus datos (`child({ err })`), no el de otra clave de sus datos. Hoy ningún código llama a `child` con un error.
 - **Si falla también el envío de la respuesta de error, Fastify manda el mensaje al cliente.** Pasa cuando un gancho `onSend` falla las dos veces: se comprobó con uno de prueba. Es anterior a esta tarea y hoy ningún gancho lo provoca, porque los dos `onSend` del repo no hacen nada que falle en una respuesta de error. En el log, en cambio, queda solo el resumen. No se tocó porque cambia la respuesta: conviene una tarea aparte.
 
 ### Asserts existentes que cambiaron
@@ -77,7 +80,7 @@ Cuando algo falla y la respuesta es un 500, `apps/api/src/app.ts` escribe el err
 
 ### Verificación
 
-- **En rojo antes del cambio:** 13 de los 17 tests de `fallasEnElLog.test.ts`. Uno de esos, el de «request errored» con la conexión rota a mano, no llegaba a esa línea: se cambió por el gancho `onResponse` que falla.
+- **En rojo antes del cambio:** 13 de los tests de `fallasEnElLog.test.ts`, y los dos que se sumaron después de la revisión (la auditoría que falla y el log hijo). Uno de esos, el de «request errored» con la conexión rota a mano, no llegaba a esa línea: se cambió por el gancho `onResponse` que falla.
 - Los dos del proceso real, escritos con el código ya hecho, fallan si se saca `instalarFallasDelProceso` de `servidor.ts`.
 - Los tests leen la línea ya escrita. Las rutas atienden con `crm_app` y los errores son de PostgreSQL (22P02, 23505 y 23514). Los de `uncaughtException` y `unhandledRejection` corren además sobre el proceso real y miran sus dos salidas.
 - En verde: `pnpm lint`, `pnpm typecheck`, `pnpm limites`, `pnpm trazabilidad` y Vitest sobre `apps/api`. `apps/worker` no usa nada de lo que cambió. `pnpm verificar` entero queda para el CI.
