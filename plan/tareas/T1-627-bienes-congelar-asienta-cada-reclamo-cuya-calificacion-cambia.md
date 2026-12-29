@@ -17,6 +17,7 @@ Congelar un inventario puede dar o cambiar la línea de base de un reclamo, y co
 
 - Después de congelar, lo último asentado de cada reclamo coincide con su lectura. Vale para la marca de [T1-369](T1-369-bienes-el-congelamiento-del-inventario-inicial-marca-las-constataciones-anteriores-a-la-tdp.md), para la línea de base nueva y para la que cambia, y también para los reclamos sin acta. Con test de cada caso, y del tercer congelamiento que vuelve a dejar anterior un acta ya marcada.
 - Un registro y un evento por reclamo, no dos: si el congelamiento marca el acta, el cambio de calificación va en esa misma marca.
+- El registro de un cambio de calificación no tiene fila propia: la verificación de [T1-614](T1-614-bienes-prioridad-alta-la-verificacion-del-reclamo-cruza-los-registros-con-las-filas.md) no lo cuenta como «sin fila». La que entre segunda de las dos tareas lo prueba con un reclamo que tenga los dos tipos de registro.
 - Solo los que cambian, con la calificación anterior y la nueva. La respuesta trae el total y la lista de los que puede leer quien confirma, con test de alcance.
 - Cada inventario se lee una sola vez. La PR trae la medición con 5.000 bienes y 2.000 reclamos, antes y después, y actualiza el límite escrito en `SPEC.md`: hoy 2.000 marcas tardan unos 45 s con la cabeza de la auditoría tomada.
 - Nada de datos de personas en el registro, el evento ni el log. El evento no se declara externo.

@@ -15,7 +15,7 @@ La base del sistema de tráfico: cada circulación sigue la misma máquina de es
 
 ## Criterio de aceptación
 
-- **Manda el acta confirmada de red.** La toma de posesión ya está en la configuración (`CONCESION_TOMA_DE_POSESION`), en la decisión de tráfico y en el acta. No se agrega un cuarto dato suelto: tráfico proyecta el evento `red-ferroviaria.inventario-de-inicio-congelado` y suma solo la hora. Sin acta confirmada no se registra ninguna circulación propia. Una fecha distinta de la del acta responde 409. Con test de cada caso.
+- **Manda el acta confirmada de red.** La toma de posesión ya está en la configuración (`CONCESION_TOMA_DE_POSESION`), en la decisión de tráfico y en el acta. No se agrega un cuarto dato suelto: tráfico proyecta el evento `red-ferroviaria.inventario-de-inicio-congelado` y suma solo la hora. Sin acta confirmada no se registra ninguna circulación propia. Una fecha distinta de la del acta responde 409. Si el acta se confirmó antes de desplegar tráfico, la toma de posesión se conoce igual. Con test de cada caso.
 - Alcanza con tocar `modulos/trafico`. Si no cierra, se le propone a la sesión de revisión antes de escribir código.
 
 - Toda circulación sigue la máquina de estados programada, alistada, lista para partir, con AUV, en marcha, arribada, cerrada o cancelada, definida como función pura en `src/dominio/`; una transición no permitida se rechaza con el motivo (test REQ-TRA-004).

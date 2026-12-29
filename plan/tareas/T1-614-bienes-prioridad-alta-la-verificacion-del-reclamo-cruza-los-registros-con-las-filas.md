@@ -15,7 +15,7 @@ La verificación de un reclamo no compara los registros encadenados con las fila
 
 ## Criterio de aceptación
 
-- Un registro sin fila, una fila sin registro o dos filas con el mismo registro dan no íntegro, con alerta y auditoría.
+- Un registro sin fila, una fila sin registro o dos filas con el mismo registro dan no íntegro, con alerta y auditoría. Los registros de cambio de calificación que agrega [T1-627](T1-627-bienes-congelar-asienta-cada-reclamo-cuya-calificacion-cambia.md) no tienen fila propia y no cuentan como «sin fila»: un reclamo sano no sale alterado. La que entre segunda de las dos tareas lo prueba con un reclamo que tenga los dos tipos de registro.
 - Se comparan con su registro la `huella_del_acta` de cada comunicación, a qué constatación apunta cada fila y los datos del reclamo.
 - En el inventario se comparan también las columnas que la nota de [T1-372](T1-372-bienes-la-verificacion-de-la-constatacion-del-reclamo-mira-el-historial-de-la-clave-de-cada-pdf.md) da por no comparadas y sí están en el registro.
 - Lo que no está en ningún registro queda listado en el `SPEC.md` como límite.
