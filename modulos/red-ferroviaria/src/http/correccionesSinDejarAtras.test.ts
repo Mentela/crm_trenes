@@ -142,6 +142,10 @@ beforeAll(async () => {
       [8, 15],
       [15, 22],
     ],
+    "orden-al-seguir-los-pasos": [
+      [5, 9],
+      [9, 18],
+    ],
     "orden-de-las-ya-juntadas": [
       [0, 10],
       [10, 20],
@@ -711,6 +715,20 @@ describe("otra versión a la que le llega la corrección conserva el orden de su
       [10, 7],
       [10, 0],
       [10, 0],
+    ]);
+  });
+
+  it("REQ-RED-010: los pasos que da el 422 la devuelven a sus km y también a su orden", async () => {
+    const r = "orden-al-seguir-los-pasos";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [5, 9]));
+    await e.correr(r, 9, [18, 9], FEBRERO);
+    await corregir(r, "velocidad", [HOY, 7], cambio(JUNIO, { kmDesde: 18, kmHasta: 9 }));
+    expect(await guardado(r, HOY)).toEqual([18, 9]);
+    await e.rechazarYSeguir(r, "velocidad", MAYO, cambio("2026-04-01", { kmDesde: 8, kmHasta: 17 }));
+    expect([await guardado(r, MARZO), await guardado(r, MAYO), await guardado(r, HOY)]).toEqual([
+      [5, 9],
+      [8, 17],
+      [18, 9],
     ]);
   });
 

@@ -117,9 +117,10 @@ function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: Fec
     const separo = carga && carga.cambioId > primera.cambioId ? carga : primera;
     return siguenIguales(separo.cambioId, separo.registradoEn);
   }
-  // Las separó una corrección: la misma tiene que haber dejado lo de antes y lo de después.
-  const { cambioId, registradoEn } = primera;
-  return antes.some((f) => f.registradoEn === registradoEn) && siguenIguales(cambioId, registradoEn);
+  // Las separó una corrección: la misma, y no una partición de la misma hora, tiene que haber dejado lo de antes y lo de
+  // después.
+  const { cambioId, registradoEn, tipo } = primera;
+  return antes.some((f) => f.registradoEn === registradoEn && f.tipo === tipo) && siguenIguales(cambioId, registradoEn);
 }
 
 /** Las versiones que valen y que son la misma que la que termina el día en que empiezan. */
