@@ -858,6 +858,8 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
     entorno = await entornoConLog();
     inventario = await conActa("urquiza", "u1", "Acta de TdP Urquiza, legible");
     primera = await comunicar(inventario.id, "Primera constancia");
+    // Se leen por hora de registro: con el reloj quieto, el orden entre las dos lo decidiría el id, que es al azar.
+    entorno.reloj.avanzar(60_000);
     segunda = await comunicar(inventario.id, "Segunda constancia");
   });
 
