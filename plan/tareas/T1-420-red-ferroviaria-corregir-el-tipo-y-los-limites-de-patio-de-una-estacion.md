@@ -64,7 +64,15 @@ requiere_humano: true
 - **Un patio que cruza un hueco entre dos tramos** (10 a 19,9 y 20 a 30, límites 18 y 22) sigue frenando después de corregirlo, porque los tramos no se tocan. La regla no cambió. Se sale con límites provisorios (`mal-cargado` con `enFecha`), se corren los dos tramos y se ponen los definitivos: está en `SPEC.md` y tiene su test por la ruta. Las correcciones provisorias quedan en la historia.
 - **Lo que un patio ocupa fuera de la concesión no vuelve a crecer**, tampoco para deshacer una corrección que lo achicó de más ni si correr un tramo lo acerca al límite: da 422 `cambio-de-extension`. El tramo se corre igual, con el patio hasta donde llegaba; está probado por la ruta. Una estación que ya estaba afuera y pasa a ser patio no tiene un tamaño anterior con que comparar: solo se mira que quede de su lado.
 - **El inventario congelado con el acta no lleva las estaciones** (solo tramos, segmentos de capa, pasos a nivel y obras de arte). Una corrección `mal-cargado` posterior cambia lo que se lee a la fecha del acta. Lo que decía se conserva en lo cargado, las correcciones y la auditoría. Congelarlas es otra decisión: va como pregunta para la revisión final.
-- Que un acta registrada antes de la `0031` se pueda confirmar después no tiene test: la revisión lo probó a mano y dio bien. Con los ayudantes que hay no se puede: el código de ahora lee las tablas de la `0031`, así que no registra un acta sobre una base en la `0030`, y habría que copiar en el test el código viejo que arma la huella.
+- **Un tipo equivocado en un patio a caballo de un límite de la concesión no se puede deshacer:** con el fin en el km 10, un patio de 8 a 10,2 que pasa a `apeadero` no vuelve a patio de 8 a 10,2 (422 `cambio-de-extension`). Antes del acta se sale con la baja y la recarga; después no hay cómo.
+- **Límites conocidos de la misma regla,** que encontró la sesión de revisión en la PR #616. Van en una tarea aparte, antes de la primera toma de posesión:
+  - Un patio que está entero afuera puede crecer en dos pasos, si antes pasa a `estacion`.
+  - Los límites de la concesión y los tramos se miran sin el día en que terminan. Uno que empezó después frena una corrección de días anteriores (422), y con un tramo desafectado una corrección desde la víspera agranda el patio afuera (201). Hoy ninguna ruta desafecta: tiene que estar resuelto antes de que exista.
+  - Si el km del patio está en otro tramo que ya se corrió, el último no frena y un límite puede quedar fuera de la red sin aviso (tramos 0 a 1 y 1 a 10, patio de 0 a 2 con el km en 1,6, los dos corridos 0,5).
+  - Con el límite de la concesión al principio del ramal, el km y los límites del patio entienden «afuera» al revés. Es anterior a esta tarea.
+  - Repetir desde un día anterior el km que ya rige da 422 con una fecha que termina en 409.
+- **Un `mal-cargado` de los límites de un patio usa los mismos km todos los días en que rige,** también los de antes de correr o invertir el tramo. Para separarlos va un `cambio` desde ese día.
+- Que un acta registrada antes de la `0031` se confirme después no tiene test en el repo. La sesión de revisión lo probó con el código viejo y responde 201.
 
 ### Verificación
 
@@ -77,7 +85,7 @@ Node 24, con PostgreSQL y MinIO, sobre el código final:
 - **Corrección de la segunda revisión (km y límites desde un mismo día):** tests primero, 13 en rojo por la ruta. Nueve de ellos recorren las combinaciones: los límites y el km empiezan antes, ese día o después; se manda el km, los límites o los dos, con `cambio`, `mal-cargado` y `mal-cargado` con `enFecha`; y cada 422 se sigue hasta el 201. Los tests nuevos y los que cambiaron corrieron cinco veces seguidas en verde.
 - **Corrección de la tercera revisión:** tests primero, 7 en rojo por la ruta (el caso de 8 a 9,8 ya daba 422). El de un patio a caballo del fin de la concesión no estuvo en rojo por el código: controla que la regla nueva no trabe correr el tramo. El recorrido de combinaciones suma el km igual al que rige y pasa de 9 a 12 casos. Ningún assert existente cambió.
 - La carrera entre dos pedidos se prueba con el candado de la línea tomado y esperando a que los dos lo pidan, sin tiempos fijos.
-- El cambio no lo leyó todavía un revisor independiente.
+- La leyeron revisores independientes en cada vuelta, y la sesión de revisión sobre `223d41f9`: el código está bien y pidió corregir solo estos textos.
 
 ## Para la revisión final
 
