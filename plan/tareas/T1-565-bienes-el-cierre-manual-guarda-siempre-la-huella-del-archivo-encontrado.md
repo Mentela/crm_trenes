@@ -34,7 +34,7 @@ Seguimientos de [T1-536](T1-536-bienes-salida-para-una-foto-que-esta-en-el-almac
 
 - **Un archivo sin metadato se lee hasta el máximo**, el mayor entre el configurado y el tamaño registrado, como en la otra rama. Vale para las fotos y los PDF, y para la conciliación de los PDF, que usa la misma función. El pedido lleva su huella; la auditoría, su huella y su `tamano`.
 - **Nunca la huella de un pedazo.** Si el archivo supera el máximo no se baja: la huella va en `null` y la auditoría dice su tamaño y el `topeDeLectura`.
-- **Uno más largo que el registrado que no se termina de bajar se cierra igual** (pedido de la revisión de la PR #589). La primera versión de esta PR lo dejaba en 503, y en la conciliación de los PDF, pendiente y sin alerta hasta la tercera corrida; antes se cerraba. El largo que declara ya prueba que es otro: si vence el plazo o se corta la conexión queda como antes (`tamano-distinto` en un PDF, `archivo-sin-huella` en una foto), con la huella en `null` y, en la auditoría, su `tamano` y `lecturaIncompleta` (`plazo-vencido` o `cortada`). Sin esa prueba sigue siendo un error. Tampoco prueba nada el largo de uno comprimido (`Content-Encoding`).
+- **Uno más largo que el registrado que no se termina de bajar se cierra igual** (pedido de la revisión de la PR #589). La primera versión de esta PR lo dejaba en 503, y en la conciliación de los PDF, pendiente y sin alerta hasta la tercera corrida; antes se cerraba. El largo que declara ya prueba que es otro: si vence el plazo o se corta la conexión queda como antes (`tamano-distinto` en un PDF, `archivo-sin-huella` en una foto), con la huella en `null` y, en la auditoría, su `tamano` y `lecturaIncompleta` (`plazo-vencido` o `cortada`). Sin esa prueba sigue siendo un error. Tampoco prueba nada el largo de uno comprimido (`Content-Encoding`), que es el de lo que viaja: cuenta como si no lo dijera, tampoco para no bajarlo. La relectura encontró que uno sano, comprimido y apenas más largo que el tope se daba por otro sin leerlo.
 - **Una cancelación no cierra nada.** Si el worker se apaga en medio de la lectura, la intención queda como estaba y no suma una lectura vencida, aunque el largo ya sea otro.
 - **Pedir y confirmar:** una de las dos lecturas puede quedar sin huella. Se confirma si son la misma versión y el mismo tamaño, sabido en las dos. Dos huellas presentes tienen que ser iguales, y el tamaño, si se sabe en las dos, también: antes no se comparaba. Para eso el pedido guarda `tamano_encontrado` (`0026-tamano-del-archivo-encontrado.sql`: dos columnas nulas y el trigger que no deja cambiar lo pedido; no toca ninguna fila). Las rutas no lo muestran.
 - **Varias fotos en un pedido:** el plazo sigue siendo uno solo. Si una lenta lo gasta, las siguientes se intentan leer con 1 ms y el pedido da 503.
@@ -50,6 +50,7 @@ Seguimientos de [T1-536](T1-536-bienes-salida-para-una-foto-que-esta-en-el-almac
 - Antes la lectura se cortaba enseguida y ahora baja el archivo: con varias fotos grandes en un pedido y un almacén lento, la primera puede gastar los 30 s y las demás dar 503 donde antes no. Hay que pedirlas de a una: sola, la que es más larga que la registrada se cierra.
 - Un PDF tapado por una marca de borrado y más largo que el registrado sigue sin huella: es otra rama. La auditoría dice la versión.
 - **Un archivo guardado comprimido** (con `Content-Encoding: gzip`, escrito directo en el almacén): `fetch` lo descomprime, así que la huella y el tamaño son los del contenido descomprimido, no los de lo guardado. Ya pasaba en todas las lecturas de esta función; la API nunca sube así. Pide otra tarea.
+- **Una respuesta sin largo que se corta sin error.** Si algo entre el almacén y el sistema saca el largo y cierra la conexión antes de tiempo, la lectura parece completa y quedan la huella y el tamaño de un pedazo. Ya pasaba con la huella. S3 y MinIO dicen siempre el largo. Lo encontró la relectura.
 
 ### Tests
 
@@ -67,7 +68,7 @@ Seguimientos de [T1-536](T1-536-bienes-salida-para-una-foto-que-esta-en-el-almac
 | Cortar en el registrado si no se sabe el largo | El mismo |
 | Cerrar por el tamaño uno que no se termina de leer | «uno más largo que el registrado que se corta…», «…no se termina de bajar en el plazo…», los dos de los cierres por ruta y el de la conciliación |
 | Que una cancelación no cierre | «si la corrida se cancela…» y el de la conciliación |
-| No usar el largo de uno comprimido | «si el largo no pasa el registrado…» |
+| No usar el largo de uno comprimido | «si el largo no pasa el registrado…», «se lee y se reconoce…» y «también debajo de una marca de borrado» |
 | Comparar el tamaño, y pedirlo en las dos si falta una huella | «si en una de las dos lecturas no se llegó a la huella…» y los dos de los cierres |
 | Que un PDF más largo siga siendo `tamano-distinto` | El de los PDF |
 
@@ -75,8 +76,9 @@ Seguimientos de [T1-536](T1-536-bienes-salida-para-una-foto-que-esta-en-el-almac
 - La lectura se prueba en `src/aplicacion/lecturaDelArchivoEncontrado.test.ts` con el `fetch` real contra un servidor HTTP local: MinIO no deja ver si la conexión se cerró ni contestar sin el largo.
 - **En rojo antes:** con el código anterior fallaron los 6 del cambio de conducta: fotos, PDF y los cuatro de la lectura. Los de los cinco controles pasaban: los controles ya estaban, y su prueba es quitarlos.
 - **En rojo antes del pedido de la revisión:** 7 tests de esa conducta: tres de la lectura y del dominio, los tres de los cierres y el de la conciliación. Usan un servidor local lento y plazos de 200 y 500 ms, y suman unos 7 s.
+- **En rojo antes de la relectura:** los dos del archivo sano guardado comprimido.
 - **Asserts que cambiaron, sin aflojarse:** en `lecturaDelArchivoEncontrado.test.ts`, el de la lectura cortada, que era de esta misma PR, esperaba un error con un archivo que declaraba más que el registrado: ahora espera el resultado entero, y el error se prueba con uno que no lo pasa. En `cierreDeFotosSinAsentar.test.ts`, la comparación exacta de las filas suma la columna nueva en `null`. Ninguno más.
-- **Verificación (Node 24, 2 procesos, base y MinIO locales):** `modulos/bienes`, `apps/api` y `apps/worker`, 129 archivos y 1831 tests en verde; lint, tipos de `bienes`, límites y trazabilidad en verde. `pnpm verificar` completo queda para el CI.
+- **Verificación (Node 24, 2 procesos, base y MinIO locales):** `modulos/bienes`, `apps/api` y `apps/worker`, 129 archivos y 1831 tests en verde; lint, tipos de `bienes`, límites y trazabilidad en verde. `pnpm verificar` completo queda para el CI. Después de la relectura se repitieron `modulos/bienes` y `apps/worker`: 101 archivos y 1480 tests en verde.
 
 ## Para la revisión final
 

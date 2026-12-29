@@ -282,8 +282,9 @@ type Lectura =
  */
 type TopeDeLectura = { siLoDeclara: number; siNo: number };
 
-/** El largo que declara la respuesta, o `null`. */
+/** El largo que declara la respuesta, o `null`. El de una comprimida es el de lo que viaja, no el del contenido: no vale. */
 function largoDeclarado(respuesta: Response): number | null {
+  if (respuesta.headers.has("content-encoding")) return null;
   const largo = respuesta.headers.get("content-length");
   return largo !== null && /^\d+$/.test(largo) ? Number(largo) : null;
 }
@@ -310,8 +311,6 @@ async function huellaDelContenido(
     expiraEnSegundos: Math.max(1, Math.ceil(plazoMs / 1000)),
   });
   let declarado: number | null = null;
-  /** El de uno comprimido es el de lo que viaja, no el del contenido: no prueba que sea otro. */
-  let comprimido = false;
   try {
     const respuesta = await fetch(url, { signal: senal ? AbortSignal.any([senal, plazo]) : plazo });
     if (!respuesta.ok || !respuesta.body) {
@@ -319,7 +318,6 @@ async function huellaDelContenido(
       throw new LecturaRechazada(respuesta);
     }
     declarado = largoDeclarado(respuesta);
-    comprimido = respuesta.headers.has("content-encoding");
     const topeDeLectura = declarado === null ? siNo : siLoDeclara;
     if (declarado !== null && declarado > topeDeLectura) {
       await respuesta.body.cancel();
@@ -336,7 +334,7 @@ async function huellaDelContenido(
     return { huella: hash.digest("hex"), tamano: leidos };
   } catch (error) {
     if (senal?.aborted) throw error;
-    if (declarado !== null && declarado > siNo && !comprimido) {
+    if (declarado !== null && declarado > siNo) {
       return { huella: null, tamano: declarado, lecturaIncompleta: plazo.aborted ? "plazo-vencido" : "cortada" };
     }
     if (plazo.aborted) {

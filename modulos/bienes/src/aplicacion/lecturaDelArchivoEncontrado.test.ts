@@ -2,9 +2,10 @@
 // 5.4.2 y 6.1.5): hasta el máximo y sin dejar la descarga abierta. Con el `fetch` real contra un servidor HTTP local, porque
 // MinIO no deja ver si la conexión se cerró ni contestar sin el largo. Por ruta y con MinIO: `cierreDeFotosEncontradas.test.ts`
 // y `cierreDePdf.test.ts`.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type AlmacenDeLaConciliacionDePdfs, buscarEnElAlmacen } from "./conciliacionDePdfsDelActa.ts";
@@ -136,5 +137,37 @@ describe("la lectura de un archivo sin metadato (T1-565)", () => {
     };
     const suHuella = createHash("sha256").update(todo).digest("hex");
     expect(await buscar(MEGA)).toEqual({ ...comun, huella: suHuella, tamano: MEGA });
+  });
+
+  describe("un archivo sano guardado comprimido, que comprimido pasa el tope", () => {
+    // Al azar no comprime: gzip le agrega unos bytes, y su largo pasa el del contenido.
+    const contenido = randomBytes(200_000);
+    const suHuella = createHash("sha256").update(contenido).digest("hex");
+    const buscarlo = (deEste: AlmacenDeLaConciliacionDePdfs) => {
+      const comprimido = gzipSync(contenido);
+      expect(comprimido.length).toBeGreaterThan(contenido.length);
+      contestar = (respuesta) => {
+        respuesta.writeHead(200, { "content-length": String(comprimido.length), "content-encoding": "gzip" });
+        respuesta.end(comprimido);
+      };
+      const intencion = { clave: "c", huella: suHuella, tamano: contenido.length, documentoId: "d" };
+      return buscarEnElAlmacen(deEste, intencion, undefined, 10_000, 1000);
+    };
+
+    it("REQ-BIE-005: se lee y se reconoce: el largo de lo comprimido no prueba que sea otro", async () => {
+      expect(await buscarlo(almacen)).toMatchObject({ tipo: "esta", version: "v1", huella: suHuella, tamano: 200_000 });
+    });
+
+    it("REQ-BIE-005: también debajo de una marca de borrado", async () => {
+      const [version] = await almacen.versionesDe("c");
+      const marca = { ...version, version: "m1", marcaDeBorrado: true };
+      const tapado = {
+        ...almacen,
+        consultar: async () => null,
+        versionesDe: async () => [marca, { ...version, ultima: false }],
+      } as unknown as AlmacenDeLaConciliacionDePdfs;
+      const esperado = { tipo: "borrada", version: "v1", huella: suHuella, marcaDeBorrado: "m1" };
+      expect(await buscarlo(tapado)).toEqual(esperado);
+    });
   });
 });
