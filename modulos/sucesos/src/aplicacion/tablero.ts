@@ -44,6 +44,8 @@ import {
   type RelojGuardado,
 } from "../dominio/tablero.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { errorParaElLog, sinLoQueContesta } from "./errorDelAlmacen.ts";
+import { almacenDeEvidencias } from "./evidencias.ts";
 import { type ResumenDeRecurrencia, resumenesDeRecurrencia } from "./indicadores.ts";
 import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
 import { conLaInvestigacion, hechosDeInvestigacion, investigacionDe } from "./situacionDeInvestigacion.ts";
@@ -231,7 +233,8 @@ export type LogDelTablero = { error: (objeto: object, mensaje: string) => void }
 
 /**
  * La recurrencia de la página o, si no se pudo calcular (la red ferroviaria no responde), ninguna: los relojes de los
- * plazos (contrato 24.3.1) no pueden faltar por un dato que los acompaña. La falla va al log.
+ * plazos (contrato 24.3.1) no pueden faltar por un dato que los acompaña. La falla va al log con su
+ * clase y su código, sin el mensaje: puede citar un valor de la base (T1-558; Ley 25.326, arts. 4 y 9).
  */
 async function recurrenciasOSinDatos(
   deps: DependenciasDeSucesos,
@@ -241,8 +244,8 @@ async function recurrenciasOSinDatos(
 ): Promise<Map<string, ResumenDeRecurrencia>> {
   try {
     return await resumenesDeRecurrencia(deps, usuario, ids);
-  } catch (err) {
-    log?.error({ err }, "No se pudo calcular la recurrencia: el tablero va sin ese dato");
+  } catch (error) {
+    log?.error({ error: errorParaElLog(error) }, "No se pudo calcular la recurrencia: el tablero va sin ese dato");
     return new Map();
   }
 }
@@ -392,7 +395,7 @@ function informesDe(deps: DependenciasDeSucesos): Informes {
   }
   return crearInformes({
     db: deps.db,
-    almacen: deps.almacen,
+    almacen: sinLoQueContesta(deps.almacen),
     plantillas: PLANTILLAS,
     ...(deps.reloj ? { reloj: deps.reloj } : {}),
   });
@@ -583,6 +586,6 @@ export async function pdfDelEstadoDeSituacion(
   empresa?: string,
 ): Promise<Uint8Array> {
   const { informe } = await emitidoVisible(deps, usuario, id, empresa);
-  const archivo = await (deps.almacen as NonNullable<DependenciasDeSucesos["almacen"]>).leer(informe.archivo);
+  const archivo = await almacenDeEvidencias(deps).leer(informe.archivo);
   return archivo.contenido;
 }

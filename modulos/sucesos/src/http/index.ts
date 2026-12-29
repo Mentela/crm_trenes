@@ -49,6 +49,7 @@ import {
   registrarSuceso,
   registrarVersion,
   situacionDelPlan,
+  subidaFallida,
 } from "../aplicacion/index.ts";
 import {
   type Comunicacion,
@@ -165,6 +166,13 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     const escribirCapacitaciones = { accion: "escribir", recurso: "sucesos.capacitacion" } as const;
     const leerSucesos = { accion: "leer", recurso: "sucesos.suceso" } as const;
     const escribirSucesos = { accion: "escribir", recurso: "sucesos.suceso" } as const;
+
+    // Una subida que falla deja su aviso con la clave que puso el módulo y, de la causa, el código, el estado HTTP y el id
+    // del pedido (T1-558; REQ-PLA-003; Ley 25.326, arts. 4 y 9). Vale para toda ruta de acá abajo, y no cambia la respuesta.
+    app.addHook("onError", async (request, _reply, error) => {
+      const fallida = subidaFallida(error);
+      if (fallida) request.log.warn(fallida, "No se pudo subir el archivo al almacén");
+    });
 
     // --- El suceso: alta, edición, informe, consulta y listado (REQ-SUC-001 y REQ-SUC-002) ----------------------
 
