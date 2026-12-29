@@ -18,7 +18,7 @@ import {
   USUARIOS_CON_DATOS_RESERVADOS,
   USUARIOS_DE_EJEMPLO,
 } from "@crm/identidad/pruebas";
-import { aProblema, ErrorDeDominio } from "@crm/nucleo";
+import { aProblema, ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { crearPluginDePeaje } from "@crm/peaje/http";
 import { crearAsignacionesDeRed, crearConsultasDeRed, leerActaConfirmada } from "@crm/red-ferroviaria/consultas";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
@@ -59,8 +59,10 @@ export async function montarAplicacion(opciones: {
   concesion: EntornoDeCarga["concesion"];
   /** Otro perfil para un usuario del realm (los tests). */
   usuarios?: Partial<Record<NombreDeUsuario, Usuario>>;
+  /** La hora de los módulos (los tests). Por omisión, la real. La que pone la base y la de los tokens son siempre reales. */
+  reloj?: Reloj;
 }): Promise<Aplicacion> {
-  const { pool, almacen, tamanoMaximoDeArchivo, concesion } = opciones;
+  const { pool, almacen, tamanoMaximoDeArchivo, concesion, reloj = relojDelSistema } = opciones;
   const usuarios: Record<NombreDeUsuario, Usuario> = { ...USUARIOS, ...opciones.usuarios };
   const deLaRed = {
     tomaDePosesion: FECHA_CIVIL.format(concesion.tomaDePosesion),
@@ -91,6 +93,7 @@ export async function montarAplicacion(opciones: {
           asignaciones.ramalesAsignados(conexionDeLaRed, { empresa, fecha: FECHA_CIVIL.format(fecha) }),
       },
       conexion: conexionDeLaRed,
+      reloj,
     },
     auditarConsulta: async ({ usuario, metodo, ruta, url, recurso, motivo }) => {
       await auditarConsulta(crearDb(pool), {
@@ -100,7 +103,7 @@ export async function montarAplicacion(opciones: {
       });
     },
   });
-  await app.register(crearPluginDeRedFerroviaria({ db: crearDb(pool), almacen, ...deLaRed }));
+  await app.register(crearPluginDeRedFerroviaria({ db: crearDb(pool), almacen, reloj, ...deLaRed }));
   await app.register(
     crearPluginDeSucesos({
       db: crearDb(pool),
@@ -108,6 +111,7 @@ export async function montarAplicacion(opciones: {
       tamanoMaximoDeArchivo,
       concesion,
       consultasDeRed,
+      reloj,
     }),
   );
   await app.register(
@@ -118,13 +122,14 @@ export async function montarAplicacion(opciones: {
       consultasDeRed,
       // Contrato 5.4.2: si la red de la línea ya confirmó su acta, el inventario inicial se congela solo con esa.
       actaDeLaRed: leerActaConfirmada,
+      reloj,
     }),
   );
-  await app.register(crearPluginDeAmbiente({ db: crearDb(pool), almacen, concesion }));
+  await app.register(crearPluginDeAmbiente({ db: crearDb(pool), almacen, concesion, reloj }));
   await app.register(crearPluginDePeaje({ db: crearDb(pool) }));
-  await app.register(crearPluginDeAcceso({ db: crearDb(pool), concesion }));
-  await app.register(crearPluginDeStc({ db: crearDb(pool), concesion }));
-  await app.register(crearPluginDeTrafico({ db: crearDb(pool), almacen }));
+  await app.register(crearPluginDeAcceso({ db: crearDb(pool), concesion, reloj }));
+  await app.register(crearPluginDeStc({ db: crearDb(pool), concesion, reloj }));
+  await app.register(crearPluginDeTrafico({ db: crearDb(pool), almacen, reloj }));
   await app.ready();
   return {
     async pedir({ usuario, metodo, url, cuerpo }) {

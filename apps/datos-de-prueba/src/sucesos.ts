@@ -2,6 +2,7 @@
 // mira qué está hecho: repetir la carga no duplica nada y una carga cortada se completa. Las horas que pone el
 // sistema (la comunicación, la firma, la presentación, el cierre) son las reales: ninguna regla se esquiva.
 import { isDeepStrictEqual } from "node:util";
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { Caso, NombreDeUsuario } from "./casos.ts";
 import { claveDelTexto, correo, texto } from "./ficticios.ts";
 import { type Pedido, type Pedir, USUARIOS } from "./montaje.ts";
@@ -17,7 +18,7 @@ export class ErrorDeCarga extends Error {
   }
 }
 
-type Reloj = {
+type RelojDelSuceso = {
   clave: string;
   vence: string;
   cumplidoEn: string | null;
@@ -35,7 +36,7 @@ export type Suceso = {
   inicioTrabajos: string | null;
   normalizadoEn: string | null;
   motivosDeHechoRelevante: string[];
-  relojes: Reloj[];
+  relojes: RelojDelSuceso[];
 };
 
 export function crearCliente(pedir: Pedir) {
@@ -155,7 +156,12 @@ export function sucesosDeLaCarga(casos: readonly Caso[], sucesos: readonly Suces
 }
 
 /** Registra el caso, o completa lo que le falte si ya estaba. Devuelve si lo registró. */
-export async function cargarCaso(cliente: Cliente, caso: Caso, idExistente: string | undefined): Promise<boolean> {
+export async function cargarCaso(
+  cliente: Cliente,
+  caso: Caso,
+  idExistente: string | undefined,
+  reloj: Reloj = relojDelSistema,
+): Promise<boolean> {
   const quien = caso.registra;
   const id = idExistente ?? (await cliente.hacer<{ id: string }>(quien, "/sucesos", caso.alta)).id;
   const url = `/sucesos/${id}`;
@@ -177,7 +183,7 @@ export async function cargarCaso(cliente: Cliente, caso: Caso, idExistente: stri
     await cliente.hacer(quien, `${url}/normalizacion`, { ...caso.normalizacion, version: suceso.version });
     suceso = await leer();
   }
-  await resolverHechoRelevante(cliente, caso, suceso);
+  await resolverHechoRelevante(cliente, caso, suceso, reloj);
   await cargarPersonas(cliente, caso, url);
   await cargarEvidencias(cliente, caso, url);
   await cargarExpediente(cliente, caso, url);
@@ -186,7 +192,7 @@ export async function cargarCaso(cliente: Cliente, caso: Caso, idExistente: stri
 }
 
 /** Contrato 24.3.1: se comunica al concedente y a la CNRT, o se descarta con fundamento. */
-async function resolverHechoRelevante(cliente: Cliente, caso: Caso, suceso: Suceso): Promise<void> {
+async function resolverHechoRelevante(cliente: Cliente, caso: Caso, suceso: Suceso, reloj: Reloj): Promise<void> {
   const quien = caso.registra;
   const relevante = suceso.motivosDeHechoRelevante.length > 0;
   if (relevante && typeof caso.hechoRelevante === "object") {
@@ -214,7 +220,7 @@ async function resolverHechoRelevante(cliente: Cliente, caso: Caso, suceso: Suce
       tipo,
       huella: comunicacion.huella,
       canal: "correo_electronico",
-      enviadaEn: new Date().toISOString(),
+      enviadaEn: reloj.ahora().toISOString(),
       envios: comunicacion.destinos.map(({ destino }) => ({
         destino,
         destinatario: correo(destino.replaceAll("_", "-")),

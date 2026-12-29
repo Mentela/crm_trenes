@@ -2,6 +2,7 @@
 import path from "node:path";
 import { crearAlmacen } from "@crm/archivos";
 import { migrarMonorepo } from "@crm/db";
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { cargarAcceso } from "./acceso.ts";
 import { cargarAmbiente } from "./ambiente.ts";
 import { admitirBase } from "./base.ts";
@@ -64,6 +65,8 @@ export type OpcionesDeCarga = {
   entorno: Record<string, string | undefined>;
   semilla?: string;
   referencia?: Date;
+  /** La hora a la que se carga (los tests, para que la medianoche no caiga en el medio). Por omisión, la real. */
+  reloj?: Reloj;
   /** Para mirar cada pedido (los tests recorren todo lo que se envía). */
   alPedir?: (pedido: Parameters<Pedir>[0]) => void | Promise<void>;
 };
@@ -81,13 +84,13 @@ function relojDelHechoRelevante(suceso: Suceso, ahora: Date): string | null {
 }
 
 export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
-  const { semilla = SEMILLA, alPedir } = opciones;
+  const { semilla = SEMILLA, alPedir, reloj = relojDelSistema } = opciones;
   const entorno = leerEntorno(opciones.entorno);
 
   const almacen = crearAlmacen(entorno.archivos);
   const base = await admitirBase(
     entorno,
-    { semilla, ...(opciones.referencia ? { referencia: opciones.referencia } : {}) },
+    { semilla, reloj, ...(opciones.referencia ? { referencia: opciones.referencia } : {}) },
     () => almacen.prepararBucket(),
   );
   try {
@@ -98,6 +101,7 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
       almacen,
       tamanoMaximoDeArchivo: entorno.archivos.tamanoMaximo,
       concesion: entorno.concesion,
+      reloj,
     });
     try {
       const cliente = crearCliente(async (pedido) => {
@@ -109,17 +113,18 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
         return respuesta;
       });
       // Antes que los sucesos: cada uno guarda si pasó dentro de la concesión al registrarse.
-      const modulos: Resumen["modulos"] = { "Red ferroviaria": await cargarRed(cliente, base.referencia) };
+      const modulos: Resumen["modulos"] = { "Red ferroviaria": await cargarRed(cliente, base.referencia, reloj) };
       const casos = generarCasos({ semilla, referencia: base.referencia });
       const existentes = reconocer(casos, await listarSucesos(cliente));
       let registrados = 0;
       for (const caso of casos) {
-        if (await cargarCaso(cliente, caso, existentes.get(caso.clave))) registrados += 1;
+        if (await cargarCaso(cliente, caso, existentes.get(caso.clave), reloj)) registrados += 1;
       }
       const { tomaDePosesion } = entorno.concesion;
       const contexto = await leerContexto(cliente, {
         referencia: base.referencia,
         tomaDePosesion,
+        reloj,
         sucesos: sucesosDeLaCarga(casos, await listarSucesos(cliente)),
       });
       for (const [nombre, cargarModulo] of MODULOS) modulos[nombre] = await cargarModulo(cliente, contexto);
@@ -128,7 +133,7 @@ export async function cargar(opciones: OpcionesDeCarga): Promise<Resumen> {
       for (const { id } of await listarSucesos(cliente)) {
         sucesos.push(await cliente.leer<Suceso>("concesionario", `/sucesos/${id}`));
       }
-      const ahora = new Date();
+      const ahora = reloj.ahora();
       return {
         referencia: base.referencia,
         registrados,
