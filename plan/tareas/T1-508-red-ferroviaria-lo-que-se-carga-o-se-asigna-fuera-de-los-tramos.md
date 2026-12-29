@@ -49,7 +49,7 @@ requiere_humano: true
 ### Qué queda sin cumplir o sin probar
 
 - `filasQueSiguenSinTramo` no hizo falta: la lista lee dónde está cada cosa y no la calcula desde la baja del límite.
-- Una asignación desde antes de un cambio de progresivas cuyos km siguen dentro de algún tramo, aunque después sean de otra vía, se acepta: el criterio pide solo que no caigan fuera de los tramos.
+- Una asignación desde antes de un cambio de progresivas cuyos km siguen dentro de algún tramo, aunque después sean de otra vía, se aceptaba: el criterio pedía solo que no cayeran fuera de los tramos. Desde [T1-422](T1-422-red-ferroviaria-rutas-de-la-situacion-los-responsables-el-eje-y-las-acciones-legales.md) se rechaza.
 - Las asignaciones ya guardadas que tienen km sin tramo no se rechazan ni se corrigen: salen en la lista.
 - No se miran las zonas, la jurisdicción, los desvíos particulares ni los otros activos.
 - La lista no se pagina, como los otros listados para relevar.

@@ -1,4 +1,5 @@
-// Rutas que escriben en la red (T1-379): la carga inicial y la corrección de atributos. Ninguna borra: no hay `DELETE`, y
+// Rutas que escriben en la red (T1-379): la carga inicial, la corrección de atributos y lo que
+// cambia durante la concesión (T1-422). Ninguna borra: no hay `DELETE`, y
 // la base también lo rechaza (contrato 24.3.3). El permiso de la ruta solo mira el rol; que sea el concesionario, su
 // alcance, el Acta de TdP y el motivo los controla `../aplicacion/`.
 
@@ -13,6 +14,14 @@ import {
   darDeBajaSegmentoDeCapa,
 } from "../aplicacion/bajaDeElementos.ts";
 import { darDeBajaLimite } from "../aplicacion/bajaDeLimite.ts";
+import {
+  anularResponsableMalCargado,
+  asignarResponsableDelRamal,
+  cambiarSituacionDelTramo,
+  darDeBajaResponsableDelRamal,
+  registrarAccionLegalDelPaso,
+  registrarEjeDelRamal,
+} from "../aplicacion/cambiosDeLaRed.ts";
 import {
   cargarClaseRecibida,
   cargarSegmentoDeCapa,
@@ -78,6 +87,14 @@ const LISTADO =
 
 const AVISO =
   "Lo que queda en un km que no es de ningún tramo se carga igual, como viene en el anexo, y sale en `fueraDeTramo`.";
+
+const FUERA_DE_ALCANCE =
+  "Con un alcance restringido, lo que está fuera de él y lo que no existe responden el mismo 403 (contrato 7.2.10.2).";
+const KM_DEL_RESPONSABLE =
+  "Los km sin asignación son del concesionario. Todos tienen que ser de algún tramo todos los días en que rige la asignación: " +
+  "si no, 422 `responsable-fuera-de-la-concesion` con el primer día en que una parte queda afuera. Si en el medio se corrió un " +
+  "tramo y esos km pasan a ser otra vía, 422 `responsable-cambia-de-via` con las asignaciones en que hay que cargarla, una " +
+  "hasta ese día y otra desde ahí (técnico 24.1.3). No guarda nada.";
 
 type Ruta<E> = {
   url: string;
@@ -318,13 +335,21 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/responsables",
     summary: "Asigna un responsable de mantenimiento o de circulación (REQ-RED-006)",
-    description:
-      "Los km sin asignación son del concesionario. Todos tienen que ser de algún tramo todos los días en que rige la " +
-      "asignación: si no, 422 `responsable-fuera-de-la-concesion` con el primer día en que una parte queda afuera y no " +
-      `guarda nada. ${LEIDOS_DESDE_EL_ACTO} ${CORTE}`,
+    description: `${KM_DEL_RESPONSABLE} ${LEIDOS_DESDE_EL_ACTO} ${CORTE}`,
     body: esquemas.altaDeResponsable,
     respuesta: esquemas.responsableCargado,
     ejecutar: cargarResponsable,
+  });
+  cargar({
+    url: "/red/carga-inicial/anulaciones-de-responsables",
+    summary: "Anula una asignación de responsable cargada por error (REQ-RED-006)",
+    description:
+      "Con motivo (422 si falta). No se borra, pero deja de contar a toda fecha, también a las de antes: ninguna lectura la " +
+      "muestra y no decide qué ve un subcontratista. Sus km quedan libres. Una asignación que rigió y termina va con " +
+      `\`/red/cambios/bajas-de-responsables\`. Repetida, 409. ${FUERA_DE_ALCANCE} ${CORTE_CON_ACTA_PENDIENTE}`,
+    body: esquemas.anulacionDeResponsable,
+    respuesta: esquemas.responsableAnulado,
+    ejecutar: anularResponsableMalCargado,
   });
   cargar({
     url: "/red/carga-inicial/anexo-iii",
@@ -530,5 +555,61 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     body: esquemas.correccionDeInicioDeImportacion,
     respuesta: esquemas.inicioDeImportacionCorregido,
     ejecutar: corregirInicioDeImportacion,
+  });
+  const cambiar = montar("Red ferroviaria · cambios durante la concesión");
+  const CAMBIO =
+    "Vale antes y después del Acta de Toma de Posesión. Solo el concesionario, con motivo obligatorio (422 si falta), y no " +
+    `desde después de hoy (422). ${FUERA_DE_ALCANCE} No cambia la extensión de la concesión ni lo ya congelado en el ` +
+    "inventario inicial.";
+  cambiar({
+    url: "/red/cambios/situaciones",
+    summary: "Cambia la situación de un tramo (REQ-RED-005)",
+    description:
+      "Con la causa, el acto y su fecha. La anterior termina ese día y no se pisa. Un tramo no operativo pasa a operar solo con " +
+      `la \`habilitacion\` de la obra que lo rehabilita (contrato 7.4; 422 si falta). ${CAMBIO}`,
+    body: esquemas.cambioDeSituacion,
+    respuesta: esquemas.situacionCargada,
+    ejecutar: cambiarSituacionDelTramo,
+  });
+  cambiar({
+    url: "/red/cambios/responsables",
+    summary: "Asigna un responsable de mantenimiento o de circulación (REQ-RED-006)",
+    description:
+      "Con el instrumento y su fecha; un subcontratista, con la `autorizacion` del Concedente (contrato 21.1.1; 422 si falta). " +
+      `Puede tener fin (\`vigenteHasta\`), también después de hoy. ${KM_DEL_RESPONSABLE} ${LEIDOS_DESDE_EL_ACTO} ${CAMBIO}`,
+    body: esquemas.asignacionDeResponsable,
+    respuesta: esquemas.responsableCargado,
+    ejecutar: asignarResponsableDelRamal,
+  });
+  cambiar({
+    url: "/red/cambios/bajas-de-responsables",
+    summary: "Le pone fin a una asignación de responsable, o lo adelanta (REQ-RED-006)",
+    description:
+      "Desde ese día los km vuelven al concesionario, salvo otra asignación. Si ya tenía fin, solo se adelanta, y el que tenía " +
+      `queda guardado; para alargarla se asigna otra desde ese día (422). ${CAMBIO}`,
+    body: esquemas.bajaDeResponsable,
+    respuesta: esquemas.responsableDadoDeBaja,
+    ejecutar: darDeBajaResponsableDelRamal,
+  });
+  cambiar({
+    url: "/red/cambios/ejes",
+    summary: "Registra un eje georreferenciado nuevo de un ramal (REQ-RED-024)",
+    description:
+      "Con el km de su primer y su último vértice. Rige desde después del anterior (409 si no), que queda con su fin. " +
+      `${LEIDOS_DESDE_EL_ACTO} ${CAMBIO}`,
+    body: esquemas.cambioDeEje,
+    respuesta: esquemas.eje,
+    ejecutar: registrarEjeDelRamal,
+  });
+  cambiar({
+    url: "/red/cambios/acciones-legales-de-pasos-a-nivel",
+    summary: "Registra una acción legal iniciada por un paso a nivel (REQ-RED-014)",
+    description:
+      "Con su fecha, que no es posterior a hoy, su tipo y su constancia. Desde esa fecha el paso no autorizado sale de los " +
+      "expuestos a la multa (anexo IV 5.3.3). No se borra ni se corrige: la misma dos veces responde 409. Vale antes y después " +
+      `del Acta de Toma de Posesión. Solo el concesionario. ${FUERA_DE_ALCANCE}`,
+    body: esquemas.accionLegalDePaso,
+    respuesta: esquemas.accionLegalRegistrada,
+    ejecutar: registrarAccionLegalDelPaso,
   });
 }
