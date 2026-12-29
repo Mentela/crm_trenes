@@ -407,7 +407,8 @@ describe("recurrencia en lote en el tablero (T1-153)", () => {
     } finally {
       entorno.dependencias.consultasDeRed = consultasDeRed;
     }
-    expect(errores).toEqual([{ err: expect.objectContaining({ message: "la red no responde" }) }]);
+    // La clase del error y nada de su mensaje, que puede citar un valor de la base (T1-558).
+    expect(errores).toEqual([{ error: { nombre: "Error" } }]);
     // De vuelta la red, vuelve la recurrencia.
     expect((await tablero(usuario)).sucesos.map((s) => s.recurrencia.recurrente).sort()).toEqual([false, true]);
   });
