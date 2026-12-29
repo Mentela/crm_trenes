@@ -10,7 +10,7 @@ import { cambioDeExtension } from "./cargaInicial.ts";
 import { convertirDms } from "./coordenadas.ts";
 import { type CasoPedido, type PedidoDeCaso, type TramoDeValor, tramoPedido, validarCaso } from "./datosDePaso.ts";
 import { enMetros, extremosEnMetros, normalizarKm } from "./km.ts";
-import { type ExtensionDeLimite, limiteSuperado } from "./limites.ts";
+import type { ExtensionDeLimite } from "./limites.ts";
 import { type LimitesDePatio, puntoInvalido, TIPOS_DE_PUNTO, type TipoDePunto } from "./puntos.ts";
 import { cambioInvalido, type ErrorDeCampo, type FechaCivil, rigeEn } from "./vigencia.ts";
 
@@ -102,6 +102,12 @@ export function primerDiaDeLosDos(
 
 const CON_SUS_LIMITES = "y, si es un patio, con sus límites en el mismo pedido";
 
+/** El km pedido ya es el que rige ese día (el último, sin fecha): mandarlo no cambia nada. */
+export function esElKmDeEseDia(kms: readonly (Dias & { km: number })[], fecha: FechaCivil | null, km: number): boolean {
+  const eseDia = fecha === null ? kms.at(-1) : kms.find((v) => rigeEn(v, fecha));
+  return eseDia !== undefined && enMetros(eseDia.km) === enMetros(km);
+}
+
 /** `plataforma/red` no reescribe un km que ya rigió: el nuevo va desde un día posterior a su inicio (422). */
 export function exigirFechaParaElKm(
   { km, fecha }: CorreccionDeEstacionPedida,
@@ -110,8 +116,7 @@ export function exigirFechaParaElKm(
   { primerDia, hoy }: KmQueRige,
 ): void {
   if (km === undefined || fecha === null || fecha >= primerDia) return;
-  const eseDia = kms.find((v) => rigeEn(v, fecha))?.km;
-  if (eseDia !== undefined && enMetros(eseDia) === enMetros(km)) return;
+  if (esElKmDeEseDia(kms, fecha, km)) return;
   const dia = primerDiaDeLosDos(atributos, primerDia, km) as FechaCivil;
   const mensaje =
     `El km que rige empieza el ${kms.at(-1)?.vigenteDesde} y no se reescribe: el nuevo va después de ese día. La primera ` +
@@ -119,10 +124,10 @@ export function exigirFechaParaElKm(
   throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
 }
 
-/** Valida el pedido (422 con todos los problemas juntos). `diaParaElKm`: desde cuándo se puede poner ese km. */
+/** Valida el pedido (422 con todo junto). `diaParaElKm`: desde cuándo se puede poner ese km, o si ya rige. */
 export function validarPedidoDeEstacion(
   pedido: PedidoDeDatosDeEstacion,
-  diaParaElKm: (km: number) => { dia: FechaCivil; hoy: FechaCivil },
+  diaParaElKm: (km: number, fecha: FechaCivil | null) => { dia: FechaCivil; hoy: FechaCivil; yaRige?: boolean },
 ): CorreccionDeEstacionPedida {
   const caso = validarCaso(pedido);
   const { tipo, limitesDePatio, km, posicion } = pedido;
@@ -147,10 +152,11 @@ export function validarPedidoDeEstacion(
     // El km es de `plataforma/red`, que no reescribe una versión que ya rigió: solo admite uno nuevo desde un día posterior.
     pedida.km = normalizarKm(km, "km");
     if (caso.caso === "mal-cargado") {
-      const { dia, hoy } = diaParaElKm(pedida.km);
-      const mensaje =
-        "El km de una estación no se corrige desde el principio, sino desde un día posterior al inicio del que rige: " +
-        `mandalo ${conCambioDesde(dia, hoy)} ${CON_SUS_LIMITES}`;
+      const { dia, hoy, yaRige } = diaParaElKm(pedida.km, caso.fecha);
+      const mensaje = yaRige
+        ? `El km ${pedida.km} ya es el que rige: el pedido va sin el km`
+        : "El km de una estación no se corrige desde el principio, sino desde un día posterior al inicio del que rige: " +
+          `mandalo ${conCambioDesde(dia, hoy)} ${CON_SUS_LIMITES}`;
       errores.push({ campo: "km", mensaje });
     }
   }
@@ -203,7 +209,7 @@ const esMalCargado = (que: string, dia: FechaCivil) =>
       campo: "vigenteDesde",
       mensaje:
         `${que} de antes empieza ese mismo día (${dia}): si nunca fue así, va en un pedido aparte con «mal-cargado» y ` +
-        `\`enFecha\` ${dia}`,
+        `\`enFecha\` ${dia}, sin el km`,
     },
   ]);
 
@@ -227,14 +233,19 @@ export function decidirAtributos(
 }
 
 /**
- * Un «cambio» del tipo o los límites desde el mismo día en que empieza lo que rige es «mal-cargado» (422), salvo que traiga
- * también el km: el km no se corrige como mal cargado y los dos van en el mismo pedido, así que ese inicio se reemplaza con
- * otra corrección encima. Se llama después de `exigirKmEntreLosLimites`: si el km viejo queda afuera, mandar solo los
- * límites con «mal-cargado» tampoco serviría, y ese error dice qué sirve.
+ * Un «cambio» del tipo o los límites desde el mismo día en que empieza lo que rige es «mal-cargado» (422), salvo que
+ * cambie también el km (uno igual al que rige no cuenta): el km no se corrige como mal cargado y los dos van en el mismo
+ * pedido, así que ese inicio se reemplaza con otra corrección encima. Se llama después de `exigirKmEntreLosLimites`: si el
+ * km viejo queda afuera, mandar solo los límites con «mal-cargado» tampoco serviría, y ese error dice qué sirve.
  */
-export function exigirQueSeaUnCambio(pedida: CorreccionDeEstacionPedida, enElTiempo: readonly TramoDeValor[]): void {
+export function exigirQueSeaUnCambio(
+  pedida: CorreccionDeEstacionPedida,
+  enElTiempo: readonly TramoDeValor[],
+  kms: readonly (Dias & { km: number })[],
+): void {
   const tramo = tramoPedido(pedida, enElTiempo, QUE);
-  if (pedida.km === undefined && desdeSuInicio(pedida, tramo)) {
+  const cambiaElKm = pedida.km !== undefined && !esElKmDeEseDia(kms, pedida.fecha, pedida.km);
+  if (!cambiaElKm && desdeSuInicio(pedida, tramo)) {
     throw esMalCargado("El tipo o el límite de patio", tramo.vigenteDesde);
   }
 }
@@ -286,24 +297,50 @@ export function exigirKmEntreLosLimites(
   }
 }
 
+type Km = { kmDesde: number; kmHasta: number };
+const enComun = ([a, b]: readonly [number, number], [c, d]: readonly [number, number]) =>
+  Math.max(0, Math.min(b, d) - Math.max(a, c));
+
 /**
- * Corregir los límites de un patio no lo pasa al otro lado de un límite de la concesión, tampoco en parte (contrato 6.2.1;
- * REQ-RED-007). `antes` son sus límites o, si no era un patio, su km. Achicarlo hacia adentro sí se puede.
+ * Corregir un patio no cambia la extensión de la concesión (contrato 6.2.1; REQ-RED-007): no empieza a ocupar un lado de un
+ * límite que no ocupaba, en ningún sentido, ni ocupa más de un lado de afuera. Achicarlo, moverlo sin ocupar más afuera o
+ * agrandarlo adentro sí se puede. `antes` son sus límites o, si no era un patio, su km dos veces.
+ *
+ * Los límites parten el ramal en lados. Son de la concesión los que tienen algún tramo (ninguno cruza un límite); sin
+ * tramos cargados, el de las progresivas menores, como en `limiteSuperado`.
  */
 export function exigirPatioDelMismoLado(
   limites: readonly ExtensionDeLimite[],
   ramal: string,
   antes: LimitesDePatio,
   { valor: { limitesDePatio }, vigenteDesde }: AtributosCorregidos,
+  tramos: readonly (Km & { vigenteHasta: FechaCivil | null })[] = [],
 ): void {
   if (!limitesDePatio) return;
-  const pasado = limites.find((l) => {
-    if (l.vigenteHasta !== null && l.vigenteHasta <= vigenteDesde) return false;
-    const masAlla = (p: LimitesDePatio) =>
-      [p.kmInicio, p.kmFin].some((km) => limiteSuperado([l], { ramal, km }) !== undefined);
-    return !masAlla(antes) && masAlla(limitesDePatio);
+  const rigeDespues = (v: { vigenteHasta: FechaCivil | null }) =>
+    v.vigenteHasta === null || v.vigenteHasta > vigenteDesde;
+  const bordes = limites.filter((l) => l.ramal === ramal && rigeDespues(l)).map((l) => enMetros(l.km));
+  bordes.sort((a, b) => a - b);
+  const lados = [...bordes, Infinity].map((hasta, i): [number, number] => [bordes[i - 1] ?? -Infinity, hasta]);
+  const vias = tramos.filter(rigeDespues).map(extremosEnMetros);
+  const conVia = lados.filter((lado) => vias.some((via) => enComun(via, lado) > 0));
+  const deLaConcesion = conVia.length > 0 ? conVia : lados.slice(0, 1);
+
+  const enOrden = (p: LimitesDePatio) => extremosEnMetros({ kmDesde: p.kmInicio, kmHasta: p.kmFin });
+  const [suyo, nuevo] = [enOrden(antes), enOrden(limitesDePatio)];
+  const pasado = lados.find((lado) => {
+    const ocupa = enComun(nuevo, lado);
+    if (ocupa === 0) return false;
+    const adentro = deLaConcesion.includes(lado);
+    const [km, fin] = suyo;
+    // Una estación es un punto y todavía no ocupa nada: se mira de qué lado está. Justo en el límite, es de la concesión.
+    if (km === fin) return adentro ? km < lado[0] || km > lado[1] : km <= lado[0] || km >= lado[1];
+    const ocupaba = enComun(suyo, lado);
+    return ocupaba === 0 || (!adentro && ocupa > ocupaba);
   });
   if (!pasado) return;
-  const mensaje = `El patio pasa del otro lado del límite de la concesión del km ${pasado.km}`;
+  const [desde, hasta] = pasado;
+  const limite = (desde === -Infinity || suyo[0] >= hasta ? hasta : desde) / 1000;
+  const mensaje = `El patio ocuparía más que antes del otro lado del límite de la concesión del km ${limite}`;
   throw cambioDeExtension("limitesDePatio", mensaje);
 }

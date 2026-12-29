@@ -10,6 +10,7 @@ import {
   atributosEnTexto,
   decidirAtributos,
   decidirPosicion,
+  esElKmDeEseDia,
   exigirFechaParaElKm,
   exigirPatioDelMismoLado,
   exigirQueSeaUnCambio,
@@ -41,6 +42,7 @@ import {
   ubicarSinDelatar,
 } from "./escrituraDelUsuario.ts";
 import { type ConNumeracion, exigirNumeracionDelDato } from "./numeracionLeida.ts";
+import { tramosDelRamal } from "./tramos.ts";
 
 export type EntradaDeDatosDeEstacion = PedidoDeDatosDeEstacion & ConNumeracion & { estacionId: string; motivo: string };
 
@@ -51,10 +53,10 @@ const sinAtributos = () => {
 
 /**
  * Corrige lo que se pide, todo o nada. El tipo, los límites y la posición tienen los dos casos; el km, que es de
- * `plataforma/red`, solo «cambio». Rechaza una estación dada de baja (422), lo que ya dice eso (409), un km o un límite de
- * patio que pasa al otro lado de un límite de la concesión (`cambio-de-extension`, 422), los km leídos con otras
- * progresivas (`numeracion-concurrente`, 409) y un patio con su km fuera de sus límites algún día (`punto-invalido`, 422;
- * reglamento operativo art. 14).
+ * `plataforma/red`, solo «cambio». Rechaza una estación dada de baja (422), lo que ya dice eso (409), un km que pasa al
+ * otro lado de un límite de la concesión o un patio que ocupa más de ese lado (`cambio-de-extension`, 422), los km
+ * leídos con otras progresivas (`numeracion-concurrente`, 409) y un patio con su km fuera de sus límites algún día
+ * (`punto-invalido`, 422; reglamento operativo art. 14).
  */
 export const corregirDatosDeEstacion = (
   deps: DependenciasDeEscritura,
@@ -80,9 +82,10 @@ export const corregirDatosDeEstacion = (
       const kms = await kmsDeLaEstacion(trx, estacionId);
       const atributos = await atributosEnElTiempo(trx, estacionId);
       const { primerDia } = kmVigente;
-      const pedida = validarPedidoDeEstacion(entrada, (km) => ({
+      const pedida = validarPedidoDeEstacion(entrada, (km, fecha) => ({
         dia: primerDiaDeLosDos(atributos ?? [], primerDia, km) as FechaCivil,
         hoy,
+        yaRige: esElKmDeEseDia(kms, fecha, km),
       }));
       const tocaAtributos = pedida.tipo !== undefined || pedida.limitesDePatio !== undefined;
       if (tocaAtributos && !atributos) throw sinAtributos();
@@ -115,7 +118,8 @@ export const corregirDatosDeEstacion = (
         const { anterior, valor, vigenteDesde, vigenteHasta } = nuevos;
         const suKm = (kms.find((k) => rigeEn(k, vigenteDesde)) ?? kmVigente).km;
         const antes = anterior.limitesDePatio ?? { kmInicio: suKm, kmFin: suKm };
-        exigirPatioDelMismoLado(await limitesDelRamal(trx, ramal), ramal, antes, nuevos);
+        const limites = await limitesDelRamal(trx, ramal);
+        exigirPatioDelMismoLado(limites, ramal, antes, nuevos, await tramosDelRamal(trx, ramal));
         await agregar(vigenteDesde, atributos, (r) => insertarCorreccionDeAtributos(trx, estacionId, nuevos, r));
         const dias = { vigenteDesde, vigenteHasta };
         if (anterior.tipo !== valor.tipo) {
@@ -152,7 +156,7 @@ export const corregirDatosDeEstacion = (
       if (corregidos.length === 0) throw sinNadaQueCorregir();
       const desdeCuando = corregidos.map((c) => c.vigenteDesde).sort()[0] as FechaCivil;
       await exigirPatioConSuKm(trx, estacionId, desdeCuando, { primerDia, hoy, km: pedida.km });
-      if (nuevos && atributos) exigirQueSeaUnCambio(pedida, atributos);
+      if (nuevos && atributos) exigirQueSeaUnCambio(pedida, atributos, kms);
 
       const datos: DatosDeEstacionCorregidos = { estacionId, linea, ramal, caso: pedida.caso, corregidos };
       await auditar<TablasDeEscritura>(trx, {

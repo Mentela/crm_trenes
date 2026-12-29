@@ -163,4 +163,44 @@ describe("exigirPatioDelMismoLado", () => {
     f(limites(8, 9), null, limites(8, 10))();
     f(limites(8, 9), null, null)();
   });
+
+  it("REQ-RED-007: mira los dos sentidos, límite por límite; de afuera es el lado sin tramos, y sin ninguno el de los km mayores", () => {
+    const con = (kms: number[], tramos: [number, number][]) => {
+      const suyos = kms.flatMap((km) => limite(null).map((l) => ({ ...l, km })));
+      const vias = tramos.map(([kmDesde, kmHasta]) => ({ kmDesde, kmHasta, vigenteHasta: null }));
+      return (antes: [number, number], valor: [number, number]) => {
+        try {
+          exigirPatioDelMismoLado(suyos, "uc", limites(...antes), corregido(limites(...valor)), vias);
+          return null;
+        } catch (error) {
+          return error instanceof ErrorDeDominio ? error.errores?.[0]?.mensaje : error;
+        }
+      };
+    };
+    const del = (km: number) => expect.stringMatching(new RegExp(` del km ${km}$`));
+    const uno = con([10], []);
+    expect(uno([10.5, 12], [2, 12])).toEqual(del(10));
+    expect(uno([10.5, 12], [10.5, 12.001])).toEqual(del(10));
+    expect(uno([10.5, 12], [20, 21.5])).toBeNull();
+    expect(uno([10.5, 12], [9, 10])).toEqual(del(10));
+    // Los dos extremos: adentro crece, y afuera de cualquiera no.
+    const dos = con([10, 30], [[30, 10]]);
+    expect(dos([14, 16], [10, 30])).toBeNull();
+    expect(dos([9, 16], [8, 16])).toEqual(del(10));
+    expect(dos([28, 31], [28, 32])).toEqual(del(30));
+    // Un punto justo en el extremo es de la concesión.
+    expect(dos([30, 30], [29, 30])).toBeNull();
+    expect(dos([30, 30], [30, 31])).toEqual(del(30));
+    // Un empalme con tramos de los dos lados: ninguno es de afuera, y ocupar el otro no se puede en ningún sentido.
+    const empalme = con(
+      [20],
+      [
+        [10, 20],
+        [20, 30],
+      ],
+    );
+    expect(empalme([22, 24], [21, 29])).toBeNull();
+    expect(empalme([12, 14], [12, 21])).toEqual(del(20));
+    expect(empalme([22, 24], [19, 24])).toEqual(del(20));
+  });
 });

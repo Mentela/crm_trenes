@@ -37,13 +37,18 @@ const RAMALES: Record<string, string[]> = {
     ],
     ...["evento", "sin-atributos", "importa", "rechazos", "antes"],
     ...["mismo-dia", "primer-dia", "patio-despues", "km-de-hoy"],
-    ...Array.from({ length: 9 }, (_, i) => `combina-${i}`),
+    ...Array.from({ length: 12 }, (_, i) => `combina-${i}`),
+    ...["km-igual", "sacada", "sacada-del-anexo", "fin-6", "fin-10", "fin-estacion", "fin-8"],
   ],
   belgrano: ["b1"],
   "san-martin": ["s1"],
 };
 /** Los que tienen dos tramos seguidos, del km 10 al 20 y del 20 al 30. */
-const CON_DOS_TRAMOS = ["sigue-abajo", "sigue-arriba", "sigue-justo", "sale-abajo", "sale-arriba", "otra-punta"];
+const CON_DOS_TRAMOS = [
+  ...["sigue-abajo", "sigue-arriba", "sigue-justo", "sale-abajo", "sale-arriba", "otra-punta"],
+  // Con límites de la concesión.
+  ...["dos-extremos", "fin-lejos", "fin-en-la-punta", "fin-despues"],
+];
 
 /** Con 100 m sin tramo entre los dos: del km 10 al 19,9 y del 20 al 30. */
 const CON_HUECO = "con-hueco";
@@ -277,6 +282,53 @@ describe("el tipo y los límites de patio", () => {
     await e.escribir(DATOS, cambio(id, { limitesDePatio: { kmInicio: 8.5, kmFin: 9.5 } }));
   });
 
+  // Un patio ocupa lo que hay entre sus límites: se mira cuánto de eso queda de cada lado del fin de la concesión (km 10).
+  const finDeConcesion = (ramal: string, km: number) =>
+    e.escribir(`${CARGA}/limites`, {
+      ...{ ramal, km, tipo: "fin-de-concesion", fuente: "Circular 5, C62", vigenteDesde: DESDE },
+    });
+  const alReves = ([inicio, fin]: readonly [number, number]) => [fin, inicio] as const;
+  it.each([
+    { ramal: "fin-6", km: 7, antes: [6, 10.2], pasa: [6, 50], entra: [2, 10.1] },
+    { ramal: "fin-10", km: 11, antes: [10.5, 12], pasa: [2, 12], entra: [10.8, 12.3] },
+    { ramal: "fin-estacion", km: 12.5, antes: null, pasa: [2, 13], entra: [12, 13] },
+    { ramal: "fin-8", km: 9, antes: [8, 9.8], pasa: [8, 50], entra: [7, 10] },
+  ] as const)("REQ-RED-007: un patio no ocupa más de un lado del límite de la concesión ($ramal)", async (caso) => {
+    const { ramal, km, antes, pasa, entra } = caso;
+    await finDeConcesion(ramal, 10);
+    for (const orden of [(l: readonly [number, number]) => l, alReves]) {
+      const nombre = `Patio ${orden === alReves ? "al revés" : "derecho"}`;
+      const id = await cargar(ramal, km, { nombre, ...(antes ? patio(...orden(antes)) : {}) });
+      for (const pide of [mal, cambio]) {
+        await rechazar(422, pide(id, patio(...orden(pasa))), "cambio-de-extension");
+        await rechazar(422, pide(id, patio(...alReves(pasa))), "cambio-de-extension");
+      }
+      await e.escribir(DATOS, cambio(id, patio(...orden(entra))));
+    }
+  });
+
+  it("REQ-RED-007: con los dos extremos de la concesión, un patio crece entre ellos y no hacia afuera de ninguno", async () => {
+    // La concesión va del km 10 al 30.
+    await finDeConcesion("dos-extremos", 10);
+    await finDeConcesion("dos-extremos", 30);
+    const pasa = (id: string, a: number, b: number) => rechazar(422, cambio(id, patio(a, b)), "cambio-de-extension");
+    const adentro = await cargar("dos-extremos", 15, patio(14, 16));
+    await pasa(adentro, 9, 16);
+    await pasa(adentro, 14, 31);
+    await e.escribir(DATOS, cambio(adentro, patio(10, 30)));
+    const sobreElPrimero = await cargar("dos-extremos", 11, patio(9.8, 12));
+    await pasa(sobreElPrimero, 2, 12);
+    await pasa(sobreElPrimero, 9.8, 31);
+    await e.escribir(DATOS, cambio(sobreElPrimero, patio(9.9, 20)));
+    const sobreElSegundo = await cargar("dos-extremos", 29, patio(28, 30.2));
+    await pasa(sobreElSegundo, 28, 50);
+    await e.escribir(DATOS, cambio(sobreElSegundo, patio(15, 30.2)));
+    // Una estación justo en el extremo es de la concesión.
+    const enElExtremo = await cargar("dos-extremos", 10);
+    await pasa(enElExtremo, 9, 10);
+    await e.escribir(DATOS, cambio(enElExtremo, patio(10, 11)));
+  });
+
   it("REQ-RED-012: una dada de baja, 404 si fue por mal cargada; sin atributos en el módulo, 422", async () => {
     const id = await cargar("baja", 3);
     await e.escribir(DATOS, mal(id, { tipo: "apeadero" }));
@@ -306,7 +358,8 @@ describe("mover el km y los límites de un patio desde un día en que ya se corr
     return { listo: r.statusCode === 201, dice: String(r.json().detail) };
   };
   /** El pedido que nombra el error: el caso y la fecha, con lo que se quería dejar. */
-  const elQueDice = (id: string, mensaje: string, quiere: { km: number }) => {
+  const elQueDice = (id: string, mensaje: string, pedido: object, quiere: { km?: number }) => {
+    if (mensaje.includes("va sin el km")) return { ...pedido, km: undefined };
     const juntos = /con «cambio» desde el (\d{4}-\d\d-\d\d)/.exec(mensaje)?.[1];
     if (juntos) return cambio(id, quiere, juntos);
     const enFecha = /«mal-cargado» y `enFecha` (\d{4}-\d\d-\d\d)/.exec(mensaje)?.[1];
@@ -378,10 +431,29 @@ describe("mover el km y los límites de un patio desde un día en que ya se corr
     expect(r.detail).toContain("«cambio» desde el 2026-06-16 (todavía no llegó: se manda ese día)");
   });
 
+  it("REQ-RED-012: mandar el km que ya rige no cambia nada: desde el inicio de lo equivocado es «mal-cargado»", async () => {
+    const id = await cargar("km-igual", 3);
+    const solo = await rechazar(422, cambio(id, { tipo: "puerto" }, DESDE), "cambio-invalido");
+    const conElKm = await rechazar(422, cambio(id, { tipo: "puerto", km: 3 }, DESDE), "cambio-invalido");
+    expect(conElKm.detail).toBe(solo.detail);
+    expect(conElKm.detail).toContain("sin el km");
+    const malCargado = await rechazar(422, mal(id, { tipo: "puerto", km: 3 }), "punto-invalido");
+    expect(malCargado.detail).toContain("va sin el km");
+    await e.escribir(DATOS, mal(id, { tipo: "puerto", enFecha: DESDE }));
+    expect(await dice(id, DESDE)).toEqual(["puerto", null, 3]);
+    // Otro día sí es un cambio, y el km igual no molesta.
+    const r = await e.escribir(DATOS, cambio(id, { tipo: "apeadero", km: 3 }));
+    expect(r.corregidos.map((c: { campo: string }) => c.campo)).toEqual(["tipo"]);
+  });
+
   // El tipo y los límites, y el km, empiezan antes de la fecha del pedido (nunca se corrigieron), ese día o después.
   const DESPUES = "2026-06-01";
   const INICIOS = [DESDE, DIA, DESPUES];
-  const casos = INICIOS.flatMap((limites) => INICIOS.map((km) => ({ limites, km }))).map((c, i) => ({ ...c, i }));
+  // La víspera, para que los límites empiecen el primer día en que se puede mover el km.
+  const casos = INICIOS.flatMap((limites) => [...INICIOS, VISPERA].map((km) => ({ limites, km }))).map((c, i) => ({
+    ...c,
+    i,
+  }));
   it.each(casos)(
     "REQ-RED-012: con los límites desde $limites y el km desde $km, cada error manda a un pedido que se acepta",
     async ({ limites, km, i }) => {
@@ -393,6 +465,19 @@ describe("mover el km y los límites de un patio desde un día en que ya se corr
         [LOS_DOS, LOS_DOS],
         [entre(1, 5), aLosDosLados],
         [aLosDosLados, aLosDosLados],
+        // El km que ya rige: el cargado y el corregido.
+        [
+          { km: 3, ...entre(1, 5) },
+          { km: 3, ...entre(1, 5) },
+        ],
+        [
+          { km: 3.5, ...entre(1, 5) },
+          { km: 3.5, ...entre(1, 5) },
+        ],
+        [
+          { km: 3, tipo: "puerto" },
+          { km: 3, tipo: "puerto" },
+        ],
       ] as const;
       let [n, rechazados] = [0, 0];
       for (const [datos, quiere] of pedidos) {
@@ -404,7 +489,7 @@ describe("mover el km y los límites de un patio desde un día en que ya se corr
           const r = await responde(pedir(id, datos));
           if (r.listo) continue;
           rechazados += 1;
-          const siguiente = elQueDice(id, r.dice, quiere);
+          const siguiente = elQueDice(id, r.dice, pedir(id, datos), quiere);
           const despues = await responde(siguiente);
           expect(
             despues.listo,
@@ -503,6 +588,25 @@ describe("la posición", () => {
     expect(nuevos).toBe(0);
     expect(JSON.stringify(informe)).toContain("ya tiene posición, de una corrección");
     expect([await enGrados(id, VISPERA), await enGrados(id, HOY)]).toEqual([null, EN_B]);
+  });
+
+  it("REQ-RED-012: a la que se le sacó la posición el anexo 2 no le pone otra, y el informe dice dónde se carga", async () => {
+    for (const [i, ramal] of ["sacada", "sacada-del-anexo"].entries()) {
+      const id = await cargar(ramal, 3);
+      const url = `${CARGA}/coordenadas-de-estaciones`;
+      if (i === 0) await e.escribir(DATOS, mal(id, posicion(...A)));
+      else await e.escribir(url, anexo2(57, ramal, [["Parada 3", A]]));
+      await e.escribir(DATOS, mal(id, { posicion: null }));
+      const { nuevos, informe } = await e.escribir(url, anexo2(58 + i, ramal, [["Parada 3", B]]));
+      expect(nuevos).toBe(0);
+      expect(informe.entradas).toEqual([expect.objectContaining({ estado: "rechazada", motivo: "duplicado" })]);
+      expect(informe.entradas[0].detalle).toContain("se sacó con una corrección");
+      expect(informe.entradas[0].detalle).toContain(DATOS);
+      expect(informe.entradas[0].detalle).not.toContain("ya tiene posición");
+      // Lo que dice sirve.
+      await e.escribir(DATOS, mal(id, posicion(...B)));
+      expect(await enGrados(id, HOY)).toEqual(EN_B);
+    }
   });
 });
 
@@ -680,6 +784,48 @@ describe("correr un tramo con un patio encima", () => {
     // Corrido el segundo, el primero ya no tiene otro pegado: nada explica que el límite 11 quede afuera.
     await e.escribir(PROGRESIVAS, correr("otra-punta/20", 25, 35));
     await frena(correr("otra-punta/10", 15, 25), delPrimero);
+  });
+
+  // Contrato 6.2.1: lo que el patio ocupa fuera de la concesión no crece, y eso no traba correr el tramo.
+  it("REQ-RED-007: un patio a caballo del fin de la concesión se corrige antes o después de correr los tramos", async () => {
+    for (const [ramal, km, inicio, frena] of [
+      ["fin-en-la-punta", 29, 28, true],
+      ["fin-despues", 23, 22, false],
+    ] as const) {
+      const limite = { ramal, km: 30, tipo: "fin-de-concesion", fuente: "Circular 5, C62", vigenteDesde: DESDE };
+      await e.escribir(`${CARGA}/limites`, limite);
+      const id = await cargar(ramal, km, patio(inicio, 31));
+      const corregir = () => e.escribir(DATOS, cambio(id, { km: km - 5, ...patio(inicio - 5, 26) }));
+      await e.escribir(PROGRESIVAS, correr(`${ramal}/10`, 5, 15));
+      const segundo = correr(`${ramal}/20`, 15, 25);
+      if (frena) {
+        await rechazar(409, segundo, "tramo-con-elementos-encima", undefined, PROGRESIVAS);
+        await corregir();
+        // El límite 26 pasa la punta nueva del tramo, como en un hueco: uno provisorio, se corre y va el definitivo.
+        await rechazar(409, segundo, "tramo-con-elementos-encima", undefined, PROGRESIVAS);
+        const limites = (kmFin: number) => ({ enFecha: DIA, limitesDePatio: { kmInicio: 23, kmFin } });
+        await e.escribir(DATOS, mal(id, limites(25)));
+        await e.escribir(PROGRESIVAS, segundo);
+        await e.escribir(DATOS, mal(id, limites(26)));
+      } else {
+        await e.escribir(PROGRESIVAS, segundo);
+        await corregir();
+      }
+      expect(await dice(id, DIA)).toEqual(["patio", [inicio - 5, 26], km - 5]);
+    }
+  });
+
+  it("REQ-RED-007: si correr el tramo acerca el patio al fin de la concesión, afuera sigue ocupando lo mismo", async () => {
+    // El límite está 5 km después del último tramo; el patio lo pasa por 500 m.
+    const limite = { ramal: "fin-lejos", km: 35, tipo: "fin-de-concesion", fuente: "Circular 5, C62" };
+    await e.escribir(`${CARGA}/limites`, { ...limite, vigenteDesde: DESDE });
+    const id = await cargar("fin-lejos", 22, patio(21, 35.5));
+    const tramo = correr("fin-lejos/20", 25, 35);
+    await rechazar(409, tramo, "tramo-con-elementos-encima", undefined, PROGRESIVAS);
+    await rechazar(422, cambio(id, { km: 27, ...patio(26, 40.5) }), "cambio-de-extension");
+    await e.escribir(DATOS, cambio(id, { km: 27, ...patio(26, 35.5) }));
+    await e.escribir(PROGRESIVAS, tramo);
+    expect(await dice(id, DIA)).toEqual(["patio", [26, 35.5], 27]);
   });
 
   it("REQ-RED-003: en un tramo que se invierte, el límite de inicio pasa a ser el mayor", async () => {
