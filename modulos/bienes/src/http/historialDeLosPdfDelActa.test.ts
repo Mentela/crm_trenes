@@ -990,6 +990,34 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
     },
   );
 
+  it("REQ-BIE-006: un acta en almacenamiento en frío (403 InvalidObjectState) queda sin verificar, con su motivo, y no como una alteración, y la constancia alterada se ve igual", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, errorDeS3("InvalidObjectState", 403));
+    conOtraHuella.add(segunda.archivo.clave);
+    const verificacion = await verificar(inventario.id);
+    expect(verificacion.integro).toBe(false);
+    expect(delAlmacen(verificacion)).toEqual([SIN_VERIFICAR, SANA, ALTERADA]);
+    expect(soloDelAlmacen(verificacion)[0]?.detalle).toMatch(/no se pudo verificar, .*almacenamiento en frío/);
+    expect(alertas()).toEqual([
+      expect.objectContaining({ comprobado: "pdf-del-acta", motivo: "archivo-en-frio", codigo: "InvalidObjectState" }),
+      expect.objectContaining({ documentoId: segunda.id, motivo: "otro-archivo" }),
+    ]);
+    const registro = await auditada();
+    expect(registro).toMatchObject({
+      integro: false,
+      sinVerificar: [{ comprobado: "pdf-del-acta", motivo: "archivo-en-frio" }],
+    });
+    expect(registro?.archivos?.map((a) => a.motivos)).toEqual([["archivo-en-frio"], [], ["otro-archivo"]]);
+  });
+
+  it("REQ-BIE-006: un 403 de la firma al leer (SignatureDoesNotMatch) corta la verificación, aunque el listado responda: ni sin verificar, ni registro", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, errorDeS3("SignatureDoesNotMatch", 403));
+    const antes = await auditadas(inventario.id, "verificar");
+    const respuesta = await pedir(USUARIOS.cnrt, `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`);
+    expect(respuesta.statusCode).toBe(500);
+    expect(alertas().filter((r) => "motivo" in r)).toEqual([]);
+    expect(await auditadas(inventario.id, "verificar")).toEqual(antes);
+  });
+
   it("REQ-BIE-006: un 400 de todo el almacén corta la verificación aunque su código sea el de una clave o una versión rechazada", async () => {
     fallaAlLeer.set(inventario.archivo.clave, errorDeS3("XMinioInvalidResourceName", 400));
     caida = errorDeS3("ExpiredToken", 400);

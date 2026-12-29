@@ -22,6 +22,8 @@ export type Rechazo =
   | "version-imposible"
   /** La versión es la de una marca de borrado: S3 contesta 405 a quien la quiere leer. */
   | "version-de-una-marca-de-borrado"
+  /** El objeto está archivado (Glacier, por ejemplo) y S3 no lo entrega hasta que se restaure: no es una alteración. */
+  | "archivo-en-frio"
   /** Un 400 con otro código: no dice qué no aceptó, así que tampoco prueba una alteración. */
   | "pedido-rechazado";
 
@@ -42,6 +44,8 @@ export function rechazoDe(error: unknown): Rechazo | null {
     (error as { $metadata?: { httpStatusCode?: unknown; attempts?: unknown } }).$metadata ?? {};
   if (typeof intentos === "number" && intentos > 1) return null;
   if (estado === 405 && error.name === "MethodNotAllowed") return "version-de-una-marca-de-borrado";
+  // De los 403, solo este y `AccessDenied` son de un objeto (S3, `GetObject`); los de la credencial o la firma, no.
+  if (estado === 403 && error.name === "InvalidObjectState") return "archivo-en-frio";
   if (estado !== 400) return null;
   return Object.hasOwn(POR_CODIGO, error.name) ? (POR_CODIGO[error.name] ?? null) : "pedido-rechazado";
 }

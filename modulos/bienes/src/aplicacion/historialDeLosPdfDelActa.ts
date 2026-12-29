@@ -189,6 +189,7 @@ const SIN_VERIFICAR: Readonly<Record<PdfSinVerificar["motivo"], [que: string, po
     "el almacén no encontró una de las versiones que listó",
   ],
   "historial-rechazado": ["No se pudo verificar el historial de", "el almacén no acepta la clave que guarda la fila"],
+  "archivo-en-frio": ["No se pudo leer", "está en almacenamiento en frío: hay que restaurarlo para poder leerlo"],
   "pedido-rechazado": ["No se pudo leer", "el almacén rechaza el pedido de ese archivo, y no dice qué no acepta"],
   "no-leido": ["No se llegó a leer", "se cargaron otros mientras se verificaba, en cada una de las vueltas"],
 };

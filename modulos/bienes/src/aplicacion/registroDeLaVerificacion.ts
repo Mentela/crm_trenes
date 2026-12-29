@@ -168,12 +168,12 @@ function elMayorQueEntra(minimo: number, maximo: number, armar: (tope: number) =
 const topesDeTexto = () => [TOPE_DE_UN_TEXTO_AUDITADO, 150, 60];
 
 /**
- * El registro de una verificación que vio algo, para que entre en la auditoría. De más a menos, el primero que entra:
+ * El registro de una verificación, para que entre en la auditoría. De más a menos, el primero que entra:
  * 1. el entero, con el tope de siempre (`TOPE_DE_ENTRADAS_AUDITADAS`);
  * 2. el entero, con menos entradas del historial de cada PDF, y al menos una: su primera marca de borrado;
  * 3. el resumido, que ocupa menos que el de los mismos PDF sanos.
- * Si no entra ninguno, el resumido más corto: lo rechaza `auditar`. Pasa solo con más comunicaciones que las que entran
- * sin una manipulación.
+ * Si no entra ninguno, el resumido más corto: lo rechaza `auditar`. Con más de unas 490 comunicaciones, y con menos si
+ * hay mucho que decir de cada una (las cifras, en «Sin cubrir» de `SPEC.md`).
  */
 export function registroQueEntra(por: RegistroPorAcotar, leidos: ArchivosLeidos): object {
   const deSiempre = topePorPdf(leidos.manipulaciones.length);
@@ -195,11 +195,10 @@ export const vioAlgo = ({ alterados, manipulaciones, sinVerificar }: ArchivosLei
   alterados.length + manipulaciones.length + sinVerificar.length > 0;
 
 /**
- * El registro de una verificación que terminó. Si todo coincide y no se vio nada, va entero, sin acotar. Lo que se vio se
- * registra también si el resultado es íntegro: es el de la última foto de la base, y una fila que nombraba un PDF
- * manipulado pudo volver a su valor mientras se leían los demás.
+ * El registro de una verificación que terminó. Lo que se vio se registra también si el resultado es íntegro: es el de la
+ * última foto de la base, y una fila que nombraba un PDF manipulado pudo volver a su valor mientras se leían los demás.
  */
 export const registroDeLaTerminada = (
   por: RegistroPorAcotar & { fijo: { integro: boolean } },
   leidos: ArchivosLeidos,
-) => (por.fijo.integro && !vioAlgo(leidos) ? { ...por.fijo, ...por.detalle } : registroQueEntra(por, leidos));
+) => registroQueEntra(por, leidos);

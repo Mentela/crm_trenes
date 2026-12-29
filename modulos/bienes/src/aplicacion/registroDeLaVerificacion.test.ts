@@ -182,6 +182,39 @@ describe("registroQueEntra", () => {
     );
   });
 
+  /** El de una verificación íntegra que terminó, con `cuantos` PDF sanos. */
+  const sano = (cuantos: number) => {
+    const [{ fijo, ...por }, leidos] = verificacionDe(cuantos);
+    const terminada = { ...por, fijo: { ...fijo, integro: true } };
+    return { terminada, registro: registroDeLaTerminada(terminada, leidos) as Registro };
+  };
+
+  it("REQ-BIE-007: el de una verificación íntegra que entra entero es, byte a byte, el que se armaba sin acotar", () => {
+    for (const cuantos of [0, 1, 31, LOS_QUE_ENTRAN]) {
+      const { terminada, registro } = sano(cuantos);
+      expect(JSON.stringify(registro)).toBe(JSON.stringify({ ...terminada.fijo, ...terminada.detalle }));
+    }
+  });
+
+  it("REQ-BIE-007: el de una verificación íntegra que no entra entero va resumido: cada PDF sin motivos, y qué se resumió", () => {
+    for (const cuantos of [LOS_QUE_ENTRAN + 1, 300]) {
+      const { registro } = sano(cuantos);
+      expect(bytes(registro), `${cuantos} PDF`).toBeLessThanOrEqual(ENTRAN);
+      expect(registro).toMatchObject({ integro: true, comprobaciones: [] });
+      expect(registro).not.toHaveProperty("historiales");
+      expect(new Set(registro.archivos.map((a) => a.documentoId)).size).toBe(cuantos);
+      for (const archivo of registro.archivos) {
+        expect(archivo.motivos).toEqual([]);
+        expect(archivo).not.toHaveProperty("contraElRegistro");
+        expect(archivo).not.toHaveProperty("historial");
+      }
+      expect(registro.recortado).toEqual({
+        comprobaciones: { habia: cuantos * 2, guardadas: 0 },
+        resumen: expect.stringMatching(/motivos vacío y sin contraElRegistro, coincide/),
+      });
+    }
+  });
+
   it("REQ-BIE-006: el registro que entra entero es el mismo que se armaba sin acotar, sin nada más", () => {
     const [{ fijo, ...por }, leidos] = verificacionDe(5, { registro: NADA_COINCIDE });
     const noIntegro = { ...por, fijo: { ...fijo, integro: false } };

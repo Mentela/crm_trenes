@@ -252,7 +252,7 @@ const ERRORES_DEL_ARCHIVO = [
 export type MotivoDelContenido =
   | (typeof ERRORES_DEL_ARCHIVO)[number]
   /** El almacén no acepta la clave o la versión de la fila (`rechazoDelAlmacen.ts`; T1-372). */
-  | Exclude<Rechazo, "pedido-rechazado">
+  | Exclude<Rechazo, ContenidoSinVer["motivo"]>
   /** El almacén tiene un archivo sano, con otra huella que la de la fila. */
   | "otro-archivo"
   /** `leer` da el mismo 404 si falta la versión y si falta el bucket: por sí solo no prueba una alteración. */
@@ -275,7 +275,7 @@ export type ProblemaDelContenido = {
 
 /** El almacén no deja leer el PDF: no se sabe si es el registrado, y así se informa. No es una alteración (T1-372). */
 export type ContenidoSinVer = {
-  motivo: "sin-permiso-de-lectura" | "pedido-rechazado";
+  motivo: "sin-permiso-de-lectura" | "archivo-en-frio" | "pedido-rechazado";
   problema: string;
   segunElAlmacen?: true;
   /** El código que dio el almacén, para el log. */
@@ -284,6 +284,8 @@ export type ContenidoSinVer = {
 
 const SIN_VER: Readonly<Record<ContenidoSinVer["motivo"], string>> = {
   "sin-permiso-de-lectura": "no se pudo verificar, el almacén no da permiso para leerlo",
+  "archivo-en-frio":
+    "no se pudo verificar, el archivo está en almacenamiento en frío y hay que restaurarlo para poder leerlo",
   "pedido-rechazado": "no se pudo verificar, el almacén rechaza el pedido de este archivo",
 };
 
@@ -384,7 +386,7 @@ export async function contenidoContraElAlmacen(
     }
     if (esObjetoAusente(error)) return { ...problemaDe("no-encontrado"), segunElAlmacen: true };
     const rechazo = rechazoDe(error);
-    if (rechazo === "pedido-rechazado") {
+    if (rechazo === "archivo-en-frio" || rechazo === "pedido-rechazado") {
       const codigo = codigoDelErrorDelAlmacen(error);
       return { motivo: rechazo, problema: SIN_VER[rechazo], segunElAlmacen: true, codigo };
     }

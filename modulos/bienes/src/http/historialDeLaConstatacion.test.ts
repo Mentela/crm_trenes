@@ -2,12 +2,14 @@
 // REQ-BIE-007; contrato 9.6.7 y 34.3; ADR 0017): el acta funda el escudo del concesionario, así que un PDF borrado y
 // vuelto a subir con los mismos bytes no coincide, alerta y deja su historial en la auditoría. Contra PostgreSQL real,
 // atendido con crm_app, y el MinIO de `@crm/archivos/pruebas` (ADR 0006), con la app y su log.
+import { randomUUID } from "node:crypto";
 import type { AlmacenS3 } from "@crm/archivos";
-import { LIMITES_DE_AUDITORIA } from "@crm/auditoria";
+import { auditar, LIMITES_DE_AUDITORIA } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verificarConstatacion } from "../aplicacion/index.ts";
+import type { TablasDeBienes } from "../db/esquema.ts";
 import {
   type Entorno,
   levantarAlmacenDePrueba,
@@ -616,6 +618,53 @@ describe("una fila reescrita no corta la verificación de la constatación (T1-3
     ]);
   });
 
+  it("REQ-BIE-007: un acta en almacenamiento en frío (403 InvalidObjectState) queda sin verificar, con su motivo, y no como una alteración, y la constancia manipulada se ve igual", async () => {
+    fallaAlLeer.set(reclamo.acta.archivo.clave, errorDeS3("InvalidObjectState", 403));
+    const verificacion = await verificar(reclamo);
+    expect(verificacion.integro).toBe(false);
+    expect(resumen(verificacion)).toEqual(["sin verificar", "no coincide"]);
+    expect(delAlmacen(verificacion)[0]?.detalle).toMatch(/no se pudo verificar, .*almacenamiento en frío/);
+    expect(alertas()).toEqual([
+      expect.objectContaining({
+        documentoId: reclamo.acta.id,
+        motivo: "archivo-en-frio",
+        codigo: "InvalidObjectState",
+      }),
+      expect.objectContaining({ documentoId: reclamo.constancia.id, motivo: EN_LA_CONSTANCIA }),
+    ]);
+    const auditada = await ultima();
+    expect(auditada?.sinVerificar).toEqual([
+      expect.objectContaining({ documentoId: reclamo.acta.id, motivo: "archivo-en-frio" }),
+    ]);
+    expect(auditada?.historiales?.map((h) => h.documentoId)).toEqual([reclamo.constancia.id]);
+  });
+
+  it.each([
+    ["una firma que no coincide", "SignatureDoesNotMatch"],
+    ["una clave de acceso que no existe", "InvalidAccessKeyId"],
+    ["una credencial vencida", "ExpiredToken"],
+    ["el reloj corrido", "RequestTimeTooSkewed"],
+    ["un código que no se conoce", "OtroRechazo"],
+  ])(
+    "REQ-BIE-007: un 403 al leer por %s corta la verificación, aunque el listado responda: ni sin verificar, ni registro",
+    async (_, codigo) => {
+      const antes = [await auditadas(reclamo, TERMINADA), await auditadas(reclamo, INCOMPLETA)];
+      fallaAlLeer.set(reclamo.acta.archivo.clave, errorDeS3(codigo, 403));
+      expect((await verificacionDe(reclamo)).statusCode).toBe(500);
+      expect(alertas()).toEqual([]);
+      expect([await auditadas(reclamo, TERMINADA), await auditadas(reclamo, INCOMPLETA)]).toEqual(antes);
+    },
+  );
+
+  it("REQ-BIE-007: un 403 InvalidObjectState que también da el listado corta la verificación: ni sin verificar, ni registro", async () => {
+    const antes = [await auditadas(reclamo, TERMINADA), await auditadas(reclamo, INCOMPLETA)];
+    fallaAlLeer.set(reclamo.acta.archivo.clave, errorDeS3("InvalidObjectState", 403));
+    fallaAlListar.set("*", errorDeS3("InvalidObjectState", 403));
+    expect((await verificacionDe(reclamo)).statusCode).toBe(500);
+    expect(alertas()).toEqual([]);
+    expect([await auditadas(reclamo, TERMINADA), await auditadas(reclamo, INCOMPLETA)]).toEqual(antes);
+  });
+
   it.each([
     ["una credencial vencida", errorDeS3("ExpiredToken", 400), errorDeS3("ExpiredToken", 400)],
     ["otra región", errorDeS3("AuthorizationHeaderMalformed", 400), errorDeS3("AuthorizationHeaderMalformed", 400)],
@@ -745,6 +794,50 @@ describe("el registro de la verificación entra en la auditoría con muchas comu
     expect(recortadoDe(auditada)).toEqual({ entradasDelHistorial: { habia: 61 * 30, guardadas } });
     expect(guardadas).toBeLessThan(61 * 30);
   }, 240_000);
+
+  /** Suma comunicaciones sanas por SQL, cada una con su registro encadenado; comparten el PDF de la que ya está. */
+  async function sumarPorSql({ constancia }: Constatado, cuantas: number): Promise<void> {
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      const { rows } = await sql<{ actor: string; accion: string; recurso: string; despues: Record<string, unknown> }>`
+        select r.actor, r.accion, r.recurso, r.despues from auditoria.registro r
+          join bienes.comunicaciones_de_constatacion m on m.auditoria_secuencia = r.secuencia
+         where m.id = ${constancia.id}`.execute(trx);
+      const [registrada] = rows;
+      if (!registrada) throw new Error("La comunicación no tiene su registro");
+      for (let n = 0; n < cuantas; n += 1) {
+        const comunicacionId = `ccc_${randomUUID()}`;
+        const despues = { ...registrada.despues, comunicacionId };
+        const { secuencia, huella } = await auditar<TablasDeBienes>(trx, { ...registrada, despues });
+        await sql`
+          insert into bienes.comunicaciones_de_constatacion
+          select (jsonb_populate_record(m, jsonb_build_object(
+                   'id', ${comunicacionId}::text, 'auditoria_secuencia', ${secuencia}::bigint,
+                   'auditoria_huella', ${huella}::text))).*
+            from bienes.comunicaciones_de_constatacion m where m.id = ${constancia.id}`.execute(trx);
+      }
+    });
+  }
+
+  it("REQ-BIE-007: un reclamo sano con más comunicaciones que las que entran enteras responde 200, íntegro, y el registro resumido dice que todas coinciden y qué se resumió", async () => {
+    const reclamo = await constatado();
+    await sumarPorSql(reclamo, 174);
+    const verificacion = await verificar(reclamo);
+    expect(verificacion.integro).toBe(true);
+    expect(resumen(verificacion)).toEqual(Array.from({ length: 176 }, () => "coincide"));
+    expect(alertas()).toEqual([]);
+    const [auditada] = await auditadas(reclamo, TERMINADA);
+    expect(auditada).toMatchObject({ reclamoId: reclamo.id, integro: true, comprobaciones: [] });
+    expect(bytesDe(auditada)).toBeLessThanOrEqual(LIMITES_DE_AUDITORIA.bytes);
+    expect(new Set(auditada?.archivos?.map((a) => a.documentoId)).size).toBe(176);
+    for (const archivo of auditada?.archivos ?? []) {
+      expect(archivo.motivos).toEqual([]);
+      expect(archivo).not.toHaveProperty("contraElRegistro");
+    }
+    expect(recortadoDe(auditada)).toEqual({
+      comprobaciones: { habia: 176 * 2, guardadas: 0 },
+      resumen: expect.stringMatching(/motivos vacío y sin contraElRegistro, coincide/),
+    });
+  }, 60_000);
 
   it("REQ-BIE-007: con 165 comunicaciones, casi todas las que entran sin manipulación, también entra con todos los PDF manipulados o sin poder verse, termine o no", async () => {
     const reclamo = await conComunicaciones(165);
