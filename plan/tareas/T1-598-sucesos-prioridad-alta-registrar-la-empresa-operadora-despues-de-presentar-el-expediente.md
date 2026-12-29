@@ -20,6 +20,8 @@ Un suceso con el expediente ya presentado «sin operador» no se puede cerrar si
 - Vale para cualquier suceso presentado «sin operador», con convenio o sin él.
 - Al vincular un convenio a un suceso presentado «sin operador», la respuesta lo avisa y le llega un aviso al concesionario, también si lo hizo un subcontratista.
 - La derivación de avisos (`src/aplicacion/avisos.ts`) decide si hubo operador con `huboOperador`, no solo con el expediente.
+- El dato del convenio deja de ser optativo en `SucesoParaExpediente` y en `DatosDelOperador`: hoy, quien se olvida de pasarlo no se entera y vale «sin convenio».
+- La pantalla del expediente (`ExpedienteDelSuceso.tsx`) muestra también el convenio: hoy dice operador «No» en un suceso vinculado.
 - Firma quien firma hoy: un usuario con rol `operador` de la empresa registrada (ADR 0013, opción A). Cambia cuándo se registra esa empresa, no quién firma, y por eso no pide un ADR. Si hiciera falta que firme otro, va un ADR `Propuesta` y la tarea se bloquea.
 - Tests por ruta, atendidos con `crm_app`, vistos en rojo antes. OpenAPI y `SPEC.md` al día. Los asserts existentes no se aflojan. `pnpm verificar` en verde, y e2e si cambia una pantalla.
 
