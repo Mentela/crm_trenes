@@ -396,7 +396,8 @@ export const erroresDeLaDescarga = {
   403: problema("El rol no baja este PDF, aunque lea el registro"),
   404: problema("El inventario, el reclamo o el documento no existe, o es de otra empresa, línea o ramal"),
   502: problema(
-    "El almacén no respondió (`pdf-no-disponible`), o lo que tiene no es lo que dice el registro (`pdf-no-coincide`)",
+    "El almacén no respondió (`pdf-no-disponible`), no tiene el PDF o está mal configurado (`pdf-no-encontrado`), o lo " +
+      "que tiene no es lo que dice el registro (`pdf-no-coincide`)",
   ),
   503: problema("La API no tiene configurado el almacén (`almacen-no-configurado`)"),
 } as const;

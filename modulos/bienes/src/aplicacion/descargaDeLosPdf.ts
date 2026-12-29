@@ -174,7 +174,16 @@ async function contenidoRegistrado(
   const leido = await almacen.leer({ clave, version }).catch((error: unknown) => {
     const falla = detalleDelError(error);
     log?.error({ recurso, documento, documentoId, falla }, "No se pudo leer un PDF registrado: no se entregó");
-    // Un error de `@crm/archivos` habla del archivo o de la fila (no está, otra huella, clave de otro almacén).
+    // `leer` da el mismo 404 si falta el archivo, su versión o el bucket: no prueba que alguien lo haya cambiado.
+    if (error instanceof ErrorDeDominio && error.codigo === "no-encontrado") {
+      throw new ErrorDeDominio({
+        codigo: "pdf-no-encontrado",
+        titulo: "No se encontró el PDF registrado",
+        estado: 502,
+        detalle: "El almacén no lo tiene o está mal configurado: avisale a quien administra el sistema",
+      });
+    }
+    // Los otros de `@crm/archivos` hablan del archivo o de la fila (otra huella, clave de otro almacén).
     if (error instanceof ErrorDeDominio) throw noCoincide("El almacén no tiene el archivo que dice el registro");
     throw new ErrorDeDominio({
       codigo: "pdf-no-disponible",

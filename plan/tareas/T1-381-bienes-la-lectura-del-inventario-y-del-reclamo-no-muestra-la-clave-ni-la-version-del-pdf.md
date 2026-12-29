@@ -40,13 +40,13 @@ Leer el inventario inicial o un reclamo devuelve `clave` y `version` de cada PDF
   - **Orden:** alcance, rol, lectura de la versión registrada, comparación de su huella con la de la fila, auditoría y entrega. `leer` de `@crm/archivos` compara contra el metadato del almacén; la comparación con la fila es de bienes. Si la huella no coincide o la auditoría falla, no sale ni un byte.
   - **Auditoría:** `descargar-pdf`, con quién, qué documento, su huella y «entregado por la API». Que el usuario lo recibió no se puede saber.
   - **Respuesta:** `application/pdf`, para guardar con un nombre fijo sin datos de personas, `no-store` y `nosniff`. No hay `HEAD`: Fastify lo atiende con el mismo camino y dejaría auditada una entrega que no hubo.
-  - **Errores:** 502 `pdf-no-coincide`, 502 `pdf-no-disponible` y 503 `almacen-no-configurado`. No llevan la clave, la versión ni el bucket, tampoco en el log, que dice qué documento fue.
+  - **Errores:** 502 `pdf-no-coincide`, 502 `pdf-no-encontrado` (falta el archivo, su versión o el bucket: no prueba que alguien lo cambió), 502 `pdf-no-disponible` y 503 `almacen-no-configurado`. No llevan la clave, la versión ni el bucket, tampoco en el log, que dice qué documento fue.
 - **Quién baja qué:**
   - El acta del inventario y el acta de constatación: el concesionario de la empresa del registro y la CNRT. La CNRT ve el documento de los firmantes: es la prueba firmada, no se puede tapar sin cambiar su huella, la necesita para controlar el 9.6.7, y la cesión a un organismo en ejercicio de sus funciones no pide consentimiento (Ley 25.326, art. 11 inc. 3 b, con el 5 inc. 2 b).
   - Las constancias de envío: solo el concesionario de la empresa. Pueden nombrar a personas de cualquiera de los destinatarios y la CNRT no las necesita; es el criterio de sucesos. La CNRT sigue viendo en la lectura que la comunicación existe, con su fecha y su huella.
   - El operador y el subcontratista no bajan ninguno, tampoco combinando roles. Leen el registro.
 - **Qué queda sin cubrir:**
-  - No hay tope de descargas por usuario. Ahora pesa más que con un enlace: cada pedido lee el archivo entero en memoria, hasta `ARCHIVOS_TAMANO_MAXIMO_MB` (50 MiB por omisión), y suma un registro a la auditoría. Va en otra tarea, de prioridad media: antes de darle acceso a la CNRT con datos reales y a más tardar de la primera toma de posesión.
+  - No hay tope de descargas por usuario. Ahora pesa más que con un enlace: cada pedido lee el archivo entero en memoria, hasta `ARCHIVOS_TAMANO_MAXIMO_MB` (50 MiB por omisión), y suma un registro a la auditoría. Va en T1-601, de prioridad media, que se carga en la PR #608: antes de darle acceso a la CNRT con datos reales y a más tardar de la primera toma de posesión.
   - La red y la exportación siguen con sus URL firmadas: no las recibe nadie externo.
   - No hay pantalla que use estas rutas: no se tocó ninguna y no corresponden los e2e.
 - **Asserts que cambian en tests existentes:** ninguno más débil.
@@ -57,10 +57,10 @@ Leer el inventario inicial o un reclamo devuelve `clave` y `version` de cada PDF
   - Exigía una URL que venciera a los 300 segundos, que abriera el PDF y que sin la firma diera 403. Exige el PDF en la respuesta, byte por byte, con sus encabezados.
   - Exigía que la CNRT bajara los cuatro documentos. Exige que baje las dos actas y reciba 403 con las dos constancias.
   - Exigía la auditoría `pedir-enlace-al-pdf` con la clave, la versión y el vencimiento. Exige `descargar-pdf` con la huella y sin esos datos.
-  - Exigía 502 `enlace-no-disponible` con una clave de otro almacén. Exige 502 `pdf-no-coincide`, también con una clave o una versión que no existen.
+  - Exigía 502 `enlace-no-disponible` con una clave de otro almacén. Exige 502 `pdf-no-coincide`, y 502 `pdf-no-encontrado` con una clave, una versión o un bucket que no existen.
 - **Tests en rojo antes:** los 13 que cambian o se agregan con la entrega por la API. Después se rompieron a propósito, de a una, tres reglas: sin comparar la huella con la fila fallan 2 tests; sin esperar la auditoría, 4; auditando antes de leer y comparar, 4.
 - **Verificación, con Node 24 y dos procesos:** lint, tipos, límites y trazabilidad en verde; `modulos/bienes`, `apps/api` y `apps/worker` completos en verde (130 archivos, 1860 tests). La corrida completa y la cobertura quedan para el CI.
-- **Revisión:** una independiente, con la PR abierta, encontró que cualquier rol que leía el inventario bajaba el PDF del acta con el documento de los firmantes. Se corrigió, y lo prueba un test por rol excluido, sobre los cuatro PDF y con el documento cargado y escrito en el acta. La sesión de revisión pidió después la entrega por la API y que las constancias sean solo del concesionario.
+- **Revisión:** la entrega por la API la leyeron dos revisiones independientes, sin nada crítico ni alto. Una marcó que un bucket mal configurado se informaba como si el PDF fuera otro: se corrigió, con su test en rojo antes. Antes, una independiente, con la PR abierta, encontró que cualquier rol que leía el inventario bajaba el PDF del acta con el documento de los firmantes. Se corrigió, y lo prueba un test por rol excluido, sobre los cuatro PDF y con el documento cargado y escrito en el acta. La sesión de revisión pidió después la entrega por la API y que las constancias sean solo del concesionario.
 
 ## Para la revisión final
 

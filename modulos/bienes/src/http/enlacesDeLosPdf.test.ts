@@ -497,15 +497,16 @@ describe("la descarga de cada PDF, por la API", () => {
 
   it("REQ-BIE-007: si la fila guarda una clave que no es de este almacén o una versión que no existe, 502 sin nombrarlas", async () => {
     const documento = documentoDe("constatacion");
-    for (const [columna, valor, original] of [
-      ["archivo_clave", "exportaciones/bienes/acta.pdf", documento.clave],
-      ["archivo_clave", "bienes/concesionaria/no-esta.pdf", documento.clave],
-      ["archivo_version", NO_EXISTE, documento.version],
+    // Que no esté no prueba que alguien lo cambió: también pasa con el almacén mal configurado.
+    for (const [columna, valor, original, codigo] of [
+      ["archivo_clave", "exportaciones/bienes/acta.pdf", documento.clave, "pdf-no-coincide"],
+      ["archivo_clave", "bienes/concesionaria/no-esta.pdf", documento.clave, "pdf-no-encontrado"],
+      ["archivo_version", NO_EXISTE, documento.version, "pdf-no-encontrado"],
     ] as const) {
       await reescribirLaConstatacion(columna, valor);
       try {
         const desde = log.length;
-        const respuesta = await noSeEntrega(documento, 502, "pdf-no-coincide");
+        const respuesta = await noSeEntrega(documento, 502, codigo);
         expect(respuesta.body).not.toContain(valor);
         expect(log.slice(desde).join("")).not.toContain(valor);
       } finally {
@@ -537,6 +538,34 @@ describe("la descarga de cada PDF, por la API", () => {
       expect(escrito).not.toContain("acceso-de-prueba");
       delete entorno.dependencias.almacen;
       for (const documento of documentos) await noSeEntrega(documento, 503, "almacen-no-configurado");
+    } finally {
+      if (almacen) entorno.dependencias.almacen = almacen;
+    }
+  });
+
+  it("REQ-BIE-007: con un bucket que no existe, 502 «no se encontró», sin decir que el PDF es otro", async () => {
+    const { almacen } = entorno.dependencias;
+    const { directo } = real as NonNullable<typeof real>;
+    const otroBucket = "crm-bucket-que-no-existe";
+    entorno.dependencias.almacen = crearAlmacen(
+      configuracionDesdeEntorno({
+        ARCHIVOS_S3_ENDPOINT: directo.endpoint,
+        ARCHIVOS_S3_ACCESS_KEY_ID: directo.accessKeyId,
+        ARCHIVOS_S3_SECRET_ACCESS_KEY: directo.secretAccessKey,
+        ARCHIVOS_S3_BUCKET: otroBucket,
+      }),
+    );
+    try {
+      const desde = log.length;
+      for (const documento of documentos) {
+        const respuesta = await noSeEntrega(documento, 502, "pdf-no-encontrado");
+        expect(respuesta.json()).toMatchObject({
+          title: "No se encontró el PDF registrado",
+          detail: "El almacén no lo tiene o está mal configurado: avisale a quien administra el sistema",
+        });
+        expect(respuesta.body).not.toContain(otroBucket);
+      }
+      expect(log.slice(desde).join("")).not.toContain(otroBucket);
     } finally {
       if (almacen) entorno.dependencias.almacen = almacen;
     }
