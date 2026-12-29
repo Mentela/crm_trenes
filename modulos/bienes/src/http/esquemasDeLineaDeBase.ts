@@ -657,8 +657,9 @@ export const reclamo = {
             anteriorALaTdp: {
               type: "string",
               description:
-                "Solo si el acta quedó anterior al Acta de TdP que rige, porque la línea se congeló después de adjuntarla: " +
-                "AAAA-MM-DD de esa TdP. No da el escudo del 9.6.7 y está para revisión, sin nada que la levante",
+                "Solo si el acta se marcó al congelar un inventario inicial y sigue siendo anterior al Acta de TdP que rige: " +
+                "AAAA-MM-DD de esa TdP. No da el escudo del 9.6.7 y está para revisión. No hay ruta que la resuelva; deja " +
+                "de estar si se congela otra línea del bien con una TdP no posterior al acta y esa pasa a regir",
             },
           },
         },

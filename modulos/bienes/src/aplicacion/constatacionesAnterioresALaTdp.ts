@@ -3,8 +3,9 @@
 //
 // Al adjuntar, un acta anterior a la TdP que rige se rechaza (T1-318). Un congelamiento posterior puede traer una TdP más
 // tardía: no se rechaza (contrato 5.4.2: el Acta de TdP lleva su inventario), sino que marca esas actas en su misma
-// transacción. Una marcada no da el escudo del 9.6.7 y queda para revisión, que es solo visibilidad: la marca no cambia
-// ni se levanta. Los 2 años y el inventario de inicio corren desde la TdP, así que un acta anterior no constata el estado
+// transacción. Una marcada no da el escudo del 9.6.7 y queda para revisión, que es solo visibilidad. La fila de la marca no
+// cambia ni se borra: es el registro de lo que pasó. Al leer el reclamo vale solo si el acta sigue siendo anterior a la TdP
+// que rige en ese momento (`tdpDeLaMarcaVigente`): un congelamiento posterior puede traer una más temprana. Los 2 años y el inventario de inicio corren desde la TdP, así que un acta anterior no constata el estado
 // del bien contra ese inventario (interpretación: validar con el asesor).
 //
 // Congelar toma antes, exclusivo, el candado de las constataciones de la empresa: por qué, y el orden de los candados, en

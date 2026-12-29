@@ -76,6 +76,26 @@ export function anteriorALaTdp(fechaDeConstatacion: string, fechaDeLaTdp: string
 }
 
 /**
+ * La fecha de la TdP que rige si el acta de constatación está marcada y sigue siendo anterior a ella; si no, `null`
+ * (contrato 9.6.7 y 5.4.2; T1-369). Es la única regla que dice si una marca vale: quita el escudo y se muestra solo con
+ * esto. La marca es el registro de lo que pasó al congelar y no cambia, pero la TdP que rige sí: si después se congela
+ * otra línea con el bien en su inventario y una TdP más temprana, esa pasa a ser su línea de base (`tdpQueRige`). Así el
+ * resultado no depende del orden en que se congelan las líneas.
+ */
+export function tdpDeLaMarcaVigente({
+  marcada,
+  fechaDeConstatacion,
+  fechaDeLaTdp,
+}: {
+  marcada: boolean;
+  fechaDeConstatacion: string;
+  /** La del Acta de TdP que rige hoy para el bien, no la de cuando se marcó. */
+  fechaDeLaTdp: string | null;
+}): string | null {
+  return marcada && fechaDeLaTdp !== null && anteriorALaTdp(fechaDeConstatacion, fechaDeLaTdp) ? fechaDeLaTdp : null;
+}
+
+/**
  * La falta de una constatación fechada antes del reclamo o antes del Acta de TdP (T1-253), o `null`. El límite es
  * inclusivo: la misma fecha se acepta. Las fechas se comparan como fechas argentinas (`aFechaArgentina`).
  *
@@ -171,8 +191,8 @@ export type ApoyoDeLaConstatacion = (typeof APOYOS_DE_LA_CONSTATACION)[number];
 /**
  * En qué se apoya la constatación de un reclamo, para la respuesta de la calificación: el acta adjunta con su huella
  * (confirmada o no por otra persona) o «sin acta de constatación». No afirma que la AC constató nada: quién constató lo
- * verifica una persona mirando el PDF. Si el acta quedó anterior a la TdP que rige, lo dice, con la fecha de esa TdP
- * (T1-369): está para revisión y no da el escudo.
+ * verifica una persona mirando el PDF. Si el acta está marcada y sigue siendo anterior a la TdP que rige, lo dice, con la
+ * fecha de esa TdP (T1-369; `tdpDeLaMarcaVigente`): está para revisión y no da el escudo.
  */
 export function apoyoDeLaConstatacion(respaldo: RespaldoDeLaConstatacion | null): {
   apoyo: ApoyoDeLaConstatacion;

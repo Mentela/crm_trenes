@@ -30,6 +30,8 @@ import {
   type ApoyoDeLaConstatacion,
   apoyoDeLaConstatacion,
   type ConstanciaDeQuienConstato,
+  tdpDeLaMarcaVigente,
+  tdpQueRige,
 } from "../dominio/constatacion.ts";
 import {
   calificarReclamo,
@@ -57,6 +59,7 @@ import {
   type EstadoLeido,
   estadoAlEnSql,
   estadoInicialDe,
+  fechaDeLaTdpDeLaLineaEnSql,
   type LineaDeBaseLeida,
   lineaDeBaseEnSql,
 } from "./inventarioInicial.ts";
@@ -76,7 +79,7 @@ export type EvaluacionDelReclamo = EvaluacionDeReclamo & {
     apoyo: ApoyoDeLaConstatacion;
     huellaDelActa: string | null;
     detalle: string;
-    /** T1-369: la fecha del Acta de TdP que rige, si el acta quedó anterior a ella; sin la marca, no está. */
+    /** T1-369: la fecha del Acta de TdP que rige, si el acta está marcada y sigue siendo anterior a ella; si no, no está. */
     anteriorALaTdp?: string;
   };
 };
@@ -209,9 +212,12 @@ const constatacionEnSql = sql<ConstatacionLeida | null>`(
       from bienes.comunicaciones_de_constatacion m where m.constatacion_id = c.id), '[]'::jsonb))
   from bienes.constataciones_de_reclamo c where c.reclamo_id = r.id)`;
 
-/** Subconsulta con la fecha de la TdP que rige, si la constatación del reclamo está marcada como anterior (T1-369). */
-const marcaEnSql = sql<string | null>`(
-  select m.fecha_de_la_tdp::text
+/**
+ * Subconsulta: si la constatación del reclamo se marcó al congelar un inventario (T1-369). Si la marca vale hoy lo decide
+ * `tdpDeLaMarcaVigente`, con la TdP que rige al leer: la fecha guardada en la marca no se usa.
+ */
+const marcadaEnSql = sql<boolean>`exists (
+  select 1
   from bienes.constataciones_anteriores_a_la_tdp m
   join bienes.constataciones_de_reclamo c on c.id = m.constatacion_id
   where c.reclamo_id = r.id)`;
@@ -267,7 +273,8 @@ function consultaDeReclamos(db: Db | Trx) {
       sql<LineaDeBaseLeida>`${lineaDeBaseEnSql(sql.ref("r.bien_id"), sql.ref("r.empresa_id"))}`.as("linea_de_base"),
       sql<EstadoLeido>`${estadoAlEnSql(sql.ref("r.bien_id"), sql.ref("r.fecha"))}`.as("al_reclamo"),
       constatacionEnSql.as("constatacion"),
-      marcaEnSql.as("anterior_a_la_tdp"),
+      marcadaEnSql.as("constatacion_marcada"),
+      fechaDeLaTdpDeLaLineaEnSql(sql.ref("r.empresa_id"), sql.ref("r.linea")).as("tdp_de_la_linea"),
     ]);
 }
 
@@ -280,14 +287,21 @@ function reclamoDe(f: Fila): Reclamo {
   const estadoAlReclamo = f.al_reclamo?.estado ?? null;
   const estadoConstatado = (f.estado_constatado as EstadoDeBien | null) ?? null;
   const constatacion = constatacionDe(f.constatacion);
+  // Contrato 9.6.7 y 5.4.2 (T1-369): marcada al congelar y todavía anterior a la TdP que rige, no da el escudo.
+  const anteriorALaTdp = constatacion
+    ? tdpDeLaMarcaVigente({
+        marcada: f.constatacion_marcada,
+        fechaDeConstatacion: constatacion.fechaDeConstatacion,
+        fechaDeLaTdp: tdpQueRige(f.tdp_de_la_linea, base?.fechaDelActa ?? null),
+      })
+    : null;
   // ADR 0017 (A; T1-175): con el acta adjunta cuenta el estado que figura en ella, salvo que el declarado en el alta sea
   // peor (califica el peor de los dos, revisión de la PR #248); sin acta, el declarado, que no da el escudo del 9.6.7.
   const respaldo = constatacion
     ? {
         huellaDelActa: constatacion.archivo.huella,
         confirmada: constatacion.confirmacion !== null,
-        // Contrato 9.6.7 y 5.4.2 (T1-369): marcada al congelar, no da el escudo.
-        ...(f.anterior_a_la_tdp === null ? {} : { anteriorALaTdp: f.anterior_a_la_tdp }),
+        ...(anteriorALaTdp === null ? {} : { anteriorALaTdp }),
       }
     : null;
   const evaluacion = calificarReclamo({

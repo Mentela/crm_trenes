@@ -402,7 +402,7 @@ export type DatosConstatacionAnteriorALaTdp = {
   inventarioInicialId: string;
   /** AAAA-MM-DD de la constatación que figura en el acta. */
   fechaDeConstatacion: string;
-  /** AAAA-MM-DD del Acta de TdP que rige para el bien. */
+  /** AAAA-MM-DD del Acta de TdP que rige para el bien con ese congelamiento; uno posterior puede cambiarla. */
   fechaDeLaTdp: string;
   /** La que queda con la marca: nunca `no_sancionable`. */
   calificacion: CalificacionDeReclamo;

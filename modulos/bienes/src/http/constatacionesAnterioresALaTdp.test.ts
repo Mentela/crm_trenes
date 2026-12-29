@@ -181,6 +181,23 @@ async function loQueMarco(inventarioId: string) {
   return { marcas, registros, eventos };
 }
 
+/** El último registro de la auditoría y los eventos del reclamo, en el orden en que quedaron. */
+async function loAsentado(reclamoId: string) {
+  const { rows: registros } = await sql<{
+    accion: string;
+    antes: Record<string, unknown> | null;
+    despues: Record<string, unknown>;
+  }>`select accion, antes, despues from auditoria.registro
+      where recurso = ${`bienes.reclamo/${reclamoId}`} order by secuencia desc limit 1`.execute(entorno.dbAdmin);
+  const { rows: eventos } = await sql<{ tipo: string; calificacion: string }>`
+    select tipo, datos ->> 'calificacion' as calificacion from eventos.outbox
+     where datos ->> 'reclamoId' = ${reclamoId} order by seq`.execute(entorno.dbAdmin);
+  return { ultimo: registros[0], eventos };
+}
+
+const editar = (reclamoId: string, cambios: Record<string, unknown>) =>
+  pedir(concesionario, "PATCH", `${RECLAMOS}/${reclamoId}`, { version: 1, ...cambios });
+
 const ordenados = (ids: string[]) => [...ids].sort();
 
 describe("un reclamo con escudo, y se congela la línea del reclamo con una TdP posterior al acta (T1-369)", () => {
@@ -418,14 +435,15 @@ describe("los bienes del contenido que se congela y lo que queda afuera (T1-369)
       expect((await leer(reclamoId)).evaluacion.constatacion).not.toHaveProperty("anteriorALaTdp");
     }
 
-    // Se congela la otra línea, con una TdP más tardía: la ya marcada sigue como estaba.
+    // Se congela la otra línea, con una TdP más tardía: la ya marcada no se marca de nuevo, y pasa a regir esa TdP.
     await cerrarInforme(otraLinea);
     const segundo = await congelar(otraLinea, "2027-03-11");
     expect(segundo.constatacionesAnterioresALaTdp).toEqual({
       total: 1,
       constataciones: [{ ...fueraDelContenido, fechaDeConstatacion: "2027-03-08" }],
     });
-    expect((await leer(deOtraLinea.reclamoId)).evaluacion.constatacion.anteriorALaTdp).toBe("2027-03-10");
+    expect((await leer(deOtraLinea.reclamoId)).evaluacion.constatacion.anteriorALaTdp).toBe("2027-03-11");
+    expect((await loQueMarco(primero.inventarioId)).marcas).toEqual(marcas);
   });
 
   it("REQ-BIE-006: congelar sin nada que marcar responde total 0 y lista vacía, y no publica ninguna marca (T1-369)", async () => {
@@ -440,12 +458,166 @@ describe("los bienes del contenido que se congela y lo que queda afuera (T1-369)
   });
 });
 
+describe("el orden en que se congelan las líneas de un bien no decide su escudo (contrato 9.6.7 y 5.4.2; T1-369)", () => {
+  /**
+   * Un bien en los informes cerrados de dos líneas, con un reclamo del 2027-03-06 y su acta del 2027-03-08. El reclamo es
+   * de `segunda` o, si `enOtra`, de una tercera línea a la que pasó el bien, con el informe cerrado sin él.
+   */
+  async function enDosInformes({ confirmada = true, enOtra = false } = {}) {
+    const [primera, segunda] = [await lineaNueva(), await lineaNueva()];
+    const bien = await bienEn(primera);
+    await cerrarInforme(primera);
+    await pasarA(bien, segunda);
+    await cerrarInforme(segunda);
+    let tercera = "";
+    if (enOtra) {
+      tercera = await lineaNueva();
+      await bienEn(tercera);
+      await cerrarInforme(tercera);
+      await hacer(concesionario, "PATCH", `/bienes/inventario/${bien}`, { version: 2, linea: tercera });
+    }
+    const acta = await reclamoConActa(bien, "2027-03-08", concesionario, { fecha: "2027-03-06" });
+    if (confirmada) await confirmarActa(acta.reclamoId);
+    return { ...acta, bien, primera, segunda, tercera };
+  }
+
+  const totalDe = (confirmado: { constatacionesAnterioresALaTdp: { total: number } }) =>
+    confirmado.constatacionesAnterioresALaTdp.total;
+
+  /** La evaluación sin lo que cambia de un reclamo a otro: el id del inventario y la huella del acta. */
+  async function comparable(reclamoId: string) {
+    const { evaluacion } = await leer(reclamoId);
+    const { inventarioInicialId, constatacion, ...resto } = evaluacion;
+    expect(inventarioInicialId).toEqual(expect.any(String));
+    return JSON.parse(JSON.stringify({ ...resto, constatacion }).replaceAll(constatacion.huellaDelActa, "<huella>"));
+  }
+
+  const CON_ESCUDO = { calificacion: "no_sancionable", noSancionable: true, fechaDelActa: "2027-03-05" };
+
+  it("REQ-BIE-007: congelar primero la línea con la TdP del 10/03 o la del 05/03 da el mismo resultado: rige la del 05/03, el acta del 08/03 no es anterior y el reclamo es no sancionable, igual en la calificación, los textos, la lectura y el listado (T1-369)", async () => {
+    const tardeAntes = await enDosInformes();
+    const conLaTarde = await congelar(tardeAntes.primera, "2027-03-10");
+    expect(totalDe(conLaTarde)).toBe(1);
+    // Entre los dos congelamientos rige la del 10/03: el acta es anterior.
+    expect((await leer(tardeAntes.reclamoId)).evaluacion.constatacion).toMatchObject({ anteriorALaTdp: "2027-03-10" });
+    expect(totalDe(await congelar(tardeAntes.segunda, "2027-03-05"))).toBe(0);
+
+    const tempranaAntes = await enDosInformes();
+    expect(totalDe(await congelar(tempranaAntes.segunda, "2027-03-05"))).toBe(0);
+    // Con la del 05/03 ya congelada, la TdP que rige no cambia: no hay nada que marcar.
+    const despues = await congelar(tempranaAntes.primera, "2027-03-10");
+    expect(totalDe(despues)).toBe(0);
+    expect(await loQueMarco(despues.inventarioId)).toEqual({ marcas: [], registros: [], eventos: [] });
+
+    const resultado = await comparable(tardeAntes.reclamoId);
+    expect(resultado).toMatchObject(CON_ESCUDO);
+    expect(resultado).toEqual(await comparable(tempranaAntes.reclamoId));
+    expect(resultado.constatacion).not.toHaveProperty("anteriorALaTdp");
+    expect(JSON.stringify(resultado)).not.toMatch(/2027-03-10|para revisión/);
+    for (const { bien, reclamoId } of [tardeAntes, tempranaAntes]) {
+      const { reclamos } = await hacer(cnrt, "GET", `${RECLAMOS}?bienId=${bien}`);
+      expect(reclamos).toEqual([await leer(reclamoId)]);
+    }
+    // El registro de lo que pasó no cambia: la marca sigue en la tabla, la auditoría y el outbox, con la TdP de entonces.
+    const { marcas, registros, eventos } = await loQueMarco(conLaTarde.inventarioId);
+    expect(marcas).toMatchObject([{ constatacion_id: tardeAntes.constatacionId, fecha_de_la_tdp: "2027-03-10" }]);
+    expect(registros).toMatchObject([{ despues: { fechaDeLaTdp: "2027-03-10" } }]);
+    expect(eventos).toMatchObject([{ datos: { fechaDeLaTdp: "2027-03-10" } }]);
+  });
+
+  it("REQ-BIE-007: confirmar el acta o editar el reclamo después del segundo congelamiento asienta el escudo que corresponde en la respuesta, la auditoría y el evento (T1-369)", async () => {
+    const { reclamoId, primera, segunda } = await enDosInformes({ confirmada: false });
+    await congelar(primera, "2027-03-10");
+    await congelar(segunda, "2027-03-05");
+    expect((await leer(reclamoId)).evaluacion).toMatchObject({ calificacion: "pendiente_de_constatacion" });
+    // Le falta la confirmación, no la TdP.
+    expect((await leer(reclamoId)).evaluacion.detalle).not.toContain("para revisión");
+
+    const confirmado = await confirmarActa(reclamoId);
+    expect(confirmado.evaluacion).toMatchObject(CON_ESCUDO);
+    expect(confirmado.evaluacion.constatacion).not.toHaveProperty("anteriorALaTdp");
+    expect((await loAsentado(reclamoId)).eventos.at(-1)).toEqual({
+      tipo: "bienes.constatacion-del-reclamo-confirmada",
+      calificacion: "no_sancionable",
+    });
+
+    const editado = await editar(reclamoId, { descripcion: "Paragolpes y faro rotos" });
+    expect(editado.statusCode, editado.body).toBe(200);
+    expect(editado.json().evaluacion).toEqual(confirmado.evaluacion);
+    const { ultimo, eventos } = await loAsentado(reclamoId);
+    expect(ultimo).toMatchObject({
+      accion: "modificar",
+      antes: { version: 1, calificacion: "no_sancionable" },
+      despues: { version: 2, calificacion: "no_sancionable" },
+    });
+    expect(eventos.at(-1)).toEqual({ tipo: "bienes.reclamo-modificado", calificacion: "no_sancionable" });
+  });
+
+  it("REQ-BIE-007: si la TdP que pasa a regir sigue siendo posterior al acta, la marca sigue valiendo y muestra la fecha de esa TdP, no la de cuando se marcó (T1-369)", async () => {
+    const { reclamoId, primera, segunda } = await enDosInformes();
+    const { inventarioId } = await congelar(primera, "2027-03-11");
+    expect(totalDe(await congelar(segunda, "2027-03-09"))).toBe(0);
+    const { evaluacion } = await leer(reclamoId);
+    expect(evaluacion).toMatchObject({ noSancionable: false, constatacion: { anteriorALaTdp: "2027-03-09" } });
+    expect(evaluacion.detalle).toContain("anterior al Acta de TdP que rige (2027-03-09), para revisión");
+    expect(JSON.stringify(evaluacion)).not.toContain("2027-03-11");
+    expect((await loQueMarco(inventarioId)).marcas).toMatchObject([{ fecha_de_la_tdp: "2027-03-11" }]);
+  });
+
+  it("REQ-BIE-007: un congelamiento que no cambia la TdP que rige deja la marca y la evaluación como estaban (T1-369)", async () => {
+    const { reclamoId, primera, segunda, tercera } = await enDosInformes({ enOtra: true });
+    await congelar(primera, "2027-03-01");
+    expect(totalDe(await congelar(tercera, "2027-03-10"))).toBe(1);
+    const antes = (await leer(reclamoId)).evaluacion;
+    expect(antes).toMatchObject({
+      calificacion: "pendiente_de_constatacion",
+      constatacion: { anteriorALaTdp: "2027-03-10" },
+    });
+    expect(totalDe(await congelar(segunda, "2027-03-05"))).toBe(0);
+    expect((await leer(reclamoId)).evaluacion).toEqual(antes);
+  });
+
+  it("REQ-BIE-007: un tercer congelamiento que vuelve a dejar anterior un acta ya marcada no falla ni la marca otra vez, y el reclamo vuelve a perder el escudo con la fecha de la TdP que rige (T1-369)", async () => {
+    const { reclamoId, constatacionId, primera, segunda, tercera } = await enDosInformes({ enOtra: true });
+    const { inventarioId } = await congelar(primera, "2027-03-10");
+    await congelar(segunda, "2027-03-05");
+    expect((await leer(reclamoId)).evaluacion).toMatchObject(CON_ESCUDO);
+    const ultimo = await congelar(tercera, "2027-03-09");
+    expect(totalDe(ultimo)).toBe(0);
+    expect(await loQueMarco(ultimo.inventarioId)).toEqual({ marcas: [], registros: [], eventos: [] });
+    expect((await leer(reclamoId)).evaluacion).toMatchObject({
+      calificacion: "pendiente_de_constatacion",
+      noSancionable: false,
+      constatacion: { anteriorALaTdp: "2027-03-09" },
+    });
+    const { marcas, registros, eventos } = await loQueMarco(inventarioId);
+    expect(marcas).toMatchObject([{ constatacion_id: constatacionId, fecha_de_la_tdp: "2027-03-10" }]);
+    expect([registros.length, eventos.length]).toEqual([1, 1]);
+  });
+
+  it("REQ-BIE-007: un acta anterior a la TdP que nadie marcó, como las de lo que se congeló antes de la 0027, se lee como antes: solo la marca quita el escudo (T1-369)", async () => {
+    const { reclamoId, constatacionId, primera, tercera } = await enDosInformes({ enOtra: true });
+    await congelar(primera, "2027-03-01");
+    await congelar(tercera, "2027-03-10");
+    expect((await leer(reclamoId)).evaluacion.calificacion).toBe("pendiente_de_constatacion");
+    await entorno.dbAdmin.transaction().execute(async (trx) => {
+      // Sin los triggers, solo en esta transacción: la base queda como si el congelamiento no hubiera marcado.
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`delete from ${MARCAS} where constatacion_id = ${constatacionId}`.execute(trx);
+    });
+    const { evaluacion } = await leer(reclamoId);
+    expect(evaluacion).toMatchObject({ calificacion: "no_sancionable", noSancionable: true });
+    expect(evaluacion.constatacion).not.toHaveProperty("anteriorALaTdp");
+  });
+});
+
 describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
   /**
    * La barrera: espera, consultando la base, a que `sigue` termine o a que otra sesión (o `cuantas`) quede esperando un
-   * candado de la sesión `pid` (o de cualquiera, sin ella). El tope solo evita colgar la suite.
+   * candado de la sesión `pid` (o de cualquiera, sin ella), y con `ms`, a que lleve ese tiempo esperando según la base. El
+   * tope solo evita colgar la suite.
    */
-  async function hastaQueEspere(sigue: Promise<unknown>, pid: number | null, cuantas = 1) {
+  async function hastaQueEspere(sigue: Promise<unknown>, pid: number | null, cuantas = 1, ms = 0) {
     let termino = false;
     const marcar = () => {
       termino = true;
@@ -456,6 +628,7 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
       const { rows } = await sql<{ n: number }>`
         select count(*)::int as n from pg_stat_activity
          where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0
+           and clock_timestamp() - query_start >= ${`${ms} ms`}::interval
            and (${pid}::int is null or ${pid}::int = any(pg_blocking_pids(pid)))`.execute(entorno.dbAdmin);
       if ((rows[0]?.n ?? 0) >= cuantas) return;
       if (Date.now() - desde > 10_000) throw new Error("Nadie quedó esperando el candado");
@@ -577,20 +750,6 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
     expect((await leer(reclamoId)).evaluacion.constatacion.anteriorALaTdp).toBe("2027-03-10");
   });
 
-  /** El último registro de la auditoría y los eventos del reclamo, en el orden en que quedaron. */
-  async function loAsentado(reclamoId: string) {
-    const { rows: registros } = await sql<{
-      accion: string;
-      antes: Record<string, unknown> | null;
-      despues: Record<string, unknown>;
-    }>`select accion, antes, despues from auditoria.registro
-        where recurso = ${`bienes.reclamo/${reclamoId}`} order by secuencia desc limit 1`.execute(entorno.dbAdmin);
-    const { rows: eventos } = await sql<{ tipo: string; calificacion: string }>`
-      select tipo, datos ->> 'calificacion' as calificacion from eventos.outbox
-       where datos ->> 'reclamoId' = ${reclamoId} order by seq`.execute(entorno.dbAdmin);
-    return { ultimo: registros[0], eventos };
-  }
-
   /** Un reclamo con el escudo y la línea a la que pasó su bien, con el informe cerrado y lista para congelar. */
   async function conEscudo({ confirmada = true } = {}) {
     const [deBase, linea] = [await lineaNueva(), await lineaNueva()];
@@ -606,9 +765,6 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
     }
     return { reclamoId, linea };
   }
-
-  const editar = (reclamoId: string, cambios: Record<string, unknown>) =>
-    pedir(concesionario, "PATCH", `${RECLAMOS}/${reclamoId}`, { version: 1, ...cambios });
 
   const PENDIENTE = {
     calificacion: "pendiente_de_constatacion",
@@ -716,6 +872,33 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
     expect(await loAsentado(reclamoId)).toEqual(antes);
     const { reclamos } = await hacer(cnrt, "GET", `${RECLAMOS}?bienId=${bienId}`);
     expect(reclamos).toMatchObject([{ id: reclamoId, version: 1, descripcion: "Paragolpes roto" }]);
+  });
+
+  it("REQ-BIE-007: el tope de la espera vale solo para esperar al congelamiento: después, el alta y la edición esperan la cabeza de la auditoría más que ese tope y se guardan (T1-369)", async () => {
+    const bienId = await bienEn(await lineaNueva());
+    const reclamoId = await reclamoSobre(bienId);
+    const nuevo = { bienId, fecha: "2027-03-05", referencia: "Nota CNRT GI 13/2027", descripcion: "Faro roto" };
+    const TOPE_MS = 200;
+    for (const [pedido, estado] of [
+      [() => pedir(concesionario, "POST", RECLAMOS, nuevo), 201],
+      [() => editar(reclamoId, { descripcion: "Otra" }), 200],
+    ] as const) {
+      entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: TOPE_MS };
+      try {
+        const { enCurso } = await entorno.dbAdmin.transaction().execute(async (trx) => {
+          await sql`select secuencia from auditoria.tomar_cabeza()`.execute(trx);
+          const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx);
+          const enCurso = pedido();
+          // Si `lock_timeout` no volviera a su valor, el pedido fallaría al llegar al tope.
+          await hastaQueEspere(enCurso, rows[0]?.pid as number, 1, TOPE_MS * 3);
+          return { enCurso };
+        });
+        const respuesta = await enCurso;
+        expect(respuesta.statusCode, respuesta.body).toBe(estado);
+      } finally {
+        entorno.dependencias.plazosDeLasCargas = undefined;
+      }
+    }
   });
 
   it("REQ-BIE-007: con un acta subiéndose, un congelamiento esperándola y una edición esperando al congelamiento, terminan los tres en ese orden, sin trabarse (T1-369)", async () => {

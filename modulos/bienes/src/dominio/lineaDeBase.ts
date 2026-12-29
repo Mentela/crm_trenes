@@ -174,11 +174,11 @@ export function compararConElInicio(inicial: EstadoInicial, actual: EstadoDeBien
 export type RespaldoDeLaConstatacion = {
   huellaDelActa: string;
   confirmada: boolean;
-  /** T1-369: el acta quedó anterior al Acta de TdP que rige, con la fecha de esa TdP. Sin la marca, no está. */
+  /** T1-369: la fecha de la TdP que rige, si el acta está marcada y es anterior a ella (`tdpDeLaMarcaVigente`). */
   anteriorALaTdp?: string;
 };
 
-/** Lo que se dice de un acta marcada (contrato 9.6.7 y 5.4.2; T1-369); vacío si no lo está. */
+/** Lo que se dice de un acta con la marca vigente (contrato 9.6.7 y 5.4.2; T1-369); vacío si no la tiene. */
 export const textoDeLaMarca = (respaldo: RespaldoDeLaConstatacion | null): string =>
   respaldo?.anteriorALaTdp === undefined
     ? ""

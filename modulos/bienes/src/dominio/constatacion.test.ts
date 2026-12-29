@@ -6,6 +6,7 @@ import {
   anteriorALaTdp,
   apoyoDeLaConstatacion,
   faltaPorFechaAnterior,
+  tdpDeLaMarcaVigente,
   tdpQueRige,
   validarConstatacion,
 } from "./constatacion.ts";
@@ -224,6 +225,17 @@ describe("un acta que quedó anterior a la TdP que rige (contrato 9.6.7 y 5.4.2;
     expect(anteriorALaTdp("2027-06-14", "2027-06-15")).toBe(true);
     expect(anteriorALaTdp("2027-06-15", "2027-06-15")).toBe(false);
     expect(anteriorALaTdp("2027-06-16", "2027-06-15")).toBe(false);
+  });
+
+  it("REQ-BIE-007: la marca vale solo mientras el acta es anterior a la TdP que rige, con la fecha de esa TdP; sin marca no hay nada que valga (T1-369)", () => {
+    const vigente = (fechaDeLaTdp: string | null, marcada = true) =>
+      tdpDeLaMarcaVigente({ marcada, fechaDeConstatacion: "2027-06-14", fechaDeLaTdp });
+    expect(vigente("2027-06-20")).toBe("2027-06-20");
+    expect(vigente("2027-06-15")).toBe("2027-06-15");
+    expect(vigente("2027-06-14")).toBeNull();
+    expect(vigente("2027-06-10")).toBeNull();
+    expect(vigente(null)).toBeNull();
+    expect(vigente("2027-06-20", false)).toBeNull();
   });
 
   it("REQ-BIE-007: no da el escudo aunque esté confirmada, y el detalle dice por qué; sin la marca, el mismo reclamo es no sancionable (T1-369)", () => {

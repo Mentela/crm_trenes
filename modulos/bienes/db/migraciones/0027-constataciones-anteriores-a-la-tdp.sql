@@ -3,7 +3,8 @@
 --
 -- El congelamiento no se rechaza: en su misma transacción marca esas constataciones, que dejan de dar el escudo del 9.6.7 y
 -- quedan para revisión. La constatación es inalterable (0010), así que la marca va aparte y su fila no cambia. La marca
--- tampoco: una por constatación, y no se levanta.
+-- tampoco, una por constatación: es el registro de lo que pasó. Al leer vale solo si el acta sigue siendo anterior a la TdP
+-- que rige en ese momento, que otro congelamiento puede haber cambiado.
 --
 -- Agrega una tabla: no toca ninguna fila y no marca lo congelado antes.
 create table constataciones_anteriores_a_la_tdp (

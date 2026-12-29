@@ -666,21 +666,24 @@ export const lineaDeBaseEnSql = (bienId: RawBuilder<unknown>, empresa: RawBuilde
   limit 1)`;
 
 /**
- * La fecha (AAAA-MM-DD) del Acta de TdP de una línea de una empresa: la del inventario inicial congelado de esa línea,
- * esté o no un bien dado en su contenido (T1-318); `null` si la línea todavía no tiene uno. Usa el índice
+ * Subconsulta con la fecha (AAAA-MM-DD) del Acta de TdP de una línea de una empresa: la del inventario inicial congelado de
+ * esa línea, esté o no un bien dado en su contenido (T1-318); `null` si la línea todavía no tiene uno. Usa el índice
  * `inventarios_iniciales_por_linea` y desempata como `lineaDeBaseEnSql` (por `fecha_del_acta` e `id`).
  */
+export const fechaDeLaTdpDeLaLineaEnSql = (empresa: RawBuilder<unknown>, linea: RawBuilder<unknown>) => sql<
+  string | null
+>`(
+  select i.fecha_del_acta::text
+  from bienes.inventarios_iniciales i
+  where i.empresa_id = ${empresa} and i.linea = ${linea}
+  order by i.fecha_del_acta, i.id
+  limit 1)`;
+
+/** La misma fecha, leída sola. */
 export async function fechaDeLaTdpDeLaLinea(db: Db | Trx, empresa: string, linea: string): Promise<string | null> {
-  const fila = await db
-    .selectFrom("bienes.inventarios_iniciales")
-    .select(sql<string>`fecha_del_acta::text`.as("fecha"))
-    .where("empresa_id", "=", empresa)
-    .where("linea", "=", linea)
-    .orderBy("fecha_del_acta")
-    .orderBy("id")
-    .limit(1)
-    .executeTakeFirst();
-  return fila?.fecha ?? null;
+  const { rows } = await sql<{ fecha: string | null }>`
+    select ${fechaDeLaTdpDeLaLineaEnSql(sql`${empresa}::text`, sql`${linea}::text`)} as fecha`.execute(db);
+  return rows[0]?.fecha ?? null;
 }
 
 /**
