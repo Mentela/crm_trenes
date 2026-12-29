@@ -1,6 +1,7 @@
 // Apagado prolijo (técnico 9.2.2 y ADR 0008): SIGTERM (el orquestador de contenedores) o SIGINT (Ctrl+C) dejan de
 // aceptar conexiones, terminan los requests en curso y recién entonces cierran la base. Mientras tanto, un request
 // que llegue por una conexión abierta recibe 503 (Fastify, `return503OnClosing`). Una segunda señal no espera más.
+import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { FastifyInstance } from "fastify";
 
 type Senal = "SIGTERM" | "SIGINT";
@@ -65,7 +66,7 @@ export function instalarApagado({ proceso, detener, log, salir }: OpcionesDeApag
         salir(0);
       },
       (error: unknown) => {
-        log.error({ err: error }, "el apagado no terminó prolijo");
+        log.error({ falla: resumenDelError(error) }, "el apagado no terminó prolijo");
         salir(1);
       },
     );

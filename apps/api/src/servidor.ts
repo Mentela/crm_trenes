@@ -1,10 +1,14 @@
 // Proceso de la API: `pnpm --filter @crm/api dev` (contra la base de `pnpm infra`) o `start` en producción.
 import { instalarApagado } from "./apagado.ts";
-import { iniciarApi } from "./arranque.ts";
+import { fallaDelArranque, iniciarApi } from "./arranque.ts";
 import { componerAsignacionesDeRed, componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
 import { crearLog } from "./log.ts";
+
+// Antes que nada y con su propio log: la configuración, que dice el nivel del otro, todavía no se leyó.
+instalarFallasDelProceso({ proceso: process, log: crearLog("fatal"), salir: (codigo) => process.exit(codigo) });
 
 /** Lee las dos configuraciones y, si alguna falla, nombra juntos los problemas de ambas. */
 function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
@@ -43,6 +47,6 @@ try {
   });
   instalarApagado({ proceso: process, detener: api.detener, log, salir: (codigo) => process.exit(codigo) });
 } catch (error) {
-  log.error({ err: error }, "la api no pudo arrancar");
+  log.error(fallaDelArranque(error), "la api no pudo arrancar");
   process.exit(1);
 }

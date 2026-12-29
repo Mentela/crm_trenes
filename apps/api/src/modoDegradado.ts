@@ -14,6 +14,7 @@ import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
 import { dentroDeAlcance } from "@crm/identidad";
 import { aProblema, ErrorDeDominio, type Reloj, soloElCamino } from "@crm/nucleo";
+import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import { LINEAS_DE_LA_CONCESION } from "@crm/stc/contratos";
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
@@ -209,7 +210,10 @@ export function crearModoDegradado<Esquema>({
     try {
       return { lineas: await evaluar(), fallo: false };
     } catch (error) {
-      log.error({ err: error }, "no se pudo evaluar la configuración del STC: todas las líneas quedan degradadas");
+      log.error(
+        { falla: resumenDelError(error) },
+        "no se pudo evaluar la configuración del STC: todas las líneas quedan degradadas",
+      );
       return {
         fallo: true,
         lineas: LINEAS_DE_LA_CONCESION.map((linea) => ({
@@ -345,13 +349,17 @@ export function crearModoDegradado<Esquema>({
         if (esErrorPermanente(error)) {
           sacar(evaluacion);
           log.error(
-            { err: error, cambioNoAuditado: contenido(evaluacion) },
+            { falla: resumenDelError(error), cambioNoAuditado: contenido(evaluacion) },
             "no se puede auditar el cambio del modo degradado (error permanente): sale de la cola y queda en este log",
           );
           continue;
         }
         log.error(
-          { err: error, cambiosPendientes: pendientes.length, pendientes: pendientes.map(contenido) },
+          {
+            falla: resumenDelError(error),
+            cambiosPendientes: pendientes.length,
+            pendientes: pendientes.map(contenido),
+          },
           "no se pudo auditar el cambio del modo degradado",
         );
         return false;
@@ -366,7 +374,7 @@ export function crearModoDegradado<Esquema>({
       const enVuelo: Promise<boolean> = auditarPendientes()
         .catch((error) => {
           log.error(
-            { err: error, pendientes: pendientes.map(contenido) },
+            { falla: resumenDelError(error), pendientes: pendientes.map(contenido) },
             "error inesperado al auditar el modo degradado",
           );
           return false;
