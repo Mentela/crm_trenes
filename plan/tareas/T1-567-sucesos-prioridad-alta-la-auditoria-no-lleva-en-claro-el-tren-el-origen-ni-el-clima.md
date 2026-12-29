@@ -58,11 +58,11 @@ El tren, la locomotora, el origen, el destino, el clima y los vagones de un suce
 | Evento | ¿Lleva alguno de los seis? | A quién llega | Qué se hizo |
 | --- | --- | --- | --- |
 | `sucesos.suceso-registrado` y `sucesos.suceso-actualizado` | No. El segundo dice en `cambios` qué campo cambió, y `datosFaltantes`, cuál falta, sin valores | Ambiente (`ambiente.incidentes-desde-sucesos`) | Nada |
-| `sucesos.convenio-de-pasajeros-vinculado` | No los del suceso. Lleva `tren`, el del vínculo, en claro | A nadie: ningún módulo ni app se suscribe, y no sale a un sistema externo (T1-551) | Nada |
+| `sucesos.convenio-de-pasajeros-vinculado` | No los del suceso. Lleva `tren`, el del vínculo | A nadie: ningún módulo ni app se suscribe, y no sale a un sistema externo (T1-551) | `tren` va marcado como reservado |
 | `sucesos.cruce-irregular-cerrado` | No | Red ferroviaria | Nada |
 | Los demás de sucesos | No | Internos, salvo el envío registrado a la CNRT | Nada |
 
-**Queda en el outbox el `tren` del vínculo**, y sale en la exportación completa, igual que en `vinculos_con_convenio`. Sacarlo cambia el contrato del evento (otra versión) y un assert de `convenios.test.ts`; marcarlo reservado cambia la lista cerrada de `contratos.test.ts`. No se hizo acá: conviene otra tarea.
+**El `tren` del vínculo sigue en el outbox, marcado como reservado** (`RESERVADOS_DE_SUCESOS`), como el conductor de un arrollamiento: la exportación completa sin los reservados lo tapa ahí. Lo pidió la revisión de la PR #592. El contenido del evento y su versión no cambian. El valor vigente sigue saliendo en `vinculos_con_convenio`, como el de los seis en `sucesos`. Los eventos guardados antes no llevan la marca: son datos de prueba.
 
 ### Quién leía esos valores de la auditoría
 
@@ -80,6 +80,7 @@ Nadie. El expediente y la exportación general no llevan la auditoría y sacan l
 | Test | Exigía | Exige ahora |
 | --- | --- | --- |
 | `src/dominio/textosEnLaAuditoria.test.ts`, «en un cambio, `antes` y `despues` no llevan ningún texto…» | Los vagones en claro en `antes` (`[1]`) y en `despues` (`[1, 2]`), y dos valores pisados | «[reservado]» en los dos, y los vagones anteriores como un tercer valor pisado, con su ruta |
+| `src/contratos.test.ts`, «los únicos datos reservados son los que SPEC.md declara» | Solo `conductor` | También `tren`, en la lista cerrada y en `SPEC.md` |
 
 Ningún otro. En `src/http/cambiosDesdeInformado.test.ts` los tests de la corrección de ubicaciones y del cierre suman la búsqueda de los valores, y se corrigió un comentario.
 
@@ -93,7 +94,7 @@ Ningún otro. En `src/http/cambiosDesdeInformado.test.ts` los tests de la correc
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** el tren, la locomotora, el origen, el destino, el clima y los vagones de un suceso ya no quedan escritos en la auditoría. En su lugar dice «[reservado]». Cuando alguien corrige uno, la auditoría dice qué dato cambió y el número de la fila de la lista de cambios donde están lo que decía y lo que dice. Lo mismo con el tren que se escribe al vincular el suceso con un convenio de pasajeros, que queda en el vínculo. Cambió un assert, en `modulos/sucesos/src/dominio/textosEnLaAuditoria.test.ts`: exigía los vagones a la vista en la auditoría y ahora exige que estén reservados y que lo anterior se guarde.
+- **Qué cambió:** el tren, la locomotora, el origen, el destino, el clima y los vagones de un suceso ya no quedan escritos en la auditoría. En su lugar dice «[reservado]». Cuando alguien corrige uno, la auditoría dice qué dato cambió y el número de la fila de la lista de cambios donde están lo que decía y lo que dice. Lo mismo con el tren que se escribe al vincular el suceso con un convenio de pasajeros, que queda en el vínculo. El aviso interno de que un suceso se vinculó con un convenio lleva ese tren marcado como reservado, y la exportación final sin los reservados lo tapa ahí. Cambiaron dos asserts. En `modulos/sucesos/src/dominio/textosEnLaAuditoria.test.ts` se exigían los vagones a la vista en la auditoría y ahora se exige que estén reservados y que lo anterior se guarde. En `modulos/sucesos/src/contratos.test.ts` la lista de datos reservados de los avisos suma ese tren.
 - **Por qué es sensible:** esos datos se escriben a mano y pueden nombrar a una persona (Ley 25.326). La auditoría no se puede corregir y sale entera en la exportación final de la concesión, aunque se pida sin los datos reservados.
-- **Qué mirar:** el dato vigente sigue saliendo completo en las exportaciones, también sin los reservados. Y el aviso interno de que un suceso se vinculó con un convenio todavía lleva escrito el tren; hoy no lo recibe nadie, pero sale en la exportación final. ¿Está bien dejar las dos cosas así, o el tren de ese aviso se saca antes de cargar datos reales?
+- **Qué mirar:** el dato vigente de cada uno sigue saliendo completo en las exportaciones, también sin los reservados: los del suceso, en su tabla, y el tren del convenio, en la del vínculo. ¿Está bien dejarlo así?
 - **Si está mal:** lo que se audite desde ahora con «[reservado]» no se puede completar después en la auditoría, pero el valor no se pierde: está en el suceso, en la lista de cambios o en el vínculo. Volver a mostrarlo para adelante es sacar el campo de una lista del código, sin migración. Lo auditado antes de este cambio quedó con los valores a la vista y no se corrige: son datos de prueba, y los datos reales tienen que ir en una base nueva.

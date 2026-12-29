@@ -694,6 +694,11 @@ describe("la auditoría no lleva los seis campos que se escriben a mano", () => 
     expect((await auditadosDe(`sucesos.vinculo-con-convenio/${vinculo.id}`)).map((r) => r.despues)).toEqual([
       { id: vinculo.id, sucesoId: id, convenio: "salta-2025", tren: RESERVADO },
     ]);
+    // En el evento va marcado: sale tapado de la exportación completa sin los reservados, como el conductor.
+    const { rows } = await sql<{ reservados: string[] }>`
+      select reservados from eventos.outbox
+      where tipo = 'sucesos.convenio-de-pasajeros-vinculado' and datos->>'sucesoId' = ${id}`.execute(entorno.db);
+    expect(rows).toEqual([{ reservados: ["tren"] }]);
   });
 });
 

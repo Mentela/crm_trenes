@@ -53,8 +53,12 @@ describe("eventos del módulo", () => {
   });
 
   it("los únicos datos reservados son los que SPEC.md declara", () => {
-    expect(RESERVADOS_DE_SUCESOS).toEqual({ arrollamientoRegistrado: ["conductor"] });
+    expect(RESERVADOS_DE_SUCESOS).toEqual({
+      arrollamientoRegistrado: ["conductor"],
+      convenioDePasajerosVinculado: ["tren"],
+    });
     expect(spec).toContain("Reservados: `conductor`");
+    expect(spec).toContain("Reservados: `tren`");
   });
 
   // Lista cerrada (T1-551; contrato 7.6.5.1): lo que está acá sale a cualquier suscripción externa que lo pida, también con

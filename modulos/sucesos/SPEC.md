@@ -417,6 +417,8 @@ Lo publica el vínculo del suceso con un tren de pasajeros a su convenio (T1-32,
 | `tren` | string | Tren de pasajeros involucrado, como se escribió en el vínculo: el único evento con uno de los textos que T1-567 sacó de la auditoría |
 | `plazoDeAviso` | `48_horas_corridas` \| `2_dias_habiles` | Plazo del aviso de demandas del convenio |
 
+Reservados: `tren` (T1-567). La exportación completa sin los reservados no lo muestra acá; el valor vigente sale en `vinculos_con_convenio`.
+
 ### `sucesos.demanda-registrada` · versión 1
 
 Lo publica el registro de una demanda o un reclamo vinculado al suceso (T1-32, REQ-SUC-029): abrió el reloj del aviso al operador. Datos: los campos comunes más `demandaId`, `convenio`, `tipo` (`demanda` o `reclamo`), `recibidaEn`, `plazo` y `vence` (ISO 8601). Sin la referencia.
