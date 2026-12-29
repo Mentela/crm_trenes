@@ -8,7 +8,7 @@ import { crearDb, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
 import { ErrorDeDominio } from "@crm/nucleo";
-import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { crearApp, type OpcionesApp } from "./app.ts";
 import { crearLog } from "./log.ts";
@@ -199,11 +199,14 @@ describe("un gancho que falla al enviar la respuesta y también la de error", ()
 });
 
 describe("un error que llega después de la respuesta fija", () => {
-  const dormir = (ms: number) => new Promise<void>((listo) => setTimeout(listo, ms));
+  const OTRO_ERROR = "otro error después de responder";
 
-  it.each<[string, (a: FastifyInstance) => void]>([
+  // El número es cuántos errores llegan tarde: se los espera a todos antes de mirar qué quedó sin atender. El gancho corre
+  // con la respuesta y otra vez con la de error, y solo los dos primeros avisos no son tardíos.
+  it.each<[string, number, (a: FastifyInstance) => void]>([
     [
       "la ruta responde y además termina, y falla el gancho de las dos respuestas",
+      1,
       (a) =>
         a.get("/dos", { ...publica, onSend: queFalla(SIEMPRE) }, async (_, reply) => {
           reply.code(200).send({ hola: 1 });
@@ -211,6 +214,7 @@ describe("un error que llega después de la respuesta fija", () => {
     ],
     [
       "un gancho avisa dos veces que falló",
+      2,
       (a) =>
         a.get(
           "/dos",
@@ -226,6 +230,7 @@ describe("un error que llega después de la respuesta fija", () => {
     ],
     [
       "lo mismo, muchas veces y con lo que no salió sin cuerpo",
+      6,
       (a) =>
         a.get(
           "/dos",
@@ -239,32 +244,70 @@ describe("un error que llega después de la respuesta fija", () => {
           async (_, reply) => reply.code(204).send(),
         ),
     ],
-  ])("REQ-PLA-003: si %s, sale una sola respuesta, no queda nada sin atender y la API sigue", async (_, ruta) => {
-    const sinAtender: unknown[] = [];
-    const anotar = (error: unknown) => sinAtender.push(error);
-    process.on("uncaughtException", anotar);
-    process.on("unhandledRejection", anotar);
-    try {
-      const { app: instancia } = await crear((a) => {
-        ruta(a);
-        a.get("/bien", publica, async () => "todo bien");
-      });
-      const url = await instancia.listen({ port: 0, host: "127.0.0.1" });
-      const r = await fetch(`${url}/dos`);
-      esLaFija({ estado: r.status, encabezados: Object.fromEntries(r.headers), cuerpo: await r.text() });
-      await dormir(80);
-      expect(sinAtender).toEqual([]);
-      expect(await (await fetch(`${url}/bien`)).text()).toBe("todo bien");
-      expect(lineasDe(FALLO_EL_ENVIO)).toHaveLength(1);
-      // Lo que llega después queda en el log con su resumen.
-      expect(lineasDe("otro error después de responder")[0]).toMatchObject({ level: 50, ruta: "/dos" });
-      expect(lineasDe("error sin descripción")).toEqual([]);
+  ])(
+    "REQ-PLA-003: si %s, sale una sola respuesta, no queda nada sin atender y la API sigue",
+    async (_, tardios, ruta) => {
+      const sinAtender: unknown[] = [];
+      const anotar = (error: unknown) => sinAtender.push(error);
+      process.on("uncaughtException", anotar);
+      process.on("unhandledRejection", anotar);
+      try {
+        const { app: instancia } = await crear((a) => {
+          ruta(a);
+          a.get("/bien", publica, async () => "todo bien");
+        });
+        const url = await instancia.listen({ port: 0, host: "127.0.0.1" });
+        const r = await fetch(`${url}/dos`);
+        esLaFija({ estado: r.status, encabezados: Object.fromEntries(r.headers), cuerpo: await r.text() });
+        await vi.waitFor(() => expect(lineasDe(OTRO_ERROR)).toHaveLength(tardios), 5000);
+        expect(sinAtender).toEqual([]);
+        expect(await (await fetch(`${url}/bien`)).text()).toBe("todo bien");
+        expect(lineasDe(FALLO_EL_ENVIO)).toHaveLength(1);
+        // Lo que llega después queda en el log con su resumen.
+        for (const linea of lineasDe(OTRO_ERROR)) expect(linea).toMatchObject({ level: 50, ruta: "/dos" });
+        expect(lineasDe("error sin descripción")).toEqual([]);
+        expect(escrito).not.toContain("Inventada");
+      } finally {
+        process.off("uncaughtException", anotar);
+        process.off("unhandledRejection", anotar);
+      }
+    },
+  );
+
+  it.each([
+    ["con la fija", 200],
+    ["cortando la conexión", 204],
+  ])(
+    "REQ-PLA-003: después de terminar %s, otro envío no sale ni pasa por los ganchos, y el log lo avisa",
+    async (_, estado) => {
+      let ganchos = 0;
+      let respuesta: FastifyReply | undefined;
+      const { app: instancia } = await crear((a) =>
+        a.get(
+          "/tarde",
+          {
+            ...publica,
+            onSend: async () => {
+              ganchos += 1;
+              // En el 204 no falla el gancho sino Node, por el encabezado: es lo que hace cortar.
+              if (estado === 200) throw new Error(NOMBRE);
+            },
+          },
+          async (_request, reply) => {
+            respuesta = reply;
+            return reply.code(estado).header("content-type", `${NOMBRE}\n`).send();
+          },
+        ),
+      );
+      await porSocket(instancia, "GET /tarde HTTP/1.1\r\nhost: x\r\n\r\n", (r) => r.includes("traceId"));
+      await vi.waitFor(() => expect(lineasDe(FALLO_EL_ENVIO)).toHaveLength(1), 5000);
+      const antes = { ganchos, avisos: lineas().filter((l) => l.level === 40).length };
+      respuesta?.send("tarde");
+      expect(ganchos).toBe(antes.ganchos);
+      expect(lineas().filter((l) => l.level === 40)).toHaveLength(antes.avisos + 1);
       expect(escrito).not.toContain("Inventada");
-    } finally {
-      process.off("uncaughtException", anotar);
-      process.off("unhandledRejection", anotar);
-    }
-  });
+    },
+  );
 });
 
 describe("lo que quedó puesto de la respuesta que no salió", () => {
