@@ -97,7 +97,10 @@ const cierre = objeto({
       version: texto,
       huella: {
         ...textoONulo,
-        description: "SHA-256 recalculado de lo que hay; `null` si no se leyó entero porque su tamaño es otro",
+        description:
+          "SHA-256 recalculado de lo que hay. `null` si no se leyó entero: supera el tamaño máximo; está tapado por una " +
+          "marca de borrado y es más largo que el registrado; o el almacén no dijo su largo y es más largo que el " +
+          "esperado. En pedidos de antes, también si no tenía huella en el almacén y era más largo que el registrado",
       },
     }),
     type: ["object", "null"],

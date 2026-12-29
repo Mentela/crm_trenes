@@ -665,6 +665,45 @@ describe("el tope de tamaño configurado es menor que un PDF que ya se había ac
   });
 });
 
+describe("la huella de un PDF sin metadato y más largo que el registrado (T1-565)", () => {
+  it("REQ-BIE-006: el pedido y la auditoría llevan la huella y el tamaño del archivo entero; si pasa el máximo, su tamaño y el tope, sin huella", async () => {
+    const { pendiente } = await conElControlPerdido();
+    const maximo = pendiente.tamano + 50;
+    entorno.dependencias.tamanoMaximoDeArchivo = maximo;
+    for (const [largo, entero] of [
+      [maximo + 1, false],
+      [maximo, true],
+    ] as const) {
+      const otro = new Uint8Array(largo).fill(0x20);
+      otro.set(contenidoDe("pendiente"));
+      const version = await escribirDirecto(elReal().directo, pendiente.clave, otro, { tipo: "application/pdf" });
+      const huella = entero ? huellaDe(otro) : null;
+      const creado = await pedido(pendiente);
+      expect(creado).toMatchObject({
+        hallazgo: "tamano-distinto",
+        quedaria: "huella-distinta",
+        encontrado: { version, huella },
+      });
+      const accion = entero ? "confirmar-cierre-de-pdf" : "rechazar-cierre-de-pdf";
+      falla(entero ? await confirmar(creado.id) : await terminar(creado.id, "rechazo"), 200);
+      const registros = (await auditoria()).filter((r) => r.recurso === `bienes.cierre-de-pdf/${creado.id}`);
+      expect(registros.map((r) => r.accion)).toEqual(["pedir-cierre-de-pdf", accion]);
+      expect(registros[0]?.despues.respuestaDelAlmacen).toEqual({
+        motivo: "tamano-distinto",
+        tamanoDeLaIntencion: pendiente.tamano,
+        encontrado: {
+          version,
+          tamano: largo,
+          huella,
+          huellaDelMetadato: null,
+          ...(entero ? {} : { topeDeLectura: maximo }),
+        },
+      });
+    }
+    expect(await estados(pendiente)).toEqual(["huella-distinta"]);
+  });
+});
+
 describe("con el almacén equivocado no se cierra nada (T1-534)", () => {
   it("REQ-BIE-006: con la API apuntando a otro bucket no se pide ni se confirma ninguno, y no se registra ningún perdido", async () => {
     const { pendiente } = await conElControlPerdido();

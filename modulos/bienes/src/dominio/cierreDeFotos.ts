@@ -53,7 +53,7 @@ export type HallazgoDelCierreDeFotos = (typeof HALLAZGOS_DEL_CIERRE_DE_FOTOS)[nu
 export const esHallazgoSinAsentar = (motivo: string): motivo is HallazgoDeFotoSinAsentar =>
   (HALLAZGOS_DE_FOTO_SIN_ASENTAR as readonly string[]).includes(motivo);
 
-/** El archivo que está en la clave de la foto: su versión y su SHA-256 recalculado, `null` si no se leyó. */
+/** El archivo que está en la clave de la foto: su versión y su SHA-256 recalculado, `null` si no se leyó entero. */
 export type ArchivoEncontrado = { version: string; huella: string | null };
 
 export type EntradaDePedidoDeCierre = { motivo?: string | null; fotos?: readonly string[] | null };

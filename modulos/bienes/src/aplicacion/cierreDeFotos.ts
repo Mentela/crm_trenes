@@ -73,7 +73,7 @@ import {
   type LogDeLaConciliacion,
   motivoParaNoAsentar,
 } from "./conciliacionDeFotos.ts";
-import { buscarEnElAlmacen } from "./conciliacionDePdfsDelActa.ts";
+import { buscarEnElAlmacen, type Hallazgo as HallazgoDeLaClave } from "./conciliacionDePdfsDelActa.ts";
 import { ClaveCambiada, codigoDelErrorDelAlmacen, detalleDelError, ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import { almacenDeFotos, tamanoMaximoDe } from "./fotos.ts";
 import { informeCerrado, recursoDeObservacion } from "./observaciones.ts";
@@ -117,7 +117,7 @@ export type PedidoDeCierreDeFotos = {
     estado: EstadoDeFoto;
     /** Lo que se encontró al pedir. */
     hallazgo: HallazgoDelCierreDeFotos;
-    /** El archivo que está en su clave, sin la huella si no se leyó; `null` si no hay (T1-536). */
+    /** El archivo que está en su clave, sin la huella si no se leyó entero; `null` si no hay (T1-536). */
     encontrado: ArchivoEncontrado | null;
   }[];
   /**
@@ -354,6 +354,12 @@ type Consulta = { cerrables: Cerrable[] } & ControlesDelCierre;
 /** Por qué no se podría asentar una foto cuyo archivo está bien (contrato 6.3.5); `null` si se puede. */
 const motivoSinCandado = (trx: Trx, foto: FotoDelCierre) => motivoParaNoAsentar(trx, foto, informeCerrado);
 
+/** El tamaño del archivo si se supo y, si por pasar el tope no se leyó entero, el tope: por eso no hay huella (T1-565). */
+const tamanoAuditado = ({ tamano, ...hallado }: Extract<HallazgoDeLaClave, { tipo: "esta" | "tamano-distinto" }>) => ({
+  ...(tamano === undefined ? {} : { tamano }),
+  ...(hallado.tipo === "tamano-distinto" && hallado.huella === null ? { topeDeLectura: hallado.topeDeLectura } : {}),
+});
+
 /**
  * Mira las fotos de un pedido en el almacén, cada una una sola vez aunque se pregunte más de una. Un error es un 503: no se
  * cierra ninguna. No escribe nada.
@@ -414,8 +420,7 @@ function miradorDeFotos(deps: DependenciasDeBienes, log?: LogDeLaConciliacion) {
   /** Por qué no se puede asentar la que está, o `null` si está bien. Los motivos son los de la conciliación. */
   const porQueNoSeAsienta = async (foto: FotoDelCierre): Promise<Cerrable | null> => {
     const [vista, hallado] = [await mirar(foto), await leer(foto)];
-    const recalculada = hallado.tipo === "esta" ? hallado.huella : null;
-    const { version, huellaDelMetadato: metadato } = hallado;
+    const { version, huella: recalculada, huellaDelMetadato: metadato } = hallado;
     const con = (hallazgo: HallazgoDelCierreDeFotos, detalle: Record<string, unknown> = {}): Cerrable => ({
       foto,
       hallazgo,
@@ -423,7 +428,7 @@ function miradorDeFotos(deps: DependenciasDeBienes, log?: LogDeLaConciliacion) {
       detalle: {
         version,
         huellas: { intencion: foto.huella, metadato, recalculada },
-        ...(hallado.tipo === "tamano-distinto" ? { tamano: hallado.tamano } : {}),
+        ...tamanoAuditado(hallado),
         ...detalle,
       },
     });
@@ -488,11 +493,11 @@ async function consultarLasFotos(
     } else if (respuesta.tipo === "sin-retencion-compliance") {
       const { version, retencion } = respuesta;
       const hallado = leidas.has(foto.id) ? await leer(foto) : null;
-      const huella = hallado?.tipo === "esta" ? hallado.huella : null;
+      const huella = hallado?.huella ?? null;
       const detalle = {
         version,
         retencion,
-        ...(hallado ? { huellas: { intencion: foto.huella, recalculada: huella } } : {}),
+        ...(hallado ? { huellas: { intencion: foto.huella, recalculada: huella }, ...tamanoAuditado(hallado) } : {}),
       };
       cerrables.push({ foto, hallazgo: respuesta.tipo, encontrado: { version, huella }, detalle });
     } else {

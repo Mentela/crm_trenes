@@ -124,7 +124,9 @@ const cierre = {
           },
           encontrado: {
             type: ["object", "null"],
-            description: "El archivo que está en el almacén en el lugar de la foto. `null` si no hay ninguno",
+            description:
+              "El archivo que está en el almacén en el lugar de la foto. `null` si no hay ninguno, o si el pedido es de " +
+              "antes de que se anotara",
             required: ["version", "huella"],
             additionalProperties: false,
             properties: {
@@ -132,8 +134,10 @@ const cierre = {
               huella: {
                 type: ["string", "null"],
                 description:
-                  "SHA-256 recalculado de su contenido: si no es la `huella` de la foto, el archivo es otro. `null` si no se " +
-                  "leyó, porque supera el tamaño máximo o porque no hizo falta para comprobar el almacén",
+                  "SHA-256 recalculado de su contenido entero: si no es la `huella` de la foto, el archivo es otro. `null` si " +
+                  "no se leyó entero: supera el tamaño máximo; no cumple la retención y no hizo falta leerlo para comprobar " +
+                  "el almacén; o el almacén no dijo su largo y es más largo que el esperado. En pedidos de antes, también " +
+                  "si no tenía huella en el almacén y era más largo que el registrado",
               },
             },
           },
