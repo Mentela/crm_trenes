@@ -84,7 +84,9 @@ export const AYUDA_SIN_PERSONAS = "No escribas nombres ni datos de personas: que
 
 /** La ayuda del nombre y del cargo de quien da una conformidad: van en claro, así que solo eso. */
 export const AYUDA_SOLO_EL_NOMBRE = "Solo el nombre, sin documento, teléfono, correo ni domicilio";
-export const AYUDA_SOLO_EL_CARGO = "Sin documento, CUIT (tampoco el de la empresa), teléfono, correo ni domicilio";
+export const AYUDA_SOLO_EL_CARGO =
+  "Sin documento, CUIT (tampoco el de la empresa), teléfono, correo ni domicilio. El papel que lo autoriza se cita como " +
+  "«instrumento 2027/12345»";
 
 /** Entre la palabra y la cifra: signos y, si está, «N.º», «N°», «nro.», «No.» o «número» («º» llega como «o»). */
 const HASTA_LA_CIFRA = String.raw`\W{0,6}(?:n(?:[úu]m(?:eros?)?|ros?|\.?os?)?\W{0,6})?`;
@@ -120,7 +122,9 @@ const llevaUnDato = (texto: string) => {
  * Las faltas del nombre y el cargo de quien da una conformidad si llevan un documento, un teléfono o un
  * correo: los dos quedan en claro en la auditoría (Ley 25.326). El cargo sí puede citar un número largo (el del poder).
  *
- * Es una red para el error común, no una garantía: un número sin anunciar en el cargo, o anunciado de otra forma, pasa.
+ * Es una red para el error común, no una garantía: un número sin anunciar en el cargo, o anunciado de otra forma, pasa. Y
+ * rechaza algún cargo válido («Firmante según documento N.º 2027-12345»): no se afloja, porque dejaría pasar documentos de
+ * verdad; el mensaje dice cómo escribirlo.
  */
 export function faltasDeLaPersona(
   { nombre, cargo }: { nombre: string | null; cargo: string | null },

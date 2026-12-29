@@ -88,12 +88,14 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 - **La auditoría no se corrige:** lo auditado, publicado y congelado antes de la 0029 sigue con esos datos. Hoy son datos de prueba.
 - **Una base con listados importados antes de la 0029 sigue copiando el nombre del archivo en registros nuevos:** el importador de entonces lo escribía en el fundamento, y el cambio de clase, el de situación y el inventario lo repiten en la auditoría, en los eventos y en lo congelado. Lo reprodujeron las dos revisiones. Los datos reales van en una base nueva (`plan/decisiones.md`); una base de prueba que se quiera limpia se carga otra vez.
 - **Acta de TdP pendiente al desplegar:** lo que se congela cambia (sin el nombre del archivo) y su huella también, así que confirmarla responde 409 `red-cambiada`: hay que descartarla y registrarla de nuevo.
+- **El control del cargo rechaza algunos válidos,** como «Firmante según documento N.º 2027-12345», «Coordinador DNI 3» o «Jefe de Tel. 2». No se afloja: dejaría pasar documentos de verdad. El mensaje dice que el papel se cita como «instrumento 2027/12345».
 - Un nombre o un domicilio escritos en un texto en claro no se detectan, ni un documento sin anunciar en el cargo. Que la planilla importada sea la del pliego tampoco se controla.
 - La tabla no está encadenada: si alguien con la dueña de la base cambiara una fila, la cadena no lo detectaría.
 - La exportación sin reservados deja afuera la columna `fotos` entera de una discrepancia y el `informe` entero de una importación, no solo los nombres.
 - El comentario «la red, hasta T1-500» de `apps/worker/src/exportacion/exportacionCompleta.ts` queda viejo: es otro paquete y no se tocó.
 - Dos agentes revisaron 2ec3d6cf en contexto limpio: ninguna crítica ni alta. La media (la constancia de la señal) y las dos bajas están corregidas o declaradas acá. La corrección no tuvo otra relectura.
 - El revisor encontró después textos en claro sin la ayuda (`observaciones` y `material` de una obra, `denominacion` de un paso, `entre` de una fila) y sin declarar. El test comparaba contra una lista de nombres escrita a mano: ahora recorre todos los textos libres que se pueden mandar por cualquier ruta del módulo, y falla con uno que no lleve la ayuda ni figure en la lista de excepciones, cada una con su porqué. Antes de corregir el esquema marcó `entre`, `material` y `observaciones`; la denominación tiene su propio control.
+- El revisor mostró además que cinco reglas de qué fila nombra cada registro no tenían un test que las cuidara (el recurso, el dato, los textos repetidos de una lista, la foto con su número y la línea en la baja de un desvío anterior). Están en `src/aplicacion/textosDeLaAuditoria.test.ts` y en el caso de la baja de `src/db/textosDeLaAuditoria.test.ts`. El código no cambió: ya las cumplía.
 
 ### Asserts existentes que cambiaron
 
@@ -107,6 +109,8 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 Con la base y MinIO locales: `pnpm lint`, `pnpm -r typecheck`, `pnpm limites` y `pnpm trazabilidad` con código de salida 0; Vitest sobre `modulos/red-ferroviaria`, 136 archivos y 1501 tests, todos bien; `apps/api`, `apps/worker` y `apps/datos-de-prueba`: 2067 tests bien y 8 fallan, todos de `cargar.test.ts`, en el paso que pide que el bucket `crm-pruebas-datos` no exista. MinIO acá es compartido y ya lo tenía de una corrida anterior; en el CI es nuevo. `pnpm verificar` entero y Playwright quedan para el CI.
 
 Después de corregir la constancia de la señal se corrió otra vez el módulo entero (136 archivos y 1501 tests, bien), Biome, tipos, límites y trazabilidad. Sus casos se vieron en rojo antes: 5 de 14.
+
+Después de corregir lo que encontró el revisor: el módulo entero otra vez (137 archivos y 1505 tests, bien), Biome, tipos, límites y trazabilidad. Cada una de las cinco reglas sin test se rompió a propósito, de a una, y cada vez falló uno.
 
 El código se escribió antes que el test de fuga. Para verlo en rojo se guardó el código aparte y se corrió contra el anterior: fallaron 6 de 7 casos, y mostró el nombre del archivo en la auditoría y en el evento de la situación. El cambio de clase, que faltaba tapar, se encontró al repasar cada llamada y se sumó al test. El test que da el `documento` y la migración sobre una base con filas no se vieron en rojo.
 

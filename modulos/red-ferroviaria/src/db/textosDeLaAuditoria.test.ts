@@ -110,10 +110,10 @@ describe("una base con filas de antes de la 0029", () => {
       select antes, despues from auditoria.registro
        where recurso = ${`red-ferroviaria.desvio-particular/${desvioId}`} and accion <> 'crear'`.execute(base.db);
     const { rows: guardados } = await sql<{ id: string }>`
-      select id, texto, registrado_por from ${tabla}
+      select id, texto, linea, registrado_por from ${tabla}
        where recurso = ${`red-ferroviaria.desvio-particular/${desvioId}`}`.execute(base.dbApp);
     expect(guardados).toEqual([
-      { id: expect.stringMatching(/^trf_/), texto: "Hugo Titular", registrado_por: "usuario:otro" },
+      { id: expect.stringMatching(/^trf_/), texto: "Hugo Titular", linea: "belgrano", registrado_por: "usuario:otro" },
     ]);
     const textosGuardados = [{ campo: "titular", id: guardados[0]?.id }];
     expect(rows).toEqual([

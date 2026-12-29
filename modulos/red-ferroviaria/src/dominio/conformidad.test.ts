@@ -116,6 +116,21 @@ describe("validarConformidad", () => {
     ]);
   });
 
+  it("REQ-RED-023: un cargo que cita un papel como «documento» se rechaza, y el mensaje dice cómo escribirlo", () => {
+    const con = (cargo: string) => entrada({ constancia: { ...entrada().constancia, cargo } });
+    let mensaje = "";
+    try {
+      validarConformidad(con("Firmante según documento N.º 2027-12345"), HOY);
+    } catch (error) {
+      mensaje = (error as ErrorDeDominio).errores?.[0]?.mensaje ?? "";
+    }
+    const comoEscribirlo = mensaje.match(/«(.+)»/)?.[1];
+    expect(comoEscribirlo).toBe("instrumento 2027/12345");
+    for (const cargo of [`Firmante según ${comoEscribirlo}`, "Firmante según documento 2027/12345"]) {
+      expect(validarConformidad(con(cargo), HOY).constancia.cargo).toBe(cargo);
+    }
+  });
+
   it("REQ-RED-023: la huella se comunica a la CNRT y a BCyL (contrato 34.3), sin repetir, y después de la conformidad", () => {
     expect(
       campos(() =>
