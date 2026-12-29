@@ -12,7 +12,7 @@ import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import type { FastifyPluginAsync } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { crearApp } from "./app.ts";
-import { type Api, BaseDesactualizada, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
+import { type Api, BaseDesactualizada, fallaDelArranque, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
 import { componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
@@ -792,7 +792,9 @@ describe("proceso de la API y la marca de producción", () => {
     expect(salida.stdout + salida.stderr).not.toContain(databaseUrl);
     if (clave) expect(salida.stdout + salida.stderr).not.toContain(clave);
     const linea = salida.stdout.split("\n").find((l) => l.includes("la api no pudo arrancar"));
-    return (JSON.parse(linea ?? "{}") as { err: { message: string } }).err.message;
+    const escrita = JSON.parse(linea ?? "{}") as { motivo: string };
+    expect(escrita).not.toHaveProperty("err");
+    return escrita.motivo;
   }
 
   /** Lo que el arranque escribe en la base: la evaluación del STC. Si la marca lo frena, no llega a escribirla. */
@@ -1214,4 +1216,53 @@ describe("proceso de la API y las asignaciones de red", () => {
       await realm.cerrar();
     }
   }, 60_000);
+});
+
+describe("proceso de la API y un error que nadie atendió", () => {
+  it.each([
+    ["uncaughtException", "throw error"],
+    ["unhandledRejection", "Promise.reject(error)"],
+  ])(
+    "REQ-PLA-003: %s: sale con 1 y no queda el mensaje ni el detalle en ninguna salida",
+    async (origen, falla) => {
+      base = await crearBaseDePrueba();
+      // Se carga antes que la API y falla cuando el test se lo pide, con la API ya escuchando.
+      const provocar = `process.on("SIGUSR2", () => {
+        const error = Object.assign(new RangeError("Juana Inventada"), { detail: "Key (dni)=(99111222)" });
+        ${falla};
+      });`;
+      const { proceso, salida } = lanzar({
+        DATABASE_URL: base.url,
+        PUERTO_API: "0",
+        HOST_API: "127.0.0.1",
+        LOG_LEVEL: "info",
+        NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(provocar)}`,
+      });
+      await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"api escuchando"'), {
+        timeout: 45_000,
+        interval: 200,
+      });
+      proceso.kill("SIGUSR2");
+      const [codigo] = await once(proceso, "close");
+
+      expect(codigo).toBe(1);
+      for (const dato of ["Juana", "99111222"]) expect(salida.stdout + salida.stderr).not.toContain(dato);
+      const linea = salida.stdout.split("\n").find((l) => l.includes("error sin atender"));
+      expect(JSON.parse(linea ?? "{}")).toMatchObject({ level: 60, origen, falla: { clase: "RangeError" } });
+    },
+    60_000,
+  );
+});
+
+describe("fallaDelArranque", () => {
+  it("REQ-PLA-003: el motivo va solo en los errores que escribe la API para quien despliega", () => {
+    const propio = fallaDelArranque(new BaseDesactualizada([{ esquema: "bienes", nombre: "0001.sql", huella: "x" }]));
+    expect(propio).toMatchObject({
+      falla: { clase: "BaseDesactualizada" },
+      motivo: expect.stringContaining("bienes/"),
+    });
+    const ajeno = fallaDelArranque(new Error("duplicate key: Juana Inventada"));
+    expect(ajeno).not.toHaveProperty("motivo");
+    expect(JSON.stringify(ajeno)).not.toContain("Juana");
+  });
 });

@@ -2,6 +2,7 @@
 // request su `traceId` (el mismo que va en los problem+json y en el encabezado x-trace-id).
 import { soloElCamino } from "@crm/nucleo";
 import pino, { type DestinationStream, type Logger } from "pino";
+import { sinErroresEnteros } from "./sinErroresEnteros.ts";
 
 /**
  * Solo el camino de la dirección (Ley 25.326, art. 4): ni la consulta ni el servidor, que puede traer un usuario y una
@@ -14,13 +15,20 @@ const urlParaElLog = (url: string, ruta: string | undefined) => {
 
 /**
  * `destino` es para los tests (por defecto, stdout). De la URL se registra solo el camino, porque lo demás puede traer
- * tokens, claves o datos personales; los encabezados (Authorization, cookies) no se registran nunca.
+ * tokens, claves o datos personales; los encabezados (Authorization, cookies) no se registran nunca. De un error queda
+ * su resumen, lo escriba quien lo escriba (sinErroresEnteros.ts).
  */
 export function crearLog(nivel: string, destino?: DestinationStream): Logger {
   return pino(
     {
       level: nivel,
       base: { proceso: "api" },
+      // Los loggers hijos, los de cada pedido incluidos, heredan el gancho.
+      hooks: {
+        logMethod(argumentos, metodo) {
+          metodo.apply(this, sinErroresEnteros(argumentos) as typeof argumentos);
+        },
+      },
       serializers: {
         req: (request: { method: string; url: string; routeOptions?: { url?: string }; ip?: string }) => ({
           method: request.method,

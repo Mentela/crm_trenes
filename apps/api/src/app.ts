@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Kysely } from "@crm/db";
 import { identidad, type OpcionesAsignacionesDeRed, type Verificador } from "@crm/identidad";
 import { aProblema, ErrorDeDominio, soloElCamino } from "@crm/nucleo";
+import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyError,
@@ -127,8 +128,11 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
     const sinRepetir = normalizado instanceof ErrorDeDominio && normalizado.codigo === "texto-no-admitido";
     const instance = (sinRepetir && request.routeOptions.url) || soloElCamino(request.url);
     const problema = aProblema(normalizado, { instance, traceId: request.id });
-    if (!(normalizado instanceof ErrorDeDominio)) request.log.error({ err: error }, "error no controlado");
-    else request.log.warn({ codigo: problema.codigo, status: problema.status }, "solicitud rechazada");
+    if (!(normalizado instanceof ErrorDeDominio)) {
+      // Ley 25.326, arts. 4 y 9: el error entero puede citar a una persona (T1-581). Queda su resumen y la plantilla de
+      // la ruta, que no trae los valores; el `traceId` lo pone Fastify en cada línea del pedido.
+      request.log.error({ falla: resumenDelError(error), ruta: request.routeOptions.url }, "error no controlado");
+    } else request.log.warn({ codigo: problema.codigo, status: problema.status }, "solicitud rechazada");
     reply.status(problema.status).type("application/problem+json").send(problema);
   });
 

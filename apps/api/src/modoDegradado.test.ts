@@ -798,7 +798,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       expect(
         prueba.lineasDeError.find((l) => l.msg === "no se pudo auditar el cambio del modo degradado"),
       ).toMatchObject({
-        err: { code: "23514" },
+        falla: { codigo: "23514" },
         cambiosPendientes: 1,
         pendientes: [{ momento: "cambio", lineasDegradadas: [simulador], evaluadoEn }],
       });
@@ -846,7 +846,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       const evaluadoEn = prueba.pasarUnMinuto();
       expect(await prueba.modo.vigentes()).toEqual([rechazada]);
       expect(prueba.lineasDeError.find((l) => "cambioNoAuditado" in l)).toMatchObject({
-        err: { code: "23505" },
+        falla: { codigo: "23505" },
         cambioNoAuditado: { momento: "cambio", lineasDegradadas: [rechazada], evaluadoEn },
       });
 
@@ -876,7 +876,7 @@ describe("auditoría de los cambios del modo degradado (ADR 0019 §3; técnico 9
       const evaluadoEn = prueba.pasarUnMinuto();
       expect(await prueba.modo.vigentes()).toEqual([invalida]);
       expect(prueba.lineasDeError.find((l) => "cambioNoAuditado" in l)).toMatchObject({
-        err: { codigo: "auditoria-fuera-de-limite" },
+        falla: { codigo: "auditoria-fuera-de-limite" },
         cambioNoAuditado: { momento: "cambio", lineasDegradadas: [invalida], evaluadoEn },
       });
 
