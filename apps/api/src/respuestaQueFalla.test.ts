@@ -198,6 +198,75 @@ describe("un gancho que falla al enviar la respuesta y también la de error", ()
   });
 });
 
+describe("un error que llega después de la respuesta fija", () => {
+  const dormir = (ms: number) => new Promise<void>((listo) => setTimeout(listo, ms));
+
+  it.each<[string, (a: FastifyInstance) => void]>([
+    [
+      "la ruta responde y además termina, y falla el gancho de las dos respuestas",
+      (a) =>
+        a.get("/dos", { ...publica, onSend: queFalla(SIEMPRE) }, async (_, reply) => {
+          reply.code(200).send({ hola: 1 });
+        }),
+    ],
+    [
+      "un gancho avisa dos veces que falló",
+      (a) =>
+        a.get(
+          "/dos",
+          {
+            ...publica,
+            onSend: (_request, _reply, _cuerpo, listo) => {
+              listo(new Error(NOMBRE));
+              setTimeout(() => listo(new Error(NOMBRE)), 30);
+            },
+          },
+          async () => ({ hola: 1 }),
+        ),
+    ],
+    [
+      "lo mismo, muchas veces y con lo que no salió sin cuerpo",
+      (a) =>
+        a.get(
+          "/dos",
+          {
+            ...publica,
+            onError: async () => {},
+            onSend: (_request, _reply, _cuerpo, listo) => {
+              for (const ms of [0, 10, 20, 30]) setTimeout(() => listo(new Error(NOMBRE)), ms);
+            },
+          },
+          async (_, reply) => reply.code(204).send(),
+        ),
+    ],
+  ])("REQ-PLA-003: si %s, sale una sola respuesta, no queda nada sin atender y la API sigue", async (_, ruta) => {
+    const sinAtender: unknown[] = [];
+    const anotar = (error: unknown) => sinAtender.push(error);
+    process.on("uncaughtException", anotar);
+    process.on("unhandledRejection", anotar);
+    try {
+      const { app: instancia } = await crear((a) => {
+        ruta(a);
+        a.get("/bien", publica, async () => "todo bien");
+      });
+      const url = await instancia.listen({ port: 0, host: "127.0.0.1" });
+      const r = await fetch(`${url}/dos`);
+      esLaFija({ estado: r.status, encabezados: Object.fromEntries(r.headers), cuerpo: await r.text() });
+      await dormir(80);
+      expect(sinAtender).toEqual([]);
+      expect(await (await fetch(`${url}/bien`)).text()).toBe("todo bien");
+      expect(lineasDe(FALLO_EL_ENVIO)).toHaveLength(1);
+      // Lo que llega después queda en el log con su resumen.
+      expect(lineasDe("otro error después de responder")[0]).toMatchObject({ level: 50, ruta: "/dos" });
+      expect(lineasDe("error sin descripción")).toEqual([]);
+      expect(escrito).not.toContain("Inventada");
+    } finally {
+      process.off("uncaughtException", anotar);
+      process.off("unhandledRejection", anotar);
+    }
+  });
+});
+
 describe("lo que quedó puesto de la respuesta que no salió", () => {
   it("REQ-PLA-003: un encabezado que Node rechaza no deja sin respuesta, y no quedan los de la descarga", async () => {
     const { app: instancia } = await crear((a) =>
@@ -220,6 +289,19 @@ describe("lo que quedó puesto de la respuesta que no salió", () => {
     expect(respuesta.encabezados.connection).toBe("close");
     expect(lineasDe(FALLO_EL_ENVIO)).toMatchObject([{ traceId, falla: { codigo: "ERR_INVALID_CHAR" } }]);
     expect(escrito).not.toContain("Inventada");
+  });
+
+  it("REQ-PLA-003: el `connection` que traiga el error no se copia, salvo `close`", async () => {
+    const conConnection = (valor: string) => () =>
+      Promise.reject(Object.assign(new Error(NOMBRE), { headers: { connection: valor } }));
+    const { app: instancia } = await crear((a) => {
+      a.get("/persona", { ...publica, onSend: queFalla(SIEMPRE, conConnection("J. Inventada")) }, async () => 1);
+      a.get("/cerrar", { ...publica, onSend: queFalla(SIEMPRE, conConnection("Close")) }, async () => 1);
+    });
+    const respuesta = await pedir(instancia, "/persona");
+    esLaFija(respuesta);
+    expect(respuesta.encabezados.connection).toBe("keep-alive");
+    expect((await pedir(instancia, "/cerrar")).encabezados.connection).toBe("close");
   });
 
   it("REQ-PLA-003: una descarga que falla antes del primer dato", async () => {

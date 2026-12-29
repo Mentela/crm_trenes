@@ -8,8 +8,8 @@
 // antes de responder (`defaultErrorLog`): ahí se responde, y lo que Fastify intente mandar después ya no sale. Si una
 // versión nueva cambia ese orden, lo dice respuestaQueFalla.test.ts.
 //
-// Se escribe directo en la respuesta de Node porque los ganchos `onSend` ya fallaron. `onResponse` corre igual, así que
-// los lugares de topesAntesDeParsear.ts se liberan.
+// Se escribe directo en la respuesta de Node porque los ganchos `onSend` ya fallaron. Con la fija, `onResponse` corre igual;
+// si se corta la conexión, no. Los lugares de topesAntesDeParsear.ts se liberan en los dos casos.
 import { STATUS_CODES } from "node:http";
 import { aProblema } from "@crm/nucleo";
 import { resumenDelError } from "@crm/nucleo/errores-en-registros";
@@ -28,8 +28,9 @@ export const quedoSinCuerpo = (request: FastifyRequest, { raw }: FastifyReply): 
 function mandarLaFija(request: FastifyRequest, reply: FastifyReply): void {
   const problema = aProblema(undefined, { traceId: request.id });
   const cuerpo = JSON.stringify(problema);
-  // Lo que cierra la conexión se conserva: lo pone quien deja el cuerpo del pedido sin leer (topesAntesDeParsear.ts).
-  const conexion = reply.getHeader("connection");
+  // Lo que cierra la conexión se conserva: lo pone quien deja el cuerpo del pedido sin leer (topesAntesDeParsear.ts). Solo
+  // eso, porque un error puede traer su propio `connection`, con cualquier texto.
+  const cerrar = String(reply.getHeader("connection")).toLowerCase() === "close";
   // Los demás encabezados son de la respuesta que no salió: el nombre de un archivo, su largo o cómo está comprimido.
   for (const nombre of reply.raw.getHeaderNames()) reply.raw.removeHeader(nombre);
   // Si la que no salió iba en trozos, Node los seguiría armando sin anunciarlo.
@@ -39,15 +40,38 @@ function mandarLaFija(request: FastifyRequest, reply: FastifyReply): void {
     "content-type": "application/problem+json; charset=utf-8",
     "content-length": Buffer.byteLength(cuerpo),
     "x-trace-id": request.id,
-    ...(conexion === undefined ? {} : { connection: String(conexion) }),
+    ...(cerrar ? { connection: "close" } : {}),
   });
   // En HEAD van los encabezados de la respuesta, sin el cuerpo (RFC 9110, 9.3.2).
   reply.raw.end(request.method === "HEAD" ? undefined : cuerpo);
 }
 
-function terminar(request: FastifyRequest, reply: FastifyReply): void {
-  // Desde acá Fastify no escribe más en esta respuesta.
+/**
+ * Desde acá Fastify no escribe más en esta respuesta. `hijack` alcanza para lo que se quiera enviar, pero no para otro
+ * error: un gancho que avisa dos veces, o una ruta que responde y además termina. A ese, Fastify le busca el manejador que
+ * sigue al último, no lo encuentra y falla con un error que nadie atiende, y el proceso se cierra (fallasDelProceso.ts).
+ * Fastify guarda cuál sigue en una propiedad que no es pública: queda siempre uno que solo lo anota en el log. Si una
+ * versión nueva la cambia, lo dicen los tests.
+ */
+function noEnviarMas(reply: FastifyReply): void {
   reply.hijack();
+  const siguiente = Object.getOwnPropertySymbols(reply).find(
+    ({ description }) => description === "fastify.reply.nextErrorHandler",
+  );
+  if (siguiente === undefined) return;
+  const soloAnotar = {
+    func(error: unknown, request: FastifyRequest) {
+      request.log.error(
+        { falla: resumenDelError(error), ruta: request.routeOptions.url },
+        "otro error después de responder",
+      );
+    },
+  };
+  Object.defineProperty(reply, siguiente, { configurable: true, get: () => soloAnotar, set: () => {} });
+}
+
+function terminar(request: FastifyRequest, reply: FastifyReply): void {
+  noEnviarMas(reply);
   const { raw } = reply;
   if (raw.writableEnded || raw.destroyed) return;
   // Ya salió una parte: se corta, para que el cliente no la tome por entera.
@@ -84,5 +108,11 @@ export class LogConRespuestaFija extends LogController {
   /** Fastify la llama en su manejador por omisión, al que solo se llega si falló la respuesta de error de la API. */
   override defaultErrorLog(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
     terminarSinEnviar(error, request, reply);
+    // Apenas vuelve de acá, Fastify manda el error. Ya no sale, pero deja en el log un aviso que no dice nada.
+    const enviar = reply.send;
+    reply.send = () => {
+      reply.send = enviar;
+      return reply;
+    };
   }
 }

@@ -34,14 +34,14 @@ Si un gancho `onSend` falla, y falla otra vez al enviar la respuesta de error, F
 - **La respuesta fija** (`apps/api/src/respuestaFija.ts`): un 500 `error-interno` en problem+json con el `traceId`, sin el mensaje ni la dirección del pedido. Sale cuando falla el envío de la respuesta de error, por un gancho `onSend` o porque Node rechaza un encabezado. Antes salía el mensaje y, si lo lanzado no era un `Error`, el objeto entero con su `detail`.
 - **En el log** queda «la respuesta de error no se pudo enviar», con `falla` (el resumen), `ruta` y el mismo `traceId`. La primera falla deja además su línea de siempre.
 - **Dónde se monta.** Al manejador por omisión de Fastify no se lo puede cambiar. Un segundo `setErrorHandler` en el mismo contexto lo desaconseja su documentación y escribe un aviso cada vez que se arma la app. Se reemplaza la línea de log que Fastify escribe justo antes de responder (`defaultErrorLog` de `LogController`): ahí se responde. Depende de ese orden, que Fastify 5.12.8 cumple; si una versión lo cambia, fallan los tests.
-- **Qué se conserva de la respuesta que no salió:** solo `connection`, que pone quien deja el cuerpo del pedido sin leer. El nombre de un archivo, su largo o la compresión se sacan.
+- **Qué se conserva de la respuesta que no salió:** solo `connection: close`, que pone quien deja el cuerpo del pedido sin leer. Otro valor no, porque lo puede traer el error. El nombre de un archivo, su largo o la compresión se sacan.
 - **La red del log** es la de `@crm/nucleo/errores-en-registros`, con los tres arreglos de T1-592. Se borró `apps/api/src/sinErroresEnteros.ts`.
 
 ### Los casos que se cuidaron
 
 | Caso | Qué pasa |
 | --- | --- |
-| Respuesta ya empezada | Se corta la conexión sin agregarle nada: el cliente sabe que le falta una parte |
+| Respuesta ya empezada | Se corta la conexión sin agregarle nada: el cliente sabe que le falta una parte. En los cortes no corre `onResponse` |
 | Descarga que falla antes del primer dato | Sale la fija, sin los encabezados del archivo |
 | Descarga que se corta a la mitad | Igual que antes: la corta Fastify y no llega acá |
 | Respuesta que ya se mandó entera | No se corta, aunque todavía esté viajando |
@@ -50,6 +50,7 @@ Si un gancho `onSend` falla, y falla otra vez al enviar la respuesta de error, F
 | `modoDegradado.ts` | La lectura que iba a cortar con 503 sale con la fija, sin los datos. No se tocó |
 | Un 204, un 304 o un 1xx con un encabezado que Node rechaza | Se corta la conexión: Node ya anotó que no lleva cuerpo, y cualquier respuesta de error anunciaría uno que no manda. El cliente tomaría por él la respuesta siguiente, que detrás de un proxy puede ser de otra persona. Vale también con `content-type` o `content-length` inválidos, que Fastify saca antes de responder. Se mira `_hasBody` de Node, que no es público: si cambia, fallan los tests |
 | Respuesta en trozos (`transfer-encoding: chunked`) con un encabezado que Node rechaza | Sale la fija entera, sin trozos. Si el inválido es `content-type`, Fastify lo saca y sale la respuesta de error de siempre |
+| Otro error después de la fija: un gancho que avisa dos veces, o una ruta asíncrona que responde y además termina | Queda en el log («otro error después de responder»). La primera versión de esta PR dejaba a Fastify sin manejador y el proceso se cerraba, con los pedidos de todos. Se cambia una propiedad de Fastify que no es pública: si cambia, fallan los tests |
 | Error con `headers: null` | Fastify fallaba al copiarlos y mandaba el mensaje: `tolerarEncabezadosNulos` lo evita |
 
 ### El log con la respuesta ya empezada
@@ -65,7 +66,7 @@ Si una ruta escribe directo en la respuesta y después falla o devuelve otra, o 
 
 ### Verificación
 
-- **Dos revisiones independientes**, sin nada crítico, alto ni medio. Encontraron cuatro bajas: se corrigieron tres (la dirección en el log, el 204 y el 304, y los trozos), con cinco tests en rojo antes, y la otra es el primer límite. Una tercera lectura, de esos arreglos, encontró que el corte del 204 y el 304 no cubría todas las variantes (el texto del estado puesto por la ruta, los 1xx y los encabezados que saca Fastify): se corrigió, con cuatro casos más en rojo antes.
+- **Dos revisiones independientes**, sin nada crítico, alto ni medio. Encontraron cuatro bajas: se corrigieron tres (la dirección en el log, el 204 y el 304, y los trozos), con cinco tests en rojo antes, y la otra es el primer límite. Una tercera lectura, de esos arreglos, encontró que el corte del 204 y el 304 no cubría todas las variantes (el texto del estado puesto por la ruta, los 1xx y los encabezados que saca Fastify): se corrigió, con cuatro casos más en rojo antes. La sesión de revisión encontró que otro error después de la fija cerraba el proceso, y que la fija copiaba cualquier `connection` del error: se corrigieron, con cuatro tests en rojo antes.
 - **En rojo antes del cambio:** 13 de los 16 primeros tests de `respuestaQueFalla.test.ts`, 8 de ellos con el nombre en la respuesta. Los otros tres cuidan lo que no tenía que cambiar. El de `headers: null` se sumó después, también en rojo.
 - Los tests van por ruta, con errores de PostgreSQL (22P02) de consultas hechas con `crm_app`. Los de HEAD, la respuesta empezada, la que ya salió y los topes usan una conexión real.
 - Sacando de a una cada parte de `respuestaFija.ts` (limpiar los encabezados, el texto del estado, `connection`, no cortar la que ya salió, `hijack`) falla algún test.
