@@ -260,7 +260,7 @@ describe("permisos de crm_worker", () => {
 });
 
 describe("crm_app no recibió nada del worker", () => {
-  it("REQ-PLA-004: en todo el esquema eventos, crm_app tiene exactamente USAGE e INSERT en las seis columnas del outbox", async () => {
+  it("REQ-PLA-004: en todo el esquema eventos, crm_app tiene exactamente USAGE e INSERT en las siete columnas del outbox", async () => {
     const acl = await filas<{ objeto: string; privilegio: string }>(`
       with app as (select oid from pg_roles where rolname = 'crm_app')
       select 'esquema eventos' as objeto, a.privilege_type as privilegio
