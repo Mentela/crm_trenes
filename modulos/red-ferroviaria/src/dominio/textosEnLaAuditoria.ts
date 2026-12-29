@@ -20,6 +20,8 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   desvio: ["titular", "descripcion"],
   // REQ-RED-014: la carátula de un expediente nombra a las partes.
   accionLegal: ["tipo", "constancia"],
+  // REQ-RED-015: la constancia de una señal colocada remite a un papel, y quien la escribe puede nombrar a quien lo firmó.
+  senalColocada: ["constancia"],
   // REQ-RED-023: el nombre del archivo de cada foto del relevamiento.
   discrepancia: ["fuente.fotos[].nombre"],
   // REQ-RED-004: el nombre del archivo lo escribe quien importa.

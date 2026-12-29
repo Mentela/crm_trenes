@@ -227,7 +227,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 2 },
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
   autoridadVialDePasoAsignada: { tipo: "red-ferroviaria.autoridad-vial-de-paso-asignada", version: 1 },
-  senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 1 },
+  senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 2 },
   obrasDeArteImportadas: { tipo: "red-ferroviaria.obras-de-arte-importadas", version: 1 },
   obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 2 },
   activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
@@ -1318,7 +1318,8 @@ export type EventoAutoridadVialDePasoAsignada = Evento<
   DatosAutoridadVialDePasoAsignada
 >;
 
-export type DatosSenalDePasoColocada = SenalColocada & { linea: string; ramal: string };
+/** Sin la constancia, que puede nombrar a una persona (T1-500; Ley 25.326): está en el módulo. */
+export type DatosSenalDePasoColocada = Omit<SenalColocada, "constancia"> & { linea: string; ramal: string };
 
 export type EventoSenalDePasoColocada = Evento<"red-ferroviaria.senal-de-paso-colocada", DatosSenalDePasoColocada>;
 

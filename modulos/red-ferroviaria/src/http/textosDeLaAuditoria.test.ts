@@ -7,6 +7,7 @@ import path from "node:path";
 import { exportarEsquemaCompleto, sql } from "@crm/db";
 import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { registrarSenalColocada } from "../aplicacion/autoridadVial.ts";
 import { darDeBajaPasoANivel } from "../aplicacion/bajaDePasoANivel.ts";
 import { cambiarClaseDeVia } from "../aplicacion/capas.ts";
 import { registrarAccionLegalDePaso } from "../aplicacion/condicionLegal.ts";
@@ -39,7 +40,9 @@ const TEXTOS = {
   constancia: "Secreta, Karina s/ ocupación",
   "fuente.fotos[].nombre": "Lucas Secreto.jpg",
 };
-const TODOS = [...Object.values(ARCHIVOS), ...Object.values(TEXTOS)];
+/** También se llama `constancia`, pero es la de una señal colocada en un paso. */
+const CONSTANCIA_DE_LA_SENAL = "Orden de trabajo firmada por Marta Secreta";
+const TODOS = [...Object.values(ARCHIVOS), ...Object.values(TEXTOS), CONSTANCIA_DE_LA_SENAL];
 
 const planilla = (nombre: string, encabezado: string, ...filas: string[]) =>
   importacion("urquiza", nombre, [encabezado, ...filas, ""].join("\n"));
@@ -49,6 +52,7 @@ let pasoANivelId: string;
 let obraDeArteId: string;
 let desvioId: string;
 let accionId: string;
+let colocacionId: string;
 let discrepanciaId: string;
 
 const segmento = async (capa: string) =>
@@ -194,6 +198,14 @@ beforeAll(async () => {
       reloj,
     )
   ).accionId;
+  colocacionId = (
+    await registrarSenalColocada(
+      db,
+      { pasoANivelId, senal: "p1", fecha: "2026-05-02", constancia: CONSTANCIA_DE_LA_SENAL },
+      ACTOR,
+      reloj,
+    )
+  ).colocacionId;
   // Congela el dueño de la base: con `crm_app` hace falta el acta pendiente de otra persona (T1-421).
   await e.base.db
     .transaction()
@@ -286,7 +298,12 @@ describe("los textos que nombran a una persona (T1-500; Ley 25.326)", () => {
   it("REQ-PLA-003: cada valor está en la tabla, con la línea y quién lo cargó, y el registro auditado lleva su id", async () => {
     const guardados = await filas();
     const importaciones = Object.values(ARCHIVOS).map((texto) => ({ campo: "archivo", texto }));
-    const otros = Object.entries(TEXTOS).map(([campo, texto]) => ({ campo, texto }));
+    const otros = [...Object.entries(TEXTOS), ["constancia", CONSTANCIA_DE_LA_SENAL] as const].map(
+      ([campo, texto]) => ({
+        campo,
+        texto,
+      }),
+    );
     const loQueDice = (f: { campo: string; texto: string }) => `${f.campo}: ${f.texto}`;
     expect(guardados.map(loQueDice).sort()).toEqual([...importaciones, ...otros].map(loQueDice).sort());
     for (const fila of guardados) {
@@ -324,6 +341,7 @@ describe("los textos que nombran a una persona (T1-500; Ley 25.326)", () => {
       ["desvio-particular-registrado", ["titular", "descripcion"], { desvioId, km: 30 }],
       ["desvio-particular-dado-de-baja", ["titular", "descripcion"], { desvioId, vigenteHasta: "2026-05-01" }],
       ["accion-legal-de-paso-registrada", ["tipo", "constancia"], { accionId, pasoANivelId, fecha: "2026-05-01" }],
+      ["senal-de-paso-colocada", ["constancia"], { colocacionId, pasoANivelId, senal: "p1", fecha: "2026-05-02" }],
       ["discrepancia-registrada", [], { discrepanciaId, fuente: { fotos: [{ huella: "d".repeat(64), km: 10 }] } }],
     ];
     for (const [tipo, sin, con] of casos) {

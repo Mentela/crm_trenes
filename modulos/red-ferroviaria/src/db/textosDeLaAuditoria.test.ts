@@ -185,6 +185,7 @@ describe("textos_de_la_auditoria (0029)", () => {
       "importaciones.informe",
       "obras_de_arte.archivo",
       "pasos_a_nivel.archivo",
+      "senales_colocadas_en_pasos.constancia",
       "textos_de_la_auditoria.texto",
       "tramos_del_listado.archivo",
     ]);

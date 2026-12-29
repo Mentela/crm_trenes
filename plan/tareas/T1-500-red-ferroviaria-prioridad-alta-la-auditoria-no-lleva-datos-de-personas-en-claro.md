@@ -44,7 +44,7 @@ La auditoría no se puede cambiar y sale entera en la exportación final, tambi�
 - La conformidad separa el representante de su documento, que es un campo optativo (`constancia.documento`) y va a la tabla. El nombre o el cargo que llevan documento, teléfono o correo se rechazan (422). Las conformidades ya cargadas quedan como estaban, con el documento dentro del nombre: partirlas era adivinar.
 - Al dar de baja un desvío, el titular no se pierde: `antes` y `despues` llevan el id de su fila, y si el desvío es anterior a la 0029 la fila se crea ahí.
 - El nombre del archivo importado lo escribe quien importa, así que va a la tabla. Se repetía en más lugares de los que decía la tarea: la auditoría de la baja, la corrección, la partición, el corrimiento y el cambio de clase de lo importado; el evento del cambio de clase; el fundamento que escribe el importador y el evento de la situación. Ahora dicen «[reservado]» o el id de la importación.
-- Eventos: `obra-de-arte-calificada`, `desvio-particular-registrado`, `desvio-particular-dado-de-baja`, `accion-legal-de-paso-registrada` y `discrepancia-registrada` pasan a la versión 2, sin el dato. Los seis de importación y `clase-de-via-cambiada` siguen en la versión 1, con la misma forma y `archivo` siempre «[reservado]». No hay consumidores de esos campos fuera del módulo (se buscó en `apps`, `modulos` y `plataforma`).
+- Eventos: `obra-de-arte-calificada`, `desvio-particular-registrado`, `desvio-particular-dado-de-baja`, `accion-legal-de-paso-registrada`, `senal-de-paso-colocada` y `discrepancia-registrada` pasan a la versión 2, sin el dato. Los seis de importación y `clase-de-via-cambiada` siguen en la versión 1, con la misma forma y `archivo` siempre «[reservado]». No hay consumidores de esos campos fuera del módulo (se buscó en `apps`, `modulos` y `plataforma`).
 
 ### Todos los campos de texto revisados
 
@@ -56,6 +56,7 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 | Desvío particular (alta y baja) | `titular` | Puede ser una persona: a la tabla; fuera de los dos eventos; columna `reservado` | Fuga; `src/db/textosDeLaAuditoria.test.ts` |
 | Desvío particular (alta y baja) | `descripcion` | Dudoso: igual que el titular | Fuga |
 | Acción legal por un paso | `tipo` y `constancia` | Dudosos (contra quién, la carátula): a la tabla; fuera del evento; columnas `reservado` | Fuga |
+| Señal colocada en un paso | `constancia` | Dudoso (la orden o el acta, y quién la firmó): a la tabla; fuera del evento; columna `reservado`. Lo encontró la revisión en contexto limpio | Fuga |
 | Discrepancia | `fuente.fotos[].nombre` | Dudoso: a la tabla; fuera del evento; columna `fotos` `reservado` | Fuga |
 | Conformidad | `constancia.documento` (nuevo) | Nombra a una persona: a la tabla; la conformidad lleva `documentoId` | `conformidades.test.ts`, `conformidad.test.ts` |
 | Conformidad | `constancia.representante` y `.cargo` | Declarados en claro: prueba de quién la dio. Rechazo de documento, teléfono y correo. No van en el evento | `conformidad.test.ts`, `conformidades.test.ts` |
@@ -73,20 +74,21 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 | Condición legal | `antecedente` | En claro, con la ayuda, que pide no poner la carátula: es la referencia del acto o del expediente | Ayuda |
 | Acta de TdP y su descarte | `referenciaDelActa`, `motivo` | En claro, con la ayuda. El PDF no se audita: van su clave y su huella | Ayuda |
 | Sin ruta: calificación y discrepancia | `observaciones`, `observacion`, `fuente.acta`, `valorNuevo` | Observación técnica y referencia: en claro; `SPEC.md` lo pide | Sin test |
-| Sin ruta: jurisdicción, zona, eje, desafectación, activo, autoridad vial, señal colocada, desvío | `acto`, `fundamento`, `fuente`, `comunicacion`, `razones`, `respuesta`, `descripcion` de un activo, nombre de la autoridad (un organismo), `constancia` de una señal | En claro; `SPEC.md` lo pide | Sin test |
+| Sin ruta: jurisdicción, zona, eje, desafectación, activo, autoridad vial, desvío | `acto`, `fundamento`, `fuente`, `comunicacion`, `razones`, `respuesta`, `descripcion` de un activo, nombre de la autoridad (un organismo) | En claro; `SPEC.md` lo pide | Sin test |
 | Conformidad rechazada | errores | Solo códigos y claves del almacén, sin lo que se escribió | `conformidades.test.ts` |
 | Todos | `actor`, `autor`, `cargadaPor` | Id del usuario: es la prueba de quién lo hizo | |
 
 ### Límites, sin cumplir o sin probar
 
-- **«Por la API»:** la calificación, el desvío, la acción legal, la discrepancia y la conformidad no tienen ruta. Se prueban por su caso de uso, con `crm_app`; lo demás, por la ruta. Cuando tengan ruta, la ayuda tiene que ir en su esquema. El inventario lo congela la dueña de la base, porque con `crm_app` hace falta un acta pendiente de otra persona.
+- **«Por la API»:** la calificación, el desvío, la acción legal, la señal colocada, la discrepancia y la conformidad no tienen ruta. Se prueban por su caso de uso, con `crm_app`; lo demás, por la ruta. Cuando tengan ruta, la ayuda tiene que ir en su esquema. El inventario lo congela la dueña de la base, porque con `crm_app` hace falta un acta pendiente de otra persona.
 - **La auditoría no se corrige:** lo auditado, publicado y congelado antes de la 0029 sigue con esos datos. Hoy son datos de prueba.
+- **Una base con listados importados antes de la 0029 sigue copiando el nombre del archivo en registros nuevos:** el importador de entonces lo escribía en el fundamento, y el cambio de clase, el de situación y el inventario lo repiten en la auditoría, en los eventos y en lo congelado. Lo reprodujeron las dos revisiones. Los datos reales van en una base nueva (`plan/decisiones.md`); una base de prueba que se quiera limpia se carga otra vez.
 - **Acta de TdP pendiente al desplegar:** lo que se congela cambia (sin el nombre del archivo) y su huella también, así que confirmarla responde 409 `red-cambiada`: hay que descartarla y registrarla de nuevo.
 - Un nombre o un domicilio escritos en un texto en claro no se detectan, ni un documento sin anunciar en el cargo. Que la planilla importada sea la del pliego tampoco se controla.
 - La tabla no está encadenada: si alguien con la dueña de la base cambiara una fila, la cadena no lo detectaría.
 - La exportación sin reservados deja afuera la columna `fotos` entera de una discrepancia y el `informe` entero de una importación, no solo los nombres.
 - El comentario «la red, hasta T1-500» de `apps/worker/src/exportacion/exportacionCompleta.ts` queda viejo: es otro paquete y no se tocó.
-- No se hizo una revisión independiente con otro agente: esta sesión no lo tenía disponible. La hace la sesión de revisión.
+- Dos agentes revisaron 2ec3d6cf en contexto limpio: ninguna crítica ni alta. La media (la constancia de la señal) y las dos bajas están corregidas o declaradas acá. La corrección no tuvo otra relectura.
 
 ### Asserts existentes que cambiaron
 
@@ -99,13 +101,15 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 
 Con la base y MinIO locales: `pnpm lint`, `pnpm -r typecheck`, `pnpm limites` y `pnpm trazabilidad` con código de salida 0; Vitest sobre `modulos/red-ferroviaria`, 136 archivos y 1501 tests, todos bien; `apps/api`, `apps/worker` y `apps/datos-de-prueba`: 2067 tests bien y 8 fallan, todos de `cargar.test.ts`, en el paso que pide que el bucket `crm-pruebas-datos` no exista. MinIO acá es compartido y ya lo tenía de una corrida anterior; en el CI es nuevo. `pnpm verificar` entero y Playwright quedan para el CI.
 
+Después de corregir la constancia de la señal se corrió otra vez el módulo entero (136 archivos y 1501 tests, bien), Biome, tipos, límites y trazabilidad. Sus casos se vieron en rojo antes: 5 de 14.
+
 El código se escribió antes que el test de fuga. Para verlo en rojo se guardó el código aparte y se corrió contra el anterior: fallaron 6 de 7 casos, y mostró el nombre del archivo en la auditoría y en el evento de la situación. El cambio de clase, que faltaba tapar, se encontró al repasar cada llamada y se sumó al test. El test que da el `documento` y la migración sobre una base con filas no se vieron en rojo.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** alta
-- **Qué cambió:** en la red ferroviaria, la auditoría y los eventos ya no llevan quién inspeccionó una obra de arte, el titular ni la descripción de un desvío particular, qué acción legal se inició por un paso y contra quién, el nombre del archivo de una foto ni el de una planilla importada. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. El documento de quien da una conformidad se carga aparte y va a esa tabla. Cambiaron asserts en seis archivos de tests: `conformidades.test.ts` exigía el documento junto al nombre y ahora lo exige en la tabla; `conformidad.test.ts` exige además el campo vacío si no se manda; `listados.test.ts`, `pasosANivel.test.ts` y `obrasDeArte.test.ts` exigían el nombre del archivo en el fundamento y ahora el texto exacto sin él; `particionDeSegmentos.test.ts` lo exigía en la auditoría y ahora exige «[reservado]».
+- **Qué cambió:** en la red ferroviaria, la auditoría y los eventos ya no llevan quién inspeccionó una obra de arte, el titular ni la descripción de un desvío particular, qué acción legal se inició por un paso y contra quién, la constancia de una señal colocada, el nombre del archivo de una foto ni el de una planilla importada. Esos textos van a una tabla que no se puede cambiar ni borrar, y la auditoría lleva su id. El documento de quien da una conformidad se carga aparte y va a esa tabla. Cambiaron asserts en seis archivos de tests: `conformidades.test.ts` exigía el documento junto al nombre y ahora lo exige en la tabla; `conformidad.test.ts` exige además el campo vacío si no se manda; `listados.test.ts`, `pasosANivel.test.ts` y `obrasDeArte.test.ts` exigían el nombre del archivo en el fundamento y ahora el texto exacto sin él; `particionDeSegmentos.test.ts` lo exigía en la auditoría y ahora exige «[reservado]».
 - **Por qué es sensible:** esos textos pueden nombrar a una persona (Ley 25.326). La auditoría no se puede corregir y sale entera en la exportación final de la concesión, también cuando se pide sin los datos reservados. Los datos reales de la red se cargan antes de la primera toma de posesión.
 - **Qué mirar:** el nombre y el cargo de quien da una conformidad, y el acto o expediente que habilita un paso a nivel, siguen a la vista en la auditoría; los campos piden no escribir otros datos. ¿Está bien que queden así? Y si hay un acta de toma de posesión registrada sin confirmar al instalar este cambio, hay que descartarla y registrarla otra vez.
 - **Si está mal:** nada se pierde, porque cada valor está en su tabla y la exportación con los datos reservados lo lleva. Para reservar otro campo hay que sumarlo a la lista, pero solo vale desde ese día: un nombre escrito antes en un campo a la vista queda en la auditoría y no se puede sacar.

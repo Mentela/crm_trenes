@@ -53,6 +53,8 @@ comment on column acciones_legales_de_pasos.tipo is
   'reservado: texto libre, puede nombrar a la otra parte de la acción (Ley 25.326)';
 comment on column acciones_legales_de_pasos.constancia is
   'reservado: texto libre, la carátula de un expediente nombra a las partes (Ley 25.326)';
+comment on column senales_colocadas_en_pasos.constancia is
+  'reservado: texto libre, puede nombrar a quien firmó la orden o el acta (Ley 25.326)';
 comment on column discrepancias_del_informe_inicial.fotos is
   'reservado: lleva el nombre de cada archivo, que puede nombrar a una persona (Ley 25.326)';
 comment on column importaciones.archivo is

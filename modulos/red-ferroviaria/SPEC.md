@@ -503,15 +503,17 @@ T1-500; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | Calificación de una OdA | `inspector` | `observaciones` |
 | Desvío particular | `titular`, `descripcion` | `acto`, `fundamento` |
 | Acción legal por un PaN | `tipo`, `constancia` | |
+| Señal colocada en un PaN | `constancia` | |
 | Discrepancia | `fuente.fotos[].nombre` | `fuente.acta`, `observacion`, `valorNuevo` |
 | Conformidad | `constancia.documento` | nombre y cargo del representante |
 | Importación | `archivo` | `contenido`: las filas de los anexos del pliego, que son públicos |
 | Límites, tramos, situaciones, responsables, jurisdicciones, capas, correcciones, bajas, desafectaciones, acta de TdP | | actos, fuentes, causas, motivos, fundamentos y referencias |
+| Zona, eje, activo y autoridad vial (sin ruta todavía: cuando la tengan, la ayuda va en su esquema) | | `acto`, `fundamento`, `descripcion` del activo y nombre de la autoridad, que es un organismo |
 
 - **Representante de una conformidad**: `documento` es optativo. El nombre y el cargo quedan en la auditoría, declarados: son la prueba de quién la dio. Responden 422 (`conformidad-invalida`) si llevan un correo o un documento o teléfono anunciado, o si el nombre lleva seis cifras o más. Son las reglas de `faltasDeLaPersona`, las mismas que en el `SPEC.md` de bienes: una red para el error común, no una garantía. Las conformidades anteriores a la 0029 quedan como se cargaron, con `documentoId` en `null`.
 - **Nombre del archivo importado**: se guarda una vez, por la auditoría de la importación. Los registros que copian lo cargado (la baja de un paso, una obra o un segmento, la corrección, la partición, el corrimiento o el cambio de clase de un segmento) llevan «[reservado]» en `archivo`, con la línea, la página y la fila: el nombre sigue en la fila de origen, que no cambia. El fundamento que escribe el importador dice el id de la importación, no el archivo. El inventario congelado tampoco lo lleva.
-- **Eventos**: los de calificación, desvío, acción legal y discrepancia, versión 2, salen sin el campo; los de las importaciones y el de la clase de vía siguen en la versión 1, con `archivo` siempre «[reservado]».
-- **Límites**: la tabla no está encadenada; lo auditado, lo publicado y lo congelado antes de la 0029 quedan como estaban; un nombre escrito en un texto en claro no se detecta.
+- **Eventos**: los de calificación, desvío, acción legal, señal colocada y discrepancia, versión 2, salen sin el campo; los de las importaciones y el de la clase de vía siguen en la versión 1, con `archivo` siempre «[reservado]».
+- **Límites**: la tabla no está encadenada; lo auditado, lo publicado y lo congelado antes de la 0029 quedan como estaban; un nombre escrito en un texto en claro no se detecta. Una base con listados importados antes de la 0029 sigue copiando el nombre del archivo en registros, eventos e inventarios nuevos, porque el importador de entonces lo escribía en el fundamento: los datos reales se cargan en una base nueva.
 
 ## Eventos que publica
 
@@ -856,9 +858,9 @@ Lo publica la asignación o el cambio de la autoridad vial de un PaN (`asignarAu
 
 Reservados: ninguno.
 
-### `red-ferroviaria.senal-de-paso-colocada` · versión 1
+### `red-ferroviaria.senal-de-paso-colocada` · versión 2
 
-Lo publica cada colocación de una señal P.1 o P.3 por el concesionario (`registrarSenalColocada`, T1-11). Datos (`DatosSenalDePasoColocada`): `colocacionId`, `pasoANivelId`, `linea`, `ramal`, `senal` (`p1` o `p3`), `fecha`, `constancia` y `autor`.
+Lo publica cada colocación de una señal P.1 o P.3 por el concesionario (`registrarSenalColocada`, T1-11). Datos (`DatosSenalDePasoColocada`): `colocacionId`, `pasoANivelId`, `linea`, `ramal`, `senal` (`p1` o `p3`), `fecha` y `autor`. La versión 1 llevaba además `constancia`, que puede nombrar a una persona (T1-500).
 
 Reservados: ninguno.
 
