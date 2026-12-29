@@ -20,6 +20,21 @@ export async function servirSinTerminar() {
   };
 }
 
+/**
+ * Aborta apenas llega la respuesta de `url`, con sus cabeceras y antes del cuerpo: el corte cae siempre con la lectura
+ * empezada, sin esperar un tiempo. Devuelve si se leyó y cómo dejar `fetch` como estaba.
+ */
+export function cortarAlEmpezarALeer(url: string) {
+  const real = globalThis.fetch;
+  const apagado = new AbortController();
+  const espia = vi.spyOn(globalThis, "fetch").mockImplementation(async (...pedido) => {
+    const respuesta = await real(...pedido);
+    if (String(pedido[0]) === url) apagado.abort();
+    return respuesta;
+  });
+  return { senal: apagado.signal, restaurar: () => espia.mockRestore() };
+}
+
 /** El plazo de la lectura al cerrar (30 s) vence a los 500 ms. Los demás no cambian. */
 export function acortarElPlazoAlCerrar() {
   const real = AbortSignal.timeout.bind(AbortSignal);

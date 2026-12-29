@@ -498,14 +498,10 @@ async function consultarLasFotos(
       const detalle = {
         version,
         retencion,
-        ...(hallado ? { huellas: { intencion: foto.huella, recalculada: huella }, ...tamanoAuditado(hallado) } : {}),
+        ...(hallado ? { huellas: { intencion: foto.huella, recalculada: huella } } : {}),
       };
-      cerrables.push({
-        foto,
-        hallazgo: respuesta.tipo,
-        encontrado: { version, huella, tamano: hallado?.tamano ?? null },
-        detalle,
-      });
+      // Sin tamaño: se lee solo si hizo falta su contenido para comprobar el almacén, y entonces es el registrado.
+      cerrables.push({ foto, hallazgo: respuesta.tipo, encontrado: { version, huella, tamano: null }, detalle });
     } else {
       const cerrable = sinSuControl.has(foto.id) ? await porQueNoSeAsienta(foto) : null;
       if (cerrable) cerrables.push(cerrable);

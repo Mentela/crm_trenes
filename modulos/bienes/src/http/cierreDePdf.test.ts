@@ -1108,6 +1108,19 @@ describe("qué se puede pedir y cómo termina un pedido (T1-534)", () => {
     await expect(responder("retirado", "usuario:u-colega", "No")).rejects.toMatchObject({
       constraint: "retira_quien_pidio",
     });
+    // El tamaño es de un archivo que está, y no es negativo (T1-565). Otro pedido igual, con lo encontrado cambiado.
+    const conTamano = (version: string | null, tamano: number) =>
+      poolApp.query(
+        `insert into bienes.pedidos_de_cierre_de_pdf (id, intencion_id, empresa_id, linea, motivo, hallazgo, quedaria,
+           version_encontrada, tamano_encontrado, pedido_por, pedido_en)
+         select 'cpd_00000000-0000-4000-8000-000000000001', intencion_id, empresa_id, linea, motivo, $2, $3, $4, $5, pedido_por, pedido_en
+           from bienes.pedidos_de_cierre_de_pdf where id = $1`,
+        [id, ...(version ? ["tamano-distinto", "huella-distinta"] : ["archivo-ausente", "fallida"]), version, tamano],
+      );
+    await expect(conTamano(null, 10)).rejects.toMatchObject({ constraint: "tamano_de_lo_encontrado" });
+    await expect(conTamano("v1", -1)).rejects.toMatchObject({
+      constraint: "pedidos_de_cierre_de_pdf_tamano_encontrado_check",
+    });
     // Confirmado sin cerrar el PDF, tampoco.
     await expect(responder("confirmado", "usuario:u-colega", null)).rejects.toMatchObject({ code: "23514" });
   });

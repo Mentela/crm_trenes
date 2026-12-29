@@ -155,6 +155,11 @@ export class ClaveCambiada extends Error {
   override name = "ClaveCambiada";
 }
 
+/** Lo que se leyó no es del tamaño que el almacén dijo al consultar esa misma versión: alguna de las dos respuestas está mal. */
+export class TamanoInconsistente extends Error {
+  override name = "TamanoInconsistente";
+}
+
 /** La URL firmada contestó otra cosa que el archivo: con el estado y el pedido donde los pone el cliente S3. */
 export class LecturaRechazada extends Error {
   override name = "LecturaRechazada";

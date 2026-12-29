@@ -18,7 +18,7 @@ import {
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
-import { servirSinTerminar } from "../lecturaLenta.test-utils.ts";
+import { cortarAlEmpezarALeer, servirSinTerminar } from "../lecturaLenta.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 import { CONCILIAR_PDFS_DEL_ACTA, ConfiguracionInvalida, crearTareaDeConciliarPdfsDelActa } from "../worker.ts";
 import {
@@ -831,13 +831,13 @@ describe("PDF del acta re-subidos, que no se leen en plazo o con más de 100 ver
       );
       // El worker se apaga en medio de la lectura: no es un plazo vencido.
       registros = [];
-      const apagado = new AbortController();
-      const corte = setTimeout(() => apagado.abort(), 300);
+      const corte = cortarAlEmpezarALeer(`${urlDelServidor}/colgado`);
       try {
-        await corrida({ plazoDeLectura: 30_000, senal: apagado.signal });
+        await corrida({ plazoDeLectura: 30_000, senal: corte.senal });
       } finally {
-        clearTimeout(corte);
+        corte.restaurar();
       }
+      expect(corte.senal.aborted).toBe(true);
       expect(await lecturasVencidas(lenta.id)).toBe(LECTURAS_VENCIDAS_PARA_ALERTAR);
       expect(deNivel("error", lenta.id)).toEqual([]);
       expect((await intencion(lenta.id))?.estado).toBe("pendiente");
@@ -856,13 +856,13 @@ describe("PDF del acta re-subidos, que no se leen en plazo o con más de 100 ver
     lecturasDesviadas.set(larga.archivo_clave, sinTerminar.url(otro.length));
     try {
       registros = [];
-      const apagado = new AbortController();
-      const corte = setTimeout(() => apagado.abort(), 300);
+      const corte = cortarAlEmpezarALeer(sinTerminar.url(otro.length));
       try {
-        await corrida({ plazoDeLectura: 30_000, senal: apagado.signal });
+        await corrida({ plazoDeLectura: 30_000, senal: corte.senal });
       } finally {
-        clearTimeout(corte);
+        corte.restaurar();
       }
+      expect(corte.senal.aborted).toBe(true);
       expect((await intencion(larga.id))?.estado).toBe("pendiente");
       expect(deNivel("warn", larga.id)).toHaveLength(1);
       expect(deNivel("error", larga.id)).toEqual([]);

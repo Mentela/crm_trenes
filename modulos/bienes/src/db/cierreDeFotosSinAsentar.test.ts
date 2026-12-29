@@ -126,5 +126,15 @@ describe("0024 sobre pedidos ya cargados (T1-536)", () => {
         [`cdf_${n36(30)}`, `fob_${n36(30)}`],
       ),
     ).rejects.toMatchObject({ constraint: "tamano_de_lo_encontrado" });
+    const conTamano = (tamano: number) =>
+      base.poolApp.query(
+        `insert into ${ITEMS} (pedido_id, foto_id, empresa_id, hallazgo, version_encontrada, tamano_encontrado)
+         values ($1, $2, 'concesionaria', 'otra-huella', 'v1', $3)`,
+        [`cdf_${n36(30)}`, `fob_${n36(30)}`, tamano],
+      );
+    await expect(conTamano(-1)).rejects.toMatchObject({
+      constraint: "fotos_de_pedido_de_cierre_tamano_encontrado_check",
+    });
+    await expect(conTamano(0)).resolves.toBeDefined();
   });
 });

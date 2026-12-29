@@ -56,12 +56,15 @@ const buscar = (maximo: number, { plazo = 10_000, senal, registrado = REGISTRADO
 const comun = { tipo: "tamano-distinto", version: "v1", huellaDelMetadato: null };
 /** Que se cierre porque el módulo la soltó: las respuestas siguen a mano para que no la cierre el recolector de basura. */
 const respuestas: Response[] = [];
+/** Lo que pasa apenas llegan las cabeceras, antes de leer el cuerpo. */
+let alResponder: (() => void) | undefined;
 const conexionCerrada = () => expect.poll(() => ultima.closed, { interval: 10, timeout: 2000 }).toBe(true);
 beforeAll(() => {
   const real = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (...pedido) => {
     const respuesta = await real(...pedido);
     respuestas.push(respuesta);
+    alResponder?.();
     return respuesta;
   });
   return () => vi.restoreAllMocks();
@@ -124,9 +127,13 @@ describe("la lectura de un archivo sin metadato (T1-565)", () => {
   it("REQ-BIE-005: si la corrida se cancela en medio de la lectura no decide nada, aunque el largo pase el registrado", async () => {
     aMedias(MEGA, false);
     const apagado = new AbortController();
-    const buscando = buscar(MEGA, { senal: apagado.signal });
-    setTimeout(() => apagado.abort(), 100);
-    expect(await buscando).toMatchObject({ tipo: "error", motivo: "almacen" });
+    alResponder = () => apagado.abort();
+    try {
+      expect(await buscar(MEGA, { senal: apagado.signal })).toMatchObject({ tipo: "error", motivo: "almacen" });
+    } finally {
+      alResponder = undefined;
+    }
+    expect(apagado.signal.aborted).toBe(true);
   });
 
   it("REQ-BIE-005: uno del máximo justo se lee entero", async () => {
@@ -137,6 +144,77 @@ describe("la lectura de un archivo sin metadato (T1-565)", () => {
     };
     const suHuella = createHash("sha256").update(todo).digest("hex");
     expect(await buscar(MEGA)).toEqual({ ...comun, huella: suHuella, tamano: MEGA });
+  });
+
+  it("REQ-BIE-005: solo vale una respuesta 200: un pedazo (206) o cualquier otra es un error, aunque traiga contenido", async () => {
+    for (const estado of [206, 203]) {
+      contestar = (respuesta) => {
+        respuesta.writeHead(estado, { "content-length": "200" });
+        respuesta.end(Buffer.alloc(200));
+      };
+      expect(await buscar(MEGA), String(estado)).toMatchObject({ tipo: "error", motivo: "almacen" });
+      await conexionCerrada();
+    }
+  });
+
+  it("REQ-BIE-005: el largo de uno con un Content-Encoding que no se descomprime es el suyo, y prueba que es otro", async () => {
+    for (const codificacion of ["identity", "aws-chunked", "", "gzip, aws-chunked"]) {
+      aMedias(MEGA, true, { "content-encoding": codificacion });
+      const hallado = await buscar(MEGA);
+      expect(hallado, codificacion).toEqual({ ...comun, huella: null, tamano: MEGA, lecturaIncompleta: "cortada" });
+    }
+  });
+
+  it("REQ-BIE-005: el de uno que sí se descomprime no prueba nada, escrito como sea", async () => {
+    for (const codificacion of ["gzip", "X-GZIP", "deflate", "br", "zstd", "br, gzip"]) {
+      contestar = (respuesta) => {
+        respuesta.writeHead(200, { "content-length": String(1024 * MEGA), "content-encoding": codificacion });
+        respuesta.flushHeaders();
+      };
+      const hallado = await buscar(MEGA, { plazo: 100 });
+      expect(hallado, codificacion).toMatchObject({ tipo: "error", motivo: "lectura-vencida" });
+    }
+  });
+
+  describe("uno con metadato: lo que se lee tiene que ser del tamaño que dijo HEAD", () => {
+    const deHead = 200_000;
+    const contenido = Buffer.alloc(deHead + 500, 0x43);
+    const conMetadato = { ...almacen, consultar: async () => ({ version: "v1", huella, tamano: deHead }) };
+    const buscarlo = () => {
+      const intencion = { clave: "c", huella, tamano: REGISTRADO, documentoId: "d" };
+      return buscarEnElAlmacen(conMetadato as unknown as typeof almacen, intencion, undefined, 10_000, MEGA);
+    };
+    const mandar = (largo: number, declara: boolean) => {
+      contestar = (respuesta) => {
+        respuesta.writeHead(200, declara ? { "content-length": String(largo) } : {});
+        respuesta.end(contenido.subarray(0, largo));
+      };
+    };
+
+    it("REQ-BIE-005: uno que declara más o menos, o que resulta más corto sin declararlo, es un error y no otro archivo", async () => {
+      for (const [largo, declara] of [
+        [deHead + 500, true],
+        [deHead - 500, true],
+        [deHead - 500, false],
+      ] as const) {
+        mandar(largo, declara);
+        const hallado = await buscarlo();
+        expect(hallado, `${largo} ${declara}`).toMatchObject({ tipo: "error", motivo: "almacen" });
+        expect((hallado as { error: Error }).error.name).toBe("TamanoInconsistente");
+      }
+    });
+
+    it("REQ-BIE-005: si coincide se decide por su huella, y uno comprimido no se compara", async () => {
+      const sha256 = (datos: Buffer) => createHash("sha256").update(datos).digest("hex");
+      mandar(deHead, true);
+      const esta = { tipo: "esta", version: "v1", huellaDelMetadato: huella, historial: [] };
+      expect(await buscarlo()).toEqual({ ...esta, huella: sha256(contenido.subarray(0, deHead)) });
+      contestar = (respuesta) => {
+        respuesta.writeHead(200, { "content-encoding": "gzip" });
+        respuesta.end(gzipSync(contenido.subarray(0, 150_000)));
+      };
+      expect(await buscarlo()).toEqual({ ...esta, huella: sha256(contenido.subarray(0, 150_000)) });
+    });
   });
 
   describe("un archivo sano guardado comprimido, que comprimido pasa el tope", () => {
