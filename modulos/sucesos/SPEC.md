@@ -54,6 +54,20 @@ Salvo que se diga otra cosa, ningún evento lleva datos personales: las víctima
 
 Todas las fechas van en ISO 8601 con zona horaria. `km` es un número con tres decimales.
 
+### Cuáles salen a un sistema externo
+
+A un sistema externo suscripto sale solo lo que `EVENTOS_DE_SUCESOS` declara con `eventoExterno` (T1-550 y T1-551; contrato 7.6.5.1; Ley 25.326, art. 4). Es uno:
+
+| Evento | Destinatario | Por qué puede salir |
+| --- | --- | --- |
+| `sucesos.documento-enviado-a-la-cnrt` · versión 1 | La CNRT (contrato 7.6.5.1; técnico 8.4.1) | Se publica cuando el concesionario registra que ya mandó el documento. Desde ahí la CNRT lo ve en el sistema, con todos los campos que lleva el evento |
+
+- **Los demás son internos**, también si se pide su tipo exacto. En duda, interno. La lista está cerrada en `contratos.test.ts`; `http/eventosExternos.test.ts` la comprueba con una suscripción `*`. El detalle de cada evento está en la nota de T1-551.
+- **La emisión no sale.** `sucesos.documento-para-la-cnrt-emitido` se publica antes de mandar el documento, y ese corte se puede descartar.
+- **Lo que pasa después con el envío tampoco.** Ni la decisión sobre su hora (`sucesos.envio-a-la-cnrt-validado`) ni su anulación (`sucesos.envio-a-la-cnrt-anulado`): quien recibió el aviso no se entera por ese medio de que el envío se rechazó o se anuló, y lo ve al volver a leer el documento.
+- **Una suscripción no dice de quién es.** Con el filtro `*`, cualquier externo recibe el aviso, de cualquier empresa y línea; `empresaId` y `linea` van en los datos. Filtrar por empresa es de T2-86.
+- **No es retroactivo.** Los envíos registrados antes de T1-551 no salen.
+
 ### Campos comunes del recurso
 
 | Campo | Tipo | Qué es |
@@ -570,7 +584,7 @@ Emitido y sin enviar (T1-495; contrato 7.6.5.1). Un corte emitido se puede desca
 - Exportación del módulo: no salen su fila de `documentos_a_la_cnrt` ni la de `informes_registrados`, que lleva el mismo id.
 - Revisión de ubicaciones: `figuraEn` no lo cuenta.
 
-Límite: el evento `sucesos.documento-para-la-cnrt-emitido` sale al emitir, también a una suscripción externa cuyo filtro lo incluya. Lleva el id, el período, el corte, la huella y cuántos sucesos tiene, y no el contenido.
+Eventos: el de la emisión, `sucesos.documento-para-la-cnrt-emitido`, es interno. A un sistema externo sale solo el del envío registrado (T1-551; «Cuáles salen a un sistema externo»).
 
 Relojes. El parte del día D vence al terminar D+1 (decisión del 2026-11-30) y el registro, con `relojDeRemision` (T1-275 cambia su plazo). La hora declarada se trata como la del hecho relevante, por analogía (decisiones del 2026-12-18 y del 2026-12-22; anexo IV 5.5): registrado hasta 15 minutos después, cumple a la hora declarada; más tarde, a la del registro, salvo que con eso quede fuera de plazo, la declarada esté en plazo y haya archivo: ahí queda `a_validar` hasta que lo decida un `jefe_up` de la línea que no lo registró. Para validar hacen falta las dos cosas, ese cargo y todas las empresas en el alcance. En el entorno de pruebas las reúnen los dos Jefes de UP desde T1-461: `jefe-up-belgrano` en Belgrano y `jefe-up-san-martin-urquiza` en San Martín y Urquiza. Antes del primer envío real, el Jefe de UP de cada línea necesita también todas las empresas en su alcance: con menos recibe 404 y el envío queda en `a_validar`. Con un rechazo, otro envío del período queda a validar solo si el rechazado se anuló, y una sola vez («Otra validación tras un rechazo»). La alerta del día sin parte y la del registro miran que haya algún envío registrado y sin anular, sin importar si cumplió en plazo.
 
