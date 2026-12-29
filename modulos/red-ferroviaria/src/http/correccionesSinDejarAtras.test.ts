@@ -85,6 +85,14 @@ beforeAll(async () => {
     "invertidos-el-mismo-dia": DOS,
     "hueco-en-la-punta": CON_HUECO,
     "hueco-partido-en-el-borde": CON_HUECO,
+    "la-otra-punta-1": [
+      [4, 8],
+      [10, 13],
+    ],
+    "la-otra-punta-2": [
+      [1, 9],
+      [9, 12],
+    ],
     "publicado-mal-cargado": [[10, 20]],
     "publicado-cambio": [[10, 20]],
   });
@@ -354,6 +362,23 @@ describe("los días que separó un corrimiento son la misma carga", () => {
       expect(await km(r, "clase", HOY)).toEqual([hoy, [corte, 116]]);
     },
   );
+});
+
+describe("la punta que nadie pidió corregir no se recorta porque los km pedidos terminen en un hueco", () => {
+  it("REQ-RED-010: si el segmento no terminaba en un hueco, con «cambio», 422 y sin guardar nada", async () => {
+    const r = "la-otra-punta-1";
+    await e.escribir(SEGMENTOS, e.alta(r, "clase", [13, 10]));
+    await e.correr(r, 4, [60, 56], MAYO);
+    const pedido = { caso: "cambio", vigenteDesde: "2026-04-01", kmDesde: 7 };
+    await rechazar(r, "clase", ["2026-04-01", 11], pedido);
+  });
+
+  it("REQ-RED-010: con «mal-cargado», también", async () => {
+    const r = "la-otra-punta-2";
+    await e.escribir(SEGMENTOS, e.alta(r, "clase", [9, 1]));
+    await e.correr(r, 9, [52, 49], MAYO);
+    await rechazar(r, "clase", [HOY, 5], { ...mal, kmHasta: 52 });
+  });
 });
 
 describe("lo que se publica es lo que quedó guardado", () => {

@@ -506,7 +506,8 @@ function sinHuecosEnLasPuntas(n: Numeraciones, km: Progresivas, dia: FechaCivil)
 
 /**
  * `llevarKm`, para un segmento que termina en km sin tramo. Esos km no son vía y no se llevan de un día a otro: si no son el
- * extremo que se corrige, cada versión conserva los que tenía (T1-556).
+ * extremo que se corrige, cada versión conserva los que tenía (T1-556). Vale solo si ya terminaba ahí en km sin tramo: si es
+ * lo pedido lo que la deja terminando en un hueco, llevarla recortaría una punta que nadie pidió corregir.
  */
 function llevarConSusHuecos(
   n: Numeraciones,
@@ -520,6 +521,8 @@ function llevarConSusHuecos(
   const enUnHueco = enLaBase ? cambian(nueva, enLaBase) : [];
   if (!enLaBase || !deAntes || enUnHueco.length === 0) return llevados;
   if (enUnHueco.some((campo) => nueva[campo] !== estaba[campo])) return llevados;
+  const estabaEnTramos = sinHuecosEnLasPuntas(n, estaba, base);
+  if (!estabaEnTramos || enUnHueco.some((campo) => estabaEnTramos[campo] === estaba[campo])) return llevados;
   const deTramos = llevarKm(n, enLaBase, base, suya);
   const conLosSuyos = (km: number) =>
     CAMPOS.map((c) => (deAntes[c] === km ? suya[c] : null)).find((x) => x !== null) ?? km;
