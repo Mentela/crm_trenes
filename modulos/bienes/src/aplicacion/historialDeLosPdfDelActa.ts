@@ -14,7 +14,7 @@ import {
   type ArchivoGuardadoDelActa,
   type ContenidoSinVer,
   esFaltaDePermiso,
-  esObjetoAusente,
+  esVersionAusente,
   type MotivoDelContenido,
 } from "./evidencias.ts";
 import { rechazoDe } from "./rechazoDelAlmacen.ts";
@@ -104,8 +104,8 @@ const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones"
 /**
  * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
  * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Tampoco si
- * una versión listada ya no está al pedir su retención (`historial-no-disponible`; T1-372), o si el almacén no acepta la
- * clave (`historial-rechazado`; lo que no coincide lo dice `contenidoContraElAlmacen`). Un 400 con otro código corta: la
+ * una versión listada ya no está al pedir su retención (`historial-no-disponible`; T1-372; un 404 del propio listado
+ * corta: es todo el almacén), o si el almacén no acepta la clave (`historial-rechazado`; lo que no coincide lo dice `contenidoContraElAlmacen`). Un 400 con otro código corta: la
  * clave es válida, así que lo que falla es la configuración. Otro error que no dice nada de la clave (el almacén caído) sale como `ErrorDelAlmacen`, como en `contenidoContraElAlmacen`.
  */
 export async function contraElHistorial(
@@ -123,7 +123,7 @@ export async function contraElHistorial(
         problema: "no se pudo verificar su historial, el almacén no da permiso para verlo",
       };
     }
-    if (esObjetoAusente(error)) {
+    if (esVersionAusente(error)) {
       return {
         motivo: "historial-no-disponible",
         problema: "no se pudo verificar su historial, el almacén no encontró una de sus versiones",

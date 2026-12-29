@@ -350,6 +350,15 @@ export function esObjetoAusente(error: unknown): boolean {
 }
 
 /**
+ * Si S3 dice que falta esa versión: 404 `NoSuchVersion`. De los dos pedidos de `versionesDe`, solo el de la retención
+ * nombra una versión: con este código el listado respondió. Cualquier otro 404 puede ser del listado (T1-372).
+ */
+export function esVersionAusente(error: unknown): boolean {
+  const visto = estadoYNombre(error);
+  return visto?.estado === 404 && visto.nombre === "NoSuchVersion";
+}
+
+/**
  * `leer` da `huella-no-coincide` también si el archivo no tiene ninguna huella; `consultar` los distingue. Mira el que
  * está encima de la clave: si no es el registrado, lo dice el historial. Si no se puede consultar, queda lo ya visto.
  */

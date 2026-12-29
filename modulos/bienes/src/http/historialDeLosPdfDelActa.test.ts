@@ -7,6 +7,7 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CUERPOS_DEL_404, conTodoEn404 } from "../almacenQueNoEsta.test-utils.ts";
 import { verificarInventarioInicial } from "../aplicacion/inventarioInicial.ts";
 import {
   congelarPorHttp,
@@ -31,6 +32,8 @@ const fallaAlLeer = new Map<string, Error>();
 const fallaAlListar = new Map<string, Error>();
 /** Las claves en las que el almacén tiene un archivo sano, pero con otra huella que la registrada. */
 const conOtraHuella = new Set<string>();
+/** Si está, lee y lista este almacén en lugar del de prueba. */
+let otroAlmacen: AlmacenS3 | undefined;
 /** Se corre una vez, en la primera lectura de esa clave: lo que pasa mientras la verificación lee el almacén. */
 const alLeer = new Map<string, () => Promise<void>>();
 
@@ -42,13 +45,13 @@ const almacen = (): AlmacenS3 => ({
     await hacer?.();
     const falla = fallaAlLeer.get(referencia.clave);
     if (falla) throw falla;
-    const leido = await delReal().almacen.leer(referencia);
+    const leido = await (otroAlmacen ?? delReal().almacen).leer(referencia);
     return conOtraHuella.has(referencia.clave) ? { ...leido, huella: "0".repeat(64) } : leido;
   },
   async versionesDe(clave, opciones) {
     const falla = caida ?? fallaAlListar.get(clave);
     if (falla) throw falla;
-    return delReal().almacen.versionesDe(clave, opciones);
+    return (otroAlmacen ?? delReal().almacen).versionesDe(clave, opciones);
   },
 });
 
@@ -84,6 +87,7 @@ afterAll(async () => {
 beforeEach(() => {
   log = [];
   caida = undefined;
+  otroAlmacen = undefined;
   fallaAlLeer.clear();
   fallaAlListar.clear();
   conOtraHuella.clear();
@@ -872,7 +876,13 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
 
   it.each([
     ["leer el acta", () => fallaAlLeer, "sin-permiso-de-lectura", "AccessDenied", 403],
-    ["pedir la retención de una versión del acta", () => fallaAlListar, "historial-no-disponible", "NoSuchKey", 404],
+    [
+      "pedir la retención de una versión del acta",
+      () => fallaAlListar,
+      "historial-no-disponible",
+      "NoSuchVersion",
+      404,
+    ],
   ] as const)(
     "REQ-BIE-006: si el almacén rechaza %s y nada más, las constancias se verifican igual y el acta queda sin verificar, nunca íntegro",
     async (_, donde, motivo, nombre, estado) => {
@@ -913,6 +923,46 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
       expect(await auditadas(inventario.id, "verificar-incompleta")).toEqual([]);
     },
   );
+
+  /** Verifica, tiene que dar un error, y no deja alertas ni registros nuevos. */
+  async function cortaSinRegistrar() {
+    const registros = async () => [
+      await auditadas(inventario.id, "verificar"),
+      await auditadas(inventario.id, "verificar-incompleta"),
+    ];
+    const antes = await registros();
+    const respuesta = await pedir(USUARIOS.cnrt, `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`);
+    expect(respuesta.statusCode).toBe(500);
+    expect(alertas().filter((r) => "motivo" in r)).toEqual([]);
+    expect(await registros()).toEqual(antes);
+  }
+
+  it.each(CUERPOS_DEL_404)(
+    "REQ-BIE-006: un almacén que contesta 404 a todo (%s) corta la verificación: ni una alteración, ni alerta, ni registro",
+    async (...respuesta) => {
+      await conTodoEn404(respuesta, async (sinNada) => {
+        otroAlmacen = sinNada;
+        await cortaSinRegistrar();
+      });
+    },
+  );
+
+  it.each(["NotFound", "NoSuchKey"])(
+    "REQ-BIE-006: un 404 del listado (%s) corta la verificación aunque el PDF se lea bien",
+    async (nombre) => {
+      fallaAlListar.set(inventario.archivo.clave, errorDeS3(nombre, 404));
+      await cortaSinRegistrar();
+    },
+  );
+
+  it("REQ-BIE-006: un 404 del acta sin permiso para listar no se confirma como alteración: queda sin verificar", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, errorDeS3("NoSuchKey", 404));
+    fallaAlListar.set(inventario.archivo.clave, errorDeS3("AccessDenied", 403));
+    const verificacion = await verificar(inventario.id);
+    expect(verificacion.integro).toBe(false);
+    expect(delAlmacen(verificacion)).toEqual([SIN_VERIFICAR, SANA, SANA]);
+    expect(alertas()).toEqual([expect.objectContaining({ comprobado: "pdf-del-acta", motivo: "sin-permiso" })]);
+  });
 
   it("REQ-BIE-006: dos constancias con la misma clave y versión se comparan cada una con la huella de su fila", async () => {
     const { clave, version } = primera.archivo;
@@ -1047,20 +1097,13 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
       [inventarios, "contenido", conUnInfinito(contenido)],
       [inventarios, ...SECUENCIA],
       [actas, "constancias", conUnInfinito(constancias)],
+      [actas, "cargada_en", "infinity"],
       [actas, ...SECUENCIA],
+      [comunicaciones, "registrada_en", "infinity"],
       [comunicaciones, ...SECUENCIA],
     ] as const) {
       await conLaColumnaReescrita(entorno, { tabla, id, columna, valor }, async () => {
         expect((await verificar(inventario.id)).integro, `${tabla}.${columna}`).toBe(false);
-      });
-    }
-    // Estos dos no están en el registro encadenado: no se comparan, y tampoco dan un error.
-    for (const [[tabla, id], columna] of [
-      [actas, "cargada_en"],
-      [comunicaciones, "registrada_en"],
-    ] as const) {
-      await conLaColumnaReescrita(entorno, { tabla, id, columna, valor: "infinity" }, async () => {
-        await verificar(inventario.id);
       });
     }
   });

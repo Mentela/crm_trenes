@@ -105,6 +105,7 @@ export type LecturaEnCurso = { deps: DependenciasDeBienes; leidos: ArchivosLeido
  * auditarlas. Lo que dijo el almacén con un error (que no lo encuentra, que no acepta la clave o la versión) espera al
  * historial: da el mismo 404 si falta el bucket y un 400 si está mal configurado, y eso es una falla del almacén, no una
  * alteración. Si el historial ya muestra la manipulación, «no lo encuentra» no se alerta aparte.
+ * Un «no lo encuentra» sin permiso para listar tampoco se confirma: el PDF queda sin verificar.
  * Sin PDF no hace falta el almacén; con alguno, sin almacén, 503.
  */
 async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonly PdfPorVerificar[]): Promise<void> {
@@ -137,7 +138,10 @@ async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonl
 
     const historial = await contraElHistorial(almacen, pdf.archivo);
     const manipulado = historial !== null && "historial" in historial;
-    if (contenido?.segunElAlmacen && !(manipulado && contenido.motivo === "no-encontrado")) anotarContenido();
+    const listado = historial?.motivo !== "sin-permiso" && historial?.motivo !== "historial-rechazado";
+    const sinConfirmar = contenido?.motivo === "no-encontrado" && !listado;
+    const yaDicho = contenido?.motivo === "no-encontrado" && manipulado;
+    if (contenido?.segunElAlmacen && !sinConfirmar && !yaDicho) anotarContenido();
     if (manipulado) {
       const registrada = { ...historial.registrada, version: nombre.version };
       const { version: _, ...documento } = nombre;
@@ -147,7 +151,7 @@ async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonl
     } else if (historial) anotarSinVerificar(historial.motivo);
 
     const problemas = [contenido, historial].filter((p) => p !== null);
-    const contenidoAlterado = contenido !== null && !esContenidoSinVer(contenido);
+    const contenidoAlterado = contenido !== null && !esContenidoSinVer(contenido) && !sinConfirmar;
     leidos.porDocumento.set(llaveDe(pdf), {
       problema: problemas.length > 0 ? problemas.map((p) => p.problema).join("; ") : null,
       motivos: problemas.map((p) => p.motivo),

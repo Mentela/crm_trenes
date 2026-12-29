@@ -741,6 +741,7 @@ export async function pruebaDelInventario(
       huellaDelContenido: huellaRecalculada,
       archivo: acta.archivo,
       constancias: acta.constancias,
+      cargadaEn: acta.cargadaEn,
     });
     if (delActa !== null) malRegistrados.set(acta.id, delActa);
     comprobaciones.push(
@@ -763,6 +764,7 @@ export async function pruebaDelInventario(
       huellaDelContenido: huellaRecalculada,
       huellaDelActa: acta?.archivo.huella ?? null,
       constanciaDeEnvio: c.constanciaDeEnvio,
+      registradaEn: c.registradaEn,
     });
     if (problema !== null) malRegistrados.set(c.id, problema);
     comprobaciones.push(

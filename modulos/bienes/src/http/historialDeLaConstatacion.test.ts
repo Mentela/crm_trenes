@@ -8,6 +8,7 @@ import { auditar, LIMITES_DE_AUDITORIA } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CUERPOS_DEL_404, conTodoEn404 } from "../almacenQueNoEsta.test-utils.ts";
 import { verificarConstatacion } from "../aplicacion/index.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
@@ -31,6 +32,8 @@ const delReal = () => real as NonNullable<typeof real>;
 /** Con qué falla el almacén al leer o al listar esa clave; `*`, cualquiera. */
 const fallaAlLeer = new Map<string, Error>();
 const fallaAlListar = new Map<string, Error>();
+/** Si está, lee y lista este almacén en lugar del de prueba. */
+let otroAlmacen: AlmacenS3 | undefined;
 /** Se corre una vez, en la primera lectura de esa clave. */
 const alLeer = new Map<string, () => Promise<void>>();
 
@@ -42,12 +45,12 @@ const almacen = (): AlmacenS3 => ({
     await hacer?.();
     const falla = fallaAlLeer.get(referencia.clave);
     if (falla) throw falla;
-    return delReal().almacen.leer(referencia);
+    return (otroAlmacen ?? delReal().almacen).leer(referencia);
   },
   async versionesDe(clave, opciones) {
     const falla = fallaAlListar.get(clave) ?? fallaAlListar.get("*");
     if (falla) throw falla;
-    return delReal().almacen.versionesDe(clave, opciones);
+    return (otroAlmacen ?? delReal().almacen).versionesDe(clave, opciones);
   },
 });
 
@@ -81,6 +84,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   log = [];
+  otroAlmacen = undefined;
   fallaAlLeer.clear();
   fallaAlListar.clear();
   alLeer.clear();
@@ -416,6 +420,65 @@ describe("la verificación de la constatación que no puede ver todo o no termin
       expect(await auditadas(reclamo, INCOMPLETA)).toEqual([]);
     },
   );
+
+  it.each(CUERPOS_DEL_404)(
+    "REQ-BIE-007: un almacén que contesta 404 a todo (%s) corta la verificación: ni una alteración, ni alerta, ni registro",
+    async (...respuesta) => {
+      const reclamo = await constatado();
+      await conTodoEn404(respuesta, async (sinNada) => {
+        otroAlmacen = sinNada;
+        expect((await verificacionDe(reclamo)).statusCode).toBe(500);
+      });
+      expect(alertas()).toEqual([]);
+      expect(await auditadas(reclamo, TERMINADA)).toEqual([]);
+      expect(await auditadas(reclamo, INCOMPLETA)).toEqual([]);
+    },
+  );
+
+  it.each(["NotFound", "NoSuchKey"])(
+    "REQ-BIE-007: un 404 del listado (%s) corta la verificación aunque el PDF se lea bien",
+    async (nombre) => {
+      const reclamo = await constatado();
+      fallaAlListar.set(reclamo.acta.archivo.clave, errorDeS3(nombre, 404));
+      expect((await verificacionDe(reclamo)).statusCode).toBe(500);
+      expect(alertas()).toEqual([]);
+      expect(await auditadas(reclamo, TERMINADA)).toEqual([]);
+      expect(await auditadas(reclamo, INCOMPLETA)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["bien, la deja sin verificar", undefined, "sin verificar", ["historial-no-disponible"]],
+    [
+      "con un 404, no coincide",
+      errorDeS3("NoSuchVersion", 404),
+      "no coincide",
+      ["no-encontrado", "historial-no-disponible"],
+    ],
+  ])(
+    "REQ-BIE-007: una versión del acta que se listó y falta al pedir su retención (404 NoSuchVersion), si se lee %s, y la constancia se verifica igual",
+    async (_, alLeerla, acta, motivos) => {
+      const reclamo = await constatado();
+      if (alLeerla) fallaAlLeer.set(reclamo.acta.archivo.clave, alLeerla);
+      fallaAlListar.set(reclamo.acta.archivo.clave, errorDeS3("NoSuchVersion", 404));
+      const verificacion = await verificar(reclamo);
+      expect(verificacion.integro).toBe(false);
+      expect(resumen(verificacion)).toEqual([acta, "coincide"]);
+      expect(alertas().map((a) => [a.documentoId, a.motivo])).toEqual(motivos.map((m) => [reclamo.acta.id, m]));
+    },
+  );
+
+  it("REQ-BIE-007: un 404 del acta sin permiso para listar no se confirma como alteración: queda sin verificar", async () => {
+    const reclamo = await constatado();
+    fallaAlLeer.set(reclamo.acta.archivo.clave, errorDeS3("NoSuchKey", 404));
+    fallaAlListar.set("*", errorDeS3("AccessDenied", 403));
+    const verificacion = await verificar(reclamo);
+    expect(verificacion.integro).toBe(false);
+    expect(resumen(verificacion)).toEqual(["sin verificar", "sin verificar"]);
+    expect(delAlmacen(verificacion)[0]?.detalle).toMatch(/no encuentra el PDF registrado; no se pudo verificar/);
+    expect(alertas().map((a) => a.motivo)).toEqual(["sin-permiso", "sin-permiso"]);
+    expect((await auditadas(reclamo, TERMINADA))[0]).not.toHaveProperty("alterados");
+  });
 
   it("REQ-BIE-007: con un almacén que no sabe listar versiones da 503: no da por bueno un PDF sin mirar su historial", async () => {
     const reclamo = await constatado();
