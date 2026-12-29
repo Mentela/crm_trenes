@@ -102,15 +102,15 @@ const detalleDeLaComprobacion = {
   description: "En palabras: qué documento y qué no coincidió, sin la clave ni la versión del almacén",
 } as const;
 
+/** Contrato 5.4.2 y 9.6.7; Ley 25.326, art. 9 (T1-381): sin la clave, la versión ni el bucket. */
 const archivoGuardado = {
   type: "object",
-  required: ["clave", "version", "huella", "tamano"],
+  required: ["huella", "tamano"],
   additionalProperties: false,
+  description: "El PDF guardado: se baja por su ruta (`…/pdf`). No dice dónde está en el almacén",
   properties: {
-    clave: { type: "string" },
-    version: { type: "string" },
     huella: { type: "string", description: "SHA-256 que calculó el servidor; `almacen.leer` la verifica" },
-    tamano: { type: "integer" },
+    tamano: { type: "integer", description: "En bytes" },
   },
 } as const;
 
@@ -142,7 +142,9 @@ export const actaDelInventario = {
           representante: { type: "string" },
           documentoId: {
             type: "string",
-            description: "Con qué id quedó guardado el documento, si se cargó: el documento no sale por ninguna ruta",
+            description:
+              "Con qué id quedó guardado el documento, si se cargó: ninguna respuesta lo lleva. Puede figurar en el PDF del " +
+              "acta, que bajan solo el concesionario y la CNRT",
           },
           cargo: { type: "string" },
           fecha: { type: "string" },
@@ -374,6 +376,30 @@ export const erroresDeLaComunicacion = {
     "Falta el medio, los destinatarios, la fecha o la constancia de envío (`comunicacion-incompleta`), o el acta " +
       "firmada no está cargada (`acta-sin-cargar`)",
   ),
+} as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// La descarga de cada PDF del inventario y del reclamo (T1-381)
+
+export const parametrosDeLaComunicacion = {
+  type: "object",
+  required: ["id", "comunicacionId"],
+  properties: { id: { type: "string", maxLength: 60 }, comunicacionId: { type: "string", maxLength: 60 } },
+} as const;
+
+export const pdfEntregado = {
+  description: "El PDF, byte por byte como se cargó",
+  content: { "application/pdf": { schema: { type: "string", format: "binary" } } },
+} as const;
+
+export const erroresDeLaDescarga = {
+  403: problema("El rol no baja este PDF, aunque lea el registro"),
+  404: problema("El inventario, el reclamo o el documento no existe, o es de otra empresa, línea o ramal"),
+  502: problema(
+    "El almacén no respondió (`pdf-no-disponible`), no tiene el PDF o está mal configurado (`pdf-no-encontrado`), o lo " +
+      "que tiene no es lo que dice el registro (`pdf-no-coincide`)",
+  ),
+  503: problema("La API no tiene configurado el almacén (`almacen-no-configurado`)"),
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------

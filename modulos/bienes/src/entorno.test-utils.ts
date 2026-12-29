@@ -363,6 +363,28 @@ export async function textosDelRegistro(db: Kysely<TablasDeBienes>, lado: unknow
   return textos;
 }
 
+/**
+ * Dónde quedó en el almacén un PDF del acta, de la constatación o de una comunicación, leído de su fila: las respuestas no
+ * dicen la clave ni la versión (T1-381). `id`: el del acta, la constatación o la comunicación.
+ */
+export async function pdfGuardado(
+  db: Kysely<TablasDeBienes>,
+  id: string,
+): Promise<{ clave: string; version: string; huella: string; tamano: number }> {
+  const { rows } = await sql<{ clave: string; version: string; huella: string; tamano: number }>`
+    select archivo_clave as clave, archivo_version as version, archivo_huella as huella, archivo_tamano::int as tamano
+      from bienes.actas_de_inventario_inicial where id = ${id}
+    union all select archivo_clave, archivo_version, archivo_huella, archivo_tamano::int
+      from bienes.constataciones_de_reclamo where id = ${id}
+    union all select constancia_clave, constancia_version, constancia_huella, constancia_tamano::int
+      from bienes.comunicaciones_de_la_huella where id = ${id}
+    union all select constancia_clave, constancia_version, constancia_huella, constancia_tamano::int
+      from bienes.comunicaciones_de_constatacion where id = ${id}`.execute(db);
+  const [guardado] = rows;
+  if (!guardado) throw new Error(`Ningún documento ${id} tiene un PDF guardado`);
+  return guardado;
+}
+
 /** El id de una fila de la tabla reservada, para los registros que lo llevan en lugar del texto. */
 export const idDeTexto = () => expect.stringMatching(/^tau_/);
 
