@@ -42,6 +42,7 @@ import { candadoDe, candadoDelActaDeTdP, leerInventario } from "./inventarioDeIn
 import { registrarLimite } from "./limites.ts";
 import { registrarLinea, registrarRamal } from "./lineasYRamales.ts";
 import { type DatosDeImportacion, importarListadoDeRamales } from "./listados.ts";
+import { type ConNumeracion, exigirNumeracionLeida } from "./numeracionLeida.ts";
 import { importarObrasDeArte } from "./obrasDeArte.ts";
 import { importarPasosANivel } from "./pasosANivel.ts";
 import { registrarPunto } from "./puntos.ts";
@@ -321,7 +322,7 @@ export const cargarSituacion = (
 export const cargarResponsable = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
-  entrada: DatosDeResponsable,
+  { numeracion, ...entrada }: DatosDeResponsable & ConNumeracion,
 ): Promise<Omit<ResponsableDeLaRed, "cambio">> =>
   cargar(
     deps,
@@ -330,6 +331,8 @@ export const cargarResponsable = (
     (trx) => ubicarRamal(trx, entrada.ramal),
     async (trx, contexto, reloj) => {
       const { cambio: _cambio, ...responsable } = await asignarResponsable(trx, entrada, contexto, reloj);
+      // Al final, para que un km sin tramo lo diga como siempre (422). Si es vieja, la transacción deshace la asignación.
+      await exigirNumeracionLeida(trx, entrada.ramal, { numeracion });
       return responsable;
     },
   );

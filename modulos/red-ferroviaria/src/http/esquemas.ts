@@ -128,10 +128,18 @@ export const parametroTramo = {
   properties: { tramoId: { type: "string", pattern: "^\\d{1,18}$" } },
 } as const;
 
+/** La numeración de los km que se leen, que devuelve un pedido con km (T1-560; REQ-RED-003). */
+const numeracion = {
+  type: "string",
+  description:
+    "La numeración de los km del ramal; `0` si nunca se corrió un tramo. Va tal cual en el pedido que se arma con estos km: " +
+    "si después se corrió un tramo del ramal, responde 409",
+} as const;
+
 export const versionesDeTramo = {
   type: "object",
-  required: ["tramoId", "versiones"],
-  properties: { tramoId: { type: "string" }, versiones: { type: "array", items: tramo } },
+  required: ["tramoId", "numeracion", "versiones"],
+  properties: { tramoId: { type: "string" }, numeracion, versiones: { type: "array", items: tramo } },
 } as const;
 
 export const consultaDeSituaciones = {
@@ -194,9 +202,11 @@ export const consultaDeFicha = {
 
 export const ficha = {
   type: "object",
-  required: ["ramal", "km", "fecha", "distanciaKm", "dentro"],
-  description: "`FichaDeUbicacion` de contratos.ts: todo lo que regía en ese punto a la fecha",
+  required: ["ramal", "km", "fecha", "distanciaKm", "dentro", "numeracion"],
+  description:
+    "`FichaDeUbicacion` de contratos.ts: todo lo que regía en ese punto a la fecha, y la numeración de sus km",
   properties: {
+    numeracion,
     ramal: { type: "string" },
     km: { type: "number" },
     fecha,
@@ -473,8 +483,8 @@ export const segmentoDeCapa = {
 
 export const segmentosDelRamal = {
   type: "object",
-  required: ["fecha", "ramal", "segmentos"],
-  properties: { fecha, ramal: { type: "string" }, segmentos: { type: "array", items: segmentoDeCapa } },
+  required: ["fecha", "ramal", "numeracion", "segmentos"],
+  properties: { fecha, ramal: { type: "string" }, numeracion, segmentos: { type: "array", items: segmentoDeCapa } },
 } as const;
 
 export const consultaDeCapa = {

@@ -9,6 +9,7 @@ import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { expect } from "vitest";
+import { numeracionDelRamal } from "../aplicacion/numeracionLeida.ts";
 import { crearPluginDeRedFerroviaria, type DependenciasDeRedFerroviaria } from "./index.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
@@ -61,6 +62,18 @@ function normalizar(error: unknown): unknown {
   });
 }
 
+/** Las rutas que piden la numeración de los km leídos (T1-560), y de qué fila sale el ramal si el pedido no lo dice. */
+const CON_NUMERACION: Record<string, readonly [tabla: string, columna: string, dato: string] | null> = {
+  "/red/carga-inicial/segmentos-de-capa": null,
+  "/red/carga-inicial/responsables": null,
+  "/red/carga-inicial/particiones-de-segmentos-de-clase": ["red_ferroviaria.segmentos_de_capa", "id", "versionId"],
+  "/red/correcciones/segmentos-de-capa": ["red_ferroviaria.segmentos_de_capa", "id", "versionId"],
+  "/red/correcciones/progresivas": ["red_ferroviaria.tramos", "tramo_id", "tramoId"],
+  "/red/correcciones/km-de-estaciones": ["red.estaciones", "id", "estacionId"],
+  "/red/correcciones/datos-de-pasos-a-nivel": ["red_ferroviaria.pasos_a_nivel", "id", "pasoANivelId"],
+  "/red/correcciones/datos-de-obras-de-arte": ["red_ferroviaria.obras_de_arte", "id", "obraDeArteId"],
+};
+
 export type Entorno = Awaited<ReturnType<typeof crearEntorno>>;
 
 export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerroviaria> = {}) {
@@ -87,12 +100,31 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   );
   await app.ready();
 
+  /**
+   * El pedido de quien acaba de leer los km: en un ramal en el que se corrió un tramo lleva la numeración de ahora. El que
+   * ya dice una queda como está, y con `numeracion: undefined` va sin ella.
+   */
+  async function conNumeracion(url: string, payload: object): Promise<object> {
+    const p = payload as Record<string, unknown>;
+    if (!(url in CON_NUMERACION) || "numeracion" in p) return payload;
+    if (!["km", "kmDesde", "kmHasta"].some((c) => p[c] !== undefined)) return payload;
+    const fila = CON_NUMERACION[url];
+    let { ramal } = p;
+    if (fila) {
+      const [tabla, columna, dato] = fila;
+      const consulta = `select ramal from ${tabla} where ${columna}::text = $1 limit 1`;
+      ramal = (await base.pool.query<{ ramal: string }>(consulta, [p[dato]])).rows[0]?.ramal;
+    }
+    const numeracion = typeof ramal === "string" ? await numeracionDelRamal(base.db, ramal) : "0";
+    return numeracion === "0" ? payload : { ...p, numeracion };
+  }
+
   const pedir = async (method: "GET" | "POST" | "DELETE", quien: Usuario | null, url: string, payload?: object) =>
     app.inject({
       method,
       url,
       headers: quien ? { authorization: `Bearer ${await emisor.tokenDe(quien)}` } : {},
-      ...(payload === undefined ? {} : { payload }),
+      ...(payload === undefined ? {} : { payload: await conNumeracion(url, payload) }),
     });
 
   return {

@@ -35,6 +35,7 @@ import {
 } from "./eje.ts";
 import { fueraDeTramoALaFecha } from "./fueraDeTramo.ts";
 import { huecosDeJurisdiccion } from "./jurisdicciones.ts";
+import { numeracionDeCadaRamal, numeracionDelRamal } from "./numeracionLeida.ts";
 import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
 import { leerVersiones, tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
@@ -229,11 +230,12 @@ export async function versionesDelTramoDelUsuario(
   conexion: Conexion,
   usuario: Usuario,
   tramoId: string,
-): Promise<{ tramoId: string; versiones: TramoPublico[] }> {
+): Promise<{ tramoId: string; numeracion: string; versiones: TramoPublico[] }> {
+  const numeracionDe = await numeracionDeCadaRamal(conexion);
   const versiones = await versionesDelTramo(conexion, { tramoId });
   const primera = versiones[0];
   if (!primera || !cubre(usuario, primera)) throw noEncontrado("Tramo", tramoId);
-  return { tramoId, versiones: versiones.map(sinAutor) };
+  return { tramoId, numeracion: numeracionDe(primera.ramal), versiones: versiones.map(sinAutor) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -274,11 +276,11 @@ export async function situacionesDelUsuario(
 
 export type ConsultaDeSegmentos = { fecha: FechaCivil; ramal: string; capa?: Capa };
 
-export type SegmentosDelRamal = { fecha: FechaCivil; ramal: string; segmentos: SegmentoPublico[] };
+export type SegmentosDelRamal = { fecha: FechaCivil; ramal: string; numeracion: string; segmentos: SegmentoPublico[] };
 
 /**
  * Los segmentos de las capas de la vía de un ramal que regían en `fecha` (REQ-RED-008 y REQ-RED-033), con su versión, que
- * es lo que pide una corrección, y sin el autor del cambio. Un ramal fuera del alcance responde 404.
+ * es lo que pide una corrección, la numeración de sus km y sin el autor del cambio. Un ramal fuera del alcance responde 404.
  */
 export async function segmentosDelUsuario(
   conexion: Conexion,
@@ -288,8 +290,9 @@ export async function segmentosDelUsuario(
   exigirFecha(fecha);
   alcanceDeLaRed(usuario);
   await exigirRamal(conexion, usuario, ramal);
+  const numeracion = await numeracionDelRamal(conexion, ramal);
   const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha, ramal, ...(capa === undefined ? {} : { capa }) });
-  return { fecha, ramal, segmentos: segmentos.map(segmentoSinAutor) };
+  return { fecha, ramal, numeracion, segmentos: segmentos.map(segmentoSinAutor) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -348,14 +351,15 @@ export async function fichaDelUsuario(
   usuario: Usuario,
   consulta: ConsultaDeFichaHttp,
   ficha: (conexion: Conexion, consulta: ConsultaDeFicha) => Promise<FichaDeUbicacion>,
-): Promise<FichaDeUbicacion> {
+): Promise<FichaDeUbicacion & { numeracion: string }> {
   exigirFecha(consulta?.fecha);
   alcanceDeLaRed(usuario);
   const pedida = consultaDeFicha(consulta);
   if (typeof pedida.ramal === "string" && pedida.ramal !== "") await exigirRamal(conexion, usuario, pedida.ramal);
+  const numeracionDe = await numeracionDeCadaRamal(conexion);
   const resultado = await ficha(conexion, pedida);
   if (pedida.ramal === undefined) await exigirRamal(conexion, usuario, resultado.ramal);
-  return resultado;
+  return { ...resultado, numeracion: numeracionDe(resultado.ramal) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

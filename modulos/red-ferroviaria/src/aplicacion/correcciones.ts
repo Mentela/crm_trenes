@@ -51,6 +51,7 @@ import {
 } from "./escrituraDelUsuario.ts";
 import { candadoDelActaDeTdP } from "./inventarioDeInicio.ts";
 import type { TramoPublico } from "./lecturas.ts";
+import { type ConNumeracion, exigirNumeracionLeida } from "./numeracionLeida.ts";
 import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { cambiarProgresivas } from "./progresivas.ts";
 import { leerVersiones } from "./redALaFecha.ts";
@@ -153,7 +154,8 @@ export type EntradaDeKmDeEstacion = {
   estacionId: string;
   km: number | string;
   vigenteDesde: FechaCivil;
-} & ConMotivo;
+} & ConMotivo &
+  ConNumeracion;
 
 /**
  * Corrige el km de una estación, apeadero, puerto o patio desde una fecha; el km anterior sigue valiendo para antes.
@@ -173,6 +175,7 @@ export const corregirKmDeEstacion = (
     (trx) => ubicarEstacion(trx, entrada.estacionId),
     async (trx, { linea, ramal }, motivo) => {
       const { actor } = contextoDe(usuario);
+      await exigirNumeracionLeida(trx, ramal, entrada);
       const km = normalizarKm(entrada.km, "km");
       const cambio = validarCambio(
         { vigenteDesde: entrada.vigenteDesde, fundamento: motivo },
@@ -227,7 +230,8 @@ async function exigirKmDentroDelPatio(trx: Trx, estacionId: string, km: number):
   throw puntoInvalido([{ campo: "km", mensaje: `El km del patio queda entre sus límites (${inicio} a ${fin})` }]);
 }
 
-export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"> & { tramoId: string } & ConMotivo;
+export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"> & { tramoId: string } & ConMotivo &
+  ConNumeracion;
 
 /**
  * Corrige las progresivas de un tramo sin cambiarle el largo, con el acto de la AC que las fija y su fecha (técnico
@@ -246,8 +250,9 @@ export const corregirProgresivas = (
     usuario,
     entrada,
     (trx) => ubicarTramo(trx, entrada.tramoId),
-    async (trx, _donde, motivo) => {
-      const { motivo: _motivo, ...datos } = entrada;
+    async (trx, { ramal }, motivo) => {
+      const { motivo: _motivo, numeracion, ...datos } = entrada;
+      await exigirNumeracionLeida(trx, ramal, { numeracion });
       const [vigente] = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${entrada.tramoId}::bigint`, {
         ultima: true,
         bloquear: true,

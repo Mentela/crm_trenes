@@ -29,7 +29,10 @@ export const erroresDeEscritura = {
   401: problema("Sin token o token inválido"),
   403: problema("No es del concesionario, o su alcance no cubre la línea o el ramal"),
   404: problema("La línea, el ramal o el elemento no está en la red"),
-  409: problema("Ya está cargado o se superpone; en la carga inicial, también si la línea ya tiene su Acta de TdP"),
+  409: problema(
+    "Ya está cargado o se superpone; el pedido se armó con km de antes de correr un tramo (`numeracion-concurrente`); en la " +
+      "carga inicial, también si la línea ya tiene su Acta de TdP",
+  ),
   422: problema("No cumple una regla del pliego; en una corrección, también si falta el motivo"),
 } as const;
 
@@ -45,6 +48,14 @@ const texto = (maxLength: number, description?: string) =>
   ({ type: "string", minLength: 1, maxLength, ...(description ? { description } : {}) }) as const;
 const nombre = texto(200);
 const km = { type: "number", description: "Progresiva global del ramal, a la milésima" } as const;
+/** La que vino con los km leídos (T1-560; REQ-RED-003 y REQ-RED-010). */
+const numeracion = {
+  type: "string",
+  pattern: "^\\d{1,18}$",
+  description:
+    "La `numeracion` que vino con los km leídos (`GET /red/segmentos-de-capa`, `/red/ficha` o `/red/tramos/:tramoId`). " +
+    "Obligatoria si trae km y alguna vez se corrió un tramo del ramal: si falta o no es la de ahora, 409 `numeracion-concurrente`",
+} as const;
 /** Un texto que queda en claro en la auditoría (Ley 25.326, art. 4; T1-500): lo que es y qué no escribir en él. */
 const enClaro = (description: string) => `${description}. ${AYUDA_SIN_PERSONAS}`;
 const acto = texto(500, enClaro("El acto, convenio o resolución que lo respalda"));
@@ -428,6 +439,7 @@ export const altaDeResponsable = objeto(
   ["ramal", "kmDesde", "kmHasta", "funcion", "empresa", "tipo", "acto", "actoFecha"],
   {
     ...responsable,
+    numeracion,
     acto,
     actoFecha: fecha,
     vigenteDesde: fecha,
@@ -478,6 +490,7 @@ export const altaDeSegmento = objeto(["ramal", "capa", "kmDesde", "kmHasta", "va
   via,
   kmDesde: { ...km, description: "En las progresivas que rigen en `vigenteDesde`" },
   kmHasta: { ...km, description: "En las progresivas que rigen en `vigenteDesde`" },
+  numeracion,
   valor: datosDeCapa,
   vigenteDesde: fecha,
   acto,
@@ -521,6 +534,7 @@ export const nombreCorregido = respuesta("El nombre corregido y el anterior", {
 export const correccionDeKm = objeto(["estacionId", "km", "vigenteDesde"], {
   estacionId: id,
   km,
+  numeracion,
   vigenteDesde: fecha,
   motivo,
 });
@@ -537,6 +551,7 @@ export const correccionDeProgresivas = objeto(["tramoId", "kmDesde", "kmHasta", 
   tramoId: id,
   kmDesde: km,
   kmHasta: km,
+  numeracion,
   acto,
   actoFecha: fecha,
   vigenteDesde: fecha,
@@ -605,6 +620,7 @@ export const correccionDeDatosDePaso = objeto(["pasoANivelId", "caso"], {
   vigenteDesde: desdeCuandoCambio,
   enFecha: enQueFecha,
   km,
+  numeracion,
   ...datosDelAnexo,
   motivo,
 });
@@ -655,6 +671,7 @@ export const correccionDeDatosDeObra = objeto(["obraDeArteId", "caso"], {
   vigenteDesde: desdeCuandoCambio,
   enFecha: enQueFecha,
   km,
+  numeracion,
   tipo: oSinDato({ type: "string", enum: TIPOS_DE_OBRA_DE_ARTE }, "La clase de obra de arte"),
   tablero: oSinDato({ type: "string", enum: TABLEROS }, "Solo en las clases que tienen tablero"),
   longitud: oSinDato(metros, "Metros"),
@@ -752,6 +769,7 @@ export const correccionDeSegmento = objeto(["versionId", "caso"], {
   via: { ...via, description: "Solo si se corrige la vía" },
   kmDesde: kmDeSegmento,
   kmHasta: kmDeSegmento,
+  numeracion,
   valor: { ...datosDeCapa, description: `Solo los datos que se corrigen. ${datosDeCapa.description}` },
   inicio: {
     ...fecha,
@@ -818,6 +836,7 @@ export const particionDeSegmento = objeto(["versionId", "km"], {
       "El km del corte: adentro del segmento, sin los bordes. Como se lee hoy; si la versión ya terminó, como se leía su " +
       "último día",
   },
+  numeracion,
   motivo,
 });
 export const segmentoPartido = respuesta("La partición y las dos partes, cada una con todas sus versiones", {
