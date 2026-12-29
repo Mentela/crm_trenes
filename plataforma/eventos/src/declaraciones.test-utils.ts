@@ -8,7 +8,7 @@ import { parseAst } from "vitest/node";
 /** El contrato de un módulo, o el archivo de su dominio que el contrato reexporta (como exportación). */
 export const DEFINICIONES = /^modulos\/([a-z-]+)\/src\/(?:contratos|dominio\/eventos)\.ts$/;
 const ENTRADA = "@crm/eventos/definicion";
-const ARCHIVO = "plataforma/eventos/src/definicion";
+const RUTA_DE_LA_DEFINICION = /(^|\/)eventos\/(src\/)?definicion(\.[cm]?[jt]s)?$/;
 /** Las otras entradas de `@crm/eventos`: no llevan a la declaración. */
 const OTRAS_ENTRADAS: readonly string[] = ["@crm/eventos", "@crm/eventos/fallas"];
 
@@ -39,14 +39,11 @@ function textoDe(nodo: Nodo): string | undefined {
 /** ¿El texto lleva a `definicion.ts`, por el paquete o por una ruta relativa al archivo? */
 function llevaALaDefinicion(archivo: string, texto: string): boolean {
   if (/^\.{1,2}\//.test(texto)) {
-    const destino = path.posix.join(path.posix.dirname(archivo), texto);
-    return destino.replace(/\.[cm]?[jt]s$/, "") === ARCHIVO;
+    // También la que pasa por `node_modules/@crm/eventos`, que es un enlace a este paquete.
+    return RUTA_DE_LA_DEFINICION.test(path.posix.join(path.posix.dirname(archivo), texto));
   }
   // `@crm/eventos/` seguido de algo que no se conoce también cuenta: es una ruta armada por partes.
-  return (
-    /(^|\/)eventos\/(src\/)?definicion(\.[cm]?[jt]s)?$/.test(texto) ||
-    (/^@crm\/eventos\/\S*$/.test(texto) && !OTRAS_ENTRADAS.includes(texto))
-  );
+  return RUTA_DE_LA_DEFINICION.test(texto) || (/^@crm\/eventos\/\S*$/.test(texto) && !OTRAS_ENTRADAS.includes(texto));
 }
 
 /** ¿Es `import { <nombre> } from "<ruta>"`, sin alias ni otra cosa? */

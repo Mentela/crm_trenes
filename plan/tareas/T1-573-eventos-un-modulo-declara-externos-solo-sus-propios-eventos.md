@@ -83,7 +83,8 @@ Todos usan el nombre de su carpeta: no hace falta ninguna excepción y no hay li
 - El filtro de `devolverALaCola` solo importa si la entrega empieza a esperar después de `cerrarNoExternas`: el test la deja en pausa justo ahí.
 - **Asserts existentes que cambian, todos en `definicion.test.ts`; los dos exigen lo mismo o más.** «Solo la definición…» exigía que ningún archivo fuera de un contrato importara la entrada con comillas simples o dobles; ahora exige que no haya ningún problema, tampoco de prefijo ni de forma, y suma al título «y solo los suyos». «El control anterior reconoce el import…» exigía que una expresión regular encontrara el import; ahora, que el control lo rechace en `apps/worker/src/worker.ts`. Los demás quedan iguales.
 - El título de `permisosDelWorker.test.ts` dice «siete columnas», sin tocar sus asserts.
-- En verde con Node 24: lint, límites, trazabilidad, los tipos de `@crm/eventos`, `@crm/api` y `@crm/worker`, y Vitest sobre `plataforma/eventos` (17 archivos, 362 tests), `apps/api` y `apps/worker` (57 archivos, 757 tests). `pnpm verificar` entero queda para el CI.
+- En verde con Node 24: lint, límites, trazabilidad, los tipos de `@crm/eventos`, `@crm/api` y `@crm/worker`, y Vitest sobre `plataforma/eventos` (17 archivos, 364 tests), `apps/api` y `apps/worker` (57 archivos, 757 tests). `pnpm verificar` entero queda para el CI.
+- **Corregido en la revisión independiente:** un import relativo que pasa por `node_modules/@crm/eventos` lleva al mismo archivo y el control no lo veía. Ahora lo rechaza, con dos tests vistos en rojo antes del arreglo. `apps/api` y `apps/worker` se corrieron antes de este cambio, que solo toca el control y su test.
 
 ## Para la revisión final
 

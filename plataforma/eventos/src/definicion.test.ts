@@ -116,6 +116,7 @@ describe("dónde se declara", () => {
     ["export *", 'export * from "@crm/eventos/definicion";'],
     ["una reexportación", 'export { eventoExterno } from "@crm/eventos/definicion";'],
     ["la ruta del archivo", 'import { eventoExterno } from "../../../plataforma/eventos/src/definicion.ts";'],
+    ["la ruta por node_modules", 'import { eventoExterno } from "../node_modules/@crm/eventos/src/definicion.ts";'],
   ])("REQ-PLA-004: un contrato importa la declaración solo por su nombre, no con %s", (_caso, codigo) => {
     expect(problemasDeDeclaracion(DEL_CONTRATO, codigo)).toEqual([expect.stringContaining("solo se admite import")]);
   });
@@ -137,6 +138,11 @@ describe("dónde se declara", () => {
     ["una ruta armada con una plantilla", DE_APLICACION, "await import(`@crm/eventos/${nombre}`);"],
     ["una ruta armada sumando", DE_APLICACION, 'await import("@crm/eventos/" + nombre);'],
     ["una letra escapada", DE_APLICACION, 'await import("@crm/eventos/\\x64efinicion");'],
+    [
+      "una ruta relativa por node_modules",
+      "modulos/ambiente/src/avisos.ts",
+      'import { eventoExterno } from "../node_modules/@crm/eventos/src/definicion.ts";',
+    ],
     ["un archivo de plataforma/eventos/src", "plataforma/eventos/src/otro.ts", 'export * from "./definicion.ts";'],
     ["uno de una subcarpeta, sin extensión", "plataforma/eventos/src/a/b.ts", 'import "../definicion";'],
     ["export * en el índice", "plataforma/eventos/src/index.ts", 'export * from "./definicion.ts";'],
