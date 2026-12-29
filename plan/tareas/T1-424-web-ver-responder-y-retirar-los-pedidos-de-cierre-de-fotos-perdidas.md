@@ -2,7 +2,7 @@
 id: T1-424
 titulo: Web: ver, responder y retirar los pedidos de cierre de fotos perdidas
 etapa: 1
-modulo: apps/web
+modulo: modulos/bienes
 estado: lista
 depende: [T1-417]
 requisitos: [REQ-BIE-005]
@@ -29,4 +29,5 @@ El cierre de una foto perdida lo pide una persona y lo confirma otra ([T1-398](T
 ## Notas
 
 - **Sensible:** da por perdida evidencia del estado de los bienes recibidos.
+- **El módulo es `modulos/bienes`** y no `apps/web`: por el [ADR 0010](../../docs/adr/0010-interfaz-de-los-modulos.md) cada módulo trae sus pantallas en `src/web`. Lo aprobó Lorenzo el 2026-12-29 ([T1-605](T1-605-plan-la-pantalla-de-los-pedidos-de-cierre-de-fotos-va-en-bienes.md)). El e2e va en `apps/web/e2e`, fuera del módulo: si hace falta tocarlo, la PR la integra Lorenzo.
 - Pedida por la sesión de revisión en la PR #435. Usa la skill `impeccable` y `/delta4c-dev:ui`.
