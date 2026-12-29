@@ -240,7 +240,7 @@ export async function vincularConvenio(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelVinculo(id),
-      despues: { id, sucesoId, convenio: convenio.id, tren },
+      despues: auditado("vinculoConConvenio", { id, sucesoId, convenio: convenio.id, tren }),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.convenioDePasajerosVinculado,
