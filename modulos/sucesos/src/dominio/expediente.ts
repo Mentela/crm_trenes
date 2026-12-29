@@ -4,6 +4,7 @@
 import { type Cargo, type CargoOcupado, ocupaCargo, type Ubicacion, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
 import { subtipo as buscarSubtipo, type Categoria, type Clase } from "./catalogos.ts";
+import { huboOperador } from "./operador.ts";
 
 export type TipoDeDocumento =
   | "informe_descarrilamiento"
@@ -268,8 +269,10 @@ export type SucesoParaExpediente = {
   categoria: Categoria;
   subtipo: string | null;
   conTerceros: boolean;
-  /** Involucra un tren de un operador ferroviario (no de operación propia). */
+  /** Lo que dice el expediente: involucra un tren de un operador ferroviario (no de operación propia). */
   conOperador: boolean;
+  /** El suceso está vinculado a un convenio de pasajeros: cuenta como operador (`huboOperador`). */
+  conConvenio?: boolean;
   /** Hubo daños materiales (vía, material o terceros). */
   conDanos: boolean;
   /** Formulario /03: paso a nivel regular o clandestino (cruce irregular). */
@@ -331,7 +334,9 @@ export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Moment
   }
 
   // SO-001 IV.4.5; SO-PE-001 V.5: con un tren de un operador, acta conjunta firmada por las dos empresas.
-  if (s.conOperador) exigir("acta_conjunta", "Tren de un operador");
+  const conOperador = huboOperador(s);
+  const porElOperador = s.conOperador ? "Tren de un operador" : "Vinculado a un convenio de pasajeros";
+  if (conOperador) exigir("acta_conjunta", porElOperador);
   // SO-PE-001 V.2.1 y V.3.3.7-8: la denuncia se hace en todos los casos con terceros.
   if (s.conTerceros) exigir("denuncia", "Suceso con terceros");
   // SO-PE-001 V.3.3.2 a V.3.3.4: después de un accidente en un paso a nivel o cruce irregular, el relevamiento.
@@ -340,7 +345,7 @@ export function requisitosDelExpediente(s: SucesoParaExpediente, momento: Moment
 
   if (momento === "cierre") {
     // Técnico 8.3.6: la investigación con operador concluye con el informe conjunto final.
-    if (s.conOperador) exigir("informe_conjunto_final", "Tren de un operador", "cierre");
+    if (conOperador) exigir("informe_conjunto_final", porElOperador, "cierre");
     // SO-PE-001 V.3.3.4: el cierre del cruce irregular con constancia de escribano.
     if (accidenteEnPaso && s.pasoANivel === "cruce_irregular") {
       exigir("constancia_escribano", "Accidente en un cruce irregular", "cierre");
