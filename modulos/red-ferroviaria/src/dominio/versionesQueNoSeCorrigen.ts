@@ -5,7 +5,8 @@
 // qué numeración ni cómo se decidió la corrección: con el resultado ya ensayado compara, con los números de cada día, qué vía
 // tenía cada una de las otras versiones, qué vía le quedaría y si termina en el punto que se corrige. Con una inversión en el
 // medio, ninguna puede cambiar ni quedar atrás sin avisar. Sin una en el medio, tampoco puede quedar atrás la que termina en ese
-// mismo extremo el día en que las dos se juntan.
+// mismo extremo el día en que las dos se juntan. Y si ese día las dos y el pedido se leen con los mismos números, en la otra
+// tiene que quedar lo que daría un ramal sin correr.
 import {
   CAMPOS,
   type Corregida,
@@ -18,7 +19,14 @@ import {
 } from "./alcanceDeUnaCorreccion.ts";
 import type { VersionDeSegmento, VersionNueva } from "./correccionDeCapas.ts";
 import type { Progresivas } from "./elementosEncima.ts";
-import { type CampoDeKm, comienzos, type Numeraciones, soloDeTramos, traducirSegmento } from "./numeraciones.ts";
+import {
+  type CampoDeKm,
+  comienzos,
+  type Numeraciones,
+  soloDeTramos,
+  sonIguales,
+  traducirSegmento,
+} from "./numeraciones.ts";
 import type { FechaCivil } from "./vigencia.ts";
 
 /** Lo que se leyó y lo que se pide, en la numeración de `dia`. */
@@ -32,7 +40,7 @@ export type QueLoImpide = { otra: Entera; seVe: FechaCivil; enElMedio: boolean }
 /**
  * Las otras versiones que lo impiden, la primera para cada lado, y el día en que se ve. `nuevas` es lo que dejaría la
  * corrección. No cuenta la que cambia porque el día en que se juntan termina en el mismo punto, si entre sus días y los que se
- * corrigen no se invirtió nada: es la corrección de siempre.
+ * corrigen no se invirtió nada y queda en los km que se pidieron: es la corrección de siempre.
  */
 export function lasQueCambianOQuedanAtras(
   n: Numeraciones,
@@ -110,27 +118,58 @@ export function lasQueCambianOQuedanAtras(
     return { terminan, atras };
   };
 
+  /**
+   * Si el día en que se juntan las dos y el pedido se leen con los mismos números que tienen, en la otra tiene que quedar lo que
+   * da la regla de siempre: cada extremo de `llegan` que dice lo mismo que el que se corrige pasa al km pedido, y el otro no se
+   * mueve. `siguen` son los que le llegan a la versión siguiente; `null` si con esos números no se puede comparar.
+   */
+  const comoSiempre = (otra: Entera, d: FechaCivil, llegan: readonly CampoDeKm[]) => {
+    // La de los días que tocan ese.
+    const parte = (d > otra.vigenteDesde ? otra.partes.at(-1) : otra.partes[0]) as VersionDeSegmento;
+    const seLeeIgual = (v: Progresivas, de: FechaCivil) => {
+      const ese = traducirSegmento(n, v, de, d);
+      return !!ese?.mismosExtremos && sonIguales(ese.km, v);
+    };
+    if (!seLeeIgual(leida, dia) || !seLeeIgual(km, dia) || !seLeeIgual(parte, parte.vigenteDesde)) return null;
+    const siguen = cambian(leida, km).filter((c) => llegan.includes(c) && parte[c] === leida[c]);
+    const daria = CAMPOS.map((c) => (siguen.includes(c) ? km : parte)[c]);
+    const nueva = nuevas.find((v) => v.versionId === parte.versionId && v.cambiaKm);
+    const queda = nueva ? traducirSegmento(n, nueva, nueva.vigenteDesde, d)?.km : parte;
+    // Puede quedar guardada para el otro lado: la vía es la misma.
+    return { siguen, igual: !!queda && extremos(queda).sort().join() === daria.sort().join() };
+  };
+
   return ([-1, 1] as const).flatMap((paso) => {
     let seguidas = paso === 1 || !soloDespues;
     // Los extremos en que terminan todas las que hay en el medio.
     let campos: readonly CampoDeKm[] = CAMPOS;
+    // A los que les llega la corrección con la regla de siempre; `null` desde que no se puede comparar.
+    let llegan: readonly CampoDeKm[] | null = soloDespues && paso === -1 ? null : CAMPOS;
+    let sinDiasEnElMedio = true;
     for (let i = enteras.indexOf(era) + paso; enteras[i]; i += paso) {
       const otra = enteras[i] as Entera;
-      seguidas &&= laDeAlLado(enteras, i - paso, paso) !== undefined;
+      sinDiasEnElMedio &&= laDeAlLado(enteras, i - paso, paso) !== undefined;
+      seguidas &&= sinDiasEnElMedio;
       const cambio = cambia(otra);
-      if (!cambio && !seguidas) continue;
       const seJuntan = (paso === 1 ? otra : era).vigenteDesde;
+      const deSiempre: ReturnType<typeof comoSiempre> =
+        llegan && comoSiempre(otra, seJuntan, sinDiasEnElMedio ? llegan : []);
+      const noEsLaDeSiempre = deSiempre?.igual === false;
+      llegan = deSiempre?.siguen ?? null;
+      if (!cambio && !seguidas && !noEsLaDeSiempre) continue;
       const enElMedio = inversionEntre(n, deTodaLaCarga, otra);
       const { terminan, atras } = alJuntarse(otra, seJuntan, campos, enElMedio);
       campos = terminan;
       const quedaAtras = seguidas && atras.length > 0;
       if (cambio) {
         const dudosa = enElMedio && (inversionEntre(n, corregida, otra) || !terminaAhi(otra, seJuntan));
-        if (dudosa || quedaAtras || seCruzanAhi(otra, seJuntan)) return [{ otra, seVe: seJuntan, enElMedio }];
+        if (dudosa || quedaAtras || noEsLaDeSiempre || seCruzanAhi(otra, seJuntan))
+          return [{ otra, seVe: seJuntan, enElMedio }];
         continue;
       }
       const seVe =
-        (enElMedio && comienzos(n, otra).find((d) => terminaAhi(otra, d))) || (quedaAtras ? seJuntan : undefined);
+        (enElMedio && comienzos(n, otra).find((d) => terminaAhi(otra, d))) ||
+        (quedaAtras || noEsLaDeSiempre ? seJuntan : undefined);
       if (seVe) return [{ otra, seVe, enElMedio }];
       seguidas = false;
     }

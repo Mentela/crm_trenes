@@ -18,7 +18,10 @@ export type FilaConOrigen = {
   cambioId: number;
   tipo: string;
   recurso: string;
-  /** Es la hora de la transacción: lo que guardó una misma operación tiene la misma. */
+  /**
+   * Es la hora en que empezó la transacción: lo que guardó una misma operación tiene la misma, y no dice qué se guardó antes.
+   * El orden lo da `cambioId`.
+   */
   registradoEn: string;
 };
 
@@ -59,10 +62,15 @@ function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: Fec
       .join();
   const siguenIguales = (desde: number, sin?: string) => corrigio(antes, desde, sin) === corrigio(despues, desde, sin);
 
-  // Al partir ya eran dos: vale lo que eran en el segmento entero.
+  // Al partir ya eran dos: vale lo que eran en el segmento entero. El orden es el del número, que sale con el segmento ya
+  // tomado; la hora solo dice qué separó la misma operación en que se partió, y una corrección nunca es de esa operación.
+  const alPartir = ({ registradoEn, tipo }: FilaConOrigen) =>
+    registradoEn === nacio?.registradoEn && [...SOLO_SEPARAN, nacio.tipo].includes(tipo);
   const delEntero =
     nacio &&
-    filas.some((f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.registradoEn < nacio.registradoEn);
+    filas.some(
+      (f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.cambioId < nacio.cambioId && !alPartir(f),
+    );
   if (nacio && delEntero) {
     return esLaMisma(filas, nacio.de, dia, nacio.cambioId) && siguenIguales(nacio.cambioId, nacio.registradoEn);
   }

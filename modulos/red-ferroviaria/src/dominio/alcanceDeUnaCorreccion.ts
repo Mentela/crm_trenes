@@ -216,7 +216,8 @@ export function lasQueLoImpiden(
 /**
  * Un «cambio» desde el primer día de una versión se admite si trae el extremo de la anterior. Con una inversión en el medio,
  * terminar en el mismo punto alcanza: la anterior no se toca, y es como se las separa. También alcanza, en un ramal con un tramo
- * invertido, que ese día los dos digan el mismo km en los mismos extremos que se piden, aunque en esta numeración no (T1-556).
+ * invertido, que ese día los dos digan el mismo km en los mismos extremos que se piden, aunque en esta numeración no (T1-556):
+ * se marca, sin tocar sus km, porque el acto se decide con los que de verdad regían la víspera (anexo IV 5.2).
  */
 export function conLaAnteriorEnSentido(
   n: Numeraciones,
@@ -234,7 +235,7 @@ export function conLaAnteriorEnSentido(
   };
   return enteras.map((v, i) => {
     if (enteras[i + 1]?.versionId !== era.versionId) return v;
-    if (dicenLoMismo(v)) return { ...v, kmDesde: era.kmDesde, kmHasta: era.kmHasta };
+    if (dicenLoMismo(v)) return { ...v, mismosKmAlTerminar: true };
     if (v.enLaVia || campos.some((c) => v[c] === era[c])) return v;
     const cruzado = campos.some((c) => v[elOtro(c)] === era[c]);
     return cruzado && comparten(n, corregida, campos, v).seDuda ? { ...v, ...alReves(v) } : v;

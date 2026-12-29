@@ -70,6 +70,25 @@ describe("las versiones que son una misma carga", () => {
     expect(siguen([...delEntero, ...corregida, ...partes], "7")).toEqual([]);
   });
 
+  it.each([
+    { caso: "abrió su transacción antes, pero se guardó después", hora: "2026-06-10 09:00:00" },
+    { caso: "abrió su transacción a la misma hora", hora: "2026-06-10 10:00:03" },
+  ])("REQ-RED-003: la partición que $caso que un «cambio» no hace una sola de las dos", ({ hora }) => {
+    // La hora es la del principio de la transacción; el número sale con el segmento ya tomado.
+    const delEntero = filas(
+      [],
+      [
+        ["1", ENERO, MAYO, 1, CARGA],
+        ["3", MAYO, null, 3, CORRECCION],
+      ],
+    );
+    const parte = (cambioId: number, versionId: string, desde: string, hasta: string | null): FilaConOrigen => ({
+      ...{ segmentoId: "7", versionId, vigenteDesde: desde, vigenteHasta: hasta, vale: true, cambioId },
+      ...{ tipo: "particion-de-segmento", recurso: "segmento/1", registradoEn: hora },
+    });
+    expect(siguen([...delEntero, parte(8, "7", ENERO, MAYO), parte(9, "8", MAYO, null)], "7")).toEqual([]);
+  });
+
   it("REQ-RED-003: si se partió al correr el tramo, en la misma operación, cada parte de los dos lados es la misma", () => {
     const alCorrer = { registradoEn: "2026-06-11 10:00:00", vale: true, recurso: "segmento/1" };
     const particion = { ...alCorrer, tipo: "particion-de-segmento", cambioId: 5 };

@@ -34,6 +34,10 @@ const SIETES = [
   [1, 7],
   [7, 14],
 ] as const;
+const VECINOS = [
+  [0, 10],
+  [10, 20],
+] as const;
 const CON_HUECO = [
   [0, 10],
   [12, 20],
@@ -67,6 +71,17 @@ beforeAll(async () => {
       [0, 9],
       [9, 14],
     ],
+    "invertido-antes-de-las-dos": [
+      [1, 9],
+      [9, 13],
+      [13, 20],
+    ],
+    "dada-vuelta": [
+      [5, 14],
+      [14, 18],
+    ],
+    "sin-suba-velocidad": VECINOS,
+    "sin-suba-carga-por-eje": VECINOS,
     "invertidos-el-mismo-dia": DOS,
     "hueco-en-la-punta": CON_HUECO,
     "hueco-partido-en-el-borde": CON_HUECO,
@@ -236,6 +251,61 @@ describe("con una inversión en el medio, ninguna otra versión cambia ni queda 
       await e.rechazarYSeguir(r, "velocidad", HOY, { ...mal, ...pedido });
       expect(await km(r, "velocidad", HOY)).toEqual([[pedido.kmDesde, pedido.kmHasta].sort((a, b) => a - b)]);
       for (const [dia, kms] of Object.entries(suya)) expect(await km(r, "velocidad", dia)).toEqual([kms]);
+    },
+  );
+});
+
+describe("sin una inversión entre las dos", () => {
+  it("REQ-RED-010: si a la otra le quedarían km que nadie pidió con los números en que se leen las dos, 422", async () => {
+    const r = "invertido-antes-de-las-dos";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [15, 8]));
+    await e.correr(r, 9, [13, 9], "2026-02-01");
+    await corregir(r, "velocidad", [HOY, 14], { caso: "cambio", vigenteDesde: "2026-04-01", kmDesde: 6, kmHasta: 19 });
+    await corregir(r, "velocidad", [HOY, 14], { caso: "cambio", vigenteDesde: MAYO, kmHasta: 4 });
+    expect(await km(r, "velocidad", "2026-04-20")).toEqual([[6, 19]]);
+    expect(await km(r, "velocidad", HOY)).toEqual([[4, 6]]);
+    // La de abril empieza en el mismo 6: con la regla de siempre quedaría del 13 al 19, y quedaba del 9 al 19.
+    const mensaje = await rechazar(r, "velocidad", [HOY, 5], { ...mal, kmDesde: 13, kmHasta: 10 });
+    expect(mensaje).toContain("otra versión del segmento: la que rige desde el 2026-04-01 hasta el 2026-05-01");
+  });
+
+  it("REQ-RED-010: si la otra dice el mismo km en el extremo que se corrige y quedaría como estaba, 422", async () => {
+    const r = "dada-vuelta";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [10, 18]));
+    await e.correr(r, 14, [18, 14], "2026-02-01");
+    await corregir(r, "velocidad", [HOY, 15], { caso: "cambio", vigenteDesde: "2026-04-01", kmDesde: 11 });
+    await corregir(r, "velocidad", [HOY, 16], { caso: "cambio", vigenteDesde: MAYO, kmDesde: 15 });
+    // Las dos llegan al 18: sin correr nada, la de abril iría del 11 al 8.
+    const mensaje = await rechazar(r, "velocidad", [HOY, 16], { ...mal, kmDesde: 18, kmHasta: 8 });
+    expect(mensaje).toContain("otra versión del segmento: la que rige desde el 2026-04-01 hasta el 2026-05-01");
+  });
+
+  // Anexo IV 5.2: se compara con lo que de verdad regía la víspera.
+  it.each([
+    { capa: "velocidad", mas: { kmPorHora: 31 } },
+    { capa: "carga-por-eje", mas: { toneladas: 21 } },
+  ] as const)(
+    "REQ-RED-010: con un tramo invertido, un «cambio» pide el acto solo si hay una suba ($capa)",
+    async ({ capa, mas }) => {
+      const r = `sin-suba-${capa}`;
+      await e.escribir(SEGMENTOS, e.alta(r, capa, [2, 8]));
+      await e.correr(r, 10, [20, 10], "2026-03-10");
+      const cambio = async (que: object) => ({
+        ...{ versionId: (await e.en(r, capa, 3)).versionId, motivo },
+        ...{ caso: "cambio", vigenteDesde: JUNIO, ...que },
+      });
+      await e.escribir(CORRIGE, await cambio({ kmHasta: 5 }));
+      // Del 8 al 9 nunca hubo nada, o dice más que la víspera.
+      for (const suba of [{ kmDesde: 9 }, { kmDesde: 8, valor: mas }]) {
+        const asentados = await e.asentados();
+        const { errores } = await e.rechazar(422, CORRIGE, await cambio(suba));
+        expect(errores[0].campo).toBe("acto");
+        expect(await e.asentados()).toEqual(asentados);
+      }
+      // La víspera ya decía lo mismo del 2 al 8.
+      await e.escribir(CORRIGE, await cambio({ kmDesde: 8 }));
+      expect(await km(r, capa, HOY)).toEqual([[5, 8]]);
+      expect(await km(r, capa, MAYO)).toEqual([[2, 8]]);
     },
   );
 });
