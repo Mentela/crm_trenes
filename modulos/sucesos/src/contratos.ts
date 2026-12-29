@@ -3,6 +3,7 @@
 // documentación de cada evento está en SPEC.md. Un módulo maestro (red ferroviaria) no importa esto: se suscribe por
 // el nombre del evento y lo valida con su propio esquema (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import { eventoExterno } from "@crm/eventos/definicion";
 import type { Cargo } from "@crm/identidad";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Canal } from "./dominio/avisos.ts";
@@ -36,7 +37,11 @@ export type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 export type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
-/** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
+/**
+ * Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. A un sistema
+ * externo sale solo lo que se define con `eventoExterno` (T1-551): los demás son internos, y en duda también. Los motivos
+ * están en SPEC.md, «Cuáles salen a un sistema externo».
+ */
 export const EVENTOS_DE_SUCESOS = {
   sucesoRegistrado: { tipo: "sucesos.suceso-registrado", version: 1 },
   sucesoActualizado: { tipo: "sucesos.suceso-actualizado", version: 1 },
@@ -88,7 +93,14 @@ export const EVENTOS_DE_SUCESOS = {
   comunicacionValidada: { tipo: "sucesos.comunicacion-validada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
   documentoParaLaCnrtEmitido: { tipo: "sucesos.documento-para-la-cnrt-emitido", version: 1 },
-  documentoEnviadoALaCnrt: { tipo: "sucesos.documento-enviado-a-la-cnrt", version: 1 },
+  // Contrato 7.6.5.1: el registro del envío es lo que le abre el documento a la CNRT. La emisión, antes, es interna.
+  documentoEnviadoALaCnrt: eventoExterno({
+    tipo: "sucesos.documento-enviado-a-la-cnrt",
+    version: 1,
+    motivo:
+      "Contrato 7.6.5.1 y técnico 8.4.1: el concesionario registró que ya le mandó el documento a la CNRT, que desde ese " +
+      "momento lo ve en el sistema con los mismos datos que lleva el evento",
+  }),
   envioALaCnrtValidado: { tipo: "sucesos.envio-a-la-cnrt-validado", version: 1 },
   envioALaCnrtAnulado: { tipo: "sucesos.envio-a-la-cnrt-anulado", version: 1 },
 } as const;
@@ -820,7 +832,8 @@ export type EventoDocumentoParaLaCnrtEmitido = Evento<
 
 /**
  * `sucesos.documento-enviado-a-la-cnrt` (T1-72; técnico 8.4.1; SO-PE-001 V.1.12): una persona registró que mandó el
- * documento. Sin a quién, la constancia ni quién lo registró (Ley 25.326).
+ * documento. Sin a quién, la constancia ni quién lo registró (Ley 25.326). Sale a los sistemas externos suscriptos: un campo
+ * nuevo tiene que ser algo que la CNRT ya lea, y sube la versión (T1-551).
  */
 export type DatosDocumentoEnviadoALaCnrt = DocumentoDeLaCnrt & {
   envioId: string;
