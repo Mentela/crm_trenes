@@ -20,7 +20,10 @@ import {
 const VISPERA = "2026-04-30";
 const MAYO = "2026-05-01";
 const JUNIO = "2026-06-01";
-const DIAS = [DESDE, "2026-01-05", VISPERA, MAYO, "2026-05-05", "2026-05-10", "2026-05-15", JUNIO, HOY];
+const DIAS = [
+  ...[DESDE, "2026-01-05", "2026-04-01", "2026-04-20", VISPERA, MAYO],
+  ...["2026-05-05", "2026-05-10", "2026-05-15", JUNIO, "2026-06-05", HOY],
+];
 const mal = { caso: "mal-cargado" };
 const DOS = [
   [10, 20],
@@ -46,6 +49,23 @@ beforeAll(async () => {
       [3, 11],
       [11, 20],
       [20, 26],
+    ],
+    "se-juntan-1": [
+      [1, 6],
+      [6, 15],
+      [15, 19],
+    ],
+    "se-juntan-2": [
+      [1, 6],
+      [6, 12],
+    ],
+    "se-juntan-3": [
+      [1, 5],
+      [5, 10],
+    ],
+    "se-juntan-en-dos-tramos": [
+      [0, 9],
+      [9, 14],
     ],
     "invertidos-el-mismo-dia": DOS,
     "hueco-en-la-punta": CON_HUECO,
@@ -151,6 +171,73 @@ describe("con una inversión en el medio, ninguna otra versión cambia ni queda 
     const mensaje = await rechazar(r, "velocidad", [JUNIO, 22], { ...mal, kmHasta: 11 });
     expect(mensaje).toContain("la que rige desde el 2026-06-10, del km 20 al 7");
   });
+
+  // El pedido cambia los dos extremos, y en la numeración de antes parece cambiar uno solo: el que comparten se ve en los km
+  // del día en que las dos se juntan.
+  it.each([
+    {
+      r: "se-juntan-1",
+      alta: [8, 6],
+      cambioAntes: null,
+      invertido: { desde: 6, kms: [15, 6], el: "2026-01-17" },
+      cambio: { vigenteDesde: "2026-04-12", kmDesde: 9 },
+      pedido: { kmDesde: 6, kmHasta: 18 },
+      suya: { "2026-04-01": [13, 15] },
+      dice: "la que rige desde el 2026-01-01 hasta el 2026-04-12, del km 8 al 6. Entre sus días y los que se corrigen",
+    },
+    {
+      r: "se-juntan-2",
+      alta: [2, 5],
+      cambioAntes: { vigenteDesde: "2026-06-04", kmHasta: 12 },
+      invertido: { desde: 6, kms: [12, 6], el: "2026-01-13" },
+      cambio: { vigenteDesde: "2026-06-11", kmDesde: 11, kmHasta: 12 },
+      pedido: { kmDesde: 3, kmHasta: 4 },
+      suya: { "2026-06-05": [2, 12] },
+      dice: "la que rige desde el 2026-06-04 hasta el 2026-06-11, del km 2 al 12. Terminan en el mismo km",
+    },
+    {
+      r: "se-juntan-3",
+      alta: [1, 7],
+      cambioAntes: { vigenteDesde: "2026-04-19", kmHasta: 2 },
+      invertido: { desde: 1, kms: [5, 1], el: "2026-02-21" },
+      cambio: { vigenteDesde: "2026-04-28", kmHasta: 9 },
+      pedido: { kmDesde: 7, kmHasta: 1 },
+      suya: { "2026-04-20": [4, 5] },
+      dice: "la que rige desde el 2026-04-19 hasta el 2026-04-28, del km 5 al 4. Terminan en el mismo km",
+    },
+    {
+      // Las dos abarcan el tramo que se invirtió, y siguen diciendo que empiezan en el 0.
+      r: "se-juntan-en-dos-tramos",
+      alta: [0, 11],
+      cambioAntes: null,
+      invertido: { desde: 0, kms: [9, 0], el: MAYO },
+      cambio: { vigenteDesde: "2026-06-10", kmHasta: 13 },
+      pedido: { kmDesde: 5, kmHasta: 9 },
+      suya: { "2026-06-05": [0, 11] },
+      dice: "la que rige desde el 2026-01-01 hasta el 2026-06-10, del km 0 al 11. Entre sus días y los que se corrigen",
+    },
+  ])(
+    "REQ-RED-010: si comparten un extremo el día en que se juntan y se corrigen los dos, 422 ($r)",
+    async ({ r, alta, cambioAntes, invertido, cambio, pedido, suya, dice }) => {
+      const laUltima = async () => (await e.segmentos(r, HOY, "velocidad"))[0] as SegmentoPublico;
+      const cambiar = async (que: object) => {
+        const { versionId } = await laUltima();
+        await e.escribir(CORRIGE, { versionId, caso: "cambio", motivo, ...ACTO, ...que });
+      };
+      await e.escribir(SEGMENTOS, e.alta(r, "velocidad", alta as [number, number]));
+      if (cambioAntes) await cambiar(cambioAntes);
+      await e.correr(r, invertido.desde, invertido.kms as [number, number], invertido.el);
+      await cambiar(cambio);
+      for (const [dia, kms] of Object.entries(suya)) expect(await km(r, "velocidad", dia)).toEqual([kms]);
+      const { kmDesde, kmHasta } = await laUltima();
+      const mensaje = await rechazar(r, "velocidad", [HOY, Math.min(kmDesde, kmHasta)], { ...mal, ...pedido });
+      expect(mensaje).toContain(`otra versión del segmento: ${dice}`);
+      // Con los pasos que dice, queda lo pedido y los días de la otra no cambian.
+      await e.rechazarYSeguir(r, "velocidad", HOY, { ...mal, ...pedido });
+      expect(await km(r, "velocidad", HOY)).toEqual([[pedido.kmDesde, pedido.kmHasta].sort((a, b) => a - b)]);
+      for (const [dia, kms] of Object.entries(suya)) expect(await km(r, "velocidad", dia)).toEqual([kms]);
+    },
+  );
 });
 
 describe("los días que separó un corrimiento son la misma carga", () => {

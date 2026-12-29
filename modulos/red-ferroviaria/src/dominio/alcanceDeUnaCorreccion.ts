@@ -20,6 +20,7 @@ import {
   puntasEn,
   seInvirtio,
   soloDeTramos,
+  traducirSegmento,
   unidos,
 } from "./numeraciones.ts";
 import type { FechaCivil } from "./vigencia.ts";
@@ -214,18 +215,27 @@ export function lasQueLoImpiden(
 
 /**
  * Un «cambio» desde el primer día de una versión se admite si trae el extremo de la anterior. Con una inversión en el medio,
- * terminar en el mismo punto alcanza: la anterior no se toca, y es como se las separa.
+ * terminar en el mismo punto alcanza: la anterior no se toca, y es como se las separa. También alcanza, en un ramal con un tramo
+ * invertido, que ese día los dos digan el mismo km en los mismos extremos que se piden, aunque en esta numeración no (T1-556).
  */
 export function conLaAnteriorEnSentido(
   n: Numeraciones,
   enteras: readonly Entera[],
   corregida: Corregida,
   va: Progresivas,
+  { leida, km, dia }: { leida: VersionDeSegmento; km: Progresivas; dia: FechaCivil },
 ): Entera[] {
   const { era } = corregida;
   const campos = cambian(era, va);
+  const pedidos = dia === leida.vigenteDesde && seInvirtio(n) ? cambian(leida, km) : [];
+  const dicenLoMismo = ({ partes: [parte] }: Entera) => {
+    const ahi = parte && traducirSegmento(n, parte, parte.vigenteDesde, dia)?.km;
+    return !!ahi && pedidos.length > 0 && pedidos.every((c) => ahi[c] === leida[c]);
+  };
   return enteras.map((v, i) => {
-    if (enteras[i + 1]?.versionId !== era.versionId || v.enLaVia || campos.some((c) => v[c] === era[c])) return v;
+    if (enteras[i + 1]?.versionId !== era.versionId) return v;
+    if (dicenLoMismo(v)) return { ...v, kmDesde: era.kmDesde, kmHasta: era.kmHasta };
+    if (v.enLaVia || campos.some((c) => v[c] === era[c])) return v;
     const cruzado = campos.some((c) => v[elOtro(c)] === era[c]);
     return cruzado && comparten(n, corregida, campos, v).seDuda ? { ...v, ...alReves(v) } : v;
   });

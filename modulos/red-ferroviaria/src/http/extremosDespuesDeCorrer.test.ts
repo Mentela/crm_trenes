@@ -478,7 +478,7 @@ describe("un segmento que cruza el hueco entre dos tramos", () => {
   });
 });
 
-it("REQ-RED-009: pasar al tramo de al lado con los dos extremos no le agrega km a la de antes, que terminaba en otro punto", async () => {
+it("REQ-RED-009: pasar al tramo de al lado con los dos extremos no deja atrás en silencio a la de antes: 422, y los pasos no le agregan km", async () => {
   const r = "pasa-al-de-al-lado";
   const s = await e.escribir(SEGMENTOS, e.alta(r, "clase", [0, 10]));
   const cambio = { caso: "cambio", vigenteDesde: JUNIO, kmHasta: 9, motivo, ...ACTO };
@@ -486,11 +486,16 @@ it("REQ-RED-009: pasar al tramo de al lado con los dos extremos no le agrega km 
   await e.correr(r, "0 a 10", [10, 0], DIA);
   const [b] = await e.segmentos(r, HOY, "clase");
   expect([b?.kmDesde, b?.kmHasta]).toEqual([10, 1]);
-  // Es la vía del 0 al 12 de antes: solo cambia el extremo que terminaba en el 9.
-  const corregido = await e.escribir(CORRIGE, { versionId: b?.versionId, ...mal, kmDesde: 12, kmHasta: 0, ...ACTO });
-  expect(corregido.corregidos).toMatchObject([
-    { campo: "kmDesde", anterior: 10, valor: 12 },
-    { campo: "kmHasta", anterior: 1, valor: 0 },
+  // Es la vía del 0 al 12 de antes, y ahí solo cambia el 9. Pero en junio se pide correr el 10 al 12, y la de antes también
+  // termina en el 10 (T1-556).
+  const pedido = { ...mal, kmDesde: 12, kmHasta: 0 };
+  const { mensaje, ultima } = await e.rechazarYSeguir(r, "clase", HOY, pedido);
+  expect(mensaje).toContain(
+    `otra versión del segmento: la que rige desde el ${DESDE} hasta el ${JUNIO}, del km 0 al 10`,
+  );
+  expect(ultima.corregidos).toMatchObject([
+    { campo: "kmDesde", valor: 0 },
+    { campo: "kmHasta", valor: 12 },
   ]);
   expect(await km(r, "clase", VISPERA)).toEqual([[0, 10]]);
   expect(await km(r, "clase", DIA)).toEqual([[0, 10]]);

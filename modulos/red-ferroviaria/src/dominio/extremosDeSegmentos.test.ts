@@ -149,6 +149,15 @@ describe("corregir los km de un segmento después de correr un tramo", () => {
     });
   });
 
+  it("REQ-RED-010: con «cambio» desde su primer día se separa de la de antes, si ese día terminan en el mismo km (T1-556)", () => {
+    const n = numeracionesDe([tramo("1", 13, 5, ENERO), tramo("2", 13, 20, ENERO, MAYO), tramo("2", 20, 13, MAYO)]);
+    const JUNIO = "2026-06-01";
+    // Hoy las dos dicen que terminan en el 13. En enero, el 13 de la segunda era el 20.
+    const versiones = versionesDe([ENERO, [8, 20]], [MAYO, [8, 13]], [JUNIO, [20, 13]]);
+    const cambio = { versionId: JUNIO, caso: "cambio", vigenteDesde: JUNIO, kmHasta: 14 } as const;
+    expect(kmDe(seguir(n, versiones, cambio))).toEqual({ [ENERO]: [8, 20], [MAYO]: [8, 13], [JUNIO]: [14, 20] });
+  });
+
   it("REQ-RED-010: lo que guardó una corrección se sigue leyendo en el mismo sentido si después se invierte un tramo", () => {
     const [JULIO, SETIEMBRE] = ["2026-07-01", "2026-09-01"];
     const quietos = [tramo("1", 0, 10, ENERO), tramo("2", 10, 20, ENERO, SETIEMBRE), tramo("2", 50, 40, SETIEMBRE)];

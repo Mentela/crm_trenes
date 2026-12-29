@@ -4,17 +4,30 @@
 // Contrato 5.4.2 y 9.6.7: los días de las otras versiones de un segmento son los que congela el acta. Este control no mira en
 // qué numeración ni cómo se decidió la corrección: con el resultado ya ensayado compara, con los números de cada día, qué vía
 // tenía cada una de las otras versiones, qué vía le quedaría y si termina en el punto que se corrige. Con una inversión en el
-// medio, ninguna puede cambiar ni quedar atrás sin avisar.
-import { CAMPOS, type Corregida, type Entera, inversionEntre, laDeAlLado, viaDe } from "./alcanceDeUnaCorreccion.ts";
+// medio, ninguna puede cambiar ni quedar atrás sin avisar. Sin una en el medio, tampoco puede quedar atrás la que termina en ese
+// mismo extremo el día en que las dos se juntan.
+import {
+  CAMPOS,
+  type Corregida,
+  cambian,
+  type Entera,
+  elOtro,
+  inversionEntre,
+  laDeAlLado,
+  viaDe,
+} from "./alcanceDeUnaCorreccion.ts";
 import type { VersionDeSegmento, VersionNueva } from "./correccionDeCapas.ts";
 import type { Progresivas } from "./elementosEncima.ts";
-import { comienzos, type Numeraciones, soloDeTramos, traducirSegmento } from "./numeraciones.ts";
+import { type CampoDeKm, comienzos, type Numeraciones, soloDeTramos, traducirSegmento } from "./numeraciones.ts";
 import type { FechaCivil } from "./vigencia.ts";
 
 /** Lo que se leyó y lo que se pide, en la numeración de `dia`. */
 type Pedido = { leida: VersionDeSegmento; km: Progresivas; dia: FechaCivil };
 
 const extremos = ({ kmDesde, kmHasta }: Progresivas) => [kmDesde, kmHasta];
+
+/** Una versión que lo impide, el día en que se ve, y si se invirtió un tramo entre sus días y los que se corrigen. */
+export type QueLoImpide = { otra: Entera; seVe: FechaCivil; enElMedio: boolean };
 
 /**
  * Las otras versiones que lo impiden, la primera para cada lado, y el día en que se ve. `nuevas` es lo que dejaría la
@@ -28,7 +41,7 @@ export function lasQueCambianOQuedanAtras(
   { leida, km, dia }: Pedido,
   nuevas: readonly VersionNueva[],
   { soloDespues }: { soloDespues: boolean },
-): { otra: Entera; seVe: FechaCivil }[] {
+): QueLoImpide[] {
   const via = (v: VersionDeSegmento) => soloDeTramos(viaDe(n, v)).join();
   const cambia = ({ partes }: Entera) =>
     partes.some((p) => nuevas.some((v) => v.versionId === p.versionId && v.cambiaKm && via(v) !== via(p)));
@@ -49,33 +62,58 @@ export function lasQueCambianOQuedanAtras(
   const menos = Math.min(
     ...comienzos(n, { vigenteDesde: primero, vigenteHasta: null }).map((d) => puntosEn(d)?.length ?? CAMPOS.length),
   );
-  const terminaAhi = ({ partes: [parte] }: Entera, d: FechaCivil): boolean => {
-    const suyos = puntosEn(d);
-    if (!suyos || !parte || suyos.length > menos) return false;
-    const deOtra = traducirSegmento(n, parte, parte.vigenteDesde, d)?.km;
-    return !!deOtra && extremos(deOtra).some((m) => suyos.includes(m));
+  /** En qué extremos se juntan ese día la que se corrige y la otra, entre los puntos que cambian: el mismo de las dos o no. */
+  const seTocanEn = ({ partes: [parte] }: Entera, d: FechaCivil): { mismo: boolean; cruzado: boolean } => {
+    const suya = traducirSegmento(n, leida, dia, d)?.km;
+    const deOtra = parte && traducirSegmento(n, parte, parte.vigenteDesde, d)?.km;
+    const comparten = (cruzados: boolean) =>
+      !!suya &&
+      !!deOtra &&
+      CAMPOS.some((c) => puntosEn(d)?.includes(suya[c]) && suya[c] === deOtra[cruzados ? elOtro(c) : c]);
+    return { mismo: comparten(false), cruzado: comparten(true) };
   };
-
+  const terminaAhi = (otra: Entera, d: FechaCivil): boolean => {
+    const { mismo, cruzado } = seTocanEn(otra, d);
+    return (mismo || cruzado) && (puntosEn(d)?.length ?? 0) <= menos;
+  };
   /**
    * Si lo que se corrige es `kmDesde` de una y `kmHasta` de la otra: con los números de ese día no le llegaría, y cambió por
    * cómo se leen en otra numeración.
    */
-  const seCruzanAhi = ({ partes: [parte] }: Entera, d: FechaCivil): boolean => {
-    const suya = traducirSegmento(n, leida, dia, d)?.km;
-    const deOtra = parte && traducirSegmento(n, parte, parte.vigenteDesde, d)?.km;
-    const suyos = puntosEn(d);
-    if (!suya || !deOtra || !suyos) return false;
-    const comparten = (campo: "kmDesde" | "kmHasta", el: "kmDesde" | "kmHasta") =>
-      suyos.includes(suya[campo]) && suya[campo] === deOtra[el];
-    return (
-      (comparten("kmDesde", "kmHasta") || comparten("kmHasta", "kmDesde")) &&
-      !comparten("kmDesde", "kmDesde") &&
-      !comparten("kmHasta", "kmHasta")
+  const seCruzanAhi = (otra: Entera, d: FechaCivil): boolean => {
+    const { mismo, cruzado } = seTocanEn(otra, d);
+    return cruzado && !mismo;
+  };
+  /**
+   * De `campos`, los que se pidió corregir y en que termina la otra el día en que se juntan, que se lee con los mismos números:
+   * cuentan todos, sean uno o dos. `atras` son los que seguiría teniendo. Si es el mismo extremo de las dos, la corrección le
+   * llegaba; si es el otro, no se sabe solo con una inversión en el medio.
+   */
+  const alJuntarse = (otra: Entera, d: FechaCivil, campos: readonly CampoDeKm[], enElMedio: boolean) => {
+    const [parte] = otra.partes;
+    const suya = traducirSegmento(n, leida, dia, d);
+    // Pasa por los números de su último día hasta ese: si ya eran los mismos, son los que tenía a la vista quien la leyó.
+    const suUltimo = comienzos(n, otra).findLast((x) => x <= d) ?? otra.vigenteDesde;
+    const enSusKm = (v: Progresivas) => {
+      const ahi = parte && traducirSegmento(n, v, parte.vigenteDesde, suUltimo);
+      return ahi && traducirSegmento(n, ahi.km, suUltimo, d);
+    };
+    const deOtra = parte && enSusKm(parte);
+    // Si nunca tuvo esos números y cubre la misma vía con los tramos en otro orden, no son los de los puntos en que termina.
+    if (!suya || !deOtra?.mismosExtremos) return { terminan: [], atras: [] };
+    const terminan = (suya.mismosExtremos ? cambian(leida, km) : CAMPOS).filter(
+      (c) => campos.includes(c) && puntosEn(d)?.includes(suya.km[c]) && extremos(deOtra.km).includes(suya.km[c]),
     );
+    const nueva = nuevas.find((v) => v.versionId === parte?.versionId && v.cambiaKm);
+    const quedan = extremos((nueva && enSusKm(nueva)?.km) || deOtra.km);
+    const atras = terminan.filter((c) => quedan.includes(suya.km[c]) && (enElMedio || suya.km[c] === deOtra.km[c]));
+    return { terminan, atras };
   };
 
   return ([-1, 1] as const).flatMap((paso) => {
     let seguidas = paso === 1 || !soloDespues;
+    // Los extremos en que terminan todas las que hay en el medio.
+    let campos: readonly CampoDeKm[] = CAMPOS;
     for (let i = enteras.indexOf(era) + paso; enteras[i]; i += paso) {
       const otra = enteras[i] as Entera;
       seguidas &&= laDeAlLado(enteras, i - paso, paso) !== undefined;
@@ -83,14 +121,17 @@ export function lasQueCambianOQuedanAtras(
       if (!cambio && !seguidas) continue;
       const seJuntan = (paso === 1 ? otra : era).vigenteDesde;
       const enElMedio = inversionEntre(n, deTodaLaCarga, otra);
+      const { terminan, atras } = alJuntarse(otra, seJuntan, campos, enElMedio);
+      campos = terminan;
+      const quedaAtras = seguidas && atras.length > 0;
       if (cambio) {
-        if (enElMedio && (inversionEntre(n, corregida, otra) || !terminaAhi(otra, seJuntan)))
-          return [{ otra, seVe: seJuntan }];
-        if (seCruzanAhi(otra, seJuntan)) return [{ otra, seVe: seJuntan }];
+        const dudosa = enElMedio && (inversionEntre(n, corregida, otra) || !terminaAhi(otra, seJuntan));
+        if (dudosa || quedaAtras || seCruzanAhi(otra, seJuntan)) return [{ otra, seVe: seJuntan, enElMedio }];
         continue;
       }
-      const seVe = enElMedio && comienzos(n, otra).find((d) => terminaAhi(otra, d));
-      if (seVe) return [{ otra, seVe }];
+      const seVe =
+        (enElMedio && comienzos(n, otra).find((d) => terminaAhi(otra, d))) || (quedaAtras ? seJuntan : undefined);
+      if (seVe) return [{ otra, seVe, enElMedio }];
       seguidas = false;
     }
     return [];

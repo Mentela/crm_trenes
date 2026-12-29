@@ -299,15 +299,19 @@ function leLlegaria(
   corregida: Corregida,
   pasos: string | null,
   sinPasos: Pedido["sinPasos"],
+  enElMedio = true,
 ) {
   const cuales = otras.map(({ partes, vigenteDesde, vigenteHasta }) => {
     const [{ kmDesde, kmHasta }] = partes as [VersionDeSegmento];
     const hasta = vigenteHasta === null ? "" : ` hasta el ${vigenteHasta}`;
     return `la que rige desde el ${vigenteDesde}${hasta}, del km ${kmDesde} al ${kmHasta}`;
   });
+  const porque = enElMedio
+    ? "Entre sus días y los que se corrigen se invirtió un tramo, y no se sabe cuál de sus extremos es el que se corrige."
+    : "Terminan en el mismo km, pero el ramal tiene un tramo invertido y con las progresivas de otros días no terminan en " +
+      "el mismo: no se sabe si también se corrige.";
   const mensaje =
-    `La corrección también le llegaría a otra versión del segmento: ${cuales.join("; y ")}. Entre sus días y los que se ` +
-    `corrigen se invirtió un tramo, y no se sabe cuál de sus extremos es el que se corrige. ` +
+    `La corrección también le llegaría a otra versión del segmento: ${cuales.join("; y ")}. ${porque} ` +
     (pasos === null ? sinPasos(corregida) : `${pasos}. Si esos días también estaban mal, se corrigen después, aparte`);
   return segmentoInvalido([{ campo: campoPedido(pedido), mensaje }]);
 }
@@ -336,7 +340,7 @@ function exigirQueNoLesLlegue(
 
 /**
  * Rechaza (422) si, como quedaría el segmento, con una inversión en el medio otra versión cambia, o termina en el punto que se
- * corrige y queda como estaba (T1-556).
+ * corrige y queda como estaba (T1-556). También sin una en el medio, si el día en que se juntan es el mismo extremo de las dos.
  */
 function exigirQueNingunaQuedeMal(
   n: Numeraciones,
@@ -375,7 +379,8 @@ function exigirQueNingunaQuedeMal(
     pasos = pide.pasos(dia, { enteras, corregida: ahi.corregida, van: ahi.van, impiden });
   }
   const otras = mal.map(({ otra }) => otra);
-  throw leLlegaria(otras, pedido, corregida, pasos, pide.sinPasos);
+  const enElMedio = mal.some((m) => m.enElMedio);
+  throw leLlegaria(otras, pedido, corregida, pasos, pide.sinPasos, enElMedio);
 }
 
 /**
@@ -404,7 +409,7 @@ function decidirEn(
   if (soloLosPedidos && van && cambian(eraLeida, van.km).length > cambian(pide.leida, pide.km).length) return null;
   const pasos = () => van && pide.pasos(base, { enteras: propias, corregida, van: van.km });
   const plan = decidirCorreccionDeSegmento(
-    van && pedido.caso === "cambio" ? conLaAnteriorEnSentido(n, enteras, corregida, van.km) : enteras,
+    van && pedido.caso === "cambio" ? conLaAnteriorEnSentido(n, enteras, corregida, van.km, pide) : enteras,
     { ...pedido, ...van?.km },
     donde,
     dicho.map((d) => ({ ...d, enLaVia: unidos(d.enLaVia ?? enLaVia(n, d, d.desde)) })),
