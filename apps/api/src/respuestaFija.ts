@@ -15,6 +15,9 @@ import { aProblema } from "@crm/nucleo";
 import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import { type FastifyReply, type FastifyRequest, LogController } from "fastify";
 
+/** Los que no llevan cuerpo (RFC 9110, 15.3.5 y 15.4.5). */
+const SIN_CUERPO = new Set([STATUS_CODES[204], STATUS_CODES[304]]);
+
 /** Fija: ni el mensaje ni la dirección del pedido; con el `traceId` se encuentra la falla en el log. */
 function mandarLaFija(request: FastifyRequest, reply: FastifyReply): void {
   const problema = aProblema(undefined, { traceId: request.id });
@@ -23,6 +26,8 @@ function mandarLaFija(request: FastifyRequest, reply: FastifyReply): void {
   const conexion = reply.getHeader("connection");
   // Los demás encabezados son de la respuesta que no salió: el nombre de un archivo, su largo o cómo está comprimido.
   for (const nombre of reply.raw.getHeaderNames()) reply.raw.removeHeader(nombre);
+  // Si la que no salió iba en trozos, Node los seguiría armando sin anunciarlo.
+  reply.raw.chunkedEncoding = false;
   // El texto del estado va escrito: si Node rechazó un encabezado, ya había anotado el de la respuesta anterior.
   reply.raw.writeHead(problema.status, STATUS_CODES[problema.status], {
     "content-type": "application/problem+json; charset=utf-8",
@@ -39,8 +44,10 @@ function terminar(request: FastifyRequest, reply: FastifyReply): void {
   reply.hijack();
   const { raw } = reply;
   if (raw.writableEnded || raw.destroyed) return;
-  // Ya salió una parte: se corta, para que el cliente no la tome por entera.
-  if (raw.headersSent) {
+  // Ya salió una parte: se corta, para que el cliente no la tome por entera. Y si Node rechazó un encabezado de un 204 o
+  // un 304, dejó anotado que esta respuesta no lleva cuerpo: la fija anunciaría uno que no manda, y el cliente tomaría por
+  // él la respuesta siguiente de la conexión.
+  if (raw.headersSent || SIN_CUERPO.has(raw.statusMessage)) {
     raw.destroy();
     return;
   }

@@ -290,6 +290,74 @@ describe("casos en los que no se puede mandar la respuesta fija entera", () => {
     expect((await pedir(instancia, "/bien")).cuerpo).toBe("todo bien");
   });
 
+  it.each([
+    [
+      "la ruta falla",
+      async (): Promise<unknown> => {
+        throw new Error("falla");
+      },
+    ],
+    ["la ruta devuelve otra respuesta", async (): Promise<unknown> => ({ hola: 1 })],
+  ])(
+    "REQ-PLA-003: con la respuesta ya empezada, si %s el log no guarda la consulta de la dirección",
+    async (_, terminar) => {
+      const { app: instancia } = await crear((a) =>
+        a.get("/a-medias", publica, async (_request, reply) => {
+          reply.raw.writeHead(200, { "content-type": "text/plain" });
+          reply.raw.write("primera parte");
+          return await terminar();
+        }),
+      );
+      const pedido = "GET /a-medias?nombre=Juana%20Inventada HTTP/1.1\r\nHost: a\r\n\r\n";
+      await porSocket(instancia, pedido, () => false);
+      expect(lineasDe(FALLO_EL_ENVIO)).toHaveLength(1);
+      // La línea de Fastify sigue, sin la dirección que copia entera.
+      expect(lineasDe('Reply was already sent, did you forget to "return reply" in the route?')).not.toEqual([]);
+      expect(escrito).not.toContain("Inventada");
+    },
+  );
+
+  it.each([204, 304])(
+    "REQ-PLA-003: si lo que no salió era un %i, que no lleva cuerpo, se corta y no se mezcla con la respuesta siguiente",
+    async (estado) => {
+      const { app: instancia } = await crear((a) => {
+        a.get("/vacia", publica, async (_, reply) => reply.code(estado).header("x-a", `${NOMBRE}\n`).send());
+        a.get("/bien", publica, async () => "todo bien");
+      });
+      const recibido = await porSocket(
+        instancia,
+        "GET /vacia HTTP/1.1\r\nHost: a\r\n\r\nGET /bien HTTP/1.1\r\nHost: a\r\n\r\n",
+        (texto) => texto.includes("todo bien"),
+      );
+      expect(recibido).toBe("");
+      expect(lineasDe(FALLO_EL_ENVIO)).toHaveLength(1);
+      expect(escrito).not.toContain("Inventada");
+      expect((await pedir(instancia, "/bien")).cuerpo).toBe("todo bien");
+    },
+  );
+
+  it("REQ-PLA-003: si lo que no salió iba en trozos, la fija llega entera y la conexión sirve para el pedido siguiente", async () => {
+    const { app: instancia } = await crear((a) => {
+      a.get("/en-trozos", publica, async (_, reply) =>
+        reply.header("transfer-encoding", "chunked").header("x-a", `${NOMBRE}\n`).send("hola"),
+      );
+      a.get("/bien", publica, async () => "todo bien");
+    });
+    const recibido = await porSocket(
+      instancia,
+      "GET /en-trozos HTTP/1.1\r\nHost: a\r\n\r\nGET /bien HTTP/1.1\r\nHost: a\r\n\r\n",
+      (texto) => texto.includes("todo bien"),
+    );
+    const encabezados = recibido.split("\r\n\r\n", 1)[0] ?? "";
+    // El largo va en bytes.
+    const resto = Buffer.from(recibido.slice(encabezados.length + 4));
+    expect(encabezados).toMatch(/^HTTP\/1\.1 500 Internal Server Error\r\n/);
+    const largo = Number(/content-length: (\d+)/i.exec(encabezados)?.[1]);
+    expect(JSON.parse(resto.subarray(0, largo).toString())).toMatchObject({ codigo: "error-interno" });
+    expect(resto.subarray(largo).toString()).toMatch(/^HTTP\/1\.1 200 OK\r\n/);
+    expect(recibido + escrito).not.toContain("Inventada");
+  });
+
   it("REQ-PLA-003: una descarga que se corta a la mitad se corta igual que antes", async () => {
     const { app: instancia } = await crear((a) =>
       a.get("/descarga", publica, async (_, reply) =>

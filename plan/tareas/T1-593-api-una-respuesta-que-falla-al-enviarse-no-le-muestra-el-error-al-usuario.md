@@ -26,7 +26,7 @@ Si un gancho `onSend` falla, y falla otra vez al enviar la respuesta de error, F
 
 ## Notas
 
-- **Sensible, prioridad media.** Lleva la sección «Para la revisión final»: tema 3 (Datos personales y reservados).
+- **Sensible, prioridad alta.** La tarea decía media; `apps/api/src/app.ts` toca la operación y `pr.mjs` pide alta. Lleva la sección «Para la revisión final»: tema 3 (Datos personales y reservados).
 - Decidida por la sesión de revisión en la PR #599, 2026-12-29, por delegación.
 
 ### Qué se hizo (2026-12-29)
@@ -48,16 +48,24 @@ Si un gancho `onSend` falla, y falla otra vez al enviar la respuesta de error, F
 | HEAD | Los encabezados de la fija, sin cuerpo; la conexión sirve para el pedido siguiente |
 | `topesAntesDeParsear.ts` | El lugar se libera: con la fija, con la conexión cortada y si el cliente cortó antes. No se tocó |
 | `modoDegradado.ts` | La lectura que iba a cortar con 503 sale con la fija, sin los datos. No se tocó |
+| Un 204 o un 304 con un encabezado que Node rechaza | Se corta la conexión: Node ya anotó que no lleva cuerpo, y la fija anunciaría uno que no manda |
+| Respuesta en trozos (`transfer-encoding: chunked`) con un encabezado que Node rechaza | Sale la fija entera, sin trozos |
 | Error con `headers: null` | Fastify fallaba al copiarlos y mandaba el mensaje: `tolerarEncabezadosNulos` lo evita |
+
+### El log con la respuesta ya empezada
+
+Si una ruta escribe directo en la respuesta y después falla o devuelve otra, Fastify avisa en el log con un texto que copia la dirección entera, con su consulta. `log.ts` deja el aviso sin la dirección: el `traceId` dice qué pedido es. Era anterior a esta tarea y ninguna ruta de los módulos lo provoca.
 
 ### Límites
 
+- Un error con un `headers` que falla al leerlo, o con un `statusCode` que no se puede comparar, hace fallar a Fastify antes de llegar a la fija, y sale su mensaje. Solo pasa con un error armado a propósito: no hay código del repo ni de sus dependencias que lo haga.
 - La fija es siempre 500, aunque lo que no se pudo enviar fuera un rechazo (un 409, por ejemplo) o el error trajera su propio estado. Antes se conservaba ese estado.
 - Una dirección mal escrita (`/%zz`) la rechaza Fastify antes de llegar a los ganchos, con un JSON propio que repite el camino pedido. Es anterior y no es una respuesta que falla: no se tocó.
 - En `docs/arquitectura.md` se agregó una línea. La de T1-581 todavía enlaza `apps/api/src/sinErroresEnteros.ts`, que ya no existe: hay que corregirla aparte, porque en esta tarea a ese archivo solo se le agregan líneas.
 
 ### Verificación
 
+- **Dos revisiones independientes**, sin nada crítico, alto ni medio. Encontraron cuatro bajas: se corrigieron tres (la dirección en el log, el 204 y el 304, y los trozos), con cinco tests en rojo antes, y la otra es el primer límite.
 - **En rojo antes del cambio:** 13 de los 16 primeros tests de `respuestaQueFalla.test.ts`, 8 de ellos con el nombre en la respuesta. Los otros tres cuidan lo que no tenía que cambiar. El de `headers: null` se sumó después, también en rojo.
 - Los tests van por ruta, con errores de PostgreSQL (22P02) de consultas hechas con `crm_app`. Los de HEAD, la respuesta empezada, la que ya salió y los topes usan una conexión real.
 - Sacando de a una cada parte de `respuestaFija.ts` (limpiar los encabezados, el texto del estado, `connection`, no cortar la que ya salió, `hijack`) falla algún test.
@@ -67,7 +75,7 @@ Si un gancho `onSend` falla, y falla otra vez al enviar la respuesta de error, F
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** si algo falla en la API y además falla el envío del aviso de error, el usuario recibe un mensaje fijo con un número de seguimiento. Antes recibía el texto del error.
 - **Por qué es sensible:** el texto de un error de la base puede citar el nombre o el documento de una persona, y lo vería quien hizo el pedido (Ley 25.326, arts. 4 y 9).
 - **Qué mirar:** en `respuestaQueFalla.test.ts`, ¿falta alguna forma de que falle una respuesta? Y con el número de seguimiento, ¿alcanza lo que queda en el log para encontrar la causa?
