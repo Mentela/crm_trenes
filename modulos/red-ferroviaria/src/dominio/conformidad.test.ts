@@ -36,7 +36,13 @@ describe("validarConformidad", () => {
       linea: "belgrano",
       discrepancias: ["3", "12"],
       huellaDelContenido: HUELLA,
-      constancia: { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-18" },
+      constancia: {
+        parte: "bcyl",
+        representante: "Pedro Ruiz",
+        cargo: "Gerente de BCyL",
+        fecha: "2027-03-18",
+        documento: null,
+      },
       comunicacion: {
         medio: "carta-documento",
         destinatarios: ["cnrt", "bcyl", "concedente"],
@@ -88,6 +94,26 @@ describe("validarConformidad", () => {
         validarConformidad(entrada({ constancia: { ...entrada().constancia, representante: "Pedro\u0000Ruiz" } }), HOY),
       ),
     ).toEqual(["constancia/representante"]);
+  });
+
+  it("REQ-RED-023: el documento del representante va en su campo; en el nombre o en el cargo se rechaza (Ley 25.326)", () => {
+    const con = (cambios: Record<string, unknown>) => entrada({ constancia: { ...entrada().constancia, ...cambios } });
+    expect(validarConformidad(con({ documento: " DNI 20.333.444 " }), HOY).constancia).toMatchObject({
+      representante: "Pedro Ruiz",
+      documento: "DNI 20.333.444",
+    });
+    expect(validarConformidad(con({ documento: null }), HOY).constancia.documento).toBeNull();
+    for (const documento of ["", "  ", 20333444, "20\u0000333"]) {
+      expect(campos(() => validarConformidad(con({ documento }), HOY))).toEqual(["constancia/documento"]);
+    }
+    for (const dato of ["DNI 20333444", "20.333.444", "tel. 4444-5555", "pedro@ejemplo.com"]) {
+      expect(campos(() => validarConformidad(con({ representante: `Pedro Ruiz, ${dato}` }), HOY))).toEqual([
+        "constancia/representante",
+      ]);
+    }
+    expect(campos(() => validarConformidad(con({ cargo: "Gerente, DNI 20333444" }), HOY))).toEqual([
+      "constancia/cargo",
+    ]);
   });
 
   it("REQ-RED-023: la huella se comunica a la CNRT y a BCyL (contrato 34.3), sin repetir, y después de la conformidad", () => {

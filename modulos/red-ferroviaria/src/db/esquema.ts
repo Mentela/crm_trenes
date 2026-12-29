@@ -559,4 +559,14 @@ export type TablasDeRedFerroviaria = {
     motivo_del_descarte: ColumnType<string | null, never, string>;
     inventario_id: ColumnType<string | null, never, string>;
   };
+  /** Los textos que la auditoría referencia por su id, sin copiarlos (T1-500; Ley 25.326). Solo se agregan. */
+  "red_ferroviaria.textos_de_la_auditoria": {
+    id: ColumnType<string, string, never>;
+    recurso: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    texto: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    registrado_por: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
 };

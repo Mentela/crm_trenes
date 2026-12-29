@@ -10,7 +10,6 @@
 // fila (el origen del anexo I); volver a importar el mismo archivo no carga nada nuevo y da el mismo informe. Lo que se
 // decidió después sobre una fila (T1-497: se corrigió, o su tramo se dio de baja) sigue valiendo.
 import { createHash } from "node:crypto";
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { ErrorDeDominio, noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -28,9 +27,11 @@ import {
   superpuestoConLaFila,
   type TramoDelListado,
 } from "../dominio/listadoDeRamales.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { claveDeFila, filasDeLaLinea } from "./filasDelListado.ts";
 import { registrarSituacionDelListado } from "./situacion.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import { type ContextoDeEscritura, registrarTramo, tramosDelRamal } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
@@ -202,13 +203,18 @@ export async function importarListadoDeRamales<E>(
       filas: informe.filas,
       tramosNuevos,
     };
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "importacion",
+      linea,
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.importacion/${importacionId}`,
       despues: { ...datos, ramalesNuevos },
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.listadoImportado, datos });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.listadoImportado,
+      datos: { ...datos, archivo: MARCA_DE_RESERVADO },
+    });
     return { importacionId, huella, informe, tramosNuevos };
   });
 }
@@ -228,11 +234,11 @@ export async function registrarTramoDelListado(
   contexto: ContextoDeEscritura,
 ): Promise<string> {
   const { linea, ramal, kmDesde, kmHasta, situacion, vigenteDesde, hoy } = fila;
-  const { archivo, pagina, fila: numero } = fila.origen;
+  const { pagina, fila: numero } = fila.origen;
   const origen = { tipo: "anexo-i" as const, linea, pagina, fila: numero };
   const { tramoId } = await registrarTramo(trx, { ramal, kmDesde, kmHasta, origen, vigenteDesde }, contexto);
   // REQ-RED-005: el tramo nace con la situación que imprime el listado, con la fila como fundamento.
-  const fundamento = `Listado de ramales, PBCP ${linea} anexo 1, p. ${pagina}, fila ${numero} (${archivo})`;
+  const fundamento = `Listado de ramales, PBCP ${linea} anexo 1, p. ${pagina}, fila ${numero}`;
   await registrarSituacionDelListado(trx, { tramoId, situacion, vigenteDesde, fundamento, hoy }, contexto);
   return tramoId;
 }

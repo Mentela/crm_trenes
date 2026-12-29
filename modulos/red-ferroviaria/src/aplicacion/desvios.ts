@@ -5,7 +5,6 @@
 // `red-ferroviaria.desvio-particular-registrado`; la baja le pone `vigente_hasta` una sola vez (lo controla también la
 // base), con su cambio, y publica `red-ferroviaria.desvio-particular-dado-de-baja`. La publicación de los desvíos
 // habilitados es de WEB: acá está la consulta a una fecha que va a usar.
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -15,6 +14,7 @@ import {
   type CambioConVigencia,
   type Conexion,
   type DatosDesvioParticularDadoDeBaja,
+  type DatosDesvioParticularRegistrado,
   type DesvioParticular,
   EVENTOS_DE_RED_FERROVIARIA,
 } from "../contratos.ts";
@@ -30,12 +30,20 @@ import {
 } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { fechaInvalida } from "./puntos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
 
 const RE_ID = /^\d{1,18}$/;
 const recurso = (desvioId: string) => `desvio-particular/${desvioId}`;
+
+/** El desvío con su baja. */
+export type DesvioDadoDeBaja = DesvioParticular & Pick<DatosDesvioParticularDadoDeBaja, "baja" | "vigenteHasta">;
+
+/** Ley 25.326: el titular puede ser una persona y la descripción, nombrarla; el evento lleva el id del desvío. */
+const paraElEvento = <D extends DesvioParticular>({ titular: _titular, descripcion: _descripcion, ...desvio }: D) =>
+  desvio;
 
 /**
  * Registra un desvío particular habilitado desde `vigenteDesde` (o la fecha del acto de habilitación). Rechaza un
@@ -79,13 +87,16 @@ export async function registrarDesvioParticular<E>(
       habilitacion,
       baja: null,
     };
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "desvio",
+      linea: ramal.linea,
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.${recurso(desvioId)}`,
       despues: registrado,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.desvioParticularRegistrado, datos: registrado });
+    const datos: DatosDesvioParticularRegistrado = paraElEvento(registrado);
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.desvioParticularRegistrado, datos });
     return registrado;
   });
 }
@@ -100,7 +111,7 @@ export async function darDeBajaDesvioParticular<E>(
   entrada: DatosDelCambio & { desvioId: string },
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
-): Promise<DatosDesvioParticularDadoDeBaja> {
+): Promise<DesvioDadoDeBaja> {
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const desvioId = String(entrada?.desvioId ?? "");
   if (!RE_ID.test(desvioId)) throw noEncontrado("Desvío particular", desvioId);
@@ -125,15 +136,18 @@ export async function darDeBajaDesvioParticular<E>(
       .set({ vigente_hasta: baja.vigenteDesde })
       .where("id", "=", desvioId)
       .execute();
-    const conBaja: DatosDesvioParticularDadoDeBaja = { ...desvio, vigenteHasta: baja.vigenteDesde, baja };
-    await auditar<Tablas>(trx, {
+    const conBaja: DesvioDadoDeBaja = { ...desvio, vigenteHasta: baja.vigenteDesde, baja };
+    await auditarSinTextos(trx, {
+      de: "desvio",
+      linea: desvio.linea,
       actor: contexto.actor,
       accion: "dar-de-baja-desvio-particular",
       recurso: `red-ferroviaria.${recurso(desvioId)}`,
       antes: desvio,
       despues: conBaja,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.desvioParticularDadoDeBaja, datos: conBaja });
+    const datos: DatosDesvioParticularDadoDeBaja = paraElEvento(conBaja);
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.desvioParticularDadoDeBaja, datos });
     return conBaja;
   });
 }

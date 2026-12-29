@@ -48,6 +48,7 @@ import { decidirCorreccionEnCadaNumeracion } from "../dominio/correccionTrasCorr
 import { normalizarKm } from "../dominio/km.ts";
 import { enLaVia, type Numeraciones, tramosEn } from "../dominio/numeraciones.ts";
 import { ubicarCorte } from "../dominio/particionDeSegmento.ts";
+import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
@@ -337,8 +338,8 @@ async function aplicar(
     actor,
     accion: respaldo.accion,
     recurso: `red-ferroviaria.segmento-de-capa/${segmentoId}`,
-    antes: { versiones: versiones.map(segmentoSinAutor) },
-    despues: { ...datos, versiones: quedan },
+    antes: sinNombreDeArchivo({ versiones: versiones.map(segmentoSinAutor) }),
+    despues: sinNombreDeArchivo({ ...datos, versiones: quedan }),
   });
   await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos });
   return { ...datos, versiones: quedan };
@@ -618,8 +619,8 @@ export const partirSegmentoDeClase = (
           actor,
           accion: "partir-segmento-de-clase",
           recurso: `red-ferroviaria.segmento-de-capa/${parte.segmentoId}`,
-          antes,
-          despues: { ...datos, versiones: parte.versiones },
+          antes: sinNombreDeArchivo(antes),
+          despues: sinNombreDeArchivo({ ...datos, versiones: parte.versiones }),
         });
       }
       await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaPartido, datos });
