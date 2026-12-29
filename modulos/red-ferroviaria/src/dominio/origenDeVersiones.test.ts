@@ -222,6 +222,25 @@ describe("las versiones que son una misma carga", () => {
       for (const segmentoId of ["1", "7"]) expect(siguen(historia, segmentoId), segmentoId).toEqual([]);
     });
 
+    it("REQ-RED-010: tampoco se confunden si ese día ya se había corrido un tramo", () => {
+      const historia = [
+        ...filas(
+          [],
+          [
+            ["1", ENERO, null, 1, CARGA],
+            ["2", ENERO, MARZO, 1, CARGA],
+            ["3", MARZO, null, 2, PROGRESIVAS],
+          ],
+        ),
+        fila(["1", "4"], [MARZO, null], [3, CORRECCION, "segmento/1"], alCorrer, false),
+        ...["1", "7"].flatMap((s) => [
+          fila([s, `${s}-enero`], [ENERO, MARZO], [4, PARTICION, "segmento/1"], alCorrer),
+          fila([s, `${s}-marzo`], [MARZO, null], [5, PARTICION, "segmento/1"], alCorrer),
+        ]),
+      ];
+      for (const segmentoId of ["1", "7"]) expect(siguen(historia, segmentoId), segmentoId).toEqual([]);
+    });
+
     it("REQ-RED-010: si después se corrigió uno solo de los lados, ya no son la misma carga", () => {
       const corregida = fila(["9", "9-c"], [MAYO, JUNIO], [9, CORRECCION, "segmento/9"], "2026-06-13 10:00:00");
       const despues = todas("2026-06-12 10:00:00").map((f) => (f.versionId === "9-mayo" ? { ...f, vale: false } : f));

@@ -85,13 +85,14 @@ function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: Fec
   const [antes, despues] = [suyas.filter((f) => f.vigenteHasta === dia), suyas.filter((f) => f.vigenteDesde === dia)];
   const nacio = nacimiento(filas, segmentoId, antesDe);
   const carga = nacio ? undefined : suyas.find((f) => f.versionId === segmentoId);
+  // Con el tipo: una corrección y una partición de la misma hora son dos operaciones.
   const corrigio = (de: readonly FilaConOrigen[], desde: number, sin?: string) =>
     [
       ...new Set(
         de
           .filter((f) => !SOLO_SEPARAN.includes(f.tipo) && f.cambioId !== carga?.cambioId)
           .filter((f) => f.cambioId >= desde && f.registradoEn !== sin)
-          .map((f) => f.registradoEn),
+          .map((f) => `${f.registradoEn} ${f.tipo}`),
       ),
     ]
       .sort()
