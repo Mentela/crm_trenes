@@ -418,12 +418,26 @@ async function documentosDe(db: Db | Trx, sucesoId: string) {
   return { vistas, paraCompletitud };
 }
 
-const paraExpediente = (s: SucesoDelExpediente, e: FilaDelExpediente): SucesoParaExpediente => ({
+/**
+ * Si el suceso está vinculado a un convenio de pasajeros, que cuenta como operador (`huboOperador`; REQ-SUC-012 y
+ * REQ-SUC-028). El vínculo se registra con el suceso bloqueado: quien presenta o cierra, que también lo bloquea, lo ve.
+ */
+async function tieneConvenio(db: Db | Trx, sucesoId: string): Promise<boolean> {
+  const vinculo = await db
+    .selectFrom("sucesos.vinculos_con_convenio")
+    .select("id")
+    .where("suceso_id", "=", sucesoId)
+    .executeTakeFirst();
+  return vinculo !== undefined;
+}
+
+const paraExpediente = (s: SucesoDelExpediente, e: FilaDelExpediente, conConvenio: boolean): SucesoParaExpediente => ({
   clase: s.clase,
   categoria: s.categoria,
   subtipo: s.subtipo,
   conTerceros: s.con_terceros,
   conOperador: e.con_operador,
+  conConvenio,
   conDanos: e.con_danos,
   pasoANivel: e.paso_a_nivel,
 });
@@ -443,7 +457,7 @@ async function relojDelExpediente(db: Db | Trx, sucesoId: string) {
 
 async function armarExpediente(db: Db | Trx, s: SucesoDelExpediente, e: FilaDelExpediente): Promise<Expediente> {
   const { vistas, paraCompletitud } = await documentosDe(db, s.id);
-  const suceso = paraExpediente(s, e);
+  const suceso = paraExpediente(s, e, await tieneConvenio(db, s.id));
   const faltantes = faltantesDelExpediente(suceso, paraCompletitud);
   return {
     id: e.id,
@@ -499,7 +513,11 @@ export async function expedienteParaElCierre(trx: Trx, suceso: SucesoDelExpedien
   const { paraCompletitud } = await documentosDe(trx, suceso.id);
   return {
     presentado: fila.presentado_en !== null,
-    faltantes: faltantesDelExpediente(paraExpediente(suceso, fila), paraCompletitud, "cierre"),
+    faltantes: faltantesDelExpediente(
+      paraExpediente(suceso, fila, await tieneConvenio(trx, suceso.id)),
+      paraCompletitud,
+      "cierre",
+    ),
   };
 }
 
@@ -639,7 +657,10 @@ export async function editarExpediente(
       .select("tipo")
       .where("suceso_id", "=", sucesoId)
       .execute();
-    const antesDelCambio = { suceso: paraExpediente(suceso, fila), empresaOperadora: fila.empresa_operadora };
+    const antesDelCambio = {
+      suceso: paraExpediente(suceso, fila, await tieneConvenio(trx, sucesoId)),
+      empresaOperadora: fila.empresa_operadora,
+    };
     validarCambioDelExpediente(
       antesDelCambio,
       {
@@ -733,7 +754,12 @@ export async function presentarExpediente(
       .execute();
     const { paraCompletitud } = await documentosDe(trx, sucesoId);
     // Técnico 8.3.2 y 8.3.3: el expediente completo; con algún documento o firma faltante no se presenta.
-    validarExpediente(paraExpediente(suceso, fila), paraCompletitud, "presentacion");
+    // Vinculado a un convenio de pasajeros, tampoco «sin operador»: lo presentado no cambia y ya nadie podría firmar por él.
+    validarExpediente(
+      paraExpediente(suceso, fila, await tieneConvenio(trx, sucesoId)),
+      paraCompletitud,
+      "presentacion",
+    );
 
     const ahora = ahoraDe(deps);
     await trx

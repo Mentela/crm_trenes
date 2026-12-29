@@ -197,7 +197,11 @@ export const expediente = {
     id: { type: "string" },
     sucesoId: { type: "string" },
     numero: { type: "string" },
-    conOperador: { type: "boolean" },
+    conOperador: {
+      type: "boolean",
+      description:
+        "Lo que se registró en el expediente. Un suceso vinculado a un convenio de pasajeros exige lo mismo que con operador, diga lo que diga este dato (técnico 8.3.6)",
+    },
     conDanos: { type: "boolean" },
     pasoANivel: textoONulo,
     empresaOperadora: textoONulo,
