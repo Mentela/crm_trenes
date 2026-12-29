@@ -10,7 +10,8 @@
 //
 // Pública no quiere decir que nadie la escriba: en `COLUMNAS_PUBLICAS` hay también textos escritos a mano que se decidió no
 // reservar, como `tren`, `origen` y `clima` de un suceso, la denominación de un contacto o el contenido de una capacitación.
-// Salen enteros sin los datos reservados: no hay que escribir ahí el nombre de una persona.
+// Salen enteros sin los datos reservados: no hay que escribir ahí el nombre de una persona. En la auditoría, que no se puede
+// corregir, los del suceso y el tren de un convenio van como «[reservado]» (`textosEnLaAuditoria.ts`, T1-567).
 
 type Columnas = Readonly<Record<string, readonly string[]>>;
 

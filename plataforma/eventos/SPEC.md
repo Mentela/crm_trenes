@@ -65,7 +65,8 @@ export const EVENTOS_DE_X = {
 } as const;
 ```
 
-- **Se declara en el contrato del módulo**, o en el `dominio/eventos.ts` que el contrato reexporta. `src/definicion.test.ts` falla si otro archivo importa esa entrada. La entrada no lleva nada de Node, porque los contratos también los importa la web.
+- **Se declara en el contrato del módulo**, o en el `dominio/eventos.ts` que el contrato reexporta. `src/definicion.test.ts` falla si otro archivo importa esa entrada o `src/definicion.ts`, de la forma que sea; un comentario no cuenta (T1-573). La entrada no lleva nada de Node, porque los contratos también los importa la web.
+- **Cada módulo declara solo los suyos** (T1-573). El prefijo del tipo tiene que ser el nombre de la carpeta del módulo que declara: `modulos/x` declara `x.…`. La carpeta sale de la ruta del archivo, no de algo que el módulo escriba. Lo comprueba el mismo test, no `eventoExterno` al correr, y por eso el contrato importa `eventoExterno` solo por su nombre y escribe el `tipo` como un texto fijo en la llamada.
 - **Quien publica no la cambia.** `publicar` busca la declaración por tipo y versión e ignora cualquier otro campo. Si el proceso no cargó el contrato, el evento cuenta como no declarado.
 - **Es por versión.** Una versión nueva se escribe en la misma definición; la anterior, si alguien la publicara a mano, no sale.
 - **Queda en `eventos.outbox.externo`**, porque el despachador corre en otro proceso. Ningún rol tiene UPDATE sobre esa columna y un trigger rechaza el cambio también a la dueña. Declarar un evento vale para los que se publican después: los ya guardados no salen.

@@ -1,15 +1,17 @@
 // El expediente dice qué cambió de un suceso desde el alta (T1-496; REQ-SUC-008 y REQ-SUC-017; contrato 7.6.4.2 y 24.3.3;
 // Ley 25.326): por la API y como `crm_app` (ADR 0011), contra PostgreSQL real (ADR 0006). Los nombres son inventados.
+import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { exportarEsquemaCompleto, sql } from "@crm/db";
+import { enTransaccion, exportarEsquemaCompleto, sql } from "@crm/db";
 import { type Cargo, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { conCargos } from "@crm/identidad/pruebas";
 import { relojFijo } from "@crm/nucleo";
 import type { TramoDeLaUbicacion } from "@crm/red-ferroviaria/contratos";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { auditarCambio } from "../aplicacion/textosDeLaAuditoria.ts";
 import { NOTA_DE_LOS_CAMBIOS_DEL_SUCESO } from "../contratos.ts";
 import { CON_VALORES, CON_VALORES_RESERVADOS, NO_SE_LISTAN, SIN_VALORES } from "../dominio/cambiosDelSuceso.ts";
 import { concesionarioDe, type Entorno, prepararEntorno } from "../entorno.test-utils.ts";
@@ -503,6 +505,203 @@ describe("lo que se corrige alrededor de una comunicación", () => {
   });
 });
 
+// T1-567 (REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4 y 10; técnico 9.2.6): la cadena no se puede corregir y sale entera en
+// la exportación final. Un valor de los seis campos está en el suceso o en su fila de `cambios_del_suceso`, nunca ahí.
+const RESERVADO = "[reservado]";
+/** Los seis campos con otros valores, sin ninguna palabra de los de `aviso`. */
+const OTROS = {
+  tren: "Tren de Nuevotren",
+  locomotora: "Nuevaloco",
+  origen: "Nuevorigen",
+  destino: "Nuevodestino",
+  clima: "Nuevoclima",
+  magnitud: { vagones: [{ numero: "V-202", posicion: 4, estado: "Nuevovagon" }], detalle: "Nuevodetalle" },
+};
+const VALORES = [aviso, OTROS].flatMap(({ tren, locomotora, origen, destino, clima, magnitud }) => [
+  ...[tren, locomotora, origen, destino, clima],
+  ...magnitud.vagones.flatMap(({ numero: vagon, estado }) => [vagon, estado]),
+]);
+
+/** Ninguno de esos valores, ni su huella, está en la auditoría entera ni en el outbox entero, de ningún suceso. */
+async function sinRastroDeLosSeis() {
+  const { rows } = await sql<{ fila: string }>`
+    select row_to_json(r)::text as fila from auditoria.registro r
+    union all select row_to_json(o)::text from eventos.outbox o`.execute(entorno.db);
+  expect(rows.length).toBeGreaterThan(1);
+  const buscados = VALORES.flatMap((valor) => [valor, createHash("sha256").update(valor).digest("hex")]);
+  expect(rows.filter(({ fila }) => buscados.some((buscado) => fila.includes(buscado)))).toEqual([]);
+}
+
+type Auditado = {
+  accion: string;
+  antes: Record<string, unknown> | null;
+  despues: Record<string, unknown> & { cambiosGuardados?: { campo: string; id: string }[] };
+};
+const auditadosDe = async (recurso: string) =>
+  (
+    await sql<Auditado>`select accion, antes, despues from auditoria.registro
+      where recurso = ${recurso} order by secuencia`.execute(entorno.db)
+  ).rows;
+/** Lo auditado de los seis campos en un `antes` o un `despues`. */
+const losSeis = (registro: Record<string, unknown> | null): Record<string, unknown> => ({
+  ...Object.fromEntries(
+    ["tren", "locomotora", "origen", "destino", "clima"].map((campo) => [campo, registro?.[campo]]),
+  ),
+  vagones: (registro?.magnitud as { vagones: unknown } | null)?.vagones ?? null,
+});
+const TODOS_RESERVADOS = losSeis({
+  ...Object.fromEntries(Object.keys(OTROS).map((campo) => [campo, RESERVADO])),
+  magnitud: { vagones: RESERVADO },
+});
+
+/** Los dos valores de cada campo que nombra un registro, leídos por el id que lleva: tiene que ser de ese campo y ese suceso. */
+async function cambiosGuardados(sucesoId: string, { despues }: Auditado) {
+  const valores: Record<string, unknown[]> = {};
+  for (const { campo, id, ...resto } of despues.cambiosGuardados ?? []) {
+    expect(resto).toEqual({});
+    const { rows } = await sql<{ version: number; anterior: string | null; nuevo: string | null }>`
+      select version, valor_anterior_reservado as anterior, valor_nuevo_reservado as nuevo from sucesos.cambios_del_suceso
+      where id = ${id} and suceso_id = ${sucesoId} and campo = ${campo}`.execute(entorno.db);
+    expect(rows, campo).toHaveLength(1);
+    expect(rows[0]?.version).toBe(despues.version);
+    valores[campo] = [rows[0]?.anterior ?? null, rows[0]?.nuevo ?? null];
+    if (campo === "magnitud.vagones") valores[campo] = valores[campo].map((v) => JSON.parse(v as string));
+  }
+  return valores;
+}
+
+describe("la auditoría no lleva los seis campos que se escriben a mano", () => {
+  it("REQ-PLA-003 y REQ-PLA-011: en el alta quedan como «[reservado]», el valor vigente está en el suceso y, con la primera corrección, la auditoría lleva qué cambió y el id de la fila con los dos valores", async () => {
+    const suceso = await alta();
+    const recurso = `sucesos.suceso/${suceso.id}`;
+    expect((await auditadosDe(recurso)).map(({ despues }) => losSeis(despues))).toEqual([TODOS_RESERVADOS]);
+    expect(await ok(entorno.pedir(A, "GET", `/sucesos/${suceso.id}`))).toMatchObject({
+      tren: aviso.tren,
+      clima: aviso.clima,
+      magnitud: aviso.magnitud,
+    });
+    await sinRastroDeLosSeis();
+
+    // Varios campos a la vez, y uno público con ellos: ese sigue en claro y no pide fila.
+    await editar(suceso, { ...OTROS, km: 99.5 });
+    const [, edicion] = (await auditadosDe(recurso)) as [Auditado, Auditado];
+    expect(losSeis(edicion.antes)).toEqual(TODOS_RESERVADOS);
+    expect(losSeis(edicion.despues)).toEqual(TODOS_RESERVADOS);
+    expect([edicion.antes?.km, edicion.despues.km]).toEqual([210.5, 99.5]);
+    expect(await cambiosGuardados(suceso.id, edicion)).toEqual({
+      tren: [aviso.tren, OTROS.tren],
+      locomotora: [aviso.locomotora, OTROS.locomotora],
+      origen: [aviso.origen, OTROS.origen],
+      destino: [aviso.destino, OTROS.destino],
+      clima: [aviso.clima, OTROS.clima],
+      "magnitud.vagones": [aviso.magnitud.vagones, OTROS.magnitud.vagones],
+    });
+    // Un solo lugar: a la otra tabla va el detalle de la magnitud, como antes, y ninguno de los seis.
+    expect(await entorno.textosGuardados(edicion.antes)).toEqual({ "magnitud.detalle": aviso.magnitud.detalle });
+    await sinRastroDeLosSeis();
+  });
+
+  it("REQ-PLA-003: completar, vaciar y borrar uno también deja su id; lo que no cambia ninguno de los seis no nombra ninguna fila", async () => {
+    let suceso = await alta({ tren: null, clima: null, magnitud: null });
+    const { tren, clima, magnitud } = aviso;
+    const vacia = { vagones: [], detalle: "Vagones sin daño" };
+    for (const cambios of [
+      { tren, clima, magnitud },
+      { tren: null, magnitud: vacia },
+      { magnitud: null },
+      { km: 99.5 },
+      { magnitud: { ...magnitud, detalle: "Otro detalle" }, clima: ` ${clima} ` },
+      { magnitud: vacia, tren: OTROS.tren },
+      // El mismo valor con otros espacios no cambia nada: no se audita.
+      { tren: ` ${OTROS.tren} ` },
+    ]) {
+      suceso = await editar(suceso, cambios);
+    }
+    await informar(await editar(suceso, { magnitud }));
+    const registros = await auditadosDe(`sucesos.suceso/${suceso.id}`);
+    const { vagones } = magnitud;
+    expect(await Promise.all(registros.map((r) => cambiosGuardados(suceso.id, r)))).toEqual([
+      {},
+      { tren: [null, tren], clima: [null, clima], "magnitud.vagones": [[], vagones] },
+      { tren: [tren, null], "magnitud.vagones": [vagones, []] },
+      {},
+      {},
+      { "magnitud.vagones": [[], vagones] },
+      { tren: [null, OTROS.tren], "magnitud.vagones": [vagones, []] },
+      { "magnitud.vagones": [[], vagones] },
+      {},
+    ]);
+    for (const { despues } of registros) expect(despues.cambiosGuardados).not.toEqual([]);
+    // El nulo queda nulo y una lista sin vagones, vacía: no se reserva lo que no hay.
+    expect(registros.map(({ despues }) => losSeis(despues)).map((r) => [r.tren, r.vagones])).toEqual([
+      [null, null],
+      [RESERVADO, RESERVADO],
+      [null, []],
+      [null, null],
+      [null, null],
+      [null, RESERVADO],
+      [RESERVADO, []],
+      [RESERVADO, RESERVADO],
+      [RESERVADO, RESERVADO],
+    ]);
+    await sinRastroDeLosSeis();
+  });
+
+  it("REQ-PLA-003: cada fila con valores reservados está nombrada una vez en la auditoría, y ninguna otra", async () => {
+    const suceso = await informar(await editar(await alta(), OTROS));
+    await editar(suceso, { ...aviso, km: 1 });
+    const { rows } = await sql<{ id: string }>`
+      select id from sucesos.cambios_del_suceso where suceso_id = ${suceso.id}
+      and campo = any(${[...CON_VALORES_RESERVADOS]}) order by id`.execute(entorno.db);
+    const nombradas = (await auditadosDe(`sucesos.suceso/${suceso.id}`)).flatMap(
+      (r) => r.despues.cambiosGuardados ?? [],
+    );
+    expect(nombradas.map(({ id }) => id).sort()).toEqual(rows.map(({ id }) => id).sort());
+    expect(rows).toHaveLength(12);
+  });
+
+  it("REQ-PLA-003: si un valor pisado no tiene su fila, la auditoría no se escribe: no se pierde sin aviso", async () => {
+    const { id } = await alta();
+    const recurso = `sucesos.suceso/${id}`;
+    const auditarSinFila = enTransaccion(entorno.dependencias.db, (trx) =>
+      auditarCambio(trx, {
+        actor: "usuario:prueba",
+        accion: "modificar",
+        recurso,
+        de: "suceso",
+        cambios: [],
+        origen: { tabla: "sucesos", id },
+        dueno: { sucesoId: id },
+        antes: { tren: aviso.tren },
+        despues: { tren: null },
+      }),
+    );
+    // El mensaje nombra el campo y no el valor: puede terminar en el log.
+    await expect(auditarSinFila).rejects.toThrow(/^El valor anterior de tren no tiene su fila en cambios_del_suceso$/);
+    expect(await auditadosDe(recurso)).toHaveLength(1);
+  });
+
+  it("REQ-PLA-003 y REQ-SUC-028: el tren del vínculo con el convenio de pasajeros también queda como «[reservado]», y el valor está en el vínculo", async () => {
+    const { id } = await alta({ linea: "belgrano" });
+    const vinculo = await ok(
+      entorno.pedir(A, "POST", `/sucesos/${id}/convenio-de-pasajeros`, {
+        convenio: "salta-2025",
+        tren: "Coche de Leandro Vinculado",
+      }),
+      201,
+    );
+    expect(vinculo.tren).toBe("Coche de Leandro Vinculado");
+    expect((await auditadosDe(`sucesos.vinculo-con-convenio/${vinculo.id}`)).map((r) => r.despues)).toEqual([
+      { id: vinculo.id, sucesoId: id, convenio: "salta-2025", tren: RESERVADO },
+    ]);
+    // En el evento va marcado: sale tapado de la exportación completa sin los reservados, como el conductor.
+    const { rows } = await sql<{ reservados: string[] }>`
+      select reservados from eventos.outbox
+      where tipo = 'sucesos.convenio-de-pasajeros-vinculado' and datos->>'sucesoId' = ${id}`.execute(entorno.db);
+    expect(rows).toEqual([{ reservados: ["tren"] }]);
+  });
+});
+
 describe("las demás escrituras del suceso", () => {
   it("REQ-SUC-017: la corrección de ubicaciones de T1-442 deja su fila también en esta lista, esté informado o no", async () => {
     tramos.length = 0;
@@ -522,6 +721,17 @@ describe("las demás escrituras del suceso", () => {
     for (const { id } of sucesos) {
       expect(filasDe(await expediente(id), "correcciones_de_ubicacion")).toHaveLength(1);
     }
+    // T1-567: la corrección audita el suceso entero y no cambia ninguno de los seis.
+    for (const { id } of sucesos) {
+      const corregidos = (await auditadosDe(`sucesos.suceso/${id}`)).filter(
+        ({ accion, despues }) => accion === "modificar" && despues.motivo === RESERVADO,
+      );
+      expect(corregidos.map((r) => [losSeis(r.antes), losSeis(r.despues)])).toEqual([
+        [TODOS_RESERVADOS, TODOS_RESERVADOS],
+      ]);
+      expect(corregidos[0]?.despues).not.toHaveProperty("cambiosGuardados");
+    }
+    await sinRastroDeLosSeis();
   });
 
   it("REQ-SUC-017: el descarte del hecho relevante, el inicio de los trabajos, la normalización y el cierre también figuran; el fundamento, sin valores", async () => {
@@ -573,6 +783,8 @@ describe("las demás escrituras del suceso", () => {
     });
     // Ni el fundamento, ni una causa de la investigación (que se puede reservar a mano, T1-494), ni quién cerró.
     expect(contenidoDe(await expediente(suceso.id))).not.toMatch(/Ildefonso|Jacinta|usuario:/);
+    // T1-567: ni el alta, ni el paso a informado, ni ninguno de estos dejó el tren, el origen o el clima en la auditoría.
+    await sinRastroDeLosSeis();
   });
 
   it("REQ-SUC-017: todo caso de uso que escribe la fila del suceso registra sus cambios", async () => {
@@ -613,7 +825,7 @@ describe("lo que el expediente no afirma y quién lo ve", () => {
       "no figuran en el expediente de un suceso",
       "no prueba que no haya habido cambios",
       "con_valores en false",
-      // Solo de esta tabla: el valor vigente sale siempre en la del suceso, y la auditoría lleva también los anteriores.
+      // Solo de esta tabla: el valor vigente sale siempre en la del suceso, y la auditoría no los lleva (T1-567).
       "En esta tabla, los valores de tren",
       "solo con los datos reservados",
       ...CON_VALORES_RESERVADOS,

@@ -8,6 +8,9 @@
 // tampoco se borra ni se cambia, y el registro lleva en `textosGuardados` el id de esa fila y qué dato era. Lo mismo la
 // autoridad y el motivo de un acceso. Los escribe `aplicacion/textosDeLaAuditoria.ts`, que es lo que usa cada caso de uso.
 //
+// El tren, la locomotora, el origen, el destino, el clima y los vagones de un suceso tampoco se copian (T1-567). Su valor
+// anterior y el nuevo ya están en `cambios_del_suceso` (T1-496): el registro lleva en `cambiosGuardados` el id de esa fila.
+//
 // Los documentos del expediente no pasan por acá: `documentoAuditado` lleva solo ids y claves. El fundamento del descarte
 // del hecho relevante, tampoco: `auditarDescarte` lo guarda en `textos_de_la_auditoria` y audita su id (REQ-SUC-006, T1-532).
 import { MARCA_DE_RESERVADO, partesDelCampo, transformarEnRuta } from "./exportacion.ts";
@@ -17,7 +20,21 @@ import { MARCA_DE_RESERVADO, partesDelCampo, transformarEnRuta } from "./exporta
  * test compara esta lista con `COLUMNAS_RESERVADAS`: una columna reservada nueva que nadie clasificó acá lo hace fallar.
  */
 export const RESERVADOS_EN_LA_AUDITORIA = {
-  suceso: ["otrosDatos", "magnitud.detalle", "noAplica[].fundamento"],
+  // Los seis primeros se escriben a mano y las exportaciones sacan el vigente completo (`COLUMNAS_PUBLICAS`), pero de la tabla
+  // se corrigen y de la auditoría, no (T1-567; REQ-PLA-003). Son los `CON_VALORES_RESERVADOS` de `cambiosDelSuceso.ts`.
+  suceso: [
+    "tren",
+    "locomotora",
+    "origen",
+    "destino",
+    "clima",
+    "magnitud.vagones",
+    "otrosDatos",
+    "magnitud.detalle",
+    "noAplica[].fundamento",
+  ],
+  // El tren del convenio de pasajeros se escribe a mano, como el del suceso, y no se edita: su valor está en el vínculo.
+  vinculoConConvenio: ["tren"],
   // El conductor o el jefe de tren (T1-485): su tabla entera es reservada en la migración 0002.
   personaDelAviso: ["nombre", "legajo"],
   comunicacion: ["destinatario", "asunto", "texto", "constancia", "huella"],
@@ -106,7 +123,12 @@ function transformarTextos(
 ) {
   const lista = pasos.indexOf("[]");
   // Un campo simple es uno solo: lo identifica su ruta.
-  if (lista < 0) return transformarEnRuta(valor, pasos, (texto) => transformar(texto, campo, campo));
+  if (lista < 0) {
+    // Una lista vacía (un suceso sin vagones) queda vacía, como el nulo: no hay nada que reservar ni que guardar.
+    return transformarEnRuta(valor, pasos, (texto) =>
+      Array.isArray(texto) && texto.length === 0 ? texto : transformar(texto, campo, campo),
+    );
+  }
   const identidadDe = IDENTIDAD_EN_LA_LISTA[campo as RutaDeLista];
   return transformarEnRuta(valor, pasos.slice(0, lista), (elementos) =>
     Array.isArray(elementos)

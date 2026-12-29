@@ -34,6 +34,8 @@ export type Entorno = {
   red: RedEnMemoria;
   /** El almacén de evidencias, si se pidió `conAlmacen`. */
   almacen: Almacen | undefined;
+  /** El S3 de ese almacén, para armar otro cliente. */
+  s3: S3DePrueba | undefined;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
   pedir(
@@ -112,6 +114,8 @@ export async function prepararEntorno(opciones: {
   opciones?: Pick<DependenciasDeSucesos, "tamanoMaximoDeArchivo" | "limitesDeEvidencias" | "limitesDeLectura">;
   /** Recibe cada consulta que la app audita (técnico 10.2); sin esto, no se guardan. */
   auditarConsulta?: OpcionesIdentidad["auditarConsulta"];
+  /** Recibe cada línea del log de la app, desde `warn`, y los 500 como los escribe `apps/api`; sin esto, no hay log. */
+  alEscribirElLog?: (linea: string) => void;
 }): Promise<Entorno> {
   let s3: S3DePrueba | undefined;
   let almacen: Almacen | undefined;
@@ -148,11 +152,13 @@ export async function prepararEntorno(opciones: {
     ...(almacen ? { almacen } : {}),
     ...opciones.opciones,
   };
-  const app = Fastify();
+  const { alEscribirElLog } = opciones;
+  const app = Fastify(alEscribirElLog ? { logger: { level: "warn", stream: { write: alEscribirElLog } } } : {});
   app.setErrorHandler((error, request, reply) => {
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
     // Un 500 en un test es un error del código: que se vea la causa, no solo el problem+json.
-    if (problema.status >= 500) console.error(error);
+    if (alEscribirElLog && !(error instanceof ErrorDeDominio)) request.log.error({ err: error }, "error no controlado");
+    else if (problema.status >= 500) console.error(error);
     reply.status(problema.status).type("application/problem+json").send(problema);
   });
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
@@ -174,6 +180,7 @@ export async function prepararEntorno(opciones: {
     dependencias,
     red,
     almacen,
+    s3,
     app,
     token: (u) => emisor.tokenDe(u),
     async pedir(usuario, metodo, url, cuerpo) {

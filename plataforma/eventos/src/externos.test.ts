@@ -222,6 +222,32 @@ describe("una entrega que ya estaba en la base, de un evento no declarado", () =
     await crear().reencolarPausadas();
     expect(await entregas()).toMatchObject([{ id, estado: "no_realizada" }]);
   });
+
+  it("REQ-PLA-004: si empieza a esperar entre el cierre y el reencolado, tampoco vuelve a la cola", async () => {
+    const suscripcionId = await suscribir("*");
+    const emitido = await publicarComoApp({ ...EVENTOS.documentoEmitido, datos: {} });
+    const presentado = await publicarComoApp({ ...EVENTOS.documentoPresentado, datos: {} });
+    // Las colas se aseguran después de cerrar las no externas y antes de elegir las que vuelven: justo ahí otro proceso
+    // deja estas dos en pausa.
+    vi.spyOn(boss, "createQueue").mockImplementation(async () => {
+      await base.pool.query(
+        `insert into eventos.entregas (id, suscripcion_id, evento_id, estado)
+           values ('ent_interna', $1, $2, 'pausada'), ('ent_externa', $1, $3, 'pausada') on conflict do nothing`,
+        [suscripcionId, emitido.id, presentado.id],
+      );
+    });
+    const despachador = crear();
+
+    expect(await despachador.reencolarPausadas()).toBe(1);
+    expect(await encolados(COLA_WEBHOOKS)).toEqual([{ data: { entregaId: "ent_externa", intentosPrevios: 0 } }]);
+    expect(await entregas()).toMatchObject([
+      { id: "ent_externa", estado: "reanudada" },
+      { id: "ent_interna", estado: "pausada" },
+    ]);
+    // La pasada siguiente la cierra.
+    expect(await despachador.reencolarPausadas()).toBe(0);
+    expect(await entregas()).toMatchObject([{ id: "ent_externa" }, { id: "ent_interna", estado: "no_realizada" }]);
+  });
 });
 
 describe("aviso de una suscripción que pide por su tipo exacto un evento no externo", () => {
@@ -258,6 +284,34 @@ describe("aviso de una suscripción que pide por su tipo exacto un evento no ext
     await despachador.despacharOutbox();
     expect(avisos).toHaveLength(3);
     expect(avisos[2]).toContain("sucesos.otro");
+  });
+
+  it("REQ-PLA-004: una pasada sin eventos en el medio no repite el aviso", async () => {
+    await suscribir(EVENTOS.documentoEmitido.tipo);
+    const despachador = crear();
+    await emitir();
+    expect(await despachador.despacharOutbox()).toBe(1);
+    expect(await despachador.despacharOutbox()).toBe(0);
+    await emitir();
+    expect(await despachador.despacharOutbox()).toBe(1);
+    expect(avisos).toHaveLength(1);
+  });
+
+  it("REQ-PLA-004: una suscripción que deja de estar activa se olvida: si vuelve, avisa otra vez", async () => {
+    const id = await suscribir(EVENTOS.documentoEmitido.tipo);
+    const despachador = crear();
+    const despacharUno = async () => {
+      await emitir();
+      await despachador.despacharOutbox();
+    };
+    await despacharUno();
+    await cambiarActividad(base.db, id, false);
+    await despacharUno();
+    expect(avisos).toHaveLength(1);
+    await cambiarActividad(base.db, id, true);
+    await despacharUno();
+    expect(avisos).toHaveLength(2);
+    expect(avisos[1]).toBe(avisos[0]);
   });
 
   it("REQ-PLA-004: si el log falla, el despacho queda hecho igual", async () => {

@@ -27,6 +27,7 @@ export * from "./danos.ts";
 export * from "./datosReservados.ts";
 export * from "./documentosALaCnrt.ts";
 export * from "./emergencias.ts";
+export { subidaFallida } from "./errorDelAlmacen.ts";
 export * from "./evidencias.ts";
 export * from "./expediente.ts";
 export * from "./exportacion.ts";

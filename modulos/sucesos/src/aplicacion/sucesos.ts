@@ -1035,7 +1035,7 @@ export async function editarSuceso(
       .where("id", "=", id)
       .execute();
     // Contrato 7.6.4.2: el expediente dice qué cambió desde el alta (T1-496).
-    await registrarCambiosDelSuceso(
+    const guardados = await registrarCambiosDelSuceso(
       trx,
       antes,
       personas.map(({ cambio }) => (cambio.campo === "jefeTren" ? "jefe_tren" : "conductor")),
@@ -1051,6 +1051,7 @@ export async function editarSuceso(
       accion: "modificar",
       recurso: recursoDelSuceso(id),
       de: "suceso",
+      cambios: guardados.get(id) ?? [],
       origen: { tabla: "sucesos", id },
       dueno: { sucesoId: id },
       antes: anterior,
@@ -1102,13 +1103,14 @@ export async function informarSuceso(
       .where("id", "=", id)
       .execute();
     // La fila del estado marca cuándo se informó: lo que cambió antes y después se lee contra ella (T1-496).
-    await registrarCambiosDelSuceso(trx, antes);
+    const guardados = await registrarCambiosDelSuceso(trx, antes);
     const suceso = sucesoDe(await leerFila(trx, id));
     await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoDelSuceso(id),
       de: "suceso",
+      cambios: guardados.get(id) ?? [],
       origen: { tabla: "sucesos", id },
       dueno: { sucesoId: id },
       antes: anterior,

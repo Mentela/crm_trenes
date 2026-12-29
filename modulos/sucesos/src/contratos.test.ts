@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { tipoValido } from "@crm/eventos";
+import { motivoDeExterno } from "@crm/eventos/definicion";
 import { describe, expect, it } from "vitest";
 import { EVENTOS_DE_SUCESOS, RESERVADOS_DE_SUCESOS } from "./contratos.ts";
 
@@ -52,7 +53,26 @@ describe("eventos del módulo", () => {
   });
 
   it("los únicos datos reservados son los que SPEC.md declara", () => {
-    expect(RESERVADOS_DE_SUCESOS).toEqual({ arrollamientoRegistrado: ["conductor"] });
+    expect(RESERVADOS_DE_SUCESOS).toEqual({
+      arrollamientoRegistrado: ["conductor"],
+      convenioDePasajerosVinculado: ["tren"],
+    });
     expect(spec).toContain("Reservados: `conductor`");
+    expect(spec).toContain("Reservados: `tren`");
+  });
+
+  // Lista cerrada (T1-551; contrato 7.6.5.1): lo que está acá sale a cualquier suscripción externa que lo pida, también con
+  // `*`. Sumar uno es una decisión: su destinatario, su artículo y su motivo van en SPEC.md.
+  it("REQ-SUC-014: a un sistema externo sale solo el envío registrado a la CNRT, y SPEC.md dice por qué", () => {
+    const externos = Object.values(EVENTOS_DE_SUCESOS)
+      .filter(({ tipo, version }) => motivoDeExterno(tipo, version) !== undefined)
+      .map(({ tipo, version }) => `${tipo} v${version}`);
+    expect(externos).toEqual(["sucesos.documento-enviado-a-la-cnrt v1"]);
+
+    const seccion = spec.split("### Cuáles salen a un sistema externo")[1]?.split("\n### ")[0] ?? "";
+    const enLaTabla = [...seccion.matchAll(/^\| `(sucesos\.[a-z-]+)` · versión (\d+) \|/gm)].map(
+      (m) => `${m[1]} v${m[2]}`,
+    );
+    expect(enLaTabla).toEqual(externos);
   });
 });

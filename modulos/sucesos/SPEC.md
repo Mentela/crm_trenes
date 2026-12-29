@@ -54,6 +54,20 @@ Salvo que se diga otra cosa, ningún evento lleva datos personales: las víctima
 
 Todas las fechas van en ISO 8601 con zona horaria. `km` es un número con tres decimales.
 
+### Cuáles salen a un sistema externo
+
+A un sistema externo suscripto sale solo lo que `EVENTOS_DE_SUCESOS` declara con `eventoExterno` (T1-550 y T1-551; contrato 7.6.5.1; Ley 25.326, art. 4). Es uno:
+
+| Evento | Destinatario | Por qué puede salir |
+| --- | --- | --- |
+| `sucesos.documento-enviado-a-la-cnrt` · versión 1 | La CNRT (contrato 7.6.5.1; técnico 8.4.1) | Se publica cuando el concesionario registra que ya mandó el documento. Desde ahí la CNRT lo ve en el sistema, con todos los campos que lleva el evento |
+
+- **Los demás son internos**, también si se pide su tipo exacto. En duda, interno. La lista está cerrada en `contratos.test.ts`; `http/eventosExternos.test.ts` la comprueba con una suscripción `*`. El detalle de cada evento está en la nota de T1-551.
+- **La emisión no sale.** `sucesos.documento-para-la-cnrt-emitido` se publica antes de mandar el documento, y ese corte se puede descartar.
+- **Lo que pasa después con el envío tampoco.** Ni la decisión sobre su hora (`sucesos.envio-a-la-cnrt-validado`) ni su anulación (`sucesos.envio-a-la-cnrt-anulado`): quien recibió el aviso no se entera por ese medio de que el envío se rechazó o se anuló, y lo ve al volver a leer el documento.
+- **Una suscripción no dice de quién es.** Con el filtro `*`, cualquier externo recibe el aviso, de cualquier empresa y línea; `empresaId` y `linea` van en los datos. Filtrar por empresa es de T2-86.
+- **No es retroactivo.** Los envíos registrados antes de T1-551 no salen.
+
 ### Campos comunes del recurso
 
 | Campo | Tipo | Qué es |
@@ -400,8 +414,10 @@ Lo publica el vínculo del suceso con un tren de pasajeros a su convenio (T1-32,
 | `vinculoId` | string | Id del vínculo |
 | `convenio` | string | Id del convenio del catálogo (`dominio/convenios.ts`) |
 | `operador` | `SOFSE` | Operador de pasajeros del convenio |
-| `tren` | string | Tren de pasajeros involucrado |
+| `tren` | string | Tren de pasajeros involucrado, como se escribió en el vínculo: el único evento con uno de los textos que T1-567 sacó de la auditoría |
 | `plazoDeAviso` | `48_horas_corridas` \| `2_dias_habiles` | Plazo del aviso de demandas del convenio |
+
+Reservados: `tren` (T1-567). La exportación completa sin los reservados no lo muestra acá; el valor vigente sale en `vinculos_con_convenio`.
 
 ### `sucesos.demanda-registrada` · versión 1
 
@@ -489,6 +505,15 @@ Los documentos reservados (informe /03 y denuncia; `DOCUMENTOS_RESERVADOS` de `s
 
 Bajo `/sucesos` (T1-29, `src/http/evidencias.ts`), con `config.permiso` `sucesos.evidencia`, `sucesos.expediente` y `sucesos.persona`: `GET /sucesos/evidencias` (listado filtrado en SQL por el alcance, con `linea`, `ramal`, `despuesDe` y `limite`), `GET /sucesos/:id/evidencias` (por hora de captura, paginado con `limite` y `despuesDe`; `siguiente` viene solo si hay otra página; T1-129), `POST /sucesos/:id/evidencias` (`archivo` con `tipo` y `contenido` en base64, `capturadaEn`, `origenDeCaptura`, `autor`, `nombreDeArchivo` y `descripcion`, estos dos sin datos personales; 422 con la captura a futuro o un autor que no es un identificador, 415 si el tipo no es JPEG, PNG o PDF o no coincide con el contenido, 413 si el archivo o el cuerpo superan `tamanoMaximoDeArchivo`, 429 pasado el límite de cargas del usuario en el suceso), `GET /sucesos/evidencias/:id`, `POST /sucesos/:id/expediente/verificacion` (la pueden pedir todos los que leen el suceso, también la CNRT; los documentos salen sin huella; 409 si hay otra del mismo suceso en curso, 422 si pasa el tope de archivos o de bytes), `POST /sucesos/:id/personas` (`rol` y los datos de la persona; 422 sin nombre, documento ni legajo) y `GET /sucesos/:id/personas/cantidad` (solo cuántos testigos, víctimas y personas con lesiones hay; la usa T1-37). Ninguna ruta reemplaza ni borra una evidencia. Ninguna ruta devuelve los datos de las personas ni el contenido de la denuncia, a ningún rol (tampoco al concesionario): la respuesta del alta, la auditoría y el evento llevan solo el id y el rol, nunca el valor ni un SHA-256 simple. Su lectura auditada con el rol de datos reservados es T1-87. Cada caso de uso carga el suceso (por su id, o el de la evidencia) y llama `exigir`: otra empresa u otro ramal reciben 404, el 404 de una evidencia no nombra su suceso, y no ven nada en los listados.
 
+## Errores del almacén y de la base en el log
+
+T1-558; REQ-PLA-003; Ley 25.326, arts. 4 y 9; `src/aplicacion/errorDelAlmacen.ts`. Lo que contesta el almacén puede nombrar a su usuario, la clave de acceso y lo que se firmó, y un error de la base puede citar un valor de la fila.
+
+- De un error del almacén salen del módulo solo `codigo`, `estado` (HTTP) y `pedido` (su id), cada uno si tiene la forma de uno; si no, `null`. La clave del objeto la pone el módulo.
+- De un error de la base, la clase y el código (`nombre` y `codigo`, el SQLSTATE).
+- Las rutas usan el almacén por `almacenDeEvidencias` o por `sinLoQueContesta`: lo que falla sale como `ErrorDelAlmacen`, y la API responde el mismo 500. Los errores de dominio de `@crm/archivos` no cambian.
+- Toda subida que falla deja además el aviso «No se pudo subir el archivo al almacén» con la clave y esos tres datos, en el log del pedido.
+
 ## Rutas de la investigación, las medidas y el cierre
 
 Bajo `/sucesos` (T1-30, `src/http/investigacion.ts`), con `config.permiso` `sucesos.investigacion`, `sucesos.medida` y `sucesos.suceso` (el cierre): `GET /sucesos/investigaciones` (listado filtrado en SQL por el alcance, con `linea`, `ramal`, `firmado`, `despuesDe` y `limite`), `POST /sucesos/:id/investigacion` (`causas`, `conclusiones` y `fundamentoSinMedidas`; 409 si ya existe o el suceso está cerrado), `GET /sucesos/:id/investigacion` (con su cronograma), `GET /sucesos/investigaciones/:id`, `PATCH /sucesos/investigaciones/:id` (con `version`; 409 si cambió o ya está firmado), `POST /sucesos/investigaciones/:id/firma` (con `version`; 422 sin causa o sin medidas ni fundamento, o con medidas y fundamento; 403 si no firma un `concesionario` de la empresa del suceso), `GET /sucesos/medidas` (listado filtrado en SQL por el alcance, con `linea`, `ramal`, `estado`, `vencidas` (`true`: solo las vencidas sin cumplir; `false`: todas menos esas; T1-129), `despuesDe` y `limite`), `GET` y `POST /sucesos/:id/medidas` (`origen`, `autoridad`, `descripcion`, `responsable` y `vence`; 422 sin autoridad en «otra autoridad» o con un vencimiento anterior al suceso, 409 si es de la investigación y no hay informe o ya está firmado), `GET /sucesos/medidas/:id` (con `vencida`, `alertadaEn` y los ids de sus evidencias), `POST /sucesos/medidas/:id/evidencias` (como `POST /sucesos/:id/evidencias`), `POST /sucesos/medidas/:id/cumplimiento` (`cumplidaEn` y `version`; 422 sin evidencia) y `POST /sucesos/medidas/:id/verificacion` (`verificadaEn`, `evaluacionDeEficacia` y `version`; 409 si no está cumplida, 422 sin la evaluación) y `POST /sucesos/:id/cierre` (`version` del suceso; 409 si no está normalizado o ya está cerrado, 422 con todo lo que falta: el informe firmado, el expediente presentado y sus documentos del cierre). Cada caso de uso carga el suceso (por su id, o el del informe o la medida) y llama `exigir`: otra empresa u otro ramal reciben 404, el 404 de un informe o una medida no nombra el suceso, y no ven nada en los listados.
@@ -570,7 +595,7 @@ Emitido y sin enviar (T1-495; contrato 7.6.5.1). Un corte emitido se puede desca
 - Exportación del módulo: no salen su fila de `documentos_a_la_cnrt` ni la de `informes_registrados`, que lleva el mismo id.
 - Revisión de ubicaciones: `figuraEn` no lo cuenta.
 
-Límite: el evento `sucesos.documento-para-la-cnrt-emitido` sale al emitir, también a una suscripción externa cuyo filtro lo incluya. Lleva el id, el período, el corte, la huella y cuántos sucesos tiene, y no el contenido.
+Eventos: el de la emisión, `sucesos.documento-para-la-cnrt-emitido`, es interno. A un sistema externo sale solo el del envío registrado (T1-551; «Cuáles salen a un sistema externo»).
 
 Relojes. El parte del día D vence al terminar D+1 (decisión del 2026-11-30) y el registro, con `relojDeRemision` (T1-275 cambia su plazo). La hora declarada se trata como la del hecho relevante, por analogía (decisiones del 2026-12-18 y del 2026-12-22; anexo IV 5.5): registrado hasta 15 minutos después, cumple a la hora declarada; más tarde, a la del registro, salvo que con eso quede fuera de plazo, la declarada esté en plazo y haya archivo: ahí queda `a_validar` hasta que lo decida un `jefe_up` de la línea que no lo registró. Para validar hacen falta las dos cosas, ese cargo y todas las empresas en el alcance. En el entorno de pruebas las reúnen los dos Jefes de UP desde T1-461: `jefe-up-belgrano` en Belgrano y `jefe-up-san-martin-urquiza` en San Martín y Urquiza. Antes del primer envío real, el Jefe de UP de cada línea necesita también todas las empresas en su alcance: con menos recibe 404 y el envío queda en `a_validar`. Con un rechazo, otro envío del período queda a validar solo si el rechazado se anuló, y una sola vez («Otra validación tras un rechazo»). La alerta del día sin parte y la del registro miran que haya algún envío registrado y sin anular, sin importar si cumplió en plazo.
 
@@ -631,7 +656,7 @@ T1-496; REQ-SUC-008 y REQ-SUC-017; contrato 7.6.4.2 y 24.3.3; Ley 25.326, arts. 
 - **Desde el alta**, en cualquier estado del suceso y se haya comunicado o no. El envío a la autoridad se registra después de hecho, con la hora declarada (`enviadaEn`): si se manda a las 10:00, se corrige el km a las 10:30 y se registra el envío a las 11:00, al corregir no se sabe que ya se informó. El alta no deja filas. La fila de `estado` que deja `POST /sucesos/:id/informar` dice cuándo pasó a «informado», y las comunicaciones llevan su hora.
 - **Quién la escribe:** todo caso de uso que escribe la fila de `sucesos.sucesos`: la edición, el paso a informado, el inicio de los trabajos, la normalización, el descarte del hecho relevante, el cierre y la corrección de ubicaciones (que deja también la suya en `correcciones_de_ubicacion`). Compara la fila entera antes y después, en la misma transacción que el cambio. Una edición que no cambia nada no deja fila; cambiar y volver atrás deja las dos.
 - **Con valores** (`CON_VALORES`; `con_valores` en true): catálogos, códigos, números, fechas, marcas y lo que arma el sistema.
-- **Con valores reservados** (`CON_VALORES_RESERVADOS`; `con_valores` en false): `tren`, `locomotora`, `origen`, `destino`, `clima` y `magnitud.vagones`. Se escriben a mano y su valor vigente es público, pero el anterior pudo nombrar a alguien. Van en `valor_anterior_reservado` y `valor_nuevo_reservado`, que la migración marca `reservado`: no salen en el expediente sin `incluirReservados`, ni en la exportación general (tampoco con el rol, como todo lo que marca una migración), ni en la completa sin los reservados. La fila sale igual y dice que el dato cambió. Vale solo para esta tabla: la auditoría lleva esos seis campos en claro, también lo que decían (`RESERVADOS_EN_LA_AUDITORIA.suceso` no los incluye), y sale entera en la completa aunque se pida sin los reservados. Ya era así antes de esta tabla.
+- **Con valores reservados** (`CON_VALORES_RESERVADOS`; `con_valores` en false): `tren`, `locomotora`, `origen`, `destino`, `clima` y `magnitud.vagones`. Se escriben a mano y su valor vigente es público, pero el anterior pudo nombrar a alguien. Van en `valor_anterior_reservado` y `valor_nuevo_reservado`, que la migración marca `reservado`: no salen en el expediente sin `incluirReservados`, ni en la exportación general (tampoco con el rol, como todo lo que marca una migración), ni en la completa sin los reservados. La fila sale igual y dice que el dato cambió. La auditoría no lleva esos valores: dice qué campo cambió y el id de su fila acá (T1-567, «Textos que la auditoría no copia»). Los registros de antes de T1-567 los llevan en claro y son inalterables; solo había datos de prueba.
 - **Sin valores** (`SIN_VALORES`; `con_valores` en false y los cuatro nulos): `otros_datos`, `descarte_de_hecho_relevante`, `no_aplica[].fundamento`, `magnitud.detalle`, `conductor` y `jefe_tren`. Ya tienen su tabla reservada. Volver a cargar el conductor o el jefe de tren deja fila aunque sea el mismo dato, para que el expediente no lo confirme.
 - **No se listan** (`NO_SE_LISTAN`): los ids, el alta, la versión, la hora de actualización, la conservación y quién cerró.
 - Una columna nueva de `sucesos` tiene que ir en una de las cuatro listas: si no, falla `src/db/migracion0039.test.ts`, y mientras tanto sale sin valores. Lo mismo una parte nueva de `magnitud` o de `noAplica` (`src/http/cambiosDesdeInformado.test.ts`). La base rechaza un valor en un campo que no está en la lista de esa columna; sumar uno pide una migración.
@@ -691,6 +716,7 @@ T1-471, T1-473, T1-456, T1-532 y T1-494; REQ-SUC-006, REQ-SUC-014, REQ-SUC-016 y
 - Los demás registros llevan «[reservado]» en cada texto y cada huella de la tabla de arriba, y también en los legajos y nombres de `personal_del_pre` y los `asistentes` de `capacitaciones_del_pre`, que la migración marca como reservados. El nulo queda nulo. La lista es `RESERVADOS_EN_LA_AUDITORIA` de `src/dominio/textosEnLaAuditoria.ts`, y un test falla si una columna reservada en las exportaciones no está clasificada ahí.
 - Los registros del plan de respuesta (versiones, coordinaciones, cambios significativos, contactos de emergencia, recursos de auxilio, simulacros y capacitaciones) llevan «[reservado]» en sus textos escritos a mano, también en los que la exportación general saca completos: de la tabla se pueden corregir y de la auditoría, no. Quedan en claro el título y la referencia del documento de una versión, y el operador de una coordinación (T1-456).
 - En una edición, el valor que se pisó ya no está en su tabla: va a `sucesos.textos_de_la_auditoria` (migración 0033, T1-473), y `antes` y `despues` llevan «[reservado]». `antes.textosGuardados` dice qué dato era y el id de su fila: `[{ "campo": "noAplica[0].fundamento", "id": "tau_…" }]`, con el lugar en la lista de `antes`, nunca el valor ni su huella. Cada texto se compara con el del mismo elemento, no con cualquiera que diga lo mismo: los «no aplica» por su dato, las medidas del cronograma por su id, las coordinaciones de una versión por su id, los asistentes por su legajo, y las causas del informe y los participantes y las acciones de un simulacro por su lugar en la lista. Estos tres no tienen id: si se quita uno, los que se corren de lugar se guardan también, aunque sigan en su tabla.
+- El tren, la locomotora, el origen, el destino, el clima y los vagones de un suceso (`CON_VALORES_RESERVADOS`; T1-567; REQ-PLA-003 y REQ-PLA-011) van también como «[reservado]», aunque su valor vigente salga completo en las exportaciones: del suceso se corrigen y de la auditoría, no. El nulo queda nulo y una lista sin vagones, vacía. En el alta no hay más que la marca: el valor está en el suceso. En una edición, los dos valores están solo en la fila de `cambios_del_suceso` (no se copian a `textos_de_la_auditoria`), y `despues.cambiosGuardados` dice qué campo cambió y el id de esa fila: `[{ "campo": "tren", "id": "cds_…" }]`, también si antes o después no tenía dato. Si no cambió ninguno de los seis, la clave no está. Si un valor pisado no tuviera su fila, `auditarCambio` falla y no se guarda nada. El `tren` del vínculo con un convenio de pasajeros también va como «[reservado]»: el vínculo no se edita y lo tiene.
 - Corregir el conductor o el jefe de tren (T1-485; Ley 25.326, art. 4; contrato 24.3.3) deja además un registro propio, `modificar` sobre `sucesos.persona/<id>`, con el suceso, el rol, el nombre y el legajo como «[reservado]» (el que no está, nulo) y en `antes.textosGuardados` cuál cambió y el id de la fila con lo que decía, también si se borró. Esa fila se conserva lo mismo que la de la persona. La que faltaba y se carga en la edición queda como `crear`. El alta no deja ese registro: no pisa nada. Lo corregido antes de T1-485 no se guardó y no se recupera.
 - La autoridad y el motivo de un pedido de expediente (también del rechazado por una evidencia alterada) y el motivo de una lectura de datos reservados van a la misma tabla, con `tipo` `acceso` y el id en `despues.textosGuardados`. La autoridad es texto libre de hasta 200 caracteres, no un organismo de un catálogo, y puede nombrar a quien la representa: por eso no queda en claro.
 - El motivo de una corrección (T1-442) va a la misma tabla con `tipo` `motivo_de_correccion` (migración 0035), una fila por suceso corregido; en la auditoría, `despues.motivo` es «[reservado]» y el id está en `despues.textosGuardados`. Lo guarda `auditarCambio` con `motivo`.
@@ -712,9 +738,20 @@ where r.recurso = 'sucesos.suceso/suc_…'
 order by r.secuencia;
 ```
 
+Los seis campos de `cambiosGuardados`, con los dos valores de cada edición:
+
+```sql
+select r.secuencia, r.registrado_en, c.campo, c.valor_anterior_reservado, c.valor_nuevo_reservado
+from auditoria.registro r
+cross join lateral jsonb_array_elements(r.despues -> 'cambiosGuardados') g
+join sucesos.cambios_del_suceso c on c.id = g ->> 'id'
+where r.recurso = 'sucesos.suceso/suc_…'
+order by r.secuencia;
+```
+
 Para el conductor o el jefe de tren, el `recurso` es `'sucesos.persona/per_…'`, con el id de su fila en `personas_del_suceso`.
 
-Cada `texto` va en su `campo` de `antes`. Un «[reservado]» que no figura en `textosGuardados` no cambió en esa edición: vale lo que diga la edición siguiente que lo pisó o, si no hay otra, su tabla. El `despues` es el `antes` de la edición siguiente o, en la última, lo que hay en la tabla. Para los asistentes de una capacitación se reconstruye quiénes eran, no en qué orden.
+Cada `texto` va en su `campo` de `antes`. Un «[reservado]» que no figura en `textosGuardados` ni en `cambiosGuardados` no cambió en esa edición: vale lo que diga la edición siguiente que lo pisó o, si no hay otra, su tabla. El `despues` es el `antes` de la edición siguiente o, en la última, lo que hay en la tabla. Para los asistentes de una capacitación se reconstruye quiénes eran, no en qué orden.
 
 `@crm/sucesos/worker` expone `TEXTOS_LIBRES` y `HUELLAS_DE_TEXTOS_RESERVADOS` para que la exportación completa del worker reserve las mismas columnas (T1-469).
 

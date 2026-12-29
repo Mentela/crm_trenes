@@ -17,6 +17,9 @@ const claveDe = (tipo: string, version: number) => `${version} ${tipo}`;
  * Se publica como los demás: `publicar(trx, { ...EVENTOS_DE_X.avisoPresentado, datos })`. `publicar` busca la declaración
  * por tipo y versión, y no mira nada más de lo que le pasan. Vale solo para esa versión: si cambian los datos hay que
  * volver a decidir.
+ *
+ * Un módulo declara solo sus eventos: el prefijo del tipo es el nombre de su carpeta. Acá no se sabe quién llama, así que
+ * lo comprueba `definicion.test.ts`, que lee cada contrato (T1-573).
  */
 export function eventoExterno<const Tipo extends string, const Version extends number>(definicion: {
   tipo: Tipo;
