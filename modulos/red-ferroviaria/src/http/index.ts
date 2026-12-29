@@ -2,6 +2,7 @@
 // el punto de composición (ADR 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara
 // `config.permiso` (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance del usuario (línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe. Las lecturas van a una fecha explícita: la red no tiene «ahora».
+// La de las versiones de un tramo la usa solo para decir la numeración de la que rige, que es la que pide una corrección.
 // Las que escriben (carga inicial y corrección de atributos, T1-379) están en `escrituras.ts`, y las del Acta de TdP
 // (T1-421), en `actaDeTdP.ts`.
 import type { Almacen } from "@crm/archivos";
@@ -11,6 +12,7 @@ import type { Reloj } from "@crm/nucleo";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import { bajasYCorreccionesDelUsuario, type FiltroDeBajasYCorrecciones } from "../aplicacion/bajasYCorrecciones.ts";
+import { hoyEnArgentina } from "../aplicacion/correcciones.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import {
   type ConsultaDeCalibracion,
@@ -149,7 +151,8 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           response: { 200: esquemas.versionesDeTramo, ...esquemas.erroresDeLectura },
         },
       },
-      (request) => versionesDelTramoDelUsuario(db, usuarioDe(request), request.params.tramoId),
+      (request) =>
+        versionesDelTramoDelUsuario(db, usuarioDe(request), request.params.tramoId, hoyEnArgentina(deEscritura)),
     );
 
     app.get<{ Querystring: ConsultaDeSituaciones }>(

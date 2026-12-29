@@ -778,7 +778,8 @@ describe("dos pedidos a la vez", () => {
       [PROGRESIVAS, pedido("a-la-vez-3", [15, 25])],
       [PROGRESIVAS, pedido("a-la-vez-3", [16, 26])],
     ]);
-    expect(estados).toEqual([201, 422]);
+    // El segundo se armó con los km de antes de correrlo (T1-560).
+    expect(estados).toEqual([201, 409]);
     expect(await kmDe("a-la-vez-3", DIA)).toEqual([[15, 25]]);
     await sinNadaSuelto("a-la-vez-3");
   });
