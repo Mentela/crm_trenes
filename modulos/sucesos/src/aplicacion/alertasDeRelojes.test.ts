@@ -117,6 +117,33 @@ function contarSentencias() {
   return { db, sentencias };
 }
 
+/**
+ * Espera a que un `vacuum` pueda sacar las versiones de fila que dejaron muertas las transacciones ya confirmadas
+ * (T1-588): que ninguna otra conexión de esta base tenga una foto anterior a este momento. PostgreSQL no limpia lo que
+ * una foto abierta todavía puede ver, y el mantenimiento automático (un `analyze`, por ejemplo) toma la suya cuando
+ * quiere. Al llegar al tope falla y dice quién la retiene, sin su consulta.
+ */
+async function esperarQueSePuedaLimpiar() {
+  const topeMs = 20_000;
+  // Todo lo confirmado hasta acá tiene un número de transacción anterior a este.
+  const { rows } = await sql<{ xid: string }>`select pg_current_xact_id()::xid::text as xid`.execute(entorno.db);
+  const xid = rows[0]?.xid as string;
+  const limite = Date.now() + topeMs;
+  for (;;) {
+    // `age` compara bien aunque el contador de transacciones dé la vuelta: más edad, más vieja.
+    const { rows: retienen } = await sql<{ backend_type: string; application_name: string }>`
+      select backend_type, application_name from pg_stat_activity
+      where datname = current_database() and pid <> pg_backend_pid() and age(backend_xmin) > age(${xid}::xid)
+      order by backend_type, application_name`.execute(entorno.db);
+    if (retienen.length === 0) return;
+    if (Date.now() >= limite) {
+      const quienes = retienen.map((r) => `${r.backend_type} (${r.application_name || "sin application_name"})`);
+      throw new Error(`A los ${topeMs} ms sigue abierta una foto que no deja limpiar la tabla: ${quienes.join(", ")}`);
+    }
+    await new Promise((seguir) => setTimeout(seguir, 50));
+  }
+}
+
 describe("tarea de los relojes de 24 h del suceso a escala", () => {
   it("REQ-SUC-004: con muchos relojes vencidos ya alertados, una corrida no inserta, no audita ni publica nada y la consulta no los devuelve", async () => {
     const ids = await sucesos("emp-arl-muchos", "2027-07-01T10:00:00-03:00", 8);
@@ -289,6 +316,9 @@ describe("tarea de los relojes de 24 h del suceso a escala", () => {
 
     // Más tarde no hay nada que avisar: la consulta no devuelve nada y el plan no lee ninguno de estos relojes. El
     // vacuum (en producción, el autovacuum) limpia del índice las entradas de las versiones de antes de la marca.
+    // Solo puede si nadie tiene abierta una foto anterior a la marca: se espera eso, y recién ahí se limpia y se mide una
+    // sola vez (T1-588).
+    await esperarQueSePuedaLimpiar();
     await sql`vacuum analyze sucesos.relojes_del_suceso`.execute(entorno.db);
     const despues = new Date("2027-07-20T10:00:00-03:00");
     expect(await relojesPorAvisar(entorno.db, despues, { limite: 1000 })).toEqual([]);
