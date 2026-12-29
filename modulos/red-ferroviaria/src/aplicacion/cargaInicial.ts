@@ -332,7 +332,7 @@ export const cargarResponsable = (
     async (trx, contexto, reloj) => {
       const { cambio: _cambio, ...responsable } = await asignarResponsable(trx, entrada, contexto, reloj);
       // Al final, para que un km sin tramo lo diga como siempre (422). Si es vieja, la transacción deshace la asignación.
-      await exigirNumeracionLeida(trx, entrada.ramal, { numeracion });
+      await exigirNumeracionLeida(trx, entrada.ramal, { numeracion }, responsable.vigenteDesde);
       return responsable;
     },
   );

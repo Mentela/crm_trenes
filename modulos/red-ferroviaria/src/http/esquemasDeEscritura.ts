@@ -30,7 +30,7 @@ export const erroresDeEscritura = {
   403: problema("No es del concesionario, o su alcance no cubre la línea o el ramal"),
   404: problema("La línea, el ramal o el elemento no está en la red"),
   409: problema(
-    "Ya está cargado o se superpone; el pedido se armó con km de antes de correr un tramo (`numeracion-concurrente`); en la " +
+    "Ya está cargado o se superpone; los km del pedido se leyeron con otras progresivas (`numeracion-concurrente`); en la " +
       "carga inicial, también si la línea ya tiene su Acta de TdP",
   ),
   422: problema("No cumple una regla del pliego; en una corrección, también si falta el motivo"),
@@ -51,10 +51,12 @@ const km = { type: "number", description: "Progresiva global del ramal, a la mil
 /** La que vino con los km leídos (T1-560; REQ-RED-003 y REQ-RED-010). */
 const numeracion = {
   type: "string",
-  pattern: "^\\d{1,18}$",
+  pattern: "^\\d{1,18}(\\.\\d{4}-\\d{2}-\\d{2})?$",
   description:
     "La `numeracion` que vino con los km leídos (`GET /red/segmentos-de-capa`, `/red/ficha` o `/red/tramos/:tramoId`). " +
-    "Obligatoria si trae km y alguna vez se corrió un tramo del ramal: si falta o no es la de ahora, 409 `numeracion-concurrente`",
+    "Obligatoria si trae km y alguna vez se corrió un tramo del ramal. Es la de una lectura a la fecha en cuyas progresivas " +
+    "se toman los km, que dice la descripción de la ruta: si falta, si es la de una fecha con otras progresivas o si después " +
+    "se corrió un tramo del ramal, 409 `numeracion-concurrente`, que dice a qué fecha leer",
 } as const;
 /** Un texto que queda en claro en la auditoría (Ley 25.326, art. 4; T1-500): lo que es y qué no escribir en él. */
 const enClaro = (description: string) => `${description}. ${AYUDA_SIN_PERSONAS}`;

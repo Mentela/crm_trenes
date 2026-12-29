@@ -1,8 +1,12 @@
 // Un pedido con km que se armó antes de correr un tramo del ramal responde 409 y no guarda nada (T1-560; REQ-RED-003,
 // REQ-RED-010 y REQ-RED-033; técnico 24.1.3), por la ruta y con `crm_app`. Si se guardara, esos días quedarían con la clase
 // de otra vía y el acta los congelaría (contrato 5.4.2 y 9.6.7). HOY es 2026-06-15. A lee y manda; B corre el tramo.
+// También el que se armó con los km de una fecha en que el ramal tenía otras progresivas que las del día en que se toman.
+
+import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { candadoDelActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
+import { cambiarProgresivas } from "../aplicacion/progresivas.ts";
 import { estacion, HOY, importacion, USUARIOS } from "./entorno.test-utils.ts";
 import {
   ACTO,
@@ -68,21 +72,40 @@ const LAS_DEMAS: Record<string, { url: string; cuerpo: (r: string) => Promise<ob
   },
 };
 
+/** Los ramales de un tramo de los casos leídos a otra fecha. */
+const SOLOS = [
+  ...["segmentos", "ficha"].flatMap((r) => [`corrige-${r}`, `parte-${r}`]),
+  ...["cambio-antes", "tramo-leido", "futuro", "cerrada"],
+  ...["cargar-segmento", "responsable", "estacion", "paso", "obra"].map((r) => `${r}-antes`),
+];
+
 let e: EntornoDeNumeraciones;
 beforeAll(async () => {
   e = await crearEntornoDeNumeraciones({
     ...Object.fromEntries(
-      ["ejemplo", "partir", "sin-km", "cambio", "sacado", "aparte", "lecturas", ...Object.keys(LAS_DEMAS)].map((r) => [
-        r,
-        UNO,
-      ]),
+      [
+        "ejemplo",
+        "partir",
+        "sin-km",
+        "cambio",
+        "sacado",
+        "aparte",
+        "lecturas",
+        ...SOLOS,
+        ...Object.keys(LAS_DEMAS),
+      ].map((r) => [r, UNO]),
     ),
     ...Object.fromEntries(["corrige", "parte"].flatMap((r) => [1, 2].map((i) => [`${r}-${i}`, UNO]))),
-    "otro-tramo": DOS,
-    pasos: [
-      [10, 20],
-      [20, 30],
-    ],
+    ...Object.fromEntries(["otro-tramo", "dos-fechas", "desordenados"].map((r) => [r, DOS])),
+    ...Object.fromEntries(
+      ["pasos", "pasos-leidos"].map((r) => [
+        r,
+        [
+          [10, 20],
+          [20, 30],
+        ],
+      ]),
+    ),
   });
   await e.escribir(
     `${CARGA}/pasos-a-nivel`,
@@ -90,7 +113,8 @@ beforeAll(async () => {
       "urquiza",
       "pan.csv",
       "pagina;fila;ramal;km;denominacion;provincia;tipo;caracter;proteccion;zona_urbana;p1;p3\n" +
-        "40;1;paso;3,000;Ruta 14;Entre Ríos;Vehicular;Público;;;;\n",
+        "40;1;paso;3,000;Ruta 14;Entre Ríos;Vehicular;Público;;;;\n" +
+        "40;2;paso-antes;3,000;Ruta 14;Entre Ríos;Vehicular;Público;;;;\n",
     ),
   );
   await e.escribir(
@@ -99,7 +123,8 @@ beforeAll(async () => {
       "urquiza",
       "oda.csv",
       "pagina;fila;ramal;km;tipo;tablero;longitud;luz;material;provincia;estado_tramo;estado_pilares;estado_alas;estado_general;observaciones\n" +
-        "30;1;obra;3,000;Puente metálico;Abierto;;20,00;Acero;Entre Ríos;B;B;B;B;\n",
+        "30;1;obra;3,000;Puente metálico;Abierto;;20,00;Acero;Entre Ríos;B;B;B;B;\n" +
+        "30;2;obra-antes;3,000;Puente metálico;Abierto;;20,00;Acero;Entre Ríos;B;B;B;B;\n",
     ),
   );
 });
@@ -118,6 +143,13 @@ async function leido(ramal: string, capa?: Capa, dia: string = HOY) {
   const s = (segmentos as { capa: string; versionId: string }[]).find((x) => x.capa === capa);
   return { numeracion, ...(s && { versionId: s.versionId }) };
 }
+/** Lo mismo, de quien toma los km de la ficha, que no dice la versión: esa sale de los segmentos. */
+async function enLaFicha(ramal: string, dia: string) {
+  const { numeracion, clase } = await e.leer(`/red/ficha?ramal=${ramal}&km=5&fecha=${dia}&distanciaKm=1`);
+  return { leido: { ...(await leido(ramal, "clase", dia)), numeracion }, km: [clase[0].kmDesde, clase[0].kmHasta] };
+}
+/** La fecha a la que el 409 dice que hay que leer. */
+const aLeer = (detail: string): string => detail.match(/`fecha=(\d{4}-\d\d-\d\d)`/)?.[1] ?? detail;
 /** Lo guardado de un ramal, también lo que ya no vale. */
 const guardado = async (ramal: string) => {
   const filas = async (tabla: string) =>
@@ -213,6 +245,8 @@ describe("quien leyó antes de correr el tramo", () => {
       await invertir(r);
       await rechazaPorVieja(r, url, { ...pedido, ...A });
       await rechazaPorVieja(r, url, { ...pedido, numeracion: undefined });
+      // Leer ahora la víspera tampoco sirve: son los km de antes.
+      await rechazaPorVieja(r, url, { ...pedido, ...(await leido(r, undefined, VISPERA)) });
       await e.escribir(url, { ...pedido, ...(await leido(r)) });
     },
   );
@@ -246,13 +280,219 @@ describe("quien leyó antes de correr el tramo", () => {
     expect(await leido("aparte")).toEqual(A);
     expect(A).toEqual({ numeracion: "0" });
     await e.escribir(SEGMENTOS, { ...e.alta("aparte", "velocidad", [0, 7]), ...A });
-    // Las tres lecturas dicen la misma, a cualquier fecha.
+    // Las lecturas de una misma fecha dicen la misma, y la de antes del corrimiento, otra.
     const { numeracion } = await leido("lecturas");
-    expect(Number(numeracion)).toBeGreaterThan(0);
-    expect(await leido("lecturas", undefined, VISPERA)).toEqual({ numeracion });
-    expect((await e.leer(`/red/tramos/${await tramoDe("lecturas")}`)).numeracion).toBe(numeracion);
-    expect((await e.leer(`/red/ficha?ramal=lecturas&km=3&fecha=${HOY}&distanciaKm=1`)).numeracion).toBe(numeracion);
+    const { numeracion: deAntes } = await leido("lecturas", undefined, VISPERA);
+    expect(new Set(["0", numeracion, deAntes]).size).toBe(3);
+    expect(await leido("lecturas", undefined, INVERSION)).toEqual({ numeracion });
+    expect(await leido("lecturas", undefined, "2026-01-01")).toEqual({ numeracion: deAntes });
+    const { versiones } = await e.leer(`/red/tramos/${await tramoDe("lecturas")}`);
+    expect(versiones.map((v: { numeracion: string }) => v.numeracion)).toEqual([deAntes, numeracion]);
+    for (const [dia, suya] of [
+      [HOY, numeracion],
+      [VISPERA, deAntes],
+    ]) {
+      expect((await e.leer(`/red/ficha?ramal=lecturas&km=3&fecha=${dia}&distanciaKm=1`)).numeracion).toBe(suya);
+    }
     expect((await e.leer(`/red/ficha?ramal=aparte&km=3&fecha=${HOY}&distanciaKm=1`)).numeracion).toBe("0");
+  });
+});
+
+describe("quien leyó los km de antes después de correr el tramo", () => {
+  const LECTURAS = {
+    segmentos: async (r: string, dia: string) => ({
+      leido: await leido(r, "clase", dia),
+      km: (await kmDe(r, "clase", dia))[0],
+    }),
+    ficha: (r: string, dia: string) => enLaFicha(r, dia),
+  };
+
+  it.each(["segmentos", "ficha"] as const)(
+    "REQ-RED-010: %s: con los km de la víspera, corregir lo mal cargado y partir dan 409, y con los de la fecha que dice se guardan",
+    async (que) => {
+      const [corrige, parte] = [`corrige-${que}`, `parte-${que}`];
+      for (const r of [corrige, parte]) {
+        await e.escribir(SEGMENTOS, e.alta(r, "clase", [0, 10]));
+        await invertir(r);
+      }
+      const antes = await LECTURAS[que](corrige, VISPERA);
+      const hoy = await LECTURAS[que](corrige, HOY);
+      // La misma versión, con los mismos extremos: solo la numeración dice que son otros km.
+      expect(antes.km).toEqual([0, 10]);
+      expect(hoy).toEqual({ km: antes.km, leido: { ...antes.leido, numeracion: hoy.leido.numeracion } });
+      expect(antes.leido.numeracion).not.toBe(hoy.leido.numeracion);
+
+      const { detail } = await rechazaPorVieja(corrige, CORRIGE, {
+        ...antes.leido,
+        ...mal,
+        kmHasta: 7,
+        motivo,
+        ...ACTO,
+      });
+      expect(aLeer(detail)).toBe(HOY);
+      expect(detail).toContain("se leyeron a una fecha en que");
+      const deNuevo = await LECTURAS[que](corrige, aLeer(detail));
+      await e.escribir(CORRIGE, { ...deNuevo.leido, ...mal, kmDesde: 3, motivo, ...ACTO });
+      expect(await kmDe(corrige, "clase", VISPERA)).toEqual([[0, 7]]);
+      expect(await kmDe(corrige, "clase", HOY)).toEqual([[3, 10]]);
+
+      const alPartir = await LECTURAS[que](parte, VISPERA);
+      const problema = await rechazaPorVieja(parte, PARTE, { ...alPartir.leido, km: 7, motivo });
+      expect(aLeer(problema.detail)).toBe(HOY);
+      await e.escribir(PARTE, { ...(await LECTURAS[que](parte, HOY)).leido, km: 3, motivo });
+      expect(await kmDe(parte, "clase", VISPERA)).toEqual([
+        [0, 7],
+        [7, 10],
+      ]);
+    },
+  );
+
+  it("REQ-RED-010: los km de la víspera sirven para un «cambio» desde ese día, y los de hoy no", async () => {
+    const r = "cambio-antes";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [0, 10]));
+    await invertir(r);
+    const pedido = { caso: "cambio", vigenteDesde: VISPERA, kmHasta: 7, motivo };
+    const { detail } = await rechazaPorVieja(r, CORRIGE, { ...(await leido(r, "velocidad")), ...pedido });
+    expect(aLeer(detail)).toBe(VISPERA);
+    await e.escribir(CORRIGE, { ...(await leido(r, "velocidad", VISPERA)), ...pedido });
+    expect(await kmDe(r, "velocidad", "2026-04-29")).toEqual([[0, 10]]);
+    expect(await kmDe(r, "velocidad", VISPERA)).toEqual([[0, 7]]);
+    expect(await kmDe(r, "velocidad", HOY)).toEqual([[3, 10]]);
+  });
+
+  it.each(["cargar-segmento", "responsable", "estacion", "paso", "obra"])(
+    "REQ-RED-003: %s desde la víspera pide los km de la víspera, y no los de hoy",
+    async (que) => {
+      const r = `${que}-antes`;
+      const { url, cuerpo } = LAS_DEMAS[que] as (typeof LAS_DEMAS)[string];
+      const { caso, ...suyo } = (await cuerpo(r)) as { caso?: string };
+      const pedido = { ...suyo, ...(caso && { caso: "cambio" }), vigenteDesde: VISPERA };
+      await invertir(r);
+      const { detail } = await rechazaPorVieja(r, url, { ...pedido, ...(await leido(r)) });
+      expect(aLeer(detail)).toBe(VISPERA);
+      await e.escribir(url, { ...pedido, ...(await leido(r, undefined, VISPERA)) });
+    },
+  );
+
+  it("REQ-RED-003: cada versión de un tramo dice la numeración de sus km, y corregirlo pide la de la última", async () => {
+    const r = "tramo-leido";
+    await invertir(r);
+    const tramoId = await tramoDe(r);
+    const { versiones } = await e.leer(`/red/tramos/${tramoId}`);
+    const [vieja, ultima] = versiones as { numeracion: string }[];
+    const pedido = { tramoId, kmDesde: 11, kmHasta: 1, acto: "Nota AC 9/2026", actoFecha: HOY, motivo };
+    await rechazaPorVieja(r, PROGRESIVAS, { ...pedido, numeracion: vieja?.numeracion });
+    await e.escribir(PROGRESIVAS, { ...pedido, numeracion: ultima?.numeracion });
+  });
+
+  it("REQ-RED-003: con dos corrimientos de fechas distintas, los km son los de la fecha en que se toman", async () => {
+    const r = "dos-fechas";
+    await e.correr(r, 0, [10, 0], "2026-03-01");
+    await e.correr(r, 10, [20, 10], INVERSION);
+    const dias = ["2026-02-28", "2026-04-15", HOY];
+    const leidos = await Promise.all(dias.map((dia) => leido(r, undefined, dia)));
+    expect(new Set(leidos.map((l) => l.numeracion)).size).toBe(3);
+    for (const [i, vigenteDesde] of dias.entries()) {
+      const alta = e.alta(r, "velocidad", [i * 2, i * 2 + 1], { vigenteDesde });
+      for (const otra of leidos.filter((_, x) => x !== i)) await rechazaPorVieja(r, SEGMENTOS, { ...alta, ...otra });
+      await e.escribir(SEGMENTOS, { ...alta, ...leidos[i] });
+    }
+  });
+
+  it("REQ-RED-003: uno registrado después con fecha anterior deja viejo lo leído a cualquier fecha", async () => {
+    const r = "desordenados";
+    await e.correr(r, 10, [20, 10], INVERSION);
+    const dias = ["2026-02-28", "2026-04-15", HOY];
+    const leidos = await Promise.all(dias.map((dia) => leido(r, undefined, dia)));
+    await e.correr(r, 0, [10, 0], "2026-03-01");
+    for (const [i, vigenteDesde] of dias.entries()) {
+      const alta = e.alta(r, "velocidad", [i * 2, i * 2 + 1], { vigenteDesde });
+      for (const vieja of leidos) await rechazaPorVieja(r, SEGMENTOS, { ...alta, ...vieja });
+      await e.escribir(SEGMENTOS, { ...alta, ...(await leido(r, undefined, vigenteDesde)) });
+    }
+  });
+
+  it("REQ-RED-003: un corrimiento que todavía no rige deja viejo lo leído antes, y lo que se lee hoy sirve", async () => {
+    // Por la ruta no se puede: ninguna corrección admite una fecha futura. El caso de uso sí.
+    const r = "futuro";
+    const EMPIEZA = "2026-07-01";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [0, 10]));
+    const A = await leido(r, "velocidad");
+    const tramoId = await tramoDe(r);
+    const cambio = { tramoId, kmDesde: 100, kmHasta: 110, acto: "Nota AC 9/2026", actoFecha: HOY };
+    await cambiarProgresivas(
+      e.base.db,
+      { ...cambio, vigenteDesde: EMPIEZA },
+      { actor: "u" },
+      relojFijo(`${HOY}T15:00:00Z`),
+    );
+    const pedido = { ...mal, kmHasta: 7, motivo };
+    const B = await leido(r, "velocidad");
+    await rechazaPorVieja(r, CORRIGE, { ...B, ...pedido, numeracion: A.numeracion });
+    const { numeracion } = await leido(r, undefined, EMPIEZA);
+    expect(numeracion).not.toBe(B.numeracion);
+    await rechazaPorVieja(r, CORRIGE, { ...B, ...pedido, numeracion });
+    await e.escribir(CORRIGE, { ...B, ...pedido });
+    expect(await kmDe(r, "velocidad", HOY)).toEqual([[0, 7]]);
+    // La versión que empieza con el corrimiento se corrige con los km de su comienzo.
+    const C = await leido(r, "velocidad", EMPIEZA);
+    const { detail } = await rechazaPorVieja(r, CORRIGE, { ...C, ...pedido, kmHasta: 106, numeracion: B.numeracion });
+    expect(aLeer(detail)).toBe(EMPIEZA);
+  });
+
+  it("REQ-RED-010: con un tramo corrido y otro no, corregir en el que no se corrió pide los km de hoy y se guarda igual", async () => {
+    const r = "otro-tramo";
+    const [antes, hoy] = [await leido(r, "velocidad", VISPERA), await leido(r, "velocidad")];
+    const pedido = { ...mal, kmDesde: 3, motivo };
+    await rechazaPorVieja(r, CORRIGE, { ...antes, ...pedido });
+    await e.escribir(CORRIGE, { ...hoy, ...pedido });
+    expect(await kmDe(r, "velocidad", HOY)).toEqual([[3, 10]]);
+  });
+
+  it("REQ-RED-010: una versión que ya terminó se corrige con los km de sus últimos días, y no con los de hoy ni los del principio", async () => {
+    const r = "cerrada";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [0, 10]));
+    await e.correr(r, 0, [10, 0], "2026-03-01");
+    const corta = { caso: "cambio", vigenteDesde: "2026-04-01", valor: { kmPorHora: 25 }, kmHasta: 6, motivo };
+    await e.escribir(CORRIGE, { ...(await leido(r, "velocidad", "2026-04-01")), ...corta });
+    await e.correr(r, 0, [0, 10], INVERSION);
+    const pedido = { ...mal, kmHasta: 9, motivo };
+    const suya = await leido(r, "velocidad", "2026-03-31");
+    for (const dia of ["2026-02-01", HOY]) {
+      const { numeracion } = await leido(r, undefined, dia);
+      const { detail } = await rechazaPorVieja(r, CORRIGE, { ...suya, ...pedido, numeracion });
+      expect(await leido(r, "velocidad", aLeer(detail))).toEqual(suya);
+    }
+    await e.escribir(CORRIGE, { ...suya, ...pedido });
+    expect(await kmDe(r, "velocidad", "2026-02-28")).toEqual([[1, 10]]);
+    expect(await kmDe(r, "velocidad", "2026-03-31")).toEqual([[0, 9]]);
+  });
+
+  it("REQ-RED-010: los pasos de un 422 se pueden mandar uno tras otro, leyendo cada uno a su fecha o a la que dice el 409", async () => {
+    const r = "pasos-leidos";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [20, 30]));
+    await e.correr(r, 20, [30, 20], "2026-04-05");
+    const leer = async (dia: string) => ({ ...(await leido(r, "velocidad", dia)), motivo, ...ACTO });
+    const corta = { caso: "cambio", vigenteDesde: "2026-05-10", kmDesde: 10 };
+    await e.escribir(CORRIGE, { ...(await leer("2026-05-10")), ...corta });
+    await e.correr(r, 20, [20, 30], "2026-05-20");
+    const pedido = { ...mal, kmHasta: 28 };
+    const { errores } = await e.rechazar(422, CORRIGE, { ...(await leer("2026-05-05")), ...pedido });
+
+    let releidos = 0;
+    for (const paso of pasosDel422(errores[0].mensaje)) {
+      const { dia, ...suyo } = paso ?? { dia: "2026-05-05", ...pedido };
+      const conFecha = { ...suyo, ...(paso?.caso === "cambio" && { vigenteDesde: dia }) };
+      const r1 = await e.pedir("POST", USUARIOS.concesionario, CORRIGE, { ...(await leer(dia)), ...conFecha });
+      if (r1.statusCode === 201) continue;
+      expect(r1.json().type).toContain("numeracion-concurrente");
+      releidos += 1;
+      await e.escribir(CORRIGE, { ...(await leer(aLeer(r1.json().detail))), ...conFecha });
+    }
+    // El de la versión que rige desde el 10-05, mal cargada: se toma con los km de hoy, y el tramo se corrió el 20-05.
+    expect(releidos).toBe(1);
+    expect(await kmDe(r, "velocidad", "2026-05-05")).toEqual([[20, 28]]);
+    expect(await kmDe(r, "velocidad", HOY)).toEqual([[10, 30]]);
   });
 });
 

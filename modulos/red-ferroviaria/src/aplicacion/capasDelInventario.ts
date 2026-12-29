@@ -77,7 +77,7 @@ import {
   exigirMotivo,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
-import { type ConNumeracion, exigirNumeracionLeida } from "./numeracionLeida.ts";
+import { type ConNumeracion, diaDeLosKm, exigirNumeracionLeida } from "./numeracionLeida.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import {
   conSuOrigen,
@@ -153,7 +153,7 @@ export const cargarSegmentoDeCapa = (
       const { ramal, vigenteDesde } = segmento;
       exigirVigenciaHastaHoy(vigenteDesde, fechaCivilEnArgentina(reloj.ahora()), { que: "Un segmento" });
       exigirDentroDelRamal(await tramosALaFecha(trx, { fecha: vigenteDesde, ramal }), segmento, vigenteDesde);
-      await exigirNumeracionLeida(trx, ramal, { numeracion });
+      await exigirNumeracionLeida(trx, ramal, { numeracion }, vigenteDesde);
       const deEstaVia = enLaVia(await numeracionesDelRamal(trx, ramal), segmento, vigenteDesde);
       const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), { ...segmento, enLaVia: deEstaVia });
       if (acto !== null && (entrada.acto ?? "").trim() === "") throw cambioInvalido([{ campo: "acto", mensaje: acto }]);
@@ -222,6 +222,12 @@ async function ubicarVersion(trx: Trx, versionId: string): Promise<DondeEsta> {
   return { linea: fila.linea, ramal: fila.ramal, segmentoId: fila.segmento_id, capa: fila.capa };
 }
 
+/** `diaDeLosKm` de una versión. La que ya no vale se rechaza después (409 `segmento-concurrente`): da lo mismo qué día. */
+async function diaDeLaVersion(trx: Trx, donde: DondeEsta, versionId: string, hoy: FechaCivil): Promise<FechaCivil> {
+  const leida = (await versionesDelSegmento(trx, donde)).find((v) => v.versionId === versionId);
+  return leida ? diaDeLosKm(trx, donde.ramal, leida, hoy) : hoy;
+}
+
 function exigirCapaDeClase({ capa }: DondeEsta): void {
   if (capa === "clase") return;
   throw segmentoInvalido([{ campo: "versionId", mensaje: `Ese segmento es de ${capa}, no de clase de vía` }]);
@@ -241,7 +247,7 @@ export type SegmentoCorregido = DatosSegmentoDeCapaCorregido & { versiones: Segm
  * Corrige la vía, los km o los datos de un segmento de las cuatro capas. «mal-cargado» vale desde el principio del dato
  * equivocado y reemplaza las versiones que lo traían; «cambio», desde `vigenteDesde`. Con `inicio`, lo que estaba mal
  * cargado es el día desde el que rige el segmento. Ninguna versión se borra. Con km, el pedido dice en qué numeración se
- * leyeron: si después se corrió un tramo del ramal, 409 (T1-560).
+ * leyeron: si no es la del día en que se toman, o si después se corrió un tramo del ramal, 409 (T1-560).
  */
 export const corregirSegmentoDeCapa = (
   deps: DependenciasDeEscritura,
@@ -257,7 +263,10 @@ export const corregirSegmentoDeCapa = (
       await candadoDeImportacion(donde.linea).execute(trx);
       const { motivo: _motivo, acto, actoFecha, numeracion, ...pedido } = entrada;
       if (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined) {
-        await exigirNumeracionLeida(trx, donde.ramal, { numeracion });
+        const { caso, vigenteDesde, versionId } = pedido;
+        const suyo = caso === "cambio" ? vigenteDesde : undefined;
+        const dia = suyo ?? (await diaDeLaVersion(trx, donde, versionId, hoyEnArgentina(deps)));
+        await exigirNumeracionLeida(trx, donde.ramal, { numeracion }, dia);
       }
       exigirVigenciaHastaHoy(pedido.inicio, hoyEnArgentina(deps), { campo: "inicio" });
       return aplicar(trx, usuario, donde, pedido, {
@@ -590,9 +599,9 @@ export const partirSegmentoDeClase = (
       const donde = await ubicarVersion(trx, entrada.versionId);
       exigirCapaDeClase(donde);
       const { linea, ramal, segmentoId } = donde;
-      await exigirNumeracionLeida(trx, ramal, entrada);
-      const versiones = await bloquearVersiones(trx, donde, entrada.versionId);
       const hoy = fechaCivilEnArgentina(reloj.ahora());
+      await exigirNumeracionLeida(trx, ramal, entrada, await diaDeLaVersion(trx, donde, entrada.versionId, hoy));
+      const versiones = await bloquearVersiones(trx, donde, entrada.versionId);
       const n = await numeracionesDelRamal(trx, ramal);
       const corte = ubicarCorte(versiones, { versionId: entrada.versionId, km }, n, hoy);
       // REQ-RED-003: el corte pasa a ser una progresiva de las dos partes, y la vía entre dos tramos no es de ninguno.

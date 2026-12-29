@@ -51,7 +51,7 @@ import {
 } from "./escrituraDelUsuario.ts";
 import { candadoDelActaDeTdP } from "./inventarioDeInicio.ts";
 import type { TramoPublico } from "./lecturas.ts";
-import { type ConNumeracion, exigirNumeracionLeida } from "./numeracionLeida.ts";
+import { type ConNumeracion, diaDeLosKm, exigirNumeracionLeida } from "./numeracionLeida.ts";
 import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { cambiarProgresivas } from "./progresivas.ts";
 import { leerVersiones } from "./redALaFecha.ts";
@@ -175,7 +175,7 @@ export const corregirKmDeEstacion = (
     (trx) => ubicarEstacion(trx, entrada.estacionId),
     async (trx, { linea, ramal }, motivo) => {
       const { actor } = contextoDe(usuario);
-      await exigirNumeracionLeida(trx, ramal, entrada);
+      await exigirNumeracionLeida(trx, ramal, entrada, entrada.vigenteDesde);
       const km = normalizarKm(entrada.km, "km");
       const cambio = validarCambio(
         { vigenteDesde: entrada.vigenteDesde, fundamento: motivo },
@@ -252,12 +252,17 @@ export const corregirProgresivas = (
     (trx) => ubicarTramo(trx, entrada.tramoId),
     async (trx, { ramal }, motivo) => {
       const { motivo: _motivo, numeracion, ...datos } = entrada;
-      await exigirNumeracionLeida(trx, ramal, { numeracion });
       const [vigente] = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${entrada.tramoId}::bigint`, {
         ultima: true,
         bloquear: true,
       });
       if (!vigente) throw noEncontrado("Tramo", entrada.tramoId);
+      await exigirNumeracionLeida(
+        trx,
+        ramal,
+        { numeracion },
+        await diaDeLosKm(trx, ramal, vigente, hoyEnArgentina(deps)),
+      );
       const corregidas = {
         kmDesde: normalizarKm(entrada.kmDesde, "kmDesde"),
         kmHasta: normalizarKm(entrada.kmHasta, "kmHasta"),

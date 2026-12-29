@@ -9,7 +9,6 @@ import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { expect } from "vitest";
-import { numeracionDelRamal } from "../aplicacion/numeracionLeida.ts";
 import { crearPluginDeRedFerroviaria, type DependenciasDeRedFerroviaria } from "./index.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
@@ -101,8 +100,9 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   await app.ready();
 
   /**
-   * El pedido de quien acaba de leer los km: en un ramal en el que se corrió un tramo lleva la numeración de ahora. El que
-   * ya dice una queda como está, y con `numeracion: undefined` va sin ella.
+   * El pedido de quien acaba de leer los km a la fecha en que los pide: con `vigenteDesde`, ese día; si no, hoy o, si la
+   * versión del segmento ya terminó, su último día. Lee por la ruta y manda la numeración que vino, si en el ramal se corrió
+   * un tramo. El que ya dice una queda como está, y con `numeracion: undefined` va sin ella.
    */
   async function conNumeracion(url: string, payload: object): Promise<object> {
     const p = payload as Record<string, unknown>;
@@ -115,7 +115,22 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
       const consulta = `select ramal from ${tabla} where ${columna}::text = $1 limit 1`;
       ramal = (await base.pool.query<{ ramal: string }>(consulta, [p[dato]])).rows[0]?.ramal;
     }
-    const numeracion = typeof ramal === "string" ? await numeracionDelRamal(base.db, ramal) : "0";
+    // Las progresivas nuevas de un tramo rigen desde su `vigenteDesde`, pero los km que se leen son los de hoy.
+    let dia: unknown = url === "/red/correcciones/progresivas" ? HOY : (p.vigenteDesde ?? p.enFecha ?? HOY);
+    // Un responsable sin `vigenteDesde` rige desde la fecha de su acto.
+    if (url === "/red/carga-inicial/responsables") dia = p.vigenteDesde ?? p.actoFecha;
+    if (p.vigenteDesde === undefined && fila?.[0] === "red_ferroviaria.segmentos_de_capa") {
+      const { rows } = await base.pool.query<{ dia: string }>(
+        `select (case when vigente_desde > $2::date then vigente_desde
+                      else least($2::date, vigente_hasta - 1) end)::text as dia from ${fila[0]} where id::text = $1`,
+        [p.versionId, HOY],
+      );
+      dia = rows[0]?.dia ?? HOY;
+    }
+    const leer = `/red/segmentos-de-capa?ramal=${ramal}&fecha=${dia}`;
+    const authorization = `Bearer ${await emisor.tokenDe(USUARIOS.concesionario)}`;
+    const leido = await app.inject({ method: "GET", url: leer, headers: { authorization } });
+    const numeracion = leido.statusCode === 200 ? leido.json().numeracion : "0";
     return numeracion === "0" ? payload : { ...p, numeracion };
   }
 
