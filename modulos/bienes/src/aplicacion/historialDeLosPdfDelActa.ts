@@ -12,11 +12,12 @@ import { type OtraEntrada, otrasEntradas } from "./conciliacionDePdfsDelActa.ts"
 import { ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import {
   type ArchivoGuardadoDelActa,
-  type ContenidoSinPermiso,
+  type ContenidoSinVer,
   esFaltaDePermiso,
   esObjetoAusente,
   type MotivoDelContenido,
 } from "./evidencias.ts";
+import { rechazoDe } from "./rechazoDelAlmacen.ts";
 
 /** Por qué el historial de una clave no es el de una evidencia sana. Los nombres son los de la conciliación (T1-354). */
 export type MotivoDeManipulacion =
@@ -53,7 +54,10 @@ export type ManipulacionDeUnPdf = Manipulacion & {
 };
 
 /** El almacén no mostró el historial de la clave: no se sabe si es sana, y así se informa (sin nombrar la clave). */
-export type HistorialSinVer = { motivo: "sin-permiso" | "historial-no-disponible"; problema: string };
+export type HistorialSinVer = {
+  motivo: "sin-permiso" | "historial-no-disponible" | "historial-rechazado";
+  problema: string;
+};
 
 /**
  * Un PDF que no se pudo verificar, entero o su historial, para la alerta y la auditoría. `no-leido`: se cargó mientras se
@@ -64,7 +68,7 @@ export type PdfSinVerificar = {
   documentoId: string;
   clave: string;
   version: string;
-  motivo: HistorialSinVer["motivo"] | ContenidoSinPermiso["motivo"] | "no-leido";
+  motivo: HistorialSinVer["motivo"] | ContenidoSinVer["motivo"] | "no-leido";
 };
 
 /** Un PDF cuyo contenido no es el registrado, para la alerta y la auditoría. */
@@ -100,8 +104,9 @@ const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones"
 /**
  * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
  * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Tampoco si
- * una versión listada ya no está al pedir su retención (`historial-no-disponible`; T1-372). Otro error
- * que no dice nada de la clave (el almacén caído) sale como `ErrorDelAlmacen`, como en `contenidoContraElAlmacen`.
+ * una versión listada ya no está al pedir su retención (`historial-no-disponible`; T1-372), o si el almacén no acepta la
+ * clave (`historial-rechazado`; lo que no coincide lo dice `contenidoContraElAlmacen`). Un 400 con otro código corta: la
+ * clave es válida, así que lo que falla es la configuración. Otro error que no dice nada de la clave (el almacén caído) sale como `ErrorDelAlmacen`, como en `contenidoContraElAlmacen`.
  */
 export async function contraElHistorial(
   almacen: Pick<AlmacenS3, "versionesDe">,
@@ -122,6 +127,12 @@ export async function contraElHistorial(
       return {
         motivo: "historial-no-disponible",
         problema: "no se pudo verificar su historial, el almacén no encontró una de sus versiones",
+      };
+    }
+    if (rechazoDe(error) === "clave-rechazada") {
+      return {
+        motivo: "historial-rechazado",
+        problema: "no se pudo verificar su historial, el almacén no acepta la clave que guarda la fila",
       };
     }
     if (!esErrorDeVersionesExcedidas(error)) throw new ErrorDelAlmacen(error, clave);
@@ -165,7 +176,7 @@ export type AlertasDeLaVerificacion = {
   /** El contenido no es el registrado. */
   contenidoAlterado(alterado: PdfAlterado): void;
   /** El almacén no deja verlo: lo arregla quien lo administra. */
-  sinVerificar(pendiente: PdfSinVerificar): void;
+  sinVerificar(pendiente: PdfSinVerificar, codigo?: string | null): void;
   /** No se pudo leer por un error que la respuesta da sin la clave. */
   lecturaFallida(pdf: Omit<PdfSinVerificar, "motivo">, codigo: string): void;
 };
@@ -177,6 +188,8 @@ const SIN_VERIFICAR: Readonly<Record<PdfSinVerificar["motivo"], [que: string, po
     "No se pudo verificar el historial de",
     "el almacén no encontró una de las versiones que listó",
   ],
+  "historial-rechazado": ["No se pudo verificar el historial de", "el almacén no acepta la clave que guarda la fila"],
+  "pedido-rechazado": ["No se pudo leer", "el almacén rechaza el pedido de ese archivo, y no dice qué no acepta"],
   "no-leido": ["No se llegó a leer", "se cargaron otros mientras se verificaba, en cada una de las vueltas"],
 };
 
@@ -208,10 +221,10 @@ export function alertasDe(log: LogDeLaVerificacion | undefined, registro: Regist
         `El contenido de ${unPdf} no es el registrado: posible alteración del almacén o de la fila`,
       );
     },
-    sinVerificar({ clave, version, ...pdf }) {
+    sinVerificar({ clave, version, ...pdf }, codigo) {
       const [que, porQue] = SIN_VERIFICAR[pdf.motivo];
       log?.error(
-        { ...registro, ...pdf, ...enElAlmacen(clave, { versionRegistrada: version }) },
+        { ...registro, ...pdf, ...enElAlmacen(clave, { versionRegistrada: version }), ...(codigo ? { codigo } : {}) },
         `${que} ${unPdf}: ${porQue}`,
       );
     },

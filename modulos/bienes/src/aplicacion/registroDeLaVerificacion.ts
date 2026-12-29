@@ -1,6 +1,7 @@
-// El registro de auditoría de la verificación de una constatación, acotado (T1-372; REQ-BIE-007; contrato 9.6.7 y 34.3):
+// El registro de auditoría de una verificación, acotado (T1-372; REQ-BIE-006 y REQ-BIE-007; contrato 5.4.2, 9.6.7 y 34.3):
 // `auditar` rechaza uno de más de 128 KiB (`LIMITES_DE_AUDITORIA`), y entonces quien consulta no recibe el resultado justo
-// cuando hay algo que ver. Un reclamo no tiene un máximo de comunicaciones, así que un tope fijo de entradas no alcanza: se
+// cuando hay algo que ver. Un reclamo no tiene un máximo de comunicaciones, y los 31 PDF de un inventario, con todas sus
+// filas reescritas, tampoco entran con un tope fijo de entradas: se
 // reparte lo que deja libre el resto del registro. Nunca se recorta qué documentos no coinciden ni por qué, y lo que se
 // recorta queda dicho en `recortado`.
 import { LIMITES_DE_AUDITORIA } from "@crm/auditoria";
@@ -8,6 +9,7 @@ import {
   entradasParaAuditar,
   historialesParaAuditar,
   type ManipulacionDeUnPdf,
+  type PdfAlterado,
   type PdfSinVerificar,
   type PdfVerificado,
   recortarTexto,
@@ -27,7 +29,7 @@ export type RegistroPorAcotar = {
   detalle: Record<string, unknown>;
   /** Los PDF que se verificaron, si terminó; se suman los que se vieron y ya no están. */
   pdfs: readonly PdfVerificado[];
-  /** Por documento, qué no coincidió con su registro encadenado: en el resumido va en su PDF. */
+  /** Por el id del documento, entero, qué no coincidió con su registro encadenado: en el resumido va en su PDF. */
   contraElRegistro?: ReadonlyMap<string, string>;
   /** Las comprobaciones que no son de un PDF y no coincidieron, y cuántas había en total. */
   comprobaciones?: { sinPdf: readonly unknown[]; habia: number };
@@ -46,21 +48,32 @@ const recorteDeEntradas = (manipulaciones: readonly ManipulacionDeUnPdf[], tope:
   return entradasDelHistorial.guardadas < entradasDelHistorial.habia ? { entradasDelHistorial } : {};
 };
 
+const llave = ({ comprobado, documentoId, clave, version }: NombreDeUnPdf) =>
+  JSON.stringify([comprobado, documentoId, clave, version]);
+
+/**
+ * El contenido alterado que los motivos de `pdfs` no dicen: todo, si la verificación no terminó; si terminó, el de una
+ * fila que mientras tanto se volvió a reescribir y ya no nombra ese PDF, o no con esa huella.
+ */
+function alteradosSinDecir(pdfs: readonly PdfVerificado[], { alterados }: ArchivosLeidos): PdfAlterado[] {
+  const dichos = new Set(pdfs.flatMap((pdf) => pdf.motivos.map((motivo) => `${motivo} ${llave(pdf)}`)));
+  return alterados.filter((alterado) => !dichos.has(`${alterado.motivo} ${llave(alterado)}`));
+}
+
 /** El registro entero, con a lo sumo `tope` entradas del historial de cada PDF. */
-function entero({ fijo, detalle }: RegistroPorAcotar, leidos: ArchivosLeidos, tope: number): object {
+function entero({ fijo, detalle, pdfs }: RegistroPorAcotar, leidos: ArchivosLeidos, tope: number): object {
   const { manipulaciones, sinVerificar } = leidos;
+  const alterados = alteradosSinDecir(pdfs, leidos);
   const recortado = recorteDeEntradas(manipulaciones, tope);
   return {
     ...fijo,
     ...detalle,
     ...(manipulaciones.length > 0 ? { historiales: historialesParaAuditar(manipulaciones, tope) } : {}),
+    ...(alterados.length > 0 ? { alterados } : {}),
     ...(sinVerificar.length > 0 ? { sinVerificar } : {}),
     ...(Object.keys(recortado).length > 0 ? { recortado } : {}),
   };
 }
-
-const llave = ({ comprobado, documentoId, clave, version }: NombreDeUnPdf) =>
-  JSON.stringify([comprobado, documentoId, clave, version]);
 
 type PdfResumido = PdfVerificado & {
   contraElRegistro?: string;
@@ -70,6 +83,8 @@ type PdfResumido = PdfVerificado & {
 /** Todo lo visto de cada PDF, una vez: sus motivos, por su código, y su historial. */
 function porPdf({ pdfs, contraElRegistro }: RegistroPorAcotar, leidos: ArchivosLeidos): PdfResumido[] {
   const vistos = new Map<string, PdfResumido>();
+  // Los PDF se nombran con el id recortado: se busca igual.
+  const problemas = new Map([...(contraElRegistro ?? [])].map(([id, problema]) => [recortarTexto(id), problema]));
   const de = ({ comprobado, documentoId, clave, version }: NombreDeUnPdf): PdfResumido => {
     const nombre = { comprobado, documentoId, clave, version };
     const visto = vistos.get(llave(nombre)) ?? { ...nombre, motivos: [] };
@@ -82,7 +97,7 @@ function porPdf({ pdfs, contraElRegistro }: RegistroPorAcotar, leidos: ArchivosL
   for (const pdf of pdfs) {
     const visto = de(pdf);
     anotar(visto, ...pdf.motivos);
-    const problema = contraElRegistro?.get(pdf.documentoId);
+    const problema = problemas.get(pdf.documentoId);
     if (problema !== undefined) visto.contraElRegistro = problema;
   }
   for (const alterado of leidos.alterados) anotar(de(alterado), alterado.motivo);
@@ -174,3 +189,17 @@ export function registroQueEntra(por: RegistroPorAcotar, leidos: ArchivosLeidos)
   }
   return resumido(por, leidos, pdfs, { entradas: 0, texto: Math.min(...topesDeTexto()) });
 }
+
+/** Si se vio algo en el almacén, aunque el PDF ya no sea el que nombra la fila. */
+export const vioAlgo = ({ alterados, manipulaciones, sinVerificar }: ArchivosLeidos): boolean =>
+  alterados.length + manipulaciones.length + sinVerificar.length > 0;
+
+/**
+ * El registro de una verificación que terminó. Si todo coincide y no se vio nada, va entero, sin acotar. Lo que se vio se
+ * registra también si el resultado es íntegro: es el de la última foto de la base, y una fila que nombraba un PDF
+ * manipulado pudo volver a su valor mientras se leían los demás.
+ */
+export const registroDeLaTerminada = (
+  por: RegistroPorAcotar & { fijo: { integro: boolean } },
+  leidos: ArchivosLeidos,
+) => (por.fijo.integro && !vioAlgo(leidos) ? { ...por.fijo, ...por.detalle } : registroQueEntra(por, leidos));

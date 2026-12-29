@@ -87,7 +87,7 @@ import {
   TIPO_DEL_RECLAMO,
   tomarReclamoParaEscribir,
 } from "./reclamos.ts";
-import { type RegistroPorAcotar, registroQueEntra } from "./registroDeLaVerificacion.ts";
+import { registroDeLaTerminada } from "./registroDeLaVerificacion.ts";
 
 /** Acciones con que se encadenan en la auditoría los pasos de la constatación. */
 export const ACCIONES_DE_LA_CONSTATACION = {
@@ -916,7 +916,7 @@ async function compararYAuditar(
   const archivos = pdfs.map((pdf) => ({ ...nombrePara(pdf), problema: lecturaDe(leidos, pdf).problema }));
   // La respuesta la lee cualquier rol con lectura: la clave y las versiones van solo acá (T1-356).
   const detalle = { comprobaciones, ...(archivos.length > 0 ? { archivos } : {}) };
-  const porAcotar: RegistroPorAcotar = {
+  const porAcotar = {
     fijo: { reclamoId, integro: resultado.integro, quienConstato: QUIEN_CONSTATO },
     detalle,
     pdfs: pdfs.map((pdf) => ({ ...nombrePara(pdf), motivos: lecturaDe(leidos, pdf).motivos })),
@@ -930,7 +930,7 @@ async function compararYAuditar(
     actor: actorDe(usuario),
     accion: "verificar-constatacion",
     recurso,
-    despues: resultado.integro ? { ...porAcotar.fijo, ...detalle } : registroQueEntra(porAcotar, leidos),
+    despues: registroDeLaTerminada(porAcotar, leidos),
   });
   return resultado;
 }

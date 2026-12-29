@@ -16,6 +16,7 @@ import {
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { conLaColumnaReescrita } from "../filaReescrita.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 import { transaccionesAbiertas } from "../transaccionesAbiertas.test-utils.ts";
 
@@ -396,6 +397,7 @@ type Auditada = {
   sinVerificar?: Record<string, unknown>[];
   alterados?: Record<string, unknown>[];
   archivos?: Record<string, unknown>[];
+  comprobaciones?: Comprobacion[];
 };
 
 /** Lo que auditaron las verificaciones del inventario con esa acción, de la más vieja a la más nueva. */
@@ -851,6 +853,8 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
       .map(({ coincide, sinVerificar }) => ({ coincide, sinVerificar }));
   const SANA = { coincide: true, sinVerificar: undefined };
   const SIN_VERIFICAR = { coincide: false, sinVerificar: true };
+  const ALTERADA = { coincide: false, sinVerificar: undefined };
+  const ubicacion = ({ clave, version }: Archivo) => ({ clave, version });
   const auditada = async () => (await auditadas(inventario.id, "verificar")).at(-1);
 
   beforeAll(async () => {
@@ -862,6 +866,9 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
     entorno.reloj.avanzar(60_000);
     segunda = await comunicar(inventario.id, "Segunda constancia");
   });
+
+  // El tope de verificaciones por usuario e inventario (T1-294) no es lo que se prueba: cada test tiene su hora.
+  beforeEach(() => entorno.reloj.avanzar(3_600_000));
 
   it.each([
     ["leer el acta", () => fallaAlLeer, "sin-permiso-de-lectura", "AccessDenied", 403],
@@ -956,6 +963,92 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
     });
   });
 
+  it.each([
+    ["una versión de 140 KiB", { version: "v".repeat(140 * 1024) }, "version-imposible"],
+    ["la versión «..»", { version: ".." }, "version-imposible"],
+    [
+      "una clave válida que el almacén no acepta por su largo",
+      { clave: `bienes/x/${"v".repeat(300)}.pdf` },
+      "clave-rechazada",
+    ],
+  ])(
+    "REQ-BIE-006: %s en la fila de una constancia es un problema de ese PDF: no coincide, alerta, se audita, y el otro PDF alterado se ve igual",
+    async (_, fila, motivo) => {
+      conOtraHuella.add(segunda.archivo.clave);
+      await conLaFilaReescrita(primera.id, fila, async () => {
+        const verificacion = await verificar(inventario.id);
+        expect(verificacion.integro).toBe(false);
+        expect(delAlmacen(verificacion).slice(0, 3)).toEqual([SANA, ALTERADA, ALTERADA]);
+        expect(alertas()).toContainEqual(expect.objectContaining({ documentoId: primera.id, motivo }));
+        expect(alertas()).toContainEqual(expect.objectContaining({ documentoId: segunda.id, motivo: "otro-archivo" }));
+        const motivos = Object.fromEntries(
+          ((await auditada())?.archivos ?? []).map((a) => [a.documentoId, a.motivos as string[]]),
+        );
+        expect(motivos[primera.id]).toContain(motivo);
+        expect(motivos[segunda.id]).toEqual(["otro-archivo"]);
+      });
+    },
+  );
+
+  it("REQ-BIE-006: un 400 de todo el almacén corta la verificación aunque su código sea el de una clave o una versión rechazada", async () => {
+    fallaAlLeer.set(inventario.archivo.clave, errorDeS3("XMinioInvalidResourceName", 400));
+    caida = errorDeS3("ExpiredToken", 400);
+    const antes = await auditadas(inventario.id, "verificar-incompleta");
+    const respuesta = await pedir(USUARIOS.cnrt, `${INVENTARIOS_INICIALES}/${inventario.id}/verificacion`);
+    expect(respuesta.statusCode).toBe(500);
+    expect(alertas().filter((r) => "motivo" in r)).toEqual([]);
+    expect(await auditadas(inventario.id, "verificar-incompleta")).toEqual(antes);
+  });
+
+  it("REQ-BIE-006: un valor que solo admite la base, en cualquiera de las filas, no coincide y no da un error", async () => {
+    const { rows } = await sql<{ id: string; contenido: string; constancias: string }>`
+      select a.id, i.contenido::text, a.constancias::text
+        from bienes.actas_de_inventario_inicial a join bienes.inventarios_iniciales i on i.id = a.inventario_id
+       where i.id = ${inventario.id}`.execute(entorno.dbAdmin);
+    const { id: acta = "", contenido = "", constancias = "" } = rows[0] ?? {};
+    // Un número que `jsonb` guarda y que en JavaScript es infinito.
+    const conUnInfinito = (json: string) => json.replace("{", '{"de_mas": 1e400, ');
+    const inventarios = ["bienes.inventarios_iniciales", inventario.id] as const;
+    const actas = ["bienes.actas_de_inventario_inicial", acta] as const;
+    const comunicaciones = ["bienes.comunicaciones_de_la_huella", primera.id] as const;
+    const SECUENCIA = ["auditoria_secuencia", "9223372036854775807"] as const;
+    for (const [[tabla, id], columna, valor] of [
+      [inventarios, "empresa_id", " "],
+      [inventarios, "congelado_en", "infinity"],
+      [inventarios, "fecha_del_acta", "infinity"],
+      [inventarios, "contenido", conUnInfinito(contenido)],
+      [inventarios, ...SECUENCIA],
+      [actas, "constancias", conUnInfinito(constancias)],
+      [actas, ...SECUENCIA],
+      [comunicaciones, ...SECUENCIA],
+    ] as const) {
+      await conLaColumnaReescrita(entorno, { tabla, id, columna, valor }, async () => {
+        expect((await verificar(inventario.id)).integro, `${tabla}.${columna}`).toBe(false);
+      });
+    }
+    // Estos dos no están en el registro encadenado: no se comparan, y tampoco dan un error.
+    for (const [[tabla, id], columna] of [
+      [actas, "cargada_en"],
+      [comunicaciones, "registrada_en"],
+    ] as const) {
+      await conLaColumnaReescrita(entorno, { tabla, id, columna, valor: "infinity" }, async () => {
+        await verificar(inventario.id);
+      });
+    }
+  });
+
+  it("REQ-BIE-006: el registro de una verificación no íntegra que entra entero dice lo mismo que la respuesta, con los PDF y lo que no se pudo ver, y nada más", async () => {
+    conOtraHuella.add(primera.archivo.clave);
+    fallaAlListar.set(segunda.archivo.clave, errorDeS3("AccessDenied", 403));
+    const verificacion = await verificar(inventario.id);
+    const { archivos, sinVerificar, ...resto } = (await auditada()) ?? {};
+    expect(resto).toEqual(verificacion);
+    const deLaSegunda = { comprobado: "constancia-de-envio", documentoId: segunda.id, ...ubicacion(segunda.archivo) };
+    expect(archivos?.slice(0, 3).map((a) => a.motivos)).toEqual([[], ["otro-archivo"], ["sin-permiso"]]);
+    expect(archivos?.[2]).toEqual({ ...deLaSegunda, motivos: ["sin-permiso"] });
+    expect(sinVerificar).toEqual([{ ...deLaSegunda, motivo: "sin-permiso" }]);
+  });
+
   it("REQ-BIE-006: una constancia que se carga mientras se verifica se lee sin una transacción abierta, y el inventario da íntegro con ella", async () => {
     let abiertas: string[] | undefined;
     alLeer.set(inventario.archivo.clave, async () => {
@@ -1002,5 +1095,60 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
     expect(registro?.archivos?.filter((a) => (a.motivos as string[]).length > 0)).toEqual([
       { ...enElRegistro, motivos: ["no-leido"] },
     ]);
+  });
+
+  it("REQ-BIE-006: con las 31 filas reescritas y todos los PDF manipulados responde 200, no íntegro, y el registro dice de cada uno por qué", async () => {
+    const pruebas = async () =>
+      (
+        await sql<{ id: string; clave: string }>`
+          select id, archivo_clave as clave from bienes.actas_de_inventario_inicial where inventario_id = ${inventario.id}
+          union all
+          select id, constancia_clave from bienes.comunicaciones_de_la_huella where inventario_id = ${inventario.id}`.execute(
+          entorno.dbAdmin,
+        )
+      ).rows;
+    for (let hay = (await pruebas()).length; hay < 31; hay += 1) await comunicar(inventario.id, `Constancia ${hay}`);
+    const todas = await pruebas();
+    await Promise.all(
+      todas.map(async ({ clave }) => {
+        await marcarBorrado(delReal().directo, clave);
+        for (let n = 0; n < 18; n += 1) {
+          await escribirDirecto(delReal().directo, clave, pdf(`otra ${n}`), { tipo: "application/pdf" });
+        }
+      }),
+    );
+    const cliente = await entorno.base.pool.connect();
+    try {
+      await cliente.query("set session_replication_role = replica");
+      // Cada fila, con otra versión y apuntando a un registro que no es el suyo.
+      await cliente.query(
+        `update bienes.actas_de_inventario_inicial
+            set archivo_version = repeat('v', 400), archivo_huella = repeat('0', 64), constancias = '[1, 2, 3]',
+                auditoria_secuencia = 1
+          where inventario_id = $1`,
+        [inventario.id],
+      );
+      await cliente.query(
+        `update bienes.comunicaciones_de_la_huella
+            set constancia_version = repeat('v', 400), constancia_huella = repeat('0', 64), medio = 'nota_con_cargo',
+                destinatarios = '{bcyl}', fecha_de_envio = '2027-01-01', auditoria_secuencia = 1
+          where inventario_id = $1`,
+        [inventario.id],
+      );
+    } finally {
+      await cliente.query("reset session_replication_role");
+      cliente.release();
+    }
+    const verificacion = await verificar(inventario.id);
+    expect(verificacion.integro).toBe(false);
+    const registro = await auditada();
+    expect(registro?.integro).toBe(false);
+    expect(registro?.archivos?.map((a) => a.documentoId).sort()).toEqual(todas.map((p) => p.id).sort());
+    for (const { motivos } of registro?.archivos ?? []) expect(motivos).toContain("re-subida-despues-de-un-borrado");
+    expect(registro).toHaveProperty("recortado");
+    // Lo que no es de un solo PDF no se resume: los registros que se quedaron sin su fila.
+    const sinSuFila = verificacion.comprobaciones.filter((c) => c.detalle.includes("no tiene su fila"));
+    expect(sinSuFila).toHaveLength(31);
+    expect(registro?.comprobaciones).toEqual(expect.arrayContaining(sinSuFila));
   });
 });

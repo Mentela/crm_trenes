@@ -13,12 +13,16 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import { actorDe, type DependenciasDeBienes } from "./bienes.ts";
 import { detalleDelError } from "./errorDelAlmacen.ts";
-import { type ArchivoGuardadoDelActa, almacenDeLasActas, contenidoContraElAlmacen } from "./evidencias.ts";
+import {
+  type ArchivoGuardadoDelActa,
+  almacenDeLasActas,
+  contenidoContraElAlmacen,
+  esContenidoSinVer,
+} from "./evidencias.ts";
 import {
   type AlertasDeLaVerificacion,
   contraElHistorial,
   type DocumentoConPdf,
-  historialesParaAuditar,
   type LogDeLaVerificacion,
   type ManipulacionDeUnPdf,
   type PdfAlterado,
@@ -27,7 +31,7 @@ import {
   type RegistroVerificado,
   recortarTexto,
 } from "./historialDeLosPdfDelActa.ts";
-import { registroQueEntra } from "./registroDeLaVerificacion.ts";
+import { registroQueEntra, vioAlgo } from "./registroDeLaVerificacion.ts";
 
 /** Un PDF que nombra lo que se verifica: de qué documento es y su archivo registrado. */
 export type PdfPorVerificar<C extends DocumentoConPdf = DocumentoConPdf> = {
@@ -98,8 +102,9 @@ export type LecturaEnCurso = { deps: DependenciasDeBienes; leidos: ArchivosLeido
 /**
  * Lee del almacén los PDF que `leidos` no tiene. Cada alteración se alerta y queda en `leidos` apenas se ve, y la del
  * contenido antes de pedir el historial: si después falla otra lectura, del mismo PDF o de otro, quien llama las tiene para
- * auditarlas. Un PDF que el almacén «no encuentra» espera al historial: `leer` da el mismo 404 si falta el bucket, y eso
- * es una falla del almacén, no una alteración; si el historial ya muestra la manipulación, no se alerta dos veces.
+ * auditarlas. Lo que dijo el almacén con un error (que no lo encuentra, que no acepta la clave o la versión) espera al
+ * historial: da el mismo 404 si falta el bucket y un 400 si está mal configurado, y eso es una falla del almacén, no una
+ * alteración. Si el historial ya muestra la manipulación, «no lo encuentra» no se alerta aparte.
  * Sin PDF no hace falta el almacén; con alguno, sin almacén, 503.
  */
 async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonly PdfPorVerificar[]): Promise<void> {
@@ -118,16 +123,21 @@ async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonl
       leidos.alterados.push(alterado);
       alertas.contenidoAlterado(alterado);
     };
-    const anotarSinVerificar = (motivo: PdfSinVerificar["motivo"]) => {
+    const anotarSinVerificar = (motivo: PdfSinVerificar["motivo"], codigo?: string | null) => {
       const pendiente: PdfSinVerificar = { ...nombre, motivo };
       leidos.sinVerificar.push(pendiente);
-      alertas.sinVerificar(pendiente);
+      alertas.sinVerificar(pendiente, codigo);
     };
-    if (contenido?.motivo === "sin-permiso-de-lectura") anotarSinVerificar(contenido.motivo);
-    else if (contenido && contenido.motivo !== "no-encontrado") anotarAlterado(contenido.motivo);
+    const anotarContenido = () => {
+      if (contenido === null) return;
+      if (esContenidoSinVer(contenido)) anotarSinVerificar(contenido.motivo, contenido.codigo);
+      else anotarAlterado(contenido.motivo);
+    };
+    if (!contenido?.segunElAlmacen) anotarContenido();
 
     const historial = await contraElHistorial(almacen, pdf.archivo);
     const manipulado = historial !== null && "historial" in historial;
+    if (contenido?.segunElAlmacen && !(manipulado && contenido.motivo === "no-encontrado")) anotarContenido();
     if (manipulado) {
       const registrada = { ...historial.registrada, version: nombre.version };
       const { version: _, ...documento } = nombre;
@@ -135,10 +145,9 @@ async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonl
       leidos.manipulaciones.push(manipulacion);
       alertas.manipulacion(manipulacion);
     } else if (historial) anotarSinVerificar(historial.motivo);
-    if (contenido?.motivo === "no-encontrado" && !manipulado) anotarAlterado(contenido.motivo);
 
     const problemas = [contenido, historial].filter((p) => p !== null);
-    const contenidoAlterado = contenido !== null && contenido.motivo !== "sin-permiso-de-lectura";
+    const contenidoAlterado = contenido !== null && !esContenidoSinVer(contenido);
     leidos.porDocumento.set(llaveDe(pdf), {
       problema: problemas.length > 0 ? problemas.map((p) => p.problema).join("; ") : null,
       motivos: problemas.map((p) => p.motivo),
@@ -211,17 +220,10 @@ export function contraLoLeido<C extends DocumentoConPdf>(leidos: ArchivosLeidos,
   };
 }
 
-/** Lo que la verificación audita de los PDF, además de su resultado: solo si vio algo. */
-export const loVistoEnElAlmacen = ({ manipulaciones, sinVerificar }: ArchivosLeidos) => ({
-  ...(manipulaciones.length > 0 ? { historiales: historialesParaAuditar(manipulaciones) } : {}),
-  ...(sinVerificar.length > 0 ? { sinVerificar } : {}),
-});
-
 /**
  * Una verificación que falló después de ver una alteración, del historial o del contenido de un PDF, o un PDF que el
  * almacén no deja ver, lo deja en la auditoría, sin afirmar un resultado (T1-356; contrato 5.4.2, 9.6.7 y 34.3): el log
- * solo no es evidencia. Los `alterados` van solo acá: una verificación que termina ya los dice en sus `archivos`. No
- * lanza: el error que sale es el de la verificación, y si esto falla queda en el log.
+ * solo no es evidencia. No lanza: el error que sale es el de la verificación, y si esto falla queda en el log.
  */
 export async function auditarLoVisto(
   deps: DependenciasDeBienes,
@@ -231,15 +233,8 @@ export async function auditarLoVisto(
   log?: LogDeLaVerificacion,
 ): Promise<void> {
   try {
-    const { alterados } = leidos;
-    const detalle = alterados.length > 0 ? { alterados } : {};
-    const visto = { ...loVistoEnElAlmacen(leidos), ...detalle };
-    if (Object.keys(visto).length === 0) return;
-    // Un inventario tiene un máximo de comunicaciones y siempre entra; un reclamo no lo tiene.
-    const despues =
-      "reclamoId" in registro
-        ? registroQueEntra({ fijo: registro, detalle, pdfs: [] }, leidos)
-        : { ...registro, ...visto };
+    if (!vioAlgo(leidos)) return;
+    const despues = registroQueEntra({ fijo: registro, detalle: {}, pdfs: [] }, leidos);
     await enTransaccion(deps.db, (trx) =>
       auditar<TablasDeBienes>(trx, { actor: actorDe(usuario), accion, recurso, despues }),
     );

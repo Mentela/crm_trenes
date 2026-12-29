@@ -1,17 +1,18 @@
-// El registro de la verificación de una constatación entra en la auditoría (`LIMITES_DE_AUDITORIA`) con todo reescrito,
+// El registro de una verificación entra en la auditoría (`LIMITES_DE_AUDITORIA`) con todo reescrito,
 // en las filas y en el almacén, mientras entre el de los mismos PDF sanos (T1-372). El resto se prueba por la ruta, contra
 // el MinIO real, en `http/historialDeLaConstatacion.test.ts`.
 import { MAXIMO_DE_VERSIONES_POR_CLAVE } from "@crm/archivos";
 import { LIMITES_DE_AUDITORIA } from "@crm/auditoria";
 import { describe, expect, it } from "vitest";
 import {
+  historialesParaAuditar,
   type ManipulacionDeUnPdf,
   type PdfVerificado,
   recortarTexto,
   TOPE_DE_ENTRADAS_AUDITADAS,
 } from "./historialDeLosPdfDelActa.ts";
 import { type ArchivosLeidos, sinLeerNada } from "./lecturaDeLosPdf.ts";
-import { type RegistroPorAcotar, registroQueEntra } from "./registroDeLaVerificacion.ts";
+import { type RegistroPorAcotar, registroDeLaTerminada, registroQueEntra } from "./registroDeLaVerificacion.ts";
 
 const uuid = "0a1b2c3d-0a1b-2c3d-4e5f-0a1b2c3d4e5f";
 const bytes = (registro: unknown) => Buffer.byteLength(JSON.stringify(registro));
@@ -162,5 +163,37 @@ describe("registroQueEntra", () => {
       // Recortada dos veces, dice igual cuánto medía la de la fila.
       expect(clave).toMatch(/^x+… \(recortado: tiene 143360 caracteres\)$/);
     }
+  });
+
+  it("REQ-BIE-007: un id de más de 300 bytes, que se nombra recortado, no pierde lo que no coincidió con su registro", () => {
+    const [por, leidos] = verificacionDe(LOS_QUE_ENTRAN, { registro: NADA_COINCIDE });
+    const ids = por.pdfs.map((_, n) => `ccc_${n}${"i".repeat(400)}`);
+    const registro = registroQueEntra(
+      {
+        ...por,
+        pdfs: por.pdfs.map((pdf, n) => ({ ...pdf, documentoId: recortarTexto(ids[n] ?? "") })),
+        contraElRegistro: new Map(ids.map((id, n) => [id, `el registro ${n} no existe en la auditoría`])),
+      },
+      { ...leidos, alterados: [], manipulaciones: [] },
+    ) as Registro;
+    expect(registro).toHaveProperty("recortado");
+    expect(registro.archivos.map((a) => a.contraElRegistro)).toEqual(
+      ids.map((_, n) => `el registro ${n} no existe en la auditoría`),
+    );
+  });
+
+  it("REQ-BIE-006: el registro que entra entero es el mismo que se armaba sin acotar, sin nada más", () => {
+    const [{ fijo, ...por }, leidos] = verificacionDe(5, { registro: NADA_COINCIDE });
+    const noIntegro = { ...por, fijo: { ...fijo, integro: false } };
+    expect(JSON.stringify(registroDeLaTerminada(noIntegro, leidos))).toBe(
+      JSON.stringify({
+        ...noIntegro.fijo,
+        ...noIntegro.detalle,
+        historiales: historialesParaAuditar(leidos.manipulaciones),
+      }),
+    );
+    const [{ fijo: sano, ...elResto }] = verificacionDe(5);
+    const integro = { ...elResto, fijo: { ...sano, integro: true } };
+    expect(registroDeLaTerminada(integro, sinLeerNada())).toEqual({ ...integro.fijo, ...integro.detalle });
   });
 });

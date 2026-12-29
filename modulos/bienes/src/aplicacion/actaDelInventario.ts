@@ -37,7 +37,7 @@ import {
 import { fechaArgentina } from "../dominio/bienes.ts";
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
-import { type Db, instante, type Trx } from "./comun.ts";
+import { type Db, instante, instanteDeLaFila, type Trx } from "./comun.ts";
 import {
   type ArchivoGuardadoDelActa,
   almacenDeLasActas,
@@ -142,7 +142,7 @@ export async function pruebasDelInventario(
         },
         constancias: fila.constancias as ConstanciaGuardada[],
         cargadaPor: fila.cargada_por,
-        cargadaEn: instante(fila.cargada_en),
+        cargadaEn: instanteDeLaFila(fila.cargada_en),
         registro: { secuencia: numero(fila.auditoria_secuencia), huella: fila.auditoria_huella },
       }
     : null;
@@ -169,7 +169,7 @@ export async function pruebasDelInventario(
         tamano: numero(c.constancia_tamano),
       },
       registradaPor: c.registrada_por,
-      registradaEn: instante(c.registrada_en),
+      registradaEn: instanteDeLaFila(c.registrada_en),
       registro: { secuencia: numero(c.auditoria_secuencia), huella: c.auditoria_huella },
     }),
   );
@@ -580,6 +580,10 @@ export type PruebaDelInventario = {
   actaCargada: boolean;
   comunicadaA: DestinatarioDeLaHuella[];
   faltaComunicarA: DestinatarioDeLaHuella[];
+  /** Por el id del documento, qué no coincidió con su registro: las comprobaciones no lo nombran. */
+  malRegistrados: Map<string, string>;
+  /** Las comprobaciones que no coincidieron y no son de un solo PDF. */
+  sinPdf: Comprobacion[];
 };
 
 /** Las columnas de la fila del inventario que el registro del congelamiento tiene que repetir, y cómo nombrarlas. */
@@ -611,13 +615,15 @@ async function registrosEncadenados(
   inventario: { id: string; empresaId: string },
 ): Promise<RegistroDelInventario[]> {
   const registros: RegistroDelInventario[] = [];
+  // El historial no admite una empresa en blanco, que la fila sí. Se compara solo contra la del recurso, que es la misma.
+  const empresa = inventario.empresaId.trim() === "" ? "en-blanco" : inventario.empresaId;
   let despuesDe: number | null = null;
   do {
     const pagina: PaginaDelHistorial = await historialDeBienes<TablasDeBienes>(trx, {
       modulo: "bienes",
       tipo: TIPO_EN_LA_AUDITORIA,
-      recursos: [{ id: inventario.id, empresa: inventario.empresaId, ramal: "" }],
-      empresa: inventario.empresaId,
+      recursos: [{ id: inventario.id, empresa, ramal: "" }],
+      empresa,
       acciones: ACCIONES_CRUZADAS,
       ...(despuesDe === null ? {} : { despuesDe }),
     });
@@ -726,6 +732,7 @@ export async function pruebaDelInventario(
         "de la auditoría (congelar)",
     ),
   );
+  const malRegistrados = new Map<string, string>();
   const { acta, comunicaciones } = pruebas;
   if (acta) {
     comprobaciones.push(contraLoLeido(archivos, pdfDelActa(acta)));
@@ -735,6 +742,7 @@ export async function pruebaDelInventario(
       archivo: acta.archivo,
       constancias: acta.constancias,
     });
+    if (delActa !== null) malRegistrados.set(acta.id, delActa);
     comprobaciones.push(
       comprobacion(
         "pdf-del-acta",
@@ -756,6 +764,7 @@ export async function pruebaDelInventario(
       huellaDelActa: acta?.archivo.huella ?? null,
       constanciaDeEnvio: c.constanciaDeEnvio,
     });
+    if (problema !== null) malRegistrados.set(c.id, problema);
     comprobaciones.push(
       comprobacion(
         "constancia-de-envio",
@@ -766,12 +775,15 @@ export async function pruebaDelInventario(
       ),
     );
   }
-  comprobaciones.push(...cruceConLasFilas(await registrosEncadenados(trx, inventario), pruebas));
+  const delCruce = cruceConLasFilas(await registrosEncadenados(trx, inventario), pruebas);
+  comprobaciones.push(...delCruce);
   const comunicadaA = [...new Set(comunicaciones.flatMap((c) => c.destinatarios))];
   return {
     comprobaciones,
     actaCargada: acta !== null,
     comunicadaA,
     faltaComunicarA: faltaComunicarA(comunicaciones),
+    malRegistrados,
+    sinPdf: [...comprobaciones.filter((c) => c.comprobado === "contenido" && !c.coincide), ...delCruce],
   };
 }

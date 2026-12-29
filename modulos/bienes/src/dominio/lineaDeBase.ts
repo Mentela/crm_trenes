@@ -111,12 +111,15 @@ export const ANIOS_DE_LA_LINEA_DE_BASE = 2;
 
 /**
  * Fin de la línea de base (AAAA-MM-DD, exclusive): el mismo día y mes 2 años después de la TdP. Si la TdP fue un 29 de
- * febrero y el aniversario no es bisiesto, el 1 de marzo (interpretación: validar con el asesor).
+ * febrero y el aniversario no es bisiesto, el 1 de marzo (interpretación: validar con el asesor). De una fecha de la que
+ * no se puede calcular (`infinity`, que PostgreSQL admite en una fila reescrita), la misma fecha: la verificación tiene que
+ * poder decir que no coincide (T1-372).
  */
 export function finDeLaLineaDeBase(fechaDelActa: string): string {
   const acta = aFechaArgentina(fechaDelActa) ?? fechaDelActa;
   const [anio, mes, dia] = acta.split("-").map(Number) as [number, number, number];
-  return new Date(Date.UTC(anio + ANIOS_DE_LA_LINEA_DE_BASE, mes - 1, dia)).toISOString().slice(0, 10);
+  const fin = new Date(Date.UTC(anio + ANIOS_DE_LA_LINEA_DE_BASE, mes - 1, dia));
+  return Number.isNaN(fin.getTime()) ? acta : fin.toISOString().slice(0, 10);
 }
 
 /**

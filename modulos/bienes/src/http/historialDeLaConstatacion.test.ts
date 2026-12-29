@@ -15,6 +15,7 @@ import {
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { conLaColumnaReescrita } from "../filaReescrita.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 import { transaccionesAbiertas } from "../transaccionesAbiertas.test-utils.ts";
 
@@ -531,6 +532,162 @@ describe("la verificación de la constatación que no puede ver todo o no termin
     expect(auditada?.archivos?.filter((a) => a.problema !== null)).toEqual([
       { ...enElRegistro, problema: "no se pudo verificar, no se leyó del almacén" },
     ]);
+  });
+});
+
+describe("una fila reescrita no corta la verificación de la constatación (T1-372)", () => {
+  /** Un reclamo con su constancia borrada y vuelta a subir: lo que tiene que verse igual en cada caso. */
+  let reclamo: Constatado;
+  const EN_LA_CONSTANCIA = "re-subida-despues-de-un-borrado";
+  const enElActa = (columna: string, valor: string) => ({
+    tabla: "bienes.constataciones_de_reclamo",
+    id: reclamo.acta.id,
+    columna,
+    valor,
+  });
+  const ultima = async () => (await auditadas(reclamo, TERMINADA)).at(-1);
+
+  beforeAll(async () => {
+    reclamo = await constatado();
+    await borrarYVolverASubir(reclamo.constancia);
+  });
+
+  it.each([
+    ["una versión de 140 KiB", "archivo_version", "v".repeat(140 * 1024), "version-imposible"],
+    ["la versión «..»", "archivo_version", "..", "version-imposible"],
+    ["la versión «a/../b»", "archivo_version", "a/../b", "version-imposible"],
+    [
+      "una clave válida que el almacén no acepta por su largo",
+      "archivo_clave",
+      `bienes/x/${"v".repeat(300)}.pdf`,
+      "clave-rechazada",
+    ],
+  ])(
+    "REQ-BIE-007: %s en la fila del acta es un problema de ese PDF: no coincide, alerta, se audita, y el otro PDF manipulado se ve igual",
+    async (_, columna, valor, motivo) => {
+      await conLaColumnaReescrita(entorno, enElActa(columna, valor), async () => {
+        const verificacion = await verificar(reclamo);
+        expect(verificacion.integro).toBe(false);
+        expect(resumen(verificacion)).toEqual(["no coincide", "no coincide"]);
+        expect(JSON.stringify([verificacion, alertas()])).not.toContain("v".repeat(20));
+        const motivos = (id: string) => alertas().flatMap((a) => (a.documentoId === id ? [a.motivo] : []));
+        expect(motivos(reclamo.acta.id)).toContain(motivo);
+        expect(motivos(reclamo.constancia.id)).toEqual([EN_LA_CONSTANCIA]);
+        const auditada = await ultima();
+        expect(auditada?.archivos?.[0]).toMatchObject({
+          documentoId: reclamo.acta.id,
+          problema: expect.stringContaining("que guarda la fila"),
+        });
+        expect(auditada?.historiales?.map((h) => h.documentoId)).toContain(reclamo.constancia.id);
+      });
+    },
+  );
+
+  it("REQ-BIE-007: la versión de una marca de borrado en la fila del acta, que el almacén no deja leer (405), tampoco corta", async () => {
+    const otro = await constatado();
+    await marcarBorrado(delReal().directo, otro.acta.archivo.clave);
+    const marca = (await delReal().almacen.versionesDe(otro.acta.archivo.clave)).find((v) => v.marcaDeBorrado);
+    await reescribirElActa(otro, { version: marca?.version });
+    expect(resumen(await verificar(otro))).toEqual(["no coincide", "coincide"]);
+    expect(alertas().map((a) => a.motivo)).toEqual(["version-de-una-marca-de-borrado", "borrada-con-retencion"]);
+  });
+
+  it("REQ-BIE-007: una clave que el almacén no acepta ni para listarla (400) no coincide, con los dos motivos, y se sigue con los demás", async () => {
+    const { id, archivo } = reclamo.acta;
+    fallaAlLeer.set(archivo.clave, errorDeS3("KeyTooLongError", 400));
+    fallaAlListar.set(archivo.clave, errorDeS3("KeyTooLongError", 400));
+    expect(resumen(await verificar(reclamo))).toEqual(["no coincide", "no coincide"]);
+    expect(alertas().map((a) => [a.documentoId, a.motivo])).toEqual([
+      [id, "clave-rechazada"],
+      [id, "historial-rechazado"],
+      [reclamo.constancia.id, EN_LA_CONSTANCIA],
+    ]);
+  });
+
+  it("REQ-BIE-007: un 400 que no dice qué no acepta el almacén deja ese PDF sin verificar, con su código en la alerta, y no como una alteración", async () => {
+    fallaAlLeer.set(reclamo.acta.archivo.clave, errorDeS3("InvalidRequest", 400));
+    expect(resumen(await verificar(reclamo))).toEqual(["sin verificar", "no coincide"]);
+    expect(alertas()).toEqual([
+      expect.objectContaining({ documentoId: reclamo.acta.id, motivo: "pedido-rechazado", codigo: "InvalidRequest" }),
+      expect.objectContaining({ documentoId: reclamo.constancia.id, motivo: EN_LA_CONSTANCIA }),
+    ]);
+    expect((await ultima())?.sinVerificar).toEqual([
+      expect.objectContaining({ documentoId: reclamo.acta.id, motivo: "pedido-rechazado" }),
+    ]);
+  });
+
+  it.each([
+    ["una credencial vencida", errorDeS3("ExpiredToken", 400), errorDeS3("ExpiredToken", 400)],
+    ["otra región", errorDeS3("AuthorizationHeaderMalformed", 400), errorDeS3("AuthorizationHeaderMalformed", 400)],
+    ["un rechazo que también da el listado", errorDeS3("XMinioInvalidResourceName", 400), errorDeS3("BadRequest", 400)],
+    [
+      "un 400 con los reintentos agotados",
+      Object.assign(new Error("RequestTimeout de prueba"), {
+        name: "RequestTimeout",
+        $metadata: { httpStatusCode: 400, attempts: 3 },
+      }),
+      undefined,
+    ],
+  ])(
+    "REQ-BIE-007: un 400 de todo el almacén (%s) corta la verificación: ni íntegro, ni alteración, ni registro",
+    async (_, alLeerlo, alListarlo) => {
+      const antes = [await auditadas(reclamo, TERMINADA), await auditadas(reclamo, INCOMPLETA)];
+      fallaAlLeer.set(reclamo.acta.archivo.clave, alLeerlo);
+      if (alListarlo) fallaAlListar.set("*", alListarlo);
+      expect((await verificacionDe(reclamo)).statusCode).toBe(500);
+      expect(alertas()).toEqual([]);
+      expect([await auditadas(reclamo, TERMINADA), await auditadas(reclamo, INCOMPLETA)]).toEqual(antes);
+    },
+  );
+
+  it("REQ-BIE-007: un instante o una secuencia que solo admite la base, en cualquiera de las filas, no coincide y no da un error", async () => {
+    const sano = await constatado();
+    const { constatacion } = await crear(`${RECLAMOS}/${sano.id}/constatacion/confirmacion`, {}, USUARIOS.colega);
+    const filas = [
+      ["bienes.constataciones_de_reclamo", sano.acta.id, "cargada_en"],
+      ["bienes.confirmaciones_de_constatacion", constatacion.confirmacion.id, "confirmada_en"],
+      ["bienes.comunicaciones_de_constatacion", sano.constancia.id, "registrada_en"],
+    ] as const;
+    expect((await verificar(sano)).integro).toBe(true);
+    for (const [tabla, id, instante] of filas) {
+      for (const [columna, valor] of [
+        [instante, "infinity"],
+        ["auditoria_secuencia", "9223372036854775807"],
+      ] as const) {
+        await conLaColumnaReescrita(entorno, { tabla, id, columna, valor }, async () => {
+          const { integro, comprobaciones } = await verificar(sano);
+          expect(integro, `${tabla}.${columna}`).toBe(false);
+          expect(comprobaciones.filter((c) => !c.coincide)).toHaveLength(1);
+        });
+      }
+    }
+    // Las del reclamo no están en el registro encadenado: no se comparan, y tampoco dan un error.
+    for (const [columna, valor] of [
+      ["registrado_en", "infinity"],
+      ["fecha", "5874897-12-31"],
+    ] as const) {
+      const fila = { tabla: "bienes.reclamos_de_la_ac", id: sano.id, columna, valor };
+      await conLaColumnaReescrita(entorno, fila, async () => void (await verificar(sano)));
+    }
+  });
+
+  it("REQ-BIE-007: lo que se vio en el PDF que nombraba la fila del acta queda en el registro aunque la fila vuelva a su valor antes de terminar", async () => {
+    const sano = await constatado();
+    const { constancia } = reclamo;
+    // La fila apunta a la constancia manipulada de otro reclamo y vuelve a su acta mientras se lee la constancia propia.
+    await reescribirElActa(sano, constancia.archivo);
+    alLeer.set(sano.constancia.archivo.clave, () => reescribirElActa(sano, {}));
+    const verificacion = await verificar(sano);
+    // Como la del inventario: la respuesta es la de la última foto, que está sana.
+    expect(verificacion.integro).toBe(true);
+    expect(alertas().map((a) => a.motivo)).toEqual(["otro-archivo", EN_LA_CONSTANCIA]);
+    const [auditada] = await auditadas(sano, TERMINADA);
+    const { clave, version } = constancia.archivo;
+    expect(auditada).toMatchObject({
+      integro: true,
+      historiales: [{ documentoId: sano.acta.id, clave, motivo: EN_LA_CONSTANCIA }],
+      alterados: [{ documentoId: sano.acta.id, clave, version, motivo: "otro-archivo" }],
+    });
   });
 });
 

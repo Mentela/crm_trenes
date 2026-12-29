@@ -6,7 +6,7 @@
 // que entra en COMPLIANCE no se borra; se sube con su SHA-256 y se comprueba que el almacén guardó el mismo archivo.
 // D: la verificación lee el PDF con `almacen.leer` (que verifica su SHA-256) y compara lo guardado con el registro
 // encadenado en la auditoría, que comprueba `comprobarRegistro` de `@crm/auditoria` (T1-182).
-import { type Almacen, huellaSha256, validarArchivo } from "@crm/archivos";
+import { type Almacen, huellaSha256, validarArchivo, validarClaveComun } from "@crm/archivos";
 import { comprobarRegistro, type RegistroDeAuditoria } from "@crm/auditoria";
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { TablasDeBienes } from "../db/esquema.ts";
@@ -14,8 +14,9 @@ import type { ErrorDeCampo } from "../dominio/bienes.ts";
 import { jsonCanonico } from "../dominio/huella.ts";
 import type { DependenciasDeBienes } from "./bienes.ts";
 import type { Trx } from "./comun.ts";
-import { ErrorDelAlmacen } from "./errorDelAlmacen.ts";
+import { codigoDelErrorDelAlmacen, ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import { tamanoMaximoDe } from "./fotos.ts";
+import { esVersionImposible, type Rechazo, rechazoDe } from "./rechazoDelAlmacen.ts";
 
 /** Las actas y las constancias de envío: solo PDF (el almacén acepta también JPEG y PNG). */
 export const PDF = "application/pdf";
@@ -178,6 +179,18 @@ export async function subirPdf(
   return { clave, version: guardado.version, huella: pdf.huella, tamano };
 }
 
+/**
+ * Si los dos dan el mismo JSON canónico. Uno que no lo puede dar (un número que no entra en un `double`, en un `jsonb`
+ * reescrito) no es lo que se registró, que sí lo dio: no coincide, y no es un error (T1-372).
+ */
+function esLoMismo(registrado: unknown, guardado: unknown): boolean {
+  try {
+    return jsonCanonico(registrado ?? null) === jsonCanonico(guardado ?? null);
+  } catch {
+    return false;
+  }
+}
+
 const leidoDe = (registro: RegistroDeAuditoria) => (registro.despues ?? {}) as Record<string, unknown>;
 
 /**
@@ -196,6 +209,10 @@ export async function contraElRegistro(
   nombres: Readonly<Record<string, string>> = {},
 ): Promise<string | null> {
   if (!registro) return "no tiene registro encadenado en la auditoría";
+  // La base admite un `bigint` y `comprobarRegistro` lanza si no es un entero seguro: solo lo pone quien reescribe la fila.
+  if (!Number.isSafeInteger(registro.secuencia)) {
+    return `el registro ${registro.secuencia} no existe en la auditoría`;
+  }
   const resultado = await comprobarRegistro<TablasDeBienes>(trx, registro);
   if (resultado.estado === "no-existe") return `el registro ${registro.secuencia} no existe en la auditoría`;
   if (resultado.estado === "huella-distinta") return `registro ${registro.secuencia}: ${resultado.motivo}`;
@@ -208,7 +225,7 @@ export async function contraElRegistro(
   }
   const despues = leidoDe(leido);
   const distintos = Object.entries(esperado)
-    .filter(([clave, valor]) => jsonCanonico(despues[clave] ?? null) !== jsonCanonico(valor ?? null))
+    .filter(([clave, valor]) => !esLoMismo(despues[clave], valor))
     .map(([clave]) => nombres[clave] ?? clave);
   if (distintos.length > 0) {
     return `no coincide con el registro ${registro.secuencia} de la auditoría: ${distintos.join(", ")}`;
@@ -234,6 +251,8 @@ const ERRORES_DEL_ARCHIVO = [
 /** Por qué el contenido de un archivo no es el registrado. */
 export type MotivoDelContenido =
   | (typeof ERRORES_DEL_ARCHIVO)[number]
+  /** El almacén no acepta la clave o la versión de la fila (`rechazoDelAlmacen.ts`; T1-372). */
+  | Exclude<Rechazo, "pedido-rechazado">
   /** El almacén tiene un archivo sano, con otra huella que la de la fila. */
   | "otro-archivo"
   /** `leer` da el mismo 404 si falta la versión y si falta el bucket: por sí solo no prueba una alteración. */
@@ -244,10 +263,32 @@ export type MotivoDelContenido =
  * respuesta. El detalle lo lee cualquier rol con lectura, así que nunca nombra la clave ni la versión del almacén (T1-356):
  * van completas en la auditoría y en el log, que las arma quien verifica.
  */
-export type ProblemaDelContenido = { motivo: MotivoDelContenido; problema: string };
+export type ProblemaDelContenido = {
+  motivo: MotivoDelContenido;
+  problema: string;
+  /**
+   * Lo dijo el almacén con un error que también puede dar su configuración (el bucket que falta, por ejemplo): vale
+   * recién cuando respondió el historial de la misma clave.
+   */
+  segunElAlmacen?: true;
+};
 
 /** El almacén no deja leer el PDF: no se sabe si es el registrado, y así se informa. No es una alteración (T1-372). */
-export type ContenidoSinPermiso = { motivo: "sin-permiso-de-lectura"; problema: string };
+export type ContenidoSinVer = {
+  motivo: "sin-permiso-de-lectura" | "pedido-rechazado";
+  problema: string;
+  segunElAlmacen?: true;
+  /** El código que dio el almacén, para el log. */
+  codigo?: string | null;
+};
+
+const SIN_VER: Readonly<Record<ContenidoSinVer["motivo"], string>> = {
+  "sin-permiso-de-lectura": "no se pudo verificar, el almacén no da permiso para leerlo",
+  "pedido-rechazado": "no se pudo verificar, el almacén rechaza el pedido de este archivo",
+};
+
+export const esContenidoSinVer = (visto: ProblemaDelContenido | ContenidoSinVer): visto is ContenidoSinVer =>
+  Object.hasOwn(SIN_VER, visto.motivo);
 
 /** Cada motivo en palabras propias: los mensajes de `@crm/archivos` nombran la clave y no se copian. */
 const EN_PALABRAS: Readonly<Record<MotivoDelContenido, string>> = {
@@ -257,6 +298,9 @@ const EN_PALABRAS: Readonly<Record<MotivoDelContenido, string>> = {
   "clave-invalida": "la clave que guarda la fila no es válida",
   "clave-de-otro-almacen": "la clave que guarda la fila es de otro almacén",
   "version-invalida": "la versión que guarda la fila está en blanco",
+  "clave-rechazada": "el almacén no acepta la clave que guarda la fila",
+  "version-imposible": "la versión que guarda la fila no puede ser la de un archivo del almacén",
+  "version-de-una-marca-de-borrado": "la versión que guarda la fila es la de una marca de borrado, no la de un archivo",
   "otro-archivo": "el almacén tiene otro archivo, con otra huella que la registrada",
   "no-encontrado": "el almacén no encuentra el PDF registrado",
 };
@@ -319,32 +363,39 @@ async function noTieneHuella(almacen: Almacen, clave: string): Promise<boolean> 
 /**
  * Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada;
  * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) sale como `ErrorDelAlmacen`, sin lo que
- * contestó (T1-557); si es de dominio, sin su mensaje. Si el almacén no deja leer ese objeto, no es un error: queda sin
- * verificar y quien llama sigue con los demás (T1-372).
+ * contestó (T1-557); si es de dominio, sin su mensaje. Si el almacén no deja leer ese objeto, o no acepta la clave o la
+ * versión que guarda la fila, no es un error: es un problema de ese PDF y quien llama sigue con los demás (T1-372).
  */
 export async function contenidoContraElAlmacen(
   almacen: Almacen,
   archivo: ArchivoGuardadoDelActa,
-): Promise<ProblemaDelContenido | ContenidoSinPermiso | null> {
+): Promise<ProblemaDelContenido | ContenidoSinVer | null> {
   try {
+    if (esVersionImposible(archivo.version)) {
+      validarClaveComun(archivo.clave);
+      return problemaDe("version-imposible");
+    }
     const leido = await almacen.leer({ clave: archivo.clave, version: archivo.version });
     if (leido.huella === archivo.huella) return null;
     return problemaDe("otro-archivo");
   } catch (error) {
     if (esFaltaDePermiso(error)) {
-      return {
-        motivo: "sin-permiso-de-lectura",
-        problema: "no se pudo verificar, el almacén no da permiso para leerlo",
-      };
+      return { motivo: "sin-permiso-de-lectura", problema: SIN_VER["sin-permiso-de-lectura"] };
     }
-    if (esObjetoAusente(error)) return problemaDe("no-encontrado");
+    if (esObjetoAusente(error)) return { ...problemaDe("no-encontrado"), segunElAlmacen: true };
+    const rechazo = rechazoDe(error);
+    if (rechazo === "pedido-rechazado") {
+      const codigo = codigoDelErrorDelAlmacen(error);
+      return { motivo: rechazo, problema: SIN_VER[rechazo], segunElAlmacen: true, codigo };
+    }
+    if (rechazo) return { ...problemaDe(rechazo), segunElAlmacen: true };
     if (!(error instanceof ErrorDeDominio)) throw new ErrorDelAlmacen(error, archivo.clave);
     const motivo = motivoDelError(error);
     if (!motivo) throw sinSuMensaje(error);
     if (motivo === "huella-no-coincide" && (await noTieneHuella(almacen, archivo.clave))) {
       return problemaDe("archivo-sin-huella");
     }
-    return problemaDe(motivo);
+    return { ...problemaDe(motivo), ...(motivo === "no-encontrado" ? { segunElAlmacen: true } : {}) };
   }
 }
 

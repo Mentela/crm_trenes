@@ -52,17 +52,12 @@ import {
   TIPO_DEL_INVENTARIO as TIPO,
 } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
-import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
+import { type Db, instante, instanteDeLaFila, limiteDeListado, type Trx } from "./comun.ts";
 import { alertasDe, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
 import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
-import {
-  type ArchivosLeidos,
-  auditarLoVisto,
-  conLosPdfLeidos,
-  loVistoEnElAlmacen,
-  sinLeerNada,
-} from "./lecturaDeLosPdf.ts";
+import { type ArchivosLeidos, auditarLoVisto, conLosPdfLeidos, sinLeerNada } from "./lecturaDeLosPdf.ts";
 import { candadoDelInforme } from "./observaciones.ts";
+import { registroDeLaTerminada } from "./registroDeLaVerificacion.ts";
 import { contarVerificacion } from "./topeDeVerificacion.ts";
 
 /** Un bien tal como quedó en el inventario inicial: lo del informe conjunto más su versión del maestro y su estado. */
@@ -192,7 +187,7 @@ const resumenDe = (f: Fila): ResumenDelInventarioInicial => ({
   bienes: f.bienes,
   enDiscrepancia: f.en_discrepancia,
   congeladoPor: f.congelado_por,
-  congeladoEn: instante(f.congelado_en),
+  congeladoEn: instanteDeLaFila(f.congelado_en),
   pedidoId: f.pedido_id,
   pedidoPor: f.pedido_por,
 });
@@ -529,6 +524,19 @@ export async function verificarInventarioInicial(
   }
 }
 
+/**
+ * La huella del contenido tal como está en la base. Uno del que no se puede calcular (un número que no entra en un
+ * `double`, un anidamiento sin fin) solo lo deja quien reescribe la fila: no es la guardada, y se dice en vez de dar un
+ * error (T1-372).
+ */
+function huellaDeLoGuardado(contenido: unknown): string {
+  try {
+    return huellaDeContenido(contenido);
+  } catch {
+    return "no se puede calcular";
+  }
+}
+
 /** Los pasos 3 a 5 de `verificarInventarioInicial`; `archivos` se llena a medida que lee los PDF. */
 async function verificarYAuditar(
   deps: DependenciasDeBienes,
@@ -539,14 +547,14 @@ async function verificarYAuditar(
   log?: LogDeLaVerificacion,
 ): Promise<VerificacionDelInventarioInicial> {
   const lectura = { deps, leidos: archivos, alertas: alertasDe(log, { inventarioId: id }) };
-  const { resultado, pdfs } = await conLosPdfLeidos(lectura, pdfsDe(autorizado), (estanLeidos) =>
+  const { resultado, porAcotar } = await conLosPdfLeidos(lectura, pdfsDe(autorizado), (estanLeidos) =>
     deps.db
       .transaction()
       .setIsolationLevel("repeatable read")
       .execute(async (trx) => {
         const inventario = await inventarioAutorizado(trx, usuario, id);
         if (!estanLeidos(pdfsDe(inventario))) return null;
-        const huellaRecalculada = huellaDeContenido(inventario.contenido);
+        const huellaRecalculada = huellaDeLoGuardado(inventario.contenido);
         const prueba = await pruebaDelInventario(
           trx,
           {
@@ -582,7 +590,20 @@ async function verificarYAuditar(
           faltaComunicarA: prueba.faltaComunicarA,
           autoria: AUTORIA_DEL_ACTA,
         };
-        return { resultado, pdfs: pdfsParaAuditar(inventario, archivos) };
+        const pdfs = pdfsParaAuditar(inventario, archivos);
+        const { comprobaciones: _, ...fijo } = resultado;
+        const porAcotar = {
+          fijo,
+          // Las claves y las versiones van acá y no en el detalle de las comprobaciones, que también sale en la respuesta.
+          detalle: { comprobaciones, ...(pdfs.length > 0 ? { archivos: pdfs } : {}) },
+          pdfs,
+          contraElRegistro: prueba.malRegistrados,
+          comprobaciones: {
+            sinPdf: [...comprobaciones.filter((c) => c.contra === "huella-guardada" && !c.coincide), ...prueba.sinPdf],
+            habia: comprobaciones.length,
+          },
+        };
+        return { resultado, porAcotar };
       }),
   );
   await enTransaccion(deps.db, (trx) =>
@@ -590,8 +611,7 @@ async function verificarYAuditar(
       actor: actorDe(usuario),
       accion: "verificar",
       recurso: recurso(id),
-      // Las claves y las versiones van acá y no en el detalle, que también sale en la respuesta.
-      despues: { ...resultado, ...(pdfs.length > 0 ? { archivos: pdfs } : {}), ...loVistoEnElAlmacen(archivos) },
+      despues: registroDeLaTerminada(porAcotar, archivos),
     }),
   );
   return resultado;
@@ -622,8 +642,13 @@ export async function listarInventariosIniciales(
 // ---------------------------------------------------------------------------------------------------------------------
 // Línea de base de un bien (REQ-BIE-007)
 
-/** Fin del día argentino (UTC−3, sin horario de verano) de una fecha SQL: el corte del inventario «a una fecha». */
-const finDelDiaEnSql = (fecha: RawBuilder<unknown>) => sql`((${fecha} + 1)::timestamp at time zone interval '-03:00')`;
+/**
+ * Fin del día argentino (UTC−3, sin horario de verano) de una fecha SQL: el corte del inventario «a una fecha». Un `date`
+ * llega más lejos que un `timestamp`: una fila reescrita con uno así daría un error al leerla (T1-372), y después del año
+ * 9999 no hay versiones que distinguir.
+ */
+const finDelDiaEnSql = (fecha: RawBuilder<unknown>) =>
+  sql`((least(${fecha}, date '9999-12-31') + 1)::timestamp at time zone interval '-03:00')`;
 
 /**
  * Subconsulta (jsonb) con la línea de base de un bien: el primer inventario inicial de su empresa que lo tiene, con
