@@ -1,13 +1,14 @@
 // El enlace de descarga de cada PDF del inventario inicial y del reclamo (T1-381; REQ-BIE-006 y REQ-BIE-007; contrato
 // 5.4.2 y 9.6.7): el acta firmada, el acta de constatación y las constancias de envío. Las lecturas no dicen dónde está
-// guardado ninguno (Ley 25.326, art. 9): quien puede leer el registro, también la CNRT, pide el enlace del documento.
+// guardado ninguno (Ley 25.326, art. 9): el concesionario y la CNRT piden el enlace del documento.
 //
-// Se autoriza sobre el registro que nombra el documento (contrato 7.2.10.2): el inventario por empresa y línea, el
-// reclamo además por ramal. Un documento que no es de ese registro da 404, como uno que no existe.
+// Se autoriza primero sobre el registro que nombra el documento (contrato 7.2.10.2): el inventario por empresa y línea, el
+// reclamo además por ramal. Después, por el rol (`exigirQueBajeLosPdf`): leer el registro no alcanza para bajar sus PDF.
+// Un documento que no es de ese registro da 404, como uno que no existe.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion } from "@crm/db";
-import { exigir, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import { exigir, tieneRol, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado, prohibido } from "@crm/nucleo";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
   pruebasDelInventario,
@@ -33,6 +34,19 @@ type DocumentoConPdf = {
   archivo: ArchivoGuardadoDelActa;
 };
 
+/**
+ * Los PDF nombran a quienes firmaron y pueden mostrar su documento, que T1-499 reservó (Ley 25.326, arts. 4 y 9): los bajan
+ * solo el concesionario dueño del registro, como el Acta de TdP en la red, y la CNRT (plan/decisiones.md, 2026-12-22;
+ * contrato 5.4.2). El operador y el subcontratista leen el registro y no bajan el PDF, tampoco si suman otro rol
+ * (contrato 7.2.10.2). Va antes de mirar qué documentos hay: el 403 no dice si están cargados.
+ */
+function exigirQueBajeLosPdf(usuario: Usuario, empresaDelRegistro: string): void {
+  const esDelConcesionario = tieneRol(usuario, "concesionario") && usuario.empresa === empresaDelRegistro;
+  const tieneOtroRol = tieneRol(usuario, "operador") || tieneRol(usuario, "subcontratista");
+  if ((esDelConcesionario || tieneRol(usuario, "cnrt")) && !tieneOtroRol) return;
+  throw prohibido("Los PDF nombran a quienes firmaron: los bajan solo el concesionario y la CNRT");
+}
+
 /** El PDF del acta firmada del inventario inicial o, con `comunicacionId`, el de la constancia de esa comunicación. */
 export async function enlaceAlPdfDelInventario(
   deps: DependenciasDeBienes,
@@ -47,6 +61,7 @@ export async function enlaceAlPdfDelInventario(
     .executeTakeFirst();
   if (!inventario) throw noEncontrado(TIPO_DEL_INVENTARIO, inventarioId);
   exigir(usuario, "leer", recursoDelInventario(inventario));
+  exigirQueBajeLosPdf(usuario, inventario.empresaId);
   const { acta, comunicaciones } = await pruebasDelInventario(deps.db, inventarioId);
   const recurso = recursoDeInventario(inventarioId);
   if (comunicacionId !== undefined) return enlaceALaConstancia(deps, usuario, recurso, comunicaciones, comunicacionId);
@@ -61,7 +76,8 @@ export async function enlaceAlPdfDelReclamo(
   reclamoId: string,
   comunicacionId?: string,
 ): Promise<EnlaceDelPdf> {
-  const { constatacion } = await leerReclamo(deps, usuario, reclamoId);
+  const { constatacion, empresaId } = await leerReclamo(deps, usuario, reclamoId);
+  exigirQueBajeLosPdf(usuario, empresaId);
   const recurso = recursoDeReclamo(reclamoId);
   if (comunicacionId !== undefined) {
     return enlaceALaConstancia(deps, usuario, recurso, constatacion?.comunicaciones ?? [], comunicacionId);

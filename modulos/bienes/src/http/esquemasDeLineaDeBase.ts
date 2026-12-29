@@ -142,7 +142,9 @@ export const actaDelInventario = {
           representante: { type: "string" },
           documentoId: {
             type: "string",
-            description: "Con qué id quedó guardado el documento, si se cargó: el documento no sale por ninguna ruta",
+            description:
+              "Con qué id quedó guardado el documento, si se cargó: ninguna respuesta lo lleva. Puede figurar en el PDF del " +
+              "acta, que bajan solo el concesionario y la CNRT",
           },
           cargo: { type: "string" },
           fecha: { type: "string" },
@@ -397,6 +399,7 @@ export const enlaceAlPdf = {
 } as const;
 
 export const erroresDelEnlace = {
+  403: problema("Los PDF los bajan solo el concesionario dueño del registro y la CNRT"),
   404: problema("El inventario, el reclamo o el documento no existe, o es de otra empresa, línea o ramal"),
   502: problema("El almacén no aceptó la clave o la versión que guarda el registro (`enlace-no-disponible`)"),
   503: problema("La API no tiene configurado el almacén (`almacen-no-configurado`)"),

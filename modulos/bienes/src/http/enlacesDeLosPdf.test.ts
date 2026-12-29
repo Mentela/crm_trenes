@@ -16,6 +16,9 @@ import {
 const INVENTARIOS = "/bienes/inventarios-iniciales";
 const RECLAMOS = "/bienes/reclamos";
 const NO_EXISTE = "00000000-0000-4000-8000-000000000000";
+/** El documento de quien firmó: se carga con la constancia y figura en el PDF del acta (T1-499, Ley 25.326). */
+const DNI = "DNI 20.123.456";
+const TEXTO_DEL_ACTA = `Acta de TdP firmada por ${DNI}`;
 
 let entorno: Entorno;
 let real: Awaited<ReturnType<typeof levantarAlmacenDePrueba>> | undefined;
@@ -118,18 +121,19 @@ beforeAll(async () => {
 
   const delInventario = `bienes.inventario-inicial/${inventarioId}`;
   const acta = await crear(`${INVENTARIOS}/${inventarioId}/acta`, {
-    archivo: comoPdf("Acta de TdP firmada"),
+    archivo: comoPdf(TEXTO_DEL_ACTA),
     constancias: ["concesionario", "concedente", "bcyl"].map((parte) => ({
       parte,
       representante: `Representante de ${parte}`,
       cargo: "Apoderado",
       fecha: "2027-03-10",
+      documento: DNI,
     })),
   });
   await anotar({
     nombre: "acta",
     id: acta.id,
-    texto: "Acta de TdP firmada",
+    texto: TEXTO_DEL_ACTA,
     enlace: `${INVENTARIOS}/${inventarioId}/acta/pdf`,
     recurso: delInventario,
   });
@@ -190,13 +194,24 @@ afterAll(async () => {
   await real?.detener();
 });
 
-/** Los roles que leen, y qué ve cada uno: el inventario es de la línea entera y el subcontratista tiene solo un ramal. */
+/** Los roles que leen, y qué ve cada uno: el inventario es de la línea entera y el subcontratista C-3 tiene un ramal. */
 const LECTORES = [
   ["cnrt", USUARIOS.cnrt, true],
   ["concesionario", USUARIOS.concesionario, true],
   ["operador", USUARIOS.operadorDeLaConcesionaria, true],
   ["subcontratista", USUARIOS.subcontratistaC3, false],
+  ["subcontratista con la línea entera", USUARIOS.contratista, true],
 ] as const;
+
+/** Leen el registro y no bajan sus PDF, que nombran a quienes firmaron (Ley 25.326; contrato 7.2.10.2). */
+const SIN_LOS_PDF: readonly (readonly [string, Usuario, boolean])[] = [
+  ["operador de la concesionaria", USUARIOS.operadorDeLaConcesionaria, true],
+  ["operador de otra empresa", USUARIOS.operador, true],
+  ["subcontratista con la línea entera", USUARIOS.contratista, true],
+  ["subcontratista de un ramal", USUARIOS.subcontratistaC3, false],
+  ["concesionario de otra empresa con alcance sobre esta", { ...USUARIOS.colega, empresa: "otra-concesionaria" }, true],
+  ["cnrt combinado con operador", { ...USUARIOS.cnrt, roles: ["cnrt", "operador"] }, true],
+];
 
 describe("la lectura del inventario y del reclamo no dice dónde está guardado cada PDF", () => {
   it.each(LECTORES)(
@@ -209,7 +224,11 @@ describe("la lectura del inventario y del reclamo no dice dónde está guardado 
       const inventarios = await pedir(usuario, "GET", INVENTARIOS);
       const reclamos = await pedir(usuario, "GET", RECLAMOS);
       expect(reclamos.json().reclamos).toHaveLength(1);
-      for (const respuesta of [inventario, reclamo, inventarios, reclamos]) sinDondeEsta(respuesta.body, rol);
+      for (const respuesta of [inventario, reclamo, inventarios, reclamos]) {
+        sinDondeEsta(respuesta.body, rol);
+        // T1-499: del documento de quien firmó sale solo el id.
+        expect(respuesta.body, rol).not.toContain(DNI);
+      }
 
       const archivo = (texto: string) => ({
         huella: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -221,7 +240,7 @@ describe("la lectura del inventario y del reclamo no dice dónde está guardado 
       expect(reclamos.json().reclamos[0].constatacion).toEqual(constatacion);
       if (veElInventario) {
         const { acta, comunicaciones } = inventario.json();
-        expect(acta.archivo).toEqual(archivo("Acta de TdP firmada"));
+        expect(acta.archivo).toEqual(archivo(TEXTO_DEL_ACTA));
         expect(comunicaciones[0].constanciaDeEnvio).toEqual(archivo("Nota del inventario"));
       }
     },
@@ -235,18 +254,15 @@ describe("la lectura del inventario y del reclamo no dice dónde está guardado 
 });
 
 describe("el enlace de descarga de cada PDF", () => {
-  it.each(LECTORES)(
-    "REQ-BIE-007: el rol %s baja cada documento que puede leer con un enlace firmado de 5 minutos, y cada pedido queda en la auditoría",
-    async (_, usuario, veElInventario) => {
+  it.each([
+    ["cnrt", USUARIOS.cnrt],
+    ["concesionario", USUARIOS.concesionario],
+  ] as const)(
+    "REQ-BIE-007: el rol %s baja cada documento con un enlace firmado de 5 minutos, y cada pedido queda en la auditoría",
+    async (_, usuario) => {
       for (const { nombre, id, texto, enlace, recurso, clave, version } of documentos) {
         const antes = await enlacesAuditados(recurso);
         const respuesta = await pedir(usuario, "GET", enlace);
-        if (!veElInventario && enlace.startsWith(INVENTARIOS)) {
-          expect(respuesta.statusCode, nombre).toBe(404);
-          sinDondeEsta(respuesta.body, nombre);
-          expect(await enlacesAuditados(recurso), nombre).toHaveLength(antes.length);
-          continue;
-        }
         expect(respuesta.statusCode, respuesta.body).toBe(200);
         expect(respuesta.headers["cache-control"]).toBe("no-store");
         const { url, ...resto } = respuesta.json();
@@ -274,6 +290,26 @@ describe("el enlace de descarga de cada PDF", () => {
         });
         expect(JSON.stringify(auditados)).not.toContain("X-Amz-Signature");
       }
+    },
+  );
+
+  it.each(SIN_LOS_PDF)(
+    "REQ-BIE-006 y REQ-BIE-007: %s lee el registro y no recibe el enlace a ningún PDF, que muestra el documento de quien firmó",
+    async (_, usuario, veElInventario) => {
+      for (const { nombre, enlace, recurso } of documentos) {
+        const antes = await enlacesAuditados(recurso);
+        const visible = veElInventario || !enlace.startsWith(INVENTARIOS);
+        const [registro = ""] = enlace.split(/\/(?:acta|constatacion|comunicaciones)\//);
+        expect((await pedir(usuario, "GET", registro)).statusCode, nombre).toBe(visible ? 200 : 404);
+        const respuesta = await pedir(usuario, "GET", enlace);
+        expect(respuesta.statusCode, `${nombre}: ${respuesta.body}`).toBe(visible ? 403 : 404);
+        expect(respuesta.body, nombre).not.toContain("X-Amz");
+        sinDondeEsta(respuesta.body, nombre);
+        expect(await enlacesAuditados(recurso), nombre).toHaveLength(antes.length);
+      }
+      // El 403 es el mismo si el documento no existe: no dice qué hay cargado.
+      const inexistente = `${RECLAMOS}/${reclamoId}/constatacion/comunicaciones/chr_${NO_EXISTE}/pdf`;
+      expect((await pedir(usuario, "GET", inexistente)).statusCode).toBe(403);
     },
   );
 

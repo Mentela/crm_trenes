@@ -54,8 +54,8 @@ export const reclamoPublico = (reclamo: Reclamo) => ({
 // Las rutas de los enlaces
 
 const DESCRIPCION =
-  `Un enlace firmado que vale ${SEGUNDOS_DEL_ENLACE / 60} minutos, para cualquier rol que pueda leer el registro, también ` +
-  "la CNRT. Cada pedido queda en la auditoría, con quién lo hizo y qué documento. La URL es la del almacén y nombra el " +
+  `Un enlace firmado que vale ${SEGUNDOS_DEL_ENLACE / 60} minutos, solo para el concesionario dueño del registro y la ` +
+  "CNRT: el PDF nombra a quienes firmaron y puede mostrar su documento (Ley 25.326). Cada pedido queda en la auditoría, con quién lo hizo y qué documento. La URL es la del almacén y nombra el " +
   "objeto que abre: no se guarda ni se comparte.";
 
 export function registrarRutasDeLosEnlaces(
