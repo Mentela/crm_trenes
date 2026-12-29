@@ -22,6 +22,8 @@ Desde [T1-540](T1-540-worker-la-cola-de-las-tareas-programadas-no-guarda-el-mens
 - Tests con un error de S3 que traiga usuario, clave de acceso y `StringToSign`: ninguno llega al log ni a la base, en cada lugar.
 - No cambia qué se concilia, qué queda pendiente ni qué se audita. Si un assert existente exige el mensaje, la nota dice qué exigía y por qué cambia.
 - Si conviene un filtro común en `plataforma/`, es otra tarea: esta no sale del módulo. `pnpm verificar` en verde.
+- Mismo criterio y misma lista de códigos que [T1-557](T1-557-bienes-prioridad-alta-el-log-no-lleva-lo-que-contesta-el-almacen.md) (PR #578), también los de certificado. Si quedan dos listas iguales, la nota propone una tarea aparte para llevarla a `plataforma/archivos`: no se hace acá.
+- Una subida que falla también deja su aviso, con la clave, el código, el estado y el número del pedido: que la causa no quede solo dentro del error que se le responde a quien subió ([T1-575](T1-575-bienes-una-subida-que-falla-deja-la-causa-en-el-log.md) es lo mismo en bienes).
 
 ## Fuentes
 
