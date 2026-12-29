@@ -25,7 +25,7 @@ import {
 import { crearLog } from "./log.ts";
 import { instalarModoDegradado, type ModoDegradado } from "./modoDegradado.ts";
 import { registrarOpenApi, rutasDeOpenApi } from "./openapi.ts";
-import { LogConRespuestaFija, tolerarEncabezadosNulos } from "./respuestaFija.ts";
+import { LogConRespuestaFija, quedoSinCuerpo, terminarSinEnviar, tolerarEncabezadosNulos } from "./respuestaFija.ts";
 import { rutasDeSalud } from "./salud.ts";
 import { type OpcionesDelTopeDeCuerposGrandes, reglaDeCuerposGrandes } from "./topeDeCuerposGrandes.ts";
 import { instalarTopesAntesDeParsear, type PlazosDelCuerpo } from "./topesAntesDeParsear.ts";
@@ -152,6 +152,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
         "solicitud rechazada",
       );
     }
+    if (quedoSinCuerpo(request, reply)) return terminarSinEnviar(error, request, reply);
     reply.status(problema.status).type("application/problem+json").send(problema);
   });
 

@@ -317,11 +317,23 @@ describe("casos en los que no se puede mandar la respuesta fija entera", () => {
     },
   );
 
-  it.each([204, 304])(
-    "REQ-PLA-003: si lo que no salió era un %i, que no lleva cuerpo, se corta y no se mezcla con la respuesta siguiente",
-    async (estado) => {
+  it.each([
+    [204, "x-a", undefined],
+    [304, "x-a", undefined],
+    // El texto del estado lo puede haber puesto la ruta.
+    [204, "x-a", "Sin datos"],
+    [103, "x-a", undefined],
+    // Fastify saca estos dos antes de la respuesta de error, que sale bien armada y sin su cuerpo.
+    [204, "content-type", undefined],
+    [304, "content-length", undefined],
+  ])(
+    "REQ-PLA-003: si lo que no salió era un %i, que no lleva cuerpo, con %s inválido y el texto %s, se corta y no se mezcla con la respuesta siguiente",
+    async (estado, encabezado, texto) => {
       const { app: instancia } = await crear((a) => {
-        a.get("/vacia", publica, async (_, reply) => reply.code(estado).header("x-a", `${NOMBRE}\n`).send());
+        a.get("/vacia", publica, async (_, reply) => {
+          if (texto) reply.raw.statusMessage = texto;
+          return reply.code(estado).header(encabezado, `${NOMBRE}\n`).send();
+        });
         a.get("/bien", publica, async () => "todo bien");
       });
       const recibido = await porSocket(

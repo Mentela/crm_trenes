@@ -48,13 +48,13 @@ Si un gancho `onSend` falla, y falla otra vez al enviar la respuesta de error, F
 | HEAD | Los encabezados de la fija, sin cuerpo; la conexión sirve para el pedido siguiente |
 | `topesAntesDeParsear.ts` | El lugar se libera: con la fija, con la conexión cortada y si el cliente cortó antes. No se tocó |
 | `modoDegradado.ts` | La lectura que iba a cortar con 503 sale con la fija, sin los datos. No se tocó |
-| Un 204 o un 304 con un encabezado que Node rechaza | Se corta la conexión: Node ya anotó que no lleva cuerpo, y la fija anunciaría uno que no manda |
-| Respuesta en trozos (`transfer-encoding: chunked`) con un encabezado que Node rechaza | Sale la fija entera, sin trozos |
+| Un 204, un 304 o un 1xx con un encabezado que Node rechaza | Se corta la conexión: Node ya anotó que no lleva cuerpo, y cualquier respuesta de error anunciaría uno que no manda. El cliente tomaría por él la respuesta siguiente, que detrás de un proxy puede ser de otra persona. Vale también con `content-type` o `content-length` inválidos, que Fastify saca antes de responder. Se mira `_hasBody` de Node, que no es público: si cambia, fallan los tests |
+| Respuesta en trozos (`transfer-encoding: chunked`) con un encabezado que Node rechaza | Sale la fija entera, sin trozos. Si el inválido es `content-type`, Fastify lo saca y sale la respuesta de error de siempre |
 | Error con `headers: null` | Fastify fallaba al copiarlos y mandaba el mensaje: `tolerarEncabezadosNulos` lo evita |
 
 ### El log con la respuesta ya empezada
 
-Si una ruta escribe directo en la respuesta y después falla o devuelve otra, Fastify avisa en el log con un texto que copia la dirección entera, con su consulta. `log.ts` deja el aviso sin la dirección: el `traceId` dice qué pedido es. Era anterior a esta tarea y ninguna ruta de los módulos lo provoca.
+Si una ruta escribe directo en la respuesta y después falla o devuelve otra, o responde dos veces, Fastify avisa en el log con un texto que copia la dirección entera, con su consulta. `log.ts` deja el aviso sin la dirección: el `traceId` dice qué pedido es. Era anterior a esta tarea y ninguna ruta de los módulos lo provoca.
 
 ### Límites
 
@@ -65,7 +65,7 @@ Si una ruta escribe directo en la respuesta y después falla o devuelve otra, Fa
 
 ### Verificación
 
-- **Dos revisiones independientes**, sin nada crítico, alto ni medio. Encontraron cuatro bajas: se corrigieron tres (la dirección en el log, el 204 y el 304, y los trozos), con cinco tests en rojo antes, y la otra es el primer límite.
+- **Dos revisiones independientes**, sin nada crítico, alto ni medio. Encontraron cuatro bajas: se corrigieron tres (la dirección en el log, el 204 y el 304, y los trozos), con cinco tests en rojo antes, y la otra es el primer límite. Una tercera lectura, de esos arreglos, encontró que el corte del 204 y el 304 no cubría todas las variantes (el texto del estado puesto por la ruta, los 1xx y los encabezados que saca Fastify): se corrigió, con cuatro casos más en rojo antes.
 - **En rojo antes del cambio:** 13 de los 16 primeros tests de `respuestaQueFalla.test.ts`, 8 de ellos con el nombre en la respuesta. Los otros tres cuidan lo que no tenía que cambiar. El de `headers: null` se sumó después, también en rojo.
 - Los tests van por ruta, con errores de PostgreSQL (22P02) de consultas hechas con `crm_app`. Los de HEAD, la respuesta empezada, la que ya salió y los topes usan una conexión real.
 - Sacando de a una cada parte de `respuestaFija.ts` (limpiar los encabezados, el texto del estado, `connection`, no cortar la que ya salió, `hijack`) falla algún test.

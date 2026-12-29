@@ -15,8 +15,14 @@ import { aProblema } from "@crm/nucleo";
 import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import { type FastifyReply, type FastifyRequest, LogController } from "fastify";
 
-/** Los que no llevan cuerpo (RFC 9110, 15.3.5 y 15.4.5). */
-const SIN_CUERPO = new Set([STATUS_CODES[204], STATUS_CODES[304]]);
+/**
+ * Si Node rechazó un encabezado de un 204, un 304 o un 1xx, dejó anotado que esta respuesta no lleva cuerpo (RFC 9110,
+ * 6.4.1), y no lo deshace un `writeHead` con otro estado. Cualquier respuesta de error anunciaría un cuerpo que no manda, y
+ * el cliente tomaría por él la respuesta siguiente de la conexión, que detrás de un proxy puede ser de otra persona. Node no
+ * lo dice en su interfaz pública: si `_hasBody` cambia, fallan los tests. En HEAD vale siempre y no hay nada que mezclar.
+ */
+export const quedoSinCuerpo = (request: FastifyRequest, { raw }: FastifyReply): boolean =>
+  request.method !== "HEAD" && (raw as { _hasBody?: boolean })._hasBody === false;
 
 /** Fija: ni el mensaje ni la dirección del pedido; con el `traceId` se encuentra la falla en el log. */
 function mandarLaFija(request: FastifyRequest, reply: FastifyReply): void {
@@ -44,10 +50,8 @@ function terminar(request: FastifyRequest, reply: FastifyReply): void {
   reply.hijack();
   const { raw } = reply;
   if (raw.writableEnded || raw.destroyed) return;
-  // Ya salió una parte: se corta, para que el cliente no la tome por entera. Y si Node rechazó un encabezado de un 204 o
-  // un 304, dejó anotado que esta respuesta no lleva cuerpo: la fija anunciaría uno que no manda, y el cliente tomaría por
-  // él la respuesta siguiente de la conexión.
-  if (raw.headersSent || SIN_CUERPO.has(raw.statusMessage)) {
+  // Ya salió una parte: se corta, para que el cliente no la tome por entera.
+  if (raw.headersSent || quedoSinCuerpo(request, reply)) {
     raw.destroy();
     return;
   }
@@ -67,13 +71,18 @@ export function tolerarEncabezadosNulos(reply: FastifyReply): void {
   reply.headers = (valores) => poner(valores ?? {});
 }
 
+/** Termina la respuesta sin pasar por los ganchos: con la fija o, si no se puede, cortando la conexión. */
+export function terminarSinEnviar(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+  terminar(request, reply);
+  request.log.error(
+    { falla: resumenDelError(error), ruta: request.routeOptions.url },
+    "la respuesta de error no se pudo enviar",
+  );
+}
+
 export class LogConRespuestaFija extends LogController {
   /** Fastify la llama en su manejador por omisión, al que solo se llega si falló la respuesta de error de la API. */
   override defaultErrorLog(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
-    terminar(request, reply);
-    request.log.error(
-      { falla: resumenDelError(error), ruta: request.routeOptions.url },
-      "la respuesta de error no se pudo enviar",
-    );
+    terminarSinEnviar(error, request, reply);
   }
 }
