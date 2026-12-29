@@ -28,12 +28,9 @@ import {
 } from "../dominio/pedidoDeCongelamiento.ts";
 import { recursoDelInventario } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
+import { candadoDeLasConstataciones } from "./candadoDeLasConstataciones.ts";
 import { type Db, instante, limiteDeListado, sinCitarLaFila, type Trx } from "./comun.ts";
-import {
-  type ConstatacionesMarcadas,
-  candadoDeLasConstataciones,
-  marcarAnterioresALaTdp,
-} from "./constatacionesAnterioresALaTdp.ts";
+import { type ConstatacionesMarcadas, marcarAnterioresALaTdp } from "./constatacionesAnterioresALaTdp.ts";
 import {
   type ContenidoDelInventarioInicial,
   contenidoDelInventario,

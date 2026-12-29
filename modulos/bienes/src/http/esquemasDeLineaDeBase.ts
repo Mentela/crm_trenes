@@ -773,8 +773,9 @@ export const erroresDeLaConstatacion = {
   503: auditoriaOcupada,
   409: problema(
     "Esa acta (la misma huella SHA-256) ya está adjunta a otro reclamo (`conflicto`), u otro pedido tiene tomado el " +
-      "reclamo o la misma acta desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-252): no se " +
-      "sube nada; volvé a intentarlo",
+      "reclamo o la misma acta desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-252), o se " +
+      "está congelando un inventario inicial de la empresa y no terminó en ese tiempo (`reclamo-ocupado`, T1-369): no " +
+      "se sube nada; volvé a intentarlo",
   ),
   422: problema(
     "Falta el estado que figura en el acta, quién constató, la fecha o el PDF (`constatacion-incompleta`, todas en " +
@@ -823,7 +824,9 @@ export const erroresDeEscrituraDeReclamos = {
   404: problema("El reclamo, su bien o el bien nuevo están fuera del alcance del usuario"),
   409: problema(
     "Otra persona cambió el reclamo: volvé a cargarlo; o, en un cambio, otro pedido tiene tomado el reclamo desde hace " +
-      "más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-307): no cambia nada; volvé a intentarlo",
+      "más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-307); o, en un alta o un cambio, se está " +
+      "congelando un inventario inicial de la empresa y no terminó en ese tiempo (`reclamo-ocupado`, T1-369): no cambia " +
+      "nada; volvé a intentarlo",
   ),
   422: problema(
     "Falta la fecha (no futura), la referencia de la AC o qué reclama, o el estado constatado no es de la escala " +

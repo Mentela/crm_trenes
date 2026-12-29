@@ -30,7 +30,7 @@
 // espera la cabeza de la cadena de auditoría, ya con el PDF subido (503 `auditoria-ocupada`, T1-363).
 //
 // T1-369: entre la fila del reclamo y la huella se toma, compartido, el candado de las constataciones de la empresa, que
-// el congelamiento de un inventario inicial toma exclusivo (`constatacionesAnterioresALaTdp.ts`).
+// el congelamiento de un inventario inicial toma exclusivo (`candadoDeLasConstataciones.ts`).
 import { validarClaveComun } from "@crm/archivos";
 import { auditar, type EntradaDeAuditoria, type RegistroDeAuditoria } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -53,7 +53,7 @@ import {
 } from "../dominio/constatacion.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
 import { type Db, instante, type Trx } from "./comun.ts";
-import { candadoDeLasConstataciones, tdpDelReclamo } from "./constatacionesAnterioresALaTdp.ts";
+import { tdpDelReclamo } from "./constatacionesAnterioresALaTdp.ts";
 import {
   type ArchivoAnotado,
   type ArchivoGuardadoDelActa,
@@ -81,6 +81,7 @@ import {
   type ConstatacionDelReclamo,
   esCandadoVencido,
   esperaDelCandado,
+  esperarAlCongelamiento,
   exigirSobreElReclamo,
   type Reclamo,
   reclamoOcupado,
@@ -211,16 +212,12 @@ const enTransaccionConTopes = <R>(deps: DependenciasDeBienes, trabajo: (trx: Trx
   });
 
 /** Corre lo que espera la fila del reclamo o el candado de la huella: si la espera vence, 409 `reclamo-ocupado`. */
-async function esperandoElReclamo<R>(
-  deps: DependenciasDeBienes,
-  tomar: () => Promise<R>,
-  que = "el reclamo o la misma acta",
-): Promise<R> {
+async function esperandoElReclamo<R>(deps: DependenciasDeBienes, tomar: () => Promise<R>): Promise<R> {
   try {
     return await tomar();
   } catch (error) {
     if (!esCandadoVencido(error)) throw error;
-    throw reclamoOcupado(esperaDelCandado(deps), error, que);
+    throw reclamoOcupado(esperaDelCandado(deps), error, "el reclamo o la misma acta");
   }
 }
 
@@ -430,11 +427,7 @@ export async function adjuntarActaDeConstatacion(
     if (tomado.constatacion) throw yaAdjunta(reclamoId);
     // T1-369: un congelamiento de la empresa en curso termina antes, y el reclamo se vuelve a leer después del candado, con
     // la TdP y la línea de base que haya dejado. Uno que empiece ahora espera a que esta acta quede guardada, y la marca.
-    await esperandoElReclamo(
-      deps,
-      () => candadoDeLasConstataciones(trx, tomado.empresaId, "compartido"),
-      "el candado de las constataciones de la empresa, para congelar un inventario inicial,",
-    );
+    await esperarAlCongelamiento(trx, deps, tomado.empresaId);
     const actual = await reclamoParaEscribir(trx, usuario, reclamoId);
     // Contrato 9.6.7 y 5.4.2 (T1-253 y T1-318): de nuevo con la fila tomada, por si cambió el bien (y con él la línea
     // del reclamo, su TdP y la línea de base, que `actual` trae leída después de los candados en esta `trx`) o se congeló
@@ -530,6 +523,9 @@ async function guardarActa(
  * usuario y `exigir` escribir (404/403), antes de tomar la fila y otra vez con ella tomada; si la fila está tomada más que
  * `esperaDelCandadoMs`, 409 `reclamo-ocupado` (T1-307); sin acta, 422 `constatacion-sin-acta`; ya confirmada, 422
  * `reclamo-inmutable`. La confirmación se encadena en la auditoría con la huella del acta.
+ *
+ * T1-369: no toma el candado de las constataciones. Su registro no lleva la calificación, y la de la respuesta y el evento
+ * se lee después de auditar: con la cabeza de la auditoría tomada, un congelamiento ya terminó o todavía no guardó nada.
  */
 export async function confirmarConstatacion(
   deps: DependenciasDeBienes,

@@ -7,14 +7,8 @@
 // ni se levanta. Los 2 años y el inventario de inicio corren desde la TdP, así que un acta anterior no constata el estado
 // del bien contra ese inventario (interpretación: validar con el asesor).
 //
-// El candado de las constataciones de la empresa cierra la carrera entre los dos: congelar lo toma exclusivo y adjuntar,
-// compartido. O el acta se guardó antes, y el congelamiento la ve y la marca, o el congelamiento terminó antes, y adjuntar
-// ve la TdP nueva y responde 422. Es por empresa y no por línea: la línea del reclamo y la que se congela pueden ser
-// distintas.
-//
-// Orden de los candados, para que no se traben: congelar toma el del informe de la línea, el de la empresa, el de la red y
-// la cabeza de la auditoría, y nunca la fila de un reclamo; adjuntar toma la fila del reclamo, el de la empresa, el de la
-// huella del acta y la cabeza de la auditoría. Ninguna ruta de bienes toma el del informe con uno de estos ya tomado.
+// Congelar toma antes, exclusivo, el candado de las constataciones de la empresa: por qué, y el orden de los candados, en
+// `candadoDeLasConstataciones.ts`.
 import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -34,16 +28,6 @@ export type ConstatacionesMarcadas = {
   total: number;
   constataciones: { constatacionId: string; reclamoId: string; fechaDeConstatacion: string }[];
 };
-
-/** El candado de las constataciones de la empresa, hasta el final de la transacción (el porqué, arriba). */
-export async function candadoDeLasConstataciones(
-  trx: Trx,
-  empresa: string,
-  modo: "exclusivo" | "compartido",
-): Promise<void> {
-  const tomar = sql.raw(modo === "exclusivo" ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared");
-  await sql`select ${tomar}(hashtextextended(${`bienes.constataciones/${empresa}`}, 0))`.execute(trx);
-}
 
 /**
  * La fecha del Acta de TdP que rige para el bien de un reclamo, o `null` (contrato 9.6.7 y 5.4.2; T1-318): la más tardía

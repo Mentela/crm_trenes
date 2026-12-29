@@ -41,6 +41,7 @@ import {
 } from "../dominio/lineaDeBase.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
+import { candadoDeLasConstataciones } from "./candadoDeLasConstataciones.ts";
 import {
   alcanceDeLectura,
   bienAutorizado,
@@ -412,6 +413,54 @@ export function reclamoOcupado(esperaMs: number, causa: unknown, que = "el recla
 }
 
 /**
+ * Corre `tomar` esperando el candado a lo sumo `esperaDelCandado` (`lock_timeout` local, que después vuelve al valor que
+ * tenía la transacción). Si la espera vence, el error que da `ocupado`.
+ */
+async function conTopeDeEspera<R>(
+  trx: Trx,
+  deps: DependenciasDeBienes,
+  tomar: () => Promise<R>,
+  ocupado: (esperaMs: number, causa: unknown) => ErrorDeDominio,
+): Promise<R> {
+  const espera = esperaDelCandado(deps);
+  const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
+  await sql`select set_config('lock_timeout', ${`${espera}ms`}, true)`.execute(trx);
+  let tomado: R;
+  try {
+    tomado = await tomar();
+  } catch (error) {
+    if (esCandadoVencido(error)) throw ocupado(espera, error);
+    throw error;
+  }
+  await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
+  return tomado;
+}
+
+/**
+ * T1-369 (contrato 9.6.7 y 5.4.2): espera a que termine un congelamiento de la empresa en curso y no deja empezar otro
+ * hasta el final de la transacción. Congelar cambia la línea de base y marca actas: quien audita o publica la calificación
+ * de un reclamo la lee después de esto. Con tope: 409 `reclamo-ocupado`, que dice que se está congelando.
+ */
+export const esperarAlCongelamiento = (trx: Trx, deps: DependenciasDeBienes, empresaId: string): Promise<void> =>
+  conTopeDeEspera(
+    trx,
+    deps,
+    () => candadoDeLasConstataciones(trx, empresaId, "compartido"),
+    (esperaMs, causa) => {
+      const ocupado = new ErrorDeDominio({
+        codigo: "reclamo-ocupado",
+        titulo: "Se está congelando un inventario inicial de la empresa",
+        estado: 409,
+        detalle:
+          "Congelarlo puede cambiar la calificación del reclamo (contrato 9.6.7), y no terminó después de esperar " +
+          `${esperaMs} ms: no se guardó nada; volvé a intentarlo en unos segundos`,
+      });
+      ocupado.cause = causa;
+      return ocupado;
+    },
+  );
+
+/**
  * T1-307: toma la fila del reclamo (`FOR UPDATE`, con la empresa del usuario) esperando a lo sumo `esperaDelCandado`
  * (`lock_timeout` local, solo para esta toma: después vuelve al valor que tenía la transacción) y, con la fila tomada,
  * vuelve a exigir escribir sobre su empresa, línea y ramal: el reclamo pudo cambiar de ramal mientras se esperaba. Si la
@@ -424,17 +473,12 @@ export async function tomarReclamoParaEscribir(
   usuario: Usuario,
   id: string,
 ): Promise<Reclamo> {
-  const espera = esperaDelCandado(deps);
-  const { rows } = await sql<{ previo: string }>`select current_setting('lock_timeout') as previo`.execute(trx);
-  await sql`select set_config('lock_timeout', ${`${espera}ms`}, true)`.execute(trx);
-  let reclamo: Reclamo | null;
-  try {
-    reclamo = await reclamoPorId(trx, id, { empresa: usuario.empresa, bloquear: true });
-  } catch (error) {
-    if (esCandadoVencido(error)) throw reclamoOcupado(espera, error);
-    throw error;
-  }
-  await sql`select set_config('lock_timeout', ${rows[0]?.previo ?? "0"}, true)`.execute(trx);
+  const reclamo = await conTopeDeEspera(
+    trx,
+    deps,
+    () => reclamoPorId(trx, id, { empresa: usuario.empresa, bloquear: true }),
+    reclamoOcupado,
+  );
   if (!reclamo) throw noEncontrado(TIPO, id);
   exigirSobreElReclamo(usuario, "escribir", reclamo);
   return reclamo;
@@ -477,7 +521,8 @@ const datosAuditados = (r: Reclamo) => ({
 /**
  * Alta de un reclamo de la AC sobre un bien (REQ-BIE-007): la fecha (no futura), la referencia de la AC y qué reclama
  * (422 `reclamo-invalido`). La empresa es la del usuario y tiene que ser la del bien; hay que poder escribir sobre el
- * bien (404 si no). El reclamo toma la línea y el ramal del bien y vuelve calificado.
+ * bien (404 si no). El reclamo toma la línea y el ramal del bien y vuelve calificado. Con un congelamiento de la empresa
+ * en curso, lo espera (409 `reclamo-ocupado` si pasa del tope; T1-369).
  */
 export async function registrarReclamo(
   deps: DependenciasDeBienes,
@@ -489,6 +534,8 @@ export async function registrarReclamo(
   return enTransaccion(deps.db, async (trx) => {
     const bien = await bienAutorizado(trx, usuario, "escribir", nuevo.bienId, { bloquear: true });
     const empresa = exigirEmpresaDelUsuario(usuario, bien);
+    // Contrato 9.6.7 y 5.4.2 (T1-369): la calificación que se audita y publica es la que deja un congelamiento en curso.
+    await esperarAlCongelamiento(trx, deps, empresa);
     const id = nuevoId("rac");
     await trx
       .insertInto("bienes.reclamos_de_la_ac")
@@ -528,7 +575,8 @@ export async function registrarReclamo(
  * corregirlos se carga otro reclamo), y si la AC constató el estado, el bien tampoco cambia: la constatación es de ese
  * bien y el bien elige la línea de base. Mandar el mismo valor no es un cambio. Cambiarle el bien a uno sin constatación exige poder
  * escribir sobre el bien nuevo, de la misma empresa (404 si no), y el reclamo pasa a su línea y su ramal: si cambian, se
- * exige escribir también sobre la ubicación nueva.
+ * exige escribir también sobre la ubicación nueva. Con un congelamiento de la empresa en curso, lo espera (409
+ * `reclamo-ocupado` si pasa del tope; T1-369).
  */
 export async function editarReclamo(
   deps: DependenciasDeBienes,
@@ -602,6 +650,11 @@ export async function editarReclamo(
     ];
     if (cambiados.length === 0) return anterior;
 
+    // Contrato 9.6.7 y 5.4.2 (T1-369): un congelamiento en curso puede marcar el acta de este reclamo o darle la línea de
+    // base. Se espera, y el reclamo se vuelve a leer: la fila está tomada, así que solo pudo cambiar su calificación.
+    await esperarAlCongelamiento(trx, deps, anterior.empresaId);
+    const antes = (await reclamoPorId(trx, id)) as Reclamo;
+
     await trx
       .updateTable("bienes.reclamos_de_la_ac")
       .set({
@@ -624,7 +677,7 @@ export async function editarReclamo(
       accion: "modificar",
       recurso: recurso(id),
       empresaId: anterior.empresaId,
-      antes: datosAuditados(anterior),
+      antes: datosAuditados(antes),
       despues: datosAuditados(reclamo),
     });
     await publicar(trx, {

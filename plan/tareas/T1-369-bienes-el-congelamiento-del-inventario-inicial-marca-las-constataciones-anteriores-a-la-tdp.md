@@ -97,7 +97,7 @@ Una constatación marcada pierde el escudo del 9.6.7 (`calificarReclamo` no la c
 
 ### Qué se hizo (2026-12-29)
 
-- **Dónde está:** `src/aplicacion/constatacionesAnterioresALaTdp.ts` (el candado y la marca), que llama `confirmarCongelamiento`; el escudo, en `calificarReclamo`; la lectura, en `reclamos.ts`.
+- **Dónde está:** `src/aplicacion/constatacionesAnterioresALaTdp.ts` (la marca), que llama `confirmarCongelamiento`; el candado y su orden, en `candadoDeLasConstataciones.ts`; el escudo, en `calificarReclamo`; la lectura, en `reclamos.ts`.
 - **Migración `0027-constataciones-anteriores-a-la-tdp.sql`:** una tabla, sus triggers y los permisos de `crm_app` (leer y agregar; `crm_worker` hereda lo mismo por el ADR 0018). No toca ninguna fila. La base solo admite un acta anterior a la TdP y de la empresa del inventario. **La `0026` es de la PR #589 (T1-565): esta PR se integra después de ella o se renumera.**
 - **Un registro de auditoría por marca**, sobre el reclamo. El registro del congelamiento no cambia, y con él la verificación del inventario tampoco.
 - **Un acta marcada sigue contando para marcar un deterioro**, como una sin confirmar: solo deja de dar el escudo. Quitarla entera habría borrado un deterioro ya declarado (revisión de la PR #248).
@@ -115,6 +115,27 @@ El criterio pide tomar el candado de la empresa antes que la fila del reclamo. S
 - Cubre los dos casos, con un test con barrera para cada uno, y también el revés: con el acta subiéndose, el congelamiento espera y la marca.
 - No hay ciclo: el congelamiento nunca toma la fila de un reclamo, y la tabla de las marcas no la referencia. `candadoDelInforme` lo toman las observaciones, la conciliación de fotos, el cierre del informe y los pedidos de congelamiento, y ninguno toma después de otro de estos candados.
 
+### Los demás pasos que leen la calificación (revisión de la PR #618)
+
+Un revisor independiente reprodujo un cruce: con el congelamiento hecho y sin confirmar en la base, editar el reclamo respondía, auditaba y publicaba `no_sancionable` después de la marca. La edición calculaba la calificación antes de esperar la auditoría. Ahora toma el mismo candado, compartido, y vuelve a leer el reclamo. Se miraron todos los pasos del reclamo:
+
+| Paso | ¿Se cruza? | Por qué |
+| --- | --- | --- |
+| Editar | Sí, corregido | Audita y publica la calificación. También si pasa a un bien de la línea que se congela |
+| Dar de alta | Sí, corregido | Sin acta nunca hubo escudo, pero asentaba `sin_linea_de_base` después del congelamiento que se la dio |
+| Adjuntar el acta | No | Ya tomaba el candado. Un acta recién adjunta está sin confirmar y no da el escudo |
+| Confirmar el acta | No | Lee la calificación después de auditar, y congelar también audita antes de guardar: con la cabeza tomada, uno ve lo que dejó el otro. Con test |
+| Comunicar la huella | No | No audita, publica ni devuelve la calificación |
+| Cambiar o borrar el acta | No | Siempre responde 422 |
+| Verificar la constatación | No | No usa la calificación (tampoco comprueba la marca: abajo) |
+| Leer y listar | No | Una sola consulta, sin espera en el medio |
+| Congelar | No | Lee la calificación con el candado exclusivo y la cabeza de la auditoría tomados |
+
+No hay pasos de resolución, cierre ni restitución de un reclamo, y las fotos no tocan reclamos.
+
+- **Si hay un congelamiento en curso**, el alta y la edición lo esperan hasta 5 s y después dan 409 `reclamo-ocupado`: «Se está congelando un inventario inicial de la empresa». Adjuntar un acta da ahora ese mismo texto; el código no cambia.
+- **Sin ciclo:** el candado va después de la fila del reclamo y del bien, y antes del de la huella y de la auditoría. Congelar no toma filas de reclamos ni de bienes. El orden completo está en `SPEC.md`. Un test junta un acta subiéndose, un congelamiento que la espera y una edición que espera al congelamiento: terminan los tres.
+
 ### Asserts existentes que cambian
 
 Ninguno. `registrosAnteriores.test.ts` cambia solo su preparación: corre el código de hoy sobre una base en la `0020`, que no tiene la tabla de las marcas. Crea una vacía mientras verifica y la borra antes de migrar.
@@ -122,24 +143,25 @@ Ninguno. `registrosAnteriores.test.ts` cambia solo su preparación: corre el có
 ### Qué queda afuera
 
 - Lo que se congeló antes de la `0027` no se revisa.
-- La verificación del reclamo no comprueba la marca: si alguien con acceso a la base la borrara salteando los triggers, el reclamo recuperaría el escudo y la verificación no lo diría. El registro de auditoría y el evento quedan. Haría falta otra tarea.
+- **La verificación del reclamo (T1-372) no comprueba la marca.** Si alguien con acceso a la base la borrara salteando los triggers, el reclamo recuperaría el escudo del 9.6.7 y `POST /bienes/reclamos/:id/verificacion` seguiría diciendo `integro: true`. El registro `marcar-constatacion-anterior-a-la-tdp` y el evento quedan. **Hay que crear otra tarea:** que la verificación compare la fila de la marca con su registro de auditoría, y que un registro sin su fila no dé íntegro.
+- Un cruce parecido, que ya estaba y no es del congelamiento: editar un reclamo con fecha de hoy mientras otra persona cambia el estado de su bien puede asentar la calificación de antes. La lectura siguiente da la correcta. Sale de leer el código, sin reproducir.
 - Un reclamo marcado queda pendiente sin salida: el acta es una sola, no se cambia, y el mismo PDF no se adjunta a otro reclamo de la empresa.
-- Congelar espera sin tope a las actas que se estén subiendo; cada una tiene su plazo de 15 s.
+- Congelar espera sin tope a las actas que se estén subiendo; cada una tiene su plazo de 15 s. Mientras espera, el alta y la edición de reclamos de esa empresa esperan detrás y pueden dar 409.
 
 ### Verificación
 
 Node 24, con PostgreSQL y MinIO:
 
 - Lint, tipos, límites y trazabilidad, en verde. `modulos/bienes`, `apps/api` y `apps/worker` completos, en verde. `pnpm verificar` entero queda para el CI.
-- **En rojo antes:** 12 de los 15 tests por HTTP fallaban sin el cambio. Se sacó cada control por separado (los dos candados, la segunda lectura, la búsqueda por línea y por bien, el filtro por alcance) y falló al menos un test.
+- **En rojo antes:** 12 de los primeros 15 tests por HTTP fallaban sin el cambio. De los 6 que agregó la revisión, 5 fallan sin el candado en el alta y la edición; el de la confirmación prueba que ese paso no se cruza. Se sacó cada control por separado (los dos candados, la segunda lectura, la búsqueda por línea y por bien, el filtro por alcance) y falló al menos un test.
 - Los archivos de test nuevos y cambiados se corrieron cinco veces.
-- El cambio no lo leyó todavía un revisor independiente.
+- La corrección que pidió la revisión no la leyó todavía un revisor independiente.
 
 ## Para la revisión final
 
 - **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
 - **Prioridad:** alta
-- **Qué cambió:** Cuando se congela el inventario inicial de una línea, el sistema busca las actas de constatación de la autoridad de control ya cargadas que tienen fecha anterior al Acta de Toma de Posesión que pasa a regir para ese bien, y las marca. Un reclamo con un acta marcada deja de figurar como «no sancionable» y queda pendiente, con el aviso de que el acta es para revisión. Quien confirma el congelamiento ve cuántas se marcaron y cuáles, de las que puede leer. El congelamiento no se frena. Ninguna comprobación que ya existía cambió.
+- **Qué cambió:** Cuando se congela el inventario inicial de una línea, el sistema busca las actas de constatación de la autoridad de control ya cargadas que tienen fecha anterior al Acta de Toma de Posesión que pasa a regir para ese bien, y las marca. Un reclamo con un acta marcada deja de figurar como «no sancionable» y queda pendiente, con el aviso de que el acta es para revisión. Quien confirma el congelamiento ve cuántas se marcaron y cuáles, de las que puede leer. El congelamiento no se frena. Mientras se congela, cargar o editar un reclamo de la misma empresa espera unos segundos o pide reintentar, para no dejar asentada una calificación vieja. Ninguna comprobación que ya existía cambió.
 - **Por qué es sensible:** Decide qué reclamos quedan protegidos de una sanción en los dos primeros años (contrato 9.6.7). Sin esto, un acta anterior a la toma de posesión podía dar esa protección. La marca queda guardada para siempre.
 - **Qué mirar:** ¿Está bien que un acta anterior a la toma de posesión no proteja al concesionario? Es una interpretación, para validar con el asesor. ¿Hace falta una forma de resolver un reclamo marcado? Hoy no hay: queda pendiente y su acta no se reemplaza.
 - **Si está mal:** Si marca de más, un reclamo que el contrato protege figura como pendiente; el acta, su confirmación y su registro siguen intactos, y se corrige con un cambio en el sistema. Si marca de menos, un reclamo figura protegido sin estarlo.

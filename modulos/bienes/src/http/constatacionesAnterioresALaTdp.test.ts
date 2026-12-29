@@ -7,7 +7,7 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { darDeAltaLinea } from "@crm/red";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { candadoDeLasConstataciones } from "../aplicacion/constatacionesAnterioresALaTdp.ts";
+import { candadoDeLasConstataciones } from "../aplicacion/candadoDeLasConstataciones.ts";
 import { confirmarCongelamiento } from "../aplicacion/index.ts";
 import { EVENTOS_DE_BIENES } from "../contratos.ts";
 import { type Entorno, levantarAlmacenDePrueba, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
@@ -442,10 +442,10 @@ describe("los bienes del contenido que se congela y lo que queda afuera (T1-369)
 
 describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
   /**
-   * La barrera: espera, consultando la base, a que `sigue` termine o a que otra sesión quede esperando un candado de la
-   * sesión `pid` (o de cualquiera, sin ella). El tope solo evita colgar la suite.
+   * La barrera: espera, consultando la base, a que `sigue` termine o a que otra sesión (o `cuantas`) quede esperando un
+   * candado de la sesión `pid` (o de cualquiera, sin ella). El tope solo evita colgar la suite.
    */
-  async function hastaQueEspere(sigue: Promise<unknown>, pid: number | null) {
+  async function hastaQueEspere(sigue: Promise<unknown>, pid: number | null, cuantas = 1) {
     let termino = false;
     const marcar = () => {
       termino = true;
@@ -457,23 +457,43 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
         select count(*)::int as n from pg_stat_activity
          where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0
            and (${pid}::int is null or ${pid}::int = any(pg_blocking_pids(pid)))`.execute(entorno.dbAdmin);
-      if ((rows[0]?.n ?? 0) > 0) return;
+      if ((rows[0]?.n ?? 0) >= cuantas) return;
       if (Date.now() - desde > 10_000) throw new Error("Nadie quedó esperando el candado");
     }
   }
 
-  /** Con el congelamiento hecho y sin confirmar en la base, adjunta el acta; devuelve la respuesta de adjuntar. */
-  async function adjuntarMientrasSeCongela(reclamoId: string, linea: string) {
-    const pedido = await pedirCongelar(linea, "2027-03-10");
+  /**
+   * Con el congelamiento hecho y sin confirmar en la base, manda `pedido` y espera a que quede esperándolo; devuelve la
+   * respuesta que da después. El pedido va por HTTP, con la conexión de crm_app de la aplicación.
+   */
+  async function mientrasSeCongela(linea: string, fechaDelActa: string, pedido: () => ReturnType<typeof pedir>) {
+    const congelamiento = await pedirCongelar(linea, fechaDelActa);
     // Con holgura: la espera dura lo que tarde el congelamiento, y no tiene que vencer.
     entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 30_000 };
     try {
-      return await entorno.db.transaction().execute(async (trx) => {
-        await confirmarCongelamiento({ ...entorno.dependencias, db: trx }, colega, pedido);
+      const { enCurso } = await entorno.db.transaction().execute(async (trx) => {
+        await confirmarCongelamiento({ ...entorno.dependencias, db: trx }, colega, congelamiento);
         const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx);
-        const adjunto = adjuntar(reclamoId, "2027-03-08");
-        await hastaQueEspere(adjunto, rows[0]?.pid as number);
-        return { adjunto };
+        const enCurso = pedido();
+        await hastaQueEspere(enCurso, rows[0]?.pid as number);
+        return { enCurso };
+      });
+      return await enCurso;
+    } finally {
+      entorno.dependencias.plazosDeLasCargas = undefined;
+    }
+  }
+
+  const adjuntarMientrasSeCongela = (reclamoId: string, linea: string) =>
+    mientrasSeCongela(linea, "2027-03-10", () => adjuntar(reclamoId, "2027-03-08"));
+
+  /** Corre `pedido` con el candado de quien congela tomado y un tope corto: la fila y la auditoría están libres. */
+  async function conElTopeVencido(pedido: () => ReturnType<typeof pedir>) {
+    entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 200 };
+    try {
+      return await entorno.db.transaction().execute(async (trx) => {
+        await candadoDeLasConstataciones(trx, concesionario.empresa, "exclusivo");
+        return await pedido();
       });
     } finally {
       entorno.dependencias.plazosDeLasCargas = undefined;
@@ -495,8 +515,8 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
     // El bien no está en el contenido: solo cuenta la línea del reclamo.
     const reclamoId = await reclamoSobre(await bienEn(linea));
     const antes = subidas;
-    const { adjunto } = await adjuntarMientrasSeCongela(reclamoId, linea);
-    await rechazadaSinSubir(reclamoId, await adjunto, antes);
+    const respuesta = await adjuntarMientrasSeCongela(reclamoId, linea);
+    await rechazadaSinSubir(reclamoId, respuesta, antes);
   });
 
   it("REQ-BIE-007: con un bien del contenido sin línea de base previa y un reclamo de otra línea, el acta también espera al congelamiento y da 422, sin subir nada (T1-369)", async () => {
@@ -506,24 +526,14 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
     await pasarA(bien, otraLinea);
     const reclamoId = await reclamoSobre(bien);
     const antes = subidas;
-    const { adjunto } = await adjuntarMientrasSeCongela(reclamoId, linea);
-    await rechazadaSinSubir(reclamoId, await adjunto, antes);
+    const respuesta = await adjuntarMientrasSeCongela(reclamoId, linea);
+    await rechazadaSinSubir(reclamoId, respuesta, antes);
   });
 
   it("REQ-BIE-007: si el congelamiento tarda más que el tope de la espera, adjuntar da 409 `reclamo-ocupado` sin subir nada (T1-369)", async () => {
     const reclamoId = await reclamoSobre(await bienEn(await lineaNueva()));
     const antes = subidas;
-    entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 200 };
-    let respuesta: Awaited<ReturnType<typeof adjuntar>>;
-    try {
-      // Solo el candado que toma el congelamiento: la fila del reclamo y la auditoría están libres.
-      respuesta = await entorno.db.transaction().execute(async (trx) => {
-        await candadoDeLasConstataciones(trx, concesionario.empresa, "exclusivo");
-        return adjuntar(reclamoId, "2027-03-08");
-      });
-    } finally {
-      entorno.dependencias.plazosDeLasCargas = undefined;
-    }
+    const respuesta = await conElTopeVencido(() => adjuntar(reclamoId, "2027-03-08"));
     expect(respuesta.statusCode, respuesta.body).toBe(409);
     expect(respuesta.json()).toMatchObject({ codigo: "reclamo-ocupado" });
     expect(subidas).toBe(antes);
@@ -565,5 +575,186 @@ describe("adjuntar un acta y congelar a la vez (T1-369)", () => {
       ],
     });
     expect((await leer(reclamoId)).evaluacion.constatacion.anteriorALaTdp).toBe("2027-03-10");
+  });
+
+  /** El último registro de la auditoría y los eventos del reclamo, en el orden en que quedaron. */
+  async function loAsentado(reclamoId: string) {
+    const { rows: registros } = await sql<{
+      accion: string;
+      antes: Record<string, unknown> | null;
+      despues: Record<string, unknown>;
+    }>`select accion, antes, despues from auditoria.registro
+        where recurso = ${`bienes.reclamo/${reclamoId}`} order by secuencia desc limit 1`.execute(entorno.dbAdmin);
+    const { rows: eventos } = await sql<{ tipo: string; calificacion: string }>`
+      select tipo, datos ->> 'calificacion' as calificacion from eventos.outbox
+       where datos ->> 'reclamoId' = ${reclamoId} order by seq`.execute(entorno.dbAdmin);
+    return { ultimo: registros[0], eventos };
+  }
+
+  /** Un reclamo con el escudo y la línea a la que pasó su bien, con el informe cerrado y lista para congelar. */
+  async function conEscudo({ confirmada = true } = {}) {
+    const [deBase, linea] = [await lineaNueva(), await lineaNueva()];
+    const bien = await bienEn(deBase);
+    await cerrarInforme(deBase);
+    await congelar(deBase, "2027-03-01");
+    await bienEn(linea);
+    await cerrarInforme(linea);
+    await pasarA(bien, linea);
+    const { reclamoId } = await reclamoConActa(bien, "2027-03-08");
+    if (confirmada) {
+      expect((await confirmarActa(reclamoId)).evaluacion.calificacion).toBe("no_sancionable");
+    }
+    return { reclamoId, linea };
+  }
+
+  const editar = (reclamoId: string, cambios: Record<string, unknown>) =>
+    pedir(concesionario, "PATCH", `${RECLAMOS}/${reclamoId}`, { version: 1, ...cambios });
+
+  const PENDIENTE = {
+    calificacion: "pendiente_de_constatacion",
+    noSancionable: false,
+    constatacion: { anteriorALaTdp: "2027-03-10" },
+  };
+  const MARCADA = { tipo: "bienes.constatacion-anterior-a-la-tdp-marcada", calificacion: "pendiente_de_constatacion" };
+
+  it("REQ-BIE-007: con el congelamiento sin confirmar, editar el reclamo que marca espera, y ni la respuesta, ni la auditoría, ni el último evento dicen que es no sancionable (contrato 9.6.7; T1-369)", async () => {
+    const { reclamoId, linea } = await conEscudo();
+    const respuesta = await mientrasSeCongela(linea, "2027-03-10", () =>
+      editar(reclamoId, { descripcion: "Paragolpes y faro rotos" }),
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+    expect(respuesta.json()).toMatchObject({ version: 2, evaluacion: PENDIENTE });
+    expect((await leer(reclamoId)).evaluacion).toEqual(respuesta.json().evaluacion);
+    const { ultimo, eventos } = await loAsentado(reclamoId);
+    expect(ultimo).toMatchObject({
+      accion: "modificar",
+      antes: { version: 1, calificacion: "pendiente_de_constatacion" },
+      despues: { version: 2, calificacion: "pendiente_de_constatacion" },
+    });
+    expect(eventos.slice(-2)).toEqual([
+      MARCADA,
+      { tipo: "bienes.reclamo-modificado", calificacion: "pendiente_de_constatacion" },
+    ]);
+  });
+
+  it("REQ-BIE-007: con el congelamiento sin confirmar, pasar un reclamo sin acta a un bien de esa línea espera, y se asienta con la línea de base nueva (contrato 9.6.7; T1-369)", async () => {
+    const linea = await lineaNueva();
+    const delContenido = await bienEn(linea);
+    await cerrarInforme(linea);
+    const reclamoId = await reclamoSobre(await bienEn(await lineaNueva()), concesionario, { fecha: "2027-03-12" });
+    const respuesta = await mientrasSeCongela(linea, "2027-03-10", () => editar(reclamoId, { bienId: delContenido }));
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+    expect(respuesta.json()).toMatchObject({ linea, evaluacion: { calificacion: "pendiente_de_constatacion" } });
+    const { ultimo, eventos } = await loAsentado(reclamoId);
+    expect(ultimo).toMatchObject({
+      accion: "modificar",
+      antes: { calificacion: "sin_linea_de_base" },
+      despues: { calificacion: "pendiente_de_constatacion" },
+    });
+    expect(eventos.at(-1)).toEqual({
+      tipo: "bienes.reclamo-modificado",
+      calificacion: "pendiente_de_constatacion",
+    });
+  });
+
+  it("REQ-BIE-007: con el congelamiento sin confirmar, el alta de un reclamo espera, y se asienta con la línea de base nueva (contrato 9.6.7; T1-369)", async () => {
+    const linea = await lineaNueva();
+    const bienId = await bienEn(linea);
+    await cerrarInforme(linea);
+    const respuesta = await mientrasSeCongela(linea, "2027-03-10", () =>
+      pedir(concesionario, "POST", RECLAMOS, {
+        bienId,
+        fecha: "2027-03-12",
+        referencia: "Nota CNRT GI 12/2027",
+        descripcion: "Paragolpes roto",
+      }),
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    const { id, evaluacion } = respuesta.json();
+    expect(evaluacion).toMatchObject({ calificacion: "pendiente_de_constatacion", fechaDelActa: "2027-03-10" });
+    expect((await leer(id)).evaluacion).toEqual(evaluacion);
+    const { ultimo, eventos } = await loAsentado(id);
+    expect(ultimo).toMatchObject({ accion: "crear", despues: { calificacion: "pendiente_de_constatacion" } });
+    expect(eventos).toEqual([{ tipo: "bienes.reclamo-registrado", calificacion: "pendiente_de_constatacion" }]);
+  });
+
+  it("REQ-BIE-007: con el congelamiento sin confirmar, confirmar el acta que marca espera en la auditoría, y ni la respuesta ni el último evento dan el escudo (contrato 9.6.7; T1-369)", async () => {
+    const { reclamoId, linea } = await conEscudo({ confirmada: false });
+    const respuesta = await mientrasSeCongela(linea, "2027-03-10", () =>
+      pedir(colega, "POST", `${RECLAMOS}/${reclamoId}/constatacion/confirmacion`),
+    );
+    expect(respuesta.statusCode, respuesta.body).toBe(201);
+    expect(respuesta.json().evaluacion).toMatchObject(PENDIENTE);
+    const { eventos } = await loAsentado(reclamoId);
+    expect(eventos.slice(-2)).toEqual([
+      MARCADA,
+      { tipo: "bienes.constatacion-del-reclamo-confirmada", calificacion: "pendiente_de_constatacion" },
+    ]);
+  });
+
+  it("REQ-BIE-007: si el congelamiento tarda más que el tope, editar un reclamo y darlo de alta responden 409 `reclamo-ocupado`, que dice que se está congelando un inventario inicial, sin cambiar nada (T1-369)", async () => {
+    const bienId = await bienEn(await lineaNueva());
+    const reclamoId = await reclamoSobre(bienId);
+    const antes = await loAsentado(reclamoId);
+    const edicion = await conElTopeVencido(() => editar(reclamoId, { descripcion: "Otra" }));
+    const alta = await conElTopeVencido(() =>
+      pedir(concesionario, "POST", RECLAMOS, {
+        bienId,
+        fecha: "2027-03-05",
+        referencia: "Nota CNRT GI 13/2027",
+        descripcion: "Faro roto",
+      }),
+    );
+    for (const respuesta of [edicion, alta]) {
+      expect(respuesta.statusCode, respuesta.body).toBe(409);
+      expect(respuesta.json()).toMatchObject({
+        codigo: "reclamo-ocupado",
+        title: "Se está congelando un inventario inicial de la empresa",
+        detail: expect.stringContaining("volvé a intentarlo"),
+      });
+    }
+    expect(await loAsentado(reclamoId)).toEqual(antes);
+    const { reclamos } = await hacer(cnrt, "GET", `${RECLAMOS}?bienId=${bienId}`);
+    expect(reclamos).toMatchObject([{ id: reclamoId, version: 1, descripcion: "Paragolpes roto" }]);
+  });
+
+  it("REQ-BIE-007: con un acta subiéndose, un congelamiento esperándola y una edición esperando al congelamiento, terminan los tres en ese orden, sin trabarse (T1-369)", async () => {
+    const { reclamoId, linea } = await conEscudo();
+    const otro = await reclamoSobre(await bienEn(await lineaNueva()));
+    const congelamiento = await pedirCongelar(linea, "2027-03-10");
+    let soltar = () => {};
+    const soltada = new Promise<void>((listo) => {
+      soltar = listo;
+    });
+    let llego = () => {};
+    const subiendo = new Promise<void>((listo) => {
+      llego = listo;
+    });
+    entorno.dependencias.plazosDeLasCargas = { esperaDelCandadoMs: 30_000, subidaMs: 30_000 };
+    retencion = { llego, soltada };
+    const pedidos: ReturnType<typeof pedir>[] = [];
+    try {
+      pedidos.push(adjuntar(otro, "2027-03-08"));
+      await Promise.race([subiendo, pedidos[0]]);
+      pedidos.push(pedir(colega, "POST", `${PEDIDOS}/${congelamiento}/confirmacion`));
+      await hastaQueEspere(pedidos[1] as Promise<unknown>, null);
+      pedidos.push(editar(reclamoId, { descripcion: "Paragolpes y faro rotos" }));
+      await hastaQueEspere(pedidos[2] as Promise<unknown>, null, 2);
+    } finally {
+      retencion = undefined;
+      soltar();
+      await Promise.allSettled(pedidos);
+      entorno.dependencias.plazosDeLasCargas = undefined;
+    }
+    const respuestas = await Promise.all(pedidos);
+    expect(
+      respuestas.map((r) => r.statusCode),
+      respuestas.map((r) => r.body).join("\n"),
+    ).toEqual([201, 200, 200]);
+    expect(respuestas[2]?.json().evaluacion).toMatchObject(PENDIENTE);
+    expect((await loAsentado(reclamoId)).eventos.slice(-2)).toEqual([
+      MARCADA,
+      { tipo: "bienes.reclamo-modificado", calificacion: "pendiente_de_constatacion" },
+    ]);
   });
 });
