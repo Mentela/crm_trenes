@@ -15,6 +15,9 @@ La base del sistema de tráfico: cada circulación sigue la misma máquina de es
 
 ## Criterio de aceptación
 
+- **Manda el acta confirmada de red.** La toma de posesión ya está en la configuración (`CONCESION_TOMA_DE_POSESION`), en la decisión de tráfico y en el acta. No se agrega un cuarto dato suelto: tráfico proyecta el evento `red-ferroviaria.inventario-de-inicio-congelado` y suma solo la hora. Sin acta confirmada no se registra ninguna circulación propia. Una fecha distinta de la del acta responde 409. Con test de cada caso.
+- Alcanza con tocar `modulos/trafico`. Si no cierra, se le propone a la sesión de revisión antes de escribir código.
+
 - Toda circulación sigue la máquina de estados programada, alistada, lista para partir, con AUV, en marcha, arribada, cerrada o cancelada, definida como función pura en `src/dominio/`; una transición no permitida se rechaza con el motivo (test REQ-TRA-004).
 - Cada transición guarda quién, cuándo y desde qué fuente (STC, operador, CCT, carga manual), se audita y publica `trafico.circulacion.transicion` documentado en `SPEC.md` (test REQ-TRA-004).
 - La fuente de cada transición se deriva del canal autenticado (suscriptor de eventos del STC, ruta del operador, carga manual del CCT), nunca del cuerpo: un cuerpo que declara otra fuente no la cambia (test REQ-TRA-004). La ruta de carga manual (CCT) exige el rol `concesionario`: un operador o un subcontratista recibe 403 (test). Un usuario con rol `operador` en `usuario.roles` solo informa sobre circulaciones cuyo `operador_empresa_id` es su empresa, por cualquier ruta (test con dos operadores).
@@ -37,6 +40,7 @@ La base del sistema de tráfico: cada circulación sigue la misma máquina de es
 
 ## Notas
 
+- Puesta al día por la sesión de revisión, 2026-12-29: la tarea era anterior al acta de red. Los dos primeros criterios mandan sobre los demás.
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): la fuente de la transición sale del canal autenticado, las transiciones con AUV, en marcha, cerrada y cancelada y la TdP exigen `concesionario` (T2-13 suma la designación) y se agrega la separación de funciones, para que el operador no declare fuentes ni estados que no le tocan.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): la ruta de carga manual (CCT) exige el rol `concesionario` (403 al operador y al subcontratista) y un usuario con rol `operador` solo informa sobre sus circulaciones por cualquier ruta.
