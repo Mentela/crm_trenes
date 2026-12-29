@@ -1,6 +1,6 @@
 # 0024. Cómo le llega un aviso a quien opera el sistema
 
-Estado: Propuesta · Fecha: 2026-12-28 · Decide: la sesión de revisión, por delegación · Origen: revisión de la PR #444 (T1-411) · Aplica: [T1-427](../../plan/tareas/T1-427-worker-un-resto-de-exportacion-que-no-se-puede-borrar-le-llega-a-una-persona.md)
+Estado: Aceptada: A con enmiendas · Fecha: 2026-12-28 · Decide: Lorenzo, al integrar la PR de T1-577, porque suma un paquete nuevo; la recomendó la sesión de revisión en la PR #580 (`plan/decisiones.md`) · Origen: revisión de la PR #444 (T1-411) · Aplica: [T1-427](../../plan/tareas/T1-427-worker-un-resto-de-exportacion-que-no-se-puede-borrar-le-llega-a-una-persona.md)
 
 ## Contexto
 
@@ -34,7 +34,7 @@ Cada worker borra de su disco, al arrancar y cada 30 minutos, los restos en clar
 
 ## Decisión
 
-Propuesta: **A**. B se puede sumar después, leyendo la misma tabla. C hace falta igual para lo que A no ve; la define el despliegue y no se decide acá.
+**Aceptada A, con las enmiendas de abajo.** Donde difieren, valen las enmiendas. B se puede sumar después, leyendo la misma tabla. C hace falta igual para lo que A no ve; la define el despliegue y no se decide acá.
 
 1. **Dónde vive.** Un paquete nuevo, `plataforma/operacion`, con su esquema `operacion` y una tabla `avisos`. No va en `apps/worker`, porque las migraciones salen solo de `plataforma/` y `modulos/`, ni en `modulos/exportacion`, porque lo usan otros. El paquete da dos funciones: dejar un aviso y dar por resuelto uno.
 2. **Qué guarda.** Tipo (lista cerrada en el código), máquina, ruta, código del error, desde cuándo, última revisión, cuándo se resolvió y cómo. Nunca el contenido ni el mensaje del error.
@@ -45,6 +45,15 @@ Propuesta: **A**. B se puede sumar después, leyendo la misma tabla. C hace falt
 7. **Quién lo ve.** El rol `administracion` del concesionario, que ya existe, no se combina con subcontratista, operador ni CNRT y audita cada consulta. Lo ve al entrar, en Panorama. Los otros roles no lo ven ni lo piden.
 8. **Quién puede leer una ruta de disco.** Ese rol, quien administra la base y sus respaldos, y quien lea el log, donde ya está hoy. La máquina y la ruta quedan afuera de la exportación final (`excluidos.columnas`, como el secreto de los webhooks). La auditoría registra que el aviso se abrió o se cerró, con su tipo y su id, sin la máquina ni la ruta: la cadena no se puede corregir. No se publica un evento, así no puede salir por un webhook.
 9. **Permisos de la base** (ADR 0011 y 0018). `crm_worker` abre, actualiza y cierra; `crm_app` lee y solo escribe el cierre a mano. Nadie borra.
+
+### Enmiendas (2026-12-28)
+
+1. **En producción el nombre de la máquina es obligatorio** (cambia el punto 5). Sin él, el worker lo dice al arrancar, como con el resto de su configuración. El `hostname` queda para desarrollo.
+2. **Dos discos con el mismo nombre no se cierran los avisos entre sí** (completa el punto 4). Con el nombre repetido por error, un worker no encontraría la ruta del otro y daría por resuelto un resto que sigue ahí, con datos personales. Propuesta: un id al azar en un archivo dentro de la carpeta de restos, guardado también en el aviso, y se cierra solo si coincide. Va algo más simple si lo cubre, con un test de ese caso.
+3. **Panorama pide los avisos al entrar y no repite solo cada tanto** (completa el punto 7). Cada consulta de ese rol se audita y toma la cabeza de la cadena.
+4. **T1-290 y T1-321 siguen dejando su `error` en el log aunque usen esta tabla,** y no esperan a este paquete. Quien puede alterar la cadena también puede cambiar la tabla.
+
+Se empieza con el rol `administracion`. Quién va a operar, y si puede tenerlo, se confirma antes de producción ([handoff](../../plan/handoff-cierre.md), sección c).
 
 ## Consecuencias
 
