@@ -13,7 +13,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { calendarioAdministrativo, finDelDiaAR, inicioDelDiaAR, validarFecha } from "@crm/plazos";
 import type { ExpressionBuilder } from "kysely";
-import { EVENTOS_DE_SUCESOS } from "../contratos.ts";
+import { EVENTOS_DE_SUCESOS, RESERVADOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Clase, Gravedad } from "../dominio/catalogos.ts";
 import {
@@ -240,7 +240,7 @@ export async function vincularConvenio(
       actor: actorDe(usuario),
       accion: "crear",
       recurso: recursoDelVinculo(id),
-      despues: { id, sucesoId, convenio: convenio.id, tren },
+      despues: auditado("vinculoConConvenio", { id, sucesoId, convenio: convenio.id, tren }),
     });
     await publicar(trx, {
       ...EVENTOS_DE_SUCESOS.convenioDePasajerosVinculado,
@@ -252,6 +252,7 @@ export async function vincularConvenio(
         tren,
         plazoDeAviso: convenio.plazoDeAviso,
       },
+      reservados: [...RESERVADOS_DE_SUCESOS.convenioDePasajerosVinculado],
     });
     return visible;
   });

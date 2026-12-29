@@ -320,7 +320,7 @@ export async function corregirUbicaciones(
       )
       .execute();
     // También en la lista de lo que cambió desde el alta (T1-496): tiene que estar completa por sí sola.
-    await registrarCambiosDelSuceso(trx, antes);
+    const guardados = await registrarCambiosDelSuceso(trx, antes);
     // La auditoría va al final: toma la cabeza de la cadena y frena a las demás escrituras.
     const corregidos: UbicacionCorregida[] = [];
     for (const suceso of corregidas) {
@@ -331,6 +331,7 @@ export async function corregirUbicaciones(
         accion: "modificar",
         recurso: recursoDelSuceso(id),
         de: "suceso",
+        cambios: guardados.get(id) ?? [],
         origen: { tabla: "sucesos", id },
         dueno: { sucesoId: id },
         antes: anterior,

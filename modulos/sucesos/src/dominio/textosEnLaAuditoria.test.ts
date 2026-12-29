@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CON_VALORES_RESERVADOS } from "./cambiosDelSuceso.ts";
 import { COLUMNAS_RESERVADAS, MARCA_DE_RESERVADO } from "./exportacion.ts";
 import { auditado, cambioAuditado, RESERVADOS_EN_LA_AUDITORIA, type RegistroAuditado } from "./textosEnLaAuditoria.ts";
 
@@ -82,6 +83,27 @@ describe("textos que la auditoría no copia", () => {
     }
   });
 
+  it("REQ-PLA-003: los campos del suceso cuyos valores van a las columnas reservadas de `cambios_del_suceso` también se reservan en la auditoría", () => {
+    expect(RESERVADOS_EN_LA_AUDITORIA.suceso).toEqual(expect.arrayContaining([...CON_VALORES_RESERVADOS]));
+  });
+
+  it("REQ-PLA-003: los vagones se reservan enteros; una lista vacía y una magnitud nula quedan como están y no se pisan", () => {
+    const vagones = [{ numero: "V-1", posicion: 1, estado: "Lo vio Ana" }];
+    const magnitudes = [null, { vagones: [], detalle: "" }, { vagones, detalle: "" }];
+    expect(magnitudes.map((magnitud) => auditado("suceso", { magnitud }).magnitud)).toEqual([
+      null,
+      { vagones: [], detalle: MARCA_DE_RESERVADO },
+      { vagones: MARCA_DE_RESERVADO, detalle: MARCA_DE_RESERVADO },
+    ]);
+    const pisados = (antes: unknown, magnitud: unknown) =>
+      cambioAuditado("suceso", { magnitud: antes }, { magnitud })
+        .pisados.filter(({ campo }) => campo === "magnitud.vagones")
+        .map(({ texto }) => texto);
+    const [nula, vacia, con] = magnitudes;
+    expect([pisados(vacia, nula), pisados(vacia, con), pisados(con, con)]).toEqual([[], [], []]);
+    expect([pisados(con, vacia), pisados(con, nula)]).toEqual([[JSON.stringify(vagones)], [JSON.stringify(vagones)]]);
+  });
+
   it("REQ-SUC-016: un alta lleva «[reservado]» en cada texto, el nulo queda nulo y lo demás igual, sin tocar el original", () => {
     const demanda = {
       id: "dem_1",
@@ -132,20 +154,21 @@ describe("textos que la auditoría no copia", () => {
     expect(antes).toEqual({
       version: 1,
       otrosDatos: MARCA_DE_RESERVADO,
-      magnitud: { vagones: [1], detalle: MARCA_DE_RESERVADO },
+      magnitud: { vagones: MARCA_DE_RESERVADO, detalle: MARCA_DE_RESERVADO },
       noAplica: [
         { dato: "clima", fundamento: MARCA_DE_RESERVADO },
         { dato: "tren", fundamento: MARCA_DE_RESERVADO },
       ],
     });
     expect(pisados).toEqual([
+      { campo: "magnitud.vagones", texto: "[1]" },
       { campo: "otrosDatos", texto: "Lo vio Ana" },
       { campo: "noAplica[0].fundamento", texto: "Según Eva" },
     ]);
     expect(despues).toEqual({
       version: 2,
       otrosDatos: MARCA_DE_RESERVADO,
-      magnitud: { vagones: [1, 2], detalle: MARCA_DE_RESERVADO },
+      magnitud: { vagones: MARCA_DE_RESERVADO, detalle: MARCA_DE_RESERVADO },
       noAplica: [{ dato: "tren", fundamento: MARCA_DE_RESERVADO }],
     });
   });
