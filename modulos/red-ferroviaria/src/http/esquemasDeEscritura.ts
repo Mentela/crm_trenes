@@ -669,6 +669,61 @@ export const correccionDeDatosDePaso = objeto(["pasoANivelId", "caso"], {
   ...datosDelAnexo,
   motivo,
 });
+const enGrados = (eje: string, ejemplo: string) =>
+  texto(40, enClaro(`La ${eje} en grados, minutos y segundos, como en el anexo 2 (${ejemplo})`));
+export const correccionDeDatosDeEstacion = objeto(["estacionId", "caso"], {
+  estacionId: id,
+  caso,
+  vigenteDesde: desdeCuandoCambio,
+  enFecha: enQueFecha,
+  tipo: { type: "string", enum: TIPOS_DE_PUNTO },
+  limitesDePatio: {
+    ...limitesDePatio,
+    type: "object",
+    description: "Solo un patio, con los dos: los que no se mueven también van",
+  },
+  km: { ...km, description: `${km.description}. Solo con \`cambio\`` },
+  numeracion,
+  posicion: {
+    ...objeto(["latitud", "longitud"], {
+      latitud: enGrados("latitud", `32°01'55"S`),
+      longitud: enGrados("longitud", `60°18'30"O`),
+    }),
+    type: ["object", "null"],
+    description: "`null` la saca, solo con `mal-cargado`",
+  },
+  motivo,
+});
+const deLaEstacion = {
+  type: ["object", "string", "number", "null"],
+  additionalProperties: true,
+  description:
+    "Según el campo: el tipo; los límites de patio, `null` si no es un patio; el km; o la posición en grados decimales, " +
+    "`null` si no tiene",
+} as const;
+export const datosDeEstacionCorregidos = respuesta("Cada dato corregido, con lo que decía y los días en que vale", {
+  estacionId: id,
+  linea: codigo,
+  ramal: codigo,
+  caso,
+  corregidos: {
+    type: "array",
+    items: {
+      type: "object",
+      properties: {
+        campo: { type: "string", enum: ["tipo", "limitesDePatio", "posicion", "km"] },
+        anterior: deLaEstacion,
+        valor: deLaEstacion,
+        vigenteDesde: fecha,
+        vigenteHasta: {
+          type: ["string", "null"],
+          description: "Si ya había un valor posterior, el día en que empieza",
+        },
+      },
+    },
+  },
+  motivo,
+});
 const valorDeUnDato = { type: ["string", "number"] } as const;
 export const datosDePasoCorregidos = respuesta(
   "Cada dato corregido, con lo que decía y los días en que vale el nuevo",

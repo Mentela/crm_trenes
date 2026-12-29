@@ -61,6 +61,9 @@ export type ElementoEncima = {
 export const puntoFueraDeLaRed = (que: string, km: number, desde: FechaCivil) =>
   `${que} (km ${formatearKm(km)}) queda fuera de todo tramo desde el ${desde}`;
 
+export const patioFueraDeLaRed = (limites: Progresivas, desde: FechaCivil) =>
+  `los límites del patio (${rango(limites)}) quedan fuera de todo tramo desde el ${desde}`;
+
 export const responsableQueCambiaDeVia = (a: Progresivas & { funcion: string }, cambio: string, desde: FechaCivil) =>
   `la asignación de ${a.funcion} (${rango(a)}): desde el ${desde}, ${cambio}`;
 
@@ -73,6 +76,7 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
     detalle:
       `Lo que quedaría mal ubicado al correr el tramo (${elementos.length} en total) va en \`errores\`. Antes hay que ` +
       "corregir, desde el mismo día, el km de cada estación, paso a nivel y obra de arte de la lista, y solo de esos, y " +
+      "a un patio, en el mismo pedido, sus límites (`/red/correcciones/datos-de-estaciones`); y " +
       "dar de baja la asignación de cada responsable (`/red/cambios/bajas-de-responsables`), que después se vuelve a cargar en los km nuevos. Si se corren " +
       "varios tramos seguidos, va uno por vez, empezando por el que está del lado hacia el que se corren. Si algo no se " +
       "puede corregir desde ese día, hay que correr el tramo desde uno posterior. Las capas de la vía se corren con el tramo; " +
@@ -114,6 +118,12 @@ export function kmQueQuedanSinTramo(
 export const segmentoSinTramo = (que: string, s: Progresivas, sinTramo: Progresivas, desde: FechaCivil) =>
   `${que} (${rango(s)}) queda sin tramo del ${rango(sinTramo)} desde el ${desde}`;
 
+const esAsignacion = ({ campo }: ElementoEncima) => campo.startsWith("responsables/");
+/** Cómo sale una asignación cargada por error: no tiene una `bajas-de-*` (T1-420; T1-422). */
+const LA_ASIGNACION =
+  "La asignación de un responsable (`responsables/…`) no se corrige: si se cargó por error se anula " +
+  "(`/red/carga-inicial/anulaciones-de-responsables`) y se carga de nuevo en los km que son. ";
+
 /** Sacar el tramo, o cambiarlo por el de la fila que vale, dejaría cosas sin tramo: 409 con cada una en `errores`. */
 export const tramoQueSaleConElementos = (elementos: ElementoEncima[]) =>
   new ErrorDeDominio({
@@ -121,8 +131,13 @@ export const tramoQueSaleConElementos = (elementos: ElementoEncima[]) =>
     titulo: "El tramo tiene elementos que quedarían sin tramo",
     estado: 409,
     detalle:
-      `Lo que quedaría sin tramo (${elementos.length} en total) va en \`errores\`. Antes hay que corregirle el km a cada ` +
-      "uno o, si se cargó por error, darlo de baja (`bajas-de-*` de la carga inicial). Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
+      `Lo que quedaría sin tramo (${elementos.length} en total) va en \`errores\`. ` +
+      (elementos.some(esAsignacion) ? LA_ASIGNACION : "") +
+      (elementos.every(esAsignacion)
+        ? ""
+        : "Antes hay que corregirle el km a cada estación, paso a nivel, obra de arte o segmento de la lista o, si se cargó " +
+          "por error, darlo de baja (`bajas-de-*` de la carga inicial). ") +
+      "Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
       "en `limite` y quedan fuera de la concesión",
     errores: elementos,
   });

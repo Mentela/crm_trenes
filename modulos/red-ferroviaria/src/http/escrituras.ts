@@ -51,6 +51,7 @@ import {
   corregirNombreDeLaRed,
   corregirProgresivas,
 } from "../aplicacion/correcciones.ts";
+import { corregirDatosDeEstacion } from "../aplicacion/correccionesDeEstacion.ts";
 import { corregirDatosDeObraDeArte } from "../aplicacion/correccionesDeObra.ts";
 import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
@@ -61,7 +62,12 @@ import * as esquemas from "./esquemasDeEscritura.ts";
 const CORTE =
   "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
   "409, porque lo que se agrega es un cambio de extensión.";
-const CORTE_CON_ACTA_PENDIENTE = `${CORTE} Con un acta registrada y sin confirmar también: 409 \`acta-de-tdp-pendiente\`.`;
+/** El corte de lo que después del acta se registra por otra ruta (T1-420). */
+const corteCon = (despues: string) =>
+  "Solo el concesionario, y hasta que la línea tiene su Acta de Toma de Posesión (contrato 5.4.2): después responde " +
+  `409 y va en \`${despues}\`.`;
+const ACTA_PENDIENTE = "Con un acta registrada y sin confirmar también: 409 `acta-de-tdp-pendiente`.";
+const CORTE_CON_ACTA_PENDIENTE = `${CORTE} ${ACTA_PENDIENTE}`;
 const ENCIMA =
   "Si algo de lo que tiene encima quedaría sin tramo algún día en que regía (un responsable, una estación, un paso a " +
   "nivel, una obra de arte o una capa de la vía) responde 409 `tramo-con-elementos-encima` con la lista, y no guarda nada.";
@@ -319,7 +325,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/ejes",
     summary: "Registra el eje georreferenciado de un ramal (REQ-RED-024)",
-    description: `Con el km de su primer y su último vértice, y el acto o el fundamento que lo respalda. ${CORTE}`,
+    description: `Con el km de su primer y su último vértice, y el acto o el fundamento que lo respalda. ${corteCon("/red/cambios/ejes")}`,
     body: esquemas.altaDeEje,
     respuesta: esquemas.eje,
     ejecutar: cargarEje,
@@ -327,7 +333,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/situaciones",
     summary: "Registra la situación de un tramo distinta de la que imprime el listado (REQ-RED-005)",
-    description: `Con la causa y el acto. El listado de ramales ya carga la primera. ${CORTE}`,
+    description: `Con la causa y el acto. El listado de ramales ya carga la primera. ${corteCon("/red/cambios/situaciones")}`,
     body: esquemas.altaDeSituacion,
     respuesta: esquemas.situacionCargada,
     ejecutar: cargarSituacion,
@@ -335,7 +341,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
   cargar({
     url: "/red/carga-inicial/responsables",
     summary: "Asigna un responsable de mantenimiento o de circulación (REQ-RED-006)",
-    description: `${KM_DEL_RESPONSABLE} ${LEIDOS_DESDE_EL_ACTO} ${CORTE}`,
+    description: `${KM_DEL_RESPONSABLE} ${LEIDOS_DESDE_EL_ACTO} ${corteCon("/red/cambios/responsables")}`,
     body: esquemas.altaDeResponsable,
     respuesta: esquemas.responsableCargado,
     ejecutar: cargarResponsable,
@@ -346,7 +352,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     description:
       "Con motivo (422 si falta). No se borra, pero deja de contar a toda fecha, también a las de antes: ninguna lectura la " +
       "muestra y no decide qué ve un subcontratista. Sus km quedan libres. Una asignación que rigió y termina va con " +
-      `\`/red/cambios/bajas-de-responsables\`. Repetida, 409. ${FUERA_DE_ALCANCE} ${CORTE_CON_ACTA_PENDIENTE}`,
+      `\`/red/cambios/bajas-de-responsables\`. Repetida, 409. ${FUERA_DE_ALCANCE} ${corteCon("/red/cambios/bajas-de-responsables")} ${ACTA_PENDIENTE}`,
     body: esquemas.anulacionDeResponsable,
     respuesta: esquemas.responsableAnulado,
     ejecutar: anularResponsableMalCargado,
@@ -442,6 +448,21 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     ejecutar: corregirKmDeEstacion,
   });
   corregir({
+    url: "/red/correcciones/datos-de-estaciones",
+    summary: "Corrige el tipo, los límites de patio, la posición o el km de una estación (REQ-RED-012)",
+    description:
+      "Con `mal-cargado` el valor nuevo vale desde el principio del equivocado; con `cambio`, desde `vigenteDesde`, y antes " +
+      "se sigue leyendo lo que regía (REQ-RED-033). Un patio lleva los dos límites y los demás tipos, ninguno: al dejar de " +
+      "ser patio se van con el tipo. El km del patio queda entre ellos todos los días (422; reglamento operativo art. 14): " +
+      "si se mueven las dos cosas, van en el mismo pedido. El km va solo con `cambio`. La posición se escribe como en el " +
+      "anexo 2; si dos estaciones tienen la posición cruzada, va un pedido por cada una. Una estación dada de baja, 422. Un " +
+      "km o un límite de patio que pasa al otro lado de un límite de la concesión responde 422 `cambio-de-extension`. " +
+      `${FUERA_DE_ALCANCE} ${LEIDOS_SEGUN_EL_CASO} ${CORRECCION}`,
+    body: esquemas.correccionDeDatosDeEstacion,
+    respuesta: esquemas.datosDeEstacionCorregidos,
+    ejecutar: corregirDatosDeEstacion,
+  });
+  corregir({
     url: "/red/correcciones/progresivas",
     summary: "Corrige las progresivas de un tramo sin cambiarle el largo (REQ-RED-003)",
     description:
@@ -449,9 +470,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       `o si pasa al otro lado de un límite de la concesión, responde 422 \`cambio-de-extension\`. ` +
       "Las capas de la vía (clase, velocidad, carga por eje, superestructura, intervención y régimen) se corren con el " +
       "tramo, y el segmento que cubre más que el tramo se parte. Lo demás que va por ramal y km no se mueve: si algún " +
-      "día desde la vigencia una asignación de responsable pasa a cubrir otra vía, o una estación, un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 " +
+      "día desde la vigencia una asignación de responsable pasa a cubrir otra vía, o una estación (o un límite de su patio), un paso a nivel o una obra de arte queda fuera de todo tramo, responde 409 " +
       "`tramo-con-elementos-encima` con cada uno en `errores` (`estaciones/12`, y qué le pasa y desde cuándo). Antes se " +
-      "corrige, desde el mismo día, el km de cada estación, paso y obra de la lista, y solo de esos, y se da de baja cada " +
+      "corrige, desde el mismo día, el km de cada estación (y, en el mismo pedido, los límites si es un patio), paso y obra de la lista, y solo de esos, y se da de baja cada " +
       "asignación. Varios tramos seguidos se corren uno por vez, empezando por el que está del lado hacia el que se " +
       "corren. Si algo no se puede corregir desde ese día, el tramo se corre desde uno posterior. En la misma lista va, " +
       "como `segmentos-de-capa/9`, el segmento de una capa que no se puede correr: ocupa los km nuevos sin ser del tramo, " +

@@ -25,14 +25,20 @@ export function exigirLineaDeLaConcesion(codigo: string): void {
   });
 }
 
-export const cargaInicialCerrada = (linea: string, acta: string, fechaDeTdP: string) =>
+/**
+ * `despues`: la ruta con que se registra lo mismo después del acta, si no cambia la extensión (T1-422). Sin ella, lo que se
+ * agrega es un cambio de extensión.
+ */
+export const cargaInicialCerrada = (linea: string, acta: string, fechaDeTdP: string, despues?: string) =>
   new ErrorDeDominio({
     codigo: "carga-inicial-cerrada",
     titulo: "La carga inicial de la línea está cerrada",
     estado: 409,
     detalle:
-      `${linea} ya tiene su Acta de Toma de Posesión (${acta}, del ${fechaDeTdP}; contrato 5.4.2): lo que se agrega ` +
-      "después es un cambio de extensión, con el acto del Concedente (contrato 6.2.1)",
+      `${linea} ya tiene su Acta de Toma de Posesión (${acta}, del ${fechaDeTdP}; contrato 5.4.2): ` +
+      (despues === undefined
+        ? "lo que se agrega después es un cambio de extensión, con el acto del Concedente (contrato 6.2.1)"
+        : `esto ya no va en la carga inicial, sino en \`${despues}\``),
   });
 
 export const cambioDeExtension = (campo: string, mensaje: string) =>

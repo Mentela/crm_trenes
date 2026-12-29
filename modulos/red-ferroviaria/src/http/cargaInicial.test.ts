@@ -401,6 +401,7 @@ describe("nada se borra", () => {
       "post /red/carga-inicial/segmentos-de-capa",
       "post /red/carga-inicial/situaciones",
       "post /red/correcciones/condicion-legal-de-pasos-a-nivel",
+      "post /red/correcciones/datos-de-estaciones",
       "post /red/correcciones/datos-de-obras-de-arte",
       "post /red/correcciones/datos-de-pasos-a-nivel",
       "post /red/correcciones/datos-sin-dato-de-pasos-a-nivel",

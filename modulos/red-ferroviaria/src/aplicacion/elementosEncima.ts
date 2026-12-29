@@ -4,8 +4,8 @@
 //
 // Se controlan los responsables, las estaciones, los pasos a nivel, las obras de arte y las capas de la vía. Al correr un
 // tramo, las capas van con él (T1-507, `corrimientoDeCapas.ts`) y frenan solo si alguna no se puede mover. Las zonas, la
-// jurisdicción, los desvíos, los otros activos, el eje y los límites de un patio, en ningún caso: ver «Cambio de
-// progresivas» en SPEC.md.
+// jurisdicción, los desvíos, los otros activos y el eje, en ningún caso; los límites de un patio (T1-420), solo al correr:
+// ver «Cambio de progresivas» en SPEC.md.
 import { sql } from "@crm/db";
 import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
 import { capasQueNoSeCorren, type VersionDelRamal } from "../dominio/corrimientoDeCapas.ts";
@@ -14,6 +14,7 @@ import {
   type ElementoEncima,
   estaEnAlguno,
   kmQueQuedanSinTramo,
+  patioFueraDeLaRed,
   puntoFueraDeLaRed,
   responsableQueCambiaDeVia,
   segmentoSinTramo,
@@ -68,6 +69,10 @@ export async function diasQueCambian(
       union
       select k.vigente_desde from red.km_de_estaciones k where k.ramal = ${ramal} and ${noDadoDeBaja("estacion", sql`k.estacion`)}
       union
+      select c.vigente_desde from red_ferroviaria.correcciones_de_puntos c
+        join red.estaciones e on e.id = c.estacion_id
+       where e.ramal = ${ramal} and ${noDadoDeBaja("estacion", sql`e.id`)}
+      union
       select min(a.vigente_desde) from red_ferroviaria.atributos_de_pasos_a_nivel a
         join red_ferroviaria.pasos_a_nivel p on p.id = a.paso_a_nivel_id
        where p.ramal = ${ramal} and ${noDadoDeBaja("paso-a-nivel", sql`p.id`)} group by p.id
@@ -86,6 +91,22 @@ export async function diasQueCambian(
      order by dia`.execute(trx);
   return [vigenteDesde, ...rows.map((f) => f.dia)];
 }
+
+/** Los patios con un límite que estaba en el tramo y queda fuera de todos (reglamento operativo art. 14; T1-420). */
+const patiosConLimitesAfuera = (
+  estaciones: Awaited<ReturnType<typeof leerPuntos>>,
+  vigente: ExtensionDeTramo,
+  quedan: readonly ExtensionDeTramo[],
+  fecha: FechaCivil,
+): ElementoEncima[] =>
+  estaciones.flatMap((f) => {
+    if (f.patio_km_inicio === null || f.patio_km_fin === null) return [];
+    const limites = { kmDesde: Number(f.patio_km_inicio), kmHasta: Number(f.patio_km_fin) };
+    const sale = [limites.kmDesde, limites.kmHasta].some(
+      (km) => estaEnAlguno([vigente], km) && !estaEnAlguno(quedan, km),
+    );
+    return sale ? [{ campo: `estaciones/${f.estacion_id}`, mensaje: patioFueraDeLaRed(limites, fecha) }] : [];
+  });
 
 /** Lo que ese día quedaría en los km viejos, en orden: responsables, estaciones, pasos a nivel y obras de arte. */
 async function encimaEseDia(trx: Conexion, c: Corrimiento, fecha: FechaCivil): Promise<ElementoEncima[]> {
@@ -113,6 +134,7 @@ async function encimaEseDia(trx: Conexion, c: Corrimiento, fecha: FechaCivil): P
       "la estación",
       estaciones.map((f) => ({ id: f.estacion_id, km: Number(f.km) })),
     ),
+    ...patiosConLimitesAfuera(estaciones, vigente, quedan, fecha),
     ...fuera(
       "pasos-a-nivel",
       "el paso a nivel",
