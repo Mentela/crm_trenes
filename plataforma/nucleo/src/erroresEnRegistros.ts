@@ -143,7 +143,7 @@ export function resumenDelError(error: unknown): ResumenDelError {
 // librerías que lo reciben (Fastify, por ejemplo) y los módulos. pino escribiría el error entero, y si la línea no trae
 // texto usa el mensaje del error; de uno en una clave que no es `err` escribe sus propiedades, entre ellas el `detail`.
 //
-// Mira los argumentos, las claves del objeto y las listas que estén en ellas. No busca más adentro, ni en un texto que
+// Mira los argumentos, sus claves y las listas que estén en ellas. No busca más adentro, ni en un texto que
 // alguien armó con el mensaje, ni en los datos fijos de un logger hijo, que no pasan por el gancho.
 const SIN_TEXTO = "error sin descripción";
 
@@ -152,10 +152,29 @@ const esError = (valor: unknown): valor is Error => types.isNativeError(valor) |
 /** El mensaje de un error, para no repetirlo como texto de la línea; leerlo puede fallar. */
 function mensajeDe(error: unknown): unknown {
   try {
-    return (error as { message?: unknown } | null | undefined)?.message;
+    // Un texto lanzado es su propio mensaje.
+    return typeof error === "string" ? error : (error as { message?: unknown } | null | undefined)?.message;
   } catch {
     return undefined;
   }
+}
+
+/** Un dato del texto (`"no se pudo: %s", error`), con el código de cada error; mira también sus claves y sus listas. */
+function datoSinErrores(dato: unknown): unknown {
+  const codigo = (error: unknown) => intentar(() => codigoDelError(error)) ?? ILEGIBLE;
+  const suelto = (valor: unknown) => {
+    if (esError(valor)) return codigo(valor);
+    return Array.isArray(valor) && valor.some(esError) ? valor.map((uno) => (esError(uno) ? codigo(uno) : uno)) : valor;
+  };
+  const queda = suelto(dato);
+  if (queda !== dato || typeof dato !== "object" || dato === null || Array.isArray(dato)) return queda;
+  const claves = Object.entries(dato).map(([clave, valor]) => [
+    clave,
+    clave === "err" && valor !== undefined && valor !== null ? codigo(valor) : suelto(valor),
+  ]);
+  return claves.some(([clave, valor]) => valor !== Reflect.get(dato, clave as string))
+    ? Object.fromEntries(claves)
+    : dato;
 }
 
 /**
@@ -164,8 +183,7 @@ function mensajeDe(error: unknown): unknown {
  */
 export function sinErroresEnteros(argumentos: readonly unknown[]): unknown[] {
   const [primero, ...resto] = argumentos;
-  // Un error entre los datos del texto (`"no se pudo: %s", error`): su código.
-  const textos = resto.map((valor) => (esError(valor) ? codigoDelError(valor) : valor));
+  const textos = resto.map(datoSinErrores);
   if (esError(primero)) return conTexto({ falla: resumenDelError(primero) }, textos, [mensajeDe(primero)]);
   if (typeof primero !== "object" || primero === null) return [primero, ...textos];
 

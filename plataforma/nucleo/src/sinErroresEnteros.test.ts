@@ -1,5 +1,6 @@
 // La red del log que comparten la API y el worker (T1-592; REQ-PLA-003; Ley 25.326, arts. 4 y 9): qué recibe pino cuando
 // alguien le pasa un error entero. Los datos son inventados.
+import { runInNewContext } from "node:vm";
 import { resumenDelError, sinErroresEnteros } from "@crm/nucleo/errores-en-registros";
 import { describe, expect, it } from "vitest";
 
@@ -72,6 +73,19 @@ describe("sinErroresEnteros", () => {
       [{ id: "7" }, "falló: %s", "DatabaseError 23505"],
     ],
     ["en el lugar del texto", [{ err: error }, error], [{ falla }, "DatabaseError 23505"]],
+    [
+      "en una lista entre los datos",
+      ["falló: %j", [error, "texto", 1]],
+      ["falló: %j", ["DatabaseError 23505", "texto", 1]],
+    ],
+    [
+      "en un objeto entre los datos",
+      ["falló: %j", { err: error, otra: error, fallas: [error, 1], id: "7" }],
+      [
+        "falló: %j",
+        { err: "DatabaseError 23505", otra: "DatabaseError 23505", fallas: ["DatabaseError 23505", 1], id: "7" },
+      ],
+    ],
   ])("REQ-PLA-003: un error de la base %s deja su resumen y no el nombre", (_, argumentos, queda) => {
     const resultado = sinErroresEnteros(argumentos);
     expect(resultado).toStrictEqual(queda);
@@ -95,6 +109,34 @@ describe("sinErroresEnteros", () => {
     expect(sinErroresEnteros([{ err, msg: NOMBRE }])).toStrictEqual(queda);
   });
 
+  it("REQ-PLA-003: un texto lanzado no queda ni en err entre los datos ni repetido como texto de la línea", () => {
+    expect(sinErroresEnteros(["falló: %j", { err: NOMBRE }])).toStrictEqual(["falló: %j", { err: "string" }]);
+    expect(sinErroresEnteros([{ err: NOMBRE }, NOMBRE])).toStrictEqual([
+      { falla: { clase: "string", pila: [] } },
+      SIN_TEXTO,
+    ]);
+  });
+
+  it.each<[string, unknown]>([
+    ["creado en otro contexto", runInNewContext(`new Error(${JSON.stringify(NOMBRE)})`)],
+    ["que solo tiene el prototipo", Object.create(Error.prototype, { message: { value: NOMBRE, enumerable: true } })],
+  ])("REQ-PLA-003: también queda resumido un error %s", (_, raro) => {
+    const resultado = sinErroresEnteros([{ error: raro }, "falló: %s", raro]);
+    expect(resultado).toMatchObject([{ error: { clase: "Error" } }, "falló: %s", "Error"]);
+    expect(textoDe(resultado)).not.toContain(NOMBRE);
+  });
+
+  it("REQ-PLA-003: un error que falla al leerse entre los datos del texto no impide escribir la línea", () => {
+    const ilegible = Object.defineProperty(new Error(NOMBRE), "code", {
+      get: () => {
+        throw new Error(NOMBRE);
+      },
+    });
+    const resultado = sinErroresEnteros(["falló: %s", ilegible]);
+    expect(resultado).toStrictEqual(["falló: %s", expect.any(String)]);
+    expect(textoDe(resultado)).not.toContain(NOMBRE);
+  });
+
   it("REQ-PLA-003: un mensaje que falla al leerse no impide escribir la línea", () => {
     const ilegible = Object.defineProperty(new Error(), "message", {
       get: () => {
@@ -115,6 +157,7 @@ describe("sinErroresEnteros", () => {
     ["err en null", [{ err: null }, "sin error"]],
     ["err en null y sin texto", [{ err: null }]],
     ["un objeto con un código en una clave cualquiera", [{ error: { codigo: "x" } }, "con %s", "datos"]],
+    ["datos del texto sin errores", ["con %j", { err: undefined, error: { codigo: "x" } }, ["texto", { codigo: "x" }]]],
     ["una lista sin errores", [{ fallas: [{ codigo: "x" }, "texto"] }, "falló"]],
     ["null", [null, "hola"]],
     ["undefined", [undefined]],
@@ -123,6 +166,7 @@ describe("sinErroresEnteros", () => {
     expect(resultado).toStrictEqual(argumentos);
     // El mismo objeto, no una copia.
     expect(resultado[0]).toBe(argumentos[0]);
+    for (const [i, dato] of argumentos.entries()) expect(resultado[i]).toBe(dato);
   });
 
   it("no cambia el objeto ni la lista que recibe", () => {
