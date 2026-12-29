@@ -23,6 +23,7 @@ import {
   type CampoDeKm,
   comienzos,
   type Numeraciones,
+  puntasEn,
   soloDeTramos,
   sonIguales,
   traducirSegmento,
@@ -83,6 +84,15 @@ export function lasQueCambianOQuedanAtras(
   const terminaAhi = (otra: Entera, d: FechaCivil): boolean => {
     const { mismo, cruzado } = seTocanEn(otra, d);
     return (mismo || cruzado) && (puntosEn(d)?.length ?? 0) <= menos;
+  };
+  /**
+   * Si la otra termina en un punto de la vía que se corrige, y no solo en su número: al invertirse un tramo del medio de un
+   * segmento, su punta pasa a tener el número de un punto que está adentro.
+   */
+  const esElMismoPunto = ({ partes: [parte] }: Entera, d: FechaCivil): boolean => {
+    const suyos = puntasEn(n, leida, dia, d);
+    const deOtra = parte ? extremos(puntasEn(n, parte, parte.vigenteDesde, d)) : [];
+    return cambian(leida, km).some((c) => deOtra.includes(suyos[c]));
   };
   /**
    * Si lo que se corrige es `kmDesde` de una y `kmHasta` de la otra: con los números de ese día no le llegaría, y cambió por
@@ -162,13 +172,11 @@ export function lasQueCambianOQuedanAtras(
       campos = terminan;
       const quedaAtras = seguidas && atras.length > 0;
       if (cambio) {
-        const dudosa = enElMedio && (inversionEntre(n, corregida, otra) || !terminaAhi(otra, seJuntan));
-        if (dudosa || quedaAtras || noEsLaDeSiempre || seCruzanAhi(otra, seJuntan))
-          return [{ otra, seVe: seJuntan, enElMedio }];
+        if (quedaAtras || noEsLaDeSiempre || seCruzanAhi(otra, seJuntan)) return [{ otra, seVe: seJuntan, enElMedio }];
         continue;
       }
       const seVe =
-        (enElMedio && comienzos(n, otra).find((d) => terminaAhi(otra, d))) ||
+        (enElMedio && comienzos(n, otra).find((d) => terminaAhi(otra, d) && esElMismoPunto(otra, d))) ||
         (quedaAtras || noEsLaDeSiempre ? seJuntan : undefined);
       if (seVe) return [{ otra, seVe, enElMedio }];
       seguidas = false;

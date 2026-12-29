@@ -31,13 +31,30 @@ const SOLO_SEPARAN = ["progresivas", "numeracion-de-segmento", "correccion-del-i
 const elPrimero = (filas: readonly FilaConOrigen[]) =>
   filas.reduce<FilaConOrigen | undefined>((a, b) => (a && a.cambioId <= b.cambioId ? a : b), undefined);
 
-/** La partición de la que nació el segmento, y de cuál; `null` si se lo cargó. */
-function nacimiento(segmentoId: string, suyas: readonly FilaConOrigen[]) {
+/** La partición de la que nació el segmento, y de cuál; `undefined` si se lo cargó. `antesDe`: como en `esLaMisma`. */
+function particionDe(filas: readonly FilaConOrigen[], segmentoId: string, antesDe: number) {
+  const suyas = filas.filter((f) => f.segmentoId === segmentoId && f.cambioId < antesDe);
   const deOtro = suyas.filter((f) => f.tipo === "particion-de-segmento" && f.recurso !== `segmento/${segmentoId}`);
   const ultimo = deOtro.reduce((max, f) => Math.max(max, f.cambioId), 0);
   const { registradoEn, recurso } = deOtro.find((f) => f.cambioId === ultimo) ?? {};
   const primero = elPrimero(deOtro.filter((f) => f.registradoEn === registradoEn && f.recurso === recurso));
   return primero && { ...primero, de: primero.recurso.slice("segmento/".length) };
+}
+
+/**
+ * La partición de la que nació el segmento, con el que ya estaba antes de esa operación (`de`) y el primer cambio con que
+ * se lo partió (`separo`). Correr un tramo del medio hace dos cortes de una vez, y el tercer pedazo sale del segundo, que
+ * solo tiene filas de esa operación: lo que eran antes está en el primero.
+ */
+function nacimiento(filas: readonly FilaConOrigen[], segmentoId: string, antesDe: number) {
+  const nacio = particionDe(filas, segmentoId, antesDe);
+  if (!nacio) return undefined;
+  let entero = nacio;
+  for (;;) {
+    const suya = particionDe(filas, entero.de, entero.cambioId);
+    if (suya?.registradoEn !== nacio.registradoEn) return { ...nacio, de: entero.de, separo: entero.cambioId };
+    entero = suya;
+  }
 }
 
 /**
@@ -47,7 +64,7 @@ function nacimiento(segmentoId: string, suyas: readonly FilaConOrigen[]) {
 function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: FechaCivil, antesDe: number): boolean {
   const suyas = filas.filter((f) => f.segmentoId === segmentoId && f.cambioId < antesDe);
   const [antes, despues] = [suyas.filter((f) => f.vigenteHasta === dia), suyas.filter((f) => f.vigenteDesde === dia)];
-  const nacio = nacimiento(segmentoId, suyas);
+  const nacio = nacimiento(filas, segmentoId, antesDe);
   const carga = nacio ? undefined : suyas.find((f) => f.versionId === segmentoId);
   const corrigio = (de: readonly FilaConOrigen[], desde: number, sin?: string) =>
     [
@@ -68,11 +85,9 @@ function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: Fec
     registradoEn === nacio?.registradoEn && [...SOLO_SEPARAN, nacio.tipo].includes(tipo);
   const delEntero =
     nacio &&
-    filas.some(
-      (f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.cambioId < nacio.cambioId && !alPartir(f),
-    );
+    filas.some((f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.cambioId < nacio.separo && !alPartir(f));
   if (nacio && delEntero) {
-    return esLaMisma(filas, nacio.de, dia, nacio.cambioId) && siguenIguales(nacio.cambioId, nacio.registradoEn);
+    return esLaMisma(filas, nacio.de, dia, nacio.separo) && siguenIguales(nacio.cambioId, nacio.registradoEn);
   }
   const primera = elPrimero(despues);
   if (!primera) return false;

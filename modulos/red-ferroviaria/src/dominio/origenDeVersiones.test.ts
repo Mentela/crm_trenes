@@ -103,4 +103,52 @@ describe("las versiones que son una misma carga", () => {
     expect(siguen(todas, "1")).toEqual(["3"]);
     expect(siguen(todas, "7")).toEqual(["5"]);
   });
+
+  it("REQ-RED-003: si el corrimiento abrió su transacción antes que un «cambio», pero se guardó después, siguen siendo dos", () => {
+    // El «cambio» desde mayo es el 3 y el corrimiento de mayo, el 4: qué las separó lo dice el número, no la hora.
+    const todas = filas(
+      ["2", "5"],
+      [
+        ["1", ENERO, null, 1, CARGA],
+        ["2", ENERO, MAYO, 1, CARGA],
+        ["3", MAYO, null, 3, CORRECCION],
+        ["5", MAYO, null, 4, PROGRESIVAS],
+      ],
+    ).map((f) => (f.cambioId === 4 ? { ...f, registradoEn: "2026-06-10 10:00:02" } : f));
+    expect(siguen(todas)).toEqual([]);
+  });
+
+  it("REQ-RED-010: si al correr el tramo del medio se partió en tres, un «cambio» de antes sigue separando a los tres pedazos", () => {
+    const alCorrer = { registradoEn: "2026-06-11 10:00:00", vale: true };
+    // El segundo corte parte lo que dejó el primero: el tercer pedazo (8) sale del segundo (7), que no estaba antes.
+    const pedazo = (segmentoId: string, de: string, cambioId: number): FilaConOrigen[] => {
+      const particion = { ...alCorrer, segmentoId, tipo: "particion-de-segmento", recurso: `segmento/${de}` };
+      const corrida = { ...alCorrer, segmentoId, tipo: PROGRESIVAS, recurso: "tramo/9", cambioId: 4 };
+      return [
+        { ...particion, cambioId, versionId: `${segmentoId}-enero`, vigenteDesde: ENERO, vigenteHasta: MARZO },
+        {
+          ...particion,
+          cambioId: cambioId + 1,
+          versionId: `${segmentoId}-marzo`,
+          vigenteDesde: MARZO,
+          vigenteHasta: MAYO,
+        },
+        { ...corrida, versionId: `${segmentoId}-mayo`, vigenteDesde: MAYO, vigenteHasta: null },
+      ];
+    };
+    const todas = [
+      ...filas(
+        [],
+        [
+          ["1", ENERO, MARZO, 1, CARGA],
+          ["2", MARZO, null, 3, CORRECCION],
+        ],
+      ),
+      ...pedazo("1", "1", 5),
+      ...pedazo("7", "1", 5),
+      ...pedazo("8", "7", 7),
+    ];
+    // El corrimiento de mayo no hace otra versión; el «cambio» de marzo, sí.
+    for (const segmentoId of ["1", "7", "8"]) expect(siguen(todas, segmentoId)).toEqual([`${segmentoId}-mayo`]);
+  });
 });
