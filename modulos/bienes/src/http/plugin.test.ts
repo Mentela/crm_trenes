@@ -75,6 +75,11 @@ describe("montaje del módulo", () => {
       // T1-167 (ADR 0017): el acta firmada fuera del sistema y la comunicación fehaciente de su huella.
       `POST /bienes/inventarios-iniciales/:id/acta ${permisoDe("escribir", "bienes.inventario-inicial")}`,
       `POST /bienes/inventarios-iniciales/:id/comunicaciones ${permisoDe("escribir", "bienes.inventario-inicial")}`,
+      // T1-381: el enlace de descarga de cada PDF del inventario y del reclamo.
+      `GET /bienes/inventarios-iniciales/:id/acta/pdf ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `GET /bienes/inventarios-iniciales/:id/comunicaciones/:comunicacionId/pdf ${permisoDe("leer", "bienes.inventario-inicial")}`,
+      `GET /bienes/reclamos/:id/constatacion/pdf ${permisoDe("leer", "bienes.reclamo")}`,
+      `GET /bienes/reclamos/:id/constatacion/comunicaciones/:comunicacionId/pdf ${permisoDe("leer", "bienes.reclamo")}`,
       // T1-476: lo pide congelar una persona y lo confirma otra. Es la única forma: no hay ruta de un solo paso (T1-478).
       `GET /bienes/pedidos-de-congelamiento ${permisoDe("leer", "bienes.inventario-inicial")}`,
       `POST /bienes/pedidos-de-congelamiento ${permisoDe("escribir", "bienes.inventario-inicial")}`,

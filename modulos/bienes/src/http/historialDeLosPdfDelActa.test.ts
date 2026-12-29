@@ -12,6 +12,7 @@ import {
   congelarPorHttp,
   type Entorno,
   levantarAlmacenDePrueba,
+  pdfGuardado,
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
@@ -137,7 +138,7 @@ async function conActa(linea: string, ramal: string, texto: string): Promise<{ i
     fechaDelActa: "2027-03-10",
     referenciaDelActa: `Acta de TdP ${linea} N.º 1`,
   });
-  const { archivo } = await crear(`${INVENTARIOS_INICIALES}/${id}/acta`, {
+  const acta = await crear(`${INVENTARIOS_INICIALES}/${id}/acta`, {
     archivo: comoPdf(texto),
     constancias: [
       {
@@ -151,7 +152,7 @@ async function conActa(linea: string, ramal: string, texto: string): Promise<{ i
       { parte: "bcyl", representante: "Pedro Ruiz", cargo: "Gerente de BCyL", fecha: "2027-03-11" },
     ],
   });
-  return { id, archivo };
+  return { id, archivo: await pdfGuardado(entorno.dbAdmin, acta.id) };
 }
 
 async function comunicar(id: string, texto: string): Promise<{ id: string; archivo: Archivo }> {
@@ -161,7 +162,7 @@ async function comunicar(id: string, texto: string): Promise<{ id: string; archi
     fechaDeEnvio: "2027-03-12",
     constanciaDeEnvio: comoPdf(texto),
   });
-  return { id: comunicada.id, archivo: comunicada.constanciaDeEnvio };
+  return { id: comunicada.id, archivo: await pdfGuardado(entorno.dbAdmin, comunicada.id) };
 }
 
 /** Las claves de los PDF del inventario según la base, y todas las versiones que tienen, en la fila y en el almacén. */

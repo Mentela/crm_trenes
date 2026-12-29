@@ -102,15 +102,15 @@ const detalleDeLaComprobacion = {
   description: "En palabras: qué documento y qué no coincidió, sin la clave ni la versión del almacén",
 } as const;
 
+/** Contrato 5.4.2 y 9.6.7; Ley 25.326, art. 9 (T1-381): sin la clave, la versión ni el bucket. */
 const archivoGuardado = {
   type: "object",
-  required: ["clave", "version", "huella", "tamano"],
+  required: ["huella", "tamano"],
   additionalProperties: false,
+  description: "El PDF guardado: se baja con su enlace (`…/pdf`). No dice dónde está en el almacén",
   properties: {
-    clave: { type: "string" },
-    version: { type: "string" },
     huella: { type: "string", description: "SHA-256 que calculó el servidor; `almacen.leer` la verifica" },
-    tamano: { type: "integer" },
+    tamano: { type: "integer", description: "En bytes" },
   },
 } as const;
 
@@ -374,6 +374,32 @@ export const erroresDeLaComunicacion = {
     "Falta el medio, los destinatarios, la fecha o la constancia de envío (`comunicacion-incompleta`), o el acta " +
       "firmada no está cargada (`acta-sin-cargar`)",
   ),
+} as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// El enlace a cada PDF del inventario y del reclamo (T1-381)
+
+export const parametrosDeLaComunicacion = {
+  type: "object",
+  required: ["id", "comunicacionId"],
+  properties: { id: { type: "string", maxLength: 60 }, comunicacionId: { type: "string", maxLength: 60 } },
+} as const;
+
+export const enlaceAlPdf = {
+  description: "El enlace vence solo",
+  type: "object",
+  required: ["url", "expiraEnSegundos"],
+  additionalProperties: false,
+  properties: {
+    url: { type: "string", description: "URL firmada del almacén: baja el PDF sin otra credencial hasta que vence" },
+    expiraEnSegundos: { type: "integer" },
+  },
+} as const;
+
+export const erroresDelEnlace = {
+  404: problema("El inventario, el reclamo o el documento no existe, o es de otra empresa, línea o ramal"),
+  502: problema("El almacén no aceptó la clave o la versión que guarda el registro (`enlace-no-disponible`)"),
+  503: problema("La API no tiene configurado el almacén (`almacen-no-configurado`)"),
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
