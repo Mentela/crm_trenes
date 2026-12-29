@@ -221,6 +221,8 @@ export type TablasDeBienes = {
     fecha_del_acta: Fija<string>;
     referencia_del_acta: Fija<string>;
     huella: Fija<string>;
+    /** T1-564 (0025). Reservado: el valor al azar del contenido. Nulo solo en los pedidos de antes; uno nuevo lo lleva. */
+    sal: ColumnType<string | null, string, never>;
     pedido_por: Fija<string>;
     pedido_en: Fija<Date | string>;
     estado: ColumnType<EstadoDePedidoDeCongelamiento, never, EstadoDePedidoDeCongelamiento>;

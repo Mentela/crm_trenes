@@ -231,13 +231,19 @@ export const inventarioInicial = {
       type: "object",
       required: ["empresaId", "linea", "informeConjuntoId", "fechaDelActa", "referenciaDelActa", "bienes"],
       additionalProperties: false,
-      description: "Lo que se congeló: su huella es la del JSON canónico de este objeto",
+      description: "Lo que se congeló: su huella es la del JSON canónico de este objeto, con todos sus campos",
       properties: {
         empresaId: { type: "string" },
         linea: { type: "string" },
         informeConjuntoId: { type: "string" },
         fechaDelActa: { type: "string" },
         referenciaDelActa: { type: "string" },
+        sal: {
+          type: "string",
+          description:
+            "Valor al azar de 32 bytes, en hexadecimal: sin él no se puede comprobar un nombre con la huella (Ley " +
+            "25.326). Es reservado: no lo difundas con la huella. Falta en lo congelado antes de que se agregara",
+        },
         bienes: {
           type: "array",
           items: {

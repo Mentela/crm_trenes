@@ -68,7 +68,7 @@ describe("inventario inicial de Belgrano tomado del informe conjunto cerrado", (
   let estacion: string;
   let caseta: string;
   let informe: { id: string; cerradoEn: string };
-  let inventario: { id: string; huella: string; contenido: { bienes: BienCongelado[] } };
+  let inventario: { id: string; huella: string; contenido: { sal?: string; bienes: BienCongelado[] } };
 
   beforeAll(async () => {
     estacion = (
@@ -149,6 +149,8 @@ describe("inventario inicial de Belgrano tomado del informe conjunto cerrado", (
       delInforme,
     );
     expect(inventario.huella).toBe(huellaDeContenido(inventario.contenido));
+    // T1-564: más el valor al azar del pedido, que solo se conoce leyendo el contenido.
+    expect(inventario.contenido.sal).toMatch(/^[0-9a-f]{64}$/);
     expect(inventario.huella).toBe(
       huellaDeContenido({
         empresaId: "concesionaria",
@@ -156,6 +158,7 @@ describe("inventario inicial de Belgrano tomado del informe conjunto cerrado", (
         informeConjuntoId: informe.id,
         fechaDelActa: "2027-03-10",
         referenciaDelActa: "Acta de TdP Belgrano N.º 1",
+        sal: inventario.contenido.sal,
         bienes: delInforme.map((b) =>
           b.bienId === estacion
             ? { ...b, version: 1, km: 20, estado: "regular" }

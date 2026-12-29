@@ -11,12 +11,7 @@ import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
 import { nuevoId } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  cerrarInformeConjunto,
-  contenidoDelInventario,
-  pedirCongelamiento,
-  registrarBien,
-} from "../aplicacion/index.ts";
+import { cerrarInformeConjunto, contenidoDelInventario, registrarBien } from "../aplicacion/index.ts";
 import { leerActaDelInventarioInicial } from "../consultas.ts";
 import { type DatosPedidoDeCongelamiento, EVENTOS_DE_BIENES } from "../contratos.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
@@ -25,6 +20,7 @@ import {
   type Entorno,
   fuentesDelEntorno,
   levantarAlmacenDePrueba,
+  pedirComoAntes,
   prepararEntorno,
   relevarComoAntes,
   USUARIOS,
@@ -85,7 +81,7 @@ async function prepararLinea(linea: Linea) {
  */
 const congelarComoAntes = (linea: Linea, pedidoId: string | null) =>
   entorno.db.transaction().execute(async (trx) => {
-    const { contenido, huella } = await contenidoDelInventario(trx, EMPRESA, linea, ACTA);
+    const { contenido, huella } = await contenidoDelInventario(trx, EMPRESA, linea, ACTA, null);
     const { bienes, ...delActa } = contenido;
     const id = nuevoId("bii");
     const en = entorno.reloj.ahora().toISOString();
@@ -156,11 +152,14 @@ const comoPdf = (texto: string) => ({
   contenido: Buffer.from(`%PDF-1.7\n${texto}\n%%EOF\n`).toString("base64"),
 });
 
-/** Las filas de las dos tablas, leídas como crm_app. */
+/**
+ * Las filas de las dos tablas, leídas como crm_app. Sin `sal`, la columna que suma la 0025 (T1-564): el test de abajo exige
+ * que en lo viejo quede nula.
+ */
 async function guardado() {
   const { rows } = await sql`
     select (select jsonb_agg(to_jsonb(i) order by i.id) from bienes.inventarios_iniciales i) as inventarios,
-           (select jsonb_agg(to_jsonb(p) order by p.id) from bienes.pedidos_de_congelamiento p) as pedidos`.execute(
+           (select jsonb_agg(to_jsonb(p) - 'sal' order by p.id) from bienes.pedidos_de_congelamiento p) as pedidos`.execute(
     entorno.db,
   );
   return rows[0];
@@ -181,7 +180,7 @@ describe("lo congelado en un solo paso, con la base que ya exige el pedido", () 
     bien = await prepararLinea("belgrano");
     await prepararLinea("urquiza");
     sinPedido = await congelarComoAntes("belgrano", null);
-    pedidoSinEfecto = (await pedirCongelamiento(entorno.dependencias, QUIEN_PIDE, { linea: "urquiza", ...ACTA })).id;
+    pedidoSinEfecto = await pedirComoAntes(entorno, { linea: "urquiza", ...ACTA });
     conPedidoSinEfecto = await congelarComoAntes("urquiza", pedidoSinEfecto);
     antes = await guardado();
     await entorno.base.migrar(await fuentesDelEntorno());
@@ -199,6 +198,8 @@ describe("lo congelado en un solo paso, con la base que ya exige el pedido", () 
 
   it("REQ-BIE-006: migrar no lo toca, y se lee por las rutas, por la línea de base y por la consulta que usa la red", async () => {
     expect(await guardado()).toEqual(antes);
+    const { rows: sales } = await sql`select sal from bienes.pedidos_de_congelamiento`.execute(entorno.db);
+    expect(sales).toEqual([{ sal: null }]);
     const viejo = { ...ACTA, congeladoPor: ACTOR, pedidoId: null, pedidoPor: null };
     expect(await leer(`${INVENTARIOS}/${sinPedido}`)).toMatchObject({
       ...viejo,

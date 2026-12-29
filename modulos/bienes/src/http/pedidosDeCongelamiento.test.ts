@@ -10,6 +10,7 @@ import type { LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as aplicacion from "../aplicacion/index.ts";
 import { guardarInventarioInicial, loQueSeCongela } from "../aplicacion/inventarioInicial.ts";
+import { salDelPedido } from "../aplicacion/pedidoDeCongelamientoGuardado.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
@@ -354,8 +355,15 @@ describe("pedir y confirmar", () => {
 
     expect((await responder(viejo.id, "retiro", QUIEN_PIDE, "Cambió un estado")).statusCode).toBe(200);
     const nuevo = await pedido("contenido-cambiado");
-    expect(nuevo.huella).toBe(visto.seCongela.huella);
-    expect((await confirmar(nuevo.id)).statusCode).toBe(200);
+    // T1-564: se congela ese contenido, con el valor al azar del pedido nuevo; por eso su huella es otra.
+    const { contenido } = (await http(OTRA_PERSONA, "GET", `${PEDIDOS}/${nuevo.id}`)).json().seCongela;
+    expect(contenido.sal).not.toBe(visto.seCongela.contenido.sal);
+    expect(contenido).toEqual({ ...visto.seCongela.contenido, sal: contenido.sal });
+    expect(nuevo.huella).toBe(huellaDeContenido(contenido));
+    const confirmado = await confirmar(nuevo.id);
+    expect(confirmado.statusCode, confirmado.body).toBe(200);
+    const inventario = await http(QUIEN_PIDE, "GET", `${INVENTARIOS}/${confirmado.json().inventarioId}`);
+    expect(inventario.json()).toMatchObject({ huella: nuevo.huella, contenido });
   });
 
   it("REQ-BIE-006: no se pide sin el acta, sin el informe conjunto cerrado, con otro pedido abierto ni con la línea ya congelada", async () => {
@@ -607,9 +615,11 @@ describe("no se congela en un solo paso (T1-478)", () => {
   it("REQ-BIE-006: guardar el inventario sin dejar confirmado su pedido por otra persona no llega al final de la transacción, ni llamando a la función", async () => {
     await prepararLinea("a-mano");
     const { id } = await pedido("a-mano");
+    // T1-564: con el valor al azar del pedido, para que lo que falte sea solo la confirmación.
+    const sal = (await salDelPedido(entorno.db, id)) as string;
     const guardar = (autor: string, elPedido: { id: string; pedidoPor: string }) =>
       entorno.db.transaction().execute(async (trx) => {
-        const aCongelar = await loQueSeCongela(trx, entorno.dependencias, "concesionaria", "a-mano", ACTA);
+        const aCongelar = await loQueSeCongela(trx, entorno.dependencias, "concesionaria", "a-mano", ACTA, sal);
         return guardarInventarioInicial(trx, aCongelar, { autor, ahora: entorno.reloj.ahora() }, elPedido);
       });
     const elPedido = { id, pedidoPor: "usuario:u-concesionario" };

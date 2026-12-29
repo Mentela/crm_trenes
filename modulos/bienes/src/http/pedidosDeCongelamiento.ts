@@ -78,7 +78,12 @@ const pedidoConSuContenido = {
       properties: {
         contenido: inventarioInicial.properties.contenido,
         huella: { type: "string", description: "SHA-256 de este contenido" },
-        cambio: { type: "boolean", description: "Ya no es lo que se pidió: confirmar responde 409" },
+        cambio: {
+          type: "boolean",
+          description:
+            "Ya no es lo que se pidió, o el pedido es de antes de que la huella llevara un valor al azar: confirmar " +
+            "responde 409",
+        },
       },
     },
   },
@@ -219,7 +224,8 @@ export function registrarRutasDelCongelamiento(app: FastifyInstance, dependencia
           404: noEsta,
           409: problema(
             `${YA_TERMINO}, lo que se va a congelar cambió (\`contenido-cambiado\`: se rechaza o se retira y se pide de ` +
-              "nuevo), o la red de la línea se congeló con otra acta (`acta-distinta-de-la-de-la-red`)",
+              "nuevo), el pedido es de antes de que la huella llevara un valor al azar (`pedido-sin-valor-al-azar`: igual), " +
+              "o la red de la línea se congeló con otra acta (`acta-distinta-de-la-de-la-red`)",
           ),
           503: sinLecturaDeLaRed,
         },

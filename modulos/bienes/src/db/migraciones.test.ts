@@ -1463,6 +1463,66 @@ describe("el congelamiento con dos personas (T1-476)", () => {
     await juntas(responder(908, "rechazado", "usuario:beto", { motivo: "No" }));
   });
 
+  it("REQ-PLA-003: el valor al azar del pedido no lo cambia ni lo borra nadie, ni se le pone a uno de antes; el inventario lleva ese; y la columna está reservada (T1-564)", async () => {
+    const [sal, otra] = ["1".repeat(64), "2".repeat(64)];
+    for (const n of [920, 921]) await informe(n);
+    const conSal = (n: number, valor: string) =>
+      base.poolApp.query(
+        `insert into ${PEDIDOS} (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta, referencia_del_acta, huella,
+           pedido_por, pedido_en, sal)
+         values ($1, 'concesionaria', $2, $3, '2027-05-31', 'Acta 1', $4, 'usuario:ana', now(), $5)`,
+        [pci(n), `linea-${n}`, inc(n), A, valor],
+      );
+    // Una sola forma de escribirlo: 32 bytes en hexadecimal, en minúsculas.
+    for (const mala of ["", "1".repeat(63), "A".repeat(64), Buffer.alloc(32, 1).toString("base64")]) {
+      await expect(conSal(920, mala), mala).rejects.toMatchObject({ code: "23514" });
+    }
+    await conSal(920, sal);
+    await pedido(921);
+    for (const pool of [base.poolApp, base.pool]) {
+      for (const [n, valor] of [
+        [920, otra],
+        [920, null],
+        [921, otra],
+      ] as const) {
+        const solo = pool.query(`update ${PEDIDOS} set sal = $2 where id = $1`, [pci(n), valor]);
+        await expect(solo, `${n} ${valor}`).rejects.toMatchObject({ code: "42501" });
+        const alTerminar = pool.query(
+          `update ${PEDIDOS} set sal = $2, estado = 'rechazado', respondido_por = 'usuario:beto', respondido_en = now(),
+             motivo = 'No' where id = $1`,
+          [pci(n), valor],
+        );
+        await expect(alTerminar, `${n} ${valor}`).rejects.toMatchObject({
+          code: "42501",
+          ...mensaje("lo pedido no cambia"),
+        });
+      }
+    }
+    const congelarCon = (n: number, contenido: object) =>
+      [CONGELAR.replace(`'{"bienes":[]}'`, "$11"), [...valores(n), JSON.stringify(contenido)]] as const;
+    for (const [n, contenido] of [
+      [920, { bienes: [] }],
+      [920, { bienes: [], sal: otra }],
+      [921, { bienes: [], sal: otra }],
+    ] as const) {
+      await expect(juntas(congelarCon(n, contenido)), JSON.stringify(contenido)).rejects.toMatchObject({
+        code: "23514",
+        ...mensaje("se congela lo que dice su pedido abierto"),
+      });
+    }
+    await juntas(
+      congelarCon(920, { bienes: [], sal }),
+      responder(920, "confirmado", "usuario:beto", { inventario: bii(920) }),
+    );
+    // Uno de antes se rechaza y la línea se puede volver a pedir.
+    await juntas(responder(921, "rechazado", "usuario:beto", { motivo: "Se pide de nuevo" }));
+    const { rows } = await base.pool.query(
+      `select col_description('${PEDIDOS}'::regclass, attnum) as comentario from pg_attribute
+        where attrelid = '${PEDIDOS}'::regclass and attname = 'sal'`,
+    );
+    expect(rows[0]?.comentario).toMatch(/^reservado\b/);
+  });
+
   it("REQ-BIE-006: el inventario que nombra un pedido no difiere de él en nada, dato por dato", async () => {
     await pedido(909);
     const otros: Congelado[] = [
@@ -1618,7 +1678,9 @@ describe("el congelamiento con dos personas (T1-476)", () => {
       expect(antes[0]).toHaveLength(2);
       expect(antes[1]).toMatchObject([{ estado: "sin_efecto", inventario_id: bii(905) }]);
       await vieja.migrar(fuentes);
-      expect(await guardado()).toEqual(antes);
+      // La 0025 suma `sal` (T1-564), nula en los de antes.
+      const [inventariosDeAntes, pedidosDeAntes] = antes;
+      expect(await guardado()).toEqual([inventariosDeAntes, pedidosDeAntes?.map((p) => ({ ...p, sal: null }))]);
       for (const pool of [vieja.poolApp, vieja.pool]) {
         await expect(pool.query(CONGELAR, valores(906, sinPedido))).rejects.toMatchObject({
           code: "23514",

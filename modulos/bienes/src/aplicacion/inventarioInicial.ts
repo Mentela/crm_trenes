@@ -77,6 +77,11 @@ export type ContenidoDelInventarioInicial = {
   fechaDelActa: string;
   referenciaDelActa: string;
   bienes: BienDelInventarioInicial[];
+  /**
+   * El valor al azar del pedido (`nuevaSal`; T1-564; Ley 25.326, arts. 4 y 9): sin él, la huella no deja probar los nombres
+   * del contenido. Es tan reservado como ellos y sale solo con el contenido. Falta en lo congelado antes.
+   */
+  sal?: string;
 };
 
 export type ResumenDelInventarioInicial = {
@@ -272,13 +277,15 @@ type ACongelar = { contenido: ContenidoDelInventarioInicial; huella: string };
 /**
  * El contenido del inventario inicial de la línea con esa acta, y su huella. T1-168: lo relevado es lo del informe
  * conjunto cerrado (su contenido guardado, que no cambia) con la versión del maestro que regía al cierre. Sin candados:
- * para congelar, `loQueSeCongela`. Sin el informe cerrado o sin bienes, 422.
+ * para congelar, `loQueSeCongela`. Sin el informe cerrado o sin bienes, 422. `sal`: el valor al azar guardado en el pedido;
+ * `null` solo con uno anterior a T1-564, que se mira pero no se confirma.
  */
 export async function contenidoDelInventario(
   db: Db | Trx,
   empresa: string,
   linea: string,
   { fechaDelActa, referenciaDelActa }: DatosDelActa,
+  sal: string | null,
 ): Promise<ACongelar> {
   const informe = await db
     .selectFrom("bienes.informes_conjuntos")
@@ -304,6 +311,7 @@ export async function contenidoDelInventario(
     fechaDelActa,
     referenciaDelActa,
     bienes,
+    ...(sal === null ? {} : { sal }),
   };
   return { contenido, huella: huellaDeContenido(contenido) };
 }
@@ -320,6 +328,7 @@ export async function loQueSeCongela(
   empresa: string,
   linea: string,
   acta: DatosDelActa,
+  sal: string,
 ): Promise<ACongelar> {
   if (!(await candadoDelInforme(trx, empresa, linea))) throw informeAbierto(linea);
   const existente = await trx
@@ -332,7 +341,7 @@ export async function loQueSeCongela(
     throw conflicto(`El inventario inicial de la línea ${linea} ya está congelado: es uno solo (contrato 5.4.2)`);
   }
   await exigirActaDeLaRed(trx, deps, linea, acta);
-  return contenidoDelInventario(trx, empresa, linea, acta);
+  return contenidoDelInventario(trx, empresa, linea, acta, sal);
 }
 
 /**
@@ -346,7 +355,8 @@ export async function guardarInventarioInicial(
   { autor: congeladoPor, ahora }: { autor: string; ahora: Date },
   pedido: { id: string; pedidoPor: string },
 ): Promise<string> {
-  const { bienes, ...delActa } = contenido;
+  // El valor al azar no va a la auditoría ni al evento, que llevan la huella (T1-564; Ley 25.326, arts. 4 y 9).
+  const { bienes, sal: _, ...delActa } = contenido;
   const enDiscrepancia = bienes.filter((b) => b.enDiscrepancia).map((b) => b.bienId);
   const id = nuevoId("bii");
   const congeladoEn = instante(ahora);

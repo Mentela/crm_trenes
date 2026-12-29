@@ -107,3 +107,18 @@ export function exigirMismoContenido(huellaDelPedido: string, huella: string): v
     "No se congeló nada: hay que rechazar o retirar el pedido y pedirlo de nuevo",
   );
 }
+
+/**
+ * El valor al azar con que se pidió congelar (T1-564; Ley 25.326, arts. 4 y 9). Un pedido de antes no lo tiene y su huella
+ * dejaría probar nombres: 409, y se pide de nuevo.
+ */
+export function exigirSalDelPedido(sal: string | null): string {
+  if (sal !== null) return sal;
+  throw error(
+    409,
+    "pedido-sin-valor-al-azar",
+    "El pedido es anterior a la protección de la huella",
+    "No se congeló nada: con la huella de este pedido se podrían probar nombres de personas. Hay que rechazarlo, o que lo " +
+      "retire quien lo pidió, y pedirlo de nuevo con la misma acta",
+  );
+}
