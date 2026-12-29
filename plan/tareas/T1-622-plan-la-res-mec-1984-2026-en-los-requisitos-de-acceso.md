@@ -30,7 +30,7 @@ Pasar a los requisitos de acceso la Res. MEC 1984/2026, que el plan daba por fal
 
 ## Para la revisión final
 
-- **Tema:** 2. Plazos y comunicaciones
+- **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
 - **Prioridad:** alta
 - **Qué cambió:** los requisitos de acceso recogen la Res. MEC 1984/2026: 30 días hábiles para resolver una solicitud, 15 para el silencio del procedimiento, qué trae una solicitud, cuatro causales para denegarla y qué se publica. Se suma T1-623, y T2-06, que ya existía, pasa a depender de ella. T2-37, que ya existía, cita la norma. No cambia código.
 - **Por qué es sensible:** hasta T1-623, el sistema no avisa que vence el plazo para resolver una solicitud de acceso (Res. MEC 1984/2026, anexo, art. 3).
