@@ -364,26 +364,54 @@ describe("los textos que nombran a una persona (T1-500; Ley 25.326)", () => {
     expect((await segmento("superestructura")).origen).toMatchObject({ archivo: ARCHIVOS.activos, pagina: 70 });
   });
 
-  it("REQ-PLA-003: el OpenAPI pide no escribir datos de personas en cada texto que queda en claro", async () => {
-    const EN_CLARO =
-      /^(motivo|fundamento|acto|causa|obra|fuente|descripcion|antecedente|referenciaDelActa|contenido|referencia)$/;
-    const sin: string[] = [];
-    const vistos = new Set<string>();
-    const recorrer = (esquema: unknown, donde: string) => {
-      if (typeof esquema !== "object" || esquema === null) return;
-      const { properties } = esquema as { properties?: Record<string, { type?: unknown; description?: string }> };
-      for (const [campo, suyo] of Object.entries(properties ?? {})) {
-        // El PDF del acta en base64 no es un texto que se audite.
-        if (!EN_CLARO.test(campo) || ![suyo.type].flat().includes("string") || donde.endsWith("/archivo")) continue;
-        vistos.add(campo);
-        if (!suyo.description?.includes("No escribas nombres ni datos de personas")) sin.push(`${donde}/${campo}`);
+  it("REQ-PLA-003: el OpenAPI pide no escribir datos de personas en cada texto libre que se puede mandar, salvo los que no van", async () => {
+    /** Los que van sin esa ayuda, y por qué. Un texto nuevo tiene que llevarla o sumarse acá con su motivo. */
+    const SIN_AYUDA: readonly [cual: RegExp, porque: string][] = [
+      [/\/nombre$/, "el nombre de una línea, un ramal o una estación: un lugar"],
+      [/\/provincia$/, "una provincia, y si no lo es se rechaza"],
+      [/\/estados\/\w+$/, "un código del anexo"],
+      [/\/valor\/\*(\/texto)?$/, "los datos de la vía, como los imprime el listado"],
+      [/^\/red\/carga-inicial\/[\w-]+\/archivo$/, "queda reservado, y su ayuda lo dice"],
+      [/\/archivo\/(tipo|contenido)$/, "el PDF del acta: no se audita"],
+      [/\/denominacion$/, "identifica al paso, y lleva una ayuda propia"],
+    ];
+    type Esquema = Record<string, unknown> & { description?: string };
+    const textos = new Map<string, string>();
+    const recorrer = (esquema: Esquema, donde: string) => {
+      const { properties = {}, items, additionalProperties: otros } = esquema;
+      const esTexto = [esquema.type].flat().includes("string");
+      if (esTexto && !["enum", "const", "pattern"].some((c) => c in esquema)) {
+        textos.set(donde, `${textos.get(donde) ?? ""}${esquema.description ?? ""}`);
       }
-      for (const [clave, suyo] of Object.entries(esquema)) recorrer(suyo, `${donde}/${clave}`);
+      for (const [campo, suyo] of Object.entries(properties as Record<string, Esquema>))
+        recorrer(suyo, `${donde}/${campo}`);
+      if (items) recorrer(items as Esquema, donde);
+      if (typeof otros === "object") recorrer(otros as Esquema, `${donde}/*`);
+      for (const c of ["anyOf", "oneOf", "allOf"])
+        for (const suyo of (esquema[c] ?? []) as Esquema[]) recorrer(suyo, donde);
     };
-    const { paths } = e.app.swagger() as { paths: Record<string, { post?: { requestBody?: unknown } }> };
-    for (const [url, ruta] of Object.entries(paths)) recorrer(ruta.post?.requestBody, url);
-    expect(sin).toEqual([]);
-    expect(vistos.size).toBeGreaterThanOrEqual(10);
+    type Cuerpo = { content?: Record<string, { schema?: Esquema }> };
+    const { paths } = e.app.swagger() as { paths: Record<string, Record<string, { requestBody?: Cuerpo }>> };
+    for (const [url, metodos] of Object.entries(paths)) {
+      for (const { requestBody } of Object.values(metodos)) {
+        for (const { schema } of Object.values(requestBody?.content ?? {})) if (schema) recorrer(schema, url);
+      }
+    }
+    const conAyuda = [...textos].filter(([, ayuda]) => ayuda.includes("No escribas nombres ni datos de personas"));
+    const sin = [...textos.keys()].filter((t) => !conAyuda.some(([c]) => c === t));
+    expect(sin.filter((t) => !SIN_AYUDA.some(([cual]) => cual.test(t)))).toEqual([]);
+    // Ninguna excepción de más: cada una es de un texto que existe y que no lleva la ayuda.
+    expect(SIN_AYUDA.filter(([cual]) => !sin.some((t) => cual.test(t)))).toEqual([]);
+    expect(conAyuda.length).toBeGreaterThanOrEqual(40);
+    const ultimo = (t: string) => t.slice(t.lastIndexOf("/") + 1);
+    const nombrados = ["observaciones", "material", "entre", "motivo", "acto", "antecedente", "referenciaDelActa"];
+    expect([...new Set(conAyuda.map(([t]) => ultimo(t)))]).toEqual(expect.arrayContaining(nombrados));
+    const denominaciones = [...textos].filter(([t]) => ultimo(t) === "denominacion");
+    expect(denominaciones.map(([t]) => t).sort()).toEqual([
+      "/red/correcciones/datos-de-pasos-a-nivel/denominacion",
+      "/red/correcciones/datos-sin-dato-de-pasos-a-nivel/denominacion",
+    ]);
+    for (const [, ayuda] of denominaciones) expect(ayuda).toContain("no el nombre del propietario");
   });
 
   it("REQ-PLA-011: la exportación sin datos reservados no lleva ninguno, y con ellos los lleva todos", async () => {

@@ -335,7 +335,7 @@ const longitud = { type: "number", minimum: 0, maximum: 99_999, description: "Co
 const kmDeTramo = { ...km, minimum: -99_999, maximum: 99_999 } as const;
 const datosDeFila = {
   ramal: codigo,
-  entre: { type: ["string", "null"], maxLength: 200, description: "Entre qué estaciones, como está impreso" },
+  entre: { type: ["string", "null"], maxLength: 200, description: enClaro("Entre qué estaciones, como está impreso") },
   kmDesde: kmDeTramo,
   kmHasta: kmDeTramo,
   longitudImpresa: longitud,
@@ -567,7 +567,11 @@ export const pasoCorregido = respuesta("La versión nueva: cada atributo con su 
 });
 
 const datosDelAnexo = {
-  denominacion: nombre,
+  // Identifica al paso y queda en claro en la auditoría: por eso la ayuda es la suya (Ley 25.326, art. 4; T1-500).
+  denominacion: texto(
+    200,
+    "La calle, la ruta o el lugar del cruce; en uno particular, no el nombre del propietario: queda en la auditoría, que no se corrige",
+  ),
   provincia: texto(60, "Nombre o código ISO 3166-2:AR"),
   tipo: { type: "string", enum: TIPOS_DE_PASO },
   caracter: { type: "string", enum: CARACTERES_DE_PASO },
@@ -655,7 +659,7 @@ export const correccionDeDatosDeObra = objeto(["obraDeArteId", "caso"], {
   tablero: oSinDato({ type: "string", enum: TABLEROS }, "Solo en las clases que tienen tablero"),
   longitud: oSinDato(metros, "Metros"),
   luz: oSinDato(metros, "Metros"),
-  material: oSinDato({ type: "string", minLength: 1, maxLength: 200 }, "El material"),
+  material: oSinDato({ type: "string", minLength: 1, maxLength: 200 }, enClaro("El material")),
   provincia: oSinDato({ type: "string", minLength: 1, maxLength: 100 }, "Por su nombre o su código ISO 3166-2:AR"),
   estados: {
     ...objeto([], {
@@ -670,7 +674,7 @@ export const correccionDeDatosDeObra = objeto(["obraDeArteId", "caso"], {
     type: ["string", "null"],
     minLength: 1,
     maxLength: 1000,
-    description: "`null` las saca, solo con `mal-cargado`",
+    description: enClaro("Lo que se ve en la obra. `null` las saca, solo con `mal-cargado`"),
   },
   motivo,
 });

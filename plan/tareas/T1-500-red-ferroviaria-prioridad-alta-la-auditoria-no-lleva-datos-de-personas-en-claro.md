@@ -70,11 +70,15 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 | Situaciones | `causa`, `acto`, `fundamento`, `habilitacion.obra` y `.acto` | En claro, con la ayuda | Ayuda |
 | Responsables | `acto`, `fundamento`, `autorizacion.acto` | En claro, con la ayuda; `empresa` es un código | Ayuda |
 | Capas, clase recibida, partición, progresivas, inicio de una importación | `acto`, `fundamento`, `motivo`, textos del valor | En claro, con la ayuda (los textos del valor, sin ella: son los del listado) | Ayuda |
+| Corrección de los datos de una obra de arte | `observaciones`, `material` | En claro, con la ayuda: lo que se ve en la obra y de qué es. Los encontró el revisor | Ayuda |
+| Completar o corregir los datos de un paso | `denominacion` | En claro, con una ayuda propia (la calle, la ruta o el lugar del cruce; en uno particular, no el nombre del propietario): identifica al paso | Ayuda |
+| Corrección de una fila del listado | `corregida.entre` | En claro, con la ayuda: entre qué estaciones | Ayuda |
+| Alta de línea y de ramal, y corrección de nombres | `nombre` | En claro, sin ayuda: el nombre de una línea, un ramal o una estación | Ayuda (excepción declarada) |
 | Correcciones (nombres, km, pasos, obras, condición legal) y bajas por mal cargado | `motivo`, `acto` | En claro, con la ayuda | Ayuda |
 | Condición legal | `antecedente` | En claro, con la ayuda, que pide no poner la carátula: es la referencia del acto o del expediente | Ayuda |
 | Acta de TdP y su descarte | `referenciaDelActa`, `motivo` | En claro, con la ayuda. El PDF no se audita: van su clave y su huella | Ayuda |
 | Sin ruta: calificación y discrepancia | `observaciones`, `observacion`, `fuente.acta`, `valorNuevo` | Observación técnica y referencia: en claro; `SPEC.md` lo pide | Sin test |
-| Sin ruta: jurisdicción, zona, eje, desafectación, activo, autoridad vial, desvío | `acto`, `fundamento`, `fuente`, `comunicacion`, `razones`, `respuesta`, `descripcion` de un activo, nombre de la autoridad (un organismo) | En claro; `SPEC.md` lo pide | Sin test |
+| Sin ruta: jurisdicción, zona, eje, desafectación, activo, autoridad vial, desvío | `acto`, `fundamento`, `fuente`, `comunicacion`, `razones`, `respuesta`, `obrasAdicionalesEnCurso[].obra`, `descripcion` de un activo, nombre de la autoridad (un organismo) | En claro; `SPEC.md` lo pide | Sin test |
 | Conformidad rechazada | errores | Solo códigos y claves del almacén, sin lo que se escribió | `conformidades.test.ts` |
 | Todos | `actor`, `autor`, `cargadaPor` | Id del usuario: es la prueba de quién lo hizo | |
 
@@ -89,6 +93,7 @@ Se siguió cada llamada a `auditar` y a `publicar` del módulo. **Fuga** es `src
 - La exportación sin reservados deja afuera la columna `fotos` entera de una discrepancia y el `informe` entero de una importación, no solo los nombres.
 - El comentario «la red, hasta T1-500» de `apps/worker/src/exportacion/exportacionCompleta.ts` queda viejo: es otro paquete y no se tocó.
 - Dos agentes revisaron 2ec3d6cf en contexto limpio: ninguna crítica ni alta. La media (la constancia de la señal) y las dos bajas están corregidas o declaradas acá. La corrección no tuvo otra relectura.
+- El revisor encontró después textos en claro sin la ayuda (`observaciones` y `material` de una obra, `denominacion` de un paso, `entre` de una fila) y sin declarar. El test comparaba contra una lista de nombres escrita a mano: ahora recorre todos los textos libres que se pueden mandar por cualquier ruta del módulo, y falla con uno que no lleve la ayuda ni figure en la lista de excepciones, cada una con su porqué. Antes de corregir el esquema marcó `entre`, `material` y `observaciones`; la denominación tiene su propio control.
 
 ### Asserts existentes que cambiaron
 
