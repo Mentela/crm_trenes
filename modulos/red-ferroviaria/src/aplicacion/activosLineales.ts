@@ -10,7 +10,6 @@
 // Contrato 5.2.7: nada se corrige en silencio. Idempotencia: una fila del listado es una sola por línea, página y fila;
 // volver a importar el mismo archivo no carga nada nuevo y da el mismo informe.
 import { createHash } from "node:crypto";
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -30,6 +29,7 @@ import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { kmFueraDelRamal, seSuperponenSegmentos } from "../dominio/capas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { type KmDeUnosDias, llevarKm, porQueNoSeLlevan } from "../dominio/numeraciones.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
 import {
@@ -44,6 +44,7 @@ import { filasConSegmentosDadosDeBaja } from "./dadosDeBaja.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { tramosPorRamal } from "./redALaFecha.ts";
 import { tramosOperativosALaFecha } from "./redOperativa.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
@@ -206,7 +207,7 @@ export async function importarActivosLineales<E>(
         vigenteDesde,
         acto: null,
         actoFecha: null,
-        fundamento: `PBCP de ${linea}, anexo 1, listado de activos lineales (${archivo})`,
+        fundamento: `PBCP de ${linea}, anexo 1, listado de activos lineales (importación ${importacionId})`,
         autor: contexto.actor,
         retroactivo: vigenteDesde < hoy,
       });
@@ -231,13 +232,18 @@ export async function importarActivosLineales<E>(
       filas: informe.filas,
       segmentosNuevos,
     };
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "importacion",
+      linea,
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.importacion/${importacionId}`,
       despues: datos,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.activosLinealesImportados, datos });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.activosLinealesImportados,
+      datos: { ...datos, archivo: MARCA_DE_RESERVADO },
+    });
     return { importacionId, huella, informe, segmentosNuevos };
   });
 }

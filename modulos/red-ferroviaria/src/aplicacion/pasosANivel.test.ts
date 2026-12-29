@@ -115,7 +115,7 @@ describe("importarPasosANivel", () => {
           vigenteDesde: "2026-01-01",
           acto: null,
           actoFecha: null,
-          fundamento: "PBCP de urquiza, anexo 1, listado de pasos a nivel (urquiza-anexo1-p40-53.csv)",
+          fundamento: `PBCP de urquiza, anexo 1, listado de pasos a nivel (importación ${importacionId})`,
           autor: "usuario:vyo-1",
           retroactivo: false,
         },

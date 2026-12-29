@@ -8,9 +8,10 @@
 // A: la conformidad es un acta o nota firmada fuera del sistema con la huella de las correcciones que cubre impresa
 // antes de firmar (`huellaDeLasCorrecciones`). Se sube su PDF al almacén (COMPLIANCE, con su SHA-256) y se registra la
 // «constancia de quién dio la conformidad según el acta» (parte, representante, cargo y fecha), quién la cargó y
-// cuándo: nunca una firma. D: la huella se comunica por medio fehaciente (contrato 34.3) a la CNRT y a las partes, con
-// la constancia de envío subida al almacén; la conformidad se encadena en la auditoría en la misma transacción y se
-// guarda la secuencia y la huella de ese registro.
+// cuándo: nunca una firma. El documento del representante va a `textos_de_la_auditoria`, y la conformidad y su registro
+// llevan el id de esa fila (T1-500; Ley 25.326). D: la huella se comunica por medio fehaciente (contrato 34.3) a la CNRT
+// y a las partes, con la constancia de envío subida al almacén; la conformidad se encadena en la auditoría en la misma
+// transacción y se guarda la secuencia y la huella de ese registro.
 //
 // Lo que entra en COMPLIANCE no se borra: antes de subir nada se valida la entrada, se exige el permiso y se revisan
 // las correcciones, el plazo, la huella y que la conformidad tenga efecto en la línea de base. Las cargas de
@@ -63,6 +64,7 @@ import {
   leerCierre,
   leerInventario,
 } from "./inventarioDeInicio.ts";
+import { guardarTextos } from "./textosDeLaAuditoria.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.lineas" | "red.ramales">;
 
@@ -648,12 +650,19 @@ async function guardar(
     await revisar(trx, usuario, confirmados, hoy);
     const cargadaPor = actorDe(usuario);
     const cargadaEn = reloj.ahora().toISOString();
+    const { documento, ...delActa } = confirmados.constancia;
+    const [guardado] = await guardarTextos(
+      trx,
+      { actor: cargadaPor, recurso: recursoDeLaConformidad(id), linea: confirmados.linea },
+      documento === null ? [] : [{ campo: "constancia.documento", ruta: "constancia.documento", texto: documento }],
+    );
+    const documentoId = guardado?.id ?? null;
     const sinRegistro = {
       conformidadId: id,
       linea: confirmados.linea,
       discrepancias: confirmados.discrepancias,
       huellaDelContenido: confirmados.huellaDelContenido,
-      constancia: confirmados.constancia,
+      constancia: { ...delActa, documentoId },
       acta: archivoDelActa,
       comunicacion: { ...confirmados.comunicacion, constancia: archivoDeLaConstancia },
       cargadaPor,
@@ -671,13 +680,13 @@ async function guardar(
              (id, linea, huella_del_contenido, parte, representante, cargo, fecha_de_la_conformidad, acta_clave,
               acta_version, acta_huella, acta_tamano, medio, destinatarios, fecha_de_envio, constancia_clave,
               constancia_version, constancia_huella, constancia_tamano, cargada_por, cargada_en, auditoria_secuencia,
-              auditoria_huella)
+              auditoria_huella, documento_id)
       values (${id}, ${confirmados.linea}, ${confirmados.huellaDelContenido}, ${c.parte}, ${c.representante},
               ${c.cargo}, ${c.fecha}::date, ${archivoDelActa.clave}, ${archivoDelActa.version}, ${archivoDelActa.huella},
               ${archivoDelActa.tamano}, ${m.medio}, ${JSON.stringify(m.destinatarios)}::jsonb, ${m.fechaDeEnvio}::date,
               ${archivoDeLaConstancia.clave}, ${archivoDeLaConstancia.version}, ${archivoDeLaConstancia.huella},
               ${archivoDeLaConstancia.tamano}, ${cargadaPor}, ${cargadaEn}::timestamptz, ${registro.secuencia},
-              ${registro.huella})`.execute(trx);
+              ${registro.huella}, ${documentoId})`.execute(trx);
     await sql`
       insert into red_ferroviaria.correcciones_conformes (discrepancia_id, conformidad_id)
       select unnest(${confirmados.discrepancias}::bigint[]), ${id}`.execute(trx);
@@ -712,6 +721,7 @@ type FilaDeConformidad = {
   huella_del_contenido: string;
   parte: ParteDeLaConformidad;
   representante: string;
+  documento_id: string | null;
   cargo: string;
   fecha_de_la_conformidad: string;
   acta_clave: string;
@@ -752,7 +762,13 @@ export async function conformidadesDelInformeInicial(
     linea: f.linea,
     discrepancias: f.discrepancias,
     huellaDelContenido: f.huella_del_contenido,
-    constancia: { parte: f.parte, representante: f.representante, cargo: f.cargo, fecha: f.fecha_de_la_conformidad },
+    constancia: {
+      parte: f.parte,
+      representante: f.representante,
+      cargo: f.cargo,
+      fecha: f.fecha_de_la_conformidad,
+      documentoId: f.documento_id,
+    },
     acta: { clave: f.acta_clave, version: f.acta_version, huella: f.acta_huella, tamano: Number(f.acta_tamano) },
     comunicacion: {
       medio: f.medio,

@@ -129,7 +129,7 @@ describe("importarObrasDeArte", () => {
         fecha: "2026-01-01",
         origen: "inventario-inicial",
         inspector: null,
-        observaciones: "PBCP de san-martin, anexo 1, listado de obras de arte (san-martin-anexo1-p28-33.csv)",
+        observaciones: `PBCP de san-martin, anexo 1, listado de obras de arte (importación ${importacionId})`,
       },
     });
     const { rows } = await sql<{ eventos: number; auditorias: number }>`

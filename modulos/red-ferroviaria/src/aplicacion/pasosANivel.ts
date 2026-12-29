@@ -61,6 +61,7 @@ import {
   validarCambioDeAtributos,
 } from "../dominio/pasosANivel.ts";
 import { puntosAMenosDe } from "../dominio/puntos.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
@@ -76,6 +77,7 @@ import type { FilaDelListado } from "./fueraDeTramo.ts";
 import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { DISTANCIA_MAXIMA_KM, distanciaInvalida, fechaInvalida } from "./puntos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
@@ -239,7 +241,7 @@ export async function importarPasosANivel<E>(
         vigenteDesde,
         acto: null,
         actoFecha: null,
-        fundamento: `PBCP de ${linea}, anexo 1, listado de pasos a nivel (${archivo})`,
+        fundamento: `PBCP de ${linea}, anexo 1, listado de pasos a nivel (importación ${importacionId})`,
         autor: contexto.actor,
         retroactivo: vigenteDesde < hoy,
       });
@@ -265,13 +267,18 @@ export async function importarPasosANivel<E>(
       filas: informe.filas,
       pasosNuevos,
     };
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "importacion",
+      linea,
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.importacion/${importacionId}`,
       despues: datos,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.pasosANivelImportados, datos });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.pasosANivelImportados,
+      datos: { ...datos, archivo: MARCA_DE_RESERVADO },
+    });
     return { importacionId, huella, informe, pasosNuevos, filasCargadas: filas.map((f) => f.origen) };
   });
 }
