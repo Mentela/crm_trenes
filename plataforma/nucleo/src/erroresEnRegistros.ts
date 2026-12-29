@@ -2,10 +2,10 @@
 // detalle y hasta el `name` de un error pueden citar un valor de la base o nombrar a una persona (Ley 25.326, art. 4),
 // y de la auditoría no se puede sacar (contrato 24.3.3). Acá salen solo la clase, que está escrita en el código, y un
 // código de un vocabulario cerrado; nunca un texto del error, aunque parezca un código.
-// Para el log, `resumenDelError` agrega dónde falló (T1-580).
+// Para el log, `resumenDelError` agrega dónde falló (T1-580) y `sinErroresEnteros` lo pone en lugar de cada error (T1-592).
 // Es una entrada aparte, `@crm/nucleo/errores-en-registros`: los módulos de Node que importa no corren en la web.
 import { NOTFOUND } from "node:dns";
-import { getSystemErrorMap } from "node:util";
+import { getSystemErrorMap, types } from "node:util";
 import { ErrorDeDominio } from "./errores.ts";
 import { pasosDeLaPila } from "./pasosDeLaPila.ts";
 
@@ -136,4 +136,64 @@ function resumir(error: unknown, vistos: Set<unknown>, hechos: { cuantos: number
  */
 export function resumenDelError(error: unknown): ResumenDelError {
   return intentar(() => resumir(error, new Set(), { cuantos: 0 }, 1)) ?? { clase: ILEGIBLE, pila: [] };
+}
+
+// La red del log de un proceso, la misma para la API y el worker (T1-581 y T1-592; REQ-PLA-003; Ley 25.326, arts. 4 y 9).
+// Lo que se escribe a propósito usa `resumenDelError`; esto alcanza a lo que escriben los demás con el mismo log: las
+// librerías que lo reciben (Fastify, por ejemplo) y los módulos. pino escribiría el error entero, y si la línea no trae
+// texto usa el mensaje del error; de uno en una clave que no es `err` escribe sus propiedades, entre ellas el `detail`.
+//
+// Mira los argumentos, las claves del objeto y las listas que estén en ellas. No busca más adentro, ni en un texto que
+// alguien armó con el mensaje, ni en los datos fijos de un logger hijo, que no pasan por el gancho.
+const SIN_TEXTO = "error sin descripción";
+
+const esError = (valor: unknown): valor is Error => types.isNativeError(valor) || valor instanceof Error;
+
+/** El mensaje de un error, para no repetirlo como texto de la línea; leerlo puede fallar. */
+function mensajeDe(error: unknown): unknown {
+  try {
+    return (error as { message?: unknown } | null | undefined)?.message;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Los argumentos de `log.error(...)` y los demás niveles, con el resumen de cada error en lugar del error: para el gancho
+ * `logMethod` de pino, que heredan los loggers hijos.
+ */
+export function sinErroresEnteros(argumentos: readonly unknown[]): unknown[] {
+  const [primero, ...resto] = argumentos;
+  // Un error entre los datos del texto (`"no se pudo: %s", error`): su código.
+  const textos = resto.map((valor) => (esError(valor) ? codigoDelError(valor) : valor));
+  if (esError(primero)) return conTexto({ falla: resumenDelError(primero) }, textos, [mensajeDe(primero)]);
+  if (typeof primero !== "object" || primero === null) return [primero, ...textos];
+
+  const mensajes: unknown[] = [];
+  const resumir = (error: unknown) => {
+    mensajes.push(mensajeDe(error));
+    return resumenDelError(error);
+  };
+  const cambios: Record<string, unknown> = {};
+  for (const [clave, valor] of Object.entries(primero)) {
+    // `err` es siempre lo que alguien lanzó, aunque no sea un Error.
+    if (clave === "err") {
+      if (valor !== undefined && valor !== null) cambios.falla = resumir(valor);
+    } else if (esError(valor)) cambios[clave] = resumir(valor);
+    else if (Array.isArray(valor) && valor.some(esError)) {
+      cambios[clave] = valor.map((uno) => (esError(uno) ? resumir(uno) : uno));
+    }
+  }
+  if (!mensajes.length) return [primero, ...textos];
+  const { err: _, ...objeto } = primero as Record<string, unknown>;
+  return conTexto({ ...objeto, ...cambios }, textos, mensajes);
+}
+
+/** Si la línea no trae texto, o el que trae es el mensaje del error, va uno fijo. */
+function conTexto(objeto: Record<string, unknown>, [texto, ...datos]: unknown[], mensajes: unknown[]): unknown[] {
+  const repetido = (valor: unknown) => valor !== undefined && mensajes.includes(valor);
+  const { msg, ...sinMsg } = objeto;
+  const base = repetido(msg) ? sinMsg : objeto;
+  if (texto !== undefined && !repetido(texto)) return [base, texto, ...datos];
+  return "msg" in base ? [base] : [base, SIN_TEXTO];
 }
