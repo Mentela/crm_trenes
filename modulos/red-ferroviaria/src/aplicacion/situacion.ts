@@ -16,6 +16,7 @@ import {
   tramoSinVigencia,
   validarCambioDeSituacion,
 } from "../dominio/situacion.ts";
+import { cambioSinFundamento, MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import {
   type CambioConVigencia,
   esFechaCivil,
@@ -187,6 +188,13 @@ export async function registrarSituacionDelListado(
   );
 }
 
+/** Ley 25.326 (T1-422): la causa y el fundamento son textos libres; el evento lleva el id y no lo que dicen. */
+const sinTextos = (s: SituacionDelTramo): SituacionDelTramo => ({
+  ...s,
+  causa: MARCA_DE_RESERVADO,
+  cambio: cambioSinFundamento(s.cambio),
+});
+
 async function guardarSituacion(
   trx: Transaction<TablasDeRedFerroviaria>,
   tramoId: string,
@@ -267,7 +275,10 @@ async function guardarSituacion(
   // REQ-RED-005: cada cambio publica un evento con el tramo y las situaciones anterior y nueva.
   await publicar(trx, {
     ...EVENTOS_DE_RED_FERROVIARIA.situacionCambiada,
-    datos: { tramoId, linea: version.linea, ramal: version.ramal, anterior, nueva },
+    datos: {
+      ...{ tramoId, linea: version.linea, ramal: version.ramal },
+      ...{ anterior: anterior && sinTextos(anterior), nueva: sinTextos(nueva) },
+    },
   });
   return nueva;
 }

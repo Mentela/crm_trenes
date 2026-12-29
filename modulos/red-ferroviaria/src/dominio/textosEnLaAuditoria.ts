@@ -35,6 +35,15 @@ export type TextoReservado = { campo: string; ruta: string; texto: string };
 
 type Objeto = Record<string, unknown>;
 
+/**
+ * El cambio como sale en un evento (T1-422; Ley 25.326): su fundamento es un texto libre y puede traer datos de personas.
+ * Queda en el módulo y en la auditoría; el evento dice que lo hay.
+ */
+export const cambioSinFundamento = <C extends { fundamento: string | null }>(cambio: C): C => ({
+  ...cambio,
+  fundamento: cambio.fundamento === null ? null : MARCA_DE_RESERVADO,
+});
+
 /** `registro` con sus textos reservados como «[reservado]» (un `null` sigue `null`), y los textos que tenía. */
 export function sinTextosReservados(
   de: RegistroAuditado,

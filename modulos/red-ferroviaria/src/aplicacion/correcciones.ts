@@ -64,7 +64,30 @@ type ConMotivo = { motivo: string };
 export const hoyEnArgentina = (deps: DependenciasDeEscritura) =>
   fechaCivilEnArgentina((deps.reloj ?? relojDelSistema).ahora());
 
-/** Corre `trabajo` con el motivo, si el usuario puede escribir donde dice `ubicar` y la corrección no es a futuro. */
+/**
+ * Corre `trabajo` si el usuario puede escribir donde dice `ubicar`, antes o después del Acta de TdP, con el candado de la
+ * línea tomado.
+ */
+export async function escribirEnLaRed<T, D extends Donde>(
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: unknown,
+  ubicar: (trx: Trx) => Promise<D>,
+  trabajo: (trx: Trx, donde: D) => Promise<T>,
+): Promise<T> {
+  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  exigirTextosAdmitidos(entrada);
+  return deps.db.transaction().execute(async (trx) => {
+    const donde = await ubicar(trx);
+    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+    // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
+    // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
+    await candadoDelActaDeTdP(donde.linea).execute(trx);
+    return trabajo(trx, donde);
+  });
+}
+
+/** Como `escribirEnLaRed`, con el motivo, y si la corrección no es a futuro. */
 export async function corregir<T, D extends Donde>(
   deps: DependenciasDeEscritura,
   usuario: Usuario,
@@ -72,16 +95,9 @@ export async function corregir<T, D extends Donde>(
   ubicar: (trx: Trx) => Promise<D>,
   trabajo: (trx: Trx, donde: D, motivo: string) => Promise<T>,
 ): Promise<T> {
-  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
-  exigirTextosAdmitidos(entrada);
-  return deps.db.transaction().execute(async (trx) => {
-    const donde = await ubicar(trx);
-    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+  return escribirEnLaRed(deps, usuario, entrada, ubicar, async (trx, donde) => {
     const motivo = exigirMotivo(entrada.motivo);
     exigirVigenciaHastaHoy(entrada.vigenteDesde, hoyEnArgentina(deps));
-    // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
-    // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
-    await candadoDelActaDeTdP(donde.linea).execute(trx);
     return trabajo(trx, donde, motivo);
   });
 }

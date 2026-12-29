@@ -366,7 +366,9 @@ describe("quien leyó los km de antes después de correr el tramo", () => {
       const r = `${que}-antes`;
       const { url, cuerpo } = LAS_DEMAS[que] as (typeof LAS_DEMAS)[string];
       const { caso, ...suyo } = (await cuerpo(r)) as { caso?: string };
-      const pedido = { ...suyo, ...(caso && { caso: "cambio" }), vigenteDesde: VISPERA };
+      // Un responsable no cruza el corrimiento: desde ese día sería otra vía (T1-422).
+      const hasta = que === "responsable" && { vigenteHasta: INVERSION };
+      const pedido = { ...suyo, ...(caso && { caso: "cambio" }), vigenteDesde: VISPERA, ...hasta };
       await invertir(r);
       const { detail } = await rechazaPorVieja(r, url, { ...pedido, ...(await leido(r)) });
       expect(aLeer(detail)).toBe(VISPERA);

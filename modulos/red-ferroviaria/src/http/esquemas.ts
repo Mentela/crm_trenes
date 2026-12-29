@@ -292,6 +292,7 @@ export const paginaDeBajasYCorrecciones = {
             enum: [
               "tramo",
               "limite",
+              "responsable",
               "estacion",
               "paso-a-nivel",
               "obra-de-arte",
