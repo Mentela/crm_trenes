@@ -2,7 +2,13 @@
 // solo con el acta de constatación adjunta con su huella y confirmada por otra persona; el estado constatado que cuenta
 // es el que figura en el acta, cargado con ella.
 import { describe, expect, it } from "vitest";
-import { apoyoDeLaConstatacion, faltaPorFechaAnterior, tdpQueRige, validarConstatacion } from "./constatacion.ts";
+import {
+  anteriorALaTdp,
+  apoyoDeLaConstatacion,
+  faltaPorFechaAnterior,
+  tdpQueRige,
+  validarConstatacion,
+} from "./constatacion.ts";
 import { CITA_DEL_9_6_7, calificarReclamo } from "./lineaDeBase.ts";
 
 const lineaDeBase = {
@@ -198,6 +204,56 @@ describe("la fecha del acta de constatación frente al reclamo y al Acta de TdP 
     expect(tdpQueRige(null, "2027-03-10")).toBe("2027-03-10");
     expect(tdpQueRige("2027-03-07", null)).toBe("2027-03-07");
     expect(tdpQueRige(null, null)).toBeNull();
+  });
+});
+
+describe("un acta que quedó anterior a la TdP que rige (contrato 9.6.7 y 5.4.2; T1-369)", () => {
+  const respaldo = { huellaDelActa: HUELLA, confirmada: true, anteriorALaTdp: "2027-06-15" };
+  const calificar = (cambios: Partial<Parameters<typeof calificarReclamo>[0]> = {}) =>
+    calificarReclamo({
+      fecha: "2027-06-10",
+      lineaDeBase,
+      actual: "regular",
+      constatado: "regular",
+      respaldo,
+      ...cambios,
+    });
+  const MARCA = "anterior al Acta de TdP que rige (2027-06-15), para revisión";
+
+  it("REQ-BIE-007: el límite es inclusivo, como al adjuntar: la misma fecha no es anterior (T1-369)", () => {
+    expect(anteriorALaTdp("2027-06-14", "2027-06-15")).toBe(true);
+    expect(anteriorALaTdp("2027-06-15", "2027-06-15")).toBe(false);
+    expect(anteriorALaTdp("2027-06-16", "2027-06-15")).toBe(false);
+  });
+
+  it("REQ-BIE-007: no da el escudo aunque esté confirmada, y el detalle dice por qué; sin la marca, el mismo reclamo es no sancionable (T1-369)", () => {
+    expect(calificar({ respaldo: { huellaDelActa: HUELLA, confirmada: true } }).calificacion).toBe("no_sancionable");
+    const marcada = calificar();
+    expect(marcada).toMatchObject({ calificacion: "pendiente_de_constatacion", noSancionable: false });
+    expect(marcada.detalle).toContain(MARCA);
+    expect(marcada.detalle).toContain("no da el escudo del 9.6.7");
+  });
+
+  it("REQ-BIE-007: su estado y el declarado en el alta siguen contando para el deterioro (T1-369)", () => {
+    for (const cambios of [{ constatado: "malo" }, { declarado: "malo" }] as const) {
+      const conDeterioro = calificar(cambios);
+      expect(conDeterioro.calificacion).toBe("deterioro_respecto_del_inicio");
+      expect(conDeterioro.detalle).toContain(MARCA);
+    }
+  });
+
+  it("REQ-BIE-007: sin línea de base o fuera de los 2 años el detalle también lo dice, y el apoyo lleva la fecha de la TdP solo con la marca (T1-369)", () => {
+    expect(calificar({ lineaDeBase: null }).detalle).toContain(MARCA);
+    expect(calificar({ fecha: "2027-05-01" }).detalle).toContain(MARCA);
+    expect(
+      calificar({ lineaDeBase: null, respaldo: { huellaDelActa: HUELLA, confirmada: true } }).detalle,
+    ).not.toContain("revisión");
+    for (const confirmada of [true, false]) {
+      const apoyo = apoyoDeLaConstatacion({ ...respaldo, confirmada });
+      expect(apoyo).toMatchObject({ anteriorALaTdp: "2027-06-15" });
+      expect(apoyo.detalle).toContain(MARCA);
+      expect(apoyoDeLaConstatacion({ huellaDelActa: HUELLA, confirmada })).not.toHaveProperty("anteriorALaTdp");
+    }
   });
 });
 

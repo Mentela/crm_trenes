@@ -632,7 +632,7 @@ export const reclamo = {
           type: "boolean",
           description:
             "Dentro de los 2 años, sin deterioro respecto del inicio y con el acta de constatación de la AC adjunta " +
-            "con su huella y confirmada por otra persona",
+            "con su huella, confirmada por otra persona y no anterior al Acta de TdP que rige",
         },
         cita: { type: ["string", "null"], description: "La cita del contrato 9.6.7 cuando aplica" },
         detalle: { type: "string" },
@@ -654,6 +654,12 @@ export const reclamo = {
             apoyo: { type: "string", enum: APOYOS_DE_LA_CONSTATACION },
             huellaDelActa: { type: ["string", "null"] },
             detalle: { type: "string" },
+            anteriorALaTdp: {
+              type: "string",
+              description:
+                "Solo si el acta quedó anterior al Acta de TdP que rige, porque la línea se congeló después de adjuntarla: " +
+                "AAAA-MM-DD de esa TdP. No da el escudo del 9.6.7 y está para revisión, sin nada que la levante",
+            },
           },
         },
       },

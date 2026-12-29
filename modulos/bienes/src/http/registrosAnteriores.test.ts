@@ -179,7 +179,14 @@ describe("una base con registros cargados antes de la 0021", () => {
     inventarioId = inventario.id;
     await cargarActaComoAntes(inventario.huella);
     reclamoId = await reclamarComoAntes(bien.id);
+    // T1-369: el código de hoy lee la tabla de las marcas, que en la 0020 no existe. Está vacía solo mientras se verifica;
+    // después la crea la 0027.
+    await sql`create table bienes.constataciones_anteriores_a_la_tdp (constatacion_id text, fecha_de_la_tdp date)`.execute(
+      entorno.dbAdmin,
+    );
+    await sql`grant select on bienes.constataciones_anteriores_a_la_tdp to crm_app`.execute(entorno.dbAdmin);
     verificadoAntes = await verificaciones();
+    await sql`drop table bienes.constataciones_anteriores_a_la_tdp`.execute(entorno.dbAdmin);
   });
 
   afterAll(async () => {

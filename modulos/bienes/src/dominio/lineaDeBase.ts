@@ -171,7 +171,18 @@ export function compararConElInicio(inicial: EstadoInicial, actual: EstadoDeBien
  * con la huella SHA-256 de su PDF, y si ya la confirmó una persona distinta de quien la cargó. Sin respaldo, el estado
  * constatado (si vino) es solo lo que declaró quien cargó el reclamo.
  */
-export type RespaldoDeLaConstatacion = { huellaDelActa: string; confirmada: boolean };
+export type RespaldoDeLaConstatacion = {
+  huellaDelActa: string;
+  confirmada: boolean;
+  /** T1-369: el acta quedó anterior al Acta de TdP que rige, con la fecha de esa TdP. Sin la marca, no está. */
+  anteriorALaTdp?: string;
+};
+
+/** Lo que se dice de un acta marcada (contrato 9.6.7 y 5.4.2; T1-369); vacío si no lo está. */
+export const textoDeLaMarca = (respaldo: RespaldoDeLaConstatacion | null): string =>
+  respaldo?.anteriorALaTdp === undefined
+    ? ""
+    : `, anterior al Acta de TdP que rige (${respaldo.anteriorALaTdp}), para revisión`;
 
 /** La cita que acompaña la calificación de un reclamo en la línea de base. */
 export const CITA_DEL_9_6_7 =
@@ -220,6 +231,9 @@ export type EvaluacionDeReclamo = {
  * Revisión de la PR #248 (T1-175; decisión por delegación del 2026-12-09): con el acta adjunta, el estado `declarado` en
  * el alta del reclamo sigue contando para el deterioro. El estado que califica es el peor entre el del acta y el
  * declarado: un acta que carga el concesionario y confirma un colega no borra un deterioro que ya se declaró.
+ *
+ * T1-369 (contrato 9.6.7 y 5.4.2): un acta que quedó anterior al Acta de TdP que rige no da el escudo, aunque esté
+ * confirmada. Su estado sigue contando para marcar un deterioro, como el de un acta sin confirmar.
  */
 export function calificarReclamo(datos: {
   fecha: string;
@@ -248,14 +262,16 @@ export function calificarReclamo(datos: {
       : respaldo === null
         ? ` (estado constatado declarado sin acta de constatación: ${constatado}; ${enElMaestro})`
         : ` (estado que figura en el acta de constatación adjunta (huella ${respaldo.huellaDelActa})` +
-          `${respaldo.confirmada ? ", confirmada por otra persona" : ", sin confirmar"}: ${constatado}; ` +
+          `${respaldo.confirmada ? ", confirmada por otra persona" : ", sin confirmar"}${textoDeLaMarca(respaldo)}: ${constatado}; ` +
           `${declarado === null ? "" : `declarado en el alta del reclamo: ${declarado}; `}${enElMaestro})`;
+  const marca = textoDeLaMarca(respaldo);
+  const delActaMarcada = marca === "" ? "" : `; el acta de constatación es${marca.slice(1)}`;
   if (lineaDeBase === null) {
     return {
       calificacion: "sin_linea_de_base",
       noSancionable: false,
       cita: null,
-      detalle: "El bien no está en un inventario inicial congelado: no hay línea de base con qué comparar",
+      detalle: `El bien no está en un inventario inicial congelado: no hay línea de base con qué comparar${delActaMarcada}`,
     };
   }
   if (!dentroDeLaLineaDeBase(lineaDeBase.fechaDelActa, fecha)) {
@@ -265,7 +281,8 @@ export function calificarReclamo(datos: {
       cita: null,
       detalle:
         `El reclamo es del ${fecha}, fuera de los 2 años desde la TdP (${lineaDeBase.fechaDelActa} al ` +
-        `${finDeLaLineaDeBase(lineaDeBase.fechaDelActa)}, exclusive): rige el régimen general del anexo IV`,
+        `${finDeLaLineaDeBase(lineaDeBase.fechaDelActa)}, exclusive): rige el régimen general del anexo IV` +
+        delActaMarcada,
     };
   }
   const { comparable, deterioro } = compararConElInicio(lineaDeBase.inicial, actual);
@@ -302,14 +319,18 @@ export function calificarReclamo(datos: {
   // queda pendiente: ni no sancionable ni sancionable (opción A, Lorenzo, 2026-12-01). ADR 0017 (A + D; T1-175): la
   // constatación es el acta de la AC adjunta con su huella, confirmada por una persona distinta de quien la cargó; un
   // estado constatado sin acta, o el acta sin confirmar, no dan el escudo.
-  if (constatado === null || respaldo === null || !respaldo.confirmada) {
+  // Contrato 9.6.7 y 5.4.2 (T1-369): tampoco lo da un acta anterior a la TdP que rige.
+  if (constatado === null || respaldo === null || !respaldo.confirmada || respaldo.anteriorALaTdp !== undefined) {
     const falta =
       constatado === null
         ? "el escudo del 9.6.7 pide el estado constatado por la AC, con su acta de constatación adjunta"
         : respaldo === null
           ? "el escudo del 9.6.7 pide el acta de constatación de la AC adjunta con su huella (sin acta de constatación)"
-          : `el acta de constatación está adjunta (huella ${respaldo.huellaDelActa}) y falta que la confirme una ` +
-            "persona distinta de quien la cargó";
+          : respaldo.anteriorALaTdp !== undefined
+            ? `el acta de constatación (huella ${respaldo.huellaDelActa}) es anterior al Acta de TdP que rige ` +
+              `(${respaldo.anteriorALaTdp}) y no da el escudo del 9.6.7: queda para revisión`
+            : `el acta de constatación está adjunta (huella ${respaldo.huellaDelActa}) y falta que la confirme una ` +
+              "persona distinta de quien la cargó";
     return {
       calificacion: "pendiente_de_constatacion",
       noSancionable: false,

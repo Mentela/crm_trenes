@@ -71,7 +71,13 @@ export type EvaluacionDelReclamo = EvaluacionDeReclamo & {
   /** Su estado al terminar el día del reclamo (hora argentina); `null` sin estado o si todavía no existía. */
   estadoAlReclamo: EstadoDeBien | null;
   /** En qué se apoya la constatación: el acta adjunta con su huella (confirmada o no) o «sin acta de constatación». */
-  constatacion: { apoyo: ApoyoDeLaConstatacion; huellaDelActa: string | null; detalle: string };
+  constatacion: {
+    apoyo: ApoyoDeLaConstatacion;
+    huellaDelActa: string | null;
+    detalle: string;
+    /** T1-369: la fecha del Acta de TdP que rige, si el acta quedó anterior a ella; sin la marca, no está. */
+    anteriorALaTdp?: string;
+  };
 };
 
 /** Un archivo en el almacén: clave, versión, SHA-256 y tamaño en bytes. */
@@ -202,6 +208,13 @@ const constatacionEnSql = sql<ConstatacionLeida | null>`(
       from bienes.comunicaciones_de_constatacion m where m.constatacion_id = c.id), '[]'::jsonb))
   from bienes.constataciones_de_reclamo c where c.reclamo_id = r.id)`;
 
+/** Subconsulta con la fecha de la TdP que rige, si la constatación del reclamo está marcada como anterior (T1-369). */
+const marcaEnSql = sql<string | null>`(
+  select m.fecha_de_la_tdp::text
+  from bienes.constataciones_anteriores_a_la_tdp m
+  join bienes.constataciones_de_reclamo c on c.id = m.constatacion_id
+  where c.reclamo_id = r.id)`;
+
 /** Lo que devuelve `constatacionEnSql`: los instantes como los serializa PostgreSQL. */
 type ConstatacionLeida = ConstatacionDelReclamo;
 
@@ -253,6 +266,7 @@ function consultaDeReclamos(db: Db | Trx) {
       sql<LineaDeBaseLeida>`${lineaDeBaseEnSql(sql.ref("r.bien_id"), sql.ref("r.empresa_id"))}`.as("linea_de_base"),
       sql<EstadoLeido>`${estadoAlEnSql(sql.ref("r.bien_id"), sql.ref("r.fecha"))}`.as("al_reclamo"),
       constatacionEnSql.as("constatacion"),
+      marcaEnSql.as("anterior_a_la_tdp"),
     ]);
 }
 
@@ -268,7 +282,12 @@ function reclamoDe(f: Fila): Reclamo {
   // ADR 0017 (A; T1-175): con el acta adjunta cuenta el estado que figura en ella, salvo que el declarado en el alta sea
   // peor (califica el peor de los dos, revisión de la PR #248); sin acta, el declarado, que no da el escudo del 9.6.7.
   const respaldo = constatacion
-    ? { huellaDelActa: constatacion.archivo.huella, confirmada: constatacion.confirmacion !== null }
+    ? {
+        huellaDelActa: constatacion.archivo.huella,
+        confirmada: constatacion.confirmacion !== null,
+        // Contrato 9.6.7 y 5.4.2 (T1-369): marcada al congelar, no da el escudo.
+        ...(f.anterior_a_la_tdp === null ? {} : { anteriorALaTdp: f.anterior_a_la_tdp }),
+      }
     : null;
   const evaluacion = calificarReclamo({
     fecha,
@@ -332,6 +351,31 @@ export async function reclamoPorId(
   if (!(await candado.forUpdate("r").executeTakeFirst())) return null;
   const fila = await consulta.executeTakeFirst();
   return fila ? reclamoDe(fila) : null;
+}
+
+/**
+ * Los reclamos cuya acta puede quedar anterior a la TdP con el inventario recién congelado (T1-369): los de su línea y los
+ * de los bienes de su contenido, con un acta sin marcar y anterior a la última TdP de la empresa.
+ */
+export async function reclamosPorMarcar(
+  trx: Trx,
+  { empresaId, linea, bienes }: { empresaId: string; linea: string; bienes: string[] },
+): Promise<Reclamo[]> {
+  const filas = await consultaDeReclamos(trx)
+    .where("r.empresa_id", "=", empresaId)
+    .where(sql<boolean>`(r.linea = ${linea} or r.bien_id = any(${bienes}::text[]))`)
+    .where(
+      sql<boolean>`exists (
+        select 1 from bienes.constataciones_de_reclamo c
+         where c.reclamo_id = r.id
+           and c.fecha_de_constatacion < (
+             select max(i.fecha_del_acta) from bienes.inventarios_iniciales i where i.empresa_id = r.empresa_id)
+           and not exists (
+             select 1 from bienes.constataciones_anteriores_a_la_tdp m where m.constatacion_id = c.id))`,
+    )
+    .orderBy("r.id")
+    .execute();
+  return filas.map(reclamoDe);
 }
 
 /** Exige la acción sobre la ubicación del reclamo; fuera del alcance, 404 que nombra el reclamo. */

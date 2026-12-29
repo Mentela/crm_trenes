@@ -3,7 +3,7 @@ id: T1-369
 titulo: Bienes: el congelamiento del inventario inicial marca «anterior a la TdP», sin escudo y para revisión, las constataciones ya adjuntas con fecha anterior a la TdP que pasa a regir
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-318]
 requisitos: [REQ-BIE-006, REQ-BIE-007]
 requiere_humano: true
@@ -94,3 +94,52 @@ Una constatación marcada pierde el escudo del 9.6.7 (`calificarReclamo` no la c
 - Un flujo para revisar y resolver las constataciones marcadas queda fuera: si el asesor lo pide, otra tarea.
 - Interpretación a validar con el asesor (`plan/handoff-cierre.md`, sección b, «Firma, actas y escudo del 9.6.7»).
 - Si al tomarla los nombres son otros en `desarrollo`, valen los que haya.
+
+### Qué se hizo (2026-12-29)
+
+- **Dónde está:** `src/aplicacion/constatacionesAnterioresALaTdp.ts` (el candado y la marca), que llama `confirmarCongelamiento`; el escudo, en `calificarReclamo`; la lectura, en `reclamos.ts`.
+- **Migración `0027-constataciones-anteriores-a-la-tdp.sql`:** una tabla, sus triggers y los permisos de `crm_app` (leer y agregar; `crm_worker` hereda lo mismo por el ADR 0018). No toca ninguna fila. La base solo admite un acta anterior a la TdP y de la empresa del inventario. **La `0026` es de la PR #589 (T1-565): esta PR se integra después de ella o se renumera.**
+- **Un registro de auditoría por marca**, sobre el reclamo. El registro del congelamiento no cambia, y con él la verificación del inventario tampoco.
+- **Un acta marcada sigue contando para marcar un deterioro**, como una sin confirmar: solo deja de dar el escudo. Quitarla entera habría borrado un deterioro ya declarado (revisión de la PR #248).
+
+### Qué cambió desde que se escribió la tarea
+
+- **La ruta.** `POST /bienes/inventarios-iniciales` ya no existe (T1-476 y T1-478): congela otra persona al confirmar el pedido. El total y la lista van en la respuesta de `POST /bienes/pedidos-de-congelamiento/:id/confirmacion`, y los filtra el alcance de quien confirma. `congelarInventarioInicial` es hoy `confirmarCongelamiento` con `guardarInventarioInicial`.
+- **El candado de la red** (T1-432): el de las constataciones de la empresa va después del del informe y antes del de la red.
+- **El test del alcance:** el criterio daba de ejemplo un ramal que no lee quien congela. Quien congela tiene la línea entera, así que el reclamo fuera de su alcance es de otra línea, sobre un bien del contenido.
+
+### El orden de los candados al adjuntar no es el del criterio
+
+El criterio pide tomar el candado de la empresa antes que la fila del reclamo. Se toma **después**, y el reclamo se vuelve a leer con los dos tomados. Con el orden del criterio se traba el test de T1-313 que congela mientras el pedido espera la fila, y el mismo criterio pide que ese test no cambie: el congelamiento esperaría al pedido, y el pedido, la fila. Lo comprobado:
+
+- Cubre los dos casos, con un test con barrera para cada uno, y también el revés: con el acta subiéndose, el congelamiento espera y la marca.
+- No hay ciclo: el congelamiento nunca toma la fila de un reclamo, y la tabla de las marcas no la referencia. `candadoDelInforme` lo toman las observaciones, la conciliación de fotos, el cierre del informe y los pedidos de congelamiento, y ninguno toma después de otro de estos candados.
+
+### Asserts existentes que cambian
+
+Ninguno. `registrosAnteriores.test.ts` cambia solo su preparación: corre el código de hoy sobre una base en la `0020`, que no tiene la tabla de las marcas. Crea una vacía mientras verifica y la borra antes de migrar.
+
+### Qué queda afuera
+
+- Lo que se congeló antes de la `0027` no se revisa.
+- La verificación del reclamo no comprueba la marca: si alguien con acceso a la base la borrara salteando los triggers, el reclamo recuperaría el escudo y la verificación no lo diría. El registro de auditoría y el evento quedan. Haría falta otra tarea.
+- Un reclamo marcado queda pendiente sin salida: el acta es una sola, no se cambia, y el mismo PDF no se adjunta a otro reclamo de la empresa.
+- Congelar espera sin tope a las actas que se estén subiendo; cada una tiene su plazo de 15 s.
+
+### Verificación
+
+Node 24, con PostgreSQL y MinIO:
+
+- Lint, tipos, límites y trazabilidad, en verde. `modulos/bienes`, `apps/api` y `apps/worker` completos, en verde. `pnpm verificar` entero queda para el CI.
+- **En rojo antes:** 12 de los 15 tests por HTTP fallaban sin el cambio. Se sacó cada control por separado (los dos candados, la segunda lectura, la búsqueda por línea y por bien, el filtro por alcance) y falló al menos un test.
+- Los archivos de test nuevos y cambiados se corrieron cinco veces.
+- El cambio no lo leyó todavía un revisor independiente.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** Cuando se congela el inventario inicial de una línea, el sistema busca las actas de constatación de la autoridad de control ya cargadas que tienen fecha anterior al Acta de Toma de Posesión que pasa a regir para ese bien, y las marca. Un reclamo con un acta marcada deja de figurar como «no sancionable» y queda pendiente, con el aviso de que el acta es para revisión. Quien confirma el congelamiento ve cuántas se marcaron y cuáles, de las que puede leer. El congelamiento no se frena. Ninguna comprobación que ya existía cambió.
+- **Por qué es sensible:** Decide qué reclamos quedan protegidos de una sanción en los dos primeros años (contrato 9.6.7). Sin esto, un acta anterior a la toma de posesión podía dar esa protección. La marca queda guardada para siempre.
+- **Qué mirar:** ¿Está bien que un acta anterior a la toma de posesión no proteja al concesionario? Es una interpretación, para validar con el asesor. ¿Hace falta una forma de resolver un reclamo marcado? Hoy no hay: queda pendiente y su acta no se reemplaza.
+- **Si está mal:** Si marca de más, un reclamo que el contrato protege figura como pendiente; el acta, su confirmación y su registro siguen intactos, y se corrige con un cambio en el sistema. Si marca de menos, un reclamo figura protegido sin estarlo.

@@ -89,6 +89,42 @@ const pedidoConSuContenido = {
   },
 } as const;
 
+const pedidoConfirmado = {
+  type: "object",
+  required: [...requeridos, "constatacionesAnterioresALaTdp"],
+  additionalProperties: false,
+  properties: {
+    ...camposDelPedido,
+    constatacionesAnterioresALaTdp: {
+      type: "object",
+      required: ["total", "constataciones"],
+      additionalProperties: false,
+      description:
+        "Las constataciones de la AC ya adjuntas que quedaron anteriores al Acta de TdP que pasa a regir: no dan el escudo " +
+        "del contrato 9.6.7 y quedan para revisión",
+      properties: {
+        total: { type: "integer", description: "Cuántas marcó, también las que quien congela no puede leer" },
+        constataciones: {
+          type: "array",
+          description:
+            "Solo las de reclamos dentro del alcance de lectura de quien congela: puede traer menos que `total`. La " +
+            "auditoría las registra todas",
+          items: {
+            type: "object",
+            required: ["constatacionId", "reclamoId", "fechaDeConstatacion"],
+            additionalProperties: false,
+            properties: {
+              constatacionId: texto,
+              reclamoId: texto,
+              fechaDeConstatacion: { type: "string", description: "AAAA-MM-DD que figura en el acta" },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 const paginaDePedidos = {
   type: "object",
   required: ["pedidos", "siguiente"],
@@ -214,11 +250,12 @@ export function registrarRutasDelCongelamiento(app: FastifyInstance, dependencia
           "nada. El inventario queda con las dos personas; su huella es la del pedido, para imprimirla en el acta " +
           "(contrato 5.4.2; ADR 0017). Congela cada bien transferido de la línea como quedó en el informe conjunto " +
           "cerrado, con su versión del maestro y su estado al cierre. Es uno por línea y no cambia: los cambios " +
-          "posteriores son versiones nuevas del inventario vivo. No hay otra forma de congelarlo.",
+          "posteriores son versiones nuevas del inventario vivo. No hay otra forma de congelarlo. Las constataciones de la " +
+          "AC con fecha anterior a la TdP que pasa a regir quedan marcadas (contrato 9.6.7 y 5.4.2).",
         tags: TAGS,
         params: parametroId,
         response: {
-          200: pedido,
+          200: pedidoConfirmado,
           ...errores,
           403: deOtraPersona,
           404: noEsta,

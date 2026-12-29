@@ -338,6 +338,20 @@ export type TablasDeBienes = {
     auditoria_secuencia: ColumnType<string, number, never>;
     auditoria_huella: Fija<string>;
   };
+  /**
+   * REQ-BIE-007 (T1-369; contrato 9.6.7 y 5.4.2): las constataciones que quedaron anteriores a la TdP que rige al congelar
+   * un inventario inicial. Una marca por constatación; no cambia ni se borra.
+   */
+  "bienes.constataciones_anteriores_a_la_tdp": {
+    constatacion_id: Fija<string>;
+    inventario_id: Fija<string>;
+    fecha_de_la_tdp: Fija<string>;
+    cita: Fija<string>;
+    marcada_por: Fija<string>;
+    marcada_en: Fija<Date | string>;
+    auditoria_secuencia: ColumnType<string, number, never>;
+    auditoria_huella: Fija<string>;
+  };
   /** REQ-BIE-007 (T1-175; contrato 34.3): cada comunicación fehaciente de la huella del acta de constatación. */
   "bienes.comunicaciones_de_constatacion": {
     id: Fija<string>;

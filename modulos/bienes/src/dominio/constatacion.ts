@@ -14,7 +14,7 @@ import {
   esEstadoDeBien,
   fechaValida,
 } from "./bienes.ts";
-import { type RespaldoDeLaConstatacion, texto } from "./lineaDeBase.ts";
+import { type RespaldoDeLaConstatacion, texto, textoDeLaMarca } from "./lineaDeBase.ts";
 import { faltasDeLaPersona } from "./textosEnLaAuditoria.ts";
 
 export type { RespaldoDeLaConstatacion } from "./lineaDeBase.ts";
@@ -60,6 +60,19 @@ export function tdpQueRige(deLaLineaDelReclamo: string | null, deLaLineaDeBase: 
     .map((fecha) => aFechaArgentina(fecha) ?? fecha)
     .sort();
   return presentes.at(-1) ?? null;
+}
+
+/** Lo que cita cada marca de un acta anterior a la TdP que pasa a regir (T1-369). */
+export const CITA_DE_LA_MARCA = "Contrato 9.6.7 y 5.4.2";
+
+/**
+ * Si un acta de constatación es anterior a la TdP que rige (contrato 9.6.7 y 5.4.2; T1-369), con el límite de
+ * `faltaPorFechaAnterior`: la misma fecha no es anterior.
+ */
+export function anteriorALaTdp(fechaDeConstatacion: string, fechaDeLaTdp: string): boolean {
+  const constatacion = aFechaArgentina(fechaDeConstatacion);
+  const tdp = aFechaArgentina(fechaDeLaTdp);
+  return constatacion !== null && tdp !== null && constatacion < tdp;
 }
 
 /**
@@ -158,12 +171,14 @@ export type ApoyoDeLaConstatacion = (typeof APOYOS_DE_LA_CONSTATACION)[number];
 /**
  * En qué se apoya la constatación de un reclamo, para la respuesta de la calificación: el acta adjunta con su huella
  * (confirmada o no por otra persona) o «sin acta de constatación». No afirma que la AC constató nada: quién constató lo
- * verifica una persona mirando el PDF.
+ * verifica una persona mirando el PDF. Si el acta quedó anterior a la TdP que rige, lo dice, con la fecha de esa TdP
+ * (T1-369): está para revisión y no da el escudo.
  */
 export function apoyoDeLaConstatacion(respaldo: RespaldoDeLaConstatacion | null): {
   apoyo: ApoyoDeLaConstatacion;
   huellaDelActa: string | null;
   detalle: string;
+  anteriorALaTdp?: string;
 } {
   if (respaldo === null) {
     return {
@@ -173,13 +188,21 @@ export function apoyoDeLaConstatacion(respaldo: RespaldoDeLaConstatacion | null)
         "Se apoya en: sin acta de constatación; el estado constatado, si vino, no cuenta para el escudo del 9.6.7",
     };
   }
-  const acta = `Se apoya en: acta de constatación adjunta (huella ${respaldo.huellaDelActa})`;
+  const { anteriorALaTdp } = respaldo;
+  const marca = anteriorALaTdp === undefined ? {} : { anteriorALaTdp };
+  const acta = `Se apoya en: acta de constatación adjunta (huella ${respaldo.huellaDelActa})${textoDeLaMarca(respaldo)}`;
   const quien = "; quién constató lo verifica una persona mirando el PDF";
   return respaldo.confirmada
-    ? { apoyo: "acta_confirmada", huellaDelActa: respaldo.huellaDelActa, detalle: `${acta}, confirmada${quien}` }
+    ? {
+        apoyo: "acta_confirmada",
+        huellaDelActa: respaldo.huellaDelActa,
+        detalle: `${acta}, confirmada${quien}`,
+        ...marca,
+      }
     : {
         apoyo: "acta_sin_confirmar",
         huellaDelActa: respaldo.huellaDelActa,
         detalle: `${acta}, falta que la confirme una persona distinta de quien la cargó${quien}`,
+        ...marca,
       };
 }
