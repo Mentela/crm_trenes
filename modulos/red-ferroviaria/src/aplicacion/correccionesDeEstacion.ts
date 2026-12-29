@@ -1,7 +1,7 @@
 // Corrección del tipo, los límites de patio, la posición y el km de una estación por HTTP (T1-420; REQ-RED-012 y
 // REQ-RED-033). Sigue a `correccionesDeObra.ts`: el concesionario, con su alcance, con motivo, con los mismos candados y sin
-// tocar lo cargado. Vale también después del Acta de TdP: el inventario congelado guarda su propia copia (REQ-RED-022;
-// contrato 5.4.2).
+// tocar lo cargado. Vale también después del Acta de TdP (REQ-RED-022; contrato 5.4.2). El inventario congelado no lleva las
+// estaciones (`TIPOS_DE_ELEMENTO`): lo que decían ese día se reconstruye con lo cargado, las correcciones y la auditoría.
 import { auditar } from "@crm/auditoria";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
@@ -10,8 +10,11 @@ import {
   atributosEnTexto,
   decidirAtributos,
   decidirPosicion,
+  exigirFechaParaElKm,
   exigirPatioDelMismoLado,
+  exigirQueSeaUnCambio,
   type PedidoDeDatosDeEstacion,
+  primerDiaDeLosDos,
   sinNadaQueCorregir,
   validarPedidoDeEstacion,
 } from "../dominio/datosDeEstacion.ts";
@@ -67,7 +70,6 @@ export const corregirDatosDeEstacion = (
         ubicarEstacion(trx, entrada.estacionId),
       ),
     async (trx, { linea, ramal }, motivo) => {
-      const pedida = validarPedidoDeEstacion(entrada);
       const { estacionId } = entrada;
       const { actor } = contextoDe(usuario);
       const hoy = hoyEnArgentina(deps);
@@ -75,9 +77,16 @@ export const corregirDatosDeEstacion = (
       await candadoDeImportacion(linea).execute(trx);
       await candadoDelElemento("estacion", estacionId).execute(trx);
       const kmVigente = await bloquearKmDeEstacion(trx, estacionId);
+      const kms = await kmsDeLaEstacion(trx, estacionId);
       const atributos = await atributosEnElTiempo(trx, estacionId);
+      const { primerDia } = kmVigente;
+      const pedida = validarPedidoDeEstacion(entrada, (km) => ({
+        dia: primerDiaDeLosDos(atributos ?? [], primerDia, km) as FechaCivil,
+        hoy,
+      }));
       const tocaAtributos = pedida.tipo !== undefined || pedida.limitesDePatio !== undefined;
       if (tocaAtributos && !atributos) throw sinAtributos();
+      exigirFechaParaElKm(pedida, atributos ?? [], kms, { primerDia, hoy });
 
       if (pedida.km !== undefined || pedida.limitesDePatio) {
         // Con «cambio», la del día en que cambió; mal cargado, la de los días en que rige lo que se corrige.
@@ -104,7 +113,6 @@ export const corregirDatosDeEstacion = (
       const nuevos = tocaAtributos && atributos ? decidirAtributos(pedida, atributos) : null;
       if (nuevos && atributos) {
         const { anterior, valor, vigenteDesde, vigenteHasta } = nuevos;
-        const kms = await kmsDeLaEstacion(trx, estacionId);
         const suKm = (kms.find((k) => rigeEn(k, vigenteDesde)) ?? kmVigente).km;
         const antes = anterior.limitesDePatio ?? { kmInicio: suKm, kmFin: suKm };
         exigirPatioDelMismoLado(await limitesDelRamal(trx, ramal), ramal, antes, nuevos);
@@ -133,7 +141,7 @@ export const corregirDatosDeEstacion = (
 
       const [kmNuevo, desde] = [pedida.km, pedida.fecha];
       if (kmNuevo !== undefined && desde !== null) {
-        const eseDia = (await kmsDeLaEstacion(trx, estacionId)).find((k) => rigeEn(k, desde));
+        const eseDia = kms.find((k) => rigeEn(k, desde));
         if (eseDia?.km !== kmNuevo) {
           const donde = { estacionId, linea, ramal, kmAnterior: kmVigente.km, km: kmNuevo, vigenteDesde: desde };
           await moverKmDeEstacion(trx, donde, { motivo, actor, hoy, motivoEnElEvento: false });
@@ -142,8 +150,9 @@ export const corregirDatosDeEstacion = (
         }
       }
       if (corregidos.length === 0) throw sinNadaQueCorregir();
-      const primerDia = corregidos.map((c) => c.vigenteDesde).sort()[0] as FechaCivil;
-      await exigirPatioConSuKm(trx, estacionId, primerDia);
+      const desdeCuando = corregidos.map((c) => c.vigenteDesde).sort()[0] as FechaCivil;
+      await exigirPatioConSuKm(trx, estacionId, desdeCuando, { primerDia, hoy, km: pedida.km });
+      if (nuevos && atributos) exigirQueSeaUnCambio(pedida, atributos);
 
       const datos: DatosDeEstacionCorregidos = { estacionId, linea, ramal, caso: pedida.caso, corregidos };
       await auditar<TablasDeEscritura>(trx, {

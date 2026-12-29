@@ -10,6 +10,7 @@ import {
   exigirPatioDelMismoLado,
   posicionDelTexto,
   posicionEnTexto,
+  primerDiaDeLosDos,
   validarPedidoDeEstacion,
 } from "./datosDeEstacion.ts";
 
@@ -26,7 +27,9 @@ const campos = (f: () => unknown) => errorDe(f).errores?.map((x) => x.campo);
 const mal = { caso: "mal-cargado" } as const;
 const desde = (vigenteDesde: string) => ({ caso: "cambio", vigenteDesde }) as const;
 const siempre = (valor: string | null) => [{ valor, vigenteDesde: "2026-01-01", vigenteHasta: null }];
-const pedida = (...p: Parameters<typeof validarPedidoDeEstacion>) => validarPedidoDeEstacion(...p);
+const pedida = (p: Parameters<typeof validarPedidoDeEstacion>[0]) =>
+  validarPedidoDeEstacion(p, () => ({ dia: "2026-01-02", hoy: "2026-06-15" }));
+const RIGE = { primerDia: "2026-01-02", hoy: "2026-06-15" };
 const limites = (kmInicio: number, kmFin: number) => ({ kmInicio, kmFin });
 
 describe("los valores como texto", () => {
@@ -80,17 +83,23 @@ describe("decidirPosicion", () => {
       });
     }
     expect(decidirPosicion({ ...pedida({ ...mal, posicion: null }), posicion: null }, siempre(null))).toBeNull();
+    // Con una anterior que empieza ese día, es «mal-cargado», y va aparte porque el km no lo admite.
+    const p = pedida({ ...desde("2026-01-01"), posicion, km: 3 });
+    const { errores } = errorDe(() =>
+      decidirPosicion({ ...p, posicion: p.posicion ?? null }, siempre("-31.000000 -58.000000")),
+    );
+    expect(errores?.[0]?.mensaje).toContain("en un pedido aparte con «mal-cargado» y `enFecha` 2026-01-01");
   });
 });
 
 describe("exigirKmEntreLosLimites", () => {
   const km = (valor: number) => [{ km: valor, vigenteDesde: "2026-01-01", vigenteHasta: null }];
   it("REQ-RED-012: los extremos cuentan y los límites van en cualquier orden", () => {
-    for (const valor of [2, 3, 4]) exigirKmEntreLosLimites(siempre("patio 4.000 2.000"), km(valor), "2026-01-01");
-    expect(campos(() => exigirKmEntreLosLimites(siempre("patio 4.000 2.000"), km(4.001), "2026-01-01"))).toEqual([
+    for (const valor of [2, 3, 4]) exigirKmEntreLosLimites(siempre("patio 4.000 2.000"), km(valor), "2026-01-01", RIGE);
+    expect(campos(() => exigirKmEntreLosLimites(siempre("patio 4.000 2.000"), km(4.001), "2026-01-01", RIGE))).toEqual([
       "km",
     ]);
-    exigirKmEntreLosLimites(siempre("estacion"), km(9), "2026-01-01");
+    exigirKmEntreLosLimites(siempre("estacion"), km(9), "2026-01-01", RIGE);
   });
 
   it("REQ-RED-012: mira cada día en que cambia el km o el patio, y dice el primero en que queda afuera", () => {
@@ -102,10 +111,39 @@ describe("exigirKmEntreLosLimites", () => {
       { km: 3, vigenteDesde: "2026-01-01", vigenteHasta: "2026-04-01" },
       { km: 7, vigenteDesde: "2026-04-01", vigenteHasta: null },
     ];
-    expect(errorDe(() => exigirKmEntreLosLimites(atributos, kms, "2026-01-01")).errores?.[0]?.mensaje).toContain(
+    expect(errorDe(() => exigirKmEntreLosLimites(atributos, kms, "2026-01-01", RIGE)).errores?.[0]?.mensaje).toContain(
       "2026-04-01",
     );
-    exigirKmEntreLosLimites(atributos, kms, "2026-05-01");
+    exigirKmEntreLosLimites(atributos, kms, "2026-05-01", RIGE);
+  });
+});
+
+describe("primerDiaDeLosDos", () => {
+  const patioHasta = (valor: string, vigenteDesde: string, vigenteHasta: string | null) => ({
+    ...{ valor, vigenteDesde, vigenteHasta },
+  });
+  const atributos = [
+    patioHasta("patio 2.000 4.000", "2026-01-01", "2026-03-01"),
+    patioHasta("patio 2.000 8.000", "2026-03-01", "2026-05-01"),
+    patioHasta("estacion", "2026-05-01", null),
+  ];
+  it("REQ-RED-012: es el inicio del último patio que deja el km afuera, o el mínimo si ninguno lo deja", () => {
+    expect(primerDiaDeLosDos(atributos, "2025-12-01", 7)).toBe("2026-01-01");
+    expect(primerDiaDeLosDos(atributos, "2026-01-02", 7)).toBe("2026-01-02");
+    expect(primerDiaDeLosDos(atributos, "2026-01-02", 9)).toBe("2026-03-01");
+    expect(primerDiaDeLosDos(atributos, "2026-01-02", 3)).toBe("2026-01-02");
+  });
+  it("REQ-RED-012: sin saber el km cuenta cualquier patio, y no hay día si ya dejó de serlo", () => {
+    expect(primerDiaDeLosDos(atributos, "2026-01-02")).toBe("2026-03-01");
+    expect(primerDiaDeLosDos(atributos, "2026-05-01")).toBeNull();
+    // Los límites de un patio que ya no lo es tienen que incluir el km de esos días.
+    const kms = [{ km: 3, vigenteDesde: "2026-01-01", vigenteHasta: null }];
+    const { errores } = errorDe(() =>
+      exigirKmEntreLosLimites([patioHasta("patio 6.000 8.000", "2026-01-01", "2026-05-01")], kms, "2026-01-01", {
+        ...{ primerDia: "2026-05-01", hoy: "2026-06-15" },
+      }),
+    );
+    expect(errores?.[0]?.mensaje).toContain("los límites tienen que incluirlo");
   });
 });
 

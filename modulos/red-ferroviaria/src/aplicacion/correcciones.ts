@@ -177,20 +177,24 @@ export type EntradaDeKmDeEstacion = {
 /**
  * El km que rige de una estación que sigue en la red, bloqueado hasta el fin: dos correcciones de la misma estación se
  * ordenan y la segunda ve lo que dejó la primera. Rechaza una dada de baja: con fecha, 422 (volver a ponerla en la red es un
- * cambio de extensión); por mal cargada, 404.
+ * cambio de extensión); por mal cargada, 404. `primerDia` es el primero desde el que se puede poner otro km.
  */
-export async function bloquearKmDeEstacion(trx: Trx, estacionId: string): Promise<{ id: string; km: number }> {
+export async function bloquearKmDeEstacion(
+  trx: Trx,
+  estacionId: string,
+): Promise<{ id: string; km: number; primerDia: FechaCivil }> {
   // Pudo darse de baja mientras este pedido esperaba el candado del acta, que la baja también toma.
   await exigirQueValga(trx, "estacion", estacionId);
-  const { rows } = await sql<{ id: string; km: string }>`
-    select estacion::text as id, km::text as km from red.km_de_estaciones
+  const { rows } = await sql<{ id: string; km: string; primerDia: FechaCivil }>`
+    select estacion::text as id, km::text as km, (greatest(vigente_desde, '0001-01-01') + 1)::text as "primerDia"
+      from red.km_de_estaciones
      where estacion = ${estacionId}::bigint and vigente_hasta is null
        for update`.execute(trx);
   const vigente = rows[0];
   if (!vigente) {
     throw cambioInvalido([{ campo: "estacionId", mensaje: `La estación ${estacionId} está dada de baja` }]);
   }
-  return { id: vigente.id, km: Number(vigente.km) };
+  return { ...vigente, km: Number(vigente.km) };
 }
 
 /**
@@ -253,13 +257,13 @@ export const corregirKmDeEstacion = (
       const { actor } = contextoDe(usuario);
       const hoy = hoyEnArgentina(deps);
       validarCambio({ vigenteDesde, fundamento: motivo }, { autor: actor, hoy });
-      const { id: estacionId, km: kmAnterior } = await bloquearKmDeEstacion(trx, entrada.estacionId);
+      const { id: estacionId, km: kmAnterior, primerDia } = await bloquearKmDeEstacion(trx, entrada.estacionId);
       if (enMetros(kmAnterior) === enMetros(km)) {
         throw conflicto(`La estación ${estacionId} ya está en el km ${km}`);
       }
       const corregido = { estacionId, linea, ramal, kmAnterior, km, vigenteDesde };
       await moverKmDeEstacion(trx, corregido, { motivo, actor, hoy, motivoEnElEvento: true });
-      await exigirPatioConSuKm(trx, estacionId, vigenteDesde);
+      await exigirPatioConSuKm(trx, estacionId, vigenteDesde, { primerDia, hoy, km });
       return corregido;
     },
   );

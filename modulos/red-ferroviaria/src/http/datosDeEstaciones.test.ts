@@ -36,12 +36,17 @@ const RAMALES: Record<string, string[]> = {
       "km-solo",
     ],
     ...["evento", "sin-atributos", "importa", "rechazos", "antes"],
+    ...["mismo-dia", "primer-dia", "patio-despues", "km-de-hoy"],
+    ...Array.from({ length: 9 }, (_, i) => `combina-${i}`),
   ],
   belgrano: ["b1"],
   "san-martin": ["s1"],
 };
 /** Los que tienen dos tramos seguidos, del km 10 al 20 y del 20 al 30. */
 const CON_DOS_TRAMOS = ["sigue-abajo", "sigue-arriba", "sigue-justo", "sale-abajo", "sale-arriba", "otra-punta"];
+
+/** Con 100 m sin tramo entre los dos: del km 10 al 19,9 y del 20 al 30. */
+const CON_HUECO = "con-hueco";
 
 const guardados = new Map<string, { huella: string; tamano: number }>();
 const almacen = {
@@ -64,6 +69,12 @@ beforeAll(async () => {
     const contenido = [
       "pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion",
       ...ramales.map((ramal, i) => `21;${i + 1};${ramal};A – B;0,000;10,000;10,000;;;en operación`),
+      ...(linea === "urquiza"
+        ? [
+            `23;1;${CON_HUECO};A – B;10,000;19,900;9,900;;;en operación`,
+            `23;2;${CON_HUECO};C – D;20,000;30,000;10,000;;;en operación`,
+          ]
+        : []),
       ...(linea === "urquiza" ? CON_DOS_TRAMOS : []).flatMap((ramal, i) => [
         `22;${2 * i + 1};${ramal};A – B;10,000;20,000;10,000;;;en operación`,
         `22;${2 * i + 2};${ramal};B – C;20,000;30,000;10,000;;;en operación`,
@@ -284,6 +295,126 @@ describe("el tipo y los límites de patio", () => {
     );
     await rechazar(422, mal(rows[0].id, { tipo: "puerto" }), "punto-invalido");
   });
+});
+
+describe("mover el km y los límites de un patio desde un día en que ya se corrigió algo", () => {
+  const entre = (kmInicio: number, kmFin: number) => ({ limitesDePatio: { kmInicio, kmFin } });
+  const LOS_DOS = { km: 7, ...entre(6, 8) };
+  const responde = async (cuerpo: object) => {
+    const r = await e.pedir("POST", USUARIOS.concesionario, DATOS, cuerpo);
+    expect([201, 422], r.body).toContain(r.statusCode);
+    return { listo: r.statusCode === 201, dice: String(r.json().detail) };
+  };
+  /** El pedido que nombra el error: el caso y la fecha, con lo que se quería dejar. */
+  const elQueDice = (id: string, mensaje: string, quiere: { km: number }) => {
+    const juntos = /con «cambio» desde el (\d{4}-\d\d-\d\d)/.exec(mensaje)?.[1];
+    if (juntos) return cambio(id, quiere, juntos);
+    const enFecha = /«mal-cargado» y `enFecha` (\d{4}-\d\d-\d\d)/.exec(mensaje)?.[1];
+    if (!enFecha) throw new Error(`El error no dice qué mandar: ${mensaje}`);
+    const { km: _km, ...soloLosLimites } = quiere;
+    return mal(id, { enFecha, ...soloLosLimites });
+  };
+
+  it("REQ-RED-012: corregidos los límites un día, el km y los límites se mueven juntos desde ese mismo día", async () => {
+    const id = await cargar("mismo-dia", 3, patio(2, 4));
+    await e.escribir(DATOS, cambio(id, entre(2, 5)));
+    const filas = async () =>
+      (
+        await e.base.pool.query(
+          "select to_jsonb(c) as c from red_ferroviaria.correcciones_de_puntos c where estacion_id = $1 order by id",
+          [id],
+        )
+      ).rows;
+    const antes = await filas();
+    const r = await e.escribir(DATOS, cambio(id, LOS_DOS));
+    expect(r.corregidos).toEqual([
+      {
+        ...{ campo: "limitesDePatio", anterior: { kmInicio: 2, kmFin: 5 }, valor: { kmInicio: 6, kmFin: 8 } },
+        ...{ vigenteDesde: DIA, vigenteHasta: null },
+      },
+      { campo: "km", anterior: 3, valor: 7, vigenteDesde: DIA, vigenteHasta: null },
+    ]);
+    expect(await dice(id, VISPERA)).toEqual(["patio", [2, 4], 3]);
+    expect(await dice(id, DIA)).toEqual(["patio", [6, 8], 7]);
+    // Es otra fila: la que había sigue como estaba.
+    expect((await filas()).slice(0, 1)).toEqual(antes);
+    expect(await filas()).toHaveLength(2);
+  });
+
+  it("REQ-RED-012: el primer día de la estación el km no se reescribe, y el error dice la primera fecha que sirve", async () => {
+    const id = await cargar("primer-dia", 3, patio(2, 4));
+    const r = await rechazar(422, cambio(id, LOS_DOS, DESDE), "cambio-invalido");
+    expect(r.errores).toEqual([{ campo: "vigenteDesde", mensaje: expect.stringContaining(`empieza el ${DESDE}`) }]);
+    expect(r.detail).toContain("«cambio» desde el 2026-01-02");
+    await e.escribir(DATOS, cambio(id, LOS_DOS, "2026-01-02"));
+    expect([await dice(id, DESDE), await dice(id, "2026-01-02")]).toEqual([
+      ["patio", [2, 4], 3],
+      ["patio", [6, 8], 7],
+    ]);
+  });
+
+  it("REQ-RED-012: si un patio posterior dejaría el km afuera, el error manda a la fecha de ese, que sirve", async () => {
+    const id = await cargar("patio-despues", 3, patio(2, 4));
+    await e.escribir(DATOS, cambio(id, entre(2, 5), "2026-06-01"));
+    for (const [pedido, codigo] of [
+      [cambio(id, LOS_DOS), "punto-invalido"],
+      [cambio(id, { km: 7 }), "punto-invalido"],
+      [cambio(id, LOS_DOS, DESDE), "cambio-invalido"],
+      [mal(id, LOS_DOS), "punto-invalido"],
+    ] as const) {
+      expect((await rechazar(422, pedido, codigo)).detail).toContain("«cambio» desde el 2026-06-01");
+    }
+    const porLaOtra = { estacionId: id, km: 7, vigenteDesde: DIA, motivo };
+    const otra = await rechazar(422, porLaOtra, "punto-invalido", undefined, KM);
+    expect(otra.detail).toContain("«cambio» desde el 2026-06-01");
+    await e.escribir(DATOS, cambio(id, LOS_DOS, "2026-06-01"));
+    expect(await dice(id, "2026-05-31")).toEqual(["patio", [2, 4], 3]);
+  });
+
+  it("REQ-RED-012: si el km empezó hoy, el error dice que el otro se manda mañana", async () => {
+    const id = await cargar("km-de-hoy", 3, patio(2, 4));
+    await e.escribir(DATOS, cambio(id, { km: 3.5 }, HOY));
+    const r = await rechazar(422, cambio(id, LOS_DOS, HOY), "cambio-invalido");
+    expect(r.detail).toContain("«cambio» desde el 2026-06-16 (todavía no llegó: se manda ese día)");
+  });
+
+  // El tipo y los límites, y el km, empiezan antes de la fecha del pedido (nunca se corrigieron), ese día o después.
+  const DESPUES = "2026-06-01";
+  const INICIOS = [DESDE, DIA, DESPUES];
+  const casos = INICIOS.flatMap((limites) => INICIOS.map((km) => ({ limites, km }))).map((c, i) => ({ ...c, i }));
+  it.each(casos)(
+    "REQ-RED-012: con los límites desde $limites y el km desde $km, cada error manda a un pedido que se acepta",
+    async ({ limites, km, i }) => {
+      const aLosDosLados = { km: 3.2, ...entre(1, 5) };
+      // Qué se manda y cómo se quería dejar el patio. Cada pedido va sobre su propia estación.
+      const pedidos = [
+        [{ km: 7 }, LOS_DOS],
+        [entre(6, 8), LOS_DOS],
+        [LOS_DOS, LOS_DOS],
+        [entre(1, 5), aLosDosLados],
+        [aLosDosLados, aLosDosLados],
+      ] as const;
+      let [n, rechazados] = [0, 0];
+      for (const [datos, quiere] of pedidos) {
+        for (const pedir of [mal, cambio, (id: string, d: object) => mal(id, { ...d, enFecha: DIA })]) {
+          const nombre = `Patio ${n++}`;
+          const id = await cargar(`combina-${i}`, 3, { ...patio(2, 4), nombre });
+          if (limites !== DESDE) await e.escribir(DATOS, cambio(id, entre(2, 5), limites));
+          if (km !== DESDE) await e.escribir(DATOS, cambio(id, { km: 3.5 }, km));
+          const r = await responde(pedir(id, datos));
+          if (r.listo) continue;
+          rechazados += 1;
+          const siguiente = elQueDice(id, r.dice, quiere);
+          const despues = await responde(siguiente);
+          expect(
+            despues.listo,
+            `${JSON.stringify(datos)}: ${r.dice} → ${JSON.stringify(siguiente)}: ${despues.dice}`,
+          ).toBe(true);
+        }
+      }
+      expect(rechazados).toBeGreaterThan(0);
+    },
+  );
 });
 
 describe("la posición", () => {
@@ -516,6 +647,26 @@ describe("correr un tramo con un patio encima", () => {
     expect(await dice(id, DIA)).toEqual(["patio", [18 + corre, 22 + corre], km + corre]);
   });
 
+  it("REQ-RED-003: un patio que cruza un hueco entre dos tramos se corrige con límites provisorios y se corren los dos", async () => {
+    const id = await cargar(CON_HUECO, 21, patio(18, 22));
+    const segundo = correr(`${CON_HUECO}/20`, 25, 35);
+    const frena = async (que: string) => {
+      const r = await rechazar(409, segundo, "tramo-con-elementos-encima", undefined, PROGRESIVAS);
+      expect(r.errores).toEqual([{ campo: `estaciones/${id}`, mensaje: expect.stringContaining(que) }]);
+    };
+    await frena("la estación");
+    const limites = (kmInicio: number, kmFin: number) => ({ limitesDePatio: { kmInicio, kmFin } });
+    await e.escribir(DATOS, cambio(id, { km: 26, ...limites(23, 27) }));
+    // Los tramos no se tocan: el límite 23 queda afuera hasta que se corra el otro, y sigue frenando.
+    await frena("los límites del patio");
+    await e.escribir(DATOS, mal(id, { enFecha: DIA, ...limites(25, 27) }));
+    await e.escribir(PROGRESIVAS, segundo);
+    await e.escribir(PROGRESIVAS, correr(`${CON_HUECO}/10`, 15, 24.9));
+    await e.escribir(DATOS, mal(id, { enFecha: DIA, ...limites(23, 27) }));
+    expect(await dice(id, VISPERA)).toEqual(["patio", [18, 22], 21]);
+    expect(await dice(id, DIA)).toEqual(["patio", [23, 27], 26]);
+  });
+
   it("REQ-RED-003: con otro tramo al lado, un límite que sale por la punta que no es la unión sigue frenando", async () => {
     const delSegundo = await cargar("otra-punta", 29, patio(21, 30));
     const delPrimero = await cargar("otra-punta", 17, patio(11, 18));
@@ -588,6 +739,7 @@ describe("el Acta de Toma de Posesión", () => {
     };
     const antes = await congelado();
     expect(antes).toHaveLength(1);
+    expect(await dice(id, HOY)).toEqual(["patio", [2, 4], 3]);
     await e.escribir(
       DATOS,
       mal(id, { limitesDePatio: { kmInicio: 1, kmFin: 5 }, ...posicion(`31°23'30"S`, `58°01'12"O`) }),
@@ -595,5 +747,17 @@ describe("el Acta de Toma de Posesión", () => {
     await e.escribir(DATOS, cambio(id, { tipo: "estacion", km: 6 }));
     expect(await dice(id, HOY)).toEqual(["estacion", null, 6]);
     expect(await congelado()).toEqual(antes);
+    // El inventario no lleva las estaciones: lo que decía el día del acta se conserva en lo cargado y en las correcciones.
+    expect(JSON.stringify(antes)).not.toContain("Parada 3");
+    const { rows } = await e.base.pool.query(
+      `select p.tipo, p.patio_km_inicio::float8 as inicio, p.patio_km_fin::float8 as fin,
+              c.tipo_anterior, c.patio_km_inicio_anterior::float8 as inicio_anterior,
+              c.patio_km_fin_anterior::float8 as fin_anterior
+         from red_ferroviaria.puntos_de_la_red p join red_ferroviaria.correcciones_de_puntos c using (estacion_id)
+        where estacion_id = $1 and c.caso = 'mal-cargado'`,
+      [id],
+    );
+    const decia = { tipo: "patio", inicio: 2, fin: 4 };
+    expect(rows).toEqual([{ ...decia, tipo_anterior: "patio", inicio_anterior: 2, fin_anterior: 4 }]);
   });
 });

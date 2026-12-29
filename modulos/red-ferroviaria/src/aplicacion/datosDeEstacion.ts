@@ -8,6 +8,7 @@ import {
   type AtributosDeEstacion,
   atributosEnTexto,
   exigirKmEntreLosLimites,
+  type KmQueRige,
   type Posicion,
   posicionEnTexto,
 } from "../dominio/datosDeEstacion.ts";
@@ -108,9 +109,14 @@ export async function kmsDeLaEstacion(conexion: Conexion, estacionId: string): P
 }
 
 /** Reglamento operativo art. 14 (`exigirKmEntreLosLimites`), con lo que ya se escribió en la transacción. */
-export async function exigirPatioConSuKm(trx: Conexion, estacionId: string, desde: FechaCivil): Promise<void> {
+export async function exigirPatioConSuKm(
+  trx: Conexion,
+  estacionId: string,
+  desde: FechaCivil,
+  pedido: KmQueRige & { km?: number | undefined },
+): Promise<void> {
   const atributos = await atributosEnElTiempo(trx, estacionId);
-  if (atributos) exigirKmEntreLosLimites(atributos, await kmsDeLaEstacion(trx, estacionId), desde);
+  if (atributos) exigirKmEntreLosLimites(atributos, await kmsDeLaEstacion(trx, estacionId), desde, pedido);
 }
 
 type RespaldoDeLaCorreccion = { caso: string; vigenteDesde: FechaCivil; cambioId: string };

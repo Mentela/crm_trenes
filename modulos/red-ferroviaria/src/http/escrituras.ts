@@ -454,7 +454,9 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "Con `mal-cargado` el valor nuevo vale desde el principio del equivocado; con `cambio`, desde `vigenteDesde`, y antes " +
       "se sigue leyendo lo que regía (REQ-RED-033). Un patio lleva los dos límites y los demás tipos, ninguno: al dejar de " +
       "ser patio se van con el tipo. El km del patio queda entre ellos todos los días (422; reglamento operativo art. 14): " +
-      "si se mueven las dos cosas, van en el mismo pedido. El km va solo con `cambio`. La posición se escribe como en el " +
+      "si se mueven las dos cosas, van en el mismo pedido. El km va solo con `cambio`, desde un día posterior al inicio del " +
+      "que rige; con él, los límites se aceptan también desde el día en que empiezan los de antes. El 422 dice la primera " +
+      "fecha que sirve. La posición se escribe como en el " +
       "anexo 2; si dos estaciones tienen la posición cruzada, va un pedido por cada una. Una estación dada de baja, 422. Un " +
       "km o un límite de patio que pasa al otro lado de un límite de la concesión responde 422 `cambio-de-extension`. " +
       `${FUERA_DE_ALCANCE} ${LEIDOS_SEGUN_EL_CASO} ${CORRECCION}`,
