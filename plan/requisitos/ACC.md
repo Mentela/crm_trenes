@@ -4,7 +4,7 @@ Obligaciones del pliego sobre el acceso abierto a la red y la relación con los 
 
 Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vigente); DH, días hábiles administrativos con feriados nacionales; «días» sin más son corridos (contrato 1.2.1.15); AC, Autoridad de Contralor (CNRT); AR, Autoridad Regulatoria; ARC, Autoridad Regulatoria Contractual; CON, Concedente; OF, operador ferroviario; RNOF, Registro Nacional de Operadores Ferroviarios (Dto. 1924/2015 y Disp. CNRT 219/2021); TdP, toma de posesión; SOFSE, Operadora Ferroviaria S. E.; BCyL, Belgrano Cargas y Logística. Un operador **vinculado** es el propio concesionario si opera trenes (la sociedad del contrato puede hacerlo: circular 4, modificación 1), una empresa controlada, controlante o del mismo grupo, o un ex integrante del oferente (contrato 7.2.3.4).
 
-El texto de la Res. MEC 1984/2026, que según la circular 5 (consulta 83) fija en su art. 7 cómo se mide la neutralidad, no está en el paquete de la licitación. Los requisitos que dependen de ella (REQ-ACC-004 y REQ-ACC-013) se escriben con lo que dicen el contrato y la circular, y hay que revisarlos cuando se consiga la norma.
+La [Res. MEC 1984/2026](../../docs/normas/res-mec-1984-2026.md) no venía en el paquete de la licitación y se consiguió el 2026-12-29. Rige desde su publicación, el 16/11/2026. Fija el procedimiento de solicitud, el convenio, lo que se publica, las causales para denegar y el trato no discriminatorio (anexo, arts. 3 a 7). Donde la norma y el pliego difieren, cada requisito lo dice. Dos diferencias no cambian un requisito de este archivo: la norma define a los vinculados por relación de control y acá se mantiene la definición del contrato, que es más amplia; y la norma deja libre el precio del combustible (art. 12) mientras el pliego le pone un tope, que sigue vigente.
 
 Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el acceso son de RED (REQ-RED-028), y ACC aplica las condiciones; la capacidad por tramo, los horarios, la circulación real y la autorización de cada tren son de TRA, que lee de ACC qué operadores, formaciones y ventanas están habilitados; el cálculo, la facturación y el tope del peaje, el combustible a operadores y los servicios adicionales son de PEA, que toma de ACC lo que declaran los operadores (circular 5, consulta 99); el aviso de trabajos que afectan ventanas y de cortes de obra (contrato 7.3.6; técnico 24.3.2) y el boletín de vías diario para los conductores de cada operador (técnico 5.4.4.3) son de BOL; las especificaciones de interoperabilidad de los sistemas de los operadores (técnico 9.3.2; contrato 7.7.4) y el aviso de cambio de sistema (7.7.3) son de TRA y STC; el acta y el informe conjunto con el operador después de un suceso, y los avisos de demandas a SOFSE, son de SUC (REQ-SUC-011, 012, 028 y 029); el armado y envío del informe mensual de la cláusula 24 y los expedientes sancionatorios son de REG, que toma de ACC el informe de gestión de acceso; la publicación en la web de los rubros del técnico 5.5.1 es de WEB.
 
@@ -19,12 +19,12 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-002 · Procedimiento de solicitud de acceso aprobado y versionado
 
-- Fuente: Contrato 5.2.1 inc. 5, 7.2.3.1 y 7.2.3.2; técnico 5.4.1.1 a 5.4.1.3; anexo IV 5.5 (condiciones para la TdP de la cl. 5.2.1)
-- Obligación: Presentar a la AR en la transición, para su aprobación, el procedimiento de solicitud de acceso a las vías («implementación sistema open access»), ajustado al Reglamento de Acceso Abierto, que rige desde su aprobación hasta el fin de la concesión; todo cambio requiere aprobación previa
-- Plazo y multa: Etapa de transición (120 días); 1.000 UP por día de atraso en las condiciones para la TdP (anexo IV 5.5). El reloj de la multa corre desde la TdP mientras no conste la presentación; la aprobación no condiciona la TdP (contrato 5.2.3) («Interpretación: validar con el asesor»: el anexo no dice si cuenta la presentación o la aprobación)
-- Criterio de aceptación: El procedimiento tiene versiones con estado (borrador, presentado, aprobado, reemplazado), fecha y constancia de presentación y fecha del acto de aprobación; hay a lo sumo una versión aprobada vigente; un cambio crea una versión nueva que no rige hasta tener su aprobación; cada solicitud guarda la versión con la que se tramitó; la lista de pendientes de la transición muestra el procedimiento hasta registrar su presentación, y desde la TdP sin presentación muestra la exposición de 1.000 UP por día
+- Fuente: Contrato 5.2.1 inc. 5, 7.2.3.1 y 7.2.3.2; técnico 5.4.1.1 a 5.4.1.3; anexo IV 5.5 (condiciones para la TdP de la cl. 5.2.1); Res. MEC 1984/2026, anexo, art. 3
+- Obligación: Presentar a la AR en la transición, para su aprobación, el procedimiento de solicitud de acceso a las vías («implementación sistema open access»), ajustado al Reglamento de Acceso Abierto, que rige desde su aprobación hasta el fin de la concesión; todo cambio requiere aprobación previa. La Secretaría de Transporte se expide en 15 DH desde la presentación; si no lo hace, el procedimiento presentado se puede aplicar en forma provisional, sin quedar aprobado, y se adecua al que se apruebe después. El mismo plazo y efecto valen para sus modificaciones
+- Plazo y multa: Etapa de transición (120 días); 1.000 UP por día de atraso en las condiciones para la TdP (anexo IV 5.5). El reloj de la multa corre desde la TdP mientras no conste la presentación; la aprobación no condiciona la TdP (contrato 5.2.3) («Interpretación: validar con el asesor»: el anexo no dice si cuenta la presentación o la aprobación). 15 DH para la Secretaría desde la presentación (Res. MEC 1984/2026, anexo, art. 3). «Interpretación: validar con el asesor»: el contrato pide aprobación previa para todo cambio (7.2.3) y la norma permite aplicarlo en forma provisional, «sin perjuicio» del contrato; hasta que se resuelva, un cambio provisional no reemplaza solo al procedimiento aprobado
+- Criterio de aceptación: El procedimiento tiene versiones con estado (borrador, presentado, aprobado, reemplazado), fecha y constancia de presentación y fecha del acto de aprobación; hay a lo sumo una versión aprobada vigente; un cambio crea una versión nueva que no rige hasta tener su aprobación; cada solicitud guarda la versión con la que se tramitó; la lista de pendientes de la transición muestra el procedimiento hasta registrar su presentación, y desde la TdP sin presentación muestra la exposición de 1.000 UP por día; presentar una versión abre un reloj de 15 DH y, si vence sin respuesta, queda «provisional» con la fecha, nunca «aprobada»; si hay una versión aprobada, sigue rigiendo ella; al aprobarse otra versión, la provisional deja de aplicarse
 - Etapa: 1
-- Estado: hecho
+- Estado: en-curso
 
 ### REQ-ACC-003 · Convenio de circulación modelo con silencio de 15 días hábiles
 
@@ -37,10 +37,10 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-004 · Contenido mínimo de la solicitud, estructurado y comparable
 
-- Fuente: Técnico 5.4.1.1 y 2.1.1.20; circular 5, consulta 83 y aclaración de oficio (Res. MEC 1984/2026, art. 7); contrato 7.2.4.1 inc. 1
-- Obligación: Que las solicitudes de acceso tengan el contenido mínimo que fija el procedimiento aprobado, porque la similitud entre solicitudes, base del indicador de neutralidad, se evalúa según ese contenido y el art. 7 de la Res. MEC 1984/2026
-- Plazo y multa: Cada solicitud; sin multa propia. Mientras no se tenga el texto de la resolución, el contenido mínimo es: operador, fecha y hora de recepción, recorrido por ramal y km, franja horaria, período, frecuencia, tipo de tren y de carga, toneladas brutas y material rodante («Interpretación: validar con el asesor»)
-- Criterio de aceptación: Los campos obligatorios salen de la versión aprobada del procedimiento (REQ-ACC-002) y cambian con ella sin tocar código; una solicitud incompleta no se admite y el operador recibe la lista de faltantes; la admisión registra fecha y hora de recepción, que no se pueden modificar; dos solicitudes se pueden comparar campo por campo con la regla de similitud vigente
+- Fuente: Técnico 5.4.1.1 y 2.1.1.20; circular 5, consulta 83 y aclaración de oficio; Res. MEC 1984/2026, anexo, arts. 3 y 7; contrato 7.2.4.1 inc. 1; Ley 25.326 (nómina de conducción)
+- Obligación: Que las solicitudes de acceso tengan el contenido mínimo que fija el procedimiento aprobado, porque la similitud entre solicitudes, base del indicador de neutralidad, se evalúa según ese contenido. El procedimiento exige como mínimo: (a) inscripción vigente en el registro de operadores; (b) origen, destino, recorrido, tipo y volumen estimado de carga y frecuencia; (c) constancia de los seguros, con responsabilidad civil y daños a la infraestructura; (d) plan de carga con origen, destino, recorrido, tipo y cantidad de producto y material rodante; (e) nómina del personal de conducción con sus habilitaciones; (f) medios para atender contingencias, emergencias o incidentes
+- Plazo y multa: Cada solicitud; sin multa propia. Para comparar solicitudes y asignar capacidad se piden además el recorrido por ramal y km, la franja horaria, el período, el tipo de tren y las toneladas brutas («Interpretación: validar con el asesor»: la norma los admite como información objetiva y necesaria del procedimiento, pero no los enumera)
+- Criterio de aceptación: Los campos obligatorios salen de la versión aprobada del procedimiento (REQ-ACC-002) y cambian con ella sin tocar código; toda solicitud guarda la fecha y hora en que se presentó, que no se pueden modificar, aunque esté incompleta, porque desde ahí corre el plazo de REQ-ACC-033; una incompleta no se admite hasta completarla y el operador recibe la lista de todos los faltantes; la nómina de conducción y sus habilitaciones se guardan aparte, con acceso reservado, y no salen en los eventos, en el log ni en la comparación; dos solicitudes se pueden comparar campo por campo con la regla de similitud vigente
 - Etapa: 2
 - Estado: pendiente
 
@@ -82,10 +82,10 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-009 · Asignar ventanas con criterios objetivos publicados antes de aplicarlos
 
-- Fuente: Contrato 7.2.3.3 y 1.1.1.68; técnico 5.4.1.4, 5.4.4.1 y 5.4.4.2; anexo IV 5.2
+- Fuente: Contrato 7.2.3.3 y 1.1.1.68; técnico 5.4.1.4, 5.4.4.1 y 5.4.4.2; anexo IV 5.2; Res. MEC 1984/2026, anexo, arts. 5 inc. h y 6 inc. c
 - Obligación: Asignar las ventanas con factores objetivos y comprobables y, si falta capacidad, con criterios objetivos, equitativos, transparentes, verificables y no discriminatorios previamente publicados: seguridad operacional, eficiencia, continuidad, mínimo conflicto y uso efectivo histórico de la capacidad asignada; si el concesionario opera trenes propios, trata igual a los terceros
 - Plazo y multa: Cada asignación; 5.000 UP por infracción por inobservancia del procedimiento de asignación o restricciones indebidas al acceso (anexo IV 5.2). Se aplica la versión de los criterios publicada antes de la recepción de la solicitud («Interpretación: validar con el asesor»: el pliego dice «previamente publicados» sin fijar respecto de qué)
-- Criterio de aceptación: Los criterios tienen versiones con fecha y hora de publicación; una asignación no puede usar una versión publicada después de la recepción de la solicitud; cuando las solicitudes superan la capacidad de un tramo y franja, cada una recibe un puntaje por factor con los pesos de la versión aplicada y la asignación queda con el puntaje, la versión y el orden resultante
+- Criterio de aceptación: Los criterios tienen versiones con fecha y hora de publicación, y la vigente se publica con lo demás de REQ-ACC-018; una asignación no puede usar una versión publicada después de la recepción de la solicitud; cuando las solicitudes superan la capacidad de un tramo y franja, cada una recibe un puntaje por factor con los pesos de la versión aplicada y la asignación queda con el puntaje, la versión y el orden resultante; antes de denegar por falta de capacidad queda registrado que se evaluó compatibilizar la solicitud con las demás y con las ventanas ya asignadas
 - Etapa: 2
 - Estado: pendiente
 
@@ -100,10 +100,10 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-011 · Fundar toda denegatoria, limitación o modificación
 
-- Fuente: Contrato 7.2.3.5; técnico 5.1.2; anexo IV 5.2
-- Obligación: Fundar toda denegatoria, limitación o modificación de una solicitud de acceso; están prohibidas las prácticas que discriminen entre operadores o restrinjan el acceso sin justificación
+- Fuente: Contrato 7.2.3.5; técnico 5.1.2; anexo IV 5.2; Res. MEC 1984/2026, anexo, art. 6
+- Obligación: Fundar toda denegatoria, limitación o modificación de una solicitud de acceso; están prohibidas las prácticas que discriminen entre operadores o restrinjan el acceso sin justificación. Una solicitud solo se deniega, en todo o en parte, por: (a) incumplir la normativa, la resolución o el procedimiento; (b) incumplir los requisitos técnicos, operativos o de seguridad del operador o del material rodante; (c) falta de capacidad disponible, después de evaluar si se la puede compatibilizar; (d) condiciones que comprometan la seguridad ferroviaria o sean un riesgo inaceptable para la infraestructura
 - Plazo y multa: Cada decisión; 5.000 UP por infracción por restricciones indebidas al acceso (anexo IV 5.2)
-- Criterio de aceptación: Rechazar, limitar o modificar una solicitud sin fundamento que cite el factor, el criterio o la condición que lo motiva se rechaza; la decisión se notifica al operador con el fundamento, la hora y la constancia (huella del texto); las decisiones con su fundamento se listan por operador y período para el informe de REQ-ACC-028
+- Criterio de aceptación: Denegar una solicitud, en todo o en parte, exige elegir una de las cuatro causales e indicar las circunstancias técnicas, operativas o regulatorias; no hay causal «otra»; rechazar, limitar o modificar una solicitud sin fundamento que cite el factor, el criterio o la condición que lo motiva se rechaza; la decisión se notifica al operador con el fundamento, la hora y la constancia (huella del texto); las decisiones con su fundamento se listan por operador y período para el informe de REQ-ACC-028
 - Etapa: 2
 - Estado: pendiente
 
@@ -118,17 +118,17 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-013 · Indicador trimestral de neutralidad en las ventanas de alta demanda
 
-- Fuente: Contrato 7.2.4.1 inc. 1 y 7.2.4.2; circular 5, consulta 83 (Res. MEC 1984/2026, art. 7); anexo IV 5.2
-- Obligación: Se presume que el concesionario incumple si en un trimestre la asignación de ventanas de alta demanda a favor de vinculados muestra una desviación estadística superior al 15 % frente a solicitudes similares de terceros; la carga de la prueba es del concesionario
-- Plazo y multa: Trimestral; 5.000 UP por infracción (anexo IV 5.2). Alta demanda: tramo y franja en los que las solicitudes del trimestre superaron la capacidad; similares: solicitudes que coinciden en el contenido mínimo de REQ-ACC-004; desviación: diferencia entre la tasa de asignación de los vinculados y la de los terceros, en puntos porcentuales («Interpretación: validar con el asesor», hasta tener el art. 7 de la Res. MEC 1984/2026)
-- Criterio de aceptación: Al cerrar cada trimestre, por línea, el indicador calcula la tasa de asignación de vinculados y de terceros sobre las solicitudes similares en ventanas de alta demanda; si la diferencia supera 15 puntos marca «presunción de incumplimiento» con la lista de solicitudes que lo explican; recalcular un trimestre cerrado da el mismo resultado; las definiciones de alta demanda, similitud y desviación son parámetros versionados
+- Fuente: Contrato 7.2.4.1 inc. 1 y 7.2.4.2; circular 5, consulta 83; Res. MEC 1984/2026, anexo, arts. 2 inc. d y 7 inc. a; anexo IV 5.2
+- Obligación: Se presume que el concesionario incumple si, en tramos con infraestructura saturada, en un trimestre la asignación de ventanas de alta demanda a favor de vinculados muestra una desviación estadística superior al 15 % frente a solicitudes similares de terceros; la carga de la prueba es del concesionario
+- Plazo y multa: Trimestral; 5.000 UP por infracción (anexo IV 5.2). Infraestructura saturada: la capacidad disponible no alcanza para atender, total o parcialmente, las solicitudes (art. 2 inc. d). Alta demanda: tramo y franja con infraestructura saturada en el trimestre; similares: solicitudes que coinciden en el contenido mínimo de REQ-ACC-004; desviación: diferencia entre la tasa de asignación de los vinculados y la de los terceros, en puntos porcentuales («Interpretación: validar con el asesor»: la norma no define alta demanda, similares ni cómo se calcula la desviación). Para este indicador, vinculado es el controlante, el controlado o el que está bajo control común, además de los trenes propios; los ex integrantes del oferente entran por el contrato y se muestran aparte
+- Criterio de aceptación: Al cerrar cada trimestre, por línea, el indicador calcula la tasa de asignación de vinculados y de terceros sobre las solicitudes similares en ventanas de alta demanda, con y sin los ex integrantes del oferente; si alguna de las dos diferencias supera 15 puntos marca «presunción de incumplimiento» con la lista de solicitudes que lo explican; recalcular un trimestre cerrado da el mismo resultado; las definiciones de alta demanda, similitud y desviación son parámetros versionados
 - Etapa: 2
 - Estado: pendiente
 
 ### REQ-ACC-014 · Comparar el peaje de cada operador con el de los vinculados
 
-- Fuente: Contrato 7.2.4.1 inc. 2, 7.2.4.2, 4.1.1 inc. 23 y 13.4.2; anexo IV 5.2
-- Obligación: Se presume que el concesionario incumple si el peaje que paga un operador difiere en más del 10 % del que paga un vinculado, salvo factores objetivos (clase de vía, tipo de carga, extensión del recorrido)
+- Fuente: Contrato 7.2.4.1 inc. 2, 7.2.4.2, 4.1.1 inc. 23 y 13.4.2; anexo IV 5.2; Res. MEC 1984/2026, anexo, art. 7 inc. b
+- Obligación: Se presume que el concesionario incumple si el peaje que paga un operador difiere en más del 10 % del que paga un vinculado, salvo factores objetivos, tales como: (i) clase de vía; (ii) tipo de carga; (iii) extensión del recorrido; (iv) volumen y plazo de capacidad comprometidos y firmeza de la contratación; (v) regímenes especiales de peaje del contrato; (vi) recupero de inversiones en obras adicionales autorizado por la autoridad concedente
 - Plazo y multa: Continuo; 5.000 UP por infracción (anexo IV 5.2). La comparación se hace en US$ por tonelada-km bruta, entre servicios con la misma clase de vía, tipo de carga y rango de extensión («Interpretación: validar con el asesor»: el contrato no dice cómo normalizar)
 - Criterio de aceptación: Con el peaje por operador que publica PEA, el sistema compara cada tercero con los vinculados en servicios comparables; una diferencia de más del 10 % sin un factor objetivo registrado genera una alerta con los datos de ambos; registrar el factor exige su fundamento y queda en la auditoría
 - Etapa: 2
@@ -163,10 +163,10 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-018 · Información para pedir acceso, simultánea, completa y gratuita
 
-- Fuente: Contrato 7.2.10.1; técnico 5.5.1 inc. 2 a 6; anexo IV 5.2
-- Obligación: Poner a disposición de todos los operadores, en forma simultánea, completa, gratuita y no discriminatoria, toda la información comercial, técnica u operativa necesaria para pedir acceso
+- Fuente: Contrato 7.2.10.1; técnico 5.5.1 inc. 2 a 6; anexo IV 5.2; Res. MEC 1984/2026, anexo, art. 5
+- Obligación: Poner a disposición de todos los operadores, en forma simultánea, completa, gratuita y no discriminatoria, toda la información comercial, técnica u operativa necesaria para pedir acceso. El art. 5 de la norma enumera lo que se publica en la web, se mantiene actualizado y se remite a la CNRT y a la Secretaría de Transporte: (a) clasificación de vías; (b) capacidad disponible y comprometida, con las ventanas asignadas y el porcentaje por sector y período; (c) restricciones operativas; (d) restricciones temporales y programas de mantenimiento; (e) peaje, su cálculo y sus actualizaciones; (f) reglamento operativo; (g) procedimiento de solicitud; (h) criterios de asignación; (i) cuadros de estación, inmuebles aledaños y patios disponibles; (j) desvíos particulares habilitados; (k) estaciones de servicio, sus servicios y el valor del combustible por surtidor; (l) requisitos especiales del material rodante; (m) convenio modelo; (n) características generales de la red
 - Plazo y multa: Permanente; 5.000 UP por infracción (anexo IV 5.2)
-- Criterio de aceptación: Cada publicación (procedimiento, criterios, convenio modelo, capacidad disponible, restricciones y programación) tiene una sola fecha y hora de publicación y queda disponible para todos los operadores registrados en ese mismo instante, con constancia; no tiene costo ni requiere convenio; la publicación en la web es de WEB
+- Criterio de aceptación: Cada publicación (procedimiento, criterios, convenio modelo, capacidad disponible, restricciones y programación) tiene una sola fecha y hora de publicación y queda disponible para todos los operadores registrados en ese mismo instante, con constancia; no tiene costo ni requiere convenio; una lista muestra, para cada rubro del art. 5, su última publicación, su última remisión a la CNRT y a la Secretaría con la constancia, o que falta; cada rubro lo da el módulo que tiene el dato; la publicación en la web es de WEB
 - Etapa: 2
 - Estado: pendiente
 
@@ -253,8 +253,8 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 
 ### REQ-ACC-028 · Informe mensual de gestión de acceso a 5 días hábiles
 
-- Fuente: Contrato 7.2.8.1 y 24.1.2.1 inc. 1; anexo IV 5.5
-- Obligación: Presentar cada mes a la CNRT el informe de gestión de acceso con: (i) solicitudes de capacidad recibidas; (ii) ventanas asignadas y solicitudes rechazadas con su justificación; (iii) valor del peaje; (iv) nivel de carga transportada; (v) registro de incidentes con operadores; (vi) porcentaje de uso de la capacidad de transporte
+- Fuente: Contrato 7.2.8.1 y 24.1.2.1 inc. 1; anexo IV 5.5; Res. MEC 1984/2026, anexo, art. 7
+- Obligación: Presentar cada mes a la CNRT el informe de gestión de acceso con: (i) solicitudes de capacidad recibidas; (ii) ventanas asignadas y solicitudes rechazadas con su justificación; (iii) valor del peaje; (iv) nivel de carga transportada; (v) registro de incidentes con operadores; (vi) porcentaje de uso de la capacidad de transporte. El rubro (iii) detalla los peajes percibidos en el mes por operador ferroviario y los criterios objetivos con que se determinaron
 - Plazo y multa: Dentro de los 5 DH posteriores al fin de cada mes; 100 UP por día de demora y el informe incompleto cuenta como no presentado hasta subsanarlo (anexo IV 5.5)
 - Criterio de aceptación: El informe de un mes y una línea reúne los seis rubros (el peaje sale de PEA y la carga y el uso de capacidad de TRA); vence al final del quinto día hábil del mes siguiente; no se emite si a un rubro le faltan datos, salvo que se declare «sin movimientos»; la emisión queda con huella y regenerarlo con el mismo corte da el mismo documento; REG lo incorpora al informe de la cláusula 24
 - Etapa: 2
@@ -293,5 +293,14 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Obligación: Registrar cada mes el detalle de los servicios operativos prestados al operador de pasajeros para su reembolso, labrar el acta conjunta mensual de combustible y arena, revisar y certificar los registros en forma conjunta cada trimestre, y enviar el detalle de costos de cada servicio antes de firmar cada acuerdo específico
 - Plazo y multa: Mensual y trimestral; sin multa del anexo IV
 - Criterio de aceptación: Los servicios prestados al operador de pasajeros quedan registrados por mes; el acta conjunta del mes se genera con los consumos y se firma por las dos partes; un trimestre no se puede certificar si falta el acta de alguno de sus meses, y la certificación queda con las dos firmas y su huella; la valorización y el cobro son de PEA y FIN
+- Etapa: 2
+- Estado: pendiente
+
+### REQ-ACC-033 · Resolver cada solicitud de acceso en 30 días hábiles
+
+- Fuente: Res. MEC 1984/2026, anexo, arts. 3 y 6
+- Obligación: Resolver cada solicitud de acceso en un plazo máximo de 30 DH contados desde su presentación. El plazo se suspende una sola vez, para pedir al operador que subsane o complete la documentación, con todas las observaciones en ese único requerimiento, y se reanuda cuando el operador lo cumple
+- Plazo y multa: 30 DH desde la presentación; la norma no fija una multa propia (el régimen sancionatorio está pendiente: art. 2 de la resolución). «Interpretación: validar con el asesor»: la norma no dice qué pasa si el plazo vence sin respuesta; no se toma como aprobación ni como rechazo
+- Criterio de aceptación: Presentar una solicitud, aunque esté incompleta, abre un reloj de 30 DH sin contar feriados nacionales; un requerimiento lo suspende, lleva la lista completa de observaciones y su constancia, y un segundo requerimiento se rechaza; al cumplirse, el reloj sigue con los días que quedaban y no empieza de nuevo; el sistema avisa antes del vencimiento y marca «vencido» la solicitud sin resolver, que nunca se aprueba ni se rechaza sola; una solicitud vencida todavía se puede resolver y queda registrado el atraso
 - Etapa: 2
 - Estado: pendiente
