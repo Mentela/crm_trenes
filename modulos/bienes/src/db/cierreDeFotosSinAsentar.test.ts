@@ -135,6 +135,11 @@ describe("0024 sobre pedidos ya cargados (T1-536)", () => {
     await expect(conTamano(-1)).rejects.toMatchObject({
       constraint: "fotos_de_pedido_de_cierre_tamano_encontrado_check",
     });
-    await expect(conTamano(0)).resolves.toBeDefined();
+    await conTamano(0);
+    const { rows: guardada } = await base.pool.query(
+      `select hallazgo, version_encontrada, tamano_encontrado::int as tamano from ${ITEMS} where pedido_id = $1`,
+      [`cdf_${n36(30)}`],
+    );
+    expect(guardada).toEqual([{ hallazgo: "otra-huella", version_encontrada: "v1", tamano: 0 }]);
   });
 });
