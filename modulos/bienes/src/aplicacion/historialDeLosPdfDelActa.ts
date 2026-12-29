@@ -1,5 +1,6 @@
-// El historial de la clave de cada PDF que nombra el inventario inicial: el del acta (`archivo_version`) y la constancia
-// de cada comunicación (`constancia_version`) (T1-356; REQ-BIE-006; contrato 5.4.2 y 34.3; ADR 0002 y 0017).
+// El historial de la clave de cada PDF que nombra el inventario inicial o la constatación de un reclamo: el del acta
+// (`archivo_version`) y la constancia de cada comunicación (`constancia_version`) (T1-356 y T1-372; REQ-BIE-006 y
+// REQ-BIE-007; contrato 5.4.2, 9.6.7 y 34.3; ADR 0002 y 0017).
 //
 // `subir` escribe una sola vez por clave, en COMPLIANCE: una clave sana tiene una versión, la que registró la fila, y
 // ninguna marca de borrado. Quien borra el PDF y lo vuelve a subir, aun con los mismos bytes, no toca la versión
@@ -9,7 +10,13 @@ import { type AlmacenS3, esErrorDeVersionesExcedidas, MAXIMO_DE_VERSIONES_POR_CL
 import { ErrorDeDominio } from "@crm/nucleo";
 import { type OtraEntrada, otrasEntradas } from "./conciliacionDePdfsDelActa.ts";
 import { ErrorDelAlmacen } from "./errorDelAlmacen.ts";
-import type { ArchivoGuardadoDelActa, MotivoDelContenido } from "./evidencias.ts";
+import {
+  type ArchivoGuardadoDelActa,
+  type ContenidoSinPermiso,
+  esFaltaDePermiso,
+  esObjetoAusente,
+  type MotivoDelContenido,
+} from "./evidencias.ts";
 
 /** Por qué el historial de una clave no es el de una evidencia sana. Los nombres son los de la conciliación (T1-354). */
 export type MotivoDeManipulacion =
@@ -36,25 +43,28 @@ export type Manipulacion = {
   historial: OtraEntrada[] | null;
 };
 
-/** La manipulación de un PDF del inventario: de qué documento es (`aii_…` o `chi_…`). */
+/** Qué documento es un PDF: el acta del inventario, la de la constatación de un reclamo, o una constancia de envío. */
+export type DocumentoConPdf = "pdf-del-acta" | "acta-de-constatacion" | "constancia-de-envio";
+
+/** La manipulación de un PDF: de qué documento es. */
 export type ManipulacionDeUnPdf = Manipulacion & {
-  comprobado: "pdf-del-acta" | "constancia-de-envio";
+  comprobado: DocumentoConPdf;
   documentoId: string;
 };
 
-/** El almacén no deja ver el historial de la clave: no se sabe si es sana, y así se informa (sin nombrar la clave). */
-export type HistorialSinPermiso = { motivo: "sin-permiso"; problema: string };
+/** El almacén no mostró el historial de la clave: no se sabe si es sana, y así se informa (sin nombrar la clave). */
+export type HistorialSinVer = { motivo: "sin-permiso" | "historial-no-disponible"; problema: string };
 
-/** Un PDF del inventario cuyo historial no se pudo mirar, para la alerta y la auditoría. */
+/** Un PDF que no se pudo verificar, entero o su historial, para la alerta y la auditoría. */
 export type PdfSinVerificar = {
-  comprobado: ManipulacionDeUnPdf["comprobado"];
+  comprobado: DocumentoConPdf;
   documentoId: string;
   clave: string;
   version: string;
-  motivo: "sin-permiso";
+  motivo: HistorialSinVer["motivo"] | ContenidoSinPermiso["motivo"];
 };
 
-/** Un PDF del inventario cuyo contenido no es el registrado, para la alerta y la auditoría. */
+/** Un PDF cuyo contenido no es el registrado, para la alerta y la auditoría. */
 export type PdfAlterado = Omit<PdfSinVerificar, "motivo"> & { motivo: MotivoDelContenido };
 
 /**
@@ -62,7 +72,7 @@ export type PdfAlterado = Omit<PdfSinVerificar, "motivo"> & { motivo: MotivoDelC
  * (`motivos`, vacío si está sano). Va solo en la auditoría: la respuesta no nombra la clave ni la versión.
  */
 export type PdfVerificado = Omit<PdfSinVerificar, "motivo"> & {
-  motivos: (MotivoDelContenido | MotivoDeManipulacion | "sin-permiso")[];
+  motivos: (MotivoDelContenido | MotivoDeManipulacion | PdfSinVerificar["motivo"])[];
 };
 
 /** El log de la verificación (el de la solicitud): `error` para las alertas. */
@@ -70,16 +80,6 @@ export type LogDeLaVerificacion = { error(objeto: object, mensaje?: string): voi
 
 /** La clave no es del almacén común: viene de una fila reescrita y ya lo informa `contenidoContraElAlmacen`. */
 const CLAVES_INVALIDAS = new Set(["clave-invalida", "clave-de-otro-almacen"]);
-
-/**
- * Si S3 rechazó el pedido por falta de permiso: 403 `AccessDenied`, el mismo criterio con que `versionesDe` reconoce la
- * retención `sin-permiso` (`@crm/archivos`). Una firma o una credencial inválidas también dan 403 y no entran: ahí no
- * falta un permiso, no anda el almacén.
- */
-const esFaltaDePermiso = (error: unknown): boolean =>
-  error instanceof Error &&
-  error.name === "AccessDenied" &&
-  (error as { $metadata?: { httpStatusCode?: unknown } }).$metadata?.httpStatusCode === 403;
 
 const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones">): string => {
   switch (motivo) {
@@ -96,13 +96,14 @@ const enPalabras = (motivo: Exclude<MotivoDeManipulacion, "demasiadas-versiones"
 
 /**
  * Compara el historial de la clave (`versionesDe`) con la versión que registró la fila; `null` si es el de una evidencia
- * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Otro error
+ * sana: una sola entrada, esa versión. Sin `s3:ListBucketVersions` da `sin-permiso`: ni sana ni manipulada. Tampoco si
+ * una versión listada ya no está al pedir su retención (`historial-no-disponible`; T1-372). Otro error
  * que no dice nada de la clave (el almacén caído) sale como `ErrorDelAlmacen`, como en `contenidoContraElAlmacen`.
  */
 export async function contraElHistorial(
   almacen: Pick<AlmacenS3, "versionesDe">,
   { clave, version }: ArchivoGuardadoDelActa,
-): Promise<Manipulacion | HistorialSinPermiso | null> {
+): Promise<Manipulacion | HistorialSinVer | null> {
   let versiones: Awaited<ReturnType<AlmacenS3["versionesDe"]>>;
   try {
     versiones = await almacen.versionesDe(clave);
@@ -112,6 +113,12 @@ export async function contraElHistorial(
       return {
         motivo: "sin-permiso",
         problema: "no se pudo verificar su historial, el almacén no da permiso para verlo",
+      };
+    }
+    if (esObjetoAusente(error)) {
+      return {
+        motivo: "historial-no-disponible",
+        problema: "no se pudo verificar su historial, el almacén no encontró una de sus versiones",
       };
     }
     if (!esErrorDeVersionesExcedidas(error)) throw new ErrorDelAlmacen(error, clave);
@@ -145,62 +152,94 @@ export async function contraElHistorial(
   };
 }
 
-/** Alerta de manipulación del almacén (log `error`): qué PDF y por qué, sin el contenido ni datos de personas. */
-export function alertarManipulacion(
-  log: LogDeLaVerificacion | undefined,
-  inventarioId: string,
-  manipulacion: ManipulacionDeUnPdf,
-): void {
-  log?.error(
-    {
-      inventarioId,
-      comprobado: manipulacion.comprobado,
-      documentoId: manipulacion.documentoId,
-      clave: manipulacion.clave,
-      motivo: manipulacion.motivo,
-      versionRegistrada: manipulacion.registrada.version,
-      versionVigente: manipulacion.versionVigente,
-      otrasEntradas: manipulacion.historial?.length ?? null,
+/** Lo que se verifica, como lo nombran el log y la auditoría. */
+export type RegistroVerificado = { inventarioId: string } | { reclamoId: string };
+
+/** Las alertas de una verificación (log `error`): qué PDF y por qué, sin el contenido ni datos de personas. */
+export type AlertasDeLaVerificacion = {
+  /** El historial no es el de una sola subida. */
+  manipulacion(manipulacion: ManipulacionDeUnPdf): void;
+  /** El contenido no es el registrado. */
+  contenidoAlterado(alterado: PdfAlterado): void;
+  /** El almacén no deja verlo: lo arregla quien lo administra. */
+  sinVerificar(pendiente: PdfSinVerificar): void;
+  /** No se pudo leer por un error que la respuesta da sin la clave. */
+  lecturaFallida(pdf: Omit<PdfSinVerificar, "motivo">, codigo: string): void;
+};
+
+const SIN_VERIFICAR: Readonly<Record<PdfSinVerificar["motivo"], [que: string, porQue: string]>> = {
+  "sin-permiso": ["No se pudo verificar el historial de", "a la credencial del almacén le falta s3:ListBucketVersions"],
+  "sin-permiso-de-lectura": ["No se pudo leer", "el almacén no da permiso para ese archivo"],
+  "historial-no-disponible": [
+    "No se pudo verificar el historial de",
+    "el almacén no encontró una de las versiones que listó",
+  ],
+};
+
+/**
+ * Las alertas de la verificación de `registro`. Las del inventario llevan la clave y las versiones, como desde T1-356. Las
+ * del reclamo, no: su log nunca las llevó (Ley 25.326, art. 9), y quedan completas en la auditoría.
+ */
+export function alertasDe(log: LogDeLaVerificacion | undefined, registro: RegistroVerificado): AlertasDeLaVerificacion {
+  const enElInventario = "inventarioId" in registro;
+  const unPdf = `un PDF asentado ${enElInventario ? "del inventario inicial" : "de la constatación de un reclamo"}`;
+  const enElAlmacen = (clave: string, versiones: object) => (enElInventario ? { clave, ...versiones } : {});
+  return {
+    manipulacion({ comprobado, documentoId, clave, motivo, registrada, versionVigente, historial }) {
+      log?.error(
+        {
+          ...registro,
+          comprobado,
+          documentoId,
+          motivo,
+          ...enElAlmacen(clave, { versionRegistrada: registrada.version, versionVigente }),
+          otrasEntradas: historial?.length ?? null,
+        },
+        `El historial de ${unPdf} no es el de una sola subida: posible manipulación del almacén`,
+      );
     },
-    "El historial de un PDF asentado del inventario inicial no es el de una sola subida: posible manipulación del almacén",
-  );
+    contenidoAlterado({ clave, version, ...pdf }) {
+      log?.error(
+        { ...registro, ...pdf, ...enElAlmacen(clave, { versionRegistrada: version }) },
+        `El contenido de ${unPdf} no es el registrado: posible alteración del almacén o de la fila`,
+      );
+    },
+    sinVerificar({ clave, version, ...pdf }) {
+      const [que, porQue] = SIN_VERIFICAR[pdf.motivo];
+      log?.error(
+        { ...registro, ...pdf, ...enElAlmacen(clave, { versionRegistrada: version }) },
+        `${que} ${unPdf}: ${porQue}`,
+      );
+    },
+    lecturaFallida({ clave, version, ...pdf }, codigo) {
+      log?.error(
+        { ...registro, ...pdf, ...enElAlmacen(clave, { versionRegistrada: version }), codigo },
+        `No se pudo leer ${unPdf}: la verificación no termina`,
+      );
+    },
+  };
 }
 
-/** Alerta de que el contenido de un PDF no es el registrado (log `error`): qué PDF y por qué, sin el contenido. */
-export function alertarContenidoAlterado(
-  log: LogDeLaVerificacion | undefined,
-  inventarioId: string,
-  { version, ...pdf }: PdfAlterado,
-): void {
-  log?.error(
-    { inventarioId, ...pdf, versionRegistrada: version },
-    "El contenido de un PDF asentado del inventario inicial no es el registrado: posible alteración del almacén o de la fila",
-  );
-}
+/** Bytes que ocupa como mucho, en el JSON de la auditoría, un texto que sale de la fila. Las claves del módulo entran. */
+export const TOPE_DE_UN_TEXTO_AUDITADO = 300;
 
-/** Alerta de que un PDF no se pudo leer por un error que la respuesta da sin la clave (log `error`): acá va completa. */
-export function alertarLecturaFallida(
-  log: LogDeLaVerificacion | undefined,
-  inventarioId: string,
-  { version, ...pdf }: Omit<PdfSinVerificar, "motivo">,
-  codigo: string,
-): void {
-  log?.error(
-    { inventarioId, ...pdf, versionRegistrada: version, codigo },
-    "No se pudo leer un PDF asentado del inventario inicial: la verificación no termina",
-  );
-}
+const bytesEnJson = (texto: string) => Buffer.byteLength(JSON.stringify(texto)) - 2;
 
-/** Alerta de que el historial de un PDF no se pudo mirar (log `error`): lo arregla quien administra el almacén. */
-export function alertarSinVerificar(
-  log: LogDeLaVerificacion | undefined,
-  inventarioId: string,
-  { version, ...pdf }: PdfSinVerificar,
-): void {
-  log?.error(
-    { inventarioId, ...pdf, versionRegistrada: version },
-    "No se pudo verificar el historial de un PDF asentado del inventario inicial: a la credencial del almacén le falta s3:ListBucketVersions",
-  );
+/**
+ * Un texto de la fila (una clave, una versión, el id de un documento) como va a la auditoría, al log o al detalle: quien
+ * reescribe la base puede poner una clave de más de los 128 KiB que admite un registro (`LIMITES_DE_AUDITORIA`), y sin
+ * recortarla la alteración quedaría sin auditar (T1-372). Corta entre caracteres enteros y dice cuántos había.
+ */
+export function recortarTexto(texto: string): string {
+  if (bytesEnJson(texto) <= TOPE_DE_UN_TEXTO_AUDITADO) return texto;
+  let corto = "";
+  let bytes = 0;
+  for (const caracter of texto) {
+    bytes += bytesEnJson(caracter);
+    if (bytes > TOPE_DE_UN_TEXTO_AUDITADO) break;
+    corto += caracter;
+  }
+  return `${corto}… (recortado: tiene ${texto.length} caracteres)`;
 }
 
 /**
@@ -224,7 +263,8 @@ function entradasParaAuditar(historial: readonly OtraEntrada[], tope: number): O
 
 /** Los historiales para la auditoría de la verificación; `otrasEntradas` dice cuántas hay aunque no entren todas. */
 export function historialesParaAuditar(manipulaciones: readonly ManipulacionDeUnPdf[]) {
-  const porPdf = Math.floor(TOPE_DE_ENTRADAS_AUDITADAS / Math.max(1, manipulaciones.length));
+  // Al menos una por PDF: con más PDF que entradas, queda la primera marca de borrado de cada uno.
+  const porPdf = Math.max(1, Math.floor(TOPE_DE_ENTRADAS_AUDITADAS / Math.max(1, manipulaciones.length)));
   return manipulaciones.map(({ problema: _, historial, ...m }) => ({
     ...m,
     ...(historial === null

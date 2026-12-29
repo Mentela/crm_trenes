@@ -3,7 +3,7 @@ id: T1-372
 titulo: Bienes: la verificación de la constatación del reclamo detecta el PDF del acta o de una constancia que se borró y se volvió a subir
 etapa: 1
 modulo: modulos/bienes
-estado: lista
+estado: hecha
 depende: [T1-356]
 requisitos: [REQ-BIE-006, REQ-BIE-007]
 requiere_humano: true
@@ -48,3 +48,31 @@ El acta de constatación funda el escudo del concesionario ante un reclamo ambie
 - Creada el 2026-12-22 por [T1-371](T1-371-plan-seguimientos-de-la-391-la-404-y-la-tanda-10.md).
 - **Humana** por el efecto legal (contrato 9.6.7, ADR 0017) y porque depende de T1-356, humana.
 - [T1-363](T1-363-bienes-la-espera-de-la-cabeza-de-auditoria-da-503-la-huella-del-almacen-en-el-intento-y-tests-con-barrera.md) y [T1-369](T1-369-bienes-el-congelamiento-del-inventario-inicial-marca-las-constataciones-anteriores-a-la-tdp.md) también tocan `constatacionDelReclamo.ts`, en otras funciones: si alguna entra antes, se parte de su versión.
+- **Qué se hizo** (2026-12-29):
+  - Las dos verificaciones leen los PDF con el mismo código, `lecturaDeLosPdf.ts`, que sale de lo que T1-356 tenía en `actaDelInventario.ts`. El criterio del historial sigue siendo uno solo, `contraElHistorial`.
+  - La de la constatación mira el historial del acta y de cada constancia, alerta y lo audita. Si falla después de ver algo, deja `verificar-constatacion-incompleta`, el par de `verificar-incompleta`.
+  - **El log del reclamo no lleva la clave ni la versión**: nunca las llevó (Ley 25.326, art. 9; T1-381). Lleva el reclamo, el documento, el motivo y cuántas entradas hay; lo demás está en la auditoría. El del inventario sigue como estaba. El error de un almacén caído lleva la clave en los dos, como antes.
+  - Un PDF que el almacén rechaza leer queda sin verificar y se sigue con los demás. Lo lista la respuesta, en su comprobación con `sinVerificar`, y la auditoría.
+  - Los dos huecos bajos y los seis menores, hechos. Con más de 600 PDF alterados el tope daba 0 entradas a cada uno: ahora queda al menos la primera marca de borrado.
+- **Qué ya no era así, o se entendió distinto:**
+  - **`archivo-sin-huella`**: `leer` de `@crm/archivos` nunca da ese código; un archivo sin huella le da `huella-no-coincide`, que ya contaba como alteración, sin decir que se pudo escribir por fuera. Se distingue con `consultar`. Si `leer` lo llega a dar, también cuenta.
+  - **Falta de `s3:ListBucketVersions`**: el criterio la pone entre las fallas que cortan y también pide que responda «no se pudo verificar». Se dejó como en T1-356, con su test: responde 200, ningún PDF coincide y nada es íntegro. No corta, así una huella que no coincide se ve igual.
+  - **Un 404** sigue contando como «no coincide», no como «sin verificar»: es lo que ya exigían los tests de T1-356, y en COMPLIANCE el archivo no puede faltar.
+  - La versión en blanco en el reclamo ya daba «no coincide»; faltaba el test.
+- **Tests existentes que cambian:**
+  - `http/historialDeLosPdfDelActa.test.ts`, «un error de lectura que nombra la clave (un objeto que no subió el almacén)…»: exigía 500 con `archivo-sin-huella`, lo que esta tarea pide cambiar. Exige lo mismo (500, sin la clave en la respuesta y con la clave en el log) con un código que la verificación no reconoce, y el paréntesis del título ahora dice «uno que la verificación no reconoce». `archivo-sin-huella` pasa a la tabla de motivos: 200, no íntegro, alerta y auditoría.
+  - Sin tocar sus asserts: en el mismo archivo, tres casos arman su propia re-subida y se corrigió el comentario de los triggers; `aplicacion/historialDeLosPdfDelActa.test.ts` arma las lecturas por documento; el almacén de prueba de `http/constatacionDelReclamo.test.ts` suma `versionesDe`.
+- **Tests en rojo antes:** con el código anterior fallan 24 de los 62 de `http/historialDeLaConstatacion.test.ts` (nuevo) y `http/historialDeLosPdfDelActa.test.ts`.
+- **Verificación, con Node 24 y dos procesos:** lint, tipos, límites y trazabilidad en verde; `modulos/bienes`, `apps/api` y `apps/worker` completos en verde (131 archivos, 1897 tests). La corrida completa y la cobertura quedan para el CI. No se tocó ninguna pantalla: no corresponden los e2e.
+- **Para otra tarea:**
+  - La verificación del reclamo no tiene tope por usuario, como sí la del inventario (T1-294), ni hay un máximo de comunicaciones por reclamo. Ahora cada verificación hace al menos dos pedidos más al almacén por PDF. Con más de cien comunicaciones el registro de la auditoría puede pasar los 128 KiB y la verificación da error; lo visto queda igual en el registro de la incompleta. Necesita una migración o ampliar la tabla de la 0016.
+  - `contraElAlmacen` (`evidencias.ts`) quedó sin uso fuera de sus tests. No se sacó para no borrarlos.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** al verificar la constatación de un reclamo, el sistema ahora mira si el PDF del acta o el de una constancia de envío se borró y se volvió a subir. Si pasó, dice que no es íntegro aunque el archivo sea idéntico, avisa en el log y guarda en la auditoría qué versiones encontró. Antes lo daba por bueno. En esa verificación y en la del inventario inicial, un PDF que el almacén no deja leer ya no frena a los demás: queda «sin verificar» y el resultado nunca es íntegro. Un archivo que no subió el sistema cuenta como alterado. Un test existente cambió: el de un error de lectura que nombra la clave exigía un error 500 con un archivo sin huella, y ahora lo exige con un error que el sistema no reconoce.
+- **Por qué es sensible:** el acta de constatación es la prueba que libra al concesionario de una sanción (contrato 9.6.7), y la del inventario inicial fija el estado de los bienes al recibirlos (contrato 5.4.2). Esta verificación es la que dice si esas pruebas se tocaron, y la lee la CNRT.
+- **Qué mirar:** que esté bien decir «no íntegro» cuando el acta se borró y se volvió a subir igual, y que «sin verificar» se distinga de «alterado». Que la credencial del almacén en producción tenga permiso para listar versiones: sin él, ninguna constatación con acta da íntegra. Y que falta un tope de verificaciones por usuario en los reclamos.
+- **Si está mal:** no se pierde ni se cambia ningún documento. Un falso «no íntegro» pondría en duda un acta buena, y uno que falte dejaría pasar una adulterada; los historiales quedan en la auditoría y se puede volver a verificar. Se corrige en un solo archivo, sin cambiar la base.

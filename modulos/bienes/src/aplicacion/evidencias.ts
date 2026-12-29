@@ -217,13 +217,15 @@ export async function contraElRegistro(
 }
 
 /**
- * Lo que el almacén dice del archivo pedido: que no tiene su SHA-256, o que la clave no es válida o es de otro almacén
+ * Lo que el almacén dice del archivo pedido: que no tiene su SHA-256 (o que nadie se lo puso), o que la clave no es válida o es de otro almacén
  * (`validarClaveComun`), o que la versión está en blanco. La clave se valida al cargar y la versión la da el almacén, así
  * que una inválida solo puede venir de una fila reescrita: es una alteración que la verificación informa
- * (`integro: false`), no un error del servidor.
+ * (`integro: false`), no un error del servidor. Uno sin la huella que pone `subir` se escribió por fuera del almacén
+ * (T1-372; `plan/decisiones.md`, 2026-12-22).
  */
 const ERRORES_DEL_ARCHIVO = [
   "huella-no-coincide",
+  "archivo-sin-huella",
   "clave-invalida",
   "clave-de-otro-almacen",
   "version-invalida",
@@ -244,9 +246,14 @@ export type MotivoDelContenido =
  */
 export type ProblemaDelContenido = { motivo: MotivoDelContenido; problema: string };
 
+/** El almacén no deja leer el PDF: no se sabe si es el registrado, y así se informa. No es una alteración (T1-372). */
+export type ContenidoSinPermiso = { motivo: "sin-permiso-de-lectura"; problema: string };
+
 /** Cada motivo en palabras propias: los mensajes de `@crm/archivos` nombran la clave y no se copian. */
 const EN_PALABRAS: Readonly<Record<MotivoDelContenido, string>> = {
   "huella-no-coincide": "el contenido del PDF no coincide con su huella SHA-256 registrada",
+  "archivo-sin-huella":
+    "no tiene la huella SHA-256 que el almacén pone al subir: puede haberse escrito por fuera del almacén",
   "clave-invalida": "la clave que guarda la fila no es válida",
   "clave-de-otro-almacen": "la clave que guarda la fila es de otro almacén",
   "version-invalida": "la versión que guarda la fila está en blanco",
@@ -257,8 +264,8 @@ const EN_PALABRAS: Readonly<Record<MotivoDelContenido, string>> = {
 const problemaDe = (motivo: MotivoDelContenido): ProblemaDelContenido => ({ motivo, problema: EN_PALABRAS[motivo] });
 
 /**
- * Un error de `@crm/archivos` que sale como respuesta (`archivo-sin-huella`), con su código y su estado pero sin su
- * mensaje, que nombra la clave; el original queda en `cause`.
+ * Un error de `@crm/archivos` que no se reconoce y sale como respuesta, con su código y su estado pero sin su mensaje,
+ * que puede nombrar la clave; el original queda en `cause`.
  */
 function sinSuMensaje(error: ErrorDeDominio): ErrorDeDominio {
   const { codigo, titulo, estado } = error;
@@ -272,23 +279,71 @@ function motivoDelError(error: ErrorDeDominio): MotivoDelContenido | undefined {
   return ERRORES_DEL_ARCHIVO.find((codigo) => codigo === error.codigo);
 }
 
+const estadoYNombre = (error: unknown) =>
+  error instanceof Error
+    ? {
+        nombre: error.name,
+        estado: (error as { $metadata?: { httpStatusCode?: unknown } }).$metadata?.httpStatusCode,
+      }
+    : null;
+
+/**
+ * Si S3 rechazó el pedido por falta de permiso: 403 `AccessDenied`, el mismo criterio con que `versionesDe` reconoce la
+ * retención `sin-permiso` (`@crm/archivos`). Una firma o una credencial inválidas también dan 403 y no entran: ahí no
+ * falta un permiso, no anda el almacén.
+ */
+export function esFaltaDePermiso(error: unknown): boolean {
+  const visto = estadoYNombre(error);
+  return visto?.nombre === "AccessDenied" && visto.estado === 403;
+}
+
+/** Si S3 no encontró ese objeto o esa versión. Que falte el bucket también es un 404 y no entra: es todo el almacén. */
+export function esObjetoAusente(error: unknown): boolean {
+  const visto = estadoYNombre(error);
+  return visto?.estado === 404 && visto.nombre !== "NoSuchBucket";
+}
+
+/**
+ * `leer` da `huella-no-coincide` también si el archivo no tiene ninguna huella; `consultar` los distingue. Mira el que
+ * está encima de la clave: si no es el registrado, lo dice el historial. Si no se puede consultar, queda lo ya visto.
+ */
+async function noTieneHuella(almacen: Almacen, clave: string): Promise<boolean> {
+  try {
+    await almacen.consultar?.(clave);
+    return false;
+  } catch (error) {
+    return error instanceof ErrorDeDominio && error.codigo === "archivo-sin-huella";
+  }
+}
+
 /**
  * Lee un archivo del almacén (que verifica su SHA-256 contra el registrado al subirlo) y lo compara con la guardada;
  * `null` si coincide. Un error que no dice nada del archivo (el almacén caído) sale como `ErrorDelAlmacen`, sin lo que
- * contestó (T1-557); si es de dominio, sin su mensaje.
+ * contestó (T1-557); si es de dominio, sin su mensaje. Si el almacén no deja leer ese objeto, no es un error: queda sin
+ * verificar y quien llama sigue con los demás (T1-372).
  */
 export async function contenidoContraElAlmacen(
   almacen: Almacen,
   archivo: ArchivoGuardadoDelActa,
-): Promise<ProblemaDelContenido | null> {
+): Promise<ProblemaDelContenido | ContenidoSinPermiso | null> {
   try {
     const leido = await almacen.leer({ clave: archivo.clave, version: archivo.version });
     if (leido.huella === archivo.huella) return null;
     return problemaDe("otro-archivo");
   } catch (error) {
+    if (esFaltaDePermiso(error)) {
+      return {
+        motivo: "sin-permiso-de-lectura",
+        problema: "no se pudo verificar, el almacén no da permiso para leerlo",
+      };
+    }
+    if (esObjetoAusente(error)) return problemaDe("no-encontrado");
     if (!(error instanceof ErrorDeDominio)) throw new ErrorDelAlmacen(error, archivo.clave);
     const motivo = motivoDelError(error);
     if (!motivo) throw sinSuMensaje(error);
+    if (motivo === "huella-no-coincide" && (await noTieneHuella(almacen, archivo.clave))) {
+      return problemaDe("archivo-sin-huella");
+    }
     return problemaDe(motivo);
   }
 }

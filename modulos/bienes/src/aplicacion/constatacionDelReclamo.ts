@@ -55,7 +55,6 @@ import {
   type ArchivoAnotado,
   type ArchivoGuardadoDelActa,
   almacenDeLasActas,
-  contraElAlmacen,
   contraElRegistro,
   incompleto,
   type PdfNuevo,
@@ -63,9 +62,22 @@ import {
   subirPdf,
   validarPdf,
 } from "./evidencias.ts";
+import { alertasDe, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
 import { fechaDeLaTdpDeLaLinea } from "./inventarioInicial.ts";
 import {
+  type ArchivosLeidos,
+  auditarLoVisto,
+  conLosPdfLeidos,
+  contraLoLeido,
+  loVistoEnElAlmacen,
+  nombrePara,
+  type PdfPorVerificar,
+  problemaDe,
+  sinLeerNada,
+} from "./lecturaDeLosPdf.ts";
+import {
   type ComunicacionDeLaConstatacion,
+  type ConstatacionDelReclamo,
   esCandadoVencido,
   esperaDelCandado,
   exigirSobreElReclamo,
@@ -729,12 +741,15 @@ export type ComprobacionDeLaConstatacion = {
   comprobado: "acta-de-constatacion" | "confirmacion" | "constancia-de-envio";
   contra: "almacen" | "registro-de-la-constatacion" | "registro-de-la-confirmacion" | "registro-de-la-comunicacion";
   coincide: boolean;
+  /** No se pudo mirar todo y lo que se miró no muestra un problema: no coincide, pero tampoco hay una alteración vista. */
+  sinVerificar?: true;
+  /** En palabras: qué registro, qué documento o qué no coincidió. Nunca la clave ni la versión del almacén (T1-356). */
   detalle: string;
 };
 
 export type VerificacionDeLaConstatacion = {
   reclamoId: string;
-  /** Hay acta y todas las comprobaciones coinciden. */
+  /** Hay acta y todas las comprobaciones coinciden; `false` también si alguna no se pudo verificar (`sinVerificar`). */
   integro: boolean;
   comprobaciones: ComprobacionDeLaConstatacion[];
   quienConstato: string;
@@ -752,150 +767,155 @@ const comprobacion = (
   enOrden: string,
 ): ComprobacionDeLaConstatacion => ({ comprobado, contra, coincide: problema === null, detalle: problema ?? enOrden });
 
-/** Un PDF que miró la verificación, con su clave y su versión, para la auditoría; `problema`, `null` si está sano. */
-type PdfDeLaConstatacion = {
-  comprobado: "acta-de-constatacion" | "constancia-de-envio";
-  documentoId: string;
-  clave: string;
-  version: string;
-  problema: string | null;
-};
+const actaDe = (constatacion: ConstatacionDelReclamo): PdfPorVerificar<"acta-de-constatacion"> => ({
+  comprobado: "acta-de-constatacion",
+  documentoId: constatacion.id,
+  archivo: constatacion.archivo,
+});
 
-/** Los archivos del acta y de las constancias de envío de un reclamo. */
-const archivosDe = (reclamo: Reclamo): ArchivoGuardadoDelActa[] =>
-  reclamo.constatacion
-    ? [reclamo.constatacion.archivo, ...reclamo.constatacion.comunicaciones.map((c) => c.constanciaDeEnvio)]
-    : [];
+const constanciaDe = (comunicacion: ComunicacionDeLaConstatacion): PdfPorVerificar<"constancia-de-envio"> => ({
+  comprobado: "constancia-de-envio",
+  documentoId: comunicacion.id,
+  archivo: comunicacion.constanciaDeEnvio,
+});
+
+/** El PDF del acta y los de las constancias de envío de un reclamo. */
+const archivosDe = ({ constatacion }: Reclamo): PdfPorVerificar[] =>
+  constatacion ? [actaDe(constatacion), ...constatacion.comunicaciones.map(constanciaDe)] : [];
+
+/** La acción con que se audita lo visto por una verificación que no terminó (T1-372; como la del inventario, T1-356). */
+export const ACCION_DE_CONSTATACION_INCOMPLETA = "verificar-constatacion-incompleta";
 
 /**
  * Verifica la constatación del reclamo (REQ-BIE-007; ADR 0017, D): lee del almacén el PDF del acta y cada constancia de
  * envío (que `leer` verifica por su SHA-256) y compara lo guardado en el reclamo con los registros encadenados en la
  * auditoría (`comprobarRegistro`, T1-182): el acta con lo que figura en ella, la confirmación y cada comunicación. Dice
  * qué comprobó y contra qué; sin acta no hay nada que comprobar (`integro: false`). Queda en la auditoría.
+ *
+ * T1-372 (contrato 9.6.7 y 34.3): de cada PDF mira también el historial de su clave, con el criterio de la verificación
+ * del inventario (`lecturaDeLosPdf.ts`). El acta funda el escudo del concesionario: si se borró y se volvió a subir, aun
+ * con los mismos bytes, no coincide. Lo que vio queda en la auditoría aunque la verificación falle después.
  */
 export async function verificarConstatacion(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   reclamoId: string,
+  log?: LogDeLaVerificacion,
 ): Promise<VerificacionDeLaConstatacion> {
   const leido = await reclamoPorId(deps.db, reclamoId);
   if (!leido) throw noEncontrado(TIPO_DEL_RECLAMO, reclamoId);
   exigirSobreElReclamo(usuario, "leer", leido);
-  // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
-  const archivos = new Map<string, string | null>();
-  const aLeer = archivosDe(leido);
-  if (aLeer.length > 0) {
-    const almacen = almacenDeLasActas(deps);
-    for (const archivo of aLeer) archivos.set(archivo.clave, await contraElAlmacen(almacen, archivo));
-  }
-  // La respuesta la lee cualquier rol con lectura: nombra el documento, y la clave y la versión van a la auditoría (T1-356).
-  const auditados: PdfDeLaConstatacion[] = [];
-  const contraAlmacen = (
-    comprobado: PdfDeLaConstatacion["comprobado"],
-    documentoId: string,
-    { clave, version }: ArchivoGuardadoDelActa,
-  ): ComprobacionDeLaConstatacion => {
-    const problema = archivos.has(clave) ? (archivos.get(clave) ?? null) : "no se leyó del almacén";
-    auditados.push({ comprobado, documentoId, clave, version, problema });
-    const nombre =
-      comprobado === "acta-de-constatacion"
-        ? `Acta de constatación ${documentoId}`
-        : `Constancia de la comunicación ${documentoId}`;
-    return comprobacion(
-      comprobado,
-      "almacen",
-      problema === null ? null : `${nombre}: ${problema}`,
-      `${nombre}: el almacén tiene el PDF con su SHA-256`,
+  const leidos = sinLeerNada();
+  try {
+    const lectura = { deps, leidos, alertas: alertasDe(log, { reclamoId }) };
+    return await conLosPdfLeidos(lectura, archivosDe(leido), (estanLeidos) =>
+      enTransaccion(deps.db, (trx) => compararYAuditar(trx, usuario, reclamoId, leidos, estanLeidos)),
     );
-  };
+  } catch (error) {
+    const incompleta = {
+      accion: ACCION_DE_CONSTATACION_INCOMPLETA,
+      recurso: recursoDeReclamo(reclamoId),
+      registro: { reclamoId },
+    };
+    await auditarLoVisto(deps, usuario, incompleta, leidos, log);
+    throw error;
+  }
+}
 
-  return enTransaccion(deps.db, async (trx) => {
-    const reclamo = (await reclamoPorId(trx, reclamoId)) as Reclamo;
-    exigirSobreElReclamo(usuario, "leer", reclamo);
-    const recurso = recursoDeReclamo(reclamoId);
-    const contra = (
-      registro: { secuencia: number; huella: string },
-      accion: string,
-      esperado: Record<string, unknown>,
-    ) => contraElRegistro(trx, registro, recurso, "este reclamo", accion, esperado);
-    const comprobaciones: ComprobacionDeLaConstatacion[] = [];
-    const c = reclamo.constatacion;
-    if (c) {
-      comprobaciones.push(contraAlmacen("acta-de-constatacion", c.id, c.archivo));
-      const delActa = await contra(c.registro, ACCIONES_DE_LA_CONSTATACION.adjuntar, {
+/** Compara el reclamo con los registros encadenados y lo leído, y audita el resultado; `null` si falta leer un PDF. */
+async function compararYAuditar(
+  trx: Trx,
+  usuario: Usuario,
+  reclamoId: string,
+  leidos: ArchivosLeidos,
+  estanLeidos: (pdfs: PdfPorVerificar[]) => boolean,
+): Promise<VerificacionDeLaConstatacion | null> {
+  const reclamo = (await reclamoPorId(trx, reclamoId)) as Reclamo;
+  exigirSobreElReclamo(usuario, "leer", reclamo);
+  const pdfs = archivosDe(reclamo);
+  if (!estanLeidos(pdfs)) return null;
+  const recurso = recursoDeReclamo(reclamoId);
+  const contra = (registro: { secuencia: number; huella: string }, accion: string, esperado: Record<string, unknown>) =>
+    contraElRegistro(trx, registro, recurso, "este reclamo", accion, esperado);
+  const comprobaciones: ComprobacionDeLaConstatacion[] = [];
+  const c = reclamo.constatacion;
+  if (c) {
+    comprobaciones.push(contraLoLeido(leidos, actaDe(c)));
+    const delActa = await contra(c.registro, ACCIONES_DE_LA_CONSTATACION.adjuntar, {
+      constatacionId: c.id,
+      reclamoId,
+      bienId: reclamo.bienId,
+      estadoConstatado: c.estadoConstatado,
+      constatadaPor: c.constatadaPor,
+      fechaDeConstatacion: c.fechaDeConstatacion,
+      archivo: c.archivo,
+      cargadaPor: c.cargadaPor,
+      cargadaEn: c.cargadaEn,
+    });
+    comprobaciones.push(
+      comprobacion(
+        "acta-de-constatacion",
+        "registro-de-la-constatacion",
+        delActa,
+        `El PDF, el estado y la constancia de quién constató según el acta coinciden con el registro ` +
+          `${c.registro.secuencia} de la auditoría (${ACCIONES_DE_LA_CONSTATACION.adjuntar})`,
+      ),
+    );
+    if (c.confirmacion) {
+      const f = c.confirmacion;
+      const problema = await contra(f.registro, ACCIONES_DE_LA_CONSTATACION.confirmar, {
+        confirmacionId: f.id,
         constatacionId: c.id,
-        reclamoId,
-        bienId: reclamo.bienId,
-        estadoConstatado: c.estadoConstatado,
-        constatadaPor: c.constatadaPor,
-        fechaDeConstatacion: c.fechaDeConstatacion,
-        archivo: c.archivo,
-        cargadaPor: c.cargadaPor,
-        cargadaEn: c.cargadaEn,
+        huellaDelActa: c.archivo.huella,
+        confirmadaPor: f.confirmadaPor,
+        confirmadaEn: f.confirmadaEn,
       });
       comprobaciones.push(
         comprobacion(
-          "acta-de-constatacion",
-          "registro-de-la-constatacion",
-          delActa,
-          `El PDF, el estado y la constancia de quién constató según el acta coinciden con el registro ` +
-            `${c.registro.secuencia} de la auditoría (${ACCIONES_DE_LA_CONSTATACION.adjuntar})`,
+          "confirmacion",
+          "registro-de-la-confirmacion",
+          problema,
+          `La confirmación de ${f.confirmadaPor} coincide con el registro ${f.registro.secuencia} de la auditoría`,
         ),
       );
-      if (c.confirmacion) {
-        const f = c.confirmacion;
-        const problema = await contra(f.registro, ACCIONES_DE_LA_CONSTATACION.confirmar, {
-          confirmacionId: f.id,
-          constatacionId: c.id,
-          huellaDelActa: c.archivo.huella,
-          confirmadaPor: f.confirmadaPor,
-          confirmadaEn: f.confirmadaEn,
-        });
-        comprobaciones.push(
-          comprobacion(
-            "confirmacion",
-            "registro-de-la-confirmacion",
-            problema,
-            `La confirmación de ${f.confirmadaPor} coincide con el registro ${f.registro.secuencia} de la auditoría`,
-          ),
-        );
-      }
-      for (const m of c.comunicaciones) {
-        comprobaciones.push(contraAlmacen("constancia-de-envio", m.id, m.constanciaDeEnvio));
-        const problema = await contra(m.registro, ACCIONES_DE_LA_CONSTATACION.comunicar, {
-          comunicacionId: m.id,
-          constatacionId: c.id,
-          medio: m.medio,
-          destinatarios: m.destinatarios,
-          fechaDeEnvio: m.fechaDeEnvio,
-          huellaDelActa: c.archivo.huella,
-          constanciaDeEnvio: m.constanciaDeEnvio,
-          registradaPor: m.registradaPor,
-          registradaEn: m.registradaEn,
-        });
-        comprobaciones.push(
-          comprobacion(
-            "constancia-de-envio",
-            "registro-de-la-comunicacion",
-            problema,
-            `La comunicación ${m.id} (${m.medio}, ${m.fechaDeEnvio}) coincide con el registro ${m.registro.secuencia} ` +
-              "de la auditoría",
-          ),
-        );
-      }
     }
-    const resultado: VerificacionDeLaConstatacion = {
-      reclamoId,
-      integro: comprobaciones.length > 0 && comprobaciones.every((x) => x.coincide),
-      comprobaciones,
-      quienConstato: QUIEN_CONSTATO,
-    };
-    await auditar<TablasDeBienes>(trx, {
-      actor: actorDe(usuario),
-      accion: "verificar-constatacion",
-      recurso,
-      despues: { ...resultado, ...(auditados.length > 0 ? { archivos: auditados } : {}) },
-    });
-    return resultado;
+    for (const m of c.comunicaciones) {
+      comprobaciones.push(contraLoLeido(leidos, constanciaDe(m)));
+      const problema = await contra(m.registro, ACCIONES_DE_LA_CONSTATACION.comunicar, {
+        comunicacionId: m.id,
+        constatacionId: c.id,
+        medio: m.medio,
+        destinatarios: m.destinatarios,
+        fechaDeEnvio: m.fechaDeEnvio,
+        huellaDelActa: c.archivo.huella,
+        constanciaDeEnvio: m.constanciaDeEnvio,
+        registradaPor: m.registradaPor,
+        registradaEn: m.registradaEn,
+      });
+      comprobaciones.push(
+        comprobacion(
+          "constancia-de-envio",
+          "registro-de-la-comunicacion",
+          problema,
+          `La comunicación ${m.id} (${m.medio}, ${m.fechaDeEnvio}) coincide con el registro ${m.registro.secuencia} ` +
+            "de la auditoría",
+        ),
+      );
+    }
+  }
+  const resultado: VerificacionDeLaConstatacion = {
+    reclamoId,
+    integro: comprobaciones.length > 0 && comprobaciones.every((x) => x.coincide),
+    comprobaciones,
+    quienConstato: QUIEN_CONSTATO,
+  };
+  const archivos = pdfs.map((pdf) => ({ ...nombrePara(pdf), problema: problemaDe(leidos, pdf) }));
+  await auditar<TablasDeBienes>(trx, {
+    actor: actorDe(usuario),
+    accion: "verificar-constatacion",
+    recurso,
+    // La respuesta la lee cualquier rol con lectura: la clave y las versiones van solo acá (T1-356).
+    despues: { ...resultado, ...(archivos.length > 0 ? { archivos } : {}), ...loVistoEnElAlmacen(leidos) },
   });
+  return resultado;
 }
