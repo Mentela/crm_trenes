@@ -43,6 +43,7 @@ import {
   diaDeLectura,
   enLaVia,
   extremosEn,
+  type KmDeUnosDias,
   type KmLlevados,
   kmDeLaVia,
   kmSeparados,
@@ -60,6 +61,7 @@ import {
 } from "./numeraciones.ts";
 import { bordesAdentro } from "./particionDeSegmento.ts";
 import { type Pedido as PedidoLeido, pasosPara } from "./pasosDeUnaCorreccion.ts";
+import { lasQueCambianOQuedanAtras } from "./versionesQueNoSeCorrigen.ts";
 import { esFechaCivil, type FechaCivil, rigeEn } from "./vigencia.ts";
 
 /** Lo que se pide, y los pasos con que se puede guardar si de una vez no se puede. En un ensayo no se buscan. */
@@ -215,8 +217,10 @@ export function decidirCorreccionEnCadaNumeracion(
       const plan = decidirEn(n, base, versiones, pedido, pide, donde, dicho, soloLosPedidos);
       if (plan instanceof ErrorDeDominio) porque ??= plan;
       else if (plan) {
-        if (seInvirtio(n) && (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined))
+        if (seInvirtio(n) && (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined)) {
           for (const otra of bases) exigirQueNoLesLlegue(n, otra, versiones, pedido, pide);
+          exigirQueNingunaQuedeMal(n, bases, versiones, pedido, pide, plan);
+        }
         return plan;
       }
     }
@@ -296,15 +300,19 @@ function leLlegaria(
   corregida: Corregida,
   pasos: string | null,
   sinPasos: Pedido["sinPasos"],
+  enElMedio = true,
 ) {
   const cuales = otras.map(({ partes, vigenteDesde, vigenteHasta }) => {
     const [{ kmDesde, kmHasta }] = partes as [VersionDeSegmento];
     const hasta = vigenteHasta === null ? "" : ` hasta el ${vigenteHasta}`;
     return `la que rige desde el ${vigenteDesde}${hasta}, del km ${kmDesde} al ${kmHasta}`;
   });
+  const porque = enElMedio
+    ? "Entre sus días y los que se corrigen se invirtió un tramo, y no se sabe cuál de sus extremos es el que se corrige."
+    : "Terminan en el mismo km, pero el ramal tiene un tramo invertido y con las progresivas de otros días no terminan en " +
+      "el mismo: no se sabe si también se corrige.";
   const mensaje =
-    `La corrección también le llegaría a otra versión del segmento: ${cuales.join("; y ")}. Entre sus días y los que se ` +
-    `corrigen se invirtió un tramo, y no se sabe cuál de sus extremos es el que se corrige. ` +
+    `La corrección también le llegaría a otra versión del segmento: ${cuales.join("; y ")}. ${porque} ` +
     (pasos === null ? sinPasos(corregida) : `${pasos}. Si esos días también estaban mal, se corrigen después, aparte`);
   return segmentoInvalido([{ campo: campoPedido(pedido), mensaje }]);
 }
@@ -329,6 +337,51 @@ function exigirQueNoLesLlegue(
   if (suyos.partes.length > 1 || porQueNoSeLlevan(suyos) !== null)
     throw kmSeparados(campoPedido(pedido), suyos, COMO_SEGUIR);
   throw leLlegaria(otras, pedido, corregida, pide.pasos(base, { enteras, corregida, van: van.km }), pide.sinPasos);
+}
+
+/**
+ * Rechaza (422) si, como quedaría el segmento, con una inversión en el medio otra versión cambia, o termina en el punto que se
+ * corrige y queda como estaba (T1-556). También sin una en el medio, si el día en que se juntan es el mismo extremo de las dos.
+ */
+function exigirQueNingunaQuedeMal(
+  n: Numeraciones,
+  bases: readonly FechaCivil[],
+  versiones: readonly VersionDeSegmento[],
+  pedido: PedidoDeCorreccionDeSegmento,
+  pide: Pedido,
+  plan: CorreccionDeSegmento,
+): void {
+  const enterasDe = (dia: FechaCivil) => {
+    const suyas = enterasEn(n, versiones, dia, pedido.versionId);
+    const era = suyas.find((v) => v.versionId === pedido.versionId) as Entera;
+    const van = pedidoEn(n, pide, era, dia);
+    return { suyas, corregida: loCorregido(n, era, pedido, pide), van: van?.km };
+  };
+  const enPrimera = enterasDe(bases[0] as FechaCivil);
+  const { suyas, corregida } = enPrimera;
+  const mal = lasQueCambianOQuedanAtras(n, suyas, corregida, pide, plan.nuevas, {
+    soloDespues: pedido.caso === "cambio",
+  });
+  const [primera] = mal;
+  if (!primera) return;
+  const suyos = llevarKm(n, pide.km, pide.dia, {
+    vigenteDesde: corregida.desde,
+    vigenteHasta: corregida.era.vigenteHasta,
+  });
+  if (suyos.partes.length > 1 || porQueNoSeLlevan(suyos) !== null)
+    throw kmSeparados(campoPedido(pedido), suyos, COMO_SEGUIR);
+  // Los pasos se buscan en la numeración en que se ve que terminan en el mismo punto o, si ahí no se leen, en la del pedido.
+  const impiden = mal.map(({ otra }) => otra.vigenteDesde);
+  let pasos: string | null = null;
+  for (const dia of new Set([primera.seVe, pide.dia])) {
+    const ahi = enterasDe(dia);
+    if (!ahi.van || pasos !== null) continue;
+    const enteras = conLasDeOtrosPuntos(n, ahi.suyas, pide);
+    pasos = pide.pasos(dia, { enteras, corregida: ahi.corregida, van: ahi.van, impiden });
+  }
+  const otras = mal.map(({ otra }) => otra);
+  const enElMedio = mal.some((m) => m.enElMedio);
+  throw leLlegaria(otras, pedido, corregida, pasos, pide.sinPasos, enElMedio);
 }
 
 /**
@@ -357,7 +410,7 @@ function decidirEn(
   if (soloLosPedidos && van && cambian(eraLeida, van.km).length > cambian(pide.leida, pide.km).length) return null;
   const pasos = () => van && pide.pasos(base, { enteras: propias, corregida, van: van.km });
   const plan = decidirCorreccionDeSegmento(
-    van && pedido.caso === "cambio" ? conLaAnteriorEnSentido(n, enteras, corregida, van.km) : enteras,
+    van && pedido.caso === "cambio" ? conLaAnteriorEnSentido(n, enteras, corregida, van.km, pide) : enteras,
     { ...pedido, ...van?.km },
     donde,
     dicho.map((d) => ({ ...d, enLaVia: unidos(d.enLaVia ?? enLaVia(n, d, d.desde)) })),
@@ -382,6 +435,18 @@ function decidirEn(
   const nuevas: VersionNueva[] = [];
   const cambios: DatoDeSegmentoCorregido[] = [];
   const seDaVuelta = van !== null && !mismoSentido(eraLeida, van.km);
+  /** Si tenía los dos extremos de la que se corrige y le llegan los dos: a una más lejos le puede llegar uno solo. */
+  const leLleganLosDos = (estaba: Entera, nueva: Progresivas) =>
+    mismosKm(estaba, eraLeida) && van !== null && mismosKm(nueva, van.km);
+  // La que se corrige tiene que quedar escrita como las otras iguales, también si `conLasIguales` ya las juntó.
+  const llegaAOtraIgual =
+    eraLeida.partes.length > laLeida(propias).partes.length ||
+    plan.nuevas.some(
+      ({ versionId, cambiaKm, ...nueva }) =>
+        cambiaKm &&
+        versionId !== eraLeida.versionId &&
+        leLleganLosDos(enteras.find((v) => v.versionId === versionId) as Entera, nueva),
+    );
   // A una versión de antes, o de después, no le tiene que llegar si sus días estaban bien.
   const salida = (v: Entera, siNo?: string) =>
     v === eraLeida ? COMO_SEGUIR : (pasos() ?? pide.sinPasos(corregida, siNo));
@@ -406,7 +471,7 @@ function decidirEn(
       const sinLargo = nueva.kmDesde === nueva.kmHasta;
       if (sinLargo || (cambiaDeLado && !(seDaVuelta && mismosKm(estaba, eraLeida))))
         throw noLeQuedaVia(n, suya, pedido, pide, salida(estaba));
-      const llevados = llevarKm(n, nueva, base, suya);
+      const llevados = llevarConSusHuecos(n, base, { estaba, nueva }, suya);
       if (llevados.partes.length !== 1 || porQueNoSeLlevan(llevados) !== null) {
         const pedidos = llevarKm(n, pide.km, pide.dia, suya);
         if (era === pide.leida && (pedidos.partes.length > 1 || porQueNoSeLlevan(pedidos) !== null))
@@ -417,9 +482,15 @@ function decidirEn(
         throw separado;
       }
       exigirSinViaAjena(n, llevados.partes[0]?.dias ?? [], { era, corregida }, pedido, pide);
-      for (const suyos of llevados.partes[0]?.dias ?? []) {
-        nuevas.push({ ...suya, ...suyos });
-        cambios.push(...loQueCambio(n, base, estaba, nueva, suyos));
+      const dias = llevados.partes[0]?.dias ?? [];
+      const gira = leLleganLosDos(estaba, nueva) ? !mismoSentido(pide.leida, pide.km) : cambiaDeLado;
+      const enSuOrden = (estaba === eraLeida && !llegaAOtraIgual) || quedaEnSuOrden(era, dias, gira);
+      for (const suyos of dias) {
+        const queda = { ...suya, ...suyos, ...(!enSuOrden && alReves(suyos)) };
+        nuevas.push(queda);
+        const { vigenteDesde: desde, vigenteHasta: hasta } = queda;
+        for (const campo of cambian(era, queda))
+          cambios.push({ campo, anterior: era[campo], valor: queda[campo], vigenteDesde: desde, vigenteHasta: hasta });
       }
     }
   }
@@ -427,25 +498,67 @@ function decidirEn(
   const conSuCampo = <C extends { campo: string }>(c: C): C =>
     van?.cruzados && esCampoDeKm(c.campo) ? { ...c, campo: elOtro(c.campo) } : c;
   const corregidos = comoSePidio(plan.corregidos.map(conSuCampo), pide);
-  // Quien guarda una copia tiene que saber todos los días que cambiaron, también si esos días hubo una sola numeración.
-  const faltanDias = cambios.some(
-    (c) =>
-      !corregidos.some(
-        (x) =>
-          esCampoDeKm(x.campo) &&
-          x.vigenteDesde <= c.vigenteDesde &&
-          (x.vigenteHasta === null || (c.vigenteHasta !== null && c.vigenteHasta <= x.vigenteHasta)),
-      ),
-  );
+  const kmPorNumeracion = enOrden(cambios);
+  // Quien guarda una copia tiene que saber qué quedó: si `corregidos` no dice los mismos días, km y extremos, van aparte.
+  const dicen = enOrden(corregidos.filter((c) => esCampoDeKm(c.campo)));
+  const diceOtraCosa = JSON.stringify(dicen) !== JSON.stringify(kmPorNumeracion);
   return {
     corregidos,
     baja,
     reemplazadas,
     nuevas,
     exigeActo: plan.exigeActo,
-    ...((faltanDias || deKm.some((c) => comienzos(n, c).length > 1)) && {
-      kmPorNumeracion: enOrden(cambios.map(conSuCampo)),
-    }),
+    ...((diceOtraCosa || deKm.some((c) => comienzos(n, c).length > 1)) && { kmPorNumeracion }),
+  };
+}
+
+/**
+ * Contrato 5.4.2 y 9.6.7: otra versión, a la que solo le llega la corrección, no puede quedar con `kmDesde` y `kmHasta`
+ * cambiados, porque el acta los congela y nadie lo pidió. Al decidir en otra numeración puede pasar: el que cubre un tramo
+ * entero conserva los números al invertirlo. Se mira el primer día de cada registro, y desde ahí se lleva como siempre.
+ * `gira` si la corrección la da vuelta: le llegan los dos extremos y el pedido los da vuelta, o le llega uno y pasa para el
+ * otro lado del que no cambia.
+ */
+function quedaEnSuOrden(era: VersionDeSegmento, [primero]: readonly KmDeUnosDias[], gira: boolean): boolean {
+  return !primero || mismoSentido(era, primero) !== gira;
+}
+
+/** Los km de tramos que abarcan unos km, sin lo que en las puntas no tiene tramo; `null` si no hay ninguno. */
+function sinHuecosEnLasPuntas(n: Numeraciones, km: Progresivas, dia: FechaCivil): Progresivas | null {
+  const suyos = soloDeTramos(unidos(enLaVia(n, km, dia))).flatMap((m) => extremosEnMetros(kmDeLaVia(n, m, dia)));
+  if (suyos.length === 0) return null;
+  const [kmDesde, kmHasta] = [Math.min(...suyos) / 1000, Math.max(...suyos) / 1000];
+  return km.kmDesde < km.kmHasta ? { kmDesde, kmHasta } : { kmDesde: kmHasta, kmHasta: kmDesde };
+}
+
+/**
+ * `llevarKm`, para un segmento que termina en km sin tramo. Esos km no son vía y no se llevan de un día a otro: si no son el
+ * extremo que se corrige, cada versión conserva los que tenía (T1-556). Vale solo si ya terminaba ahí en km sin tramo: si es
+ * lo pedido lo que la deja terminando en un hueco, llevarla recortaría una punta que nadie pidió corregir.
+ */
+function llevarConSusHuecos(
+  n: Numeraciones,
+  base: FechaCivil,
+  { estaba, nueva }: { estaba: Progresivas; nueva: Progresivas },
+  suya: VersionDeSegmento,
+): KmLlevados {
+  const llevados = llevarKm(n, nueva, base, suya);
+  if (llevados.partes.length === 1 && porQueNoSeLlevan(llevados) === null) return llevados;
+  const [enLaBase, deAntes] = [sinHuecosEnLasPuntas(n, nueva, base), sinHuecosEnLasPuntas(n, suya, suya.vigenteDesde)];
+  const enUnHueco = enLaBase ? cambian(nueva, enLaBase) : [];
+  if (!enLaBase || !deAntes || enUnHueco.length === 0) return llevados;
+  if (enUnHueco.some((campo) => nueva[campo] !== estaba[campo])) return llevados;
+  const estabaEnTramos = sinHuecosEnLasPuntas(n, estaba, base);
+  if (!estabaEnTramos || enUnHueco.some((campo) => estabaEnTramos[campo] === estaba[campo])) return llevados;
+  const deTramos = llevarKm(n, enLaBase, base, suya);
+  const conLosSuyos = (km: number) =>
+    CAMPOS.map((c) => (deAntes[c] === km ? suya[c] : null)).find((x) => x !== null) ?? km;
+  return {
+    ...deTramos,
+    partes: deTramos.partes.map((parte) => ({
+      ...parte,
+      dias: parte.dias.map((d) => ({ ...d, kmDesde: conLosSuyos(d.kmDesde), kmHasta: conLosSuyos(d.kmHasta) })),
+    })),
   };
 }
 
@@ -553,35 +666,6 @@ function comoSePidio(corregidos: DatoDeSegmentoCorregido[], { leida, km }: Pedid
   }));
   const antes = corregidos.indexOf(deKm[0] as DatoDeSegmentoCorregido);
   return [...corregidos.slice(0, antes), ...suyos, ...corregidos.slice(antes + deKm.length)];
-}
-
-/** Los extremos que cambian en unos días, con los números de cada numeración. */
-function loQueCambio(
-  n: Numeraciones,
-  base: FechaCivil,
-  estaba: Progresivas,
-  queda: Progresivas,
-  dias: Progresivas & Dias,
-): DatoDeSegmentoCorregido[] {
-  const inicios = comienzos(n, dias);
-  return inicios.flatMap((vigenteDesde, i) => {
-    const antes = traducirSegmento(n, estaba, base, vigenteDesde);
-    const despues = traducirSegmento(n, queda, base, vigenteDesde);
-    const siguen = antes?.mismosExtremos && despues?.mismosExtremos;
-    // Si cambia el orden de los tramos, se comparan el menor con el menor y el mayor con el mayor.
-    const enSentido = (km: Progresivas) => (mismoSentido(km, queda) ? km : alReves(km));
-    const era = siguen ? antes.km : enSentido(antes?.km ?? estaba);
-    const enPuntos = siguen ? despues.km : enSentido(dias);
-    // Si en el borde de dos tramos cambian los dos números y la misma vía sale cambiando uno, es ese, como está guardada.
-    const va =
-      cambian(era, enPuntos).length === 2 && cambian(era, alReves(enPuntos)).length === 1
-        ? alReves(enPuntos)
-        : enPuntos;
-    return cambian(era, va).map((campo) => ({
-      ...{ campo, anterior: era[campo], valor: va[campo] },
-      ...{ vigenteDesde, vigenteHasta: inicios[i + 1] ?? dias.vigenteHasta },
-    }));
-  });
 }
 
 /** Por extremo y por día, juntando los días seguidos en que dice lo mismo. */

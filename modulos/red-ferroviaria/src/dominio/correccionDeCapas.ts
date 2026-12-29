@@ -45,6 +45,8 @@ export type VersionDeSegmento = {
   enLaVia?: Metros[];
   /** Con `enLaVia`: ahí no se puede leer, pero se sabe que no termina en ninguno de los puntos que se corrigen. */
   enOtrosPuntos?: boolean;
+  /** Con un «cambio» desde el día en que termina: ese día dice los mismos km que se corrigen, aunque acá no se vea. */
+  mismosKmAlTerminar?: boolean;
   /** Es la misma que la anterior, separada solo porque se corrió un tramo (`origenDeVersiones.ts`). Si falta, es otra. */
   mismaCarga?: boolean;
 };
@@ -505,6 +507,7 @@ export function decidirCorreccionDeSegmento(
       !(deKm && (piezas[a]?.enOtrosPuntos || piezas[b]?.enOtrosPuntos)) &&
       (noSeLee(a) ||
         noSeLee(b) ||
+        (deKm && piezas[a]?.mismosKmAlTerminar) ||
         comoTexto(leerDato(piezas[a] as Pieza, campo)) === comoTexto(leerDato(piezas[b] as Pieza, campo)));
     let desde = inicio;
     let hasta = inicio;

@@ -731,8 +731,8 @@ export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-camb
  * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
  *
  * Los km de `corregidos` van en la numeración en que se los pidió. `kmPorNumeracion` viene solo si los días corregidos tienen
- * más de una, porque en el ramal se corrió un tramo (T1-517), o si cambió algún día que `corregidos` no dice: los dice todos,
- * cada uno con el número que tuvo esos días.
+ * más de una, porque en el ramal se corrió un tramo (T1-517), o si `corregidos` no dice lo mismo que quedó guardado: los dice
+ * todos, cada uno con el número que tuvo esos días y en el extremo que cambió en la versión de esos días (T1-556).
  * `corrimientos` viene solo si se corrigió el inicio para atrás, pasando el día en que se corrió su tramo: los días agregados
  * van con los km de `antes`, y desde cada `vigenteDesde`, con los de `despues`.
  */
