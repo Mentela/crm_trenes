@@ -34,7 +34,7 @@ La situación de un tramo, su responsable de mantenimiento o circulación y el e
 - **Sensible, prioridad alta:** quién es responsable de un tramo decide qué ve un subcontratista (contrato 7.2.10.2).
 - El plazo fijo lo sumó la sesión de revisión en la PR #520, 2026-12-25.
 - Seguimiento de la PR #442. La baja de un paso a nivel y la afectación de tramos van en [T1-382](T1-382-red-ferroviaria-rutas-de-los-cambios-de-extension-con-acto-y-confirmacion.md).
-- El criterio del responsable y el corrimiento lo sumó la sesión de revisión en la PR #609, 2026-12-29: hasta ahora se aceptaba, y desde el día del corrimiento la asignación quedaba en otra vía. T1-508 lo había aceptado; su nota quedó corregida.
+- El criterio del responsable y el corrimiento lo sumó la sesión de revisión en la PR #609, 2026-12-29: hasta ahora se aceptaba, y desde el día del corrimiento la asignación quedaba en otra vía. **Corrige la nota de T1-508**, que en «Qué queda sin cumplir o sin probar» dice que una asignación desde antes de un cambio de progresivas, cuyos km después son de otra vía, se acepta: ya no, vale lo de acá. Ese archivo no se toca porque una PR de tarea que cambia el de otra espera a una persona (`herramientas/pr.mjs`). La descripción de la PR #613 no se puede editar y dice que se corrigió ahí: vale esta nota.
 
 ### Qué se hizo
 
