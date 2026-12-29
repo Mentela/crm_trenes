@@ -15,6 +15,7 @@ import {
   estaEnAlguno,
   kmQueQuedanSinTramo,
   patioFueraDeLaRed,
+  patioQueSeSale,
   puntoFueraDeLaRed,
   responsableQueCambiaDeVia,
   segmentoSinTramo,
@@ -92,27 +93,25 @@ export async function diasQueCambian(
   return [vigenteDesde, ...rows.map((f) => f.dia)];
 }
 
-/** Los patios con un límite que estaba en el tramo y queda fuera de todos (reglamento operativo art. 14; T1-420). */
+/** Los patios con un límite que queda fuera de todos los tramos (reglamento operativo art. 14; `patioQueSeSale`). */
 const patiosConLimitesAfuera = (
   estaciones: Awaited<ReturnType<typeof leerPuntos>>,
-  vigente: ExtensionDeTramo,
-  quedan: readonly ExtensionDeTramo[],
+  corrimiento: Parameters<typeof patioQueSeSale>[1],
   fecha: FechaCivil,
 ): ElementoEncima[] =>
   estaciones.flatMap((f) => {
     if (f.patio_km_inicio === null || f.patio_km_fin === null) return [];
     const limites = { kmDesde: Number(f.patio_km_inicio), kmHasta: Number(f.patio_km_fin) };
-    const sale = [limites.kmDesde, limites.kmHasta].some(
-      (km) => estaEnAlguno([vigente], km) && !estaEnAlguno(quedan, km),
-    );
-    return sale ? [{ campo: `estaciones/${f.estacion_id}`, mensaje: patioFueraDeLaRed(limites, fecha) }] : [];
+    if (!patioQueSeSale({ km: Number(f.km), limites }, corrimiento)) return [];
+    return [{ campo: `estaciones/${f.estacion_id}`, mensaje: patioFueraDeLaRed(limites, fecha) }];
   });
 
 /** Lo que ese día quedaría en los km viejos, en orden: responsables, estaciones, pasos a nivel y obras de arte. */
 async function encimaEseDia(trx: Conexion, c: Corrimiento, fecha: FechaCivil): Promise<ElementoEncima[]> {
   const { vigente, nueva } = c;
   const { ramal, kmDesde, kmHasta } = vigente;
-  const quedan = [nueva, ...c.otros.filter((t) => rigeEn(t, fecha))];
+  const otros = c.otros.filter((t) => rigeEn(t, fecha));
+  const quedan = [nueva, ...otros];
   const fuera = (carpeta: string, que: string, puntos: { id: string; km: number }[]): ElementoEncima[] =>
     puntos
       .filter((p) => estaEnAlguno([vigente], p.km) && !estaEnAlguno(quedan, p.km))
@@ -134,7 +133,7 @@ async function encimaEseDia(trx: Conexion, c: Corrimiento, fecha: FechaCivil): P
       "la estación",
       estaciones.map((f) => ({ id: f.estacion_id, km: Number(f.km) })),
     ),
-    ...patiosConLimitesAfuera(estaciones, vigente, quedan, fecha),
+    ...patiosConLimitesAfuera(estaciones, { vigente, nueva, otros }, fecha),
     ...fuera(
       "pasos-a-nivel",
       "el paso a nivel",

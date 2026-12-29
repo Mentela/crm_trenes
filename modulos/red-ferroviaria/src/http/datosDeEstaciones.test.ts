@@ -40,6 +40,8 @@ const RAMALES: Record<string, string[]> = {
   belgrano: ["b1"],
   "san-martin": ["s1"],
 };
+/** Los que tienen dos tramos seguidos, del km 10 al 20 y del 20 al 30. */
+const CON_DOS_TRAMOS = ["sigue-abajo", "sigue-arriba", "sigue-justo", "sale-abajo", "sale-arriba", "otra-punta"];
 
 const guardados = new Map<string, { huella: string; tamano: number }>();
 const almacen = {
@@ -62,12 +64,18 @@ beforeAll(async () => {
     const contenido = [
       "pagina;fila;ramal;entre;km_desde;km_hasta;longitud;vias;km_via;situacion",
       ...ramales.map((ramal, i) => `21;${i + 1};${ramal};A – B;0,000;10,000;10,000;;;en operación`),
+      ...(linea === "urquiza" ? CON_DOS_TRAMOS : []).flatMap((ramal, i) => [
+        `22;${2 * i + 1};${ramal};A – B;10,000;20,000;10,000;;;en operación`,
+        `22;${2 * i + 2};${ramal};B – C;20,000;30,000;10,000;;;en operación`,
+      ]),
       "",
     ].join("\n");
     await e.escribir(`${CARGA}/listados-de-ramales`, importacion(linea, `${linea}.csv`, contenido));
   }
-  const { rows } = await e.base.pool.query("select ramal, tramo_id::text as id from red_ferroviaria.tramos");
-  for (const t of rows) tramos.set(t.ramal, t.id);
+  const { rows } = await e.base.pool.query(
+    "select ramal, tramo_id::text as id, km_desde::float8 as desde from red_ferroviaria.tramos",
+  );
+  for (const t of rows) tramos.set(t.desde === 0 ? t.ramal : `${t.ramal}/${t.desde}`, t.id);
 });
 afterAll(() => e?.cerrar());
 
@@ -472,6 +480,55 @@ describe("correr un tramo con un patio encima", () => {
       PROGRESIVAS,
     );
     expect(despues.errores[0].mensaje).toContain("2026-06-01");
+  });
+
+  // Técnico 24.1.3; reglamento operativo art. 14: un patio sobre la unión de dos tramos que se corren 5 km, uno por vez y
+  // empezando por el del lado hacia el que van.
+  const HACIA_ARRIBA = [
+    [20, 25, 35],
+    [10, 15, 25],
+  ] as const;
+  const HACIA_ABAJO = [
+    [10, 5, 15],
+    [20, 15, 25],
+  ] as const;
+  it.each([
+    { ramal: "sigue-arriba", km: 19, orden: HACIA_ARRIBA, corre: 5, frena: false },
+    { ramal: "sigue-justo", km: 20, orden: HACIA_ARRIBA, corre: 5, frena: false },
+    { ramal: "sigue-abajo", km: 21, orden: HACIA_ABAJO, corre: -5, frena: false },
+    { ramal: "sale-arriba", km: 21, orden: HACIA_ARRIBA, corre: 5, frena: true },
+    { ramal: "sale-abajo", km: 19, orden: HACIA_ABAJO, corre: -5, frena: true },
+  ])("REQ-RED-003: un patio sobre la unión de dos tramos no traba correr los dos ($ramal)", async (caso) => {
+    const { ramal, km, orden, corre, frena } = caso;
+    const id = await cargar(ramal, km, patio(18, 22));
+    const corregir = () => e.escribir(DATOS, cambio(id, { km: km + corre, ...patio(18 + corre, 22 + corre) }));
+    const [primero, segundo] = orden.map(([tramo, desde, hasta]) => correr(`${ramal}/${tramo}`, desde, hasta));
+    if (frena) {
+      // El km sale con el primer tramo: se corrige lo que dice el error, desde el mismo día, y se sigue.
+      const r = await rechazar(409, primero as object, "tramo-con-elementos-encima", undefined, PROGRESIVAS);
+      expect(r.errores).toEqual([{ campo: `estaciones/${id}`, mensaje: expect.stringContaining("la estación") }]);
+      await corregir();
+    }
+    await e.escribir(PROGRESIVAS, primero as object);
+    await e.escribir(PROGRESIVAS, segundo as object);
+    if (!frena) await corregir();
+    expect(await dice(id, VISPERA)).toEqual(["patio", [18, 22], km]);
+    expect(await dice(id, DIA)).toEqual(["patio", [18 + corre, 22 + corre], km + corre]);
+  });
+
+  it("REQ-RED-003: con otro tramo al lado, un límite que sale por la punta que no es la unión sigue frenando", async () => {
+    const delSegundo = await cargar("otra-punta", 29, patio(21, 30));
+    const delPrimero = await cargar("otra-punta", 17, patio(11, 18));
+    const frena = async (cuerpo: object, id: string) => {
+      const r = await rechazar(409, cuerpo, "tramo-con-elementos-encima", undefined, PROGRESIVAS);
+      const mensaje = expect.stringContaining("los límites del patio");
+      expect(r.errores).toEqual([{ campo: `estaciones/${id}`, mensaje }]);
+    };
+    // Corrido e invertido, la unión (km 20) pasa a ser el km 35, y el límite 21 queda afuera por el km 25.
+    await frena(correr("otra-punta/20", 35, 25), delSegundo);
+    // Corrido el segundo, el primero ya no tiene otro pegado: nada explica que el límite 11 quede afuera.
+    await e.escribir(PROGRESIVAS, correr("otra-punta/20", 25, 35));
+    await frena(correr("otra-punta/10", 15, 25), delPrimero);
   });
 
   it("REQ-RED-003: en un tramo que se invierte, el límite de inicio pasa a ser el mayor", async () => {

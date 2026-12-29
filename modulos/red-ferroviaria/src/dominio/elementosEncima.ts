@@ -64,6 +64,29 @@ export const puntoFueraDeLaRed = (que: string, km: number, desde: FechaCivil) =>
 export const patioFueraDeLaRed = (limites: Progresivas, desde: FechaCivil) =>
   `los límites del patio (${rango(limites)}) quedan fuera de todo tramo desde el ${desde}`;
 
+/**
+ * Un límite del patio estaba en el tramo que se corre, queda fuera de todos y nada lo explica (reglamento operativo art. 14;
+ * T1-420). Dos tramos seguidos se corren uno por vez, y entre uno y otro un patio sobre la unión queda un rato con un límite
+ * afuera. No frena entonces:
+ * - si su km está en otro tramo: el patio se corrige cuando se corra ese;
+ * - si el límite sale por el lado de la unión con un tramo que todavía no se corrió: es como queda el patio ya corregido, y
+ *   ese límite vuelve a tener tramo cuando se corra el otro.
+ */
+export function patioQueSeSale(
+  { km, limites }: { km: number; limites: Progresivas },
+  { vigente, nueva, otros }: { vigente: Progresivas; nueva: Progresivas; otros: readonly Progresivas[] },
+): boolean {
+  if (estaEnAlguno(otros, km)) return false;
+  const uniones = [vigente.kmDesde, vigente.kmHasta]
+    .filter((extremo) => estaEnAlguno(otros, extremo))
+    .map((extremo) => traducirKm(vigente, nueva, extremo));
+  const porUnaUnion = (limite: number) =>
+    uniones.some((union) => enComun({ kmDesde: union, kmHasta: limite }, nueva) === null);
+  return [limites.kmDesde, limites.kmHasta].some(
+    (limite) => estaEnAlguno([vigente], limite) && !estaEnAlguno([nueva, ...otros], limite) && !porUnaUnion(limite),
+  );
+}
+
 export const responsableQueCambiaDeVia = (a: Progresivas & { funcion: string }, cambio: string, desde: FechaCivil) =>
   `la asignación de ${a.funcion} (${rango(a)}): desde el ${desde}, ${cambio}`;
 
