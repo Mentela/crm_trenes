@@ -55,13 +55,16 @@ export type ManipulacionDeUnPdf = Manipulacion & {
 /** El almacén no mostró el historial de la clave: no se sabe si es sana, y así se informa (sin nombrar la clave). */
 export type HistorialSinVer = { motivo: "sin-permiso" | "historial-no-disponible"; problema: string };
 
-/** Un PDF que no se pudo verificar, entero o su historial, para la alerta y la auditoría. */
+/**
+ * Un PDF que no se pudo verificar, entero o su historial, para la alerta y la auditoría. `no-leido`: se cargó mientras se
+ * verificaba y se agotaron las vueltas (`conLosPdfLeidos`).
+ */
 export type PdfSinVerificar = {
   comprobado: DocumentoConPdf;
   documentoId: string;
   clave: string;
   version: string;
-  motivo: HistorialSinVer["motivo"] | ContenidoSinPermiso["motivo"];
+  motivo: HistorialSinVer["motivo"] | ContenidoSinPermiso["motivo"] | "no-leido";
 };
 
 /** Un PDF cuyo contenido no es el registrado, para la alerta y la auditoría. */
@@ -174,6 +177,7 @@ const SIN_VERIFICAR: Readonly<Record<PdfSinVerificar["motivo"], [que: string, po
     "No se pudo verificar el historial de",
     "el almacén no encontró una de las versiones que listó",
   ],
+  "no-leido": ["No se llegó a leer", "se cargaron otros mientras se verificaba, en cada una de las vueltas"],
 };
 
 /**
@@ -223,23 +227,28 @@ export function alertasDe(log: LogDeLaVerificacion | undefined, registro: Regist
 /** Bytes que ocupa como mucho, en el JSON de la auditoría, un texto que sale de la fila. Las claves del módulo entran. */
 export const TOPE_DE_UN_TEXTO_AUDITADO = 300;
 
+const YA_RECORTADO = /… \(recortado: tiene (\d{1,9}) caracteres\)$/;
+
 const bytesEnJson = (texto: string) => Buffer.byteLength(JSON.stringify(texto)) - 2;
 
 /**
  * Un texto de la fila (una clave, una versión, el id de un documento) como va a la auditoría, al log o al detalle: quien
  * reescribe la base puede poner una clave de más de los 128 KiB que admite un registro (`LIMITES_DE_AUDITORIA`), y sin
- * recortarla la alteración quedaría sin auditar (T1-372). Corta entre caracteres enteros y dice cuántos había.
+ * recortarla la alteración quedaría sin auditar (T1-372). Corta entre caracteres enteros y dice cuántos había; si ya
+ * estaba recortado, los del original.
  */
-export function recortarTexto(texto: string): string {
-  if (bytesEnJson(texto) <= TOPE_DE_UN_TEXTO_AUDITADO) return texto;
+export function recortarTexto(texto: string, tope: number = TOPE_DE_UN_TEXTO_AUDITADO): string {
+  const [marca = "", caracteres = texto.length] = YA_RECORTADO.exec(texto) ?? [];
+  const original = texto.slice(0, texto.length - marca.length);
+  if (bytesEnJson(original) <= tope) return texto;
   let corto = "";
   let bytes = 0;
-  for (const caracter of texto) {
+  for (const caracter of original) {
     bytes += bytesEnJson(caracter);
-    if (bytes > TOPE_DE_UN_TEXTO_AUDITADO) break;
+    if (bytes > tope) break;
     corto += caracter;
   }
-  return `${corto}… (recortado: tiene ${texto.length} caracteres)`;
+  return `${corto}… (recortado: tiene ${caracteres} caracteres)`;
 }
 
 /**
@@ -253,7 +262,8 @@ export const TOPE_DE_ENTRADAS_AUDITADAS = 600;
  * Las entradas de un PDF que van a la auditoría, de la más nueva a la más vieja. Si no entran todas, quedan las más nuevas
  * y, en el último lugar, la primera marca de borrado: dice cuándo se borró el PDF por primera vez.
  */
-function entradasParaAuditar(historial: readonly OtraEntrada[], tope: number): OtraEntrada[] {
+export function entradasParaAuditar(historial: readonly OtraEntrada[], tope: number): OtraEntrada[] {
+  if (tope === 0) return [];
   const ordenadas = [...historial].sort((a, b) => b.modificado.getTime() - a.modificado.getTime());
   const elegidas = ordenadas.slice(0, tope);
   const primeraMarca = ordenadas.filter((e) => e.marcaDeBorrado).at(-1);
@@ -261,10 +271,15 @@ function entradasParaAuditar(historial: readonly OtraEntrada[], tope: number): O
   return elegidas;
 }
 
+/** Al menos una por PDF: con más PDF que entradas, queda la primera marca de borrado de cada uno. */
+export const topePorPdf = (manipulados: number) =>
+  Math.max(1, Math.floor(TOPE_DE_ENTRADAS_AUDITADAS / Math.max(1, manipulados)));
+
 /** Los historiales para la auditoría de la verificación; `otrasEntradas` dice cuántas hay aunque no entren todas. */
-export function historialesParaAuditar(manipulaciones: readonly ManipulacionDeUnPdf[]) {
-  // Al menos una por PDF: con más PDF que entradas, queda la primera marca de borrado de cada uno.
-  const porPdf = Math.max(1, Math.floor(TOPE_DE_ENTRADAS_AUDITADAS / Math.max(1, manipulaciones.length)));
+export function historialesParaAuditar(
+  manipulaciones: readonly ManipulacionDeUnPdf[],
+  porPdf = topePorPdf(manipulaciones.length),
+) {
   return manipulaciones.map(({ problema: _, historial, ...m }) => ({
     ...m,
     ...(historial === null

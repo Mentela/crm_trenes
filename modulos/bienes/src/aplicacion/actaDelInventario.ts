@@ -50,7 +50,7 @@ import {
 } from "./evidencias.ts";
 import { type PdfVerificado, recortarTexto } from "./historialDeLosPdfDelActa.ts";
 import { asentarIntencionDePdf, registrarIntencionDePdf } from "./intencionesDePdfDelActa.ts";
-import { type ArchivosLeidos, contraLoLeido, llaveDe, nombrePara, type PdfPorVerificar } from "./lecturaDeLosPdf.ts";
+import { type ArchivosLeidos, contraLoLeido, lecturaDe, nombrePara, type PdfPorVerificar } from "./lecturaDeLosPdf.ts";
 import { type DuenoDeLosTextos, guardarTextos } from "./textosDeLaAuditoria.ts";
 
 export type { ArchivoGuardadoDelActa, PdfNuevo, RegistroEncadenado } from "./evidencias.ts";
@@ -572,7 +572,7 @@ export const pdfsParaAuditar = (
 ): PdfVerificado[] =>
   pdfsDe(pruebas).map((pdf) => ({
     ...nombrePara(pdf),
-    motivos: archivos.porDocumento.get(llaveDe(pdf))?.motivos ?? [],
+    motivos: lecturaDe(archivos, pdf).motivos,
   }));
 
 export type PruebaDelInventario = {

@@ -969,4 +969,38 @@ describe("un PDF que no se puede leer no corta la verificación, y lo que la esq
     expect(delAlmacen(verificacion)).toEqual([SANA, SANA, SANA, SANA]);
     expect(abiertas).toEqual([]);
   });
+
+  it("REQ-BIE-006: si en cada vuelta se carga otra constancia, la última queda sin verificar en la respuesta, en la auditoría y en la alerta, y no como sana", async () => {
+    const cargadas: { id: string; archivo: Archivo }[] = [];
+    const cargarOtra = async () => {
+      const nueva = await comunicar(inventario.id, `Constancia de la vuelta ${cargadas.length + 1}`);
+      cargadas.push(nueva);
+      alLeer.set(nueva.archivo.clave, cargarOtra);
+    };
+    alLeer.set(inventario.archivo.clave, cargarOtra);
+    const verificacion = await verificar(inventario.id);
+    const sinLeer = cargadas.at(-1) as { id: string; archivo: Archivo };
+    // Una por vuelta: se leyeron todas menos la última.
+    expect(cargadas).toHaveLength(5);
+    expect(verificacion.integro).toBe(false);
+    expect(soloDelAlmacen(verificacion)).toEqual([
+      {
+        comprobado: "constancia-de-envio",
+        contra: "almacen",
+        coincide: false,
+        sinVerificar: true,
+        detalle: `Constancia de la comunicación ${sinLeer.id}: no se pudo verificar, no se leyó del almacén`,
+      },
+    ]);
+    const { clave, version } = sinLeer.archivo;
+    expect(alertas()).toEqual([
+      expect.objectContaining({ inventarioId: inventario.id, documentoId: sinLeer.id, clave, motivo: "no-leido" }),
+    ]);
+    const registro = await auditada();
+    const enElRegistro = { comprobado: "constancia-de-envio", documentoId: sinLeer.id, clave, version };
+    expect(registro?.sinVerificar).toEqual([{ ...enElRegistro, motivo: "no-leido" }]);
+    expect(registro?.archivos?.filter((a) => (a.motivos as string[]).length > 0)).toEqual([
+      { ...enElRegistro, motivos: ["no-leido"] },
+    ]);
+  });
 });

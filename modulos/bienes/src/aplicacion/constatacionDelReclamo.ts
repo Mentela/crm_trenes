@@ -69,10 +69,9 @@ import {
   auditarLoVisto,
   conLosPdfLeidos,
   contraLoLeido,
-  loVistoEnElAlmacen,
+  lecturaDe,
   nombrePara,
   type PdfPorVerificar,
-  problemaDe,
   sinLeerNada,
 } from "./lecturaDeLosPdf.ts";
 import {
@@ -88,6 +87,7 @@ import {
   TIPO_DEL_RECLAMO,
   tomarReclamoParaEscribir,
 } from "./reclamos.ts";
+import { type RegistroPorAcotar, registroQueEntra } from "./registroDeLaVerificacion.ts";
 
 /** Acciones con que se encadenan en la auditoría los pasos de la constatación. */
 export const ACCIONES_DE_LA_CONSTATACION = {
@@ -838,6 +838,8 @@ async function compararYAuditar(
   const contra = (registro: { secuencia: number; huella: string }, accion: string, esperado: Record<string, unknown>) =>
     contraElRegistro(trx, registro, recurso, "este reclamo", accion, esperado);
   const comprobaciones: ComprobacionDeLaConstatacion[] = [];
+  /** Por documento, qué no coincidió con su registro: las comprobaciones no lo nombran. */
+  const malRegistrados = new Map<string, string>();
   const c = reclamo.constatacion;
   if (c) {
     comprobaciones.push(contraLoLeido(leidos, actaDe(c)));
@@ -852,6 +854,7 @@ async function compararYAuditar(
       cargadaPor: c.cargadaPor,
       cargadaEn: c.cargadaEn,
     });
+    if (delActa !== null) malRegistrados.set(c.id, delActa);
     comprobaciones.push(
       comprobacion(
         "acta-de-constatacion",
@@ -892,6 +895,7 @@ async function compararYAuditar(
         registradaPor: m.registradaPor,
         registradaEn: m.registradaEn,
       });
+      if (problema !== null) malRegistrados.set(m.id, problema);
       comprobaciones.push(
         comprobacion(
           "constancia-de-envio",
@@ -909,13 +913,24 @@ async function compararYAuditar(
     comprobaciones,
     quienConstato: QUIEN_CONSTATO,
   };
-  const archivos = pdfs.map((pdf) => ({ ...nombrePara(pdf), problema: problemaDe(leidos, pdf) }));
+  const archivos = pdfs.map((pdf) => ({ ...nombrePara(pdf), problema: lecturaDe(leidos, pdf).problema }));
+  // La respuesta la lee cualquier rol con lectura: la clave y las versiones van solo acá (T1-356).
+  const detalle = { comprobaciones, ...(archivos.length > 0 ? { archivos } : {}) };
+  const porAcotar: RegistroPorAcotar = {
+    fijo: { reclamoId, integro: resultado.integro, quienConstato: QUIEN_CONSTATO },
+    detalle,
+    pdfs: pdfs.map((pdf) => ({ ...nombrePara(pdf), motivos: lecturaDe(leidos, pdf).motivos })),
+    contraElRegistro: malRegistrados,
+    comprobaciones: {
+      sinPdf: comprobaciones.filter((x) => x.comprobado === "confirmacion" && !x.coincide),
+      habia: comprobaciones.length,
+    },
+  };
   await auditar<TablasDeBienes>(trx, {
     actor: actorDe(usuario),
     accion: "verificar-constatacion",
     recurso,
-    // La respuesta la lee cualquier rol con lectura: la clave y las versiones van solo acá (T1-356).
-    despues: { ...resultado, ...(archivos.length > 0 ? { archivos } : {}), ...loVistoEnElAlmacen(leidos) },
+    despues: resultado.integro ? { ...porAcotar.fijo, ...detalle } : registroQueEntra(porAcotar, leidos),
   });
   return resultado;
 }

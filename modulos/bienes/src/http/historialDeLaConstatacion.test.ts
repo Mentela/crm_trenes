@@ -3,6 +3,7 @@
 // vuelto a subir con los mismos bytes no coincide, alerta y deja su historial en la auditoría. Contra PostgreSQL real,
 // atendido con crm_app, y el MinIO de `@crm/archivos/pruebas` (ADR 0006), con la app y su log.
 import type { AlmacenS3 } from "@crm/archivos";
+import { LIMITES_DE_AUDITORIA } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -168,6 +169,7 @@ type Auditada = {
   historiales?: Record<string, unknown>[];
   sinVerificar?: Record<string, unknown>[];
   alterados?: Record<string, unknown>[];
+  comprobaciones?: Comprobacion[];
 };
 
 const TERMINADA = "verificar-constatacion";
@@ -198,20 +200,25 @@ const errorDeS3 = (name: string, httpStatusCode: number) =>
   Object.assign(new Error(`${name} de prueba`), { name, $metadata: { httpStatusCode } });
 const SIN_CONEXION = new Error("connect ECONNREFUSED 127.0.0.1:9000");
 
-/** Reescribe el PDF del acta en la fila, como dueño de la base y con los triggers apagados. */
-async function reescribirElActa({ acta }: Constatado, archivo: Partial<Archivo>) {
-  const { clave, version } = { ...acta.archivo, ...archivo };
+/** Reescribe una fila como dueño de la base y con los triggers apagados. */
+async function reescribir(consulta: string, valores: string[]) {
   const cliente = await entorno.base.pool.connect();
   try {
     await cliente.query("set session_replication_role = replica");
-    await cliente.query(
-      "update bienes.constataciones_de_reclamo set archivo_clave = $2, archivo_version = $3 where id = $1",
-      [acta.id, clave, version],
-    );
+    await cliente.query(consulta, valores);
   } finally {
     await cliente.query("reset session_replication_role");
     cliente.release();
   }
+}
+
+/** Reescribe el PDF del acta en la fila. */
+async function reescribirElActa({ acta }: Constatado, archivo: Partial<Archivo>) {
+  const { clave, version } = { ...acta.archivo, ...archivo };
+  await reescribir(
+    "update bienes.constataciones_de_reclamo set archivo_clave = $2, archivo_version = $3 where id = $1",
+    [acta.id, clave, version],
+  );
 }
 
 describe("la verificación de la constatación mira el historial de la clave de cada PDF (T1-372)", () => {
@@ -490,4 +497,147 @@ describe("la verificación de la constatación que no puede ver todo o no termin
     expect(resumen(verificacion)).toEqual(["coincide", "coincide", "coincide"]);
     expect(abiertas).toEqual([]);
   });
+
+  it("REQ-BIE-007: si en cada vuelta se carga otra constancia, la última queda sin verificar en la respuesta, en la auditoría y en la alerta", async () => {
+    const reclamo = await constatado();
+    const cargadas: Documento[] = [];
+    const cargarOtra = async () => {
+      const nueva = await comunicar(reclamo.id);
+      cargadas.push(nueva);
+      alLeer.set(nueva.archivo.clave, cargarOtra);
+    };
+    alLeer.set(reclamo.acta.archivo.clave, cargarOtra);
+    const verificacion = await verificar(reclamo);
+    const sinLeer = cargadas.at(-1) as Documento;
+    // Una por vuelta: se leyeron todas menos la última.
+    expect(cargadas).toHaveLength(5);
+    expect(verificacion.integro).toBe(false);
+    expect(verificacion.comprobaciones.filter((c) => !c.coincide)).toEqual([
+      {
+        comprobado: "constancia-de-envio",
+        contra: "almacen",
+        coincide: false,
+        sinVerificar: true,
+        detalle: `Constancia de la comunicación ${sinLeer.id}: no se pudo verificar, no se leyó del almacén`,
+      },
+    ]);
+    expect(alertas()).toEqual([
+      expect.objectContaining({ reclamoId: reclamo.id, documentoId: sinLeer.id, motivo: "no-leido" }),
+    ]);
+    const [auditada] = await auditadas(reclamo, TERMINADA);
+    const { clave, version } = sinLeer.archivo;
+    const enElRegistro = { comprobado: "constancia-de-envio", documentoId: sinLeer.id, clave, version };
+    expect(auditada?.sinVerificar).toEqual([{ ...enElRegistro, motivo: "no-leido" }]);
+    expect(auditada?.archivos?.filter((a) => a.problema !== null)).toEqual([
+      { ...enElRegistro, problema: "no se pudo verificar, no se leyó del almacén" },
+    ]);
+  });
+});
+
+describe("el registro de la verificación entra en la auditoría con muchas comunicaciones (T1-372)", () => {
+  /** El acta y `cuantas` constancias. */
+  async function conComunicaciones(cuantas: number): Promise<Constatado & { documentos: Documento[] }> {
+    const reclamo = await constatado();
+    const documentos = [reclamo.acta, reclamo.constancia];
+    while (documentos.length <= cuantas) documentos.push(await comunicar(reclamo.id));
+    return { ...reclamo, documentos };
+  }
+
+  /** De a pocos a la vez: son miles de escrituras. */
+  async function enTandas<T>(cosas: readonly T[], hacer: (cosa: T) => Promise<unknown>): Promise<void> {
+    for (let n = 0; n < cosas.length; n += 8) await Promise.all(cosas.slice(n, n + 8).map(hacer));
+  }
+
+  /** Borra cada PDF y lo vuelve a subir `veces` veces: `veces` + 1 entradas además de la registrada. */
+  const manipular = (documentos: readonly Documento[], veces: number) =>
+    enTandas(documentos, async (documento) => {
+      await borrarYVolverASubir(documento);
+      for (let n = 1; n < veces; n += 1) {
+        await escribirDirecto(delReal().directo, documento.archivo.clave, pdf(`otra ${n}`), {
+          tipo: "application/pdf",
+        });
+      }
+    });
+
+  const bytesDe = (registro: unknown) => Buffer.byteLength(JSON.stringify(registro));
+  type Recortado = { entradasDelHistorial?: { habia: number; guardadas: number } };
+  const recortadoDe = (registro?: Auditada) => (registro as { recortado?: Recortado } | undefined)?.recortado;
+
+  it("REQ-BIE-007: con 60 comunicaciones y 30 entradas de más en cada PDF responde 200, no íntegro, y el registro dice cuántas entradas había y cuántas se guardaron", async () => {
+    const reclamo = await conComunicaciones(60);
+    await manipular(reclamo.documentos, 29);
+    const verificacion = await verificar(reclamo);
+    expect(verificacion.integro).toBe(false);
+    expect(resumen(verificacion)).toEqual(reclamo.documentos.map(() => "no coincide"));
+
+    const registros = await auditadas(reclamo, TERMINADA);
+    expect(registros).toHaveLength(1);
+    expect(await auditadas(reclamo, INCOMPLETA)).toEqual([]);
+    const [auditada] = registros;
+    expect(bytesDe(auditada)).toBeLessThanOrEqual(LIMITES_DE_AUDITORIA.bytes);
+    // Ningún documento ni motivo se recorta, y de cada uno queda la primera marca de borrado.
+    expect(auditada?.comprobaciones).toEqual(verificacion.comprobaciones);
+    const historiales = auditada?.historiales ?? [];
+    expect(historiales.map((h) => h.documentoId).sort()).toEqual(reclamo.documentos.map((d) => d.id).sort());
+    let guardadas = 0;
+    for (const { motivo, otrasEntradas, historial } of historiales) {
+      expect([motivo, otrasEntradas]).toEqual(["re-subida-despues-de-un-borrado", 30]);
+      expect(historial).toContainEqual(expect.objectContaining({ marcaDeBorrado: true }));
+      guardadas += (historial as unknown[]).length;
+    }
+    expect(recortadoDe(auditada)).toEqual({ entradasDelHistorial: { habia: 61 * 30, guardadas } });
+    expect(guardadas).toBeLessThan(61 * 30);
+  }, 240_000);
+
+  it("REQ-BIE-007: con 165 comunicaciones, casi todas las que entran sin manipulación, también entra con todos los PDF manipulados o sin poder verse, termine o no", async () => {
+    const reclamo = await conComunicaciones(165);
+    expect((await verificar(reclamo)).integro).toBe(true);
+    const ids = reclamo.documentos.map((d) => d.id).sort();
+    const losDe = (registro?: Auditada) => (registro?.archivos ?? []).map((a) => a.documentoId).sort();
+
+    fallaAlListar.set("*", errorDeS3("AccessDenied", 403));
+    expect(resumen(await verificar(reclamo))).toEqual(ids.map(() => "sin verificar"));
+    const sinPermiso = (await auditadas(reclamo, TERMINADA)).at(-1);
+    expect(losDe(sinPermiso)).toEqual(ids);
+    for (const { motivos } of sinPermiso?.archivos ?? []) expect(motivos).toEqual(["sin-permiso"]);
+    fallaAlListar.clear();
+
+    await manipular(reclamo.documentos, 1);
+    // Además, una fila que no es la que se registró.
+    const { id: reescrita } = reclamo.constancia;
+    await reescribir("update bienes.comunicaciones_de_constatacion set medio = 'correo_electronico' where id = $1", [
+      reescrita,
+    ]);
+    const verificacion = await verificar(reclamo);
+    expect(verificacion.integro).toBe(false);
+    expect(resumen(verificacion)).toEqual(ids.map(() => "no coincide"));
+    const manipulada = (await auditadas(reclamo, TERMINADA)).at(-1);
+    expect(manipulada).toMatchObject({ reclamoId: reclamo.id, integro: false });
+    expect(bytesDe(manipulada)).toBeLessThanOrEqual(LIMITES_DE_AUDITORIA.bytes);
+    expect(losDe(manipulada)).toEqual(ids);
+    for (const archivo of manipulada?.archivos ?? []) {
+      expect(archivo).toMatchObject({
+        clave: expect.stringMatching(/^bienes\/.*\.pdf$/),
+        motivos: ["re-subida-despues-de-un-borrado"],
+        historial: { otrasEntradas: 2, entradas: [expect.anything(), expect.anything()] },
+      });
+    }
+    const malRegistrados = manipulada?.archivos?.filter((a) => "contraElRegistro" in a);
+    expect(malRegistrados).toEqual([
+      expect.objectContaining({ documentoId: reescrita, contraElRegistro: expect.stringMatching(/: medio$/) }),
+    ]);
+    // Entraron todas las entradas; lo que se resumió, las comprobaciones, queda dicho.
+    expect(recortadoDe(manipulada)).toEqual({
+      comprobaciones: { habia: 166 * 2, guardadas: 0 },
+      resumen: expect.any(String),
+    });
+
+    // Si después falla una lectura, lo ya visto también entra.
+    fallaAlLeer.set(reclamo.documentos.at(-1)?.archivo.clave ?? "", SIN_CONEXION);
+    expect((await verificacionDe(reclamo)).statusCode).toBe(500);
+    const [incompleta, ...otras] = await auditadas(reclamo, INCOMPLETA);
+    expect(otras).toEqual([]);
+    expect(incompleta).toMatchObject({ reclamoId: reclamo.id });
+    expect(incompleta).not.toHaveProperty("integro");
+  }, 240_000);
 });

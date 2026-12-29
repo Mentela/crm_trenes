@@ -27,6 +27,7 @@ import {
   type RegistroVerificado,
   recortarTexto,
 } from "./historialDeLosPdfDelActa.ts";
+import { registroQueEntra } from "./registroDeLaVerificacion.ts";
 
 /** Un PDF que nombra lo que se verifica: de qué documento es y su archivo registrado. */
 export type PdfPorVerificar<C extends DocumentoConPdf = DocumentoConPdf> = {
@@ -146,6 +147,20 @@ async function leerPdfs({ deps, leidos, alertas }: LecturaEnCurso, pdfs: readonl
   }
 }
 
+const SIN_LEER: LecturaDeUnPdf = {
+  problema: "no se pudo verificar, no se leyó del almacén",
+  motivos: ["no-leido"],
+  soloSinVerificar: true,
+};
+
+/** Un PDF que no se llegó a leer: queda sin verificar, con su alerta, para la respuesta y para la auditoría. */
+function anotarSinLeer({ leidos, alertas }: LecturaEnCurso, pdf: PdfPorVerificar): void {
+  const pendiente: PdfSinVerificar = { ...nombrePara(pdf), motivo: "no-leido" };
+  leidos.sinVerificar.push(pendiente);
+  alertas.sinVerificar(pendiente);
+  leidos.porDocumento.set(llaveDe(pdf), SIN_LEER);
+}
+
 /** Cuántas veces se vuelve a leer porque apareció otro PDF: cada una pide que alguien haya cargado uno mientras tanto. */
 const MAXIMO_DE_VUELTAS = 5;
 
@@ -163,9 +178,11 @@ export async function conLosPdfLeidos<R>(
   for (let vuelta = 1; ; vuelta += 1) {
     await leerPdfs(lectura, porLeer);
     const resultado = await foto((deLaFoto) => {
-      porLeer = deLaFoto;
-      // En la última se sigue igual: el que no se leyó queda sin verificar (`contraLoLeido`).
-      return vuelta >= MAXIMO_DE_VUELTAS || deLaFoto.every((pdf) => lectura.leidos.porDocumento.has(llaveDe(pdf)));
+      porLeer = deLaFoto.filter((pdf) => !lectura.leidos.porDocumento.has(llaveDe(pdf)));
+      if (vuelta < MAXIMO_DE_VUELTAS) return porLeer.length === 0;
+      // En la última se sigue igual, y lo que no se leyó queda sin verificar.
+      for (const pdf of porLeer) anotarSinLeer(lectura, pdf);
+      return true;
     });
     if (resultado !== null) return resultado;
   }
@@ -177,21 +194,19 @@ const NOMBRES: Readonly<Record<DocumentoConPdf, string>> = {
   "constancia-de-envio": "Constancia de la comunicación",
 };
 
-/** Qué no coincidió de un PDF, en palabras; `null` si está sano. */
-export const problemaDe = (leidos: ArchivosLeidos, pdf: PdfPorVerificar): string | null => {
-  const lectura = leidos.porDocumento.get(llaveDe(pdf));
-  return lectura ? lectura.problema : "no se pudo verificar, no se leyó del almacén";
-};
+/** Lo que dio leer un PDF; uno sin lectura nunca pasa por sano. */
+export const lecturaDe = (leidos: ArchivosLeidos, pdf: PdfPorVerificar): LecturaDeUnPdf =>
+  leidos.porDocumento.get(llaveDe(pdf)) ?? SIN_LEER;
 
 /** La comprobación de un PDF contra el almacén, nombrado por su documento y no por su clave (T1-356). */
 export function contraLoLeido<C extends DocumentoConPdf>(leidos: ArchivosLeidos, pdf: PdfPorVerificar<C>) {
   const nombre = `${NOMBRES[pdf.comprobado]} ${recortarTexto(pdf.documentoId)}`;
-  const problema = problemaDe(leidos, pdf);
+  const { problema, soloSinVerificar } = lecturaDe(leidos, pdf);
   return {
     comprobado: pdf.comprobado,
     contra: "almacen" as const,
     coincide: problema === null,
-    ...((leidos.porDocumento.get(llaveDe(pdf))?.soloSinVerificar ?? true) ? { sinVerificar: true as const } : {}),
+    ...(soloSinVerificar ? { sinVerificar: true as const } : {}),
     detalle: `${nombre}: ${problema ?? "el almacén lo tiene con su SHA-256 y una sola versión, la registrada"}`,
   };
 }
@@ -217,10 +232,16 @@ export async function auditarLoVisto(
 ): Promise<void> {
   try {
     const { alterados } = leidos;
-    const visto = { ...loVistoEnElAlmacen(leidos), ...(alterados.length > 0 ? { alterados } : {}) };
+    const detalle = alterados.length > 0 ? { alterados } : {};
+    const visto = { ...loVistoEnElAlmacen(leidos), ...detalle };
     if (Object.keys(visto).length === 0) return;
+    // Un inventario tiene un máximo de comunicaciones y siempre entra; un reclamo no lo tiene.
+    const despues =
+      "reclamoId" in registro
+        ? registroQueEntra({ fijo: registro, detalle, pdfs: [] }, leidos)
+        : { ...registro, ...visto };
     await enTransaccion(deps.db, (trx) =>
-      auditar<TablasDeBienes>(trx, { actor: actorDe(usuario), accion, recurso, despues: { ...registro, ...visto } }),
+      auditar<TablasDeBienes>(trx, { actor: actorDe(usuario), accion, recurso, despues }),
     );
   } catch (err) {
     // El error de la base puede copiar el registro, con la clave: el log del reclamo no la lleva (Ley 25.326, art. 9).
