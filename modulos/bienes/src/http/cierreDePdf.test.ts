@@ -18,6 +18,7 @@ import {
   textosDelRegistro,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { acortarElPlazoAlCerrar, servirSinTerminar } from "../lecturaLenta.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 
 const HORA = 60 * 60 * 1000;
@@ -701,6 +702,40 @@ describe("la huella de un PDF sin metadato y más largo que el registrado (T1-56
       });
     }
     expect(await estados(pendiente)).toEqual(["huella-distinta"]);
+  });
+
+  it("REQ-BIE-006: si no se termina de bajar en el plazo se cierra por su tamaño, y se confirma si después se lee entero, pero no con otro tamaño", async () => {
+    const { pendiente } = await conElControlPerdido();
+    const otro = new Uint8Array(pendiente.tamano + 50).fill(0x20);
+    const version = await escribirDirecto(elReal().directo, pendiente.clave, otro, { tipo: "application/pdf" });
+    const sinTerminar = await servirSinTerminar();
+    const plazo = acortarElPlazoAlCerrar();
+    const lento = (largo: number) => {
+      deLaConfiguracion = { ...elReal().almacen, urlFirmada: async () => sinTerminar.url(largo) };
+    };
+    try {
+      lento(otro.length);
+      const creado = await pedido(pendiente);
+      expect(creado).toMatchObject({
+        hallazgo: "tamano-distinto",
+        quedaria: "huella-distinta",
+        encontrado: { version, huella: null },
+      });
+      lento(otro.length + 1);
+      falla(await confirmar(creado.id), 409, "pdf-con-otro-hallazgo");
+      deLaConfiguracion = elReal().almacen;
+      falla(await confirmar(creado.id), 200);
+      expect(await estados(pendiente)).toEqual(["huella-distinta"]);
+      const registros = (await auditoria()).filter((r) => r.recurso === `bienes.cierre-de-pdf/${creado.id}`);
+      const visto = { version, tamano: otro.length, huellaDelMetadato: null };
+      expect(registros.map((r) => (r.despues.respuestaDelAlmacen as { encontrado: object }).encontrado)).toEqual([
+        { ...visto, huella: null, lecturaIncompleta: "plazo-vencido" },
+        { ...visto, huella: huellaDe(otro) },
+      ]);
+    } finally {
+      plazo.mockRestore();
+      await sinTerminar.cerrar();
+    }
   });
 });
 

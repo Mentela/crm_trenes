@@ -16,6 +16,7 @@ import {
   textosDelRegistro,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { acortarElPlazoAlCerrar, servirSinTerminar } from "../lecturaLenta.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 
 const HORA = 60 * 60 * 1000;
@@ -765,6 +766,89 @@ describe("la huella del archivo encontrado y los controles del cierre (T1-565)",
       expect(await estados(...dos)).toEqual(["pendiente", "pendiente"]);
     } finally {
       reloj.mockRestore();
+    }
+  });
+
+  it("REQ-BIE-005: una más larga que la registrada que no se termina de bajar en el plazo se cierra por su tamaño, y se confirma aunque la huella se sepa en una sola de las dos lecturas", async () => {
+    const [lentaAlPedir, lentaAlConfirmar] = await dosConElControlPerdido();
+    const larga = new Uint8Array(500).fill(0x41);
+    const de = new Map<string, string>();
+    for (const foto of [lentaAlPedir, lentaAlConfirmar]) de.set(foto.id, await escribir(foto, larga, {}));
+    const sinTerminar = await servirSinTerminar();
+    const plazo = acortarElPlazoAlCerrar();
+    const lenta = (foto: Foto, largo = larga.length) => {
+      reemplazos = {
+        urlFirmada: async (referencia) =>
+          referencia.clave === foto.clave ? sinTerminar.url(largo) : elReal().almacen.urlFirmada(referencia),
+      };
+    };
+    try {
+      lenta(lentaAlPedir);
+      const creado = await pedido(lentaAlPedir, lentaAlConfirmar);
+      expect(new Map(creado.fotos.map((f) => [f.fotoId, [f.hallazgo, f.encontrado]]))).toEqual(
+        new Map([
+          [lentaAlPedir.id, ["archivo-sin-huella", { version: de.get(lentaAlPedir.id), huella: null }]],
+          [
+            lentaAlConfirmar.id,
+            ["archivo-sin-huella", { version: de.get(lentaAlConfirmar.id), huella: huellaDe(larga) }],
+          ],
+        ]),
+      );
+      // Con otro tamaño no es lo que se pidió, aunque no se sepa ninguna de las dos huellas.
+      lenta(lentaAlPedir, larga.length + 1);
+      falla(await confirmar(creado.id), 409, "foto-con-otro-hallazgo");
+      lenta(lentaAlConfirmar);
+      falla(await confirmar(creado.id), 200);
+      expect(await estados(lentaAlPedir, lentaAlConfirmar)).toEqual(["fallida", "fallida"]);
+      const vista = (foto: Foto, entera: boolean) => ({
+        motivo: "archivo-sin-huella",
+        version: de.get(foto.id),
+        huellas: { intencion: foto.huella, metadato: null, recalculada: entera ? huellaDe(larga) : null },
+        tamano: larga.length,
+        ...(entera ? {} : { lecturaIncompleta: "plazo-vencido" }),
+      });
+      expect(await auditadas("pedir-cierre-de-fotos")).toEqual({
+        [lentaAlPedir.id]: vista(lentaAlPedir, false),
+        [lentaAlConfirmar.id]: vista(lentaAlConfirmar, true),
+      });
+      expect(await auditadas("confirmar-cierre-de-fotos")).toEqual({
+        [lentaAlPedir.id]: vista(lentaAlPedir, true),
+        [lentaAlConfirmar.id]: vista(lentaAlConfirmar, false),
+      });
+    } finally {
+      plazo.mockRestore();
+      await sinTerminar.cerrar();
+    }
+  });
+
+  it("REQ-BIE-005: una lenta que gasta el plazo del pedido no hace que la siguiente se cierre sin mirarla: 503", async () => {
+    const [lenta, siguiente] = await dosConElControlPerdido();
+    await escribir(lenta, new Uint8Array(500).fill(0x41), {});
+    await escribir(siguiente, contenido("pendiente"), {});
+    const sinTerminar = await servirSinTerminar();
+    const plazo = acortarElPlazoAlCerrar();
+    let ahora = Date.now();
+    const reloj = vi.spyOn(Date, "now").mockImplementation(() => ahora);
+    const leidas: string[] = [];
+    try {
+      reemplazos = {
+        urlFirmada: async (referencia) => {
+          leidas.push(referencia.clave);
+          if (referencia.clave === lenta.clave) {
+            ahora += 31_000;
+            return sinTerminar.url(500);
+          }
+          await new Promise((seguir) => setTimeout(seguir, 20));
+          return elReal().almacen.urlFirmada({ ...referencia, expiraEnSegundos: 60 });
+        },
+      };
+      falla(await pedirCierre([lenta, siguiente]), 503, "almacen-sin-comprobar");
+      expect(leidas).toEqual([lenta.clave, siguiente.clave]);
+      expect(await todo()).toEqual({ auditoria: [], eventos: [] });
+    } finally {
+      reloj.mockRestore();
+      plazo.mockRestore();
+      await sinTerminar.cerrar();
     }
   });
 });

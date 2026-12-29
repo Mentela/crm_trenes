@@ -9,7 +9,7 @@ import type { Usuario } from "@crm/identidad";
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { ErrorDeCampo } from "./bienes.ts";
 import type { EstadoDePedidoDeCierre, TextosDeLosControles } from "./cierreDeFotos.ts";
-import { MOTIVO_DEL_CIERRE_MAXIMO } from "./cierreDeFotos.ts";
+import { esElMismoArchivo, MOTIVO_DEL_CIERRE_MAXIMO } from "./cierreDeFotos.ts";
 import { esLaMismaPersona } from "./pedidoDeCongelamiento.ts";
 import { esTextoGuardable } from "./textosEnLaAuditoria.ts";
 
@@ -87,13 +87,17 @@ export function exigirCierreAbierto(estado: EstadoDePedidoDeCierre): void {
   );
 }
 
-/** Lo que se encontró: el hallazgo, la versión mirada y la huella recalculada de su contenido. */
-export type LoEncontrado = { hallazgo: HallazgoDePdf; version: string | null; huella: string | null };
+/** Lo que se encontró: el hallazgo, la versión mirada, la huella recalculada de su contenido y su tamaño, si se supo. */
+export type LoEncontrado = {
+  hallazgo: HallazgoDePdf;
+  version: string | null;
+  huella: string | null;
+  tamano?: number | null;
+};
 
 /** Quien confirma aprueba lo que el pedido dice que se encontró. Si ahora es otra cosa, 409: se rechaza y se pide de nuevo. */
 export function exigirLoMismoQueAlPedir(alPedir: LoEncontrado, ahora: LoEncontrado): void {
-  if (alPedir.hallazgo === ahora.hallazgo && alPedir.version === ahora.version && alPedir.huella === ahora.huella)
-    return;
+  if (alPedir.hallazgo === ahora.hallazgo && esElMismoArchivo(alPedir, ahora)) return;
   throw error(
     409,
     "pdf-con-otro-hallazgo",

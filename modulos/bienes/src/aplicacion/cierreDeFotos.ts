@@ -33,6 +33,7 @@ import { type DatosCierreDeFotos, type DatosFotoGuardadaPerdida, EVENTOS_DE_BIEN
 import type { EstadoDeFoto, TablasDeBienes } from "../db/esquema.ts";
 import {
   type ArchivoEncontrado,
+  type ArchivoMirado,
   type ControlSalteadoDeUnaFoto,
   controlesQueElPedidoNoDice,
   type EntradaDePedidoDeCierre,
@@ -73,7 +74,7 @@ import {
   type LogDeLaConciliacion,
   motivoParaNoAsentar,
 } from "./conciliacionDeFotos.ts";
-import { buscarEnElAlmacen, type Hallazgo as HallazgoDeLaClave } from "./conciliacionDePdfsDelActa.ts";
+import { buscarEnElAlmacen, type Hallazgo as HallazgoDeLaClave, porQueSinHuella } from "./conciliacionDePdfsDelActa.ts";
 import { ClaveCambiada, codigoDelErrorDelAlmacen, detalleDelError, ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import { almacenDeFotos, tamanoMaximoDe } from "./fotos.ts";
 import { informeCerrado, recursoDeObservacion } from "./observaciones.ts";
@@ -344,7 +345,7 @@ const SIN_CONTROL = "El almacén no se pudo comprobar con las fotos que ya está
 type Cerrable = {
   foto: FotoDelCierre;
   hallazgo: HallazgoDelCierreDeFotos;
-  encontrado: ArchivoEncontrado | null;
+  encontrado: ArchivoMirado | null;
   detalle: Record<string, unknown>;
 };
 
@@ -354,10 +355,10 @@ type Consulta = { cerrables: Cerrable[] } & ControlesDelCierre;
 /** Por qué no se podría asentar una foto cuyo archivo está bien (contrato 6.3.5); `null` si se puede. */
 const motivoSinCandado = (trx: Trx, foto: FotoDelCierre) => motivoParaNoAsentar(trx, foto, informeCerrado);
 
-/** El tamaño del archivo si se supo y, si por pasar el tope no se leyó entero, el tope: por eso no hay huella (T1-565). */
-const tamanoAuditado = ({ tamano, ...hallado }: Extract<HallazgoDeLaClave, { tipo: "esta" | "tamano-distinto" }>) => ({
-  ...(tamano === undefined ? {} : { tamano }),
-  ...(hallado.tipo === "tamano-distinto" && hallado.huella === null ? { topeDeLectura: hallado.topeDeLectura } : {}),
+/** El tamaño del archivo si se supo y, si no se leyó entero, por qué no hay huella (T1-565). */
+const tamanoAuditado = (hallado: Extract<HallazgoDeLaClave, { tipo: "esta" | "tamano-distinto" }>) => ({
+  ...(hallado.tamano === undefined ? {} : { tamano: hallado.tamano }),
+  ...(hallado.tipo === "tamano-distinto" ? porQueSinHuella(hallado) : {}),
 });
 
 /**
@@ -424,7 +425,7 @@ function miradorDeFotos(deps: DependenciasDeBienes, log?: LogDeLaConciliacion) {
     const con = (hallazgo: HallazgoDelCierreDeFotos, detalle: Record<string, unknown> = {}): Cerrable => ({
       foto,
       hallazgo,
-      encontrado: { version, huella: recalculada },
+      encontrado: { version, huella: recalculada, tamano: hallado.tamano ?? null },
       detalle: {
         version,
         huellas: { intencion: foto.huella, metadato, recalculada },
@@ -499,7 +500,12 @@ async function consultarLasFotos(
         retencion,
         ...(hallado ? { huellas: { intencion: foto.huella, recalculada: huella }, ...tamanoAuditado(hallado) } : {}),
       };
-      cerrables.push({ foto, hallazgo: respuesta.tipo, encontrado: { version, huella }, detalle });
+      cerrables.push({
+        foto,
+        hallazgo: respuesta.tipo,
+        encontrado: { version, huella, tamano: hallado?.tamano ?? null },
+        detalle,
+      });
     } else {
       const cerrable = sinSuControl.has(foto.id) ? await porQueNoSeAsienta(foto) : null;
       if (cerrable) cerrables.push(cerrable);
@@ -586,6 +592,27 @@ async function controlesSalteados(db: Db | Trx, usuario: Usuario, pedidos: reado
       }));
     });
   };
+}
+
+/** Lo que el pedido dice de cada foto, con el tamaño del archivo, que las rutas no muestran (T1-565). */
+async function loQueSeVioAlPedir(db: Db, pedidoId: string) {
+  const filas = await db
+    .selectFrom("bienes.fotos_de_pedido_de_cierre")
+    .select(["foto_id", "hallazgo", "version_encontrada", "huella_encontrada", "tamano_encontrado"])
+    .where("pedido_id", "=", pedidoId)
+    .execute();
+  return filas.map((f) => ({
+    fotoId: f.foto_id,
+    hallazgo: f.hallazgo,
+    encontrado:
+      f.version_encontrada === null
+        ? null
+        : {
+            version: f.version_encontrada,
+            huella: f.huella_encontrada,
+            tamano: f.tamano_encontrado === null ? null : Number(f.tamano_encontrado),
+          },
+  }));
 }
 
 type FilaDelPedido = Omit<PedidoDeCierreDeFotos, "fotos" | "controlesSalteados">;
@@ -919,6 +946,7 @@ export async function pedirCierreDeFotos(
           hallazgo,
           version_encontrada: encontrado?.version ?? null,
           huella_encontrada: encontrado?.huella ?? null,
+          tamano_encontrado: encontrado?.tamano ?? null,
         })),
       )
       .execute();
@@ -1005,7 +1033,7 @@ export async function confirmarCierreDeFotos(
   const { cerrables, controles, salteados } = await consultarLasFotos(deps, delPedido, log, conHuella);
   const delPedidoSalteados = await registrarLasQueNoDice(deps, usuario, id, salteados);
   // Lo que dice el pedido no cambia (`constancia_inmutable`): alcanza con mirarlo antes de la transacción.
-  exigirMismoHallazgo(pedidoAntes.fotos, comoHallazgos(cerrables));
+  exigirMismoHallazgo(await loQueSeVioAlPedir(deps.db, id), comoHallazgos(cerrables));
   exigirMismosControles(delPedidoSalteados, porFotoPedida(salteados));
   return enTransaccion(deps.db, async (trx) => {
     await conEspera(trx, deps, async () => {

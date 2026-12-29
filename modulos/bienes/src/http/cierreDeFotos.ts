@@ -136,7 +136,8 @@ const cierre = {
                 description:
                   "SHA-256 recalculado de su contenido entero: si no es la `huella` de la foto, el archivo es otro. `null` si " +
                   "no se leyó entero: supera el tamaño máximo; no cumple la retención y no hizo falta leerlo para comprobar " +
-                  "el almacén; o el almacén no dijo su largo y es más largo que el esperado. En pedidos de antes, también " +
+                  "el almacén; el almacén no dijo su largo y es más largo que el esperado; o no tiene huella en el " +
+                  "almacén, es más largo que el registrado y no se terminó de bajar: su tamaño ya prueba que es otro. En pedidos de antes, también " +
                   "si no tenía huella en el almacén y era más largo que el registrado",
               },
             },

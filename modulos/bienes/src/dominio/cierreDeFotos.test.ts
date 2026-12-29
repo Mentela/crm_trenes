@@ -12,6 +12,7 @@ import {
   validarMotivoDelRetiro,
   validarPedidoDeCierre,
 } from "./cierreDeFotos.ts";
+import { exigirLoMismoQueAlPedir } from "./cierreDePdf.ts";
 
 const usuario = (roles: Usuario["roles"]): Usuario => ({
   id: "u",
@@ -117,6 +118,53 @@ describe("lo que responde el almacén al confirmar (T1-398)", () => {
     const sinDecirlo = [{ fotoId: "fob_1", hallazgo: "sin-retencion-compliance", encontrado: null }] as const;
     const conElla = [{ ...sinDecirlo[0], encontrado: { version: "v1", huella: null } }];
     expect(() => exigirMismoHallazgo(sinDecirlo, conElla)).toThrow(expect.objectContaining({ estado: 409 }));
+  });
+  it("REQ-BIE-005: si en una de las dos lecturas no se llegó a la huella, alcanza con la misma versión y el mismo tamaño (T1-565)", () => {
+    type Visto = { version: string; huella: string | null; tamano?: number | null };
+    const seConfirma = (alPedir: Visto, ahora: Visto) => {
+      const con = (encontrado: Visto) => [{ fotoId: "fob_1", hallazgo: "archivo-sin-huella", encontrado }] as const;
+      const pdf = (visto: Visto) => ({ hallazgo: "tamano-distinto", ...visto }) as const;
+      const pasa = (accion: () => void) => {
+        try {
+          accion();
+          return true;
+        } catch (error) {
+          expect(error).toMatchObject({ estado: 409 });
+          return false;
+        }
+      };
+      const resultado = pasa(() => exigirMismoHallazgo(con(alPedir), con(ahora)));
+      // El de los PDF usa la misma regla.
+      expect(pasa(() => exigirLoMismoQueAlPedir(pdf(alPedir), pdf(ahora)))).toBe(resultado);
+      return resultado;
+    };
+    const sin = { version: "v1", huella: null, tamano: 10 };
+    const conHuella = { ...sin, huella: "aa" };
+    for (const [una, otra] of [
+      [sin, conHuella],
+      [conHuella, conHuella],
+      [sin, sin],
+      // Los pedidos de antes no dicen el tamaño: valen como antes.
+      [{ ...conHuella, tamano: null }, conHuella],
+      [{ ...sin, tamano: null }, sin],
+    ] as const) {
+      expect(seConfirma(una, otra)).toBe(true);
+      expect(seConfirma(otra, una)).toBe(true);
+    }
+    for (const [una, otra] of [
+      [sin, { ...conHuella, version: "v2" }],
+      [sin, { ...conHuella, tamano: 11 }],
+      [sin, { ...sin, tamano: 11 }],
+      [conHuella, { ...conHuella, huella: "bb" }],
+      [{ ...sin, tamano: null }, conHuella],
+      [
+        { ...sin, tamano: null },
+        { ...conHuella, tamano: null },
+      ],
+    ] as const) {
+      expect(seConfirma(una, otra)).toBe(false);
+      expect(seConfirma(otra, una)).toBe(false);
+    }
   });
   it("REQ-BIE-005: con un control salteado que el pedido no decía se rechaza y nombra la foto pedida, nunca el control; con menos, no (T1-423)", () => {
     const delPedido = [

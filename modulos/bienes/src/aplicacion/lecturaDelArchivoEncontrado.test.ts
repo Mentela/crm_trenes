@@ -49,8 +49,9 @@ const almacen = {
   ],
   urlFirmada: async () => `http://127.0.0.1:${(servidor.address() as AddressInfo).port}/`,
 } as unknown as AlmacenDeLaConciliacionDePdfs;
-const buscar = (maximo: number) =>
-  buscarEnElAlmacen(almacen, { clave: "c", huella, tamano: REGISTRADO, documentoId: "d" }, undefined, 10_000, maximo);
+type Opciones = { plazo?: number; senal?: AbortSignal; registrado?: number };
+const buscar = (maximo: number, { plazo = 10_000, senal, registrado = REGISTRADO }: Opciones = {}) =>
+  buscarEnElAlmacen(almacen, { clave: "c", huella, tamano: registrado, documentoId: "d" }, senal, plazo, maximo);
 const comun = { tipo: "tamano-distinto", version: "v1", huellaDelMetadato: null };
 /** Que se cierre porque el módulo la soltó: las respuestas siguen a mano para que no la cierre el recolector de basura. */
 const respuestas: Response[] = [];
@@ -86,12 +87,45 @@ describe("la lectura de un archivo sin metadato (T1-565)", () => {
     expect(servidos).toBeLessThan(16 * MEGA);
   });
 
-  it("REQ-BIE-005: uno que se corta antes de su largo es un error del almacén, no la huella de un pedazo", async () => {
+  /** Declara `largo`, manda un trozo y se corta o se queda ahí. */
+  const aMedias = (largo: number, seCorta: boolean, cabeceras = {}) => {
     contestar = (respuesta) => {
-      respuesta.writeHead(200, { "content-length": String(MEGA) });
-      respuesta.write(TROZO, () => respuesta.destroy());
+      respuesta.writeHead(200, { "content-length": String(largo), ...cabeceras });
+      respuesta.write(TROZO, () => seCorta && respuesta.destroy());
     };
-    expect(await buscar(MEGA)).toMatchObject({ tipo: "error", motivo: "almacen" });
+  };
+
+  it("REQ-BIE-005: uno más largo que el registrado que se corta es otro archivo por su tamaño, sin la huella de un pedazo", async () => {
+    aMedias(MEGA, true);
+    expect(await buscar(MEGA)).toEqual({ ...comun, huella: null, tamano: MEGA, lecturaIncompleta: "cortada" });
+  });
+
+  it("REQ-BIE-005: uno más largo que el registrado que no se termina de bajar en el plazo, también, y se suelta la descarga", async () => {
+    aMedias(MEGA, false);
+    const hallado = await buscar(MEGA, { plazo: 200 });
+    expect(hallado).toEqual({ ...comun, huella: null, tamano: MEGA, lecturaIncompleta: "plazo-vencido" });
+    await conexionCerrada();
+  });
+
+  it("REQ-BIE-005: si el largo no pasa el registrado, o es el de uno comprimido, no prueba nada: cortado o vencido es un error", async () => {
+    aMedias(MEGA, true);
+    expect(await buscar(MEGA, { registrado: MEGA })).toMatchObject({ tipo: "error", motivo: "almacen" });
+    aMedias(MEGA, false);
+    const vencida = { tipo: "error", motivo: "lectura-vencida" };
+    expect(await buscar(MEGA, { registrado: MEGA, plazo: 200 })).toMatchObject(vencida);
+    contestar = (respuesta) => {
+      respuesta.writeHead(200, { "content-length": String(MEGA), "content-encoding": "gzip" });
+      respuesta.flushHeaders();
+    };
+    expect(await buscar(MEGA, { plazo: 200 })).toMatchObject(vencida);
+  });
+
+  it("REQ-BIE-005: si la corrida se cancela en medio de la lectura no decide nada, aunque el largo pase el registrado", async () => {
+    aMedias(MEGA, false);
+    const apagado = new AbortController();
+    const buscando = buscar(MEGA, { senal: apagado.signal });
+    setTimeout(() => apagado.abort(), 100);
+    expect(await buscando).toMatchObject({ tipo: "error", motivo: "almacen" });
   });
 
   it("REQ-BIE-005: uno del máximo justo se lee entero", async () => {

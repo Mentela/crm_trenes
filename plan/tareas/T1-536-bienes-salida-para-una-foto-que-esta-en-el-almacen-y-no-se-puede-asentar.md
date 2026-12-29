@@ -63,11 +63,8 @@ El criterio pide que los textos que puedan nombrar a una persona no vayan a la a
 ### Qué queda sin cubrir
 
 - Un pedido abierto antes de esta versión por una foto sin la retención no dice qué versión se vio: al confirmarlo da 409, hay que rechazarlo y pedirlo de nuevo.
-- Si los archivos de un pedido no se leen en 30 s en total, 503 y no se cierra. Con fotos muy grandes conviene pedir menos por vez.
-- Con más de 100 versiones en la clave, 503 solo si hay que mirar su historial: el archivo no tiene metadato, o tiene el contenido registrado y hay que leerlo. Con otro contenido y su metadato no se mira, y se cierra bien.
-- La huella encontrada queda en `null` si el archivo no se leyó entero: supera el máximo; no cumple la retención y no hizo falta leerlo; o el almacén no dijo su largo y es más largo que el esperado. Hasta [T1-565](T1-565-bienes-el-cierre-manual-guarda-siempre-la-huella-del-archivo-encontrado.md), también si no tenía metadato y era más largo que el registrado. El pedido dice siempre la versión.
-- Sigue trabada la foto que tiene otro contenido con una sola guardada sana al lado: hace falta una antes y otra después. Si la que falta es la de antes, guardar otra foto no la destraba.
-- Siguen trabadas todas mientras la guardada perdida sea la más reciente. Se destraba al guardar una foto en cualquier línea con el informe abierto: esa pasa a ser la más reciente.
+- Si la clave tiene más de 100 versiones, o los archivos de un pedido no se leen en 30 s en total, 503 y no se cierra. Con fotos muy grandes conviene pedir menos por vez.
+- Un archivo más grande que el máximo no se lee: el pedido dice la versión y deja la huella en `null`.
 - Siguen los límites de T1-423: si el sistema usó otro almacén durante un tiempo, dos personas pueden cerrar una foto que está en ese otro.
 - Probado contra MinIO, no contra AWS S3. No hay pantalla.
 

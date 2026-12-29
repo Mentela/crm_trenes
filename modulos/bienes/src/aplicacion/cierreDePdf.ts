@@ -348,7 +348,8 @@ async function consultar(
         detalle: "Está en el almacén y un acta o una comunicación lo nombra: no se cierra a mano y sigue pendiente",
       });
     }
-    encontrado = { hallazgo, version, huella, detalle, alerta };
+    const tamano = "tamano" in hallado ? (hallado.tamano ?? null) : null;
+    encontrado = { hallazgo, version, huella, tamano, detalle, alerta };
   }
   const esElRegistrado = encontrado.huella === intencion.huella;
   let comprobado: ControlesDelCierre | null;
@@ -453,6 +454,16 @@ async function pedidosPorId(db: Db | Trx, usuario: Usuario, ids: readonly string
       },
     ];
   });
+}
+
+/** El tamaño del archivo que se encontró al pedir, si se supo. Las rutas no lo muestran (T1-565). */
+async function tamanoAlPedir(db: Db, id: string): Promise<number | null> {
+  const fila = await db
+    .selectFrom("bienes.pedidos_de_cierre_de_pdf")
+    .select("tamano_encontrado as tamano")
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  return fila.tamano === null ? null : Number(fila.tamano);
 }
 
 /** El pedido de la empresa del usuario, con alcance sobre su línea entera; si no, 404 que nombra el pedido. */
@@ -666,6 +677,7 @@ export async function pedirCierreDePdf(
         quedaria: COMO_QUEDA_EL_PDF[encontrado.hallazgo],
         version_encontrada: encontrado.version,
         huella_encontrada: encontrado.huella,
+        tamano_encontrado: encontrado.tamano ?? null,
         pedido_por: quien.actor,
         pedido_en: quien.en,
       })
@@ -711,7 +723,11 @@ export async function confirmarCierreDePdf(
   const delPedido = await registrarLosQueNoDice(deps, usuario, alPedir, salteados);
   // Lo que dice el pedido no cambia (la base no lo deja): alcanza con mirarlo antes de la transacción.
   const { hallazgo, encontrado: visto } = alPedir;
-  exigirLoMismoQueAlPedir({ hallazgo, version: visto?.version ?? null, huella: visto?.huella ?? null }, encontrado);
+  const tamano = await tamanoAlPedir(deps.db, id);
+  exigirLoMismoQueAlPedir(
+    { hallazgo, version: visto?.version ?? null, huella: visto?.huella ?? null, tamano },
+    encontrado,
+  );
   exigirMismosControles(delPedido, porElPdf(intencion.id, salteados), CONTROLES_DE_LOS_PDF);
   const cerrado = await enTransaccion(deps.db, async (trx) => {
     await conEspera(trx, deps, async () => {

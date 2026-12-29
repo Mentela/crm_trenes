@@ -56,6 +56,26 @@ export const esHallazgoSinAsentar = (motivo: string): motivo is HallazgoDeFotoSi
 /** El archivo que está en la clave de la foto: su versión y su SHA-256 recalculado, `null` si no se leyó entero. */
 export type ArchivoEncontrado = { version: string; huella: string | null };
 
+/** Con su tamaño, si se supo. */
+export type ArchivoMirado = ArchivoEncontrado & { tamano?: number | null };
+
+/**
+ * Si lo que se ve al confirmar es el mismo archivo que al pedir, de una foto o de un PDF: la misma versión, el mismo tamaño
+ * si se sabe en las dos y la misma huella. Uno más largo que el registrado se cierra aunque no se termine de leer, así que
+ * la huella puede faltar en una de las dos (T1-565): ahí el tamaño se tiene que saber en las dos.
+ */
+export function esElMismoArchivo(
+  alPedir: { version: string | null; huella: string | null; tamano?: number | null },
+  ahora: { version: string | null; huella: string | null; tamano?: number | null },
+): boolean {
+  if (alPedir.version !== ahora.version) return false;
+  const [antes, despues] = [alPedir.tamano ?? null, ahora.tamano ?? null];
+  const seSabeElTamano = antes !== null && despues !== null;
+  if (seSabeElTamano && antes !== despues) return false;
+  if (alPedir.huella === ahora.huella) return true;
+  return seSabeElTamano && (alPedir.huella === null || ahora.huella === null);
+}
+
 export type EntradaDePedidoDeCierre = { motivo?: string | null; fotos?: readonly string[] | null };
 
 const faltaElMotivo = (motivo: string | null | undefined): ErrorDeCampo[] => {
@@ -154,7 +174,7 @@ export function exigirQuienPidio(pedidoPor: string, actor: string): void {
 type HallazgoDeUnaFoto = {
   fotoId: string;
   hallazgo: HallazgoDelCierreDeFotos;
-  encontrado?: ArchivoEncontrado | null;
+  encontrado?: ArchivoMirado | null;
 };
 
 /**
@@ -169,10 +189,9 @@ export function exigirMismoHallazgo(
   const antes = new Map(delPedido.map((f) => [f.fotoId, f]));
   const cambiadas = alConfirmar.filter((f) => {
     const alPedir = antes.get(f.fotoId);
+    const ninguno = { version: null, huella: null };
     return (
-      alPedir?.hallazgo !== f.hallazgo ||
-      alPedir.encontrado?.version !== f.encontrado?.version ||
-      (alPedir.encontrado?.huella ?? null) !== (f.encontrado?.huella ?? null)
+      alPedir?.hallazgo !== f.hallazgo || !esElMismoArchivo(alPedir.encontrado ?? ninguno, f.encontrado ?? ninguno)
     );
   });
   if (cambiadas.length === 0) return;

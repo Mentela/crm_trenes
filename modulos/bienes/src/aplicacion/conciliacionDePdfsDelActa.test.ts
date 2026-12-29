@@ -18,6 +18,7 @@ import {
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { servirSinTerminar } from "../lecturaLenta.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 import { CONCILIAR_PDFS_DEL_ACTA, ConfiguracionInvalida, crearTareaDeConciliarPdfsDelActa } from "../worker.ts";
 import {
@@ -845,6 +846,41 @@ describe("PDF del acta re-subidos, que no se leen en plazo o con más de 100 ver
     }
     // Cuando se puede leer, se resuelve.
     expect((await corrida()).huerfanas).toEqual([lenta.id]);
+  });
+
+  it("REQ-BIE-006: uno sin metadato y más largo que el registrado que no se termina de bajar queda huella-distinta con su alerta en la primera corrida; si el worker se apaga mientras lo lee, no (T1-565)", async () => {
+    const larga = await comunicarCon("caida", "constancia lenta y más larga");
+    const otro = new Uint8Array(Number(larga.tamano) + 50).fill(0x20);
+    await escribirDirecto(directo(), larga.archivo_clave, otro, { tipo: "application/pdf" });
+    const sinTerminar = await servirSinTerminar();
+    lecturasDesviadas.set(larga.archivo_clave, sinTerminar.url(otro.length));
+    try {
+      registros = [];
+      const apagado = new AbortController();
+      const corte = setTimeout(() => apagado.abort(), 300);
+      try {
+        await corrida({ plazoDeLectura: 30_000, senal: apagado.signal });
+      } finally {
+        clearTimeout(corte);
+      }
+      expect((await intencion(larga.id))?.estado).toBe("pendiente");
+      expect(deNivel("warn", larga.id)).toHaveLength(1);
+      expect(deNivel("error", larga.id)).toEqual([]);
+
+      registros = [];
+      expect((await corrida({ plazoDeLectura: 200 })).huellasDistintas).toEqual([larga.id]);
+      expect(await lecturasVencidas(larga.id)).toBe(0);
+      expect(deNivel("error", larga.id)).toHaveLength(1);
+      expect((await deLaConciliacion(larga.id)).map((r) => r.despues)).toMatchObject([
+        {
+          motivo: "tamano-distinto",
+          encontrado: { tamano: otro.length, huella: null, lecturaIncompleta: "plazo-vencido" },
+        },
+      ]);
+    } finally {
+      lecturasDesviadas.delete(larga.archivo_clave);
+      await sinTerminar.cerrar();
+    }
   });
 
   it("REQ-BIE-006: una clave con más de 100 versiones y marcas de borrado da una alerta, no solo un aviso, y la intención sigue pendiente", async () => {

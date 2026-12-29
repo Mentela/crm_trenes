@@ -11,7 +11,8 @@ import { esCandadoVencido, esperaDelCandado } from "./reclamos.ts";
 
 /**
  * Plazo para leer lo que hay en el almacén y recalcular su huella al pedir o confirmar: 30 s por pedido, porque hay una
- * persona esperando la respuesta. Vencido, 503 y no se cierra nada.
+ * persona esperando la respuesta. Vencido, 503 y no se cierra nada, salvo que el archivo que se estaba leyendo haya
+ * declarado más bytes que los registrados: ya se sabe que es otro (T1-565).
  */
 export const PLAZO_DE_LA_LECTURA_AL_CERRAR_MS = 30_000;
 

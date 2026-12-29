@@ -78,7 +78,9 @@ describe("0024 sobre pedidos ya cargados (T1-536)", () => {
     const antes = await leer();
 
     await base.migrar(await fuentesDelEntorno());
-    expect(await leer()).toEqual(antes.map((f) => ({ ...f, version_encontrada: null, huella_encontrada: null })));
+    expect(await leer()).toEqual(
+      antes.map((f) => ({ ...f, version_encontrada: null, huella_encontrada: null, tamano_encontrado: null })),
+    );
     await cerrar(3);
     await responder(3);
 
@@ -116,5 +118,13 @@ describe("0024 sobre pedidos ya cargados (T1-536)", () => {
     ] as const) {
       await expect(anotar(30, hallazgo, version, huella), hallazgo).rejects.toMatchObject({ code: "23514" });
     }
+    // T1-565: el tamaño es de un archivo que está.
+    await expect(
+      base.poolApp.query(
+        `insert into ${ITEMS} (pedido_id, foto_id, empresa_id, hallazgo, tamano_encontrado)
+         values ($1, $2, 'concesionaria', 'archivo-ausente', 10)`,
+        [`cdf_${n36(30)}`, `fob_${n36(30)}`],
+      ),
+    ).rejects.toMatchObject({ constraint: "tamano_de_lo_encontrado" });
   });
 });

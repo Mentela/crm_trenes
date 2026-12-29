@@ -405,6 +405,8 @@ export type TablasDeBienes = {
     /** T1-536: el archivo que está en la clave de la foto. */
     version_encontrada: Fija<string | null>;
     huella_encontrada: Fija<string | null>;
+    /** T1-565: los bytes del archivo encontrado, si se supo. */
+    tamano_encontrado: ColumnType<string | null, number | null, never>;
   };
   /** T1-423: una foto `guardada` que ya no está en el almacén, para que alguien la investigue. No cambia. */
   "bienes.fotos_guardadas_perdidas": {
@@ -436,6 +438,8 @@ export type TablasDeBienes = {
     quedaria: Fija<EstadoDePdfCerrado>;
     version_encontrada: Fija<string | null>;
     huella_encontrada: Fija<string | null>;
+    /** T1-565: los bytes del archivo encontrado, si se supo. */
+    tamano_encontrado: ColumnType<string | null, number | null, never>;
     pedido_por: Fija<string>;
     pedido_en: Fija<Date | string>;
     estado: ColumnType<EstadoDePedidoDeCierre, never, EstadoDePedidoDeCierre>;

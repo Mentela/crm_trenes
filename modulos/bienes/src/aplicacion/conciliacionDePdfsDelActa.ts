@@ -33,7 +33,8 @@
 //     después de aceptar el PDF, o ser menor que el de la API (T1-533). Si es otro pero cabe, se baja para dejar su huella recalculada en la auditoría
 //     (como pide la de T1-299). Y la lectura se corta al pasar el tamaño esperado (el de la intención, o el de HEAD si
 //     es otro): un objeto enorme sin ContentLength, o debajo de una marca, no agota el plazo. De uno sin el metadato,
-//     `consultar` no da el tamaño: vale el que declara la respuesta al leerlo (T1-565);
+//     `consultar` no da el tamaño: vale el que declara la respuesta al leerlo, y si pasa el registrado es
+//     `huella-distinta` aunque la lectura no termine (T1-565);
 //   - la lectura que vence el plazo suma una lectura vencida (`lecturas_vencidas`, 0015); desde
 //     `LECTURAS_VENCIDAS_PARA_ALERTAR` corridas seguidas, alerta. Un corte por la señal (el worker se apaga) no cuenta;
 //   - más de 100 versiones y marcas en la clave (`versionesDe` de `@crm/archivos` no la lista truncada): alerta, y la
@@ -219,6 +220,9 @@ export type IntencionBuscada = Pick<Examinada, "clave" | "huella" | "tamano" | "
 /** Una entrada del historial de la clave que no es la versión vigente (T1-354). */
 export type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado: Date };
 
+/** Por qué no se terminó de leer un archivo: venció el plazo o se cortó la conexión. */
+export type LecturaIncompleta = "plazo-vencido" | "cortada";
+
 /**
  * Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido entero de `version`, o `null` si
  * no se leyó entero: nunca la de un pedazo.
@@ -240,8 +244,10 @@ export type Hallazgo =
       tamano: number | null;
       /** Está solo si se leyó entero: uno más largo que el registrado, sin metadato y que cabe en el máximo (T1-565). */
       huella: string | null;
-      /** Si no se leyó entero, los bytes que se aceptaba leer: el archivo tiene más. */
+      /** Si no se leyó entero por su tamaño, los bytes que se aceptaba leer: el archivo tiene más. */
       topeDeLectura?: number;
+      /** Si no se terminó de leer, por qué: el tamaño que declaró ya prueba que no es el registrado (T1-565). */
+      lecturaIncompleta?: LecturaIncompleta;
       huellaDelMetadato: string | null;
     }
   | { tipo: "borrada"; version: string; huella: string | null; marcaDeBorrado: string }
@@ -260,12 +266,19 @@ class LecturaVencida extends Error {
  */
 const DEMASIADAS_VERSIONES = /tiene más de \d+ versiones y marcas de borrado/;
 
-/** El contenido entero, con su huella y sus bytes; o, si pasa el tope, su tamaño si el almacén lo dijo. */
-type Lectura = { huella: string; tamano: number } | { huella: null; tamano: number | null; topeDeLectura: number };
+/**
+ * El contenido entero, con su huella y sus bytes; si pasa el tope, su tamaño si el almacén lo dijo; o, si no se terminó de
+ * leer y el largo que declaró ya pasa el esperado, ese largo.
+ */
+type Lectura =
+  | { huella: string; tamano: number }
+  | { huella: null; tamano: number | null; topeDeLectura: number }
+  | { huella: null; tamano: number; lecturaIncompleta: LecturaIncompleta };
 
 /**
  * Hasta cuántos bytes leer. `siLoDeclara` vale si la respuesta dice su largo (`Content-Length`): uno que lo pasa no se
- * baja. Si no lo dice, puede no terminar nunca, y se corta en `siNo` (T1-354).
+ * baja. Si no lo dice, puede no terminar nunca, y se corta en `siNo` (T1-354), que es el largo esperado: uno que declara
+ * más es otro archivo aunque no se termine de leer (T1-565).
  */
 type TopeDeLectura = { siLoDeclara: number; siNo: number };
 
@@ -278,6 +291,9 @@ function largoDeclarado(respuesta: Response): number | null {
 /**
  * El SHA-256 del contenido de una versión exacta, leído en streaming por su URL firmada (sin guardarlo en memoria).
  * Si pasa el tope no lo lee, o deja de leerlo, y suelta la descarga: sin huella, porque la de un pedazo no es la suya.
+ *
+ * Si la lectura no termina porque venció el plazo o se cortó, es un error, salvo que haya declarado más que lo esperado.
+ * Si la canceló `senal` (el worker se apaga) es siempre un error: no puede cerrar nada.
  */
 async function huellaDelContenido(
   almacen: AlmacenDeLaConciliacionDePdfs,
@@ -293,13 +309,17 @@ async function huellaDelContenido(
     version,
     expiraEnSegundos: Math.max(1, Math.ceil(plazoMs / 1000)),
   });
+  let declarado: number | null = null;
+  /** El de uno comprimido es el de lo que viaja, no el del contenido: no prueba que sea otro. */
+  let comprimido = false;
   try {
     const respuesta = await fetch(url, { signal: senal ? AbortSignal.any([senal, plazo]) : plazo });
     if (!respuesta.ok || !respuesta.body) {
       await respuesta.body?.cancel();
       throw new LecturaRechazada(respuesta);
     }
-    const declarado = largoDeclarado(respuesta);
+    declarado = largoDeclarado(respuesta);
+    comprimido = respuesta.headers.has("content-encoding");
     const topeDeLectura = declarado === null ? siNo : siLoDeclara;
     if (declarado !== null && declarado > topeDeLectura) {
       await respuesta.body.cancel();
@@ -315,7 +335,11 @@ async function huellaDelContenido(
     }
     return { huella: hash.digest("hex"), tamano: leidos };
   } catch (error) {
-    if (plazo.aborted && !senal?.aborted) {
+    if (senal?.aborted) throw error;
+    if (declarado !== null && declarado > siNo && !comprimido) {
+      return { huella: null, tamano: declarado, lecturaIncompleta: plazo.aborted ? "plazo-vencido" : "cortada" };
+    }
+    if (plazo.aborted) {
       throw new LecturaVencida(`Venció el plazo de ${plazoMs} ms para leer la versión ${version} de ${clave}`, {
         cause: error,
       });
@@ -323,6 +347,14 @@ async function huellaDelContenido(
     throw error;
   }
 }
+
+/** Por qué no hay huella de uno que no es el registrado por su tamaño, para la auditoría; nada si la hay (T1-565). */
+export const porQueSinHuella = ({
+  huella,
+  topeDeLectura,
+  lecturaIncompleta,
+}: Extract<Hallazgo, { tipo: "tamano-distinto" }>) =>
+  huella !== null ? {} : lecturaIncompleta ? { lecturaIncompleta } : { topeDeLectura };
 
 /** `consultar`, con un objeto sin el metadato de `subir` como `sin-huella` (está, pero no se sabe su versión). */
 async function consultar(
@@ -567,8 +599,8 @@ export async function decidir(
   const { version } = hallazgo;
   if (hallazgo.tipo === "tamano-distinto") {
     // T1-354: no es el PDF de la intención. No se bajó (pasa el tope y el registrado), se dejó de bajar al pasar el
-    // esperado o, sin metadato, se leyó entero y es más largo (T1-565).
-    const { tamano, huella, topeDeLectura, huellaDelMetadato } = hallazgo;
+    // esperado o, sin metadato, es más largo, se haya terminado de leer o no (T1-565).
+    const { tamano, huella, huellaDelMetadato } = hallazgo;
     return {
       estado: "huella-distinta",
       hallazgo: "tamano-distinto",
@@ -577,7 +609,7 @@ export async function decidir(
       detalle: {
         motivo: "tamano-distinto",
         tamanoDeLaIntencion: intencion.tamano,
-        encontrado: { version, tamano, huella, huellaDelMetadato, ...(huella === null ? { topeDeLectura } : {}) },
+        encontrado: { version, tamano, huella, huellaDelMetadato, ...porQueSinHuella(hallazgo) },
       },
       alerta: {
         objeto: { version, tamanoDeLaIntencion: intencion.tamano, tamanoEncontrado: tamano },
