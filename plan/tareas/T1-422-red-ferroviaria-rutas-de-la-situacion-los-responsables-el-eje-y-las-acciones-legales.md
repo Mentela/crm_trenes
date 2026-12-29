@@ -71,6 +71,7 @@ Node 24, con PostgreSQL y MinIO, después del último cambio de código:
 
 - Lint, tipos del módulo y de `apps/api` y `apps/worker`, límites y trazabilidad, en verde.
 - `modulos/red-ferroviaria`, `apps/api` y `apps/worker` completos, en verde. `pnpm verificar` entero queda para el CI.
+- El primer CI de la PR (529ddb63) falló; la causa que se encontró es la cobertura por archivo: `responsableTrasCorrer.ts` tenía 73,68 % de ramas contra un mínimo de 75. Se sumó `responsableTrasCorrer.test.ts`, con los casos que faltaban: la vía que después sale de la concesión y la que no se puede llevar a los km nuevos. Con la cobertura medida, el módulo pasa: 142 archivos y 1621 tests.
 - **En rojo antes:** sin la regla nueva, los tests del corrimiento fallan por las dos rutas con 201 en lugar de 422. Las demás rutas no existían. Se sacó cada control por separado y falló al menos un test: anuladas en las lecturas, alargar un fin, la `numeracion` del eje, el acta pendiente y la acción legal repetida.
 - La carrera entre dos pedidos se prueba con el candado de la línea tomado y esperando a que los dos lo pidan, sin tiempos fijos.
 - El cambio no lo leyó todavía un revisor independiente.
