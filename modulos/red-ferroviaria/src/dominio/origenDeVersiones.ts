@@ -42,6 +42,24 @@ function particionDe(filas: readonly FilaConOrigen[], segmentoId: string, antesD
 }
 
 /**
+ * Si los dos cortes los hizo una sola operación. Otra puede haber empezado en el mismo instante: si entre los dos se guardó
+ * algo de otra hora en el que se cortó, fueron dos.
+ */
+const fueronLaMismaOperacion = (
+  filas: readonly FilaConOrigen[],
+  uno: Pick<FilaConOrigen, "registradoEn" | "cambioId">,
+  otro: Pick<FilaConOrigen, "registradoEn" | "cambioId"> & { de: string },
+) =>
+  uno.registradoEn === otro.registradoEn &&
+  !filas.some(
+    (f) =>
+      f.segmentoId === otro.de &&
+      uno.cambioId < f.cambioId &&
+      f.cambioId < otro.cambioId &&
+      f.registradoEn !== uno.registradoEn,
+  );
+
+/**
  * La partición de la que nació el segmento, con el que ya estaba antes de esa operación (`de`) y el primer cambio con que
  * se lo partió (`separo`). Correr un tramo del medio hace dos cortes de una vez, y el tercer pedazo sale del segundo, que
  * solo tiene filas de esa operación: lo que eran antes está en el primero.
@@ -52,7 +70,8 @@ function nacimiento(filas: readonly FilaConOrigen[], segmentoId: string, antesDe
   let entero = nacio;
   for (;;) {
     const suya = particionDe(filas, entero.de, entero.cambioId);
-    if (suya?.registradoEn !== nacio.registradoEn) return { ...nacio, de: entero.de, separo: entero.cambioId };
+    if (!suya || !fueronLaMismaOperacion(filas, suya, entero))
+      return { ...nacio, de: entero.de, separo: entero.cambioId };
     entero = suya;
   }
 }

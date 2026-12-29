@@ -151,4 +151,46 @@ describe("las versiones que son una misma carga", () => {
     // El corrimiento de mayo no hace otra versión; el «cambio» de marzo, sí.
     for (const segmentoId of ["1", "7", "8"]) expect(siguen(todas, segmentoId)).toEqual([`${segmentoId}-mayo`]);
   });
+
+  describe("si el corrimiento partió el segmento y después se partió otra vez uno de los pedazos", () => {
+    const JUNIO = "2026-06-01";
+    const alCorrer = "2026-06-11 10:00:00";
+    const fila = (
+      [segmentoId, versionId]: readonly [string, string],
+      [vigenteDesde, vigenteHasta]: readonly [string, string | null],
+      [cambioId, tipo, recurso]: readonly [number, string, string],
+      registradoEn: string,
+      vale = true,
+    ): FilaConOrigen => ({
+      ...{ segmentoId, versionId, vigenteDesde, vigenteHasta, cambioId, tipo, recurso, registradoEn, vale },
+    });
+    const PARTICION = "particion-de-segmento";
+    /** Mayo parte el 1 en 1 y 7; un «cambio» desde junio en el 7, y una partición del 7 en 7 y 9 abierta a esa hora. */
+    const todas = (hora: string) => [
+      ...filas([], [["1", ENERO, null, 1, CARGA]]),
+      fila(["1", "1-enero"], [ENERO, MAYO], [3, PARTICION, "segmento/1"], alCorrer),
+      fila(["1", "1-mayo"], [MAYO, null], [2, PROGRESIVAS, "tramo/9"], alCorrer),
+      fila(["7", "7-enero-entero"], [ENERO, MAYO], [3, PARTICION, "segmento/1"], alCorrer, false),
+      fila(["7", "7-mayo-entero"], [MAYO, JUNIO], [2, PROGRESIVAS, "tramo/9"], alCorrer, false),
+      fila(["7", "7-junio-entero"], [JUNIO, null], [5, CORRECCION, "segmento/7"], "2026-06-11 11:00:00", false),
+      ...["7", "9"].flatMap((s) => [
+        fila([s, `${s}-enero`], [ENERO, MAYO], [6, PARTICION, "segmento/7"], hora),
+        fila([s, `${s}-mayo`], [MAYO, JUNIO], [7, PARTICION, "segmento/7"], hora),
+        fila([s, `${s}-junio`], [JUNIO, null], [8, PARTICION, "segmento/7"], hora),
+      ]),
+    ];
+
+    it.each([
+      ["otro día", "2026-06-12 10:00:00"],
+      ["en una transacción abierta en el mismo instante que el corrimiento", alCorrer],
+    ])("REQ-RED-010: %s, el «cambio» que se hizo en el medio sigue siendo otra versión", (_, hora) => {
+      expect(siguen(todas(hora), "9")).toEqual(["9-mayo"]);
+    });
+
+    it("REQ-RED-010: si después se corrigió uno solo de los lados, ya no son la misma carga", () => {
+      const corregida = fila(["9", "9-c"], [MAYO, JUNIO], [9, CORRECCION, "segmento/9"], "2026-06-13 10:00:00");
+      const despues = todas("2026-06-12 10:00:00").map((f) => (f.versionId === "9-mayo" ? { ...f, vale: false } : f));
+      expect(siguen([...despues, corregida], "9")).toEqual([]);
+    });
+  });
 });
