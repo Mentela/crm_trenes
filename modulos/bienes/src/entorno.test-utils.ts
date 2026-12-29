@@ -36,6 +36,13 @@ import {
   type PedidoDeCongelamiento,
   pedirCongelamiento,
 } from "./aplicacion/index.ts";
+import { contenidoDelInventario, guardarInventarioInicial } from "./aplicacion/inventarioInicial.ts";
+import {
+  asentarPedido,
+  type PedidoDeCongelar,
+  pedidoPorId,
+  terminarPedido,
+} from "./aplicacion/pedidoDeCongelamientoGuardado.ts";
 import type { TablasDeBienes } from "./db/esquema.ts";
 import { crearPluginDeBienes } from "./http/index.ts";
 import type { S3Directo } from "./s3Directo.test-utils.ts";
@@ -440,6 +447,51 @@ export async function congelarPorHttp(
     congeladoPor: `usuario:${confirma.id}`,
   });
   return leido.json();
+}
+
+type ActaDeAntes = { linea: string; fechaDelActa: string; referenciaDelActa: string };
+
+/**
+ * Un pedido de congelar guardado, auditado y publicado como antes de T1-564, sin el valor al azar: vale también en una
+ * base migrada antes de la 0025, que no tiene dónde guardarlo. Devuelve el id.
+ */
+export async function pedirComoAntes(
+  { dependencias, reloj }: Pick<Entorno, "dependencias" | "reloj">,
+  acta: ActaDeAntes,
+  pide: Usuario = USUARIOS.concesionario,
+): Promise<string> {
+  const id = nuevoId("pci");
+  const autor = `usuario:${pide.id}`;
+  const ahora = reloj.ahora();
+  await dependencias.db.transaction().execute(async (trx) => {
+    const { contenido, huella } = await contenidoDelInventario(trx, pide.empresa, acta.linea, acta, null);
+    await sql`
+      insert into bienes.pedidos_de_congelamiento (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
+        referencia_del_acta, huella, pedido_por, pedido_en)
+      values (${id}, ${pide.empresa}, ${acta.linea}, ${contenido.informeConjuntoId}, ${acta.fechaDelActa},
+        ${acta.referenciaDelActa}, ${huella}, ${autor}, ${ahora})`.execute(trx);
+    await asentarPedido(trx, (await pedidoPorId(trx, id)) as PedidoDeCongelar, { autor, en: ahora.toISOString() });
+  });
+  return id;
+}
+
+/** El pedido de `pedirComoAntes`, confirmado por otra persona como antes de T1-564: el contenido no lleva el valor al azar. */
+export async function congelarComoAntes(
+  entorno: Pick<Entorno, "dependencias" | "reloj">,
+  acta: ActaDeAntes,
+  pide: Usuario = USUARIOS.concesionario,
+  confirma: Usuario = otraPersonaComo(pide),
+): Promise<InventarioInicial> {
+  const { dependencias, reloj } = entorno;
+  const id = await pedirComoAntes(entorno, acta, pide);
+  const quien = { autor: `usuario:${confirma.id}`, ahora: reloj.ahora() };
+  const inventarioId = await dependencias.db.transaction().execute(async (trx) => {
+    const aCongelar = await contenidoDelInventario(trx, pide.empresa, acta.linea, acta, null);
+    const guardado = await guardarInventarioInicial(trx, aCongelar, quien, { id, pedidoPor: `usuario:${pide.id}` });
+    await terminarPedido(trx, id, { estado: "confirmado", inventarioId: guardado }, quien);
+    return guardado;
+  });
+  return leerInventarioInicial(dependencias, pide, inventarioId);
 }
 
 /**

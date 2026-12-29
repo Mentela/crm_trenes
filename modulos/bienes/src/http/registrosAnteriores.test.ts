@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cerrarInformeConjunto, registrarBien } from "../aplicacion/index.ts";
 import type { TablasDeBienes } from "../db/esquema.ts";
 import {
-  congelarPorHttp,
+  congelarComoAntes,
   type Entorno,
   fuentesDelEntorno,
   levantarAlmacenDePrueba,
@@ -171,7 +171,7 @@ describe("una base con registros cargados antes de la 0021", () => {
       responsable: "Ana Relevadora",
     });
     await cerrarInformeConjunto(deps, USUARIOS.reservado, { linea: "belgrano", motivo: "Cierre del informe" });
-    const inventario = await congelarPorHttp(entorno, {
+    const inventario = await congelarComoAntes(entorno, {
       linea: "belgrano",
       fechaDelActa: "2027-03-10",
       referenciaDelActa: "Acta de TdP N.º 1",

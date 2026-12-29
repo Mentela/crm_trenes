@@ -89,6 +89,19 @@ export async function pedidoPorId(db: Db | Trx, id: string): Promise<PedidoDeCon
   return fila ? pedidoDe(fila) : null;
 }
 
+/**
+ * El valor al azar guardado con el pedido (T1-564), `null` en uno de antes. Se lee aparte y no está en `PedidoDeCongelar`,
+ * que va entero a las respuestas y a la auditoría.
+ */
+export async function salDelPedido(db: Db | Trx, id: string): Promise<string | null> {
+  const fila = await db
+    .selectFrom("bienes.pedidos_de_congelamiento")
+    .select("sal")
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  return fila.sal;
+}
+
 /** El pedido abierto de la empresa y la línea; a lo sumo uno (`un_pedido_de_congelamiento_abierto`). */
 export async function pedidoAbierto(trx: Trx, empresa: string, linea: string): Promise<PedidoDeCongelar | null> {
   const fila = await consultaDePedidos(trx)
