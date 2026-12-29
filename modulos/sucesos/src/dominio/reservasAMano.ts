@@ -296,8 +296,6 @@ export type MedidaCumplida = {
   id: string;
   descripcion: string;
   cumplidaEn: string;
-  /** Se cargó, o se cargó que se cumplió, después de que se leyeron los datos del documento. */
-  posterior?: boolean;
   /** Al emitir ese documento se decidió por su id que saliera en claro. */
   decidida?: boolean;
 };
@@ -305,9 +303,9 @@ export type MedidaCumplida = {
 /**
  * Las medidas que un documento ya emitido lleva en claro. Su id no se guarda con él: son las que dicen eso y se cumplieron a esa
  * hora, entre las del suceso (`delSuceso`) que el documento no tapó a mano (`tapadas`). Lo cumplido no cambia más. Nunca son más
- * que las que el documento lleva: si hay de sobra, van primero las que él mismo decidió y se descartan las posteriores. La hora de
- * carga la pone la base y la del documento la aplicación: si descartando faltan, los relojes no coinciden y no se descarta
- * ninguna. Si todavía sobran, salen juntas como `dudosas`: el envío se frena igual y nadie afirma cuál era.
+ * que las que el documento lleva: las que él mismo decidió ocupan su lugar y, si con las demás sobran, salen juntas como
+ * `dudosas`. La hora de carga no se mira: la pone la base y la del documento la aplicación, y con los relojes desfasados una
+ * reservada que sí salió pasaría por posterior. Frenar de más se resuelve; dejar pasar, no (Ley 25.326, art. 4).
  */
 export function medidasEnClaro(
   emitidas: readonly { descripcion: string; cumplidaEn: string }[],
@@ -325,16 +323,11 @@ export function medidasEnClaro(
     const decididas = gemelas.filter((m) => m.decidida);
     const otras = gemelas.filter((m) => !m.decidida);
     const lleva = iguales.length - decididas.length;
-    const aTiempo = otras.filter((m) => !m.posterior);
-    const posibles = lleva <= 0 ? [] : aTiempo.length >= lleva ? aTiempo : otras;
-    const seguras = posibles.length <= lleva ? [...decididas, ...posibles] : decididas;
     const { descripcion } = iguales[0] as { descripcion: string };
-    return [
-      ...seguras.map(({ id }) => ({ id, descripcion })),
-      ...(posibles.length > lleva && lleva > 0
-        ? [{ id: null, descripcion, dudosas: { lleva, entre: posibles.map((m) => m.id).sort() } }]
-        : []),
-    ];
+    const seguras = (cuales: MedidaCumplida[]) => cuales.map(({ id }) => ({ id, descripcion }));
+    if (lleva <= 0) return seguras(decididas);
+    if (otras.length <= lleva) return seguras(gemelas);
+    return [...seguras(decididas), { id: null, descripcion, dudosas: { lleva, entre: otras.map((m) => m.id).sort() } }];
   });
 }
 

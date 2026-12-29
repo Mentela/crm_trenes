@@ -277,21 +277,69 @@ describe("lo que un documento emitido lleva en claro y hoy está reservado", () 
   it("REQ-SUC-014: de unas medidas iguales nunca encuentra más que las que el documento lleva, y si no sabe cuáles lo dice", () => {
     const cumplidaEn = "2027-07-02T13:00:00.000Z";
     const de = (id: string, mas: Partial<MedidaCumplida> = {}) => ({ id, descripcion: MEDIDA, cumplidaEn, ...mas });
-    const posterior = true;
     const decidida = true;
     const encontradas = (lleva: number, ...delSuceso: MedidaCumplida[]) =>
       medidasEnClaro(Array(lleva).fill({ descripcion: MEDIDA, cumplidaEn }), delSuceso, new Set()).map(
         (m) => m.id ?? m.dudosas,
       );
-    expect(encontradas(1, de("a"), de("b", { posterior }))).toEqual(["a"]);
     expect(encontradas(1, de("a"), de("b"))).toEqual([{ lleva: 1, entre: ["a", "b"] }]);
     expect(encontradas(2, de("a"), de("b"), de("c"))).toEqual([{ lleva: 2, entre: ["a", "b", "c"] }]);
-    // Todas las que lleva, aunque la hora de la base diga que alguna se cargó después.
-    expect(encontradas(2, de("a"), de("b", { posterior }))).toEqual(["a", "b"]);
-    expect(encontradas(1, de("a", { posterior }), de("b", { posterior }))).toEqual([{ lleva: 1, entre: ["a", "b"] }]);
+    expect(encontradas(2, de("a"), de("b"))).toEqual(["a", "b"]);
     // La que el propio documento decidió dejar en claro está seguro.
     expect(encontradas(1, de("a"), de("b", { decidida }))).toEqual(["b"]);
     expect(encontradas(2, de("a"), de("b", { decidida }), de("c"))).toEqual(["b", { lleva: 1, entre: ["a", "c"] }]);
     expect(encontradas(0, de("a", { decidida }))).toEqual([]);
+  });
+
+  it("REQ-SUC-014: la hora de carga nunca decide si un envío se frena: en todas las combinaciones de medidas iguales, solo lo que se decidió", () => {
+    const cumplidaEn = "2027-07-02T13:00:00.000Z";
+    const estados = ["reservada", "sin decidir", "decidida acá", "decidida en otro", "tapada"] as const;
+    type Gemela = { estado: (typeof estados)[number]; posterior: boolean };
+    const una: Gemela[] = estados.flatMap((estado) => [true, false].map((posterior) => ({ estado, posterior })));
+    const dos = una.flatMap((a) => una.map((b) => [a, b]));
+    const juegos: Gemela[][] = [...una.map((a) => [a]), ...dos, ...dos.flatMap((par) => una.map((c) => [...par, c]))];
+
+    const seFrena = (lleva: number, gemelas: Gemela[], reservadaDespues: boolean) => {
+      const marcas = (estado: Gemela["estado"], documentoId: string, enClaro: boolean) =>
+        gemelas.flatMap((g, i) =>
+          g.estado === estado ? [{ ...decidida(medida({ id: `med_1${i}`, enClaro })), documentoId }] : [],
+        );
+      const reservadas = marcas("reservada", reservadaDespues ? "otro" : "antes", false);
+      const decisiones = [
+        // El texto está reservado en otro suceso: sin esto, no hay nada que decidir.
+        { ...decidida(medida({ id: "med_90" })), documentoId: "antes", sucesoId: "suc_9" },
+        ...(reservadaDespues ? [] : reservadas),
+        ...marcas("tapada", "este", false),
+        ...marcas("decidida acá", "este", true),
+        ...(reservadaDespues ? reservadas : []),
+        ...marcas("decidida en otro", "otro", true),
+      ];
+      // `posterior` no es un dato de la función: va igual, para que falle si alguien vuelve a mirar la hora.
+      const delSuceso = gemelas.map(({ estado, posterior }, i) => ({
+        ...{ id: `med_1${i}`, descripcion: MEDIDA, cumplidaEn, posterior, decidida: estado === "decidida acá" },
+      }));
+      const tapadas = new Set(delSuceso.filter((_, i) => gemelas[i]?.estado === "tapada").map((m) => m.id));
+      const medidas = medidasEnClaro(Array(lleva).fill({ descripcion: MEDIDA, cumplidaEn }), delSuceso, tapadas);
+      return textosEnClaro([{ ...emitida(null, []), medidas }], decisiones).length > 0;
+    };
+
+    let probadas = 0;
+    for (const gemelas of juegos) {
+      const cuantas = (...cuales: Gemela["estado"][]) => gemelas.filter((g) => cuales.includes(g.estado)).length;
+      const aca = cuantas("decidida acá");
+      for (const lleva of [1, 2]) {
+        // Un documento lleva todas las que decidió dejar, y ninguna que tapó.
+        if (aca > lleva || gemelas.length - cuantas("tapada") < lleva) continue;
+        for (const reservadaDespues of [false, true]) {
+          const faltanDecidir = aca < lleva && cuantas("reservada", "sin decidir") > 0;
+          // Reservar el texto en un lugar nuevo obliga a decidir otra vez las que ya se habían dejado.
+          const otraVez = reservadaDespues && aca > 0 && cuantas("reservada") > 0;
+          const caso = JSON.stringify({ lleva, reservadaDespues, gemelas });
+          expect(seFrena(lleva, gemelas, reservadaDespues), caso).toBe(faltanDecidir || otraVez);
+          probadas++;
+        }
+      }
+    }
+    expect(probadas).toBeGreaterThan(2000);
   });
 });

@@ -56,10 +56,9 @@ Con [T1-494](T1-494-sucesos-prioridad-alta-reservar-a-mano-una-causa-o-una-medid
 | Un corte posterior | La copia que se dejó con `enClaro` no se vuelve a preguntar. Se vuelve a preguntar si después el texto se reserva en un lugar donde no lo estaba. El criterio no lo decía: se eligió lo más conservador |
 | Una empresa lo deja en claro y otra lo mantiene reservado | Sigue reservado. El documento se puede emitir con `enClaro`, pero su envío se frena hasta que la otra también lo suelte, o hasta que se confirme que ya se mandó |
 | Documentos emitidos antes de este cambio | No cambian. Al registrar su envío, 409 si llevan un texto reservado o una copia sin decidir, y se resuelve igual: mandar otro corte, o confirmar que ya se mandó. Los que ya tenían un envío se siguen viendo como estaban |
-
-| Una medida cargada después de emitir, o mientras se emite, con el mismo texto y la misma hora que una del documento | No se nombra. Se sabe por lo que ese documento decidió con `enClaro` y por la hora de carga, contra la hora en que se leyeron los datos (`leidoEn`), no la de emisión. Vale también si la medida es anterior y su cumplimiento se cargó después |
-| Dos medidas iguales y no se sabe cuál lleva el documento | El envío se frena igual, alcanza con que una esté reservada. El 409 dice «lleva 1 de estas 2 medidas iguales» con los ids posibles. La auditoría guarda `lleva` y `entre` en lugar del `id`: no afirma cuál era |
-| El reloj de la base no coincide con el de la aplicación | Si al descartar por la hora faltan medidas, no se descarta ninguna: lo que el documento lleva se sigue nombrando |
+| Una medida cargada después de emitir, o mientras se emite, con el mismo texto y la misma hora que una del documento | Si ese documento dejó con `enClaro` todas las que lleva, no se mira. Si no, cuenta como posible: puede frenar el envío y se nombra junto con la otra, sin afirmar cuál era. Frenar de más se resuelve con otro corte o con `confirmaEnClaro` |
+| Dos medidas iguales y no se sabe cuál lleva el documento | El envío se frena igual, alcanza con que una esté reservada o sin decidir. El 409 dice «lleva 1 de estas 2 medidas iguales» con los ids posibles. La auditoría guarda `lleva` y `entre` en lugar del `id`: no afirma cuál era |
+| El reloj de la base no coincide con el de la aplicación | No importa: la hora de carga no se usa, ni para frenar ni para nombrar |
 
 ### Asserts existentes
 
@@ -88,7 +87,7 @@ En los tests de dominio, las filas y las decisiones de prueba llevan además el 
 - Al reservar, un fundamento ya escrito que contiene ese texto no se revisa: la CNRT lo sigue viendo.
 - **Fundamento, en un envío que todavía se puede validar.** Queda un modo de probar textos. Si acierta, 422: no gasta la decisión ni deja rastro, y se puede repetir. Si no acierta, la validación queda hecha, con su auditoría. En un solo fundamento, de hasta 2000 caracteres, entran varios textos a la vez, y tras un acierto se puede achicar hasta el primer fallo. Lo puede hacer solo el Jefe de UP que decide ese envío. Para otro intento hace falta otro envío a validar. No se puso un límite ni un registro de los rechazos.
 - **El fundamento de la validación del hecho relevante** (`validarEnvio`, en `comunicaciones.ts`), que también lee la CNRT, se compara con las personas del suceso y no con lo reservado a mano.
-- Una medida igual a otra del documento, cargada antes, cumplida después y ya verificada no se distingue por la hora: de la verificación en adelante no se sabe cuándo se cargó el cumplimiento. Sale como dudosa. Con los dos relojes desfasados y otra igual cargada en ese lapso, se podría nombrar la equivocada.
+- **Una medida igual cargada o cumplida después de emitir puede frenar el envío de un documento que no la lleva**, si ese documento no dejó la suya con `enClaro`. Es a propósito: la hora de carga no alcanza para descartarla. Se sale con otro corte o con `confirmaEnClaro`, y la auditoría guarda los ids posibles sin decir cuál era. Se evitaría guardando con el documento el id de cada medida que lleva.
 - El pedido admite hasta 200 marcas (T1-494): con más de 200 entre reservadas y copias nuevas no se podría emitir.
 - La pantalla no deja marcar ni confirmar: todo se hace por la API hasta T1-554, que tiene que resolver también el 409 nuevo.
 
@@ -101,6 +100,18 @@ En los tests de dominio, las filas y las decisiones de prueba llevan además el 
 - Después de abrir la PR, la revisión independiente encontró dos fallas bajas: el fundamento servía para probar textos sobre un envío ya decidido, y se nombraban medidas que el documento no llevaba. Se escribieron 8 tests por ruta con `crm_app` antes de corregir. El del fundamento y los de la medida cargada después y mientras se emite fallaron por esas fallas. Otros cuatro estaban en rojo porque el test anterior dejaba el reloj corrido, y se corrigió. Uno de dominio se escribió después. No cambió ningún assert que ya estuviera.
 - Se probó que fallan si se usa la hora de emisión en lugar de la de lectura, si no se mira lo que decidió el propio documento o si no se mira cuándo se cargó el cumplimiento.
 - Con Node 24, la base y S3 reales (MinIO local) y `--maxWorkers=2`: `modulos/sucesos` entero, 132 archivos y 2288 tests en verde. `pnpm lint`, tipos, `pnpm limites` y `pnpm trazabilidad`, en verde. `apps/api` y `apps/worker` no se volvieron a correr.
+- La relectura de esa corrección encontró una falla media: con el reloj de la base unos segundos adelantado, una medida reservada que el documento sí llevaba pasaba por posterior y, si su gemela estaba con `enClaro`, el envío se registraba sin 409. Se escribió antes el test por ruta con esa reproducción (201 en lugar de 409) y uno de dominio que recorre las combinaciones de hasta tres medidas iguales; los dos fallaron. Se sacó la hora de carga del cálculo.
+- Esa regla contradice asserts que había agregado la corrección anterior, y cambiaron. Todos pedían nombrar solo la medida llevada cuando la hora de carga de la otra era posterior; para eso había que creerle a esa hora:
+
+| Test | Exigía | Exige |
+| --- | --- | --- |
+| Por ruta: otra igual cargada después de emitir | 409 y auditoría con el id de la llevada | 409 con «lleva 1 de estas 2» y los dos ids; auditoría con `lleva` y `entre` |
+| Por ruta: otra igual cumplida después de emitir | 409 con el id de la llevada | 409 con los dos ids |
+| Por ruta: otra igual cargada mientras se emitía | 409 con el id de la llevada | 409 con los dos ids |
+| Dominio: una llevada y otra igual posterior | El id de la llevada | Las dos como dudosas. Es el mismo caso que dos iguales sin hora, que ya estaba |
+
+  En los cuatro el envío se sigue frenando. El test de «basta con que una de las dos siga reservada» ahora corre con la hora de carga anterior y posterior.
+- Tras esta corrección, con Node 24, la base y S3 reales (MinIO local) y `--maxWorkers=2`: `modulos/sucesos` entero, 132 archivos y 2290 tests en verde. `pnpm lint`, tipos, `pnpm limites` y `pnpm trazabilidad`, en verde. `apps/api` y `apps/worker` no se volvieron a correr.
 
 ## Para la revisión final
 

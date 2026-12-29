@@ -432,18 +432,21 @@ describe("medidas gemelas: el mismo texto y la misma hora de cumplimiento", () =
     await cargadosAntes();
   });
 
-  it("REQ-SUC-014: la que se cargó después de emitir no la llevaba el documento: ni el 409 ni la auditoría la nombran", async () => {
+  it("REQ-SUC-014: con otra igual cargada después de emitir, el 409 y la auditoría dicen que el documento lleva una de las dos, sin afirmar cuál", async () => {
     const texto = otroTexto();
     const llevada = await medidaDe(suceso.id, texto);
     const documento = await emitirEnUrquiza();
     const posterior = await medidaDe(suceso.id, texto);
     await cargadaEn(posterior, "2027-09-11T09:00:00-03:00");
     await reservar(texto, llevada, posterior);
-    expect(nombradas(await frenado(documento))).toEqual([[llevada.id]]);
-    expect(await auditadoAlConfirmar(documento)).toEqual([deLaAuditoria(llevada)]);
+    const entre = [llevada.id, posterior.id].sort();
+    const problema = await frenado(documento);
+    expect(nombradas(problema)).toEqual([entre]);
+    expect(problema.errores[0]?.mensaje).toContain("lleva 1 de estas 2 medidas iguales");
+    expect(await auditadoAlConfirmar(documento)).toEqual([{ sucesoId: suceso.id, campo: "medidas", lleva: 1, entre }]);
   });
 
-  it("REQ-SUC-014: tampoco la que ya estaba cargada y se cumplió después de emitir, con la misma hora declarada", async () => {
+  it("REQ-SUC-014: lo mismo si la otra ya estaba cargada y se cumplió después de emitir, con la misma hora declarada", async () => {
     const texto = otroTexto();
     const llevada = await medidaDe(suceso.id, texto);
     const documento = await emitirEnUrquiza();
@@ -454,10 +457,10 @@ describe("medidas gemelas: el mismo texto y la misma hora de cumplimiento", () =
         where id = ${despues.id}`.execute(trx);
     });
     await reservar(texto, llevada, despues);
-    expect(nombradas(await frenado(documento))).toEqual([[llevada.id]]);
+    expect(nombradas(await frenado(documento))).toEqual([[llevada.id, despues.id].sort()]);
   });
 
-  it("REQ-SUC-014: la que se cargó mientras se emitía, antes de la hora de emisión, tampoco", async () => {
+  it("REQ-SUC-014: lo mismo si la otra se cargó mientras se emitía, antes de la hora de emisión", async () => {
     const texto = otroTexto();
     const llevada = await medidaDe(suceso.id, texto);
     // Cada vez que se mira la hora pasa un minuto: entre la lectura y la emisión hay lugar para una carga.
@@ -491,10 +494,12 @@ describe("medidas gemelas: el mismo texto y la misma hora de cumplimiento", () =
     await reservar(texto, llevada, mientras as Texto);
     const enviadoEn = new Date(ahora).toISOString();
     const r = await registrar(A, documento, { enviadoEn });
-    expect(nombradas(esElProblema(r, 409, "envio-con-textos-reservados"))).toEqual([[llevada.id]]);
+    expect(nombradas(esElProblema(r, 409, "envio-con-textos-reservados"))).toEqual([
+      [llevada.id, (mientras as Texto).id].sort(),
+    ]);
   });
 
-  it("REQ-SUC-014: si las horas no dicen cuál de las dos llevaba, el envío se frena igual y ni el 409 ni la auditoría afirman que fueran las dos", async () => {
+  it("REQ-SUC-014: si no se sabe cuál de las dos llevaba, el envío se frena igual y ni el 409 ni la auditoría afirman que fueran las dos", async () => {
     const texto = otroTexto();
     const una = await medidaDe(suceso.id, texto);
     const documento = await emitirEnUrquiza();
@@ -509,14 +514,22 @@ describe("medidas gemelas: el mismo texto y la misma hora de cumplimiento", () =
     ]);
   });
 
-  it("REQ-SUC-014: si basta con que una de las dos siga reservada, también se frena", async () => {
-    const texto = otroTexto();
-    const una = await medidaDe(suceso.id, texto);
-    const documento = await emitirEnUrquiza();
-    const otraIgual = await medidaDe(suceso.id, texto);
-    await emitirEnUrquiza(marca(una, { texto }), enClaro(otraIgual, { texto }));
-    expect(nombradas(await frenado(documento))).toEqual([[una.id, otraIgual.id].sort()]);
-  });
+  // El reloj de la base puede ir adelantado o atrasado respecto del de la aplicación: con las dos horas, el mismo resultado.
+  it.each([
+    ["antes", "2027-09-10T11:59:55-03:00"],
+    ["después", "2027-09-10T12:00:05-03:00"],
+  ])(
+    "REQ-SUC-014: si la que lleva sigue reservada y su gemela posterior se dejó en claro, se frena, aunque su hora de carga diga %s de emitir",
+    async (_, hora) => {
+      const texto = otroTexto();
+      const llevada = await medidaDe(suceso.id, texto);
+      await cargadaEn(llevada, hora);
+      const documento = await emitirEnUrquiza();
+      const gemela = await medidaDe(suceso.id, texto);
+      await emitirEnUrquiza(marca(llevada, { texto }), enClaro(gemela, { texto }));
+      expect(nombradas(await frenado(documento))).toEqual([[llevada.id, gemela.id].sort()]);
+    },
+  );
 
   it("REQ-SUC-014: si el documento lleva las dos, se nombran las dos, aunque el reloj de la base esté adelantado", async () => {
     const texto = otroTexto();
@@ -538,7 +551,7 @@ describe("medidas gemelas: el mismo texto y la misma hora de cumplimiento", () =
     expect(veces(await textosDe(documento), texto)).toBe(1);
     const posterior = await medidaDe(suceso.id, texto);
     await reservar(texto, suGemela, posterior);
-    // Sin mirar la hora: ese documento decidió por su id que la gemela saliera.
+    // Ese documento decidió por su id que la gemela saliera.
     expect(nombradas(await frenado(documento))).toEqual([[suGemela.id]]);
     expect(await auditadoAlConfirmar(documento)).toEqual([deLaAuditoria(suGemela)]);
   });

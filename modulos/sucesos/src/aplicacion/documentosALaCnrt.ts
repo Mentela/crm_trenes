@@ -976,7 +976,7 @@ async function textosReservadosEnClaro(
     .select("sucesos")
     .where("id", "=", documento.id)
     .executeTakeFirstOrThrow();
-  const { filas, leidoEn } = await datosDelRegistroYaEmitido(deps, db, documento);
+  const { filas } = await datosDelRegistroYaEmitido(deps, db, documento);
   if (sucesos.length === 0) return [];
   const informes = await db
     .selectFrom("sucesos.informes_de_investigacion")
@@ -986,8 +986,6 @@ async function textosReservadosEnClaro(
   const cumplidas = await db
     .selectFrom("sucesos.medidas_del_suceso")
     .select(["id", "suceso_id", "descripcion", "cumplida_en"])
-    // Desde cuándo pudo salir: la carga del cumplimiento o, si ya se verificó y esa hora no quedó, la de la medida.
-    .select(sql<Date>`case when estado = 'cumplida' then actualizado_en else registrado_en end`.as("cargada_en"))
     .where("suceso_id", "=", sql<string>`any(${sucesos})`)
     .where("cumplida_en", "is not", null)
     .orderBy("cumplida_en")
@@ -999,9 +997,8 @@ async function textosReservadosEnClaro(
   const dejadas = new Set(propias.filter((d) => d.enClaro).map((d) => d.id));
   const medidasDe = Map.groupBy(
     cumplidas.map((m) => ({
-      ...{ id: m.id, suceso_id: m.suceso_id, descripcion: m.descripcion, cumplidaEn: iso(m.cumplida_en as Date) },
-      // La de la lectura y no la de la emisión: lo que se cargó entre las dos no está en el documento.
-      posterior: m.cargada_en.getTime() > Date.parse(leidoEn),
+      ...m,
+      cumplidaEn: iso(m.cumplida_en as Date),
       decidida: dejadas.has(m.id),
     })),
     (m) => m.suceso_id,
