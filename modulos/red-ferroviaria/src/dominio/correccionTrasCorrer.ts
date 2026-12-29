@@ -435,12 +435,18 @@ function decidirEn(
   const nuevas: VersionNueva[] = [];
   const cambios: DatoDeSegmentoCorregido[] = [];
   const seDaVuelta = van !== null && !mismoSentido(eraLeida, van.km);
-  const llegaAOtraIgual = plan.nuevas.some(
-    ({ versionId, cambiaKm }) =>
-      cambiaKm &&
-      versionId !== eraLeida.versionId &&
-      mismosKm(enteras.find((v) => v.versionId === versionId) as Entera, eraLeida),
-  );
+  /** Si tenía los dos extremos de la que se corrige y le llegan los dos: a una más lejos le puede llegar uno solo. */
+  const leLleganLosDos = (estaba: Entera, nueva: Progresivas) =>
+    mismosKm(estaba, eraLeida) && van !== null && mismosKm(nueva, van.km);
+  // La que se corrige tiene que quedar escrita como las otras iguales, también si `conLasIguales` ya las juntó.
+  const llegaAOtraIgual =
+    eraLeida.partes.length > laLeida(propias).partes.length ||
+    plan.nuevas.some(
+      ({ versionId, cambiaKm, ...nueva }) =>
+        cambiaKm &&
+        versionId !== eraLeida.versionId &&
+        leLleganLosDos(enteras.find((v) => v.versionId === versionId) as Entera, nueva),
+    );
   // A una versión de antes, o de después, no le tiene que llegar si sus días estaban bien.
   const salida = (v: Entera, siNo?: string) =>
     v === eraLeida ? COMO_SEGUIR : (pasos() ?? pide.sinPasos(corregida, siNo));
@@ -477,8 +483,8 @@ function decidirEn(
       }
       exigirSinViaAjena(n, llevados.partes[0]?.dias ?? [], { era, corregida }, pedido, pide);
       const dias = llevados.partes[0]?.dias ?? [];
-      const comparte = mismosKm(estaba, eraLeida);
-      const enSuOrden = (estaba === eraLeida && !llegaAOtraIgual) || conservaElOrden({ era, dias, comparte }, pide);
+      const gira = leLleganLosDos(estaba, nueva) ? !mismoSentido(pide.leida, pide.km) : cambiaDeLado;
+      const enSuOrden = (estaba === eraLeida && !llegaAOtraIgual) || quedaEnSuOrden(era, dias, gira);
       for (const suyos of dias) {
         const queda = { ...suya, ...suyos, ...(!enSuOrden && alReves(suyos)) };
         nuevas.push(queda);
@@ -509,15 +515,12 @@ function decidirEn(
 /**
  * Contrato 5.4.2 y 9.6.7: otra versión, a la que solo le llega la corrección, no puede quedar con `kmDesde` y `kmHasta`
  * cambiados, porque el acta los congela y nadie lo pidió. Al decidir en otra numeración puede pasar: el que cubre un tramo
- * entero conserva los números al invertirlo. Se mira el primer día de cada registro, y desde ahí se lleva como siempre. Si
- * `comparte` los dos extremos con la que se corrige y el pedido los da vuelta, también se da vuelta.
+ * entero conserva los números al invertirlo. Se mira el primer día de cada registro, y desde ahí se lleva como siempre.
+ * `gira` si la corrección la da vuelta: le llegan los dos extremos y el pedido los da vuelta, o le llega uno y pasa para el
+ * otro lado del que no cambia.
  */
-function conservaElOrden(
-  { era, dias, comparte }: { era: VersionDeSegmento; dias: readonly KmDeUnosDias[]; comparte: boolean },
-  { leida, km }: Pedido,
-): boolean {
-  const [primero] = dias;
-  return !primero || mismoSentido(era, primero) === (!comparte || mismoSentido(leida, km));
+function quedaEnSuOrden(era: VersionDeSegmento, [primero]: readonly KmDeUnosDias[], gira: boolean): boolean {
+  return !primero || mismoSentido(era, primero) !== gira;
 }
 
 /** Los km de tramos que abarcan unos km, sin lo que en las puntas no tiene tramo; `null` si no hay ninguno. */

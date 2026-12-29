@@ -187,6 +187,29 @@ describe("las versiones que son una misma carga", () => {
       expect(siguen(todas(hora), "9")).toEqual(["9-mayo"]);
     });
 
+    it("REQ-RED-010: y el «cambio» que ya había el día en que se corrió, también", () => {
+      const historia = [
+        ...filas([], [["1", ENERO, null, 1, CARGA]]),
+        fila(["1", "1-cambio"], [MAYO, null], [2, CORRECCION, "segmento/1"], "2026-06-10 10:00:00", false),
+        // Correr desde mayo hace dos cortes: 1, 7 y 8.
+        ...["1", "7"].flatMap((s) => [
+          fila([s, `${s}-enero`], [ENERO, MAYO], [4, PARTICION, "segmento/1"], alCorrer, s === "1"),
+          fila([s, `${s}-mayo`], [MAYO, null], [5, PARTICION, "segmento/1"], alCorrer, s === "1"),
+        ]),
+        ...["7", "8"].flatMap((s) => [
+          fila([s, `${s}-enero-2`], [ENERO, MAYO], [6, PARTICION, "segmento/7"], alCorrer, s === "7"),
+          fila([s, `${s}-mayo-2`], [MAYO, null], [7, PARTICION, "segmento/7"], alCorrer, s === "7"),
+        ]),
+        fila(["8", "8-marzo"], [MARZO, MAYO], [8, CORRECCION, "segmento/8"], "2026-06-11 11:00:00", false),
+        ...["8", "9"].flatMap((s) => [
+          fila([s, `${s}-enero-3`], [ENERO, MARZO], [9, PARTICION, "segmento/8"], alCorrer),
+          fila([s, `${s}-marzo-3`], [MARZO, MAYO], [10, PARTICION, "segmento/8"], alCorrer),
+          fila([s, `${s}-mayo-3`], [MAYO, null], [11, PARTICION, "segmento/8"], alCorrer),
+        ]),
+      ];
+      expect(siguen(historia, "9")).toEqual([]);
+    });
+
     it("REQ-RED-010: si después se corrigió uno solo de los lados, ya no son la misma carga", () => {
       const corregida = fila(["9", "9-c"], [MAYO, JUNIO], [9, CORRECCION, "segmento/9"], "2026-06-13 10:00:00");
       const despues = todas("2026-06-12 10:00:00").map((f) => (f.versionId === "9-mayo" ? { ...f, vale: false } : f));

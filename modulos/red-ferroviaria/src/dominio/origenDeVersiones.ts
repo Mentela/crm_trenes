@@ -100,8 +100,10 @@ function esLaMisma(filas: readonly FilaConOrigen[], segmentoId: string, dia: Fec
 
   // Al partir ya eran dos: vale lo que eran en el segmento entero. El orden es el del número, que sale con el segmento ya
   // tomado; la hora solo dice qué separó la misma operación en que se partió, y una corrección nunca es de esa operación.
-  const alPartir = ({ registradoEn, tipo }: FilaConOrigen) =>
-    registradoEn === nacio?.registradoEn && [...SOLO_SEPARAN, nacio.tipo].includes(tipo);
+  const alPartir = (f: FilaConOrigen) =>
+    nacio !== undefined &&
+    [...SOLO_SEPARAN, nacio.tipo].includes(f.tipo) &&
+    fueronLaMismaOperacion(filas, f, { ...nacio, cambioId: nacio.separo });
   const delEntero =
     nacio &&
     filas.some((f) => f.segmentoId === nacio.de && f.vigenteDesde === dia && f.cambioId < nacio.separo && !alPartir(f));

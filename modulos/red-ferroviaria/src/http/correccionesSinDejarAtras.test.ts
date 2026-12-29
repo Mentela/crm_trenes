@@ -133,6 +133,19 @@ beforeAll(async () => {
     "orden-con-los-mismos-km": VECINOS,
     "orden-si-el-pedido-da-vuelta": VECINOS,
     "orden-al-cruzar-la-inversion": [[10, 20]],
+    "orden-si-le-llega-uno-solo": [
+      [0, 5],
+      [5, 40],
+    ],
+    "orden-si-la-que-llega-cruza": [
+      [1, 8],
+      [8, 15],
+      [15, 22],
+    ],
+    "orden-de-las-ya-juntadas": [
+      [0, 10],
+      [10, 20],
+    ],
   });
 });
 afterAll(() => e?.cerrar());
@@ -647,6 +660,58 @@ describe("otra versión a la que le llega la corrección conserva el orden de su
     await corregir(r, "velocidad", [HOY, 5], cambio(JUNIO, { valor: { kmPorHora: 25 } }));
     await corregir(r, "velocidad", [HOY, 5], { ...mal, kmDesde: 10, kmHasta: 0 });
     for (const dia of [DESDE, VISPERA, HOY]) expect(await guardado(r, dia), dia).toEqual([10, 0]);
+  });
+
+  it("REQ-RED-010: si tenía las mismas dos puntas pero le llega una sola, no se da vuelta aunque el pedido las dé vuelta", async () => {
+    const r = "orden-si-le-llega-uno-solo";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [10, 20]));
+    await e.correr(r, 0, [100, 105], FEBRERO);
+    await corregir(r, "velocidad", [HOY, 17], cambio(MARZO, { kmDesde: 15 }));
+    await corregir(r, "velocidad", [HOY, 17], cambio(MAYO, { kmDesde: 10 }));
+    await corregir(r, "velocidad", [HOY, 17], { ...mal, kmDesde: 25, kmHasta: 18 });
+    expect([await guardado(r, FEBRERO), await guardado(r, VISPERA), await guardado(r, HOY)]).toEqual([
+      [10, 18],
+      [15, 18],
+      [25, 18],
+    ]);
+    await corregir(r, "velocidad", [HOY, 20], { ...mal, kmHasta: 19 });
+    expect([await guardado(r, FEBRERO), await guardado(r, VISPERA), await guardado(r, HOY)]).toEqual([
+      [10, 19],
+      [15, 19],
+      [25, 19],
+    ]);
+  });
+
+  it("REQ-RED-010: si la única que le llega pasa del otro lado de la que no cambia, queda dada vuelta, como en un ramal sin correr", async () => {
+    const r = "orden-si-la-que-llega-cruza";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [15, 22]));
+    await corregir(r, "velocidad", [HOY, 17], cambio(FEBRERO, { kmDesde: 9 }));
+    await corregir(r, "velocidad", [HOY, 17], cambio(MARZO, { kmDesde: 15 }));
+    await e.correr(r, 1, [22, 29], "2026-05-15");
+    const enero = "2026-01-15";
+    await corregir(r, "velocidad", [enero, 17], { ...mal, kmDesde: 21, kmHasta: 13 });
+    expect([await guardado(r, enero), await guardado(r, FEBRERO), await guardado(r, HOY)]).toEqual([
+      [21, 13],
+      [9, 13],
+      [15, 13],
+    ]);
+  });
+
+  it("REQ-RED-010: tampoco si era igual a la que se corrige y empieza el día de otro corrimiento", async () => {
+    const r = "orden-de-las-ya-juntadas";
+    const QUINCE = "2026-05-15";
+    await e.escribir(SEGMENTOS, e.alta(r, "velocidad", [0, 3]));
+    await e.correr(r, 0, [10, 0], FEBRERO);
+    await e.correr(r, 10, [50, 60], QUINCE);
+    await corregir(r, "velocidad", [HOY, 8], cambio(MAYO, { valor: { kmPorHora: 25 } }));
+    await corregir(r, "velocidad", [HOY, 8], cambio(QUINCE, { valor: { kmPorHora: 20 } }));
+    await corregir(r, "velocidad", [HOY, 8], { ...mal, valor: { kmPorHora: 25 } });
+    await corregir(r, "velocidad", [MAYO, 8], cambio(MAYO, { kmHasta: 0 }));
+    expect([await guardado(r, VISPERA), await guardado(r, MAYO), await guardado(r, HOY)]).toEqual([
+      [10, 7],
+      [10, 0],
+      [10, 0],
+    ]);
   });
 
   it("REQ-RED-010: una que cruza la inversión se sigue leyendo dada vuelta en los días en que el tramo está invertido", async () => {
