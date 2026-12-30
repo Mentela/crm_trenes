@@ -98,7 +98,7 @@ export type DatosTomaDePosesionCargada = Alcance & {
    * la línea: un operador no los puede ver (contrato 7.2.10.2), así que quien reciba el evento no se los muestra ni reenvía.
    */
   cambianDeLado: CambioDeLado[] | null;
-  /** Quien la pidió aceptó expresamente que hechos ya propios pasen a BCyL. */
+  /** Quien la pidió aceptó que hechos ya propios pasen a BCyL. Tampoco lo ve un operador, ni el motivo ni el del descarte. */
   aceptaPropiasAntes: boolean;
 };
 

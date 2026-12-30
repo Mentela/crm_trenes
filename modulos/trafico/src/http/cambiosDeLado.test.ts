@@ -62,7 +62,8 @@ const cargar = (hora: string, mas: object = {}, usuario = ANA) =>
     ...mas,
   });
 const confirmar = (id: string, usuario = EVA) => pedir(usuario, "POST", `${PEDIDOS}/${id}/confirmacion`);
-const descartar = (id: string) => pedir(EVA, "POST", `${PEDIDOS}/${id}/descarte`, { motivo: "Cambió lo informado" });
+const descartar = (id: string, motivo = "Cambió lo informado") =>
+  pedir(EVA, "POST", `${PEDIDOS}/${id}/descarte`, { motivo });
 async function cargada(hora: string, mas: object = {}) {
   const r = await cargar(hora, mas);
   expect(r.statusCode, r.body).toBe(201);
@@ -320,6 +321,36 @@ describe("si los números cambiaron entre el pedido y la confirmación", () => {
     await noGuardaNada(() => confirmar(otro.id), 409, "cambiaron-los-numeros");
   });
 
+  it.each([
+    ["a propios, en un cambio más temprano", "12:00", "10:00", { motivo: MOTIVO }, cambian("cambio", [1, 1], [0, 0])],
+    ["a BCyL, en un cambio más tarde aceptado", "10:00", "12:00", ACEPTA, cambian("cambio", [0, 0], [1, 1])],
+  ] as const)(
+    "REQ-TRA-001: %s, un tren ya contado que informa tarde otro paso cambia los hechos y no los trenes: 409",
+    async (_, rige, hora, mas, esperado) => {
+      await fijada(rige);
+      const id = await tren(["10:30"]);
+      const pedido = await cargada(hora, mas);
+      expect(pedido.cambianDeLado).toEqual(esperado);
+      expect((await informar(id, "lista_para_partir", "11:00")).statusCode).toBe(201);
+      const r = await noGuardaNada(() => confirmar(pedido.id), 409, "cambiaron-los-numeros");
+      expect(r.json().detail).toContain("1 tren y 1 hecho");
+      expect(r.json().detail).toContain("1 tren y 2 hechos");
+    },
+  );
+
+  it("REQ-TRA-001: un hecho con la hora adelantada, recibido antes del pedido, sí cuenta, al pedir y al confirmar", async () => {
+    ahora = new Date(alas("12:00"));
+    // El segundo paso llega a las 12:00 y dice 12:20: su hora es posterior al pedido, pero ya estaba.
+    await tren(["11:00", "12:20"]);
+    ahora = new Date(alas("12:05"));
+    const pedido = await cargada("10:30");
+    expect(pedido.cambianDeLado).toEqual(cambian("pendiente", [1, 2], [0, 0]));
+    ahora = new Date(alas("12:30"));
+    const r = await confirmar(pedido.id);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().cambianDeLado).toEqual(pedido.cambianDeLado);
+  });
+
   it("REQ-TRA-001: un pedido anterior a esta regla no tiene números que ver: se descarta y se pide de nuevo", async () => {
     const { id } = await cargada("10:30");
     await sql`
@@ -334,7 +365,7 @@ describe("si los números cambiaron entre el pedido y la confirmación", () => {
   });
 });
 
-describe("quién ve los números", () => {
+describe("quién ve los números, la aceptación y los motivos", () => {
   const de = (id: string, empresa: string, roles: Usuario["roles"]): Usuario => ({
     id,
     nombre: id,
@@ -353,56 +384,98 @@ describe("quién ve los números", () => {
   ] as const;
   const SIN_RECORTE = [ANA, EVA, USUARIOS.cnrt, de("u-subcontratista-de-linea", "via-norte", ["subcontratista"])];
 
-  /** Un tren de operador-ejemplo, la hora fijada y otra pendiente, que lo pasa a BCyL. */
+  /** Textos libres que repiten los números, como los puede escribir quien leyó el 409. */
+  const CON_NUMEROS = { motivo: "Se aceptan 2 hechos propios de un tren", aceptaPropiasAntes: true };
+  const DESCARTE = "Eran 1 tren y 2 hechos: se carga otra vez";
+
+  /** Un tren de operador-ejemplo, la hora fijada, una descartada y otra pendiente, que lo pasa a BCyL. */
   async function preparada() {
     await tren(["11:00", "11:10"]);
     const toma = await fijada("10:30");
-    const pedido = await cargada("12:00", ACEPTA);
-    return { toma, pedido };
+    const descartada = await cargada("12:00", CON_NUMEROS);
+    expect((await descartar(descartada.id, DESCARTE)).statusCode).toBe(200);
+    const pedido = await cargada("12:00", CON_NUMEROS);
+    return { toma, descartada, pedido };
   }
-  /** Lo que ese usuario recibe por las cuatro lecturas. */
-  async function lecturas(usuario: Usuario, { toma, pedido }: Awaited<ReturnType<typeof preparada>>) {
-    const [tomas, unaToma, pedidos, unPedido] = await Promise.all(
-      [TOMAS, `${TOMAS}/${toma.id}`, PEDIDOS, `${PEDIDOS}/${pedido.id}`].map((url) => pedir(usuario, "GET", url)),
+  /** Lo que ese usuario recibe por las cuatro lecturas; el detalle de un pedido, del pendiente y del descartado. */
+  async function lecturas(usuario: Usuario, { toma, descartada, pedido }: Awaited<ReturnType<typeof preparada>>) {
+    const [tomas, unaToma, pedidos, unPedido, unDescartado] = await Promise.all(
+      [TOMAS, `${TOMAS}/${toma.id}`, PEDIDOS, `${PEDIDOS}/${pedido.id}`, `${PEDIDOS}/${descartada.id}`].map((url) =>
+        pedir(usuario, "GET", url),
+      ),
     ).then((rs) =>
       rs.map((r) => {
         expect(r.statusCode, r.body).toBe(200);
         return r.json();
       }),
     );
-    return { tomas: tomas.tomas, unaToma, pedidos: pedidos.pedidos, unPedido };
+    return { tomas: tomas.tomas, unaToma, pedidos: pedidos.pedidos, unPedido, unDescartado };
   }
   const circulacionesQueVe = async (usuario: Usuario) =>
     (await pedir(usuario, "GET", CIRCULACIONES)).json().circulaciones.length;
 
   it.each(RECORTADOS.map(([usuario, ve]) => ({ id: usuario.id, usuario, ve })))(
-    "REQ-TRA-001: $id solo ve sus trenes, así que lee la hora sin los números, en las cuatro lecturas (contrato 7.2.10.2)",
+    "REQ-TRA-001: $id solo ve sus trenes, así que lee la hora sin los números, la aceptación ni los motivos, en las cuatro lecturas (contrato 7.2.10.2)",
     async ({ usuario, ve }) => {
       const datos = await preparada();
       expect(await circulacionesQueVe(usuario)).toBe(ve);
       const completas = await lecturas(ANA, datos);
-      const sin = (r: object) => ({ ...r, cambianDeLado: null });
-      // Todo lo demás le llega igual, y nulo no es cero.
-      expect(await lecturas(usuario, datos)).toEqual({
-        tomas: completas.tomas.map(sin),
-        unaToma: sin(completas.unaToma),
-        pedidos: completas.pedidos.map(sin),
-        unPedido: sin(completas.unPedido),
+      const tomaSin = (r: object) => ({ ...r, cambianDeLado: null, aceptaPropiasAntes: null });
+      const pedidoSin = (r: object) => ({ ...tomaSin(r), motivo: null, motivoDelDescarte: null });
+      const suyas = await lecturas(usuario, datos);
+      // Todo lo demás le llega igual, también la hora, la versión y el respaldo; nulo no es cero ni «no».
+      expect(suyas).toEqual({
+        tomas: completas.tomas.map(tomaSin),
+        unaToma: tomaSin(completas.unaToma),
+        pedidos: completas.pedidos.map(pedidoSin),
+        unPedido: pedidoSin(completas.unPedido),
+        unDescartado: pedidoSin(completas.unDescartado),
+      });
+      expect(JSON.stringify(suyas)).not.toMatch(/\d+ (tren|hecho)/);
+    },
+  );
+
+  it.each(SIN_RECORTE)(
+    "REQ-TRA-001: $id ($roles) ve los trenes de todos, y también los números, la aceptación y los motivos",
+    async (usuario) => {
+      const datos = await preparada();
+      expect(await circulacionesQueVe(usuario)).toBe(1);
+      const primera = cambian("pendiente", [1, 2], [0, 0]);
+      const cambio = cambian("cambio", [0, 0], [1, 2]);
+      expect(await lecturas(usuario, datos)).toMatchObject({
+        tomas: [{ cambianDeLado: primera, aceptaPropiasAntes: false }],
+        unaToma: { cambianDeLado: primera, aceptaPropiasAntes: false },
+        pedidos: [
+          { cambianDeLado: cambio, ...CON_NUMEROS, motivoDelDescarte: null },
+          { cambianDeLado: cambio, ...CON_NUMEROS, motivoDelDescarte: DESCARTE },
+          // Para quien ve todo, un motivo nulo es que no hay.
+          { cambianDeLado: primera, aceptaPropiasAntes: false, motivo: null, motivoDelDescarte: null },
+        ],
+        unPedido: { cambianDeLado: cambio, ...CON_NUMEROS, motivoDelDescarte: null },
+        unDescartado: { cambianDeLado: cambio, ...CON_NUMEROS, motivoDelDescarte: DESCARTE },
       });
     },
   );
 
-  it.each(SIN_RECORTE)("REQ-TRA-001: $id ($roles) ve los trenes de todos, y también los números", async (usuario) => {
-    const datos = await preparada();
-    expect(await circulacionesQueVe(usuario)).toBe(1);
-    const primera = cambian("pendiente", [1, 2], [0, 0]);
-    const cambio = cambian("cambio", [0, 0], [1, 2]);
-    expect(await lecturas(usuario, datos)).toMatchObject({
-      tomas: [{ cambianDeLado: primera }],
-      unaToma: { cambianDeLado: primera },
-      pedidos: [{ cambianDeLado: cambio }, { cambianDeLado: primera }],
-      unPedido: { cambianDeLado: cambio },
-    });
+  it("REQ-TRA-001: OpenAPI dice, al escribir un motivo, quién lo lee, y en la respuesta, que nulo puede ser «no se muestra»", () => {
+    type Esquema = { description?: string; properties?: Record<string, Esquema> };
+    type Cuerpo = { content: Record<string, { schema: Esquema }> };
+    const { paths } = entorno.app.swagger() as unknown as {
+      paths: Record<string, Record<string, { requestBody?: Cuerpo; responses: Record<string, Cuerpo> }>>;
+    };
+    const campos = (cuerpo?: Cuerpo) => cuerpo?.content["application/json"]?.schema.properties ?? {};
+    for (const ruta of [PEDIDOS, `${PEDIDOS}/{id}/descarte`]) {
+      const ayuda = campos(paths[ruta]?.post?.requestBody).motivo?.description;
+      expect(ayuda, ruta).toMatch(/lo leen todos los que ven los trenes de la línea.*subcontratista.*CNRT/i);
+    }
+    const pedido = campos(paths[`${PEDIDOS}/{id}`]?.get?.responses["200"]);
+    const toma = campos(paths[`${TOMAS}/{id}`]?.get?.responses["200"]);
+    for (const campo of ["cambianDeLado", "aceptaPropiasAntes", "motivo", "motivoDelDescarte"]) {
+      expect(pedido[campo]?.description, campo).toContain("no se muestra");
+    }
+    for (const campo of ["cambianDeLado", "aceptaPropiasAntes"]) {
+      expect(toma[campo]?.description, campo).toContain("no se muestra");
+    }
   });
 
   it("REQ-TRA-001: los números de los 409 son para la concesionaria: a un operador el rechazo no se los dice", async () => {

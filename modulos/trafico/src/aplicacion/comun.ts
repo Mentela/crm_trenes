@@ -56,7 +56,8 @@ export function alcanceDeLectura(filtro: Alcance | null): Alcance {
 /**
  * Contrato 7.2.10.2: un operador ve solo las circulaciones que corre su empresa, aunque tenga otras en su alcance. A los
  * demás roles, también al subcontratista, los limita su alcance. Decide qué circulaciones ve cada uno y, por lo mismo,
- * quién ve los números que salen de todas las de una línea (`cambianDeLado` en la toma de posesión).
+ * quién ve lo que sale de todas las de una línea: en la toma de posesión, los números (`cambianDeLado`), la aceptación y
+ * los motivos escritos, que los pueden repetir.
  */
 export const soloVeLasSuyas = (usuario: Usuario) => tieneRol(usuario, "operador");
 
