@@ -101,7 +101,7 @@ Lo hace una PR de plan; esta no toca esas tareas.
 
 - **Tema:** 6. Auditoría encadenada y anclas
 - **Prioridad:** alta
-- **Qué cambió:** se propone, en el ADR 0025, qué guarda la auditoría cuando alguien consulta información no publicada, o cuando un operador vinculado recibe algo ya publicado; quién lee esas consultas; y qué pasa si la auditoría está ocupada. Los puntos abiertos los resolvió la sesión de revisión. No cambia código.
+- **Qué cambió:** el ADR 0025 quedó aceptado el 2026-12-30. Fija qué guarda la auditoría cuando alguien consulta información no publicada, o cuando un operador vinculado recibe algo ya publicado; quién lee esas consultas; y qué pasa si la auditoría está ocupada. Los puntos abiertos los resolvió la sesión de revisión, por delegación, y la aceptación la integra Lorenzo. No cambia código.
 - **Por qué es sensible:** con esos registros se prueba que ningún operador vinculado leyó algo antes de su publicación (contrato 7.2.10.2; anexo IV 5.2: 5.000 UP por infracción). Lo registrado no se puede corregir ni borrar, y dice qué leyó cada persona (Ley 25.326, arts. 4 y 9).
 - **Qué mirar:** ¿se acepta que lo que leyó cada persona salga en la exportación completa, aunque se pida sin datos reservados? Es para el asesor. ¿Está bien que, con la auditoría ocupada, un vinculado no reciba ni lo ya publicado, y que el personal que opera sí reciba el programa en curso, aunque esa lectura quede solo en el log? ¿Y que un intento rechazado que no se pudo registrar también quede solo ahí? Si es así, ¿quién guarda y lee ese log, por cuánto tiempo, y cómo se precisa el texto de REQ-ACC-019?
-- **Si está mal:** mientras nada se implemente, se cambia el ADR. Con consultas ya registradas, los campos nuevos valen solo de ahí en adelante.
+- **Si está mal:** mientras nada se implemente, se corrige con otro ADR que reemplace a este. Con consultas ya registradas, los campos nuevos valen solo de ahí en adelante.
