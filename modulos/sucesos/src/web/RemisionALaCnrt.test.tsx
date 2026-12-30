@@ -352,6 +352,19 @@ describe("remisión a la CNRT: quién ve qué acción", () => {
     ).toEqual(["Bajar el PDF", "Registrar el envío", "Anular el envío", "Emitir otro parte con otra fecha de corte"]);
   });
 
+  it("REQ-SUC-014: antes de anular se avisa con qué causas la CNRT deja de ver el documento", async () => {
+    await abrirElParte(api({ documentos: [conEnvio] }));
+    await userEvent.click(await within(panel()).findByRole("button", { name: "Anular el envío" }));
+    const causa = screen.getByRole("combobox", { name: "Causa" });
+    const ayuda = (causa.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(ayuda).toBe(
+      "Con «Cargado por error» o «Documento equivocado», si no queda otro envío, la CNRT deja de ver el documento. Con las demás, lo sigue viendo, con la causa.",
+    );
+  });
+
   it("REQ-SUC-014: a un concesionario que no es Jefe de UP no se le ofrece decidir: se le dice quién decide", async () => {
     const envio = envioDeEjemplo({ aValidar: true });
     await abrirElParte(api({ documentos: [documentoDeEjemplo({ envios: [envio] })] }), JEFE);
