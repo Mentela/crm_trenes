@@ -205,6 +205,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
   responsableAsignado: { tipo: "red-ferroviaria.responsable-asignado", version: 1 },
   responsableDadoDeBaja: { tipo: "red-ferroviaria.responsable-dado-de-baja", version: 1 },
+  responsableAnulado: { tipo: "red-ferroviaria.responsable-anulado", version: 1 },
   segmentoDeCapaRegistrado: { tipo: "red-ferroviaria.segmento-de-capa-registrado", version: 1 },
   claseDeViaCambiada: { tipo: "red-ferroviaria.clase-de-via-cambiada", version: 1 },
   anexoIIIImportado: { tipo: "red-ferroviaria.anexo-iii-importado", version: 1 },
@@ -616,6 +617,7 @@ export type SituacionDelTramo = {
   cambio: CambioConVigencia;
 };
 
+/** Las dos situaciones, con su `causa` y el `fundamento` de su cambio como «[reservado]» (T1-422; Ley 25.326). */
 export type DatosSituacionCambiada = {
   tramoId: string;
   linea: string;
@@ -650,17 +652,29 @@ export type ResponsableDeLaRed = {
   cambio: CambioConVigencia;
 };
 
+/** Con el `fundamento` de su cambio como «[reservado]» (T1-422; Ley 25.326): lo que dice está en el módulo. */
 export type DatosResponsableAsignado = ResponsableDeLaRed;
 
 export type EventoResponsableAsignado = Evento<"red-ferroviaria.responsable-asignado", DatosResponsableAsignado>;
 
-/** La asignación con su baja y el cambio que se la puso. */
-export type DatosResponsableDadoDeBaja = ResponsableDeLaRed & { baja: CambioConVigencia };
+/** La asignación con su baja, el fin que tenía si la baja lo adelantó (T1-422) y el cambio que se la puso. */
+export type DatosResponsableDadoDeBaja = ResponsableDeLaRed & {
+  finAnterior: FechaCivil | null;
+  baja: CambioConVigencia;
+};
 
 export type EventoResponsableDadoDeBaja = Evento<
   "red-ferroviaria.responsable-dado-de-baja",
   DatosResponsableDadoDeBaja
 >;
+
+/**
+ * Lo que decía una asignación que se cargó por error y se anuló (REQ-RED-006; T1-422). Deja de contar a toda fecha, también
+ * anterior. No lleva el motivo, que es texto libre: está en la auditoría.
+ */
+export type DatosResponsableAnulado = Omit<ResponsableDeLaRed, "instrumento" | "autorizacion" | "cambio">;
+
+export type EventoResponsableAnulado = Evento<"red-ferroviaria.responsable-anulado", DatosResponsableAnulado>;
 
 /** La fila del anexo III o del listado de activos lineales (REQ-RED-011) de la que sale un segmento. */
 export type OrigenDelSegmento = {
@@ -731,8 +745,8 @@ export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-camb
  * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
  *
  * Los km de `corregidos` van en la numeración en que se los pidió. `kmPorNumeracion` viene solo si los días corregidos tienen
- * más de una, porque en el ramal se corrió un tramo (T1-517), o si cambió algún día que `corregidos` no dice: los dice todos,
- * cada uno con el número que tuvo esos días.
+ * más de una, porque en el ramal se corrió un tramo (T1-517), o si `corregidos` no dice lo mismo que quedó guardado: los dice
+ * todos, cada uno con el número que tuvo esos días y en el extremo que cambió en la versión de esos días (T1-556).
  * `corrimientos` viene solo si se corrigió el inicio para atrás, pasando el día en que se corrió su tramo: los días agregados
  * van con los km de `antes`, y desde cada `vigenteDesde`, con los de `despues`.
  */

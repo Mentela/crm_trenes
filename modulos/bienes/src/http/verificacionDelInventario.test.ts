@@ -25,6 +25,7 @@ import {
   congelarPorHttp,
   type Entorno,
   levantarAlmacenDePrueba,
+  pdfGuardado,
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
@@ -341,6 +342,7 @@ describe("la verificación compara las columnas de la fila con el registro del c
 
   it("REQ-BIE-006: una clave inválida o de otro almacén en la fila del acta da no íntegro, no 500", async () => {
     const acta = await cargarActa(inventario.id);
+    const guardado = await pdfGuardado(entorno.dbAdmin, acta.id);
     for (const [clave, motivo, enPalabras] of [
       ["Bienes/../Acta Firmada.pdf", "clave-invalida", "la clave que guarda la fila no es válida"],
       ["exportaciones/bienes/acta.pdf", "clave-de-otro-almacen", "la clave que guarda la fila es de otro almacén"],
@@ -368,12 +370,12 @@ describe("la verificación compara las columnas de la fila con el registro del c
         comprobado: "pdf-del-acta",
         documentoId: acta.id,
         clave,
-        version: acta.archivo.version,
+        version: guardado.version,
         motivos: [motivo],
       });
     }
     await saltandoTriggers("update bienes.actas_de_inventario_inicial set archivo_clave = $1 where id = $2", [
-      acta.archivo.clave,
+      guardado.clave,
       acta.id,
     ]);
     expect((await verificar(inventario.id)).integro).toBe(true);

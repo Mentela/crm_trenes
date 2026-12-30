@@ -12,6 +12,7 @@ import {
   type Entorno,
   idDeTexto,
   levantarAlmacenDePrueba,
+  pdfGuardado,
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
@@ -252,10 +253,13 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
     });
     // Ningún campo la llama «firma» ni dice que una parte firmó en el sistema.
     expect(claves(acta).filter((c) => /firma/i.test(c))).toEqual([]);
-    expect(subidas).toEqual([acta.archivo.clave]);
-    expect(acta.archivo.clave).toBe(`bienes/concesionaria/inventarios-iniciales/${inventario.id}/actas/${acta.id}.pdf`);
+    // T1-381: la respuesta lleva la huella y el tamaño; dónde está guardado, solo la fila.
+    const guardado = await pdfGuardado(entorno.dbAdmin, acta.id);
+    expect(acta.archivo).toEqual({ huella: guardado.huella, tamano: guardado.tamano });
+    expect(subidas).toEqual([guardado.clave]);
+    expect(guardado.clave).toBe(`bienes/concesionaria/inventarios-iniciales/${inventario.id}/actas/${acta.id}.pdf`);
     // El PDF está en el almacén con su SHA-256 (que `leer` verifica).
-    const leido = await almacenReal().leer({ clave: acta.archivo.clave, version: acta.archivo.version });
+    const leido = await almacenReal().leer({ clave: guardado.clave, version: guardado.version });
     expect(Buffer.from(leido.contenido).equals(Buffer.from(bytes))).toBe(true);
     expect(leido.huella).toBe(acta.archivo.huella);
 
@@ -271,7 +275,7 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
         huella: acta.registro.huella,
         despues: expect.objectContaining({
           huellaDelContenido: inventario.huella,
-          archivo: acta.archivo,
+          archivo: guardado,
           constancias: conDocumentoGuardado(),
         }),
       },
@@ -354,10 +358,9 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
       huellaDelActa: acta.archivo.huella,
       registradaPor: "usuario:u-concesionario",
     });
-    const leido = await almacenReal().leer({
-      clave: comunicacion.constanciaDeEnvio.clave,
-      version: comunicacion.constanciaDeEnvio.version,
-    });
+    const guardada = await pdfGuardado(entorno.dbAdmin, comunicacion.id);
+    expect(comunicacion.constanciaDeEnvio).toEqual({ huella: guardada.huella, tamano: guardada.tamano });
+    const leido = await almacenReal().leer({ clave: guardada.clave, version: guardada.version });
     expect(leido.huella).toBe(comunicacion.constanciaDeEnvio.huella);
     const { rows } = await sql<{ secuencia: string; huella: string; despues: Record<string, unknown> }>`
       select secuencia, huella, despues from auditoria.registro
@@ -371,7 +374,7 @@ describe("acta del inventario inicial de Belgrano firmada fuera del sistema (ADR
         despues: expect.objectContaining({
           huellaDelContenido: inventario.huella,
           huellaDelActa: acta.archivo.huella,
-          constanciaDeEnvio: comunicacion.constanciaDeEnvio,
+          constanciaDeEnvio: guardada,
         }),
       },
     ]);

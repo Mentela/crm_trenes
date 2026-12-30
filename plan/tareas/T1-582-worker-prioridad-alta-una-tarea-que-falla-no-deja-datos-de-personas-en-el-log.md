@@ -4,7 +4,7 @@ titulo: Worker: prioridad alta: una tarea que falla no deja datos de personas en
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-580]
+depende: [T1-580, T1-592]
 requisitos: [REQ-PLA-003, REQ-PLA-011]
 requiere_humano: true
 ---
@@ -17,6 +17,8 @@ Desde [T1-540](T1-540-worker-la-cola-de-las-tareas-programadas-no-guarda-el-mens
 
 - Del error quedan la clase, el código, el nombre de la restricción y de la tabla y las líneas de la pila sin su encabezado, con la función de [T1-580](T1-580-nucleo-prioridad-alta-lo-que-queda-de-un-error-en-el-log-sin-datos-de-personas.md). Se suman la cola y el id del trabajo. Nada de `message`, `detail`, `where`, `hint` ni las causas enteras.
 - Vale para todo lo que pasa por `paraElLog` y `dejarEnElLog` (`src/fallas.ts`) y para los lugares que escriben el error sin pasar por ahí, como `src/exportacion/restos.ts`. La nota los lista.
+- El resumen va en la clave `falla`, la misma que usa la API ([T1-581](T1-581-api-prioridad-alta-un-error-no-controlado-no-deja-datos-de-personas-en-el-log.md)), y el log del worker pasa por la red compartida de [T1-592](T1-592-nucleo-prioridad-alta-la-red-que-resume-los-errores-del-log-la-comparten-la-api-y-el-worker.md): alcanza también a lo que escriben pg-boss y los módulos.
+- pg-boss guarda el error de un trabajo fallido en su tabla (`output`). La nota dice qué queda ahí y si sale en alguna exportación. Si puede citar a una persona, se corrige acá, con test.
 - De un error del almacén quedan, como hoy, el código, el estado y el número del pedido.
 - Lo que hoy dice que el mensaje quedó en el log (`DONDE_QUEDO_EL_MENSAJE`) dice lo que queda de verdad.
 - Lo que escribe el despachador de eventos por su cuenta es de `plataforma/eventos`: si también deja el mensaje de la base, la nota lo dice y propone su tarea. Acá no se toca.

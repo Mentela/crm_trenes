@@ -1,5 +1,6 @@
 import { sql } from "@crm/db";
 import { ErrorDeDominio } from "@crm/nucleo";
+import { resumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { FastifyPluginAsync } from "fastify";
 import { esquemaDeProblema } from "./problema.ts";
 
@@ -57,7 +58,7 @@ export const rutasDeSalud: FastifyPluginAsync<OpcionesDeSalud> = async (app, { d
     async (request) => {
       const falla = await chequearBase(db, timeoutMs);
       if (falla) {
-        request.log.error({ err: falla.error }, "la base no responde al chequeo de salud");
+        request.log.error({ falla: resumenDelError(falla.error) }, "la base no responde al chequeo de salud");
         throw baseSinRespuesta();
       }
       return { estado: "ok" as const };
