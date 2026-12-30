@@ -82,7 +82,7 @@ Registrar la velocidad máxima y la carga por eje permanentes de cada segmento c
   - Para leer, el alcance del subcontratista es por ramal, no por los km que tiene asignados.
   - El fundamento del RTV sigue en claro en la auditoría, como todos los motivos (T1-500), y en los `respaldos` que congela el Acta de TdP, que no cambian de forma (T1-611). Ninguna ruta de la red muestra lo congelado.
   - Un evento ya publicado antes de este cambio no se reescribe: la rama no está integrada, así que ninguno llevó una decisión del RTV.
-  - `/red/ficha` y `ubicar` listan, en el km que comparten dos segmentos, el que termina en la doble y el que empieza en la única, cada uno con su vía y sus km. Es de antes de esta tarea (`atributosEn`, `src/dominio/capas.ts`) y no se tocó.
+  - `/red/ficha` y `tramo`, del puerto, listan, en el km que comparten dos segmentos, el que termina en la doble y el que empieza en la única, cada uno con su vía y sus km. Es de antes de esta tarea (`atributosEn`, `src/dominio/capas.ts`) y no se tocó.
   - Que el RTV esté lo controla la aplicación, no la base.
   - Una inclusión rechazada es una precaución que la consulta no da. Queda en `mensajes_rechazados`, que no tiene pantalla ni aviso.
   - Boletines todavía no publica los eventos: se probó con eventos armados con el contrato. No hay pantalla.

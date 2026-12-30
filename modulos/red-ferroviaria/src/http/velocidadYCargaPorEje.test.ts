@@ -751,7 +751,11 @@ describe("quién ve al RTV por HTTP (técnico 26.5.1, 26.5.2 y 27.13.1.3; Ley 25
       { kmDesde: 11, kmHasta: 16, velocidad: { ...comun, rtv: { ...OTRO_RTV, fundamento: DEL_SUBCONTRATISTA } } },
     ]);
     expect(segmentos[0].velocidad).not.toHaveProperty("rtv");
-    expect(await enLosSegmentos(USUARIOS.subcontratistaDeU2)).toEqual([["[reservado]"], [DEL_SUBCONTRATISTA]]);
+    // El fundamento con que se corrió el tramo no es de un RTV: respalda los km nuevos y se ve.
+    expect(await enLosSegmentos(USUARIOS.subcontratistaDeU2)).toEqual([
+      ["Nueva medición", "[reservado]"],
+      ["Nueva medición", DEL_SUBCONTRATISTA],
+    ]);
   });
 
   it("REQ-RED-010: un operador y los demás ven el valor, su fecha y que hay una decisión, sin quién ni por qué", async () => {
