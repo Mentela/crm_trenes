@@ -34,11 +34,12 @@ Que la pantalla pueda pedir los avisos de [T1-570](T1-570-operacion-avisos-para-
 - **Para T1-572:** el listado trae `consultadoEn`, la hora de la API, para saber si la última revisión pasó hace más de una hora sin usar el reloj del navegador. `cerradoPor` es `sistema:operacion` si se cerró solo y `usuario:<id>` si lo cerró una persona: el sistema no guarda su nombre. `disco` distingue dos máquinas con el mismo nombre. El cierre responde 204 sin cuerpo. Un aviso que se resuelve entre una página y otra puede venir dos veces: vale la última.
 - **Un cierre deja dos registros en la auditoría:** el uso de la ruta, como en toda ruta reservada, y el cierre con su tipo y su motivo. Un intento rechazado con 404, 409 o 422 deja solo el primero.
 - **Test existente que cambia:** «registro.ts monta los nueve módulos de la etapa 1, cada uno con su prefijo», en `composicion.test.ts`. Exigía exactamente nueve entradas; ahora exige esas nueve y `operacion`, en ese orden, y el título lo dice. Los demás tests del archivo usan la misma lista y ahora también cubren estas rutas.
+- **Prioridad alta y no media:** `pr.mjs` la exige porque la PR toca `composicion.test.ts`, que cuenta como arranque de la API. El código del arranque no cambió.
 
 ## Para la revisión final
 
 - **Tema:** 8. Identidad y permisos de la base
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** quien tiene el rol `administracion` puede pedir los avisos de operación, con la máquina y la carpeta, y cerrar a mano el de una máquina dada de baja. Todavía no hay pantalla: es de T1-572.
 - **Por qué es sensible:** el aviso dice dónde puede haber una carpeta con datos personales en claro de toda la concesión (Ley 25.326, art. 9).
 - **Qué mirar:** ¿la persona que va a operar el sistema puede tener el rol `administracion`, que también pide y aprueba exportaciones completas?
