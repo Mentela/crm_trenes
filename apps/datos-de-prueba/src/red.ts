@@ -4,6 +4,7 @@
 // Antes de cada paso mira qué hay. No hay lectura de una línea sin ramales ni de los límites: esos dos se vuelven a
 // pedir si la carga se cortó ahí, y la ruta contesta 409 si ya están. No se registra el Acta de TdP de la red, que cierra
 // la carga inicial (contrato 5.4.2): una persona la registra y otra la confirma por la API.
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { type CargaDeModulo, diaDeHace, fechaCivil, LINEAS, listar } from "./contexto.ts";
 import { PREFIJO, texto } from "./ficticios.ts";
 import {
@@ -290,7 +291,11 @@ async function cargarResponsable(cliente: Cliente, referencia: Date): Promise<vo
   });
 }
 
-export async function cargarRed(cliente: Cliente, referencia: Date): Promise<CargaDeModulo> {
+export async function cargarRed(
+  cliente: Cliente,
+  referencia: Date,
+  reloj: Reloj = relojDelSistema,
+): Promise<CargaDeModulo> {
   const pendientes: string[] = [];
   const vigenteDesde = diaDeHace(referencia, VIGENCIA);
   const existentes = await lineasDeLaRed(cliente);
@@ -308,15 +313,15 @@ export async function cargarRed(cliente: Cliente, referencia: Date): Promise<Car
     await cargarSituacion(cliente, referencia);
     await cargarResponsable(cliente, referencia);
   }
-  return { cuenta: await contarRed(cliente), pendientes };
+  return { cuenta: await contarRed(cliente, reloj), pendientes };
 }
 
-async function contarRed(cliente: Cliente): Promise<Record<string, number>> {
+async function contarRed(cliente: Cliente, reloj: Reloj): Promise<Record<string, number>> {
   const lineas = await lineasDeLaRed(cliente);
   const cargadas = await importaciones(cliente);
   const filas = (listado: Listado) =>
     cargadas.reduce((total, i) => total + (i.listado === listado ? (i.filas.cargadas ?? 0) : 0), 0);
-  const tramos = await listar(cliente, `/red/tramos?fecha=${fechaCivil(new Date())}`, "tramos");
+  const tramos = await listar(cliente, `/red/tramos?fecha=${fechaCivil(reloj.ahora())}`, "tramos");
   return {
     líneas: lineas.length,
     ramales: lineas.reduce((total, l) => total + l.ramales.length, 0),

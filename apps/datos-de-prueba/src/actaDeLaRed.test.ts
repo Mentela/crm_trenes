@@ -11,7 +11,7 @@ import { leerActaDelInventarioInicial } from "@crm/bienes/consultas";
 import { crearDb } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
-import { aProblema } from "@crm/nucleo";
+import { aProblema, relojFijo } from "@crm/nucleo";
 import { crearPluginDeRedFerroviaria } from "@crm/red-ferroviaria/http";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,8 +22,11 @@ import { cargarRed } from "./red.ts";
 import { crearCliente } from "./sucesos.ts";
 
 const REFERENCIA = new Date();
+/** La carga y la persona, en el mismo instante: la medianoche argentina no cae en el medio (T1-589). */
+const RELOJ = relojFijo(REFERENCIA);
 const EMPRESA = "concesionaria";
 const TOMA_DE_POSESION = new Date(REFERENCIA.getTime() - 60 * 86_400_000);
+const OPCIONES = { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION, reloj: RELOJ };
 const INICIALES = "/bienes/inventarios-iniciales";
 const PEDIDOS = "/bienes/pedidos-de-congelamiento";
 const ACTA = { fechaDelActa: diaDeHace(REFERENCIA, 25), referenciaDelActa: "Acta de TdP de una persona" };
@@ -57,6 +60,7 @@ async function confirmarEnLaRed(acta: typeof ACTA, mientrasTanto: () => Promise<
       almacen,
       empresaConcesionaria: EMPRESA,
       actaDeBienes: leerActaDelInventarioInicial,
+      reloj: RELOJ,
     }),
   );
   try {
@@ -105,21 +109,22 @@ beforeAll(async () => {
     almacen,
     tamanoMaximoDeArchivo: configuracion.tamanoMaximo,
     concesion: { empresa: EMPRESA, tomaDePosesion: TOMA_DE_POSESION, finDeConcesion: "2077-02-28" },
+    reloj: RELOJ,
   });
   cliente = crearCliente((pedido) => {
     if (pedido.metodo !== "GET") escrituras.push(pedido);
     return aplicacion.pedir(pedido);
   });
   // La red de la carga, el acta de una persona y recién después los bienes: como una carga que se cortó en el medio.
-  await cargarRed(cliente, REFERENCIA);
+  await cargarRed(cliente, REFERENCIA, RELOJ);
   await confirmarEnLaRed(ACTA, async () => {
     const hechas = escrituras.length;
-    const conLaRed = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
+    const conLaRed = await leerContexto(cliente, OPCIONES);
     await congelarLaCarga(cliente, conLaRed, conLaPendiente.pendientes);
     conLaPendiente.escrituras = escrituras.length - hechas;
   });
-  await cargarRed(cliente, REFERENCIA);
-  contexto = await leerContexto(cliente, { referencia: REFERENCIA, tomaDePosesion: TOMA_DE_POSESION });
+  await cargarRed(cliente, REFERENCIA, RELOJ);
+  contexto = await leerContexto(cliente, OPCIONES);
   bienes = await cargarBienes(cliente, contexto);
 });
 

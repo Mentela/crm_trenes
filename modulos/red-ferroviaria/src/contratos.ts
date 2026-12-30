@@ -249,6 +249,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   ramalRegistrado: { tipo: "red-ferroviaria.ramal-registrado", version: 1 },
   nombreCorregido: { tipo: "red-ferroviaria.nombre-corregido", version: 1 },
   kmDeEstacionCorregido: { tipo: "red-ferroviaria.km-de-estacion-corregido", version: 1 },
+  datosDeEstacionCorregidos: { tipo: "red-ferroviaria.datos-de-estacion-corregidos", version: 1 },
   datosDePasoANivelCorregidos: { tipo: "red-ferroviaria.datos-de-paso-a-nivel-corregidos", version: 1 },
   datosDeObraDeArteCorregidos: { tipo: "red-ferroviaria.datos-de-obra-de-arte-corregidos", version: 1 },
   segmentoDeCapaCorregido: { tipo: "red-ferroviaria.segmento-de-capa-corregido", version: 1 },
@@ -948,8 +949,8 @@ export type CoordenadasDelPunto = {
   longitud: number;
   latitudOriginal: string;
   longitudOriginal: string;
-  /** La fila del anexo 2 de la que sale. */
-  origen: { linea: string; archivo: string; pagina: number; fila: number };
+  /** La fila del anexo 2 de la que sale; `null` si es de una corrección (T1-420). */
+  origen: { linea: string; archivo: string; pagina: number; fila: number } | null;
 };
 
 /**
@@ -978,6 +979,40 @@ export type PuntoDeLaRed = {
    */
   alcance?: "concesion" | "fuera-de-la-concesion";
 };
+
+/** Lo que cambió de una estación en una corrección, con los días en que vale (baja exclusive). */
+type CorregidoDeEstacion<C extends string, V> = {
+  campo: C;
+  anterior: V;
+  valor: V;
+  vigenteDesde: FechaCivil;
+  /** El día en que empieza el valor siguiente, si ya había uno; `null` si es el último. */
+  vigenteHasta: FechaCivil | null;
+};
+
+/**
+ * La corrección del tipo, los límites de patio, el km o la posición de una estación (T1-420; REQ-RED-012 y REQ-RED-033):
+ * `mal-cargado` vale desde el principio de lo equivocado y `cambio`, desde un día. Si cambia el km se publica además
+ * `red-ferroviaria.km-de-estacion-corregido`. No lleva el motivo, que es un texto libre (Ley 25.326).
+ */
+export type DatosDeEstacionCorregidos = {
+  estacionId: string;
+  linea: string;
+  ramal: string;
+  caso: "mal-cargado" | "cambio";
+  corregidos: (
+    | CorregidoDeEstacion<"tipo", TipoDePunto>
+    | CorregidoDeEstacion<"limitesDePatio", LimitesDePatio | null>
+    | CorregidoDeEstacion<"km", number>
+    /** En grados decimales (WGS 84); `null`, sin posición. */
+    | CorregidoDeEstacion<"posicion", { latitud: number; longitud: number } | null>
+  )[];
+};
+
+export type EventoDatosDeEstacionCorregidos = Evento<
+  "red-ferroviaria.datos-de-estacion-corregidos",
+  DatosDeEstacionCorregidos
+>;
 
 export type DatosPuntoRegistrado = Omit<PuntoDeLaRed, "coordenadas" | "vigenteHasta">;
 

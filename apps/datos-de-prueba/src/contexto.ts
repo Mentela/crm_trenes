@@ -1,6 +1,7 @@
 // Lo que comparten las cargas de los módulos de la etapa 1 (T1-376): la fecha de referencia, la red que haya cargada y
 // cómo se listan los registros. La red se lee por sus rutas y nunca se escribe acá: si a una línea le falta, lo que la
 // necesita queda pendiente y se informa.
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { claveDelTexto } from "./ficticios.ts";
 import { USUARIOS } from "./montaje.ts";
 import { crearPdf } from "./pdf.ts";
@@ -15,6 +16,8 @@ export type Punto = { lat: number; lon: number };
 export type Contexto = {
   /** Desde cuándo se cuentan hacia atrás las fechas. */
   referencia: Date;
+  /** La hora a la que se carga: la real, salvo en los tests. No es la referencia, que puede ser de hace días. */
+  reloj: Reloj;
   tomaDePosesion: Date;
   /** La toma de posesión, si ya fue; si no, la referencia. Lo de la transición se cuenta hacia atrás desde acá. */
   ancla: Date;
@@ -107,16 +110,18 @@ export async function leerContexto(
     referencia,
     tomaDePosesion,
     sucesos = new Map(),
-  }: Pick<Contexto, "referencia" | "tomaDePosesion"> & Partial<Pick<Contexto, "sucesos">>,
+    reloj = relojDelSistema,
+  }: Pick<Contexto, "referencia" | "tomaDePosesion"> & Partial<Pick<Contexto, "sucesos" | "reloj">>,
 ): Promise<Contexto> {
   const contexto: Contexto = {
     referencia,
+    reloj,
     tomaDePosesion,
     ancla: tomaDePosesion < referencia ? tomaDePosesion : referencia,
     tramos: { belgrano: [], "san-martin": [], urquiza: [] },
     sucesos,
   };
-  const hoy = fechaCivil(new Date());
+  const hoy = fechaCivil(reloj.ahora());
   for (const linea of LINEAS) {
     const tramos = await listar<Tramo>(cliente, `/red/tramos?fecha=${hoy}&linea=${linea}`, "tramos");
     contexto.tramos[linea] = tramos.map(ascendente);

@@ -3,8 +3,8 @@ id: T1-427
 titulo: Worker: un resto de exportación que no se puede borrar le llega a una persona
 etapa: 1
 modulo: apps/worker
-estado: bloqueada
-depende: [T1-411]
+estado: lista
+depende: [T1-411, T1-570]
 requisitos: []
 requiere_humano: true
 ---
@@ -31,7 +31,10 @@ Cada worker borra los restos de exportaciones cortadas al arrancar y cada media 
 
 - **Sensible:** datos personales en claro en el disco. Prioridad media.
 - Pedida por la sesión de revisión en la PR #444, 2026-12-24. No es condición del primer despliegue mientras se cumpla la revisión diaria de esa cola: [handoff](../handoff-cierre.md), sección c.
-- **Bloqueada (2026-12-28).** Espera la decisión del [ADR 0024](../../docs/adr/0024-avisos-de-operacion-a-una-persona.md), que la sesión de revisión puede tomar por delegación. No se tocó código.
+- **Decidida:** el ADR 0024 se aceptó con cuatro enmiendas, recomendadas en la PR #580 (T1-577). Los avisos van por [T1-570](T1-570-operacion-avisos-para-quien-opera-el-sistema.md). Para esta tarea se suma:
+  - El nombre de la máquina es obligatorio en producción: si falta, el worker lo dice al arrancar, como con el resto de su configuración. El `hostname` vale solo en desarrollo.
+  - Dos discos con el mismo nombre no se dan por resuelto el aviso entre sí. Propuesta: un id al azar en un archivo dentro de la carpeta de restos, guardado también en el aviso. Va algo más simple si lo cubre.
+- **Por qué se bloqueó (2026-12-28).** Esperaba la decisión del [ADR 0024](../../docs/adr/0024-avisos-de-operacion-a-una-persona.md), que la sesión de revisión puede tomar por delegación. No se tocó código.
   - **Qué se buscó:** no hay ningún canal que le llegue a una persona. Hay log, colas `failed`, métricas sin colector, webhooks a sistemas externos y los avisos de STC y tráfico, que son del negocio y todavía no tienen pantalla ([T1-390](T1-390-web-prioridad-alta-los-avisos-de-stc-y-trafico-le-llegan-a-una-persona.md)).
   - **Qué propone el ADR:** avisos guardados en un paquete nuevo, `plataforma/operacion`, y mostrados en Panorama al rol `administracion`.
 - **Qué queda por hacer si se acepta:**

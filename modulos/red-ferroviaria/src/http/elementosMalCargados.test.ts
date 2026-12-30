@@ -670,6 +670,7 @@ describe("el elemento y el tramo", () => {
     const frena = await e.rechazar(409, TRAMOS, { tramoId, motivo });
     expect(frena.codigo).toBe("tramo-con-elementos-encima");
     expect(frena.detail).toContain("bajas-de-*");
+    expect(frena.detail).not.toContain("anulaciones-de-responsables");
     expect(frena.errores).toHaveLength(7);
     await e.escribir(ESTACIONES, { estacionId, motivo });
     await e.escribir(PASOS, { pasoANivelId, motivo });

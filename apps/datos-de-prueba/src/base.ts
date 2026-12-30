@@ -7,6 +7,7 @@
 // de la aplicación.
 import { randomInt } from "node:crypto";
 import { crearPool } from "@crm/db";
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import type pg from "pg";
 import { type EntornoDeCarga, NegativaDeCarga } from "./entorno.ts";
 
@@ -128,6 +129,8 @@ export type PedidoDeCarga = {
   semilla: string;
   /** Sin ella, la de la carga anterior de esta base; si es la primera, ahora. */
   referencia?: Date;
+  /** Contra qué hora se mira que la referencia no sea futura: la real, salvo en los tests que fijan la de toda la carga. */
+  reloj?: Reloj;
 };
 
 export type BaseAdmitida = {
@@ -250,7 +253,7 @@ async function admitir(
   pedido: PedidoDeCarga,
   prepararAlmacen: () => Promise<void>,
 ): Promise<{ referencia: Date; avisos: string[] }> {
-  const ahora = new Date();
+  const ahora = (pedido.reloj ?? relojDelSistema).ahora();
   const pedida = pedido.referencia && alMinuto(pedido.referencia);
   if (pedida && pedida > ahora) throw new NegativaDeCarga(["la fecha de referencia está en el futuro"]);
   await conexion.query("begin");

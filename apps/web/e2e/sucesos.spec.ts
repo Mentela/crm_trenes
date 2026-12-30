@@ -109,6 +109,9 @@ const FALTANTES = [
   "Otra información útil",
 ];
 
+/** La ayuda de los datos del aviso que quedan a la vista en las exportaciones (T1-586; Ley 25.326, arts. 4 y 9). */
+const SIN_NOMBRES = "No escribas nombres de personas: lo que pongas acá queda a la vista.";
+
 /** Lugar, hora y clasificación: lo que exige el alta (REQ-SUC-001). */
 async function cargarLoMinimo(page: Page, hora: string) {
   const form = formulario(page);
@@ -138,6 +141,16 @@ test("journey del aviso nuevo: cargar los datos mínimos, ver los faltantes y re
   await expect(page).toHaveTitle("Aviso nuevo · CRM ferroviario");
   const form = formulario(page);
   await expect(estadoDeLosOnce(page).getByRole("status")).toHaveText("Faltan 11 datos para informar.");
+  // REQ-SUC-004 y REQ-PLA-003 (T1-586): los datos que quedan a la vista piden no escribir nombres. Se ve sin puntero, una
+  // vez por grupo, y cada campo la lleva en su descripción.
+  await expect(form.getByText(SIN_NOMBRES)).toHaveCount(4);
+  for (const ayuda of await form.getByText(SIN_NOMBRES).all()) await expect(ayuda).toBeVisible();
+  for (const campo of ["Tren", "Locomotora", "Origen", "Destino", "Estado del tiempo"]) {
+    await expect(form.getByRole("textbox", { name: campo, exact: true })).toHaveAccessibleDescription(SIN_NOMBRES);
+  }
+  await expect(form.getByRole("textbox", { name: "Vagones afectados y su posición" })).toHaveAccessibleDescription(
+    `Por ejemplo: vagones 4 y 5 descarrilados, en posición 12 y 13. ${SIN_NOMBRES}`,
+  );
   await accesibleYSinDesborde(page);
 
   // 3. Los datos mínimos: la hora y el lugar (datos 1 y 5), y la clasificación.

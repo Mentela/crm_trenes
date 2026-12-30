@@ -11,7 +11,7 @@ import { pasosANivelALaFecha } from "../aplicacion/pasosANivel.ts";
 import { tramosALaFecha } from "../aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha } from "../aplicacion/responsables.ts";
 import { situacionesDelTramo } from "../aplicacion/situacion.ts";
-import { crearEntorno, type Entorno, HOY, importacion, USUARIOS } from "./entorno.test-utils.ts";
+import { crearEntorno, type Entorno, estacion, HOY, importacion, USUARIOS } from "./entorno.test-utils.ts";
 
 const CARGA = "/red/carga-inicial";
 const SITUACIONES = "/red/cambios/situaciones";
@@ -49,7 +49,7 @@ const RAMALES: Record<string, Record<string, [number, number][]>> = {
         "eje-corrido",
       ].map((r) => [r, UNO]),
     ),
-    ...{ libre: UNO, paso: UNO, permisos: UNO, evento: UNO },
+    ...{ "tramo-mal": UNO, libre: UNO, paso: UNO, permisos: UNO, evento: UNO },
     seguidos: [
       [0, 10],
       [10, 20],
@@ -641,6 +641,28 @@ describe("quién escribe", () => {
   });
 });
 
+describe("sacar un tramo mal cargado con una asignación encima (T1-420)", () => {
+  it("REQ-RED-006: el 409 manda a anular la asignación, por una ruta que existe, y con eso el tramo sale", async () => {
+    const TRAMOS = `${CARGA}/bajas-de-tramos`;
+    const tramoId = tramoDe("tramo-mal");
+    const responsableId = await asignar("tramo-mal", 0, 10);
+    const sola = await rechazar(409, TRAMOS, { tramoId, motivo }, "tramo-con-elementos-encima");
+    expect(sola.errores).toEqual([expect.objectContaining({ campo: `responsables/${responsableId}` })]);
+    expect(sola.detail).toContain(ANULACIONES);
+    expect(sola.detail).not.toContain("bajas-de-*");
+    expect(e.app.hasRoute({ method: "POST", url: ANULACIONES })).toBe(true);
+    // Con otra cosa encima, dice cómo sale cada una.
+    const { estaciones } = await e.escribir(`${CARGA}/estaciones`, {
+      ...{ linea: "urquiza", estaciones: [estacion("Parada 4", 4, "tramo-mal")] },
+    });
+    const { detail } = await rechazar(409, TRAMOS, { tramoId, motivo }, "tramo-con-elementos-encima");
+    for (const como of [ANULACIONES, "bajas-de-*"]) expect(detail).toContain(como);
+    await e.escribir(`${CARGA}/bajas-de-estaciones`, { estacionId: estaciones[0].estacionId, motivo });
+    await e.escribir(ANULACIONES, { responsableId, motivo });
+    await e.escribir(TRAMOS, { tramoId, motivo });
+  });
+});
+
 describe("el Acta de Toma de Posesión", () => {
   it("REQ-RED-022: con una pendiente, anular da 409; lo demás entra, y si cambia la red de ese día la confirmación da 409", async () => {
     const [una, otra] = [await asignar("b1", 0, 5, { vigenteHasta: "2027-01-01" }), await asignar("b1", 5, 10)];
@@ -676,6 +698,24 @@ describe("el Acta de Toma de Posesión", () => {
       `${CARGA}/responsables`,
       { ...asignacion("s2", 0, 5), motivo: undefined },
       "carga-inicial-cerrada",
+    );
+    // T1-420: lo que después del acta se registra por otra ruta la nombra, y esa ruta existe; lo demás pide el acto.
+    for (const [ruta, cuerpo, despues] of [
+      ["situaciones", situacion("s1", { actoFecha: HOY }), SITUACIONES],
+      ["responsables", asignacion("s2", 0, 5), RESPONSABLES],
+      ["ejes", eje("s1"), EJES],
+      ["anulaciones-de-responsables", { responsableId, motivo }, BAJAS],
+    ] as const) {
+      const { motivo: elMotivo, ...sinMotivo } = cuerpo as { motivo?: string };
+      const pedido = ruta === "anulaciones-de-responsables" ? { ...sinMotivo, motivo: elMotivo } : sinMotivo;
+      const { detail } = await rechazar(409, `${CARGA}/${ruta}`, pedido, "carga-inicial-cerrada");
+      expect(detail, ruta).toContain(`\`${despues}\``);
+      expect(detail, ruta).not.toContain("acto del Concedente");
+      expect(e.app.hasRoute({ method: "POST", url: despues }), despues).toBe(true);
+    }
+    const ramalNuevo = { id: "s9", linea: "san-martin", nombre: "S9" };
+    expect((await rechazar(409, `${CARGA}/ramales`, ramalNuevo, "carga-inicial-cerrada")).detail).toContain(
+      "acto del Concedente",
     );
     await e.escribir(SITUACIONES, situacion("s1", { actoFecha: HOY }));
     await e.escribir(BAJAS, { responsableId, vigenteDesde: "2026-06-10", motivo });

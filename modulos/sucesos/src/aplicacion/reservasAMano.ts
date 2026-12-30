@@ -5,6 +5,7 @@
 // Las rutas que leen el texto original (el registro semestral, el informe de investigación y las medidas) lo tapan con
 // `reservadosPara`: si no, la CNRT leería por ahí el nombre que el documento le reservó.
 
+import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { nuevoId } from "@crm/nucleo";
 import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
@@ -38,14 +39,19 @@ export async function origenesDe(
   return new Map(filas.map((f) => [f.id, { sucesoId: f.suceso_id, version: f.version }]));
 }
 
+/** De todas las empresas: lo que reserva una vale para lo que emite, envía o lee cualquiera (Ley 25.326, art. 10; T1-559). */
 const consulta = (db: Db | Trx) =>
   db
     .selectFrom("sucesos.reservas_a_mano as r")
-    .select(["r.suceso_id", "r.campo", "r.medida_id", "r.informe_id", "r.huella_del_texto", "r.en_claro"])
+    .innerJoin("sucesos.documentos_a_la_cnrt as d", "d.id", "r.documento_id")
+    .select(["d.empresa_id", "r.documento_id", "r.suceso_id", "r.campo", "r.medida_id", "r.informe_id"])
+    .select(["r.huella_del_texto", "r.en_claro"])
     .orderBy("r.orden");
 
 type Fila = Awaited<ReturnType<ReturnType<typeof consulta>["executeTakeFirstOrThrow"]>>;
 const decision = (f: Fila): DecisionGuardada => ({
+  empresa: f.empresa_id,
+  documentoId: f.documento_id,
   sucesoId: f.suceso_id,
   campo: f.campo,
   // La base exige uno de los dos, según el campo.
@@ -54,14 +60,38 @@ const decision = (f: Fila): DecisionGuardada => ({
   enClaro: f.en_claro,
 });
 
-/** Las decisiones de los documentos que ya emitió la empresa, de la primera a la última. Son pocas: se cargan a mano. */
-export const reservasAnteriores = async (db: Db | Trx, empresa: string): Promise<DecisionGuardada[]> =>
-  (
-    await consulta(db)
-      .innerJoin("sucesos.documentos_a_la_cnrt as d", "d.id", "r.documento_id")
-      .where("d.empresa_id", "=", empresa)
-      .execute()
-  ).map(decision);
+/** Las decisiones de los documentos ya emitidos, de la primera a la última. Son pocas: se cargan a mano. */
+export const reservasAnteriores = async (db: Db | Trx): Promise<DecisionGuardada[]> =>
+  (await consulta(db).execute()).map(decision);
+
+/**
+ * Serializa a quienes reservan con quienes comparan con lo reservado: un texto reservado en una línea, un período o una empresa
+ * vale para los demás, y el turno del período no alcanza (T1-559). Se toma siempre después de ese turno.
+ */
+export const bloquearReservas = (trx: Trx) =>
+  sql`select pg_advisory_xact_lock(hashtextextended('sucesos.reservas-a-mano', 0))`.execute(trx);
+
+/** Las causas y las medidas que hoy están reservadas a mano, con lo que dicen. No sale de acá: es para compararlas. */
+export async function textosReservadosAMano(db: Db | Trx): Promise<string[]> {
+  const decisiones = await reservasAnteriores(db);
+  if (decisiones.length === 0) return [];
+  const reservados = textosReservadosPor(decisiones);
+  const sucesos = [...new Set(decisiones.map((d) => d.sucesoId))];
+  const medidas = await db
+    .selectFrom("sucesos.medidas_del_suceso")
+    .select(["id", "descripcion"])
+    .where("suceso_id", "in", sucesos)
+    .execute();
+  const informes = await db
+    .selectFrom("sucesos.informes_de_investigacion")
+    .select(["suceso_id", "causas"])
+    .where("suceso_id", "in", sucesos)
+    .execute();
+  return [
+    ...medidas.filter((m) => reservados.medida(m.id)).map((m) => m.descripcion),
+    ...informes.flatMap((i) => i.causas.filter((c) => reservados.causa(i.suceso_id, c))),
+  ];
+}
 
 export const reservasDeUnDocumento = async (db: Db | Trx, documentoId: string): Promise<DecisionGuardada[]> =>
   (await consulta(db).where("r.documento_id", "=", documentoId).execute()).map(decision);
@@ -84,11 +114,9 @@ export async function reservadosPara(
 ): Promise<TextosReservados | null> {
   if (sucesos.length === 0 || veElOriginal(usuario)) return null;
   const filas = await consulta(db)
-    .innerJoin("sucesos.documentos_a_la_cnrt as d", "d.id", "r.documento_id")
-    .select("d.empresa_id")
     .where("r.suceso_id", "in", [...new Set(sucesos)])
     .execute();
-  return filas.length === 0 ? null : textosReservadosPor(filas.map((f) => ({ ...decision(f), empresa: f.empresa_id })));
+  return filas.length === 0 ? null : textosReservadosPor(filas.map(decision));
 }
 
 /**
