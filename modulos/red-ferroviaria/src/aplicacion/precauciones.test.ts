@@ -12,6 +12,7 @@ import { crearConsultasDeRed } from "../consultas.ts";
 import { suscriptorDePrecaucionesDeBoletines } from "../worker.ts";
 import { registrarSegmentoDeCapa } from "./capas.ts";
 import { mensajesRechazados } from "./cierreDeCruce.ts";
+import { afectarTramo, desafectarTramo } from "./desafectacion.ts";
 import { PRECAUCIONES_DE_BOLETINES } from "./precauciones.ts";
 import { cambiarProgresivas } from "./progresivas.ts";
 import { registrarTramo } from "./tramos.ts";
@@ -99,6 +100,12 @@ async function recibir(...eventos: Evento[]) {
 }
 const enElTramo = (fecha = HOY, kmDesde = 200, kmHasta = 400) =>
   consultas.velocidadesDeTramo(db, { ramal: "uc", kmDesde, kmHasta, fecha });
+const ACTO = { acto: "Resolución AC 9/2026", actoFecha: "2026-06-05", fundamento: "Nueva medición" };
+const correr = (tramo: string, kmDesde: number, kmHasta: number, vigenteDesde: string) =>
+  cambiarProgresivas(base.db, { tramoId: tramo, kmDesde, kmHasta, vigenteDesde, ...ACTO }, ACTOR, RELOJ);
+/** En qué km sale cada precaución ese día. */
+const kmsEl = async (fecha: string) =>
+  (await enElTramo(fecha)).precauciones.map((p) => [p.renglonId, p.kmDesde, p.kmHasta]);
 const guardadas = async () => {
   const { rows } = await sql<{ precauciones: number; exclusiones: number; eventos: number; auditorias: number }>`
     select (select count(*)::int from red_ferroviaria.precauciones) as precauciones,
@@ -142,6 +149,7 @@ describe("la velocidad permanente y las precauciones", () => {
     expect(precauciones).toEqual([
       {
         ...{ renglonId: "ren_1", boletin: "BV 123/2026", kmDesde: 240, kmHasta: 245, tipo: "A", velocidad: 12 },
+        ...{ cargaPorEje: null },
         ...{ seccion: null, rigeDesde: "2026-06-01T11:00:00.000Z", rigeHasta: null },
       },
     ]);
@@ -185,27 +193,85 @@ describe("la velocidad permanente y las precauciones", () => {
       incluir({ renglonId: "ren_2", kmDesde: 300, kmHasta: 300, tipo: "B", velocidad: 0 }),
       incluir({ renglonId: "ren_3", kmDesde: 330, kmHasta: 340 }),
     );
-    await cambiarProgresivas(
-      base.db,
-      {
-        ...{ tramoId, kmDesde: 210, kmHasta: 310, vigenteDesde: "2026-06-10" },
-        ...{ acto: "Resolución AC 9/2026", actoFecha: "2026-06-10", fundamento: "Nueva medición" },
-      },
-      ACTOR,
-      RELOJ,
-    );
-    const kms = async (fecha: string) =>
-      (await enElTramo(fecha)).precauciones.map((p) => [p.renglonId, p.kmDesde, p.kmHasta]);
-    expect(await kms("2026-06-09")).toEqual([
+    await correr(tramoId, 210, 310, "2026-06-10");
+    expect(await kmsEl("2026-06-09")).toEqual([
       ["ren_1", 240, 245],
       ["ren_2", 300, 300],
       ["ren_3", 330, 340],
     ]);
-    expect(await kms(HOY)).toEqual([
+    expect(await kmsEl(HOY)).toEqual([
       ["ren_1", 250, 255],
       ["ren_2", 310, 310],
       ["ren_3", 330, 340],
     ]);
+  });
+
+  it("REQ-RED-003: si el corrimiento se registra después y rige desde antes, la precaución sale en la vía afectada", async () => {
+    // El 12 entra el boletín; el 15 se registra que desde el 10 el tramo tiene otros km.
+    await recibir(incluir({ rigeDesde: "2026-06-12T08:00:00-03:00" }));
+    expect(await kmsEl(HOY)).toEqual([["ren_1", 240, 245]]);
+    await correr(tramoId, 210, 310, "2026-06-10");
+    for (const fecha of ["2026-06-12", HOY]) expect(await kmsEl(fecha)).toEqual([["ren_1", 250, 255]]);
+    const enElKm = async (km: number) =>
+      (await consultas.velocidadVigente(db, { ramal: "uc", km, fecha: HOY })).precauciones.map((p) => p.velocidad);
+    expect([await enElKm(242), await enElKm(252)]).toEqual([[], [12]]);
+    // El boletín que llega después ya dice los km nuevos.
+    await recibir(incluir({ renglonId: "ren_2", rigeDesde: "2026-06-12T08:00:00-03:00" }));
+    expect(await kmsEl(HOY)).toEqual([
+      ["ren_2", 240, 245],
+      ["ren_1", 250, 255],
+    ]);
+  });
+
+  it("REQ-RED-010: si el tramo se desafecta, vuelve como otro y se corre, sale una sola vez y en los km de hoy", async () => {
+    await recibir(incluir());
+    await desafectarTramo(base.db, { tramoId, vigenteDesde: "2026-06-05", ...ACTO }, ACTOR, RELOJ);
+    const vuelve = { ramal: "uc", kmDesde: 200, kmHasta: 300, vigenteDesde: "2026-06-06", ...ACTO };
+    const otro = await afectarTramo(base.db, vuelve, ACTOR, RELOJ);
+    await correr(otro.tramoId, 205, 305, "2026-06-10");
+    expect(await kmsEl("2026-06-07")).toEqual([["ren_1", 240, 245]]);
+    expect(await kmsEl(HOY)).toEqual([["ren_1", 245, 250]]);
+  });
+
+  it("REQ-RED-010: las de otro ramal no salen, aunque tengan los mismos km", async () => {
+    await base.db.transaction().execute((trx) => darDeAltaRamal(trx, { id: "u2", linea: "urquiza", nombre: "U2" }));
+    await recibir(incluir({ ramal: "u2" }));
+    expect((await enElTramo()).precauciones).toEqual([]);
+    const enU2 = { ramal: "u2", kmDesde: 200, kmHasta: 400, fecha: HOY };
+    expect((await consultas.velocidadesDeTramo(db, enU2)).precauciones).toMatchObject([{ renglonId: "ren_1" }]);
+  });
+
+  it("REQ-BOL-017 y REQ-RED-010: una precaución de carga por eje, sola o con la velocidad, se guarda, sale y se publica", async () => {
+    await recibir(
+      incluir({ velocidad: undefined, cargaPorEje: 17.5 }),
+      incluir({ renglonId: "ren_2", kmDesde: 250, kmHasta: 251, cargaPorEje: 16 }),
+      incluir({ renglonId: "ren_3", kmDesde: 260, kmHasta: 261 }),
+      // Los mismos datos otra vez: ya estaba.
+      incluir({ velocidad: null, cargaPorEje: 17.5 }),
+    );
+    expect(await mensajesRechazados(db)).toEqual([]);
+    const esperadas = [
+      { renglonId: "ren_1", velocidad: null, cargaPorEje: 17.5 },
+      { renglonId: "ren_2", velocidad: 12, cargaPorEje: 16 },
+      { renglonId: "ren_3", velocidad: 12, cargaPorEje: null },
+    ];
+    expect((await enElTramo()).precauciones).toMatchObject(esperadas);
+    const { rows } = await sql<{ datos: object }>`
+      select datos from eventos.outbox where tipo = 'red-ferroviaria.precaucion-incorporada' order by seq`.execute(
+      base.db,
+    );
+    expect(rows.map((r) => r.datos)).toMatchObject(esperadas);
+    // Con otra carga es otro renglón: rige el primero.
+    const otra = incluir({ velocidad: null, cargaPorEje: 15 });
+    await recibir(otra);
+    expect(await mensajesRechazados(db, { eventoId: otra.id })).toMatchObject([{ motivo: "renglon-repetido" }]);
+  });
+
+  it("REQ-RED-010: la que cae en km sin tramo se guarda, y no sale en lo que pregunta por la vía", async () => {
+    await recibir(incluir({ kmDesde: 305, kmHasta: 310 }));
+    expect(await guardadas()).toMatchObject({ precauciones: 1 });
+    expect((await enElTramo(HOY, 200, 300)).precauciones).toEqual([]);
+    expect((await enElTramo(HOY, 320, 400)).precauciones).toEqual([]);
   });
 
   it("REQ-RED-010: el puerto rechaza una fecha y un km inválidos, y no dice quién es el RTV ni el contacto (Ley 25.326)", async () => {
@@ -249,6 +315,9 @@ describe("el suscriptor de boletines", () => {
       [incluir({ renglonId: "ren_2", velocidad: 0.001 }), "no-valida", ["velocidad"]],
       [incluir({ renglonId: "ren_2", velocidad: 1e9 }), "no-valida", ["velocidad"]],
       [incluir({ renglonId: "ren_2", tipo: "B" }), "no-valida", ["velocidad"]],
+      [incluir({ renglonId: "ren_2", velocidad: undefined }), "no-valida", ["velocidad"]],
+      [incluir({ renglonId: "ren_2", cargaPorEje: 0 }), "no-valida", ["cargaPorEje"]],
+      [incluir({ renglonId: "ren_2", tipo: "B", velocidad: null, cargaPorEje: 17 }), "no-valida", ["velocidad"]],
       [incluir({ renglonId: "ren_2", kmHasta: 1e9 }), "no-valida", ["kmHasta"]],
       [incluir({ renglonId: "ren_2", contacto: { nombre: CONTACTO } }), "no-valida", ["contacto"]],
       [incluir({ renglonId: "ren_2", rigeDesde: "2026-06-01" }), "no-valida", ["rigeDesde"]],
@@ -296,12 +365,60 @@ describe("lo guardado", () => {
     expect(rows[0]?.indexdef).toMatch(/\(ramal, rige_desde\)$/);
   });
 
+  it("REQ-RED-010: la base guarda una sola decisión por cambio, y de cada precaución solo lo que su tipo admite", async () => {
+    const repetida = sql`
+      insert into red_ferroviaria.decisiones_del_rtv (id, cambio_id, linea, ramal, nombre, cargo, empresa)
+      select ${nuevoId("rtv")}, cambio_id, linea, ramal, 'Otro', 'RTV', empresa
+        from red_ferroviaria.decisiones_del_rtv limit 1`;
+    await expect(repetida.execute(db)).rejects.toMatchObject({ constraint: "decisiones_del_rtv_una_por_cambio" });
+    const guardar = (tipo: string, velocidad: number | null, carga: number | null) => {
+      const id = nuevoId("ren");
+      return sql`
+        insert into red_ferroviaria.precauciones
+               (renglon_id, boletin, linea, ramal, km_desde, km_hasta, tipo, velocidad, carga_por_eje, rige_desde,
+                evento_id, ultimo_tramo_id)
+        values (${id}, 'BV 1', 'urquiza', 'uc', 240, 245, ${tipo}, ${velocidad}, ${carga}, now(), ${id}, 1)`.execute(
+        db,
+      );
+    };
+    for (const [tipo, velocidad, carga] of [
+      ...([
+        ["A", 0, null],
+        ["A", 0, 17],
+        ["A", null, null],
+        ["A", -1, null],
+        ["A", 12, 0],
+      ] as const),
+      ...([
+        ["B", 12, null],
+        ["B", null, null],
+        ["B", null, 17],
+        ["C", 0, null],
+      ] as const),
+    ]) {
+      await expect(guardar(tipo, velocidad, carga), `${tipo} ${velocidad} ${carga}`).rejects.toMatchObject({
+        code: "23514",
+      });
+    }
+    for (const [tipo, velocidad, carga] of [
+      ...([
+        ["A", 12, null],
+        ["A", null, 17],
+        ["A", 12, 17],
+        ["B", 0, null],
+        ["B", 0, 17],
+      ] as const),
+    ]) {
+      await guardar(tipo, velocidad, carga);
+    }
+  });
+
   it("REQ-RED-010: la base no deja cambiar ni borrar un RTV, una precaución ni una exclusión, y marca los datos de personas", async () => {
     await recibir(incluir(), excluir("2026-06-10T08:00:00-03:00"));
     await sql`
       insert into red_ferroviaria.alcances_de_decisiones_del_rtv
-             (cambio_id, linea, ramal, capa, via, km_desde, km_hasta, vigente_desde)
-      select cambio_id, linea, ramal, 'velocidad', 'unica', 250, 251, '2026-01-01'
+             (cambio_id, linea, ramal, capa, via, km_desde, km_hasta, vigente_desde, ultimo_tramo_id)
+      select cambio_id, linea, ramal, 'velocidad', 'unica', 250, 251, '2026-01-01', 1
         from red_ferroviaria.decisiones_del_rtv limit 1`.execute(db);
     for (const [tabla, columna] of [
       ["decisiones_del_rtv", "nombre"],

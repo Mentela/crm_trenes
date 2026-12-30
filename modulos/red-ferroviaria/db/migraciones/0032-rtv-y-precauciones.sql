@@ -47,11 +47,12 @@ create table alcances_de_decisiones_del_rtv (
   ramal text not null check (btrim(ramal) <> ''),
   capa text not null check (capa in ('velocidad', 'carga-por-eje')),
   via text not null check (via in ('unica', 'ascendente', 'descendente')),
-  -- En las progresivas de `vigente_desde`.
+  -- En las progresivas de `vigente_desde` que se conocían al guardarlos: las de los tramos hasta `ultimo_tramo_id`.
   km_desde numeric(9, 3) not null,
   km_hasta numeric(9, 3) not null,
   vigente_desde date not null,
   vigente_hasta date,
+  ultimo_tramo_id bigint not null,
   registrado_en timestamptz not null default now(),
   constraint alcances_de_decisiones_del_rtv_con_largo check (km_desde <> km_hasta),
   constraint alcances_de_decisiones_del_rtv_con_dias check (vigente_hasta is null or vigente_desde < vigente_hasta)
@@ -76,17 +77,23 @@ create table precauciones (
   boletin text not null check (btrim(boletin) <> ''),
   linea text not null,
   ramal text not null,
+  -- En las progresivas del día de `rige_desde` que se conocían al guardarla: un corrimiento con fecha anterior que se registra
+  -- después no las cambia (técnico 24.1.3). `ultimo_tramo_id` es la última versión de tramo del ramal en ese momento.
   km_desde numeric(9, 3) not null,
   km_hasta numeric(9, 3) not null,
+  ultimo_tramo_id bigint not null,
   tipo text not null check (tipo in ('A', 'B')),
-  velocidad numeric(6, 2) not null,
+  -- El tipo A limita la velocidad, la carga máxima por eje (en toneladas) o las dos (REQ-BOL-017).
+  velocidad numeric(6, 2),
+  carga_por_eje numeric(5, 2) check (carga_por_eje > 0),
   seccion text,
   contacto text,
   rige_desde timestamptz not null,
   evento_id text not null unique,
   registrado_en timestamptz not null default now(),
   constraint precauciones_velocidad_del_tipo check (
-    case when tipo = 'B' then velocidad = 0 else velocidad > 0 end
+    case when tipo = 'B' then velocidad is not null and velocidad = 0
+         else coalesce(velocidad > 0, carga_por_eje is not null) end
   )
 );
 

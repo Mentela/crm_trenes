@@ -11,7 +11,9 @@ import {
   menos,
   type Numeraciones,
   soloDeTramos,
+  ubicarEnElDia,
   unidos,
+  viaDeUnosKm,
 } from "./numeraciones.ts";
 import { type FechaCivil, rigeEn } from "./vigencia.ts";
 
@@ -21,11 +23,15 @@ export type AlcanceDeDecision = Progresivas & Dias & { via: Via };
 const viasDe = (via: Via): readonly Via[] => (via === "unica" ? VIAS_DE_DOBLE_VIA : [via]);
 const deLaVia = (n: Numeraciones, km: Progresivas & Dias) => unidos(enLaVia(n, km, km.vigenteDesde));
 
-/** Los km de ese pedazo de vía ese día. Uno que no es de ningún tramo conserva sus números. */
-const enSusKm = (n: Numeraciones, metros: Metros, dia: FechaCivil): Progresivas =>
-  soloDeTramos([metros]).length > 0
-    ? kmDeLaVia(n, metros, dia)
-    : { kmDesde: metros[0] / 1000, kmHasta: metros[1] / 1000 };
+/**
+ * Los km de ese pedazo de vía ese día, en el tramo que rige ahí aunque la vía haya salido y vuelto como otro. Uno que no es de
+ * ningún tramo conserva sus números.
+ */
+function enSusKm(n: Numeraciones, metros: Metros, dia: FechaCivil): Progresivas[] {
+  const { estan } = ubicarEnElDia(n, [metros], dia);
+  if (estan.length === 0 && soloDeTramos([metros]).length > 0) return [kmDeLaVia(n, metros, dia)];
+  return estan.map(([desde, hasta]) => ({ kmDesde: desde / 1000, kmHasta: hasta / 1000 }));
+}
 
 type DeUnaVia<T> = { via: Via; de: T };
 /** Si las dos vías quedaron igual, va una sola fila con la vía del segmento. */
@@ -46,7 +52,9 @@ export function dondeNoRegia(n: Numeraciones, nueva: AlcanceDeDecision, era: Alc
       return { via, de: yaRegia ? menos(suyos, deEra) : suyos };
     });
     return juntas(nueva.via, porVia).flatMap(({ via, de }) =>
-      de.map((metros) => ({ via, ...enSusKm(n, metros, vigenteDesde), vigenteDesde, vigenteHasta })),
+      de.flatMap((metros) =>
+        enSusKm(n, metros, vigenteDesde).map((km) => ({ via, ...km, vigenteDesde, vigenteHasta })),
+      ),
     );
   });
 }
@@ -55,13 +63,14 @@ export type PedazoDecidido<D> = Progresivas & { via: Via; decision: D };
 
 /**
  * Los pedazos de un segmento a una fecha, cada uno con la decisión que hizo regir ahí el valor: `delValor`, la que lo puso,
- * salvo donde llegó después una de `alcances`, que van de la más vieja a la más nueva.
+ * salvo donde llegó después una de `alcances`, que van de la más vieja a la más nueva. Los km de cada alcance van con las
+ * progresivas que se conocían al guardarlo (`conocida`).
  */
 export function porDecision<D>(
   n: Numeraciones,
   segmento: AlcanceDeDecision,
   delValor: D,
-  alcances: readonly (AlcanceDeDecision & { decision: D })[],
+  alcances: readonly (AlcanceDeDecision & { decision: D; conocida: Numeraciones })[],
   fecha: FechaCivil,
 ): PedazoDecidido<D>[] {
   const { via: suVia, kmDesde, kmHasta } = segmento;
@@ -71,14 +80,16 @@ export function porDecision<D>(
     let de: { metros: Metros[]; decision: D }[] = [{ metros: suyos, decision: delValor }];
     for (const alcance of alcances) {
       if (!viasDe(alcance.via).includes(via)) continue;
-      const ahi = deLaVia(n, alcance);
+      const ahi = unidos(viaDeUnosKm(n, alcance.conocida, alcance, alcance.vigenteDesde));
       const comun = menos(suyos, menos(suyos, ahi));
       de = [...de.map((p) => ({ ...p, metros: menos(p.metros, ahi) })), { metros: comun, decision: alcance.decision }];
     }
     return { via, de: de.filter((p) => p.metros.length > 0) };
   });
   return juntas(suVia, porVia).flatMap(({ via, de }) =>
-    de.flatMap(({ metros, decision }) => metros.map((m) => ({ via, ...enSusKm(n, m, fecha), decision }))),
+    de.flatMap(({ metros, decision }) =>
+      metros.flatMap((m) => enSusKm(n, m, fecha).map((km) => ({ via, ...km, decision }))),
+    ),
   );
 }
 
@@ -124,7 +135,7 @@ export function desdeCuandoRige<P extends ValorDecidido>(
   return juntas(pedazo.via, porVia).flatMap(({ via, de }) =>
     de
       .flatMap(({ metros, vigenteDesde }) =>
-        metros.map((m) => ({ ...pedazo, via, ...enSusKm(n, m, fecha), vigenteDesde })),
+        metros.flatMap((m) => enSusKm(n, m, fecha).map((km) => ({ ...pedazo, via, ...km, vigenteDesde }))),
       )
       .sort((a, b) => a.kmDesde - b.kmDesde),
   );

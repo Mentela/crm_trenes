@@ -18,6 +18,7 @@ import {
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import type { Progresivas } from "../dominio/elementosEncima.ts";
+import { type Numeraciones, numeracionesConocidas, numeracionesDe } from "../dominio/numeraciones.ts";
 import {
   EVENTO_RESTRICCION_EXCLUIDA,
   EVENTO_RESTRICCION_INCLUIDA,
@@ -30,9 +31,10 @@ import {
   VERSION_DE_LAS_RESTRICCIONES,
 } from "../dominio/precauciones.ts";
 import type { ErrorDeCampo, FechaCivil } from "../dominio/vigencia.ts";
-import { numeracionesDelRamal } from "./capas.ts";
+import { bloquearCapasDelRamal } from "./capas.ts";
 import { type MotivoDeRechazo, registrarRechazo } from "./cierreDeCruce.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
+import { tramosDelRamal, ultimoTramoDelRamal } from "./tramos.ts";
 
 /** Nombre del suscriptor (único en el sistema; cambiarlo reprocesa los eventos ya recibidos). */
 export const PRECAUCIONES_DE_BOLETINES = "red-ferroviaria.precauciones-de-boletines";
@@ -70,18 +72,23 @@ async function incluir(trx: Trx, evento: Evento, p: Precaucion): Promise<Resulta
   if (ramales.length === 0) {
     return rechazar(trx, evento, "ramal-inexistente", [{ campo: "ramal", mensaje: "La línea no tiene ese ramal" }]);
   }
+  // Con el candado de `cambiarProgresivas`: el corrimiento entra entero antes, y la precaución ya dice los km nuevos, o después.
+  await bloquearCapasDelRamal(trx, p.ramal);
   const { rows: nuevas } = await sql`
     insert into red_ferroviaria.precauciones
-           (renglon_id, boletin, linea, ramal, km_desde, km_hasta, tipo, velocidad, seccion, contacto, rige_desde, evento_id)
+           (renglon_id, boletin, linea, ramal, km_desde, km_hasta, tipo, velocidad, carga_por_eje, seccion, contacto,
+            rige_desde, evento_id, ultimo_tramo_id)
     values (${p.renglonId}, ${p.boletin}, ${p.linea}, ${p.ramal}, ${p.kmDesde.toFixed(3)}::numeric,
-            ${p.kmHasta.toFixed(3)}::numeric, ${p.tipo}, ${p.velocidad.toFixed(2)}::numeric, ${p.seccion}, ${p.contacto},
-            ${p.rigeDesde}::timestamptz, ${evento.id})
+            ${p.kmHasta.toFixed(3)}::numeric, ${p.tipo}, ${p.velocidad}::numeric,
+            ${p.cargaPorEje}::numeric, ${p.seccion}, ${p.contacto}, ${p.rigeDesde}::timestamptz, ${evento.id},
+            ${ultimoTramoDelRamal(p.ramal)})
     on conflict do nothing
     returning renglon_id`.execute(trx);
   if (nuevas.length === 0) {
     const { rows } = await sql<Omit<Precaucion, "rigeDesde"> & { rigeDesde: Date }>`
       select renglon_id as "renglonId", boletin, linea, ramal, km_desde::float8 as "kmDesde", km_hasta::float8 as "kmHasta",
-             tipo, velocidad::float8 as velocidad, seccion, contacto, rige_desde as "rigeDesde"
+             tipo, velocidad::float8 as velocidad, carga_por_eje::float8 as "cargaPorEje", seccion, contacto,
+             rige_desde as "rigeDesde"
         from red_ferroviaria.precauciones where renglon_id = ${p.renglonId}`.execute(trx);
     const guardada = rows[0] && { ...rows[0], rigeDesde: rows[0].rigeDesde.toISOString() };
     return guardada && mismosDatos(p, guardada) ? { resultado: "ya-estaba" } : repetido(trx, evento);
@@ -156,26 +163,38 @@ export async function precaucionesALaFecha(
   // Argentina usa UTC−3 todo el año.
   const empiezaElDia = sql`${`${fecha}T00:00:00-03:00`}::timestamptz`;
   const { rows } = await sql<
-    Omit<PrecaucionConContacto, "rigeDesde" | "rigeHasta"> & { rigeDesde: Date; rigeHasta: Date | null }
+    Omit<PrecaucionConContacto, "rigeDesde" | "rigeHasta"> & {
+      rigeDesde: Date;
+      rigeHasta: Date | null;
+      ultimoTramo: string;
+    }
   >`
     select p.renglon_id as "renglonId", p.boletin, p.km_desde::float8 as "kmDesde", p.km_hasta::float8 as "kmHasta", p.tipo,
-           p.velocidad::float8 as velocidad, p.seccion, p.contacto, p.rige_desde as "rigeDesde", x.rige_desde as "rigeHasta"
+           p.velocidad::float8 as velocidad, p.carga_por_eje::float8 as "cargaPorEje", p.seccion, p.contacto,
+           p.rige_desde as "rigeDesde", x.rige_desde as "rigeHasta", p.ultimo_tramo_id::text as "ultimoTramo"
       from red_ferroviaria.precauciones p
       left join red_ferroviaria.exclusiones_de_precauciones x on x.renglon_id = p.renglon_id
      where p.ramal = ${ramal}
        and p.rige_desde < ${empiezaElDia} + interval '1 day'
        and (x.rige_desde is null or (x.rige_desde > ${empiezaElDia} and x.rige_desde > p.rige_desde))
-     order by least(p.km_desde, p.km_hasta), p.renglon_id`.execute(conexion);
+     order by p.renglon_id`.execute(conexion);
   if (rows.length === 0) return [];
-  const n = await numeracionesDelRamal(conexion, ramal);
-  return rows.flatMap((fila) => {
+  const tramos = await tramosDelRamal(conexion, ramal);
+  const n = numeracionesDe(tramos);
+  const conocidas = new Map<string, Numeraciones>();
+  const deLaFecha = rows.flatMap(({ ultimoTramo, ...fila }) => {
+    const conocida = conocidas.get(ultimoTramo) ?? numeracionesConocidas(tramos, ultimoTramo);
+    conocidas.set(ultimoTramo, conocida);
     const p = {
       ...fila,
       rigeDesde: fila.rigeDesde.toISOString(),
       rigeHasta: fila.rigeHasta?.toISOString() ?? null,
     };
-    return kmDeLaPrecaucion(n, p, fecha)
+    return kmDeLaPrecaucion(n, p, fecha, conocida)
       .filter((km) => seSuperponen(km, pedido))
       .map((km) => ({ ...p, ...km }));
   });
+  // Por los km de esa fecha, que no son los guardados si el tramo se corrió.
+  const menor = ({ kmDesde, kmHasta }: Progresivas) => Math.min(kmDesde, kmHasta);
+  return deLaFecha.sort((a, b) => menor(a) - menor(b));
 }

@@ -1817,7 +1817,10 @@ export type VelocidadVigente = SoloLectura<{
   ramal: string;
   km: number;
   fecha: FechaCivil;
-  /** Uno, o uno por vía. Vacío si el km no es de ningún tramo ese día. */
+  /**
+   * Uno, o uno por vía. Vacío si el km no es de ningún tramo ese día. En el km que comparten dos segmentos va el menor de los
+   * dos, por vía y por capa.
+   */
   permanentes: Omit<PrestacionesDeUnSegmento, "kmDesde" | "kmHasta">[];
   precauciones: PrecaucionVigente[];
 }>;

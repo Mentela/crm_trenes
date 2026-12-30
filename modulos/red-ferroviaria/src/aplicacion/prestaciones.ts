@@ -93,7 +93,7 @@ async function leerLasDosCapas(conexion: Conexion, { ramal, fecha }: { ramal: st
   return { tramos, capas: comoPrestaciones({ versiones, decisiones, n, fecha }), decisiones: deLaFecha };
 }
 
-/** Lo de un km. En el que comparten dos segmentos vale el que empieza ahí, como en el tramo que empieza en ese km. */
+/** Lo de un km. En el que comparten dos segmentos va el menor de los dos, en cada vía y en cada capa (`pedazosDelKm`). */
 export async function prestacionesDelKm(
   conexion: Conexion,
   consulta: { ramal: string; km: number; fecha: FechaCivil },
@@ -106,7 +106,10 @@ export async function prestacionesDelKm(
     km,
     fecha,
     permanentes: dentro
-      ? porVia({ velocidad: pedazosDelKm(capas.velocidad, km), cargaPorEje: pedazosDelKm(capas.cargaPorEje, km) })
+      ? porVia({
+          velocidad: pedazosDelKm(capas.velocidad, tramos, km, (v) => v.kmPorHora),
+          cargaPorEje: pedazosDelKm(capas.cargaPorEje, tramos, km, (v) => v.toneladas),
+        })
       : [],
     precauciones: await precaucionesALaFecha(conexion, { ramal, fecha, kmDesde: km, kmHasta: km }),
   };

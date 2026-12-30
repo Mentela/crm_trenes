@@ -8,10 +8,11 @@ import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
 import { type AlcanceDeDecision, dondeNoRegia, type PedazoDecidido, porDecision } from "../dominio/alcancesDelRtv.ts";
 import type { VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
-import type { Numeraciones } from "../dominio/numeraciones.ts";
+import { type Numeraciones, numeracionesConocidas } from "../dominio/numeraciones.ts";
 import { DATO_QUE_DECIDE_EL_RTV, laDecideElRtv, type Rtv } from "../dominio/rtv.ts";
 import { cambioSinFundamento } from "../dominio/textosEnLaAuditoria.ts";
 import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
+import { tramosDelRamal, ultimoTramoDelRamal } from "./tramos.ts";
 import type { SegmentoPublico } from "./versionesDeSegmento.ts";
 
 /** El RTV que decide y la empresa de quien carga su decisión, que sale del usuario y no del pedido. */
@@ -55,9 +56,10 @@ export async function guardarAlcanceDeLaDecision(
   for (const a of dondeNoRegia(n, nueva, era)) {
     await sql`
       insert into red_ferroviaria.alcances_de_decisiones_del_rtv
-             (cambio_id, linea, ramal, capa, via, km_desde, km_hasta, vigente_desde, vigente_hasta)
+             (cambio_id, linea, ramal, capa, via, km_desde, km_hasta, vigente_desde, vigente_hasta, ultimo_tramo_id)
       values (${cambioId}::bigint, ${linea}, ${ramal}, ${capa}, ${a.via}, ${enNumeric(a.kmDesde)},
-              ${enNumeric(a.kmHasta)}, ${a.vigenteDesde}::date, ${a.vigenteHasta}::date)`.execute(trx);
+              ${enNumeric(a.kmHasta)}, ${a.vigenteDesde}::date, ${a.vigenteHasta}::date,
+              ${ultimoTramoDelRamal(ramal)})`.execute(trx);
   }
 }
 
@@ -97,9 +99,12 @@ export async function decisionesDeLosSegmentos(
       join red_ferroviaria.cambios c on c.id = d.cambio_id
      where s.id in (${enLista(ids)})`.execute(conexion);
   // Por ramal y no por segmento: al correr un tramo un segmento se puede partir, y la decisión sigue a la vía.
-  const { rows: agregados } = await sql<{ versionId: string } & AlcanceDeDecision & DecisionDelRtv>`
+  const { rows: agregados } = await sql<
+    { versionId: string; ultimoTramo: string } & AlcanceDeDecision & DecisionDelRtv
+  >`
     select s.id::text as "versionId", a.via, a.km_desde::float8 as "kmDesde", a.km_hasta::float8 as "kmHasta",
-           a.vigente_desde::text as "vigenteDesde", a.vigente_hasta::text as "vigenteHasta", ${DECISION}
+           a.vigente_desde::text as "vigenteDesde", a.vigente_hasta::text as "vigenteHasta",
+           a.ultimo_tramo_id::text as "ultimoTramo", ${DECISION}
       from red_ferroviaria.segmentos_de_capa s
       join red_ferroviaria.alcances_de_decisiones_del_rtv a
         on a.ramal = s.ramal and a.capa = s.capa and a.cambio_id > ${CAMBIO_DEL_VALOR}
@@ -107,13 +112,20 @@ export async function decisionesDeLosSegmentos(
       join red_ferroviaria.cambios c on c.id = d.cambio_id
      where s.id in (${enLista(ids)})
      order by a.cambio_id, a.id`.execute(conexion);
+  // Sus km van en las progresivas que se conocían al guardarlos: un corrimiento registrado después no los cambia.
+  const tramos =
+    agregados.length > 0 ? await tramosDelRamal(conexion, (segmentos[0] as SegmentoDeCapaDeLaRed).ramal) : [];
+  const conocidas = new Map(
+    [...new Set(agregados.map((a) => a.ultimoTramo))].map((id) => [id, numeracionesConocidas(tramos, id)]),
+  );
   const deCada = new Map(
     segmentos.map((s) => {
       const suya = delValor.find((d) => d.versionId === s.versionId);
       const alcances = agregados
         .filter((a) => a.versionId === s.versionId)
-        .map(({ via, kmDesde, kmHasta, vigenteDesde, vigenteHasta, versionId: _v, ...decision }) => ({
+        .map(({ via, kmDesde, kmHasta, vigenteDesde, vigenteHasta, versionId: _v, ultimoTramo, ...decision }) => ({
           ...{ via, kmDesde, kmHasta, vigenteDesde, vigenteHasta },
+          conocida: conocidas.get(ultimoTramo) as Numeraciones,
           decision,
         }));
       return [s.versionId, { segmento: s, delValor: suya ? sinVersion(suya) : null, alcances }];

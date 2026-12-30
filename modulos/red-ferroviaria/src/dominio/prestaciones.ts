@@ -58,17 +58,29 @@ export function porVia(aca: CapasDePrestaciones): Omit<PrestacionesDeUnSegmento,
 }
 
 /**
- * De los pedazos de una capa, los que rigen en un km. Cada vía se resuelve entre los suyos y los de vía única: el que empieza
- * ahí o lo cubre y, solo si no hay ninguno, el que termina ahí. Mirar cada vía por separado daría, donde la vía pasa de doble
- * a única, la velocidad de la doble que termina, que puede ser mayor que la que rige (anexo IV 5.2).
+ * De los pedazos de una capa, los que rigen en un km. En el que comparten dos segmentos va, en cada vía, el menor de los dos,
+ * que es el que no deja pasar de más (anexo IV 5.2); si uno no tiene dato, el que tiene, y si valen lo mismo, el que empieza
+ * ahí. Cada lado del km cuenta solo si es de uno de `tramos`, los que rigen ese día: donde termina la concesión, lo cargado del
+ * otro lado ya no es de ella (contrato 6.3.6).
  */
-export function pedazosDelKm<P extends { via: Via; pedazo: Progresivas }>(pedazos: readonly P[], km: number): P[] {
+export function pedazosDelKm<V>(
+  pedazos: readonly DeUnaCapa<V>[],
+  tramos: readonly Progresivas[],
+  km: number,
+  medida: (valor: V) => number,
+): DeUnaCapa<V>[] {
   const m = enMetros(km);
+  const cubre = (s: Progresivas, metro: number) => {
+    const [desde, hasta] = extremosEnMetros(s);
+    return desde <= metro && metro < hasta;
+  };
+  // El metro que empieza en el km va primero: gana si valen lo mismo.
+  const lados = [m, m - 1].filter((metro) => tramos.some((t) => cubre(t, metro)));
   const deCadaVia = VIAS_DE_DOBLE_VIA.flatMap((via) => {
     const suyos = pedazos.filter((p) => p.via === via || p.via === "unica");
-    const empieza = suyos.find(({ pedazo }) => extremosEnMetros(pedazo)[0] <= m && m < extremosEnMetros(pedazo)[1]);
-    const termina = suyos.find(({ pedazo }) => extremosEnMetros(pedazo)[1] === m);
-    return empieza ?? termina ?? [];
+    const [uno, otro] = lados.flatMap((metro) => suyos.find(({ pedazo }) => cubre(pedazo, metro)) ?? []);
+    if (uno === undefined || otro === undefined) return uno ?? [];
+    return medida(otro.valor) < medida(uno.valor) ? otro : uno;
   });
   return [...new Set(deCadaVia)];
 }

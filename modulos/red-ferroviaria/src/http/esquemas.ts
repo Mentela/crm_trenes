@@ -592,7 +592,14 @@ export const prestacionesDelTramo = {
           kmDesde: { type: "number", description: "En las progresivas de la fecha consultada" },
           kmHasta: { type: "number" },
           tipo: { type: "string", enum: TIPOS_DE_PRECAUCION },
-          velocidad: { type: "number", description: "En km/h; 0 en el tipo B" },
+          velocidad: {
+            type: ["number", "null"],
+            description: "En km/h; 0 en el tipo B, y null si solo limita la carga por eje",
+          },
+          cargaPorEje: {
+            type: ["number", "null"],
+            description: "La carga máxima por eje, en toneladas; null si no la limita",
+          },
           seccion: { type: ["string", "null"] },
           contacto: { type: ["string", "null"], description: "Solo si lee el concesionario" },
           rigeDesde: { type: "string", description: "ISO 8601 en UTC" },
