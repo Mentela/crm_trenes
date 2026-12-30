@@ -41,6 +41,10 @@ const AJENOS = [
   conAlcance("u-otra-concesionaria", "otra-concesionaria", ["concesionario"]),
 ];
 
+/** `CONCESION_TOMA_DE_POSESION`: un test la cambia entre dos pedidos. */
+const CONFIGURADA = new Date("2027-03-01T00:00:00-03:00");
+const concesion = { empresa: EMPRESA, tomaDePosesion: CONFIGURADA };
+
 let entorno: Entorno;
 let lecturas = 0;
 /** Lo que pasa en la lectura de la red cuando ya tiene su candado y leyó. */
@@ -126,6 +130,12 @@ const ultimos = async (n: number) => {
   return { auditoria: auditoria.reverse(), evento: eventos[0] };
 };
 
+/** Lo que va a la auditoría: lo guardado, sin la diferencia, que se calcula con la configuración del momento. */
+function loAuditado<T extends { diferenciaConLaConfiguracion: unknown }>(respuesta: T) {
+  const { diferenciaConLaConfiguracion: _, ...guardado } = respuesta;
+  return guardado;
+}
+
 /** Una promesa que se cumple desde afuera. */
 function senal() {
   let dar = () => {};
@@ -153,7 +163,7 @@ beforeAll(async () => {
   entorno = await prepararEntorno({
     tomaDePosesion: {
       actaDeLaRed,
-      concesion: { empresa: EMPRESA, tomaDePosesion: new Date("2027-03-01T00:00:00-03:00") },
+      concesion,
     },
   });
   await sql`
@@ -165,6 +175,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   alLeer = async () => {};
   soltar = () => {};
+  concesion.tomaDePosesion = CONFIGURADA;
   // Las líneas son tres y cada una tiene una sola fila que no se borra: cada test arranca de cero, con la dueña.
   await sql`
     alter table trafico.tomas_de_posesion disable trigger user;
@@ -214,7 +225,7 @@ describe("cargar la hora contra el acta de la red", () => {
         accion: "crear",
         recurso: `trafico.pedido-de-toma-de-posesion/${pedido.id}`,
         antes: null,
-        despues: pedido,
+        despues: loAuditado(pedido),
       },
     ]);
     expect(evento).toMatchObject({
@@ -360,7 +371,7 @@ describe("confirmar, cambiar y descartar", () => {
       ["usuario:u-eva", "confirmar", `trafico.pedido-de-toma-de-posesion/${id}`],
       ["usuario:u-eva", "crear", `trafico.toma-de-posesion/${toma.id}`],
     ]);
-    expect(auditoria[1]).toMatchObject({ antes: null, despues: toma });
+    expect(auditoria[1]).toMatchObject({ antes: null, despues: loAuditado(toma) });
     expect(evento).toEqual({
       tipo: "trafico.toma-de-posesion-fijada",
       version: 1,
@@ -405,7 +416,11 @@ describe("confirmar, cambiar y descartar", () => {
     expect(segunda).toMatchObject({ id: primera.id, version: 2, tomaDePosesion: "2027-03-01T11:15:00-03:00" });
     expect((await pedir(ANA, "GET", TOMAS)).json()).toEqual({ tomas: [segunda] });
     const { auditoria, evento } = await ultimos(1);
-    expect(auditoria[0]).toMatchObject({ accion: "modificar", antes: primera, despues: segunda });
+    expect(auditoria[0]).toMatchObject({
+      accion: "modificar",
+      antes: loAuditado(primera),
+      despues: loAuditado(segunda),
+    });
     expect(evento?.datos).toMatchObject({ version: 2, motivo, anterior: "2027-03-01T10:30:00-03:00" });
     const historial = await pedir(ANA, "GET", `${PEDIDOS}?linea=belgrano&estado=confirmado`);
     expect(
@@ -414,6 +429,41 @@ describe("confirmar, cambiar y descartar", () => {
       [2, "2027-03-01T11:15:00-03:00"],
       [1, "2027-03-01T10:30:00-03:00"],
     ]);
+  });
+
+  it("REQ-TRA-001: si cambia la configuración entre la carga y la respuesta, el «antes» de la auditoría es el «despues» anterior", async () => {
+    await confirmarLaRed("belgrano");
+    const id = await cargada();
+    concesion.tomaDePosesion = new Date("2027-03-01T10:30:00-03:00");
+    const primera = await confirmar(EVA, id);
+    // La respuesta sí la calcula con la configuración de ahora.
+    expect(primera.json()).toMatchObject({ diferenciaConLaConfiguracion: null });
+    concesion.tomaDePosesion = CONFIGURADA;
+    const cambio = await cargada({ hora: "11:15", motivo: "El acta complementaria corrige la hora" });
+    concesion.tomaDePosesion = new Date("2027-03-01T11:15:00-03:00");
+    expect((await confirmar(EVA, cambio)).statusCode).toBe(200);
+    const descartada = await cargada({ hora: "12:00", motivo: "Otra corrección" });
+    concesion.tomaDePosesion = CONFIGURADA;
+    expect((await descartar(EVA, descartada)).statusCode).toBe(200);
+
+    const { auditoria } = await ultimos(8);
+    expect(auditoria.map(({ accion }) => accion)).toEqual([
+      "crear",
+      "confirmar",
+      "crear",
+      "crear",
+      "confirmar",
+      "modificar",
+      "crear",
+      "descartar",
+    ]);
+    // La cadena no se corrige: entre un registro y el siguiente del mismo recurso no hay un cambio que nadie hizo.
+    const ultimo = new Map<string, unknown>();
+    for (const { recurso, antes, despues } of auditoria) {
+      expect(antes).toEqual(ultimo.get(recurso) ?? null);
+      ultimo.set(recurso, despues);
+    }
+    expect(JSON.stringify(auditoria)).not.toContain("diferenciaConLaConfiguracion");
   });
 
   it("REQ-TRA-001: una hora pendiente frena otra carga de la línea, no la de otra línea; se descarta con motivo y se vuelve a cargar", async () => {
@@ -427,7 +477,11 @@ describe("confirmar, cambiar y descartar", () => {
     expect(r.statusCode, r.body).toBe(200);
     expect(r.json()).toMatchObject({ estado: "descartado", motivoDelDescarte: "Error de carga" });
     const { auditoria, evento } = await ultimos(1);
-    expect(auditoria[0]).toMatchObject({ accion: "descartar", antes: { estado: "pendiente" }, despues: r.json() });
+    expect(auditoria[0]).toMatchObject({
+      accion: "descartar",
+      antes: { estado: "pendiente" },
+      despues: loAuditado(r.json()),
+    });
     expect(evento).toMatchObject({ tipo: "trafico.toma-de-posesion-descartada", datos: { pedidoId: id } });
     await noGuardaNada(() => confirmar(EVA, id), 409, "pedido-ya-respondido");
     expect((await fijada({ hora: "12:00" })).version).toBe(1);

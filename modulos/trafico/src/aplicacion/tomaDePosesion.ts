@@ -47,8 +47,8 @@ import {
 
 export type NuevaHoraDeLaToma = Omit<HoraDeLaToma, "motivo"> & { motivo?: string | null };
 
-/** Lo que comparten la hora cargada y la que rige. */
-type Hora = {
+/** Lo guardado que comparten la hora cargada y la que rige. */
+type HoraGuardada = {
   id: string;
   empresaId: string;
   linea: string;
@@ -59,11 +59,9 @@ type Hora = {
   /** El instante, en la hora oficial argentina: `2027-03-01T10:30:00-03:00`. */
   tomaDePosesion: string;
   respaldo: string;
-  /** Si la configuración de la concesión dice otra hora: se informa y manda esta. */
-  diferenciaConLaConfiguracion: DiferenciaConLaConfiguracion | null;
 };
 
-export type PedidoDeTomaDePosesion = Hora & {
+type PedidoGuardado = HoraGuardada & {
   motivo: string | null;
   estado: EstadoDePedidoDeToma;
   cargadoPor: string;
@@ -73,12 +71,21 @@ export type PedidoDeTomaDePosesion = Hora & {
   motivoDelDescarte: string | null;
 };
 
-export type TomaDePosesion = Hora & {
+type TomaGuardada = HoraGuardada & {
   pedidoId: string;
   cargadaPor: string;
   confirmadaPor: string;
   confirmadaEn: string;
 };
+
+/**
+ * Lo que solo llevan las respuestas: si la configuración de la concesión dice otra hora, se informa y manda la de la
+ * línea. No va a la auditoría: se calcula con la configuración del momento, y la cadena, que no se corrige, mostraría un
+ * cambio que nadie hizo.
+ */
+type ConDiferencia = { diferenciaConLaConfiguracion: DiferenciaConLaConfiguracion | null };
+export type PedidoDeTomaDePosesion = PedidoGuardado & ConDiferencia;
+export type TomaDePosesion = TomaGuardada & ConDiferencia;
 
 const TIPO_PEDIDO = "Hora de la toma de posesión cargada";
 const TIPO_TOMA = "Toma de posesión";
@@ -113,7 +120,7 @@ const consultaDeTomas = (db: Db | Trx) =>
 type FilaDePedido = Awaited<ReturnType<ReturnType<typeof consultaDePedidos>["executeTakeFirstOrThrow"]>>;
 type FilaDeToma = Awaited<ReturnType<ReturnType<typeof consultaDeTomas>["executeTakeFirstOrThrow"]>>;
 
-const horaDe = (puerto: PuertoDeLaTomaDePosesion, f: FilaDePedido | FilaDeToma): Hora => ({
+const horaDe = (f: FilaDePedido | FilaDeToma): HoraGuardada => ({
   id: f.id,
   empresaId: f.empresa_id,
   linea: f.linea,
@@ -122,11 +129,10 @@ const horaDe = (puerto: PuertoDeLaTomaDePosesion, f: FilaDePedido | FilaDeToma):
   referenciaDelActa: f.referencia_del_acta,
   tomaDePosesion: enHoraOficial(f.toma_de_posesion),
   respaldo: f.respaldo,
-  diferenciaConLaConfiguracion: diferenciaConLaConfiguracion(f.toma_de_posesion, puerto.concesion.tomaDePosesion),
 });
 
-const pedidoDe = (puerto: PuertoDeLaTomaDePosesion, f: FilaDePedido): PedidoDeTomaDePosesion => ({
-  ...horaDe(puerto, f),
+const pedidoDe = (f: FilaDePedido): PedidoGuardado => ({
+  ...horaDe(f),
   motivo: f.motivo,
   estado: f.estado,
   cargadoPor: f.cargado_por,
@@ -136,15 +142,24 @@ const pedidoDe = (puerto: PuertoDeLaTomaDePosesion, f: FilaDePedido): PedidoDeTo
   motivoDelDescarte: f.motivo_del_descarte,
 });
 
-const tomaDe = (puerto: PuertoDeLaTomaDePosesion, f: FilaDeToma): TomaDePosesion => ({
-  ...horaDe(puerto, f),
+const tomaDe = (f: FilaDeToma): TomaGuardada => ({
+  ...horaDe(f),
   pedidoId: f.pedido_id,
   cargadaPor: f.cargada_por,
   confirmadaPor: f.confirmada_por,
   confirmadaEn: f.confirmada_en.toISOString(),
 });
 
-const publicado = (p: PedidoDeTomaDePosesion): DatosTomaDePosesionCargada => ({
+/** Lo guardado, como sale en las respuestas. */
+const respuestaDe = <T extends HoraGuardada>(puerto: PuertoDeLaTomaDePosesion, guardada: T): T & ConDiferencia => ({
+  ...guardada,
+  diferenciaConLaConfiguracion: diferenciaConLaConfiguracion(
+    new Date(guardada.tomaDePosesion),
+    puerto.concesion.tomaDePosesion,
+  ),
+});
+
+const publicado = (p: PedidoGuardado): DatosTomaDePosesionCargada => ({
   pedidoId: p.id,
   empresaId: p.empresaId,
   linea: p.linea,
@@ -225,7 +240,7 @@ export async function cargarTomaDePosesion(
         cargado_en: ahoraDe(deps),
       })
       .execute();
-    const pedido = pedidoDe(puerto, await consultaDePedidos(trx).where("p.id", "=", id).executeTakeFirstOrThrow());
+    const pedido = pedidoDe(await consultaDePedidos(trx).where("p.id", "=", id).executeTakeFirstOrThrow());
     await auditar<TablasDeTrafico>(trx, {
       actor: actorDe(usuario),
       accion: "crear",
@@ -233,7 +248,7 @@ export async function cargarTomaDePosesion(
       despues: pedido,
     });
     await publicar(trx, { ...EVENTOS_DE_TRAFICO.tomaDePosesionCargada, datos: publicado(pedido) });
-    return pedido;
+    return respuestaDe(puerto, pedido);
   });
 }
 
@@ -248,7 +263,7 @@ async function responder<T>(
   usuario: Usuario,
   id: string,
   respuesta: () => Respuesta,
-  trabajo: (trx: Trx, puerto: PuertoDeLaTomaDePosesion, pedido: PedidoDeTomaDePosesion) => Promise<T>,
+  trabajo: (trx: Trx, puerto: PuertoDeLaTomaDePosesion, pedido: PedidoGuardado) => Promise<T>,
 ): Promise<T> {
   const puerto = puertoDe(deps);
   return enTransaccion(deps.db, async (trx) => {
@@ -269,12 +284,12 @@ async function responder<T>(
       })
       .where("id", "=", id)
       .execute();
-    const pedido = pedidoDe(puerto, await consultaDePedidos(trx).where("p.id", "=", id).executeTakeFirstOrThrow());
+    const pedido = pedidoDe(await consultaDePedidos(trx).where("p.id", "=", id).executeTakeFirstOrThrow());
     await auditar<TablasDeTrafico>(trx, {
       actor: actorDe(usuario),
       accion: como.estado === "confirmado" ? "confirmar" : "descartar",
       recurso: recursoDelPedido(id),
-      antes: pedidoDe(puerto, antes),
+      antes: pedidoDe(antes),
       despues: pedido,
     });
     return trabajo(trx, puerto, pedido);
@@ -316,8 +331,8 @@ export async function confirmarTomaDePosesion(
           .values({ id: nuevoId("tdp"), empresa_id: pedido.empresaId, linea: pedido.linea, ...valores })
           .execute();
       }
-      const antes = vigente ? tomaDe(puerto, vigente) : null;
-      const toma = tomaDe(puerto, (await tomaDeLaLinea(trx, pedido.linea)) as FilaDeToma);
+      const antes = vigente ? tomaDe(vigente) : null;
+      const toma = tomaDe((await tomaDeLaLinea(trx, pedido.linea)) as FilaDeToma);
       await auditar<TablasDeTrafico>(trx, {
         actor: actorDe(usuario),
         accion: antes ? "modificar" : "crear",
@@ -329,7 +344,7 @@ export async function confirmarTomaDePosesion(
         ...EVENTOS_DE_TRAFICO.tomaDePosesionFijada,
         datos: { ...publicado(pedido), tomaDePosesionId: toma.id, anterior: antes?.tomaDePosesion ?? null },
       });
-      return toma;
+      return respuestaDe(puerto, toma);
     },
   );
 }
@@ -342,12 +357,12 @@ export async function descartarTomaDePosesion(
   entrada: { motivo?: string | null },
 ): Promise<PedidoDeTomaDePosesion> {
   const comoSeDescarta = (): Respuesta => ({ estado: "descartado", motivo: motivoDelDescarte(entrada.motivo) });
-  return responder(deps, usuario, id, comoSeDescarta, async (trx, _puerto, pedido) => {
+  return responder(deps, usuario, id, comoSeDescarta, async (trx, puerto, pedido) => {
     await publicar(trx, {
       ...EVENTOS_DE_TRAFICO.tomaDePosesionDescartada,
       datos: { ...publicado(pedido), motivoDelDescarte: pedido.motivoDelDescarte as string },
     });
-    return pedido;
+    return respuestaDe(puerto, pedido);
   });
 }
 
@@ -357,7 +372,7 @@ export async function leerPedidoDeTomaDePosesion(
   usuario: Usuario,
   id: string,
 ): Promise<PedidoDeTomaDePosesion> {
-  return pedidoDe(puertoDe(deps), await pedidoAutorizado(deps.db, usuario, "leer", id));
+  return respuestaDe(puertoDe(deps), pedidoDe(await pedidoAutorizado(deps.db, usuario, "leer", id)));
 }
 
 export type FiltroDePedidosDeToma = {
@@ -390,7 +405,7 @@ export async function listarPedidosDeTomaDePosesion(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    pedidos: pagina.map((f) => pedidoDe(puerto, f)),
+    pedidos: pagina.map((f) => respuestaDe(puerto, pedidoDe(f))),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
@@ -404,7 +419,7 @@ export async function leerTomaDePosesion(
   const fila = await consultaDeTomas(deps.db).where("t.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO_TOMA, id);
   exigirSobre(usuario, "leer", TIPO_TOMA, fila);
-  return tomaDe(puertoDe(deps), fila);
+  return respuestaDe(puertoDe(deps), tomaDe(fila));
 }
 
 /** Las que rigen, de las líneas que el usuario puede ver: a lo sumo una por línea, así que no se pagina. */
@@ -418,5 +433,5 @@ export async function listarTomasDePosesion(
     .where(condicionDeLinea(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), "t"))
     .orderBy("t.linea");
   if (filtro.linea) consulta = consulta.where("t.linea", "=", filtro.linea);
-  return { tomas: (await consulta.execute()).map((f) => tomaDe(puerto, f)) };
+  return { tomas: (await consulta.execute()).map((f) => respuestaDe(puerto, tomaDe(f))) };
 }

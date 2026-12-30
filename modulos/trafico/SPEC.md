@@ -48,8 +48,9 @@ Contrato 5.5.2 y 7.1.1; técnico 9.1.1 a 9.1.3. Cada línea tiene un solo instan
 - **La confirma otra persona** (403 `separacion-de-funciones` si es la misma, también con el id en otras mayúsculas o con espacios) y ahí rige. Una hora sin confirmar por línea (409); se descarta con motivo, también quien la cargó.
 - **Cambiarla** exige motivo (422) y la misma confirmación. `tomas_de_posesion` tiene una fila por línea, que sube de versión; los pedidos confirmados son el historial.
 - **Quién escribe:** rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la empresa concesionaria. Los demás, 403; en las rutas por id, 404 si está fuera de su alcance.
-- **Diferencia con la configuración:** si el instante no es el de `CONCESION_TOMA_DE_POSESION`, manda el de la línea y las respuestas traen `diferenciaConLaConfiguracion` (la configurada y los segundos). No bloquea.
+- **Diferencia con la configuración:** si el instante no es el de `CONCESION_TOMA_DE_POSESION`, manda el de la línea y las respuestas traen `diferenciaConLaConfiguracion` (la configurada y los segundos). No bloquea. Va solo en las respuestas: no se guarda ni sale en la auditoría ni en los eventos, porque se calcula con la configuración del momento.
 - **Anterior o posterior:** `respectoDeLaToma(hecho, tomaDePosesion)`, en el dominio, compara la hora del hecho, no la de carga. El mismo instante de la toma ya es posterior. Quien la necesite lee `tomas_de_posesion`, nunca el acta.
+- **Lo que llega antes de fijar la hora** se guarda como «pendiente de la toma de posesión», con la hora del hecho y la de carga. Al fijarla, lo posterior pasa a ser propio y lo anterior queda de BCyL. Lo implementa T2-05, con las circulaciones.
 - No reemplaza la `tomaDePosesion` de la decisión del sistema, que es una fecha civil prevista para el reloj de la comunicación.
 
 ## Matriz del técnico 9.2 y 9.3
