@@ -30,6 +30,7 @@ import { importarCoordenadasDelAnexo2 } from "./anexo2.ts";
 import { importarAnexoIII } from "./anexoIII.ts";
 import { registrarEjeDeRamal } from "./eje.ts";
 import {
+  ahoraEn,
   contextoDe,
   type DependenciasDeEscritura,
   EL_CONCESIONARIO,
@@ -76,8 +77,8 @@ export async function cargar<T>(
   exigirTextosAdmitidos(entrada);
   return deps.db.transaction().execute(async (trx) => {
     const donde = await ubicarParaEscribir(usuario, () => ubicar(trx));
-    quien.ahi(usuario, deps.empresaConcesionaria, donde);
     await candadoDelActaDeTdP(donde.linea).execute(trx);
+    await quien.ahi(usuario, deps.empresaConcesionaria, donde, ahoraEn(trx, deps));
     const inventario = await leerInventario(trx, donde.linea);
     if (inventario) {
       throw cargaInicialCerrada(donde.linea, inventario.acta, inventario.fecha_de_tdp, despuesDelActa);

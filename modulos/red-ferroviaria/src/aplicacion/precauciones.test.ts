@@ -9,7 +9,7 @@ import { nuevoId, relojFijo } from "@crm/nucleo";
 import { darDeAltaLinea, darDeAltaRamal } from "@crm/red";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { crearConsultasDeRed } from "../consultas.ts";
-import { suscriptores } from "../worker.ts";
+import { suscriptorDePrecaucionesDeBoletines } from "../worker.ts";
 import { registrarSegmentoDeCapa } from "./capas.ts";
 import { mensajesRechazados } from "./cierreDeCruce.ts";
 import { PRECAUCIONES_DE_BOLETINES } from "./precauciones.ts";
@@ -19,7 +19,7 @@ import { registrarTramo } from "./tramos.ts";
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
 const ACTOR = { actor: "usuario:vyo-1" };
 const RELOJ = relojFijo("2026-06-15T15:00:00Z");
-const RTV = { nombre: "Ing. Norma Reservada", cargo: "Responsable Técnica de Vía" };
+const RTV = { nombre: "Ing. Norma Reservada", cargo: "Responsable Técnica de Vía", empresa: "concesionaria" };
 const CONTACTO = "Capataz Raúl Reservado";
 const HOY = "2026-06-15";
 
@@ -90,8 +90,8 @@ const excluir = (rigeDesde: string, renglonId = "ren_1") => evento("excluida", {
 
 /** Corre el handler como el worker: una transacción por evento. */
 async function recibir(...eventos: Evento[]) {
-  const s = suscriptores.find((x) => x.nombre === PRECAUCIONES_DE_BOLETINES);
-  if (!s) throw new Error("falta el suscriptor");
+  const s = suscriptorDePrecaucionesDeBoletines;
+  expect(s.nombre).toBe(PRECAUCIONES_DE_BOLETINES);
   for (const e of eventos) {
     expect(s.tipos).toContain(e.tipo);
     await db.transaction().execute((trx) => s.manejar(e, trx as never));
@@ -252,6 +252,11 @@ describe("el suscriptor de boletines", () => {
       [incluir({ renglonId: "ren_2", kmHasta: 1e9 }), "no-valida", ["kmHasta"]],
       [incluir({ renglonId: "ren_2", contacto: { nombre: CONTACTO } }), "no-valida", ["contacto"]],
       [incluir({ renglonId: "ren_2", rigeDesde: "2026-06-01" }), "no-valida", ["rigeDesde"]],
+      // PostgreSQL no guarda el año 0 ni lo que en UTC cae en el año 10000 (ISO 8601 de cuatro cifras).
+      [incluir({ renglonId: "ren_2", rigeDesde: "0000-06-01T08:00:00-03:00" }), "no-valida", ["rigeDesde"]],
+      [incluir({ renglonId: "ren_2", rigeDesde: "9999-12-31T23:30:00-03:00" }), "no-valida", ["rigeDesde"]],
+      [excluir("0000-06-01T08:00:00-03:00", "ren_2"), "no-valida", ["rigeDesde"]],
+      [excluir("9999-12-31T23:30:00-03:00", "ren_2"), "no-valida", ["rigeDesde"]],
       [incluir({ renglonId: "ren_2", ramal: "u9" }), "ramal-inexistente", ["ramal"]],
       [incluir({ renglonId: "ren_2", linea: "belgrano" }), "ramal-inexistente", ["ramal"]],
       [incluir({ velocidad: 30 }), "renglon-repetido", ["renglonId"]],
@@ -284,10 +289,23 @@ describe("el suscriptor de boletines", () => {
 });
 
 describe("lo guardado", () => {
+  it("REQ-RED-010: las precauciones de un ramal se buscan por el ramal y su fecha, con su índice", async () => {
+    const { rows } = await base.pool.query<{ indexdef: string }>(
+      "select indexdef from pg_indexes where indexname = 'precauciones_por_ramal'",
+    );
+    expect(rows[0]?.indexdef).toMatch(/\(ramal, rige_desde\)$/);
+  });
+
   it("REQ-RED-010: la base no deja cambiar ni borrar un RTV, una precaución ni una exclusión, y marca los datos de personas", async () => {
     await recibir(incluir(), excluir("2026-06-10T08:00:00-03:00"));
+    await sql`
+      insert into red_ferroviaria.alcances_de_decisiones_del_rtv
+             (cambio_id, linea, ramal, capa, via, km_desde, km_hasta, vigente_desde)
+      select cambio_id, linea, ramal, 'velocidad', 'unica', 250, 251, '2026-01-01'
+        from red_ferroviaria.decisiones_del_rtv limit 1`.execute(db);
     for (const [tabla, columna] of [
       ["decisiones_del_rtv", "nombre"],
+      ["alcances_de_decisiones_del_rtv", "via"],
       ["precauciones", "boletin"],
       ["exclusiones_de_precauciones", "evento_id"],
     ]) {

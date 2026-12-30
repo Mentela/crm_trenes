@@ -483,7 +483,7 @@ export const segmentoDeCapa = {
       type: "array",
       description:
         "El acto o el fundamento que respalda cada dato, del cambio más viejo al más nuevo: corregir un dato no le quita a " +
-        "los demás el suyo",
+        "los demás el suyo. El fundamento de una decisión del RTV sale como «[reservado]» para quien no lo ve",
       items: {
         type: "object",
         properties: {
@@ -527,10 +527,21 @@ const prestacion = (valor: object, que: string) =>
       valor: { type: "object", properties: valor },
       vigenteDesde: fecha,
       vigenteHasta: fechaONulo,
+      tieneDecisionDelRtv: {
+        type: "boolean",
+        description: "Si lo decidió un RTV; no la tiene lo que viene del pliego. Lo ven todos",
+      },
       rtv: {
         type: ["object", "null"],
-        description: "El RTV que decidió el valor, solo si lee el concesionario. `null` si no tiene: viene del pliego",
-        properties: { nombre: { type: "string" }, cargo: { type: "string" } },
+        description:
+          "El RTV por el que el valor rige en esos km; `null` si no tiene decisión. No va si quien lee no lo ve: lo ven el " +
+          "concesionario, la CNRT y el subcontratista que mantiene todo el segmento, de lo que cargó su empresa",
+        properties: {
+          nombre: { type: "string" },
+          cargo: { type: "string" },
+          fundamento: { type: ["string", "null"], description: "No va si lee la CNRT" },
+          tieneFundamento: { type: "boolean", description: "Solo si lee la CNRT: hay uno cargado, sin su texto" },
+        },
       },
     },
   }) as const;
@@ -546,7 +557,7 @@ export const prestacionesDelTramo = {
     segmentos: {
       type: "array",
       description:
-        "De menor a mayor, cortados donde cambia alguno de los dos valores. Sin los km que no son de un tramo",
+        "De menor a mayor, cortados donde cambia alguno de los dos valores o quién lo decidió. Sin los km que no son de un tramo",
       items: {
         type: "object",
         properties: {

@@ -31,15 +31,22 @@ export const suscriptores: readonly Suscriptor[] = [
       await bajaPorCierreDeCruce(trx, evento);
     },
   },
-  // REQ-RED-010 (T2-01): los renglones de los boletines de vía que restringen la circulación, para darlos junto con la
-  // velocidad permanente, que no cambian. El contrato de los dos eventos está en el SPEC.md (ADR 0012).
-  {
-    nombre: PRECAUCIONES_DE_BOLETINES,
-    tipos: [EVENTO_RESTRICCION_INCLUIDA, EVENTO_RESTRICCION_EXCLUIDA],
-    async manejar(evento, trx) {
-      await guardarPrecaucion(trx, evento);
-    },
-  },
 ];
+
+/**
+ * REQ-RED-010 (T2-01): los renglones de los boletines de vía que restringen la circulación, para darlos junto con la
+ * velocidad permanente, que no cambian. El contrato de los dos eventos está en el SPEC.md (ADR 0012).
+ *
+ * Todavía no lo corre nadie: no está en `suscriptores` porque el registro es de `apps/worker`. Lo registra una tarea de
+ * `apps/worker` (T2-98), ANTES de que boletines empiece a publicar: un evento publicado sin este suscriptor es una
+ * precaución que la red no da.
+ */
+export const suscriptorDePrecaucionesDeBoletines: Suscriptor = {
+  nombre: PRECAUCIONES_DE_BOLETINES,
+  tipos: [EVENTO_RESTRICCION_INCLUIDA, EVENTO_RESTRICCION_EXCLUIDA],
+  async manejar(evento, trx) {
+    await guardarPrecaucion(trx, evento);
+  },
+};
 
 export const tareas: readonly TareaDeRedFerroviaria[] = [];

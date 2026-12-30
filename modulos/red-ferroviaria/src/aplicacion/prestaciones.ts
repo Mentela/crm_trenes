@@ -9,37 +9,41 @@ import {
   type CapasDePrestaciones,
   type Prestacion,
   type PrestacionesDeUnSegmento,
+  pedazosDelKm,
   porVia,
   prestacionesDe,
 } from "../dominio/prestaciones.ts";
-import { CAPAS_DEL_RTV, type Rtv } from "../dominio/rtv.ts";
+import { CAPAS_DEL_RTV } from "../dominio/rtv.ts";
 import { situacionEnLaConcesion } from "../dominio/tramos.ts";
 import type { FechaCivil } from "../dominio/vigencia.ts";
-import { segmentosDeCapaALaFecha } from "./capas.ts";
-import { type DecisionDelRtv, decisionesDeLasVersiones } from "./decisionesDelRtv.ts";
+import { numeracionesDelRamal, segmentosDeCapaALaFecha } from "./capas.ts";
+import { decisionesDeLosSegmentos } from "./decisionesDelRtv.ts";
 import { esDelConcesionario } from "./escrituraDelUsuario.ts";
 import { exigirRamalALaVista } from "./lecturas.ts";
 import { precaucionesALaFecha } from "./precauciones.ts";
+import { vistaDelRtv } from "./quienVeAlRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 
-/** Los segmentos de las dos capas en la forma de `dominio/prestaciones.ts`. */
-function comoPrestaciones(
-  segmentos: readonly SegmentoDeCapaDeLaRed[],
-  decisiones: ReadonlyMap<string, DecisionDelRtv>,
-): CapasDePrestaciones {
+type Decisiones = Awaited<ReturnType<typeof decisionesDeLosSegmentos>>;
+
+/** Los segmentos de las dos capas en la forma de `dominio/prestaciones.ts`, cortados donde cambia quién decidió. */
+function comoPrestaciones(segmentos: readonly SegmentoDeCapaDeLaRed[], decisiones: Decisiones): CapasDePrestaciones {
   const deLa = <V>(capa: SegmentoDeCapaDeLaRed["capa"]) =>
     segmentos
       .filter((s) => s.capa === capa)
-      .map((s) => ({
-        segmentoId: s.segmentoId,
-        via: s.via,
-        kmDesde: s.kmDesde,
-        kmHasta: s.kmHasta,
-        valor: s.valor as V,
-        vigenteDesde: s.vigenteDesde,
-        vigenteHasta: s.vigenteHasta,
-        decisionDelRtvId: decisiones.get(s.versionId)?.decisionId ?? null,
-      }));
+      .flatMap((s) =>
+        (decisiones.get(s.versionId) ?? []).map(({ via, kmDesde, kmHasta, decision }) => ({
+          segmentoId: s.segmentoId,
+          via,
+          kmDesde: s.kmDesde,
+          kmHasta: s.kmHasta,
+          pedazo: { kmDesde, kmHasta },
+          valor: s.valor as V,
+          vigenteDesde: s.vigenteDesde,
+          vigenteHasta: s.vigenteHasta,
+          decisionDelRtvId: decision?.decisionId ?? null,
+        })),
+      );
   return { velocidad: deLa("velocidad"), cargaPorEje: deLa("carga-por-eje") };
 }
 
@@ -47,8 +51,10 @@ async function leerLasDosCapas(conexion: Conexion, { ramal, fecha }: { ramal: st
   // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
   const tramos = await tramosALaFecha(conexion, { fecha, ramal });
   const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha, ramal, capa: CAPAS_DEL_RTV });
-  const versionIds = segmentos.map((s) => s.versionId);
-  return { tramos, segmentos, decisiones: await decisionesDeLasVersiones(conexion, versionIds) };
+  const decisiones = await decisionesDeLosSegmentos(conexion, segmentos, fecha, () =>
+    numeracionesDelRamal(conexion, ramal),
+  );
+  return { tramos, segmentos, decisiones };
 }
 
 /** Lo de un km. En el que comparten dos segmentos vale el que empieza ahí, como en las demás consultas (`atributosEn`). */
@@ -60,12 +66,15 @@ export async function prestacionesDelKm(
   const { tramos, segmentos, decisiones } = await leerLasDosCapas(conexion, { ramal, fecha });
   const aca = atributosEn(segmentos, { ramal, km, fecha });
   const enElKm = [aca.velocidad, aca["carga-por-eje"]].flatMap((s) => (s === SIN_DATO ? [] : s));
+  const { velocidad, cargaPorEje } = comoPrestaciones(enElKm, decisiones);
   const { dentro } = situacionEnLaConcesion(tramos, { ramal, km, fecha });
   return {
     ramal,
     km,
     fecha,
-    permanentes: dentro ? porVia(comoPrestaciones(enElKm, decisiones)) : [],
+    permanentes: dentro
+      ? porVia({ velocidad: pedazosDelKm(velocidad, km), cargaPorEje: pedazosDelKm(cargaPorEje, km) })
+      : [],
     precauciones: await precaucionesALaFecha(conexion, { ramal, fecha, kmDesde: km, kmHasta: km }),
   };
 }
@@ -87,33 +96,34 @@ export async function prestacionesDelTramo(
     fecha,
     segmentos: prestacionesDe(tramos, comoPrestaciones(segmentos, decisiones), { kmDesde, kmHasta }),
     precauciones: await precaucionesALaFecha(conexion, { ramal, fecha, kmDesde, kmHasta }),
-    decisiones: [...decisiones.values()],
+    decisiones: [...decisiones.values()].flatMap((pedazos) => pedazos.flatMap((p) => p.decision ?? [])),
   };
 }
 
 export type ConsultaDePrestaciones = { fecha: FechaCivil; ramal: string; kmDesde: number; kmHasta: number };
 
 /**
- * Las prestaciones de un tramo para un usuario, si ve el ramal (404 si no). Quién es el RTV y el contacto de una precaución
- * son datos de personas (Ley 25.326): solo para el concesionario.
+ * Las prestaciones de un tramo para un usuario, si ve el ramal (404 si no). Todos ven el valor, su fecha desde y si lo
+ * decidió un RTV; quién es y su fundamento, según `quienVeAlRtv.ts`. El contacto de una precaución, que también es una
+ * persona (Ley 25.326), solo el concesionario.
  */
 export async function prestacionesDelUsuario(
   conexion: Conexion,
   usuario: Usuario,
   consulta: ConsultaDePrestaciones,
-  empresaConcesionaria: string,
+  { empresaConcesionaria, hoy }: { empresaConcesionaria: string; hoy: FechaCivil },
 ) {
   await exigirRamalALaVista(conexion, usuario, consulta);
   const { decisiones, segmentos, precauciones, ...resto } = await prestacionesDelTramo(conexion, consulta);
-  const veLasPersonas = esDelConcesionario(usuario, empresaConcesionaria);
-  const rtvDe = (id: string | null): Rtv | null => {
-    const decision = decisiones.find((d) => d.decisionId === id);
-    return decision ? { nombre: decision.nombre, cargo: decision.cargo } : null;
-  };
+  const { ramal } = consulta;
+  const verAlRtv = await vistaDelRtv(conexion, usuario, { ramal, hoy, empresaConcesionaria });
+  const veElContacto = esDelConcesionario(usuario, empresaConcesionaria);
   const prestacion = <V>(p: Prestacion<V> | typeof SIN_DATO) => {
     if (p === SIN_DATO) return null;
     const { decisionDelRtvId, ...publica } = p;
-    return { ...publica, ...(veLasPersonas && { rtv: rtvDe(decisionDelRtvId) }) };
+    const decision = decisiones.find((d) => d.decisionId === decisionDelRtvId) ?? null;
+    const rtv = verAlRtv(decision, p);
+    return { ...publica, tieneDecisionDelRtv: decision !== null, ...(rtv !== undefined && { rtv }) };
   };
   return {
     ...resto,
@@ -122,6 +132,6 @@ export async function prestacionesDelUsuario(
       velocidad: prestacion(s.velocidad),
       cargaPorEje: prestacion(s.cargaPorEje),
     })),
-    precauciones: precauciones.map(({ contacto, ...p }) => ({ ...p, ...(veLasPersonas && { contacto }) })),
+    precauciones: precauciones.map(({ contacto, ...p }) => ({ ...p, ...(veElContacto && { contacto }) })),
   };
 }

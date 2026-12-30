@@ -72,8 +72,9 @@ import {
 } from "./capas.ts";
 import { candadoDeImportacion, cargar, ubicarRamal } from "./cargaInicial.ts";
 import { corregir, hoyEnArgentina } from "./correcciones.ts";
-import { guardarDecisionDelRtv } from "./decisionesDelRtv.ts";
+import { type DecisionACargar, guardarAlcanceDeLaDecision, guardarDecisionDelRtv } from "./decisionesDelRtv.ts";
 import {
+  ahoraEn,
   contextoDe,
   type DependenciasDeEscritura,
   exigirMotivo,
@@ -81,6 +82,7 @@ import {
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
 import { type ConNumeracion, diaDeLosKm, exigirNumeracionLeida } from "./numeracionLeida.ts";
+import { taparFundamentosDelRtv, vistaDelRtv } from "./quienVeAlRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import {
@@ -143,11 +145,11 @@ export const cargarSegmentoDeCapa = (
     deps,
     usuario,
     { ...entrada, rtv },
-    async (trx) => ({ ...(await ubicarRamal(trx, entrada.ramal)), capa: entrada.capa }),
+    async (trx) => ({ ...(await ubicarRamal(trx, entrada.ramal)), capa: entrada.capa, km: async () => [entrada] }),
     async (trx, contexto, reloj) => {
       const { linea } = await ubicarRamal(trx, entrada.ramal);
       exigirDatosDeLaCapa(entrada.capa, linea, entrada.valor);
-      const decide = exigirRtv([entrada.capa], rtv);
+      const decide = conSuEmpresa(usuario, exigirRtv([entrada.capa], rtv));
       exigirFundamentoDelRtv(entrada.capa, entrada.fundamento);
       if (typeof entrada.valor.recibida === "string") exigirFundamentoDeLaRecibida(entrada.fundamento);
       const valor =
@@ -165,10 +167,29 @@ export const cargarSegmentoDeCapa = (
       const deEstaVia = enLaVia(await numeracionesDelRamal(trx, ramal), segmento, vigenteDesde);
       const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), { ...segmento, enLaVia: deEstaVia });
       if (acto !== null && (entrada.acto ?? "").trim() === "") throw cambioInvalido([{ campo: "acto", mensaje: acto }]);
-      return segmentoSinAutor(await registrarSegmentoDeCapa(trx, datos, contexto, reloj, decide));
+      const cargado = segmentoSinAutor(await registrarSegmentoDeCapa(trx, datos, contexto, reloj, decide));
+      const [visto] = await comoLosVe(trx, deps, usuario, ramal, [cargado]);
+      return visto as SegmentoPublico;
     },
     { quien: QUIEN_ESCRIBE_LAS_CAPAS },
   );
+
+/** La empresa sale del usuario autenticado, nunca del pedido: es la que después ve la decisión (`quienVeAlRtv.ts`). */
+const conSuEmpresa = ({ empresa }: Usuario, rtv: Rtv | undefined): DecisionACargar | undefined =>
+  rtv && { ...rtv, empresa };
+
+/** Lo que responde una escritura, con lo mismo a la vista que en las lecturas. */
+const comoLosVe = async (
+  trx: Trx,
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  ramal: string,
+  versiones: readonly SegmentoPublico[],
+): Promise<SegmentoPublico[]> => {
+  const { empresaConcesionaria } = deps;
+  const ver = await vistaDelRtv(trx, usuario, { ramal, hoy: hoyEnArgentina(deps), empresaConcesionaria });
+  return taparFundamentosDelRtv(trx, ver, versiones);
+};
 
 function exigirFundamentoDeLaRecibida(fundamento: unknown): string {
   const texto = typeof fundamento === "string" ? fundamento.trim() : "";
@@ -271,10 +292,13 @@ export const corregirSegmentoDeCapa = (
     deps,
     usuario,
     entrada,
-    (trx) => ubicarVersion(trx, entrada.versionId),
+    async (trx) => {
+      const donde = await ubicarVersion(trx, entrada.versionId);
+      return { ...donde, km: () => versionesDelSegmento(trx, donde) };
+    },
     async (trx, donde, motivo) => {
       const { motivo: _motivo, acto, actoFecha, numeracion, rtv, ...pedido } = entrada;
-      const decide = exigirRtv([donde.capa], rtv);
+      const decide = conSuEmpresa(usuario, exigirRtv([donde.capa], rtv));
       await candadoDeImportacion(donde.linea).execute(trx);
       if (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined) {
         const { caso, vigenteDesde, versionId } = pedido;
@@ -283,19 +307,25 @@ export const corregirSegmentoDeCapa = (
         await exigirNumeracionLeida(trx, donde.ramal, { numeracion }, dia);
       }
       exigirVigenciaHastaHoy(pedido.inicio, hoyEnArgentina(deps), { campo: "inicio" });
-      return aplicar(trx, usuario, donde, pedido, {
+      const { versiones, ...datos } = await aplicar(trx, usuario, donde, pedido, {
         accion: "corregir-segmento-de-capa",
         motivo,
         acto,
         actoFecha,
         rtv: decide,
         hoy: hoyEnArgentina(deps),
+        // Los km con que queda también tienen que ser de quien escribe: si no, extendería lo suyo a lo que mantiene otro.
+        exigirSusKm: (nuevas) => {
+          const lugar = { ...donde, km: async () => nuevas };
+          return QUIEN_ESCRIBE_LAS_CAPAS.ahi(usuario, deps.empresaConcesionaria, lugar, ahoraEn(trx, deps));
+        },
       });
+      return { ...datos, versiones: await comoLosVe(trx, deps, usuario, donde.ramal, versiones) };
     },
     QUIEN_ESCRIBE_LAS_CAPAS,
   );
 
-type Respaldo = RespaldoDeLaEscritura & { accion: string; rtv?: Rtv };
+type Respaldo = RespaldoDeLaEscritura & { accion: string; rtv?: DecisionACargar };
 
 /**
  * Las versiones de un segmento, bloqueadas hasta el fin de la transacción. Rechaza (409) si la que se leyó ya no vale y
@@ -327,7 +357,7 @@ async function aplicar(
   usuario: Usuario,
   donde: DondeEsta,
   pedido: PedidoDeCorreccionDeSegmento,
-  respaldo: Respaldo,
+  { exigirSusKm, ...respaldo }: Respaldo & { exigirSusKm?: (nuevas: readonly VersionNueva[]) => Promise<void> },
 ): Promise<SegmentoCorregido> {
   const { linea, ramal, segmentoId, capa } = donde;
   const { motivo, rtv } = respaldo;
@@ -347,6 +377,7 @@ async function aplicar(
     return corregidas.some((c) => pideActoPorLoQueRegia(historia, n, c) !== null);
   };
   const plan = decidirCorreccionEnCadaNumeracion(n, conOrigen, pedido, { capa, linea }, dicho, respaldo.hoy, controlar);
+  await exigirSusKm?.(plan.nuevas);
   await guardar(trx, actor, [{ segmentoId, versiones, plan }], new Map([[ramal, n]]), {
     ...respaldo,
     ...{ linea, ramal, recurso: `segmento/${segmentoId}` },
@@ -456,6 +487,13 @@ async function guardar(
     reemplazadas: planes.flatMap((p) => p.plan.reemplazadas),
   });
   await guardarDecisionDelRtv(trx, cambios.values(), respaldo);
+  for (const { plan, versiones } of respaldo.rtv === undefined ? [] : planes) {
+    for (const nueva of plan.nuevas.filter((x) => x.corregida)) {
+      const era = versiones.find((v) => v.versionId === nueva.versionId) as SegmentoDeCapaDeLaRed;
+      const cambioId = cambios.get(nueva.vigenteDesde) as string;
+      await guardarAlcanceDeLaDecision(trx, cambioId, delRamal(era.ramal), { era, nueva });
+    }
+  }
   for (const { plan } of planes) {
     if (plan.baja) {
       await sql`
@@ -532,10 +570,8 @@ export const corregirInicioDeImportacion = (
       if (planes.length === 0) {
         throw conflicto(`Ningún segmento de la importación ${importacionId} empieza el ${inicioAnterior}`);
       }
-      const rtv = exigirRtv(
-        planes.flatMap(({ versiones }) => versiones.map((v) => v.capa)),
-        entrada.rtv,
-      );
+      const capas = planes.flatMap(({ versiones }) => versiones.map((v) => v.capa));
+      const rtv = conSuEmpresa(usuario, exigirRtv(capas, entrada.rtv));
       await guardar(trx, actor, planes, numeraciones, {
         ...{ linea, ramal: null, rtv },
         motivo,

@@ -66,7 +66,10 @@ export function fechaCivilEnArgentina(instante: Date): FechaCivil {
 /** ISO 8601 con fecha, hora y zona (`Z` o `±hh:mm`): sin zona, el día sería ambiguo. */
 const RE_INSTANTE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 
-/** El instante que dice un evento de otro módulo, o `null` si no es ISO 8601 con zona o el día no existe. */
+/**
+ * El instante que dice un evento de otro módulo, o `null` si no es ISO 8601 con zona, el día no existe o, en UTC, no cae
+ * entre los años 1 y 9999: PostgreSQL no guarda los demás con el texto que da `toISOString`.
+ */
 export function instanteConZona(valor: unknown): Date | null {
   if (typeof valor !== "string") return null;
   const partes = RE_INSTANTE.exec(valor);
@@ -77,7 +80,8 @@ export function instanteConZona(valor: unknown): Date | null {
   const [, a, m, d] = partes;
   const dia = new Date(Date.UTC(Number(a), Number(m) - 1, Number(d)));
   if (dia.getUTCMonth() !== Number(m) - 1 || dia.getUTCDate() !== Number(d)) return null;
-  return fecha;
+  const anio = fecha.getUTCFullYear();
+  return anio >= 1 && anio <= 9999 ? fecha : null;
 }
 
 const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : "");

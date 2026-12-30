@@ -99,6 +99,11 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
       ...(reloj === undefined ? {} : { reloj }),
     };
     montarEscrituras(app, deEscritura);
+    /** De quién es la red y qué día es hoy: con eso se decide quién ve al RTV (`aplicacion/quienVeAlRtv.ts`). */
+    const paraVerAlRtv = () => ({
+      empresaConcesionaria: deEscritura.empresaConcesionaria,
+      hoy: hoyEnArgentina(deEscritura),
+    });
     montarActasDeTdP(app, {
       ...deEscritura,
       ...(almacen === undefined ? {} : { almacen }),
@@ -182,13 +187,15 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           summary: "Segmentos de las capas de la vía de un ramal a una fecha (REQ-RED-008 y REQ-RED-033)",
           description:
             "Clase, velocidad, carga por eje, superestructura, intervención y régimen como regían ese día, con la " +
-            "versión de cada segmento, que es lo que pide una corrección. Sin el autor del cambio.",
+            "versión de cada segmento, que es lo que pide una corrección. Sin el autor del cambio. El fundamento de una " +
+            "velocidad o de una carga por eje que decidió un RTV sale como «[reservado]» para quien no lo ve: es la misma " +
+            "regla que en `/red/prestaciones`.",
           tags: TAGS_DE_LA_RED,
           querystring: esquemas.consultaDeSegmentos,
           response: { 200: esquemas.segmentosDelRamal, ...esquemas.erroresDeLectura },
         },
       },
-      (request) => segmentosDelUsuario(db, usuarioDe(request), request.query),
+      (request) => segmentosDelUsuario(db, usuarioDe(request), request.query, paraVerAlRtv()),
     );
 
     app.get<{ Querystring: ConsultaDePrestaciones }>(
@@ -200,13 +207,17 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           description:
             "La velocidad máxima y la carga por eje permanentes que regían ese día, por segmento, con su fecha desde; un valor " +
             "`null` es «sin dato». Aparte, las precauciones de los boletines de vía que rigen en algún momento del día, que no " +
-            "las cambian. El RTV que las decidió y el contacto de una precaución los ve solo el concesionario (Ley 25.326).",
+            "las cambian. Todos ven el valor, su fecha desde y si lo decidió un RTV. El nombre, el cargo y el fundamento los ve el " +
+            "concesionario; la CNRT, el nombre y el cargo, y que hay un fundamento cargado, sin su texto; un subcontratista " +
+            "que mantiene todo el segmento, los tres, solo de lo que decidió y cargó su empresa; los demás, ninguno " +
+            "(técnico 26.5.1, 26.5.2 y 27.13.1.3; Ley 25.326, arts. 5 inc. 2 b y 11 inc. 3 b; interpretación: validar con el " +
+            "asesor). El contacto de una precaución lo ve solo el concesionario.",
           tags: TAGS_DE_LA_RED,
           querystring: esquemas.consultaDePrestaciones,
           response: { 200: esquemas.prestacionesDelTramo, ...esquemas.erroresDeLectura },
         },
       },
-      (request) => prestacionesDelUsuario(db, usuarioDe(request), request.query, deEscritura.empresaConcesionaria),
+      (request) => prestacionesDelUsuario(db, usuarioDe(request), request.query, paraVerAlRtv()),
     );
 
     app.get<{ Querystring: ConsultaDeFichaHttp }>(

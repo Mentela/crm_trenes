@@ -78,4 +78,19 @@ describe("el lector de los eventos de boletines (ADR 0012)", () => {
       },
     });
   });
+
+  it("REQ-RED-010: un instante que en UTC sale de los años 1 a 9999 no vale en ninguno de los dos lectores", () => {
+    const conFecha = (rigeDesde: string) => [
+      leerInclusion({ rigeDesde }),
+      leerExclusion({ renglonId: "r1", rigeDesde }),
+    ];
+    const conError = (rigeDesde: string) =>
+      conFecha(rigeDesde).map((l) => !l.valido && l.errores.some((x) => x.campo === "rigeDesde"));
+    for (const mala of ["0000-06-01T00:00:00Z", "0001-01-01T00:00:00+03:00", "9999-12-31T23:30:00-03:00"]) {
+      expect(conError(mala), mala).toEqual([true, true]);
+    }
+    for (const buena of ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"]) {
+      expect(conError(buena), buena).toEqual([false, false]);
+    }
+  });
 });

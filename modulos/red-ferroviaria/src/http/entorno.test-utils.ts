@@ -3,7 +3,7 @@
 import path from "node:path";
 import { crearDb, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
-import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { type ConsultaAuditable, crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
@@ -90,6 +90,8 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   const emisor = await crearEmisorDePrueba();
   /** Todo lo que escribió el log, desde el nivel más bajo. */
   const log: string[] = [];
+  /** Las consultas que hay que auditar, como las de la CNRT. */
+  const consultasAuditadas: ConsultaAuditable[] = [];
   const stream = { write: (linea: string) => void log.push(linea) };
   const app: FastifyInstance = Fastify({ logger: { level: "trace", stream } });
   app.setErrorHandler((error, request, reply) => {
@@ -99,7 +101,7 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
   await app.register(identidad, {
     verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
-    auditarConsulta: async () => {},
+    auditarConsulta: async (consulta) => void consultasAuditadas.push(consulta),
   });
   await app.register(
     crearPluginDeRedFerroviaria({
@@ -181,6 +183,7 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
     base,
     app,
     log,
+    consultasAuditadas,
     pedir,
     async leer(url: string, quien: Usuario = USUARIOS.concesionario) {
       const r = await pedir("GET", quien, url);

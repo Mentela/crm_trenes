@@ -5,7 +5,7 @@
 // fundamento, y el acto que autoriza una suba (`correccionDeCapas.ts`), por cualquier ruta.
 //
 // Ley 25.326, arts. 4, 9 y 10: es una persona. Su nombre y su cargo se guardan en `decisiones_del_rtv` y no van en ningún
-// evento, puerto ni log; en la auditoría van como «[reservado]».
+// evento, puerto ni log; en la auditoría van como «[reservado]». Por HTTP, quién los ve está en `aplicacion/quienVeAlRtv.ts`.
 import type { Capa } from "./capas.ts";
 import { faltasDeLaPersona } from "./textosEnLaAuditoria.ts";
 import { cambioInvalido, type ErrorDeCampo } from "./vigencia.ts";

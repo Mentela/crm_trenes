@@ -42,6 +42,7 @@ import { exigirQueValga, noDadoDeBaja } from "./dadosDeBaja.ts";
 import { exigirPatioConSuKm } from "./datosDeEstacion.ts";
 import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 import {
+  ahoraEn,
   contextoDe,
   type DependenciasDeEscritura,
   EL_CONCESIONARIO,
@@ -83,10 +84,10 @@ export async function escribirEnLaRed<T, D extends Donde>(
   exigirTextosAdmitidos(entrada);
   return deps.db.transaction().execute(async (trx) => {
     const donde = await ubicarParaEscribir(usuario, () => ubicar(trx));
-    quien.ahi(usuario, deps.empresaConcesionaria, donde);
     // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
     // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
     await candadoDelActaDeTdP(donde.linea).execute(trx);
+    await quien.ahi(usuario, deps.empresaConcesionaria, donde, ahoraEn(trx, deps));
     return trabajo(trx, donde);
   });
 }

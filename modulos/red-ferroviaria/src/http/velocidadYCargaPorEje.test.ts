@@ -6,6 +6,9 @@ import { relojFijo } from "@crm/nucleo";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inventarioDeInicio, registrarActaDeTdP } from "../aplicacion/inventarioDeInicio.ts";
 import { guardarPrecaucion } from "../aplicacion/precauciones.ts";
+import { cambiarProgresivas } from "../aplicacion/progresivas.ts";
+import { darDeBajaResponsable } from "../aplicacion/responsables.ts";
+import { crearConsultasDeRed } from "../consultas.ts";
 import {
   crearEntorno,
   type Entorno,
@@ -64,6 +67,15 @@ const alta = (capa: string, valor: object, mas: object = {}) => ({
   fundamento: "Informe de vía 3",
   ...mas,
 });
+
+/** Lo que tiene asignado `via-litoral`, la empresa del subcontratista de u2 (REQ-RED-006). */
+const asignar = (mas: object = {}) =>
+  e.escribir(`${CARGA}/responsables`, {
+    ...{ ramal: "u2", kmDesde: 3.35, kmHasta: 22.028, funcion: "mantenimiento", empresa: "via-litoral" },
+    ...{ tipo: "subcontratista", acto: "Subcontrato 4/2026", actoFecha: "2025-12-20", vigenteDesde: DESDE },
+    ...{ autorizacion: { acto: "Nota AC 9/2025", fecha: "2025-12-20" }, fundamento: "Subcontrato del ramal" },
+    ...mas,
+  });
 
 const CAPAS = [
   { capa: "velocidad", dato: "kmPorHora", campo: "velocidad", valor: 30 },
@@ -152,8 +164,8 @@ for (const { capa, dato, campo, valor } of CAPAS) {
       await e.escribir(CORRIGE, acortado);
       const deQuien = async (fecha: string) =>
         (await prestaciones("u2", 6, 7, fecha)).segmentos.map((s: Record<string, { rtv: object }>) => s[campo]?.rtv);
-      expect(await deQuien("2026-04-30")).toEqual([RTV]);
-      expect(await deQuien(HOY)).toEqual([OTRO_RTV]);
+      expect(await deQuien("2026-04-30")).toEqual([{ ...RTV, fundamento: "Informe de vía 3" }]);
+      expect(await deQuien(HOY)).toEqual([{ ...OTRO_RTV, fundamento: motivo }]);
       const { rows } = await sql<{ nombre: string; fundamento: string }>`
         select d.nombre, c.fundamento from red_ferroviaria.decisiones_del_rtv d
           join red_ferroviaria.cambios c on c.id = d.cambio_id order by d.cambio_id`.execute(e.base.db);
@@ -192,16 +204,6 @@ describe("el RTV es una persona (Ley 25.326, arts. 4, 9 y 10)", () => {
     });
   });
 
-  it("REQ-RED-010: solo el concesionario lee quién es; los demás ven el valor y su fecha", async () => {
-    await e.escribir(ALTA, alta("velocidad", { kmPorHora: 30 }));
-    expect((await prestaciones("u2", 6, 7)).segmentos[0].velocidad.rtv).toEqual(RTV);
-    for (const quien of [USUARIOS.cnrt, USUARIOS.operador, USUARIOS.subcontratistaDeU2, USUARIOS.otraEmpresa]) {
-      const { segmentos } = await prestaciones("u2", 6, 7, HOY, quien);
-      expect(segmentos).toMatchObject([{ velocidad: { valor: { kmPorHora: 30 }, vigenteDesde: DESDE } }]);
-      expect(JSON.stringify(segmentos), quien.id).not.toMatch(/rtv|Norma/i);
-    }
-  });
-
   it("REQ-RED-010: las precauciones salen aparte, y su contacto, que es una persona, solo para el concesionario", async () => {
     const contacto = "Capataz Raúl Reservado";
     const datos = {
@@ -237,6 +239,7 @@ describe("quién la decide (contrato 21.1.1; REQ-ACC-030)", () => {
   const velocidad = (mas: object = {}) => alta("velocidad", { kmPorHora: 30 }, mas);
 
   it("REQ-RED-010: el subcontratista carga y corrige la de su ramal, y ninguna otra capa ni otro ramal (403)", async () => {
+    await asignar();
     const quien = USUARIOS.subcontratistaDeU2;
     const cargado = await e.escribir(ALTA, velocidad(), quien);
     await e.escribir(ALTA, alta("carga-por-eje", { toneladas: 20 }), quien);
@@ -259,6 +262,55 @@ describe("quién la decide (contrato 21.1.1; REQ-ACC-030)", () => {
       await e.rechazar(403, ruta, cuerpo, quien);
     }
     expect(await e.asentados()).toEqual(antes);
+  });
+
+  describe("el subcontratista escribe donde mantiene, y no donde solo opera (contrato 21.1.1)", () => {
+    const quien = USUARIOS.subcontratistaDeU2;
+    /** Ni carga ni corrige, aunque los km ya tengan un valor del concesionario. */
+    async function noEscribe(km: object = {}) {
+      const { versionId } = await e.escribir(ALTA, velocidad(km));
+      const antes = await e.asentados();
+      const delMismoRamal = { kmDesde: 15, kmHasta: 20 };
+      const alta403 = await e.rechazar(403, ALTA, velocidad(delMismoRamal), quien);
+      const baja = { versionId, caso: "mal-cargado", valor: { kmPorHora: 25 }, motivo };
+      const corrige403 = await e.rechazar(403, CORRIGE, baja, quien);
+      const inexistente = await e.rechazar(403, CORRIGE, { ...baja, versionId: "999999" }, quien);
+      expect([alta403.detail, corrige403.detail]).toEqual([inexistente.detail, inexistente.detail]);
+      expect(await e.asentados()).toEqual(antes);
+    }
+
+    it("REQ-RED-010: con solo la circulación del ramal no la carga ni la corrige (403)", async () => {
+      await asignar({ funcion: "circulacion" });
+      await noEscribe();
+    });
+
+    it("REQ-RED-010: con el mantenimiento vencido, o de otra empresa, no la carga ni la corrige (403)", async () => {
+      await asignar({ vigenteHasta: "2026-06-01" });
+      await asignar({ vigenteDesde: "2026-06-01", empresa: "otra-via" });
+      await asignar({ funcion: "circulacion" });
+      await noEscribe();
+    });
+
+    it("REQ-RED-010: si mantiene solo parte de los km, tampoco: ni los de antes de corregir ni los de después (403)", async () => {
+      await asignar({ kmHasta: 12 });
+      await noEscribe({ kmDesde: 10, kmHasta: 13 });
+      const suyo = await e.escribir(ALTA, velocidad({ kmDesde: 5, kmHasta: 9 }), quien);
+      const antes = await e.asentados();
+      const ajeno = await versionEn("velocidad", 10, "u2");
+      // Dejarlo en los km que mantiene también cambia los que no.
+      await e.rechazar(403, CORRIGE, { versionId: ajeno, caso: "mal-cargado", kmHasta: 12, motivo }, quien);
+      const carga = (mas: object) => alta("carga-por-eje", { toneladas: 20 }, mas);
+      await e.rechazar(403, ALTA, carga({ kmDesde: 11, kmHasta: 12.001 }), quien);
+      expect(await e.asentados()).toEqual(antes);
+      const peso = await e.escribir(ALTA, carga({ kmDesde: 5, kmHasta: 12 }), quien);
+      // Extenderlo a km que no mantiene, con el acto y sin él.
+      const extiende = { versionId: peso.versionId, caso: "mal-cargado", kmHasta: 14, motivo };
+      const seCargo = await e.asentados();
+      await e.rechazar(403, CORRIGE, extiende, quien);
+      await e.rechazar(403, CORRIGE, { ...extiende, ...autorizacion }, quien);
+      expect(await e.asentados()).toEqual(seCargo);
+      await e.escribir(CORRIGE, { versionId: suyo.versionId, caso: "mal-cargado", kmHasta: 8, motivo }, quien);
+    });
   });
 
   it("REQ-RED-010: un operador con la línea en su alcance, u otra empresa, no la cargan ni la corrigen (403)", async () => {
@@ -290,4 +342,244 @@ describe("quién la decide (contrato 21.1.1; REQ-ACC-030)", () => {
       expect(r.statusCode, r.body).toBe(400);
     }
   });
+});
+
+describe("quién decidió el valor de cada km (técnico 25.3.7.9; anexo IV 5.2)", () => {
+  type Fila = { via: string; kmDesde: number; kmHasta: number; velocidad: { rtv: { nombre: string } | null } | null };
+  const quienes = async (fecha = HOY, kmDesde = 4, kmHasta = 20) =>
+    (await prestaciones("u2", kmDesde, kmHasta, fecha)).segmentos.map((s: Fila) => [
+      ...[s.via, s.kmDesde, s.kmHasta],
+      s.velocidad && (s.velocidad.rtv?.nombre ?? "sin decisión"),
+    ]);
+  const [NORMA, OSCAR] = [RTV.nombre, OTRO_RTV.nombre];
+  const corregido = (versionId: string, que: object) =>
+    e.escribir(CORRIGE, { versionId, caso: "mal-cargado", motivo, rtv: OTRO_RTV, ...autorizacion, ...que });
+  const ultima = (r: { versiones: { versionId: string }[] }) => r.versiones.at(-1)?.versionId as string;
+
+  it("REQ-RED-010: en los km que se agregan, quien decidió extenderlo; en los que ya lo tenían, quien lo puso", async () => {
+    const cargado = await e.escribir(ALTA, alta("velocidad", { kmPorHora: 30 }));
+    await corregido(cargado.versionId, { kmHasta: 12 });
+    expect(await quienes()).toEqual([
+      ["unica", 4, 5, null],
+      ["unica", 5, 10, NORMA],
+      ["unica", 10, 12, OSCAR],
+      ["unica", 12, 20, null],
+    ]);
+    // El puerto dice lo mismo con el id, y en el km 10 vale el que empieza ahí.
+    const consultas = crearConsultasDeRed();
+    const lugar = { ramal: "u2", fecha: HOY };
+    const { segmentos } = await consultas.velocidadesDeTramo(e.base.db, { ...lugar, kmDesde: 5, kmHasta: 12 });
+    const ids = segmentos.map((s) => (s.velocidad === "sin dato" ? null : s.velocidad.decisionDelRtvId));
+    expect(ids).toEqual([expect.stringMatching(/^rtv_/), expect.stringMatching(/^rtv_/)]);
+    expect(ids[0]).not.toBe(ids[1]);
+    const enElKm = async (km: number) => {
+      const { permanentes } = await consultas.velocidadVigente(e.base.db, { ...lugar, km });
+      expect(permanentes).toHaveLength(1);
+      expect(permanentes).toMatchObject([{ velocidad: { kmDesde: 5, kmHasta: 12, valor: { kmPorHora: 30 } } }]);
+      const { velocidad } = permanentes[0] as { velocidad: { decisionDelRtvId: string } };
+      return velocidad.decisionDelRtvId;
+    };
+    expect([await enElKm(5), await enElKm(9.999), await enElKm(10), await enElKm(12)]).toEqual([
+      ...[ids[0], ids[0], ids[1], ids[1]],
+    ]);
+  });
+
+  it("REQ-RED-010: extender lo que vino del anexo III, que no tiene decisión, no le inventa una a esos km", async () => {
+    await corregido(await versionEn("velocidad", 350), { kmHasta: 520 });
+    const { segmentos } = await prestaciones("uc", 490, 520);
+    expect(segmentos).toMatchObject([
+      { kmDesde: 490, kmHasta: 500, velocidad: { tieneDecisionDelRtv: false, rtv: null } },
+      { kmDesde: 500, kmHasta: 520, velocidad: { tieneDecisionDelRtv: true, rtv: OTRO_RTV } },
+    ]);
+  });
+
+  it("REQ-RED-010: en la vía y en los días que se agregan, quien los agregó", async () => {
+    const cargado = await e.escribir(
+      ALTA,
+      alta("velocidad", { kmPorHora: 30 }, { via: "ascendente", vigenteDesde: "2026-03-01" }),
+    );
+    const deUnica = await corregido(cargado.versionId, { via: "unica" });
+    expect(await quienes(HOY, 5, 10)).toEqual([
+      ["ascendente", 5, 10, NORMA],
+      ["descendente", 5, 10, OSCAR],
+    ]);
+    await corregido(ultima(deUnica), { inicio: DESDE });
+    expect(await quienes("2026-02-28", 5, 10)).toEqual([["unica", 5, 10, OSCAR]]);
+    expect(await quienes("2026-03-01", 5, 10)).toEqual([
+      ["ascendente", 5, 10, NORMA],
+      ["descendente", 5, 10, OSCAR],
+    ]);
+  });
+
+  it("REQ-RED-010: desde un día, y con el valor cambiado después, cada uno decide lo suyo", async () => {
+    const cargado = await e.escribir(ALTA, alta("velocidad", { kmPorHora: 30 }));
+    const extendido = await corregido(cargado.versionId, { caso: "cambio", vigenteDesde: MAYO, kmHasta: 12 });
+    expect(await quienes("2026-04-30", 5, 12)).toEqual([
+      ["unica", 5, 10, NORMA],
+      ["unica", 10, 12, null],
+    ]);
+    expect(await quienes(MAYO, 5, 12)).toEqual([
+      ["unica", 5, 10, NORMA],
+      ["unica", 10, 12, OSCAR],
+    ]);
+    // Achicarlo no se lo atribuye a nadie más, y quien cambia el valor lo decide en todo el segmento.
+    const achicado = await corregido(ultima(extendido), { kmHasta: 11, rtv: RTV });
+    expect(await quienes(HOY, 5, 11)).toEqual([
+      ["unica", 5, 10, NORMA],
+      ["unica", 10, 11, OSCAR],
+    ]);
+    await corregido(ultima(achicado), { valor: { kmPorHora: 20 }, rtv: { ...RTV, nombre: "Ing. Tercera Reservada" } });
+    expect(await quienes(HOY, 5, 11)).toEqual([["unica", 5, 11, "Ing. Tercera Reservada"]]);
+  });
+
+  it("REQ-RED-003: si después se corre el tramo, cada uno sigue en la misma vía con los km nuevos", async () => {
+    const cargado = await e.escribir(ALTA, alta("velocidad", { kmPorHora: 30 }));
+    await corregido(cargado.versionId, { kmHasta: 12 });
+    const { rows } = await sql<{ id: string }>`
+      select tramo_id::text as id from red_ferroviaria.tramos where ramal = 'u2'`.execute(e.base.db);
+    await cambiarProgresivas(
+      e.base.db,
+      {
+        ...{ tramoId: rows[0]?.id as string, kmDesde: 4.35, kmHasta: 23.028, vigenteDesde: "2026-06-10" },
+        ...{ acto: "Resolución AC 9/2026", actoFecha: "2026-06-10", fundamento: "Nueva medición" },
+      },
+      { actor: "usuario:vyo-1" },
+      relojFijo(`${HOY}T15:00:00Z`),
+    );
+    expect(await quienes("2026-06-09", 5, 12)).toEqual([
+      ["unica", 5, 10, NORMA],
+      ["unica", 10, 12, OSCAR],
+    ]);
+    expect(await quienes(HOY, 6, 13)).toEqual([
+      ["unica", 6, 11, NORMA],
+      ["unica", 11, 13, OSCAR],
+    ]);
+  });
+});
+
+describe("quién ve al RTV por HTTP (técnico 26.5.1, 26.5.2 y 27.13.1.3; Ley 25.326, arts. 5 inc. 2 b y 11 inc. 3 b)", () => {
+  // Interpretación: validar con el asesor.
+  const DEL_CONCESIONARIO = "Informe de vía 3 del concesionario";
+  const DEL_SUBCONTRATISTA = "Informe de vía 8 del subcontratista";
+  /** El 5 a 10 lo decidió el concesionario; el 10 a 15, el subcontratista del ramal. */
+  beforeEach(async () => {
+    await asignar();
+    await e.escribir(ALTA, alta("velocidad", { kmPorHora: 30 }, { fundamento: DEL_CONCESIONARIO }));
+    await e.escribir(
+      ALTA,
+      alta("velocidad", { kmPorHora: 25 }, { kmDesde: 10, kmHasta: 15, fundamento: DEL_SUBCONTRATISTA, rtv: OTRO_RTV }),
+      USUARIOS.subcontratistaDeU2,
+    );
+  });
+  const lee = async (quien: Quien) => {
+    const { segmentos } = await prestaciones("u2", 5, 15, HOY, quien);
+    return segmentos.map((s: { velocidad: object }) => s.velocidad);
+  };
+  /** El mismo fundamento, en la lectura de los segmentos con su cambio y sus respaldos. */
+  const enLosSegmentos = async (quien: Quien) => {
+    const { segmentos } = await e.leer(`/red/segmentos-de-capa?ramal=u2&fecha=${HOY}&capa=velocidad`, quien);
+    return segmentos.map((s: { cambio: { fundamento: string }; respaldos: { fundamento: string }[] }) => [
+      ...new Set([s.cambio.fundamento, ...s.respaldos.map((r) => r.fundamento)]),
+    ]);
+  };
+  const comun = { vigenteDesde: DESDE, tieneDecisionDelRtv: true };
+
+  it("REQ-RED-010: el concesionario ve el nombre, el cargo y el fundamento", async () => {
+    expect(await lee(USUARIOS.concesionario)).toMatchObject([
+      { ...comun, valor: { kmPorHora: 30 }, rtv: { ...RTV, fundamento: DEL_CONCESIONARIO } },
+      { ...comun, valor: { kmPorHora: 25 }, rtv: { ...OTRO_RTV, fundamento: DEL_SUBCONTRATISTA } },
+    ]);
+    expect(await enLosSegmentos(USUARIOS.concesionario)).toEqual([[DEL_CONCESIONARIO], [DEL_SUBCONTRATISTA]]);
+  });
+
+  it("REQ-RED-010: la CNRT ve el nombre y el cargo, y que hay un fundamento sin su texto, con la consulta auditada", async () => {
+    const visto = await lee(USUARIOS.cnrt);
+    expect(visto.map((v: { rtv: object }) => v.rtv)).toEqual([
+      { ...RTV, tieneFundamento: true },
+      { ...OTRO_RTV, tieneFundamento: true },
+    ]);
+    expect(await enLosSegmentos(USUARIOS.cnrt)).toEqual([["[reservado]"], ["[reservado]"]]);
+    expect(JSON.stringify(visto)).not.toContain("Informe de vía");
+    expect(e.consultasAuditadas).toMatchObject([
+      { motivo: "consulta-cnrt", ruta: "/red/prestaciones", usuario: { id: USUARIOS.cnrt.id } },
+      { motivo: "consulta-cnrt", ruta: "/red/segmentos-de-capa", usuario: { id: USUARIOS.cnrt.id } },
+    ]);
+  });
+
+  it("REQ-RED-010: el subcontratista que mantiene todo el segmento ve lo que cargó su empresa, y de lo demás solo que hay decisión", async () => {
+    const [ajena, propia] = await lee(USUARIOS.subcontratistaDeU2);
+    expect(propia).toMatchObject({ ...comun, rtv: { ...OTRO_RTV, fundamento: DEL_SUBCONTRATISTA } });
+    expect(ajena).toMatchObject({ ...comun, valor: { kmPorHora: 30 } });
+    expect(ajena).not.toHaveProperty("rtv");
+    expect(await enLosSegmentos(USUARIOS.subcontratistaDeU2)).toEqual([["[reservado]"], [DEL_SUBCONTRATISTA]]);
+  });
+
+  it("REQ-RED-010: el subcontratista que dejó de mantener parte del segmento ya no lo ve", async () => {
+    const { rows } = await sql<{ id: string }>`
+      select id::text as id from red_ferroviaria.responsables where empresa = 'via-litoral'`.execute(e.base.db);
+    await darDeBajaResponsable(
+      e.base.db,
+      {
+        responsableId: rows[0]?.id as string,
+        vigenteDesde: "2026-06-01",
+        acto: "Acta 1",
+        actoFecha: "2026-05-30",
+        fundamento: "Fin del contrato",
+      },
+      { actor: "usuario:vyo-1" },
+      relojFijo(`${HOY}T15:00:00Z`),
+    );
+    await asignar({ kmHasta: 14, vigenteDesde: "2026-06-01" });
+    for (const v of await lee(USUARIOS.subcontratistaDeU2)) expect(v).not.toHaveProperty("rtv");
+    expect(await enLosSegmentos(USUARIOS.subcontratistaDeU2)).toEqual([["[reservado]"], ["[reservado]"]]);
+  });
+
+  it("REQ-RED-010: un operador y los demás ven el valor, su fecha y que hay una decisión, sin quién ni por qué", async () => {
+    for (const quien of [USUARIOS.operador, USUARIOS.subcontratista, USUARIOS.otraEmpresa]) {
+      const visto = await lee(quien);
+      expect(visto, quien.id).toMatchObject([
+        { ...comun, valor: { kmPorHora: 30 } },
+        { ...comun, valor: { kmPorHora: 25 } },
+      ]);
+      expect(JSON.stringify(visto), quien.id).not.toMatch(/"rtv"|Reservad|Guardado|undamento|Informe/);
+      expect(await enLosSegmentos(quien), quien.id).toEqual([["[reservado]"], ["[reservado]"]]);
+    }
+  });
+
+  it("REQ-RED-010: lo que responde una corrección tampoco le da al subcontratista el fundamento de otra empresa", async () => {
+    const versionId = await versionEn("velocidad", 5, "u2");
+    const baja = {
+      versionId,
+      caso: "cambio",
+      vigenteDesde: MAYO,
+      valor: { kmPorHora: 20 },
+      motivo: DEL_SUBCONTRATISTA,
+    };
+    const { versiones } = await e.escribir(CORRIGE, baja, USUARIOS.subcontratistaDeU2);
+    expect(JSON.stringify(versiones)).toContain(DEL_SUBCONTRATISTA);
+    expect(JSON.stringify(versiones)).not.toContain(DEL_CONCESIONARIO);
+  });
+});
+
+describe("la importación del anexo III no decide una velocidad ni una carga por eje (técnico 25.3.7.9)", () => {
+  for (const { capa, dato, valor } of CAPAS) {
+    it(`REQ-RED-010: ${capa}: dar de baja el segmento y reimportar un valor menor se observa y va por segmento con su RTV`, async () => {
+      const { segmentoId } = await e.escribir(ALTA, alta(capa, { [dato]: valor }));
+      await e.escribir(`${CARGA}/bajas-de-segmentos-de-capa`, { segmentoId, motivo });
+      const importar = async (fila: number, v: number) => {
+        const celdas = capa === "velocidad" ? `;${v}` : `${v};`;
+        const encabezado = ANEXO_III.contenido.split("\n")[0];
+        const contenido = [encabezado, `529;${fila};U2;Otra;;5,000;10,000;5,000;${celdas};;;`, ""].join("\n");
+        return e.escribir(`${CARGA}/anexo-iii`, { ...ANEXO_III, archivo: `u2-${fila}.csv`, contenido });
+      };
+      const menor = await importar(1, valor - 5);
+      expect(menor.nuevos).toBe(0);
+      expect(menor.informe.entradas).toContainEqual(
+        expect.objectContaining({ estado: "rechazada", detalle: expect.stringMatching(/por segmento, con su RTV$/) }),
+      );
+      // El mismo valor no cambia nada, y por segmento entra con su RTV.
+      expect((await importar(2, valor)).nuevos).toBe(1);
+      await e.escribir(ALTA, alta(capa, { [dato]: valor - 5 }, { kmDesde: 10, kmHasta: 12 }));
+    });
+  }
 });

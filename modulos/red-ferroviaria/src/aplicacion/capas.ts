@@ -50,7 +50,6 @@ import {
   type Numeraciones,
   numeracionesDe,
 } from "../dominio/numeraciones.ts";
-import type { Rtv } from "../dominio/rtv.ts";
 import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   type CambioConVigencia,
@@ -62,7 +61,7 @@ import {
   type RespaldoDeDatos,
   validarCambio,
 } from "../dominio/vigencia.ts";
-import { guardarDecisionDelRtv } from "./decisionesDelRtv.ts";
+import { type DecisionACargar, guardarDecisionDelRtv } from "./decisionesDelRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import { type ContextoDeEscritura, tramosDelRamal } from "./tramos.ts";
@@ -358,7 +357,7 @@ export async function registrarSegmentoDeCapa<E>(
   entrada: DatosDeSegmentoDeCapa & Omit<DatosDelCambio, "vigenteDesde">,
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
-  rtv?: Rtv,
+  rtv?: DecisionACargar,
 ): Promise<SegmentoDeCapaDeLaRed> {
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const segmento = validarSegmentoDeCapa(entrada);
