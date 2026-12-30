@@ -9,6 +9,7 @@ import type { TramoDeLaUbicacion } from "@crm/red-ferroviaria/contratos";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { documentoDePrueba } from "../db/documentosALaCnrt.test-utils.ts";
+import type { CausaDeAnulacion } from "../dominio/remisionALaCnrt.ts";
 import {
   CNRT,
   concesionarioDe,
@@ -116,6 +117,7 @@ async function emitir(
   tipo: "parte_diario" | "registro_semestral",
   periodo: string,
   envio: "vale" | "anulado" | null,
+  causa: CausaDeAnulacion = "rebotado",
 ) {
   const base = await documentoDePrueba(entorno.db, {
     empresa: A.empresa,
@@ -155,7 +157,7 @@ async function emitir(
       validacion_id: null,
       empresa_id: A.empresa,
       linea: "belgrano",
-      causa: "rebotado",
+      causa,
       motivo: "El correo rebotó",
       anulado_por: "usuario:so",
       anulado_en: "2027-07-11T09:00:00-03:00",
@@ -446,6 +448,22 @@ describe("lo que no se ve en el resto del módulo", () => {
       expect(await figuraEn(usuario)).toEqual([
         { documento: "parte_diario", cantidad: 1, enviados: 1 },
         { documento: "registro_semestral", cantidad: 1, enviados: 0 },
+      ]);
+      // T1-553: con el envío anulado porque ese documento no se mandó, no; por otra causa, sí.
+      await emitir(id, "parte_diario", "2027-07-10", "anulado", "cargado_por_error");
+      await emitir(id, "registro_semestral", "3", "anulado", "documento_equivocado");
+      expect(await figuraEn(usuario)).toEqual([
+        { documento: "parte_diario", cantidad: 1, enviados: 1 },
+        { documento: "registro_semestral", cantidad: 1, enviados: 0 },
+      ]);
+      await emitir(id, "parte_diario", "2027-07-11", "anulado", "otra");
+      expect(await figuraEn(usuario)).toEqual([
+        { documento: "parte_diario", cantidad: 2, enviados: 1 },
+        { documento: "registro_semestral", cantidad: 1, enviados: 0 },
+      ]);
+      expect(await figuraEn(interno)).toEqual([
+        { documento: "parte_diario", cantidad: 4, enviados: 1 },
+        { documento: "registro_semestral", cantidad: 3, enviados: 0 },
       ]);
     },
   );

@@ -9,8 +9,8 @@
 //  - `encoladoPor`: el evento que lo encola. El worker arma un suscriptor del despachador que valida los datos del
 //    evento con el esquema del trabajo y lo encola dentro de la transacción de la recepción (idempotente por
 //    `evento.id`, ADR 0003: si la recepción ya existe, el despachador no lo vuelve a correr).
-// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. El error de cada intento queda en el
-// log; pg-boss guarda en `pgboss.job.output` lo que se lanza, con todas sus propiedades, así que recibe un
+// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. De cada intento queda en el log dónde
+// falló (T1-582); pg-boss guarda en `pgboss.job.output` lo que se lanza, con todas sus propiedades, así que recibe un
 // `TrabajoFallido` con el código y sin el mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; T1-512).
 import type { Kysely, Transaction } from "@crm/db";
 import type { Evento, Suscriptor } from "@crm/eventos";
@@ -18,6 +18,7 @@ import { CompiledQuery } from "kysely";
 import type { PgBoss, QueuePolicy, SendOptions } from "pg-boss";
 import { dejarEnElLog, TrabajoFallido } from "./fallas.ts";
 import type { Log } from "./log.ts";
+import { RegistroInvalido } from "./registroInvalido.ts";
 import type { ContextoDeTarea } from "./tareas.ts";
 
 export type ContextoDeTrabajo = ContextoDeTarea & {
@@ -77,25 +78,25 @@ export function validarTrabajos(trabajos: readonly TrabajoADemanda[], tareas: re
   const nombres = new Set(tareas.map((t) => t.nombre));
   for (const trabajo of trabajos) {
     if (!NOMBRE.test(trabajo.nombre)) {
-      throw new Error(`Trabajo con nombre inválido "${trabajo.nombre}": usá <modulo>.<proposito>`);
+      throw new RegistroInvalido(`Trabajo con nombre inválido "${trabajo.nombre}": usá <modulo>.<proposito>`);
     }
-    if (nombres.has(trabajo.nombre)) throw new Error(`Trabajo repetido: ${trabajo.nombre}`);
+    if (nombres.has(trabajo.nombre)) throw new RegistroInvalido(`Trabajo repetido: ${trabajo.nombre}`);
     nombres.add(trabajo.nombre);
     const { vencimientoSegundos, reintentos, esperaSegundos } = trabajo.cola;
     if (!Number.isInteger(vencimientoSegundos) || vencimientoSegundos < 1) {
-      throw new Error(`El trabajo ${trabajo.nombre} necesita un vencimiento entero de al menos 1 s`);
+      throw new RegistroInvalido(`El trabajo ${trabajo.nombre} necesita un vencimiento entero de al menos 1 s`);
     }
     if (!Number.isInteger(reintentos) || reintentos < 0 || !(esperaSegundos >= 0)) {
-      throw new Error(`El trabajo ${trabajo.nombre} tiene una política de reintentos inválida`);
+      throw new RegistroInvalido(`El trabajo ${trabajo.nombre} tiene una política de reintentos inválida`);
     }
     if (trabajo.enCadaProceso) {
       const { proposito, cadaMs } = trabajo.enCadaProceso;
       const cola = colaDeFallasDe(trabajo.nombre, proposito);
-      if (!NOMBRE.test(cola)) throw new Error(`Mantenimiento con nombre inválido "${cola}"`);
-      if (nombres.has(cola)) throw new Error(`Trabajo repetido: ${cola}`);
+      if (!NOMBRE.test(cola)) throw new RegistroInvalido(`Mantenimiento con nombre inválido "${cola}"`);
+      if (nombres.has(cola)) throw new RegistroInvalido(`Trabajo repetido: ${cola}`);
       nombres.add(cola);
       if (!Number.isInteger(cadaMs) || cadaMs < 1 || cadaMs > ESPERA_MAXIMA_MS) {
-        throw new Error(`El mantenimiento ${cola} tiene una espera inválida: ${cadaMs}`);
+        throw new RegistroInvalido(`El mantenimiento ${cola} tiene una espera inválida: ${cadaMs}`);
       }
     }
   }

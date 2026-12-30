@@ -112,12 +112,19 @@ export const anularResponsableMalCargado = (
   entrada: { responsableId: string; motivo: string },
 ): Promise<Omit<ResponsableDeLaRed, "cambio">> => {
   const { responsableId } = entrada;
-  return cargar(deps, usuario, entrada, deLaAsignacion(deps, usuario, responsableId), async (trx, contexto, reloj) => {
-    const motivo = exigirMotivo(entrada.motivo);
-    await exigirSinActaPendiente(trx, (await ubicarResponsable(trx, responsableId)).linea);
-    const { cambio: _cambio, ...anulada } = await anularResponsable(trx, { responsableId, motivo }, contexto, reloj);
-    return anulada;
-  });
+  return cargar(
+    deps,
+    usuario,
+    entrada,
+    deLaAsignacion(deps, usuario, responsableId),
+    async (trx, contexto, reloj) => {
+      const motivo = exigirMotivo(entrada.motivo);
+      await exigirSinActaPendiente(trx, (await ubicarResponsable(trx, responsableId)).linea);
+      const { cambio: _cambio, ...anulada } = await anularResponsable(trx, { responsableId, motivo }, contexto, reloj);
+      return anulada;
+    },
+    "/red/cambios/bajas-de-responsables",
+  );
 };
 
 /** REQ-RED-024: el eje de un ramal. El km de sus extremos se lee como los demás (T1-560). */

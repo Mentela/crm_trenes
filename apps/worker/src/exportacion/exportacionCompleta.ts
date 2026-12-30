@@ -40,8 +40,8 @@
 // En el último intento no hay quien lo retome: ninguna falla, ni el apagado ni la carga del pedido, relanza sin pasar
 // antes el pedido a `fallido` (T1-221).
 // El motivo de la falla queda para siempre en la auditoría y sale en la exportación final: lleva un texto fijo y el
-// código del error, nunca su mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; contrato 24.3.3). El
-// mensaje queda en el log, que escribe trabajos.ts en cada intento fallido (T1-512).
+// código del error, nunca su mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; contrato 24.3.3). En
+// el log queda dónde falló cada intento, que escribe trabajos.ts, también sin el mensaje (T1-582).
 // La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos. Si el proceso muere sin correrlo,
 // la borra el worker de esa máquina, al arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento
 // del trabajo (restos.ts, T1-411).
@@ -74,7 +74,7 @@ import {
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { NOTA_DE_LOS_CAMBIOS_DEL_SUCESO } from "@crm/sucesos/contratos";
 import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
-import { DONDE_QUEDO_EL_MENSAJE, dejarEnElLog, paraElLog } from "../fallas.ts";
+import { dejarEnElLog, escribirFalla, QUE_QUEDO_EN_EL_LOG } from "../fallas.ts";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
 import { exportarEsquemaSinDirecciones, NOTA_DE_LAS_DIRECCIONES } from "./direccionesDeSuscripciones.ts";
@@ -146,7 +146,7 @@ export const MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO = "el worker se apagó en el ú
 
 /**
  * Motivo de la falla cuando el último intento no pudo ni cargar el pedido (T1-221). Sin el texto del error, que puede
- * traer datos del pedido: queda en el log del worker (T1-512).
+ * traer datos del pedido: en el log del worker queda dónde falló (T1-512 y T1-582).
  */
 export const MOTIVO_CARGA_FALLIDA = "reintentos agotados: no se pudo cargar el pedido";
 
@@ -219,7 +219,7 @@ const recursoDelPedido = (id: string) => `exportacion.pedido/${id}`;
 const enLaCola = ({ trabajoId }: ContextoDeTrabajo) => ({ cola: TRABAJO_DE_EXPORTACION_COMPLETA, id: trabajoId });
 
 /** Ley 25.326, art. 4; contrato 24.3.3: la auditoría no se corrige, así que va el código del error y no su mensaje. */
-const motivoDe = (error: unknown) => `reintentos agotados: ${codigoSeguro(error)}. ${DONDE_QUEDO_EL_MENSAJE}`;
+const motivoDe = (error: unknown) => `reintentos agotados: ${codigoSeguro(error)}. ${QUE_QUEDO_EN_EL_LOG}`;
 
 async function sha256De(archivo: string): Promise<string> {
   const huella = createHash("sha256");
@@ -257,7 +257,7 @@ export function crearTrabajoDeExportacionCompleta(
   /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
   async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
     const pool = crearPool({ url: dependencias.databaseUrlExportacion, max: 1 });
-    pool.on("error", (error) => log.error({ err: paraElLog(error) }, "error en una conexión ociosa de la exportación"));
+    pool.on("error", (error) => escribirFalla(log, error, {}, "error en una conexión ociosa de la exportación"));
     try {
       const db = crearDb<object>(pool);
       const lista = await esquemas();

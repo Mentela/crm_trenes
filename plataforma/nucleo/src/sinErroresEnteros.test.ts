@@ -148,6 +148,84 @@ describe("sinErroresEnteros", () => {
     expect(textoDe(resultado)).not.toContain(NOMBRE);
   });
 
+  // Un dato que no se puede leer (T1-604).
+  const queFalla = (): never => {
+    throw new Error(NOMBRE);
+  };
+  /** `objeto` con esas claves cambiadas por un getter que lanza. */
+  const conGetter = <T extends object>(objeto: T, ...claves: PropertyKey[]): T => {
+    for (const clave of claves) Object.defineProperty(objeto, clave, { get: queFalla, enumerable: true });
+    return objeto;
+  };
+  const revocado = () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    return proxy;
+  };
+  const sinClaves = () => new Proxy({}, { ownKeys: queFalla });
+  const ILEGIBLE = { clase: "ilegible", pila: [] };
+
+  it.each<[string, unknown, unknown]>([
+    ["un getter", conGetter({ id: "7", ruta: "/a" }, "id"), { id: "ilegible", ruta: "/a" }],
+    ["un getter junto a un error", conGetter({ otra: error }, "id"), { id: "ilegible", otra: "DatabaseError 23505" }],
+    ["un getter en err", conGetter({ id: "7" }, "err"), { err: "ilegible", id: "7" }],
+    ["un elemento de una lista", conGetter([0, error, "a"], 0), ["ilegible", "DatabaseError 23505", "a"]],
+    [
+      "un elemento de una lista en una clave",
+      { fallas: conGetter([0, error, "a"], 0), id: "7" },
+      { fallas: ["ilegible", "DatabaseError 23505", "a"], id: "7" },
+    ],
+    ["un Proxy revocado", revocado(), "ilegible"],
+    ["un Proxy revocado en una clave", { a: revocado(), id: "7" }, { a: "ilegible", id: "7" }],
+    ["un objeto que no da sus claves", sinClaves(), "ilegible"],
+  ])(
+    "REQ-PLA-003: entre los datos del texto, lo que falla al leerse queda ilegible y lo demás se escribe: %s",
+    (_, dato, queda) => {
+      const resultado = sinErroresEnteros(["falló: %j %s", dato, "b"]);
+      expect(resultado).toStrictEqual(["falló: %j %s", queda, "b"]);
+      expect(textoDe(resultado)).not.toContain(NOMBRE);
+    },
+  );
+
+  it.each<[string, unknown[], unknown[]]>([
+    ["un getter", [conGetter({ id: "7", ruta: "/a" }, "id"), "hola"], [{ id: "ilegible", ruta: "/a" }, "hola"]],
+    ["un getter, sin texto", [conGetter({ ruta: "/a" }, "id")], [{ id: "ilegible", ruta: "/a" }]],
+    [
+      "un getter junto a un error",
+      [conGetter({ err: error, otra: error, ruta: "/a" }, "id"), error.message],
+      [{ id: "ilegible", otra: falla, ruta: "/a", falla }, SIN_TEXTO],
+    ],
+    ["un getter en err", [conGetter({ id: "7" }, "err"), "falló"], [{ id: "7", falla: ILEGIBLE }, "falló"]],
+    ["un getter en err, sin texto", [conGetter({ id: "7" }, "err")], [{ id: "7", falla: ILEGIBLE }, SIN_TEXTO]],
+    [
+      "un elemento de una lista, con el mensaje de otro como texto",
+      [{ fallas: conGetter([0, error, "a"], 0) }, error.message],
+      [{ fallas: ["ilegible", falla, "a"] }, SIN_TEXTO],
+    ],
+    ["un Proxy revocado en una clave", [{ a: revocado(), id: "7" }, "hola"], [{ a: "ilegible", id: "7" }, "hola"]],
+    ["un Proxy revocado", [revocado(), "hola"], [{ falla: ILEGIBLE }, "hola"]],
+    ["un objeto que no da sus claves", [sinClaves(), "hola"], [{ falla: { clase: "Object", pila: [] } }, "hola"]],
+  ])(
+    "REQ-PLA-003: en el primer argumento, lo que falla al leerse queda ilegible y lo demás se escribe: %s",
+    (_, argumentos, queda) => {
+      const resultado = sinErroresEnteros(argumentos);
+      expect(resultado).toStrictEqual(queda);
+      expect(textoDe(resultado)).not.toContain(NOMBRE);
+    },
+  );
+
+  it("REQ-PLA-003: un getter que falla recién en la segunda lectura no impide escribir la línea", () => {
+    const deUnaVez = () => {
+      let lecturas = 0;
+      return Object.defineProperty({ err: error }, "id", {
+        get: () => (lecturas++ ? queFalla() : "7"),
+        enumerable: true,
+      });
+    };
+    expect(sinErroresEnteros([deUnaVez(), "falló"])).toStrictEqual([{ id: "7", falla }, "falló"]);
+    expect(sinErroresEnteros(["%j", deUnaVez()])).toStrictEqual(["%j", { err: "DatabaseError 23505", id: "7" }]);
+  });
+
   it.each<[string, unknown[]]>([
     ["solo texto", ["hola"]],
     ["texto con datos", ["hola %s %d", "a", 2]],

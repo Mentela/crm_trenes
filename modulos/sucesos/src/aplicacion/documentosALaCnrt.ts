@@ -5,7 +5,8 @@
 //   (JSON canónico) y el PDF. Uno por empresa, línea, período, versión de plantilla y corte: pedirlo de nuevo devuelve el
 //   mismo, aunque los sucesos hayan cambiado; una corrección sale con otro corte. Nada emitido se modifica ni se borra.
 // - Reservar a mano: quien emite marca la causa o la medida que nombra a alguien que el filtro no reconoce, con un motivo
-//   (T1-494; `reservasAMano.ts`). La CNRT ve que se reservó a mano, sin el motivo ni quién.
+//   (T1-494; `reservasAMano.ts`). La CNRT ve que se reservó a mano, sin el motivo ni quién. Si otra causa u otra medida del
+//   documento dice lo mismo que una reservada, de la empresa que sea, no se emite hasta que alguien lo decida (T1-559).
 // - Enviar: el sistema no manda nada. Una persona anota que lo mandó, con la hora, el canal, a quién y la constancia. Si el
 //   documento lleva en claro un texto reservado a mano, tiene que confirmarlo con un motivo (T1-494).
 // - Validar: un envío cargado tarde con una hora declarada en plazo la aprueba o rechaza otra persona, como el hecho
@@ -17,8 +18,9 @@
 // (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
 // reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío,
 // validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, con la
-// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4). Hasta
-// que tenga un envío registrado lo ve solo el concesionario: a los demás, 404 y fuera del listado (`documentosEnviados.ts`).
+// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4). Sin
+// un envío registrado, o con todos anulados porque nunca se mandó, lo ve solo el concesionario: a los demás, 404 y fuera del
+// listado (`documentosEnviados.ts`).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -70,9 +72,11 @@ import {
 import {
   type ConfirmacionEnClaro,
   exigirConfirmacionEnClaro,
+  exigirCopiasDecididas,
   exigirLasMismasReservas,
   exigirLoReservadoAntes,
   huellaDelTexto,
+  medidasEnClaro,
   type PedidoDeReserva,
   type Reserva,
   reservasDelDocumento,
@@ -113,7 +117,14 @@ import {
   relojDelSemestre,
   semestrePedido,
 } from "./parteYRegistro.ts";
-import { guardarReservas, origenesDe, reservasAnteriores, reservasDeUnDocumento } from "./reservasAMano.ts";
+import {
+  bloquearReservas,
+  guardarReservas,
+  origenesDe,
+  reservasAnteriores,
+  reservasDeUnDocumento,
+  textosReservadosAMano,
+} from "./reservasAMano.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 import { guardarMotivoDeEnvioEnClaro } from "./textosDeLaAuditoria.ts";
 
@@ -151,8 +162,9 @@ export type EnvioDelDocumentoALaCnrt = {
    */
   rechazoAnterior: {
     id: string;
-    envioId: string;
-    documentoId: string;
+    /** Null, como `documentoId`, si quien mira no ve ese documento porque nunca se mandó (T1-553). */
+    envioId: string | null;
+    documentoId: string | null;
     decididaEn: string;
     fundamento: string | null;
   } | null;
@@ -380,6 +392,8 @@ const consultaDeEnvios = (db: Db | Trx) =>
       "a.motivo",
       "a.anulado_por",
       "a.anulado_en",
+      /** Lo que ve quien no es del concesionario. */
+      enviadoOVisible(false, sql.ref("e.documento_id")).as("documento_mandado"),
     ])
     .orderBy("e.registrado_en")
     .orderBy("e.id");
@@ -469,6 +483,8 @@ function envioDe(
   const rechazo = e.validacion_id
     ? delPeriodo.find((f) => f.validacion_id !== null && f.validacion_id === e.rechazo_anterior_id)
     : delPeriodo.find((f) => aValidar && f.decision === "rechazada");
+  // Que hubo un rechazo lo ve quien ve este envío (contrato 24); de qué documento, solo quien ve ese documento (T1-553).
+  const veElRechazado = veLoEmitidoSinEnviar(usuario) || rechazo?.documento_mandado === true;
   return {
     id: e.id,
     documentoId: e.documento_id,
@@ -495,8 +511,8 @@ function envioDe(
       rechazo?.validacion_id && rechazo.decidida_en
         ? {
             id: rechazo.validacion_id,
-            envioId: rechazo.id,
-            documentoId: rechazo.documento_id,
+            envioId: veElRechazado ? rechazo.id : null,
+            documentoId: veElRechazado ? rechazo.documento_id : null,
             decididaEn: iso(rechazo.decidida_en),
             fundamento: fundamentoDe(rechazo),
           }
@@ -522,8 +538,12 @@ async function documentoVisible(db: Db | Trx, usuario: Usuario, id: string): Pro
   return fila;
 }
 
+/** El envío, si el usuario ve su documento; si no, el mismo 404 que si no existe. */
 async function envioVisible(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaDeEnvio> {
-  const fila = await consultaDeEnvios(db).where("e.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeEnvios(db)
+    .where("e.id", "=", id)
+    .where(enviadoOVisible(veLoEmitidoSinEnviar(usuario), sql.ref("e.documento_id")))
+    .executeTakeFirst();
   if (!fila) throw noEncontrado(ENVIO, id);
   exigirLectura(usuario, { tipo: ENVIO, id, empresa: fila.empresa_id, linea: fila.linea });
   return fila;
@@ -557,7 +577,7 @@ function leerCursor(cursor: string): { emitidoEn: Date; id: string } {
 
 /**
  * Los documentos emitidos de las líneas que el usuario ve enteras y con todas las empresas, del más reciente al más viejo. A
- * quien no es del concesionario, solo los que tienen un envío registrado.
+ * quien no es del concesionario, solo los que constan como mandados (`enviadoOVisible`).
  */
 export async function listarDocumentosALaCnrt(
   deps: DependenciasDeSucesos,
@@ -697,7 +717,7 @@ const leerContenido = (
       const { parte, empresaDe } = await parteParaEmitir(trx, usuario, pedido);
       const sucesos = [...parte.novedadesDelDia, ...parte.novedadesAnteriores].map((n) => n.sucesoId);
       const datos = datosDelParteEmitido(parte, { ...encabezado, empresaDe });
-      return { datos, sucesos, reservados: [], reservas: [], filas: [] };
+      return { datos, sucesos, reservados: [], reservas: [], exigirDecididos: async () => {} };
     }
     const { semestre } = periodo;
     const filas = await filasParaEmitir(trx, usuario, { semestre, linea, corte });
@@ -705,18 +725,20 @@ const leerContenido = (
     const { numero, desde, hasta } = semestre;
     // De la misma foto que los textos: lo que se comprueba es lo que se emite.
     const reservas = reservasDelDocumento(marcas, filas, await origenesDe(trx, marcas));
-    exigirLoReservadoAntes(marcas, filas, await reservasAnteriores(trx, empresa));
-    return {
-      ...datosDelRegistroEmitido(filas, {
-        ...encabezado,
-        semestre: { numero, desde, hasta },
-        personasDe: await personasReservadasDe(trx, sucesos),
-        reservas,
-      }),
-      sucesos,
+    const { datos, reservados, enClaro } = datosDelRegistroEmitido(filas, {
+      ...encabezado,
+      semestre: { numero, desde, hasta },
+      personasDe: await personasReservadasDe(trx, sucesos),
       reservas,
-      filas,
+    });
+    /** Con lo que lleva este documento y lo reservado hasta ahora, sea de la empresa que sea (T1-559). */
+    const exigirDecididos = async (db: Trx) => {
+      const anteriores = await reservasAnteriores(db);
+      exigirLoReservadoAntes(marcas, filas, anteriores, empresa);
+      exigirCopiasDecididas(marcas, enClaro, anteriores, empresa);
     };
+    await exigirDecididos(trx);
+    return { datos, sucesos, reservados, reservas, exigirDecididos };
   });
 
 /**
@@ -776,7 +798,7 @@ export async function emitirDocumentoALaCnrt(
   if (lleno) throw demasiadosDocumentos();
 
   const informes = informesDe(deps, plantillas);
-  const { datos, sucesos, reservados, reservas, filas } = await leerContenido(
+  const { datos, sucesos, reservados, reservas, exigirDecididos } = await leerContenido(
     deps,
     usuario,
     deLaLinea.empresa,
@@ -814,10 +836,10 @@ export async function emitirDocumentoALaCnrt(
         // Con el período bloqueado y esta fila ya contada: dos emisiones a la vez no pasan el tope.
         if ((await documentosDelPeriodo(trx, delPeriodo)) > DOCUMENTOS_MAXIMOS_POR_PERIODO)
           throw demasiadosDocumentos();
-        // Otra vez, con el período bloqueado: otra emisión pudo reservar un texto después de la lectura.
-        if (periodo.tipo === "registro_semestral") {
-          exigirLoReservadoAntes(marcas, filas, await reservasAnteriores(trx, deLaLinea.empresa));
-        }
+        // Otra vez, con el turno de las reservas: otra emisión, de cualquier línea o empresa, pudo reservar un texto después de la
+        // lectura. El parte no lleva textos: no espera.
+        if (periodo.tipo === "registro_semestral") await bloquearReservas(trx);
+        await exigirDecididos(trx);
         const evento: DatosDocumentoParaLaCnrtEmitido = {
           documentoId: informe.id,
           empresaId: deLaLinea.empresa,
@@ -947,14 +969,17 @@ async function datosDelRegistroYaEmitido(deps: DependenciasDeSucesos, db: Db | T
   throw new Error(`No se leyeron los datos de ${d.id}`);
 }
 
-/** Los textos que el documento lleva en claro y hoy están reservados a mano (Ley 25.326, art. 4). El parte no lleva textos. */
+/**
+ * Los textos que el documento lleva en claro y hoy están reservados a mano, ahí o en otro lugar que dice lo mismo, por la
+ * empresa que sea (Ley 25.326, art. 4; T1-559). El parte no lleva textos.
+ */
 async function textosReservadosEnClaro(
   deps: DependenciasDeSucesos,
   db: Db | Trx,
   documento: FilaDeDocumento,
 ): Promise<TextoEnClaro[]> {
   if (documento.tipo === "parte_diario") return [];
-  const decisiones = await reservasAnteriores(db, documento.empresa_id);
+  const decisiones = await reservasAnteriores(db);
   if (decisiones.every((d) => d.enClaro)) return [];
   const { sucesos } = await db
     .selectFrom("sucesos.documentos_a_la_cnrt")
@@ -962,14 +987,44 @@ async function textosReservadosEnClaro(
     .where("id", "=", documento.id)
     .executeTakeFirstOrThrow();
   const { filas } = await datosDelRegistroYaEmitido(deps, db, documento);
+  if (sucesos.length === 0) return [];
+  const informes = await db
+    .selectFrom("sucesos.informes_de_investigacion")
+    .select(["id", "suceso_id"])
+    .where("suceso_id", "=", sql<string>`any(${sucesos})`)
+    .execute();
+  const cumplidas = await db
+    .selectFrom("sucesos.medidas_del_suceso")
+    .select(["id", "suceso_id", "descripcion", "cumplida_en"])
+    .where("suceso_id", "=", sql<string>`any(${sucesos})`)
+    .where("cumplida_en", "is not", null)
+    .orderBy("cumplida_en")
+    .orderBy("id")
+    .execute();
+  const informeDe = new Map(informes.map((i) => [i.suceso_id, i.id]));
+  const propias = await reservasDeUnDocumento(db, documento.id);
+  const tapadas = new Set(propias.filter((d) => !d.enClaro).map((d) => d.id));
+  const dejadas = new Set(propias.filter((d) => d.enClaro).map((d) => d.id));
+  const medidasDe = Map.groupBy(
+    cumplidas.map((m) => ({
+      ...m,
+      cumplidaEn: iso(m.cumplida_en as Date),
+      decidida: dejadas.has(m.id),
+    })),
+    (m) => m.suceso_id,
+  );
   // Una fila por suceso, en el mismo orden: así los guarda la emisión.
-  const emitidas = filas.map(({ numero, causas, medidas }, i) => ({
-    sucesoId: sucesos[i] as string,
-    numero,
-    causas,
-    medidas: medidas.map((m) => m.descripcion),
-  }));
-  return textosEnClaro(emitidas, decisiones, await reservasDeUnDocumento(db, documento.id));
+  const emitidas = filas.map(({ numero, causas, medidas }, i) => {
+    const sucesoId = sucesos[i] as string;
+    return {
+      sucesoId,
+      numero,
+      informeId: informeDe.get(sucesoId) ?? null,
+      causas,
+      medidas: medidasEnClaro(medidas, medidasDe.get(sucesoId) ?? [], tapadas),
+    };
+  });
+  return textosEnClaro(emitidas, decisiones);
 }
 
 const aEventoDeRemision = (r: RemisionDelPeriodo) => ({
@@ -1032,7 +1087,8 @@ export async function registrarEnvioALaCnrt(
     await bloquearPeriodo(trx, documento);
     await exigirCupo(trx, documentoId);
     await exigirEnvioNuevo(trx, envio);
-    // Otra vez, con el período bloqueado: una emisión pudo reservar un texto mientras tanto.
+    // Otra vez, con el turno de las reservas: una emisión, de cualquier línea o empresa, pudo reservar un texto mientras tanto.
+    if (documento.tipo === "registro_semestral") await bloquearReservas(trx);
     const { enClaro, motivo } = await exigirConfirmacion(trx);
     await trx
       .insertInto("sucesos.envios_a_la_cnrt")
@@ -1081,7 +1137,11 @@ export async function registrarEnvioALaCnrt(
         ? {}
         : {
             enClaro: {
-              textos: enClaro.map(({ sucesoId, campo, id: deQue }) => ({ sucesoId, campo, id: deQue })),
+              // De unas medidas iguales que no se pueden distinguir, cuántas lleva y entre cuáles: la auditoría no se corrige.
+              textos: enClaro.map(({ sucesoId, campo, id: deQue, dudosas }) => ({
+                ...{ sucesoId, campo },
+                ...(dudosas ?? { id: deQue }),
+              })),
               motivo: MARCA_DE_RESERVADO,
             },
             ...(await guardarMotivoDeEnvioEnClaro(
@@ -1154,6 +1214,15 @@ async function exigirFundamentoSinReservados(trx: Trx, documentoId: string, fund
       "Contiene un nombre, documento, legajo o contacto reservado de un suceso del documento (Ley 25.326)",
     );
   }
+  // Art. 10 (T1-559): ni entero un texto que se reservó a mano, de cualquier documento y empresa, porque nombra a alguien.
+  if (contieneDatosReservadosEnLaComunicacion(fundamento, await textosReservadosAMano(trx), [])) {
+    throw invalido(
+      "datos-reservados",
+      "El fundamento lleva un texto reservado a mano",
+      "fundamento",
+      "Contiene entera una causa o una medida que se reservó a mano: decilo con otras palabras (Ley 25.326)",
+    );
+  }
 }
 
 /**
@@ -1176,9 +1245,10 @@ export async function validarEnvioALaCnrt(
     const cargo = textoDeCargo(exigirQuienValida(usuario, visto));
     const actor = actorDe(usuario);
     const fundamento = validarFundamentoDeLaDecision(entrada.fundamento);
-    await exigirFundamentoSinReservados(trx, visto.documento_id, fundamento);
 
     await bloquearPeriodo(trx, visto);
+    // Con el turno de las reservas, para comparar el fundamento: la que se confirma mientras tanto también cuenta.
+    await bloquearReservas(trx);
     const antes = await enviosDelPeriodo(trx, visto);
     const envio = antes.find((e) => e.id === envioId) as FilaDeEnvio;
     if (envio.anulacion_id) {
@@ -1210,6 +1280,9 @@ export async function validarEnvioALaCnrt(
         "Mirá `rechazoAnterior` en el envío: si hay uno, leé su fundamento y mandá su id en `rechazoAnteriorId`",
       );
     }
+    // Lo último: compara con textos de sucesos que quien decide puede no ver. Antes, un envío que ya no se puede decidir
+    // respondería distinto según el texto, y serviría para probarlos (Ley 25.326, art. 10).
+    await exigirFundamentoSinReservados(trx, visto.documento_id, fundamento);
     const ahora = ahoraDe(deps);
     await sinDuplicado(
       trx
@@ -1263,9 +1336,10 @@ export async function validarEnvioALaCnrt(
  * Anula un envío cargado por error o que rebotó (T1-452; contrato 24; anexo IV 5.5): queda en el historial con quién, cuándo
  * y por qué, y la remisión del período se calcula sin él. La causa, de una lista, la ve la CNRT; el motivo escrito y quién,
  * no (T1-474; Ley 25.326). Lo hace el concesionario que puede emitir, también quien lo registró: anular, por sí solo, nunca
- * mejora el cumplimiento, porque ni quita un rechazo. Una sola vez y sin vuelta atrás. Si el envío tiene una decisión, hay
- * que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación que entró mientras tanto lo
- * frena con 409.
+ * mejora el cumplimiento, porque ni quita un rechazo. Con `cargado_por_error` o `documento_equivocado`, si no queda otro envío
+ * el documento deja de verlo quien no es del concesionario (T1-553). Una sola vez y sin vuelta atrás. Si el envío tiene una
+ * decisión, hay que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación que entró mientras
+ * tanto lo frena con 409.
  */
 export async function anularEnvioALaCnrt(
   deps: DependenciasDeSucesos,

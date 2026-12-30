@@ -124,7 +124,7 @@ type VersionDeLineaDeBase = {
 const LINEA_DE_BASE = "/ambiente/linea-de-base";
 
 /** Contrato 19.4: la línea de base de Belgrano, relevada antes de la toma de posesión, congelada y presentada. */
-async function cargarLineaDeBase(cliente: Cliente, { ancla }: Contexto, pendientes: string[]) {
+async function cargarLineaDeBase(cliente: Cliente, { ancla, reloj }: Contexto, pendientes: string[]) {
   const leer = <T>(lista: string) => listar<T>(cliente, `${LINEA_DE_BASE}/${lista}?linea=belgrano`, lista);
   const versiones = await leer<VersionDeLineaDeBase>("versiones");
   // Esta carga presenta una sola, la primera: una posterior la congeló una persona.
@@ -182,7 +182,7 @@ async function cargarLineaDeBase(cliente: Cliente, { ancla }: Contexto, pendient
     });
   }
   // No se presenta lo que todavía no existía: la versión se congela el día de la carga.
-  const { enviadaEn, ...envio } = mesaDeEntradas(new Date());
+  const { enviadaEn, ...envio } = mesaDeEntradas(reloj.ahora());
   await cliente.hacer("concesionario", `${LINEA_DE_BASE}/versiones/${version.id}/presentacion`, {
     presentadaEn: enviadaEn,
     ...envio,

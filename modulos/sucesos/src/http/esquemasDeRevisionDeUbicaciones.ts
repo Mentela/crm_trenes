@@ -91,7 +91,8 @@ export const paginaDeLaRevision = {
                     "los pedidos registrados, no las entregas: con una evidencia que no coincidía con su huella no se " +
                     "entregó nada y el pedido quedó igual. No cuenta los anteriores a la migración 0033 (T1-473): quedaron " +
                     "solo en la auditoría, así que puede haber más. `parte_diario` y `registro_semestral`: a quien no es " +
-                    "del concesionario, solo los que tienen algún envío registrado",
+                    "del concesionario, solo los que tienen algún envío que no se anuló por `cargado_por_error` ni por " +
+                    "`documento_equivocado`",
                 },
                 cantidad: { type: "integer" },
                 enviados: {

@@ -36,3 +36,4 @@ Registrar la contratación anual anticipada de capacidad contra la disponible qu
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: la capacidad que acceso guarda no se le muestra a un vinculado antes de su publicación: el rechazo auditado va acá o en T2-14, en la primera que la muestre.

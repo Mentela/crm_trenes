@@ -8,19 +8,27 @@ import { levantarS3DePrueba, type S3DePrueba } from "@crm/archivos/pruebas";
 import { verificarCadena } from "@crm/auditoria";
 import { migrarMonorepo } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { relojFijo } from "@crm/nucleo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admitirBase } from "./base.ts";
 import { BIENES_POR_LINEA } from "./bienes.ts";
 import { cargar, type Resumen, SEMILLA } from "./cargar.ts";
 import { generarCasos } from "./casos.ts";
-import { fechaCivil } from "./contexto.ts";
+import { diaDeHace, fechaCivil, leerContexto } from "./contexto.ts";
 import { leerEntorno } from "./entorno.ts";
 import { type Aplicacion, montarAplicacion, type Pedido, USUARIOS } from "./montaje.ts";
 import { exigirSinDatosDePersonas, REGLAS, textosPorCampo } from "./reglas.test-utils.ts";
+import { cargarSeguimiento } from "./seguimientoDeSucesos.ts";
 import { cargarCaso, claveDe, crearCliente, type Suceso } from "./sucesos.ts";
 
 const DIA = 86_400_000;
-const REFERENCIA = new Date();
+/**
+ * Todas las cargas y las personas de este archivo pasan en el mismo instante (T1-589): si la medianoche argentina cayera
+ * entre dos cargas, el parte de la víspera saldría a tiempo en una y tarde en la otra. La base sigue con la hora real y
+ * fecha sola algunos registros. Por eso el instante va una hora adelante: nada de lo que ella fecha queda en el futuro.
+ */
+const REFERENCIA = new Date(Date.now() + 3_600_000);
+const RELOJ = relojFijo(REFERENCIA);
 const TOMA_DE_POSESION = new Date(REFERENCIA.getTime() - 60 * DIA).toISOString();
 /** Los sucesos que ya tenía la base que se cargó antes, sin red. */
 const DE_ANTES = 3;
@@ -49,6 +57,7 @@ const cargarAnotando = (pedidos: Pedido[]) =>
   cargar({
     entorno: entorno(),
     referencia: REFERENCIA,
+    reloj: RELOJ,
     alPedir: (pedido) => {
       if (pedido.metodo !== "GET") pedidos.push(pedido);
     },
@@ -57,12 +66,16 @@ const cargarAnotando = (pedidos: Pedido[]) =>
 /** Deja la base como una carga de antes de T1-380, que se cortó: marcada, migrada y con sucesos, sin red. */
 async function cargarSinRed() {
   const entornoLeido = leerEntorno(entorno());
-  const admitida = await admitirBase(entornoLeido, { semilla: SEMILLA, referencia: REFERENCIA }, async () => {});
+  const admitida = await admitirBase(
+    entornoLeido,
+    { semilla: SEMILLA, referencia: REFERENCIA, reloj: RELOJ },
+    async () => {},
+  );
   try {
     await migrarMonorepo(admitida.pool, path.resolve(import.meta.dirname, "../../.."));
     const vieja = await montar(base);
     const casos = generarCasos({ semilla: SEMILLA, referencia: admitida.referencia });
-    for (const caso of casos.slice(0, DE_ANTES)) await cargarCaso(crearCliente(vieja.pedir), caso, undefined);
+    for (const caso of casos.slice(0, DE_ANTES)) await cargarCaso(crearCliente(vieja.pedir), caso, undefined, RELOJ);
     await vieja.cerrar();
   } finally {
     await admitida.soltar();
@@ -75,13 +88,14 @@ const SUBCONTRATISTA = {
   alcance: { ...USUARIOS.subcontratista.alcance, ramales: ["c3"] },
 };
 
-function montar({ poolApp }: BaseDePrueba) {
+function montar({ poolApp }: BaseDePrueba, reloj = RELOJ) {
   const configuracion = configuracionDesdeEntorno(entorno());
   return montarAplicacion({
     pool: poolApp,
     almacen: crearAlmacen(configuracion),
     tamanoMaximoDeArchivo: configuracion.tamanoMaximo,
     usuarios: { subcontratista: SUBCONTRATISTA },
+    reloj,
     concesion: {
       empresa: "concesionaria",
       tomaDePosesion: new Date(TOMA_DE_POSESION),
@@ -109,6 +123,7 @@ beforeAll(async () => {
       DATABASE_URL_MIGRACION: hastaLosSucesos.urlMigrador,
     },
     referencia: REFERENCIA,
+    reloj: RELOJ,
     alPedir: ({ metodo, url }) => {
       if (metodo === "POST" && url.startsWith("/bienes/")) throw new Error("hasta acá");
     },
@@ -142,7 +157,7 @@ describe("con la red cargada", () => {
 
   it("REQ-RED-001: la red tiene datos de las tres líneas, cada una con ramales, tramos, eje, pasos a nivel y obras de arte", async () => {
     const lineas = ["belgrano", "san-martin", "urquiza"];
-    const hoy = fechaCivil(new Date());
+    const hoy = fechaCivil(REFERENCIA);
     type Linea = { codigo: string; nombre: string; ramales: { nombre: string }[] };
     const red = await leer<{ lineas: Linea[] }>("/red/ramales");
     expect(red.lineas.map((l) => l.codigo)).toEqual(lineas);
@@ -171,19 +186,19 @@ describe("con la red cargada", () => {
   });
 
   it("REQ-RED-012: una ficha muestra la estación con su nombre limpio y el paso a nivel de los sucesos recurrentes", async () => {
-    const ficha = await leer(`/red/ficha?fecha=${fechaCivil(new Date())}&ramal=uc&km=251.6`);
+    const ficha = await leer(`/red/ficha?fecha=${fechaCivil(REFERENCIA)}&ramal=uc&km=251.6`);
     expect(ficha).toMatchObject({
       dentro: true,
       estaciones: [expect.objectContaining({ nombre: "Paso de los Libres" })],
       pasosANivel: [expect.objectContaining({ km: 251.6 })],
     });
     // Garupá – Posadas viene en el listado y pasa el límite (13_PBCP_LU.md, I5 e I6).
-    expect(await leer(`/red/ficha?fecha=${fechaCivil(new Date())}&ramal=uc&km=590`)).toMatchObject({ dentro: false });
+    expect(await leer(`/red/ficha?fecha=${fechaCivil(REFERENCIA)}&ramal=uc&km=590`)).toMatchObject({ dentro: false });
   });
 
   it("REQ-RED-006: el subcontratista ve lo del ramal C3, que mantiene, y nada de otro", async () => {
     const suyo = <T>(url: string) => crearCliente(aplicacion.pedir).leer<T>("subcontratista", url);
-    const hoy = fechaCivil(new Date());
+    const hoy = fechaCivil(REFERENCIA);
     const { lineas } = await suyo<{ lineas: { codigo: string; ramales: { id: string }[] }[] }>("/red/ramales");
     expect(lineas).toEqual([
       expect.objectContaining({ codigo: "belgrano", ramales: [expect.objectContaining({ id: "c3" })] }),
@@ -366,6 +381,28 @@ describe("con la red cargada", () => {
     for (const { registradoPor } of danos) expect(registradoPor).toBe(`usuario:${USUARIOS.concesionario.id}`);
   });
 
+  // SO-PE-001 V.1.12: el parte de un día vence al terminar el siguiente. La hora es la del reloj de la carga, no la real.
+  it.each([
+    { cuando: "un minuto antes de", corrido: -60_000, estado: "cumplida" },
+    { cuando: "un minuto después de", corrido: 60_000, estado: "cumplida_tarde" },
+  ])("el parte de la víspera que se envía $cuando la medianoche argentina queda como $estado", async (caso) => {
+    const medianoche = new Date(`${diaDeHace(REFERENCIA, -1)}T00:00:00-03:00`);
+    const reloj = relojFijo(new Date(medianoche.getTime() + caso.corrido));
+    const otra = await crearBaseDePrueba({ plantilla: hastaLosSucesos.nombre });
+    let suya: Aplicacion | undefined;
+    try {
+      suya = await montar(otra, reloj);
+      const cliente = crearCliente(suya.pedir);
+      // Sin los sucesos de la carga solo quedan los partes.
+      const opciones = { referencia: REFERENCIA, tomaDePosesion: new Date(TOMA_DE_POSESION), reloj };
+      const { cuenta: partes } = await cargarSeguimiento(cliente, await leerContexto(cliente, opciones));
+      expect(partes).toEqual({ [`parte diario ${caso.estado}`]: 1, "parte diario vencida": 1 });
+    } finally {
+      await suya?.cerrar();
+      await otra.cerrar();
+    }
+  });
+
   it("deja licencias, inspecciones con su desvío, residuos, gestión social y remediaciones en cada estado (contrato 19)", async () => {
     expect(cuenta("Gestión ambiental")).toEqual({
       "licencia vigente": 1,
@@ -483,7 +520,7 @@ describe("con la red cargada", () => {
     await hacer("POST", `/acceso/operadores/${operadores.find((o) => o.linea === "urquiza")?.id}/vinculacion`, {
       vinculado: false,
       causa: null,
-      vigenteDesde: fechaCivil(new Date()),
+      vigenteDesde: fechaCivil(REFERENCIA),
       fundamento: "lo escribió una persona",
     });
     const escrituras: Pedido[] = [];
@@ -509,7 +546,7 @@ describe("con la red cargada", () => {
     let suya: Aplicacion | undefined;
     const urls = { DATABASE_URL: otra.urlApp, DATABASE_URL_MIGRACION: otra.urlMigrador };
     const correr = (alPedir: (pedido: Pedido) => void) =>
-      cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, alPedir });
+      cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, reloj: RELOJ, alPedir });
     try {
       await probar({
         cargarla: (pedidos = []) =>
@@ -783,7 +820,7 @@ describe("con la red cargada", () => {
       });
       const parte = await cortarla(/documentos-a-la-cnrt$/);
       // Nadie más del realm puede emitirlo: la persona entra con el mismo usuario que la carga.
-      await hacer("concesionario", "POST", parte.url, { ...parte.cuerpo, corte: new Date().toISOString() });
+      await hacer("concesionario", "POST", parte.url, { ...parte.cuerpo, corte: REFERENCIA.toISOString() });
 
       const escrituras: Pedido[] = [];
       const { modulos } = await cargarla(escrituras);
@@ -851,7 +888,7 @@ describe("con la red cargada", () => {
       const suceso = sucesos.find((s) => s.otrosDatos.includes("[HR-A-TIEMPO]"));
       await hacer("concesionario", "POST", `/sucesos/${suceso?.id}/normalizacion`, {
         version: suceso?.version,
-        normalizadoEn: new Date().toISOString(),
+        normalizadoEn: REFERENCIA.toISOString(),
       });
 
       const escrituras: Pedido[] = [];
@@ -912,6 +949,7 @@ describe("con la red cargada", () => {
       const cortada = cargar({
         entorno: { ...entorno(), ...urls },
         referencia: REFERENCIA,
+        reloj: RELOJ,
         alPedir: ({ metodo, url, cuerpo }) => {
           if (metodo !== "POST" || url !== "/peaje/peaje-maximo") return;
           valor = cuerpo as object;
@@ -934,8 +972,8 @@ describe("con la red cargada", () => {
         .finally(() => suya.cerrar());
       expect(estado).toBe(201);
 
-      const primera = await cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA });
-      const segunda = await cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA });
+      const primera = await cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, reloj: RELOJ });
+      const segunda = await cargar({ entorno: { ...entorno(), ...urls }, referencia: REFERENCIA, reloj: RELOJ });
 
       expect(primera.modulos.Peaje?.cuenta).toMatchObject({ adjudicacion: 3 });
       expect(primera.modulos.Peaje?.cuenta).toEqual(segunda.modulos.Peaje?.cuenta);
@@ -983,6 +1021,7 @@ describe("con la toma de posesión por delante, como en desarrollo", () => {
         DATABASE_URL_MIGRACION: otra.urlMigrador,
       },
       referencia: REFERENCIA,
+      reloj: RELOJ,
       alPedir,
     });
 
@@ -1014,7 +1053,7 @@ describe("con la toma de posesión por delante, como en desarrollo", () => {
       const deLaOtra = crearCliente(suya.pedir);
       type Red = { lineas: unknown[] };
       type Importaciones = { importaciones: { archivo: string; filas: object }[] };
-      const hoy = fechaCivil(new Date());
+      const hoy = fechaCivil(REFERENCIA);
       expect(await deLaOtra.leer<Red>("concesionario", "/red/ramales")).toEqual(await leer<Red>("/red/ramales"));
       const importadas = ({ importaciones }: Importaciones) => importaciones.map((i) => [i.archivo, i.filas]);
       const url = "/red/importaciones?limite=200";

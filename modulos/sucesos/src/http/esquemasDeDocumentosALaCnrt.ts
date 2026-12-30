@@ -28,7 +28,8 @@ export const erroresDeEmision = {
   ),
   409: problema(
     "El período llegó al tope de documentos emitidos, un texto marcado cambió después de leerlo, el corte ya está emitido " +
-      "con otras reservas, o un texto reservado a mano en un documento anterior saldría en claro",
+      "con otras reservas, un texto reservado a mano en un documento anterior, de cualquier empresa, saldría en claro, u otra " +
+      "causa u otra medida dice lo mismo que uno reservado y saldría en claro",
   ),
   422: problema(
     "Línea fuera de la concesión, período inválido o sin terminar a la fecha de corte, corte futuro, o una reserva sin " +
@@ -41,7 +42,7 @@ export const erroresDeEnvio = {
   403: problema("Ningún rol permite escribir, o el usuario no es del concesionario"),
   409: problema(
     "La huella no es la del documento, el envío ya está registrado, el documento llegó al tope de envíos, o lleva en claro " +
-      "un texto reservado a mano y falta `confirmaEnClaro`",
+      "un texto reservado a mano, u otro que dice lo mismo, y falta `confirmaEnClaro`",
   ),
   413: problema("El archivo supera el tamaño máximo"),
   415: problema("El archivo no es un PDF, JPEG o PNG, o su contenido no es del tipo declarado"),
@@ -58,7 +59,7 @@ export const erroresDeValidacion = {
   409: problema(
     "El envío ya se validó, está anulado o no está a validar, o el rechazo anterior no es el de `rechazoAnteriorId`",
   ),
-  422: problema("Fundamento muy corto o con datos personales reservados"),
+  422: problema("Fundamento muy corto, con datos personales reservados o con un texto entero que se reservó a mano"),
 } as const;
 export const erroresDeAnulacion = {
   ...comunes,
@@ -137,7 +138,9 @@ export const pedidoDeDocumento = {
           texto: { type: "string", minLength: 1, description: "La causa o la descripción, entera y como se leyó" },
           enClaro: {
             type: "boolean",
-            description: "Un documento anterior lo reservó a mano y en este vuelve a salir. El filtro lo mira igual",
+            description:
+              "Está reservado a mano, o dice lo mismo que uno que lo está, y en este documento sale igual. Si no, 422. El filtro " +
+              "de personas lo mira igual",
           },
           motivo: {
             type: "string",
@@ -181,8 +184,8 @@ export const nuevoEnvio = {
       // Sin el motivo responde el 422 del dominio.
       additionalProperties: false,
       description:
-        "Solo si el documento lleva en claro un texto que después se reservó a mano (409 `envio-con-textos-reservados`) y ya se " +
-        "mandó así. Con el envío registrado lo ve la CNRT, y anularlo no lo vuelve a ocultar",
+        "Solo si el documento lleva en claro un texto reservado a mano, u otro que dice lo mismo (409 `envio-con-textos-reservados`), y ya se " +
+        "mandó así. Con el envío registrado lo ve la CNRT",
       properties: {
         motivo: {
           type: "string",
@@ -217,7 +220,9 @@ export const nuevaAnulacion = {
     causa: {
       type: "string",
       enum: CAUSAS_DE_ANULACION,
-      description: "Obligatoria: por qué el envío no vale. La ve la CNRT",
+      description:
+        "Obligatoria: por qué el envío no vale. Con `cargado_por_error` o `documento_equivocado`, y sin otro envío, el " +
+        "documento lo ve solo el concesionario. Con `rebotado` u `otra`, la CNRT lo sigue viendo, y ve la causa",
     },
     motivo: {
       type: "string",
@@ -243,6 +248,11 @@ const remision = {
 } as const;
 
 const soloDelConcesionario = { type: ["string", "null"], description: "Null si no es del concesionario" } as const;
+
+const delRechazado = {
+  type: ["string", "null"],
+  description: "Null para quien no es del concesionario, si ese documento nunca se mandó",
+} as const;
 
 const propiedadesDelEnvio = {
   id: texto,
@@ -278,8 +288,8 @@ const propiedadesDelEnvio = {
       "El rechazo del período que hay que mirar, y nombrar, para decidir sobre este envío, o el que ya se nombró",
     properties: {
       id: texto,
-      envioId: texto,
-      documentoId: texto,
+      envioId: delRechazado,
+      documentoId: delRechazado,
       decididaEn: instante,
       fundamento: { type: ["string", "null"], description: "Null para quien no lo puede ver" },
     },
@@ -357,7 +367,7 @@ export const paginaDeDocumentos = {
       description:
         "Si el alcance del usuario tiene todas las empresas y todos los ramales, que es lo que lleva cada documento. Con " +
         "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión. Con `true` y sin ser " +
-        "del concesionario, vacío quiere decir que no hay ninguno con un envío registrado, no que no se haya emitido",
+        "del concesionario, vacío quiere decir que no hay ninguno que conste como enviado, no que no se haya emitido",
     },
     documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
     siguiente: { type: ["string", "null"] },

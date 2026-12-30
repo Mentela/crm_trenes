@@ -36,5 +36,6 @@ Definir la interfaz propia por la que el resto del sistema habla con el STC, sin
 
 ## Notas
 
+- Antes de escribir código se le propone a la sesión de revisión la frontera con la seguridad vital. Lo pidió el 2026-12-29.
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
