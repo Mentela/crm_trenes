@@ -97,6 +97,29 @@ describe("la toma de posesión en la base", () => {
     await expect(pedido(2, "belgrano")).rejects.toMatchObject({ code: "23505" });
   });
 
+  it("REQ-TRA-001: la aceptación va con motivo, los números van los cuatro o ninguno, y lo pedido no cambia al responderlo (T2-102)", async () => {
+    const numeros = { trenes_a_propia: 0, hechos_a_propia: 0, trenes_a_bcyl: 1, hechos_a_bcyl: 4 };
+    for (const cambios of [
+      { ...numeros, acepta_propias_antes: true },
+      { ...numeros, hechos_a_bcyl: null },
+      { ...numeros, hechos_a_bcyl: -1 },
+    ]) {
+      await expect(pedido(3, "san-martin", cambios), JSON.stringify(cambios)).rejects.toMatchObject({ code: "23514" });
+    }
+    await pedido(3, "san-martin", { ...numeros, acepta_propias_antes: true, motivo: "Corrige" });
+    for (const cambio of ["hechos_a_bcyl = 0", "acepta_propias_antes = false"]) {
+      await expect(
+        base.poolApp.query(
+          `update trafico.pedidos_de_toma_de_posesion
+              set estado = 'descartado', respondido_por = 'usuario:eva', respondido_en = '${EN}',
+                  motivo_del_descarte = 'x', ${cambio}
+            where id = '${ptp(3)}'`,
+        ),
+        cambio,
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+  });
+
   it("REQ-TRA-001: no la confirma quien la cargó, ni queda confirmada sin regir, ni rige sin su pedido confirmado", async () => {
     await pedido(10, "urquiza");
     await expect(confirmar(10, "usuario: ANA")).rejects.toMatchObject({ code: "23514" });

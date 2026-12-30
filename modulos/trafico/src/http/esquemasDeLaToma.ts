@@ -17,7 +17,7 @@ export const erroresAlCargarLaHora = {
   403: problema(SOLO_LA_CONCESIONARIA),
   409: problema(
     "`sin-acta-confirmada`, `fecha-distinta-de-la-del-acta`, `toma-de-posesion-pendiente` (hay otra sin confirmar) o " +
-      "`circulaciones-propias-antes` (la hora nueva dejaría antes un hecho propio)",
+      "`circulaciones-propias-antes` (la hora nueva dejaría antes un hecho propio, y no se mandó `aceptaPropiasAntes`)",
   ),
   503: SIN_CONEXION,
 } as const;
@@ -26,9 +26,20 @@ export const erroresAlResponderLaHora = {
   ...erroresDeEscritura,
   403: problema(`${SOLO_LA_CONCESIONARIA}, o confirma quien la cargó (\`separacion-de-funciones\`)`),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
-  409: problema("`pedido-ya-respondido` o, al confirmar, `circulaciones-propias-antes`"),
+  409: problema(
+    "`pedido-ya-respondido` o, al confirmar, `circulaciones-propias-antes` y `cambiaron-los-numeros` (ya no cambian de " +
+      "lado los trenes y hechos que decía el pedido: se descarta y se pide de nuevo)",
+  ),
   503: SIN_CONEXION,
 } as const;
+
+/** Contrato 7.2.10.2: los motivos no le llegan a un operador, que solo ve lo suyo; a los demás que ven la línea, sí. */
+const QUIEN_LEE_EL_MOTIVO =
+  "Lo leen todos los que ven los trenes de la línea, también el subcontratista y la CNRT; un operador, no";
+/** Lo que quiere decir nulo para quien solo ve lo suyo. */
+const NO_SE_MUESTRA =
+  "Para quien solo ve los trenes de su empresa (un operador) es siempre nulo, que quiere decir «no se muestra» y no " +
+  "«no hay» (contrato 7.2.10.2)";
 
 const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;
 
@@ -69,7 +80,14 @@ export const nuevaHoraDeLaToma = {
     motivo: {
       type: ["string", "null"],
       maxLength: LARGO_MAXIMO_DEL_MOTIVO,
-      description: `Por qué se cambia; obligatorio si la línea ya tiene su hora. ${AYUDA_SIN_PERSONAS}`,
+      description: `Por qué se cambia; obligatorio si la línea ya tiene su hora o con \`aceptaPropiasAntes\`. ${QUIEN_LEE_EL_MOTIVO}. ${AYUDA_SIN_PERSONAS}`,
+    },
+    aceptaPropiasAntes: {
+      type: "boolean",
+      enum: [true, false],
+      description:
+        "Acepta expresamente que hechos que ya son propios pasen a BCyL, para corregir una hora mal confirmada " +
+        "(contrato 5.5.2). Sin él, 409 `circulaciones-propias-antes`",
     },
   },
 } as const;
@@ -82,7 +100,7 @@ export const descarteDeLaHora = {
     motivo: {
       type: "string",
       maxLength: LARGO_MAXIMO_DEL_MOTIVO,
-      description: `Por qué se descarta. ${AYUDA_SIN_PERSONAS}`,
+      description: `Por qué se descarta. ${QUIEN_LEE_EL_MOTIVO}. ${AYUDA_SIN_PERSONAS}`,
     },
   },
 } as const;
@@ -99,6 +117,30 @@ const camposDeLaHora = {
   referenciaDelActa: { type: "string" },
   tomaDePosesion: { ...instante, description: "El instante, en la hora oficial argentina" },
   respaldo: { type: "string" },
+  cambianDeLado: {
+    type: ["array", "null"],
+    description:
+      "Cuántos trenes y hechos pasan a propios y a BCyL con esta hora (contrato 5.5.2), contados al pedirla y otra vez al " +
+      "confirmarla. Un tren cambia con su primer hecho. No cuenta lo que pasó y se recibió después del pedido. Para " +
+      `quien ve toda la línea, nulo si el pedido es anterior a esta regla y no se contaron. ${NO_SE_MUESTRA}`,
+    items: {
+      type: "object",
+      properties: {
+        de: {
+          type: "string",
+          enum: ["pendiente", "propia", "bcyl"],
+          description: "`pendiente` en la primera hora de la línea",
+        },
+        a: { type: "string", enum: ["propia", "bcyl"] },
+        trenes: { type: "integer" },
+        hechos: { type: "integer", description: "También los que no frenan el cambio" },
+      },
+    },
+  },
+  aceptaPropiasAntes: {
+    type: ["boolean", "null"],
+    description: `Quien la pidió aceptó expresamente que hechos ya propios pasen a BCyL. ${NO_SE_MUESTRA}`,
+  },
   diferenciaConLaConfiguracion: {
     type: ["object", "null"],
     description: "Si la configuración de la concesión dice otra hora: se informa y manda la de la línea",
@@ -113,13 +155,19 @@ export const pedidoDeTomaDePosesion = {
   type: "object",
   properties: {
     ...camposDeLaHora,
-    motivo: { type: ["string", "null"] },
+    motivo: {
+      type: ["string", "null"],
+      description: `Por qué se cambia la hora. Para quien ve toda la línea, nulo si se cargó sin motivo. ${NO_SE_MUESTRA}`,
+    },
     estado: { type: "string", enum: ESTADOS_DE_PEDIDO_DE_TOMA },
     cargadoPor: { type: "string" },
     cargadoEn: instante,
     respondidoPor: { type: ["string", "null"] },
     respondidoEn: { type: ["string", "null"], format: "date-time" },
-    motivoDelDescarte: { type: ["string", "null"] },
+    motivoDelDescarte: {
+      type: ["string", "null"],
+      description: `Por qué se descartó. Para quien ve toda la línea, nulo si no está descartado. ${NO_SE_MUESTRA}`,
+    },
   },
 } as const;
 

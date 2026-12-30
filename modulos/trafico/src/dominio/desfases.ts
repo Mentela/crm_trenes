@@ -14,7 +14,10 @@ export const FUENTES_EXTERNAS = FUENTES_DE_TRANSICION.filter((f): f is CanalDeTr
 /**
  * Los segundos entre la hora de origen y la de recepción si pasan de 30; `null` si no, o si no es un dato externo.
  * Positivos: la hora de origen está adelantada, y eso solo lo explica un reloj o un error al escribirla. Negativos:
- * también puede ser un aviso que llegó tarde. La base hace la misma cuenta (migración 0006).
+ * también puede ser un aviso que llegó tarde.
+ *
+ * Es la regla escrita; la marca la guarda la base (migración 0006), y un test compara las dos. Las respuestas leen la
+ * guardada: `Date` llega al milisegundo y la base al microsegundo, así que recalcularla podría contradecir al filtro.
  */
 export function desfaseEnSegundos(fuente: FuenteDeTransicion, origen: Date, recepcion: Date): number | null {
   if (fuente === "cct") return null;
@@ -22,13 +25,16 @@ export function desfaseEnSegundos(fuente: FuenteDeTransicion, origen: Date, rece
   return Math.abs(segundos) > UMBRAL_DE_DESFASE_SEGUNDOS ? segundos : null;
 }
 
-/** El día del listado en la hora oficial argentina: el pedido, u hoy. `hasta` ya es del día siguiente. */
+/**
+ * El día del listado en la hora oficial argentina: el pedido, u hoy. Uno que no existe o que todavía no llegó, 422: su
+ * listado vacío parecería decir que no hubo desfases. `hasta` ya es del día siguiente.
+ */
 export function diaDe(pedido: string | undefined, ahora: Date): { dia: string; desde: Date; hasta: Date } {
-  const dia = pedido ?? fechaCivilAR(ahora);
-  exigirSinErrores(
-    esFechaCivil(dia) ? [] : [{ campo: "dia", mensaje: "Una fecha que exista, como 2027-03-01" }],
-    "El listado de desfases",
-    "dia-invalido",
-  );
+  const hoy = fechaCivilAR(ahora);
+  const dia = pedido ?? hoy;
+  const exigirDia = (vale: boolean, mensaje: string) =>
+    exigirSinErrores(vale ? [] : [{ campo: "dia", mensaje }], "El listado de desfases", "dia-invalido");
+  exigirDia(esFechaCivil(dia), "Una fecha que exista, como 2027-03-01");
+  exigirDia(dia <= hoy, `Ese día todavía no llegó: hoy es ${hoy}`);
   return { dia, desde: inicioDelDiaAR(dia), hasta: inicioDelDiaAR(sumarDias(dia, 1)) };
 }

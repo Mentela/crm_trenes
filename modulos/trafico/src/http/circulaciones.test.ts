@@ -679,6 +679,36 @@ describe("el mismo tren, una sola vez", () => {
     await noGuardaNada(() => programar(ANA, { tren: "   " }), 400);
   });
 
+  it("REQ-TRA-004: una salida programada con fracción de segundo se rechaza con 422, sin truncarla; en cero, con otro huso o sin segundos, no", async () => {
+    for (const salidaProgramada of ["2027-03-01T12:00:00.500-03:00", "2027-03-01T15:00:00.001Z"]) {
+      const r = await noGuardaNada(() => programar(ANA, { salidaProgramada }), 422, "circulacion-invalida");
+      expect(r.json().errores).toEqual([
+        { campo: "salidaProgramada", mensaje: expect.stringContaining("sin fracción de segundo") },
+      ]);
+    }
+    const id = await programada({ salidaProgramada: "2027-03-01T12:00:00.000-03:00" });
+    expect((await leer(id)).salidaProgramada).toBe(alas("12:00"));
+    await noGuardaNada(() => programar(ANA, { salidaProgramada: "2027-03-01T12:00-03:00" }), 409);
+  });
+
+  it("REQ-TRA-004: un tren guardado con fracción de segundo antes de la migración 0007 es el mismo que se ve sin ella", async () => {
+    const id = await programada();
+    await sql`
+      set session_replication_role = replica;
+      alter table trafico.circulaciones drop constraint salida_sin_fraccion_de_segundo;
+      update trafico.circulaciones set salida_programada = '2027-03-01T12:00:00.500-03:00';
+      alter table trafico.circulaciones add constraint salida_sin_fraccion_de_segundo
+        check (extract(microseconds from salida_programada) % 1000000 = 0) not valid;
+      set session_replication_role = default`.execute(entorno.dbDuena);
+    const r = await noGuardaNada(() => programar(ANA), 409, "circulacion-ya-programada");
+    expect(r.json().detail).toContain(id);
+    for (const salidaProgramada of ["2027-03-01T12:00:01-03:00", "2027-03-01T11:59:59-03:00"]) {
+      expect((await programar(ANA, { salidaProgramada })).statusCode).toBe(201);
+    }
+    // Sigue como vino, y sus pasos se informan igual.
+    expect((await cargar(ANA, id, "alistada", alas("10:00"))).statusCode).toBe(201);
+  });
+
   it("REQ-TRA-004: con otra línea, ramal, número, operador o salida es otro tren; y uno cancelado se puede volver a programar", async () => {
     const id = await programada();
     for (const cambios of [
@@ -862,6 +892,47 @@ describe("la hora de cada dato", () => {
         sinDatos: NADA_EN_NINGUNA,
       });
     }
+  });
+
+  it("REQ-TRA-036: la respuesta muestra la marca guardada, la misma por la que se filtra, también con microsegundos cargados por SQL", async () => {
+    const [marcado, sinMarca] = [await programada(), await programada()];
+    const cargarPorSql = (id: string, n: number, hecho: string, recepcion: string) =>
+      sql`insert into trafico.transiciones_de_circulacion
+            (id, circulacion_id, empresa_id, operador_empresa_id, linea, ramal, orden, desde, hacia, fuente,
+             informada_por, hora_del_hecho, hora_de_recepcion)
+          values (${`trc_00000000-0000-4000-8000-00000000000${n}`}, ${id}, ${EMPRESA}, ${TREN.operadorEmpresaId},
+                  ${TREN.linea}, ${TREN.ramal}, 2, 'programada', 'alistada', 'stc', 'sistema:stc',
+                  ${hecho}::timestamptz, ${recepcion}::timestamptz)`.execute(entorno.dbDuena);
+    // Al milisegundo, el primero queda en 30 segundos justos y el segundo en 30,001: al revés de lo guardado.
+    await cargarPorSql(marcado, 1, "2027-03-01T10:00:30.0004-03:00", "2027-03-01T10:00:00-03:00");
+    await cargarPorSql(sinMarca, 2, "2027-03-01T10:00:30.001-03:00", "2027-03-01T10:00:00.0019-03:00");
+    const { circulaciones } = (await pedir(ANA, "GET", `${CIRCULACIONES}?primerHechoConDesfase=true`)).json();
+    expect(circulaciones).toMatchObject([{ id: marcado, primerHecho: { desfaseSegundos: 30.0004 } }]);
+    const vistas = async (id: string) => {
+      const { primerHecho, transiciones } = await leer(id);
+      return [primerHecho.desfaseSegundos, transiciones[1].desfaseSegundos];
+    };
+    expect(await vistas(marcado)).toEqual([30.0004, 30.0004]);
+    expect(await vistas(sinMarca)).toEqual([null, null]);
+  });
+
+  it("REQ-TRA-036: con varios datos corridos de una misma fuente, el listado muestra el mayor adelanto y el mayor atraso", async () => {
+    for (const hora of ["15:02", "15:10", "15:05", "14:58", "14:30", "14:55"]) {
+      await informar(OPERADOR, await programada(), "alistada", `2027-03-02T${hora}:00-03:00`);
+    }
+    expect((await desfases(ANA)).json().fuentes).toMatchObject([
+      { adelantados: 3, mayorAdelantoSegundos: 600, atrasados: 3, mayorAtrasoSegundos: -1800 },
+    ]);
+  });
+
+  it("REQ-TRA-036: el listado de un día futuro da 422; hoy, por la hora argentina, no", async () => {
+    // 1 de marzo, 23:30 argentinas: en UTC ya es 2.
+    ahora = new Date("2027-03-01T23:30:00-03:00");
+    const r = await noGuardaNada(() => desfases(ANA, "?dia=2027-03-02"), 422, "dia-invalido");
+    expect(r.json().errores).toEqual([{ campo: "dia", mensaje: "Ese día todavía no llegó: hoy es 2027-03-01" }]);
+    expect((await desfases(ANA, "?dia=2027-03-01")).statusCode).toBe(200);
+    ahora = new Date("2027-03-02T00:00:00-03:00");
+    expect((await desfases(ANA, "?dia=2027-03-02")).statusCode).toBe(200);
   });
 
   it("REQ-TRA-036: una fuente en hora no sale en el listado, y en su línea tampoco como sin datos", async () => {

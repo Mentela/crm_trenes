@@ -31,5 +31,8 @@ describe("el día del listado", () => {
     expect(() => diaDe("2027-02-30", RECEPCION)).toThrow(
       expect.objectContaining({ estado: 422, codigo: "dia-invalido" }),
     );
+    expect(() => diaDe("2027-03-02", RECEPCION)).toThrow(
+      expect.objectContaining({ estado: 422, codigo: "dia-invalido" }),
+    );
   });
 });

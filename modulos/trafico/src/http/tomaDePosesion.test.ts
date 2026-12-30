@@ -23,6 +23,15 @@ const HORA = {
   respaldo: "Acta de TdP N.º 1, cláusula 3",
 };
 
+/** Sin circulaciones, con ninguna hora cambia nada de lado (T2-102). */
+const SIN_CAMBIOS = {
+  cambianDeLado: [
+    { de: "pendiente", a: "propia", trenes: 0, hechos: 0 },
+    { de: "pendiente", a: "bcyl", trenes: 0, hechos: 0 },
+  ],
+  aceptaPropiasAntes: false,
+};
+
 const ANA = USUARIOS.concesionario;
 const EVA: Usuario = { ...ANA, id: "u-eva", nombre: "u-eva" };
 const conAlcance = (id: string, empresa: string, roles: Usuario["roles"]): Usuario => ({
@@ -213,6 +222,7 @@ describe("cargar la hora contra el acta de la red", () => {
       ...ACTA,
       tomaDePosesion: "2027-03-01T10:30:00-03:00",
       respaldo: HORA.respaldo,
+      ...SIN_CAMBIOS,
       motivo: null,
       estado: "pendiente",
       cargadoPor: "usuario:u-concesionario",
@@ -368,6 +378,7 @@ describe("confirmar, cambiar y descartar", () => {
       ...ACTA,
       tomaDePosesion: "2027-03-01T10:30:00-03:00",
       respaldo: HORA.respaldo,
+      ...SIN_CAMBIOS,
       pedidoId: id,
       cargadaPor: "usuario:u-concesionario",
       confirmadaPor: "usuario:u-eva",
@@ -402,6 +413,7 @@ describe("confirmar, cambiar y descartar", () => {
         anterior: null,
         respaldo: HORA.respaldo,
         motivo: null,
+        ...SIN_CAMBIOS,
       },
     });
     await noGuardaNada(() => confirmar(EVA, id), 409, "pedido-ya-respondido");

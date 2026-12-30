@@ -27,6 +27,14 @@ export type HoraDeLaToma = {
   respaldo: string;
   /** Por qué se cambia una hora que ya rige. */
   motivo: string | null;
+  /** Acepta expresamente que hechos que ya son propios pasen a BCyL. Sin decirlo, 409. */
+  aceptaPropiasAntes: boolean;
+};
+
+/** Lo que carga una persona: lo que no dice no se supone. */
+export type NuevaHoraDeLaToma = Omit<HoraDeLaToma, "motivo" | "aceptaPropiasAntes"> & {
+  motivo?: string | null | undefined;
+  aceptaPropiasAntes?: boolean | undefined;
 };
 
 const error = (estado: number, codigo: string, titulo: string, detalle: string) =>
@@ -37,15 +45,14 @@ const textoAdmitido = (texto: string, largo: number) =>
   texto.trim() !== "" && texto.length <= largo && !texto.includes("\0");
 
 /** Los datos cargados, sin espacios de más, o un 422 con todas las faltas juntas. */
-export function validarHoraDeLaToma(
-  entrada: Omit<HoraDeLaToma, "motivo"> & { motivo?: string | null | undefined },
-): HoraDeLaToma {
+export function validarHoraDeLaToma(entrada: NuevaHoraDeLaToma): HoraDeLaToma {
   const datos: HoraDeLaToma = {
     linea: entrada.linea,
     fechaDelActa: entrada.fechaDelActa,
     hora: entrada.hora,
     respaldo: entrada.respaldo.trim(),
     motivo: entrada.motivo?.trim() || null,
+    aceptaPropiasAntes: entrada.aceptaPropiasAntes === true,
   };
   const errores: ErrorDeCampo[] = [];
   if (!esFechaCivil(datos.fechaDelActa)) errores.push({ campo: "fechaDelActa", mensaje: "Fecha AAAA-MM-DD" });
@@ -60,6 +67,9 @@ export function validarHoraDeLaToma(
   }
   if (datos.motivo !== null && !textoAdmitido(datos.motivo, LARGO_MAXIMO_DEL_MOTIVO)) {
     errores.push({ campo: "motivo", mensaje: `Hasta ${LARGO_MAXIMO_DEL_MOTIVO} caracteres` });
+  }
+  if (datos.motivo === null && datos.aceptaPropiasAntes) {
+    errores.push({ campo: "motivo", mensaje: "Decí por qué aceptás que hechos propios pasen a BCyL" });
   }
   faltas(errores);
   return datos;
@@ -149,9 +159,65 @@ export function exigirElActaDeLaRed<A extends { fechaDelActa: string }>(
   return acta;
 }
 
+/** Cuántos trenes y hechos pasan a cada lado con una hora. Un tren cambia con su primer hecho (contrato 5.5.2). */
+export type CuentaDeCambios = {
+  trenesAPropia: number;
+  hechosAPropia: number;
+  trenesABcyl: number;
+  hechosABcyl: number;
+};
+
+export type CambioDeLado = {
+  /** `pendiente` en la primera hora de la línea; en un cambio, el otro lado. */
+  de: "pendiente" | "propia" | "bcyl";
+  a: "propia" | "bcyl";
+  trenes: number;
+  hechos: number;
+};
+
+/** Los números como se muestran: siempre los dos lados, también en cero. */
+export const cambiosDeLado = (cuenta: CuentaDeCambios, version: number): CambioDeLado[] => [
+  {
+    de: version === 1 ? "pendiente" : "bcyl",
+    a: "propia",
+    trenes: cuenta.trenesAPropia,
+    hechos: cuenta.hechosAPropia,
+  },
+  { de: version === 1 ? "pendiente" : "propia", a: "bcyl", trenes: cuenta.trenesABcyl, hechos: cuenta.hechosABcyl },
+];
+
+const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+const enPalabras = (cuenta: CuentaDeCambios) =>
+  `${plural(cuenta.trenesAPropia, "tren", "trenes")} y ${plural(cuenta.hechosAPropia, "hecho", "hechos")} a propios, ` +
+  `${plural(cuenta.trenesABcyl, "tren", "trenes")} y ${plural(cuenta.hechosABcyl, "hecho", "hechos")} a BCyL`;
+
 /**
- * Contrato 5.5.2: una hora más tarde pasaría a BCyL hechos que ya son del concesionario. Con alguno, 409: la hora no se
- * corre por encima de lo que la línea ya registró como propio.
+ * Contrato 5.5.2: quien confirma lo hace sobre los números que vio. Si entre el pedido y la confirmación cambiaron, 409.
+ * Un pedido sin números es anterior a la migración 0007: tampoco hay qué ver.
+ */
+export function exigirLosMismosNumeros(pedidos: CuentaDeCambios | null, ahora: CuentaDeCambios): void {
+  if (
+    pedidos !== null &&
+    pedidos.trenesAPropia === ahora.trenesAPropia &&
+    pedidos.hechosAPropia === ahora.hechosAPropia &&
+    pedidos.trenesABcyl === ahora.trenesABcyl &&
+    pedidos.hechosABcyl === ahora.hechosABcyl
+  ) {
+    return;
+  }
+  const antes = pedidos === null ? "El pedido no los tiene contados" : `Al pedirla pasaban ${enPalabras(pedidos)}`;
+  throw error(
+    409,
+    "cambiaron-los-numeros",
+    "Cambió lo que pasa de lado con esa hora",
+    `${antes}; ahora pasan ${enPalabras(ahora)}. Descartá este pedido y pedila de nuevo`,
+  );
+}
+
+/**
+ * Contrato 5.5.2: una hora más tarde pasaría a BCyL hechos que ya son del concesionario. Con alguno, 409, salvo que quien
+ * pide lo acepte expresamente (`aceptaPropiasAntes`): si no, una hora confirmada por error demasiado temprano no tendría
+ * vuelta.
  */
 export function exigirSinPropiasAntes(cuantos: number, tomaDePosesion: Date): void {
   if (cuantos === 0) return;
