@@ -406,10 +406,14 @@ async function exportarEnFoto(
   };
   const handle = await crearArchivo(carpeta, ARCHIVO_DE_MANIFIESTO);
   try {
-    await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
-  } finally {
+    // Técnico 9.2.6 (T1-644): `write` puede escribir solo una parte, sin fallar, si el disco se está llenando.
+    await handle.writeFile(`${JSON.stringify(manifiesto, null, 2)}\n`);
+  } catch (error) {
     await handle.close();
+    await rm(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), { force: true });
+    throw error;
   }
+  await handle.close();
   return manifiesto;
 }
 
@@ -805,6 +809,12 @@ async function exportarTabla(
         }
       }
       if (medidas.length < tamanoDeLote) break;
+    }
+    // Técnico 9.2.6: la entrega no sale incompleta sin avisar. El corte lo decide lo medido, así que se comprueba que al
+    // cursor que lee no le quede ninguna fila.
+    const { rows: sobrantes } = await sql`fetch forward 1 from crm_exportacion`.execute(trx);
+    if (sobrantes.length > 0) {
+      throw new ErrorDeExportacion(`La lectura de "${esquema}.${tabla.nombre}" tiene más filas que las medidas`);
     }
     await sql`close crm_exportacion; close crm_exportacion_medida`.execute(trx);
     if (formato === "json") await escribir([filas === 0 ? "]\n" : "\n]\n"]);

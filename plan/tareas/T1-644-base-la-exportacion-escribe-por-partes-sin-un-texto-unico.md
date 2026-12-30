@@ -81,6 +81,18 @@ El trabajo entero del worker (leer la base, exportar, armar el tar y subirlo a M
 
 Con Node 24, la base y el almacén reales: lint de `plataforma/db`; tipos de `plataforma/db`, `apps/worker` y `apps/api`; límites y trazabilidad, sin errores. Vitest: todo `plataforma/db` (239 tests), y en verde los que usan la exportación en `apps/worker` (toda la carpeta), `apps/api`, ambiente, sucesos, bienes, la red y acceso (392 tests). `pnpm verificar` entero, con cobertura, queda para el CI. **No se hizo una revisión independiente**: solo la de quien lo escribió.
 
+### Lo que pidió la sesión de revisión (PR #648, 2026-12-30)
+
+La revisión comparó 52 pares de exportaciones y lo que sale es idéntico. Aceptó que sea más lenta con filas chicas. Pidió esto, ya hecho:
+
+- **No sale incompleta sin avisar.** El corte lo decidía solo lo medido: con un desacuerdo forzado entre los dos cursores salieron 20 de 50 filas, sin error. Ahora, al terminar cada tabla, se pide una fila más al cursor que lee; si la hay, falla con el esquema y la tabla, sin valores, y se borra el archivo. El desacuerdo contrario ya fallaba, pero sin test.
+- **El manifiesto de cada esquema** se escribe entero o falla, y si falla se borra. Antes, con el disco casi lleno, podía quedar un JSON cortado sin error. En `plataforma/db` no hay otro archivo de la exportación que se escriba así.
+- **El manifiesto general**, que escribe `apps/worker`, no tiene ese defecto: usa la función `writeFile` de Node, que insiste hasta escribir todo o falla, y el paquete se arma después. No se tocó.
+- **Tests:** 9 nuevos, chicos. Seis del desacuerdo entre cursores (en los dos sentidos, con lotes de 7, 10 y 1000), uno con una columna nula en las filas grandes, uno con filas insertadas en otro orden que la clave y uno del disco que se llena en el manifiesto. Cada uno falla si se saca su regla.
+- **Limpieza en los tests:** la carpeta temporal se borra aunque falle el cierre de la base, y cada archivo grande apenas se mide. El disco simulado ahora imita mejor a uno lleno: `write` escribe lo que entra y no avisa. Ningún assert se aflojó.
+
+Con `origin/desarrollo` unido, Node 24, la base y MinIO: todo `plataforma/db` y `apps/worker/src/exportacion` en verde (476 tests), más lint, límites, trazabilidad y los tipos de `plataforma/db`, `apps/worker` y `apps/api`.
+
 ### Fuera de esta tarea
 
 `verificarExportacion` lee cada archivo entero, y Node no lee así uno de más de 2 GB: lo daría por faltante. Hoy la usan solo los tests, y el worker calcula las huellas del paquete por trozos. Si alguna vez la usa quien recibe el paquete, conviene cambiarla en otra tarea.
@@ -89,7 +101,7 @@ Con Node 24, la base y el almacén reales: lint de `plataforma/db`; tipos de `pl
 
 - **Tema:** 7. Exportación completa
 - **Prioridad:** media
-- **Qué cambió:** la exportación completa lee y escribe los datos por partes. Antes juntaba en memoria los inventarios de todas las líneas, y con unos 200.000 bienes en total fallaba. Los archivos y sus huellas salen iguales.
+- **Qué cambió:** la exportación completa lee y escribe los datos por partes. Antes juntaba en memoria los inventarios de todas las líneas, y con unos 200.000 bienes en total fallaba. Los archivos y sus huellas salen iguales. Si a una tabla le quedan filas sin leer, la exportación falla en lugar de salir incompleta.
 - **Por qué es sensible:** es la entrega obligatoria al terminar la concesión (técnico 9.2.6). Un error acá podría dejarla incompleta o hacerla fallar justo ese día.
 - **Qué mirar:** antes de producción, una exportación completa con una cantidad de datos parecida a la real, y que el servidor del worker tenga unos 2 GB de memoria libres. ¿Alguna línea va a pasar los 100.000 bienes? Cerca de 120.000 el inventario ya no entra en la base.
 - **Si está mal:** se vuelve atrás `plataforma/db/src/exportacion.ts` y se exporta de nuevo, sin migración. Los datos de la base no se tocan. Un paquete ya entregado se comprueba con las huellas de su manifiesto.
