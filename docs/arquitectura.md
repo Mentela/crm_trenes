@@ -386,6 +386,8 @@ Trazas y métricas (T0-14): [plataforma/observabilidad/src/observabilidad.ts](..
 
 La respuesta que sale si falla el envío de la de error (T1-593, REQ-PLA-003; la primera): un problem+json 500 fijo, con el `traceId` y sin el mensaje, porque el manejador por omisión de Fastify le manda el error al cliente. La escribe [respuestaFija.ts](../apps/api/src/respuestaFija.ts) sin pasar por los ganchos `onSend`, que ya fallaron; si la respuesta estaba empezada, corta la conexión. Un gancho `onSend` nuevo no necesita cuidarse de eso. La red del log que usa la API es la del núcleo (T1-592): `apps/api` ya no tiene copia. Casos en [respuestaQueFalla.test.ts](../apps/api/src/respuestaQueFalla.test.ts).
 
+Los ganchos `onSend` se escriben con `async`, nunca con `done` (T1-620; técnico 9.2.2; precisa la línea anterior): uno que llama a `done` dos veces, la última para decir que salió bien, hace que Fastify mande la respuesta otra vez y falle donde nadie lo atiende, y el proceso de la API se cierra con los pedidos de todos. No hay un control que lo rechace: lo mira la revisión. El detalle, en [respuestaFija.ts](../apps/api/src/respuestaFija.ts).
+
 Errores en el log de la API (T1-581, REQ-PLA-003; el primero): van con `resumenDelError` de `@crm/nucleo/errores-en-registros` en la clave `falla`, nunca enteros ni en `err`, porque el mensaje y el `detail` de la base pueden citar a una persona (Ley 25.326, arts. 4 y 9). [sinErroresEnteros.ts](../apps/api/src/sinErroresEnteros.ts) hace lo mismo con lo que escriben Fastify y los módulos con ese log, y [fallasDelProceso.ts](../apps/api/src/fallasDelProceso.ts) con un error que nadie atendió. El test lee la línea ya escrita: [fallasEnElLog.test.ts](../apps/api/src/fallasEnElLog.test.ts).
 
 ## Estrategia de tests

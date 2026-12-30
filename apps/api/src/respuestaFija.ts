@@ -10,6 +10,11 @@
 //
 // Se escribe directo en la respuesta de Node porque los ganchos `onSend` ya fallaron. Con la fija, `onResponse` corre igual;
 // si se corta la conexión, no. Los lugares de topesAntesDeParsear.ts se liberan en los dos casos.
+//
+// Un gancho `onSend` nuevo se escribe con `async`, nunca con `done` (T1-620; técnico 9.2.2: funcionamiento 24 h). Si llama a
+// `done` dos veces y la última dice que salió bien, Fastify manda la respuesta otra vez, falla con `ERR_HTTP_HEADERS_SENT`
+// donde nadie lo atiende y el proceso se cierra, con los pedidos de todos (fallasDelProceso.ts). Lo de este archivo no lo
+// evita. Con `async` no puede pasar: una promesa termina una sola vez.
 import { STATUS_CODES } from "node:http";
 import { aProblema } from "@crm/nucleo";
 import { resumenDelError } from "@crm/nucleo/errores-en-registros";
