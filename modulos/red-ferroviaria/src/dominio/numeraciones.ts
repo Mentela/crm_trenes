@@ -420,13 +420,28 @@ export type KmTraducidos = {
   mismosExtremos: boolean;
 };
 
+/** Lo ya traducido en cada ramal: una corrección pregunta lo mismo muchas veces al ensayar los pasos de un 422. */
+const traducidosDe = new WeakMap<Numeraciones, Map<string, KmTraducidos | null>>();
+
 /** Los mismos km de vía con los números de otro día; `null` si ese día no son un solo pedazo. */
 export function traducirSegmento(
   n: Numeraciones,
-  km: Progresivas,
+  { kmDesde, kmHasta }: Progresivas,
   dia: FechaCivil,
   aDia: FechaCivil,
 ): KmTraducidos | null {
+  const yaTraducidos = traducidosDe.get(n) ?? new Map<string, KmTraducidos | null>();
+  traducidosDe.set(n, yaTraducidos);
+  const cual = `${kmDesde} ${kmHasta} ${dia} ${aDia}`;
+  let traducido = yaTraducidos.get(cual);
+  if (traducido === undefined) {
+    traducido = traducir(n, { kmDesde, kmHasta }, dia, aDia);
+    yaTraducidos.set(cual, traducido);
+  }
+  return traducido && { ...traducido, km: { ...traducido.km } };
+}
+
+function traducir(n: Numeraciones, km: Progresivas, dia: FechaCivil, aDia: FechaCivil): KmTraducidos | null {
   const pedazos = pedazosDe(n, km, dia);
   if (pedazos.some((p) => perdioLaVia(n, p, dia, aDia))) return null;
   const metros = abarcan(pedazos.map((p) => imagen(p, dia, aDia)));

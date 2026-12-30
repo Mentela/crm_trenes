@@ -13,6 +13,7 @@ import { condicionDeAlcance, enTransaccion, sql } from "@crm/db";
 import { type Accion, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
 import { fechaArgentina } from "../dominio/bienes.ts";
+import { nuevaSal } from "../dominio/huella.ts";
 import { validarActa } from "../dominio/lineaDeBase.ts";
 import {
   type EstadoDePedidoDeCongelamiento,
@@ -21,12 +22,13 @@ import {
   exigirPedidoAbierto,
   exigirQueRespondaOtraPersona,
   exigirQueRetireQuienPidio,
+  exigirSalDelPedido,
   motivoDelPedido,
   pedidoYaAbierto,
 } from "../dominio/pedidoDeCongelamiento.ts";
 import { recursoDelInventario } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
-import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
+import { type Db, instante, limiteDeListado, sinCitarLaFila, type Trx } from "./comun.ts";
 import {
   type ContenidoDelInventarioInicial,
   contenidoDelInventario,
@@ -42,6 +44,7 @@ import {
   pedidoAbierto,
   pedidoDe,
   pedidoPorId,
+  salDelPedido,
   terminarPedido,
 } from "./pedidoDeCongelamientoGuardado.ts";
 
@@ -54,7 +57,7 @@ export type PedidoDeCongelarConSuContenido = PedidoDeCongelar & {
   seCongela: {
     contenido: ContenidoDelInventarioInicial;
     huella: string;
-    /** Ya no es lo que se pidió: confirmar responde 409. */
+    /** Ya no es lo que se pidió, o el pedido es de antes del valor al azar (T1-564): confirmar responde 409. */
     cambio: boolean;
   } | null;
 };
@@ -95,18 +98,21 @@ async function responder(
   exigirConcesionarioDelPedido(usuario);
   const { empresaId, linea, pedidoPor } = await pedidoAutorizado(deps.db, usuario, "escribir", id);
   exigirPersona(pedidoPor, actorDe(usuario));
-  return enTransaccion(deps.db, async (trx) => {
-    await candadoDelInforme(trx, empresaId, linea);
-    const pedido = await pedidoAutorizado(trx, usuario, "escribir", id);
-    exigirPedidoAbierto(pedido.estado);
-    return trabajo(trx, pedido);
-  });
+  return sinCitarLaFila(
+    enTransaccion(deps.db, async (trx) => {
+      await candadoDelInforme(trx, empresaId, linea);
+      const pedido = await pedidoAutorizado(trx, usuario, "escribir", id);
+      exigirPedidoAbierto(pedido.estado);
+      return trabajo(trx, pedido);
+    }),
+  );
 }
 
 /**
  * Pide congelar el inventario inicial de la línea con la fecha y la referencia del Acta de TdP (422 `acta-invalida`). No
  * congela nada: guarda la huella de lo que se congelaría. Exige lo mismo que congelar: el informe conjunto cerrado
  * (422), que no esté congelado y la misma acta que la red, si ya la confirmó (409). Uno solo abierto por línea (409).
+ * Cada pedido lleva su valor al azar, que entra en la huella y se guarda reservado (T1-564; Ley 25.326, arts. 4 y 9).
  */
 export async function pedirCongelamiento(
   deps: DependenciasDeBienes,
@@ -119,8 +125,9 @@ export async function pedirCongelamiento(
   const { linea } = entrada;
   exigir(usuario, "escribir", recursoDelInventario({ empresaId: empresa, linea }));
   const acta = validarActa(entrada, fechaArgentina(ahora));
-  return enTransaccion(deps.db, async (trx) => {
-    const { contenido, huella } = await loQueSeCongela(trx, deps, empresa, linea, acta);
+  const sal = nuevaSal();
+  const pedir = enTransaccion(deps.db, async (trx) => {
+    const { contenido, huella } = await loQueSeCongela(trx, deps, empresa, linea, acta, sal);
     if (await pedidoAbierto(trx, empresa, linea)) throw pedidoYaAbierto(linea);
     const id = nuevoId("pci");
     const pedidoPor = actorDe(usuario);
@@ -134,6 +141,7 @@ export async function pedirCongelamiento(
         fecha_del_acta: acta.fechaDelActa,
         referencia_del_acta: acta.referenciaDelActa,
         huella,
+        sal,
         pedido_por: pedidoPor,
         pedido_en: ahora,
       })
@@ -142,12 +150,14 @@ export async function pedirCongelamiento(
     await asentarPedido(trx, pedido, { autor: pedidoPor, en: instante(ahora) });
     return pedido;
   });
+  return sinCitarLaFila(pedir);
 }
 
 /**
  * Confirma el pedido otra persona del concesionario y congela el inventario inicial, sin vuelta atrás. Con el candado
  * tomado vuelve a comparar con el acta de la red y a calcular la huella: si alguna no es la del pedido, 409 y no congela
- * nada. El inventario y el pedido se escriben en la misma transacción, con su auditoría y sus eventos.
+ * nada. El valor al azar es el guardado al pedir; sin él, 409 (T1-564). El inventario y el pedido se escriben en la misma
+ * transacción, con su auditoría y sus eventos.
  */
 export async function confirmarCongelamiento(
   deps: DependenciasDeBienes,
@@ -156,7 +166,8 @@ export async function confirmarCongelamiento(
 ): Promise<PedidoDeCongelar> {
   return responder(deps, usuario, id, exigirQueRespondaOtraPersona, async (trx, pedido) => {
     const { empresaId, linea, fechaDelActa, referenciaDelActa } = pedido;
-    const aCongelar = await loQueSeCongela(trx, deps, empresaId, linea, { fechaDelActa, referenciaDelActa });
+    const sal = exigirSalDelPedido(await salDelPedido(trx, id));
+    const aCongelar = await loQueSeCongela(trx, deps, empresaId, linea, { fechaDelActa, referenciaDelActa }, sal);
     exigirMismoContenido(pedido.huella, aCongelar.huella);
     const quien = { autor: actorDe(usuario), ahora: ahoraDe(deps) };
     const inventarioId = await guardarInventarioInicial(trx, aCongelar, quien, pedido);
@@ -207,8 +218,9 @@ export async function leerPedidoDeCongelamiento(
   exigirConcesionarioDelPedido(usuario);
   const pedido = await pedidoAutorizado(deps.db, usuario, "leer", id);
   if (pedido.estado !== "abierto") return { ...pedido, seCongela: null };
-  const { contenido, huella } = await contenidoDelInventario(deps.db, pedido.empresaId, pedido.linea, pedido);
-  return { ...pedido, seCongela: { contenido, huella, cambio: huella !== pedido.huella } };
+  const sal = await salDelPedido(deps.db, id);
+  const { contenido, huella } = await contenidoDelInventario(deps.db, pedido.empresaId, pedido.linea, pedido, sal);
+  return { ...pedido, seCongela: { contenido, huella, cambio: sal === null || huella !== pedido.huella } };
 }
 
 /** Los pedidos que el usuario puede ver (empresa y alcance filtrados en SQL), paginados por id. */

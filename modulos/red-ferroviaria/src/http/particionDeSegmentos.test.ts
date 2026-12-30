@@ -135,11 +135,16 @@ describe("partir un segmento de clase", () => {
     expect(await e.asentados()).toEqual({ eventos: antes.eventos + 1, auditorias: antes.auditorias + 2 });
     for (const parte of partido.partes) {
       const registro = (await e.auditoriaDe(`red-ferroviaria.segmento-de-capa/${parte.segmentoId}`)).at(-1);
+      // T1-500: las mismas versiones, con el nombre del archivo importado reservado (Ley 25.326).
+      const sinArchivo = parte.versiones.map((v: { origen: { archivo: string } }) => {
+        expect(v.origen.archivo).toBe("urquiza-anexo3.csv");
+        return { ...v, origen: { ...v.origen, archivo: "[reservado]" } };
+      });
       expect(registro).toMatchObject({
         actor: "usuario:u-concesionario",
         accion: "partir-segmento-de-clase",
         antes: { segmentoId: entero.segmentoId, versiones: [{ versionId: entero.versionId }] },
-        despues: { km: 300.5, motivo, segmentoNuevoId: partido.segmentoNuevoId, versiones: parte.versiones },
+        despues: { km: 300.5, motivo, segmentoNuevoId: partido.segmentoNuevoId, versiones: sinArchivo },
       });
     }
     expect(await e.ultimoEvento()).toEqual({

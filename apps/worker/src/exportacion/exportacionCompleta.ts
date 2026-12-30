@@ -13,7 +13,8 @@
 //     dentro de ella, verifica la cadena de auditoría (`verificarCadena`) y exporta cada esquema con
 //     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo. Sin los datos reservados, lo
 //     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480), y los textos libres
-//     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469). La auditoría sale siempre entera, para que
+//     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469). Con y sin ellos, la dirección de cada sistema
+//     suscripto sale solo hasta el puerto (direccionesDeSuscripciones.ts, T1-562). La auditoría sale siempre entera, para que
 //     quien recibe recalcule la cadena, y con ella lo que cada módulo auditó en claro, aunque su migración lo marque
 //     `reservado` y el manifiesto lo declare excluido de su tabla. Hoy: los fundamentos y las observaciones técnicas de
 //     ambiente (los nombres, los contactos y la huella de lo enviado a la AC, solo en los registros de antes de T1-498;
@@ -26,8 +27,8 @@
 //     con ellos y de los datos del registro semestral lleva un compromiso con sal; la sal y las huellas están en
 //     `sucesos.huellas_de_la_auditoria`, que solo sale con los reservados (T1-501). Los registros de antes de T1-501
 //     siguen con esas huellas en claro. La huella del PDF de cada informe sale también de las tablas: prueba qué se mandó.
-//  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada y el snapshot de la foto) y empaqueta
-//     en streaming un tar en la carpeta temporal del intento.
+//  4. Escribe el manifiesto único (huellas de cada archivo, la cabeza verificada, el snapshot de la foto y las notas de
+//     cómo se lee el paquete) y empaqueta en streaming un tar en la carpeta temporal del intento.
 //  5. Sube el tar con el almacén de exportaciones (T1-125) con una clave por intento (`intento-<n>.tar`): un reintento
 //     no choca con la escritura única de la clave (412).
 //  6. Pasa el pedido a `listo` con la clave, la versión, el manifiesto y `venceEl` (vencimiento del almacén), auditado.
@@ -53,16 +54,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { AlmacenDeExportaciones } from "@crm/archivos";
 import { auditar, verificarCadena } from "@crm/auditoria";
-import {
-  crearDb,
-  crearPool,
-  descubrirFuentes,
-  enTransaccion,
-  exportarEsquemaCompleto,
-  type Kysely,
-  type Manifiesto,
-  sql,
-} from "@crm/db";
+import { crearDb, crearPool, descubrirFuentes, enTransaccion, type Kysely, type Manifiesto, sql } from "@crm/db";
 import { codigoSeguro } from "@crm/eventos/fallas";
 import {
   type DatosPedidoAprobado,
@@ -80,10 +72,12 @@ import {
   PedidoNoExportable,
 } from "@crm/exportacion/worker";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { NOTA_DE_LOS_CAMBIOS_DEL_SUCESO } from "@crm/sucesos/contratos";
 import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
 import { DONDE_QUEDO_EL_MENSAJE, dejarEnElLog, paraElLog } from "../fallas.ts";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
+import { exportarEsquemaSinDirecciones, NOTA_DE_LAS_DIRECCIONES } from "./direccionesDeSuscripciones.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
 import { reservarDatosDelEvento } from "./reservadosDeLosEventos.ts";
 import { type ReservadosDelEsquema, reservarCampos, reservarManifiestoConReservados } from "./reservadosDeTextos.ts";
@@ -179,6 +173,8 @@ export type ManifiestoDelPaquete = {
    * `auditoria/registro.csv` del paquete y recalcula la cadena desde el génesis.
    */
   cabeza: { secuencia: number; huella: string };
+  /** Lo que quien recibe tiene que saber para no leer mal un archivo (contrato 7.6.4.2; T1-562). */
+  notas: string[];
   /** El manifiesto de cada esquema (`exportarEsquemaCompleto`), con lo excluido y las tablas sin permiso. */
   esquemas: Manifiesto[];
   /** Cada archivo del paquete, salvo este manifiesto, con su tamaño y su SHA-256. */
@@ -280,7 +276,7 @@ export function crearTrabajoDeExportacionCompleta(
           for (const esquema of lista) {
             senal.throwIfAborted();
             manifiestos.push(
-              await exportarEsquemaCompleto(trx, {
+              await exportarEsquemaSinDirecciones(trx, {
                 esquema,
                 destino: path.join(destino, esquema),
                 formato: "csv",
@@ -326,6 +322,7 @@ export function crearTrabajoDeExportacionCompleta(
       generadoEn: generadoEn.toISOString(),
       foto: { snapshot: foto.snapshot, aislamiento: "repeatable read" },
       cabeza: { secuencia: foto.cadena.registros, huella: foto.cadena.cabeza },
+      notas: [NOTA_DE_LAS_DIRECCIONES, NOTA_DE_LOS_CAMBIOS_DEL_SUCESO],
       esquemas: foto.manifiestos,
       archivos,
     };

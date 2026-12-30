@@ -16,7 +16,7 @@ import { sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
 import { crearInformes, crearRegistroDePlantillas, type InformeEmitido, type Informes } from "@crm/informes";
-import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
+import { ErrorDeDominio, esIdDe, noEncontrado } from "@crm/nucleo";
 import { type DatosEstadoDeSituacionEmitido, type EstadoDelSuceso, EVENTOS_DE_SUCESOS } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import type { Clase, Gravedad } from "../dominio/catalogos.ts";
@@ -44,6 +44,8 @@ import {
   type RelojGuardado,
 } from "../dominio/tablero.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado } from "./comun.ts";
+import { errorParaElLog, sinLoQueContesta } from "./errorDelAlmacen.ts";
+import { almacenDeEvidencias } from "./evidencias.ts";
 import { type ResumenDeRecurrencia, resumenesDeRecurrencia } from "./indicadores.ts";
 import { type EmisionTransaccional, emitirConRegistro } from "./informes.ts";
 import { conLaInvestigacion, hechosDeInvestigacion, investigacionDe } from "./situacionDeInvestigacion.ts";
@@ -114,20 +116,35 @@ export type PaginaDelTablero = {
 /** Sin relojes pendientes, el suceso va al final: su clave de orden es «infinity». */
 const SIN_PENDIENTES = "infinity";
 
-/** Solo la forma de `toISOString`: otra cadena podría no ser un `timestamptz` válido para la base. */
-const INSTANTE_DEL_CURSOR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/**
+ * El próximo vencimiento como texto UTC con los microsegundos que guarda la base: un `Date` lo corta al milisegundo y la
+ * página siguiente repetiría el suceso (T1-429; REQ-SUC-034; SO-PE-001 V.7).
+ */
+const VENCIMIENTO_DEL_CURSOR = sql<
+  string | null
+>`to_char(t.proximo at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** Un instante UTC que existe, con microsegundos: otra cadena podría no ser un `timestamptz` válido para la base. */
+function esInstanteDelCursor(texto: string): boolean {
+  const alMilisegundo = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})\d{3}Z$/.exec(texto)?.[1];
+  // La base no tiene año 0. Rearmarlo descarta los que `Date` corre (31 de febrero, hora 24).
+  if (!alMilisegundo || texto.startsWith("0000")) return false;
+  const instante = new Date(`${alMilisegundo}Z`);
+  return !Number.isNaN(instante.getTime()) && instante.toISOString() === `${alMilisegundo}Z`;
+}
 
 /** El cursor es el próximo vencimiento (o «infinity») y el id del último suceso de la página. */
-const cursorDe = (s: { proximo: Date | null; id: string }) =>
-  Buffer.from(`${s.proximo ? s.proximo.toISOString() : SIN_PENDIENTES}|${s.id}`).toString("base64url");
+const cursorDe = (orden: string, id: string) => Buffer.from(`${orden}|${id}`).toString("base64url");
 
+/** El `siguiente` de una página del tablero; 400 si no tiene su forma (tampoco el de antes, con milisegundos). */
 function leerCursor(cursor: string): { orden: string; id: string } {
-  const [orden, id, ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const [orden = "", id = "", ...resto] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
   const valido =
     resto.length === 0 &&
-    typeof id === "string" &&
-    /^suc_[0-9a-f-]{36}$/.test(id) &&
-    (orden === SIN_PENDIENTES || (typeof orden === "string" && INSTANTE_DEL_CURSOR.test(orden)));
+    esIdDe("suc", id) &&
+    (orden === SIN_PENDIENTES || esInstanteDelCursor(orden)) &&
+    // Rearmarlo descarta lo que `Buffer` ignora al decodificar (un signo de más).
+    cursorDe(orden, id) === cursor;
   if (!valido) {
     throw new ErrorDeDominio({
       codigo: "cursor-invalido",
@@ -136,7 +153,7 @@ function leerCursor(cursor: string): { orden: string; id: string } {
       errores: [{ campo: "despuesDe", mensaje: "Usá el `siguiente` de la página anterior" }],
     });
   }
-  return { orden: orden as string, id: id as string };
+  return { orden, id };
 }
 
 /** Vencimiento más próximo de los relojes que siguen corriendo (ni cumplidos ni descartados). */
@@ -231,7 +248,8 @@ export type LogDelTablero = { error: (objeto: object, mensaje: string) => void }
 
 /**
  * La recurrencia de la página o, si no se pudo calcular (la red ferroviaria no responde), ninguna: los relojes de los
- * plazos (contrato 24.3.1) no pueden faltar por un dato que los acompaña. La falla va al log.
+ * plazos (contrato 24.3.1) no pueden faltar por un dato que los acompaña. La falla va al log con su
+ * clase y su código, sin el mensaje: puede citar un valor de la base (T1-558; Ley 25.326, arts. 4 y 9).
  */
 async function recurrenciasOSinDatos(
   deps: DependenciasDeSucesos,
@@ -241,8 +259,8 @@ async function recurrenciasOSinDatos(
 ): Promise<Map<string, ResumenDeRecurrencia>> {
   try {
     return await resumenesDeRecurrencia(deps, usuario, ids);
-  } catch (err) {
-    log?.error({ err }, "No se pudo calcular la recurrencia: el tablero va sin ese dato");
+  } catch (error) {
+    log?.error({ error: errorParaElLog(error) }, "No se pudo calcular la recurrencia: el tablero va sin ese dato");
     return new Map();
   }
 }
@@ -281,7 +299,10 @@ export async function tableroDeSucesos(
   if (filtro.linea) abiertos = abiertos.where("s.linea", "=", filtro.linea);
   if (filtro.ramal) abiertos = abiertos.where("s.ramal", "=", filtro.ramal);
   if (filtro.investigacion) abiertos = abiertos.where(conLaInvestigacion(filtro.investigacion));
-  let consulta = deps.db.selectFrom(abiertos.as("t")).selectAll();
+  let consulta = deps.db
+    .selectFrom(abiertos.as("t"))
+    .selectAll()
+    .select(VENCIMIENTO_DEL_CURSOR.as("vencimiento_del_cursor"));
   const orden = sql`coalesce(t.proximo, 'infinity'::timestamptz)`;
   if (filtro.despuesDe) {
     const cursor = leerCursor(filtro.despuesDe);
@@ -336,9 +357,7 @@ export async function tableroDeSucesos(
       }),
     })),
     siguiente:
-      filas.length > limite && ultimo
-        ? cursorDe({ proximo: ultimo.proximo ? new Date(ultimo.proximo) : null, id: ultimo.id })
-        : null,
+      filas.length > limite && ultimo ? cursorDe(ultimo.vencimiento_del_cursor ?? SIN_PENDIENTES, ultimo.id) : null,
   };
 }
 
@@ -392,7 +411,7 @@ function informesDe(deps: DependenciasDeSucesos): Informes {
   }
   return crearInformes({
     db: deps.db,
-    almacen: deps.almacen,
+    almacen: sinLoQueContesta(deps.almacen),
     plantillas: PLANTILLAS,
     ...(deps.reloj ? { reloj: deps.reloj } : {}),
   });
@@ -583,6 +602,6 @@ export async function pdfDelEstadoDeSituacion(
   empresa?: string,
 ): Promise<Uint8Array> {
   const { informe } = await emitidoVisible(deps, usuario, id, empresa);
-  const archivo = await (deps.almacen as NonNullable<DependenciasDeSucesos["almacen"]>).leer(informe.archivo);
+  const archivo = await almacenDeEvidencias(deps).leer(informe.archivo);
   return archivo.contenido;
 }

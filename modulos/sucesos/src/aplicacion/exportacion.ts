@@ -44,6 +44,7 @@ import {
 } from "@crm/db";
 import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido } from "@crm/nucleo";
+import { NOTA_DE_LOS_CAMBIOS_DEL_SUCESO } from "../contratos.ts";
 import type { TablasDeSucesos } from "../db/esquema.ts";
 import { COLUMNAS_RESERVADAS, reservarContenidoDeDocumento, reservarTextosLibres } from "../dominio/exportacion.ts";
 import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
@@ -67,6 +68,9 @@ const HIJAS_DEL_SUCESO = [
   "arrollamientos_del_suceso",
   "avisos_del_suceso",
   "bienes_afectados_del_dano",
+  // Qué cambió del suceso desde el alta (0039, T1-496): sale también sin los reservados, sin el motivo ni quién. Los valores de
+  // lo que se escribe a mano van en columnas que la migración marca `reservado`: salen solo con los reservados.
+  "cambios_del_suceso",
   // Las intenciones de carga de evidencias (0022, T1-129): sin texto libre ni datos personales.
   "cargas_de_evidencia",
   // La marca de la conciliación de cada carga sin evidencia (0025, T1-334): ids, estado, versión y huella encontradas.
@@ -233,7 +237,11 @@ export type ArchivoDelPaquete = {
 };
 
 /** El manifiesto de @crm/db (con `tablas`, que verifica `verificarExportacion`) más todos los archivos del paquete. */
-export type ManifiestoDelPaquete = Manifiesto & { archivos: ArchivoDelPaquete[] };
+export type ManifiestoDelPaquete = Manifiesto & {
+  archivos: ArchivoDelPaquete[];
+  /** Lo que hay que saber para leer el paquete y no surge de sus archivos. */
+  notas: string[];
+};
 
 /**
  * Lo que la auditoría dice de lo que se entregó. Con los datos reservados, la huella de un archivo permite probar un
@@ -467,6 +475,7 @@ async function escribirManifiesto(
       { archivo: contenidos.archivo, huella: contenidos.huella, tipo: "contenidos" },
       ...evidencias,
     ],
+    notas: [NOTA_DE_LOS_CAMBIOS_DEL_SUCESO],
   };
   await writeFile(path.join(destino, ARCHIVO_DE_MANIFIESTO), `${JSON.stringify(completo, null, 2)}\n`, "utf8");
   return completo;

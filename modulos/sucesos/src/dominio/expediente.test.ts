@@ -152,6 +152,16 @@ describe("documentos que exige el expediente según el tipo de suceso", () => {
 
 describe("acta conjunta e informe conjunto final con el operador", () => {
   const conOperador = suceso({ conOperador: true });
+
+  it("REQ-SUC-012, REQ-SUC-028: el vínculo con un convenio de pasajeros exige lo mismo que un operador, y el faltante dice por qué", () => {
+    const vinculado = suceso({ conConvenio: true });
+    for (const momento of ["presentacion", "cierre"] as const) {
+      expect(tipos(vinculado, momento)).toEqual(tipos(conOperador, momento));
+    }
+    expect(tipos(vinculado, "cierre")).toContain("informe_conjunto_final");
+    const conjunto = faltantesDelExpediente(vinculado, [], "cierre").find((f) => f.tipo === "informe_conjunto_final");
+    expect(conjunto?.detalle).toMatch(/vinculado a un convenio de pasajeros$/);
+  });
   const base = [completo("informe_descarrilamiento"), completo("planilla_recursos")];
 
   it("REQ-SUC-011: con un tren de un operador el expediente exige el acta conjunta con hecho, mecánica y causas", () => {

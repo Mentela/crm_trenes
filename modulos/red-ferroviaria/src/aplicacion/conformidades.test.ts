@@ -116,7 +116,8 @@ async function errorDe(promesa: Promise<unknown>) {
 }
 
 const deps = (fecha = "2027-03-20", conAlmacen = true) => ({
-  db: base.db,
+  // El rol de producción (ADR 0011): también guarda el documento en `textos_de_la_auditoria` (T1-500).
+  db: base.dbApp,
   ...(conAlmacen ? { almacen } : {}),
   reloj: relojDel(fecha),
 });
@@ -134,7 +135,8 @@ async function pedido(
     huellaDelContenido: huella,
     constancia: {
       parte: "bcyl",
-      representante: "Pedro Ruiz, DNI 20333444",
+      representante: "Pedro Ruiz",
+      documento: "DNI 20333444",
       cargo: "Gerente de BCyL",
       fecha: "2027-03-18",
     },
@@ -407,7 +409,13 @@ describe("registrarConformidadDeCorrecciones", () => {
       conformidadId: expect.stringMatching(/^cdc_/),
       linea: "belgrano",
       discrepancias: [correccionDelPaso],
-      constancia: { parte: "bcyl", representante: "Pedro Ruiz, DNI 20333444", fecha: "2027-03-18" },
+      constancia: {
+        parte: "bcyl",
+        representante: "Pedro Ruiz",
+        cargo: "Gerente de BCyL",
+        fecha: "2027-03-18",
+        documentoId: expect.stringMatching(/^trf_/),
+      },
       comunicacion: { medio: "carta-documento", destinatarios: ["cnrt", "bcyl"], fechaDeEnvio: "2027-03-19" },
       cargadaPor: "usuario:carga",
     });
@@ -478,6 +486,32 @@ describe("registrarConformidadDeCorrecciones", () => {
       }),
     ]);
     expect(eventos[0]?.datos).not.toHaveProperty("representante");
+  });
+
+  it("REQ-RED-023: el documento del representante queda en su tabla, y ni la auditoría, ni el evento, ni la respuesta lo llevan (Ley 25.326)", async () => {
+    const [conformidad] = await conformidadesDelInformeInicial(base.db, { linea: "belgrano" });
+    const { rows } = await sql`
+      select id, recurso, campo, texto, linea, registrado_por from red_ferroviaria.textos_de_la_auditoria
+       where campo = 'constancia.documento'`.execute(base.db);
+    expect(rows).toEqual([
+      {
+        id: conformidad?.constancia.documentoId,
+        recurso: `red-ferroviaria.conformidad-de-correcciones/${conformidad?.conformidadId}`,
+        campo: "constancia.documento",
+        texto: "DNI 20333444",
+        linea: "belgrano",
+        registrado_por: "usuario:carga",
+      },
+    ]);
+    expect(JSON.stringify(conformidad)).not.toContain("20333444");
+    const { rows: conElDocumento } = await sql`
+      select accion as donde from auditoria.registro where concat(antes, despues) like '%20333444%'
+      union all select tipo from eventos.outbox where datos::text like '%20333444%'`.execute(base.db);
+    expect(conElDocumento).toEqual([]);
+    const { rows: auditada } = await sql<{ constancia: unknown }>`
+      select despues -> 'constancia' as constancia from auditoria.registro
+       where secuencia = ${conformidad?.registro.secuencia}`.execute(base.db);
+    expect(auditada[0]?.constancia).toEqual(conformidad?.constancia);
   });
 
   it("REQ-RED-023: una segunda conformidad de la misma corrección responde 409 y no sube nada", async () => {

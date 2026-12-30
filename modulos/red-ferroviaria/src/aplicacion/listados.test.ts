@@ -155,7 +155,7 @@ describe("importarListadoDeRamales", () => {
       vigenteHasta: null,
       cambio: {
         acto: null,
-        fundamento: `Listado de ramales, PBCP urquiza anexo 1, p. ${primera?.pagina}, fila ${primera?.fila} (PBCP Urquiza anexo 1, p. 21–22)`,
+        fundamento: `Listado de ramales, PBCP urquiza anexo 1, p. ${primera?.pagina}, fila ${primera?.fila}`,
         autor: ACTOR.actor,
       },
     });

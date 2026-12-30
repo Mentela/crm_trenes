@@ -27,6 +27,7 @@ import {
   SUCESOS_POR_REVISION,
   validarMotivoDeLaCorreccion,
 } from "../dominio/revisionDeUbicaciones.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import { actorDe, condicionDe, enFoto, exigirAlta, type Trx, veTodasLasEmpresas } from "./comun.ts";
 import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { esConcesionarioDelSuceso } from "./exportacion.ts";
@@ -286,6 +287,7 @@ export async function corregirUbicaciones(
         errores,
       });
     }
+    const antes = await fotosDeSucesos(trx, ids);
     for (const { id, tramoId } of pedido.sucesos) {
       await trx
         .updateTable("sucesos.sucesos")
@@ -317,6 +319,8 @@ export async function corregirUbicaciones(
         }),
       )
       .execute();
+    // También en la lista de lo que cambió desde el alta (T1-496): tiene que estar completa por sí sola.
+    const guardados = await registrarCambiosDelSuceso(trx, antes);
     // La auditoría va al final: toma la cabeza de la cadena y frena a las demás escrituras.
     const corregidos: UbicacionCorregida[] = [];
     for (const suceso of corregidas) {
@@ -327,6 +331,7 @@ export async function corregirUbicaciones(
         accion: "modificar",
         recurso: recursoDelSuceso(id),
         de: "suceso",
+        cambios: guardados.get(id) ?? [],
         origen: { tabla: "sucesos", id },
         dueno: { sucesoId: id },
         antes: anterior,

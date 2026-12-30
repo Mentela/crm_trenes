@@ -55,6 +55,7 @@ import {
   exigirSinArrollamientoParaElLegajo,
   registrarArrollamientoSiCorresponde,
 } from "./arrollamientos.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import {
   actorDe,
   ahoraDe,
@@ -964,7 +965,7 @@ export async function editarSuceso(
     await autorizada(false);
     const fila = await autorizada(true);
     if (cambios.version !== fila.version) throw versionCambiada();
-    // Técnico 8.3: un suceso cerrado (T1-30) no cambia más; la base también lo rechaza.
+    // Un suceso cerrado (T1-30) no cambia más; la base también lo rechaza. Es una decisión nuestra, ningún artículo lo pide.
     if (fila.estado === "cerrado") {
       throw new ErrorDeDominio({
         codigo: "conflicto",
@@ -1010,6 +1011,7 @@ export async function editarSuceso(
     const ubicacion = reubicar
       ? await ubicar(deps, trx, despues)
       : { km: anterior.km, fuera_de_la_concesion: anterior.fueraDeLaConcesion, tramo_id: anterior.tramoId };
+    const antes = await fotosDeSucesos(trx, [id]);
     await trx
       .updateTable("sucesos.sucesos")
       .set({ ...columnas(despues, validado), ...ubicacion })
@@ -1032,6 +1034,12 @@ export async function editarSuceso(
       .set({ version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
       .where("id", "=", id)
       .execute();
+    // Contrato 7.6.4.2: el expediente dice qué cambió desde el alta (T1-496).
+    const guardados = await registrarCambiosDelSuceso(
+      trx,
+      antes,
+      personas.map(({ cambio }) => (cambio.campo === "jefeTren" ? "jefe_tren" : "conductor")),
+    );
     const nueva = await leerFila(trx, id);
     await sincronizarRelojes(deps, trx, nueva);
     // REQ-SUC-028: lo que la estadística por convenio suma del suceso, desde ahora (la de un corte anterior no cambia).
@@ -1043,6 +1051,7 @@ export async function editarSuceso(
       accion: "modificar",
       recurso: recursoDelSuceso(id),
       de: "suceso",
+      cambios: guardados.get(id) ?? [],
       origen: { tabla: "sucesos", id },
       dueno: { sucesoId: id },
       antes: anterior,
@@ -1087,17 +1096,21 @@ export async function informarSuceso(
       throw faltantesComoError(fila.datos_faltantes, "El suceso no pasa a «informado» mientras falte un dato");
     }
     const anterior = sucesoDe(fila);
+    const antes = await fotosDeSucesos(trx, [id]);
     await trx
       .updateTable("sucesos.sucesos")
       .set({ estado: "informado", version: sql<number>`version + 1`, actualizado_en: sql<Date>`now()` })
       .where("id", "=", id)
       .execute();
+    // La fila del estado marca cuándo se informó: lo que cambió antes y después se lee contra ella (T1-496).
+    const guardados = await registrarCambiosDelSuceso(trx, antes);
     const suceso = sucesoDe(await leerFila(trx, id));
     await auditarCambio(trx, {
       actor: actorDe(usuario),
       accion: "modificar",
       recurso: recursoDelSuceso(id),
       de: "suceso",
+      cambios: guardados.get(id) ?? [],
       origen: { tabla: "sucesos", id },
       dueno: { sucesoId: id },
       antes: anterior,

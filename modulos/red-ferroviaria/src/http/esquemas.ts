@@ -128,10 +128,38 @@ export const parametroTramo = {
   properties: { tramoId: { type: "string", pattern: "^\\d{1,18}$" } },
 } as const;
 
+/** La numeración de los km que se leen, que devuelve un pedido con km (T1-560; REQ-RED-003). */
+const numeracion = {
+  type: "string",
+  description:
+    "La numeración de los km que devuelve esta lectura: las progresivas que el ramal tiene a su fecha. `0` si nunca se corrió " +
+    "un tramo. Va tal cual en el pedido que se arma con estos km, que responde 409 si los toma con las progresivas de otra " +
+    "fecha o si después se corrió un tramo del ramal. No se interpreta: solo se compara",
+} as const;
+
 export const versionesDeTramo = {
   type: "object",
   required: ["tramoId", "versiones"],
-  properties: { tramoId: { type: "string" }, versiones: { type: "array", items: tramo } },
+  properties: {
+    tramoId: { type: "string" },
+    versiones: {
+      type: "array",
+      items: {
+        ...tramo,
+        required: [...tramo.required, "numeracion"],
+        properties: {
+          ...tramo.properties,
+          numeracion: {
+            ...numeracion,
+            description:
+              "La numeración de los km de esta versión: la de hoy si rige; si ya terminó, la de sus últimos días; si todavía no " +
+              "empezó, la de su comienzo. Al corregir las progresivas del tramo va la de la última. `0` si nunca se corrió un " +
+              "tramo del ramal",
+          },
+        },
+      },
+    },
+  },
 } as const;
 
 export const consultaDeSituaciones = {
@@ -194,9 +222,11 @@ export const consultaDeFicha = {
 
 export const ficha = {
   type: "object",
-  required: ["ramal", "km", "fecha", "distanciaKm", "dentro"],
-  description: "`FichaDeUbicacion` de contratos.ts: todo lo que regía en ese punto a la fecha",
+  required: ["ramal", "km", "fecha", "distanciaKm", "dentro", "numeracion"],
+  description:
+    "`FichaDeUbicacion` de contratos.ts: todo lo que regía en ese punto a la fecha, y la numeración de los km a esa fecha",
   properties: {
+    numeracion,
     ramal: { type: "string" },
     km: { type: "number" },
     fecha,
@@ -262,6 +292,7 @@ export const paginaDeBajasYCorrecciones = {
             enum: [
               "tramo",
               "limite",
+              "responsable",
               "estacion",
               "paso-a-nivel",
               "obra-de-arte",
@@ -473,8 +504,8 @@ export const segmentoDeCapa = {
 
 export const segmentosDelRamal = {
   type: "object",
-  required: ["fecha", "ramal", "segmentos"],
-  properties: { fecha, ramal: { type: "string" }, segmentos: { type: "array", items: segmentoDeCapa } },
+  required: ["fecha", "ramal", "numeracion", "segmentos"],
+  properties: { fecha, ramal: { type: "string" }, numeracion, segmentos: { type: "array", items: segmentoDeCapa } },
 } as const;
 
 export const consultaDeCapa = {

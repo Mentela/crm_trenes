@@ -16,7 +16,6 @@
 // El km y los datos del anexo se corrigen aparte (T1-482, `correccionesDeObra.ts`): la fila de `obras_de_arte` es lo que
 // se cargó, y lo que regía a una fecha se lee siempre con `obrasConSusDatos`.
 import { createHash } from "node:crypto";
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { noEncontrado, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -69,6 +68,7 @@ import {
 } from "../dominio/obrasDeArte.ts";
 import { provinciaDistinta } from "../dominio/pasosANivel.ts";
 import { puntosAMenosDe } from "../dominio/puntos.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { canonico } from "./anexoIII.ts";
 import { avisosDeLugaresConBajas, noDadoDeBaja } from "./dadosDeBaja.ts";
@@ -77,6 +77,7 @@ import { jurisdiccionesALaFecha } from "./jurisdicciones.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { DISTANCIA_MAXIMA_KM, distanciaInvalida, fechaInvalida } from "./puntos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas">;
@@ -265,7 +266,7 @@ export async function importarObrasDeArte<E>(
           fecha: vigenteDesde,
           origen: "inventario-inicial",
           inspector: null,
-          observaciones: `PBCP de ${linea}, anexo 1, listado de obras de arte (${archivo})`,
+          observaciones: `PBCP de ${linea}, anexo 1, listado de obras de arte (importación ${importacionId})`,
           actor: contexto.actor,
         });
       }
@@ -281,13 +282,18 @@ export async function importarObrasDeArte<E>(
       filas: informe.filas,
       obrasNuevas,
     };
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "importacion",
+      linea,
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.importacion/${importacionId}`,
       despues: datos,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.obrasDeArteImportadas, datos });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.obrasDeArteImportadas,
+      datos: { ...datos, archivo: MARCA_DE_RESERVADO },
+    });
     return { importacionId, huella, informe, obrasNuevas, filasCargadas: filas.map((f) => f.origen) };
   });
 }
@@ -363,14 +369,21 @@ export async function calificarObraDeArte<E>(
       inspector: valida.inspector,
       observaciones: valida.observaciones,
     };
-    const datos: DatosObraDeArteCalificada = { ...nueva, obraDeArteId, linea: obra.linea, ramal: obra.ramal };
-    await auditar<Tablas>(trx, {
+    const datos = { ...nueva, obraDeArteId, linea: obra.linea, ramal: obra.ramal };
+    await auditarSinTextos(trx, {
+      de: "calificacion",
+      linea: obra.linea,
       actor: contexto.actor,
       accion: "calificar-obra-de-arte",
       recurso: `red-ferroviaria.${recurso(obraDeArteId)}`,
       despues: datos,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.obraDeArteCalificada, datos });
+    // Ley 25.326: quién inspeccionó queda en el módulo; el evento lleva el id de la calificación.
+    const { inspector: _inspector, ...delEvento } = datos;
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.obraDeArteCalificada,
+      datos: delEvento satisfies DatosObraDeArteCalificada,
+    });
     return nueva;
   });
 }

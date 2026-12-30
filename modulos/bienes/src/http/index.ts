@@ -76,6 +76,13 @@ import {
 import { registrarRutasDelCierreDeFotos } from "./cierreDeFotos.ts";
 import { registrarRutasDelCierreDePdf } from "./cierreDePdf.ts";
 import {
+  actaPublica,
+  comunicacionPublica,
+  inventarioPublico,
+  reclamoPublico,
+  registrarRutasDeLosPdf,
+} from "./descargaDeLosPdf.ts";
+import {
   bien,
   cambiosDeBien,
   consultaALaFecha,
@@ -732,7 +739,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           response: { 200: inventarioInicial, ...erroresDeLecturaDelInventario },
         },
       },
-      (request) => leerInventarioInicial(dependencias, usuarioDe(request), request.params.id),
+      async (request) =>
+        inventarioPublico(await leerInventarioInicial(dependencias, usuarioDe(request), request.params.id)),
     );
 
     app.post<{ Params: { id: string } }>(
@@ -744,7 +752,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           description:
             "Recalcula la huella del contenido, lee el PDF del acta y las constancias de envío del almacén (que " +
             "verifica su SHA-256), mira que cada uno tenga una sola versión, la registrada (si se borró y se volvió a " +
-            "subir, no coincide; si el almacén no deja ver el historial, queda `sinVerificar`), y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
+            "subir, no coincide; si el almacén no deja leerlo o ver su historial, queda `sinVerificar`), y los compara con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
             "comprobó y contra qué, sin la clave ni la versión del almacén (van en la auditoría); quién firmó lo verifica una persona mirando el PDF.",
           tags: TAGS_DE_LINEA_DE_BASE,
           params: parametroId,
@@ -782,7 +790,10 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           ...resto,
           archivo: pdfDesdeElCuerpo(archivo),
         });
-        return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`).send(acta);
+        return reply
+          .status(201)
+          .header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`)
+          .send(actaPublica(acta));
       },
     );
 
@@ -811,9 +822,19 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           request.params.id,
           { ...resto, constanciaDeEnvio: pdfDesdeElCuerpo(constanciaDeEnvio) },
         );
-        return reply.status(201).header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`).send(comunicacion);
+        return reply
+          .status(201)
+          .header("location", `${INVENTARIOS_INICIALES}/${request.params.id}`)
+          .send(comunicacionPublica(comunicacion));
       },
     );
+
+    // T1-381: la descarga de cada PDF del inventario y del reclamo.
+    registrarRutasDeLosPdf(app, dependencias, {
+      inventarios: INVENTARIOS_INICIALES,
+      reclamos: RECLAMOS,
+      tags: TAGS_DE_LINEA_DE_BASE,
+    });
 
     // T1-476: lo pide congelar una persona y lo confirma otra. Es la única forma de congelarlo (T1-478).
     registrarRutasDelCongelamiento(app, dependencias);
@@ -854,7 +875,10 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           response: { 200: paginaDeReclamos, ...erroresDeLecturaDeReclamos },
         },
       },
-      (request) => listarReclamos(dependencias, usuarioDe(request), request.query),
+      async (request) => {
+        const { reclamos, siguiente } = await listarReclamos(dependencias, usuarioDe(request), request.query);
+        return { reclamos: reclamos.map(reclamoPublico), siguiente };
+      },
     );
 
     app.post<{ Body: NuevoReclamo }>(
@@ -875,7 +899,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
       async (request, reply) => {
         const creado = await registrarReclamo(dependencias, usuarioDe(request), request.body);
-        return reply.status(201).header("location", `${RECLAMOS}/${creado.id}`).send(creado);
+        return reply.status(201).header("location", `${RECLAMOS}/${creado.id}`).send(reclamoPublico(creado));
       },
     );
 
@@ -890,7 +914,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           response: { 200: reclamo, ...erroresDeLecturaDeReclamos },
         },
       },
-      (request) => leerReclamo(dependencias, usuarioDe(request), request.params.id),
+      async (request) => reclamoPublico(await leerReclamo(dependencias, usuarioDe(request), request.params.id)),
     );
 
     app.patch<{ Params: { id: string }; Body: CambiosDeReclamo }>(
@@ -908,7 +932,8 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           response: { 200: reclamo, ...erroresDeEscrituraDeReclamos },
         },
       },
-      (request) => editarReclamo(dependencias, usuarioDe(request), request.params.id, request.body),
+      async (request) =>
+        reclamoPublico(await editarReclamo(dependencias, usuarioDe(request), request.params.id, request.body)),
     );
 
     // T1-175 (ADR 0017, A + D): el acta de constatación de la AC en el reclamo, la confirmación de otra persona, la
@@ -943,7 +968,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
             ...resto,
             archivo: pdfDesdeElCuerpo(archivo),
           });
-          return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(adjunta);
+          return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(reclamoPublico(adjunta));
         } catch (error) {
           conReintento(reply, error);
           throw error;
@@ -984,7 +1009,10 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
       },
       async (request, reply) => {
         const confirmado = await confirmarConstatacion(dependencias, usuarioDe(request), request.params.id);
-        return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(confirmado);
+        return reply
+          .status(201)
+          .header("location", `${RECLAMOS}/${request.params.id}`)
+          .send(reclamoPublico(confirmado));
       },
     );
 
@@ -1017,7 +1045,10 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
             request.params.id,
             { ...resto, constanciaDeEnvio: pdfDesdeElCuerpo(constanciaDeEnvio) },
           );
-          return reply.status(201).header("location", `${RECLAMOS}/${request.params.id}`).send(comunicacion);
+          return reply
+            .status(201)
+            .header("location", `${RECLAMOS}/${request.params.id}`)
+            .send(comunicacionPublica(comunicacion));
         } catch (error) {
           conReintento(reply, error);
           throw error;
@@ -1032,7 +1063,9 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
         schema: {
           summary: "Verifica el acta de constatación del reclamo contra el almacén y la auditoría (REQ-BIE-007)",
           description:
-            "Lee el PDF del acta y las constancias de envío del almacén (que verifica su SHA-256) y compara el acta, la " +
+            "Lee el PDF del acta y las constancias de envío del almacén (que verifica su SHA-256), mira el historial de " +
+            "la clave de cada PDF (uno borrado y vuelto a subir, aun con los mismos bytes, no coincide; uno que el " +
+            "almacén no deja ver queda `sinVerificar`) y compara el acta, la " +
             "confirmación y cada comunicación con los registros encadenados en la auditoría (ADR 0017, D). Dice qué " +
             "comprobó y contra qué, sin la clave ni la versión del almacén (van en la auditoría); quién constató lo verifica una persona mirando el PDF.",
           tags: TAGS_DE_LINEA_DE_BASE,
@@ -1040,7 +1073,7 @@ export function crearPluginDeBienes(dependencias: DependenciasDelModuloDeBienes)
           response: { 200: verificacionDeLaConstatacion, ...erroresDeLecturaDeReclamos },
         },
       },
-      (request) => verificarConstatacion(dependencias, usuarioDe(request), request.params.id),
+      (request) => verificarConstatacion(dependencias, usuarioDe(request), request.params.id, request.log),
     );
   };
 }

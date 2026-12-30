@@ -20,6 +20,7 @@ requiere_humano: true
 - Resuelve cada rechazo de la API con un mensaje que dice qué pasó y qué hacer, también el del envío de un corte que muestra un texto reservado y su confirmación con motivo.
 - Resuelve también el 409 de un texto que se repite ([T1-559](T1-559-sucesos-prioridad-alta-el-mismo-texto-reservado-no-sale-en-claro-sin-decidirlo.md)): marcar la copia o dejarla en claro, con motivo.
 - El tope de 200 marcas por pedido no deja sin salida a un semestre con más textos reservados: lo ya reservado se puede mantener sin repetirlo, o el tope sube con su fundamento.
+- Al marcar un texto y antes de emitir, muestra las causas y las medidas del mismo documento que se le parecen: iguales sin contar mayúsculas, acentos, espacios ni puntuación. Es un aviso y no frena: la API compara solo el texto idéntico.
 - El motivo escrito no se pierde si la API rechaza el pedido.
 - La pantalla del registro deja de decir que el mismo corte da siempre la misma huella: para un externo cambia si después se reserva un texto.
 - Accesible y con e2e. `pnpm verificar` en verde.
@@ -31,4 +32,4 @@ requiere_humano: true
 ## Notas
 
 - **Sensible, prioridad alta.** Lleva la sección «Para la revisión final»: tema 3 (Datos personales y reservados).
-- Decidida por la sesión de revisión en la PR #567, 2026-12-28.
+- Decidida por la sesión de revisión en la PR #567, 2026-12-28. Lo de los textos parecidos, en la PR #582, 2026-12-29.

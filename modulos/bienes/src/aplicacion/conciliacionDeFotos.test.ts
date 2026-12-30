@@ -343,7 +343,10 @@ describe("conciliar las fotos pendientes (T1-206)", () => {
       expect(await filaDeFoto(sana.foto.id)).toMatchObject({ estado: "guardada" });
       expect(await deLaConciliacion(conError.observacionId)).toEqual([]);
       const aviso = avisos.find((a) => JSON.stringify(a).includes(conError.foto.id));
-      expect(JSON.stringify(aviso)).toContain("Las credenciales del S3 vencieron");
+      // T1-557: al log va el código, no el mensaje, y la clave que pone el módulo.
+      const error = { codigo: "Error", estado: null, pedido: null };
+      expect(aviso?.[0]).toEqual({ fotoId: conError.foto.id, clave: conError.foto.clave, codigo: "Error", error });
+      expect(JSON.stringify(avisos)).not.toContain("credenciales");
       expect(JSON.stringify(avisos)).not.toContain(Buffer.from(conError.contenido).toString("base64"));
     } finally {
       fallanAlConsultar.delete(conError.foto.clave);
@@ -584,7 +587,15 @@ describe("la retención COMPLIANCE y el tipo del objeto antes de asentar la foto
     expect(resultado.pendientes).toContain(antes.id);
     expect(await filaDeFoto(antes.id)).toMatchObject({ estado: "pendiente" });
     expect(await deLaConciliacion(observacionId)).toEqual([]);
-    expect(JSON.stringify(avisos.find((a) => JSON.stringify(a).includes(antes.id)))).toContain("Access Denied");
+    // T1-557: al log va el código y el estado, no el mensaje.
+    const error = { codigo: "AccessDenied", estado: 403, pedido: null };
+    expect(avisos.find((a) => JSON.stringify(a).includes(antes.id))?.[0]).toEqual({
+      fotoId: antes.id,
+      clave: antes.clave,
+      codigo: "AccessDenied",
+      error,
+    });
+    expect(JSON.stringify(avisos)).not.toContain("Access Denied");
   });
 });
 

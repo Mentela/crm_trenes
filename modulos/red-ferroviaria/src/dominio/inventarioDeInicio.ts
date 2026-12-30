@@ -10,6 +10,7 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { CLASES_DE_VIA, type ClaseDeVia } from "./capas.ts";
 import { ordenDeClase } from "./claseDeVia.ts";
 import { normalizarKm } from "./km.ts";
+import { faltasDeLaPersona } from "./textosEnLaAuditoria.ts";
 import {
   type ErrorDeCampo,
   esFechaCivil,
@@ -775,7 +776,7 @@ export const MAXIMO_DE_CORRECCIONES_POR_CONFORMIDAD = 500;
 /** La constancia de quién dio la conformidad según el acta: lo que figura en el PDF, tal como lo carga una persona. */
 export type ConstanciaDeConformidad = {
   parte: ParteDeLaConformidad;
-  /** Nombre (y documento) del representante que figura en el acta. */
+  /** El nombre del representante que figura en el acta, solo: queda en la auditoría como prueba de quién la dio. */
   representante: string;
   /** Cargo o poder con que figura. */
   cargo: string;
@@ -796,7 +797,8 @@ export type DatosDeLaConformidad = {
   discrepancias: string[];
   /** La huella del contenido de esas correcciones que figura impresa en el acta. */
   huellaDelContenido: string;
-  constancia: ConstanciaDeConformidad;
+  /** `documento`: el del representante, si el acta lo dice. No va a la auditoría ni al evento (T1-500; Ley 25.326). */
+  constancia: ConstanciaDeConformidad & { documento: string | null };
   comunicacion: ComunicacionDeLaHuella;
 };
 
@@ -817,7 +819,7 @@ const ordenNumerico = (a: string, b: string) => (BigInt(a) < BigInt(b) ? -1 : Bi
 /**
  * Valida lo que figura en el acta o nota de conformidad (sin los PDF, que valida la aplicación): la línea, las
  * correcciones que cubre (ids, al menos una, sin repetir), la huella impresa, la constancia de quién dio la conformidad
- * según el acta (parte BCyL o CNRT, representante, cargo y fecha no futura) y la comunicación fehaciente de la huella
+ * según el acta (parte BCyL o CNRT, representante y, aparte, su documento, cargo y fecha no futura) y la comunicación fehaciente de la huella
  * (contrato 34.3: medio, destinatarios con la CNRT y BCyL, y fecha de envío no futura ni anterior a la conformidad).
  */
 export function validarConformidad(entrada: unknown, hoy: FechaCivil): DatosDeLaConformidad {
@@ -860,10 +862,21 @@ export function validarConformidad(entrada: unknown, hoy: FechaCivil): DatosDeLa
   const representante = textoCorto(
     c.representante,
     "constancia/representante",
-    "Nombre y documento del representante que figura en el acta",
+    "Nombre del representante que figura en el acta, sin su documento",
     errores,
   );
   const cargo = textoCorto(c.cargo, "constancia/cargo", "Cargo o poder que figura en el acta", errores);
+  // Ley 25.326, art. 4: el nombre y el cargo quedan en la auditoría, así que van solos.
+  errores.push(
+    ...faltasDeLaPersona(
+      { nombre: representante, cargo },
+      { nombre: "constancia/representante", cargo: "constancia/cargo" },
+    ),
+  );
+  const documento =
+    c.documento === undefined || c.documento === null
+      ? null
+      : textoCorto(c.documento, "constancia/documento", "El documento del representante; sin él, no se manda", errores);
   const fecha = fechaNoFutura(c.fecha, "constancia/fecha", hoy, errores);
   const m = comoObjeto(e.comunicacion);
   const medio = texto(m.medio) as MedioFehaciente;
@@ -908,7 +921,7 @@ export function validarConformidad(entrada: unknown, hoy: FechaCivil): DatosDeLa
     linea,
     discrepancias: ids.sort(ordenNumerico),
     huellaDelContenido,
-    constancia: { parte, representante, cargo, fecha },
+    constancia: { parte, representante, cargo, fecha, documento },
     comunicacion: { medio, destinatarios, fechaDeEnvio },
   };
 }

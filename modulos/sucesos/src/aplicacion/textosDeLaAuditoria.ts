@@ -10,6 +10,9 @@
 // frena a las demás escrituras. La fila de un suceso toma su `FOR KEY SHARE` por la clave foránea: quien bloquea algo más del
 // suceso lo toma antes (`BloqueoDelSuceso` en `delSuceso.ts`).
 //
+// Seis campos del suceso (tren, locomotora, origen, destino, clima y vagones) no van a esa tabla: sus dos valores ya están en
+// `cambios_del_suceso` (T1-496) y el registro lleva en `despues.cambiosGuardados` qué campo cambió y el id de su fila (T1-567).
+//
 // Ninguna ruta de consulta muestra sus textos. Los leen las exportaciones (`exportacion.ts`); la vista previa de la revisión de
 // ubicaciones (`revisionDeUbicaciones.ts`) lee la tabla solo para contar los pedidos de una autoridad. Para reconstruir una
 // edición: el `antes` del registro con cada texto de `textosGuardados` en su `campo`; un «[reservado]» que no está ahí no cambió en esa edición, y su valor es el del registro siguiente o, si no hay
@@ -18,8 +21,10 @@ import { auditar } from "@crm/auditoria";
 import { sql } from "@crm/db";
 import { ErrorDeDominio, nuevoId } from "@crm/nucleo";
 import type { TablasDeSucesos } from "../db/esquema.ts";
+import { CON_VALORES_RESERVADOS } from "../dominio/cambiosDelSuceso.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import { cambioAuditado, type RegistroAuditado, type TextoSuelto } from "../dominio/textosEnLaAuditoria.ts";
+import type { CambioGuardado } from "./cambiosDelSuceso.ts";
 import type { Trx } from "./comun.ts";
 
 /** Por quién se autoriza el texto: el suceso del que es o, en el plan de respuesta, la empresa y la ubicación. */
@@ -71,25 +76,51 @@ async function guardarTextos(
 }
 
 /**
+ * De qué registro es la edición. La de un suceso trae las filas que devolvió `registrarCambiosDelSuceso` en la misma
+ * transacción, también cuando son ninguna.
+ */
+type RegistroEditado =
+  | { de: Exclude<RegistroAuditado, "suceso"> }
+  | { de: "suceso"; cambios: readonly CambioGuardado[] };
+
+/**
+ * Los textos pisados que van a `textos_de_la_auditoria`: todos menos los que ya están en su fila de `cambios_del_suceso`
+ * (T1-567; REQ-PLA-003; contrato 24.3.3). Si uno no tiene fila, falla y se deshace todo: su valor se perdería sin aviso.
+ */
+function sinLosDeCambios(pisados: readonly TextoSuelto[], cambios: readonly CambioGuardado[]) {
+  return pisados.filter(({ campo }) => {
+    if (!CON_VALORES_RESERVADOS.includes(campo)) return true;
+    // El mensaje no lleva el valor: puede terminar en el log (Ley 25.326).
+    if (!cambios.some((cambio) => cambio.campo === campo)) {
+      throw new Error(`El valor anterior de ${campo} no tiene su fila en cambios_del_suceso`);
+    }
+    return false;
+  });
+}
+
+/**
  * Audita la edición de un registro con textos reservados: `antes` y `despues` van con «[reservado]» y los valores que la
  * edición pisó quedan en la tabla, con su id en `antes.textosGuardados`. `de` dice qué textos lleva el registro
  * (`RESERVADOS_EN_LA_AUDITORIA`). Con `motivo` (T1-442), lo que escribió quien corrigió también va a la tabla, y en
- * `despues` queda «[reservado]» y su id. Va después de escribir el cambio.
+ * `despues` queda «[reservado]» y su id. En un suceso, `despues.cambiosGuardados` dice cuáles de los campos con sus valores en
+ * `cambios_del_suceso` cambiaron y el id de cada fila. Va después de escribir el cambio.
  */
 export async function auditarCambio(
   trx: Trx,
-  cambio: Registro & {
-    de: RegistroAuditado;
-    origen: OrigenDelTexto;
-    dueno: DuenoDelTexto;
-    antes: object;
-    despues: object;
-    motivo?: string;
-  },
+  cambio: Registro &
+    RegistroEditado & {
+      origen: OrigenDelTexto;
+      dueno: DuenoDelTexto;
+      antes: object;
+      despues: object;
+      motivo?: string;
+    },
 ) {
   const { de, origen, dueno, actor, accion, recurso, motivo } = cambio;
   const { antes, despues, pisados } = cambioAuditado(de, cambio.antes, cambio.despues);
-  const guardados = await guardarTextos(trx, "valor_anterior", cambio, origen, dueno, pisados);
+  const enCambios = cambio.de === "suceso" ? cambio.cambios : [];
+  const sueltos = cambio.de === "suceso" ? sinLosDeCambios(pisados, enCambios) : pisados;
+  const guardados = await guardarTextos(trx, "valor_anterior", cambio, origen, dueno, sueltos);
   const conMotivo =
     motivo === undefined
       ? {}
@@ -104,7 +135,7 @@ export async function auditarCambio(
     accion,
     recurso,
     antes: { ...antes, ...guardados },
-    despues: { ...despues, ...conMotivo },
+    despues: { ...despues, ...conMotivo, ...(enCambios.length > 0 ? { cambiosGuardados: enCambios } : {}) },
   });
 }
 

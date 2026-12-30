@@ -10,7 +10,7 @@
 //      bucket y ya guardó algo ahí, la más reciente está y lo del anterior parece perdido. Si falla, traba solo a esas
 //      pendientes: se pueden asentar, pero no reciben ninguna marca negativa (revisión de la PR #441).
 // Los errores de este archivo los guarda pg-boss (`pgboss.job.output`): llevan el motivo, el id de la foto y cuentas,
-// nunca el error crudo del almacén (su mensaje va al log).
+// nunca el error crudo del almacén. Al log va lo que deja `errorDelAlmacen.ts`: el código, el estado y el pedido (T1-557).
 import type { ArchivoConsultado } from "@crm/archivos";
 import { sql } from "@crm/db";
 import {
@@ -27,6 +27,7 @@ import type {
   LogDeLaConciliacion,
   ResultadoDeLaConciliacion,
 } from "./conciliacionDeFotos.ts";
+import { codigoDelErrorDelAlmacen, detalleDelError } from "./errorDelAlmacen.ts";
 
 /** El código del error: el SQLSTATE de PostgreSQL, el de Node (`ECONNRESET`) o el de un `ErrorDeDominio`. */
 export const codigoDelError = (error: unknown): string | null => {
@@ -35,14 +36,6 @@ export const codigoDelError = (error: unknown): string | null => {
   if (typeof codigo.codigo === "string") return codigo.codigo;
   return null;
 };
-
-/** El código de un error del almacén o, si no tiene, su nombre (`AccessDenied`). */
-export const codigoDelErrorDelAlmacen = (error: unknown): string | null =>
-  codigoDelError(error) ?? (error instanceof Error ? error.name : null);
-
-/** El detalle de un error del almacén para el log (el mensaje de S3 no trae datos de la fila). */
-export const detalleDelError = (error: unknown) =>
-  error instanceof Error ? { nombre: error.name, mensaje: error.message } : String(error);
 
 /** Lo que se encontró de la retención de una versión, con la mínima exigida (fechas ISO, para la auditoría y el log). */
 export type RetencionDelHallazgo = {

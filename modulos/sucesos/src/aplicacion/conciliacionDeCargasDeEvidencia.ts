@@ -32,6 +32,7 @@ import { sql } from "@crm/db";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { EstadoDeConciliacionDeCarga, MotivoDeConciliacionDeCarga, TablasDeSucesos } from "../db/esquema.ts";
 import type { Db, Trx } from "./comun.ts";
+import { detalleDelError, errorParaElLog } from "./errorDelAlmacen.ts";
 
 /** Quién escribe la conciliación en la auditoría. */
 export const ACTOR_DE_LA_CONCILIACION_DE_CARGAS = "sistema:sucesos.conciliar-cargas-de-evidencia";
@@ -223,16 +224,6 @@ const tieneEvidencia = async (trx: Trx, id: string) =>
   (await trx.selectFrom("sucesos.evidencias_del_suceso").select("id").where("id", "=", id).executeTakeFirst()) !==
   undefined;
 
-/** El código SQLSTATE de un error de PostgreSQL, si lo trae (sin `detail`, que puede llevar valores de la fila). */
-const codigoDe = (error: Error): { codigo?: string } =>
-  "code" in error && typeof error.code === "string" ? { codigo: error.code } : {};
-
-/** El error para el log: nombre, mensaje y código SQLSTATE, sin `detail` (puede llevar valores de la fila). */
-const errorParaElLog = (error: unknown) =>
-  error instanceof Error
-    ? { nombre: error.name, mensaje: error.message, ...codigoDe(error) }
-    : { nombre: typeof error };
-
 type Desenlace = EstadoDeConciliacionDeCarga | "pendiente" | "ya-resuelta";
 
 /** Concilia una carga con la fila ya bloqueada. Devuelve cómo quedó. */
@@ -244,13 +235,13 @@ async function conciliarUna(
 ): Promise<Desenlace> {
   const hallazgo = await buscarEnElAlmacen(deps.almacen, carga.clave);
   if (hallazgo.tipo === "error") {
-    // Red, credenciales, bucket: queda para la próxima corrida. En el log, nunca el contenido.
-    const { error } = hallazgo;
+    // Red, credenciales, bucket: queda para la próxima corrida. En el log, la clave que pidió el módulo y, de lo que
+    // contestó el almacén, solo el código, el estado y el pedido (T1-558; Ley 25.326, arts. 4 y 9).
     deps.log?.warn(
       {
         cargaId: carga.id,
         clave: carga.clave,
-        error: error instanceof Error ? { nombre: error.name, mensaje: error.message } : String(error),
+        error: detalleDelError(hallazgo.error),
       },
       "No se pudo conciliar la carga de evidencia con el almacén: sigue pendiente",
     );
@@ -321,7 +312,7 @@ export async function conciliarCargasDeEvidencia(
         if (desenlace !== "ya-resuelta") destino[desenlace].push(id);
       } catch (error) {
         // La transacción de esta carga volvió atrás: sigue sin marca y se vuelve a mirar en la próxima vuelta. En el
-        // log, el id de la carga y el error, sin la clave ni el contenido.
+        // log, el id de la carga y la clase y el código del error, sin la clave ni el contenido.
         resultado.conError.push(id);
         deps.log?.warn(
           { cargaId: id, error: errorParaElLog(error) },

@@ -49,6 +49,7 @@ import {
   registrarSuceso,
   registrarVersion,
   situacionDelPlan,
+  subidaFallida,
 } from "../aplicacion/index.ts";
 import {
   type Comunicacion,
@@ -166,6 +167,13 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
     const leerSucesos = { accion: "leer", recurso: "sucesos.suceso" } as const;
     const escribirSucesos = { accion: "escribir", recurso: "sucesos.suceso" } as const;
 
+    // Una subida que falla deja su aviso con la clave que puso el módulo y, de la causa, el código, el estado HTTP y el id
+    // del pedido (T1-558; REQ-PLA-003; Ley 25.326, arts. 4 y 9). Vale para toda ruta de acá abajo, y no cambia la respuesta.
+    app.addHook("onError", async (request, _reply, error) => {
+      const fallida = subidaFallida(error);
+      if (fallida) request.log.warn(fallida, "No se pudo subir el archivo al almacén");
+    });
+
     // --- El suceso: alta, edición, informe, consulta y listado (REQ-SUC-001 y REQ-SUC-002) ----------------------
 
     app.get<{ Querystring: FiltroDeSucesos }>(
@@ -258,7 +266,8 @@ export function crearPluginDeSucesos(dependencias: DependenciasDeSucesos): Fasti
             "informado no puede quedar con datos faltantes. Con el arrollamiento registrado no se reclasifica a algo " +
             "que deja de serlo (409 `arrollamiento-registrado`; CCT LF art. 34). Con bienes afectados cargados no cambia " +
             "la línea ni la fecha civil del suceso (409 `suceso-con-bienes-afectados`; REQ-SUC-027): se corrigen antes " +
-            "de cargar los bienes. Publica `sucesos.suceso-actualizado`. " +
+            "de cargar los bienes. Cada dato que cambia desde el alta queda en `cambios_del_suceso` y sale en " +
+            "su expediente (contrato 7.6.4.2). Publica `sucesos.suceso-actualizado`. " +
             `${PERSONAS_VACIAS} ${DATOS_DE_LA_PERSONA_EN_LA_EDICION}`,
           tags: TAGS_DEL_SUCESO,
           params: parametroId,

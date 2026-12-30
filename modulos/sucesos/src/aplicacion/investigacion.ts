@@ -6,7 +6,7 @@
 //   las medidas correctivas y su cronograma (las medidas de origen «investigación» de `aplicacion/medidas.ts`). Se
 //   completa mientras no está firmado; firmado guarda la huella SHA-256 de lo firmado y no cambia más.
 // - Técnico 8.3: el suceso se cierra normalizado, con el informe firmado y el expediente presentado y completo para el
-//   cierre. Cerrado no cambia más (la base lo rechaza).
+//   cierre. Que cerrado no cambie más (la base lo rechaza) es una decisión nuestra: ningún artículo lo pide.
 import { createHash } from "node:crypto";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -19,6 +19,7 @@ import { validarEmpresaQueFirma } from "../dominio/expediente.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/exportacion.ts";
 import { validarCierre, validarFirmaDelInforme } from "../dominio/investigacion.ts";
 import { auditado } from "../dominio/textosEnLaAuditoria.ts";
+import { fotosDeSucesos, registrarCambiosDelSuceso } from "./cambiosDelSuceso.ts";
 import {
   actorDe,
   ahoraDe,
@@ -271,7 +272,7 @@ async function estadoDelSuceso(db: Db | Trx, sucesoId: string) {
   return estado;
 }
 
-const sucesoCerrado = () => conflicto("El suceso está cerrado", "Un suceso cerrado no cambia más (técnico 8.3)");
+const sucesoCerrado = () => conflicto("El suceso está cerrado", "Un suceso cerrado no cambia más");
 
 /**
  * Técnico 8.3.3 y contrato 7.6.4.2: registra el informe de la investigación interna del suceso (uno por suceso), sin
@@ -492,6 +493,7 @@ export async function cerrarSuceso(
       expediente: await expedienteParaElCierre(trx, suceso),
     });
     const anterior = sucesoDe(fila);
+    const antes = await fotosDeSucesos(trx, [sucesoId]);
     const ahora = ahoraDe(deps);
     await trx
       .updateTable("sucesos.sucesos")
@@ -504,6 +506,7 @@ export async function cerrarSuceso(
       })
       .where("id", "=", sucesoId)
       .execute();
+    await registrarCambiosDelSuceso(trx, antes);
     const cerrado = sucesoDe(await consultaDeSucesos(trx).where("s.id", "=", sucesoId).executeTakeFirstOrThrow());
     const informeId = (informe as { id: string }).id;
     await auditar<TablasDeSucesos>(trx, {

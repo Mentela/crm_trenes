@@ -19,6 +19,7 @@ import {
   type PedidoDeCaso,
   type PedidoDeCorreccion,
   seSuperponen,
+  tramoPedido,
   validarPedidoDeCorreccion,
 } from "../dominio/datosDePaso.ts";
 import { pasoANivelInvalido } from "../dominio/pasosANivel.ts";
@@ -30,10 +31,11 @@ import { aplicarCondicionLegal, pasoParaCambiar, recursoDePaso } from "./condici
 import { corregir, hoyEnArgentina, type TrxDeCorreccion, ubicarPaso } from "./correcciones.ts";
 import { limitesDelRamal } from "./cruces.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
+import { type ConNumeracion, exigirNumeracionDelDato } from "./numeracionLeida.ts";
 import { datosDelPasoEnElTiempo } from "./pasosANivel.ts";
 import { rechazarPasoRepetido } from "./repetidos.ts";
 
-export type EntradaDeDatosDePaso = PedidoDeCorreccion & { pasoANivelId: string; motivo: string };
+export type EntradaDeDatosDePaso = PedidoDeCorreccion & ConNumeracion & { pasoANivelId: string; motivo: string };
 
 /** Técnico 27.10.4: la autoridad vial es de la calzada; un paso no puede ser peatonal en los días en que tiene una. */
 async function rechazarPeatonalConAutoridadVial(trx: TrxDeCorreccion, id: string, tipo: CampoCorregido) {
@@ -70,6 +72,15 @@ export const corregirDatosDePaso = (
       await candadoDeImportacion(linea).execute(trx);
       await pasoParaCambiar(trx, pasoANivelId, { vivo: true });
       const enElTiempo = await datosDelPasoEnElTiempo(trx, pasoANivelId);
+      if (entrada.km !== undefined) {
+        await exigirNumeracionDelDato(
+          trx,
+          ramal,
+          entrada,
+          { ...pedida, rige: tramoPedido(pedida, enElTiempo.km) },
+          hoy,
+        );
+      }
       const corregidos = decidirCorreccion(pedida, enElTiempo);
 
       for (const c of corregidos) {

@@ -3,6 +3,7 @@
 // documentación de cada evento está en SPEC.md. Un módulo maestro (red ferroviaria) no importa esto: se suscribe por
 // el nombre del evento y lo valida con su propio esquema (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
+import { eventoExterno } from "@crm/eventos/definicion";
 import type { Cargo } from "@crm/identidad";
 import type { DatoMinimoId } from "./dominio/avisoInicial.ts";
 import type { Canal } from "./dominio/avisos.ts";
@@ -36,7 +37,11 @@ export type { AreaDeLaPlanilla } from "./dominio/danos.ts";
 export type { Firmante, TipoDeDocumento } from "./dominio/expediente.ts";
 export type { EstadoDeMedida, OrigenDeMedida } from "./dominio/investigacion.ts";
 
-/** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
+/**
+ * Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. A un sistema
+ * externo sale solo lo que se define con `eventoExterno` (T1-551): los demás son internos, y en duda también. Los motivos
+ * están en SPEC.md, «Cuáles salen a un sistema externo».
+ */
 export const EVENTOS_DE_SUCESOS = {
   sucesoRegistrado: { tipo: "sucesos.suceso-registrado", version: 1 },
   sucesoActualizado: { tipo: "sucesos.suceso-actualizado", version: 1 },
@@ -88,7 +93,14 @@ export const EVENTOS_DE_SUCESOS = {
   comunicacionValidada: { tipo: "sucesos.comunicacion-validada", version: 1 },
   estadoDeSituacionEmitido: { tipo: "sucesos.estado-de-situacion-emitido", version: 1 },
   documentoParaLaCnrtEmitido: { tipo: "sucesos.documento-para-la-cnrt-emitido", version: 1 },
-  documentoEnviadoALaCnrt: { tipo: "sucesos.documento-enviado-a-la-cnrt", version: 1 },
+  // Contrato 7.6.5.1: el registro del envío es lo que le abre el documento a la CNRT. La emisión, antes, es interna.
+  documentoEnviadoALaCnrt: eventoExterno({
+    tipo: "sucesos.documento-enviado-a-la-cnrt",
+    version: 1,
+    motivo:
+      "Contrato 7.6.5.1 y técnico 8.4.1: el concesionario registró que ya le mandó el documento a la CNRT, que desde ese " +
+      "momento lo ve en el sistema con los mismos datos que lleva el evento",
+  }),
   envioALaCnrtValidado: { tipo: "sucesos.envio-a-la-cnrt-validado", version: 1 },
   envioALaCnrtAnulado: { tipo: "sucesos.envio-a-la-cnrt-anulado", version: 1 },
 } as const;
@@ -381,7 +393,26 @@ export type DatosOrdenDePasoANivelEmitida = Recurso & {
 /** Rutas reservadas de cada evento (`reservados` de `publicar`). */
 export const RESERVADOS_DE_SUCESOS = {
   arrollamientoRegistrado: ["conductor"],
+  convenioDePasajerosVinculado: ["tren"],
 } as const;
+
+/**
+ * Cómo se lee la tabla `cambios_del_suceso` de una exportación (T1-496; contrato 7.6.4.2; Ley 25.326): va en `notas` del
+ * manifiesto. Quien recibe el paquete no tiene que leer que no hubo cambios donde no se sabe, ni tomar por una corrección de la
+ * carga el cambio de algo ya informado: el parte diario y el registro semestral llevan datos del suceso y su envío no cuelga
+ * de él (contrato 24.3.3). Habla solo de esa tabla: la auditoría, que va en la completa, no
+ * lleva esos valores desde T1-567, sino el campo y el id de su fila; los registros de antes, sí.
+ */
+export const NOTA_DE_LOS_CAMBIOS_DEL_SUCESO =
+  "cambios_del_suceso lista cada dato del suceso que cambió desde el alta, con la hora del cambio. La lista " +
+  "no dice si lo que decía antes ya se había informado. Las horas de las comunicaciones y los avisos del suceso están en " +
+  "comunicaciones_del_suceso y avisos_del_suceso, y la fila del campo estado dice cuándo el suceso pasó a informado; pero el " +
+  "suceso pudo haberse informado antes por otros envíos, como el parte diario y el registro semestral a la CNRT, que llevan " +
+  "datos suyos y no figuran en el expediente de un suceso. Los cambios se guardan desde que existe esa tabla: una " +
+  "lista vacía no prueba que no haya habido cambios antes. Una fila con con_valores en false dice que el dato se cargó, se " +
+  "modificó o se volvió a cargar, y no muestra qué decía ni qué dice, porque es reservado o lo escribe una persona. En " +
+  "esta tabla, los valores de tren, locomotora, origen, destino, clima y magnitud.vagones salen solo con los datos reservados, en " +
+  "valor_anterior_reservado y valor_nuevo_reservado, donde un valor nulo quiere decir que no había dato.";
 
 export type EventoSucesoRegistrado = Evento<"sucesos.suceso-registrado", DatosSucesoRegistrado>;
 export type EventoSucesoActualizado = Evento<"sucesos.suceso-actualizado", DatosSucesoActualizado>;
@@ -803,7 +834,8 @@ export type EventoDocumentoParaLaCnrtEmitido = Evento<
 
 /**
  * `sucesos.documento-enviado-a-la-cnrt` (T1-72; técnico 8.4.1; SO-PE-001 V.1.12): una persona registró que mandó el
- * documento. Sin a quién, la constancia ni quién lo registró (Ley 25.326).
+ * documento. Sin a quién, la constancia ni quién lo registró (Ley 25.326). Sale a los sistemas externos suscriptos: un campo
+ * nuevo tiene que ser algo que la CNRT ya lea, y sube la versión (T1-551).
  */
 export type DatosDocumentoEnviadoALaCnrt = DocumentoDeLaCnrt & {
   envioId: string;

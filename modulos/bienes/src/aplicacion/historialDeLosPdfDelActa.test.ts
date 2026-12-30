@@ -8,6 +8,7 @@ import {
   type ArchivosLeidos,
   type ComunicacionDeLaHuella,
   type LecturaDeUnPdf,
+  pdfsDe,
   pdfsParaAuditar,
   TOPE_DE_COMUNICACIONES,
 } from "./actaDelInventario.ts";
@@ -15,8 +16,11 @@ import type { OtraEntrada } from "./conciliacionDePdfsDelActa.ts";
 import {
   historialesParaAuditar,
   type ManipulacionDeUnPdf,
+  recortarTexto,
   TOPE_DE_ENTRADAS_AUDITADAS,
+  TOPE_DE_UN_TEXTO_AUDITADO,
 } from "./historialDeLosPdfDelActa.ts";
+import { llaveDe, sinLeerNada } from "./lecturaDeLosPdf.ts";
 
 const uuid = "0a1b2c3d-0a1b-2c3d-4e5f-0a1b2c3d4e5f";
 const clave = `bienes/concesionaria-de-nombre-largo/inventarios-iniciales/bii_${uuid}/comunicaciones/chi_${uuid}.pdf`;
@@ -66,12 +70,14 @@ describe("historialesParaAuditar", () => {
     const lectura: LecturaDeUnPdf = {
       problema: "",
       motivos: ["huella-no-coincide", "re-subida-despues-de-un-borrado"],
-      manipulacion: null,
-      sinVerificar: null,
       soloSinVerificar: false,
     };
-    const leidos: ArchivosLeidos = { porVersion: new Map([[JSON.stringify([clave, uuid]), lectura]]), alterados: [] };
-    const archivos = pdfsParaAuditar({ acta: null, comunicaciones }, leidos);
+    const pruebas = { acta: null, comunicaciones };
+    const leidos: ArchivosLeidos = {
+      ...sinLeerNada(),
+      porDocumento: new Map(pdfsDe(pruebas).map((pdf) => [llaveDe(pdf), lectura])),
+    };
+    const archivos = pdfsParaAuditar(pruebas, leidos);
     expect(archivos.every((a) => a.clave === clave && a.version === uuid && a.motivos.length === 2)).toBe(true);
     // Dos comprobaciones por PDF, con un detalle largo.
     const comprobaciones = Array.from({ length: todos.length * 2 }, () => ({
@@ -101,4 +107,34 @@ describe("historialesParaAuditar", () => {
       expect(historial?.at(-1)).toEqual(marcaEn(0));
     }
   });
+
+  it("REQ-BIE-007: con más PDF que entradas entra al menos una de cada uno, y es la primera marca de borrado (T1-372)", () => {
+    const conMarca = () => {
+      const una = manipulada(3);
+      return { ...una, historial: (una.historial ?? []).map((e, n) => ({ ...e, marcaDeBorrado: n < 2 })) };
+    };
+    const auditados = historialesParaAuditar(Array.from({ length: TOPE_DE_ENTRADAS_AUDITADAS + 1 }, conMarca));
+    for (const { historial } of auditados) expect(historial).toEqual([{ ...entrada(0), marcaDeBorrado: true }]);
+  });
+});
+
+describe("recortarTexto", () => {
+  it("REQ-BIE-006: una clave de las que escribe el módulo queda entera", () => {
+    expect(recortarTexto(clave)).toBe(clave);
+  });
+
+  it.each([
+    ["letras", "x"],
+    ["caracteres de cuatro bytes", "🚆"],
+    ["caracteres que el JSON escapa", "\u0001"],
+  ])(
+    "REQ-BIE-006: una clave de más de 128 KiB de %s se recorta, dice cuánto medía y se puede auditar",
+    (_, caracter) => {
+      const larga = caracter.repeat(LIMITES_DE_AUDITORIA.bytes);
+      const corta = recortarTexto(larga);
+      expect(corta.isWellFormed()).toBe(true);
+      expect(corta).toContain(`tiene ${larga.length} caracteres`);
+      expect(Buffer.byteLength(JSON.stringify(corta))).toBeLessThan(TOPE_DE_UN_TEXTO_AUDITADO + 60);
+    },
+  );
 });

@@ -526,7 +526,14 @@ describe("conciliación de las cargas de evidencia sin evidencia (T1-334)", () =
     expect(avisos).toHaveLength(1);
     const texto = JSON.stringify(avisos);
     expect(texto).toContain(conError.id);
-    expect(texto).toContain("credenciales");
+    // La clave la pone el módulo; del error, que acá no trae código, estado ni pedido, no queda el mensaje (T1-558).
+    expect(avisos).toEqual([
+      [
+        { cargaId: conError.id, clave: conError.clave, error: { codigo: "Error", estado: null, pedido: null } },
+        "No se pudo conciliar la carga de evidencia con el almacén: sigue pendiente",
+      ],
+    ]);
+    expect(texto).not.toContain("credenciales");
     // La próxima corrida la concilia.
     expect((await conciliar()).huerfanas).toEqual([conError.id]);
   });

@@ -174,6 +174,17 @@ export type TablasDeRedFerroviaria = {
     vigente_desde: Fecha;
     vigente_hasta: ColumnType<Date | string | null, string | null, string>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+    /** El cambio que la anuló porque se cargó por error; `null` si vale (T1-422). */
+    anulada_cambio_id: ColumnType<string | null, never, string>;
+  };
+  /** El fin que tenía una asignación cada vez que se adelantó (T1-422). */
+  "red_ferroviaria.fines_adelantados_de_responsables": {
+    id: GeneratedAlways<string>;
+    responsable_id: ColumnType<string, string, never>;
+    fin_anterior: ColumnType<Date | string, string, never>;
+    fin: ColumnType<Date | string, string, never>;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
   /** Filas cargadas de las tablas de clase de vía del anexo III (REQ-RED-008 y REQ-RED-009). */
   "red_ferroviaria.filas_del_anexo_iii": {
@@ -558,5 +569,15 @@ export type TablasDeRedFerroviaria = {
     respondida_en: ColumnType<Date | null, never, Date>;
     motivo_del_descarte: ColumnType<string | null, never, string>;
     inventario_id: ColumnType<string | null, never, string>;
+  };
+  /** Los textos que la auditoría referencia por su id, sin copiarlos (T1-500; Ley 25.326). Solo se agregan. */
+  "red_ferroviaria.textos_de_la_auditoria": {
+    id: ColumnType<string, string, never>;
+    recurso: ColumnType<string, string, never>;
+    campo: ColumnType<string, string, never>;
+    texto: ColumnType<string, string, never>;
+    linea: ColumnType<string, string, never>;
+    registrado_por: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
 };

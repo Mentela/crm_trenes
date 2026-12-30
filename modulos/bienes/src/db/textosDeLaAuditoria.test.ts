@@ -98,6 +98,8 @@ describe("textos_de_la_auditoria (0021)", () => {
       "bienes.pedidos_de_cierre_de_pdf.motivo",
       "bienes.pedidos_de_cierre_de_pdf.motivo_de_la_respuesta",
       "bienes.pedidos_de_congelamiento.motivo",
+      // T1-564: el valor al azar de la huella; con él se pueden probar los nombres.
+      "bienes.pedidos_de_congelamiento.sal",
       "bienes.reclamos_de_la_ac.descripcion",
       "bienes.relevamientos.contratos_y_gravamenes",
       "bienes.relevamientos.estado_juridico",

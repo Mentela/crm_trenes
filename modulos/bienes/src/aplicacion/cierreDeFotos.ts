@@ -63,9 +63,7 @@ import {
   alLogDeError,
   type ControlesDelCierre,
   type ControlSalteado,
-  codigoDelErrorDelAlmacen,
   comprobarParaElCierre,
-  detalleDelError,
   mirarLaFoto,
 } from "./comprobacionDelAlmacen.ts";
 import { alcanceDeLectura, type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
@@ -76,6 +74,7 @@ import {
   motivoParaNoAsentar,
 } from "./conciliacionDeFotos.ts";
 import { buscarEnElAlmacen } from "./conciliacionDePdfsDelActa.ts";
+import { ClaveCambiada, codigoDelErrorDelAlmacen, detalleDelError, ErrorDelAlmacen } from "./errorDelAlmacen.ts";
 import { almacenDeFotos, tamanoMaximoDe } from "./fotos.ts";
 import { informeCerrado, recursoDeObservacion } from "./observaciones.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
@@ -371,10 +370,10 @@ function miradorDeFotos(deps: DependenciasDeBienes, log?: LogDeLaConciliacion) {
       return vista;
     };
   };
-  const sinRespuesta = (foto: FotoDelCierre, error: unknown) => {
-    const objeto = { fotoId: foto.id, codigo: codigoDelErrorDelAlmacen(error), error: detalleDelError(error) };
+  const sinRespuesta = ({ id, clave }: FotoDelCierre, error: unknown) => {
+    const objeto = { fotoId: id, clave, codigo: codigoDelErrorDelAlmacen(error), error: detalleDelError(error) };
     alLogDeError(log, objeto, "El almacén no respondió por una foto del cierre manual: no se cierra ninguna");
-    return almacenSinComprobar("El almacén no respondió por una de las fotos", error);
+    return almacenSinComprobar("El almacén no respondió por una de las fotos", new ErrorDelAlmacen(error, clave));
   };
 
   /** Si está y si cumple la retención, sin leer el archivo. */
@@ -400,7 +399,7 @@ function miradorDeFotos(deps: DependenciasDeBienes, log?: LogDeLaConciliacion) {
     const vista = await mirar(foto);
     const esOtra = "version" in vista && "version" in hallado && vista.version !== hallado.version;
     if (hallado.tipo === "ausente" || hallado.tipo === "borrada" || esOtra) {
-      throw sinRespuesta(foto, new Error(`La clave ${clave} cambió mientras se miraba`));
+      throw sinRespuesta(foto, new ClaveCambiada(`La clave ${clave} cambió mientras se miraba`));
     }
     return hallado;
   });

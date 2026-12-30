@@ -1,7 +1,7 @@
 // Huella del contenido congelado del inventario inicial (REQ-BIE-006): el SHA-256 de un JSON canónico, con las claves
 // ordenadas, así el mismo contenido da siempre la misma huella aunque PostgreSQL (jsonb) reordene las claves al
 // guardarlo. Aparte de `lineaDeBase.ts` porque usa `node:crypto` y `contratos.ts` no puede arrastrarlo.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 function esObjetoPlano(valor: object): valor is Record<string, unknown> {
   const prototipo = Object.getPrototypeOf(valor);
@@ -31,3 +31,9 @@ export const jsonCanonico = (valor: unknown): string => escribir(valor, "conteni
 /** SHA-256 (hexadecimal) del JSON canónico del contenido: la constancia de qué se congeló y se firmó (REQ-BIE-006). */
 export const huellaDeContenido = (contenido: unknown): string =>
   createHash("sha256").update(jsonCanonico(contenido)).digest("hex");
+
+/**
+ * El valor al azar del contenido (`sal`; T1-564; Ley 25.326, arts. 4 y 9): 32 bytes, siempre en hexadecimal en minúsculas.
+ * La huella es pública y el contenido lleva nombres: sin este valor se podrían probar nombres hasta que coincida.
+ */
+export const nuevaSal = (): string => randomBytes(32).toString("hex");

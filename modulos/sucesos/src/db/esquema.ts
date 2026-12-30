@@ -109,7 +109,7 @@ export type TablasDeSucesos = {
     descarte_de_hecho_relevante: Opcional<string>;
     inicio_trabajos: InstanteOpcional;
     normalizado_en: InstanteOpcional;
-    /** Técnico 8.3: cierre del suceso (T1-30); cerrado, el suceso no cambia más. */
+    /** Cierre del suceso (T1-30). Que cerrado no cambie más es una decisión nuestra: ningún artículo lo pide. */
     cerrado_en: InstanteOpcional;
     cerrado_por: Opcional<string>;
     /** REQ-RED-001: la ubicación cae fuera de la concesión a la fecha del suceso (`ConsultasDeRed.tramo`). */
@@ -865,5 +865,22 @@ export type TablasDeSucesos = {
     tramo_anterior: Opcional<string>;
     tramo_nuevo: Opcional<string>;
     corregido_en: Generated<Date>;
+  };
+  /**
+   * Qué cambió de un suceso desde el alta (0039, T1-496), una fila por dato: sale en el expediente también sin los reservados,
+   * sin el motivo ni quién. Inalterable; la aplicación solo agrega. Los campos, en `dominio/cambiosDelSuceso.ts`.
+   */
+  "sucesos.cambios_del_suceso": DelSuceso & {
+    /** La versión con la que quedó el suceso. */
+    version: number;
+    campo: string;
+    /** Falso: el dato es reservado o lo escribe una persona, y los dos valores públicos van nulos. */
+    con_valores: boolean;
+    valor_anterior: Opcional<string>;
+    valor_nuevo: Opcional<string>;
+    /** Lo que se escribe a mano (`CON_VALORES_RESERVADOS`): sale solo con los datos reservados (Ley 25.326). */
+    valor_anterior_reservado: Opcional<string>;
+    valor_nuevo_reservado: Opcional<string>;
+    cambiado_en: Generated<Date>;
   };
 };
