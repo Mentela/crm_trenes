@@ -1,4 +1,4 @@
-// Los criterios de asignación de ventanas por sus rutas (REQ-ACC-009; contrato 7.2.3.3, 7.2.10.1 y 7.2.10.2), contra
+// Los criterios de asignación de ventanas por sus rutas (REQ-ACC-009, 018 y 019; contrato 7.2.3.3, 7.2.10.1 y 7.2.10.2), contra
 // PostgreSQL real (ADR 0006) y con `crm_app`: publicación en un solo instante con su constancia, el borrador que lee solo
 // el concesionario de la concesionaria, y la auditoría de cada lectura y de cada rechazo, buscada con la conexión dueña.
 import { sql } from "@crm/db";
@@ -156,7 +156,7 @@ describe("un borrador de los criterios de asignación", () => {
   });
 
   it.each(NO_LEEN)(
-    "REQ-ACC-009: %s recibe 404 al leerlo, igual que con uno que no existe, y el rechazo queda confirmado en la auditoría",
+    "REQ-ACC-009 y REQ-ACC-019: %s recibe 404 al leerlo, igual que con uno que no existe, y el rechazo queda confirmado en la auditoría",
     async (_quien, usuario) => {
       const desde = await ultimaSecuencia();
       const respuesta = await pedir(usuario, "GET", `${RUTA}/${borrador.id}`);
@@ -177,7 +177,7 @@ describe("un borrador de los criterios de asignación", () => {
   );
 
   it.each(NO_LEEN)(
-    "REQ-ACC-009: %s no lo ve en el listado, y si pide los borradores el intento queda auditado",
+    "REQ-ACC-009 y REQ-ACC-019: %s no lo ve en el listado, y si pide los borradores el intento queda auditado",
     async (_quien, usuario) => {
       const desde = await ultimaSecuencia();
       const todos = await pedir(usuario, "GET", RUTA);
@@ -191,7 +191,7 @@ describe("un borrador de los criterios de asignación", () => {
     },
   );
 
-  it("REQ-ACC-009: cada lectura permitida queda auditada antes de responder, por id, por HEAD y en el listado", async () => {
+  it("REQ-ACC-009 y REQ-ACC-019: cada lectura permitida queda auditada antes de responder, por id, por HEAD y en el listado", async () => {
     const otro = await crear({ cambios: "Otra propuesta" });
     const permitida = (de: { id: string; numero: number }) => ({
       actor: "usuario:u-conc-b",
@@ -282,7 +282,7 @@ describe("publicación de los criterios de asignación", () => {
   let publicada: { id: string };
   let segunda: { id: string };
 
-  it("REQ-ACC-009: queda disponible para todos los operadores registrados en el mismo instante, con su constancia", async () => {
+  it("REQ-ACC-009 y REQ-ACC-018: queda disponible para todos los operadores registrados en el mismo instante, con su constancia", async () => {
     expect((await pedir(operadorNorte, "GET", RUTA)).json().criterios).toEqual([]);
     publicada = await publicar(borrador.id, PRIMERA);
     expect(publicada).toMatchObject({
@@ -308,6 +308,21 @@ describe("publicación de los criterios de asignación", () => {
         constancias: [{ operadorEmpresaId: empresa, linea: "belgrano", publicadaEn: PRIMERA }],
       });
     }
+  });
+
+  it("REQ-ACC-018: los operadores reciben lo mismo, sin tener solicitud ni convenio y sin que se les pida un pago", async () => {
+    const recibido = [];
+    for (const usuario of [operadorNorte, operadorSur]) {
+      expect((await pedir(usuario, "GET", "/acceso/solicitudes")).json().solicitudes).toEqual([]);
+      expect((await pedir(usuario, "GET", "/acceso/convenios")).json().convenios).toEqual([]);
+      const respuesta = await pedir(usuario, "GET", `${RUTA}/${borrador.id}`);
+      expect(respuesta.statusCode, respuesta.body).toBe(200);
+      const { constancias, ...criterios } = respuesta.json();
+      expect(constancias).toHaveLength(1);
+      recibido.push(criterios);
+    }
+    expect(recibido[0]).toEqual(recibido[1]);
+    expect(recibido[0]).toMatchObject(criteriosDePrueba());
   });
 
   it("REQ-ACC-009: la leen también el subcontratista, la CNRT y otra empresa, y leer lo publicado no se audita", async () => {
