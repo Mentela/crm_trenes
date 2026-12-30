@@ -115,7 +115,7 @@ export type ExtensionDeSegmento = Pick<
   "capa" | "ramal" | "via" | "kmDesde" | "kmHasta" | "vigenteDesde" | "vigenteHasta"
 >;
 
-/** El valor de cada capa en un km: los segmentos que rigen (uno por vía) o «sin dato». */
+/** El valor de cada capa en un km: el segmento que vale, o uno por vía (`segmentosDelKm`), o «sin dato». */
 export type AtributosEnElKm<S> = Record<Capa, S[] | SinDato>;
 
 /** Km de la red concesionada sin segmento de una capa. */
@@ -273,6 +273,9 @@ export function validarSegmentoDeCapa(entrada: DatosDeSegmentoDeCapa): SegmentoD
   } as SegmentoDeCapa;
 }
 
+/** Las dos vías que cubre un segmento de vía única. */
+export const VIAS_DE_DOBLE_VIA = ["ascendente", "descendente"] as const satisfies readonly Via[];
+
 /** Dos vías se cruzan si son la misma o si una es la única (que ocupa las dos). */
 export const seCruzanLasVias = (a: Via, b: Via) => a === "unica" || b === "unica" || a === b;
 
@@ -299,35 +302,83 @@ export function buscarSegmentoSuperpuesto<S extends ExtensionDeSegmento>(
 }
 
 /**
- * El valor de cada capa en el km del ramal a la fecha (REQ-RED-008): los segmentos que rigen, uno por vía (con `via`,
- * solo el de esa vía o el de vía única), o «sin dato». Cada segmento abarca sus km de menor a mayor con el menor
- * incluido y el mayor excluido, así el km que comparten dos contiguos cae en uno solo (el que empieza ahí); el mayor
- * de un segmento sin otro a continuación también es suyo.
+ * Si el valor `a` es menor que `b`, en las capas que tienen orden. En la clase manda la actual, que es la que corresponde a la
+ * velocidad del sector (Res. 87/2019); si es la misma, la recibida, y después la exigida. Si a una le falta el dato, va la que
+ * lo tiene.
  */
-export function atributosEn<S extends ExtensionDeSegmento>(
+const ES_MENOR: { [C in Capa]?: (a: ValoresDeCapa[C], b: ValoresDeCapa[C]) => boolean } = {
+  velocidad: (a, b) => a.kmPorHora < b.kmPorHora,
+  "carga-por-eje": (a, b) => a.toneladas < b.toneladas,
+  clase: (a, b) => {
+    for (const campo of ["actual", "recibida", "exigida"] as const) {
+      const [deA, deB] = [a[campo], b[campo]];
+      if (deA === deB) continue;
+      if (deA === null || deB === null) return deB === null;
+      return CLASES_DE_VIA.indexOf(deA) < CLASES_DE_VIA.indexOf(deB);
+    }
+    return false;
+  },
+};
+
+type Kms = { kmDesde: number; kmHasta: number };
+
+/**
+ * De los segmentos de una capa, los que valen en un km: uno, o uno por vía. **Es la única regla del km que comparten dos
+ * segmentos:** la usan la ficha, `tramo`, `atributosALaFecha` y `velocidadVigente` (T1-638; REQ-RED-010; técnico anexo III y
+ * 25.3.7.9).
+ *
+ * En cada vía va el menor de los dos, que es el que no deja pasar de más (anexo IV 5.2): un tren que va hacia los km menores
+ * entra al otro. Si uno no tiene dato, el que tiene; si valen lo mismo, o la capa no tiene orden (`ES_MENOR`), el que empieza
+ * ahí. Si a las dos vías les toca el mismo segmento de vía única, sale una vez; si no, cada uno sale con la vía en la que
+ * vale, también el de vía única, para que nadie lo tome para la otra.
+ *
+ * Cada lado del km cuenta solo si es de uno de `tramos`, los que rigen ese día: donde termina la concesión, lo cargado del
+ * otro lado ya no es de ella (contrato 6.3.6). En un km que no es de ningún tramo cuentan los dos lados.
+ */
+export function segmentosDelKm<S extends { via: Via; valor: unknown }>(
+  capa: Capa,
   segmentos: readonly S[],
-  ubicacion: { ramal: string; km: number; fecha: FechaCivil; via?: Via },
+  { km, tramos }: { km: number; tramos: readonly Kms[] },
+  kmsDe: (segmento: S) => Kms,
+): S[] {
+  const m = enMetros(km);
+  const cubre = (kms: Kms, metro: number) => {
+    const [desde, hasta] = extremosEnMetros(kms);
+    return desde <= metro && metro < hasta;
+  };
+  // El metro que empieza en el km va primero: gana si valen lo mismo.
+  const lados = [m, m - 1];
+  const deLaConcesion = lados.filter((metro) => tramos.some((t) => cubre(t, metro)));
+  const esMenor = ES_MENOR[capa] as ((a: unknown, b: unknown) => boolean) | undefined;
+  const enCadaVia = VIAS_DE_DOBLE_VIA.flatMap((via) => {
+    const suyos = segmentos.filter((s) => seCruzanLasVias(s.via, via));
+    const [uno, otro] = (deLaConcesion.length > 0 ? deLaConcesion : lados).flatMap(
+      (metro) => suyos.find((s) => cubre(kmsDe(s), metro)) ?? [],
+    );
+    if (uno === undefined) return [];
+    return { via, elegido: otro !== undefined && esMenor?.(otro.valor, uno.valor) ? otro : uno };
+  });
+  const [ascendente, descendente] = enCadaVia;
+  if (ascendente && ascendente.elegido === descendente?.elegido) return [ascendente.elegido];
+  return enCadaVia.map(({ via, elegido }) => (elegido.via === via ? elegido : { ...elegido, via }));
+}
+
+/**
+ * El valor de cada capa en el km del ramal a la fecha (REQ-RED-008), por la regla de `segmentosDelKm`: uno, uno por vía, o
+ * «sin dato». `tramos` son los concesionados del ramal que rigen ese día. Con `via` contesta lo mismo que sin ella, solo lo de
+ * esa vía.
+ */
+export function atributosEn<S extends ExtensionDeSegmento & Pick<SegmentoDeCapa, "valor">>(
+  segmentos: readonly S[],
+  ubicacion: { ramal: string; km: number; fecha: FechaCivil; via?: Via; tramos?: readonly Kms[] },
 ): AtributosEnElKm<S> {
-  const metros = enMetros(ubicacion.km);
+  const { ramal, km, fecha, via, tramos = [] } = ubicacion;
   const atributos = {} as AtributosEnElKm<S>;
   for (const capa of CAPAS) {
-    const vigentes = segmentos.filter(
-      (s) =>
-        s.capa === capa &&
-        s.ramal === ubicacion.ramal &&
-        rigeEn(s, ubicacion.fecha) &&
-        (ubicacion.via === undefined || seCruzanLasVias(s.via, ubicacion.via)),
+    const vigentes = segmentos.filter((s) => s.capa === capa && s.ramal === ramal && rigeEn(s, fecha));
+    const enElKm = segmentosDelKm(capa, vigentes, { km, tramos }, (s) => s).filter(
+      (s) => via === undefined || seCruzanLasVias(s.via, via),
     );
-    const enElKm: S[] = [];
-    for (const via of VIAS) {
-      const deLaVia = vigentes.filter((s) => s.via === via);
-      const queEmpieza = deLaVia.find((s) => {
-        const [desde, hasta] = extremosEnMetros(s);
-        return desde <= metros && metros < hasta;
-      });
-      const elegido = queEmpieza ?? deLaVia.find((s) => extremosEnMetros(s)[1] === metros);
-      if (elegido) enElKm.push(elegido);
-    }
     atributos[capa] = enElKm.length > 0 ? enElKm : SIN_DATO;
   }
   return atributos;

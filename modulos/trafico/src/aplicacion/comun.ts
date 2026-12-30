@@ -31,7 +31,7 @@ export const ahoraDe = ({ reloj }: { reloj?: Reloj }) => (reloj ?? relojDelSiste
 
 /**
  * Ordena, hasta el fin de la transacción, lo que depende de la toma de posesión de una línea: fijarla o cambiarla, y cada
- * transición de una circulación. Se toma antes de auditar, y lo que se lee después de tenerlo es lo último confirmado
+ * transición de una circulación. También programar un tren, para que no entre dos veces (T2-88). Se toma antes de auditar, y lo que se lee después de tenerlo es lo último confirmado
  * (READ COMMITTED).
  */
 export const candadoDeLaLinea = (trx: Trx, linea: string) =>
@@ -52,6 +52,14 @@ export function alcanceDeLectura(filtro: Alcance | null): Alcance {
   if (!filtro) throw prohibido();
   return filtro;
 }
+
+/**
+ * Contrato 7.2.10.2: un operador ve solo las circulaciones que corre su empresa, aunque tenga otras en su alcance. A los
+ * demás roles, también al subcontratista, los limita su alcance. Decide qué circulaciones ve cada uno y, por lo mismo,
+ * quién ve lo que sale de todas las de una línea: en la toma de posesión, los números (`cambianDeLado`), la aceptación y
+ * los motivos escritos, que los pueden repetir.
+ */
+export const soloVeLasSuyas = (usuario: Usuario) => tieneRol(usuario, "operador");
 
 /** Roles de quien ejecuta o subcontrata en la línea: sumados al de concesionario, no lo representan. */
 const ROLES_AJENOS_AL_CONCESIONARIO = ["subcontratista", "operador"] as const;

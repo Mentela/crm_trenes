@@ -4,7 +4,7 @@ titulo: Auditoría: prioridad alta: tope general de espera de la cabeza en `audi
 etapa: 1
 modulo: plataforma/auditoria
 estado: hecha
-depende: []
+depende: [T1-645, T1-646]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
 ---
@@ -62,38 +62,57 @@ Toman la cabeza temprano y siguen trabajando: de 173 clases de transacción (rec
 
 ### Lo que cambia en otros módulos (cada uno va en su tarea)
 
-**Esta no se integra antes que las dos primeras:** con el tope, pierden algo que antes esperaba. No dependen de esta. Ver «Antes de integrar», abajo.
+**Dos perdían un dato y ya están arreglados** en `desarrollo`: la baja por cierre de cruce y el modo degradado. Ver «Antes de integrar: hecho», abajo. Lo que sigue no se arregló todavía:
 
-1. **`modulos/red-ferroviaria`, `cierreDeCruce.ts` (`aplicar`)**: el suscriptor atrapa todo `ErrorDeDominio`, vuelve a su savepoint y lo anota como `baja-rechazada`. Con la auditoría ocupada, la baja del cruce no se hace y el evento queda por hecho, sin reintento.
-2. **`apps/api`, `modoDegradado.ts` (`esErrorPermanente`)**: todo `ErrorDeDominio` es permanente. El cambio del modo degradado sale de la cola y queda solo en el log, sin su registro en la auditoría.
-3. **`modulos/bienes`, `anexos.ts`: el caso de uso normal que hoy depende de esperar más que el tope.** Audita cada fila desde la primera y retiene la cabeza unos 9 a 16 ms por fila. Con más de 130 a 230 filas, las demás escrituras del sistema reciben 503 mientras dura. No se guarda nada mal, pero hay que reintentar. Se arregla auditando al final. No se sube el tope: con uno más largo la API se queda sin conexiones. El cierre del informe conjunto llegaría a lo mismo con unas 400 ocupaciones.
-4. **`apps/worker`, `exportacionCompleta.ts` (`fallar`)**: si pasar el pedido a fallido no consigue la auditoría, solo lo dice el log. En el último intento el pedido puede quedar en curso.
-5. **`modulos/bienes`, constatación del reclamo**: su `lock_timeout` de 5 s ya no llega a vencer sobre la cabeza. Responde el mismo 503 `auditoria-ocupada`, a los 2 s, pero **sin `Retry-After` hasta [T1-642](T1-642-api-prioridad-alta-retry-after-desde-el-manejador-comun.md)**, porque su ruta lo pone solo para su propia clase. El comentario de `conElIntentoAuditado` («espera sin tope») queda viejo.
+1. **Importar un anexo de bienes** ([T1-648](T1-648-bienes-responder-y-auditar-bien-con-la-auditoria-ocupada.md), prioridad alta; `anexos.ts`). Audita cada fila desde la primera y ocupa la auditoría unos 9 a 16 ms por fila. Con más de 130 a 230 filas, las demás escrituras del sistema reciben 503 mientras dura. No se guarda nada mal, pero hay que reintentar. Se arregla auditando al final. No se sube el tope: con uno más largo la API se queda sin conexiones. El cierre del informe conjunto llegaría a lo mismo con unas 400 ocupaciones.
+2. **La carga inicial de estaciones** ([T1-647](T1-647-red-ferroviaria-la-auditoria-ocupada-no-pierde-el-rastro-de-un-archivo.md); `cargaInicial.ts`). Pasa lo mismo: audita una por una y admite 500 por pedido. Con 500 ocupa la auditoría unos 7 s; con 100, 1,6 s (una sola corrida, máquina cargada).
+3. **Las consultas de la CNRT** también se auditan y, si no se pueden auditar, no se contestan (`apps/api/src/auditoria.ts`). Mientras dura una de esas dos cargas, la CNRT puede recibir el mismo 503. Se resuelve acortando las cargas (T1-647 y T1-648).
+4. **El arranque de la API** también audita. Si la auditoría está ocupada prueba cinco veces, unos 14 s en total, y si sigue ocupada no arranca (T1-646, hecha). Reiniciarla durante una carga muy grande puede dejarla sin arrancar.
+5. **Un archivo ya subido cuyo intento no se pudo auditar.** En las conformidades de la red (`conformidades.ts`, `auditarIntentoRechazado`) y en la constatación de un reclamo de bienes, el PDF queda en el almacén, sin fila y sin registro, y el log no dice su clave. La red va en T1-647; bienes, en T1-648. En bienes se probó con la app de `apps/api` y la auditoría tomada durante todo el pedido (test que no quedó en el repo): 503 a los 4 s, dos esperas, y el log dice que falló la auditoría.
+6. **Alta de una observación con fotos** (T1-648; `observaciones.ts`). Si la auditoría se ocupa después de registrar la observación, contesta 409 `fotos-sin-completar` en lugar de 503, sin decir cuánto esperar.
+7. **La lectura de los PDF de bienes** (T1-648; `lecturaDeLosPdf.ts`, `auditarLoVisto`). Si una verificación vio un PDF alterado y después falló, y tampoco se puede auditar lo que vio, eso queda solo en el log.
+8. **Las conciliaciones de fotos y de PDF del acta** (T1-648; `conciliacionDeFotos.ts` y `conciliacionDePdfsDelActa.ts`). No reconocen este error como pasajero: la foto o el PDF sigue pendiente para la próxima corrida, que es lo correcto, pero la corrida termina como fallida, con una alarma falsa.
+9. **La constatación del reclamo de bienes** esperaba hasta 5 s con su propio `lock_timeout`. Ahora contesta el mismo 503 a los 2 s, **sin `Retry-After` hasta [T1-642](T1-642-api-prioridad-alta-retry-after-desde-el-manejador-comun.md)**, porque su ruta lo pone solo para su propia clase. El comentario de `conElIntentoAuditado` («espera sin tope») quedó viejo: lo corrige T1-648.
+10. **Una exportación completa que falla** ([T1-649](T1-649-worker-un-pedido-de-exportacion-que-falla-no-queda-en-curso.md); `exportacionCompleta.ts`, `fallar`). Si tampoco se puede anotar que falló, solo lo dice el log y el pedido queda «en curso». **Puede pasar en cualquier intento, no solo en el último:** con la cadena rota o el trabajo vencido no hay reintento, y el trabajo se da por terminado desde el primero.
 
-**El intento rechazado que se audita aparte**, probado con la app de `apps/api` y su log, con la cabeza tomada durante todo el pedido (test que no quedó en el repo: es de otro módulo): el acta y la comunicación contestan 503 `auditoria-ocupada` a los 4 s (dos esperas). No se guarda nada, y el log trae «solicitud rechazada» con `falloDeLaAuditoria.codigo: auditoria-ocupada`. El archivo ya subido queda en el almacén sin registro, y el log no dice su clave: conviene sumarla con el punto 5.
+Se leyó el código de los puntos 5 a 8 y 10, y todos están cargados en esas tareas. T1-647 también tiene cargado `enSuLugar`, de `cargaInicial.ts`: arma un error nuevo, que sigue siendo un 503 pero pierde `reintentarEnSegundos`. Hasta que se haga, esa carga queda sin `Retry-After`, también después de T1-642.
 
-**Límite:** quien vuelve a un savepoint propio y confirma guarda lo que escribió antes de él. Hoy solo lo hace `cierreDeCruce.ts`.
+**Límite:** quien vuelve a un savepoint propio y confirma guarda lo que escribió antes de él. Hoy solo lo hace `cierreDeCruce.ts`, y desde T1-645 solo con un rechazo 4xx.
 
-### Antes de integrar: dos arreglos en otros módulos
+### Antes de integrar: hecho (2026-12-30)
 
-La revisión de esta PR lo reprodujo y se confirmó el 2026-12-30, con la cabeza tomada por otra conexión más de 2 s y el código de los dos módulos tal como está en `desarrollo`:
+La revisión de esta PR encontró dos datos que se perdían con el tope. Los dos arreglos ya están en `desarrollo` y esta rama los trae:
 
-- **Cierre de cruce, con el suscriptor real:** termina bien, sin eventos ni registros de la baja y con `baja-rechazada` en `mensajes_rechazados`. El mismo evento, entregado otra vez con la cabeza libre, da la baja: el error era transitorio.
-- **Modo degradado, con la cola real:** el cambio sale de la cola como error permanente. Con la cabeza ya libre, la evaluación siguiente tampoco lo audita.
+- [T1-645](T1-645-red-ferroviaria-prioridad-alta-la-baja-por-cierre-de-cruce-se-reintenta.md) (PR #651): la baja por cierre de cruce se reintenta.
+- [T1-646](T1-646-api-prioridad-alta-un-cambio-del-modo-degradado-sin-auditar-queda-en-la-cola.md) (PR #652): el cambio del modo degradado queda en la cola, y el arranque y el cierre reintentan.
 
-**Falta una PR de plan que cree estas dos tareas y las ponga en `depende` de T1-640.** No puede ir en esta: `pr.mjs` frena a una PR de módulo que agrega otras tareas o cambia su `depende`, y `pnpm tareas` falla si `depende` nombra una que no existe. `depende` tampoco frena una PR ya abierta (`pr.mjs` no lo mira): hasta que las dos estén `hecha` en `desarrollo`, esta no recibe el «apta». Los ids libres hoy son T1-644 y T1-645.
+Sus tests simulan el 503, porque se integraron antes. **Se repitieron las dos pruebas con esta rama, con el tope de verdad, sin simulador y con la auditoría tomada por otra conexión más de 2 s.** Son de otros módulos: se borraron después de correrlas.
 
-| Tarea | Módulo | Cambio | Test, en rojo antes |
-| --- | --- | --- | --- |
-| La baja por cierre de cruce se reintenta si el sistema no pudo atenderla (REQ-RED-014) | `modulos/red-ferroviaria` | El `catch` de `aplicar` relanza un `ErrorDeDominio` con `estado >= 500` | Un caso de uso que falla con 503 hace fallar al suscriptor, sin nada en `mensajes_rechazados`; entregado otra vez, da la baja una sola vez |
-| Un cambio del modo degradado que no se pudo auditar por un error del sistema queda en la cola (REQ-STC-002, REQ-PLA-003) | `apps/api` | `esErrorPermanente` da `false` para un `ErrorDeDominio` con `estado >= 500` | Un 503 deja el cambio en la cola y el intento siguiente lo audita una sola vez; un 4xx sigue siendo permanente |
+**Cierre de cruce**, con el suscriptor real y `crm_worker`: pasaron las dos.
 
-Los dos cambios se probaron sobre esta rama, sin guardarlos: con la cabeza tomada, el suscriptor falla con `auditoria-ocupada` y da la baja al reintentar, y el cambio del modo degradado queda auditado una vez. Los tests que ya tienen los dos archivos (`cierreDeCruce.test.ts` y `modoDegradado.test.ts`) siguen en verde sin tocarlos. Como van antes que esta, sus tests no pueden esperar al tope: simulan el 503. **Al actualizar esta rama con los dos arreglos, se repiten las dos pruebas con la cabeza tomada de verdad.**
+| Prueba | Resultado |
+| --- | --- |
+| Entrega directa del evento | El primer intento falla a los 2,03 s con `auditoria-ocupada` (503). No queda nada: ni marca de recepción, ni baja, ni evento, ni registro, ni fila en `mensajes_rechazados`. Entregado otra vez con la auditoría libre, da la baja con un evento y un registro. Entregado una tercera vez, no la repite |
+| Con la cola real (pg-boss), que reintenta sola | El trabajo pasa a reintento sin dejar nada y termina con un reintento: una baja, un evento, un registro y ningún rechazo. Dos segundos después sigue igual |
+
+**Modo degradado**, con la API armada como en producción y `crm_app`. La evaluación del STC y el reloj los da la prueba:
+
+| Prueba | Resultado |
+| --- | --- |
+| Un cambio con la auditoría ocupada | El pedido contesta a los 2,01 s. El cambio rige, queda en la cola y el log trae el error real. Con la auditoría libre, el pedido siguiente lo audita una sola vez; ni otra evaluación ni el cierre lo repiten |
+| Tres cambios en la cola y un cuarto después | Quedan auditados los cuatro, en orden y una vez cada uno |
+| Arranque del proceso real (`servidor.ts`), con la auditoría ocupada hasta el segundo aviso de reintento | No escucha ni deja registro mientras tanto. Al liberarse, escucha con un solo registro |
+| Arranque del proceso real, sin liberarla nunca | Avisa cuatro reintentos y, tras el quinto intento, sale con código 1. No escuchó ni auditó |
+| Cierre, con la auditoría libre a los 3 s | Reintenta dentro de sus 5 s: el cambio queda auditado una vez, y con dos cambios quedan los dos en orden |
+| Cierre, sin liberarla nunca | Hace tres intentos, se rinde a los 5 s y deja la cola completa en el log. Al liberarse después, no aparece ningún registro tardío |
+
+**Los dos simuladores del tope de `apps/api`** (`topeDeLaAuditoria.test-utils.ts` y `topeEnElProceso.test-utils.ts`) ya no hacen falta. Se borran aparte, en [T1-659](T1-659-api-los-tests-del-modo-degradado-usan-el-tope-de-verdad-de-la-auditoria.md), porque son de otro módulo. Mientras tanto no molestan: con el tope de verdad y el simulador puesto, `apps/api` entero pasa (456 tests).
 
 ### Verificación
 
 - Los tests nuevos (`plataforma/auditoria/src/tope.test.ts`, 16) se vieron antes en rojo contra el código anterior: 8 fallaban por falta del tope. Los otros 8 cuidan lo que no tiene que cambiar, y se probaron rompiendo el código nuevo: con `lock_timeout` en lugar de `statement_timeout`, sin reponer el valor de quien llama y traduciendo todo 57014, falla al menos uno cada vez.
-- Vitest, en verde: enteros `plataforma/auditoria` (242), `plataforma/eventos`, `plataforma/red`, `plataforma/informes`, `apps/api` (406), `apps/worker` (491) y los nueve módulos con sus tests de concurrencia (bienes 1179, sucesos 2533, red ferroviaria 1692). También lint, tipos, límites y trazabilidad. La corrida completa de `pnpm verificar` queda para el CI.
+- **Con `desarrollo` unido (2026-12-30), Node 24 y dos procesos,** enteros y en verde: `plataforma/auditoria` (242), `plataforma/eventos` (375), `plataforma/informes` (63), `apps/api` (456), `apps/worker` (507), `modulos/red-ferroviaria` (1812) y `modulos/bienes` (1179). El código de `plataforma/auditoria` no cambió al unir. También lint, límites y trazabilidad, y los tipos de los paquetes que la usan. La corrida completa de `pnpm verificar` queda para el CI.
+- La primera corrida de red ferroviaria se cortó porque se reinició la base (conexión rechazada, ningún assert). Repetida entera, pasó.
 
 ## Para la revisión final
 
@@ -101,5 +120,5 @@ Los dos cambios se probaron sobre esta rama, sin guardarlos: con la cabeza tomad
 - **Prioridad:** alta
 - **Qué cambió:** Todo lo que se guarda en el sistema queda en una auditoría en cadena, que se escribe de a uno. Antes, cada operación esperaba su turno sin límite, y con diez esperando el sistema no contestaba nada. Ahora espera hasta 2 segundos. Si no le toca, no se guarda nada y se avisa que hay que reintentar.
 - **Por qué es sensible:** Vale para toda operación que guarda algo. La auditoría la lee la CNRT (contrato 7.2.9.1) y nada puede quedar guardado sin su registro (REQ-PLA-003).
-- **Qué mirar:** Mientras se importa un anexo de bienes de más de unas 200 filas, las demás operaciones que guardan algo pueden recibir ese aviso durante unos segundos. ¿Se acepta hasta que se cambie esa importación? ¿Entraron antes los arreglos de la baja automática de cruces y del registro del modo degradado? Sin ellos esta no se integra: se comprobó que los dos datos se pierden.
-- **Si está mal:** Si 2 segundos es poco, se cambia un solo número, siempre por debajo de los 5 que se espera una conexión. Sin los dos arreglos, un cruce cerrado podría seguir figurando abierto, o un cambio del modo degradado quedar fuera de la auditoría; el dato queda en los mensajes rechazados o en el log y se carga a mano.
+- **Qué mirar:** Hay dos cargas que ocupan la auditoría varios segundos: importar un anexo de bienes de más de unas 200 filas y la carga inicial de estaciones (unos 7 segundos con 500). Mientras duran, las demás operaciones que guardan algo pueden recibir ese aviso. También las consultas de la CNRT, porque quedan auditadas. Y si justo se reinicia la API, prueba cinco veces, unos 14 segundos, y si la auditoría sigue ocupada no arranca. ¿Se acepta hasta que se acorten esas cargas (T1-647 y T1-648)? Hasta que se hagan T1-647, T1-648 y T1-649, si la auditoría está ocupada: un PDF ya subido puede quedar sin registro; un PDF alterado que se detectó puede quedar solo en el log; las revisiones automáticas de fotos y PDF pueden dar una falsa alarma; una observación con fotos puede contestar un aviso equivocado que lleva a cargarla dos veces; y una exportación que falló puede seguir figurando «en curso», en cualquier intento y no solo en el último. ¿Alcanza con que esas tareas vayan antes de cargar los datos reales?
+- **Si está mal:** Si 2 segundos es poco, se cambia un solo número, siempre por debajo de los 5 que se espera una conexión. Los dos datos que se perdían, la baja automática de un cruce y el registro del modo degradado, ya se arreglaron (PR #651 y #652) y se probaron con este tope. Si algo más se perdiera, el rastro queda en el log y se carga a mano.

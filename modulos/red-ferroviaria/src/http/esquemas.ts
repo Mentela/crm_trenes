@@ -4,6 +4,7 @@
 // que el serializador no descarte nada.
 import { CAPAS, VIAS } from "../dominio/capas.ts";
 import { TIPOS_FUERA_DE_TRAMO } from "../dominio/fueraDeTramo.ts";
+import { TIPOS_DE_PRECAUCION } from "../dominio/precauciones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -482,7 +483,7 @@ export const segmentoDeCapa = {
       type: "array",
       description:
         "El acto o el fundamento que respalda cada dato, del cambio más viejo al más nuevo: corregir un dato no le quita a " +
-        "los demás el suyo",
+        "los demás el suyo. El fundamento de una decisión del RTV sale como «[reservado]» para quien no lo ve",
       items: {
         type: "object",
         properties: {
@@ -506,6 +507,107 @@ export const segmentosDelRamal = {
   type: "object",
   required: ["fecha", "ramal", "numeracion", "segmentos"],
   properties: { fecha, ramal: { type: "string" }, numeracion, segmentos: { type: "array", items: segmentoDeCapa } },
+} as const;
+
+export const consultaDePrestaciones = {
+  type: "object",
+  required: ["fecha", "ramal", "kmDesde", "kmHasta"],
+  additionalProperties: false,
+  properties: { fecha, ramal: codigo, kmDesde: { type: "number" }, kmHasta: { type: "number" } },
+} as const;
+
+const prestacion = (valor: object, que: string) =>
+  ({
+    type: ["object", "null"],
+    description: `${que}; \`null\` es «sin dato»`,
+    properties: {
+      segmentoId: { type: "string" },
+      kmDesde: {
+        type: "number",
+        description: "Del segmento entero, que puede ser más largo que el tramo pedido, en las progresivas de la fecha",
+      },
+      kmHasta: { type: "number" },
+      valor: { type: "object", properties: valor },
+      vigenteDesde: {
+        ...fecha,
+        description:
+          "Desde qué día rigen seguidos ese valor y esa decisión en esos km. Corregir otro km del segmento o correr el tramo " +
+          "no la cambia",
+      },
+      vigenteHasta: {
+        ...fechaONulo,
+        description:
+          "La baja de la versión del segmento que rige a la fecha, si la tiene. Después puede seguir el mismo valor, con otros km",
+      },
+      tieneDecisionDelRtv: {
+        type: "boolean",
+        description: "Si lo decidió un RTV; no la tiene lo que viene del pliego. Lo ven todos",
+      },
+      rtv: {
+        type: ["object", "null"],
+        description:
+          "El RTV por el que el valor rige en esos km; `null` si no tiene decisión. No va si quien lee no lo ve: lo ven el " +
+          "concesionario, la CNRT y el subcontratista que mantiene todo el segmento, de lo que cargó su empresa",
+        properties: {
+          nombre: { type: "string" },
+          cargo: { type: "string" },
+          fundamento: { type: ["string", "null"], description: "No va si lee la CNRT" },
+          tieneFundamento: { type: "boolean", description: "Solo si lee la CNRT: hay uno cargado, sin su texto" },
+        },
+      },
+    },
+  }) as const;
+
+export const prestacionesDelTramo = {
+  type: "object",
+  required: ["ramal", "kmDesde", "kmHasta", "fecha", "segmentos", "precauciones"],
+  properties: {
+    ramal: { type: "string" },
+    kmDesde: { type: "number" },
+    kmHasta: { type: "number" },
+    fecha,
+    segmentos: {
+      type: "array",
+      description:
+        "De menor a mayor, cortados donde cambia alguno de los dos valores, quién lo decidió o desde cuándo. Sin los km que no son de un tramo",
+      items: {
+        type: "object",
+        properties: {
+          kmDesde: { type: "number" },
+          kmHasta: { type: "number" },
+          via: { type: "string", enum: VIAS, description: "En doble vía, una entrada por cada una" },
+          velocidad: prestacion({ kmPorHora: { type: "number" } }, "La velocidad máxima permanente"),
+          cargaPorEje: prestacion({ toneladas: { type: "number" } }, "La carga por eje permanente"),
+        },
+      },
+    },
+    precauciones: {
+      type: "array",
+      description: "Las que tocan el tramo y rigen en algún momento del día",
+      items: {
+        type: "object",
+        properties: {
+          renglonId: { type: "string" },
+          boletin: { type: "string", description: "El número del boletín de vía" },
+          kmDesde: { type: "number", description: "En las progresivas de la fecha consultada" },
+          kmHasta: { type: "number" },
+          tipo: { type: "string", enum: TIPOS_DE_PRECAUCION },
+          velocidad: {
+            type: ["number", "null"],
+            description: "En km/h; 0 en el tipo B, y null si solo limita la carga por eje",
+          },
+          cargaPorEje: {
+            type: ["number", "null"],
+            description: "La carga máxima por eje, en toneladas; null si no la limita",
+          },
+          seccion: { type: ["string", "null"] },
+          contacto: { type: ["string", "null"], description: "Solo si lee el concesionario" },
+          rigeDesde: { type: "string", description: "ISO 8601 en UTC" },
+          rigeHasta: { type: ["string", "null"], description: "ISO 8601 en UTC; `null` si nadie la excluyó" },
+        },
+      },
+    },
+  },
 } as const;
 
 export const consultaDeCapa = {

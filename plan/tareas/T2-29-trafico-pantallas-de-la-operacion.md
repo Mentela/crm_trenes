@@ -21,6 +21,7 @@ Las pantallas del centro de control: la vista de la operación (trenes, AUV, blo
 - Exporta sus páginas con `definirPaginas` desde `src/web/index.ts` (ruta relativa al módulo, miga, ancho, permiso y componente diferido). Montarlas en `apps/web` (slug `trafico`) y el e2e a 375 y 1280 px con axe son T2-50. Las rutas que alimentan las pantallas, si faltan, son parte de esta tarea, con `config.permiso` y filtro por alcance en SQL.
 - La vista de la operación muestra cada tren con posición, estado, atraso y AUV vigente sobre la tira del ramal, con alternativa en tabla; los excesos, los trenes en alerta o emergencia y los bloqueos se distinguen sin depender solo del color.
 - El programa del día y el registro de AUV se filtran por línea y ramal con el alcance elegido; una AUV incompatible o no válida se ve con su motivo.
+- **La hora de la toma de posesión:** quien pide o confirma un cambio ve antes cuántos trenes y hechos cambian de lado. A un operador, lo que no puede ver le dice «no se muestra», no «no hay». La ayuda del respaldo dice: solo el documento, lo leen también los operadores.
 
 ## Fuentes
 
@@ -29,3 +30,4 @@ Las pantallas del centro de control: la vista de la operación (trenes, AUV, blo
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada el 2026-12-30 por [T2-107](T2-107-plan-seguimientos-de-las-pr-642-a-649.md): suma la pantalla de la hora de la toma, que ninguna tarea nombraba (revisión de la PR #646).

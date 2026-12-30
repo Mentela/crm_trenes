@@ -23,6 +23,15 @@ const HORA = {
   respaldo: "Acta de TdP N.º 1, cláusula 3",
 };
 
+/** Sin circulaciones, con ninguna hora cambia nada de lado (T2-102). */
+const SIN_CAMBIOS = {
+  cambianDeLado: [
+    { de: "pendiente", a: "propia", trenes: 0, hechos: 0 },
+    { de: "pendiente", a: "bcyl", trenes: 0, hechos: 0 },
+  ],
+  aceptaPropiasAntes: false,
+};
+
 const ANA = USUARIOS.concesionario;
 const EVA: Usuario = { ...ANA, id: "u-eva", nombre: "u-eva" };
 const conAlcance = (id: string, empresa: string, roles: Usuario["roles"]): Usuario => ({
@@ -213,6 +222,7 @@ describe("cargar la hora contra el acta de la red", () => {
       ...ACTA,
       tomaDePosesion: "2027-03-01T10:30:00-03:00",
       respaldo: HORA.respaldo,
+      ...SIN_CAMBIOS,
       motivo: null,
       estado: "pendiente",
       cargadoPor: "usuario:u-concesionario",
@@ -368,6 +378,7 @@ describe("confirmar, cambiar y descartar", () => {
       ...ACTA,
       tomaDePosesion: "2027-03-01T10:30:00-03:00",
       respaldo: HORA.respaldo,
+      ...SIN_CAMBIOS,
       pedidoId: id,
       cargadaPor: "usuario:u-concesionario",
       confirmadaPor: "usuario:u-eva",
@@ -402,6 +413,7 @@ describe("confirmar, cambiar y descartar", () => {
         anterior: null,
         respaldo: HORA.respaldo,
         motivo: null,
+        ...SIN_CAMBIOS,
       },
     });
     await noGuardaNada(() => confirmar(EVA, id), 409, "pedido-ya-respondido");
@@ -583,6 +595,24 @@ describe("quién puede", () => {
     const segunda = await pedir(ANA, "GET", `${PEDIDOS}?limite=2&despuesDe=${primera.json().siguiente}`);
     expect(horas(segunda)).toEqual(["10:00"]);
     expect(segunda.json().siguiente).toBeNull();
+  });
+
+  it("REQ-TRA-001: `despuesDe` con el id de un pedido ajeno contesta lo mismo que con uno que no existe", async () => {
+    await confirmarLaRed("belgrano");
+    await confirmarLaRed("urquiza");
+    const propio = await cargada();
+    const ajeno = await cargada({ linea: "urquiza" });
+    const despuesDe = async (usuario: Usuario, id: string) => {
+      const r = await pedir(usuario, "GET", `${PEDIDOS}?despuesDe=${id}`);
+      return [r.statusCode, r.json()];
+    };
+    const inexistente = "ptp_00000000-0000-4000-8000-000000000000";
+    // Por la línea: ve el suyo, que es anterior al ajeno.
+    const { deBelgrano } = USUARIOS;
+    expect((await pedir(deBelgrano, "GET", PEDIDOS)).json().pedidos).toMatchObject([{ id: propio }]);
+    expect(await despuesDe(deBelgrano, ajeno)).toEqual(await despuesDe(deBelgrano, inexistente));
+    // Con uno que sí ve, sigue desde ahí.
+    expect((await despuesDe(ANA, ajeno))[1].pedidos).toMatchObject([{ id: propio }]);
   });
 });
 

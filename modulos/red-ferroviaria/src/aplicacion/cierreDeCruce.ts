@@ -9,6 +9,8 @@
 //   una sola vez: el mismo cierre en otro evento no hace nada.
 // - Nunca tira el worker por un mensaje: lo que no valida o no se puede aplicar va a `mensajes_rechazados` con su
 //   motivo y el handler termina bien. Un error de la base sí se propaga, para que el worker reintente.
+// - Un `ErrorDeDominio` de estado 500 o más no rechaza el mensaje: dice que ahora no se pudo (la auditoría ocupada, 503).
+//   También se propaga: sin el reintento, el cruce cerrado seguiría figurando abierto (T1-645).
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import type { Evento } from "@crm/eventos";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -39,7 +41,10 @@ export type MotivoDeRechazo =
   | "cruce-de-otro-ramal"
   | "cruce-en-otro-km"
   | "cruce-no-irregular"
-  | "baja-rechazada";
+  | "baja-rechazada"
+  // De las precauciones de boletines (T2-01).
+  | "ramal-inexistente"
+  | "renglon-repetido";
 
 export type ResultadoDelCierre =
   | { resultado: "dado-de-baja"; pasoANivelId: string }
@@ -60,16 +65,18 @@ export type MensajeRechazado = {
 
 type Trx = Transaction<TablasDeRedFerroviaria>;
 
-async function rechazar(
+/** Deja un evento que un suscriptor del módulo no pudo aplicar en `mensajes_rechazados`, una sola vez, sin sus datos. */
+export async function registrarRechazo(
   trx: Trx,
+  suscriptor: string,
   evento: Evento,
   motivo: MotivoDeRechazo,
   errores: ErrorDeCampo[],
-): Promise<ResultadoDelCierre> {
+): Promise<void> {
   await trx
     .insertInto("red_ferroviaria.mensajes_rechazados")
     .values({
-      suscriptor: BAJA_POR_CIERRE_DE_CRUCE,
+      suscriptor,
       evento_id: evento.id,
       tipo: evento.tipo,
       version: evento.version,
@@ -78,6 +85,15 @@ async function rechazar(
     })
     .onConflict((oc) => oc.columns(["suscriptor", "evento_id"]).doNothing())
     .execute();
+}
+
+async function rechazar(
+  trx: Trx,
+  evento: Evento,
+  motivo: MotivoDeRechazo,
+  errores: ErrorDeCampo[],
+): Promise<ResultadoDelCierre> {
+  await registrarRechazo(trx, BAJA_POR_CIERRE_DE_CRUCE, evento, motivo, errores);
   return { resultado: "rechazado", motivo };
 }
 
@@ -178,7 +194,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
     await sql`release savepoint baja_por_cierre_de_cruce`.execute(trx);
     return { resultado: "dado-de-baja", pasoANivelId } as const;
   } catch (error) {
-    if (!(error instanceof ErrorDeDominio)) throw error;
+    // SO-PE-001 V.3.3.4: el cruce ya se cerró. Solo un 4xx es un rechazo; con lo demás el evento se reintenta (ADR 0003).
+    if (!(error instanceof ErrorDeDominio) || error.estado >= 500) throw error;
     await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
     return rechazar(trx, evento, error.estado === 404 ? "cruce-inexistente" : "baja-rechazada", erroresDe(error));
   }
@@ -189,7 +206,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
  * identificado (por `cruceId` o, sin él, el único no autorizado sin baja en el ramal y km del suceso), en la línea, el
  * ramal y el km del suceso, sin baja y no autorizado el día del cierre (cruce irregular), lo da de baja desde el día del cierre con el suceso y el
  * acta como acto y fundamento, conserva su historia y lo saca del listado de exposición. Cualquier otro caso queda en
- * `mensajes_rechazados` (una vez por evento) y el handler termina bien.
+ * `mensajes_rechazados` (una vez por evento) y el handler termina bien. Si no se pudo por algo que pasa (la base, o un
+ * `ErrorDeDominio` de 500 o más), falla sin dejar nada y el evento se reintenta.
  */
 export async function bajaPorCierreDeCruce(
   conexion: Transaction<object>,

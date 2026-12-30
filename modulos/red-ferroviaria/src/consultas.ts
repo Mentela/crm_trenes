@@ -1,7 +1,7 @@
 // Implementación del puerto `ConsultasDeRed` (ADR 0009 §2). La interfaz está en `contratos.ts`, que nunca reexporta
 // este archivo: las apps la arman con `crearConsultasDeRed()` en su punto de composición y la inyectan al registrar a
 // cada consumidor. Solo lee, con el ejecutor del consumidor (su `Kysely` o su transacción) y la fecha explícita, y
-// devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
+// devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. Lo que nombra a una persona no sale (ADR 0009 §2).
 // `leerActaConfirmada` va aparte del puerto: exige una transacción, porque además toma un candado (T1-453).
 import { sql } from "@crm/db";
 import { ubicacionInvalida } from "@crm/red";
@@ -11,6 +11,7 @@ import { candadoDelActaDeTdP } from "./aplicacion/inventarioDeInicio.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
 import { pasoANivelPorId, pasosANivelCercanos, pasosANivelCercanosDeVarias } from "./aplicacion/pasosANivel.ts";
+import { prestacionesDelKm, prestacionesDelTramo } from "./aplicacion/prestaciones.ts";
 import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
@@ -24,6 +25,7 @@ import type {
   ConsultaDeCercania,
   ConsultaDeFicha,
   ConsultaDePasoANivel,
+  ConsultaDeTramo,
   ConsultaDeUbicacion,
   ConsultasDeRed,
   FichaDeUbicacion,
@@ -32,6 +34,8 @@ import type {
   SegmentoDeCapaDeLaRed,
   SoloLectura,
   UbicacionEnLaRed,
+  VelocidadesDeTramo,
+  VelocidadVigente,
   ZonaDelKm,
 } from "./contratos.ts";
 import { atributosEn, SIN_DATO, type ValorDeClase } from "./dominio/capas.ts";
@@ -67,18 +71,21 @@ export type OpcionesDeConsultasDeRed = {
   tomaDePosesion?: string;
 };
 
+/** La ubicación con los tramos concesionados de su ramal que rigen ese día. */
+type UbicacionConTramos = {
+  ramal: string;
+  km: number;
+  fecha: string;
+  tramos: Awaited<ReturnType<typeof tramosALaFecha>>;
+};
+
 /**
  * El tramo concesionado del km a la fecha (REQ-RED-001), con la situación (REQ-RED-005) y los responsables
  * (REQ-RED-006) que regían ese día, o la marca «fuera de la concesión». Sin las capas: las suman `tramo` y la ficha.
  */
-async function tramoDelKm(
-  conexion: Conexion,
-  ubicacion: { ramal: string; km: number; fecha: string },
-  empresaConcesionaria: string,
-) {
-  const { ramal, km, fecha } = ubicacion;
-  // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
-  const enLaConcesion = situacionEnLaConcesion(await tramosALaFecha(conexion, { fecha, ramal }), ubicacion);
+async function tramoDelKm(conexion: Conexion, ubicacion: UbicacionConTramos, empresaConcesionaria: string) {
+  const { ramal, km, fecha, tramos } = ubicacion;
+  const enLaConcesion = situacionEnLaConcesion(tramos, { ramal, km, fecha });
   if (!enLaConcesion.dentro) return { dentro: false as const, situacion: enLaConcesion.situacion };
   const { cambio: _cambio, ...tramoDeLaUbicacion } = enLaConcesion.tramo;
   const [situacion] = await situacionesALaFecha(conexion, { fecha, tramoIds: [tramoDeLaUbicacion.tramoId] });
@@ -97,9 +104,11 @@ async function tramo(
   empresaConcesionaria: string,
 ): Promise<UbicacionEnLaRed> {
   const { ramal, km, fecha } = ubicacion(consulta);
-  const lugar = await tramoDelKm(conexion, { ramal, km, fecha }, empresaConcesionaria);
+  // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
+  const tramos = await tramosALaFecha(conexion, { fecha, ramal });
+  const lugar = await tramoDelKm(conexion, { ramal, km, fecha, tramos }, empresaConcesionaria);
   if (!lugar.dentro) return congelar({ ramal, km, fecha, ...lugar });
-  const { clase, velocidad, cargaPorEje, zona } = await capasDelKm(conexion, { ramal, km, fecha });
+  const { clase, velocidad, cargaPorEje, zona } = await capasDelKm(conexion, { ramal, km, fecha, tramos });
   return congelar({
     ramal,
     km,
@@ -112,8 +121,11 @@ async function tramo(
   });
 }
 
-/** Las capas del km a la fecha: los segmentos de clase, velocidad y carga por eje (o «sin dato») y la zona de vía. */
-async function capasDelKm(conexion: Conexion, ubicacion: { ramal: string; km: number; fecha: string }) {
+/**
+ * Las capas del km a la fecha: la clase, la velocidad y la carga por eje (o «sin dato»), con el menor valor de cada vía en el
+ * km que comparten dos segmentos (`segmentosDelKm`; REQ-RED-010), y la zona de vía, que es una sola.
+ */
+async function capasDelKm(conexion: Conexion, ubicacion: UbicacionConTramos) {
   const { ramal, km, fecha } = ubicacion;
   // REQ-RED-008 y REQ-RED-009: la clase, la velocidad y la carga por eje que regían en ese km, o «sin dato».
   const atributos = atributosEn(
@@ -167,10 +179,11 @@ async function ficha(
   const { ramal, km, fecha, distanciaKm, proyeccion } = await ubicacionDeLaFicha(conexion, consulta);
   const ubicacion = { ramal, km, fecha };
   const cercania = { ...ubicacion, distanciaKm };
+  const conTramos = { ...ubicacion, tramos: await tramosALaFecha(conexion, { fecha, ramal }) };
   const [lugar, provincia, capas, estaciones, pasosANivel, obrasDeArte] = await Promise.all([
-    tramoDelKm(conexion, ubicacion, opciones.empresaConcesionaria),
+    tramoDelKm(conexion, conTramos, opciones.empresaConcesionaria),
     jurisdiccion(conexion, ubicacion),
-    capasDelKm(conexion, ubicacion),
+    capasDelKm(conexion, conTramos),
     estacionesCercanas(conexion, cercania),
     pasosANivelCercanos(conexion, cercania),
     obrasDeArteCercanas(conexion, cercania),
@@ -225,7 +238,7 @@ async function ficha(
   }) as FichaDeUbicacion;
 }
 
-/** Una capa en el km para el puerto: los segmentos (uno por vía) con su valor, sin el cambio ni el origen, o «sin dato». */
+/** Una capa en el km para el puerto: el segmento que vale, o uno por vía, con su valor, sin el cambio ni el origen, o «sin dato». */
 function valorDelKm<V>(segmentos: SegmentoDeCapaDeLaRed[] | typeof SIN_DATO): AtributoDelKm<V> {
   if (segmentos === SIN_DATO) return SIN_DATO;
   return segmentos.map((s) => ({
@@ -262,6 +275,19 @@ async function jurisdiccion(
   });
 }
 
+/** Sin su contacto, que puede ser el nombre de una persona (Ley 25.326). */
+const sinContacto = <P extends { contacto: string | null }>({ contacto: _contacto, ...precaucion }: P) => precaucion;
+
+async function velocidadVigente(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<VelocidadVigente> {
+  const { precauciones, ...permanente } = await prestacionesDelKm(conexion, consulta);
+  return congelar({ ...permanente, precauciones: precauciones.map(sinContacto) });
+}
+
+async function velocidadesDeTramo(conexion: Conexion, consulta: ConsultaDeTramo): Promise<VelocidadesDeTramo> {
+  const { decisiones: _decisiones, precauciones, ...permanente } = await prestacionesDelTramo(conexion, consulta);
+  return congelar({ ...permanente, precauciones: precauciones.map(sinContacto) });
+}
+
 /**
  * La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`, con todos sus métodos
  * (también los opcionales de la interfaz, como `estacionesCercanas`, `pasosANivelCercanos` y `obrasDeArteCercanas`).
@@ -289,6 +315,9 @@ export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Re
     // REQ-RED-035 y REQ-RED-033: la ficha de una ubicación con todo lo que regía en ese punto a la fecha.
     ficha: (conexion: Conexion, consulta: ConsultaDeFicha) =>
       ficha(conexion, consulta, { empresaConcesionaria, tomaDePosesion: opciones.tomaDePosesion }),
+    // REQ-RED-010: la velocidad máxima y la carga por eje permanentes y, aparte, las precauciones de los boletines de vía.
+    velocidadVigente,
+    velocidadesDeTramo,
   });
 }
 

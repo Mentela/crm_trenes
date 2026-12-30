@@ -25,6 +25,11 @@ Las lecturas permitidas de un borrador del procedimiento o del convenio modelo h
 - Pedir `estado=borrador` sin permiso deja de registrarse, porque no nombra un dato: contesta como hoy (test).
 - Ninguna lectura de los criterios usa más `auditarConsulta`. Lo ya registrado no se cambia.
 - La versión vigente la siguen leyendo todos a la vez (test REQ-ACC-018).
+- **Cuatro correcciones de la revisión de la PR #631:**
+  - `SPEC.md` dice «Al crear, los demás reciben 403». Un concesionario propio con alcance limitado recibe 404: se corrige el texto.
+  - En un alta o una confirmación que esperó a una publicación, `actualizado_en` usa la misma hora que el registro, y en el alta también la hora de la marca de vinculación. Hoy las pone la base al empezar la transacción (test).
+  - Tests que faltan: la confirmación que llega con la publicación en curso, y la hora de publicación leída con el candado tomado. Cada uno falla si esa lectura se mueve.
+  - `SPEC.md` dice que la regla de la constancia supone que el reloj no retrocede ni difiere entre procesos.
 - Tests vistos en rojo antes. Los asserts existentes no se aflojan. `pnpm verificar` en verde. Los que exigen la forma anterior del registro se listan con el assert de antes y el de después.
 
 ## Fuentes
@@ -34,5 +39,6 @@ Las lecturas permitidas de un borrador del procedimiento o del convenio modelo h
 ## Notas
 
 - **Sensible, prioridad alta.** Al cerrarla lleva la sección «Para la revisión final»: prueba que un vinculado no leyó un borrador antes de su publicación.
-- Creada por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): T2-07 se escribió antes que el ADR y su PR sigue abierta. **Va antes de producción,** y antes de que un vinculado real tenga acceso.
+- Creada por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): T2-07 se escribió antes que el ADR. **Va antes de producción,** y antes de que un vinculado real tenga acceso.
 - La regla de quién es vinculado, qué se registra cuando lee la versión vigente y el rechazo de un borrador del procedimiento o del convenio modelo son de [T2-92](T2-92-acceso-prioridad-alta-empresas-y-usuarios-vinculados.md), que espera a esta.
+- Ajustada el 2026-12-30 por [T2-103](T2-103-plan-seguimientos-de-las-pr-631-y-633.md): suma cuatro correcciones menores de la revisión de la PR #631.

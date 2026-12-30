@@ -3,7 +3,7 @@
 import path from "node:path";
 import { crearDb, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
-import { crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { type ConsultaAuditable, crearVerificador, identidad, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { crearEmisorDePrueba } from "@crm/identidad/pruebas";
 import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import swagger from "@fastify/swagger";
@@ -40,7 +40,10 @@ export const USUARIOS = {
   /** Con el rol y el alcance, pero de otra empresa. */
   otraEmpresa: usuario("u-otra", ["concesionario"], { empresas: SIN_RESTRICCION }, "operador-x"),
   subcontratista: usuario("u-sub", ["subcontratista"]),
+  /** El subcontratista que mantiene el ramal u2, de su propia empresa y con el alcance que da la red (ADR 0009 §4). */
+  subcontratistaDeU2: usuario("u-sub-u2", ["subcontratista"], { ramales: ["u2"] }, "via-litoral"),
   operador: usuario("u-operador", ["operador"]),
+  operadorDeUrquiza: usuario("u-operador-urquiza", ["operador"], { lineas: ["urquiza"] }),
   cnrt: usuario("u-cnrt", ["cnrt"], { empresas: SIN_RESTRICCION }, "cnrt"),
   sinRol: usuario("u-sin-rol", []),
 } as const;
@@ -76,13 +79,21 @@ const CON_NUMERACION: Record<string, readonly [tabla: string, columna: string, d
   "/red/correcciones/datos-de-obras-de-arte": ["red_ferroviaria.obras_de_arte", "id", "obraDeArteId"],
 };
 
+/** El RTV que decide la velocidad y la carga por eje, si el pedido no dice otro (T2-01). */
+export const RTV = { nombre: "Ing. Norma Reservada", cargo: "Responsable Técnica de Vía" };
+
 export type Entorno = Awaited<ReturnType<typeof crearEntorno>>;
 
 export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerroviaria> = {}) {
   const base: BaseDePrueba = await crearBaseDePrueba();
   await base.migrar(RAIZ);
   const emisor = await crearEmisorDePrueba();
-  const app: FastifyInstance = Fastify();
+  /** Todo lo que escribió el log, desde el nivel más bajo. */
+  const log: string[] = [];
+  /** Las consultas que hay que auditar, como las de la CNRT. */
+  const consultasAuditadas: ConsultaAuditable[] = [];
+  const stream = { write: (linea: string) => void log.push(linea) };
+  const app: FastifyInstance = Fastify({ logger: { level: "trace", stream } });
   app.setErrorHandler((error, request, reply) => {
     const p = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
     reply.status(p.status).type("application/problem+json").send(p);
@@ -90,7 +101,7 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
   await app.register(identidad, {
     verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
-    auditarConsulta: async () => {},
+    auditarConsulta: async (consulta) => void consultasAuditadas.push(consulta),
   });
   await app.register(
     crearPluginDeRedFerroviaria({
@@ -137,17 +148,42 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
     return numeracion === "0" ? payload : { ...p, numeracion };
   }
 
+  /**
+   * El pedido con el RTV que lo decide, si carga o corrige la velocidad o la carga por eje. El que ya dice uno queda como
+   * está, y con `rtv: undefined` va sin él.
+   */
+  async function conRtv(url: string, payload: object): Promise<object> {
+    const p = payload as Record<string, unknown>;
+    if ("rtv" in p) return payload;
+    const esDelRtv = "capa in ('velocidad', 'carga-por-eje')";
+    let decide = false;
+    if (url === "/red/carga-inicial/segmentos-de-capa") decide = p.capa === "velocidad" || p.capa === "carga-por-eje";
+    if (url === "/red/correcciones/segmentos-de-capa") {
+      const consulta = `select 1 from red_ferroviaria.segmentos_de_capa where id::text = $1 and ${esDelRtv}`;
+      decide = (await base.pool.query(consulta, [p.versionId])).rows.length > 0;
+    }
+    if (url === "/red/correcciones/inicio-de-importaciones") {
+      const consulta = `select 1 from red_ferroviaria.segmentos_de_capa s
+          join red_ferroviaria.filas_del_anexo_iii f on f.id = s.fila_del_anexo_iii_id
+         where f.importacion_id::text = $1 and s.vigente_desde::text = $2 and s.reemplazada_por is null and s.${esDelRtv} limit 1`;
+      decide = (await base.pool.query(consulta, [p.importacionId, p.inicioAnterior])).rows.length > 0;
+    }
+    return decide ? { ...p, rtv: RTV } : payload;
+  }
+
   const pedir = async (method: "GET" | "POST" | "DELETE", quien: Usuario | null, url: string, payload?: object) =>
     app.inject({
       method,
       url,
       headers: quien ? { authorization: `Bearer ${await emisor.tokenDe(quien)}` } : {},
-      ...(payload === undefined ? {} : { payload: await conNumeracion(url, payload) }),
+      ...(payload === undefined ? {} : { payload: await conRtv(url, await conNumeracion(url, payload)) }),
     });
 
   return {
     base,
     app,
+    log,
+    consultasAuditadas,
     pedir,
     async leer(url: string, quien: Usuario = USUARIOS.concesionario) {
       const r = await pedir("GET", quien, url);

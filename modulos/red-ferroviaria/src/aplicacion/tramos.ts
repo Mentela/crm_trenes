@@ -60,6 +60,13 @@ export async function tramosDelRamal(
   }));
 }
 
+/**
+ * La última versión de tramo registrada en el ramal: se guarda con lo que dice sus km, para saber qué progresivas se conocían
+ * (`numeracionesConocidas`; técnico 24.1.3). 0 si no hay ninguna.
+ */
+export const ultimoTramoDelRamal = (ramal: string) => sql<string>`(
+  select coalesce(max(u.id), 0) from red_ferroviaria.tramos u where u.ramal = ${ramal})`;
+
 export const describir = (t: ExtensionDeTramo & { id: string }) =>
   `el tramo ${t.id} del ramal ${t.ramal} (km ${t.kmDesde} a ${t.kmHasta}, vigente desde el ${t.vigenteDesde}` +
   `${t.vigenteHasta ? ` hasta el ${t.vigenteHasta}` : ""})`;

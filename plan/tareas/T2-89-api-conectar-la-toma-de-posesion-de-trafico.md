@@ -4,7 +4,7 @@ titulo: API: conectar la toma de posesión de tráfico y exigir un recurso por c
 etapa: 2
 modulo: apps/api
 estado: lista
-depende: [T2-87, T2-05, T2-88]
+depende: [T2-87, T2-05, T2-88, T2-102]
 requisitos: [REQ-TRA-001, REQ-STC-002]
 requiere_humano: true
 ---
@@ -36,3 +36,4 @@ Las rutas de tráfico de T2-87, T2-05 y T2-88 no se montan hasta que la API les 
 - Pedida por la sesión de revisión, 2026-12-30, por delegación, al partir [T2-05](T2-05-trafico-circulaciones-y-toma-de-posesion.md).
 - Ajustada el 2026-12-30 por [T1-629](T1-629-plan-registros-al-dia-despues-de-la-587.md) (revisión de la PR #626): queda resuelta la propuesta de que el módulo declare sus colecciones, con la lista comparada en los dos sentidos y un registro real por colección.
 - Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): nombra los pedidos de toma de posesión, con su confirmación y su descarte, que T2-87 agregó y esta tarea no decía. Suma qué puede hacer el operador en una línea degradada, decidido por la sesión de revisión en la PR #633: el ADR 0019 queda como está. Informar es contar algo que pasó; autorizar y poner en marcha exigen el rol concesionario, que en esa línea está cortado. Cortarle también el informe perdería el hecho y cambiaría el ADR.
+- Ajustada el 2026-12-30 por [T2-103](T2-103-plan-seguimientos-de-las-pr-631-y-633.md): espera a [T2-102](T2-102-trafico-prioridad-alta-la-hora-de-la-toma-dice-que-trenes-cambian-de-lado.md), para que nadie fije una hora sin ver qué trenes cambian de lado.

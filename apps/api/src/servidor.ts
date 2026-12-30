@@ -4,11 +4,22 @@ import { fallaDelArranque, iniciarApi } from "./arranque.ts";
 import { componerAsignacionesDeRed, componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
+import { instalarFallasDelProceso, ultimaLinea } from "./fallasDelProceso.ts";
 import { crearLog } from "./log.ts";
+import { crearSalidaDelLog } from "./salidaDelLog.ts";
 
+const salida = crearSalidaDelLog();
+// Salga como salga, también en el apagado prolijo: termina de escribir el log, y si no puede lo dice, sin citar ninguna línea.
+process.on("exit", () => {
+  const descartadas = salida.cerrar();
+  if (descartadas) console.error(`API: se descartaron ${descartadas} líneas del log sin escribir`);
+});
 // Antes que nada y con su propio log: la configuración, que dice el nivel del otro, todavía no se leyó.
-instalarFallasDelProceso({ proceso: process, log: crearLog("fatal"), salir: (codigo) => process.exit(codigo) });
+instalarFallasDelProceso({
+  proceso: process,
+  log: crearLog("fatal", salida.alSalir),
+  salir: (codigo) => process.exit(codigo),
+});
 
 /** Lee las dos configuraciones y, si alguna falla, nombra juntos los problemas de ambas. */
 function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
@@ -31,7 +42,7 @@ if (problemas.length || !leida || !deLosModulos) {
 const configuracion: Configuracion = leida;
 const modulos: ConfiguracionDeLosModulos = deLosModulos;
 
-const log = crearLog(configuracion.nivelDeLog);
+const log = crearLog(configuracion.nivelDeLog, salida);
 try {
   const api = await iniciarApi({
     configuracion,
@@ -47,6 +58,8 @@ try {
   });
   instalarApagado({ proceso: process, detener: api.detener, log, salir: (codigo) => process.exit(codigo) });
 } catch (error) {
-  log.error(fallaDelArranque(error), "la api no pudo arrancar");
+  // Con el mismo nivel y después de lo pendiente: si el log no se puede escribir, va a la salida de error (T1-636).
+  const alSalir = crearLog(configuracion.nivelDeLog, salida.alSalir);
+  ultimaLinea((...linea) => alSalir.error(...linea), fallaDelArranque(error), "la api no pudo arrancar");
   process.exit(1);
 }

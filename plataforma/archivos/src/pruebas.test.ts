@@ -2,12 +2,14 @@
 // y la imagen minio/minio de docker-compose.yml ya no se puede descargar. Por eso cada corrida levanta el suyo.
 import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
 import { describe, expect, it } from "vitest";
 import { levantarS3DePrueba } from "./pruebas.ts";
+import { elegirPuerto } from "./puertos.ts";
 
 const ejecutar = promisify(execFile);
 const DOCKER_INEXISTENTE = "docker-que-no-existe-crm";
@@ -157,6 +159,23 @@ describe("S3 de prueba", () => {
       expect(await falso.corridas()).toBe(3);
     } finally {
       await falso.borrar();
+    }
+  }, 120_000);
+
+  it("con el puerto elegido ya ocupado por otro proceso, prueba con otro y MinIO arranca", async () => {
+    const elegido = (await elegirPuerto({ primeroDeSalida: 32_768 })) as number;
+    const ocupante = createServer();
+    await new Promise<void>((resolver, rechazar) => {
+      ocupante.once("error", rechazar).listen(elegido, "127.0.0.1", resolver);
+    });
+    try {
+      const s3 = await levantarS3DePrueba({ entorno: {}, azar: () => elegido });
+      await s3.detener();
+
+      expect(s3.contenedor).toMatch(/^[0-9a-f]{64}$/);
+      expect(s3.endpoint).not.toBe(`http://127.0.0.1:${elegido}`);
+    } finally {
+      await new Promise((resolver) => ocupante.close(resolver));
     }
   }, 120_000);
 
