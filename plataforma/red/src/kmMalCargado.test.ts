@@ -6,6 +6,7 @@ import { auditar, verificarCadena } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { conflicto } from "@crm/nucleo";
+import type { KyselyPlugin } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type CorreccionDeKmMalCargado,
@@ -483,5 +484,165 @@ describe("dos a la vez", () => {
     );
     expect(error).toMatchObject({ codigo: "vigencia-superpuesta", estado: 409 });
     expect(await seLeen(id)).toEqual([[96, DESDE, null]]);
+  });
+});
+
+describe("la baja de una estación que espera a otro cambio del km", () => {
+  const BAJA = "2025-01-01";
+  const darDeBaja = (estacion: string, desde = BAJA) =>
+    enTransaccion(app, (trx) => darDeBajaEstacion(trx, { estacion, desde }));
+  const pidDe = async (trx: Trx) =>
+    (await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx)).rows[0]?.pid as number;
+
+  /** Hace `cambio` y lo deja sin confirmar hasta que se llama a `confirmar`. */
+  async function sinConfirmar(cambio: (trx: Trx) => Promise<unknown>) {
+    const hecho = Promise.withResolvers<number>();
+    const soltar = Promise.withResolvers<void>();
+    const fin = enTransaccion(app, async (trx) => {
+      await cambio(trx);
+      hecho.resolve(await pidDe(trx));
+      await soltar.promise;
+    });
+    fin.catch(hecho.reject);
+    const pid = await hecho.promise;
+    return {
+      pid,
+      confirmar: () => {
+        soltar.resolve();
+        return fin;
+      },
+    };
+  }
+
+  /**
+   * Da de baja mientras se corrige el km una vez tras otra. Cada corrección se hace cuando la baja dejó de esperar a la
+   * anterior y todavía no volvió a buscar, y se confirma recién cuando la base dice que la baja la espera a ella.
+   */
+  async function bajaEntreCorrecciones(estacion: string, kms: number[]) {
+    const corregirA = (km: number) => sinConfirmar((trx) => corregirEn(trx, estacion, km));
+    const [primera, ...siguientes] = kms;
+    const enCurso = [await corregirA(primera as number)];
+    // La búsqueda que esperó vuelve sin filas: ahí se mete la corrección siguiente.
+    const intercalar: KyselyPlugin = {
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => {
+        const km = result.rows.length === 0 ? siguientes.shift() : undefined;
+        if (km !== undefined) enCurso.push(await corregirA(km));
+        return result;
+      },
+    };
+    const pidDeLaBaja = Promise.withResolvers<number>();
+    const baja = errorDe(
+      enTransaccion(app, async (trx) => {
+        pidDeLaBaja.resolve(await pidDe(trx));
+        await darDeBajaEstacion(trx.withPlugin(intercalar), { estacion, desde: BAJA });
+      }),
+    );
+    const pid = await pidDeLaBaja.promise;
+    let esperas = 0;
+    try {
+      for (; esperas < kms.length; esperas++) {
+        await expect
+          .poll(
+            async () => {
+              const [{ pids }] = await filas("select pg_blocking_pids($1) as pids", [pid]);
+              return pids.length === 1 && pids[0] === enCurso[esperas]?.pid;
+            },
+            { timeout: 10_000, message: `la baja espera a la corrección ${esperas + 1}` },
+          )
+          .toBe(true);
+        await enCurso[esperas]?.confirmar();
+      }
+    } finally {
+      await Promise.all(enCurso.map((c) => c.confirmar()));
+    }
+    return baja;
+  }
+
+  it("REQ-RED-012: si esperaba a una corrección, da de baja la versión corregida y no responde que la estación no existe", async () => {
+    const id = await cargar("Baja y corrección", 110);
+    expect(await bajaEntreCorrecciones(id, [111])).toBeUndefined();
+    expect(await guardadas(id)).toEqual([
+      [110, DESDE, null, MOTIVO, ACTOR],
+      [111, DESDE, BAJA, null, null],
+    ]);
+    expect(await enElTramo(id, "2024-12-31")).toEqual([111]);
+    expect(await enElTramo(id, BAJA)).toEqual([]);
+  });
+
+  it("REQ-RED-012: si después espera a otra corrección, da de baja la que dejó la última", async () => {
+    const id = await cargar("Baja y dos correcciones", 112);
+    expect(await bajaEntreCorrecciones(id, [113, 114])).toBeUndefined();
+    expect(await guardadas(id)).toEqual([
+      [112, DESDE, null, MOTIVO, ACTOR],
+      [113, DESDE, null, MOTIVO, ACTOR],
+      [114, DESDE, BAJA, null, null],
+    ]);
+  });
+
+  it("REQ-RED-012: si las correcciones no paran, deja de esperar con un 409, que no dice que la estación no existe, y no cambia nada", async () => {
+    const id = await cargar("Baja sin fin", 120);
+    expect(await bajaEntreCorrecciones(id, [121, 122, 123, 124, 125])).toMatchObject({
+      codigo: "conflicto",
+      estado: 409,
+    });
+    expect(await seLeen(id)).toEqual([[125, DESDE, null]]);
+    // Repetirla alcanza.
+    await darDeBaja(id);
+    expect(await seLeen(id)).toEqual([[125, DESDE, BAJA]]);
+  });
+
+  it("REQ-RED-012: si esperaba a otra baja, sigue respondiendo 404 y vale la primera", async () => {
+    const id = await cargar("Dos bajas", 130);
+    const error = await enCarrera(
+      (trx) => darDeBajaEstacion(trx, { estacion: id, desde: BAJA }),
+      () => darDeBaja(id, "2026-01-01"),
+    );
+    expect(error).toMatchObject({ codigo: "no-encontrado", estado: 404 });
+    expect(await seLeen(id)).toEqual([[130, DESDE, BAJA]]);
+  });
+
+  it("REQ-RED-012: si lo que esperaba corrigió el km y liberó el nombre, responde 404 y no la cierra", async () => {
+    const id = await cargar("Corregida y liberada", 131);
+    const error = await enCarrera(
+      async (trx) => {
+        await corregirEn(trx, id, 132);
+        await liberarNombreDeEstacion(trx, { estacion: id, motivo: MOTIVO, actor: ACTOR }, auditar<EsquemaDePrueba>);
+      },
+      () => darDeBaja(id),
+    );
+    expect(error).toMatchObject({ codigo: "no-encontrado", estado: 404 });
+    expect(await seLeen(id)).toEqual([[132, DESDE, null]]);
+  });
+
+  it("REQ-RED-012: si esperaba a una mudanza, responde como si llegara después: la cierra, o 409 si la baja va antes de mudarse", async () => {
+    const mudar = (estacion: string, km: number) => (trx: Trx) =>
+      cambiarKmDeEstacion(trx, { estacion, km, vigenteDesde: "2024-01-01" });
+    const id = await cargar("Baja y mudanza", 133);
+    expect(await enCarrera(mudar(id, 134), () => darDeBaja(id))).toBeUndefined();
+    expect(await seLeen(id)).toEqual([
+      [133, DESDE, "2024-01-01"],
+      [134, "2024-01-01", BAJA],
+    ]);
+    const otra = await cargar("Baja antes de la mudanza", 135);
+    expect(await enCarrera(mudar(otra, 136), () => darDeBaja(otra, "2023-01-01"))).toMatchObject({
+      codigo: "vigencia-superpuesta",
+      estado: 409,
+    });
+    expect(await seLeen(otra)).toEqual([
+      [135, DESDE, "2024-01-01"],
+      [136, "2024-01-01", null],
+    ]);
+  });
+
+  it("REQ-RED-012: una estación que no está o ya estaba dada de baja da 404", async () => {
+    const id = await cargar("Ya cerrada", 137);
+    await darDeBaja(id);
+    for (const estacion of ["999999", id]) {
+      expect(await errorDe(darDeBaja(estacion, "2026-01-01")), estacion).toMatchObject({
+        codigo: "no-encontrado",
+        estado: 404,
+      });
+    }
   });
 });
