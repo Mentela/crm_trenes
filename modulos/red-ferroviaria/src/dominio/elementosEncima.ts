@@ -61,6 +61,32 @@ export type ElementoEncima = {
 export const puntoFueraDeLaRed = (que: string, km: number, desde: FechaCivil) =>
   `${que} (km ${formatearKm(km)}) queda fuera de todo tramo desde el ${desde}`;
 
+export const patioFueraDeLaRed = (limites: Progresivas, desde: FechaCivil) =>
+  `los límites del patio (${rango(limites)}) quedan fuera de todo tramo desde el ${desde}`;
+
+/**
+ * Un límite del patio estaba en el tramo que se corre, queda fuera de todos y nada lo explica (reglamento operativo art. 14;
+ * T1-420). Dos tramos seguidos se corren uno por vez, y entre uno y otro un patio sobre la unión queda un rato con un límite
+ * afuera. No frena entonces:
+ * - si su km está en otro tramo: el patio se corrige cuando se corra ese;
+ * - si el límite sale por el lado de la unión con un tramo que todavía no se corrió: es como queda el patio ya corregido, y
+ *   ese límite vuelve a tener tramo cuando se corra el otro.
+ */
+export function patioQueSeSale(
+  { km, limites }: { km: number; limites: Progresivas },
+  { vigente, nueva, otros }: { vigente: Progresivas; nueva: Progresivas; otros: readonly Progresivas[] },
+): boolean {
+  if (estaEnAlguno(otros, km)) return false;
+  const uniones = [vigente.kmDesde, vigente.kmHasta]
+    .filter((extremo) => estaEnAlguno(otros, extremo))
+    .map((extremo) => traducirKm(vigente, nueva, extremo));
+  const porUnaUnion = (limite: number) =>
+    uniones.some((union) => enComun({ kmDesde: union, kmHasta: limite }, nueva) === null);
+  return [limites.kmDesde, limites.kmHasta].some(
+    (limite) => estaEnAlguno([vigente], limite) && !estaEnAlguno([nueva, ...otros], limite) && !porUnaUnion(limite),
+  );
+}
+
 export const responsableQueCambiaDeVia = (a: Progresivas & { funcion: string }, cambio: string, desde: FechaCivil) =>
   `la asignación de ${a.funcion} (${rango(a)}): desde el ${desde}, ${cambio}`;
 
@@ -73,6 +99,7 @@ export const tramoConElementosEncima = (elementos: ElementoEncima[]) =>
     detalle:
       `Lo que quedaría mal ubicado al correr el tramo (${elementos.length} en total) va en \`errores\`. Antes hay que ` +
       "corregir, desde el mismo día, el km de cada estación, paso a nivel y obra de arte de la lista, y solo de esos, y " +
+      "a un patio, en el mismo pedido, sus límites (`/red/correcciones/datos-de-estaciones`); y " +
       "dar de baja la asignación de cada responsable (`/red/cambios/bajas-de-responsables`), que después se vuelve a cargar en los km nuevos. Si se corren " +
       "varios tramos seguidos, va uno por vez, empezando por el que está del lado hacia el que se corren. Si algo no se " +
       "puede corregir desde ese día, hay que correr el tramo desde uno posterior. Las capas de la vía se corren con el tramo; " +
@@ -114,6 +141,12 @@ export function kmQueQuedanSinTramo(
 export const segmentoSinTramo = (que: string, s: Progresivas, sinTramo: Progresivas, desde: FechaCivil) =>
   `${que} (${rango(s)}) queda sin tramo del ${rango(sinTramo)} desde el ${desde}`;
 
+const esAsignacion = ({ campo }: ElementoEncima) => campo.startsWith("responsables/");
+/** Cómo sale una asignación cargada por error: no tiene una `bajas-de-*` (T1-420; T1-422). */
+const LA_ASIGNACION =
+  "La asignación de un responsable (`responsables/…`) no se corrige: si se cargó por error se anula " +
+  "(`/red/carga-inicial/anulaciones-de-responsables`) y se carga de nuevo en los km que son. ";
+
 /** Sacar el tramo, o cambiarlo por el de la fila que vale, dejaría cosas sin tramo: 409 con cada una en `errores`. */
 export const tramoQueSaleConElementos = (elementos: ElementoEncima[]) =>
   new ErrorDeDominio({
@@ -121,8 +154,13 @@ export const tramoQueSaleConElementos = (elementos: ElementoEncima[]) =>
     titulo: "El tramo tiene elementos que quedarían sin tramo",
     estado: 409,
     detalle:
-      `Lo que quedaría sin tramo (${elementos.length} en total) va en \`errores\`. Antes hay que corregirle el km a cada ` +
-      "uno o, si se cargó por error, darlo de baja (`bajas-de-*` de la carga inicial). Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
+      `Lo que quedaría sin tramo (${elementos.length} en total) va en \`errores\`. ` +
+      (elementos.some(esAsignacion) ? LA_ASIGNACION : "") +
+      (elementos.every(esAsignacion)
+        ? ""
+        : "Antes hay que corregirle el km a cada estación, paso a nivel, obra de arte o segmento de la lista o, si se cargó " +
+          "por error, darlo de baja (`bajas-de-*` de la carga inicial). ") +
+      "Si las estaciones y las obras de arte están más allá del fin de la concesión, mandá ese límite " +
       "en `limite` y quedan fuera de la concesión",
     errores: elementos,
   });

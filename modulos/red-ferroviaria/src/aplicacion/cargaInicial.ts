@@ -58,7 +58,8 @@ export const candadoDeImportacion = (linea: string) => candadoDe("importacion", 
 
 /**
  * Corre `trabajo` si el usuario puede escribir donde dice `ubicar` y la línea no tiene su Acta de TdP
- * (`carga-inicial-cerrada`, 409).
+ * (`carga-inicial-cerrada`, 409). `despuesDelActa` es la ruta que registra lo mismo cuando ya la tiene, si hay: el error la
+ * nombra.
  */
 export async function cargar<T>(
   deps: DependenciasDeEscritura,
@@ -66,6 +67,7 @@ export async function cargar<T>(
   entrada: unknown,
   ubicar: (trx: Trx) => Donde | Promise<Donde>,
   trabajo: (trx: Trx, contexto: ContextoDeEscritura, reloj: Reloj) => Promise<T>,
+  despuesDelActa?: string,
 ): Promise<T> {
   exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
   exigirTextosAdmitidos(entrada);
@@ -74,7 +76,9 @@ export async function cargar<T>(
     exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
     await candadoDelActaDeTdP(donde.linea).execute(trx);
     const inventario = await leerInventario(trx, donde.linea);
-    if (inventario) throw cargaInicialCerrada(donde.linea, inventario.acta, inventario.fecha_de_tdp);
+    if (inventario) {
+      throw cargaInicialCerrada(donde.linea, inventario.acta, inventario.fecha_de_tdp, despuesDelActa);
+    }
     await candadoDeImportacion(donde.linea).execute(trx);
     return trabajo(trx, contextoDe(usuario), deps.reloj ?? relojDelSistema);
   });
@@ -293,6 +297,7 @@ export const cargarEje = (
       const { cambio: _cambio, ...eje } = await registrarEjeDeRamal(trx, entrada, contexto, reloj);
       return eje;
     },
+    "/red/cambios/ejes",
   );
 
 export const cargarSituacion = (
@@ -306,6 +311,7 @@ export const cargarSituacion = (
     entrada,
     (trx) => ubicarTramo(trx, entrada.tramoId),
     (trx, contexto, reloj) => situacionPedida(trx, entrada, contexto, reloj),
+    "/red/cambios/situaciones",
   );
 
 /** Cambia la situación; la misma, desde el mismo día y con la misma causa, es un pedido repetido (409). */
@@ -342,4 +348,5 @@ export const cargarResponsable = (
       const { cambio: _cambio, ...responsable } = await asignarResponsable(trx, entrada, contexto, reloj, leida);
       return responsable;
     },
+    "/red/cambios/responsables",
   );

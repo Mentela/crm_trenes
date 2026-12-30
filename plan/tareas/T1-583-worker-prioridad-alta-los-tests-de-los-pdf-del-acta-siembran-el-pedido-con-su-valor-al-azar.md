@@ -3,7 +3,7 @@ id: T1-583
 titulo: Worker: prioridad alta: los tests de los PDF del acta siembran el pedido con su valor al azar
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: [T1-564]
 requisitos: [REQ-BIE-005]
 requiere_humano: true
@@ -28,3 +28,42 @@ requiere_humano: true
 
 - **Sensible, prioridad media.** Lleva la sección «Para la revisión final»: tema 1 (Actas, inventario inicial y escudo del 9.6.7).
 - Decidida por la sesión de revisión en la PR #586, 2026-12-29, por delegación.
+
+### Qué se hizo (2026-12-29)
+
+- `sembrarInventario` (`apps/worker/src/conciliarPdfsDelActa.test.ts`) genera un valor con `randomBytes(32)` en hexadecimal, igual que `nuevaSal` de bienes, y lo pone en `pedidos_de_congelamiento.sal` y en `contenido.sal` del inventario. No importa `nuevaSal`: es del interior de bienes.
+- Ningún assert cambió. La huella sembrada sigue siendo inventada (`"a".repeat(64)`): la conciliación no la recalcula.
+
+### Otros tests de `apps/`
+
+Ninguno más siembra pedidos ni inventarios por SQL. `apps/api` y `apps/datos-de-prueba` los crean por las rutas de la API, y su SQL sobre esas tablas solo lee o cambia permisos; `apps/web/e2e` usa una API falsa, sin base. `conciliarFotos.test.ts` siembra bienes y fotos, no inventarios.
+
+Fuera de `apps/`, y sin tocar, los insertan por SQL `src/db/migraciones.test.ts`, `src/http/inventarioSinPedido.test.ts` y `src/entorno.test-utils.ts` (`pedirComoAntes`) de bienes: los tiene que mirar T1-584.
+
+### Prueba con la base exigiendo el valor
+
+Sin dejarla en la PR: una migración 0026 de bienes, solo en la carpeta de trabajo, que se aplicó en las bases efímeras de estos tests, que se borran al terminar:
+
+```sql
+alter table pedidos_de_congelamiento add constraint prueba_pedido_con_sal check (sal is not null) not valid;
+alter table inventarios_iniciales add constraint prueba_inventario_con_sal check (coalesce(contenido ->> 'sal', '') ~ '^[0-9a-f]{64}$') not valid;
+```
+
+| Base | Test | Resultado |
+| --- | --- | --- |
+| Las dos restricciones | Con el arreglo | 7 de 7 en verde |
+| Las dos restricciones | Como estaba | Fallan los 7: `new row for relation "pedidos_de_congelamiento" violates check constraint "prueba_pedido_con_sal"` |
+| Solo la del inventario | Como estaba | Fallan los 7: `new row for relation "inventarios_iniciales" violates check constraint "prueba_inventario_con_sal"` |
+
+### Verificación
+
+Con Node 24: lint, tipos, límites y trazabilidad sin errores; Vitest sobre `apps/worker` completo, 29 archivos y 404 tests en verde. No se corrió `apps/api`: solo cambia un archivo de test del worker, que nadie importa. `pnpm verificar` entero queda para el CI.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** media
+- **Qué cambió:** los datos de ejemplo de un test del worker, el que busca en el almacén los PDF del acta que quedaron pendientes. Ahora cargan el pedido de congelamiento y el inventario inicial con el mismo número al azar, como lo hace el sistema. No cambia ninguna comprobación ni el código que se usa.
+- **Por qué es sensible:** ese número impide probar nombres de personas con la huella impresa en el acta (Ley 25.326; contrato 5.4.2 y 9.6.7). Mientras el test no lo cargara, la base no lo podía exigir.
+- **Qué mirar:** que T1-584, la tarea que hace que la base lo exija, esté integrada antes de la primera toma de posesión. Esta sola no protege nada nuevo.
+- **Si está mal:** falla un test; ningún dato real cambia. Se corrige en otra PR.

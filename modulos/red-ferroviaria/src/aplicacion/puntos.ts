@@ -30,6 +30,7 @@ import {
 } from "../dominio/puntos.ts";
 import { esFechaCivil, type FechaCivil } from "../dominio/vigencia.ts";
 import { estaDadoDeBaja, noDadoDeBaja } from "./dadosDeBaja.ts";
+import { atributosALaFecha, posicionALaFecha } from "./datosDeEstacion.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { estacionConNombreAnterior } from "./nombresAnteriores.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -142,7 +143,7 @@ type FilaDePunto = {
 };
 
 /**
- * Las estaciones de `red.estaciones` con el km que regía en `fecha`, sus atributos y su posición del anexo 2, que
+ * Las estaciones de `red.estaciones` con el km, los atributos y la posición que regían en `fecha` (corregidos, T1-420), que
  * cumplen `donde` (alias `k` del km, `p` de los atributos), por ramal y km. Con `soloConAtributos`, solo las que tienen
  * tipo en el módulo. Nunca una que se dio de baja por mal cargada (T1-514).
  */
@@ -160,8 +161,8 @@ export async function leerPuntos(
            c.latitud_original, c.longitud_original, c.linea as coordenadas_linea, c.archivo, c.pagina, c.fila
       from red.km_de_estaciones k
       join red.estaciones e on e.id = k.estacion
-      ${union} red_ferroviaria.puntos_de_la_red p on p.estacion_id = e.id
-      left join red_ferroviaria.coordenadas_de_puntos c on c.estacion_id = e.id
+      ${union} ${atributosALaFecha(fecha)} p on p.estacion_id = e.id
+      left join lateral ${posicionALaFecha(sql`e.id`, fecha)} c on true
      where daterange(k.vigente_desde, k.vigente_hasta) @> ${fecha}::date and ${noDadoDeBaja("estacion", sql`e.id`)}
        and ${donde}
      order by k.ramal, k.km, e.id`.execute(conexion);
@@ -176,12 +177,15 @@ const coordenadasDe = (f: FilaDePunto): PuntoDeLaRed["coordenadas"] =>
         longitud: Number(f.longitud),
         latitudOriginal: f.latitud_original as string,
         longitudOriginal: f.longitud_original as string,
-        origen: {
-          linea: f.coordenadas_linea as string,
-          archivo: f.archivo as string,
-          pagina: f.pagina as number,
-          fila: f.fila as number,
-        },
+        origen:
+          f.coordenadas_linea === null
+            ? null
+            : {
+                linea: f.coordenadas_linea,
+                archivo: f.archivo as string,
+                pagina: f.pagina as number,
+                fila: f.fila as number,
+              },
       };
 
 /** La distancia más grande que se puede pedir: más que el ramal más largo de las tres líneas. */

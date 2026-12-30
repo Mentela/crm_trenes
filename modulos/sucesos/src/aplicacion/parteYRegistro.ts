@@ -380,7 +380,10 @@ export function corteDelRegistro(deps: DependenciasDeSucesos, corte: string): Da
 }
 
 /** Normalización, informe, medidas y firmas del informe conjunto de los sucesos, para sus filas. */
-async function datosDeLasFilas(db: Db, filas: FilaDeSuceso[]): Promise<DatosDelRegistro[]> {
+async function datosDeLasFilas(
+  db: Db,
+  filas: FilaDeSuceso[],
+): Promise<(DatosDelRegistro & { informeId: string | null })[]> {
   const ids = filas.map((f) => f.id);
   if (ids.length === 0) return [];
   const [normalizaciones, informes, medidas, firmas] = await Promise.all([
@@ -391,7 +394,7 @@ async function datosDeLasFilas(db: Db, filas: FilaDeSuceso[]): Promise<DatosDelR
       .execute(),
     db
       .selectFrom("sucesos.informes_de_investigacion")
-      .select(["suceso_id", "causas", "firmado_en"])
+      .select(["id", "suceso_id", "causas", "firmado_en"])
       .where("suceso_id", "in", ids)
       .execute(),
     db
@@ -431,6 +434,7 @@ async function datosDeLasFilas(db: Db, filas: FilaDeSuceso[]): Promise<DatosDelR
         marcas,
       },
       normalizacion: n ? { normalizadoEn: fecha(n.normalizado_en), duracionMinutos: n.duracion_minutos } : null,
+      informeId: i?.id ?? null,
       informe: i ? { causas: i.causas, firmadoEn: fechaOpcional(i.firmado_en) } : null,
       medidas: (medidasDe.get(f.id) ?? []).map(
         (m): MedidaDelRegistro => ({
@@ -535,6 +539,7 @@ export async function filasParaEmitir(
         return {
           ...filaDelRegistro(d, pedido.corte),
           empresa: (lote[j] as FilaDeSuceso).empresa_id,
+          informeId: d.informeId,
           normalizadoEn: normalizadoEn && normalizadoEn.getTime() <= pedido.corte.getTime() ? iso(normalizadoEn) : null,
         };
       }),

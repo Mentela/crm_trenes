@@ -285,7 +285,7 @@ const DOCUMENTOS = "/sucesos/documentos-a-la-cnrt";
 const PARTES = `${DOCUMENTOS}?tipo=parte_diario&linea=belgrano`;
 
 /** SO-PE-001 V.1.12: el parte de un día vence al terminar el siguiente. El de la víspera se envía; el anterior, no. */
-async function cargarPartes(cliente: Cliente, { referencia, tomaDePosesion }: Contexto, faltan: string[]) {
+async function cargarPartes(cliente: Cliente, { referencia, reloj, tomaDePosesion }: Contexto, faltan: string[]) {
   const dias = [1, 2].map((hace) => diaDeHace(referencia, hace));
   if (dias.some((dia) => dia < fechaCivil(tomaDePosesion))) {
     faltan.push("Seguimiento, partes diarios emitidos: no hay parte de un día anterior a la toma de posesión");
@@ -306,12 +306,12 @@ async function cargarPartes(cliente: Cliente, { referencia, tomaDePosesion }: Co
       tipo: "parte_diario",
       linea: "belgrano",
       periodo,
-      corte: new Date().toISOString(),
+      corte: reloj.ahora().toISOString(),
     });
     if (i > 0) continue;
     await cliente.hacer(QUIEN, `${DOCUMENTOS}/${documento.id}/envios`, {
       huella: documento.huella,
-      enviadoEn: new Date().toISOString(),
+      enviadoEn: reloj.ahora().toISOString(),
       canal: "correo_electronico",
       destinatario: texto("casilla inventada: no se envió a nadie"),
       constancia: texto("acuse inventado"),

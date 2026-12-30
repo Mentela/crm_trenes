@@ -33,12 +33,13 @@ import {
   validarCompletadoDeDatosFijos,
 } from "../dominio/pasosANivel.ts";
 import type { DatosDeCambioDeProgresivas } from "../dominio/progresivas.ts";
-import { puntoInvalido } from "../dominio/puntos.ts";
+import { cambioSinFundamento } from "../dominio/textosEnLaAuditoria.ts";
 import { cambioInvalido, type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { candadoDeImportacion, ubicarRamal, ubicarTramo } from "./cargaInicial.ts";
 import { limitesDelRamal } from "./cruces.ts";
 import { exigirQueValga, noDadoDeBaja } from "./dadosDeBaja.ts";
+import { exigirPatioConSuKm } from "./datosDeEstacion.ts";
 import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 import {
   contextoDe,
@@ -102,7 +103,7 @@ export async function corregir<T, D extends Donde>(
   });
 }
 
-async function ubicarEstacion(trx: Trx, estacionId: string): Promise<{ linea: string; ramal: string }> {
+export async function ubicarEstacion(trx: Trx, estacionId: string): Promise<{ linea: string; ramal: string }> {
   const { rows } = await sql<{ linea: string; ramal: string }>`
     select r.linea, e.ramal from red.estaciones e join red.ramales r on r.id = e.ramal
      where e.id = ${estacionId}::bigint and ${noDadoDeBaja("estacion", sql`e.id`)}`.execute(trx);
@@ -174,10 +175,70 @@ export type EntradaDeKmDeEstacion = {
   ConNumeracion;
 
 /**
+ * El km que rige de una estación que sigue en la red, bloqueado hasta el fin: dos correcciones de la misma estación se
+ * ordenan y la segunda ve lo que dejó la primera. Rechaza una dada de baja: con fecha, 422 (volver a ponerla en la red es un
+ * cambio de extensión); por mal cargada, 404. `primerDia` es el primero desde el que se puede poner otro km.
+ */
+export async function bloquearKmDeEstacion(
+  trx: Trx,
+  estacionId: string,
+): Promise<{ id: string; km: number; primerDia: FechaCivil }> {
+  // Pudo darse de baja mientras este pedido esperaba el candado del acta, que la baja también toma.
+  await exigirQueValga(trx, "estacion", estacionId);
+  const { rows } = await sql<{ id: string; km: string; primerDia: FechaCivil }>`
+    select estacion::text as id, km::text as km, (greatest(vigente_desde, '0001-01-01') + 1)::text as "primerDia"
+      from red.km_de_estaciones
+     where estacion = ${estacionId}::bigint and vigente_hasta is null
+       for update`.execute(trx);
+  const vigente = rows[0];
+  if (!vigente) {
+    throw cambioInvalido([{ campo: "estacionId", mensaje: `La estación ${estacionId} está dada de baja` }]);
+  }
+  return { ...vigente, km: Number(vigente.km) };
+}
+
+/**
+ * Le pone a la estación un km nuevo desde un día, con su cambio, su registro en la auditoría y su evento. Rechaza el que
+ * pasa al otro lado de un límite de la concesión (`cambio-de-extension`, 422) y una fecha que no es posterior al inicio del
+ * que rige (409, de `plataforma/red`). Que un patio quede con el km entre sus límites se controla después
+ * (`exigirPatioConSuKm`), con todo escrito.
+ */
+export async function moverKmDeEstacion(
+  trx: Trx,
+  corregido: Omit<DatosKmDeEstacionCorregido, "cambio">,
+  {
+    motivo,
+    actor,
+    hoy,
+    motivoEnElEvento,
+  }: { motivo: string; actor: string; hoy: FechaCivil; motivoEnElEvento: boolean },
+): Promise<void> {
+  const { estacionId, ramal, kmAnterior, km, vigenteDesde } = corregido;
+  const cambio = validarCambio({ vigenteDesde, fundamento: motivo }, { autor: actor, hoy });
+  exigirMismoLadoDelLimite(await limitesDelRamal(trx, ramal), { ramal, kmAnterior, km, vigenteDesde });
+  await cambiarKmDeEstacion(trx, { estacion: estacionId, km, vigenteDesde });
+  await insertarCambio(trx, `estacion/${estacionId}`, "km-de-estacion", cambio);
+  await auditar<TablasDeEscritura>(trx, {
+    actor,
+    accion: "corregir-km",
+    recurso: `red.estacion/${estacionId}`,
+    antes: { km: kmAnterior },
+    despues: { km, vigenteDesde, motivo, retroactivo: cambio.retroactivo },
+  });
+  await publicar(trx, {
+    ...EVENTOS_DE_RED_FERROVIARIA.kmDeEstacionCorregido,
+    datos: {
+      ...corregido,
+      cambio: motivoEnElEvento ? cambio : cambioSinFundamento(cambio),
+    } satisfies DatosKmDeEstacionCorregido,
+  });
+}
+
+/**
  * Corrige el km de una estación, apeadero, puerto o patio desde una fecha; el km anterior sigue valiendo para antes.
- * Rechaza una estación dada de baja (volver a ponerla en la red es un cambio de extensión, 422), el mismo km (409), el
- * que pasa al otro lado de un límite de la concesión (`cambio-de-extension`, 422) y el que deja un patio fuera de sus
- * límites (`punto-invalido`, 422; reglamento operativo art. 14).
+ * Rechaza una estación dada de baja (422), el mismo km (409), el que pasa al otro lado de un límite de la concesión
+ * (`cambio-de-extension`, 422) y el que deja un patio fuera de sus límites algún día (`punto-invalido`, 422; reglamento
+ * operativo art. 14): con los dos a la vez va `corregirDatosDeEstacion`.
  */
 export const corregirKmDeEstacion = (
   deps: DependenciasDeEscritura,
@@ -190,61 +251,22 @@ export const corregirKmDeEstacion = (
     entrada,
     (trx) => ubicarEstacion(trx, entrada.estacionId),
     async (trx, { linea, ramal }, motivo) => {
-      const { actor } = contextoDe(usuario);
       await exigirNumeracionLeida(trx, ramal, entrada, entrada.vigenteDesde);
       const km = normalizarKm(entrada.km, "km");
-      const cambio = validarCambio(
-        { vigenteDesde: entrada.vigenteDesde, fundamento: motivo },
-        { autor: actor, hoy: hoyEnArgentina(deps) },
-      );
-      const { vigenteDesde } = cambio;
-      // Pudo darse de baja mientras este pedido esperaba el candado del acta, que la baja también toma.
-      await exigirQueValga(trx, "estacion", entrada.estacionId);
-      // Bloqueada hasta el fin: dos correcciones de la misma estación se ordenan y la segunda ve el km de la primera.
-      const { rows } = await sql<{ id: string; km: string }>`
-        select estacion::text as id, km::text as km from red.km_de_estaciones
-         where estacion = ${entrada.estacionId}::bigint and vigente_hasta is null
-           for update`.execute(trx);
-      const vigente = rows[0];
-      if (!vigente) {
-        throw cambioInvalido([{ campo: "estacionId", mensaje: `La estación ${entrada.estacionId} está dada de baja` }]);
-      }
-      const estacionId = vigente.id;
-      const kmAnterior = Number(vigente.km);
+      const { vigenteDesde } = entrada;
+      const { actor } = contextoDe(usuario);
+      const hoy = hoyEnArgentina(deps);
+      validarCambio({ vigenteDesde, fundamento: motivo }, { autor: actor, hoy });
+      const { id: estacionId, km: kmAnterior, primerDia } = await bloquearKmDeEstacion(trx, entrada.estacionId);
       if (enMetros(kmAnterior) === enMetros(km)) {
         throw conflicto(`La estación ${estacionId} ya está en el km ${km}`);
       }
-      exigirMismoLadoDelLimite(await limitesDelRamal(trx, ramal), { ramal, kmAnterior, km, vigenteDesde });
-      await exigirKmDentroDelPatio(trx, estacionId, km);
-
-      await cambiarKmDeEstacion(trx, { estacion: estacionId, km, vigenteDesde });
-      await insertarCambio(trx, `estacion/${estacionId}`, "km-de-estacion", cambio);
       const corregido = { estacionId, linea, ramal, kmAnterior, km, vigenteDesde };
-      await auditar<TablasDeEscritura>(trx, {
-        actor,
-        accion: "corregir-km",
-        recurso: `red.estacion/${estacionId}`,
-        antes: { km: kmAnterior },
-        despues: { km, vigenteDesde, motivo, retroactivo: cambio.retroactivo },
-      });
-      await publicar(trx, {
-        ...EVENTOS_DE_RED_FERROVIARIA.kmDeEstacionCorregido,
-        datos: { ...corregido, cambio } satisfies DatosKmDeEstacionCorregido,
-      });
+      await moverKmDeEstacion(trx, corregido, { motivo, actor, hoy, motivoEnElEvento: true });
+      await exigirPatioConSuKm(trx, estacionId, vigenteDesde, { primerDia, hoy, km });
       return corregido;
     },
   );
-
-async function exigirKmDentroDelPatio(trx: Trx, estacionId: string, km: number): Promise<void> {
-  const { rows } = await sql<{ inicio: string; fin: string }>`
-    select patio_km_inicio::text as inicio, patio_km_fin::text as fin from red_ferroviaria.puntos_de_la_red
-     where estacion_id = ${estacionId}::bigint and tipo = 'patio'`.execute(trx);
-  const patio = rows[0];
-  if (!patio) return;
-  const [inicio, fin] = [Number(patio.inicio), Number(patio.fin)].sort((a, b) => a - b) as [number, number];
-  if (enMetros(km) >= enMetros(inicio) && enMetros(km) <= enMetros(fin)) return;
-  throw puntoInvalido([{ campo: "km", mensaje: `El km del patio queda entre sus límites (${inicio} a ${fin})` }]);
-}
 
 export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"> & { tramoId: string } & ConMotivo &
   ConNumeracion;

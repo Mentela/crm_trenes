@@ -196,11 +196,7 @@ export async function importarCoordenadasDelAnexo2<E>(
       }
       const anterior = conPosicion.get(estacion.id);
       if (anterior) {
-        rechazar(
-          f,
-          "duplicado",
-          `La estación ${f.nombre} ya tiene posición, de la fila ${anterior.fila} de la página ${anterior.pagina}`,
-        );
+        rechazar(f, "duplicado", `La estación ${f.nombre} ${anterior}`);
         continue;
       }
       nuevas.set(f.lineaDelArchivo, estacion.id);
@@ -296,16 +292,35 @@ async function filasYaCargadas(
   return new Map(rows.map((f) => [`${f.pagina}/${f.fila}`, { ...f, datos: canonico(f.datos) }]));
 }
 
-/** Las estaciones de esos ramales que ya tienen posición, con la página y la fila de la que sale. */
+/** Las estaciones de esos ramales con una posición cargada o corregida, y por qué no toman la del anexo. */
 async function estacionesConPosicion(
   trx: Transaction<Tablas>,
   ramales: readonly string[],
-): Promise<Map<string, { pagina: number; fila: number }>> {
+): Promise<Map<string, string>> {
   if (ramales.length === 0) return new Map();
-  const { rows } = await sql<{ estacion_id: string; pagina: number; fila: number }>`
-    select c.estacion_id::text as estacion_id, c.pagina, c.fila
-      from red_ferroviaria.coordenadas_de_puntos c
-      join red.estaciones e on e.id = c.estacion_id
-     where e.ramal in (${sql.join(ramales)})`.execute(trx);
-  return new Map(rows.map((f) => [f.estacion_id, { pagina: f.pagina, fila: f.fila }]));
+  const { rows } = await sql<{
+    estacion_id: string;
+    pagina: number | null;
+    fila: number | null;
+    sacada: boolean | null;
+  }>`
+    select e.id::text as estacion_id, c.pagina, c.fila,
+           (select x.latitud is null from red_ferroviaria.correcciones_de_posiciones x where x.estacion_id = e.id
+             order by x.vigente_desde desc, x.id desc limit 1) as sacada
+      from red.estaciones e
+      left join red_ferroviaria.coordenadas_de_puntos c on c.estacion_id = e.id
+     where e.ramal in (${sql.join(ramales)})
+       and (c.id is not null
+            or exists (select 1 from red_ferroviaria.correcciones_de_posiciones x where x.estacion_id = e.id))`.execute(
+    trx,
+  );
+  return new Map(
+    rows.map((f) => [
+      f.estacion_id,
+      f.sacada
+        ? "no toma la del anexo 2: su posición se sacó con una corrección y se carga en " +
+          "`/red/correcciones/datos-de-estaciones`"
+        : `ya tiene posición, ${f.pagina === null ? "de una corrección" : `de la fila ${f.fila} de la página ${f.pagina}`}`,
+    ]),
+  );
 }

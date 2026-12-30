@@ -186,8 +186,8 @@ const informesPorArchivo = (linea: string) => sql`(
  * vía, con el fundamento de su Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
  * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. De las capas cuenta, en
  * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
- * dice. Una corrección que va y vuelve deja otro cambio. También las correcciones de las obras de arte, que alcanzan a las
- * de fuera de la concesión; su clave va solo si hay alguna, para que un acta registrada antes de que existieran se pueda
+ * dice. Una corrección que va y vuelve deja otro cambio. También las correcciones de las obras de arte y de las estaciones
+ * (T1-420), que alcanzan a las de fuera de la concesión; su clave va solo si hay alguna, para que un acta registrada antes de que existieran se pueda
  * confirmar (T1-482). Lo dado de baja por mal cargado no cuenta (T1-514). Lo que no tiene ruta de carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no
  * cuenta.
  */
@@ -230,6 +230,19 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
                  and ${noDadoDeBaja("obra-de-arte", sql`c.obra_de_arte_id`)}
                  and c.vigente_desde <= ${fecha}::date
                order by c.obra_de_arte_id, c.campo, c.vigente_desde desc, c.id desc) rige
+      having count(*) > 0), '{}') || coalesce((
+      select jsonb_build_object('correccionesDeEstaciones', jsonb_agg(
+               jsonb_build_array(rige.estacion_id, rige.dato, rige.cambio_id) order by rige.estacion_id, rige.dato))
+        from (select distinct on (c.estacion_id, c.dato) c.estacion_id, c.dato, c.cambio_id
+                from (select estacion_id, 'atributos' as dato, cambio_id, vigente_desde, id
+                        from red_ferroviaria.correcciones_de_puntos
+                      union all
+                      select estacion_id, 'posicion', cambio_id, vigente_desde, id
+                        from red_ferroviaria.correcciones_de_posiciones) c
+               where c.estacion_id in (select id from red.estaciones where ${deSusRamales})
+                 and ${noDadoDeBaja("estacion", sql`c.estacion_id`)}
+                 and c.vigente_desde <= ${fecha}::date
+               order by c.estacion_id, c.dato, c.vigente_desde desc, c.id desc) rige
       having count(*) > 0), '{}') as resto`.execute(conexion);
   return huellaDeContenido(rows[0]?.resto);
 }

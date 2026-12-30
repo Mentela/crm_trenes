@@ -44,6 +44,7 @@ import {
 } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
 import { noDadoDeBaja } from "./dadosDeBaja.ts";
+import { posicionALaFecha } from "./datosDeEstacion.ts";
 import { fechaInvalida } from "./puntos.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { situacionesALaFecha } from "./situacion.ts";
@@ -297,8 +298,9 @@ type FilaDeEstacion = {
 };
 
 /**
- * Control de calibración del eje contra las estaciones con coordenadas del anexo 2 (REQ-RED-024): para cada una, con su
- * km vigente a `fecha`, la distancia entre la posición del anexo y la que da su km sobre el eje; las que superan
+ * Control de calibración del eje contra las estaciones con coordenadas del anexo 2, o con las que las corrigieron
+ * (T1-420; REQ-RED-024): para cada una, con su posición y su km de `fecha`, la distancia entre esa posición y la que da su
+ * km sobre el eje; las que superan
  * `umbralM` (metros) salen para calibrar. Contrato 5.2.7: nada se corrige solo. Rechaza un umbral inválido
  * (`umbral-invalido`) y una fecha inválida (`ubicacion-invalida`), los dos 400.
  */
@@ -318,7 +320,7 @@ export async function calibracionContraEstaciones(
       from red.km_de_estaciones k
       join red.estaciones e on e.id = k.estacion
       join red.ramales r on r.id = k.ramal
-      join red_ferroviaria.coordenadas_de_puntos c on c.estacion_id = e.id
+      join lateral ${posicionALaFecha(sql`e.id`, fecha)} c on true
      where ${sql.join(condiciones, sql` and `)}
      order by k.ramal, k.km, e.id`.execute(conexion);
 
