@@ -21,21 +21,24 @@ const estaAdentro = (ruta: string, carpeta: string) => {
 export function leerConfiguracionDelDisco(
   entorno: Record<string, string | undefined>,
   temporales = tmpdir(),
+  carpetaPersonal = homedir,
 ): ConfiguracionDelDisco {
   const produccion = entorno.NODE_ENV === "production";
   const problemas: string[] = [];
   const deEntorno = (variable: string, porOmision: () => string) => {
     const valor = entorno[variable]?.trim();
     if (valor) return valor;
-    if (produccion) problemas.push(`${variable}: obligatoria en producción (avisos de operación, ADR 0024)`);
-    return porOmision();
+    if (!produccion) return porOmision();
+    problemas.push(`${variable}: obligatoria en producción (avisos de operación, ADR 0024)`);
+    // No se usa: la función termina con el error. `homedir` puede fallar en un contenedor y taparía qué variable falta.
+    return "sin-dato";
   };
 
   const maquina = deEntorno("WORKER_MAQUINA", hostname);
   if (!NOMBRE_DE_MAQUINA.test(maquina)) {
     problemas.push("WORKER_MAQUINA: tiene que tener entre 1 y 255 caracteres, sin saltos de línea");
   }
-  const carpeta = deEntorno("WORKER_CARPETA_DEL_DISCO", () => path.join(homedir(), ".crm-ferroviario-worker"));
+  const carpeta = deEntorno("WORKER_CARPETA_DEL_DISCO", () => path.join(carpetaPersonal(), ".crm-ferroviario-worker"));
   if (entorno.WORKER_CARPETA_DEL_DISCO?.trim()) {
     if (!path.isAbsolute(carpeta)) {
       problemas.push("WORKER_CARPETA_DEL_DISCO: tiene que ser una ruta absoluta");

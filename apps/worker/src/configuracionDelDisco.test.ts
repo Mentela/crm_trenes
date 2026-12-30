@@ -33,6 +33,15 @@ describe("configuración del disco del worker (ADR 0024, enmiendas 1 y 2)", () =
     ]);
   });
 
+  it("REQ-PLA-011: en producción nombra la que falta aunque el usuario del proceso no tenga carpeta personal", () => {
+    const sinCarpetaPersonal = () => {
+      throw new Error("uv_os_homedir returned ENOENT");
+    };
+    expect(() => leerConfiguracionDelDisco({ NODE_ENV: "production" }, tmpdir(), sinCarpetaPersonal)).toThrow(
+      ErrorDeConfiguracion,
+    );
+  });
+
   it("REQ-PLA-011: en desarrollo, sin ellas, usa el hostname y una carpeta fuera de la temporal", () => {
     const { maquina, carpeta } = leerConfiguracionDelDisco({});
     expect(maquina).toBe(hostname());
