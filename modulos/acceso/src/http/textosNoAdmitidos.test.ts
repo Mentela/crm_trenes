@@ -7,7 +7,7 @@ import { ROLES } from "@crm/db/pruebas";
 import type { Usuario } from "@crm/identidad";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { criteriosDePrueba, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { crearPluginDeAcceso } from "./index.ts";
 
 type Metodo = "GET" | "POST";
@@ -80,6 +80,7 @@ const convenioNuevo = (): Cuerpo => ({
 const versionNueva = (titulo: string): Cuerpo => ({ titulo, referencia: "EX-1", cambios: "Ninguno" });
 const presentacion = (dia: string): Cuerpo => ({ presentadaEl: dia, constancia: "Nota 1" });
 
+const CRITERIOS = "/acceso/criterios-de-asignacion";
 const DOCUMENTOS = { procedimiento: "/acceso/procedimiento/versiones", modelo: "/acceso/convenio-modelo/versiones" };
 
 beforeAll(async () => {
@@ -115,6 +116,7 @@ beforeAll(async () => {
     await crear(concesionarioA, `${ruta}/${ids[`${documento}Presentada`]}/presentacion`, presentacion("2026-07-10"));
     ids[`${documento}Borrador`] = await crear(concesionarioA, ruta, versionNueva("Presentada"));
   }
+  ids.criterios = await crear(concesionarioA, CRITERIOS, criteriosDePrueba());
 });
 
 afterAll(() => entorno?.cerrar());
@@ -215,6 +217,24 @@ const POR_RECURSO: Record<string, Caso[]> = {
       cuerpo: () => ({ modeloVersionId: ids.modeloAprobado, firmadaEl: "2026-07-10", referencia: "Adenda 1" }),
       textos: ["ruta.id", "cuerpo.modeloVersionId", "cuerpo.firmadaEl", "cuerpo.referencia"],
     },
+  ],
+  criterios: [
+    { metodo: "GET", ruta: CRITERIOS, textos: ["consulta.estado", "consulta.despuesDe"] },
+    {
+      metodo: "POST",
+      ruta: CRITERIOS,
+      cuerpo: criteriosDePrueba,
+      textos: [
+        "cuerpo.factores.seguridadOperacional.medicion",
+        "cuerpo.factores.eficiencia.medicion",
+        "cuerpo.factores.continuidad.medicion",
+        "cuerpo.factores.minimoConflicto.medicion",
+        "cuerpo.factores.usoEfectivoHistorico.medicion",
+        "cuerpo.cambios",
+      ],
+    },
+    lectura(CRITERIOS, "criterios"),
+    { metodo: "POST", ruta: `${CRITERIOS}/:id/publicacion`, id: id("criterios"), textos: ["ruta.id"] },
   ],
   ...Object.fromEntries(
     Object.entries(DOCUMENTOS).map(([documento, ruta]): [string, Caso[]] => [

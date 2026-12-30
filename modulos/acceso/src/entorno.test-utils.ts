@@ -55,6 +55,18 @@ export const USUARIOS = {
   cnrt: usuario("u-cnrt", "cnrt", ["cnrt"], todo),
 } as const;
 
+/** Una versión de los criterios de asignación que cumple con el contrato 7.2.3.3: los cinco factores suman 100. */
+export const criteriosDePrueba = () => ({
+  factores: {
+    seguridadOperacional: { peso: 30, medicion: "Restricciones de velocidad del tramo en el plan de carga" },
+    eficiencia: { peso: 20, medicion: "Toneladas por tren sobre la capacidad de la ventana" },
+    continuidad: { peso: 20, medicion: "Meses seguidos con circulación en el tramo" },
+    minimoConflicto: { peso: 10, medicion: "Cruces que agrega la ventana pedida" },
+    usoEfectivoHistorico: { peso: 20, medicion: "Ventanas usadas sobre las asignadas en 12 meses" },
+  },
+  cambios: "Primera versión",
+});
+
 /** Reloj de los tests: la hora la fija cada test. */
 export type RelojDePrueba = Reloj & { fijar(instante: Date | string): void };
 

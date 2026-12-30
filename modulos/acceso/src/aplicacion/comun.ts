@@ -83,5 +83,19 @@ export async function exigirLineaDeLaRed(db: Db | Trx, linea: string) {
   }
 }
 
+/**
+ * Ordena las altas de operadores con las publicaciones para «todos los operadores registrados» (contrato 7.2.10.1): el
+ * alta y su confirmación lo toman compartido, y no se esperan entre sí; la publicación, exclusivo, y así espera a las
+ * altas en curso y las que llegan después la esperan a ella. Dura hasta el fin de la transacción.
+ *
+ * Quien lo toma lee la hora después, para que la hora siga el orden de las transacciones. Para no interbloquearse, los
+ * bloqueos se piden siempre en este orden: el de los criterios, este, las filas y, al final, la cabeza de la auditoría.
+ */
+export const bloquearAltasDeOperadores = (trx: Trx, modo: "compartido" | "exclusivo") =>
+  (modo === "exclusivo"
+    ? sql`select pg_advisory_xact_lock(hashtextextended('acceso.altas-de-operadores', 0))`
+    : sql`select pg_advisory_xact_lock_shared(hashtextextended('acceso.altas-de-operadores', 0))`
+  ).execute(trx);
+
 /** Error de PostgreSQL por violar una restricción de unicidad. */
 export const esDuplicado = (error: unknown) => (error as { code?: string } | null)?.code === "23505";
