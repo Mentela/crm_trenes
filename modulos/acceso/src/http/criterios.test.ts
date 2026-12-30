@@ -446,10 +446,9 @@ describe("la prueba de la publicación simultánea", () => {
 
   const operadores = async () =>
     (
-      await sql<{ empresa: string; confirmada: Date | null }>`
-        select operador_empresa_id as empresa, alta_confirmada_en as confirmada from acceso.operadores`.execute(
-        entorno.dbDuena,
-      )
+      await sql<{ empresa: string; confirmada: Date | null; registrada: Date }>`
+        select operador_empresa_id as empresa, alta_confirmada_en as confirmada, registrado_en as registrada
+        from acceso.operadores`.execute(entorno.dbDuena)
     ).rows;
 
   /** Pedidos de la aplicación detenidos en un bloqueo de la base. */
@@ -552,6 +551,10 @@ describe("la prueba de la publicación simultánea", () => {
       .map((o) => o.empresa);
     expect(conConstancia).toEqual(registradosAntes.sort());
     expect(conConstancia).not.toContain("cargas-este");
+    // Figura registrado cuando pudo entrar, después de la publicación, y no cuando empezó a esperar.
+    const tarde = (await operadores()).find((o) => o.empresa === "cargas-este");
+    expect(tarde?.registrada.toISOString()).toBe("2026-06-18T10:00:05.000Z");
+    expect(respuestas[1]?.json()).toMatchObject({ registradoEn: "2026-06-18T10:00:05.000Z" });
   });
 
   it("REQ-ACC-018: altas, cambios de marca, cargas y publicaciones a la vez terminan todas, sin interbloqueos", async () => {

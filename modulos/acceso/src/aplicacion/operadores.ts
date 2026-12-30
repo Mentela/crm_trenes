@@ -247,6 +247,9 @@ export async function registrarOperador(
   try {
     return await enTransaccion(deps.db, async (trx) => {
       await bloquearAltasDeOperadores(trx, "compartido");
+      // Se lee con el bloqueo tomado: el `now()` de la base es el inicio de la transacción, y un alta que esperó a una
+      // publicación figuraría registrada antes que ella, sin su constancia (contrato 7.2.10.1).
+      const registradoEn = ahora(deps);
       await trx
         .insertInto("acceso.operadores")
         .values({
@@ -266,9 +269,10 @@ export async function registrarOperador(
           es_la_concesionaria: esLaConcesionaria,
           // El alta de un tercero vale en el acto; la de la concesionaria espera a un segundo usuario.
           alta_confirmada_por: esLaConcesionaria ? null : actor,
-          alta_confirmada_en: esLaConcesionaria ? null : ahora(deps),
+          alta_confirmada_en: esLaConcesionaria ? null : registradoEn,
           conservar_hasta: conservar,
           registrado_por: actor,
+          registrado_en: registradoEn,
         })
         .execute();
       const fila = await consultaDeOperadores(trx).where("o.id", "=", id).executeTakeFirstOrThrow();
