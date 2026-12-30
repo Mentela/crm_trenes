@@ -1,9 +1,8 @@
 // Logs estructurados en JSON con pino (docs/arquitectura.md#observabilidad). Fastify agrega a cada línea de un
 // request su `traceId` (el mismo que va en los problem+json y en el encabezado x-trace-id).
 import { soloElCamino } from "@crm/nucleo";
-import { resumenDelError } from "@crm/nucleo/errores-en-registros";
+import { resumenDelError, sinErroresEnteros } from "@crm/nucleo/errores-en-registros";
 import pino, { type DestinationStream, type Logger } from "pino";
-import { sinErroresEnteros } from "./sinErroresEnteros.ts";
 
 /**
  * Solo el camino de la dirección (Ley 25.326, art. 4): ni la consulta ni el servidor, que puede traer un usuario y una
@@ -15,9 +14,17 @@ const urlParaElLog = (url: string, ruta: string | undefined) => {
 };
 
 /**
+ * Fastify avisa que una respuesta ya había salido con un texto armado que lleva la dirección entera (T1-593): queda el
+ * aviso sin ella. El `traceId` de la línea dice qué pedido es, y la de «incoming request» trae el camino.
+ */
+const YA_ENVIADA = 'Reply was already sent, did you forget to "return reply" in the ';
+const sinLaDireccion = (argumento: unknown) =>
+  typeof argumento === "string" && argumento.startsWith(YA_ENVIADA) ? `${YA_ENVIADA}route?` : argumento;
+
+/**
  * `destino` es para los tests (por defecto, stdout). De la URL se registra solo el camino, porque lo demás puede traer
  * tokens, claves o datos personales; los encabezados (Authorization, cookies) no se registran nunca. De un error queda
- * su resumen, lo escriba quien lo escriba (sinErroresEnteros.ts).
+ * su resumen, lo escriba quien lo escriba (`sinErroresEnteros`).
  */
 export function crearLog(nivel: string, destino?: DestinationStream): Logger {
   return pino(
@@ -27,7 +34,7 @@ export function crearLog(nivel: string, destino?: DestinationStream): Logger {
       // Los loggers hijos, los de cada pedido incluidos, heredan el gancho.
       hooks: {
         logMethod(argumentos, metodo) {
-          metodo.apply(this, sinErroresEnteros(argumentos) as typeof argumentos);
+          metodo.apply(this, sinErroresEnteros(argumentos).map(sinLaDireccion) as typeof argumentos);
         },
       },
       serializers: {
