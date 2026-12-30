@@ -3,7 +3,7 @@ id: T1-600
 titulo: Sucesos: prioridad alta: presentar el expediente con la firma del operador requerida y no obtenida
 etapa: 1
 modulo: modulos/sucesos
-estado: bloqueada
+estado: lista
 depende: [T1-405]
 requisitos: [REQ-SUC-011, REQ-SUC-012]
 requiere_humano: true
@@ -28,6 +28,6 @@ Con operador, el expediente no se presenta sin el acta conjunta firmada por los 
 ## Notas
 
 - **Sensible, prioridad alta.** Lleva la sección «Para la revisión final»: tema 2 (Plazos y comunicaciones a la CNRT, el Concedente y la AC).
-- **Bloqueada: la decide Lorenzo, porque cambia un requisito.** El criterio de REQ-SUC-011 dice hoy: «con una sola firma el acta queda pendiente y el expediente no se presenta». Esta tarea permitiría presentarlo con la firma del concesionario y la constancia del requerimiento.
-- **Pregunta:** ¿se puede presentar el expediente así, para no vencer el plazo cuando el operador no firma? Si la respuesta es sí, una PR aparte cambia ese criterio y la tarea pasa a `lista`. Si es no, se descarta y el expediente espera las dos firmas, como hoy.
+- **Decidida por Lorenzo el 2026-12-30:** sí, el expediente se puede presentar con la constancia de que se le pidió la firma al operador. La [T1-628](T1-628-plan-el-expediente-con-la-firma-del-operador-pendiente.md) cambia el criterio de REQ-SUC-011, que pasa a `en-curso`, y esta tarea lo vuelve a `hecho`.
+- Los tests de hoy con una sola firma siguen valiendo, porque no tienen la constancia: ningún assert se afloja.
 - Pedida por la sesión de revisión en la PR #607, 2026-12-29, con la condición de frenarla si cambiaba un requisito. «Interpretación: validar con el asesor».
