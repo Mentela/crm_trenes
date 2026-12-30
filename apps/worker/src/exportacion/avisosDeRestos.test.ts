@@ -530,10 +530,10 @@ describe("la carpeta de restos que pasa a ser otra, en el mismo volumen", () => 
       expect(inseguros(lineas)).toEqual([]);
     });
 
-    it("REQ-PLA-011: entre dos arranques no cierra nada, y los restos de la nueva se avisan y se cierran", async () => {
+    it("REQ-PLA-011: entre dos arranques no cierra nada, los restos de la nueva se avisan y se cierran, y al volver la primera sin el suyo también se cierra", async () => {
       const original = await crearDisco("a");
-      await dejarResto(original);
-      const { disco, cambiar } = await preparar(original);
+      const resto = await dejarResto(original);
+      const { disco, cambiar, deshacer } = await preparar(original);
       const primero = await arrancar(disco);
       await primero.worker.detener();
 
@@ -547,6 +547,13 @@ describe("la carpeta de restos que pasa a ser otra, en el mismo volumen", () => 
       await rm(nuevo, { recursive: true });
       await vuelta();
       expect(await porNombre()).toEqual({ [RESTO]: null, [OTRO]: "ya-no-esta" });
+
+      await deshacer();
+      await vuelta();
+      expect(await porNombre()).toEqual({ [RESTO]: null, [OTRO]: "ya-no-esta" });
+      await rm(resto, { recursive: true });
+      await vuelta();
+      expect(await porNombre()).toEqual({ [RESTO]: "ya-no-esta", [OTRO]: "ya-no-esta" });
       expect(inseguros(lineas)).toEqual([]);
     });
   });

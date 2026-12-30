@@ -16,7 +16,7 @@ Planificar los surcos de cada operador con su recorrido por ramal y km y su hora
 ## Criterio de aceptación
 
 - Cada surco tiene operador, tipo de tren (carga, pasajeros, servicio, zorra o maquinaria), origen, destino, recorrido por ramal y km, hora en cada punto y vigencia (test REQ-TRA-005).
-- Un surco que no respeta las velocidades vigentes de los tramos (`velocidadesDeTramo`, permanentes y precauciones del contrato de T2-01) se rechaza con el tramo que lo impide (test REQ-TRA-005).
+- Un surco que no respeta las velocidades vigentes de los tramos (`velocidadesDeTramo`, permanentes y precauciones del contrato de T2-01) se rechaza con el tramo que lo impide (test REQ-TRA-005). Se recorre todo el trayecto con la velocidad vigente: donde falta el dato es «sin dato», nunca el valor de al lado (test).
 - Un horario de pasajeros no entra en vigencia sin el acto de aprobación registrado; cada cambio crea una versión y la consulta a una fecha devuelve el diagrama que regía (test REQ-TRA-005).
 - Publica `trafico.surco.versionado` documentado en `SPEC.md`.
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
@@ -36,3 +36,4 @@ Planificar los surcos de cada operador con su recorrido por ramal y km y su hora
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): es la primera de tráfico que usa la velocidad de la vía, así que espera a [T1-638](T1-638-red-ferroviaria-prioridad-alta-la-ficha-y-el-tramo-dan-una-sola-via-en-el-km-donde-cambia.md). Los surcos usan `velocidadesDeTramo`, no la ficha ni `tramo`.
+- Ajustada el 2026-12-30 por [T2-107](T2-107-plan-seguimientos-de-las-pr-642-a-649.md): suma qué hacer donde falta la velocidad (revisión de la PR #647).

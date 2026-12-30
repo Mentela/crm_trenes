@@ -4,7 +4,7 @@ titulo: Worker: un resto de exportación que no se puede borrar le llega a una p
 etapa: 1
 modulo: apps/worker
 estado: hecha
-depende: [T1-411, T1-570]
+depende: [T1-411, T1-570, T1-650]
 requisitos: []
 requiere_humano: true
 ---
@@ -75,8 +75,8 @@ Cada worker borra los restos de exportaciones cortadas al arrancar y cada media 
 - **Tests existentes que cambiaron.** Solo lo que preparan; ningún assert:
   - `principal.test.ts`: el entorno completo de producción (`EXPORTACION_DE_PRODUCCION`) suma las dos variables. Sin ellas el worker sale antes de llegar a lo que cada test mira.
   - `composicion.test.ts` (REQ-PLA-011, «exportación registra su vencimiento…»): la configuración de la exportación suma `disco`, que la composición ahora exige.
-  - `apps/api/src/exportacionDePuntaAPunta.test.ts`: levanta el worker real en producción, así que le da las dos variables y borra la carpeta al final. Es lo único fuera de `apps/worker`, y es solo del test.
 - **Mientras tanto** sigue la revisión diaria de la cola ([handoff](../handoff-cierre.md), sección c), y sigue hasta que esté la pantalla.
+- Ajustada el 2026-12-30 por [T2-107](T2-107-plan-seguimientos-de-las-pr-642-a-649.md): espera a [T1-650](T1-650-api-el-test-de-punta-a-punta-de-la-exportacion-levanta-el-worker-con-su-maquina-y-su-carpeta.md), que le da al test de punta a punta de la API las dos variables nuevas del worker.
 
 ## Para la revisión final
 
