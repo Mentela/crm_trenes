@@ -387,6 +387,7 @@ describe("nada se borra", () => {
       "post /red/carga-inicial/clase-de-via-recibida",
       "post /red/carga-inicial/coordenadas-de-estaciones",
       "post /red/carga-inicial/correcciones-de-filas",
+      "post /red/carga-inicial/correcciones-de-km-de-estaciones",
       "post /red/carga-inicial/ejes",
       "post /red/carga-inicial/estaciones",
       "post /red/carga-inicial/incorporaciones-de-filas",

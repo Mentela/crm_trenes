@@ -3,7 +3,7 @@ id: T1-650
 titulo: API: el test de punta a punta de la exportación levanta el worker con su máquina y su carpeta
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: []
 requisitos: []
 requiere_humano: false
@@ -27,3 +27,5 @@ requiere_humano: false
 
 - T1-427 (PR #649) la espera. Después de integrarla, esa PR no toca nada de `apps/api`.
 - Decidida por la sesión de revisión, 2026-12-30.
+- **Qué cambió:** la preparación de `exportacionDePuntaAPunta.test.ts` suma las dos variables, y la limpieza borra también esa carpeta. No cambió ningún assert, plazo ni otro dato.
+- **Comprobado:** el archivo pasa entero, igual que antes del cambio. Hoy el worker no lee las variables, así que no crea la carpeta.

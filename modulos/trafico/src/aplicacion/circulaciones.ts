@@ -3,7 +3,8 @@
 //
 // Si un hecho es de BCyL o propio (contrato 5.5.2) no se guarda: sale de comparar su hora con la fila de la línea en
 // `tomas_de_posesion`, nunca con el acta. Por eso lo que llegó antes de fijar la hora se resuelve solo al fijarla. Cada
-// transición toma el candado de la línea, el mismo que fijar o cambiar la toma de posesión.
+// transición toma el candado de la línea, el mismo que fijar o cambiar la toma de posesión. Si la hora se corrigió entre
+// dos personas (`correcciones.ts`; T2-101), vale la corregida: los pasos se leen por la vista `pasos_de_circulacion`.
 //
 // Autorización por recurso (contrato 7.2.10.2): primero `exigir` (404 fuera del alcance) y después la separación de
 // funciones (403). Un operador se autoriza por la empresa que corre el tren, y solo si es la suya.
@@ -70,7 +71,11 @@ type TransicionGuardada = {
   motivo: string | null;
 };
 /** `pertenencia` es `null` en la programación, que no es un hecho de la operación. Se calcula al leer: no se audita. */
-export type Transicion = TransicionGuardada & { pertenencia: Pertenencia | null };
+export type Transicion = TransicionGuardada & {
+  /** La corregida entre dos personas, que es la que vale; `null` si no se corrigió. `horaDelHecho` sigue siendo la original. */
+  horaCorregida: string | null;
+  pertenencia: Pertenencia | null;
+};
 
 type CirculacionGuardada = {
   id: string;
@@ -92,11 +97,11 @@ export type Circulacion = CirculacionGuardada & {
   pertenencia: Pertenencia | null;
   /**
    * El hecho del que sale la pertenencia, con sus dos horas y su marca: si vino con la hora corrida, acá se ve que el
-   * tren puede estar del lado equivocado.
+   * tren puede estar del lado equivocado. Si se corrigió, la pertenencia sale de `horaCorregida`.
    */
   primerHecho: Pick<
-    TransicionGuardada,
-    "hacia" | "fuente" | "horaDelHecho" | "horaDeRecepcion" | "desfaseSegundos"
+    Transicion,
+    "hacia" | "fuente" | "horaDelHecho" | "horaDeRecepcion" | "desfaseSegundos" | "horaCorregida"
   > | null;
 };
 export type CirculacionConTransiciones = Circulacion & { transiciones: Transicion[] };
@@ -125,7 +130,7 @@ const consultaDeCirculaciones = (db: Db | Trx) =>
       (union) => union.onTrue(),
     )
     .leftJoin("trafico.tomas_de_posesion as p", "p.linea", "c.linea")
-    .leftJoin("trafico.transiciones_de_circulacion as h", (union) =>
+    .leftJoin("trafico.pasos_de_circulacion as h", (union) =>
       union.onRef("h.circulacion_id", "=", "c.id").on("h.orden", "=", ORDEN_DEL_PRIMER_HECHO),
     )
     .selectAll("c")
@@ -136,6 +141,8 @@ const consultaDeCirculaciones = (db: Db | Trx) =>
       "h.hora_del_hecho as primera_hora_del_hecho",
       "h.hora_de_recepcion as primera_hora_de_recepcion",
       "h.desfase_segundos as primer_desfase",
+      "h.hora_corregida as primera_hora_corregida",
+      "h.hora_vigente as primera_hora_vigente",
     ]);
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeCirculaciones>["executeTakeFirstOrThrow"]>>;
 
@@ -153,34 +160,37 @@ const guardadaDe = (f: Omit<TablasDeTrafico["trafico.circulaciones"], "orden">) 
 /** El primer hecho de una circulación, o `null` si solo está programada: sin la unión, sus columnas vienen todas nulas. */
 function primerHechoDe(f: Fila) {
   const { primer_hacia: hacia, primera_fuente: fuente } = f;
-  const { primera_hora_del_hecho: hora, primera_hora_de_recepcion: recepcion } = f;
-  return hacia && fuente && hora && recepcion ? { hacia, fuente, hora, recepcion } : null;
+  const { primera_hora_del_hecho: hora, primera_hora_de_recepcion: recepcion, primera_hora_vigente: vigente } = f;
+  return hacia && fuente && hora && recepcion && vigente ? { hacia, fuente, hora, recepcion, vigente } : null;
 }
 function circulacionDe(f: Fila): Circulacion {
   const primero = primerHechoDe(f);
   return {
     ...guardadaDe(f),
     estado: f.estado,
-    pertenencia: primero && pertenenciaDe(primero.hora, f.toma_de_posesion),
+    pertenencia: primero && pertenenciaDe(primero.vigente, f.toma_de_posesion),
     primerHecho: primero && {
       hacia: primero.hacia,
       fuente: primero.fuente,
       horaDelHecho: enHoraOficial(primero.hora),
       horaDeRecepcion: enHoraOficial(primero.recepcion),
       desfaseSegundos: f.primer_desfase,
+      horaCorregida: f.primera_hora_corregida && enHoraOficial(f.primera_hora_corregida),
     },
   };
 }
 
 const transicionesDe = (db: Db | Trx, id: string) =>
   db
-    .selectFrom("trafico.transiciones_de_circulacion as t")
+    .selectFrom("trafico.pasos_de_circulacion as t")
     .selectAll("t")
     .where("t.circulacion_id", "=", id)
     .orderBy("t.orden");
 type FilaDeTransicion = Awaited<ReturnType<ReturnType<typeof transicionesDe>["executeTakeFirstOrThrow"]>>;
 
-const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id">): TransicionGuardada => ({
+const transicionDe = (
+  f: Omit<FilaDeTransicion, "circulacion_id" | "hora_corregida" | "hora_vigente">,
+): TransicionGuardada => ({
   id: f.id,
   orden: f.orden,
   desde: f.desde,
@@ -192,8 +202,8 @@ const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id">): TransicionGu
   desfaseSegundos: f.desfase_segundos,
   motivo: f.motivo,
 });
-const pertenenciaDeLaTransicion = (f: Pick<FilaDeTransicion, "hacia" | "hora_del_hecho">, toma: Date | null) =>
-  f.hacia === "programada" ? null : pertenenciaDe(f.hora_del_hecho, toma);
+const pertenenciaDeLaTransicion = (hacia: EstadoDeCirculacion, hora: Date, toma: Date | null) =>
+  hacia === "programada" ? null : pertenenciaDe(hora, toma);
 
 async function conTransiciones(db: Db | Trx, fila: Fila): Promise<CirculacionConTransiciones> {
   const transiciones = await transicionesDe(db, fila.id).execute();
@@ -201,7 +211,8 @@ async function conTransiciones(db: Db | Trx, fila: Fila): Promise<CirculacionCon
     ...circulacionDe(fila),
     transiciones: transiciones.map((t) => ({
       ...transicionDe(t),
-      pertenencia: pertenenciaDeLaTransicion(t, fila.toma_de_posesion),
+      horaCorregida: t.hora_corregida && enHoraOficial(t.hora_corregida),
+      pertenencia: pertenenciaDeLaTransicion(t.hacia, t.hora_vigente, fila.toma_de_posesion),
     })),
   };
 }
@@ -209,13 +220,23 @@ async function conTransiciones(db: Db | Trx, fila: Fila): Promise<CirculacionCon
 /** La empresa que decide el alcance: para un operador, la que corre el tren; para los demás, la concesionaria. */
 const empresaDelAlcance = (usuario: Usuario) => (soloVeLasSuyas(usuario) ? "operador_empresa_id" : "empresa_id");
 
+/** Autoriza sobre un tren o sobre algo suyo, como la corrección de la hora de un paso. */
+export function exigirSobreElTren(
+  usuario: Usuario,
+  accion: Accion,
+  tipo: string,
+  fila: { id: string; empresa_id: string; operador_empresa_id: string; linea: string; ramal: string },
+): void {
+  const { id, linea, ramal } = fila;
+  // Contrato 7.2.10.2: un operador no ve ni informa las de otro, aunque tenga esa empresa en su alcance.
+  if (soloVeLasSuyas(usuario) && fila.operador_empresa_id !== usuario.empresa) throw noEncontrado(tipo, id);
+  exigir(usuario, accion, { tipo, id, empresa: fila[empresaDelAlcance(usuario)], linea, ramal });
+}
+
 async function circulacionAutorizada(db: Db | Trx, usuario: Usuario, accion: Accion, id: string): Promise<Fila> {
   const fila = await consultaDeCirculaciones(db).where("c.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
-  // Contrato 7.2.10.2: un operador no ve ni informa las de otro, aunque tenga esa empresa en su alcance.
-  if (soloVeLasSuyas(usuario) && fila.operador_empresa_id !== usuario.empresa) throw noEncontrado(TIPO, id);
-  const { linea, ramal } = fila;
-  exigir(usuario, accion, { tipo: TIPO, id, empresa: fila[empresaDelAlcance(usuario)], linea, ramal });
+  exigirSobreElTren(usuario, accion, TIPO, fila);
   return fila;
 }
 
@@ -253,7 +274,7 @@ async function guardarTransicion(
     fuente: guardada.fuente,
     horaDelHecho: guardada.horaDelHecho,
     horaDeRecepcion: guardada.horaDeRecepcion,
-    pertenencia: pertenenciaDeLaTransicion(fila, tomaDePosesion),
+    pertenencia: pertenenciaDeLaTransicion(fila.hacia, fila.hora_del_hecho, tomaDePosesion),
   };
   await publicar(trx, { ...EVENTOS_DE_TRAFICO.transicionDeCirculacion, datos: publicado });
   return guardada;

@@ -75,9 +75,11 @@ import {
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { NOTA_DE_LOS_CAMBIOS_DEL_SUCESO } from "@crm/sucesos/contratos";
 import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
+import type { ConfiguracionDelDisco } from "../configuracionDelDisco.ts";
 import { dejarEnElLog, escribirFalla, QUE_QUEDO_EN_EL_LOG } from "../fallas.ts";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
+import { crearAvisosDeRestos } from "./avisosDeRestos.ts";
 import {
   type ContenidoTapado,
   leerInformesConHuellaSinSal,
@@ -205,6 +207,11 @@ export type DependenciasDeExportacionCompleta = {
   reloj?: Reloj;
   /** Dónde se crea la carpeta temporal de cada intento; por omisión, la del sistema. */
   carpetaTemporal?: string;
+  /**
+   * La máquina y la carpeta del id de su disco, para avisarle a quien opera de un resto que no se pudo borrar (T1-427). La
+   * composición la exige; sin ella, solo en los tests, no hay avisos.
+   */
+  disco?: ConfiguracionDelDisco;
   /** Solo para los tests: cómo borra un resto la limpieza (restos.ts). */
   borrarResto?: (carpeta: string) => Promise<void>;
   /** Solo para los tests: cambia la política de reintentos y el vencimiento (nunca la política `exclusive`). */
@@ -262,6 +269,7 @@ export function crearTrabajoDeExportacionCompleta(
   const reloj = dependencias.reloj ?? relojDelSistema;
   const esquemas = dependencias.esquemas ?? esquemasDelMonorepo;
   const temporales = dependencias.carpetaTemporal ?? tmpdir();
+  const avisos = dependencias.disco && crearAvisosDeRestos({ ...dependencias.disco, temporales });
 
   /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
   async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
@@ -510,14 +518,17 @@ export function crearTrabajoDeExportacionCompleta(
     enCadaProceso: {
       proposito: "limpiar-restos",
       cadaMs: INTERVALO_DE_LA_LIMPIEZA_MS,
-      async correr({ log }) {
+      async correr({ log, db }) {
+        const ahora = reloj.ahora();
+        const vuelta = await avisos?.empezar({ db, log, ahora });
         const fallas = await borrarRestosDeExportacion({
-          temporales,
+          temporales: vuelta?.temporales ?? temporales,
           antiguedadMs: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS * 1000,
           log,
-          ahora: reloj.ahora(),
+          ahora,
           ...(dependencias.borrarResto ? { borrar: dependencias.borrarResto } : {}),
         });
+        await vuelta?.terminar(fallas);
         if (fallas.length) throw new RestosSinBorrar(fallas);
       },
     },

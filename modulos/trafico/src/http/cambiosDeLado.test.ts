@@ -363,6 +363,18 @@ describe("si los números cambiaron entre el pedido y la confirmación", () => {
     expect((await descartar(id)).statusCode).toBe(200);
     await fijada("10:30");
   });
+
+  it("REQ-TRA-001: un pedido con números, pero sin guardar cuáles eran, tampoco se confirma y no dice que cambiaron", async () => {
+    await tren(["09:00"]);
+    const { id } = await cargada("10:30");
+    await sql`
+      set session_replication_role = replica;
+      update trafico.pedidos_de_toma_de_posesion set huella_de_los_cambios = null;
+      set session_replication_role = default`.execute(entorno.dbDuena);
+    const r = await noGuardaNada(() => confirmar(id), 409, "cambiaron-los-numeros");
+    expect(r.json().detail).toContain("el pedido no tiene guardado cuáles eran");
+    expect(r.json().detail).not.toContain("no son los mismos");
+  });
 });
 
 describe("quién ve los números, la aceptación y los motivos", () => {

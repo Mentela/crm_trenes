@@ -64,7 +64,15 @@ describe("montaje del módulo", () => {
       // T2-88: el listado de fuentes con desfase sale de los pasos de las circulaciones, con su mismo permiso.
       "GET /trafico/circulaciones/desfases leer trafico.circulacion",
     ]);
-    expect(rutas).toHaveLength(19);
+    // T2-101: la corrección de la hora de un paso, en su propia colección.
+    expect(rutas.filter((r) => r.includes("correccion"))).toEqual([
+      "GET /trafico/pedidos-de-correccion-de-hora leer trafico.pedido-de-correccion-de-hora",
+      "POST /trafico/pedidos-de-correccion-de-hora escribir trafico.pedido-de-correccion-de-hora",
+      "GET /trafico/pedidos-de-correccion-de-hora/:id leer trafico.pedido-de-correccion-de-hora",
+      "POST /trafico/pedidos-de-correccion-de-hora/:id/confirmacion escribir trafico.pedido-de-correccion-de-hora",
+      "POST /trafico/pedidos-de-correccion-de-hora/:id/descarte escribir trafico.pedido-de-correccion-de-hora",
+    ]);
+    expect(rutas).toHaveLength(24);
     await app.close();
   });
 

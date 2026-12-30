@@ -4,6 +4,7 @@
 export * from "./avisos.ts";
 export * from "./circulaciones.ts";
 export type { DependenciasDeTrafico, PuertoDeLaTomaDePosesion } from "./comun.ts";
+export * from "./correcciones.ts";
 export * from "./decisiones.ts";
 export * from "./desfases.ts";
 export * from "./tomaDePosesion.ts";
