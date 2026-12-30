@@ -123,7 +123,7 @@ type SinFigurar = Omit<SucesoPorRevisar, "figuraEn" | "noSeMuestran">;
  * Suma a cada suceso en qué figura, solo tipos y cantidades: ni a quién se envió, ni qué decía, ni quién lo pidió (Ley
  * 25.326). Lo que el usuario no ve no se consulta: va en `noSeMuestran`, con el mismo valor haya o no documentos. Los pedidos
  * de una autoridad anteriores a la migración 0033 (T1-473) no se cuentan: quedaron solo en la auditoría, de otro esquema. Un
- * parte o un registro emitido y sin enviar se cuenta solo para el concesionario (T1-495).
+ * parte o un registro emitido que no consta como mandado se cuenta solo para el concesionario (T1-495 y T1-553).
  */
 async function conLoQueLosLleva(
   trx: Trx,

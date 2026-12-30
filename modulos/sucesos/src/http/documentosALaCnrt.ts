@@ -44,8 +44,9 @@ const DOCUMENTOS = "/sucesos/documentos-a-la-cnrt";
 const ENVIOS = "/sucesos/envios-a-la-cnrt";
 const TAGS = ["Sucesos · parte y registro"];
 const SIN_ENVIO =
-  "Sin ningún envío registrado lo ve solo el concesionario: a los demás les responde el mismo 404 que si no existiera " +
-  "(contrato 7.6.5.1). Un envío anulado cuenta como registrado.";
+  "Sin ningún envío registrado, o con todos anulados por `cargado_por_error` o `documento_equivocado`, lo ve solo el " +
+  "concesionario: a los demás les responde el mismo 404 que si no existiera (contrato 7.6.5.1). Uno anulado por otra causa " +
+  "cuenta como enviado.";
 const BINARIO = { type: "string", format: "binary" } as const;
 
 type ConId = { Params: { id: string } };
@@ -65,8 +66,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         summary: "Partes diarios y registros semestrales emitidos, con cómo está su remisión a la CNRT",
         description:
           "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío y `veTodasLasEmpresas` en `false`), " +
-          "del más reciente al más viejo. A quien no es del concesionario, solo los que tienen algún envío registrado, aunque " +
-          "se haya anulado. Paginado con `despuesDe`.",
+          "del más reciente al más viejo. A quien no es del concesionario, solo los que tienen algún envío que no se " +
+          "anuló por `cargado_por_error` ni por `documento_equivocado`. Paginado con `despuesDe`.",
         tags: TAGS,
         querystring: filtroDeDocumentos,
         response: { 200: paginaDeDocumentos, ...erroresDeLectura },
@@ -221,7 +222,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "remisión vuelve a `pendiente` o `vencida` y la alerta se enciende de nuevo. Lo anula el concesionario que puede " +
           "emitir, también quien lo registró. Una sola vez y sin vuelta atrás: si estaba bien, se registra otro. Si ya " +
           "tiene una decisión, hay que mandar su id en `validacionId`. Anular uno rechazado no borra el rechazo: permite una " +
-          "sola validación más, sobre un envío registrado después. La `causa` la ve la CNRT; el motivo y quién lo anuló, no.",
+          "sola validación más, sobre un envío registrado después. La `causa` la ve quien ve el documento; el motivo y quién lo anuló, no. " +
+          "Con `cargado_por_error` o `documento_equivocado` se dice que ese documento no se mandó: si no le queda otro " +
+          "envío, desde ahí lo ve solo el concesionario. Si llegó a la CNRT, la causa es otra (Ley 25.326; contrato 7.6.5.1).",
         tags: TAGS,
         params: parametroDeEnvio,
         body: nuevaAnulacion,

@@ -4,7 +4,7 @@ titulo: Tráfico: seguimiento de cada tren en tiempo real y velocidad máxima au
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-01, T2-02, T2-05, T2-09]
+depende: [T2-01, T2-02, T2-05, T2-88, T2-09]
 requisitos: [REQ-TRA-013, REQ-TRA-014]
 requiere_humano: false
 ---
@@ -17,7 +17,7 @@ Guardar cada informe de posición, saber dónde está cada tren y controlar que 
 
 - Fija el contrato de los eventos del STC que consume (STC requiere a una persona y todavía no los publica): se suscribe por nombre con esquema propio (lector tolerante, ADR 0009 §3) a `stc.posicion.recibida` (tren, locomotora, ramal, km, velocidad, SB, sentido, hora de origen y de recepción) y a `stc.terminal.estado` (locomotora, estado de TB y de FAT, desde, fuente), y documenta en `SPEC.md` sus campos mínimos; STC (T2-63 y T2-66) los publica con al menos esos campos. También admite posiciones del operador y de carga manual por la API.
 - Cada informe se guarda con tren, hora, ramal y km, velocidad, SB y fuente; la fuente se deriva del canal autenticado (suscriptor del STC, ruta del operador, carga manual), nunca del cuerpo; la posición actual es el último informe válido y uno con hora anterior al último no la pisa; la reconstrucción del recorrido devuelve en orden la salida, los pasos por SB y puntos del itinerario y la llegada (test REQ-TRA-013).
-- Un informe con hora de origen adelantada a la de recepción en más de 30 segundos no se rechaza: se guarda con las dos horas y la marca de desfase, como pide REQ-TRA-036 (cerrado en T2-05), y entra en el listado de fuentes con desfase; para elegir la posición actual, un informe con desfase de más de 30 s se ordena por su hora de recepción, así un reloj adelantado no congela el seguimiento ni deja una posición «del futuro» que tape las siguientes (test REQ-TRA-013).
+- Un informe con hora de origen adelantada a la de recepción en más de 30 segundos no se rechaza: se guarda con las dos horas y la marca de desfase, como pide REQ-TRA-036 (cerrado en T2-88), y entra en el listado de fuentes con desfase; para elegir la posición actual, un informe con desfase de más de 30 s se ordena por su hora de recepción, así un reloj adelantado no congela el seguimiento ni deja una posición «del futuro» que tape las siguientes (test REQ-TRA-013).
 - Lo informado por el STC prevalece sobre lo informado por el operador o cargado a mano: un informe del operador no pisa una posición del STC con hora igual o posterior, y entre dos con la misma hora vale el del STC; el otro queda guardado con su fuente (test REQ-TRA-013).
 - Un operador solo informa posiciones de circulaciones cuyo `operador_empresa_id` es su empresa: la regla se aplica a todo informe de un usuario con rol `operador` en `usuario.roles`, por cualquier ruta, y el informe de otro operador sobre esa circulación se rechaza sin guardar nada (test con dos operadores, REQ-TRA-013). La ruta de carga manual (CCT) exige el rol `concesionario`: un operador o un subcontratista recibe 403 (test). Lo que llega de un suscriptor, sin usuario, toma `empresa_id` y `operador_empresa_id` de la circulación guardada, nunca del evento.
 - Un informe fuera de la red concesionada (puerto `tramo`) se marca para el CT (test REQ-TRA-013); la marca por caer fuera de su AUV vigente la agrega T2-13, que tiene el registro de AUV y cierra el requisito.
@@ -43,3 +43,4 @@ Guardar cada informe de posición, saber dónde está cada tren y controlar que 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): se rechazan posiciones con hora futura, prevalece el STC, cada operador informa solo sus circulaciones, el suscriptor toma empresa y operador de la circulación, la reparación de FAT/TB es del concesionario, y REQ-TRA-013 lo cierra T2-13 porque la marca fuera de la AUV vigente necesita su registro de AUV.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): un informe con hora de origen más de 30 s adelantada ya no se rechaza: se guarda con las dos horas y la marca de desfase, como pide REQ-TRA-036 (T2-05), y no reemplaza la posición actual; la carga manual exige `concesionario` y la regla de que un operador solo informa sus circulaciones vale por cualquier ruta; se enlaza el ADR 0012.
+- Ajustada por la sesión de revisión al partir T2-05, 2026-12-30: suma T2-88, que tiene la marca de desfase y su listado. El contrato de los eventos del STC se fija acá y en T2-13.
