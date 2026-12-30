@@ -9,7 +9,9 @@
 //   misma fila (PR #491).
 // - La huella del inventario es pública: está en el acta, en la auditoría y en los eventos. Lo que impide probar nombres con
 //   ella es el valor al azar del contenido (`sal`; T1-564), que se tapa. Si una huella se calculó sin él, la de un inventario
-//   o la de un pedido de antes, el informe y el inventario de esa línea salen enteros como «[reservado]».
+//   o la de un pedido de antes, el informe y el inventario de esa línea salen enteros como «[reservado]». Eso no protege los
+//   nombres de esa línea: se pueden seguir probando con el resto del paquete, donde ya salían las demás tablas y la
+//   auditoría. Tapar no lo empeora; lo que lo resuelve es el valor al azar, y solo en las huellas que se calculan con él.
 import { type Kysely, type Manifiesto, type ReglaDeColumna, sql } from "@crm/db";
 import { MARCA_DE_RESERVADO } from "./reservadosDeLosEventos.ts";
 
@@ -142,8 +144,12 @@ export type ContenidoTapado = {
 export const NOTA_DE_LOS_CONTENIDOS =
   "La columna contenido de bienes/informes_conjuntos.csv y de bienes/inventarios_iniciales.csv sale con «[reservado]» en " +
   "los campos que nombran a personas o permiten identificarlas: los lista contenidosTapados. También sale así cualquier " +
-  "campo que esta exportación no conoce. Las filas de enteros salen con todo el contenido reservado: una huella de su línea " +
-  "se calculó sin un valor al azar y permitiría probar nombres, o el contenido no tiene la forma esperada. La columna " +
+  "campo que esta exportación no conoce. Las filas de enteros salen con todo el contenido reservado, por uno de tres " +
+  "motivos: una huella de su línea se calculó sin un valor al azar; el contenido no tiene la forma esperada; o la " +
+  "exportación no pudo leer bienes/inventarios_iniciales o bienes/pedidos_de_congelamiento, y entonces salen así todas " +
+  "(las tablas que no se pudieron leer están en excluidos.tablasSinPermiso del esquema bienes). Si la huella se calculó " +
+  "sin el valor al azar, reservar el contenido no alcanza para proteger los nombres de esa línea: lo que los protege es " +
+  "ese valor, y esa huella no lo tiene. La columna " +
   "huella de los inventarios y la de bienes/pedidos_de_congelamiento.csv es la del contenido original, no la del que sale " +
   "acá: se comprueba solo con la exportación que lleva los datos reservados.";
 
@@ -151,8 +157,8 @@ const FORMA_DE_LA_SAL = "^[0-9a-f]{64}$";
 
 /**
  * Los informes conjuntos con alguna huella calculada sin el valor al azar, la de su inventario o la de un pedido, abierto o
- * terminado: con ella y con el contenido tapado se podrían probar nombres (Ley 25.326, art. 4). `null` si quien exporta no
- * puede leer alguna de las dos tablas: no se sabe cuáles son. Va en la foto de la exportación.
+ * terminado: con ella se pueden probar nombres (Ley 25.326, art. 4), y el contenido tapado en parte lo haría más fácil.
+ * `null` si quien exporta no puede leer alguna de las dos tablas: no se sabe cuáles son. Va en la foto de la exportación.
  */
 export async function leerInformesConHuellaSinSal(foto: Kysely<object>): Promise<ReadonlySet<string> | null> {
   const { rows: permisos } = await sql<{ puede: boolean }>`

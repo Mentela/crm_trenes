@@ -228,10 +228,11 @@ describe("la huella, que es pública, y el valor al azar", () => {
     }
   });
 
-  it("REQ-PLA-003 y REQ-PLA-011: sin el valor al azar en el inventario, él y su informe salen enteros como «[reservado]», y el manifiesto lo dice", () => {
+  it("REQ-PLA-003 y REQ-PLA-011: sin el valor al azar en el inventario, él y su informe salen enteros como «[reservado]», y el manifiesto lo dice; no impide probar nombres con esa huella, solo no lo facilita", () => {
     expect(inventario(sinReservados, "urquiza")).toBe(R);
     expect(informe(sinReservados, "urquiza")).toBe(R);
-    // El ataque que se cierra: con ese contenido y los nombres correctos sí se llega a la huella.
+    // Por qué no alcanza con tapar: con ese contenido y los nombres correctos se llega a la huella, y el resto del paquete
+    // deja rearmarlo. Lo resuelve el valor al azar (T1-564), que esta huella no tiene.
     const { inventarioId } = cargados.lineas.urquiza;
     const huella = filas(sinReservados, INVENTARIOS).find((f) => f.id === inventarioId)?.huella;
     expect(huellaDelContenido(inventario(conReservados, "urquiza"))).toBe(huella);
@@ -274,6 +275,56 @@ describe("la huella, que es pública, y el valor al azar", () => {
     const contenido = '{"bienes":[]}';
     expect(reglas["informes_conjuntos.contenido"]({ id: "inc_1", contenido })).toBe(JSON.stringify(R));
   });
+});
+
+describe("si la exportación no puede leer algo de bienes, igual termina", () => {
+  /** Exporta sin los reservados mientras el rol de la exportación no tiene ese permiso, y se lo devuelve. */
+  async function exportarSin(permiso: string): Promise<Paquete> {
+    const { rows } = await sql<{ rol: string }>`
+      select grantee::regrole::text as rol from pg_class c, aclexplode(c.relacl)
+       where c.oid = 'bienes.inventarios_iniciales'::regclass and grantee::regrole::text like 'crm_exportacion%'`.execute(
+      entorno.base.db,
+    );
+    expect(rows).toHaveLength(1);
+    const rol = sql.id(rows[0]?.rol ?? "");
+    await sql`revoke ${sql.raw(permiso)} from ${rol}`.execute(entorno.base.db);
+    try {
+      return await exportarPaquete(entorno, false);
+    } finally {
+      await sql`grant ${sql.raw(permiso)} to ${rol}`.execute(entorno.base.db);
+    }
+  }
+  const sinPermiso = ({ manifiesto }: Paquete) =>
+    manifiesto.esquemas.find((m) => m.esquema === "bienes")?.excluidos.tablasSinPermiso?.map((t) => t.tabla);
+
+  it("REQ-PLA-011: sin SELECT en los inventarios, los informes salen todos enteros, y el manifiesto da el motivo y no habla de la columna que no salió", async () => {
+    const paquete = await exportarSin("select on bienes.inventarios_iniciales");
+
+    expect(sinPermiso(paquete)).toEqual(["inventarios_iniciales"]);
+    expect([...paquete.archivos.keys()]).not.toContain(INVENTARIOS);
+    const informes = filas(paquete, INFORMES);
+    expect(informes.map((f) => f.id)).toContain(cargados.lineas.belgrano.informeId);
+    for (const { contenido } of informes) expect(contenido).toBe(JSON.stringify(R));
+    expect(paquete.manifiesto.contenidosTapados).toEqual([
+      {
+        columna: "bienes.informes_conjuntos.contenido",
+        campos: ordenadas([...DEL_BIEN.seTapan, IDENTIDAD]),
+        enteros: informes.map((f) => f.id).sort(),
+      },
+    ]);
+    expect(paquete.manifiesto.notas.filter((nota) => nota.includes("excluidos.tablasSinPermiso"))).toHaveLength(1);
+  }, 60_000);
+
+  it("REQ-PLA-011: sin USAGE en el esquema, no sale ninguna tabla de bienes y el manifiesto no habla de contenidos tapados", async () => {
+    const paquete = await exportarSin("usage on schema bienes");
+
+    expect(sinPermiso(paquete)).toEqual(
+      expect.arrayContaining(["informes_conjuntos", "inventarios_iniciales", "pedidos_de_congelamiento"]),
+    );
+    expect([...paquete.archivos.keys()].filter((a) => a.startsWith("bienes/") && a.endsWith(".csv"))).toEqual([]);
+    expect(paquete.manifiesto).not.toHaveProperty("contenidosTapados");
+    expect(paquete.manifiesto.notas.join()).not.toContain("contenidosTapados");
+  }, 60_000);
 });
 
 describe("lo que dice el manifiesto", () => {
