@@ -17,7 +17,7 @@ import { FallaDeTrabajo } from "@crm/eventos/fallas";
 import { PgBoss } from "pg-boss";
 import type { Configuracion } from "./configuracion.ts";
 import { comoPgBossDesactualizado, prepararEsquema } from "./esquema.ts";
-import { paraElLog } from "./fallas.ts";
+import { avisoDelDespachador, dejarEnElLog, escribir, escribirFalla, fallaDePgBoss } from "./fallas.ts";
 import type { Log } from "./log.ts";
 import { crearMantenimiento, type Mantenimiento, type Temporizador, temporizadorDelSistema } from "./mantenimiento.ts";
 import { comprobarMarca } from "./marcaDeProduccion.ts";
@@ -111,7 +111,7 @@ export function crearWorker({
     // Antes que nada: sobre la base equivocada no se migra, no arranca pg-boss y no se registra ninguna tarea (T1-386).
     await comprobarMarca(configuracion);
     pool = crearPool({ url: configuracion.databaseUrl, max: 5 });
-    pool.on("error", (error) => log.error({ err: paraElLog(error) }, "error en una conexión ociosa del pool"));
+    pool.on("error", (error) => escribirFalla(log, error, {}, "error en una conexión ociosa del pool"));
     const db = crearDb<object>(pool);
     await prepararEsquema({ configuracion, pool, raiz: RAIZ_DEL_MONOREPO, log });
 
@@ -128,7 +128,7 @@ export function crearWorker({
       // espera la librería. Fuera de producción lo instala la migración de desarrollo (T0-41 y T1-248).
       migrate: !configuracion.produccion,
     });
-    boss.on("error", (error) => log.error({ err: paraElLog(error) }, "error de pg-boss"));
+    boss.on("error", (error) => escribir(log, fallaDePgBoss(error), "error de pg-boss"));
     try {
       await boss.start();
     } catch (error) {
@@ -152,12 +152,15 @@ export function crearWorker({
       db,
       boss,
       suscriptores: [...suscriptores, ...deLosTrabajos],
-      // Llegan los trabajos fallidos de sus dos colas, cuyos datos son solo ids, y lo que falla al barrer el outbox.
-      alFallar: (error) =>
-        log.error(
-          { err: paraElLog(error) },
-          error instanceof FallaDeTrabajo ? error.message : "falló el despacho de los eventos",
-        ),
+      // Llegan los trabajos fallidos de sus dos colas, lo que falla al barrer el outbox y sus avisos.
+      alFallar: (error) => {
+        const aviso = avisoDelDespachador(error);
+        if (aviso) escribir(log, {}, aviso);
+        // El primero de `errors` es el original, con sus causas adentro.
+        else if (error instanceof FallaDeTrabajo) {
+          dejarEnElLog(log, { cola: error.cola, id: error.trabajoId }, error.errors[0], {}, error.message);
+        } else escribirFalla(log, error, {}, "falló el despacho de los eventos");
+      },
     });
     await despachador.iniciar({ cadaMs: configuracion.despachoCadaMs, sondeoSegundos: configuracion.sondeoSegundos });
     await registrarTareas(tareas, { boss, db, log, sondeoSegundos: configuracion.sondeoSegundos });

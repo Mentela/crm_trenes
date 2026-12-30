@@ -6,10 +6,15 @@ import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./c
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDelArranque } from "./configuracionDeLosModulos.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
-import { paraElLog } from "./fallas.ts";
-import { crearLog } from "./log.ts";
+import { escribirFalla } from "./fallas.ts";
+import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
+import { crearLog, salidaEnElActo } from "./log.ts";
 import { MarcaNoAdmitida } from "./marcaDeProduccion.ts";
+import { RegistroInvalido } from "./registroInvalido.ts";
+import { PoliticaDeColaDistinta } from "./trabajos.ts";
 import { crearWorker } from "./worker.ts";
+
+instalarFallasDelProceso(process, crearLog("fatal", salidaEnElActo));
 
 /** Lee las configuraciones y, si alguna falla, nombra juntos los problemas de todas. */
 function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
@@ -37,23 +42,24 @@ const modulos: ConfiguracionDeLosModulos = deLosModulos;
 
 const log = crearLog(configuracion.nivelDeLog);
 for (const aviso of deExportacion.avisos) log.warn(aviso);
-// Los suscriptores, las tareas y los trabajos de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja
-// arrancar.
-const compuestos = componerModulos({
-  configuracion: modulos,
-  exportacion: deExportacion.exportacion,
-});
-const worker = crearWorker({ configuracion, ...compuestos, log });
-instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo) => process.exit(codigo) });
-
 try {
+  // Los suscriptores, las tareas y los trabajos de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja
+  // arrancar.
+  const compuestos = componerModulos({ configuracion: modulos, exportacion: deExportacion.exportacion });
+  const worker = crearWorker({ configuracion, ...compuestos, log });
+  instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo) => process.exit(codigo) });
   await worker.iniciar();
 } catch (error) {
-  // Con el esquema (o el de pg-boss) atrasado el mensaje ya dice qué hacer (migrar con la credencial del migrador,
-  // ADR 0011 y 0018).
+  // El mensaje va solo en estos cinco, que escribe el worker para quien despliega: dicen qué hacer y no citan lo que dijo la
+  // base. El de una migración que falla lo cita, así que de ese va el resumen.
   if (error instanceof EsquemaDesactualizado) log.error({ pendientes: error.pendientes.length }, error.message);
-  else if (error instanceof PgBossDesactualizado) log.error(error.message);
-  else if (error instanceof MarcaNoAdmitida) log.error({ motivo: error.motivo }, error.message);
-  else log.error({ err: paraElLog(error) }, "el worker no pudo arrancar");
+  else if (
+    error instanceof PgBossDesactualizado ||
+    error instanceof PoliticaDeColaDistinta ||
+    error instanceof RegistroInvalido
+  ) {
+    log.error(error.message);
+  } else if (error instanceof MarcaNoAdmitida) log.error({ motivo: error.motivo }, error.message);
+  else escribirFalla(log, error, {}, "el worker no pudo arrancar");
   process.exit(1);
 }
