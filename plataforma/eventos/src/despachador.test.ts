@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";
 import { enTransaccion, sql } from "@crm/db";
+import { NOMBRE_DE_SUSCRIPTOR, suscriptorInvalido } from "@crm/eventos";
 import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eventoExterno } from "./definicion.ts";
@@ -223,6 +224,23 @@ describe("suscriptores internos", () => {
     await expect(despachador.procesarInterno({ suscriptor: "nadie", eventoId: "evt_x" })).rejects.toThrow(
       /no está registrado/,
     );
+  });
+});
+
+describe("suscriptorInvalido", () => {
+  it.each([
+    ["ninguna falla", "a.uno", ["*", "a.*", "a.uno"], undefined],
+    ["un nombre sin propósito", "uno", ["*"], 'Suscriptor con nombre inválido "uno": usá <modulo>.<proposito>'],
+    ["ningún filtro", "a.uno", [], "El suscriptor a.uno tiene un filtro inválido: usá *, modulo.* o un tipo exacto"],
+    [
+      "un filtro mal",
+      "a.uno",
+      ["A.*"],
+      "El suscriptor a.uno tiene un filtro inválido: usá *, modulo.* o un tipo exacto",
+    ],
+  ])("REQ-PLA-004: con %s dice qué está mal, sin lanzar", (_caso, nombre, tipos, esperado) => {
+    expect(suscriptorInvalido({ nombre, tipos })).toBe(esperado);
+    expect(NOMBRE_DE_SUSCRIPTOR.test(nombre)).toBe(nombre === "a.uno");
   });
 });
 

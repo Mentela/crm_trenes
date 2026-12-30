@@ -4,6 +4,7 @@
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { inspect } from "node:util";
 import { crearDb, crearPool, enTransaccion } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { PgBoss } from "pg-boss";
@@ -241,8 +242,29 @@ describe("una base de pruebas no entrega webhooks", () => {
     for (let i = 0; i < 2; i++) await despachador.entregar(await entregaPendiente(despachador));
     for (let i = 0; i < 2; i++) await despachador.reencolarRetenidas();
     expect(avisos).toEqual([
-      "Error: Los webhooks no se envían: la marca de la base está vacía. Las entregas quedan retenidas y salen cuando la marca vuelva a decir produccion",
+      "AvisoDelDespachador: Los webhooks no se envían: la marca de la base está vacía. Las entregas quedan retenidas y salen cuando la marca vuelva a decir produccion",
     ]);
+  });
+
+  it("REQ-PLA-003: con el log caído la entrega queda retenida igual, y el aviso sale por la consola", async () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await marcar();
+      const despachador = despachadorComoWorker({
+        alFallar: () => {
+          throw new Error("DNI 20111222");
+        },
+      });
+      const id = await entregaPendiente(despachador);
+      expect(await despachador.entregar(id)).toEqual(RETENIDA);
+      expect(consola).toHaveBeenCalledTimes(1);
+      expect(consola.mock.calls[0]?.[0]).toBe(
+        "Despachador de eventos: Los webhooks no se envían: la marca de la base está vacía. Las entregas quedan retenidas y salen cuando la marca vuelva a decir produccion",
+      );
+      expect(inspect(consola.mock.calls)).not.toContain("20111222");
+    } finally {
+      consola.mockRestore();
+    }
   });
 
   it("REQ-PLA-003: si la base no responde al leer la marca no sale nada, y cuenta como un intento que se repite", async () => {
