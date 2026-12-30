@@ -47,7 +47,7 @@ Contrato 5.5.2 y 7.1.1; técnico 9.1.1 a 9.1.3. Cada línea tiene un solo instan
 - **La hora la carga la concesionaria con su respaldo**, el documento que la dice, escrito como texto. El pliego no la da y nunca se completa sola: ni con 00:00 ni con la de la configuración. «Interpretación: validar con el asesor».
 - **Tiene que haber pasado:** una hora posterior al reloj del módulo da 422 al cargarla, también como cambio; la del mismo instante, no. Al confirmar no se vuelve a mirar: se confirma después de cargarla, y la base exige `toma_de_posesion <= cargado_en`.
 - **La confirma otra persona** (403 `separacion-de-funciones` si es la misma, también con el id en otras mayúsculas o con espacios) y ahí rige. Una hora sin confirmar por línea (409); se descarta con motivo, también quien la cargó.
-- **Cambiarla** exige motivo (422) y la misma confirmación. No se corre más tarde que un hecho propio de la línea: 409 `circulaciones-propias-antes`, al cargar el cambio y otra vez al confirmarlo, con el candado de la línea tomado. Un pedido que quedó así se descarta. Más temprano sí se puede: lo que queda después pasa a propio. `tomas_de_posesion` tiene una fila por línea, que sube de versión; los pedidos confirmados son el historial.
+- **Cambiarla** exige motivo (422) y la misma confirmación. No se corre más tarde que un hecho propio de la línea: 409 `circulaciones-propias-antes`, al cargar el cambio y otra vez al confirmarlo, con el candado de la línea tomado. Cuentan el primer hecho de cada tren y todo otro paso propio, salvo uno con una hora anterior a las de todos los pasos previos de su tren: esa hora está corrida y, como nada se corrige, trabaría el cambio para siempre. Una hora corrida que no contradice a los pasos previos, o la del primer hecho, sí puede trabarlo. Un pedido que quedó así se descarta. Más temprano sí se puede: lo que queda después pasa a propio. `tomas_de_posesion` tiene una fila por línea, que sube de versión; los pedidos confirmados son el historial.
 - **Quién escribe:** rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la empresa concesionaria. Los demás, 403; en las rutas por id, 404 si está fuera de su alcance.
 - **Diferencia con la configuración:** si el instante no es el de `CONCESION_TOMA_DE_POSESION`, manda el de la línea y las respuestas traen `diferenciaConLaConfiguracion` (la configurada y los segundos). No bloquea. Va solo en las respuestas: no se guarda ni sale en la auditoría ni en los eventos, porque se calcula con la configuración del momento.
 - **Anterior o posterior:** `respectoDeLaToma(hecho, tomaDePosesion)`, en el dominio, compara la hora del hecho, no la de carga. El mismo instante de la toma ya es posterior. Quien la necesite lee `tomas_de_posesion`, nunca el acta.
@@ -70,7 +70,8 @@ Técnico 9.1.1 a 9.1.3 y 9.2.1 inc. 1 y 3; contrato 5.5.2 y 7.2.10.2.
 | `stc` | `transicionarCirculacion(trx, { reloj }, { tipo: "stc" }, id, …)`, para un suscriptor | `sistema:stc` | Todos |
 
 - **De quién es cada hecho** (contrato 5.5.2), por su hora contra la fila de la línea en `tomas_de_posesion`, nunca el acta: `propia` si es posterior o del mismo instante, `bcyl` si es anterior, `pendiente` si la línea todavía no tiene su hora fijada. **Se calcula al leer y no se guarda:** al fijar o cambiar la hora, lo ya cargado se resuelve solo. Por eso no va a la auditoría; el evento lleva la del momento en que se publica. Programar no es un hecho de la operación: `null`, y se admite antes del acta.
-- **De quién es la circulación:** la de su hecho más temprano. Un tren que ya operaba antes de la toma no cuenta como propio, aunque cada hecho posterior sí lo sea. «Interpretación: validar con el asesor».
+- **De quién es la circulación:** la de su **primer hecho, por orden**: el primer paso después de la programación (`orden` 2), no el de hora más temprana. Así una hora corrida en otro paso afecta solo a ese paso, y una llegada informada con la fecha vieja no le pasa a BCyL un tren propio. Un tren que ya operaba antes de la toma no cuenta como propio, aunque cada hecho posterior sí lo sea. «Interpretación: validar con el asesor».
+- **Si la hora corrida es la del primer hecho,** el tren queda del lado que dice esa hora: no se rechaza ni se corrige. La respuesta lo deja ver en `primerHecho` (`hacia`, `fuente`, `horaDelHecho` y `horaDeRecepcion`), también en el listado; `null` si solo está programada. La marca es de T2-88.
 - **Candado:** cada transición toma el de la línea, el mismo de la toma de posesión, y recién ahí lee el estado y la hora que rige. Necesita READ COMMITTED.
 - **Un operador** se autoriza por `operador_empresa_id`, no por la concesionaria, y ve e informa solo las de su empresa, aunque tenga otras en su alcance: 404.
 - **Sin cubrir todavía:** no se controla que el ramal y el operador existan (el recorrido y los surcos son de T2-09; la habilitación, de T2-21); una AUV anulada sin reemplazo no vuelve el tren a `lista_para_partir` (T2-13).
@@ -127,9 +128,10 @@ T1-503; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | `respaldo` | El documento que dice la hora de la toma de posesión (contrato 5.5.2) | Carga, confirmación y descarte | Los tres de la toma de posesión |
 | `motivo` | Por qué se cambia la hora que rige | Carga, confirmación y descarte | Los tres de la toma de posesión |
 | `motivoDelDescarte` | Por qué se descarta una hora sin confirmar | Descarte | `trafico.toma-de-posesion-descartada` |
-| `motivo` de una transición | Por qué se cancela una circulación, o una aclaración de otro paso | La transición, en `despues` | Ninguno. La columna va marcada `reservado` y no sale en la exportación pedida sin los reservados |
+| `motivo` de una transición | Por qué se cancela una circulación, o una aclaración de otro paso | La transición, en `despues` | Ninguno: se lee por la ruta. Queda en claro también en la columna y en la exportación |
 
 - El resto son ids, listas cerradas, fechas, versiones y, de la constancia, su clave, su tipo, su tamaño y su huella. El contenido de la constancia, que puede nombrar a quien la firma, está solo en el almacén. Quien registra figura con el id de su usuario, sin el nombre.
+- El `motivo` que mande el STC no pasó por la ayuda del campo, porque no lo escribe una persona en una ruta de este sistema. Antes de conectar ese canal, T2-12 decide si va reservado.
 - Los avisos del reloj no llevan ningún texto escrito a mano.
 - La ayuda es un pedido, no un control: un nombre escrito en uno de esos campos no se detecta y queda en la auditoría.
 - Un campo de texto nuevo se clasifica antes de sumarlo. Lo que suele nombrar a una persona, y lo dudoso, va a una tabla reservada del módulo y la auditoría lleva su id. `src/http/textosDeLaAuditoria.test.ts` (y `tomaDePosesion.test.ts` y `circulaciones.test.ts`, para sus rutas) falla si un cuerpo suma un texto libre que no está en su lista.
@@ -248,6 +250,6 @@ Lo publica cada paso de una circulación, también su programación (REQ-TRA-004
 | `horaDeRecepcion` | string | Cuándo se cargó |
 | `pertenencia` | `propia` \| `bcyl` \| `pendiente` \| null | De quién es el hecho al publicarlo; `null` en la programación |
 
-Si después se fija o se cambia la hora de la línea, el evento no se vuelve a publicar: quien lo necesite compara `horaDelHecho` con la `tomaDePosesion` de `trafico.toma-de-posesion-fijada`. El motivo no va: es reservado y se lee por la ruta.
+Si después se fija o se cambia la hora de la línea, el evento no se vuelve a publicar: quien lo necesite compara `horaDelHecho` con la `tomaDePosesion` de `trafico.toma-de-posesion-fijada`. De quién es la circulación sale del evento con `orden` 2, no del de `horaDelHecho` más temprana. El motivo no va: se lee por la ruta.
 
 Reservados: ninguno.

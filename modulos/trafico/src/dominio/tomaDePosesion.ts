@@ -159,7 +159,7 @@ export function exigirSinPropiasAntes(cuantos: number, tomaDePosesion: Date): vo
     409,
     "circulaciones-propias-antes",
     "Hay circulaciones propias antes de esa hora",
-    `${cuantos === 1 ? "Un hecho propio" : `${cuantos} hechos propios`} de la línea quedarían antes de ${enHoraOficial(tomaDePosesion)}`,
+    `${cuantos === 1 ? "Un hecho propio" : `${cuantos} hechos propios`} de la línea ${cuantos === 1 ? "quedaría" : "quedarían"} antes de ${enHoraOficial(tomaDePosesion)}`,
   );
 }
 

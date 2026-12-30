@@ -91,6 +91,15 @@ const cargarLaToma = async (hora: string, linea = "belgrano", motivo: string | n
 const fijarLaToma = async (hora: string, linea = "belgrano", motivo: string | null = null) =>
   confirmarTomaDePosesion(entorno.dependencias, EVA, await cargarLaToma(hora, linea, motivo));
 
+const pedirCambio = (hora: string) =>
+  pedir(ANA, "POST", PEDIDOS, {
+    linea: "belgrano",
+    fechaDelActa: "2027-03-01",
+    hora,
+    respaldo: "Nota 2",
+    motivo: "El acta complementaria corrige la hora",
+  });
+
 const pertenencias = async (id: string) => {
   const { pertenencia, transiciones } = await leer(id);
   return [pertenencia, transiciones.map((t: { pertenencia: string | null }) => t.pertenencia)];
@@ -238,7 +247,7 @@ describe("la máquina de estados", () => {
     await noGuardaNada(() => programar(ANA, { ramal: "C 3" }), 400);
   });
 
-  it("REQ-TRA-004: cada paso se audita y publica trafico.circulacion.transicion, sin el motivo, que es reservado", async () => {
+  it("REQ-TRA-004: cada paso se audita y publica trafico.circulacion.transicion, sin el motivo, que se lee por la ruta", async () => {
     const id = await programada();
     const alta = await ultimos(1);
     expect(alta.auditoria).toEqual([
@@ -435,15 +444,7 @@ describe("la toma de posesión de la línea", () => {
   it("REQ-TRA-001: correr la hora más tarde que un hecho propio da 409; hasta ese instante se puede, y más temprano también", async () => {
     await fijarLaToma("10:30");
     const id = await enMarcha(["10:00", "11:00", "11:10", "11:20"]);
-    const cambio = (hora: string) =>
-      pedir(ANA, "POST", PEDIDOS, {
-        linea: "belgrano",
-        fechaDelActa: "2027-03-01",
-        hora,
-        respaldo: "Nota 2",
-        motivo: "El acta complementaria corrige la hora",
-      });
-    const r = await noGuardaNada(() => cambio("11:11"), 409, "circulaciones-propias-antes");
+    const r = await noGuardaNada(() => pedirCambio("11:11"), 409, "circulaciones-propias-antes");
     expect(r.json().detail).toBe("2 hechos propios de la línea quedarían antes de 2027-03-01T11:11:00-03:00");
     // El hecho del mismo instante sigue siendo propio. Lo de otra línea y lo programado no cuentan.
     ahora = new Date("2027-03-01T10:45:00-03:00");
@@ -457,6 +458,87 @@ describe("la toma de posesión de la línea", () => {
     await fijarLaToma("10:00", "belgrano", "Corrige de nuevo");
     expect(await pertenencias(id)).toEqual(["propia", [null, "propia", "propia", "propia", "propia"]]);
   });
+
+  it("REQ-TRA-001: la circulación es de quien era su primer paso, por orden: una llegada con la fecha vieja no pasa a BCyL un tren propio, ni una adelantada hace propio uno de BCyL", async () => {
+    await fijarLaToma("10:30");
+    const propio = await enMarcha(["11:00", "11:10", "11:20", "11:30"]);
+    const vieja = "2026-03-01T14:00:00-03:00";
+    const r = await informar(OPERADOR, propio, "arribada", vieja);
+    expect(r.statusCode, r.body).toBe(201);
+    // La hora corrida queda como vino y afecta solo a su paso.
+    expect(r.json().transiciones.at(-1)).toMatchObject({ horaDelHecho: vieja, pertenencia: "bcyl" });
+    expect(await pertenencias(propio)).toEqual(["propia", [null, "propia", "propia", "propia", "propia", "bcyl"]]);
+    // Cada evento lleva la de su hecho: el del primero, con orden 2, es el que decide la circulación.
+    expect((await ultimos(1)).eventos[0]?.datos).toMatchObject({ orden: 6, pertenencia: "bcyl" });
+
+    // Por los otros dos canales, igual.
+    const porElStc = await enMarcha(["11:00", "11:10", "11:20", "11:30"]);
+    expect((await delStc(porElStc, "arribada", vieja)).pertenencia).toBe("propia");
+    const aMano = await enMarcha(["11:00", "11:10", "11:20", "11:30"]);
+    expect((await cargar(ANA, aMano, "arribada", vieja)).json().pertenencia).toBe("propia");
+
+    // Ya operaba antes de la toma de posesión: sigue siendo de BCyL aunque llegue después.
+    const deBcyl = await enMarcha(["08:00", "08:30", "08:50", "10:29"]);
+    expect((await informar(OPERADOR, deBcyl, "arribada", alas("18:00"))).json().pertenencia).toBe("bcyl");
+
+    const { circulaciones } = (await pedir(ANA, "GET", CIRCULACIONES)).json();
+    expect(circulaciones.map((c: { id: string; pertenencia: string }) => [c.id, c.pertenencia])).toEqual([
+      [deBcyl, "bcyl"],
+      [aMano, "propia"],
+      [porElStc, "propia"],
+      [propio, "propia"],
+    ]);
+  });
+
+  it("REQ-TRA-001 y REQ-TRA-036: si el primer paso lo informa un operador con la hora corrida, se guarda y la respuesta muestra de qué hecho sale la pertenencia, con sus dos horas", async () => {
+    await fijarLaToma("10:30");
+    const id = await programada();
+    expect(await leer(id)).toMatchObject({ pertenencia: null, primerHecho: null });
+    ahora = new Date("2027-03-01T11:00:00-03:00");
+    const r = await informar(OPERADOR, id, "alistada", "2026-03-01T11:00:00-03:00");
+    expect(r.statusCode, r.body).toBe(201);
+    const primerHecho = {
+      hacia: "alistada",
+      fuente: "operador",
+      horaDelHecho: "2026-03-01T11:00:00-03:00",
+      horaDeRecepcion: alas("11:00"),
+    };
+    expect(r.json()).toMatchObject({ pertenencia: "bcyl", primerHecho });
+    // Los pasos siguientes no lo tapan, y el listado lo muestra igual.
+    ahora = new Date("2027-03-01T11:10:00-03:00");
+    const sigue = await cargar(ANA, id, "lista_para_partir", alas("11:10"));
+    expect(sigue.json().primerHecho).toEqual(primerHecho);
+    const { circulaciones } = (await pedir(ANA, "GET", CIRCULACIONES)).json();
+    expect(circulaciones[0]).toMatchObject({ id, pertenencia: "bcyl", primerHecho });
+  });
+
+  it("REQ-TRA-001: una hora corrida no traba para siempre el cambio de la hora de la toma", async () => {
+    await fijarLaToma("10:30");
+    const id = await enMarcha(["11:00", "11:10", "11:20", "11:30"]);
+    // Llegó después de salir, pero informan una hora anterior a todos los pasos del tren.
+    await informar(OPERADOR, id, "arribada", alas("10:31"));
+    // El primer hecho propio es el de las 11:00: hasta ahí se puede correr; un minuto más, no.
+    const r = await noGuardaNada(() => pedirCambio("11:01"), 409, "circulaciones-propias-antes");
+    expect(r.json().detail).toBe("Un hecho propio de la línea quedaría antes de 2027-03-01T11:01:00-03:00");
+    await fijarLaToma("11:00", "belgrano", "Corrige");
+    expect((await pertenencias(id))[0]).toBe("propia");
+  });
+
+  it.each([
+    ["vieja", "2026-03-01T10:50:00-03:00"],
+    ["adelantada", "2027-03-02T10:50:00-03:00"],
+  ])(
+    "REQ-TRA-001: con una hora %s en el primer paso, la toma tampoco se corre por encima de los pasos propios que siguen",
+    async (_, corrida) => {
+      await fijarLaToma("10:30");
+      const id = await programada();
+      await informar(OPERADOR, id, "alistada", corrida);
+      await cargar(ANA, id, "lista_para_partir", alas("11:00"));
+      await cargar(ANA, id, "con_auv", alas("11:10"));
+      expect((await cargar(ANA, id, "en_marcha", alas("11:20"))).statusCode).toBe(201);
+      await noGuardaNada(() => pedirCambio("12:00"), 409, "circulaciones-propias-antes");
+    },
+  );
 
   it("REQ-TRA-001: un hecho propio que entra entre la carga y la confirmación del cambio también da 409, y el pedido queda para descartar", async () => {
     await fijarLaToma("10:30");

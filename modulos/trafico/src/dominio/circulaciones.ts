@@ -91,6 +91,13 @@ export function pertenenciaDe(hecho: Date, tomaDePosesion: Date | null): Pertene
   return respectoDeLaToma(hecho, tomaDePosesion) === "posterior" ? "propia" : "bcyl";
 }
 
+/**
+ * El orden del primer hecho de una circulación: el 1 es la programación, que no es un hecho de la operación. De él sale
+ * de quién es el tren (contrato 5.5.2), por orden y no por la hora más temprana: así una hora corrida en otro paso afecta
+ * solo a ese paso. «Interpretación: validar con el asesor».
+ */
+export const ORDEN_DEL_PRIMER_HECHO = 2;
+
 /** Un instante con su huso. El año, de este siglo: el resto es un error de tipeo. */
 export const PATRON_DE_INSTANTE =
   "^20\\d{2}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$";

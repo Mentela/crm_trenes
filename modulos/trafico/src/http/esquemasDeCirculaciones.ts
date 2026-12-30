@@ -96,8 +96,20 @@ const camposDeLaCirculacion = {
   pertenencia: {
     ...pertenencia,
     description:
-      "La de su primer hecho: `propia`, `bcyl` (anterior a la toma de posesión) o `pendiente` (la línea todavía no la " +
+      "La de su primer hecho, por orden y no por hora (contrato 5.5.2): `propia`, `bcyl` (anterior a la toma de posesión) o `pendiente` (la línea todavía no la " +
       "tiene fijada); nulo si solo está programada",
+  },
+  primerHecho: {
+    type: ["object", "null"],
+    description:
+      "El hecho del que sale `pertenencia`. Si lo informaron con la hora corrida no se rechaza: se ve comparando sus dos " +
+      "horas. Nulo si solo está programada",
+    properties: {
+      hacia: { type: "string", enum: ESTADOS_DE_CIRCULACION },
+      fuente: { type: "string", enum: FUENTES_DE_TRANSICION },
+      horaDelHecho: { ...instante, description: "La de origen, como la informaron" },
+      horaDeRecepcion: { ...instante, description: "La de carga, del reloj del sistema" },
+    },
   },
 } as const;
 

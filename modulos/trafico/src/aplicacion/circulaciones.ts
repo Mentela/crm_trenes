@@ -23,6 +23,7 @@ import {
   type FuenteDeTransicion,
   type InformeDeTransicion,
   type NuevaCirculacion,
+  ORDEN_DEL_PRIMER_HECHO,
   type Pertenencia,
   pertenenciaDe,
   salidaProgramadaDe,
@@ -80,10 +81,15 @@ type CirculacionGuardada = {
 export type Circulacion = CirculacionGuardada & {
   estado: EstadoDeCirculacion;
   /**
-   * La de su primer hecho; `null` si solo está programada. Un tren que ya operaba antes de la toma de posesión no cuenta
-   * como propio, aunque cada hecho posterior sí lo sea. «Interpretación: validar con el asesor».
+   * La de su primer hecho, por orden; `null` si solo está programada. Un tren que ya operaba antes de la toma de posesión
+   * no cuenta como propio, aunque cada hecho posterior sí lo sea. «Interpretación: validar con el asesor».
    */
   pertenencia: Pertenencia | null;
+  /**
+   * El hecho del que sale la pertenencia, con sus dos horas: si vino con la hora corrida, acá se ve. La marca de desfase
+   * es de T2-88.
+   */
+  primerHecho: Pick<TransicionGuardada, "hacia" | "fuente" | "horaDelHecho" | "horaDeRecepcion"> | null;
 };
 export type CirculacionConTransiciones = Circulacion & { transiciones: Transicion[] };
 
@@ -111,19 +117,20 @@ const consultaDeCirculaciones = (db: Db | Trx) =>
       (union) => union.onTrue(),
     )
     .leftJoin("trafico.tomas_de_posesion as p", "p.linea", "c.linea")
+    .leftJoin("trafico.transiciones_de_circulacion as h", (union) =>
+      union.onRef("h.circulacion_id", "=", "c.id").on("h.orden", "=", ORDEN_DEL_PRIMER_HECHO),
+    )
     .selectAll("c")
     .select(["u.ultimo_orden", "u.estado", "p.toma_de_posesion"])
-    .select((eb) =>
-      eb
-        .selectFrom("trafico.transiciones_de_circulacion as h")
-        .select((f) => f.fn.min("h.hora_del_hecho").as("primero"))
-        .whereRef("h.circulacion_id", "=", "c.id")
-        .where("h.hacia", "<>", "programada")
-        .as("primer_hecho"),
-    );
+    .select([
+      "h.hacia as primer_hacia",
+      "h.fuente as primera_fuente",
+      "h.hora_del_hecho as primera_hora_del_hecho",
+      "h.hora_de_recepcion as primera_hora_de_recepcion",
+    ]);
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeCirculaciones>["executeTakeFirstOrThrow"]>>;
 
-const guardadaDe = (f: Omit<Fila, "ultimo_orden" | "estado" | "toma_de_posesion" | "primer_hecho" | "orden">) => ({
+const guardadaDe = (f: Omit<TablasDeTrafico["trafico.circulaciones"], "orden">) => ({
   id: f.id,
   empresaId: f.empresa_id,
   operadorEmpresaId: f.operador_empresa_id,
@@ -134,11 +141,26 @@ const guardadaDe = (f: Omit<Fila, "ultimo_orden" | "estado" | "toma_de_posesion"
   programadaPor: f.programada_por,
   programadaEn: enHoraOficial(f.programada_en),
 });
-const circulacionDe = (f: Fila): Circulacion => ({
-  ...guardadaDe(f),
-  estado: f.estado,
-  pertenencia: f.primer_hecho && pertenenciaDe(f.primer_hecho, f.toma_de_posesion),
-});
+/** El primer hecho de una circulación, o `null` si solo está programada: sin la unión, sus columnas vienen todas nulas. */
+function primerHechoDe(f: Fila) {
+  const { primer_hacia: hacia, primera_fuente: fuente } = f;
+  const { primera_hora_del_hecho: hora, primera_hora_de_recepcion: recepcion } = f;
+  return hacia && fuente && hora && recepcion ? { hacia, fuente, hora, recepcion } : null;
+}
+function circulacionDe(f: Fila): Circulacion {
+  const primero = primerHechoDe(f);
+  return {
+    ...guardadaDe(f),
+    estado: f.estado,
+    pertenencia: primero && pertenenciaDe(primero.hora, f.toma_de_posesion),
+    primerHecho: primero && {
+      hacia: primero.hacia,
+      fuente: primero.fuente,
+      horaDelHecho: enHoraOficial(primero.hora),
+      horaDeRecepcion: enHoraOficial(primero.recepcion),
+    },
+  };
+}
 
 const transicionesDe = (db: Db | Trx, id: string) =>
   db

@@ -17,6 +17,7 @@ import { type Accion, exigir, filtroDeAlcance, type Usuario } from "@crm/identid
 import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosTomaDePosesionCargada, EVENTOS_DE_TRAFICO } from "../contratos.ts";
 import type { TablasDeTrafico } from "../db/esquema.ts";
+import { ORDEN_DEL_PRIMER_HECHO } from "../dominio/circulaciones.ts";
 import {
   type DiferenciaConLaConfiguracion,
   diferenciaConLaConfiguracion,
@@ -108,16 +109,35 @@ export function puertoDe(deps: DependenciasDeTrafico): PuertoDeLaTomaDePosesion 
  * Contrato 5.5.2: la hora de una línea no se corre más tarde que un hecho suyo que ya es propio (409). Se mira al cargar
  * el cambio, para avisar antes, y otra vez al confirmarlo: entre una cosa y la otra siguen circulando trenes. Con el
  * candado de la línea tomado, ninguna transición entra en el medio.
+ *
+ * Lo guardado no se corrige, así que una sola hora corrida no puede trabar el cambio para siempre: no se cuenta un paso
+ * con una hora anterior a las de todos los pasos previos de su tren, que no pudo pasar antes que ellos. El primer hecho
+ * cuenta siempre, porque de él sale de quién es el tren. Y si la corrida es la del primero, los demás frenan igual: por
+ * eso se compara con todos los previos y no solo con el primero. «Interpretación: validar con el asesor».
  */
 async function exigirQueNoCorraLoPropio(trx: Trx, linea: string, vigente: Date, nueva: Date): Promise<void> {
   const { cuantos } = await trx
-    .selectFrom("trafico.transiciones_de_circulacion")
+    .selectFrom("trafico.transiciones_de_circulacion as t")
     .select((eb) => eb.fn.countAll<string>().as("cuantos"))
-    .where("linea", "=", linea)
+    .where("t.linea", "=", linea)
     // Programar un tren no es un hecho de la operación.
-    .where("hacia", "<>", "programada")
-    .where("hora_del_hecho", ">=", vigente)
-    .where("hora_del_hecho", "<", nueva)
+    .where("t.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
+    .where("t.hora_del_hecho", ">=", vigente)
+    .where("t.hora_del_hecho", "<", nueva)
+    .where((eb) =>
+      eb.or([
+        eb("t.orden", "=", ORDEN_DEL_PRIMER_HECHO),
+        eb.exists(
+          eb
+            .selectFrom("trafico.transiciones_de_circulacion as previa")
+            .select("previa.id")
+            .whereRef("previa.circulacion_id", "=", "t.circulacion_id")
+            .where("previa.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
+            .whereRef("previa.orden", "<", "t.orden")
+            .whereRef("previa.hora_del_hecho", "<=", "t.hora_del_hecho"),
+        ),
+      ]),
+    )
     .executeTakeFirstOrThrow();
   exigirSinPropiasAntes(Number(cuantos), nueva);
 }

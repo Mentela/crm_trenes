@@ -102,7 +102,7 @@ export type DatosTomaDePosesionFijada = DatosTomaDePosesionCargada & {
 
 export type DatosTomaDePosesionDescartada = DatosTomaDePosesionCargada & { motivoDelDescarte: string };
 
-/** Un paso de una circulación, también su programación (REQ-TRA-004). El motivo no va: es reservado. */
+/** Un paso de una circulación, también su programación (REQ-TRA-004). El motivo no va: se lee por la ruta. */
 export type DatosTransicionDeCirculacion = Alcance & {
   circulacionId: string;
   transicionId: string;
@@ -121,7 +121,8 @@ export type DatosTransicionDeCirculacion = Alcance & {
   horaDelHecho: string;
   horaDeRecepcion: string;
   /**
-   * De quién es el hecho al publicarlo; `null` en la programación. Si después se fija o se cambia la toma de posesión, se
+   * De quién es el hecho al publicarlo; `null` en la programación. La de la circulación es la de su primer hecho, el de
+   * `orden` 2, y no la del de hora más temprana. Si después se fija o se cambia la toma de posesión, se
    * vuelve a sacar de `horaDelHecho` y de `trafico.toma-de-posesion-fijada`.
    */
   pertenencia: Pertenencia | null;

@@ -7,12 +7,14 @@
 --
 -- Tampoco se guarda si un hecho es de BCyL, propio o está pendiente de la toma de posesión (contrato 5.5.2): sale de
 -- comparar `hora_del_hecho` con la fila de la línea en `tomas_de_posesion`, cada vez que se lee. Así, fijar la hora o
--- cambiarla no toca ninguna de estas filas, y ninguna queda con una marca vieja.
+-- cambiarla no toca ninguna de estas filas, y ninguna queda con una marca vieja. La circulación es de quien sea su primer
+-- hecho, el de `orden` 2, y no el de hora más temprana: una hora corrida en otro paso no la cambia de dueño.
 --
 -- Las dos tablas solo se agregan. Se conservan todo el plazo (técnico 9.2.5), sin fecha de conservación propia.
 
 -- Una hora de la toma de posesión que todavía no pasó no se carga. Quien confirma lo hace después de cargarla, así que
--- con esto alcanza. La tabla está vacía: sus rutas no se montan hasta T2-89.
+-- con esto alcanza. Valida también las filas que haya: la tabla está vacía mientras sus rutas no se monten, así que esta
+-- migración va antes que T2-89 y T2-90.
 alter table pedidos_de_toma_de_posesion
   add constraint la_toma_ya_paso check (toma_de_posesion <= cargado_en);
 
@@ -87,8 +89,11 @@ create table transiciones_de_circulacion (
   constraint cancelacion_con_motivo check (hacia <> 'cancelada' or fuente = 'stc' or motivo is not null)
 );
 
+-- T1-503: un motivo de la operación no está para nombrar a una persona. Queda en claro acá, en la auditoría y en la
+-- exportación, y la ayuda del campo pide no escribir nombres. El comentario no empieza con `reservado`: esa palabra
+-- sacaría la columna de una exportación en la que la auditoría lo muestra igual.
 comment on column transiciones_de_circulacion.motivo is
-  'reservado: texto libre que puede nombrar a una persona (Ley 25.326)';
+  'en claro: motivo de la operación; la ayuda del campo pide no escribir datos de personas (Ley 25.326)';
 
 create index transiciones_por_alcance on transiciones_de_circulacion (empresa_id, linea, ramal);
 -- Los hechos de una línea por su hora: al cambiar la toma de posesión se busca si queda alguno propio antes.

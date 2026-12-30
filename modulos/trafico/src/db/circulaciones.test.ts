@@ -135,11 +135,11 @@ describe("las circulaciones en la base", () => {
     }
   });
 
-  it("REQ-PLA-003: el motivo queda marcado como reservado para la exportación", async () => {
+  it("REQ-PLA-003: el motivo no va marcado reservado: queda en claro, igual que en la auditoría (T1-503)", async () => {
     const { rows } = await base.pool.query<{ marca: string }>(
       `select col_description('trafico.transiciones_de_circulacion'::regclass, attnum) as marca
          from pg_attribute where attrelid = 'trafico.transiciones_de_circulacion'::regclass and attname = 'motivo'`,
     );
-    expect(rows[0]?.marca).toMatch(/^reservado: /);
+    expect(rows[0]?.marca).toMatch(/^en claro: /);
   });
 });
