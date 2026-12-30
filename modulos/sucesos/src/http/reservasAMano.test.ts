@@ -142,6 +142,10 @@ const laMedida = (cambios: Partial<Marca> = {}): Marca => ({
   ...cambios,
 });
 
+// Con su empresa, la que registra envíos. Lo que reserva una vale para todas (T1-559): su primer documento se emite antes.
+const E: Usuario = { ...A, id: "u-rma-e", empresa: "emp-rma-e" };
+let viejo: Documento;
+
 let minuto = 0;
 /** Un corte distinto por documento. */
 const proximoCorte = () => new Date(Date.parse("2027-09-05T10:00:00-03:00") + minuto++ * 60_000).toISOString();
@@ -227,6 +231,7 @@ const auditoriaDe = async (id: string) => {
 let documento: Documento;
 let corteDelDocumento: string;
 beforeAll(async () => {
+  viejo = await ok(E, "POST", DOCUMENTOS, pedido(proximoCorte()), 201);
   corteDelDocumento = proximoCorte();
   documento = await emitir(corteDelDocumento, [laCausa(), laMedida()]);
 });
@@ -631,14 +636,14 @@ describe("emitir de nuevo", () => {
   });
 
   it("REQ-SUC-014: una reserva que se confirma mientras se arma otro corte también lo frena", async () => {
-    // Otra empresa, sin nada reservado antes: lee los textos, genera el PDF y espera el turno del período.
+    // Otra empresa, con lo único que sigue reservado: lee los textos, genera el PDF y espera el turno del período.
     const B: Usuario = { ...A, id: "u-rma-b", empresa: "emp-rma-b" };
     const clave = `sucesos.a-la-cnrt:${JSON.stringify([B.empresa, "belgrano", "registro_semestral", "1"])}`;
     const ids = { documento: `inf_${randomUUID()}`, motivo: `tau_${randomUUID()}`, reserva: `rma_${randomUUID()}` };
     let emision: ReturnType<Entorno["pedir"]> | undefined;
     await entorno.db.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(hashtextextended(${clave}, 0))`.execute(trx);
-      emision = entorno.pedir(B, "POST", DOCUMENTOS, pedido(proximoCorte()));
+      emision = entorno.pedir(B, "POST", DOCUMENTOS, pedido(proximoCorte(), [laCausa()]));
       await expect
         .poll(
           async () =>
@@ -659,7 +664,9 @@ describe("emitir de nuevo", () => {
       if (!reserva) throw new Error("Falta la reserva que se copia");
       await copiar("documentos_a_la_cnrt", documento.id, { id: ids.documento, empresa_id: B.empresa });
       await copiar("textos_de_la_auditoria", reserva.motivo_id, { id: ids.motivo });
-      const orden = 1_000_000;
+      const { rows: ordenes } = await sql<{ orden: string }>`
+        select nextval(pg_get_serial_sequence('sucesos.reservas_a_mano', 'orden')) as orden`.execute(trx);
+      const orden = ordenes[0]?.orden;
       await copiar("reservas_a_mano", reserva.id, {
         ...{ id: ids.reserva, orden, documento_id: ids.documento, motivo_id: ids.motivo },
       });
@@ -784,8 +791,6 @@ describe("por dónde sale", () => {
 });
 
 describe("registrar el envío de un corte que lleva en claro lo que después se reservó", () => {
-  // Con su empresa, así lo que se reserva acá no cambia los demás tests: los sucesos y los textos son los mismos.
-  const E: Usuario = { ...A, id: "u-rma-e", empresa: "emp-rma-e" };
   const YA_ENVIADO = "El corte salió por correo antes de advertir que nombra a Nómbrez";
   const emitirE = (reservas?: Marca[]): Promise<Documento> =>
     ok(E, "POST", DOCUMENTOS, pedido(proximoCorte(), reservas), 201);
@@ -818,10 +823,8 @@ describe("registrar el envío de un corte que lleva en claro lo que después se 
   const estadoPara = async (quien: Usuario, d: Documento, ruta = "") =>
     (await entorno.pedir(quien, "GET", `${DOCUMENTOS}/${d.id}${ruta}`)).statusCode;
 
-  let viejo: Documento;
   let nuevo: Documento;
   beforeAll(async () => {
-    viejo = await emitirE();
     nuevo = await emitirE([laCausa(), laMedida()]);
   });
 
@@ -940,7 +943,13 @@ describe("registrar el envío de un corte que lleva en claro lo que después se 
   });
 
   it("REQ-SUC-014: vale la última decisión: si el texto volvió a salir en claro no hay nada que confirmar, y solo se pide por lo que sigue reservado", async () => {
-    // Hoy la causa y la medida están reservadas: en este corte las dos vuelven a salir.
+    // Hoy la causa y la medida están reservadas: en este corte las dos vuelven a salir. También las dejan salir las otras
+    // empresas que las reservaron: si no, seguirían reservadas (T1-559).
+    const B: Usuario = { ...A, id: "u-rma-b", empresa: "emp-rma-b" };
+    for (const quien of [A, B]) {
+      const salen = [laCausa({ enClaro: true }), laMedida({ enClaro: true })];
+      await ok(quien, "POST", DOCUMENTOS, pedido(proximoCorte(), salen), 201);
+    }
     const enClaro = await emitirE([laCausa({ enClaro: true }), laMedida({ enClaro: true })]);
     expect((await registrar(enClaro)).statusCode).toBe(201);
     await emitirE([laMedida()]);
@@ -955,23 +964,27 @@ describe("registrar el envío de un corte que lleva en claro lo que después se 
 
   it("REQ-SUC-014: si el corte viejo ya tenía un envío cuando se reservó, la CNRT lo sigue viendo como lo recibió", async () => {
     const F: Usuario = { ...A, id: "u-rma-f", empresa: "emp-rma-f" };
-    const enviado: Documento = await ok(F, "POST", DOCUMENTOS, pedido(proximoCorte()), 201);
+    // La causa no la reserva nadie; la medida, sí.
+    const enviado: Documento = await ok(F, "POST", DOCUMENTOS, pedido(proximoCorte(), [laMedida()]), 201);
     await ok(F, "POST", `${DOCUMENTOS}/${enviado.id}/envios`, elEnvio(enviado), 201);
     const antes = await ok(CNRT, "GET", `${DOCUMENTOS}/${enviado.id}`);
-    await ok(F, "POST", DOCUMENTOS, pedido(proximoCorte(), [laCausa()]), 201);
+    await ok(F, "POST", DOCUMENTOS, pedido(proximoCorte(), [laCausa(), laMedida()]), 201);
     expect(await ok(CNRT, "GET", `${DOCUMENTOS}/${enviado.id}`)).toEqual(antes);
     expect(await estadoPara(CNRT, enviado, "/pdf")).toBe(200);
   });
 
   it("REQ-SUC-014: una reserva que se confirma mientras se registra el envío también lo frena", async () => {
     const G: Usuario = { ...A, id: "u-rma-g", empresa: "emp-rma-g" };
-    const primero: Documento = await ok(G, "POST", DOCUMENTOS, pedido(proximoCorte()), 201);
+    // Lleva tapado lo que ya está reservado: lo que lo frena es la reserva que entra mientras tanto.
+    const yaReservados = [laCausa(), laMedida()];
+    const nueva = laMedida({ id: otraMedida.id, version: otraMedida.version, texto: OTRA_MEDIDA });
+    const primero: Documento = await ok(G, "POST", DOCUMENTOS, pedido(proximoCorte(), yaReservados), 201);
     const clave = `sucesos.a-la-cnrt:${JSON.stringify([G.empresa, "belgrano", "registro_semestral", "1"])}`;
     let ambos: Promise<Awaited<ReturnType<Entorno["pedir"]>>>[] = [];
     await entorno.db.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(hashtextextended(${clave}, 0))`.execute(trx);
       // Esperan el turno del período en este orden: primero la emisión que reserva, después el envío.
-      ambos = [entorno.pedir(G, "POST", DOCUMENTOS, pedido(proximoCorte(), [laCausa()]))];
+      ambos = [entorno.pedir(G, "POST", DOCUMENTOS, pedido(proximoCorte(), [...yaReservados, nueva]))];
       await esperando(1);
       ambos.push(entorno.pedir(G, "POST", `${DOCUMENTOS}/${primero.id}/envios`, elEnvio(primero)));
       await esperando(2);
@@ -1014,7 +1027,9 @@ describe("reservar mientras se corrigen las ubicaciones", () => {
       const motivo = "La red de Belgrano se cargó después";
       ambas = [entorno.pedir(A, "POST", "/sucesos/revision-de-ubicaciones", { motivo, sucesos: vistos })];
       await esperando(1);
-      ambas.push(entorno.pedir(H, "POST", DOCUMENTOS, pedido(proximoCorte(), marcas)));
+      const otra = laMedida({ id: otraMedida.id, version: otraMedida.version, texto: OTRA_MEDIDA });
+      const yaReservados = [laCausa(), laMedida(), otra];
+      ambas.push(entorno.pedir(H, "POST", DOCUMENTOS, pedido(proximoCorte(), [...marcas, ...yaReservados])));
       await esperando(2);
     });
     const [correccion, emision] = await Promise.all(ambas);

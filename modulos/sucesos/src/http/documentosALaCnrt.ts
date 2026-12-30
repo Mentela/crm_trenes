@@ -90,7 +90,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "medidas salieron «[reservado]» por llevar datos de las personas del suceso. No reconoce un error de tipeo, un legajo de uno o dos dígitos sin la palabra «legajo», un " +
           "apodo ni a quien no está cargado: hay que leer todas las causas y medidas antes de enviarlo. La que nombra a alguien que " +
           "no reconoció se marca en `reservas`, con el motivo, y sale «[reservado] a mano» (Ley 25.326). Con otro corte hay que " +
-          "marcarla de nuevo, o decir con `enClaro` que vuelve a salir (409 si no). Un corte ya emitido con otras marcas: 409.",
+          "marcarla de nuevo, o decir con `enClaro` que vuelve a salir (409 si no), también si la reservó otra empresa. Si otra causa u " +
+          "otra medida del documento dice lo mismo que una reservada, 409 con el suceso y el id de cada copia, sin el texto: se marca " +
+          "o se deja con `enClaro` y su motivo. Un corte ya emitido con otras marcas: 409.",
         tags: TAGS,
         body: pedidoDeDocumento,
         response: { 200: documentoEmitido, 201: documentoEmitido, ...erroresDeEmision },
@@ -162,8 +164,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         description:
           "El sistema no lo manda: anota que una persona lo mandó. Cargado hasta 15 minutos después, cumple a la hora " +
           "declarada. Cargado más tarde, cumple a la hora del registro, salvo que traiga el archivo que lo prueba y la " +
-          "hora declarada esté en plazo: queda `a_validar` por otra persona. Si el documento lleva en claro un texto que " +
-          "después se reservó a mano, 409 con el documento y cada suceso y campo, sin el texto: se manda uno que lo reserve o, " +
+          "hora declarada esté en plazo: queda `a_validar` por otra persona. Si el documento lleva en claro un texto que se " +
+          "reservó a mano, u otro que dice lo mismo, 409 con el documento y cada suceso y campo, sin el texto: se manda uno que lo reserve o, " +
           "si ya se mandó, se registra con `confirmaEnClaro` y su motivo. Con el envío registrado lo ven la CNRT y los demás " +
           "externos (Ley 25.326; contrato 7.6.5.1).",
         tags: TAGS,
@@ -194,7 +196,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "Decide una sola vez un Jefe de UP de la línea que no registró el envío. Aprobado, la remisión cumple a la hora " +
           "declarada; rechazado, a la del registro. Con un rechazo en el período hay una sola validación más, sobre un envío " +
           "registrado después de anular el rechazado: el envío lo muestra en `rechazoAnterior`, con su fundamento, y hay que " +
-          "mandar su id en `rechazoAnteriorId`.",
+          "mandar su id en `rechazoAnteriorId`. El fundamento lo lee la CNRT: no puede llevar datos personales reservados ni entera " +
+          "una causa o una medida reservada a mano (422, sin repetirla).",
         tags: TAGS,
         params: parametroDeEnvio,
         body: nuevaValidacion,
