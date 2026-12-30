@@ -49,8 +49,9 @@ export const fechaInvalida = () =>
 /**
  * Registra una estación, apeadero, puerto o patio (REQ-RED-012). Rechaza un punto inválido (`punto-invalido`, 422), un
  * ramal que no está en la red (404), otra estación con el mismo nombre en el ramal (409, de `plataforma/red`) y la que
- * ya está cargada en ese km con el nombre corregido (409): repetir la carga con el nombre viejo no la duplica. Tampoco vuelve
- * una que se dio de baja por mal cargada (409, T1-514), ni con su último nombre ni, en ese km, con uno anterior.
+ * ya está cargada en ese km con el nombre corregido (409): repetir la carga con el nombre viejo no la duplica, aunque
+ * también se haya corregido ese km (T1-651). Tampoco vuelve una que se dio de baja por mal cargada (409, T1-514), ni con su
+ * último nombre ni, en ese km, con uno anterior.
  */
 export async function registrarPunto<E>(
   db: Kysely<E> | Transaction<E>,
@@ -63,9 +64,10 @@ export async function registrarPunto<E>(
     if (!ramal) throw noEncontrado("Ramal", punto.ramal);
     const corregida = await estacionConNombreAnterior(trx, punto);
     if (corregida && !corregida.dadaDeBaja) {
+      const { id, nombre, km } = corregida;
       throw conflicto(
-        `${punto.nombre} ya está cargada en el km ${punto.km} del ramal ${punto.ramal}: es la estación ${corregida.id}, ` +
-          `que ahora se llama ${corregida.nombre} por una corrección`,
+        `${punto.nombre} ya está cargada en el km ${punto.km} del ramal ${punto.ramal}: es la estación ${id}, ` +
+          `que ahora se llama ${nombre} por una corrección${km === punto.km ? "" : ` y está en el km ${km}`}`,
       );
     }
     // El nombre de una dada de baja por mal cargada sigue ocupado (`red.estaciones` es única por ramal y nombre; T1-514).

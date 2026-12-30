@@ -5,6 +5,7 @@ import { componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDelArranque } from "./configuracionDeLosModulos.ts";
+import { leerConfiguracionDelDisco } from "./configuracionDelDisco.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
 import { escribirFalla } from "./fallas.ts";
 import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
@@ -32,7 +33,9 @@ const leida = leer(() => leerConfiguracion(process.env), problemas);
 const deLosModulos = leer(() => leerConfiguracionDelArranque(process.env), problemas);
 // DATABASE_URL_EXPORTACION y el almacén: obligatorios en producción (ADR 0015); fuera, sin ellos, solo un aviso.
 const deExportacion = leer(() => leerConfiguracionDeExportacion(process.env), problemas);
-if (problemas.length || !leida || !deLosModulos || !deExportacion) {
+// El nombre de la máquina y la carpeta del id de su disco: obligatorios en producción (ADR 0024, enmienda 1; T1-427).
+const disco = leer(() => leerConfiguracionDelDisco(process.env), problemas);
+if (problemas.length || !leida || !deLosModulos || !deExportacion || !disco) {
   // El almacén lo leen dos configuraciones: un mismo problema se nombra una sola vez.
   console.error(new ErrorDeConfiguracion([...new Set(problemas)]).message);
   process.exit(1);
@@ -45,7 +48,8 @@ for (const aviso of deExportacion.avisos) log.warn(aviso);
 try {
   // Los suscriptores, las tareas y los trabajos de cada módulo, con sus puertos (ADR 0009 §2). Un nombre repetido no deja
   // arrancar.
-  const compuestos = componerModulos({ configuracion: modulos, exportacion: deExportacion.exportacion });
+  const exportacion = deExportacion.exportacion && { ...deExportacion.exportacion, disco };
+  const compuestos = componerModulos({ configuracion: modulos, exportacion });
   const worker = crearWorker({ configuracion, ...compuestos, log });
   instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo) => process.exit(codigo) });
   await worker.iniciar();

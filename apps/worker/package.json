@@ -19,6 +19,7 @@
     "@crm/eventos": "workspace:*",
     "@crm/exportacion": "workspace:*",
     "@crm/nucleo": "workspace:*",
+    "@crm/operacion": "workspace:*",
     "@crm/peaje": "workspace:*",
     "@crm/red-ferroviaria": "workspace:*",
     "@crm/stc": "workspace:*",

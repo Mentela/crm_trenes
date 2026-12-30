@@ -115,6 +115,13 @@ const desfaseSegundos = {
     "La marca de desfase: segundos entre la hora de origen y la de recepción si pasan de 30. Positivos, la de origen está " +
     "adelantada; negativos, es anterior: un reloj atrasado o un aviso que llegó tarde (REQ-TRA-036)",
 } as const;
+const horaCorregida = {
+  type: ["string", "null"],
+  format: "date-time",
+  description:
+    "La que vale, si la original se corrigió entre dos personas; nula si no. Quién y cuándo, en " +
+    "`/trafico/pedidos-de-correccion-de-hora`",
+} as const;
 const pertenencia = {
   type: ["string", "null"],
   enum: [...PERTENENCIAS, null],
@@ -148,6 +155,7 @@ const camposDeLaCirculacion = {
       horaDelHecho: { ...instante, description: "La de origen, como la informaron" },
       horaDeRecepcion: { ...instante, description: "La de carga, del reloj del sistema" },
       desfaseSegundos,
+      horaCorregida,
     },
   },
 } as const;
@@ -170,8 +178,12 @@ export const circulacion = {
           horaDelHecho: { ...instante, description: "La de origen" },
           horaDeRecepcion: { ...instante, description: "La de carga, del reloj del sistema" },
           desfaseSegundos,
+          horaCorregida,
           motivo: { type: ["string", "null"] },
-          pertenencia: { ...pertenencia, description: "Por la hora del hecho; nulo en la programación" },
+          pertenencia: {
+            ...pertenencia,
+            description: "Por la hora del hecho, la corregida si la hay; nulo en la programación",
+          },
         },
       },
     },

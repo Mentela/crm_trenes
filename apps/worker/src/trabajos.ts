@@ -49,7 +49,7 @@ export type MantenimientoDelProceso = {
   /** Espera entre el final de una vuelta y la siguiente. */
   cadaMs: number;
   /** Si lanza, la vuelta queda fallida con el código del error; el worker sigue y la repite en la próxima. */
-  correr(contexto: { log: Log }): Promise<void>;
+  correr(contexto: { log: Log; db: Kysely<object> }): Promise<void>;
 };
 
 /** La cola donde quedan las vueltas fallidas del mantenimiento de un trabajo. */

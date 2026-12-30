@@ -283,10 +283,12 @@ describe("la máquina de estados", () => {
     });
 
     const r = await cargar(ANA, id, "cancelada", alas("12:00"), { motivo: "SIN-LOCOMOTORA" });
-    const { pertenencia, ...paso } = r.json().transiciones[1];
+    const { pertenencia, horaCorregida, ...paso } = r.json().transiciones[1];
+    expect(horaCorregida).toBeNull();
     expect(paso.motivo).toBe("SIN-LOCOMOTORA");
     const { auditoria, eventos } = await ultimos(1);
-    // De quién es el hecho no se audita: depende de la toma de posesión, que puede fijarse después.
+    // De quién es el hecho no se audita: depende de la toma de posesión, que puede fijarse después. Tampoco la hora
+    // corregida, que tiene su propio registro (T2-101).
     expect(auditoria).toEqual([
       {
         actor: "usuario:u-concesionario",
@@ -513,6 +515,7 @@ describe("la toma de posesión de la línea", () => {
       horaDelHecho: "2026-03-01T11:00:00-03:00",
       horaDeRecepcion: alas("11:00"),
       desfaseSegundos: -365 * 86_400,
+      horaCorregida: null,
     };
     expect(r.json()).toMatchObject({ pertenencia: "bcyl", primerHecho });
     // Los pasos siguientes no lo tapan, y el listado lo muestra igual.

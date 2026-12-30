@@ -58,7 +58,7 @@ export function crearMantenimiento({ trabajos, boss, db, log, temporizador }: Op
   async function correr(cola: string, mantenimiento: NonNullable<TrabajoADemanda["enCadaProceso"]>) {
     const rastro = { mantenimiento: cola };
     try {
-      await mantenimiento.correr({ log });
+      await mantenimiento.correr({ log, db });
     } catch (error) {
       dejarEnElLog(log, { cola }, error, rastro, "falló el mantenimiento de este proceso");
       try {
