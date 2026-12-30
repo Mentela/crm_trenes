@@ -4,7 +4,7 @@ titulo: Tráfico: prioridad alta: corregir la hora de un paso ya informado, entr
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-05, T2-88]
+depende: [T2-05, T2-88, T2-102]
 requisitos: [REQ-TRA-001]
 requiere_humano: true
 ---
@@ -34,4 +34,5 @@ De la hora del primer paso de un tren depende si responde BCyL o el concesionari
 
 - **Sensible, prioridad alta.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
 - Decidida por la sesión de revisión, 2026-12-30, por delegación, en la revisión de la PR #633.
+- Ajustada el 2026-12-30 por [T2-103](T2-103-plan-seguimientos-de-las-pr-631-y-633.md): va después de [T2-102](T2-102-trafico-prioridad-alta-la-hora-de-la-toma-dice-que-trenes-cambian-de-lado.md).
 - Si la colección es nueva, la suma a la lista que declara el módulo para [T2-89](T2-89-api-conectar-la-toma-de-posesion-de-trafico.md).
