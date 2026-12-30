@@ -2,5 +2,6 @@
 // (`auditar` de @crm/auditoria) y publica el evento en el outbox (`publicar` de @crm/eventos), con los eventos y sus
 // formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual.
 export * from "./avisos.ts";
-export type { DependenciasDeTrafico } from "./comun.ts";
+export type { DependenciasDeTrafico, PuertoDeLaTomaDePosesion } from "./comun.ts";
 export * from "./decisiones.ts";
+export * from "./tomaDePosesion.ts";

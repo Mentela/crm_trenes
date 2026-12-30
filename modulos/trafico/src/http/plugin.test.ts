@@ -32,6 +32,32 @@ describe("montaje del módulo", () => {
     await app.close();
   });
 
+  it("REQ-TRA-001: las rutas de la toma de posesión se montan solo con la lectura del acta, cada colección con su recurso y su GET por id", async () => {
+    const app = Fastify();
+    const rutas: string[] = [];
+    app.addHook("onRoute", ({ method, url, config }) => {
+      const permiso = config?.permiso as { accion: string; recurso: string } | undefined;
+      if (method !== "HEAD") rutas.push(`${method} ${url} ${permiso?.accion} ${permiso?.recurso}`);
+    });
+    const tomaDePosesion = {
+      actaDeLaRed: async () => null,
+      concesion: { empresa: "concesionaria", tomaDePosesion: new Date("2027-03-01T00:00:00-03:00") },
+    };
+    await app.register(crearPluginDeTrafico({ ...dependencias, tomaDePosesion }));
+    await app.ready();
+    expect(rutas.filter((r) => r.includes("toma"))).toEqual([
+      "GET /trafico/tomas-de-posesion leer trafico.toma-de-posesion",
+      "GET /trafico/tomas-de-posesion/:id leer trafico.toma-de-posesion",
+      "GET /trafico/pedidos-de-toma-de-posesion leer trafico.pedido-de-toma-de-posesion",
+      "POST /trafico/pedidos-de-toma-de-posesion escribir trafico.pedido-de-toma-de-posesion",
+      "GET /trafico/pedidos-de-toma-de-posesion/:id leer trafico.pedido-de-toma-de-posesion",
+      "POST /trafico/pedidos-de-toma-de-posesion/:id/confirmacion escribir trafico.pedido-de-toma-de-posesion",
+      "POST /trafico/pedidos-de-toma-de-posesion/:id/descarte escribir trafico.pedido-de-toma-de-posesion",
+    ]);
+    expect(rutas).toHaveLength(13);
+    await app.close();
+  });
+
   it("cada llamada a la fábrica da un plugin nuevo, para montarlo con sus dependencias", () => {
     expect(crearPluginDeTrafico(dependencias)).not.toBe(crearPluginDeTrafico(dependencias));
   });
