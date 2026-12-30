@@ -87,6 +87,8 @@ describe("la toma de posesión en la base", () => {
       { respaldo: " " },
       { version: 2 },
       { linea: "roca" },
+      // Todavía no pasó cuando se carga (T2-05).
+      { cargado_en: "2027-03-01T13:29:59Z" },
     ]) {
       await expect(pedido(1, "belgrano", cambios), JSON.stringify(cambios)).rejects.toMatchObject({ code: "23514" });
     }

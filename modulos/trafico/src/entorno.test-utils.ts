@@ -93,8 +93,13 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-/** Con `tomaDePosesion`, el plugin monta también sus rutas (T2-87); sin él queda como lo arma hoy `apps/api`. */
-export async function prepararEntorno(opciones: Pick<DependenciasDeTrafico, "tomaDePosesion"> = {}): Promise<Entorno> {
+/**
+ * Con `tomaDePosesion`, el plugin monta también sus rutas (T2-87) y las de las circulaciones (T2-05); sin él queda como
+ * lo arma hoy `apps/api`. Con `reloj`, otra hora que `AHORA`.
+ */
+export async function prepararEntorno(
+  opciones: Pick<DependenciasDeTrafico, "tomaDePosesion" | "reloj"> = {},
+): Promise<Entorno> {
   const s3 = await levantarS3DePrueba();
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({

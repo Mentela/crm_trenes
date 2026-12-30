@@ -2,6 +2,7 @@
 // la zona horaria del proceso; los casos de uso lo convierten.
 import type { ColumnType, Generated } from "kysely";
 import type { DecisionDeSistema, FaltaDelAviso } from "../dominio/catalogos.ts";
+import type { EstadoDeCirculacion, FuenteDeTransicion } from "../dominio/circulaciones.ts";
 import type { Hito } from "../dominio/reloj.ts";
 import type { EstadoDePedidoDeToma } from "../dominio/tomaDePosesion.ts";
 
@@ -92,5 +93,40 @@ export type TablasDeTrafico = {
     cargada_por: string;
     confirmada_por: string;
     confirmada_en: Date;
+  };
+  /** El tren programado; solo se agrega. Su estado es el de su última transición. */
+  "trafico.circulaciones": {
+    id: string;
+    /** El orden de carga; lo pone la base. */
+    orden: ColumnType<string, never, never>;
+    empresa_id: string;
+    /** La empresa que corre el tren. */
+    operador_empresa_id: string;
+    linea: string;
+    /** El ramal de donde sale. */
+    ramal: string;
+    tren: string;
+    salida_programada: Date;
+    programada_por: string;
+    programada_en: Date;
+  };
+  /** Cada paso de una circulación; solo se agrega. */
+  "trafico.transiciones_de_circulacion": {
+    id: string;
+    circulacion_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    ramal: string;
+    orden: number;
+    desde: EstadoDeCirculacion | null;
+    hacia: EstadoDeCirculacion;
+    fuente: FuenteDeTransicion;
+    informada_por: string;
+    /** Cuándo pasó, según quien informa. */
+    hora_del_hecho: Date;
+    /** Cuándo se cargó, con el reloj del sistema. */
+    hora_de_recepcion: Date;
+    motivo: string | null;
   };
 };

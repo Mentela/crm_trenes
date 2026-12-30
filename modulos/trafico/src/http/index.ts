@@ -22,6 +22,7 @@ import {
   registrarDecision,
 } from "../aplicacion/index.ts";
 import { MAXIMO_DE_BYTES } from "../dominio/constancia.ts";
+import { montarCirculaciones } from "./circulaciones.ts";
 import {
   cambiosDeDecision,
   decisionDeSistema,
@@ -168,7 +169,10 @@ export function crearPluginDeTrafico(dependencias: DependenciasDeTrafico): Fasti
       (request) => listarAvisos(dependencias, usuarioDe(request), request.query),
     );
 
-    // Sin la lectura del acta de la red las rutas no existen (REQ-TRA-001; T2-87).
-    if (dependencias.tomaDePosesion) montarTomaDePosesion(app, dependencias);
+    // Sin la lectura del acta de la red las rutas no existen (REQ-TRA-001; T2-87 y T2-05).
+    if (dependencias.tomaDePosesion) {
+      montarTomaDePosesion(app, dependencias);
+      montarCirculaciones(app, dependencias);
+    }
   };
 }

@@ -41,6 +41,10 @@ const AJENOS = [
   conAlcance("u-otra-concesionaria", "otra-concesionaria", ["concesionario"]),
 ];
 
+/** El día siguiente al del acta: una hora que todavía no pasó no se carga (T2-05). Un test la cambia. */
+const AHORA_DEL_ACTA = new Date("2027-03-02T15:00:00-03:00");
+let ahora = AHORA_DEL_ACTA;
+
 /** `CONCESION_TOMA_DE_POSESION`: un test la cambia entre dos pedidos. */
 const CONFIGURADA = new Date("2027-03-01T00:00:00-03:00");
 const concesion = { empresa: EMPRESA, tomaDePosesion: CONFIGURADA };
@@ -161,6 +165,7 @@ let soltar = () => {};
 
 beforeAll(async () => {
   entorno = await prepararEntorno({
+    reloj: { ahora: () => ahora },
     tomaDePosesion: {
       actaDeLaRed,
       concesion,
@@ -175,6 +180,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   alLeer = async () => {};
   soltar = () => {};
+  ahora = AHORA_DEL_ACTA;
   concesion.tomaDePosesion = CONFIGURADA;
   // Las líneas son tres y cada una tiene una sola fila que no se borra: cada test arranca de cero, con la dueña.
   await sql`
@@ -210,7 +216,7 @@ describe("cargar la hora contra el acta de la red", () => {
       motivo: null,
       estado: "pendiente",
       cargadoPor: "usuario:u-concesionario",
-      cargadoEn: "2027-01-15T13:00:00.000Z",
+      cargadoEn: "2027-03-02T18:00:00.000Z",
       respondidoPor: null,
       respondidoEn: null,
       motivoDelDescarte: null,
@@ -287,6 +293,16 @@ describe("cargar la hora contra el acta de la red", () => {
     });
   });
 
+  it("REQ-TRA-001: una hora que todavía no pasó no se carga (422), tampoco como cambio; la del mismo instante, sí", async () => {
+    await confirmarLaRed("belgrano");
+    ahora = new Date("2027-03-01T10:29:59.999-03:00");
+    const r = await noGuardaNada(() => cargar(ANA), 422, "toma-de-posesion-invalida");
+    expect(r.json().errores).toEqual([{ campo: "hora", mensaje: expect.stringContaining("todavía no pasó") }]);
+    ahora = new Date("2027-03-01T10:30:00-03:00");
+    await fijada();
+    await noGuardaNada(() => cargar(ANA, { hora: "10:31", motivo: "x" }), 422, "toma-de-posesion-invalida");
+  });
+
   it("REQ-TRA-001: con el acta confirmándose en la red, la carga espera y lee su resultado, sin trabarse con la auditoría", async () => {
     const adentro = senal();
     const sigue = senal();
@@ -355,7 +371,7 @@ describe("confirmar, cambiar y descartar", () => {
       pedidoId: id,
       cargadaPor: "usuario:u-concesionario",
       confirmadaPor: "usuario:u-eva",
-      confirmadaEn: "2027-01-15T13:00:00.000Z",
+      confirmadaEn: "2027-03-02T18:00:00.000Z",
       diferenciaConLaConfiguracion: { configurada: "2027-03-01T00:00:00-03:00", segundos: 37_800 },
     });
     // El acta se leyó una sola vez, al cargar la hora.
