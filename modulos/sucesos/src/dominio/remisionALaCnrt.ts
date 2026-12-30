@@ -255,7 +255,8 @@ export type EnvioRegistrado = {
 /**
  * Por qué dejó de valer un envío, a la vista de la CNRT (T1-474; contrato 7.6.5.1 y 24): sin esto vería un período que pasa
  * de cumplido a vencido sin explicación. Es una lista cerrada, así no lleva nada de quien la carga (Ley 25.326). La
- * misma lista está en la migración 0034.
+ * misma lista está en la migración 0034. Dos dicen que el documento nunca se mandó, y sin otro envío la CNRT deja de verlo
+ * (`documentosEnviados.ts`, T1-553).
  */
 export const CAUSAS_DE_ANULACION = ["rebotado", "cargado_por_error", "documento_equivocado", "otra"] as const;
 
