@@ -145,7 +145,6 @@ Reglamento operativo de San Martín y Urquiza, art. 30 y 32 (un reloj se ajusta 
 | `POST /trafico/circulaciones/:id/informes-del-operador` | escribir `trafico.circulacion` | Un paso informado por el operador: `{ estado, horaDelHecho, motivo? }` |
 | `POST /trafico/circulaciones/:id/transiciones` | escribir `trafico.circulacion` | Un paso cargado a mano por el CCT, con el mismo cuerpo; cancelar pide motivo |
 | `GET /trafico/circulaciones/desfases` | leer `trafico.circulacion` | Las fuentes con desfase de un día, por `dia` y `linea`, dentro del alcance |
-
 | `GET /trafico/pedidos-de-correccion-de-hora` | leer `trafico.pedido-de-correccion-de-hora` | Las correcciones de los trenes del alcance, las últimas primero, por `linea`, `estado` y `circulacionId`, en páginas |
 | `POST /trafico/pedidos-de-correccion-de-hora` | escribir `trafico.pedido-de-correccion-de-hora` | Pide corregir la hora de un paso: `{ linea, transicionId, horaCorregida, motivo, respaldo }`. La `linea` es la del tren (422 con otra): la usa el modo degradado (ADR 0019) |
 | `GET /trafico/pedidos-de-correccion-de-hora/:id` | leer `trafico.pedido-de-correccion-de-hora` | Una, con su `linea` |
@@ -181,7 +180,6 @@ T1-503; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | `motivo` | Por qué se cambia la hora que rige, o por qué se acepta que hechos propios pasen a BCyL. Lo leen todos los que ven los trenes de la línea, también el subcontratista y la CNRT; un operador, no | Carga, confirmación y descarte | Los tres de la toma de posesión |
 | `motivoDelDescarte` | Por qué se descarta una hora sin confirmar. Lo leen los mismos que el `motivo` | Descarte | `trafico.toma-de-posesion-descartada` |
 | `motivo` de una transición | Por qué se cancela una circulación, o una aclaración de otro paso | La transición, en `despues` | Ninguno: se lee por la ruta. Queda en claro también en la columna y en la exportación |
-
 | `motivo` y `respaldo` de una corrección de hora | Por qué se corrige la hora de un paso, y el documento que dice la buena. Los leen todos los que ven el tren, también el subcontratista y la CNRT; un operador, no | Pedido, confirmación y descarte | Ninguno: se leen por la ruta |
 | `motivoDelDescarte` de una corrección de hora | Por qué se descarta. Lo leen los mismos | Descarte | Ninguno |
 

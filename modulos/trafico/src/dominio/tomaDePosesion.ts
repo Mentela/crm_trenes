@@ -200,7 +200,7 @@ const enPalabras = (cuenta: CuentaDeCambios) =>
 /**
  * Contrato 5.5.2: quien confirma lo hace sobre los números que vio. Si entre el pedido y la confirmación cambiaron, 409.
  * Un pedido sin números es anterior a la migración 0007: tampoco hay qué ver. Con los mismos números tienen que ser además
- * los mismos trenes y hechos, y al mismo lado.
+ * los mismos trenes y hechos, y al mismo lado: un pedido anterior a la 0008 no guardó cuáles eran.
  */
 export function exigirLosMismosNumeros(pedidos: CuentaConHuella | null, ahora: CuentaConHuella): void {
   const mismosNumeros =
@@ -211,9 +211,11 @@ export function exigirLosMismosNumeros(pedidos: CuentaConHuella | null, ahora: C
     pedidos.hechosABcyl === ahora.hechosABcyl;
   if (mismosNumeros && pedidos.huella === ahora.huella) return;
   const antes = pedidos === null ? "El pedido no los tiene contados" : `Al pedirla pasaban ${enPalabras(pedidos)}`;
-  const despues = mismosNumeros
-    ? "ahora pasan los mismos números, pero no son los mismos"
-    : `ahora pasan ${enPalabras(ahora)}`;
+  const despues = !mismosNumeros
+    ? `ahora pasan ${enPalabras(ahora)}`
+    : pedidos.huella === null
+      ? "el pedido no tiene guardado cuáles eran"
+      : "ahora pasan los mismos números, pero no son los mismos";
   throw error(
     409,
     "cambiaron-los-numeros",
