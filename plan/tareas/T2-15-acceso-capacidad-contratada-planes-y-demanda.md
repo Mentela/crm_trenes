@@ -4,7 +4,7 @@ titulo: Acceso: contratos anuales de capacidad, planes de carga con evento para 
 etapa: 2
 modulo: modulos/acceso
 estado: lista
-depende: [T2-10]
+depende: [T2-10, T2-92, T2-93, T2-95]
 requisitos: [REQ-ACC-007, REQ-ACC-008, REQ-ACC-029]
 requiere_humano: false
 ---
@@ -16,6 +16,7 @@ Registrar la contratación anual anticipada de capacidad contra la disponible qu
 ## Criterio de aceptación
 
 - Cada contrato de capacidad registra operador, año, tramos por ramal y km, franjas y trenes por día; no se contrata más que la capacidad disponible del sector (proyección de `trafico.capacidad.calculada`) y el rechazo se funda; un contrato registrado después de iniciado su período queda «fuera de término»; la capacidad contratada y la disponible por tramo se consultan a una fecha (test REQ-ACC-007).
+- **La capacidad por tramo pasa por el orden del ADR 0025** («El orden de un pedido»), con tipo `capacidad`, su versión y su `publicacionId`. Un vinculado que pide la de un tramo sin publicar recibe 404 y queda registrado con `auditarConsultaNoPublicada`; la publicada queda registrada con su `publicacionId`; un operador fuera de alcance recibe 404 (tests REQ-ACC-019).
 - Un plan de carga sin origen, destino, recorrido, producto, cantidad o material rodante no se admite; la falta de plan mensual de un operador con convenio genera una alerta al empezar el mes (tarea programada en `src/worker.ts`); el pedido de escalonar un plan registra el tramo congestionado y su fundamento (test REQ-ACC-008).
 - Al aprobarse un plan se publica `acceso.plan-de-carga.aprobado` con las toneladas brutas y los km declarados por operador, convenio, tramo y período, y la versión del plan, documentado en `SPEC.md`, que usan peaje (T2-36) y tráfico (T2-20) (test REQ-ACC-008).
 - Con los contratos de capacidad, los planes aprobados y los contratos de largo plazo registrados, se obtiene por línea la demanda de la ventana móvil de 12 meses hasta una fecha de corte; el mismo corte da el mismo resultado (test REQ-ACC-029).
@@ -31,9 +32,11 @@ Registrar la contratación anual anticipada de capacidad contra la disponible qu
 ## Fuentes
 
 - [plan/requisitos/ACC.md](../requisitos/ACC.md)
-- Contrato 7.2.4, 7.2.5 y 24.1.2; técnico 5.4 y 6.1
+- Contrato 7.2.4, 7.2.5, 7.2.10.2 y 24.1.2; técnico 5.4 y 6.1
+- [ADR 0025](../../docs/adr/0025-lectura-de-las-consultas-de-informacion-no-publicada.md)
 
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
-- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: la capacidad que acceso guarda no se le muestra a un vinculado antes de su publicación: el rechazo auditado va acá o en T2-14, en la primera que la muestre.
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: la capacidad que acceso guarda no se le muestra a un vinculado antes de su publicación: el rechazo auditado va acá, que es la primera que la muestra.
+- Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md), por el [ADR 0025](../../docs/adr/0025-lectura-de-las-consultas-de-informacion-no-publicada.md), ya aceptado: suma T2-92, T2-93 y T2-95, y lleva el rechazo y el registro de la capacidad no publicada.

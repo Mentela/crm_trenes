@@ -4,7 +4,7 @@ titulo: Tráfico: surcos, diagramas y horarios versionados contra las velocidade
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-01, T2-05]
+depende: [T2-01, T2-05, T1-638]
 requisitos: [REQ-TRA-005]
 requiere_humano: false
 ---
@@ -35,3 +35,4 @@ Planificar los surcos de cada operador con su recorrido por ramal y km y su hora
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): es la primera de tráfico que usa la velocidad de la vía, así que espera a [T1-638](T1-638-red-ferroviaria-prioridad-alta-la-ficha-y-el-tramo-dan-una-sola-via-en-el-km-donde-cambia.md). Los surcos usan `velocidadesDeTramo`, no la ficha ni `tramo`.
