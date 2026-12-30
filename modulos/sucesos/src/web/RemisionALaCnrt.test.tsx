@@ -1188,6 +1188,70 @@ describe("remisión a la CNRT: un envío anulado cuyo documento no se ve (T1-633
     expect(pedidos(suyo.pedidos)).toEqual([]);
   });
 
+  /** Las lecturas del día 9, en orden: `d` por la lista de documentos y `a` por la de anulados. */
+  const lecturas = (pedidos: Pedido[]) =>
+    pedidos
+      .filter((p) => consultaDe(p).periodo === "2027-09-09")
+      .flatMap((p) => {
+        const ruta = p.ruta.split("?")[0];
+        return ruta === DOCUMENTOS ? ["d"] : ruta === `${ENVIOS}/anulados` ? ["a"] : [];
+      })
+      .join("");
+  const esLaLista = (p: Pedido) => p.ruta.startsWith(`${DOCUMENTOS}?`) && consultaDe(p).periodo === "2027-09-09";
+
+  it("REQ-SUC-014: si el documento se vuelve a enviar entre las dos lecturas, la CNRT lo ve: nunca se le dice que no hubo ningún envío", async () => {
+    const estado: Estado = { documentos: [] };
+    const red = api(estado);
+    let listas = 0;
+    let responderLaSegunda = () => {};
+    const m = await abrirElParte((p) => {
+      if (!esLaLista(p) || ++listas === 1) return red(p);
+      // Se reenvió después de la primera: ya no figura entre los anulados.
+      estado.documentos = [documentoDeEjemplo({ envios: [envioDeEjemplo()] })];
+      return new Promise<Response>((listo) => {
+        responderLaSegunda = () => listo(red(p) as Response);
+      });
+    }, CNRT);
+    await waitFor(() => expect(lecturas(m.pedidos)).toBe("dad"));
+    // Mientras los relee sigue cargando: no pasa por «no hay ninguno».
+    expect(within(panel()).getByText("Cargando los documentos del parte…")).toBeTruthy();
+    expect(panel().textContent).not.toContain("No hay ningún parte");
+    await act(async () => responderLaSegunda());
+    expect(await within(panel()).findByRole("article", { name: "Envío del 10/09/2027 08:30" })).toBeTruthy();
+    expect(panel().textContent).not.toContain("No hay ningún parte");
+    expect(lecturas(m.pedidos)).toBe("dad");
+  });
+
+  it("REQ-SUC-014: si de verdad no hubo ninguno, relee los documentos una sola vez y lo dice", async () => {
+    const m = await abrirElParte(api({ documentos: [] }), CNRT);
+    expect(await within(panel()).findByText("No hay ningún parte de Belgrano con un envío registrado.")).toBeTruthy();
+    await act(() => new Promise((listo) => setTimeout(listo, 50)));
+    expect(lecturas(m.pedidos)).toBe("dad");
+  });
+
+  it("REQ-SUC-014: si la relectura falla, no afirma que no hubo ningún envío", async () => {
+    const red = api({ documentos: [] });
+    let listas = 0;
+    await abrirElParte((p) => (esLaLista(p) && ++listas > 1 ? json({ title: "Error" }, 503) : red(p)), CNRT);
+    expect((await within(panel()).findByRole("alert")).textContent).toContain("No pudimos traer los documentos");
+    expect(panel().textContent).not.toContain("No hay ningún parte");
+  });
+
+  it("REQ-SUC-014: con algo que mostrar, con el alcance limitado o siendo el concesionario, no relee", async () => {
+    const casos: [Estado, UsuarioWeb, string][] = [
+      [{ documentos: [documentoDeEjemplo({ envios: [envioDeEjemplo()] })] }, CNRT, "da"],
+      [{ documentos: [], anulados: [anulado()] }, CNRT, "da"],
+      [{ documentos: [], veTodas: false }, CNRT, "d"],
+      [{ documentos: [] }, JEFE, "d"],
+    ];
+    for (const [estado, quien, esperadas] of casos) {
+      const m = await abrirElParte(api(estado), quien);
+      await waitFor(() => expect(within(panel()).queryByText(/^Cargando los documentos/)).toBeNull());
+      expect(lecturas(m.pedidos)).toBe(esperadas);
+      cleanup();
+    }
+  });
+
   it("REQ-SUC-014: si no se pueden traer los anulados, no afirma que no hubo ningún envío", async () => {
     const red = api({ documentos: [] });
     await abrirElParte((p) => (p.ruta.startsWith(`${ENVIOS}/anulados`) ? json({ title: "Error" }, 503) : red(p)), CNRT);

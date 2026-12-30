@@ -119,10 +119,16 @@ function Presentacion({
         { senal: signal, cliente },
       ] as const;
       const leido = await leerDocumentos(...pedido);
-      // Después de los documentos: si uno se anula entre las dos lecturas, se ve dos veces y no ninguna. El concesionario ve
-      // todos los documentos con sus envíos: no hay ninguno aparte.
-      const aparte = leido.veTodasLasEmpresas && !esDelConcesionario(usuario);
-      return { ...leido, anulados: aparte ? await leerEnviosAnulados(...pedido) : [] };
+      // El concesionario ve todos los documentos con sus envíos: no hay ninguno aparte.
+      if (!leido.veTodasLasEmpresas || esDelConcesionario(usuario)) return { ...leido, anulados: [] };
+      // Después de los documentos: si un envío se anula entre las dos lecturas, se ve dos veces.
+      const anulados = await leerEnviosAnulados(...pedido);
+      // Al revés, si el documento se vuelve a enviar en el medio, no está en ninguna. Antes de decir que no hubo ningún envío
+      // (contrato 7.6.5.1) se releen los documentos, una sola vez y en la misma carga: no se ve nada a medias.
+      if (leido.documentos.length === 0 && anulados.length === 0) {
+        return { ...(await leerDocumentos(...pedido)), anulados };
+      }
+      return { ...leido, anulados };
     },
   });
   // `sinReleer`: la lectura que se ve es de antes del cambio, y de cuándo es. Con otra que salga bien, deja de valer.

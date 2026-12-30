@@ -75,6 +75,13 @@ const manifiesto = {
         },
       },
     },
+    columnasTratadas: {
+      type: "array",
+      description:
+        "Columnas (`tabla.columna`) de las que no sale todo; solo si hay. A quien no es del concesionario, " +
+        "`alertas_de_remision.anulacion_id`: en null si no ve el documento del envío anulado",
+      items: { type: "string" },
+    },
     excluidos: {
       type: "object",
       properties: {

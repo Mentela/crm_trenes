@@ -7,6 +7,7 @@ import { type ConsultaAuditable, SIN_RESTRICCION, type Usuario } from "@crm/iden
 import { relojFijo } from "@crm/nucleo";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { avisarPartesSinEnviar } from "../aplicacion/index.ts";
 import {
   CNRT,
   concesionarioDe,
@@ -39,7 +40,7 @@ const EXTERNOS: [string, Usuario][] = [
 const NUNCA_SE_MANDO = ["cargado_por_error", "documento_equivocado"] as const;
 const PUDO_MANDARSE = ["rebotado", "otra"] as const;
 
-type Documento = { id: string; huella: string; tipo: string; linea: string; periodo: string };
+type Documento = { id: string; huella: string; tipo: string; linea: string; periodo: string; corte: string };
 
 let entorno: Entorno;
 const consultas: ConsultaAuditable[] = [];
@@ -120,14 +121,20 @@ const rastro = ({ tipo, linea, periodo }: Documento, causa: string) => ({
 });
 const NINGUNO = { veTodasLasEmpresas: true, envios: [] };
 
-/** Nada de esto puede salir: el documento, el envío, la anulación, a quién, la constancia, el motivo, quién ni el corte. */
-async function sinNombrarlo(cuerpo: string, { documento, envio }: { documento: Documento; envio: string }) {
+async function anulacionDe(envio: string): Promise<string> {
   const { rows } = await sql<{ id: string }>`
     select id from sucesos.anulaciones_de_envio_a_la_cnrt where envio_id = ${envio}`.execute(entorno.db);
-  const uuids = [documento.id, envio, rows[0]?.id as string].map((id) => id.replace(/^[a-z]+_/, ""));
+  return rows[0]?.id as string;
+}
+
+/** Nada de esto puede salir: el documento, el envío, la anulación, a quién, la constancia, el motivo, quién ni el corte. */
+async function sinNombrarlo(cuerpo: string, { documento, envio }: { documento: Documento; envio: string }) {
+  const uuids = [documento.id, envio, await anulacionDe(envio)].map((id) => id.replace(/^[a-z]+_/, ""));
   const actor = concesionario.id;
-  const corte = new Date(CORTE).toISOString();
-  for (const dato of [...uuids, documento.huella, DESTINATARIO, CONSTANCIA, MOTIVO, actor, corte]) {
+  // Como sale en una respuesta y como lo escriben las tablas de la exportación.
+  const corte = new Date(documento.corte).toISOString();
+  const enTabla = corte.replace("T", " ").replace(".000Z", "+00");
+  for (const dato of [...uuids, documento.huella, DESTINATARIO, CONSTANCIA, MOTIVO, actor, corte, enTabla]) {
     expect(cuerpo).not.toContain(dato);
   }
 }
@@ -146,6 +153,31 @@ async function exportar(quien: Usuario, formato = "json") {
     enElManifiesto: manifiesto.archivos.find((a) => a.archivo === ARCHIVO),
   };
 }
+
+/** La exportación entera después de que corrió la alerta del día sin parte, y sus filas de `alertas_de_remision`. */
+async function exportarConAlertas(quien: Usuario, formato = "json") {
+  await avisarPartesSinEnviar(entorno.dependencias);
+  const r = await pedir(quien, "GET", `/sucesos/exportacion?formato=${formato}`);
+  expect(r.statusCode, r.body.slice(0, 300)).toBe(200);
+  const { archivos } = r.json() as { archivos: { archivo: string; contenido: string }[] };
+  const de = (archivo: string) => archivos.find((a) => a.archivo === archivo)?.contenido ?? "";
+  const alertas = de(`alertas_de_remision.${formato}`);
+  return {
+    /** Todos los archivos del paquete, con el manifiesto. */
+    todo: archivos.map((a) => `${a.archivo}\n${a.contenido}`).join("\n"),
+    cuantos: archivos.length,
+    alertas,
+    alertaDe: ({ periodo }: Documento) =>
+      (JSON.parse(alertas) as Record<string, string | null>[]).filter((a) => a.periodo === periodo),
+    manifiesto: JSON.parse(de("manifiesto.json")) as {
+      tablas: { tabla: string; huella: string }[];
+      columnasTratadas?: string[];
+    },
+  };
+}
+/** Un corte que no comparte con ningún documento a la vista. */
+let segundo = 0;
+const corteUnico = () => `2027-09-10T09:30:${String(segundo++).padStart(2, "0")}-03:00`;
 
 it("REQ-SUC-014: la API de estos tests atiende como crm_app", async () => {
   const { rows } = await sql<{ usuario: string }>`select current_user as usuario`.execute(entorno.dependencias.db);
@@ -249,6 +281,37 @@ describe.each(EXTERNOS)("%s", (_quien, externo) => {
     },
   );
 
+  it.each(NUNCA_SE_MANDO.flatMap((causa) => (["json", "csv"] as const).map((formato) => [causa, formato] as const)))(
+    "REQ-SUC-014: anulado por %s y dada la alerta del día sin parte, ningún archivo de su exportación en %s nombra el documento, el envío ni la anulación",
+    async (causa, formato) => {
+      const caso = await anuladoPor(causa, { corte: corteUnico() });
+      const { todo, cuantos, alertas, manifiesto } = await exportarConAlertas(externo, formato);
+      expect(cuantos).toBeGreaterThan(30);
+      // La alerta sale igual, con la empresa, que no nombra el documento.
+      const periodo = new RegExp(`[",]${caso.documento.periodo}[",]`);
+      const suya = alertas.split("\n").filter((fila) => periodo.test(fila));
+      expect(suya).toHaveLength(1);
+      expect(suya[0]).toContain(EMPRESA);
+      await sinNombrarlo(todo, caso);
+      expect(manifiesto.tablas.find((t) => t.tabla === "alertas_de_remision")?.huella).toBe(
+        createHash("sha256").update(alertas).digest("hex"),
+      );
+    },
+  );
+
+  it.each(PUDO_MANDARSE)(
+    "REQ-SUC-014: anulado por %s, la alerta de su exportación nombra la anulación, que lee en el documento; sin ver el documento, no",
+    async (causa) => {
+      const { documento, envio } = await anuladoPor(causa);
+      const anulacion = await anulacionDe(envio);
+      expect((await exportarConAlertas(externo)).alertaDe(documento)).toMatchObject([{ anulacion_id: anulacion }]);
+      const limitado = { ...externo, alcance: { ...TODO, empresas: [EMPRESA] } };
+      const suya = await exportarConAlertas(limitado);
+      expect(suya.alertaDe(documento)).toMatchObject([{ empresa_id: EMPRESA, anulacion_id: null }]);
+      expect(suya.todo).not.toContain(anulacion);
+    },
+  );
+
   it("REQ-SUC-014: sin la línea, las empresas o los ramales en su alcance no ve que se anuló, ni en la exportación", async () => {
     const { documento } = await anuladoPor("cargado_por_error");
     const conAlcance = (alcance: Partial<Usuario["alcance"]>): Usuario => ({
@@ -275,6 +338,23 @@ it("REQ-SUC-014: el concesionario ve el documento con su envío anulado: no lo r
   expect(visto.envios).toMatchObject([{ id: envio, anulacion: { causa: "cargado_por_error", motivo: MOTIVO } }]);
   expect((await exportar(concesionario)).envios).toEqual([]);
 });
+
+it.each([
+  ["todas las empresas", concesionario],
+  ["solo la suya", { ...concesionario, alcance: { ...TODO, empresas: [EMPRESA] } }],
+])(
+  "REQ-SUC-014: al concesionario con %s en su alcance la alerta le nombra la anulación, con cualquier causa",
+  async (_alcance, quien) => {
+    for (const causa of [...NUNCA_SE_MANDO, ...PUDO_MANDARSE]) {
+      const { documento, envio } = await anuladoPor(causa);
+      const { alertaDe, manifiesto } = await exportarConAlertas(quien);
+      expect(alertaDe(documento), causa).toMatchObject([
+        { empresa_id: EMPRESA, anulacion_id: await anulacionDe(envio) },
+      ]);
+      expect(manifiesto).not.toHaveProperty("columnasTratadas");
+    }
+  },
+);
 
 it("REQ-SUC-014: un pedido mal hecho responde 400 y no nombra el documento, el envío ni a quién se mandó", async () => {
   const caso = await anuladoPor("cargado_por_error");

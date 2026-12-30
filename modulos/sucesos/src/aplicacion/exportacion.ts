@@ -40,6 +40,7 @@ import {
   type FiltroDeTabla,
   type FormatoDeExportacion,
   type Manifiesto,
+  type ReglaDeColumna,
   sql,
 } from "@crm/db";
 import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
@@ -330,6 +331,20 @@ async function escribirEnviosAnulados(trx: Trx, usuario: Usuario, destino: strin
 }
 
 /**
+ * La alerta de un período que se quedó sin envío nombra la última anulación (T1-452). Ley 25.326, art. 4: a quien no ve el
+ * documento no le sale ese id, que se uniría por tipo, línea y período con lo de arriba (T1-633). Queda solo el de las
+ * anulaciones que deja pasar `filtro`, el de su propia tabla: una regla sola para las dos.
+ */
+async function reglaDeLasAlertas(trx: Trx, filtro: FiltroDeTabla | undefined): Promise<ReglaDeColumna> {
+  if (!filtro) throw new Error("anulaciones_de_envio_a_la_cnrt no tiene filtro de exportación");
+  const { rows } = await sql<{ id: string }>`
+    select a.id from sucesos.anulaciones_de_envio_a_la_cnrt as a
+    where ${filtro.condicion.enAlias("a")}`.execute(trx);
+  const visibles = new Set(rows.map((a) => a.id));
+  return ({ anulacion_id: id }) => (id && visibles.has(id) ? id : null);
+}
+
+/**
  * Ley 25.326 (arts. 2, 4 y 10): en la exportación general sin el rol de datos reservados, y en el expediente sin
  * `incluirReservados`, reescribe el archivo de cada tabla con textos libres o huellas de textos reservados
  * (`COLUMNAS_RESERVADAS`, una sola lista para las dos) con esos valores como «[reservado]» y recalcula su huella: la de
@@ -521,7 +536,8 @@ export type ExportacionDelModulo = {
  * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres y los
  * valores del contenido de los documentos, solo con el rol de datos reservados. Queda auditada con el alcance, el
  * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`). Lo emitido para la CNRT que no consta como
- * mandado sale solo para el concesionario (T1-495 y T1-553); a los demás, que se anuló su envío (`escribirEnviosAnulados`).
+ * mandado sale solo para el concesionario (T1-495 y T1-553); a los demás, que se anuló su envío (`escribirEnviosAnulados`),
+ * y las alertas de remisión no les nombran esa anulación (`reglaDeLasAlertas`).
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
@@ -531,9 +547,15 @@ export async function exportarSucesos(
   const alcance = alcanceDeLectura(usuario);
   const formato = opciones.formato ?? "csv";
   const textosLibres = conRolDeDatosReservados(usuario) ? "completos" : "reservados";
-  const filtros = filtrosDeSucesos(alcance, { conLoEmitidoSinEnviar: veLoEmitidoSinEnviar(usuario) });
+  const conLoEmitidoSinEnviar = veLoEmitidoSinEnviar(usuario);
+  const filtros = filtrosDeSucesos(alcance, { conLoEmitidoSinEnviar });
   const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
-    let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
+    // Al concesionario le sale entera: la anulación es suya, aunque su alcance no le deje ver el documento.
+    const reglas = conLoEmitidoSinEnviar
+      ? {}
+      : { "alertas_de_remision.anulacion_id": await reglaDeLasAlertas(trx, filtros.anulaciones_de_envio_a_la_cnrt) };
+    const { destino } = opciones;
+    let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino, formato, filtros, reglas });
     if (textosLibres === "reservados") manifiesto = await reservarTextosLibresDelPaquete(manifiesto, opciones.destino);
     const contenidos = await escribirContenidos(trx, opciones.destino, filtros.versiones_de_documento, {
       reservado: textosLibres === "reservados",
