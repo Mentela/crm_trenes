@@ -1,6 +1,6 @@
 # 0025. Qué guarda cada consulta de información no publicada y quién lee las de todos los módulos
 
-Estado: Propuesta · Fecha: 2026-12-30 · Decide: la sesión de revisión, por delegación (ADR 0022): no reemplaza a otro ADR ni cambia los controles · Origen: T2-94 · Aplica: T2-95, y después T2-07, T2-92, T2-96, T2-20 y T2-81
+Estado: Propuesta · Fecha: 2026-12-30 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-94 · Aplica: T2-95, y después T2-07, T2-92, T2-93, T2-96, T2-20, T2-26 y T2-81
 
 ## Contexto
 
@@ -45,111 +45,139 @@ Lo que muestran: lo caro no es auditar una lectura, sino retener la cabeza y rep
 
 ## Decisión propuesta
 
-**La A.** El detalle es parte de la propuesta.
+**La A.** La sesión de revisión la eligió el 2026-12-30 y resolvió los siete puntos que estaban abiertos. Están escritos acá, cada uno con su motivo.
 
 ### 1. Qué guarda cada consulta
 
 Una función nueva, `auditarConsultaNoPublicada`, con la acción propia **`consulta-no-publicada`**. Valida los campos antes de tomar la cabeza y no acepta otros. **`auditar()` rechaza esa acción:** hoy `accion` es texto libre (`auditar.ts`, línea 11), y así solo la función propia la escribe. `auditarConsulta` queda como está, para la CNRT.
 
+**El actor lo arma la función,** no el módulo: recibe el `Usuario` y aplica una sola regla, la que ya usa la API (`apps/api/src/auditoria.ts`, línea 53): `cnrt:<id>` si tiene el rol `cnrt`, y `usuario:<id>` si no. Con prefijos elegidos por cada módulo, un filtro por usuario dejaría filas afuera sin avisar.
+
 | Campo | Qué es |
 | --- | --- |
 | `esquema` | `1`. Si los campos cambian, sube, y el puerto sabe leer los dos |
 | `empresaDelUsuario` | La empresa de quien consulta, tomada de su token, en ese momento |
-| `resultado` | `permitida` o `rechazada` |
+| `resultado` | Si se permitió o se rechazó, con los dos valores que fija el criterio de T2-94 |
 | `datos` | Uno por cada dato que se entregó o se rechazó, con los campos que siguen. Nunca vacío |
 | `datos[].recurso` | `<modulo>.<entidad>/<id>` |
 | `datos[].empresa` | La dueña del dato, como el `empresa_id` de las tablas |
 | `datos[].linea` | La línea, o `null` si rige en toda la concesión |
-| `datos[].ramal` | El ramal, o `null` si rige en toda la línea. Un dato de varios ramales lleva una entrada por ramal |
+| `datos[].ramales` | La lista de ramales, o `null` si rige en toda la línea. **Una lista vacía es un error** |
 | `datos[].tipoDeDato` | Lista cerrada: `capacidad`, `programacion`, `restriccion` (solo futura), `criterios`, `procedimiento` o `convenio-modelo` |
 | `datos[].periodo` | `desde` y `hasta` (este puede faltar), o `null` si el dato no tiene período |
-| `datos[].version` | El número de versión, o `null` si no tiene |
-| `datos[].cambiadoEn` | Cuándo se creó esa versión o, si no tiene versiones, cuándo cambió el dato por última vez |
-| `datos[].publicado` | Si el módulo lo creía publicado en ese momento |
+| `datos[].version` | El número de versión. **Obligatorio** |
+| `datos[].publicacionId` | La publicación que cubre esa versión, o `null` si no estaba publicada |
 
-El actor, el recurso y la hora ya los guarda el registro. La hora la pone la base.
+El recurso y la hora ya los guarda el registro. La hora la pone la base.
 
 **Qué se registra:**
 
 1. Toda entrega de un dato **no publicado**, a quien sea.
 2. Todo rechazo de un dato no publicado que existe, también si la respuesta es 404.
-3. **Toda entrega a un vinculado de un dato de estos tipos que el módulo cree publicado,** con `publicado: true`.
+3. **Toda entrega a un vinculado de un dato de estos tipos que el módulo cree publicado,** con su `publicacionId`.
 
-**No se registra** un id que no existe, un listado que no mostró nada de lo anterior, ni el 403 por rol que da el plugin antes de llegar al módulo (`plataforma/identidad/src/plugin.ts`, línea 187): ahí todavía no se sabe qué dato era.
+**No se registra** lo publicado que lee quien no es vinculado, un id que no existe, un listado que no mostró nada de lo anterior, ni el 403 por rol que da el plugin antes de llegar al módulo (`plataforma/identidad/src/plugin.ts`, línea 187): ahí todavía no se sabe qué dato era.
 
-**Por qué estos campos y esta regla:**
+**No son de estos tipos** una restricción que ya rige ni los datos de los propios trenes de un operador (su surco otorgado, su AUV). No pasan por acá y nunca dan 503 por esto.
 
-- **El error peligroso es que un módulo crea publicado algo que no lo está.** Sin la regla 3 ese error no deja registro y el informe sale vacío. Con ella, acceso calcula por su cuenta si estaba publicado, con las publicaciones que conoce, y alerta si no lo estaba o si no coincide con `publicado`.
-- **`cambiadoEn` hace falta para ese cálculo.** Lo cambiado después de publicar queda sin publicar hasta la publicación siguiente (T2-93), y el evento de la publicación no dice qué versión cubre. Con la hora de la consulta sola, una versión nueva parecería publicada.
-- **Lo que sigue sin verse:** que el módulo no llame a la función, o que se equivoque a la vez en que el dato está publicado y en que el usuario no es vinculado. Lo primero lo cubren los tests de cada ruta. Lo segundo pediría registrar lo publicado que lee cualquiera: mucho más volumen y más datos de personas ajenas a la regla (Ley 25.326, art. 4). No se propone.
+**Por qué:**
+
+- **El error peligroso es que un módulo crea publicado algo que no lo está.** Sin la regla 3 no deja registro y el informe sale vacío. Con ella, acceso lo comprueba por su cuenta (sección 2).
 - **Hay dos empresas y hacen falta las dos.** La del dato filtra quién puede ver el informe. La del usuario dice si era de una vinculada: acceso no sabe a qué empresa pertenece cada usuario, y mirarlo hoy en Keycloak no dice dónde estaba ese día.
 - **No se guarda si el usuario era vinculado.** Lo calcula acceso con su historial, a la fecha de la consulta (T2-96): una vigencia se puede corregir y el registro no.
+- **Una entrada por dato, con la lista de ramales.** Con una por ramal, un listado de 200 datos con tres ramales cada uno pasa los 128 KiB que admite `auditar()` (lo calcularon dos revisiones) y no se entrega nunca.
 
-### 2. Qué devuelve el puerto
+### 2. Cuándo está publicado un dato
 
-- **Recibe** el período; una lista de usuarios o de empresas de usuario (vale cualquiera de las dos); y el alcance de quien pide: **empresas, líneas y ramales**, como `Alcance` (`plataforma/identidad/src/permisos.ts`). Si falta algo, es un error y no «todas».
-- **Aplica el alcance como `dentroDeAlcance`, dato por dato.** Quien está restringido a algunas líneas no ve un dato sin línea, y quien está restringido a algunos ramales no ve uno sin ramal. Como eso deja cosas afuera, el informe dice qué alcance cubre.
-- **Primero valida y después filtra.** Lee todas las filas de la acción y del período, valida el esquema de cada una y recién ahí filtra por usuario, empresa y alcance. Si filtrara antes por el contenido, un registro mal formado desaparecería sin aviso.
-- **Un registro ilegible no frena ni se calla.** El resultado sale marcado **incompleto**, con la secuencia y la hora de cada ilegible y nada más, porque no se sabe de qué empresa o línea es. Un informe incompleto nunca se muestra como «vacío». La marca queda para siempre: el registro no se puede corregir.
+- **Cada publicación lista los recursos y las versiones que cubre,** fijados en su misma transacción. Un dato está publicado solo si una publicación nombra esa versión. Comparar fechas no alcanza: las filas llevan la hora en que empezó su transacción, así que una versión que se confirma después de publicar puede parecer anterior.
+- **Si el módulo no puede saber qué publicación cubre una versión, la trata como no publicada.** Vale también mientras el evento de la publicación no le llegó.
+- **Un dato de estos tipos sin versión no se puede publicar:** el módulo la agrega. Las restricciones que publica boletines siguen la misma regla.
+- **Los documentos de acceso cubren una sola versión.** Publicar una de los criterios, o que empiece a regir una del procedimiento o del convenio modelo, es la publicación de esa versión, y su `publicacionId` es el id de la versión. Así la vigente la sigue leyendo cualquier operador, como hoy (contrato 7.2.10.1).
+- **Acceso no le cree al registro.** Comprueba que esa publicación exista, cubra esa versión y sea anterior a la consulta. Si no, alerta. También alerta si un vinculado recibió algo con `publicacionId` en `null`.
+
+### 3. El orden de un pedido
+
+Vale para un dato pedido por id, por versión o por día.
+
+1. **El plugin** mira el token y el rol, como hoy: 401 o 403.
+2. **El módulo busca solo entre lo publicado.**
+   - Está, y quien pide no es vinculado: se entrega. **Sin lugar en el tope y sin registro.**
+   - Está, y es vinculado: sigue en el paso 4.
+   - No está: sigue en el paso 3.
+3. **Busca entre lo no publicado,** con la empresa, la línea y el rol de quien pide.
+   - No existe: 404, como hoy. **Sin lugar y sin registro.**
+   - Existe y no lo puede leer (un vinculado nunca puede): es un rechazo. Sigue en el paso 4.
+   - Existe y lo puede leer: sigue en el paso 4.
+4. **Suelta la conexión, toma un lugar** (sección 6) y registra en una transacción propia y corta.
+5. **Contesta.**
+
+| Caso | Quedó registrado | No se pudo registrar |
+| --- | --- | --- |
+| Rechazo | El 404 de siempre | **El mismo 404,** y una línea en el log |
+| Un vinculado y algo publicado | Se entrega | 503 `auditoria-ocupada`, sin el dato |
+| El programa en curso y el personal que opera | Se entrega | **Se entrega,** y una línea en el log |
+| Cualquier otra entrega de algo no publicado | Se entrega | 503 `auditoria-ocupada`, sin el dato |
+
+- **Nada de esto revela si hay un borrador.** Quien no puede leerlo recibe lo mismo, estado y código incluidos, exista o no y haya lugar o no. El 503 y el 429 los recibe solo quien podía leer el dato, o un vinculado sobre algo ya público. Tampoco hay un 403 para el vinculado que pide un borrador: le confirmaría que existe.
+- **Queda el tiempo.** El 404 de algo que existe puede tardar hasta 2 s más si la auditoría está ocupada. Los ids son al azar (`plataforma/nucleo/src/ids.ts`), pero un día o un número de versión se adivinan: ahí la demora puede delatar que hay algo sin publicar, no qué dice. Se acepta; por eso una versión puntual conviene pedirla por su id.
+- **Por día,** a quien no puede leer lo no publicado se le sirve la última versión publicada. A quien puede, la última: si no está publicada, sigue en el paso 3.
+- **Si la auditoría falla por otra causa,** la entrega da 500 en lugar de 503, también sin el dato. El rechazo y el programa en curso no cambian.
+- **Un listado** sigue el mismo orden: muestra lo publicado y, a quien puede, lo no publicado, con un solo registro. Lo que no se muestra no es un rechazo. A quien no es vinculado y solo recibe lo publicado no le toma lugar.
+
+**Personal que opera** es quien tiene el rol `concesionario`, es de la empresa concesionaria y **no** tiene una designación vigente de vinculado; el designado es un vinculado más (REQ-ACC-019): 503 si la auditoría está ocupada y pide el programa publicado, 404 si pide uno que no lo está. **En curso** quiere decir que el período del dato incluye el momento de la consulta: con la auditoría ocupada, un programa futuro sin publicar da 503 también a ellos. La excepción vale si lo único no publicado que se pide es el programa en curso; un listado que lo mezcla con otros días da 503.
+
+**Por qué:** negarle el programa del día a quien opera los trenes es peor que perder ese registro. Negárselo a un vinculado no frena la operación, y entregárselo sin registro reabre el hueco que cierra la regla 3.
+
+**El log.** La línea lleva el código `consulta-no-publicada-sin-registro`, el resultado, el recurso, el `traceId`, el id interno del usuario y su empresa. No lleva nombre ni correo. Sin el id y la empresa no se sabría quién lo intentó. No se inventa un registro después.
+
+### 4. Qué devuelve el puerto
+
+- **Recibe** el período; una lista de usuarios (ids sin prefijo) o de empresas de usuario; y el alcance de quien pide: **empresas, líneas y ramales**, como `Alcance` (`plataforma/identidad/src/permisos.ts`). Si falta algo, es un error y no «todas».
+- **Empresa y línea, como `dentroDeAlcance`:** quien está restringido a algunas líneas no ve un dato sin línea, y el informe dice qué alcance cubre.
+- **Ramales, con uno en común alcanza.** Quien tiene alcance de algunos ramales ve el dato si comparte al menos uno; uno de toda la línea (`null`) los comparte. Se le muestran los suyos y una marca de que hay otros. Si se exigieran todos, se le escondería una alerta.
+- **Primero valida y después filtra.** Lee todas las filas de la acción y del período, y valida cada una antes de filtrar. Si filtrara antes por el contenido, un registro mal formado desaparecería sin aviso.
+- **Un registro ilegible no frena ni se calla,** y uno con un actor de otro formato cuenta como ilegible. El resultado sale marcado **incompleto**, con la secuencia y la hora de cada uno y nada más. Un informe incompleto nunca se muestra como «vacío». La marca queda para siempre: el registro no se puede corregir.
 - **Devuelve** una fila por dato: secuencia, hora, actor y los campos de la tabla. Va por páginas con tope sobre las filas leídas, así que una página puede venir vacía y tener siguiente. El informe es completo recién con la última.
 - **Nunca devuelve** huellas, `antes` y `despues` crudos, ni registros con otra acción.
-- La base suma un índice parcial por hora, solo para esta acción. El que hay por actor (`0001-registro.sql`, línea 32) sirve para buscar por usuario, no para leer el período entero.
+- **El informe lleva siempre un texto fijo:** puede faltar un rechazo, o una lectura del programa en curso por el personal que opera, si no se pudo registrar, y se busca en el log por su código. La aplicación no lee el log, así que no afirma que los hubo ni que no.
 
-### 3. Quién lee y con qué permisos
+**El índice.** La base suma un índice parcial por hora, solo para esta acción. El que hay por actor (`0001-registro.sql`, línea 32) sirve para buscar por usuario, no para leer el período entero. La tabla está particionada y PostgreSQL no permite `create index concurrently` sobre la tabla madre; además, cada migración corre en una transacción (`plataforma/db/src/migrador.ts`, línea 90). **Crearlo con la tabla cargada frena toda escritura auditada mientras dura:** se crea antes de producción. Si ya hubiera datos, va partición por partición, fuera del migrador, y después se une al de la madre.
 
-- **En la aplicación, solo el informe de acceso.** El puerto sale por un punto de entrada propio del paquete, lo arma `apps/api/src/composicion.ts` y se lo pasa a acceso (ADR 0009, punto 2). Un test falla si otro paquete lo importa: `pnpm limites` no lo frena, porque todo módulo puede importar la plataforma.
+### 5. Quién lee, con qué permisos y qué datos personales salen
+
+- **En la aplicación, solo el informe de acceso.** El puerto sale por un punto de entrada propio del paquete, lo arma `apps/api/src/composicion.ts` y se lo pasa a acceso, como los del ADR 0009. Un test falla si otro paquete lo importa: `pnpm limites` no lo frena, porque todo módulo puede importar la plataforma.
 - **La persona** tiene el rol `concesionario`, es de la empresa concesionaria y no es vinculada, tampoco por designación. Ve solo lo de su alcance. Lo exige acceso (T2-96), y cada lectura del informe se audita con `auditarConsulta`.
 - **En la base no hay un rol ni un permiso nuevo** (ADR 0011 y 0018). El puerto usa `crm_app`, que ya tiene SELECT sobre todo `auditoria.registro` (`0003-dueno-propio.sql`, línea 130). `crm_worker` lo hereda. **Por eso el límite lo pone el código, no la base,** igual que con `historialDelModulo`. Una función `SECURITY DEFINER` no agregaría nada mientras `crm_app` conserve ese SELECT, y quitárselo toca el historial y la verificación: sería otro ADR.
-
-### 4. Datos personales (Ley 25.326)
-
-- **Por el puerto salen** el identificador interno del usuario, su empresa, qué consultó, cuándo y el resultado. **No salen** nombre, correo, IP, `traceId`, URL ni texto libre: no se guardan en estos registros. Si el informe muestra un nombre, lo busca aparte.
-- **La exportación completa es la otra salida, y los entrega enteros.** La auditoría va siempre completa y con huellas, se pidan o no los datos reservados, para que quien recibe pueda recalcular la cadena (ADR 0015 y 0016; `apps/worker/src/exportacion/exportacionCompleta.ts`). No pasa por el puerto ni por sus filtros. La pide alguien de la concesionaria con el rol `administracion`, la aprueba otra persona, y es el paquete de la entrega final (técnico 9.2.6). Quien lo reciba sabrá qué leyó cada usuario, por su identificador.
+- **Por el puerto salen** (Ley 25.326) el identificador interno del usuario, su empresa, qué consultó, cuándo y el resultado. **No salen** nombre, correo, IP, `traceId`, URL ni texto libre: no se guardan en estos registros. Si el informe muestra un nombre, lo busca aparte.
+- **Lo que leyó cada persona queda en claro en la cadena y sale en la exportación completa,** con el id interno y sin nombre. Se acepta porque es la prueba de una infracción de 5.000 UP y el actor ya va en todo registro. La auditoría se exporta siempre entera, se pidan o no los datos reservados, para que se pueda recalcular la cadena (ADR 0015 y 0016). La pide alguien con el rol `administracion`, la aprueba otra persona, y es el paquete de la entrega final (técnico 9.2.6). Se descartó guardar un compromiso con sal y el detalle en una tabla reservada: borrado el detalle, la consulta ya no se prueba. «Interpretación: validar con el asesor».
 - **Finalidad (art. 4):** solo controlar el acceso anticipado del contrato 7.2.10.2. No sirve para medir cómo trabaja una persona. Por eso el puerto no acepta un pedido sin período ni sin usuarios o empresas.
-- **Seguridad (art. 9):** en la aplicación, un solo lector, cada lectura auditada y sin huellas. La exportación tiene sus propios controles: dos personas y cada paso auditado.
 - **Conservación:** quedan con la auditoría, toda la concesión y 10 años más (contrato 24.3.3 y 7.2.9.1). El art. 4 pide destruir el dato que ya no hace falta, y la cadena no permite borrar. «Interpretación: validar con el asesor».
 
-### 5. Cómo se cuida la cabeza de la cadena
+### 6. Cómo se cuida la cabeza de la cadena
 
-1. **Una transacción propia y corta, con nada más adentro.** Primero se lee el dato, después se audita y se confirma, y recién ahí se responde. Con un rechazo es igual. La función recibe la conexión y rechaza una transacción abierta: `enTransaccion` la reusaría (`plataforma/db/src/pool.ts`, líneas 37 a 43) y el registro se perdería al revertir.
-2. **Un registro por pedido, no por fila.** Por eso `datos` es una lista. El tope es el de la página del listado.
+1. **Una transacción propia y corta, con nada más adentro.** La función recibe la conexión y rechaza una transacción abierta: `enTransaccion` la reusaría (`plataforma/db/src/pool.ts`, líneas 37 a 43) y el registro se perdería al revertir.
+2. **Un registro por pedido, no por fila.** Por eso `datos` es una lista. Cada listado se prueba de punta a punta con su página más grande y los ramales que admita el módulo; si no entra en 128 KiB, se baja el tope de esa página.
 3. **La espera de la cabeza tiene un tope de 1 s,** bien por debajo de los 5 s que cualquier pedido espera una conexión (`connectionTimeoutMillis`, `apps/api/src/arranque.ts`, línea 191). Ese tope solo acorta la espera propia: no protege a los demás.
-4. **A los demás los protege un máximo en curso: 3 por proceso y 1 por usuario.** El pool es de 10, así que por proceso quedan al menos 7 conexiones que estas consultas no retienen mientras esperan la cabeza. El pedido toma su lugar **antes de pedir una conexión y de buscar el dato**, y lo espera en memoria hasta 1 s. Si no lo consigue, responde 503 `auditoria-ocupada`, o 429 si el lugar ocupado es el del propio usuario, con `Retry-After`. Como todavía no se buscó nada, la respuesta es la misma exista o no el dato. La cuenta es por proceso, como los topes de subidas (`apps/api/src/limiteDeSubidasDeLaConstatacion.ts`).
+4. **A los demás los protege un máximo en curso: 3 por proceso y 1 por usuario.** El pool es de 10, así que quedan al menos 7 conexiones que estas consultas no retienen mientras esperan la cabeza. El lugar se espera en memoria, sin conexión tomada, hasta 1 s. **Toman lugar solo los pedidos que llegan al paso 4.** Si el lugar ocupado es el del propio usuario, donde la tabla dice 503 va 429; los dos con `Retry-After`. La cuenta es por proceso, como los topes de subidas (`apps/api/src/limiteDeSubidasDeLaConstatacion.ts`).
 5. **Ninguna pantalla repite sola estas consultas,** como en el ADR 0024.
 6. **No se agrupan lecturas repetidas** en un solo registro: se perdería cuándo fue cada una, que es lo que pide el requisito.
 
 Los valores de 1 s, 3 y 1 son una propuesta, no salen de una medición. T2-95 los prueba con la cabeza tomada.
 
-### 6. Qué pasa si no se puede auditar
+### 7. Webhooks
 
-- **Una entrega no sale:** 503 `auditoria-ocupada` con `Retry-After`, como T1-363, y sin el dato. No revela nada, porque quien pide podía leerlo.
-- **Un rechazo contesta lo mismo que hoy:** donde es 404 sigue 404, igual que con un id que no existe, y donde es 403 sigue 403. Un 503 solo para los ids que existen le confirmaría a cualquiera que hay un borrador.
-- **El rechazo sin registro deja en el log un error con código propio, la ruta y el `traceId`,** para poder contarlos y avisar. No se inventa un registro después. El informe sigue siendo cierto sobre lo entregado, que es la infracción, pero le puede faltar un intento.
-
-## Puntos a decidir por la sesión de revisión
-
-1. **Un rechazo que no se pudo auditar.** Chocan dos exigencias: que el rechazo quede auditado antes de contestar, y que la respuesta no diga si el dato existe.
-   - **Recomendación:** lo del punto 6. Se cumple siempre la segunda, y la primera salvo que la auditoría falle.
-   - **Alternativa:** auditar también los ids que no existen y dar 503 en los dos casos. Cumple las dos, pero cualquiera llena la cadena con ids inventados, que además son texto escrito por el usuario.
-   - **Lo que queda con la recomendación:** el 404 de algo que existe puede tardar hasta 1 s más que el de algo que no. Se acepta porque los ids son al azar (`plataforma/nucleo/src/ids.ts`) y la respuesta no trae contenido.
-2. **Un vinculado pide algo publicado y la auditoría está ocupada.**
-   - **Recomendación:** 503, como cualquier otra entrega. Entregarlo sin registro reabre el hueco que cierra la regla 3. Una restricción que ya rige no entra en estos tipos, así que su lectura no depende de esto.
-   - **Alternativa:** entregarlo y dejarlo en el log.
-3. **Qué leyó cada persona queda en claro en la cadena y en la exportación.**
-   - **Recomendación:** aceptarlo. Es la prueba de una infracción de 5.000 UP, y el actor ya va en todo registro.
-   - **Alternativa:** guardar en la cadena un compromiso con sal, como T1-501, y el detalle en una tabla reservada. Ese detalle no saldría en una exportación sin reservados y se podría destruir. Pero el puerto leería dos fuentes y, borrado el detalle, la consulta ya no se prueba.
-   - **Se decide antes de registrar:** lo escrito en claro no se puede quitar.
+**Nada no publicado sale por webhook a ningún operador, vinculado o no.** El contrato 7.2.10.1 pide que la información llegue a todos a la vez, y un webhook no tiene un usuario que registrar. Sí sale lo propio de cada operador: la respuesta a su pedido y los cambios de sus trenes, sin capacidad ni programación de otros. A la AC y a la CNRT, según lo ya decidido. El test lo lleva T2-26.
 
 ## Consecuencias
 
 - **Cambian tareas ya escritas.** Lo hace una PR de plan si esto se acepta; la lista está en la nota de T2-94. T2-07 se hizo en paralelo: si entra antes, sus consultas quedan con la forma vieja y el puerto no las lee. Se cambian antes de producción, que es cuando el registro pasa a valer.
-- **Crece el volumen por la regla 3.** Cada lectura de capacidad o programación de un vinculado suma un registro. Como ejemplo, no como medida: 50 vinculados con una consulta por minuto durante 8 horas son 24.000 registros por día, menos de 1 por segundo y unos 22 MB con los 920 bytes de arriba. Un listado pesa más. Nada de eso se borra.
-- **La exportación completa se lleva el historial de lectura de cada usuario,** también la que se pide sin datos reservados. Lo decide el punto 3.
-- **Un solo registro mal formado deja incompleto para siempre todo informe que cubra su período.** `auditar()` lo evita por el camino normal, no contra un INSERT directo de quien tenga la credencial. Por la misma vía se puede agregar una consulta falsa: la cadena prueba que un registro no se cambió, no que sea cierto.
+- **Con la auditoría trabada,** un vinculado no recibe ni lo publicado, y el personal de la concesionaria no ve lo futuro sin publicar. El programa en curso y lo publicado para los demás siguen saliendo. Las demás escrituras auditadas esperan como hoy: este ADR no les pone un tope.
+- **Lo que sigue sin verse:** que el módulo no llame a la función, o que se equivoque a la vez en que el dato está publicado y en que el usuario no es vinculado. Lo primero lo cubren los tests de cada ruta. Lo segundo pediría registrar lo publicado que lee cualquiera: mucho más volumen y más datos de personas ajenas a la regla (Ley 25.326, art. 4). No se propone.
+- **Crece el volumen por la regla 3.** Como ejemplo, no como medida: 50 vinculados con una consulta por minuto durante 8 horas son 24.000 registros por día, menos de 1 por segundo y unos 22 MB con los 920 bytes de arriba. Un listado pesa más. Nada de eso se borra.
 - **El máximo en curso no limita cuántas consultas hace un usuario en el día.** Uno que repita pedidos, de a uno, agrega registros que no se borran. Cada registro dice de quién es; un tope por hora se suma si hace falta. Con varios procesos de la API, el máximo se multiplica.
-- **Con la auditoría trabada, estas lecturas dan 503,** también las de quien trabaja en la concesionaria. Las demás escrituras auditadas esperan como hoy: este ADR no les pone un tope.
+- **Un solo registro mal formado deja incompleto para siempre todo informe que cubra su período.** `auditar()` lo evita por el camino normal, no contra un INSERT directo de quien tenga la credencial. Por la misma vía se puede agregar una consulta falsa: la cadena prueba que un registro no se cambió, no que sea cierto.
 - **Una consulta de la CNRT a un dato no publicado deja dos registros:** el del plugin y este. Es aceptable: responden preguntas distintas.
-- **El historial de cada módulo también los trae** si se piden sus recursos sin filtrar por acción. Hoy solo lo usa bienes, con filtro. Quien lo use en tráfico o boletines tiene que elegir las acciones.
-- **Una lectura `permitida` dice que la API la entregó,** no que la persona la recibió.
+- **El historial de cada módulo también los trae** si no se filtra por acción. Hoy solo lo usa bienes, con filtro.
+- **Una lectura permitida dice que la API la entregó,** no que la persona la recibió.
 - Volver atrás en el puerto es barato. En los campos no: lo registrado queda así.
 - **Cuándo revisar** (y mirar la opción D): si estas consultas pasan de 50 por segundo en forma sostenida, cerca de un quinto de la peor vuelta medida, o si la espera de la cabeza lleva una escritura a más de 300 ms en el p95. El volumen real no se conoce; hay que medirlo con T2-20 en uso.
