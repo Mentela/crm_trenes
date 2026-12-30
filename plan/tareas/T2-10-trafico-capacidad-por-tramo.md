@@ -35,3 +35,4 @@ Calcular la capacidad de cada tramo en trenes por día con un método documentad
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: la capacidad no se le muestra a un operador hasta que esté la regla de T2-20.
