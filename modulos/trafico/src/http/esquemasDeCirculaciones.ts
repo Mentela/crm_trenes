@@ -10,15 +10,24 @@ import {
   PATRON_DE_TREN,
   PERTENENCIAS,
 } from "../dominio/circulaciones.ts";
+import { FUENTES_EXTERNAS } from "../dominio/desfases.ts";
 import { LARGO_MAXIMO_DEL_MOTIVO } from "../dominio/tomaDePosesion.ts";
-import { AYUDA_SIN_PERSONAS, erroresDeEscritura, problema } from "./esquemas.ts";
-
-const { 409: _, ...sinConflicto } = erroresDeEscritura;
+import { AYUDA_SIN_PERSONAS, erroresDeEscritura, erroresDeLectura, problema } from "./esquemas.ts";
 
 export const erroresAlProgramar = {
-  ...sinConflicto,
+  ...erroresDeEscritura,
   403: problema("El usuario no es de la concesionaria (separación de funciones)"),
   404: problema("La línea o el ramal están fuera del alcance del usuario"),
+  409: problema(
+    "`circulacion-ya-programada`: hay otro sin cancelar con la misma línea, ramal, número, operador y salida",
+  ),
+} as const;
+
+const { 404: _, ...sinRecurso } = erroresDeLectura;
+export const erroresAlListarDesfases = {
+  400: problema("Filtro mal formado"),
+  ...sinRecurso,
+  422: problema("`dia-invalido`: esa fecha no existe"),
 } as const;
 
 export const erroresAlTransicionar = {
@@ -38,8 +47,27 @@ export const filtroDeCirculaciones = {
   properties: {
     linea,
     estado: { type: "string", enum: ESTADOS_DE_CIRCULACION },
+    primerHechoConDesfase: {
+      type: "boolean",
+      enum: [true],
+      description:
+        "Solo las que tienen la hora corrida en su primer hecho, el que decide de quién es el tren (contrato 5.5.2)",
+    },
     despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
     limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+  },
+} as const;
+
+export const filtroDeDesfases = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    dia: {
+      type: "string",
+      pattern: "^20\\d{2}-\\d{2}-\\d{2}$",
+      description: "Día argentino en que se recibieron los datos; sin él, hoy",
+    },
+    linea,
   },
 } as const;
 
@@ -50,7 +78,7 @@ export const nuevaCirculacion = {
   properties: {
     linea,
     ramal: { ...codigo, description: "El ramal de donde sale" },
-    tren: { type: "string", pattern: PATRON_DE_TREN, description: "El número o la clave del tren" },
+    tren: { type: "string", maxLength: 60, pattern: PATRON_DE_TREN, description: "El número o la clave del tren" },
     operadorEmpresaId: { ...codigo, description: "La empresa que corre el tren" },
     salidaProgramada: { ...instanteEscrito, description: "Fecha y hora con su huso" },
   },
@@ -77,6 +105,12 @@ export const nuevaTransicion = {
 // Respuestas.
 
 const instante = { type: "string", format: "date-time" } as const;
+const desfaseSegundos = {
+  type: ["number", "null"],
+  description:
+    "La marca de desfase: segundos entre la hora de origen y la de recepción si pasan de 30. Positivos, la de origen está " +
+    "adelantada; negativos, es anterior: un reloj atrasado o un aviso que llegó tarde (REQ-TRA-036)",
+} as const;
 const pertenencia = {
   type: ["string", "null"],
   enum: [...PERTENENCIAS, null],
@@ -102,13 +136,14 @@ const camposDeLaCirculacion = {
   primerHecho: {
     type: ["object", "null"],
     description:
-      "El hecho del que sale `pertenencia`. Si lo informaron con la hora corrida no se rechaza: se ve comparando sus dos " +
-      "horas. Nulo si solo está programada",
+      "El hecho del que sale `pertenencia`. Si lo informaron con la hora corrida no se rechaza: lleva la marca en " +
+      "`desfaseSegundos`. Nulo si solo está programada",
     properties: {
       hacia: { type: "string", enum: ESTADOS_DE_CIRCULACION },
       fuente: { type: "string", enum: FUENTES_DE_TRANSICION },
       horaDelHecho: { ...instante, description: "La de origen, como la informaron" },
       horaDeRecepcion: { ...instante, description: "La de carga, del reloj del sistema" },
+      desfaseSegundos,
     },
   },
 } as const;
@@ -130,6 +165,7 @@ export const circulacion = {
           informadaPor: { type: "string" },
           horaDelHecho: { ...instante, description: "La de origen" },
           horaDeRecepcion: { ...instante, description: "La de carga, del reloj del sistema" },
+          desfaseSegundos,
           motivo: { type: ["string", "null"] },
           pertenencia: { ...pertenencia, description: "Por la hora del hecho; nulo en la programación" },
         },
@@ -143,5 +179,42 @@ export const paginaDeCirculaciones = {
   properties: {
     circulaciones: { type: "array", items: { type: "object", properties: camposDeLaCirculacion } },
     siguiente: { type: ["string", "null"] },
+  },
+} as const;
+
+const cantidad = { type: "integer" } as const;
+const diferencia = { type: ["number", "null"] } as const;
+export const desfasesDelDia = {
+  type: "object",
+  properties: {
+    dia: { type: "string", format: "date" },
+    fuentes: {
+      type: "array",
+      description: "Las que mandaron al menos un dato con desfase",
+      items: {
+        type: "object",
+        properties: {
+          linea: { type: "string" },
+          fuente: { type: "string", enum: FUENTES_EXTERNAS },
+          operadorEmpresaId: { type: ["string", "null"], description: "El operador que informó; nulo en las demás" },
+          informados: { ...cantidad, description: "Todos los datos de esa fuente en el día" },
+          adelantados: { ...cantidad, description: "Con la hora de origen posterior a la de recepción" },
+          mayorAdelantoSegundos: diferencia,
+          atrasados: { ...cantidad, description: "Con la hora de origen anterior a la de recepción" },
+          mayorAtrasoSegundos: { ...diferencia, description: "Negativo" },
+          primerosHechos: {
+            ...cantidad,
+            description:
+              "Cuántos de los marcados deciden de quién es su tren; cuáles son, en `/trafico/circulaciones` con " +
+              "`primerHechoConDesfase`",
+          },
+        },
+      },
+    },
+    sinDatos: {
+      type: "array",
+      items: { type: "string", enum: FUENTES_EXTERNAS },
+      description: "Las fuentes de las que ese día no llegó nada: no se sabe si están en hora",
+    },
   },
 } as const;

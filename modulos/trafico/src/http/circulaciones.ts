@@ -11,21 +11,26 @@ import {
   informarComoOperador,
   leerCirculacion,
   listarCirculaciones,
+  listarDesfases,
   programarCirculacion,
 } from "../aplicacion/index.ts";
 import type { InformeDeTransicion, NuevaCirculacion } from "../dominio/circulaciones.ts";
 import { erroresDeLectura, parametroId } from "./esquemas.ts";
 import {
   circulacion,
+  desfasesDelDia,
+  erroresAlListarDesfases,
   erroresAlProgramar,
   erroresAlTransicionar,
   filtroDeCirculaciones,
+  filtroDeDesfases,
   nuevaCirculacion,
   nuevaTransicion,
   paginaDeCirculaciones,
 } from "./esquemasDeCirculaciones.ts";
 
 const CIRCULACIONES = "/trafico/circulaciones";
+const DESFASES = `${CIRCULACIONES}/desfases`;
 const TAGS = ["Tráfico · circulaciones"];
 
 type PorId = { Params: { id: string } };
@@ -63,7 +68,8 @@ export function montarCirculaciones(app: FastifyInstance, dependencias: Dependen
       schema: {
         summary: "Programa una circulación (REQ-TRA-004)",
         description:
-          "Solo la concesionaria. Se puede antes de la toma de posesión: programar no es operar (técnico 9.1.3).",
+          "Solo la concesionaria. Se puede antes de la toma de posesión: programar no es operar (técnico 9.1.3). El mismo " +
+          "tren no se programa dos veces: 409, salvo que el otro esté cancelado.",
         tags: TAGS,
         body: nuevaCirculacion,
         response: { 201: circulacion, ...erroresAlProgramar },
@@ -127,5 +133,23 @@ export function montarCirculaciones(app: FastifyInstance, dependencias: Dependen
     },
     async (request, reply) =>
       reply.status(201).send(await cargarTransicion(dependencias, usuarioDe(request), request.params.id, request.body)),
+  );
+
+  app.get<{ Querystring: { dia?: string; linea?: string } }>(
+    DESFASES,
+    {
+      // Dentro de la colección de las circulaciones, de cuyos pasos sale: por eso el mismo recurso.
+      config: leer,
+      schema: {
+        summary: "Las fuentes que un día mandaron una hora con más de 30 segundos de diferencia (REQ-TRA-036)",
+        description:
+          "Por día argentino de recepción, línea y fuente. Una fuente de la que no llegó nada va en `sinDatos`: no se " +
+          "sabe si está en hora. Un operador ve solo lo de sus trenes.",
+        tags: TAGS,
+        querystring: filtroDeDesfases,
+        response: { 200: desfasesDelDia, ...erroresAlListarDesfases },
+      },
+    },
+    (request) => listarDesfases(dependencias, usuarioDe(request), request.query),
   );
 }

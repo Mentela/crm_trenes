@@ -112,7 +112,20 @@ export function instanteDe(texto: string): Date | null {
 const INSTANTE_INVALIDO = "Fecha y hora con su huso, como 2027-03-01T10:30:00-03:00";
 
 export const PATRON_DE_CODIGO = "^[a-z0-9][a-z0-9-]{0,79}$";
-export const PATRON_DE_TREN = "^[A-Za-z0-9][A-Za-z0-9 ./-]{0,39}$";
+/** El número de un tren como lo escriben: los espacios de los bordes no cuentan y se sacan al guardarlo. */
+export const PATRON_DE_TREN = "^ *[A-Za-z0-9]([A-Za-z0-9 ./-]{0,38}[A-Za-z0-9./-])? *$";
+export const numeroDelTren = (escrito: string) => escrito.trim();
+
+/** Técnico 9.2.1 inc. 1: un tren se programa una vez. Con otro igual sin cancelar, 409: es un doble clic o un error. */
+export function exigirQueNoEsteProgramada(existente: { id: string } | undefined): void {
+  if (existente === undefined) return;
+  throw new ErrorDeDominio({
+    codigo: "circulacion-ya-programada",
+    titulo: "Ese tren ya está programado",
+    estado: 409,
+    detalle: `Ya está en ${existente.id}, con la misma línea, ramal, número, operador y salida. Para programarlo de nuevo, primero cancelá ese`,
+  });
+}
 
 export type NuevaCirculacion = {
   linea: string;
