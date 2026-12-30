@@ -549,18 +549,24 @@ describe("falla el despachador de eventos", () => {
     await sinRastros(objeto, acceso);
   }, 40_000);
 
-  it("REQ-PLA-003: un error del barrido dice que falló el despacho", async () => {
+  it("REQ-PLA-003: un error del barrido dice que falló el despacho y qué código dio la base, sin su mensaje", async () => {
     const { lineas } = await iniciar({});
     await base.pool.query("revoke select on eventos.outbox from crm_worker");
     try {
       await vi.waitFor(
         () =>
-          expect(errores(lineas)).toContainEqual(expect.objectContaining({ msg: "falló el despacho de los eventos" })),
+          expect(errores(lineas)).toContainEqual(
+            expect.objectContaining({
+              msg: "falló el despacho de los eventos",
+              falla: expect.objectContaining({ clase: "DatabaseError", codigo: "42501" }),
+            }),
+          ),
         { timeout: 15_000, interval: 100 },
       );
     } finally {
       await base.pool.query("grant select on eventos.outbox to crm_worker");
     }
+    expect(JSON.stringify(lineas)).not.toContain("permission denied");
   }, 40_000);
 });
 

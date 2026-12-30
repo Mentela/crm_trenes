@@ -78,6 +78,22 @@ describe("un error del almacén en el log", () => {
     expect(lineaDe(error).falla.almacen).toEqual([{ estado: 403, pedido: PEDIDO }]);
   });
 
+  it.each([
+    ACCESO,
+    "JUANA_PEREZ",
+    "CERT_JUANA_PEREZ",
+    "CERT_HAS_EXPIRED\n",
+    `CERT_HAS_EXPIRED ${NOMBRE}`,
+    "Z_JUANA_PEREZ",
+  ])("REQ-PLA-003: un `code` con forma ajena no se copia, ni del almacén ni de otro error: %j", (code) => {
+    const { falla } = lineaDe(Object.assign(delAlmacen(), { code, name: code }));
+    expect(falla.almacen).toEqual([{ estado: 403, pedido: PEDIDO }]);
+    expect(falla.codigo).toBe("HTTP 403");
+    const deLaRed = Object.assign(new Error(ACCESO), { code });
+    const conCausa = new Error("a", { cause: new AggregateError([deLaRed], "b") });
+    for (const error of [deLaRed, conCausa]) expect(JSON.stringify(lineaDe(error))).not.toContain("codigo");
+  });
+
   it("REQ-PLA-003: un número de pedido o un estado con otra forma no se copian", () => {
     const $metadata = { httpStatusCode: NOMBRE, requestId: `pedido de ${NOMBRE}` };
     expect(lineaDe(Object.assign(delAlmacen(), { $metadata })).falla.almacen).toEqual([{ codigo: "AccessDenied" }]);

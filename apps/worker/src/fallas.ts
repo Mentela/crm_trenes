@@ -4,6 +4,7 @@
 // almacén se agregan su código, el estado HTTP y el número del pedido.
 import { codigoSeguro } from "@crm/eventos/fallas";
 import { type ResumenDelError, resumenDelError } from "@crm/nucleo/errores-en-registros";
+import { codigoDeConexion } from "./codigosDeConexion.ts";
 import type { Log } from "./log.ts";
 
 /** Lo que dice, fuera del log, qué se puede encontrar en él. */
@@ -23,8 +24,6 @@ export type FallaParaElLog = ResumenDelError & { almacen?: RespuestaDelAlmacen[]
 
 /** `AccessDenied`, `XAmzContentSHA256Mismatch`: palabras con mayúscula. Una clave de acceso no lo es (como T1-558). */
 const CODIGO_DEL_ALMACEN = /^(?=.*[a-z])(?:S3|[A-Z])(?:[A-Za-z.]|SHA256){1,63}$/;
-/** Los de Node cuando lo que llega no es HTTP. */
-const CODIGO_DE_LA_LECTURA = /^(?:HPE|UND_ERR)_[A-Z_]{1,60}$/;
 /** 16 letras o números, o un UUID. Una clave de acceso de AWS tiene 20. */
 const PEDIDO = /^(?:[0-9A-Z]{16}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 /** Entre el error, sus causas y los de un `AggregateError`. */
@@ -38,7 +37,7 @@ function respuestaDe(error: object): RespuestaDelAlmacen | undefined {
   // El cliente S3 lo agrega a todos sus errores, también a los de la red.
   if (typeof $metadata !== "object" || $metadata === null) return undefined;
   const { httpStatusCode: estado, requestId } = $metadata as { httpStatusCode?: unknown; requestId?: unknown };
-  const codigo = conForma(code, CODIGO_DE_LA_LECTURA) ?? conForma(name, CODIGO_DEL_ALMACEN);
+  const codigo = codigoDeConexion(code) ?? conForma(name, CODIGO_DEL_ALMACEN);
   const pedido = conForma(requestId, PEDIDO);
   return {
     ...(codigo ? { codigo } : {}),
@@ -67,14 +66,35 @@ function respuestasDelAlmacen(error: unknown): RespuestaDelAlmacen[] {
   return respuestas;
 }
 
+/**
+ * El resumen del núcleo no conoce los códigos de un certificado rechazado: se agregan a cada error que quedó sin código.
+ * Si algo no se puede leer, o el núcleo dejó afuera alguno de una lista, ese queda como está.
+ */
+function conSuCodigo(resumen: ResumenDelError, error: unknown): ResumenDelError {
+  try {
+    const { code, cause, errors } = error as { code?: unknown; cause?: unknown; errors?: unknown };
+    const codigo = resumen.codigo ?? codigoDeConexion(code);
+    const { causa, errores } = resumen;
+    const enOrden = Array.isArray(errors) && errors.length === errores?.length;
+    return {
+      ...resumen,
+      ...(codigo ? { codigo } : {}),
+      ...(causa ? { causa: conSuCodigo(causa, cause) } : {}),
+      ...(errores && enOrden ? { errores: errores.map((uno, i) => conSuCodigo(uno, errors[i])) } : {}),
+    };
+  } catch {
+    return resumen;
+  }
+}
+
 /** Lo que puede ir al log de cualquier cosa lanzada, para la clave `falla`. Nunca lanza otro error. */
 export function paraElLog(error: unknown): FallaParaElLog {
   const almacen = respuestasDelAlmacen(error);
-  return { ...resumenDelError(error), ...(almacen.length ? { almacen } : {}) };
+  return { ...conSuCodigo(resumenDelError(error), error), ...(almacen.length ? { almacen } : {}) };
 }
 
 /** La consola también es una salida del proceso: si el log falla, va por ahí lo mismo que iba al log. */
-function porLaConsola(objeto: object, texto: string, delLog: unknown): void {
+export function porLaConsola(objeto: object, texto: string, delLog: unknown): void {
   try {
     console.error(`Worker: ${texto}`, JSON.stringify({ ...objeto, falloDelLog: paraElLog(delLog) }));
   } catch {

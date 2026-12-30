@@ -15,6 +15,7 @@ import { codigoSeguro } from "@crm/eventos/fallas";
 import { PgBoss, type SendOptions } from "pg-boss";
 import { dejarEnElLog, TrabajoFallido } from "./fallas.ts";
 import type { Log } from "./log.ts";
+import { RegistroInvalido } from "./registroInvalido.ts";
 
 export const ZONA_HORARIA_POR_DEFECTO = "America/Argentina/Buenos_Aires";
 
@@ -49,19 +50,19 @@ export function validarTareas(tareas: readonly TareaProgramada[]) {
   const nombres = new Set<string>();
   for (const tarea of tareas) {
     if (!NOMBRE_DE_TAREA.test(tarea.nombre)) {
-      throw new Error(`Tarea con nombre inválido "${tarea.nombre}": usá <modulo>.<proposito>`);
+      throw new RegistroInvalido(`Tarea con nombre inválido "${tarea.nombre}": usá <modulo>.<proposito>`);
     }
-    if (nombres.has(tarea.nombre)) throw new Error(`Tarea repetida: ${tarea.nombre}`);
+    if (nombres.has(tarea.nombre)) throw new RegistroInvalido(`Tarea repetida: ${tarea.nombre}`);
     nombres.add(tarea.nombre);
     const { reintentos } = tarea;
     if (reintentos !== undefined && (!Number.isInteger(reintentos) || reintentos < 0)) {
-      throw new Error(`La tarea ${tarea.nombre} tiene una cantidad de reintentos inválida: ${reintentos}`);
+      throw new RegistroInvalido(`La tarea ${tarea.nombre} tiene una cantidad de reintentos inválida: ${reintentos}`);
     }
     const zona = tarea.zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO;
     try {
       new Intl.DateTimeFormat("es-AR", { timeZone: zona });
     } catch {
-      throw new Error(`La tarea ${tarea.nombre} tiene una zona horaria inexistente: "${zona}"`);
+      throw new RegistroInvalido(`La tarea ${tarea.nombre} tiene una zona horaria inexistente: "${zona}"`);
     }
     // Una regla RRULE también la acepta pg-boss, pero acá se pide cron: es lo que leen las personas del equipo.
     const valido = !tarea.cron.trim().toUpperCase().includes("FREQ=");
@@ -70,7 +71,9 @@ export function validarTareas(tareas: readonly TareaProgramada[]) {
       interprete.previewSchedule(tarea.cron, { tz: zona, count: 1 });
     } catch (error) {
       const motivo = error instanceof Error ? error.message : String(error);
-      throw new Error(`La tarea ${tarea.nombre} tiene un cron que no se puede leer ("${tarea.cron}"): ${motivo}`);
+      throw new RegistroInvalido(
+        `La tarea ${tarea.nombre} tiene un cron que no se puede leer ("${tarea.cron}"): ${motivo}`,
+      );
     }
   }
 }

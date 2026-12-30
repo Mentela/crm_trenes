@@ -19,6 +19,7 @@ import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import type { DependenciasDeExportacionCompleta } from "./exportacion/exportacionCompleta.ts";
 import { crearTrabajosDelPedido } from "./exportacion/trabajosDelPedido.ts";
 import { type ModuloDelWorker, type Puertos, modulos as registrados } from "./registro.ts";
+import { RegistroInvalido } from "./registroInvalido.ts";
 import { type TareaProgramada, validarTareas } from "./tareas.ts";
 import { type TrabajoADemanda, validarTrabajos } from "./trabajos.ts";
 
@@ -76,7 +77,7 @@ function dependenciasDeExportacion(
 /** Un nombre `<modulo>.<proposito>` tiene que ser del módulo que lo registra: dos módulos no comparten cola. */
 function exigirDelModulo(modulo: string, que: "La tarea" | "El suscriptor" | "El trabajo", nombre: string) {
   if (!nombre.startsWith(`${modulo}.`)) {
-    throw new Error(`${que} ${nombre} del módulo ${modulo} tiene que llamarse ${modulo}.<proposito>`);
+    throw new RegistroInvalido(`${que} ${nombre} del módulo ${modulo} tiene que llamarse ${modulo}.<proposito>`);
   }
 }
 
@@ -130,7 +131,7 @@ export function componerModulos({
     ...suscriptores.map((s) => s.nombre),
     ...trabajos.flatMap((t) => (t.encoladoPor ? [t.encoladoPor.suscriptor] : [])),
   ]) {
-    if (nombres.has(nombre)) throw new Error(`Suscriptor repetido: ${nombre}`);
+    if (nombres.has(nombre)) throw new RegistroInvalido(`Suscriptor repetido: ${nombre}`);
     nombres.add(nombre);
   }
   return {

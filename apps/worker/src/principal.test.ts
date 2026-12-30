@@ -2,6 +2,8 @@
 // PostgreSQL de `docker compose`, migra, levanta pg-boss y avisa en el log que está listo.
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
+import { closeSync, openSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import path from "node:path";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +39,15 @@ const EXPORTACION_DE_PRODUCCION = {
   ARCHIVOS_S3_BUCKET: "crm-archivos",
 };
 
-function lanzar(entorno: Record<string, string | undefined>) {
+type OpcionesDeLanzar = {
+  /** Un módulo que se carga antes que el worker, ya con tsx. */
+  antes?: string;
+  /** Adónde va la salida estándar, si no la lee el test. */
+  stdout?: number;
+};
+const comoModulo = (codigo: string) => `data:text/javascript,${encodeURIComponent(codigo)}`;
+
+function lanzar(entorno: Record<string, string | undefined>, { antes, stdout }: OpcionesDeLanzar = {}) {
   // Sin las credenciales ni el modo del entorno de quien corre los tests: cada caso pone los suyos.
   const {
     DATABASE_URL: _,
@@ -48,14 +58,15 @@ function lanzar(entorno: Record<string, string | undefined>) {
     NODE_ENV: __,
     ...heredado
   } = process.env;
-  const proceso = spawn(process.execPath, ["--import", "tsx", "src/principal.ts"], {
+  const precarga = antes ? ["--import", comoModulo(antes)] : [];
+  const proceso = spawn(process.execPath, ["--import", "tsx", ...precarga, "src/principal.ts"], {
     cwd: carpeta,
     env: { ...heredado, ...entorno },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", stdout ?? "pipe", "pipe"],
   });
   const salida = { stdout: "", stderr: "" };
-  proceso.stdout.on("data", (parte: Buffer) => (salida.stdout += parte.toString("utf8")));
-  proceso.stderr.on("data", (parte: Buffer) => (salida.stderr += parte.toString("utf8")));
+  proceso.stdout?.on("data", (parte: Buffer) => (salida.stdout += parte.toString("utf8")));
+  proceso.stderr?.on("data", (parte: Buffer) => (salida.stderr += parte.toString("utf8")));
   hijo = proceso;
   return { proceso, salida };
 }
@@ -304,6 +315,131 @@ describe("proceso del worker", () => {
     },
     60_000,
   );
+
+  it.each<[string, () => { stdout?: number; soltar(proceso: ChildProcess): void }]>([
+    [
+      "con el disco lleno",
+      () => {
+        const stdout = openSync("/dev/full", "w");
+        return { stdout, soltar: () => closeSync(stdout) };
+      },
+    ],
+    ["sin nadie que la lea", () => ({ soltar: (proceso) => void proceso.stdout?.destroy() })],
+  ])(
+    "REQ-PLA-003: con la salida estándar %s, el resumen de un error sin atender va a la de error, sin el mensaje",
+    async (_, abrir) => {
+      const { stdout, soltar } = abrir();
+      const { proceso, salida } = lanzar(
+        { NODE_ENV: "development", LOG_LEVEL: "fatal", DATABASE_URL: "postgres://nadie@127.0.0.1:1/nada" },
+        {
+          ...(stdout === undefined ? {} : { stdout }),
+          // Falla apenas el worker empieza a atender los errores del proceso, y ya sin quien lea la salida.
+          antes: `process.on("newListener", (evento) => {
+            if (evento !== "unhandledRejection") return;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+            process.nextTick(() => {
+              throw Object.assign(new RangeError("Juana Inventada"), { detail: "Key (dni)=(99111222)" });
+            });
+          });`,
+        },
+      );
+      soltar(proceso);
+      const [codigo] = await once(proceso, "exit");
+
+      expect(codigo).toBe(1);
+      await vi.waitFor(() => expect(salida.stderr).toContain("Worker: error sin atender: el worker se cierra"));
+      expect(salida.stderr).toContain('"falla":{"clase":"RangeError"');
+      expect(salida.stderr).toContain('"origen":"uncaughtException"');
+      for (const dato of ["Juana", "99111222"]) expect(salida.stderr).not.toContain(dato);
+    },
+    30_000,
+  );
+
+  it("REQ-PLA-003: con el disco lleno y líneas del log sin escribir, el proceso sale igual con 1 y dice por qué", async () => {
+    // Una base que no contesta: lo único que falla es escribir el aviso del arranque.
+    const muda = createServer(() => {}).listen(0, "127.0.0.1");
+    await once(muda, "listening");
+    const { port } = muda.address() as AddressInfo;
+    const stdout = openSync("/dev/full", "w");
+    try {
+      const { proceso, salida } = lanzar(
+        { NODE_ENV: "development", LOG_LEVEL: "info", DATABASE_URL: `postgres://nadie@127.0.0.1:${port}/nada` },
+        { stdout },
+      );
+      // Al salir, pino reintenta sin fin lo que le quedó sin escribir.
+      const limite = setTimeout(() => proceso.kill("SIGKILL"), 15_000);
+      const [codigo] = await once(proceso, "close");
+      clearTimeout(limite);
+
+      expect(codigo).toBe(1);
+      expect(salida.stderr).toContain('"falla":{"clase":"Error","codigo":"ENOSPC"');
+    } finally {
+      closeSync(stdout);
+      muda.close();
+    }
+  }, 30_000);
+
+  it.each([
+    [
+      "una tarea repetida",
+      'const tarea = { nombre: "prueba.aviso", cron: "0 3 * * *", manejar }; const partes = { tareas: () => [tarea, tarea] };',
+      "Tarea repetida: prueba.aviso",
+    ],
+    [
+      "un trabajo repetido",
+      `const cola = { politica: "standard", vencimientoSegundos: 60, reintentos: 0, esperaSegundos: 0 };
+       const trabajo = { nombre: "prueba.trabajo", cola, validar: (p) => p, manejar }; const partes = { trabajos: () => [trabajo, trabajo] };`,
+      "Trabajo repetido: prueba.trabajo",
+    ],
+    [
+      "un cron que no se puede leer",
+      'const partes = { tareas: () => [{ nombre: "prueba.aviso", cron: "a las tres", manejar }] };',
+      'La tarea prueba.aviso tiene un cron que no se puede leer ("a las tres")',
+    ],
+    [
+      "una zona horaria que no existe",
+      'const partes = { tareas: () => [{ nombre: "prueba.aviso", cron: "0 3 * * *", zonaHoraria: "Marte/Olympus", manejar }] };',
+      'La tarea prueba.aviso tiene una zona horaria inexistente: "Marte/Olympus"',
+    ],
+  ])(
+    "REQ-PLA-003: con %s el worker no arranca, y el log dice cuál fue",
+    async (_, partes, mensaje) => {
+      const registro = JSON.stringify(new URL("./registro.ts", import.meta.url).href);
+      const { proceso, salida } = lanzar(
+        { NODE_ENV: "development", LOG_LEVEL: "error" },
+        {
+          antes: `import { modulos } from ${registro};
+            const manejar = async () => {};
+            ${partes}
+            modulos.push({ nombre: "prueba", ...partes });`,
+        },
+      );
+      const [codigo] = await once(proceso, "close");
+
+      expect(codigo).toBe(1);
+      const lineas = salida.stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((linea) => JSON.parse(linea));
+      expect(lineas).toEqual([expect.objectContaining({ level: 50, msg: expect.stringContaining(mensaje) })]);
+    },
+    30_000,
+  );
+
+  it("REQ-PLA-003: si una migración falla al arrancar, el log dice que fue una migración y no cita lo que dijo la base", async () => {
+    base = await crearBaseDePrueba();
+    await base.pool.query("create schema eventos; create table eventos.outbox (juana_inventada text)");
+    const { proceso, salida } = lanzar({ DATABASE_URL: base.url, NODE_ENV: "development", LOG_LEVEL: "error" });
+    const [codigo] = await once(proceso, "close");
+
+    expect(codigo).toBe(1);
+    const linea = JSON.parse(salida.stdout.trim().split("\n").at(-1) ?? "{}");
+    expect(linea).toMatchObject({
+      msg: "el worker no pudo arrancar",
+      falla: { clase: "ErrorDeMigracion", causa: { clase: "DatabaseError", codigo: "42P07" } },
+    });
+    for (const parte of ["already exists", "se revirtió"]) expect(salida.stdout + salida.stderr).not.toContain(parte);
+  }, 60_000);
 
   it.each<[string, string, object]>([
     [
