@@ -16,7 +16,8 @@ export const erroresAlCargarLaHora = {
   ...erroresDeEscritura,
   403: problema(SOLO_LA_CONCESIONARIA),
   409: problema(
-    "`sin-acta-confirmada`, `fecha-distinta-de-la-del-acta` o `toma-de-posesion-pendiente` (hay otra sin confirmar)",
+    "`sin-acta-confirmada`, `fecha-distinta-de-la-del-acta`, `toma-de-posesion-pendiente` (hay otra sin confirmar) o " +
+      "`circulaciones-propias-antes` (la hora nueva dejaría antes un hecho propio)",
   ),
   503: SIN_CONEXION,
 } as const;
@@ -25,7 +26,7 @@ export const erroresAlResponderLaHora = {
   ...erroresDeEscritura,
   403: problema(`${SOLO_LA_CONCESIONARIA}, o confirma quien la cargó (\`separacion-de-funciones\`)`),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
-  409: problema("`pedido-ya-respondido`"),
+  409: problema("`pedido-ya-respondido` o, al confirmar, `circulaciones-propias-antes`"),
   503: SIN_CONEXION,
 } as const;
 
@@ -55,7 +56,11 @@ export const nuevaHoraDeLaToma = {
       pattern: "^\\d{4}-\\d{2}-\\d{2}$",
       description: "La fecha del Acta de Toma de Posesión confirmada: con otra, 409",
     },
-    hora: { type: "string", pattern: PATRON_DE_HORA, description: "`HH:MM`, en la hora oficial argentina" },
+    hora: {
+      type: "string",
+      pattern: PATRON_DE_HORA,
+      description: "`HH:MM`, en la hora oficial argentina; tiene que haber pasado",
+    },
     respaldo: {
       type: "string",
       maxLength: LARGO_MAXIMO_DEL_RESPALDO,

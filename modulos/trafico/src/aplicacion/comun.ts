@@ -1,8 +1,8 @@
 // Piezas que comparten los casos de uso de tráfico: dependencias, filtro de alcance en SQL y conflictos.
 import type { Almacen } from "@crm/archivos";
-import { condicionDeAlcance, type Kysely, type Transaction } from "@crm/db";
+import { condicionDeAlcance, type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, tieneRol, type Usuario } from "@crm/identidad";
-import { conflicto, prohibido, type Reloj } from "@crm/nucleo";
+import { conflicto, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import type { TablasDeTrafico } from "../db/esquema.ts";
 
@@ -26,6 +26,16 @@ export type DependenciasDeTrafico = {
   /** Sin él no se montan las rutas de la toma de posesión, y sus casos de uso responden 503. */
   tomaDePosesion?: PuertoDeLaTomaDePosesion;
 };
+
+export const ahoraDe = ({ reloj }: { reloj?: Reloj }) => (reloj ?? relojDelSistema).ahora();
+
+/**
+ * Ordena, hasta el fin de la transacción, lo que depende de la toma de posesión de una línea: fijarla o cambiarla, y cada
+ * transición de una circulación. Se toma antes de auditar, y lo que se lee después de tenerlo es lo último confirmado
+ * (READ COMMITTED).
+ */
+export const candadoDeLaLinea = (trx: Trx, linea: string) =>
+  sql`select pg_advisory_xact_lock(hashtextextended(${`trafico.toma-de-posesion/${linea}`}, 0))`.execute(trx);
 
 export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;
 

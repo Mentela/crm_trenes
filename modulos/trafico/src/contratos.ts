@@ -4,9 +4,11 @@
 // propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { DecisionDeSistema, FaltaDelAviso } from "./dominio/catalogos.ts";
+import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
 import type { Hito } from "./dominio/reloj.ts";
 
 export type { DecisionDeSistema, FaltaDelAviso, LineaDeLaConcesion } from "./dominio/catalogos.ts";
+export type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
 export type { Hito } from "./dominio/reloj.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -18,6 +20,7 @@ export const EVENTOS_DE_TRAFICO = {
   tomaDePosesionCargada: { tipo: "trafico.toma-de-posesion-cargada", version: 1 },
   tomaDePosesionFijada: { tipo: "trafico.toma-de-posesion-fijada", version: 1 },
   tomaDePosesionDescartada: { tipo: "trafico.toma-de-posesion-descartada", version: 1 },
+  transicionDeCirculacion: { tipo: "trafico.circulacion.transicion", version: 1 },
 } as const;
 
 /** Empresa y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). La decisión no tiene ramal. */
@@ -99,6 +102,31 @@ export type DatosTomaDePosesionFijada = DatosTomaDePosesionCargada & {
 
 export type DatosTomaDePosesionDescartada = DatosTomaDePosesionCargada & { motivoDelDescarte: string };
 
+/** Un paso de una circulación, también su programación (REQ-TRA-004). El motivo no va: es reservado. */
+export type DatosTransicionDeCirculacion = Alcance & {
+  circulacionId: string;
+  transicionId: string;
+  /** La empresa que corre el tren. */
+  operadorEmpresaId: string;
+  /** El ramal de donde sale. */
+  ramal: string;
+  tren: string;
+  /** Los instantes van en la hora oficial argentina: `2027-03-01T10:30:00-03:00`. */
+  salidaProgramada: string;
+  /** 1 la programación; cada paso suma uno. */
+  orden: number;
+  desde: EstadoDeCirculacion | null;
+  hacia: EstadoDeCirculacion;
+  fuente: FuenteDeTransicion;
+  horaDelHecho: string;
+  horaDeRecepcion: string;
+  /**
+   * De quién es el hecho al publicarlo; `null` en la programación. Si después se fija o se cambia la toma de posesión, se
+   * vuelve a sacar de `horaDelHecho` y de `trafico.toma-de-posesion-fijada`.
+   */
+  pertenencia: Pertenencia | null;
+};
+
 export type EventoDecisionDelSistemaRegistrada = Evento<
   "trafico.decision-del-sistema-registrada",
   DatosDecisionDelSistema
@@ -118,3 +146,4 @@ export type EventoTomaDePosesionDescartada = Evento<
   "trafico.toma-de-posesion-descartada",
   DatosTomaDePosesionDescartada
 >;
+export type EventoTransicionDeCirculacion = Evento<"trafico.circulacion.transicion", DatosTransicionDeCirculacion>;

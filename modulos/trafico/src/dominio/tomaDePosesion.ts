@@ -73,6 +73,15 @@ export function exigirMotivoDelCambio(motivo: string | null): void {
   if (motivo === null) faltas([{ campo: "motivo", mensaje: "La línea ya tiene su hora: decí por qué se cambia" }]);
 }
 
+/**
+ * Una toma de posesión que todavía no pasó no se carga (técnico 9.1.3: el sistema rige «a partir de» ella); 422. Al
+ * confirmar no hace falta mirarlo otra vez: se confirma después de cargarla, y la base exige que ya haya pasado.
+ */
+export function exigirQueYaPaso(tomaDePosesion: Date, ahora: Date): void {
+  if (tomaDePosesion.getTime() <= ahora.getTime()) return;
+  faltas([{ campo: "hora", mensaje: `Esa hora todavía no pasó: ahora son las ${enHoraOficial(ahora)}` }]);
+}
+
 /** El motivo escrito de quien descarta; 422 si falta. */
 export function motivoDelDescarte(motivo: string | null | undefined): string {
   const texto = motivo?.trim() ?? "";
@@ -138,6 +147,20 @@ export function exigirElActaDeLaRed<A extends { fechaDelActa: string }>(
     );
   }
   return acta;
+}
+
+/**
+ * Contrato 5.5.2: una hora más tarde pasaría a BCyL hechos que ya son del concesionario. Con alguno, 409: la hora no se
+ * corre por encima de lo que la línea ya registró como propio.
+ */
+export function exigirSinPropiasAntes(cuantos: number, tomaDePosesion: Date): void {
+  if (cuantos === 0) return;
+  throw error(
+    409,
+    "circulaciones-propias-antes",
+    "Hay circulaciones propias antes de esa hora",
+    `${cuantos === 1 ? "Un hecho propio" : `${cuantos} hechos propios`} de la línea quedarían antes de ${enHoraOficial(tomaDePosesion)}`,
+  );
 }
 
 /** Sin la lectura conectada no se sabe si hay acta: no se guarda nada, y nunca se toma como «sin acta». */

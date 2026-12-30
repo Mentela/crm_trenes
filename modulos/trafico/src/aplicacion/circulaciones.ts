@@ -1,0 +1,428 @@
+// Las circulaciones y sus transiciones (REQ-TRA-004, REQ-TRA-036 y REQ-TRA-001; T2-05; técnico 9.1.1 a 9.1.3 y 9.2.1).
+// La concesionaria programa el tren; cada paso siguiente llega por un canal autenticado, que es su fuente.
+//
+// Si un hecho es de BCyL o propio (contrato 5.5.2) no se guarda: sale de comparar su hora con la fila de la línea en
+// `tomas_de_posesion`, nunca con el acta. Por eso lo que llegó antes de fijar la hora se resuelve solo al fijarla. Cada
+// transición toma el candado de la línea, el mismo que fijar o cambiar la toma de posesión.
+//
+// Autorización por recurso (contrato 7.2.10.2): primero `exigir` (404 fuera del alcance) y después la separación de
+// funciones (403). Un operador se autoriza por la empresa que corre el tren, y solo si es la suya.
+import { auditar } from "@crm/auditoria";
+import { condicionDeAlcance, enTransaccion } from "@crm/db";
+import { publicar } from "@crm/eventos";
+import { type Accion, exigir, filtroDeAlcance, tieneRol, type Usuario } from "@crm/identidad";
+import { noEncontrado, nuevoId, prohibido, type Reloj } from "@crm/nucleo";
+import { type DatosTransicionDeCirculacion, EVENTOS_DE_TRAFICO } from "../contratos.ts";
+import type { TablasDeTrafico } from "../db/esquema.ts";
+import {
+  type CanalDeTransicion,
+  type EstadoDeCirculacion,
+  type EstadoInformado,
+  esDelControlDeTrafico,
+  exigirTransicion,
+  type FuenteDeTransicion,
+  type InformeDeTransicion,
+  type NuevaCirculacion,
+  type Pertenencia,
+  pertenenciaDe,
+  salidaProgramadaDe,
+  validarTransicion,
+} from "../dominio/circulaciones.ts";
+import { enHoraOficial } from "../dominio/tomaDePosesion.ts";
+import {
+  actorDe,
+  ahoraDe,
+  alcanceDeLectura,
+  candadoDeLaLinea,
+  type Db,
+  type DependenciasDeTrafico,
+  exigirConcesionario,
+  limiteDeListado,
+  type Trx,
+} from "./comun.ts";
+import { puertoDe } from "./tomaDePosesion.ts";
+
+/** Por dónde llega una transición. La fuente es el canal; el cuerpo no la cambia. */
+export type Canal =
+  /** El suscriptor de los eventos del STC, sin usuario: su contrato lo fijan T2-12 y T2-13. */
+  | { tipo: "stc" }
+  /** La ruta del operador que corre el tren, o la carga manual del CCT. */
+  | { tipo: Exclude<CanalDeTransicion, "stc">; usuario: Usuario };
+
+/** Lo guardado de una transición. Los instantes van en la hora oficial argentina. */
+type TransicionGuardada = {
+  id: string;
+  /** 1 la programación. */
+  orden: number;
+  desde: EstadoDeCirculacion | null;
+  hacia: EstadoDeCirculacion;
+  fuente: FuenteDeTransicion;
+  informadaPor: string;
+  /** REQ-TRA-036: la hora de origen y la de recepción. */
+  horaDelHecho: string;
+  horaDeRecepcion: string;
+  motivo: string | null;
+};
+/** `pertenencia` es `null` en la programación, que no es un hecho de la operación. Se calcula al leer: no se audita. */
+export type Transicion = TransicionGuardada & { pertenencia: Pertenencia | null };
+
+type CirculacionGuardada = {
+  id: string;
+  empresaId: string;
+  operadorEmpresaId: string;
+  linea: string;
+  ramal: string;
+  tren: string;
+  salidaProgramada: string;
+  programadaPor: string;
+  programadaEn: string;
+};
+export type Circulacion = CirculacionGuardada & {
+  estado: EstadoDeCirculacion;
+  /**
+   * La de su primer hecho; `null` si solo está programada. Un tren que ya operaba antes de la toma de posesión no cuenta
+   * como propio, aunque cada hecho posterior sí lo sea. «Interpretación: validar con el asesor».
+   */
+  pertenencia: Pertenencia | null;
+};
+export type CirculacionConTransiciones = Circulacion & { transiciones: Transicion[] };
+
+const TIPO = "Circulación";
+const DETALLE_DE_PROGRAMAR = "Las circulaciones las programa solo la concesionaria";
+const DETALLE_DE_CARGA = "La carga manual es del centro de control de tráfico de la concesionaria";
+const DETALLE_DE_OPERADOR = "Por esta ruta informa solo el operador que corre el tren";
+const DETALLE_DE_CONTROL =
+  "«Con AUV», «en marcha», «cerrada» y «cancelada» las informa el STC o el control de tráfico de la concesionaria";
+
+const recursoDe = (id: string) => `trafico.circulacion/${id}`;
+
+const consultaDeCirculaciones = (db: Db | Trx) =>
+  db
+    .selectFrom("trafico.circulaciones as c")
+    .innerJoinLateral(
+      (eb) =>
+        eb
+          .selectFrom("trafico.transiciones_de_circulacion as t")
+          .select(["t.orden as ultimo_orden", "t.hacia as estado"])
+          .whereRef("t.circulacion_id", "=", "c.id")
+          .orderBy("t.orden", "desc")
+          .limit(1)
+          .as("u"),
+      (union) => union.onTrue(),
+    )
+    .leftJoin("trafico.tomas_de_posesion as p", "p.linea", "c.linea")
+    .selectAll("c")
+    .select(["u.ultimo_orden", "u.estado", "p.toma_de_posesion"])
+    .select((eb) =>
+      eb
+        .selectFrom("trafico.transiciones_de_circulacion as h")
+        .select((f) => f.fn.min("h.hora_del_hecho").as("primero"))
+        .whereRef("h.circulacion_id", "=", "c.id")
+        .where("h.hacia", "<>", "programada")
+        .as("primer_hecho"),
+    );
+type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeCirculaciones>["executeTakeFirstOrThrow"]>>;
+
+const guardadaDe = (f: Omit<Fila, "ultimo_orden" | "estado" | "toma_de_posesion" | "primer_hecho" | "orden">) => ({
+  id: f.id,
+  empresaId: f.empresa_id,
+  operadorEmpresaId: f.operador_empresa_id,
+  linea: f.linea,
+  ramal: f.ramal,
+  tren: f.tren,
+  salidaProgramada: enHoraOficial(f.salida_programada),
+  programadaPor: f.programada_por,
+  programadaEn: enHoraOficial(f.programada_en),
+});
+const circulacionDe = (f: Fila): Circulacion => ({
+  ...guardadaDe(f),
+  estado: f.estado,
+  pertenencia: f.primer_hecho && pertenenciaDe(f.primer_hecho, f.toma_de_posesion),
+});
+
+const transicionesDe = (db: Db | Trx, id: string) =>
+  db
+    .selectFrom("trafico.transiciones_de_circulacion as t")
+    .selectAll("t")
+    .where("t.circulacion_id", "=", id)
+    .orderBy("t.orden");
+type FilaDeTransicion = Awaited<ReturnType<ReturnType<typeof transicionesDe>["executeTakeFirstOrThrow"]>>;
+
+const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id">): TransicionGuardada => ({
+  id: f.id,
+  orden: f.orden,
+  desde: f.desde,
+  hacia: f.hacia,
+  fuente: f.fuente,
+  informadaPor: f.informada_por,
+  horaDelHecho: enHoraOficial(f.hora_del_hecho),
+  horaDeRecepcion: enHoraOficial(f.hora_de_recepcion),
+  motivo: f.motivo,
+});
+const pertenenciaDeLaTransicion = (f: Pick<FilaDeTransicion, "hacia" | "hora_del_hecho">, toma: Date | null) =>
+  f.hacia === "programada" ? null : pertenenciaDe(f.hora_del_hecho, toma);
+
+async function conTransiciones(db: Db | Trx, fila: Fila): Promise<CirculacionConTransiciones> {
+  const transiciones = await transicionesDe(db, fila.id).execute();
+  return {
+    ...circulacionDe(fila),
+    transiciones: transiciones.map((t) => ({
+      ...transicionDe(t),
+      pertenencia: pertenenciaDeLaTransicion(t, fila.toma_de_posesion),
+    })),
+  };
+}
+
+/** La empresa que decide el alcance: para un operador, la que corre el tren; para los demás, la concesionaria. */
+const empresaDelAlcance = (usuario: Usuario) => (tieneRol(usuario, "operador") ? "operador_empresa_id" : "empresa_id");
+
+async function circulacionAutorizada(db: Db | Trx, usuario: Usuario, accion: Accion, id: string): Promise<Fila> {
+  const fila = await consultaDeCirculaciones(db).where("c.id", "=", id).executeTakeFirst();
+  if (!fila) throw noEncontrado(TIPO, id);
+  // Contrato 7.2.10.2: un operador no ve ni informa las de otro, aunque tenga esa empresa en su alcance.
+  if (tieneRol(usuario, "operador") && fila.operador_empresa_id !== usuario.empresa) throw noEncontrado(TIPO, id);
+  const { linea, ramal } = fila;
+  exigir(usuario, accion, { tipo: TIPO, id, empresa: fila[empresaDelAlcance(usuario)], linea, ramal });
+  return fila;
+}
+
+type ParaGuardar = Omit<TablasDeTrafico["trafico.transiciones_de_circulacion"], "id" | "circulacion_id">;
+
+/** Guarda la transición y publica su evento. Todo lo que publica una circulación sale de acá. */
+async function guardarTransicion(
+  trx: Trx,
+  circulacion: Pick<Fila, "id" | "tren" | "salida_programada">,
+  datos: ParaGuardar,
+  tomaDePosesion: Date | null,
+): Promise<TransicionGuardada> {
+  const fila = { ...datos, id: nuevoId("trc") };
+  await trx
+    .insertInto("trafico.transiciones_de_circulacion")
+    .values({ ...fila, circulacion_id: circulacion.id })
+    .execute();
+  const guardada = transicionDe(fila);
+  const publicado: DatosTransicionDeCirculacion = {
+    circulacionId: circulacion.id,
+    transicionId: guardada.id,
+    empresaId: fila.empresa_id,
+    operadorEmpresaId: fila.operador_empresa_id,
+    linea: fila.linea,
+    ramal: fila.ramal,
+    tren: circulacion.tren,
+    salidaProgramada: enHoraOficial(circulacion.salida_programada),
+    orden: guardada.orden,
+    desde: guardada.desde,
+    hacia: guardada.hacia,
+    fuente: guardada.fuente,
+    horaDelHecho: guardada.horaDelHecho,
+    horaDeRecepcion: guardada.horaDeRecepcion,
+    pertenencia: pertenenciaDeLaTransicion(fila, tomaDePosesion),
+  };
+  await publicar(trx, { ...EVENTOS_DE_TRAFICO.transicionDeCirculacion, datos: publicado });
+  return guardada;
+}
+
+/**
+ * Quién puede programar en una línea y un ramal, antes de mirar el resto del cuerpo: la concesionaria (403 a los demás) y
+ * con el lugar en su alcance (404). La ruta lo llama antes de validar el esquema.
+ */
+export function exigirPermisoDeProgramar(
+  deps: DependenciasDeTrafico,
+  usuario: Usuario,
+  { linea, ramal }: { linea?: unknown; ramal?: unknown },
+): void {
+  const { empresa } = puertoDe(deps).concesion;
+  exigirConcesionario(usuario, empresa, DETALLE_DE_PROGRAMAR);
+  exigir(usuario, "escribir", {
+    tipo: TIPO,
+    empresa,
+    ...(typeof linea === "string" ? { linea } : {}),
+    ...(typeof ramal === "string" ? { ramal } : {}),
+  });
+}
+
+/** Programa una circulación, también antes del acta de toma de posesión (técnico 9.1.3): programar no es operar. */
+export async function programarCirculacion(
+  deps: DependenciasDeTrafico,
+  usuario: Usuario,
+  entrada: NuevaCirculacion,
+): Promise<CirculacionConTransiciones> {
+  exigirPermisoDeProgramar(deps, usuario, entrada);
+  const salida = salidaProgramadaDe(entrada);
+  const ahora = ahoraDe(deps);
+  const alcance = {
+    empresa_id: usuario.empresa,
+    operador_empresa_id: entrada.operadorEmpresaId,
+    linea: entrada.linea,
+    ramal: entrada.ramal,
+  };
+  return enTransaccion(deps.db, async (trx) => {
+    const circulacion = {
+      ...alcance,
+      id: nuevoId("cir"),
+      tren: entrada.tren,
+      salida_programada: salida,
+      programada_por: actorDe(usuario),
+      programada_en: ahora,
+    };
+    await trx.insertInto("trafico.circulaciones").values(circulacion).execute();
+    await auditar<TablasDeTrafico>(trx, {
+      actor: actorDe(usuario),
+      accion: "crear",
+      recurso: recursoDe(circulacion.id),
+      despues: { ...guardadaDe(circulacion), estado: "programada" },
+    });
+    await guardarTransicion(
+      trx,
+      circulacion,
+      {
+        ...alcance,
+        orden: 1,
+        desde: null,
+        hacia: "programada",
+        fuente: "cct",
+        informada_por: actorDe(usuario),
+        hora_del_hecho: ahora,
+        hora_de_recepcion: ahora,
+        motivo: null,
+      },
+      null,
+    );
+    return releer(trx, circulacion.id);
+  });
+}
+
+const releer = async (trx: Trx, id: string) =>
+  conTransiciones(trx, await consultaDeCirculaciones(trx).where("c.id", "=", id).executeTakeFirstOrThrow());
+
+/** Quién informa por cada canal, sobre qué circulación y a qué estado (REQ-TRA-004). */
+async function autorizarElCanal(trx: Trx, canal: Canal, id: string, hacia: EstadoInformado): Promise<Fila> {
+  if (canal.tipo === "stc") {
+    const fila = await consultaDeCirculaciones(trx).where("c.id", "=", id).executeTakeFirst();
+    if (!fila) throw noEncontrado(TIPO, id);
+    return fila;
+  }
+  const { usuario } = canal;
+  const fila = await circulacionAutorizada(trx, usuario, "escribir", id);
+  if (canal.tipo === "carga_manual") {
+    exigirConcesionario(usuario, fila.empresa_id, DETALLE_DE_CARGA);
+    return fila;
+  }
+  if (!tieneRol(usuario, "operador")) throw prohibido(DETALLE_DE_OPERADOR);
+  if (esDelControlDeTrafico(hacia)) throw prohibido(DETALLE_DE_CONTROL);
+  return fila;
+}
+
+/**
+ * Pasa una circulación a otro estado, en la transacción que recibe: la de la ruta o la del suscriptor del STC, en READ
+ * COMMITTED. 409 si la máquina de estados no lo permite. Las dos horas quedan guardadas aunque no coincidan, y también si
+ * la línea todavía no tiene fijada su toma de posesión: no se rechaza nada por eso.
+ */
+export async function transicionarCirculacion(
+  trx: Trx,
+  { reloj }: { reloj?: Reloj },
+  canal: Canal,
+  id: string,
+  entrada: InformeDeTransicion,
+): Promise<CirculacionConTransiciones> {
+  const vista = await autorizarElCanal(trx, canal, id, entrada.estado);
+  const { hacia, horaDelHecho, motivo } = validarTransicion(canal.tipo, entrada);
+  await candadoDeLaLinea(trx, vista.linea);
+  // Con el candado tomado: el estado y la toma de posesión de ahora, no los de antes de esperar.
+  const actual = await consultaDeCirculaciones(trx).where("c.id", "=", id).executeTakeFirstOrThrow();
+  exigirTransicion(actual.estado, hacia);
+  const actor = canal.tipo === "stc" ? "sistema:stc" : actorDe(canal.usuario);
+  const transicion = await guardarTransicion(
+    trx,
+    actual,
+    {
+      empresa_id: actual.empresa_id,
+      operador_empresa_id: actual.operador_empresa_id,
+      linea: actual.linea,
+      ramal: actual.ramal,
+      orden: actual.ultimo_orden + 1,
+      desde: actual.estado,
+      hacia,
+      fuente: canal.tipo,
+      informada_por: actor,
+      hora_del_hecho: horaDelHecho,
+      hora_de_recepcion: ahoraDe(reloj ? { reloj } : {}),
+      motivo,
+    },
+    actual.toma_de_posesion,
+  );
+  await auditar<TablasDeTrafico>(trx, {
+    actor,
+    accion: "transicionar",
+    recurso: recursoDe(id),
+    antes: { estado: actual.estado },
+    despues: { estado: hacia, transicion },
+  });
+  return releer(trx, id);
+}
+
+/** Lo que informa el operador que corre el tren, por su ruta. */
+export const informarComoOperador = (
+  deps: DependenciasDeTrafico,
+  usuario: Usuario,
+  id: string,
+  entrada: InformeDeTransicion,
+) => enTransaccion(deps.db, (trx) => transicionarCirculacion(trx, deps, { tipo: "operador", usuario }, id, entrada));
+
+/** Lo que carga a mano el centro de control de tráfico de la concesionaria. */
+export const cargarTransicion = (
+  deps: DependenciasDeTrafico,
+  usuario: Usuario,
+  id: string,
+  entrada: InformeDeTransicion,
+) =>
+  enTransaccion(deps.db, (trx) => transicionarCirculacion(trx, deps, { tipo: "carga_manual", usuario }, id, entrada));
+
+/** Una circulación con todos sus pasos; si no existe o es de otro alcance, 404. */
+export async function leerCirculacion(
+  deps: DependenciasDeTrafico,
+  usuario: Usuario,
+  id: string,
+): Promise<CirculacionConTransiciones> {
+  return conTransiciones(deps.db, await circulacionAutorizada(deps.db, usuario, "leer", id));
+}
+
+export type FiltroDeCirculaciones = {
+  linea?: string;
+  estado?: EstadoDeCirculacion;
+  despuesDe?: string;
+  limite?: number;
+};
+
+/** Las circulaciones que el usuario puede ver, las últimas programadas primero. Un operador, solo las suyas. */
+export async function listarCirculaciones(
+  deps: DependenciasDeTrafico,
+  usuario: Usuario,
+  filtro: FiltroDeCirculaciones = {},
+): Promise<{ circulaciones: Circulacion[]; siguiente: string | null }> {
+  const limite = limiteDeListado(filtro.limite);
+  const alcance = condicionDeAlcance(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), {
+    empresa: empresaDelAlcance(usuario),
+    linea: "linea",
+    ramal: "ramal",
+  });
+  let consulta = consultaDeCirculaciones(deps.db)
+    .where(alcance.enAlias("c"))
+    .orderBy("c.orden", "desc")
+    .limit(limite + 1);
+  if (tieneRol(usuario, "operador")) consulta = consulta.where("c.operador_empresa_id", "=", usuario.empresa);
+  if (filtro.linea) consulta = consulta.where("c.linea", "=", filtro.linea);
+  if (filtro.estado) consulta = consulta.where("u.estado", "=", filtro.estado);
+  if (filtro.despuesDe) {
+    const { despuesDe } = filtro;
+    consulta = consulta.where("c.orden", "<", (eb) =>
+      eb.selectFrom("trafico.circulaciones as d").select("d.orden").where("d.id", "=", despuesDe),
+    );
+  }
+  const filas = await consulta.execute();
+  const pagina = filas.slice(0, limite);
+  return {
+    circulaciones: pagina.map(circulacionDe),
+    siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
+  };
+}

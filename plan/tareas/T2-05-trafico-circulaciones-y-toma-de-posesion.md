@@ -3,7 +3,7 @@ id: T2-05
 titulo: Tráfico: circulaciones con una máquina de estados única y sus fuentes
 etapa: 2
 modulo: modulos/trafico
-estado: lista
+estado: hecha
 depende: [T1-388, T2-87]
 requisitos: [REQ-TRA-004, REQ-TRA-036, REQ-TRA-001]
 requiere_humano: false
@@ -46,3 +46,40 @@ La base del sistema de tráfico: cada circulación sigue la misma máquina de es
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): la fuente de la transición sale del canal autenticado, las transiciones con AUV, en marcha, cerrada y cancelada y la TdP exigen `concesionario` (T2-13 suma la designación) y se agrega la separación de funciones, para que el operador no declare fuentes ni estados que no le tocan.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): la ruta de carga manual (CCT) exige el rol `concesionario` (403 al operador y al subcontratista) y un usuario con rol `operador` solo informa sobre sus circulaciones por cualquier ruta.
+- **Hecha (2026-12-30, corrida autónoma).** La concesionaria programa el tren y cada paso siguiente llega por un canal: el STC, la ruta del operador o la carga manual del CCT. El canal es la fuente. Migración `0005-circulaciones.sql`, reglas en `src/dominio/circulaciones.ts`, casos de uso en `src/aplicacion/circulaciones.ts`, rutas en `src/http/circulaciones.ts`.
+  - Una colección, `/trafico/circulaciones`, con un recurso, `trafico.circulacion`: `GET`, `POST`, `GET /:id`, `POST /:id/informes-del-operador` y `POST /:id/transiciones` (carga manual).
+  - Evento `trafico.circulacion.transicion`, versión 1, también al programar.
+  - Las dos tablas solo se agregan: `crm_app` no puede cambiarlas ni borrarlas. El estado es el de la última transición.
+- **«Pendiente», «propia» y «BCyL» se calculan al leer; no se guardan.** Se guardan la hora del hecho y la de carga, y se comparan con la fila de la línea en `tomas_de_posesion`. Al fijar o cambiar la hora, lo ya cargado se resuelve solo, sin reescribir ni auditar fila por fila. Por eso la pertenencia no va a la auditoría; el evento lleva la del momento en que se publica.
+- **El 409 al cambiar la hora** mira cada hecho propio y no solo la primera hora de cada tren: es lo más estricto. Se controla al cargar el cambio y otra vez al confirmarlo. Las transiciones y el cambio toman el mismo candado por línea; hay un test de dos transacciones a la vez en cada orden.
+- **Agregado, acordado con la sesión de revisión:** una hora de la toma de posesión posterior al reloj da 422 al cargarla (antes se podía cargar y confirmar). Al confirmar no hace falta mirarlo: se confirma después de cargarla, y la base exige `toma_de_posesion <= cargado_en`. Los dos tests, por ruta y en la base, se vieron en rojo antes del cambio.
+- **Decisiones tomadas, por lo conservador** («Interpretación: validar con el asesor» en la segunda):
+  - Programar no es un hecho de la operación: no es propio ni de BCyL, y no frena un cambio de la hora.
+  - Un tren que ya operaba antes de la toma de posesión no cuenta como propio, aunque cada hecho posterior sí lo sea.
+  - Un operador ve e informa solo los trenes de su empresa, aunque tenga otras en su alcance: 404. Se autoriza por `operador_empresa_id`, como en acceso.
+  - Un tren en marcha no se cancela: arriba, aunque sea antes de su destino. Una persona dice por qué cancela; el STC puede no darlo.
+  - Son cuatro fuentes y tres canales: `cct` queda para la programación, que se hace en este sistema, y `carga_manual` para lo que el CCT carga de algo que ya pasó.
+  - Una hora del hecho corrida, también en el futuro o anterior a la del paso previo, se guarda como vino: la marca es de T2-88.
+- **Textos libres:** hay uno, `motivo` de la transición. La columna va marcada `reservado`; queda en claro en la auditoría, con la ayuda que pide no nombrar personas (regla de T1-503), y no va en el evento. No hay observaciones.
+- **Para T2-88:** las dos horas están en `transiciones_de_circulacion.hora_del_hecho` y `hora_de_recepcion`, con milisegundos (las respuestas las muestran al segundo). La diferencia sale de restarlas, también en lo ya guardado. La programación (`fuente = 'cct'`) no es un dato externo: se excluye.
+- **Para T2-89:** entra una colección más, `/trafico/circulaciones` con `trafico.circulacion`, y las rutas son 18. El puerto es el mismo de T2-87; no pide nada nuevo.
+- **Para T2-90:** la hora de la toma de posesión tiene que haber pasado según el reloj del montaje: con una futura, la carga da 422. El operador de la demostración tiene que ser de la empresa que va en `operadorEmpresaId`.
+- **Para T2-12 y T2-13:**
+  - El STC entra por `transicionarCirculacion(trx, { reloj }, { tipo: "stc" }, id, { estado, horaDelHecho, motivo? })`, con la `trx` del suscriptor en READ COMMITTED. No necesita el puerto, así que anda en el worker.
+  - Pide el id de la circulación: cómo se llega a él desde el evento lo decide quien fija el contrato. El caso de uso no guarda `evento.id`: la idempotencia es del suscriptor, y un evento repetido da 409 `transicion-no-permitida`.
+  - Un paso que falta también da 409: hay que decidir qué hace el suscriptor si el STC informa «en marcha» sin los anteriores. El candado de la línea va antes que la auditoría.
+  - T2-13 suma la designación en `autorizarElCanal`, para los estados de `esDelControlDeTrafico`. Una AUV anulada sin reemplazo hoy no vuelve el tren a «lista para partir».
+- **Qué queda sin cubrir:** las rutas no se montan hasta T2-89 y no hay pantalla. No se controla que el ramal y el operador existan: no hay puerto para eso, y el recorrido es de T2-09. Sin T2-12 y T2-13 nada llega solo del STC.
+- **Asserts existentes que cambiaron:**
+  - `src/http/tomaDePosesion.test.ts`: `cargadoEn` y `confirmadaEn` exigían `2027-01-15T13:00:00.000Z` y ahora exigen `2027-03-02T18:00:00.000Z`. El reloj de ese archivo era anterior al acta del 1 de marzo, y una hora futura ya no se carga. Los demás no se tocaron.
+  - `src/http/plugin.test.ts`: las rutas con el puerto eran 13 y ahora son 18; se agregó la lista de las cinco nuevas. La lista sin el puerto es la misma.
+- **Verificación, con Node 24:** lint, tipos, límites y trazabilidad en verde; `modulos/trafico`, `apps/api` y `apps/worker` en verde (1092 tests, 195 de tráfico), los dos últimos sin tocarlos. Los tests del agregado se vieron en rojo antes. Los de las circulaciones, no: se escribieron después del código. Para ver que sirven se rompieron a propósito quince reglas, de a una, y cada una hizo fallar un test. La corrida completa queda para el CI. `/delta4c-dev:revision` no se pudo correr: no estaba disponible en esta sesión.
+
+## Para la revisión final
+
+- **Tema:** 5. STC y sistema de tráfico
+- **Prioridad:** alta
+- **Qué cambió:** El sistema ya puede llevar cada tren, desde que se programa hasta que se cierra, con los mismos pasos en las tres líneas. Cada paso guarda quién lo informó, cuándo pasó, cuándo se cargó y por dónde llegó. Lo que pasó antes de la toma de posesión de la línea queda como de BCyL; lo que llega antes de que se fije esa hora queda pendiente y se resuelve solo al fijarla. La hora de la toma de posesión ya no se puede cargar por adelantado, ni correr más tarde que un hecho propio ya registrado. Todavía no se usa: las rutas se conectan en otra tarea. Cambiaron tres valores en tests existentes: dos por la fecha del reloj de prueba y uno por la cantidad de rutas.
+- **Por qué es sensible:** Es el registro del que sale qué circulaciones son responsabilidad del concesionario y cuáles de BCyL (contrato 5.5.2). La base no deja corregir ni borrar lo cargado.
+- **Qué mirar:** Un tren que ya operaba antes de la toma de posesión y llega después no cuenta como propio, pero cada hecho posterior sí. ¿Está bien? Solo la concesionaria y el sistema de señales informan «con AUV», «en marcha», «cerrada» y «cancelada»; el operador, el resto. ¿Alcanza hasta que haya controladores designados? El motivo de una cancelación queda a la vista en la auditoría. Interpretación: validar con el asesor.
+- **Si está mal:** De quién es cada hecho se calcula al leer: si cambia el criterio, se cambia el código y no hay que corregir datos. Un paso mal cargado no se borra: hoy solo se puede cancelar el tren, y solo si todavía no salió.
