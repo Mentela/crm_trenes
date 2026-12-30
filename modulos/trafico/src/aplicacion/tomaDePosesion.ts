@@ -14,9 +14,10 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { type Accion, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
+import { noEncontrado, nuevoId } from "@crm/nucleo";
 import { type DatosTomaDePosesionCargada, EVENTOS_DE_TRAFICO } from "../contratos.ts";
 import type { TablasDeTrafico } from "../db/esquema.ts";
+import { ORDEN_DEL_PRIMER_HECHO } from "../dominio/circulaciones.ts";
 import {
   type DiferenciaConLaConfiguracion,
   diferenciaConLaConfiguracion,
@@ -26,6 +27,8 @@ import {
   exigirMotivoDelCambio,
   exigirOtraPersona,
   exigirPedidoPendiente,
+  exigirQueYaPaso,
+  exigirSinPropiasAntes,
   type HoraDeLaToma,
   instanteDeLaToma,
   motivoDelDescarte,
@@ -35,7 +38,9 @@ import {
 } from "../dominio/tomaDePosesion.ts";
 import {
   actorDe,
+  ahoraDe,
   alcanceDeLectura,
+  candadoDeLaLinea,
   condicionDeLinea,
   type Db,
   type DependenciasDeTrafico,
@@ -95,16 +100,47 @@ const recursoDeLaToma = (id: string) => `trafico.toma-de-posesion/${id}`;
 const DETALLE = "La hora de la toma de posesión la carga, la confirma y la descarta solo la concesionaria";
 
 /** Sin el puerto falla cerrado: 503, nunca como si la línea no tuviera acta. */
-function puertoDe(deps: DependenciasDeTrafico): PuertoDeLaTomaDePosesion {
+export function puertoDe(deps: DependenciasDeTrafico): PuertoDeLaTomaDePosesion {
   if (!deps.tomaDePosesion) throw sinLecturaDelActa();
   return deps.tomaDePosesion;
 }
 
-const ahoraDe = (deps: DependenciasDeTrafico) => (deps.reloj ?? relojDelSistema).ahora();
-
-/** Ordena todo lo que se escribe de la toma de posesión de una línea, hasta el fin de la transacción. */
-const candadoDeLaLinea = (trx: Trx, linea: string) =>
-  sql`select pg_advisory_xact_lock(hashtextextended(${`trafico.toma-de-posesion/${linea}`}, 0))`.execute(trx);
+/**
+ * Contrato 5.5.2: la hora de una línea no se corre más tarde que un hecho suyo que ya es propio (409). Se mira al cargar
+ * el cambio, para avisar antes, y otra vez al confirmarlo: entre una cosa y la otra siguen circulando trenes. Con el
+ * candado de la línea tomado, ninguna transición entra en el medio.
+ *
+ * Lo guardado no se corrige, así que una sola hora corrida no puede trabar el cambio para siempre: no se cuenta un paso
+ * con una hora anterior a las de todos los pasos previos de su tren, que no pudo pasar antes que ellos. El primer hecho
+ * cuenta siempre, porque de él sale de quién es el tren. Y si la corrida es la del primero, los demás frenan igual: por
+ * eso se compara con todos los previos y no solo con el primero. «Interpretación: validar con el asesor».
+ */
+async function exigirQueNoCorraLoPropio(trx: Trx, linea: string, vigente: Date, nueva: Date): Promise<void> {
+  const { cuantos } = await trx
+    .selectFrom("trafico.transiciones_de_circulacion as t")
+    .select((eb) => eb.fn.countAll<string>().as("cuantos"))
+    .where("t.linea", "=", linea)
+    // Programar un tren no es un hecho de la operación.
+    .where("t.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
+    .where("t.hora_del_hecho", ">=", vigente)
+    .where("t.hora_del_hecho", "<", nueva)
+    .where((eb) =>
+      eb.or([
+        eb("t.orden", "=", ORDEN_DEL_PRIMER_HECHO),
+        eb.exists(
+          eb
+            .selectFrom("trafico.transiciones_de_circulacion as previa")
+            .select("previa.id")
+            .whereRef("previa.circulacion_id", "=", "t.circulacion_id")
+            .where("previa.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
+            .whereRef("previa.orden", "<", "t.orden")
+            .whereRef("previa.hora_del_hecho", "<=", "t.hora_del_hecho"),
+        ),
+      ]),
+    )
+    .executeTakeFirstOrThrow();
+  exigirSinPropiasAntes(Number(cuantos), nueva);
+}
 
 const consultaDePedidos = (db: Db | Trx) =>
   db
@@ -202,8 +238,8 @@ export function exigirPermisoDeCarga(deps: DependenciasDeTrafico, usuario: Usuar
 
 /**
  * Carga la hora de la toma de posesión de una línea, o el cambio de la que rige, y la deja pendiente de otra persona.
- * 409 sin acta confirmada en la red, con otra fecha que la del acta o con otra hora pendiente; 422 sin motivo si la línea
- * ya tiene una.
+ * 409 sin acta confirmada en la red, con otra fecha que la del acta, con otra hora pendiente o si deja antes un hecho
+ * propio; 422 si la hora todavía no pasó, o sin motivo si la línea ya tiene una.
  */
 export async function cargarTomaDePosesion(
   deps: DependenciasDeTrafico,
@@ -213,6 +249,9 @@ export async function cargarTomaDePosesion(
   const puerto = puertoDe(deps);
   exigirPermisoDeCarga(deps, usuario, entrada.linea);
   const datos = validarHoraDeLaToma(entrada);
+  const cargadoEn = ahoraDe(deps);
+  const tomaDePosesion = instanteDeLaToma(datos);
+  exigirQueYaPaso(tomaDePosesion, cargadoEn);
   const id = nuevoId("ptp");
   return enTransaccion(deps.db, async (trx) => {
     await candadoDeLaLinea(trx, datos.linea);
@@ -223,7 +262,10 @@ export async function cargarTomaDePosesion(
       .executeTakeFirst();
     if (pendiente) throw pedidoPendiente(datos.linea);
     const vigente = await tomaDeLaLinea(trx, datos.linea);
-    if (vigente) exigirMotivoDelCambio(datos.motivo);
+    if (vigente) {
+      exigirMotivoDelCambio(datos.motivo);
+      await exigirQueNoCorraLoPropio(trx, datos.linea, vigente.toma_de_posesion, tomaDePosesion);
+    }
     await trx
       .insertInto("trafico.pedidos_de_toma_de_posesion")
       .values({
@@ -233,11 +275,11 @@ export async function cargarTomaDePosesion(
         version: (vigente?.version ?? 0) + 1,
         fecha_del_acta: acta.fechaDelActa,
         referencia_del_acta: acta.referenciaDelActa,
-        toma_de_posesion: instanteDeLaToma(datos),
+        toma_de_posesion: tomaDePosesion,
         respaldo: datos.respaldo,
         motivo: datos.motivo,
         cargado_por: actorDe(usuario),
-        cargado_en: ahoraDe(deps),
+        cargado_en: cargadoEn,
       })
       .execute();
     const pedido = pedidoDe(await consultaDePedidos(trx).where("p.id", "=", id).executeTakeFirstOrThrow());
@@ -298,7 +340,7 @@ async function responder<T>(
 
 /**
  * Confirma la hora otra persona que la que la cargó (403 si es la misma) y desde ahí rige: crea la fila de la línea o
- * cambia la que hay, en la misma transacción, con su auditoría y su evento.
+ * cambia la que hay, en la misma transacción, con su auditoría y su evento. 409 si deja antes un hecho propio.
  */
 export async function confirmarTomaDePosesion(
   deps: DependenciasDeTrafico,
@@ -312,11 +354,13 @@ export async function confirmarTomaDePosesion(
     () => ({ estado: "confirmado" }),
     async (trx, puerto, pedido) => {
       const vigente = await tomaDeLaLinea(trx, pedido.linea);
+      const tomaDePosesion = new Date(pedido.tomaDePosesion);
+      if (vigente) await exigirQueNoCorraLoPropio(trx, pedido.linea, vigente.toma_de_posesion, tomaDePosesion);
       const valores = {
         version: pedido.version,
         fecha_del_acta: pedido.fechaDelActa,
         referencia_del_acta: pedido.referenciaDelActa,
-        toma_de_posesion: new Date(pedido.tomaDePosesion),
+        toma_de_posesion: tomaDePosesion,
         respaldo: pedido.respaldo,
         pedido_id: pedido.id,
         cargada_por: pedido.cargadoPor,

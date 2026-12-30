@@ -54,7 +54,15 @@ describe("montaje del módulo", () => {
       "POST /trafico/pedidos-de-toma-de-posesion/:id/confirmacion escribir trafico.pedido-de-toma-de-posesion",
       "POST /trafico/pedidos-de-toma-de-posesion/:id/descarte escribir trafico.pedido-de-toma-de-posesion",
     ]);
-    expect(rutas).toHaveLength(13);
+    // T2-05: las circulaciones van con el mismo puerto, en su colección y con su recurso.
+    expect(rutas.filter((r) => r.includes("circulacion"))).toEqual([
+      "GET /trafico/circulaciones leer trafico.circulacion",
+      "POST /trafico/circulaciones escribir trafico.circulacion",
+      "GET /trafico/circulaciones/:id leer trafico.circulacion",
+      "POST /trafico/circulaciones/:id/informes-del-operador escribir trafico.circulacion",
+      "POST /trafico/circulaciones/:id/transiciones escribir trafico.circulacion",
+    ]);
+    expect(rutas).toHaveLength(18);
     await app.close();
   });
 
