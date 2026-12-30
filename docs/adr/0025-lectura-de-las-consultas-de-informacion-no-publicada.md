@@ -1,6 +1,6 @@
 # 0025. Qué guarda cada consulta de información no publicada y quién lee las de todos los módulos
 
-Estado: Propuesta · Fecha: 2026-12-30 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-94 · Aplica: T2-95, y después T2-07, T2-92, T2-93, T2-96, T2-20, T2-26 y T2-81
+Estado: Propuesta · Fecha: 2026-12-30 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-94 · Aplica: T2-95, y después T2-07, T2-10, T2-14, T2-15, T2-20, T2-26, T2-81, T2-92, T2-93 y T2-96
 
 ## Contexto
 
@@ -97,10 +97,11 @@ El recurso y la hora ya los guarda el registro. La hora la pone la base.
 
 ### 3. El orden de un pedido
 
-Vale para un dato pedido por id, por versión o por día.
+Vale para un dato pedido por id, por versión o por día. «Ocupada» es que no se pudo registrar dentro del plazo de la sección 6.
 
 1. **El plugin** mira el token y el rol, como hoy: 401 o 403.
-2. **El módulo busca solo entre lo publicado.**
+2. **El módulo busca solo entre lo publicado,** con el permiso y el alcance de esa ruta (`exigir`, `filtroDeAlcance`), antes de entregar o de registrar.
+   - Está, pero fuera de su alcance: el 404 de siempre. **Sin lugar y sin registro.**
    - Está, y quien pide no es vinculado: se entrega. **Sin lugar en el tope y sin registro.**
    - Está, y es vinculado: sigue en el paso 4.
    - No está: sigue en el paso 3.
@@ -118,8 +119,11 @@ Vale para un dato pedido por id, por versión o por día.
 | El programa en curso y el personal que opera | Se entrega | **Se entrega,** y una línea en el log |
 | Cualquier otra entrega de algo no publicado | Se entrega | 503 `auditoria-ocupada`, sin el dato |
 
+- **Qué se lee sin mirar el alcance.** Que algo esté publicado no abre la ruta. Hoy cualquier usuario autenticado lee la versión vigente del procedimiento y del convenio modelo (`versiones.ts`, líneas 594 a 614), y T2-07 pide lo mismo para los criterios: son para todos los operadores (contrato 7.2.10.1; REQ-ACC-018). **Son esos tres y ninguno más.** Las rutas de capacidad, programación y restricciones piden `exigir`, según los criterios de T2-10, T2-15, T2-18, T2-20 y T2-81; que lo publicado de esos temas llegue a todos es de T2-93 y T2-97.
+- **Una versión reemplazada** del procedimiento o del convenio modelo da 404 a quien no es concesionario, como hoy, aunque haya estado publicada; un programa ya reemplazado por otro publicado, también a un operador. No es un rechazo de algo no publicado: no se registra. En los criterios vale lo que fije T2-07, que en su PR, todavía abierta, deja leer toda versión publicada.
 - **Nada de esto revela si hay un borrador.** Quien no puede leerlo recibe lo mismo, estado y código incluidos, exista o no y haya lugar o no. El 503 y el 429 los recibe solo quien podía leer el dato, o un vinculado sobre algo ya público. Tampoco hay un 403 para el vinculado que pide un borrador: le confirmaría que existe.
-- **Queda el tiempo.** El 404 de algo que existe puede tardar hasta 2 s más si la auditoría está ocupada. Los ids son al azar (`plataforma/nucleo/src/ids.ts`), pero un día o un número de versión se adivinan: ahí la demora puede delatar que hay algo sin publicar, no qué dice. Se acepta; por eso una versión puntual conviene pedirla por su id.
+- **Queda el tiempo.** El 404 de algo que existe puede tardar hasta 2 s más si la auditoría está ocupada: es el plazo total de la sección 6, con la espera de una conexión incluida. Los ids son al azar (`plataforma/nucleo/src/ids.ts`), pero un día o un número de versión se adivinan: ahí la demora puede delatar que hay algo sin publicar, no qué dice. Se acepta; por eso una versión puntual conviene pedirla por su id.
+- **Si el registro se confirma justo cuando vence el plazo,** cuenta como no registrado y se contesta por la última columna. **Puede haber registro de una entrega que no se hizo, nunca una entrega a un vinculado sin registro.** Tampoco prueba que la persona la recibió. Un rechazo o un programa en curso pueden quedar en los dos lados, el registro y el log.
 - **Por día,** a quien no puede leer lo no publicado se le sirve la última versión publicada. A quien puede, la última: si no está publicada, sigue en el paso 3.
 - **Si la auditoría falla por otra causa,** la entrega da 500 en lugar de 503, también sin el dato. El rechazo y el programa en curso no cambian.
 - **Un listado** sigue el mismo orden: muestra lo publicado y, a quien puede, lo no publicado, con un solo registro. Lo que no se muestra no es un rechazo. A quien no es vinculado y solo recibe lo publicado no le toma lugar.
@@ -139,7 +143,7 @@ Vale para un dato pedido por id, por versión o por día.
 - **Un registro ilegible no frena ni se calla,** y uno con un actor de otro formato cuenta como ilegible. El resultado sale marcado **incompleto**, con la secuencia y la hora de cada uno y nada más. Un informe incompleto nunca se muestra como «vacío». La marca queda para siempre: el registro no se puede corregir.
 - **Devuelve** una fila por dato: secuencia, hora, actor y los campos de la tabla. Va por páginas con tope sobre las filas leídas, así que una página puede venir vacía y tener siguiente. El informe es completo recién con la última.
 - **Nunca devuelve** huellas, `antes` y `despues` crudos, ni registros con otra acción.
-- **El informe lleva siempre un texto fijo:** puede faltar un rechazo, o una lectura del programa en curso por el personal que opera, si no se pudo registrar, y se busca en el log por su código. La aplicación no lee el log, así que no afirma que los hubo ni que no.
+- **El informe lleva siempre un texto fijo:** puede faltar un rechazo, o una lectura del programa en curso por el personal que opera, si no se pudo registrar, y se busca en el log por su código. La aplicación no lee el log, así que no afirma que los hubo ni que no. Dice desde cuándo hay log disponible solo si esa fecha está configurada; si no, dice que no se sabe.
 
 **El índice.** La base suma un índice parcial por hora, solo para esta acción. El que hay por actor (`0001-registro.sql`, línea 32) sirve para buscar por usuario, no para leer el período entero. La tabla está particionada y PostgreSQL no permite `create index concurrently` sobre la tabla madre; además, cada migración corre en una transacción (`plataforma/db/src/migrador.ts`, línea 90). **Crearlo con la tabla cargada frena toda escritura auditada mientras dura:** se crea antes de producción. Si ya hubiera datos, va partición por partición, fuera del migrador, y después se une al de la madre.
 
@@ -152,17 +156,21 @@ Vale para un dato pedido por id, por versión o por día.
 - **Lo que leyó cada persona queda en claro en la cadena y sale en la exportación completa,** con el id interno y sin nombre. Se acepta porque es la prueba de una infracción de 5.000 UP y el actor ya va en todo registro. La auditoría se exporta siempre entera, se pidan o no los datos reservados, para que se pueda recalcular la cadena (ADR 0015 y 0016). La pide alguien con el rol `administracion`, la aprueba otra persona, y es el paquete de la entrega final (técnico 9.2.6). Se descartó guardar un compromiso con sal y el detalle en una tabla reservada: borrado el detalle, la consulta ya no se prueba. «Interpretación: validar con el asesor».
 - **Finalidad (art. 4):** solo controlar el acceso anticipado del contrato 7.2.10.2. No sirve para medir cómo trabaja una persona. Por eso el puerto no acepta un pedido sin período ni sin usuarios o empresas.
 - **Conservación:** quedan con la auditoría, toda la concesión y 10 años más (contrato 24.3.3 y 7.2.9.1). El art. 4 pide destruir el dato que ya no hace falta, y la cadena no permite borrar. «Interpretación: validar con el asesor».
+- **El log es la única constancia de lo que no se pudo registrar,** y lleva el id y la empresa de una persona. Su finalidad es la misma: completar este informe, no medir a nadie. **Quién lo lee y cuánto se guarda no está definido en el repo, y lo decide Lorenzo:** ya está pendiente en el [handoff](../../plan/handoff-cierre.md), sección c. **Es una condición antes de producción.** Se recomienda guardarlo al menos lo que cubra el informe, y que lo lea solo quien controla el acceso anticipado y quien opera el sistema. Este ADR no fija el plazo.
 
 ### 6. Cómo se cuida la cabeza de la cadena
 
 1. **Una transacción propia y corta, con nada más adentro.** La función recibe la conexión y rechaza una transacción abierta: `enTransaccion` la reusaría (`plataforma/db/src/pool.ts`, líneas 37 a 43) y el registro se perdería al revertir.
 2. **Un registro por pedido, no por fila.** Por eso `datos` es una lista. Cada listado se prueba de punta a punta con su página más grande y los ramales que admita el módulo; si no entra en 128 KiB, se baja el tope de esa página.
-3. **La espera de la cabeza tiene un tope de 1 s,** bien por debajo de los 5 s que cualquier pedido espera una conexión (`connectionTimeoutMillis`, `apps/api/src/arranque.ts`, línea 191). Ese tope solo acorta la espera propia: no protege a los demás.
-4. **A los demás los protege un máximo en curso: 3 por proceso y 1 por usuario.** El pool es de 10, así que quedan al menos 7 conexiones que estas consultas no retienen mientras esperan la cabeza. El lugar se espera en memoria, sin conexión tomada, hasta 1 s. **Toman lugar solo los pedidos que llegan al paso 4.** Si el lugar ocupado es el del propio usuario, donde la tabla dice 503 va 429; los dos con `Retry-After`. La cuenta es por proceso, como los topes de subidas (`apps/api/src/limiteDeSubidasDeLaConstatacion.ts`).
-5. **Ninguna pantalla repite sola estas consultas,** como en el ADR 0024.
-6. **No se agrupan lecturas repetidas** en un solo registro: se perdería cuándo fue cada una, que es lo que pide el requisito.
+3. **Registrar tiene un plazo total de 2 s,** que cuenta la aplicación desde el paso 4: lugar, conexión, cabeza y confirmación. Solo acorta la espera propia: no protege a los demás.
+   - En la base, `tomar_cabeza()` corre, dentro de la transacción, con `statement_timeout` igual a lo que queda del plazo. `lock_timeout` no alcanza: PostgreSQL lo aplica a cada candado y no a la suma. En una prueba con dos transacciones encadenadas y 1 s de tope, `lock_timeout` cortó a los 1,9 s y `statement_timeout` a 1,0 s.
+   - Vencido el plazo, no se confirma nada más: la transacción se revierte, y una conexión que llega tarde (el pool espera hasta 5 s, `apps/api/src/arranque.ts`, línea 191) se devuelve sin usar. El lugar se libera cuando la conexión quedó libre, no al contestar.
+4. **A los demás los protege un máximo en curso: 3 por proceso y 1 por usuario.** El pool es de 10, así que quedan al menos 7 conexiones que estas consultas no retienen mientras esperan la cabeza. El lugar se espera en memoria, sin conexión tomada, dentro del plazo. **Toman lugar solo los pedidos que llegan al paso 4.** Si el lugar ocupado es el del propio usuario, donde la tabla dice 503 va 429; los dos con `Retry-After`. La cuenta es por proceso, como los topes de subidas (`apps/api/src/limiteDeSubidasDeLaConstatacion.ts`).
+5. **La lectura del programa en curso tiene una reserva propia y chica de conexiones** (se proponen 2), aparte del pool de 10. La usa esa ruta para todo lo que lee antes de contestar, también si el usuario es vinculado. Nada que espere la cabeza la toca: el registro va por el pool común. La suma T2-20. Hace falta porque las demás escrituras auditadas esperan la cabeza sin tope y con su conexión tomada: diez alcanzan para llenar el pool.
+6. **Ninguna pantalla repite sola estas consultas,** como en el ADR 0024.
+7. **No se agrupan lecturas repetidas** en un solo registro: se perdería cuándo fue cada una, que es lo que pide el requisito.
 
-Los valores de 1 s, 3 y 1 son una propuesta, no salen de una medición. T2-95 los prueba con la cabeza tomada.
+Los valores de 2 s, 3, 1 y 2 conexiones son una propuesta, no salen de una medición. T2-95 y T2-20 los prueban con la cabeza tomada.
 
 ### 7. Webhooks
 
@@ -171,13 +179,13 @@ Los valores de 1 s, 3 y 1 son una propuesta, no salen de una medición. T2-95 lo
 ## Consecuencias
 
 - **Cambian tareas ya escritas.** Lo hace una PR de plan si esto se acepta; la lista está en la nota de T2-94. T2-07 se hizo en paralelo: si entra antes, sus consultas quedan con la forma vieja y el puerto no las lee. Se cambian antes de producción, que es cuando el registro pasa a valer.
-- **Con la auditoría trabada,** un vinculado no recibe ni lo publicado, y el personal de la concesionaria no ve lo futuro sin publicar. El programa en curso y lo publicado para los demás siguen saliendo. Las demás escrituras auditadas esperan como hoy: este ADR no les pone un tope.
+- **Con la auditoría trabada,** un vinculado no recibe ni lo publicado, y el personal de la concesionaria no ve lo futuro sin publicar. El programa en curso sigue saliendo mientras su reserva tenga una conexión libre. **Lo publicado para los demás sale mientras queden conexiones libres:** si las demás escrituras auditadas ocupan las 10, esas lecturas fallan a los 5 s, como hoy. Este ADR no pone un tope a esas escrituras; la nota de T2-94 lo propone como otra tarea.
+- **Hay una excepción a dos textos escritos.** REQ-ACC-019 dice que el intento «queda en la auditoría», y `plan/decisiones.md`, que el rechazo queda auditado antes de contestar. Acá, si no se pudo registrar, queda solo en el log. Lo precisa una fila nueva de decisiones. Cambiar el requisito es de Lorenzo y va en otra PR; sin esa precisión T2-81 no lo pasa a `hecho`.
 - **Lo que sigue sin verse:** que el módulo no llame a la función, o que se equivoque a la vez en que el dato está publicado y en que el usuario no es vinculado. Lo primero lo cubren los tests de cada ruta. Lo segundo pediría registrar lo publicado que lee cualquiera: mucho más volumen y más datos de personas ajenas a la regla (Ley 25.326, art. 4). No se propone.
 - **Crece el volumen por la regla 3.** Como ejemplo, no como medida: 50 vinculados con una consulta por minuto durante 8 horas son 24.000 registros por día, menos de 1 por segundo y unos 22 MB con los 920 bytes de arriba. Un listado pesa más. Nada de eso se borra.
 - **El máximo en curso no limita cuántas consultas hace un usuario en el día.** Uno que repita pedidos, de a uno, agrega registros que no se borran. Cada registro dice de quién es; un tope por hora se suma si hace falta. Con varios procesos de la API, el máximo se multiplica.
 - **Un solo registro mal formado deja incompleto para siempre todo informe que cubra su período.** `auditar()` lo evita por el camino normal, no contra un INSERT directo de quien tenga la credencial. Por la misma vía se puede agregar una consulta falsa: la cadena prueba que un registro no se cambió, no que sea cierto.
 - **Una consulta de la CNRT a un dato no publicado deja dos registros:** el del plugin y este. Es aceptable: responden preguntas distintas.
 - **El historial de cada módulo también los trae** si no se filtra por acción. Hoy solo lo usa bienes, con filtro.
-- **Una lectura permitida dice que la API la entregó,** no que la persona la recibió.
 - Volver atrás en el puerto es barato. En los campos no: lo registrado queda así.
 - **Cuándo revisar** (y mirar la opción D): si estas consultas pasan de 50 por segundo en forma sostenida, cerca de un quinto de la peor vuelta medida, o si la espera de la cabeza lleva una escritura a más de 300 ms en el p95. El volumen real no se conoce; hay que medirlo con T2-20 en uso.
