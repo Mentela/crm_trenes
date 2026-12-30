@@ -2,7 +2,19 @@
 // cerrar. Con archivos reales; el sistema de archivos de una carpeta se inyecta solo donde hacen falta dos.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,7 +26,7 @@ let temporales: string;
 let carpeta: string;
 
 beforeEach(async () => {
-  raiz = await mkdtemp(path.join(tmpdir(), "crm-t1-427-id-"));
+  raiz = await realpath(await mkdtemp(path.join(tmpdir(), "crm-t1-427-id-")));
   temporales = path.join(raiz, "restos");
   carpeta = path.join(raiz, "id");
   await mkdir(temporales);
@@ -96,6 +108,77 @@ describe("id propio del disco", () => {
     expect(una).toMatchObject({ seguro: true });
     expect(otra).toEqual(una);
     expect(await readdir(carpeta)).toHaveLength(1);
+  });
+});
+
+describe("un id por carpeta de restos", () => {
+  /** Alguien renombra la carpeta de restos y crea otra vacía en su lugar. Devuelve cómo volver atrás. */
+  async function reemplazar() {
+    await rename(temporales, `${temporales}-anterior`);
+    await mkdir(temporales);
+    return async () => {
+      await rm(temporales, { recursive: true });
+      await rename(`${temporales}-anterior`, temporales);
+    };
+  }
+
+  it("REQ-PLA-011: si la reemplaza otra con la misma ruta, el id es otro, y con la primera vuelve el suyo", async () => {
+    const propia = identidad();
+    const primero = await propia.leer();
+    const archivo = await archivoDelId();
+    const contenido = await readFile(archivo, "utf8");
+
+    const deshacer = await reemplazar();
+    const segundo = await propia.leer();
+    expect(segundo).toMatchObject({ seguro: true, temporales });
+    expect(segundo.disco).not.toBe(primero.disco);
+    // Lo mismo entre un arranque y otro.
+    expect(await leer()).toEqual(segundo);
+    // El archivo de la primera no se tocó.
+    expect(await readFile(archivo, "utf8")).toBe(contenido);
+
+    await deshacer();
+    expect(await propia.leer()).toEqual(primero);
+    expect(await leer()).toEqual(primero);
+  });
+
+  it("REQ-PLA-011: por un enlace es el de la carpeta real, y otro si el enlace pasa a apuntar a otra", async () => {
+    const enlace = path.join(raiz, "enlace");
+    const otra = path.join(raiz, "otra");
+    await mkdir(otra);
+    await symlink(temporales, enlace);
+    const directo = await leer();
+    const porEnlace = identidad({ temporales: enlace });
+    expect(await porEnlace.leer()).toEqual(directo);
+    expect(directo).toMatchObject({ seguro: true, temporales });
+
+    await rm(enlace);
+    await symlink(otra, enlace);
+    const cambiado = await porEnlace.leer();
+    expect(cambiado).toMatchObject({ seguro: true, temporales: otra });
+    expect(cambiado.disco).not.toBe(directo.disco);
+  });
+
+  it("REQ-PLA-011: la misma carpeta con otra ruta tiene otro id: los avisos llevan la ruta anterior", async () => {
+    const primero = await leer();
+    const movida = path.join(raiz, "movida");
+    await rename(temporales, movida);
+
+    const segundo = await leer({ temporales: movida });
+    expect(segundo).toMatchObject({ seguro: true, temporales: movida });
+    expect(segundo.disco).not.toBe(primero.disco);
+  });
+
+  it("REQ-PLA-011: con el archivo de la anterior roto, el proceso no estrena un id, y no lo reemplaza", async () => {
+    const propia = identidad();
+    await propia.leer();
+    const archivo = await archivoDelId();
+    await writeFile(archivo, "");
+    await reemplazar();
+
+    expect(await propia.leer()).toMatchObject({ seguro: false });
+    expect(await readdir(carpeta)).toHaveLength(1);
+    expect(await readFile(archivo, "utf8")).toBe("");
   });
 });
 

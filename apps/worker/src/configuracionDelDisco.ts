@@ -1,5 +1,6 @@
 // Qué máquina es esta y dónde guarda el id de su disco (ADR 0024, enmiendas 1 y 2; T1-427), solo del entorno (ADR 0008):
-//  - WORKER_MAQUINA: el nombre con que una persona la encuentra. Va en los avisos de operación. No identifica el disco.
+//  - WORKER_MAQUINA: el nombre con que una persona la encuentra. Va en los avisos de operación. No identifica el disco. Si se
+//    cambia con avisos abiertos, los del nombre anterior no se cierran solos: hay que revisarlos a mano.
 //  - WORKER_CARPETA_DEL_DISCO: una carpeta propia del worker, en el mismo volumen que la temporal (TMPDIR) y fuera de ella.
 //    Conviene que sea una que todavía no existe adentro del volumen: la crea el worker, solo para su usuario.
 // Las dos son obligatorias en producción: en un contenedor el `hostname` puede cambiar en cada arranque.

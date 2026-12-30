@@ -522,7 +522,7 @@ export function crearTrabajoDeExportacionCompleta(
         const ahora = reloj.ahora();
         const vuelta = await avisos?.empezar({ db, log, ahora });
         const fallas = await borrarRestosDeExportacion({
-          temporales,
+          temporales: vuelta?.temporales ?? temporales,
           antiguedadMs: VENCIMIENTO_DEL_TRABAJO_SEGUNDOS * 1000,
           log,
           ahora,

@@ -3,7 +3,8 @@
 // ruta y el código del sistema, nunca el contenido ni el mensaje del error.
 //
 // Cerrar uno de más es lo grave: nadie iría a borrar una carpeta con datos personales. Por eso solo se cierra con un id
-// seguro del disco (identidadDelDisco.ts), comprobado antes y después de mirar los restos. Ante la duda queda abierto.
+// seguro del disco y de la carpeta de restos (identidadDelDisco.ts), comprobado antes y después de mirarlos. Ante la duda
+// queda abierto, y lo cierra una persona.
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { auditar } from "@crm/auditoria";
@@ -24,6 +25,8 @@ type DiscoSeguro = Extract<LecturaDelDisco, { seguro: true }>;
 type Problema = Pick<FallaDeLimpieza, "tipo" | "ruta">;
 
 export type Vuelta = {
+  /** La carpeta de restos de esta vuelta, por su ruta real: es la que se limpia y la que va en los avisos. */
+  temporales: string;
   /** Se llama con lo que la limpieza no pudo borrar o leer. Nunca lanza: lo que falla queda en el log. */
   terminar(fallas: readonly FallaDeLimpieza[]): Promise<void>;
 };
@@ -64,8 +67,8 @@ export function crearAvisosDeRestos({
   }
 
   /**
-   * La carpeta se lee y está en el mismo sistema de archivos que el id: si no, puede ser un punto de montaje vacío. Puede
-   * no ser la de ahora: un aviso viejo es de la que había antes de cambiar TMPDIR.
+   * La carpeta se lee y está en el mismo sistema de archivos que el id: si no, puede ser un punto de montaje vacío. No se
+   * da por hecho que sea la de esta vuelta, aunque cada carpeta de restos tenga su id.
    */
   async function seLee(otra: string, { dispositivo }: DiscoSeguro): Promise<boolean> {
     try {
@@ -107,7 +110,11 @@ export function crearAvisosDeRestos({
         const despues = await leerDisco(log);
         if (!despues.seguro) return;
         if (despues.disco !== disco.disco || despues.dispositivo !== disco.dispositivo) {
-          escribir(log, { carpeta }, "el id de este disco cambió en medio de la vuelta: no se dio por resuelto nada");
+          escribir(
+            log,
+            { carpeta },
+            "el disco o la carpeta de restos cambió en medio de la vuelta: no se dio por resuelto nada",
+          );
           return;
         }
         for (const { tipo, ruta } of resueltos) {
@@ -116,8 +123,11 @@ export function crearAvisosDeRestos({
       }
 
       return {
+        temporales: antes.temporales,
         async terminar(fallas) {
           for (const falla of fallas) await dejar(falla);
+          // `cerrar` tampoco cerraría nada: sin un id seguro no hay dispositivo con qué comparar. Se queda porque es la regla,
+          // porque el tipo la exige y porque evita buscar los avisos de un id provisorio.
           if (!antes.seguro) return;
           try {
             await cerrar(antes, fallas);

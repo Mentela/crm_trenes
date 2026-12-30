@@ -2,7 +2,21 @@
 // Ley 25.326, art. 9), con el worker real en modo producción y como `crm_worker` contra PostgreSQL. Cada disco es una
 // carpeta con la de restos y la del id adentro, como un volumen. La hora y las vueltas las avanza cada test.
 import { randomUUID } from "node:crypto";
-import { chmod, chown, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  chown,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { crearDb, crearPool } from "@crm/db";
@@ -40,7 +54,7 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  raiz = await mkdtemp(path.join(tmpdir(), "crm-t1-427-"));
+  raiz = await realpath(await mkdtemp(path.join(tmpdir(), "crm-t1-427-")));
 });
 
 afterEach(async () => {
@@ -299,14 +313,23 @@ describe("la carpeta de restos que no se puede leer", () => {
         await chown(ruta, NADIE, NADIE);
       }
     }
-    const comoUsuario = async () => {
+    const comoUsuario = async (hacer: () => Promise<unknown> = vuelta) => {
       if (esRoot) process.seteuid?.(NADIE);
       try {
-        await vuelta();
+        await hacer();
       } finally {
         if (esRoot) process.seteuid?.(0);
       }
     };
+
+    // Si TMPDIR está adentro de una carpeta de root sin paso para otros, ese usuario no llega y lo de abajo no prueba nada.
+    await comoUsuario(() =>
+      stat(disco.temporales).catch((error: NodeJS.ErrnoException) => {
+        throw new Error(
+          `El usuario sin privilegios de este test (uid ${process.geteuid?.()}) no llega a ${disco.temporales} (${error.code}). Corré los tests con un TMPDIR por el que pueda pasar cualquier usuario: ${path.dirname(raiz)} o una carpeta de más arriba no lo deja.`,
+        );
+      }),
+    );
 
     // Sin lectura pero con paso: `lstat` del resto contesta, y no alcanza para cerrar.
     await rename(path.join(disco.temporales, RESTO), path.join(disco.volumen, RESTO));
@@ -417,7 +440,180 @@ describe("el volumen que se desmonta", () => {
   });
 });
 
+describe("la carpeta de restos que pasa a ser otra, en el mismo volumen", () => {
+  /** Dos formas de que la configurada sea otra, vacía, con el resto todavía en el disco. */
+  const cambios: [
+    string,
+    (disco: Disco) => Promise<{ disco: Disco; cambiar(): Promise<void>; deshacer(): Promise<void> }>,
+  ][] = [
+    [
+      "TMPDIR es un enlace y pasa a apuntar a otra carpeta",
+      async (disco) => {
+        const enlace = path.join(disco.volumen, "tmp");
+        const otra = path.join(disco.volumen, "otra");
+        await mkdir(otra);
+        const apuntar = async (destino: string) => {
+          await rm(enlace, { force: true });
+          await symlink(destino, enlace);
+        };
+        await apuntar(disco.temporales);
+        return {
+          disco: { ...disco, temporales: enlace },
+          cambiar: () => apuntar(otra),
+          deshacer: () => apuntar(disco.temporales),
+        };
+      },
+    ],
+    [
+      "la renombran y crean una vacía en su lugar",
+      async (disco) => ({
+        disco,
+        async cambiar() {
+          await rename(disco.temporales, `${disco.temporales}-renombrada`);
+          await mkdir(disco.temporales);
+        },
+        async deshacer() {
+          await rm(disco.temporales, { recursive: true });
+          await rename(`${disco.temporales}-renombrada`, disco.temporales);
+        },
+      }),
+    ],
+  ];
+
+  describe.each(cambios)("%s", (_, preparar) => {
+    it("REQ-PLA-011: dentro de una vuelta, esa vuelta y las que siguen no cierran nada", async () => {
+      const original = await crearDisco("a");
+      await dejarResto(original);
+      await dejarResto(original, OTRO);
+      const { disco, cambiar } = await preparar(original);
+      let enMedio: (() => Promise<void>) | undefined;
+      const { vuelta } = await arrancar(disco, {
+        async borrarResto() {
+          await enMedio?.();
+          enMedio = undefined;
+          await trabado();
+        },
+      });
+      const abiertos = [
+        [RESTO, null],
+        [OTRO, null],
+      ];
+      expect(await estados()).toEqual(abiertos);
+
+      enMedio = cambiar;
+      await vuelta();
+      expect(await estados()).toEqual(abiertos);
+      await vuelta();
+      expect(await estados()).toEqual(abiertos);
+    });
+
+    it("REQ-PLA-011: entre dos vueltas no cierra nada, y al volver la primera sigue el mismo aviso y se cierra", async () => {
+      const original = await crearDisco("a");
+      const resto = await dejarResto(original);
+      const { disco, cambiar, deshacer } = await preparar(original);
+      const { vuelta, lineas } = await arrancar(disco);
+      const antes = await avisos();
+      // La ruta del aviso es la real: por el enlace, después del cambio, sería otra carpeta.
+      expect(antes).toMatchObject([{ ruta: resto, resolucion: null }]);
+
+      await cambiar();
+      await vuelta();
+      await vuelta();
+      expect(await estados()).toEqual([[RESTO, null]]);
+
+      await deshacer();
+      await vuelta();
+      expect((await avisos()).map((a) => [a.id, a.resolucion])).toEqual([[antes[0]?.id, null]]);
+      await rm(resto, { recursive: true });
+      await vuelta();
+      expect((await avisos()).map((a) => [a.id, a.resolucion])).toEqual([[antes[0]?.id, "ya-no-esta"]]);
+      expect(inseguros(lineas)).toEqual([]);
+    });
+
+    it("REQ-PLA-011: entre dos arranques no cierra nada, y los restos de la nueva se avisan y se cierran", async () => {
+      const original = await crearDisco("a");
+      await dejarResto(original);
+      const { disco, cambiar } = await preparar(original);
+      const primero = await arrancar(disco);
+      await primero.worker.detener();
+
+      await cambiar();
+      const nuevo = await dejarResto({ ...disco, temporales: await realpath(disco.temporales) }, OTRO);
+      const { vuelta, lineas } = await arrancar(disco);
+      await vuelta();
+      const porNombre = async () => Object.fromEntries(await estados());
+      expect(await porNombre()).toEqual({ [RESTO]: null, [OTRO]: null });
+
+      await rm(nuevo, { recursive: true });
+      await vuelta();
+      expect(await porNombre()).toEqual({ [RESTO]: null, [OTRO]: "ya-no-esta" });
+      expect(inseguros(lineas)).toEqual([]);
+    });
+  });
+});
+
+describe("el sistema de archivos que cambia en medio de una vuelta", () => {
+  it("REQ-PLA-011: con el mismo id pero en otro sistema de archivos, esa vuelta no cierra nada", async () => {
+    const disco = await crearDisco("a");
+    // Una copia del volumen montada encima, después de mirar los restos: el id y las carpetas parecen los mismos.
+    let dispositivos: number[] = [];
+    const avisosDeRestos = crearAvisosDeRestos({
+      maquina: "worker-1",
+      carpeta: disco.carpeta,
+      temporales: disco.temporales,
+      dispositivoDe: async () => dispositivos.shift() ?? 1,
+    });
+    const db = crearDb<object>(crearPool({ url: base.urlWorker, max: 1 }));
+    const { log } = logDePrueba();
+    const vuelta = async (fallas: FallaDeLimpieza[] = []) =>
+      (await avisosDeRestos.empezar({ db, log, ahora: INICIO })).terminar(fallas);
+    try {
+      await vuelta([{ tipo: DE_UN_RESTO, ruta: path.join(disco.temporales, RESTO), codigo: "EACCES" }]);
+      // Las dos carpetas al empezar, la de restos antes y después de buscar el resto, y las dos antes de cerrar.
+      dispositivos = [1, 1, 1, 1, 2, 2];
+      await vuelta();
+      expect(await estados()).toEqual([[RESTO, null]]);
+      expect(dispositivos).toEqual([]);
+
+      await vuelta();
+      expect(await estados()).toEqual([[RESTO, "ya-no-esta"]]);
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
 describe("un aviso de la carpeta de restos anterior", () => {
+  it("REQ-PLA-011: queda abierto si esa carpeta deja de estar en el mismo sistema de archivos mientras se busca el resto", async () => {
+    const disco = await crearDisco("a");
+    const anterior = path.join(raiz, "anterior");
+    await mkdir(anterior);
+    // Se desmonta entre las dos lecturas: la primera da el de siempre y la segunda, otro.
+    let lecturas: number[] = [];
+    const avisosDeRestos = crearAvisosDeRestos({
+      maquina: "worker-1",
+      carpeta: disco.carpeta,
+      temporales: disco.temporales,
+      dispositivoDe: async (ruta) => (ruta === anterior ? (lecturas.shift() ?? 1) : 1),
+    });
+    const db = crearDb<object>(crearPool({ url: base.urlWorker, max: 1 }));
+    const { log } = logDePrueba();
+    const vuelta = async (fallas: FallaDeLimpieza[] = []) =>
+      (await avisosDeRestos.empezar({ db, log, ahora: INICIO })).terminar(fallas);
+    try {
+      await vuelta([{ tipo: DE_UN_RESTO, ruta: path.join(anterior, RESTO), codigo: "EACCES" }]);
+      lecturas = [1, 2];
+      await vuelta();
+      expect(await estados()).toEqual([[RESTO, null]]);
+      expect(lecturas).toEqual([]);
+
+      await vuelta();
+      expect(await estados()).toEqual([[RESTO, "ya-no-esta"]]);
+    } finally {
+      await db.destroy();
+    }
+  });
+
   it("REQ-PLA-011: se cierra solo si esa carpeta se leyó en esa vuelta y sigue en el mismo sistema de archivos que el id", async () => {
     const disco = await crearDisco("a");
     const anterior = path.join(raiz, "anterior");
