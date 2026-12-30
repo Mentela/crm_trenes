@@ -5,14 +5,13 @@ import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
 import { desdeCuandoRige } from "../dominio/alcancesDelRtv.ts";
-import { SIN_DATO } from "../dominio/capas.ts";
+import { SIN_DATO, segmentosDelKm } from "../dominio/capas.ts";
 import { kmInvalido, normalizarKm } from "../dominio/km.ts";
 import type { Numeraciones } from "../dominio/numeraciones.ts";
 import {
   type CapasDePrestaciones,
   type Prestacion,
   type PrestacionesDeUnSegmento,
-  pedazosDelKm,
   porVia,
   prestacionesDe,
 } from "../dominio/prestaciones.ts";
@@ -93,7 +92,7 @@ async function leerLasDosCapas(conexion: Conexion, { ramal, fecha }: { ramal: st
   return { tramos, capas: comoPrestaciones({ versiones, decisiones, n, fecha }), decisiones: deLaFecha };
 }
 
-/** Lo de un km. En el que comparten dos segmentos va el menor de los dos, en cada vía y en cada capa (`pedazosDelKm`). */
+/** Lo de un km. En el que comparten dos segmentos va el menor de los dos, en cada vía y en cada capa (`segmentosDelKm`). */
 export async function prestacionesDelKm(
   conexion: Conexion,
   consulta: { ramal: string; km: number; fecha: FechaCivil },
@@ -107,8 +106,8 @@ export async function prestacionesDelKm(
     fecha,
     permanentes: dentro
       ? porVia({
-          velocidad: pedazosDelKm(capas.velocidad, tramos, km, (v) => v.kmPorHora),
-          cargaPorEje: pedazosDelKm(capas.cargaPorEje, tramos, km, (v) => v.toneladas),
+          velocidad: segmentosDelKm("velocidad", capas.velocidad, { km, tramos }, (s) => s.pedazo),
+          cargaPorEje: segmentosDelKm("carga-por-eje", capas.cargaPorEje, { km, tramos }, (s) => s.pedazo),
         })
       : [],
     precauciones: await precaucionesALaFecha(conexion, { ramal, fecha, kmDesde: km, kmHasta: km }),

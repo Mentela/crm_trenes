@@ -657,9 +657,9 @@ export type AtributosDeLaUbicacion = {
 };
 
 /**
- * El valor de cada capa en el km del ramal a la fecha (REQ-RED-008), o «sin dato» donde la capa tiene un hueco. Con
- * `via`, solo el segmento de esa vía o de vía única. Rechaza una fecha inválida (`ubicacion-invalida`, 400) y un km
- * inválido (`km-invalido`, 422).
+ * El valor de cada capa en el km del ramal a la fecha (REQ-RED-008), o «sin dato» donde la capa tiene un hueco. En el km
+ * que comparten dos segmentos, el menor de los dos en cada vía (`segmentosDelKm`); con `via`, solo el de esa. Rechaza una
+ * fecha inválida (`ubicacion-invalida`, 400) y un km inválido (`km-invalido`, 422).
  */
 export async function atributosALaFecha(
   conexion: Conexion,
@@ -670,12 +670,13 @@ export async function atributosALaFecha(
   const via =
     consulta.via !== undefined && (VIAS as readonly string[]).includes(consulta.via) ? consulta.via : undefined;
   const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha: consulta.fecha, ramal, capa: consulta.capas });
+  const tramos = await tramosALaFecha(conexion, { fecha: consulta.fecha, ramal });
   return {
     ramal,
     km,
     fecha: consulta.fecha,
     via: via ?? null,
-    atributos: atributosEn(segmentos, { ramal, km, fecha: consulta.fecha, via }),
+    atributos: atributosEn(segmentos, { ramal, km, fecha: consulta.fecha, via, tramos }),
   };
 }
 
