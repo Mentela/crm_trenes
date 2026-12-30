@@ -2,6 +2,7 @@
 // el punto de composición (ADR 0009 §2), y las tareas siguientes solo suman rutas acá. Toda ruta declara
 // `config.permiso` (ADR 0004: solo mira el rol) y pasa por `../aplicacion/`, que aplica el alcance del usuario (línea y
 // ramal; contrato 7.2.10.2) y es la única que escribe. Las lecturas van a una fecha explícita: la red no tiene «ahora».
+// La de las versiones de un tramo la usa solo para decir la numeración de la que rige, que es la que pide una corrección.
 // Las que escriben (carga inicial y corrección de atributos, T1-379) están en `escrituras.ts`, y las del Acta de TdP
 // (T1-421), en `actaDeTdP.ts`.
 import type { Almacen } from "@crm/archivos";
@@ -11,6 +12,7 @@ import type { Reloj } from "@crm/nucleo";
 import type {} from "@fastify/swagger";
 import type { FastifyPluginAsync } from "fastify";
 import { bajasYCorreccionesDelUsuario, type FiltroDeBajasYCorrecciones } from "../aplicacion/bajasYCorrecciones.ts";
+import { hoyEnArgentina } from "../aplicacion/correcciones.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
 import {
   type ConsultaDeCalibracion,
@@ -149,7 +151,8 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           response: { 200: esquemas.versionesDeTramo, ...esquemas.erroresDeLectura },
         },
       },
-      (request) => versionesDelTramoDelUsuario(db, usuarioDe(request), request.params.tramoId),
+      (request) =>
+        versionesDelTramoDelUsuario(db, usuarioDe(request), request.params.tramoId, hoyEnArgentina(deEscritura)),
     );
 
     app.get<{ Querystring: ConsultaDeSituaciones }>(
@@ -268,7 +271,7 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           summary: "Lo que se dio de baja y lo que se corrigió de la carga de una línea (REQ-RED-004 y REQ-RED-007)",
           description:
             "Los tramos, los límites, las estaciones, los pasos a nivel, las obras de arte y los segmentos de capa dados de " +
-            "baja por mal cargados, y las filas corregidas del listado de ramales con lo que decían, de lo último a lo " +
+            "baja por mal cargados, los responsables anulados, y las filas corregidas del listado de ramales con lo que decían, de lo último a lo " +
             "primero y paginado con cursor. Para verlo antes de confirmar el Acta de TdP, que congela la red (contrato " +
             "5.4.2). El motivo y quién lo pidió salen solo si quien lee es del concesionario. Solo los ramales que el " +
             "usuario ve.",
