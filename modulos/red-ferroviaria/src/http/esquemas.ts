@@ -4,6 +4,7 @@
 // que el serializador no descarte nada.
 import { CAPAS, VIAS } from "../dominio/capas.ts";
 import { TIPOS_FUERA_DE_TRAMO } from "../dominio/fueraDeTramo.ts";
+import { TIPOS_DE_PRECAUCION } from "../dominio/precauciones.ts";
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 export const esquemaDeProblema = {
@@ -506,6 +507,77 @@ export const segmentosDelRamal = {
   type: "object",
   required: ["fecha", "ramal", "numeracion", "segmentos"],
   properties: { fecha, ramal: { type: "string" }, numeracion, segmentos: { type: "array", items: segmentoDeCapa } },
+} as const;
+
+export const consultaDePrestaciones = {
+  type: "object",
+  required: ["fecha", "ramal", "kmDesde", "kmHasta"],
+  additionalProperties: false,
+  properties: { fecha, ramal: codigo, kmDesde: { type: "number" }, kmHasta: { type: "number" } },
+} as const;
+
+const prestacion = (valor: object, que: string) =>
+  ({
+    type: ["object", "null"],
+    description: `${que}; \`null\` es «sin dato»`,
+    properties: {
+      segmentoId: { type: "string" },
+      kmDesde: { type: "number", description: "Del segmento entero, que puede ser más largo que el tramo pedido" },
+      kmHasta: { type: "number" },
+      valor: { type: "object", properties: valor },
+      vigenteDesde: fecha,
+      vigenteHasta: fechaONulo,
+      rtv: {
+        type: ["object", "null"],
+        description: "El RTV que decidió el valor, solo si lee el concesionario. `null` si no tiene: viene del pliego",
+        properties: { nombre: { type: "string" }, cargo: { type: "string" } },
+      },
+    },
+  }) as const;
+
+export const prestacionesDelTramo = {
+  type: "object",
+  required: ["ramal", "kmDesde", "kmHasta", "fecha", "segmentos", "precauciones"],
+  properties: {
+    ramal: { type: "string" },
+    kmDesde: { type: "number" },
+    kmHasta: { type: "number" },
+    fecha,
+    segmentos: {
+      type: "array",
+      description:
+        "De menor a mayor, cortados donde cambia alguno de los dos valores. Sin los km que no son de un tramo",
+      items: {
+        type: "object",
+        properties: {
+          kmDesde: { type: "number" },
+          kmHasta: { type: "number" },
+          via: { type: "string", enum: VIAS, description: "En doble vía, una entrada por cada una" },
+          velocidad: prestacion({ kmPorHora: { type: "number" } }, "La velocidad máxima permanente"),
+          cargaPorEje: prestacion({ toneladas: { type: "number" } }, "La carga por eje permanente"),
+        },
+      },
+    },
+    precauciones: {
+      type: "array",
+      description: "Las que tocan el tramo y rigen en algún momento del día",
+      items: {
+        type: "object",
+        properties: {
+          renglonId: { type: "string" },
+          boletin: { type: "string", description: "El número del boletín de vía" },
+          kmDesde: { type: "number", description: "En las progresivas de la fecha consultada" },
+          kmHasta: { type: "number" },
+          tipo: { type: "string", enum: TIPOS_DE_PRECAUCION },
+          velocidad: { type: "number", description: "En km/h; 0 en el tipo B" },
+          seccion: { type: ["string", "null"] },
+          contacto: { type: ["string", "null"], description: "Solo si lee el concesionario" },
+          rigeDesde: { type: "string", description: "ISO 8601 en UTC" },
+          rigeHasta: { type: ["string", "null"], description: "ISO 8601 en UTC; `null` si nadie la excluyó" },
+        },
+      },
+    },
+  },
 } as const;
 
 export const consultaDeCapa = {

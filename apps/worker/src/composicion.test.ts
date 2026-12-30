@@ -68,6 +68,7 @@ describe("registro del worker (ADR 0009 §2)", () => {
     expect(tareas.map((t) => t.nombre)).toEqual(TAREAS_DE_LA_ETAPA_1);
     expect(suscriptores.map((s) => s.nombre)).toEqual([
       "red-ferroviaria.baja-por-cierre-de-cruce",
+      "red-ferroviaria.precauciones-de-boletines",
       "ambiente.incidentes-desde-sucesos",
     ]);
     for (const { nombre } of [...tareas, ...suscriptores]) {
@@ -291,7 +292,7 @@ describe("arranque del worker con los módulos compuestos", () => {
     const { rows } = await sql<{ name: string }>`select name from pgboss.schedule order by name`.execute(base.db);
     expect(rows.map((r) => r.name)).toEqual([...TAREAS_DE_LA_ETAPA_1].sort());
     expect(iniciado).toContainEqual(
-      expect.objectContaining({ msg: "worker iniciado", suscriptores: 2, tareas: TAREAS_DE_LA_ETAPA_1.length }),
+      expect.objectContaining({ msg: "worker iniciado", suscriptores: 3, tareas: TAREAS_DE_LA_ETAPA_1.length }),
     );
     // Toda tarea registrada se puede encolar a mano (la cola existe con su política singleton).
     for (const nombre of TAREAS_DE_LA_ETAPA_1) await expect(worker.ejecutarAhora(nombre)).resolves.toBeTruthy();

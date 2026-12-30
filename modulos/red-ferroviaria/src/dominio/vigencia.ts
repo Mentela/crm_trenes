@@ -63,6 +63,23 @@ export function fechaCivilEnArgentina(instante: Date): FechaCivil {
   return new Date(instante.getTime() - DESFASE_ARGENTINA_MS).toISOString().slice(0, 10);
 }
 
+/** ISO 8601 con fecha, hora y zona (`Z` o `±hh:mm`): sin zona, el día sería ambiguo. */
+const RE_INSTANTE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+/** El instante que dice un evento de otro módulo, o `null` si no es ISO 8601 con zona o el día no existe. */
+export function instanteConZona(valor: unknown): Date | null {
+  if (typeof valor !== "string") return null;
+  const partes = RE_INSTANTE.exec(valor);
+  if (!partes) return null;
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return null;
+  // Date acepta un 30 de febrero y lo corre al 2 de marzo: el día escrito tiene que existir.
+  const [, a, m, d] = partes;
+  const dia = new Date(Date.UTC(Number(a), Number(m) - 1, Number(d)));
+  if (dia.getUTCMonth() !== Number(m) - 1 || dia.getUTCDate() !== Number(d)) return null;
+  return fecha;
+}
+
 const texto = (valor: unknown) => (typeof valor === "string" ? valor.trim() : "");
 
 /**

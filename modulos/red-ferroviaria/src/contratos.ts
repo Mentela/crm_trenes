@@ -35,6 +35,8 @@ import type {
   CampoFijoDePaso,
   DatosFijosDelPaso,
 } from "./dominio/pasosANivel.ts";
+import type { ExclusionDePrecaucion, Precaucion } from "./dominio/precauciones.ts";
+import type { PrestacionesDeUnSegmento } from "./dominio/prestaciones.ts";
 import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
@@ -167,6 +169,8 @@ export {
   PROTECCIONES_DE_PASO,
   TIPOS_DE_PASO,
 } from "./dominio/pasosANivel.ts";
+export type { TipoDePrecaucion } from "./dominio/precauciones.ts";
+export type { Prestacion, PrestacionesDeUnSegmento } from "./dominio/prestaciones.ts";
 export type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
 export { TIPOS_DE_PUNTO } from "./dominio/puntos.ts";
 export type {
@@ -256,6 +260,8 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   segmentoDeCapaPartido: { tipo: "red-ferroviaria.segmento-de-capa-partido", version: 1 },
   segmentosDeCapaCorridos: { tipo: "red-ferroviaria.segmentos-de-capa-corridos", version: 1 },
   inicioDeImportacionCorregido: { tipo: "red-ferroviaria.inicio-de-importacion-corregido", version: 1 },
+  precaucionIncorporada: { tipo: "red-ferroviaria.precaucion-incorporada", version: 1 },
+  precaucionExcluida: { tipo: "red-ferroviaria.precaucion-excluida", version: 1 },
 } as const;
 
 /** El alta de una línea de la concesión en la carga inicial (T1-379). */
@@ -1777,6 +1783,49 @@ export type Conexion = QueryExecutorProvider;
 /** Un objeto de solo lectura en todos sus niveles. */
 export type SoloLectura<T> = T extends object ? { readonly [K in keyof T]: SoloLectura<T[K]> } : T;
 
+/**
+ * Una precaución de un boletín de vía que la red incorporó a sus consultas (REQ-RED-010; T2-01), sin su `contacto`, que puede
+ * ser el nombre de una persona (Ley 25.326). Los km van como los dijo el boletín.
+ */
+export type DatosPrecaucionIncorporada = Omit<Precaucion, "contacto">;
+export type EventoPrecaucionIncorporada = Evento<"red-ferroviaria.precaucion-incorporada", DatosPrecaucionIncorporada>;
+
+/** Desde cuándo la red deja de dar una precaución. Puede llegar antes que su inclusión. */
+export type DatosPrecaucionExcluida = ExclusionDePrecaucion;
+export type EventoPrecaucionExcluida = Evento<"red-ferroviaria.precaucion-excluida", DatosPrecaucionExcluida>;
+
+/** Un tramo de un ramal, con la fecha explícita. Los km van en cualquier orden y no pueden ser el mismo. */
+export type ConsultaDeTramo = { ramal: string; kmDesde: number; kmHasta: number; fecha: FechaCivil };
+
+/**
+ * Una precaución que rige en algún momento del día consultado (reglamento operativo art. 120): empieza y termina a una hora,
+ * así que quien pregunta por un instante mira `rigeDesde` y `rigeHasta`. Los km van en las progresivas de la fecha
+ * consultada; si ese día la vía no va seguida, el mismo `renglonId` sale una vez por cada parte.
+ */
+export type PrecaucionVigente = Omit<Precaucion, "contacto" | "linea" | "ramal"> & {
+  /** ISO 8601 en UTC; `null` si nadie la excluyó. */
+  rigeHasta: string | null;
+};
+
+/** Lo permanente y, aparte, lo temporal: una precaución nunca cambia el valor permanente (REQ-RED-010). */
+export type VelocidadVigente = SoloLectura<{
+  ramal: string;
+  km: number;
+  fecha: FechaCivil;
+  /** Uno, o uno por vía. Vacío si el km no es de ningún tramo ese día. */
+  permanentes: Omit<PrestacionesDeUnSegmento, "kmDesde" | "kmHasta">[];
+  precauciones: PrecaucionVigente[];
+}>;
+export type VelocidadesDeTramo = SoloLectura<{
+  ramal: string;
+  kmDesde: number;
+  kmHasta: number;
+  fecha: FechaCivil;
+  /** Los pedazos de menor a mayor. Los km que no son de ningún tramo ese día no salen. */
+  segmentos: PrestacionesDeUnSegmento[];
+  precauciones: PrecaucionVigente[];
+}>;
+
 /** Una ubicación por ramal y km, con la fecha de vigencia explícita (sin «ahora» implícito). */
 export type ConsultaDeUbicacion = {
   ramal: string;
@@ -2102,4 +2151,13 @@ export interface ConsultasDeRed {
    * `km-invalido`), y una coordenada sin eje vigente a la fecha (`red-sin-eje` o `ramal-sin-eje`, 422).
    */
   ficha?(conexion: Conexion, consulta: ConsultaDeFicha): Promise<FichaDeUbicacion>;
+  /**
+   * La velocidad máxima y la carga por eje permanentes de un km a la fecha, con su fecha desde y la decisión del RTV, y
+   * aparte las precauciones que lo tocan ese día (REQ-RED-010). La decisión va por su id: quién es el RTV es un dato personal
+   * y no sale por un puerto (ADR 0009 §2; Ley 25.326). Opcional en la interfaz por la misma razón que `estacionesCercanas`;
+   * la de `crearConsultasDeRed()` siempre la trae. Rechaza una fecha o un km inválidos (`ubicacion-invalida` o `km-invalido`).
+   */
+  velocidadVigente?(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<VelocidadVigente>;
+  /** Lo mismo para un tramo, por segmento: los pedazos en los que ninguna de las dos cambia (REQ-RED-010). */
+  velocidadesDeTramo?(conexion: Conexion, consulta: ConsultaDeTramo): Promise<VelocidadesDeTramo>;
 }

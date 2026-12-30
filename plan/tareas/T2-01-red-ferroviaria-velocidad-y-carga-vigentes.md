@@ -3,7 +3,7 @@ id: T2-01
 titulo: Red ferroviaria: velocidad máxima y carga por eje vigentes con su RTV, y precauciones de boletines en la consulta
 etapa: 2
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-RED-010]
 requiere_humano: false
@@ -43,3 +43,45 @@ Registrar la velocidad máxima y la carga por eje permanentes de cada segmento c
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): se agrega la separación de funciones (concesionario, o subcontratista en sus ramales) para que un operador no cambie velocidades ni cargas por eje.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda el contrato de eventos fijado por el consumidor.
+- **Sensible, prioridad alta:** decide quién puede fijar la velocidad máxima y la carga por eje, y guarda datos de personas.
+- **Qué se hizo:**
+  - Las tres rutas que escriben las capas `velocidad` y `carga-por-eje` piden `rtv: { nombre, cargo }` y el fundamento: el alta de un segmento, su corrección (`mal-cargado` o `cambio`) y la corrección del inicio de una importación. Sin él, 422.
+  - Tabla nueva `decisiones_del_rtv` (migración `0032`): una fila por cambio, con el nombre y el cargo. No guarda el valor, que sigue en `segmentos_de_capa`: no hay una segunda tabla de valores permanentes.
+  - El suscriptor `red-ferroviaria.precauciones-de-boletines` y sus tablas `precauciones` y `exclusiones_de_precauciones`. El contrato de los dos eventos de boletines está en el SPEC.md. Eventos nuevos: `precaucion-incorporada` y `precaucion-excluida`.
+  - El puerto suma `velocidadVigente` y `velocidadesDeTramo`, y `GET /red/prestaciones` da lo mismo por HTTP.
+- **La autorización de una suba** es el `acto` con su fecha que ya pedía T1-444. Hay un test por camino: `cambio`, `mal-cargado`, y dar de baja el segmento y volverlo a cargar.
+- **El RTV no sale del puerto.** El criterio pide que las dos consultas devuelvan «su RTV», y el tercero, que manda, que sea reservado; el ADR 0009 §2 no deja que un puerto dé un dato personal. Devuelven `decisionDelRtvId`. El nombre y el cargo los ve solo el concesionario, por `/red/prestaciones`. Si tráfico o STC necesitan el nombre, es otra decisión.
+- **Datos nuevos para el acta (T1-611):** lo que hoy congela el acta de estas dos capas no cambió de forma. Lo nuevo es la decisión del RTV de cada valor: `decisiones_del_rtv.id`, que se busca por el cambio que respalda el valor (`decisionesDeLasVersiones`, `src/aplicacion/decisionesDelRtv.ts`). Si se congela, va el id y no el nombre ni el cargo. Las precauciones son temporales y no se congelan.
+- **Decisiones tomadas, por lo conservador:**
+  - El RTV se pide en todo cambio de esas capas, también si el valor baja, si solo se corrige un km o si se corrige el inicio.
+  - El subcontratista escribe solo el alta y la corrección de un segmento de esas dos capas, en los ramales de su alcance. No da de baja ni corrige el inicio de una importación. Lo que no administra y lo que no existe le responden el mismo 403.
+  - Una precaución rige en un día si rigió en algún momento de ese día en Argentina, y `rigeDesde` y `rigeHasta` dicen la hora.
+  - Si no se puede saber dónde quedó una precaución después de correr un tramo, salen también los km del boletín.
+  - Un renglón que llega otra vez con otros datos se rechaza y rige el primero: para cambiarlo, boletines excluye el renglón y publica otro.
+  - Sin `empresa_id` en las tablas nuevas, como en todo el módulo: la red es una sola y se filtra por línea y ramal (ADR 0009 §2). Escribir fuera del alcance responde 403 y no 404, que es la regla del módulo; leer, 404.
+- **Qué queda sin cubrir:**
+  - Lo importado del anexo III y lo cargado antes de esta tarea no tiene RTV, y sale con `null`.
+  - El primer valor en km que nunca tuvieron uno no es una suba y entra sin acto. Después del Acta de TdP ninguna ruta lo carga (409, carga inicial cerrada): si hace falta, es otra tarea.
+  - El nombre o el cargo de un RTV mal escrito no se corrige: se registra una corrección nueva del segmento.
+  - El alcance del subcontratista es por ramal, no por los km que tiene asignados.
+  - Que el RTV esté lo controla la aplicación, no la base.
+  - Una inclusión rechazada es una precaución que la consulta no da. Queda en `mensajes_rechazados`, que no tiene pantalla ni aviso.
+  - Boletines todavía no publica los eventos: se probó con eventos armados con el contrato. No hay pantalla.
+- **Tests existentes que cambian:** cuatro archivos, ninguno más débil.
+  - `src/http/rutas.test.ts`: exigía la lista exacta de lecturas; exige la misma más `/red/prestaciones`. El de las fechas del año 0000 manda además `kmDesde` y `kmHasta`, que la ruta nueva pide.
+  - `src/http/plugin.test.ts`: exigía que el módulo tuviera un solo suscriptor; exige los dos por su nombre.
+  - `apps/worker/src/composicion.test.ts`, fuera del módulo: exigía la lista exacta de suscriptores y que arrancaran 2; exige la misma más el nuevo, y 3. Sin eso el CI no pasa.
+  - Además, el entorno de los tests por HTTP (`src/http/entorno.test-utils.ts`) agrega el `rtv` a los pedidos de velocidad y de carga por eje que no lo traen: los tests anteriores siguen sin cambios y ninguno prueba que falte. Eso lo prueba `velocidadYCargaPorEje.test.ts`.
+  - `src/db/textosDeLaAuditoria.test.ts`: exigía la lista exacta de columnas marcadas `reservado`; exige la misma más las tres nuevas.
+- **Reglas rotas a propósito:** 18, de a una. 16 hicieron fallar un test de entrada. A las otras dos (el fundamento al cargar con acto, y el contacto de una precaución por HTTP) les faltaba uno: se agregó, y ahora fallan. Los tests de las rutas se escribieron antes que el código y se vieron en rojo; los del suscriptor y del puerto, a la par.
+- **Verificación:** sobre la base del día, con Node 24 y dos procesos: lint, tipos, límites y trazabilidad en verde. `modulos/red-ferroviaria`, `apps/api`, `apps/worker` y `apps/datos-de-prueba`: 218 archivos, 3839 tests pasan y 8 fallan. Los 8 son de `apps/datos-de-prueba/src/cargar.test.ts`, que no se tocó: exigen que el bucket de pruebas no exista, y el MinIO compartido de esta máquina ya lo tenía. Quedan para el CI, con los demás módulos y la cobertura.
+- **Revisión:** la hizo quien escribió el código. Falta la independiente.
+
+## Para la revisión final
+
+- **Tema:** 3. Datos personales y reservados
+- **Prioridad:** alta
+- **Qué cambió:** Para cargar o corregir la velocidad máxima o la carga por eje de un segmento de vía hay que decir qué Responsable Técnico de Vía (RTV) lo decidió, con su nombre, su cargo y el fundamento. Subir cualquiera de las dos sigue exigiendo el acto que lo autoriza, también si se la declara mal cargada o si se da de baja el segmento y se carga otro. Ahora también puede escribir estos dos datos el subcontratista, solo en los ramales que administra; antes solo podía el concesionario. La red guarda además las precauciones que informen los boletines de vía y las muestra aparte, sin cambiar la velocidad permanente. En tests que ya estaban cambiaron cuatro archivos: `rutas.test.ts`, `plugin.test.ts`, `textosDeLaAuditoria.test.ts` y `composicion.test.ts` (este en `apps/worker`) exigían listas exactas de rutas, de suscriptores y de datos reservados, y ahora exigen las mismas más lo nuevo.
+- **Por qué es sensible:** El nombre y el cargo del RTV, y el contacto de una precaución, son datos de personas (Ley 25.326). Y subir la velocidad o la carga sin cumplir los requisitos se multa con 10.000 UP (anexo IV 5.2).
+- **Qué mirar:** El nombre del RTV lo ve solo el concesionario. La CNRT, el operador y el subcontratista ven el valor y su fecha, pero no quién lo decidió, y tampoco lo reciben los otros módulos. ¿La CNRT tiene que ver ese nombre en el sistema, o alcanza con que el concesionario se lo informe? Interpretación: validar con el asesor.
+- **Si está mal:** Si la CNRT lo tiene que ver, se cambia quién lo lee y no se pierde nada, porque está guardado. Un RTV mal escrito no se edita: se registra otra corrección, y la anterior queda. Si el subcontratista no debía poder escribir, hay que quitarle el permiso y revisar lo que cargó, que queda con su autor.

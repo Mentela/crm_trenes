@@ -51,6 +51,8 @@ Las líneas, los ramales, el eje calibrado, los puntos fijos y las estaciones co
 - `actas_de_tdp` (`0020-actas-de-tdp.sql`, REQ-RED-022; T1-421): cada Acta de TdP registrada, con su fecha, su referencia, el PDF firmado (clave, versión, SHA-256 y tamaño), las dos huellas de la red al registrar, quién la registró y quién la respondió. Nace `pendiente` y se responde una sola vez: `confirmada` (con su inventario) o `descartada` (con motivo). La base exige una sola pendiente y una sola confirmada por línea, que confirme otra persona (sin mirar mayúsculas ni espacios), que el inventario sea el de esa acta y esa huella, y que ni la API ni el worker (`crm_app` y `crm_worker`) inserten en `inventarios_de_inicio` sin un acta pendiente de otra persona.
 - `correcciones_de_pasos_a_nivel` (`0021-correcciones-de-pasos-a-nivel.sql`, REQ-RED-013 y REQ-RED-033; T1-419): cada corrección del km, la denominación, la provincia, el tipo o el carácter de un PaN, con lo que decía antes, el valor nuevo, desde cuándo vale y su cambio. Solo se agregan. `pasos_a_nivel` conserva lo cargado; el valor a una fecha es el de la corrección con el inicio más cercano sin pasarla (con el mismo inicio, la última registrada) y, sin ninguna, el cargado. Una corrección se repite, con su propio cambio, en cada día del medio en que haya quedado registrado un inicio con el valor que reemplaza (lo que deja un cambio deshecho). Se lee siempre con `pasosConSusDatos` (`aplicacion/pasosANivel.ts`).
 - `textos_de_la_auditoria` (`0029-textos-de-la-auditoria.sql`, T1-500): los textos que pueden nombrar a una persona y que la auditoría referencia por su id. Solo se agregan. `conformidades_de_correcciones` suma `documento_id`. Detalle en «Textos que la auditoría no copia».
+- `decisiones_del_rtv` (`0032-rtv-y-precauciones.sql`, REQ-RED-010; T2-01): el nombre y el cargo del Responsable Técnico de Vía que decidió un cambio de velocidad máxima o de carga por eje, uno por cambio, con la línea y el ramal. No guarda el valor: sigue en `segmentos_de_capa`. `nombre` y `cargo`, marcados `reservado`.
+- `precauciones` y `exclusiones_de_precauciones` (`0032`, REQ-RED-010; T2-01): cada renglón de un boletín de vía que restringe la circulación, y desde cuándo dejó de regir, con el evento del que salió. Una fila por renglón en cada una; la exclusión puede llegar primero. `contacto`, marcada `reservado`. Las tres tablas solo se agregan.
 - REQ-RED-001 no pide una fecha de conservación propia: un tramo se conserva como todo registro y nunca se borra.
 - La ubicación es siempre ramal y km; las coordenadas se derivan (`plataforma/red`).
 - Los datos que pueden nombrar a una persona (Ley 25.326) están en columnas marcadas `reservado`; ningún evento ni puerto los expone (T1-500). El nombre y el cargo de quien dio una conformidad no están marcados: son la prueba de quién la dio.
@@ -168,6 +170,43 @@ REQ-RED-008 y REQ-RED-009; técnico anexo III, p. 511 a 531, 25.3.7.9, 26.2.6 y 
 - **Desde cuándo rige** (`inicio`): una carga o una importación de las capas no rige desde después de hoy (422). Un inicio mal cargado se corrige con `mal-cargado` e `inicio`, sin otros datos. Para atrás, la primera versión empieza antes. Para adelante, los días anteriores quedan sin versión y las versiones que terminaban antes dejan de valer, sin borrarse. `corregirInicioDeImportacion` lo hace de una vez con los segmentos de una importación que empiezan en `inicioAnterior`, también los de intervención; es todo o nada.
 - **Importación del anexo III** (`importarAnexoIII(db, { linea, archivo, contenido, vigenteDesde }, { actor }, reloj?)`): la planilla `pagina;fila;ramal;sector;via;km_desde;km_hasta;longitud;toneladas_por_eje;velocidad;clase_actual;intervencion;<columna exigida>`, con la columna de la clase exigida de la línea (`clase_concesionario` en Belgrano, `clase_minima` en San Martín y Urquiza); con otra, el archivo se rechaza (`planilla-invalida`, 422). Cada fila da un segmento por capa (clase, velocidad, carga por eje e intervención) desde la vigencia de la importación, con un cambio cuyo fundamento es el anexo. Usa el informe de carga de T1-05 (`importaciones`, entradas con archivo, página, fila, motivo y texto): una celda vacía queda «sin dato» (`sin-dato`, observada; la carga por eje vacía de Belgrano no, porque no la imprime) y un valor que no se reconoce («Según Mant. SOFSA») también, con su texto (`valor-no-reconocido`); se rechazan la fila sin ramal, de longitud cero, con progresivas inválidas, con una vía que no es única, ascendente ni descendente, sin ningún atributo, superpuesta (en el archivo o con lo ya cargado), con un ramal que no está en la red (`ramal-desconocido`) o es de otra línea, y la ya cargada con otros datos. También se rechaza la fila entera (`superposicion`) si una sola de sus capas pide un acto por lo que ya se cargó en esos km, porque un listado no lo trae: el detalle dice qué celdas dejar vacías para volver a importarla, y esa capa se carga después por segmento, con su acto (T1-475). La clase son dos celdas, la actual y la exigida, y un solo segmento: van vacías las dos. Idempotente como la de los listados. Fixtures: `fixtures/anexo-iii/` (extractos; las filas marcadas «cotejar» se cotejan con el PDF).
 
+## Velocidad máxima y carga por eje: el RTV y las precauciones
+
+T2-01; REQ-RED-010; técnico anexo III, 25.3.7.9 y 26.5.2; anexo IV 5.2 (10.000 UP); contrato 21.1.1.
+
+- **El valor permanente** es el de las capas `velocidad` y `carga-por-eje`. No hay otra tabla: cada cambio es una versión nueva, con su fecha desde y su fundamento.
+- **El RTV que lo decide** (`rtv: { nombre, cargo }`, `src/dominio/rtv.ts`) es obligatorio, con el fundamento, en las tres rutas que escriben esas capas: el alta de un segmento, su corrección (`mal-cargado` o `cambio`) y la corrección del inicio de una importación que las trae. Sin él, o con él en otra capa, 422 `cambio-invalido`. En la corrección el fundamento es el `motivo`.
+- **Una suba pide además su autorización**, que es el `acto` con su fecha (T1-444 y T1-475), por cualquiera de esas rutas: declararla `mal-cargado`, o dar de baja el segmento y cargarlo de nuevo, no la evita.
+- **Quién decidió cada valor** sale del cambio que respalda ese dato (`respaldos`): correr un km, partir un segmento o correr su tramo no cambia quién decidió la velocidad. Lo importado del anexo III y lo anterior a T2-01 no tiene RTV.
+- **Es una persona** (Ley 25.326, arts. 4, 9 y 10): su nombre y su cargo no van en ningún evento ni en el log, y la auditoría dice «[reservado]» con el id de cada texto. Por HTTP los ve solo el concesionario. El puerto da `decisionDelRtvId`, no el nombre (ADR 0009 §2).
+- **Quién escribe estas dos capas:** además del concesionario, el `subcontratista` con el ramal en su alcance (contrato 21.1.1), solo en el alta y en la corrección de un segmento. El operador y el subcontratista de otro ramal, 403. El alcance es por ramal, no por km. El inicio de una importación, que toca a la línea entera, sigue siendo del concesionario.
+- **Las precauciones** (reglamento operativo, art. 120) las decide boletines y la red guarda una copia (`src/aplicacion/precauciones.ts`). Van siempre aparte y nunca cambian el valor permanente: quien consulta toma la que restringe más.
+  - Rige en un día si rigió en algún momento de ese día, en hora argentina: `rigeDesde` y `rigeHasta` dicen la hora.
+  - Sus km están en las progresivas del día en que empieza, y se dan en las de la fecha consultada. Si no se puede saber dónde quedó una parte, van también los km del boletín: ante la duda, se restringe de más.
+
+### Eventos de boletines que consume
+
+El suscriptor `red-ferroviaria.precauciones-de-boletines` escucha dos eventos por su nombre. **La red fija su contrato** ([ADR 0012](../../docs/adr/0012-contrato-de-eventos-fijado-por-el-consumidor-y-designaciones.md)): boletines (T2-72, T2-73, T2-78) los publica así, y tráfico (T2-09, T2-12, T2-13) y STC (T2-68) leen lo mismo. Los campos de más se ignoran.
+
+`boletines.restriccion.incluida` · versión 1:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `renglonId` | string | Id del renglón. Un renglón que cambia es una exclusión y otro renglón |
+| `boletin` | string | Número del boletín de vía |
+| `linea`, `ramal` | string | Dónde. El ramal es de esa línea |
+| `kmDesde`, `kmHasta` | number | En cualquier orden; pueden ser el mismo km. En las progresivas del día de `rigeDesde` |
+| `tipo` | `"A"` \| `"B"` | `A`, a velocidad reducida; `B`, no se circula sin autorización de quien está en la vía |
+| `velocidad` | number | km/h, con hasta dos decimales: mayor que 0 y hasta 300 en el tipo A, 0 en el B |
+| `seccion` | string \| null, opcional | Sección de bloqueo |
+| `contacto` | string \| null, opcional | Quién atiende en el lugar. **Reservado:** boletines lo declara en `reservados` (Ley 25.326) |
+| `rigeDesde` | string | ISO 8601 con hora y zona |
+
+`boletines.restriccion.excluida` · versión 1: `renglonId` y `rigeDesde`, el instante desde el que deja de regir.
+
+- **Idempotente** por `evento.id` y por `renglonId`: el mismo renglón con los mismos datos no hace nada. La exclusión puede llegar antes que la inclusión.
+- **Lo que no se puede aplicar** va a `mensajes_rechazados` sin sus datos, y el worker sigue: `no-valida`, `version-desconocida`, `ramal-inexistente` o `renglon-repetido` (el renglón ya llegó con otros datos: rige el primero). **Una inclusión rechazada es una precaución que la consulta no da:** hay que mirar ese registro, que todavía no tiene pantalla ni aviso.
+
 ## Superestructura de los activos lineales
 
 REQ-RED-011; PBCP Belgrano anexo 1, p. 24; PBCP San Martín anexo 1, p. 26; PBCP Urquiza anexo 1, p. 24–25 («Listado de Activos Lineales»); técnico 26.2.6; hallazgos 10 (LB-27), 12 (SM-24) y 13.
@@ -273,7 +312,7 @@ PBCP Belgrano anexo 1, p. 22; PBCP San Martín anexo 1, p. 24; PBCP Urquiza anex
 
 La interfaz está en `src/contratos.ts`; la implementación, `crearConsultasDeRed()`, en `src/consultas.ts` ([ADR 0009](../../docs/adr/0009-modulo-red-y-consultas-entre-modulos.md) §2). Los consumidores importan solo la interfaz (`@crm/red-ferroviaria/contratos`); las apps arman la implementación (`@crm/red-ferroviaria/consultas`) en su punto de composición y la inyectan al registrar a cada consumidor. Los consumidores se prueban con una implementación en memoria de la interfaz, escrita en sus propios tests.
 
-Cada método es `async`, recibe primero la `Conexion` del consumidor (`QueryExecutorProvider`: su `Kysely` o su `Transaction`, con las tablas que sea, para leer dentro de su transacción) y después un objeto con la **fecha de vigencia explícita** (`AAAA-MM-DD`, sin «ahora» implícito). Devuelve objetos planos congelados (`SoloLectura<…>`), sin tipos de Kysely ni filas de la base. Nunca escribe; la red no tiene datos reservados. Una fecha inválida se rechaza con `ubicacion-invalida` (400) y un km inválido con `km-invalido` (422).
+Cada método es `async`, recibe primero la `Conexion` del consumidor (`QueryExecutorProvider`: su `Kysely` o su `Transaction`, con las tablas que sea, para leer dentro de su transacción) y después un objeto con la **fecha de vigencia explícita** (`AAAA-MM-DD`, sin «ahora» implícito). Devuelve objetos planos congelados (`SoloLectura<…>`), sin tipos de Kysely ni filas de la base. Nunca escribe y no da los datos reservados de la red: ni quién es el RTV ni el contacto de una precaución (T2-01). Una fecha inválida se rechaza con `ubicacion-invalida` (400) y un km inválido con `km-invalido` (422).
 
 | Método | Recibe | Devuelve |
 | --- | --- | --- |
@@ -322,6 +361,8 @@ Desde T1-14 suma la **ficha de una ubicación** (REQ-RED-035 y REQ-RED-033; téc
 | Método | Recibe | Devuelve |
 | --- | --- | --- |
 | `ficha(conexion, consulta)` | `ConsultaDeFicha`: `{ ramal, km }` o `{ coordenada, ramal? }` (`{ wgs84: { lon, lat } }` o `{ posgar07: { x, y } }`), más `fecha`, `distanciaKm` (0 a 1.000), y opcionales `tomaDePosesion` y `obras` (las OO y OP comprometidas, `ObraComprometida[]`) para la clase meta | `FichaDeUbicacion`: `ramal`, `km` (a la milésima), `fecha`, `distanciaKm`, `proyeccion` (`{ coordenada, enEje, desvioM }` o `null` si se consultó por km), `dentro`, `tramo` (o `null`), `situacion` (sin el cambio; `null` si el tramo no tiene, o la marca «fuera de la concesión»), `responsables` (o `null` fuera de la concesión), `clase` (cada segmento con `meta: { meta, criterio, obra }`, o `null` si no se conoce la TdP), `velocidad`, `cargaPorEje`, `jurisdiccion` (`{ provincia, departamento, municipio, segmento }` o `null`), `zona`, y `estaciones`, `pasosANivel` y `obrasDeArte` a menos de `distanciaKm` con sus km (las mismas formas que los métodos de cercanía) |
+| `velocidadVigente(conexion, { ramal, km, fecha })` | Ubicación por ramal y km a una fecha | `{ ramal, km, fecha, permanentes, precauciones }` (REQ-RED-010; T2-01). `permanentes`: uno, o uno por vía, `{ via, velocidad, cargaPorEje }`, cada una «sin dato» o `{ segmentoId, kmDesde, kmHasta, valor, vigenteDesde, vigenteHasta, decisionDelRtvId }`; vacío fuera de la concesión. `precauciones`: `{ renglonId, boletin, kmDesde, kmHasta, tipo, velocidad, seccion, rigeDesde, rigeHasta }` |
+| `velocidadesDeTramo(conexion, { ramal, kmDesde, kmHasta, fecha })` | Un tramo de un ramal, en cualquier orden; el mismo km dos veces es `km-invalido` | Lo mismo, con `segmentos` en lugar de `permanentes`: los pedazos `{ via, kmDesde, kmHasta, velocidad, cargaPorEje }` de menor a mayor, cortados donde cambia alguno de los dos valores, sin los km que no son de un tramo. Las precauciones, las que lo tocan |
 
 - **Coordenada**: se proyecta con `coordenadaAKm` de `plataforma/red` sobre el eje vigente a la fecha del ramal pedido o, sin ramal, del ramal cuyo eje pasa más cerca. El km sigue siendo la fuente de verdad: la ficha por coordenada es la del ramal y km proyectados, con `desvioM` para que el consumidor juzgue si el punto está sobre la vía. Sin ningún eje vigente a la fecha se rechaza con `red-sin-eje` (422); con un ramal sin eje, `ramal-sin-eje` (422).
 - **Clase meta**: la TdP sale de la consulta o, si no viene, de `crearConsultasDeRed({ tomaDePosesion })`; sin ninguna, `meta` es `null` (no se inventa). Una TdP mal escrita se rechaza con `ubicacion-invalida` (400).
@@ -454,6 +495,7 @@ Son `GET`, con `config.permiso` `{ accion: "leer", recurso: "red-ferroviaria.red
 | `/red/importaciones?linea&listado&limite&cursor` y `/red/importaciones/:importacionId` | Las importaciones con el resumen y el informe de carga completo (REQ-RED-004); un informe es de una línea entera, así que no lo ve quien tiene el ramal restringido |
 | `/red/bajas-y-correcciones?linea&limite&cursor` | Lo dado de baja por mal cargado, también las asignaciones de responsables anuladas (T1-422), y las filas corregidas de una línea, de lo último a lo primero (T1-514). `motivo` y `autor` salen solo si lee el concesionario; una fila que cambió de ramal pide ver los dos |
 | `/red/segmentos-de-capa?fecha&ramal&capa` | Los segmentos de las capas de la vía de un ramal (REQ-RED-008), con el `versionId` y la `numeracion` de los km a esa fecha, que pide una corrección; sin paginar |
+| `/red/prestaciones?fecha&ramal&kmDesde&kmHasta` | La velocidad máxima y la carga por eje de un tramo, por segmento, y aparte las precauciones (REQ-RED-010; T2-01); `null` es «sin dato». `rtv` y `contacto` salen solo si lee el concesionario |
 | `/red/relevar/huecos?fecha&linea` | Km sin capa (REQ-RED-008), sin jurisdicción (REQ-RED-020) y sin zona (REQ-RED-021) |
 | `/red/relevar/sin-dato?fecha&linea` | Superestructura (REQ-RED-011), PaN (REQ-RED-013) y OdA (REQ-RED-017) sin dato |
 | `/red/relevar/fuera-de-los-tramos?fecha&linea` | Lo que está en km que no son de ningún tramo, sin nombres (ver «Lo que queda fuera de los tramos») |
@@ -465,7 +507,7 @@ En los listados para relevar, con el ramal restringido el total de km de cada l�
 
 T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `POST`, responden 201, con `config.permiso` `{ accion: "escribir", recurso: "red-ferroviaria.red" }`, y no hay ninguna `DELETE`: la base también rechaza el borrado. Cada una audita y publica en la misma transacción que escribe.
 
-- **Quién:** el rol `concesionario` de la empresa concesionaria, con alcance sobre la línea y el ramal; los demás, 403. Un listado, una línea, un ramal nuevo y el nombre de una línea piden la línea entera: quien tiene el ramal restringido recibe 403. Lo que está fuera del alcance responde 403 y no 404 como en las lecturas; lo que no existe, 404.
+- **Quién:** el rol `concesionario` de la empresa concesionaria, con alcance sobre la línea y el ramal; los demás, 403. Un listado, una línea, un ramal nuevo y el nombre de una línea piden la línea entera: quien tiene el ramal restringido recibe 403. Lo que está fuera del alcance responde 403 y no 404 como en las lecturas; lo que no existe, 404. **Excepción** (T2-01): un segmento de velocidad o de carga por eje también lo cargan y lo corrigen los `subcontratista` con ese ramal en su alcance.
 - **Códigos:** 400 entrada mal formada (también un texto con U+0000 o un surrogate suelto, o un id con ceros adelante), 409 si ya está cargado o si los km se leyeron con otras progresivas que las del día en que se toman (`numeracion-concurrente`, ver «Los km después de correr un tramo»), 422 si no cumple una regla del pliego.
 - **Sin conversión de tipos:** a diferencia de las lecturas, el cuerpo se valida con `coerceTypes: false` (`validarSinConvertirTipos`): un `null` donde va un número o un sí/no, o un número mandado como texto, responde 400. Con la conversión de Fastify, un `km: null` se guardaría como 0.
 
@@ -485,7 +527,7 @@ T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `P
 | `pasos-a-nivel`, `obras-de-arte` | Los listados del anexo 1 (`importarPasosANivel`, `importarObrasDeArte`). Avisan en `fueraDeTramo` |
 | `anexo-iii` | La clase actual y la exigida, la velocidad, la carga por eje y la intervención (`importarAnexoIII`) |
 | `activos-lineales` | La superestructura (`importarActivosLineales`) |
-| `segmentos-de-capa` | Un segmento de clase, velocidad, carga por eje o superestructura (`cargarSegmentoDeCapa`), con su acto o su fundamento; la exigida pide el acto y la recibida, el fundamento |
+| `segmentos-de-capa` | Un segmento de clase, velocidad, carga por eje o superestructura (`cargarSegmentoDeCapa`), con su acto o su fundamento; la exigida pide el acto y la recibida, el fundamento. Velocidad y carga por eje piden `fundamento` y `rtv` |
 | `clase-de-via-recibida` | La Clase de Vía recibida de un segmento ya cargado (`cargarClaseRecibida`): `versionId`, `recibida` y `fundamento`. Desde el principio del segmento; si ya la tiene, 409 |
 | `particiones-de-segmentos-de-clase` | Un segmento de clase partido en un km (`partirSegmentoDeClase`, T1-468): `versionId`, `km` y `motivo`. Responde las dos partes con sus versiones. Si la versión ya no vale, 409 `segmento-concurrente` |
 | `ejes` | El eje de un ramal (`registrarEjeDeRamal`) |
@@ -510,7 +552,7 @@ T1-379; contrato 5.4.2, 6.2.1 y 7.2.10.2; plan/decisiones.md, 2026-12-22. Son `P
 | `datos-de-pasos-a-nivel` | Km, denominación, provincia, tipo y carácter ya cargados, con `caso` `mal-cargado` o `cambio` (`corregirDatosDePaso`) |
 | `condicion-legal-de-pasos-a-nivel` | La condición legal (`corregirCondicionLegalDePaso`), con `caso` `mal-cargado` (desde el principio de la equivocada, o de la que regía en `enFecha`) o `cambio` (desde `vigenteDesde`; es el que vale si no se manda el caso). `sin-dato` va solo con `mal-cargado` (422). La que ya rige ese día, 409 |
 | `datos-de-obras-de-arte` | El km o los datos del listado de una OdA, con `caso` `mal-cargado` o `cambio` (`corregirDatosDeObraDeArte`; ver «Obras de arte»). `null` es «sin dato», solo con `mal-cargado` (422) |
-| `segmentos-de-capa` | La vía, los km o los datos de un segmento de clase, velocidad, carga por eje o superestructura, con `caso` `mal-cargado` o `cambio`, o su `inicio` (`corregirSegmentoDeCapa`). Una versión que ya no vale, 409 `segmento-concurrente` |
+| `segmentos-de-capa` | La vía, los km o los datos de un segmento de clase, velocidad, carga por eje o superestructura, con `caso` `mal-cargado` o `cambio`, o su `inicio` (`corregirSegmentoDeCapa`). Velocidad y carga por eje piden `rtv`. Una versión que ya no vale, 409 `segmento-concurrente` |
 | `inicio-de-importaciones` | El inicio de los segmentos de una importación del anexo III o de los activos lineales: `importacionId`, `inicioAnterior`, `inicio` (`corregirInicioDeImportacion`). Pide alcance sobre la línea entera; si ninguno empieza en `inicioAnterior`, 409 |
 
 - Toda corrección lleva `motivo` (sin él, 422 `motivo-obligatorio`), que queda como fundamento del cambio. Valen también después del Acta de TdP: el inventario congelado guarda su propia copia y no cambia. Las estaciones no están en ese inventario (`TIPOS_DE_ELEMENTO`): una corrección `mal-cargado` posterior cambia lo que se lee a la fecha del acta, y lo que decía se reconstruye con `puntos_de_la_red`, `coordenadas_de_puntos`, sus correcciones y la auditoría (T1-420).
@@ -573,6 +615,8 @@ T1-500; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | Discrepancia | `fuente.fotos[].nombre` | `fuente.acta`, `observacion`, `valorNuevo` |
 | Conformidad | `constancia.documento` | nombre y cargo del representante |
 | Importación | `archivo` | `contenido`: las filas de los anexos del pliego, que son públicos |
+| Velocidad y carga por eje (T2-01) | `rtv.nombre`, `rtv.cargo` | `acto`, `fundamento`, `motivo` |
+| Precaución de un boletín (T2-01) | `contacto` | `seccion` |
 | Límites, tramos, situaciones, responsables, jurisdicciones, capas, correcciones, bajas, desafectaciones, acta de TdP | | actos, fuentes, causas, motivos, fundamentos y referencias |
 | Eje | | `acto`, `fundamento` |
 | Zona, activo y autoridad vial (sin ruta todavía: cuando la tengan, la ayuda va en su esquema) | | `acto`, `fundamento`, `descripcion` del activo y nombre de la autoridad, que es un organismo |
@@ -810,6 +854,18 @@ Reservados: ninguno.
 ### `red-ferroviaria.inicio-de-importacion-corregido` · versión 1
 
 Lo publica la corrección del inicio de una importación del anexo III o de los activos lineales (`corregirInicioDeImportacion`, T1-444), uno solo por corrección. Datos (`DatosInicioDeImportacionCorregido`): `importacionId`, `linea`, `listado`, `inicioAnterior`, `inicio`, `segmentoIds`, `corridos`, `acto`, `actoFecha` y `motivo`. Lo que esos segmentos decían antes de `inicio` deja de valer. `corridos` (T1-517), cada uno `{ segmentoId, corrimientos }`, viene solo si el inicio nuevo es de antes de correr un tramo: son los segmentos que esos días tenían otros km, con los `corrimientos` de `segmento-de-capa-corregido`. Sin el autor.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.precaucion-incorporada` · versión 1
+
+Lo publica el suscriptor de boletines cuando la red empieza a dar una precaución en sus consultas (`guardarPrecaucion`, T2-01). Datos (`DatosPrecaucionIncorporada`): `renglonId`, `boletin`, `linea`, `ramal`, `kmDesde`, `kmHasta`, `tipo`, `velocidad`, `seccion` y `rigeDesde`, como los dijo el boletín. Sin el contacto.
+
+Reservados: ninguno.
+
+### `red-ferroviaria.precaucion-excluida` · versión 1
+
+Lo publica el mismo suscriptor cuando llega la exclusión de un renglón (T2-01). Datos (`DatosPrecaucionExcluida`): `renglonId` y `rigeDesde`. Puede salir antes que `precaucion-incorporada`.
 
 Reservados: ninguno.
 

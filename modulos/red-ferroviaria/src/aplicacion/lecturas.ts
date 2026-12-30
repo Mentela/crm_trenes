@@ -151,6 +151,17 @@ async function exigirRamal(conexion: Conexion, usuario: Usuario, ramal: string):
   return fila;
 }
 
+/** Para una lectura de un ramal a una fecha: la fecha existe (400), el rol lee (403) y el ramal está a la vista (404). */
+export async function exigirRamalALaVista(
+  conexion: Conexion,
+  usuario: Usuario,
+  { fecha, ramal }: { fecha: FechaCivil; ramal: string },
+): Promise<void> {
+  exigirFecha(fecha);
+  alcanceDeLaRed(usuario);
+  await exigirRamal(conexion, usuario, ramal);
+}
+
 /** La línea está en el alcance del usuario; si no, 404. */
 export function exigirLinea(usuario: Usuario, linea: string): void {
   const { lineas } = alcanceDeLaRed(usuario);

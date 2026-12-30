@@ -37,6 +37,7 @@ import {
   tramosDelUsuario,
   versionesDelTramoDelUsuario,
 } from "../aplicacion/lecturas.ts";
+import { type ConsultaDePrestaciones, prestacionesDelUsuario } from "../aplicacion/prestaciones.ts";
 import { crearConsultasDeRed } from "../consultas.ts";
 import type { Conexion, LeerActaDeBienes } from "../contratos.ts";
 import { EMPRESA_CONCESIONARIA } from "../dominio/responsables.ts";
@@ -188,6 +189,24 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
         },
       },
       (request) => segmentosDelUsuario(db, usuarioDe(request), request.query),
+    );
+
+    app.get<{ Querystring: ConsultaDePrestaciones }>(
+      "/red/prestaciones",
+      {
+        config: { permiso: leer },
+        schema: {
+          summary: "Velocidad máxima, carga por eje y precauciones de un tramo a una fecha (REQ-RED-010)",
+          description:
+            "La velocidad máxima y la carga por eje permanentes que regían ese día, por segmento, con su fecha desde; un valor " +
+            "`null` es «sin dato». Aparte, las precauciones de los boletines de vía que rigen en algún momento del día, que no " +
+            "las cambian. El RTV que las decidió y el contacto de una precaución los ve solo el concesionario (Ley 25.326).",
+          tags: TAGS_DE_LA_RED,
+          querystring: esquemas.consultaDePrestaciones,
+          response: { 200: esquemas.prestacionesDelTramo, ...esquemas.erroresDeLectura },
+        },
+      },
+      (request) => prestacionesDelUsuario(db, usuarioDe(request), request.query, deEscritura.empresaConcesionaria),
     );
 
     app.get<{ Querystring: ConsultaDeFichaHttp }>(

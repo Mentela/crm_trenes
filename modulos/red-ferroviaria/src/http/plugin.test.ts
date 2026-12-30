@@ -20,8 +20,11 @@ describe("montaje del módulo", () => {
     expect(crearPluginDeRedFerroviaria()).not.toBe(crearPluginDeRedFerroviaria());
   });
 
-  it("el worker recibe las listas de suscriptores y tareas del módulo: la baja por cierre de cruce (T1-41) y ninguna tarea", () => {
-    expect(suscriptores.map((s) => s.nombre)).toEqual(["red-ferroviaria.baja-por-cierre-de-cruce"]);
+  it("el worker recibe las listas de suscriptores y tareas del módulo: la baja por cierre de cruce (T1-41), las precauciones (T2-01) y ninguna tarea", () => {
+    expect(suscriptores.map((s) => s.nombre)).toEqual([
+      "red-ferroviaria.baja-por-cierre-de-cruce",
+      "red-ferroviaria.precauciones-de-boletines",
+    ]);
     expect(tareas).toEqual([]);
   });
 });

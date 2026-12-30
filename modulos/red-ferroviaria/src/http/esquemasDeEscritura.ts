@@ -13,7 +13,7 @@ import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../domi
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
 import { SITUACIONES_DE_TRAMO } from "../dominio/situacion.ts";
-import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
+import { AYUDA_SIN_PERSONAS, AYUDA_SOLO_EL_NOMBRE } from "../dominio/textosEnLaAuditoria.ts";
 import { avisoDeCarga, esquemaDeProblema, segmentoDeCapa } from "./esquemas.ts";
 
 /**
@@ -528,6 +528,15 @@ const datosDeCapa = {
 } as const;
 const claseDeVia = { type: "string", enum: CLASES_DE_VIA } as const;
 const capaDelInventario = { type: "string", enum: CAPAS_DEL_INVENTARIO } as const;
+const rtv = {
+  ...objeto(["nombre", "cargo"], {
+    nombre: { type: "string", maxLength: 200, description: `${AYUDA_SOLO_EL_NOMBRE}. Queda reservado (Ley 25.326)` },
+    cargo: { type: "string", maxLength: 200, description: `Queda reservado. ${enClaro("Solo el cargo")}` },
+  }),
+  description:
+    "El Responsable Técnico de Vía que decide la velocidad máxima o la carga por eje. Obligatorio con esas dos capas y solo " +
+    "con ellas: si no, 422",
+} as const;
 const via = { type: "string", enum: VIAS, description: "Sin ella, la única, que ocupa las dos" } as const;
 export const altaDeSegmento = objeto(["ramal", "capa", "kmDesde", "kmHasta", "valor", "vigenteDesde"], {
   ramal: codigo,
@@ -540,7 +549,11 @@ export const altaDeSegmento = objeto(["ramal", "capa", "kmDesde", "kmHasta", "va
   vigenteDesde: fecha,
   acto,
   actoFecha: fecha,
-  fundamento,
+  fundamento: {
+    ...fundamento,
+    description: enClaro("En qué se apoya. Obligatorio en la velocidad y la carga por eje"),
+  },
+  rtv,
 });
 export const segmentoCargado = {
   description:
@@ -878,6 +891,7 @@ export const correccionDeSegmento = objeto(["versionId", "caso"], {
   acto: actoDeCapa,
   actoFecha: fecha,
   motivo,
+  rtv,
 });
 const datoDeSegmento = { type: ["string", "number", "object", "null"], additionalProperties: true } as const;
 const datosCorregidos = {
@@ -979,6 +993,10 @@ export const correccionDeInicioDeImportacion = objeto(["importacionId", "inicioA
   },
   actoFecha: fecha,
   motivo,
+  rtv: {
+    ...rtv,
+    description: "El RTV, obligatorio si alguno es de velocidad o de carga por eje, y solo entonces (422)",
+  },
 });
 export const inicioDeImportacionCorregido = respuesta("Lo corregido y cuántos segmentos cambiaron de inicio", {
   importacionId: id,

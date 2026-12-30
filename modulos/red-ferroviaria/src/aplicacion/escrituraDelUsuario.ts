@@ -14,8 +14,10 @@ import {
 import { ErrorDeDominio, prohibido, type Reloj } from "@crm/nucleo";
 import { motivoObligatorio, type TablasDeRed } from "@crm/red";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
+import type { Capa } from "../dominio/capas.ts";
 import { textoNoAdmitido } from "../dominio/cargaInicial.ts";
 import { camposQueLaBaseNoAdmite } from "../dominio/inventarioDeInicio.ts";
+import { laDecideElRtv } from "../dominio/rtv.ts";
 import type { ErrorDeCampo } from "../dominio/vigencia.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
@@ -86,6 +88,69 @@ export const esDelConcesionario = (usuario: Usuario, empresaConcesionaria: strin
 export function exigirConcesionarioDeLaRed(usuario: Usuario, empresaConcesionaria: string): void {
   if (!esDelConcesionario(usuario, empresaConcesionaria) || !rolPermite(usuario, "escribir")) {
     throw prohibido("La red la carga y la corrige el concesionario; los demás solo la leen");
+  }
+}
+
+/** Dónde se escribe: la línea, el ramal y, en un segmento de las capas de la vía, su capa. */
+export type LugarDeLaEscritura = { linea: string; ramal?: string; capa?: Capa };
+
+/** Quién puede escribir: `antes`, sin leer nada, y `ahi`, cuando ya se sabe de dónde es. Los dos lanzan 403. */
+export type QuienEscribe = {
+  antes(usuario: Usuario, empresaConcesionaria: string): void;
+  ahi(usuario: Usuario, empresaConcesionaria: string, donde: LugarDeLaEscritura): void;
+};
+
+/** Lo de toda la red: el concesionario, con su alcance. */
+export const EL_CONCESIONARIO: QuienEscribe = {
+  antes: exigirConcesionarioDeLaRed,
+  ahi: (usuario, empresaConcesionaria, { linea, ramal }) =>
+    exigirEscrituraDeLaRed(usuario, empresaConcesionaria, { linea, ...(ramal === undefined ? {} : { ramal }) }),
+};
+
+/**
+ * El subcontratista de ramal, que mantiene los suyos. Sus ramales salen de los responsables de la red (ADR 0009 §4), que lo
+ * dejan siempre con una lista: sin ella no se sabe cuáles administra, y no entra a ninguno.
+ */
+function ramalesQueAdministra(usuario: Usuario): readonly string[] {
+  const { empresas, ramales } = usuario.alcance;
+  const administra = tieneRol(usuario, "subcontratista") && rolPermite(usuario, "escribir") && empresas.length > 0;
+  return administra && ramales !== SIN_RESTRICCION ? ramales : [];
+}
+
+/**
+ * Las capas de la vía: además del concesionario, el subcontratista fija la velocidad máxima y la carga por eje de los
+ * ramales que administra (T2-01; contrato 21.1.1; REQ-ACC-030), y ninguna otra capa. El operador escribe en otros módulos
+ * con la misma línea en su alcance: por eso se mira el rol (anexo IV 5.2).
+ */
+export const QUIEN_ESCRIBE_LAS_CAPAS: QuienEscribe = {
+  antes(usuario, empresaConcesionaria) {
+    if (ramalesQueAdministra(usuario).length > 0 && !tieneRol(usuario, "concesionario")) return;
+    exigirConcesionarioDeLaRed(usuario, empresaConcesionaria);
+  },
+  ahi(usuario, empresaConcesionaria, donde) {
+    const suyos = ramalesQueAdministra(usuario);
+    if (suyos.length === 0 || tieneRol(usuario, "concesionario")) {
+      return EL_CONCESIONARIO.ahi(usuario, empresaConcesionaria, donde);
+    }
+    const { lineas } = usuario.alcance;
+    const deSuLinea = lineas === SIN_RESTRICCION || lineas.includes(donde.linea);
+    const esSuya = donde.capa !== undefined && laDecideElRtv(donde.capa);
+    if (!esSuya || !deSuLinea || donde.ramal === undefined || !suyos.includes(donde.ramal))
+      throw ajenoAlSubcontratista();
+  },
+};
+
+/** El mismo 403 para lo ajeno y para lo que no existe: no le cuenta qué hay en los ramales que no administra. */
+const ajenoAlSubcontratista = () =>
+  prohibido("El subcontratista solo fija la velocidad máxima y la carga por eje de los ramales que administra");
+
+/** `ubicar`, sin que un 404 le diga a un subcontratista que algo ajeno no existe (contrato 7.2.10.2). */
+export async function ubicarParaEscribir<D>(usuario: Usuario, ubicar: () => D | Promise<D>): Promise<D> {
+  try {
+    return await ubicar();
+  } catch (error) {
+    const esAjeno = error instanceof ErrorDeDominio && error.estado === 404 && ramalesQueAdministra(usuario).length > 0;
+    throw esAjeno ? ajenoAlSubcontratista() : error;
   }
 }
 
