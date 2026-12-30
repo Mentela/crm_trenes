@@ -4,11 +4,15 @@ import { fallaDelArranque, iniciarApi } from "./arranque.ts";
 import { componerAsignacionesDeRed, componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
-import { crearLog } from "./log.ts";
+import { instalarFallasDelProceso, ultimaLinea } from "./fallasDelProceso.ts";
+import { crearLog, salidaEnElActo } from "./log.ts";
 
 // Antes que nada y con su propio log: la configuración, que dice el nivel del otro, todavía no se leyó.
-instalarFallasDelProceso({ proceso: process, log: crearLog("fatal"), salir: (codigo) => process.exit(codigo) });
+instalarFallasDelProceso({
+  proceso: process,
+  log: crearLog("fatal", salidaEnElActo),
+  salir: (codigo) => process.exit(codigo),
+});
 
 /** Lee las dos configuraciones y, si alguna falla, nombra juntos los problemas de ambas. */
 function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
@@ -47,6 +51,8 @@ try {
   });
   instalarApagado({ proceso: process, detener: api.detener, log, salir: (codigo) => process.exit(codigo) });
 } catch (error) {
-  log.error(fallaDelArranque(error), "la api no pudo arrancar");
+  // Con el mismo nivel y en el acto: si el log no se puede escribir, va a la salida de error (T1-636).
+  const enElActo = crearLog(configuracion.nivelDeLog, salidaEnElActo);
+  ultimaLinea((...linea) => enElActo.error(...linea), fallaDelArranque(error), "la api no pudo arrancar");
   process.exit(1);
 }
