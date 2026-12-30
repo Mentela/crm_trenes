@@ -12,6 +12,38 @@ import { pasosDeLaPila } from "./pasosDeLaPila.ts";
 /** `ECONNREFUSED`, `ENOSPC` y los demás del sistema, más el de un nombre que no resuelve. */
 const CODIGOS_DEL_SISTEMA = new Set([...[...getSystemErrorMap().values()].map(([nombre]) => nombre), NOTFOUND]);
 const CODIGO_DE_NODE = /^ERR_[A-Z0-9_]{1,60}$/;
+/**
+ * Los de Fastify, sin su `FST_ERR_` (T1-604). Es la lista de `fastify.errorCodes` y no una forma: `FST_ERR_` seguido de
+ * un nombre de persona tiene la misma forma que uno verdadero. Un test la compara con la versión instalada.
+ */
+const CODIGOS_DE_FASTIFY = new Set(
+  `
+  AJV_CUSTOM_OPTIONS_OPT_NOT_ARR AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ ASYNC_CONSTRAINT BAD_STATUS_CODE BAD_TRAILER_NAME
+  BAD_TRAILER_VALUE BAD_URL CTP_ALREADY_PRESENT CTP_BODY_TOO_LARGE CTP_EMPTY_JSON_BODY CTP_EMPTY_TYPE
+  CTP_INSTANCE_ALREADY_STARTED CTP_INVALID_CONTENT_LENGTH CTP_INVALID_HANDLER CTP_INVALID_JSON_BODY
+  CTP_INVALID_MEDIA_TYPE CTP_INVALID_PARSE_TYPE CTP_INVALID_TYPE DEC_AFTER_START DEC_ALREADY_PRESENT
+  DEC_DEPENDENCY_INVALID_TYPE DEC_MISSING_DEPENDENCY DEC_REFERENCE_TYPE DEC_UNDECLARED DUPLICATED_ROUTE
+  ERROR_HANDLER_ALREADY_SET ERROR_HANDLER_NOT_FN FAILED_ERROR_SERIALIZATION
+  FORCE_CLOSE_CONNECTIONS_IDLE_NOT_AVAILABLE HANDLER_TIMEOUT HOOK_INVALID_ASYNC_HANDLER HOOK_INVALID_HANDLER
+  HOOK_INVALID_TYPE HOOK_NOT_SUPPORTED HOOK_TIMEOUT INIT_OPTS_INVALID INSTANCE_ALREADY_LISTENING INVALID_URL
+  LISTEN_OPTIONS_INVALID LOG_INVALID_DESTINATION LOG_INVALID_LOGGER LOG_INVALID_LOGGER_CONFIG
+  LOG_INVALID_LOGGER_INSTANCE LOG_INVALID_LOG_CONTROLLER LOG_LOGGER_AND_LOGGER_INSTANCE_PROVIDED MAX_PARAM_LENGTH
+  MISSING_CONTENTTYPE_SERIALIZATION_FN MISSING_MIDDLEWARE MISSING_SERIALIZATION_FN NOT_FOUND OPTIONS_NOT_OBJ
+  PARENT_PLUGIN_BOOTED PLUGIN_CALLBACK_NOT_FN PLUGIN_DEPENDENCY_NOT_REGISTERED PLUGIN_INVALID_ASYNC_HANDLER
+  PLUGIN_NOT_PRESENT_IN_INSTANCE PLUGIN_NOT_VALID PLUGIN_TIMEOUT PLUGIN_VERSION_MISMATCH QSP_NOT_FN
+  REOPENED_CLOSE_SERVER REOPENED_SERVER REP_ALREADY_SENT REP_INVALID_PAYLOAD_TYPE REP_READABLE_STREAM_LOCKED
+  REP_RESPONSE_BODY_CONSUMED REP_SENT_VALUE REQ_INVALID_VALIDATION_INVOCATION ROOT_PLG_BOOTED
+  ROUTE_BODY_LIMIT_OPTION_NOT_INT ROUTE_BODY_VALIDATION_SCHEMA_NOT_SUPPORTED ROUTE_DUPLICATED_HANDLER
+  ROUTE_HANDLER_NOT_FN ROUTE_HANDLER_TIMEOUT_OPTION_NOT_INT ROUTE_LOG_LEVEL_INVALID ROUTE_METHOD_INVALID
+  ROUTE_METHOD_NOT_SUPPORTED ROUTE_MISSING_CONTENT ROUTE_MISSING_CONTENT_TYPE ROUTE_MISSING_HANDLER
+  ROUTE_OPTIONS_NOT_OBJ ROUTE_REWRITE_NOT_STR SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN SCHEMA_ERROR_FORMATTER_NOT_FN
+  SCH_ALREADY_PRESENT SCH_CONTENT_MISSING_SCHEMA SCH_DUPLICATE SCH_MISSING_ID SCH_RESPONSE_SCHEMA_NOT_NESTED_2XX
+  SCH_SERIALIZATION_BUILD SCH_VALIDATION_BUILD SEND_INSIDE_ONERR SEND_UNDEFINED_ERR VALIDATION
+`
+    .trim()
+    .split(/\s+/)
+    .map((resto) => `FST_ERR_${resto}`),
+);
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 const NOMBRE_DE_CLASE = /^[A-Za-z_$][\w$]{0,79}$/;
 
@@ -27,7 +59,7 @@ function codigoConocido(error: object, clase: string): string | undefined {
   if (typeof code === "string") {
     // El error de `pg`: su código es siempre el SQLSTATE.
     if (clase === "DatabaseError" && SQLSTATE.test(code)) return code;
-    if (CODIGOS_DEL_SISTEMA.has(code) || CODIGO_DE_NODE.test(code)) return code;
+    if (CODIGOS_DEL_SISTEMA.has(code) || CODIGO_DE_NODE.test(code) || CODIGOS_DE_FASTIFY.has(code)) return code;
   }
   // El cliente S3 da casi todos sus errores con la misma clase: el estado HTTP dice cuál fue.
   const estado = $metadata?.httpStatusCode;
@@ -159,22 +191,43 @@ function mensajeDe(error: unknown): unknown {
   }
 }
 
+/** Lo que queda de un dato; `cambio` dice si es otra cosa que lo que había. */
+type Leido = { valor: unknown; cambio: boolean };
+
+/**
+ * Lee una sola vez `objeto[clave]`, con `cambiar` en el lugar de un error, también de los que estén en una lista. Lo que
+ * falla al leerse queda `ilegible`, sin impedir que se escriba lo demás (T1-604).
+ */
+function leer(objeto: object, clave: PropertyKey, cambiar: (error: unknown) => unknown, enLista = false): Leido {
+  try {
+    const valor: unknown = Reflect.get(objeto, clave);
+    // `err` es siempre lo que alguien lanzó, aunque no sea un Error.
+    const lanzado = clave === "err" && valor !== undefined && valor !== null;
+    if (lanzado || esError(valor)) return { valor: cambiar(valor), cambio: true };
+    if (enLista || !Array.isArray(valor)) return { valor, cambio: false };
+    const unos = Array.from({ length: valor.length }, (_, i) => leer(valor, i, cambiar, true));
+    return unos.some(({ cambio }) => cambio)
+      ? { valor: unos.map((uno) => uno.valor), cambio: true }
+      : { valor, cambio: false };
+  } catch {
+    return { valor: ILEGIBLE, cambio: true };
+  }
+}
+
+/** Cada clave de un objeto con lo que queda de su valor, o `undefined` si no se puede saber qué claves tiene. */
+const leerClaves = (objeto: object, cambiar: (error: unknown) => unknown) =>
+  intentar(() => Object.keys(objeto))?.map((clave) => ({ clave, ...leer(objeto, clave, cambiar) }));
+const comoObjeto = (claves: { clave: string; valor: unknown }[]): Record<string, unknown> =>
+  Object.fromEntries(claves.map(({ clave, valor }) => [clave, valor]));
+
 /** Un dato del texto (`"no se pudo: %s", error`), con el código de cada error; mira también sus claves y sus listas. */
 function datoSinErrores(dato: unknown): unknown {
   const codigo = (error: unknown) => intentar(() => codigoDelError(error)) ?? ILEGIBLE;
-  const suelto = (valor: unknown) => {
-    if (esError(valor)) return codigo(valor);
-    return Array.isArray(valor) && valor.some(esError) ? valor.map((uno) => (esError(uno) ? codigo(uno) : uno)) : valor;
-  };
-  const queda = suelto(dato);
-  if (queda !== dato || typeof dato !== "object" || dato === null || Array.isArray(dato)) return queda;
-  const claves = Object.entries(dato).map(([clave, valor]) => [
-    clave,
-    clave === "err" && valor !== undefined && valor !== null ? codigo(valor) : suelto(valor),
-  ]);
-  return claves.some(([clave, valor]) => valor !== Reflect.get(dato, clave as string))
-    ? Object.fromEntries(claves)
-    : dato;
+  const { valor, cambio } = leer({ dato }, "dato", codigo);
+  if (cambio || typeof dato !== "object" || dato === null || Array.isArray(dato)) return valor;
+  const claves = leerClaves(dato, codigo);
+  if (!claves) return ILEGIBLE;
+  return claves.some((clave) => clave.cambio) ? comoObjeto(claves) : dato;
 }
 
 /**
@@ -184,27 +237,26 @@ function datoSinErrores(dato: unknown): unknown {
 export function sinErroresEnteros(argumentos: readonly unknown[]): unknown[] {
   const [primero, ...resto] = argumentos;
   const textos = resto.map(datoSinErrores);
-  if (esError(primero)) return conTexto({ falla: resumenDelError(primero) }, textos, [mensajeDe(primero)]);
+  const entero = () => conTexto({ falla: resumenDelError(primero) }, textos, [mensajeDe(primero)]);
+  // Si no se puede saber si es un error, se escribe como si lo fuera.
+  if (intentar(() => esError(primero)) ?? true) return entero();
   if (typeof primero !== "object" || primero === null) return [primero, ...textos];
 
   const mensajes: unknown[] = [];
-  const resumir = (error: unknown) => {
+  const claves = leerClaves(primero, (error) => {
     mensajes.push(mensajeDe(error));
     return resumenDelError(error);
-  };
-  const cambios: Record<string, unknown> = {};
-  for (const [clave, valor] of Object.entries(primero)) {
-    // `err` es siempre lo que alguien lanzó, aunque no sea un Error.
-    if (clave === "err") {
-      if (valor !== undefined && valor !== null) cambios.falla = resumir(valor);
-    } else if (esError(valor)) cambios[clave] = resumir(valor);
-    else if (Array.isArray(valor) && valor.some(esError)) {
-      cambios[clave] = valor.map((uno) => (esError(uno) ? resumir(uno) : uno));
-    }
+  });
+  if (!claves) return entero();
+  const cambios = claves.filter(({ cambio }) => cambio);
+  if (!cambios.length) return [primero, ...textos];
+  const err = cambios.find(({ clave }) => clave === "err");
+  if (err) {
+    err.clave = "falla";
+    if (err.valor === ILEGIBLE) err.valor = { clase: ILEGIBLE, pila: [] };
   }
-  if (!mensajes.length) return [primero, ...textos];
-  const { err: _, ...objeto } = primero as Record<string, unknown>;
-  return conTexto({ ...objeto, ...cambios }, textos, mensajes);
+  const objeto = comoObjeto([...claves.filter((uno) => uno !== err && uno.clave !== "err"), ...cambios]);
+  return err || mensajes.length ? conTexto(objeto, textos, mensajes) : [objeto, ...textos];
 }
 
 /** Si la línea no trae texto, o el que trae es el mensaje del error, va uno fijo. */

@@ -4,7 +4,7 @@ titulo: Tráfico: importación de la circulación de BCyL y foto de capacidad co
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-05, T2-09, T2-10, T2-11, T2-12, T2-13, T2-18, T2-19, T2-20, T2-21, T2-22, T2-23, T2-24, T2-25, T2-26, T2-27, T2-28, T2-29]
+depende: [T2-87, T2-05, T2-09, T2-10, T2-11, T2-12, T2-13, T2-18, T2-19, T2-20, T2-21, T2-22, T2-23, T2-24, T2-25, T2-26, T2-27, T2-28, T2-29]
 requisitos: [REQ-TRA-003]
 requiere_humano: true
 ---
@@ -32,3 +32,4 @@ Importar la historia de circulación de BCyL y congelar en la TdP la foto de cap
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por la sesión de revisión al partir T2-05, 2026-12-30: suma T2-87, que fija el instante de la toma de posesión.

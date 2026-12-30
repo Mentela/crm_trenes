@@ -44,3 +44,4 @@ Registrar y controlar, como gestión y sin reemplazar la protección vital del S
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): pasa a ser la dueña de las designaciones de tráfico (decisión 5 de T0-31), exige controlador designado para bloqueos, AUV manuales y las transiciones de T2-05, y cierra REQ-TRA-013 con la marca fuera de la AUV vigente que T2-12 no podía hacer.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): nadie crea, revoca ni cambia la vigencia de una designación propia (tests de 403 para autodesignación, autorrevocación y cambio de vigencia propio); se enlaza el ADR 0012.
+- Ajustada por la sesión de revisión al partir T2-05, 2026-12-30: el contrato de los eventos del STC que cambian una circulación se fija acá y en T2-12.
