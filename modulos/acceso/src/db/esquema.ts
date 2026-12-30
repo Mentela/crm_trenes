@@ -2,6 +2,8 @@
 // zona horaria del proceso; los casos de uso lo convierten.
 import type { ColumnType, Generated } from "kysely";
 
+import type { DatosDeCriterios } from "../dominio/criterios.ts";
+
 type Fecha = ColumnType<Date | string, string, string>;
 type FechaOpcional = ColumnType<Date | string | null, string | null, string | null>;
 type Instante = ColumnType<Date, Date | string | undefined, Date | string>;
@@ -109,6 +111,28 @@ export type TablasDeAcceso = {
     modelo_version_id: string;
     firmada_el: Fecha;
     referencia: string;
+    registrado_en: Instante;
+  };
+  /** Versiones de los criterios de asignación (0006): de toda la concesión. Publicada, la fila no cambia. */
+  "acceso.criterios": {
+    id: string;
+    empresa_id: string;
+    numero: number;
+    factores: ColumnType<DatosDeCriterios["factores"], string, never>;
+    cambios: string | null;
+    publicada_en: InstanteOpcional;
+    publicada_por: string | null;
+    conservar_hasta: Fecha;
+    registrado_por: string;
+    registrado_en: Instante;
+    /** Reservadas: las de los compromisos que lleva la auditoría (`criteriosEnLaAuditoria.ts`). Ninguna ruta las muestra. */
+    sal_del_contenido: ColumnType<string, string, never>;
+    sal_de_las_mediciones: ColumnType<string, string, never>;
+  };
+  /** Una por operador registrado y línea en cada publicación, con el mismo instante. */
+  "acceso.constancias_de_criterios": Alcance & {
+    criterios_id: string;
+    publicada_en: ColumnType<Date, Date | string, never>;
     registrado_en: Instante;
   };
   /** Los textos que la auditoría referencia sin copiarlos (0005, T1-502). Solo se agregan y se leen. */

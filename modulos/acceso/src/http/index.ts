@@ -13,17 +13,21 @@ import {
   type CambioDeMarca,
   cambiarVinculacion,
   confirmarAltaDeOperador,
+  crearCriterios,
   crearVersion,
   type DependenciasDeAcceso,
   type FiltroDeConvenios,
+  type FiltroDeCriterios,
   type FiltroDeOperadores,
   type FiltroDeSolicitudes,
   type FiltroDeVersiones,
   leerConvenio,
+  leerCriterios,
   leerOperador,
   leerSolicitud,
   leerVersion,
   listarConvenios,
+  listarCriterios,
   listarOperadores,
   listarSolicitudes,
   listarVersiones,
@@ -33,6 +37,7 @@ import {
   type NuevoOperador,
   pendientesDeLaTransicion,
   presentarVersion,
+  publicarCriterios,
   rechazarSolicitud,
   registrarAdenda,
   registrarConvenio,
@@ -40,6 +45,7 @@ import {
   registrarSolicitud,
   responderVersion,
 } from "../aplicacion/index.ts";
+import type { DatosDeCriterios } from "../dominio/criterios.ts";
 import {
   type Aprobacion,
   type DatosDeNuevaVersion,
@@ -53,10 +59,12 @@ import {
   aprobacion,
   cambioDeVinculacion,
   convenio,
+  criterios,
   erroresDeEscritura,
   erroresDeLectura,
   erroresSinEntrada,
   filtroDeConvenios,
+  filtroDeCriterios,
   filtroDeOperadores,
   filtroDeSolicitudes,
   filtroDeVersiones,
@@ -65,8 +73,10 @@ import {
   nuevaVersion,
   nuevoConvenio,
   nuevoOperador,
+  nuevosCriterios,
   operador,
   paginaDeConvenios,
+  paginaDeCriterios,
   paginaDeOperadores,
   paginaDeSolicitudes,
   paginaDeVersiones,
@@ -85,6 +95,7 @@ export type DependenciasDelModuloDeAcceso = DependenciasDeAcceso;
 const OPERADORES = "/acceso/operadores";
 const SOLICITUDES = "/acceso/solicitudes";
 const CONVENIOS = "/acceso/convenios";
+const CRITERIOS = "/acceso/criterios-de-asignacion";
 const TAGS = ["Acceso abierto"];
 
 type PorId = { Params: { id: string } };
@@ -344,7 +355,84 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
       },
       (request) => pendientesDeLaTransicion(dependencias, usuarioDe(request)),
     );
+
+    rutasDeCriterios(app, dependencias);
   };
+}
+
+/** Rutas de los criterios de asignación (contrato 7.2.3.3): listado, alta en borrador, lectura y publicación. */
+function rutasDeCriterios(app: FastifyInstance, dependencias: DependenciasDeAcceso) {
+  const leer = { accion: "leer" as const, recurso: "acceso.criterios-de-asignacion" };
+  const escribir = { accion: "escribir" as const, recurso: "acceso.criterios-de-asignacion" };
+
+  app.get<{ Querystring: FiltroDeCriterios }>(
+    CRITERIOS,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Versiones de los criterios de asignación de ventanas (REQ-ACC-009)",
+        description:
+          "Cualquier usuario autenticado ve las publicadas. Los borradores, solo el concesionario de la empresa " +
+          "concesionaria, y cada uno que se muestra queda auditado.",
+        tags: TAGS,
+        querystring: filtroDeCriterios,
+        response: { 200: paginaDeCriterios, ...erroresDeLectura },
+      },
+    },
+    (request) => listarCriterios(dependencias, usuarioDe(request), request.query),
+  );
+
+  app.post<{ Body: DatosDeCriterios }>(
+    CRITERIOS,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Versión nueva de los criterios de asignación, en borrador (REQ-ACC-009)",
+        description: "Solo el concesionario de la empresa concesionaria. Su contenido no cambia: un cambio es otra.",
+        tags: TAGS,
+        body: nuevosCriterios,
+        response: { 201: criterios, ...erroresDeEscritura },
+      },
+    },
+    async (request, reply) => {
+      const creados = await crearCriterios(dependencias, usuarioDe(request), request.body);
+      return reply.status(201).header("location", `${CRITERIOS}/${creados.id}`).send(creados);
+    },
+  );
+
+  app.get<PorId>(
+    `${CRITERIOS}/:id`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Una versión de los criterios de asignación, con las constancias de su publicación",
+        description:
+          "La publicada la lee cualquier usuario autenticado. Un borrador, solo el concesionario de la empresa " +
+          "concesionaria (404 a los demás); cada lectura y cada rechazo quedan auditados.",
+        tags: TAGS,
+        params: parametroId,
+        response: { 200: criterios, ...erroresDeLectura },
+      },
+    },
+    (request) => leerCriterios(dependencias, usuarioDe(request), request.params.id),
+  );
+
+  app.post<PorId>(
+    `${CRITERIOS}/:id/publicacion`,
+    {
+      config: { permiso: escribir },
+      schema: {
+        summary: "Publicación de una versión de los criterios, para todos los operadores a la vez (REQ-ACC-009)",
+        description:
+          "Pone la fecha y la hora y deja la constancia de cada operador registrado. No se deshace: la versión " +
+          "publicada no se modifica, y la que regía queda reemplazada.",
+        tags: TAGS,
+        params: parametroId,
+        response: { 200: criterios, ...erroresDeEscritura },
+      },
+    },
+    (request) => publicarCriterios(dependencias, usuarioDe(request), request.params.id),
+  );
 }
 
 const RUTAS_DE_DOCUMENTO: Record<Documento, { ruta: string; recurso: string }> = {

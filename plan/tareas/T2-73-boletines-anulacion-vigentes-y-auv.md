@@ -4,7 +4,7 @@ titulo: Boletines: anulación de boletines de vía, vigentes a cualquier fecha y
 etapa: 2
 modulo: modulos/boletines
 estado: lista
-depende: [T2-13, T2-72]
+depende: [T2-13, T2-72, T2-98]
 requisitos: [REQ-BOL-009, REQ-BOL-010, REQ-BOL-027]
 requiere_humano: true
 ---
@@ -37,4 +37,5 @@ Anular en todo o en parte un boletín de vía sin borrar nada, saber qué rige a
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md) (revisión de la PR #625): espera a [T2-98](T2-98-worker-registrar-el-suscriptor-de-precauciones-de-la-red.md). Sin ese suscriptor, un evento de este módulo no llega nunca a la red. Postergar una exclusión, o anular una parte, exige publicar un renglón nuevo.
 - Ajustada en la revisión de la PR #53 (2026-11-27): deja REQ-BOL-010 y REQ-BOL-027 en curso: los BS, las colaciones, copias, constancias y avisos los crean tareas posteriores; REQ-BOL-010 lo cierra T2-75 (BS) y REQ-BOL-027 T2-81, con la exportación completa.

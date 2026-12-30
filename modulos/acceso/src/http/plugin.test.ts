@@ -56,6 +56,10 @@ describe("montaje del módulo", () => {
         `POST ${ruta}/:id/respuesta ${permiso("escribir", recurso)}`,
       ]),
       `GET /acceso/pendientes-de-transicion ${permiso("leer", "acceso.transicion")}`,
+      `GET /acceso/criterios-de-asignacion ${permiso("leer", "acceso.criterios-de-asignacion")}`,
+      `POST /acceso/criterios-de-asignacion ${permiso("escribir", "acceso.criterios-de-asignacion")}`,
+      `GET /acceso/criterios-de-asignacion/:id ${permiso("leer", "acceso.criterios-de-asignacion")}`,
+      `POST /acceso/criterios-de-asignacion/:id/publicacion ${permiso("escribir", "acceso.criterios-de-asignacion")}`,
     ]);
     await app.close();
   });
