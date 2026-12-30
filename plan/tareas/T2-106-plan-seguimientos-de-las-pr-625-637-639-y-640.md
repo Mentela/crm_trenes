@@ -1,0 +1,34 @@
+---
+id: T2-106
+titulo: Plan: seguimientos de las PR #625, #637, #639 y #640
+etapa: 2
+modulo: plan/tareas
+estado: hecha
+depende: []
+requisitos: []
+requiere_humano: true
+---
+
+## Objetivo
+
+Cargar lo que pidió la sesión de revisión al revisar la velocidad y las precauciones de la vía (PR #625), los desfases de hora (PR #637), la exportación de los contenidos de bienes (PR #639) y los plazos de dos tests (PR #640), y poner al día los registros.
+
+## Criterio de aceptación
+
+- Quedan cargadas T1-644, T2-104 y T2-105. T2-98 espera a T2-104.
+- `plan/decisiones.md` y `plan/revision-final.md` suman filas sin cambiar las que tenían.
+- `node herramientas/tareas.mjs` y `node herramientas/trazabilidad.mjs` no dan errores.
+
+## Notas
+
+- **Dos tareas que ya existían cambian:** T2-98 (espera a T2-104) y T1-620 (suma en su nota un límite que encontró la revisión). A ninguna se le quita una dependencia ni se le cambia el estado.
+- **Los cuatro detalles de la PR #637** y el límite del reloj en `SPEC.md` los suma T2-102 en su propia PR.
+
+## Para la revisión final
+
+- **Tema:** 5. STC y sistema de tráfico
+- **Prioridad:** media
+- **Qué cambió:** se cargan tres tareas. T2-104 corrige casos en que una precaución de la vía puede quedar en otro lugar o perderse, y uno en que un subcontratista podría cambiar la velocidad de vía que no mantiene. T2-105 pide que el reloj de los servidores siga la hora oficial. T1-644 evita que la exportación completa falle por tamaño. T2-98, que conecta las precauciones, espera a T2-104. T1-620 suma un límite en su nota. No cambia código.
+- **Por qué es sensible:** de las precauciones depende a qué velocidad se circula, y del reloj, de quién es cada tren (contrato 5.5.2).
+- **Qué mirar:** ¿están hechas T2-104 y T2-105 antes de la primera toma de posesión real, y T1-644 antes de producción? ¿Sigue sin haber una ruta que cambie el largo de un tramo mientras falte T2-104?
+- **Si está mal:** se cambia en otra PR de plan. Ningún dato cambia.
