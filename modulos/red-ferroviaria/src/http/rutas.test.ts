@@ -608,6 +608,7 @@ describe("OpenAPI", () => {
       "/red/ficha",
       "/red/importaciones",
       "/red/importaciones/{importacionId}",
+      "/red/prestaciones",
       "/red/ramales",
       "/red/relevar/calibracion",
       "/red/relevar/fuera-de-los-tramos",
@@ -633,7 +634,7 @@ describe("las lecturas a una fecha", () => {
     const aUnaFecha = Object.entries(paths).filter(([, { get }]) => get?.parameters?.some((p) => p.name === "fecha"));
     expect(aUnaFecha.map(([ruta]) => ruta)).toEqual(expect.arrayContaining(["/red/tramos", "/red/capa", "/red/ficha"]));
     expect(aUnaFecha.length).toBeGreaterThan(7);
-    const otros: Record<string, string> = { ramal: "c14", km: "10", umbralM: "5" };
+    const otros: Record<string, string> = { ramal: "c14", km: "10", umbralM: "5", kmDesde: "10", kmHasta: "20" };
     for (const [ruta, { get }] of aUnaFecha) {
       const mas = (get?.parameters ?? []).flatMap((p) => (otros[p.name] ? [`&${p.name}=${otros[p.name]}`] : []));
       for (const [fecha, estado] of [

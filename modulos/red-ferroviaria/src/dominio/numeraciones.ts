@@ -362,6 +362,63 @@ export type CampoDeKm = keyof Progresivas;
 /** Más que todos los metros de un ramal: cada tramo tiene su propio lugar en el eje. */
 const LUGAR_DE_CADA_TRAMO = 4_000_000_000;
 
+/** Unos metros de un tramo, con qué vía son en el eje de `enLaVia`, y si en el eje van para el otro lado. */
+type Pieza = { suyos: Metros; eje: Metros; alReves: boolean };
+
+const comunDe = (a: Metros, b: Metros): Metros => [Math.max(a[0], b[0]), Math.min(a[1], b[1])];
+/** Un punto de `de`, contado en `a`: la misma parte del recorrido, desde la misma punta o desde la otra. */
+const pasar = (m: number, de: Metros, a: Metros, alReves: boolean): number => {
+  const parte = de[0] === de[1] ? 0 : Math.round(((m - de[0]) * (a[1] - a[0])) / (de[1] - de[0]));
+  return alReves ? a[1] - parte : a[0] + parte;
+};
+const pasarMetros = (metros: Metros, de: Metros, a: Metros, alReves: boolean): Metros => {
+  const [x, y] = [pasar(metros[0], de, a, alReves), pasar(metros[1], de, a, alReves)];
+  return x < y ? [x, y] : [y, x];
+};
+/** Si entre los dos días el tramo quedó para el otro lado. */
+const seDioVuelta = (tramo: Tramo, de: FechaCivil, a: FechaCivil): boolean => {
+  const [antes, despues] = [versionEn(tramo, de), versionEn(tramo, a)];
+  return antes.kmDesde < antes.kmHasta !== despues.kmDesde < despues.kmHasta;
+};
+/** Las mismas piezas, con los metros del tramo en la numeración de otro día. */
+const piezasEnElDia = (tramo: Tramo, piezas: readonly Pieza[], de: FechaCivil, a: FechaCivil): Pieza[] =>
+  piezas.map(({ suyos, eje, alReves }) => ({
+    suyos: imagen({ tramo, metros: suyos }, de, a),
+    eje,
+    alReves: alReves !== seDioVuelta(tramo, de, a),
+  }));
+const nacio = (tramo: Tramo): FechaCivil => (tramo[0] as VersionDeProgresivas).vigenteDesde;
+
+/**
+ * Qué vía son unos metros de un tramo, dados en su primera numeración. Un tramo que se incorporó donde estaba uno ya
+ * desafectado es la misma vía. Si esos números los tuvieron varios, es la del último que salió.
+ */
+function piezasDe(n: Numeraciones, tramo: Tramo, metros: Metros): Pieza[] {
+  const salieron = n
+    .filter((anterior) => anterior !== tramo)
+    .map((anterior) => ({ anterior, ultima: anterior.at(-1) as VersionDeProgresivas }))
+    .filter(({ ultima }) => ultima.vigenteHasta !== null && ultima.vigenteHasta <= nacio(tramo))
+    .sort((a, b) => ((a.ultima.vigenteHasta as string) > (b.ultima.vigenteHasta as string) ? -1 : 1));
+  const encontradas: Pieza[] = [];
+  let quedan = [metros];
+  for (const { anterior, ultima } of salieron) {
+    const estaba = extremosEnMetros(ultima);
+    const comunes = quedan.filter((q) => seTocan(q, estaba)).map((q) => comunDe(q, estaba));
+    for (const comun of comunes) {
+      const alNacer = imagen({ tramo: anterior, metros: comun }, ultima.vigenteDesde, nacio(anterior));
+      const vuelta = seDioVuelta(anterior, ultima.vigenteDesde, nacio(anterior));
+      for (const { suyos, eje, alReves } of piezasDe(n, anterior, alNacer)) {
+        const aca = pasarMetros(suyos, alNacer, comun, vuelta);
+        encontradas.push({ suyos: aca, eje, alReves: alReves !== vuelta });
+      }
+    }
+    quedan = menos(quedan, comunes);
+  }
+  const lugar = (n.indexOf(tramo) + 1) * LUGAR_DE_CADA_TRAMO;
+  const propias = quedan.map((q): Pieza => ({ suyos: q, eje: [q[0] + lugar, q[1] + lugar], alReves: false }));
+  return [...encontradas, ...propias];
+}
+
 /**
  * Qué vía es, sin importar qué número tenía ese día: pedazos en un eje donde cada tramo tiene su lugar. Dos segmentos tocan
  * la misma vía si y solo si acá comparten metros. Sirve para los controles del acto (contrato 9.6.7; anexo IV 5.2), que
@@ -369,36 +426,8 @@ const LUGAR_DE_CADA_TRAMO = 4_000_000_000;
  * volver a incorporarlo borraría lo que regía.
  */
 export function enLaVia(n: Numeraciones, km: Progresivas, dia: FechaCivil): Metros[] {
-  const alNacer = (tramo: Tramo, metros: Metros): Metros[] => {
-    const nace = (tramo[0] as VersionDeProgresivas).vigenteDesde;
-    const encontrados: Metros[] = [];
-    let quedan = [metros];
-    for (const anterior of n) {
-      const ultima = anterior.at(-1) as VersionDeProgresivas;
-      if (anterior === tramo || ultima.vigenteHasta === null || ultima.vigenteHasta > nace) continue;
-      const estaba = extremosEnMetros(ultima);
-      quedan = quedan.flatMap((q) => {
-        if (!seTocan(q, estaba)) return [q];
-        const comun: Metros = [Math.max(q[0], estaba[0]), Math.min(q[1], estaba[1])];
-        const suyo = imagen(
-          { tramo: anterior, metros: comun },
-          ultima.vigenteDesde,
-          (anterior[0] as VersionDeProgresivas).vigenteDesde,
-        );
-        encontrados.push(...alNacer(anterior, suyo));
-        return (
-          [
-            [q[0], comun[0]],
-            [comun[1], q[1]],
-          ] as Metros[]
-        ).filter(([a, b]) => a < b);
-      });
-    }
-    const lugar = (n.indexOf(tramo) + 1) * LUGAR_DE_CADA_TRAMO;
-    return [...encontrados, ...quedan.map(([a, b]): Metros => [a + lugar, b + lugar])];
-  };
   return pedazosDe(n, km, dia).flatMap((p) =>
-    p.tramo === null ? [p.metros] : alNacer(p.tramo, imagen(p, dia, (p.tramo[0] as VersionDeProgresivas).vigenteDesde)),
+    p.tramo === null ? [p.metros] : piezasDe(n, p.tramo, imagen(p, dia, nacio(p.tramo))).map(({ eje }) => eje),
   );
 }
 
@@ -411,6 +440,168 @@ export function kmDeLaVia(n: Numeraciones, [desde, hasta]: Metros, dia: FechaCiv
   const tramo = n[lugar - 1] as Tramo;
   const metros: Metros = [desde - lugar * LUGAR_DE_CADA_TRAMO, hasta - lugar * LUGAR_DE_CADA_TRAMO];
   return enKm(imagen({ tramo, metros }, (tramo[0] as VersionDeProgresivas).vigenteDesde, dia));
+}
+
+/** Una versión de un tramo, con el orden en que se registró. */
+export type VersionRegistrada = VersionDeProgresivas & { id: string };
+
+/**
+ * Las numeraciones como se conocían cuando la última versión registrada era `hasta`: lo que se registró después no cuenta,
+ * rija desde cuando rija. Un dato guardado entonces dice sus km con esos números, aunque un corrimiento con fecha anterior
+ * haya llegado más tarde (es lo que en `loQueRegiaEn` dice `no_vio`).
+ */
+export function numeracionesConocidas(versiones: readonly VersionRegistrada[], hasta: string): Numeraciones {
+  const seVio = ({ id }: VersionRegistrada) => BigInt(id) <= BigInt(hasta);
+  return numeracionesDe(
+    versiones.filter(seVio).map((v) => {
+      const despues = versiones.some((x) => x.tramoId === v.tramoId && x.vigenteDesde === v.vigenteHasta && !seVio(x));
+      return despues ? { ...v, vigenteHasta: null } : v;
+    }),
+  );
+}
+
+/** Unos km de un tramo con qué vía son; `null` si no son de ninguno. */
+type PiezaDeUnosKm = Pieza | { suyos: Metros; eje: null };
+
+/**
+ * Qué vía son unos km dichos con los números de `conocida` ese día. Lo que ahí no era de ningún tramo se busca entre los que se
+ * registraron después, con los números con que se incorporaron (el que reemplaza a uno mal cargado). Lo que tampoco es de
+ * ellos va sin vía, salvo un hueco entre dos.
+ */
+function piezasDeUnosKm(n: Numeraciones, conocida: Numeraciones, km: Progresivas, dia: FechaCivil): PiezaDeUnosKm[] {
+  const buscar = (en: Numeraciones, metros: Metros): Pieza[] =>
+    pedazosDe(en, enKm(metros), dia).flatMap((p) => {
+      const tramo = n.find((t) => t[0]?.tramoId === p.tramo?.[0]?.tramoId);
+      if (p.tramo === null || tramo === undefined) return [];
+      return piezasEnElDia(p.tramo, piezasDe(n, tramo, imagen(p, dia, nacio(tramo))), nacio(tramo), dia);
+    });
+  const noVistos = n.filter((t) => !conocida.some((c) => c[0]?.tramoId === t[0]?.tramoId));
+  const nuevos = noVistos.map((t) => [t[0] as VersionDeProgresivas]);
+  // Lo que volvió a incorporarse donde estaba un tramo que ya se conocía es esa vía, y sus km se buscaron ahí.
+  const esNueva = ({ eje }: Pieza) => noVistos.some((t) => t === n[Math.floor(eje[0] / LUGAR_DE_CADA_TRAMO) - 1]);
+  const todo = extremosEnMetros(km);
+  const vistas = buscar(conocida, todo);
+  const sin = (piezas: readonly Pieza[]) =>
+    menos(
+      [todo],
+      piezas.map((p) => p.suyos),
+    );
+  const despues = sin(vistas).flatMap((metros) => buscar(nuevos, metros).filter(esNueva));
+  const conVia = [...vistas, ...despues];
+  const deNadie = sin(conVia).filter(([desde, hasta]) => conVia.length === 0 || desde === todo[0] || hasta === todo[1]);
+  return [...conVia, ...deNadie.map((suyos) => ({ suyos, eje: null }))];
+}
+
+/** Como `enLaVia`, para unos km dichos con las numeraciones que se conocían entonces (`numeracionesConocidas`). */
+export const viaDeUnosKm = (n: Numeraciones, conocida: Numeraciones, km: Progresivas, dia: FechaCivil): Metros[] =>
+  piezasDeUnosKm(n, conocida, km, dia).map((p) => p.eje ?? p.suyos);
+
+/** Los metros de unos km, ese día, sin los huecos entre dos tramos. */
+export const sinHuecos = (n: Numeraciones, km: Progresivas, dia: FechaCivil): Metros[] =>
+  pedazosDe(n, km, dia).map((p) => p.metros);
+
+/** Dónde está cada parte de unos pedazos de vía un día. */
+export type UbicadosEnLaVia = {
+  /** Los km que tienen ese día en los tramos que rigen. */
+  estan: Metros[];
+  /** Lo que ese día no es de ningún tramo. */
+  faltan: Metros[];
+};
+
+/** Los tramos con sus piezas, en la numeración de un día. */
+const tramosConPiezas = (n: Numeraciones, dia: FechaCivil) =>
+  n.map((tramo) => {
+    const primera = extremosEnMetros(tramo[0] as VersionDeProgresivas);
+    const piezas = piezasEnElDia(tramo, piezasDe(n, tramo, primera), nacio(tramo), dia);
+    return { rige: rigeEn(versionEn(tramo, dia), dia), piezas };
+  });
+
+const ubicar = (piezas: readonly Pieza[], via: readonly Metros[]) =>
+  piezas.flatMap(({ suyos, eje, alReves }) =>
+    via
+      .filter((v) => seTocan(v, eje))
+      .map((v) => {
+        const comun = comunDe(v, eje);
+        return { eje: comun, km: pasarMetros(comun, eje, suyos, alReves) };
+      }),
+  );
+
+/**
+ * Los km que tienen un día unos pedazos de `enLaVia`, en el tramo que rige ahí aunque sea otro que el de antes: el que salió y
+ * volvió a incorporarse es la misma vía. Un hueco conserva sus números.
+ */
+export function ubicarEnElDia(n: Numeraciones, via: readonly Metros[], dia: FechaCivil): UbicadosEnLaVia {
+  const deTramos = soloDeTramos(via);
+  const rigen = tramosConPiezas(n, dia).filter((t) => t.rige);
+  const ubicados = rigen.flatMap(({ piezas }) => ubicar(piezas, deTramos));
+  return {
+    estan: unidos([...via.filter((v) => !deTramos.includes(v)), ...ubicados.map(({ km }) => km)]),
+    faltan: menos(
+      deTramos,
+      ubicados.map(({ eje }) => eje),
+    ),
+  };
+}
+
+/**
+ * Los km que tienen en la numeración de `fecha` unos que se dijeron con los números de `conocida` del día `dia`. `estan`, en
+ * los tramos que rigen; `dudosos`, los de una vía que ese día no es de ningún tramo: donde estuvo por última vez y donde se
+ * dijo.
+ */
+export function llevarConocidos(
+  n: Numeraciones,
+  conocida: Numeraciones,
+  km: Progresivas,
+  dia: FechaCivil,
+  fecha: FechaCivil,
+): { estan: Progresivas[]; dudosos: Progresivas[] } {
+  if (km.kmDesde === km.kmHasta) return llevarPunto(n, conocida, enMetros(km.kmDesde), dia, fecha);
+  const piezas = piezasDeUnosKm(n, conocida, km, dia);
+  const conVia = piezas.filter((p): p is Pieza => p.eje !== null);
+  const { estan, faltan } = ubicarEnElDia(n, viaDeUnosKm(n, conocida, km, dia), fecha);
+  const yaNoRigen = tramosConPiezas(n, fecha).filter((t) => !t.rige);
+  const dudosos = [
+    ...yaNoRigen.flatMap((t) => ubicar(t.piezas, faltan).map((x) => x.km)),
+    ...ubicar(conVia, faltan).map((x) => x.km),
+  ];
+  return { estan: estan.map(enKm), dudosos: unidos(dudosos).map(enKm) };
+}
+
+/**
+ * Un punto se lleva con el metro de vía que tiene de cada lado: donde se tocan dos tramos pueden quedar en km distintos. El
+ * que no es de ningún tramo conserva su número.
+ */
+function llevarPunto(
+  n: Numeraciones,
+  conocida: Numeraciones,
+  punto: number,
+  dia: FechaCivil,
+  fecha: FechaCivil,
+): { estan: Progresivas[]; dudosos: Progresivas[] } {
+  // Si de un solo lado había un tramo, el punto es la punta de ese, aunque otro se incorpore después del otro lado.
+  const rigenAhi = [0, 1].filter((lado) =>
+    tramosEn(conocida, dia).some((t) => seTocan(extremosEnMetros(t), [punto - lado, punto - lado + 1])),
+  );
+  const lados = (rigenAhi.length > 0 ? rigenAhi : [0, 1]).flatMap((lado) =>
+    piezasDeUnosKm(n, conocida, enKm([punto - lado, punto - lado + 1]), dia).flatMap(({ eje, ...p }) => {
+      if (eje === null) return [];
+      const haciaArriba = (lado === 0) !== ("alReves" in p && p.alReves);
+      const enElEje = haciaArriba ? eje[0] : eje[1];
+      return [{ enElEje, metro: (haciaArriba ? [enElEje, enElEje + 1] : [enElEje - 1, enElEje]) as Metros }];
+    }),
+  );
+  const enUnKm = (m: number) => enKm([m, m]);
+  if (lados.length === 0) return { estan: [enUnKm(punto)], dudosos: [] };
+  const tramos = tramosConPiezas(n, fecha);
+  const deLos = (piezas: readonly Pieza[], { enElEje, metro }: (typeof lados)[number]) =>
+    piezas
+      .filter(({ eje }) => eje[0] <= metro[0] && metro[1] <= eje[1])
+      .map(({ suyos, eje, alReves }) => pasar(enElEje, eje, suyos, alReves));
+  const [rigen, noRigen] = [true, false].map((rige) => tramos.filter((t) => t.rige === rige).flatMap((t) => t.piezas));
+  const estan = lados.map((lado) => deLos(rigen as Pieza[], lado));
+  const faltan = lados.filter((_lado, i) => estan[i]?.length === 0);
+  const dudosos = faltan.flatMap((lado) => [punto, ...deLos(noRigen as Pieza[], lado)]);
+  return { estan: [...new Set(estan.flat())].map(enUnKm), dudosos: [...new Set(dudosos)].map(enUnKm) };
 }
 
 /** Unos km con los números de otro día. */

@@ -42,13 +42,16 @@ import { exigirQueValga, noDadoDeBaja } from "./dadosDeBaja.ts";
 import { exigirPatioConSuKm } from "./datosDeEstacion.ts";
 import { completarDatosFijosDePasoANivel, datosFijosCompletadosDelPasoANivel } from "./datosFijosDePaso.ts";
 import {
+  ahoraEn,
   contextoDe,
   type DependenciasDeEscritura,
-  exigirConcesionarioDeLaRed,
-  exigirEscrituraDeLaRed,
+  EL_CONCESIONARIO,
   exigirMotivo,
   exigirTextosAdmitidos,
+  type LugarDeLaEscritura,
+  type QuienEscribe,
   type TablasDeEscritura,
+  ubicarParaEscribir,
 } from "./escrituraDelUsuario.ts";
 import { candadoDelActaDeTdP } from "./inventarioDeInicio.ts";
 import type { TramoPublico } from "./lecturas.ts";
@@ -59,7 +62,7 @@ import { leerVersiones } from "./redALaFecha.ts";
 
 export type TrxDeCorreccion = Transaction<TablasDeEscritura>;
 type Trx = TrxDeCorreccion;
-type Donde = { linea: string; ramal?: string };
+type Donde = LugarDeLaEscritura;
 type ConMotivo = { motivo: string };
 
 export const hoyEnArgentina = (deps: DependenciasDeEscritura) =>
@@ -75,15 +78,16 @@ export async function escribirEnLaRed<T, D extends Donde>(
   entrada: unknown,
   ubicar: (trx: Trx) => Promise<D>,
   trabajo: (trx: Trx, donde: D) => Promise<T>,
+  quien: QuienEscribe = EL_CONCESIONARIO,
 ): Promise<T> {
-  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  quien.antes(usuario, deps.empresaConcesionaria);
   exigirTextosAdmitidos(entrada);
   return deps.db.transaction().execute(async (trx) => {
-    const donde = await ubicar(trx);
-    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+    const donde = await ubicarParaEscribir(usuario, () => ubicar(trx));
     // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
     // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
     await candadoDelActaDeTdP(donde.linea).execute(trx);
+    await quien.ahi(usuario, deps.empresaConcesionaria, donde, ahoraEn(trx, deps));
     return trabajo(trx, donde);
   });
 }
@@ -95,12 +99,14 @@ export async function corregir<T, D extends Donde>(
   entrada: { motivo?: string; vigenteDesde?: FechaCivil },
   ubicar: (trx: Trx) => Promise<D>,
   trabajo: (trx: Trx, donde: D, motivo: string) => Promise<T>,
+  quien?: QuienEscribe,
 ): Promise<T> {
-  return escribirEnLaRed(deps, usuario, entrada, ubicar, async (trx, donde) => {
+  const conMotivo = async (trx: Trx, donde: D) => {
     const motivo = exigirMotivo(entrada.motivo);
     exigirVigenciaHastaHoy(entrada.vigenteDesde, hoyEnArgentina(deps));
     return trabajo(trx, donde, motivo);
-  });
+  };
+  return escribirEnLaRed(deps, usuario, entrada, ubicar, conMotivo, quien);
 }
 
 export async function ubicarEstacion(trx: Trx, estacionId: string): Promise<{ linea: string; ramal: string }> {

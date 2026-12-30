@@ -273,6 +273,9 @@ export function validarSegmentoDeCapa(entrada: DatosDeSegmentoDeCapa): SegmentoD
   } as SegmentoDeCapa;
 }
 
+/** Las dos vías que cubre un segmento de vía única. */
+export const VIAS_DE_DOBLE_VIA = ["ascendente", "descendente"] as const satisfies readonly Via[];
+
 /** Dos vías se cruzan si son la misma o si una es la única (que ocupa las dos). */
 export const seCruzanLasVias = (a: Via, b: Via) => a === "unica" || b === "unica" || a === b;
 

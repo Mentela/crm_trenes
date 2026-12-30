@@ -94,7 +94,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde la TdP; 10.000 UP por aumentar carga o velocidad sin cumplir los requisitos (anexo IV 5.2)
 - Criterio de aceptación: Cada cambio de velocidad máxima o carga por eje de un segmento queda con fecha desde, el RTV que lo decide y su fundamento; un aumento sin la autorización registrada se rechaza; la consulta a una fecha devuelve el valor vigente ese día; las precauciones temporales no cambian este valor (son de BOL), pero la consulta devuelve las dos
 - Etapa: 2
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-RED-011 · Superestructura de la vía como línea de base
 
