@@ -93,7 +93,8 @@ function normalizar(error: unknown): unknown {
   });
 }
 
-export async function prepararEntorno(): Promise<Entorno> {
+/** Con `tomaDePosesion`, el plugin monta también sus rutas (T2-87); sin él queda como lo arma hoy `apps/api`. */
+export async function prepararEntorno(opciones: Pick<DependenciasDeTrafico, "tomaDePosesion"> = {}): Promise<Entorno> {
   const s3 = await levantarS3DePrueba();
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({
@@ -118,7 +119,7 @@ export async function prepararEntorno(): Promise<Entorno> {
   const dbDuena = crearDb<TablasDeTrafico>(base.pool);
 
   const emisor = await crearEmisorDePrueba();
-  const dependencias: DependenciasDeTrafico = { db, almacen, reloj: relojFijo(AHORA) };
+  const dependencias: DependenciasDeTrafico = { db, almacen, reloj: relojFijo(AHORA), ...opciones };
   const app = Fastify();
   app.setErrorHandler((error, request, reply) => {
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });

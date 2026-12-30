@@ -114,10 +114,10 @@ async function tablasCon(valor: string): Promise<string[]> {
 }
 
 const erroresEn = (lineas: readonly LineaDeLog[], msg: string) =>
-  lineas.filter((l) => l.msg === msg).map((l) => l as LineaDeLog & { err: { message: string } });
+  lineas.filter((l) => l.msg === msg).map((l) => l as LineaDeLog & { falla: Record<string, unknown> });
 
 describe("un error de la base que cita un valor, con los reintentos agotados", () => {
-  it("REQ-PLA-003 y REQ-PLA-011: el valor no queda en el pedido, la auditoría, los eventos ni la cola; el mensaje, solo en el log", async () => {
+  it("REQ-PLA-003 y REQ-PLA-011: el valor no queda en el pedido, la auditoría, los eventos ni la cola, y en el log está la falla sin el valor", async () => {
     const valor = valorDe("20111222");
     await romperAlAuditar("exportar", valor);
     const lineas = await iniciar({ reintentos: 1 });
@@ -125,13 +125,15 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
 
     const salida = await trabajoFallido();
 
-    const motivo = "reintentos agotados: DatabaseError 22P02. El mensaje del error quedó en el log del worker";
+    const motivo =
+      "reintentos agotados: DatabaseError 22P02. En el log del worker quedó dónde falló, sin el mensaje del error";
     expect(await filaDelPedido(base, pedidoId)).toMatchObject({ estado: "fallido", motivo_de_falla: motivo });
     const falla = (await auditoriaDelPedido(base, pedidoId)).filter((a) => a.accion === "fallar");
     expect(falla.map((a) => a.despues.motivoDeFalla)).toEqual([motivo]);
     expect(salida).toMatchObject({
       name: "TrabajoFallido",
-      message: "falló exportacion.completa: DatabaseError 22P02. El mensaje del error quedó en el log del worker",
+      message:
+        "falló exportacion.completa: DatabaseError 22P02. En el log del worker quedó dónde falló, sin el mensaje del error",
     });
     for (const parte of [valor, "20111222", "invalid input syntax"]) expect(await tablasCon(parte)).toEqual([]);
     // El pedido sí está: la búsqueda recorre las tablas que importan.
@@ -139,13 +141,14 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
       expect.arrayContaining(["auditoria.registro", "eventos.outbox", "exportacion.pedidos"]),
     );
 
-    // Los dos intentos dejan su error completo en el log.
+    // Los dos intentos dejan su falla en el log, sin el valor.
     const errores = erroresEn(lineas, "falló un intento del trabajo");
     expect(errores.map((l) => [l.trabajo, l.intento, l.ultimoIntento])).toEqual([
       [TRABAJO, 1, false],
       [TRABAJO, 2, true],
     ]);
-    for (const { err } of errores) expect(err.message).toBe(`invalid input syntax for type integer: "${valor}"`);
+    for (const { falla } of errores) expect(falla).toMatchObject({ clase: "DatabaseError", codigo: "22P02" });
+    for (const parte of [valor, "20111222", "invalid input"]) expect(JSON.stringify(lineas)).not.toContain(parte);
   }, 60_000);
 
   it("REQ-PLA-003 y REQ-PLA-011: si no deja ni cargar el pedido, el valor tampoco queda en la cola", async () => {
@@ -161,9 +164,10 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
       motivo_de_falla: "reintentos agotados: no se pudo cargar el pedido",
     });
     expect(await tablasCon(valor)).toEqual([]);
-    expect(erroresEn(lineas, "falló un intento del trabajo").map((l) => l.err.message)).toEqual([
-      `invalid input syntax for type integer: "${valor}"`,
+    expect(erroresEn(lineas, "falló un intento del trabajo").map((l) => l.falla)).toMatchObject([
+      { clase: "DatabaseError", codigo: "22P02" },
     ]);
+    expect(JSON.stringify(lineas)).not.toContain(valor);
   }, 60_000);
 
   it("REQ-PLA-011: si además no se puede borrar la carpeta temporal, los dos errores quedan en el log", async () => {
@@ -189,12 +193,16 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
 
     expect(salida?.message).toContain("falló exportacion.completa: RangeError.");
     expect(await filaDelPedido(base, pedidoId)).toMatchObject({
-      motivo_de_falla: "reintentos agotados: RangeError. El mensaje del error quedó en el log del worker",
+      motivo_de_falla:
+        "reintentos agotados: RangeError. En el log del worker quedó dónde falló, sin el mensaje del error",
     });
-    expect(erroresEn(lineas, "falló un intento del trabajo").map((l) => l.err.message)).toEqual([`causa con ${valor}`]);
-    expect(erroresEn(lineas, "no se pudo borrar la carpeta temporal").map((l) => l.err.message)).toEqual([
-      "EBUSY: ocupada",
+    expect(erroresEn(lineas, "falló un intento del trabajo").map((l) => l.falla)).toMatchObject([
+      { clase: "RangeError" },
     ]);
+    expect(erroresEn(lineas, "no se pudo borrar la carpeta temporal").map((l) => l.falla)).toMatchObject([
+      { clase: "Error", codigo: "EBUSY" },
+    ]);
+    expect(JSON.stringify(lineas)).not.toContain(valor);
   }, 60_000);
 
   it("REQ-PLA-011: si el trabajo vence, el error que lo cortó queda en el log y no en la base", async () => {
@@ -204,7 +212,7 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
       {
         async alAbrirFoto() {
           await new Promise((listo) => setTimeout(listo, 2500));
-          throw new Error(`corte con ${valor}`);
+          throw new RangeError(`corte con ${valor}`);
         },
       },
     );
@@ -220,8 +228,9 @@ describe("un error de la base que cita un valor, con los reintentos agotados", (
     );
 
     expect(await tablasCon(valor)).toEqual([]);
-    expect(erroresEn(lineas, "la exportación completa venció").map((l) => l.err.message)).toEqual([
-      `corte con ${valor}`,
+    expect(erroresEn(lineas, "la exportación completa venció").map((l) => l.falla)).toMatchObject([
+      { clase: "RangeError" },
     ]);
+    expect(JSON.stringify(lineas)).not.toContain(valor);
   }, 60_000);
 });

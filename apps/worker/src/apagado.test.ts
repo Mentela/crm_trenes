@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import pino from "pino";
 import { describe, expect, it, vi } from "vitest";
 import { instalarApagado } from "./apagado.ts";
+import { logDePrueba } from "./exportacion/pruebas.test-utils.ts";
 
 const log = pino({ level: "silent" });
 
@@ -50,6 +51,20 @@ describe("apagado prolijo del proceso", () => {
     });
     proceso.emit("SIGTERM", "SIGTERM");
     await vi.waitFor(() => expect(salidas).toEqual([1]));
+  });
+
+  it("REQ-PLA-003: si detener falla, el log dice dónde y no el mensaje del error", async () => {
+    const { log: conLineas, lineas } = logDePrueba();
+    const proceso = new EventEmitter();
+    const salir = vi.fn();
+    const detener = async () => {
+      throw new RangeError("Juana Inventada");
+    };
+    instalarApagado({ proceso, detener, log: conLineas, salir });
+    proceso.emit("SIGTERM", "SIGTERM");
+    await vi.waitFor(() => expect(salir).toHaveBeenCalledWith(1));
+    expect(lineas.at(-1)).toMatchObject({ msg: "el apagado falló", falla: { clase: "RangeError" } });
+    expect(JSON.stringify(lineas)).not.toContain("Juana");
   });
 
   it("desinstalar quita los manejadores de señales", () => {
