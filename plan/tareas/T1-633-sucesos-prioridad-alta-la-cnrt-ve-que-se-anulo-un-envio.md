@@ -78,7 +78,7 @@ Cambia uno, porque hay una ruta más: en `src/http/plugin.test.ts`, el inventari
 
 - Los tests de la API, por ruta y con `crm_app`, se escribieron antes del código: 36 en rojo. Los de la pantalla también: 7 en rojo. El e2e se escribió junto con la pantalla.
 - Los de la segunda lectura, también antes: 18 en rojo en la exportación, porque el id de la anulación estaba en `alertas_de_remision`, y 3 en la pantalla.
-- Con Node 24, la base y S3 reales (MinIO local) y `--maxWorkers=2`: `modulos/sucesos`, `apps/api` y `apps/worker`, 200 archivos y 3474 tests en verde. Lint, límites, trazabilidad y los tipos de `@crm/sucesos` y `@crm/web`, en verde. Playwright, solo `remision-a-la-cnrt.spec.ts`: 14 en verde. La corrida completa queda para CI.
+- Con Node 24, la base y S3 reales (MinIO local) y `--maxWorkers=2`: `modulos/sucesos`, `apps/api` y `apps/worker`, 200 archivos y 3498 tests en verde, con `desarrollo` unido (be5f37b9). Lint, límites, trazabilidad y los tipos de `@crm/sucesos`, `@crm/web`, `@crm/api` y `@crm/worker`, en verde. Playwright, solo `remision-a-la-cnrt.spec.ts`: 14 en verde. La corrida completa queda para CI.
 
 ## Para la revisión final
 

@@ -551,7 +551,7 @@ export async function exportarSucesos(
   const filtros = filtrosDeSucesos(alcance, { conLoEmitidoSinEnviar });
   const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
     // Al concesionario le sale entera: la anulación es suya, aunque su alcance no le deje ver el documento.
-    const reglas = conLoEmitidoSinEnviar
+    const reglas: Record<`${string}.${string}`, ReglaDeColumna> = conLoEmitidoSinEnviar
       ? {}
       : { "alertas_de_remision.anulacion_id": await reglaDeLasAlertas(trx, filtros.anulaciones_de_envio_a_la_cnrt) };
     const { destino } = opciones;
