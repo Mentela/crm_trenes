@@ -3,6 +3,7 @@
 // formas del SPEC.md. Los usan las rutas HTTP, el worker y los agentes por igual.
 export type { Concesion, DependenciasDeAcceso } from "./comun.ts";
 export * from "./convenios.ts";
+export * from "./criterios.ts";
 export * from "./operadores.ts";
 export * from "./solicitudes.ts";
 export * from "./versiones.ts";

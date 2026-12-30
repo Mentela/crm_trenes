@@ -6,8 +6,8 @@ Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en e
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`), conservación (`conservacion.ts`) y los textos que la auditoría no copia (`textosEnLaAuditoria.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`); `textosDeLaAuditoria.ts` audita sin los textos reservados |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`), criterios de asignación (`criterios.ts`), lo que la auditoría lleva de ellos (`criteriosEnLaAuditoria.ts`, `compromisoDeHuellas.ts`), conservación (`conservacion.ts`) y los textos que la auditoría no copia (`textosEnLaAuditoria.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`, `criterios.ts`); `textosDeLaAuditoria.ts` audita sin los textos reservados (los criterios se auditan en `criterios.ts`) |
 | `src/http/` | `crearPluginDeAcceso(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías por ahora) |
@@ -34,6 +34,8 @@ Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en e
 - **Solicitud y procedimiento**: cada solicitud guarda la versión aprobada vigente del procedimiento al recibirla (`procedimientoVersion`, o `null` si no había ninguna aprobada).
 - **Convenios a ajustar** (técnico 5.4.2.3): un convenio firmado con una versión del modelo que nunca se aprobó queda «a ajustar» cuando hay otra aprobada, salvo que su versión haya sido utilizable por silencio a la firma y la aprobada se haya aprobado antes de la firma: se firmó con el modelo que regía y solo se ajusta al que se apruebe después. Cuentan las fechas, no el número de versión (T1-111); trae `ajuste` (`firmadoCon` y `aprobado`, con id y número) y sale en `GET /acceso/convenios?aAjustar=true` hasta registrar la adenda (`POST /acceso/convenios/:id/adendas`), que lleva la versión aprobada vigente, su fecha (no antes del convenio ni de la aprobación del modelo, ni después de hoy) y su referencia. Un convenio que no está a ajustar no admite la adenda (409).
 - **Pendientes de la transición** (anexo IV 5.5): `GET /acceso/pendientes-de-transicion` lista el procedimiento y el modelo hasta registrar la presentación de alguna versión; desde la TdP sin presentación, cada uno trae `atraso` con los días (cada día empezado, el de la TdP incluido) y la exposición de 1.000 UP por día («Interpretación: validar con el asesor»: el anexo no dice si cuenta la presentación o la aprobación; se toma la presentación, porque la aprobación no condiciona la TdP, contrato 5.2.3).
+- **Criterios de asignación de ventanas** (REQ-ACC-009; contrato 7.2.3.3; técnico 5.4.1.4): versiones numeradas de toda la concesión, sin operador ni línea. Cada una lleva los cinco factores del contrato (`seguridadOperacional`, `eficiencia`, `continuidad`, `minimoConflicto`, `usoEfectivoHistorico`), cada uno con su `peso` (entero desde 1; los cinco suman 100) y su `medicion` (cómo se mide), y un resumen de `cambios` opcional. Que los cinco pesen y que sumen 100 es «Interpretación: validar con el asesor»: el pliego nombra los factores y no fija pesos. Las faltas salen juntas en un 422 `criterios-invalidos`. El contenido no cambia nunca: un cambio es otra versión. La asignación que los usa es T2-14.
+- **Publicación de los criterios** (REQ-ACC-018; contrato 7.2.3.3 y 7.2.10.1): `borrador` → `vigente`, y `reemplazada` cuando se publica otra. La fecha y la hora las pone el sistema (`publicadaEn`), con precisión de milisegundos, y no se programan ni se retrasan: desde que se confirma, la ve cualquier usuario autenticado, también la reemplazada. Deja una constancia por cada operador registrado y línea, todas con ese mismo instante (el alta sin confirmar de la concesionaria no cuenta); un operador que se registra después la lee igual, sin constancia. La publicación espera a las altas y a las confirmaciones en curso, y las que llegan después la esperan a ella: todo operador registrado antes de `publicadaEn` tiene su constancia (`bloquearAltasDeOperadores`). Quien puede publicar ve todas las constancias, aunque su alcance no nombre a los operadores, y todas van en la auditoría de la publicación. No pide convenio ni pago. Las demás publicaciones y los rubros que faltan son T2-93 y T2-97. Publicar una ya publicada, o una con un número anterior al de la última publicada, es un 409.
 - **Textos que la base no admite** (T1-513 y T1-521): el carácter nulo (U+0000) o un surrogate UTF-16 sin pareja, en la dirección, la consulta o el cuerpo de cualquier ruta, responde 422 `texto-no-admitido` con cada campo en `errores`, sin repetir lo recibido y sin guardar nada. Va después del permiso y antes de validar la forma. El módulo no tiene un control propio: es el de la API para todas las rutas (`apps/api/src/controlDeTextos.ts`), con la regla de `@crm/nucleo`. Montado sin la API, el plugin no lo tiene; el entorno de los tests del módulo (`src/entorno.test-utils.ts`) monta la misma regla.
 
 ## Separación de funciones
@@ -48,7 +50,9 @@ Si el operador es la propia concesionaria (`operadorEmpresaId` igual a `concesio
 
 Es una regla de conflicto de interés en el acceso abierto: la valida una persona en la PR de T1-59.
 
-Las versiones del procedimiento y del modelo las crea, presenta, aprueba y responde un usuario con rol `concesionario` de la empresa de la concesionaria (un operador o un subcontratista reciben 403, y un usuario concesionario de otra empresa con la concesionaria en su alcance, también). La versión vigente la lee cualquier usuario autenticado; un borrador, una presentada sin silencio vencido o una reemplazada, solo un concesionario con la concesionaria en su alcance, sin restricción de línea ni ramal (si no, 404). La adenda de ajuste sigue la misma separación de funciones que el convenio. La lista de pendientes de la transición es del concesionario (403 para los demás roles).
+Las versiones del procedimiento y del modelo las crea, presenta, aprueba y responde un usuario con rol `concesionario` de la empresa de la concesionaria (un operador o un subcontratista reciben 403, y un usuario concesionario de otra empresa con la concesionaria en su alcance, también). La versión vigente la lee cualquier usuario autenticado; un borrador, una presentada sin silencio vencido o una reemplazada, solo un concesionario con la concesionaria en su alcance, sin restricción de línea ni ramal (si no, 404). Los criterios de asignación los carga y los publica un usuario con rol `concesionario`, sin rol `operador`, `subcontratista` ni `cnrt`, de la empresa concesionaria y con ella en su alcance, sin restricción de línea ni ramal; el mismo es el único que lee los borradores (`puedeGestionarCriterios`). A diferencia de las versiones del procedimiento y del modelo, no alcanza con el rol y el alcance: se mira la empresa del usuario. Al crear, los demás reciben 403; al publicar un borrador, 403 un operador o un subcontratista y 404 un concesionario de otra empresa. La regla de los vinculados designados (REQ-ACC-019) es T2-92.
+
+La adenda de ajuste sigue la misma separación de funciones que el convenio. La lista de pendientes de la transición es del concesionario (403 para los demás roles).
 
 ## Rutas
 
@@ -75,9 +79,19 @@ Las versiones del procedimiento y del modelo las crea, presenta, aprueba y respo
 | `POST /acceso/procedimiento/versiones/:id/aprobacion` | escribir `acceso.procedimiento` | Aprobación con fecha y acto |
 | `POST /acceso/procedimiento/versiones/:id/respuesta` | escribir `acceso.procedimiento` | Respuesta de la AR que observa o rechaza la presentada, con fecha y constancia |
 | `… /acceso/convenio-modelo/versiones …` | `acceso.convenio-modelo` | Las mismas seis rutas para el convenio modelo; la presentación abre el silencio de 15 DH |
+| `GET /acceso/criterios-de-asignacion` | leer `acceso.criterios-de-asignacion` | Versiones por `estado`, paginadas por id; los borradores, solo quien los gestiona |
+| `POST /acceso/criterios-de-asignacion` | escribir `acceso.criterios-de-asignacion` | Versión nueva en borrador |
+| `GET /acceso/criterios-de-asignacion/:id` | leer `acceso.criterios-de-asignacion` | Una versión con sus constancias (el operador, la suya; quien puede publicar, todas); 404 si es un borrador ajeno |
+| `POST /acceso/criterios-de-asignacion/:id/publicacion` | escribir `acceso.criterios-de-asignacion` | Publica para todos los operadores en un instante |
 | `GET /acceso/pendientes-de-transicion` | leer `acceso.transicion` | Procedimiento y modelo sin presentar, con el atraso desde la TdP |
 
 Los listados filtran en SQL por el alcance del usuario sobre `operador_empresa_id` y `linea` (contrato 7.2.10.2): el operador ve lo suyo. El acceso abierto no se asigna por ramal, así que un usuario restringido a ramales no ve estos registros. Las rutas por id cargan el registro y llaman `exigir(usuario, accion, { tipo, id, empresa: operadorEmpresaId, linea })` antes de leer o escribir.
+
+## Auditoría de los borradores de los criterios
+
+REQ-ACC-019; contrato 7.2.10.2. Cada borrador que se muestra, por id o en el listado, y cada lectura rechazada queda en la auditoría con la acción `consulta` (`auditarConsulta`), en una transacción confirmada **antes** de responder: si la auditoría falla, la respuesta es un 500 sin el contenido, y un 404 no la revierte. El recurso es `acceso.criterios-de-asignacion/<id>`, o sin id si quien no puede leerlos pide `estado=borrador` en el listado. El registro lleva `empresa`, `linea` (`null`), `tipoDeDato` (`criterios-de-asignacion`), `periodo` (`null`), `version` (el número), `estabaPublicado` (`false`) y `resultado` (`permitida` o `rechazada`). Es la forma que pide T2-07 hoy: el ADR 0025 (T2-94), en Propuesta, puede cambiarla antes de producción. Un intento de publicar un borrador sin poder hacerlo lleva los mismos campos con la acción `publicar-rechazado`. No se audita leer lo publicado, ni un id que no existe. Lo que rechaza el permiso de la ruta (la CNRT al escribir, o un usuario sin rol que lea) no llega al módulo y no queda auditado acá.
+
+Quién cargó y quién publicó una versión (`registradoPor`, `publicadaPor`) sale solo para quien gestiona los criterios; a los demás, `null`.
 
 ## Textos que la auditoría no copia
 
@@ -94,9 +108,10 @@ T1-502; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; 
 | Convenio | las cuatro `clausulas`, `adendas[].referencia` | |
 | Versión del procedimiento o del modelo | `titulo`, `referencia`, `presentacion.constancia`, `aprobacion.acto`, `respuesta.constancia` | `cambios`, `reemplazo.correccion` |
 
+- **Los criterios de asignación** no usan esta tabla: su auditoría lleva compromisos con sal («Compromisos de los criterios», abajo).
 - **Quién firma**: el módulo no guarda el nombre ni el cargo de quien firma un convenio, una adenda o un acto de la AR, solo las fechas y la referencia. Si alguien los escribe en la referencia, están en la tabla.
 - **Los eventos** tampoco llevan los textos de la tabla. Los fundamentos, `motivo` y `correccion` van en claro.
-- **La exportación completa sin los reservados** saca esas mismas columnas (comentario `reservado`): de un operador quedan el código de su empresa, la línea, las fechas de su inscripción y su marca; de una solicitud, su estado, sus fechas y el fundamento del rechazo; de un convenio, las partes por su código, las fechas y la versión del modelo; de una adenda, su fecha y la versión; de una versión, su documento, su número, su estado, sus fechas, el resumen de cambios y el motivo de una corrección. Con los reservados sale todo.
+- **La exportación completa sin los reservados** saca esas mismas columnas (comentario `reservado`): de un operador quedan el código de su empresa, la línea, las fechas de su inscripción y su marca; de una solicitud, su estado, sus fechas y el fundamento del rechazo; de un convenio, las partes por su código, las fechas y la versión del modelo; de una adenda, su fecha y la versión; de una versión, su documento, su número, su estado, sus fechas, el resumen de cambios y el motivo de una corrección; de una versión de los criterios, su número, su empresa, quién la cargó y la publicó, y sus fechas. Con los reservados sale todo.
 - **Límites**: un nombre escrito en un campo que queda en claro no se detecta. La tabla no está encadenada: su fila no se puede cambiar ni borrar, pero la cadena no lo detectaría si alguien con la dueña de la base lo hiciera. Lo auditado y los eventos publicados antes de la 0005 quedan como estaban.
 
 Para reconstruir un cambio, con el rol que lee la base:
@@ -111,13 +126,31 @@ where r.recurso = 'acceso.operador/<id>'
 order by r.secuencia, lado, campo;
 ```
 
+## Compromisos de los criterios
+
+T2-07; REQ-ACC-019; contrato 7.2.10.2; Ley 25.326, art. 4. La auditoría sale entera en toda exportación, también sin los reservados, y nadie recibe los criterios antes de su publicación. Por eso, de un borrador la auditoría lleva un compromiso con sal en vez del contenido (`src/dominio/criteriosEnLaAuditoria.ts`):
+
+| Registro | Qué lleva |
+| --- | --- |
+| Alta (`crear`), y el `antes` de la publicación | `id`, `empresaId`, `numero`, `estado`, `registradoPor`, `registradoEn`, `conservarHasta` y `compromisos` (`contenido` y `mediciones`). Ni pesos, ni mediciones, ni el resumen de `cambios`, ni las sales |
+| Publicación (`publicar`), el `despues` | La versión completa con los pesos, el resumen y las constancias; cada `medicion` como «[reservado]»; los mismos `compromisos`, y `salDelContenido` |
+
+- **`contenido`** compromete los pesos y el resumen de cambios, que al publicar son públicos. Con lo que lleva el registro de la publicación, cualquiera que tenga la cadena vuelve a calcular el compromiso del alta y comprueba que se publicó lo que se había cargado. Con otro peso no coincide.
+- **`mediciones`** compromete cómo se mide cada factor. Es texto libre que puede nombrar a una persona: ni las mediciones ni su sal van nunca a la auditoría, tampoco al publicar. Se comprueba con `factores` y `sal_de_las_mediciones` de `acceso.criterios`, que salen solo en la exportación con los reservados.
+- **Dos sales**, al azar y distintas en cada versión: con una sola, publicar la de los pesos dejaría probar las mediciones. Un hash sin sal no sirve, porque un peso es un número de 1 a 100 y se adivina probando.
+- **Formato**: el de `crm-compromiso-de-huellas-v1` (T1-501; `src/dominio/compromisoDeHuellas.ts`): el SHA-256 de un texto con un renglón para la versión, otro para la sal y uno por dato, `nombre=huella`, ordenados por nombre y cada uno terminado en `\n`. La huella es el SHA-256 del valor en UTF-8; un peso, en decimal (`20`). Los nombres de `contenido` son `<factor>.peso` y `cambios`, que falta si no hay resumen; los de `mediciones`, `<factor>.medicion`.
+- **Exportación sin los reservados**: de un borrador salen su número, su empresa, sus fechas, quién la cargó y sus compromisos; ningún peso, medición, resumen ni sal, en ningún archivo. De una versión publicada salen los pesos, el resumen y la sal del contenido, solo en el registro de auditoría de su publicación; las mediciones y su sal, en ningún lado. Con los reservados sale todo.
+- **Por fuera de la auditoría**: los eventos no llevan nada de esto, el registro de cada lectura de un borrador lleva solo el número de la versión, y el módulo no escribe en el log.
+- **Límite**: si se pierden la fila y su sal, los compromisos de un borrador ya no se pueden comprobar. La base no deja cambiarla ni borrarla.
+
 ## Datos
 
 - Toda tabla rechaza `DELETE` y `TRUNCATE` en la base (`acceso.rechazar_borrado()`, migración `0001-inalterabilidad.sql`) y lleva `conservar_hasta`: fin de la concesión más 10 años (contrato 24.3.3). Cada tabla nueva de registros lleva los dos triggers y esa columna.
 - Cada tabla lleva `empresa_id` (empresa del usuario que registró), `operador_empresa_id` y `linea`, con índice (contrato 7.2.10.2). La base rechaza el cambio de cualquiera de los tres (`acceso.empresas_inmutables()`), el cambio de una solicitud resuelta (`acceso.solicitud_resuelta_inmutable()`) y cualquier `UPDATE` del historial de la marca o de un convenio (`acceso.rechazar_cambio()`). Las reglas de la marca (causa si y solo si vinculado; la concesionaria, vinculada por ser el concesionario) y las cláusulas del convenio también están como `check`.
 - `acceso.versiones` (migración `0003-procedimiento-y-convenio-modelo.sql`) lleva `empresa_id` con índice, sin operador ni línea porque los documentos son de toda la concesión; la base rechaza cambiar su contenido o los datos ya puestos de su presentación, aprobación o reemplazo, y que el estado retroceda (`acceso.version_inmutable()`), y no admite dos aprobadas ni dos presentadas del mismo documento (índices únicos parciales). `solicitudes.procedimiento_version_id` y `convenios.modelo_version_id` apuntan a ella; un convenio nuevo sin versión del modelo no entra (`modelo_versionado`, `not valid` para los anteriores a la migración). La migración `0004-respuesta-de-la-ar-y-fecha-del-reemplazo.sql` suma la respuesta de la AR (`respondida_el`, `resultado_de_respuesta`, `constancia_de_respuesta`, `respondida_por`), la fecha efectiva del reemplazo (`reemplazada_el`, completada para los reemplazos anteriores con la presentación o la aprobación de la versión nueva) y el motivo de una corrección (`correccion`); `version_inmutable()` también rechaza cambiarlos una vez puestos. `acceso.adendas` repite la empresa del operador y la línea de su convenio con una clave foránea compuesta y no admite `UPDATE`.
 - `acceso.textos_de_la_auditoria` (migración `0005-textos-de-la-auditoria.sql`, T1-502): `recurso`, `campo`, `texto` (reservado), `empresa_id` con índice y `conservar_hasta` del registro de donde sale, quién y cuándo. No lleva operador ni línea: se autoriza por su recurso, y ninguna ruta la muestra. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`. La misma migración marca `reservado` las columnas de origen.
-- `crm_app` tiene `select`, `insert` y `update` sobre operadores, solicitudes y versiones, y `select` e `insert` sobre vinculaciones, convenios, adendas y los textos de la auditoría.
+- `acceso.criterios` (migración `0006-criterios-de-asignacion.sql`): `empresa_id` con índice, sin operador ni línea. La base exige los cinco factores con pesos que sumen 100, que la versión nazca en borrador, que de un borrador solo cambie su publicación, y que la hora y el número avancen con cada publicación; guarda las dos sales de cada versión (`sal_del_contenido` y `sal_de_las_mediciones`), que no se repiten ni cambian, y marca `reservado` las dos, `factores` y `cambios`; una versión publicada rechaza todo `UPDATE` (`acceso.criterios_inmutables()`). Que está reemplazada se calcula al leer. `acceso.constancias_de_criterios` lleva una fila por operador y línea, con índice por empresa y por alcance, no admite `UPDATE`, y su clave foránea `(criterios_id, publicada_en)` impide un instante distinto del de la publicación.
+- `crm_app` tiene `select`, `insert` y `update` sobre operadores, solicitudes, versiones y criterios, y `select` e `insert` sobre vinculaciones, convenios, adendas, constancias de criterios y los textos de la auditoría.
 
 ## Eventos que publica
 
@@ -206,5 +239,17 @@ Reservados: ninguno.
 ### `acceso.adenda-registrada` · versión 1
 
 Lo publica la adenda que ajusta un convenio al modelo aprobado (REQ-ACC-003). Datos: los campos comunes más `adendaId`, `convenioId`, `modeloVersionId`, `firmadaEl` y `conservarHasta`.
+
+Reservados: ninguno.
+
+### `acceso.criterios-creados` · versión 1
+
+Lo publica el alta de una versión de los criterios de asignación en borrador (REQ-ACC-009). Datos: `criteriosId`, `empresaId` (la concesionaria), `numero` y `conservarHasta`. No lleva factores ni pesos.
+
+Reservados: ninguno.
+
+### `acceso.criterios-publicados` · versión 1
+
+Lo publica la publicación de una versión (REQ-ACC-009). Datos: `criteriosId`, `empresaId`, `numero`, `publicadaEn` (el instante, el mismo para todos los operadores) y `reemplazaA` (id de la que regía, o `null`). No lleva factores ni pesos: se piden por la API.
 
 Reservados: ninguno.
