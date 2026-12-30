@@ -464,6 +464,49 @@ export const responsableCargado = respuesta("El responsable asignado", {
   vigenteHasta: fechaONulo,
 });
 
+// ---------------------------------------------------------------------------------------------------------------
+// Lo que cambia durante toda la concesión (T1-422)
+
+const { fundamento: _delEje, ...delEje } = altaDeEje.properties;
+export const cambioDeEje = objeto(["ramal", "vertices", "kmInicial", "kmFinal"], { ...delEje, numeracion, motivo });
+const { fundamento: _deLaSituacion, ...deLaSituacion } = altaDeSituacion.properties;
+export const cambioDeSituacion = objeto(["tramoId", "situacion", "causa", "acto", "actoFecha"], {
+  ...deLaSituacion,
+  motivo,
+});
+const { fundamento: _delResponsable, ...delResponsable } = altaDeResponsable.properties;
+export const asignacionDeResponsable = objeto(
+  ["ramal", "kmDesde", "kmHasta", "funcion", "empresa", "tipo", "acto", "actoFecha"],
+  { ...delResponsable, motivo },
+);
+export const bajaDeResponsable = objeto(["responsableId"], {
+  responsableId: id,
+  vigenteDesde: { ...fecha, description: "AAAA-MM-DD: el primer día en que ya no rige; si falta, la fecha del acto" },
+  acto,
+  actoFecha: fecha,
+  motivo,
+});
+export const responsableDadoDeBaja = respuesta("La asignación con su fin", {
+  ...responsableCargado.properties,
+  finAnterior: { type: ["string", "null"], description: "El fin que tenía, si la baja lo adelantó; si no, `null`" },
+});
+export const anulacionDeResponsable = objeto(["responsableId"], { responsableId: id, motivo });
+export const responsableAnulado = respuesta("Lo que decía la asignación anulada", responsableCargado.properties);
+/** Los textos quedan en el módulo; la auditoría y el evento no los llevan (T1-500; Ley 25.326). */
+export const accionLegalDePaso = objeto(["pasoANivelId", "fecha", "tipo", "constancia"], {
+  pasoANivelId: id,
+  fecha,
+  tipo: texto(200, enClaro("Qué acción es")),
+  constancia: texto(500, enClaro("Dónde consta: el expediente o la presentación, con su número")),
+});
+export const accionLegalRegistrada = respuesta("La acción legal registrada, sin sus textos", {
+  accionId: id,
+  pasoANivelId: id,
+  fecha,
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+
 const datosDeCapa = {
   type: "object",
   minProperties: 1,

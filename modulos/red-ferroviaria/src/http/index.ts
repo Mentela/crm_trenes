@@ -271,7 +271,7 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           summary: "Lo que se dio de baja y lo que se corrigió de la carga de una línea (REQ-RED-004 y REQ-RED-007)",
           description:
             "Los tramos, los límites, las estaciones, los pasos a nivel, las obras de arte y los segmentos de capa dados de " +
-            "baja por mal cargados, y las filas corregidas del listado de ramales con lo que decían, de lo último a lo " +
+            "baja por mal cargados, los responsables anulados, y las filas corregidas del listado de ramales con lo que decían, de lo último a lo " +
             "primero y paginado con cursor. Para verlo antes de confirmar el Acta de TdP, que congela la red (contrato " +
             "5.4.2). El motivo y quién lo pidió salen solo si quien lee es del concesionario. Solo los ramales que el " +
             "usuario ve.",
