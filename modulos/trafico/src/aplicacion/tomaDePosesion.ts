@@ -21,6 +21,7 @@ import type { TablasDeTrafico } from "../db/esquema.ts";
 import { ORDEN_DEL_PRIMER_HECHO } from "../dominio/circulaciones.ts";
 import {
   type CambioDeLado,
+  type CuentaConHuella,
   type CuentaDeCambios,
   cambiosDeLado,
   type DiferenciaConLaConfiguracion,
@@ -129,27 +130,29 @@ export function puertoDe(deps: DependenciasDeTrafico): PuertoDeLaTomaDePosesion 
  * previos: con el primer paso a las 14:05 y los demás a las 10:10, 10:20 y 10:30, el de las 10:10 no frena aunque su hora
  * esté bien, y los otros dos sí. Lo que no frena pasa a BCyL igual, y por eso sale en los números (`contarCambios`). El
  * primer hecho cuenta siempre, porque de él sale de quién es el tren. «Interpretación: validar con el asesor».
+ *
+ * Todas las horas son las que valen: la corregida entre dos personas, si el paso la tiene (T2-101).
  */
 async function exigirQueNoCorraLoPropio(trx: Trx, linea: string, vigente: Date, nueva: Date): Promise<void> {
   const { cuantos } = await trx
-    .selectFrom("trafico.transiciones_de_circulacion as t")
+    .selectFrom("trafico.pasos_de_circulacion as t")
     .select((eb) => eb.fn.countAll<string>().as("cuantos"))
     .where("t.linea", "=", linea)
     // Programar un tren no es un hecho de la operación.
     .where("t.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
-    .where("t.hora_del_hecho", ">=", vigente)
-    .where("t.hora_del_hecho", "<", nueva)
+    .where("t.hora_vigente", ">=", vigente)
+    .where("t.hora_vigente", "<", nueva)
     .where((eb) =>
       eb.or([
         eb("t.orden", "=", ORDEN_DEL_PRIMER_HECHO),
         eb.exists(
           eb
-            .selectFrom("trafico.transiciones_de_circulacion as previa")
+            .selectFrom("trafico.pasos_de_circulacion as previa")
             .select("previa.id")
             .whereRef("previa.circulacion_id", "=", "t.circulacion_id")
             .where("previa.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
             .whereRef("previa.orden", "<", "t.orden")
-            .whereRef("previa.hora_del_hecho", "<=", "t.hora_del_hecho"),
+            .whereRef("previa.hora_vigente", "<=", "t.hora_vigente"),
         ),
       ]),
     )
@@ -163,31 +166,37 @@ async function exigirQueNoCorraLoPropio(trx: Trx, linea: string, vigente: Date, 
  *
  * No cuenta lo que pasó y se recibió después del pedido: una hora pedida ya pasó, así que con cualquiera eso es del
  * concesionario. Si contara, en una línea con trenes en marcha la primera hora no se podría confirmar nunca.
+ *
+ * Cuenta por la hora que vale, la corregida si la hay (T2-101). La huella dice cuáles son, y no sale en ninguna respuesta.
  */
 async function contarCambios(
   trx: Trx,
   { linea, vigente, nueva, pedidaEn }: { linea: string; vigente: Date | null; nueva: Date; pedidaEn: Date },
-): Promise<CuentaDeCambios> {
+): Promise<CuentaConHuella> {
   let consulta = trx
-    .selectFrom("trafico.transiciones_de_circulacion as t")
+    .selectFrom("trafico.pasos_de_circulacion as t")
     .select((eb) => {
       const hechos = (a: "propia" | "bcyl") =>
-        eb.fn.countAll<number>().filterWhere("t.hora_del_hecho", a === "propia" ? ">=" : "<", nueva);
+        eb.fn.countAll<number>().filterWhere("t.hora_vigente", a === "propia" ? ">=" : "<", nueva);
       const trenes = (a: "propia" | "bcyl") => hechos(a).filterWhere("t.orden", "=", ORDEN_DEL_PRIMER_HECHO);
       return [
         sql<number>`(${trenes("propia")})::int`.as("trenesAPropia"),
         sql<number>`(${hechos("propia")})::int`.as("hechosAPropia"),
         sql<number>`(${trenes("bcyl")})::int`.as("trenesABcyl"),
         sql<number>`(${hechos("bcyl")})::int`.as("hechosABcyl"),
+        sql<string>`encode(sha256(convert_to(coalesce(string_agg(
+          t.id || case when t.hora_vigente >= ${nueva} then '+' else '-' end, ',' order by t.id), ''), 'UTF8')), 'hex')`.as(
+          "huella",
+        ),
       ];
     })
     .where("t.linea", "=", linea)
     // Programar un tren no es un hecho de la operación.
     .where("t.orden", ">=", ORDEN_DEL_PRIMER_HECHO)
-    .where((eb) => eb.or([eb("t.hora_del_hecho", "<=", pedidaEn), eb("t.hora_de_recepcion", "<=", pedidaEn)]));
+    .where((eb) => eb.or([eb("t.hora_vigente", "<=", pedidaEn), eb("t.hora_de_recepcion", "<=", pedidaEn)]));
   if (vigente) {
     const [desde, hasta] = vigente < nueva ? [vigente, nueva] : [nueva, vigente];
-    consulta = consulta.where("t.hora_del_hecho", ">=", desde).where("t.hora_del_hecho", "<", hasta);
+    consulta = consulta.where("t.hora_vigente", ">=", desde).where("t.hora_vigente", "<", hasta);
   }
   return consulta.executeTakeFirstOrThrow();
 }
@@ -390,6 +399,7 @@ export async function cargarTomaDePosesion(
         hechos_a_propia: cuenta.hechosAPropia,
         trenes_a_bcyl: cuenta.trenesABcyl,
         hechos_a_bcyl: cuenta.hechosABcyl,
+        huella_de_los_cambios: cuenta.huella,
         acepta_propias_antes: datos.aceptaPropiasAntes,
       })
       .execute();
@@ -477,7 +487,8 @@ export async function confirmarTomaDePosesion(
         nueva: tomaDePosesion,
         pedidaEn: fila.cargado_en,
       });
-      exigirLosMismosNumeros(cuentaDe(fila), ahora);
+      const pedidos = cuentaDe(fila);
+      exigirLosMismosNumeros(pedidos && { ...pedidos, huella: fila.huella_de_los_cambios }, ahora);
       const valores = {
         version: pedido.version,
         fecha_del_acta: pedido.fechaDelActa,

@@ -2,7 +2,7 @@
 // la zona horaria del proceso; los casos de uso lo convierten.
 import type { ColumnType, Generated } from "kysely";
 import type { DecisionDeSistema, FaltaDelAviso } from "../dominio/catalogos.ts";
-import type { EstadoDeCirculacion, FuenteDeTransicion } from "../dominio/circulaciones.ts";
+import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "../dominio/circulaciones.ts";
 import type { Hito } from "../dominio/reloj.ts";
 import type { EstadoDePedidoDeToma } from "../dominio/tomaDePosesion.ts";
 
@@ -84,6 +84,8 @@ export type TablasDeTrafico = {
     trenes_a_bcyl: number | null;
     hechos_a_bcyl: number | null;
     acepta_propias_antes: Generated<boolean>;
+    /** Cuáles cambian de lado; nula en los anteriores a la migración 0008. */
+    huella_de_los_cambios: string | null;
   };
   /** La que rige: una fila por línea, idéntica a su pedido confirmado (la base lo exige). */
   "trafico.tomas_de_posesion": {
@@ -136,5 +138,54 @@ export type TablasDeTrafico = {
     /** La marca de desfase; la calcula la base (migración 0006). */
     desfase_segundos: ColumnType<number | null, never, never>;
     motivo: string | null;
+  };
+  /** Cada corrección pedida de la hora de un paso: solo cambia cómo termina, una vez (T2-101). */
+  "trafico.pedidos_de_correccion_de_hora": {
+    id: string;
+    /** El orden de carga; lo pone la base. */
+    orden: ColumnType<string, never, never>;
+    transicion_id: string;
+    circulacion_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    ramal: string;
+    /** La que deja si se confirma: vale la confirmada de mayor versión. */
+    version: number;
+    hora_anterior: Date;
+    hora_corregida: Date;
+    lado_de: Pertenencia;
+    lado_a: Pertenencia;
+    motivo: string;
+    respaldo: string;
+    pedido_por: string;
+    pedido_en: Date;
+    estado: Generated<EstadoDePedidoDeToma>;
+    respondido_por: string | null;
+    respondido_en: Date | null;
+    motivo_del_descarte: string | null;
+  };
+  /** Vista: cada paso con la hora que vale. La lee todo lo que decide de quién es un hecho; la original no cambia. */
+  "trafico.pasos_de_circulacion": {
+    id: ColumnType<string, never, never>;
+    circulacion_id: ColumnType<string, never, never>;
+    empresa_id: ColumnType<string, never, never>;
+    operador_empresa_id: ColumnType<string, never, never>;
+    linea: ColumnType<string, never, never>;
+    ramal: ColumnType<string, never, never>;
+    orden: ColumnType<number, never, never>;
+    desde: ColumnType<EstadoDeCirculacion | null, never, never>;
+    hacia: ColumnType<EstadoDeCirculacion, never, never>;
+    fuente: ColumnType<FuenteDeTransicion, never, never>;
+    informada_por: ColumnType<string, never, never>;
+    /** La original, como la informaron. */
+    hora_del_hecho: ColumnType<Date, never, never>;
+    hora_de_recepcion: ColumnType<Date, never, never>;
+    desfase_segundos: ColumnType<number | null, never, never>;
+    motivo: ColumnType<string | null, never, never>;
+    /** La de la última corrección confirmada; nula si no tiene. */
+    hora_corregida: ColumnType<Date | null, never, never>;
+    /** La corregida o, si no hay, la original. */
+    hora_vigente: ColumnType<Date, never, never>;
   };
 };

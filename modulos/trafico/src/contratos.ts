@@ -5,11 +5,13 @@
 import type { Evento } from "@crm/eventos";
 import type { DecisionDeSistema, FaltaDelAviso } from "./dominio/catalogos.ts";
 import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
+import type { CambioPorLaCorreccion } from "./dominio/correcciones.ts";
 import type { Hito } from "./dominio/reloj.ts";
 import type { CambioDeLado } from "./dominio/tomaDePosesion.ts";
 
 export type { DecisionDeSistema, FaltaDelAviso, LineaDeLaConcesion } from "./dominio/catalogos.ts";
 export type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
+export type { CambioPorLaCorreccion } from "./dominio/correcciones.ts";
 export type { Hito } from "./dominio/reloj.ts";
 export type { CambioDeLado } from "./dominio/tomaDePosesion.ts";
 
@@ -23,6 +25,9 @@ export const EVENTOS_DE_TRAFICO = {
   tomaDePosesionFijada: { tipo: "trafico.toma-de-posesion-fijada", version: 1 },
   tomaDePosesionDescartada: { tipo: "trafico.toma-de-posesion-descartada", version: 1 },
   transicionDeCirculacion: { tipo: "trafico.circulacion.transicion", version: 1 },
+  correccionDeHoraPedida: { tipo: "trafico.correccion-de-hora-pedida", version: 1 },
+  correccionDeHoraConfirmada: { tipo: "trafico.correccion-de-hora-confirmada", version: 1 },
+  correccionDeHoraDescartada: { tipo: "trafico.correccion-de-hora-descartada", version: 1 },
 } as const;
 
 /** Empresa y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). La decisión no tiene ramal. */
@@ -132,9 +137,34 @@ export type DatosTransicionDeCirculacion = Alcance & {
   /**
    * De quién es el hecho al publicarlo; `null` en la programación. La de la circulación es la de su primer hecho, el de
    * `orden` 2, y no la del de hora más temprana. Si después se fija o se cambia la toma de posesión, se
-   * vuelve a sacar de `horaDelHecho` y de `trafico.toma-de-posesion-fijada`.
+   * vuelve a sacar de `horaDelHecho` y de `trafico.toma-de-posesion-fijada`. Si se corrige la hora, vale la de
+   * `trafico.correccion-de-hora-confirmada`.
    */
   pertenencia: Pertenencia | null;
+};
+
+/**
+ * La corrección de la hora de un paso ya informado (REQ-TRA-001; contrato 5.5.2). Habla de un solo tren. El motivo, el
+ * respaldo y quién la pidió no van: se leen por la ruta.
+ */
+export type DatosCorreccionDeHora = Alcance & {
+  pedidoId: string;
+  circulacionId: string;
+  /** El paso, el mismo id de `trafico.circulacion.transicion`. */
+  transicionId: string;
+  operadorEmpresaId: string;
+  ramal: string;
+  tren: string;
+  orden: number;
+  hacia: EstadoDeCirculacion;
+  /** 1 la primera corrección del paso; vale la confirmada de mayor versión. */
+  version: number;
+  /** La original, que no cambia. */
+  horaDelHecho: string;
+  /** La que valía al pedirla: la original o la de la corrección anterior. */
+  horaAnterior: string;
+  horaCorregida: string;
+  cambioDeLado: CambioPorLaCorreccion;
 };
 
 export type EventoDecisionDelSistemaRegistrada = Evento<
@@ -157,3 +187,6 @@ export type EventoTomaDePosesionDescartada = Evento<
   DatosTomaDePosesionDescartada
 >;
 export type EventoTransicionDeCirculacion = Evento<"trafico.circulacion.transicion", DatosTransicionDeCirculacion>;
+export type EventoCorreccionDeHoraPedida = Evento<"trafico.correccion-de-hora-pedida", DatosCorreccionDeHora>;
+export type EventoCorreccionDeHoraConfirmada = Evento<"trafico.correccion-de-hora-confirmada", DatosCorreccionDeHora>;
+export type EventoCorreccionDeHoraDescartada = Evento<"trafico.correccion-de-hora-descartada", DatosCorreccionDeHora>;

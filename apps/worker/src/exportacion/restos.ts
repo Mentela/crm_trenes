@@ -9,6 +9,7 @@
 import type { Stats } from "node:fs";
 import { lstat, lutimes, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import type { TipoDeAviso } from "@crm/operacion";
 import { escribirFalla, paraElLog } from "../fallas.ts";
 import type { Log } from "../log.ts";
 
@@ -22,7 +23,7 @@ export const PREFIJO_DE_LA_CARPETA_DEL_INTENTO = "crm-exportacion-";
 export const INTERVALO_DE_LA_LIMPIEZA_MS = 30 * 60 * 1000;
 
 /** Un resto que sigue en el disco, o la carpeta temporal que no se pudo leer. Solo la ruta y el código del sistema. */
-export type FallaDeLimpieza = { ruta: string; codigo: string };
+export type FallaDeLimpieza = { tipo: TipoDeAviso; ruta: string; codigo: string };
 
 /** Quedaron restos en claro en el disco: con este mensaje queda el trabajo `failed`. */
 export class RestosSinBorrar extends Error {
@@ -69,7 +70,7 @@ export async function borrarRestosDeExportacion({
     nombres = await readdir(temporales);
   } catch (error) {
     log.warn({ falla: paraElLog(error), temporales }, "no se pudieron buscar restos de exportaciones cortadas");
-    return [{ ruta: temporales, codigo: codigoDe(error) }];
+    return [{ tipo: "carpeta-de-exportacion-ilegible", ruta: temporales, codigo: codigoDe(error) }];
   }
   const fallas: FallaDeLimpieza[] = [];
   for (const nombre of nombres) {
@@ -85,7 +86,7 @@ export async function borrarRestosDeExportacion({
       // Otro worker que arranca a la vez ya la borró.
       if (codigoDe(error) === "ENOENT") continue;
       escribirFalla(log, error, { carpeta }, "no se pudo borrar un resto en claro de una exportación cortada");
-      fallas.push({ ruta: carpeta, codigo: codigoDe(error) });
+      fallas.push({ tipo: "resto-de-exportacion-sin-borrar", ruta: carpeta, codigo: codigoDe(error) });
       // Un borrado a medias cambia la fecha de la carpeta: con la nueva, lo que queda esperaría otras 6 h.
       if (datos) await lutimes(carpeta, datos.atime, datos.mtime).catch(() => undefined);
     }

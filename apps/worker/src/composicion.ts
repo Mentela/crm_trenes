@@ -16,6 +16,7 @@ import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import type { PgBoss } from "pg-boss";
 import type { ConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import type { ConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
+import type { ConfiguracionDelDisco } from "./configuracionDelDisco.ts";
 import type { DependenciasDeExportacionCompleta } from "./exportacion/exportacionCompleta.ts";
 import { crearTrabajosDelPedido } from "./exportacion/trabajosDelPedido.ts";
 import { type ModuloDelWorker, type Puertos, modulos as registrados } from "./registro.ts";
@@ -42,10 +43,13 @@ export function fechaCivilDeLaTomaDePosesion(tomaDePosesion: Date): string {
   return FECHA_CIVIL.format(tomaDePosesion);
 }
 
+/** La del trabajo de exportación y la del disco donde deja los restos que no puede borrar (ADR 0024; T1-427). */
+export type ExportacionDelWorker = ConfiguracionDeExportacion & { disco: ConfiguracionDelDisco };
+
 export type OpcionesDeComposicion = {
   configuracion: ConfiguracionDeLosModulos;
   /** La del trabajo `exportacion.completa`; sin ella (`null`, solo fuera de producción) el trabajo no se registra. */
-  exportacion?: ConfiguracionDeExportacion | null;
+  exportacion?: ExportacionDelWorker | null;
   /** El almacén de evidencias: por omisión, el de la configuración. Los tests pasan uno de prueba. */
   almacen?: Almacen;
   /** La hora de las tareas de STC y de tráfico: por omisión, la del sistema. Los tests pasan una fija. */
@@ -64,13 +68,14 @@ export type ModulosCompuestos = {
 
 /** Las dependencias del trabajo de exportación completa: la credencial de lectura y el almacén de T1-125. */
 function dependenciasDeExportacion(
-  configuracion: ConfiguracionDeExportacion | null | undefined,
+  configuracion: ExportacionDelWorker | null | undefined,
 ): DependenciasDeExportacionCompleta | null {
   if (!configuracion) return null;
   return {
     databaseUrlExportacion: configuracion.databaseUrl,
     almacen: crearAlmacenDeExportaciones(configuracion.archivos, configuracion.exportaciones),
     vencimientoDias: configuracion.exportaciones.vencimientoDias,
+    disco: configuracion.disco,
   };
 }
 

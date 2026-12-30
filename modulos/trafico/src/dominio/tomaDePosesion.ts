@@ -41,7 +41,7 @@ const error = (estado: number, codigo: string, titulo: string, detalle: string) 
   new ErrorDeDominio({ codigo, titulo, estado, detalle });
 
 /** Sin el carácter nulo: PostgreSQL no lo guarda. */
-const textoAdmitido = (texto: string, largo: number) =>
+export const textoAdmitido = (texto: string, largo: number) =>
   texto.trim() !== "" && texto.length <= largo && !texto.includes("\0");
 
 /** Los datos cargados, sin espacios de más, o un 422 con todas las faltas juntas. */
@@ -167,6 +167,12 @@ export type CuentaDeCambios = {
   hechosABcyl: number;
 };
 
+/**
+ * Los números y la huella de cuáles son: una hora corregida (T2-101) y un paso nuevo, o dos correcciones, se pueden
+ * compensar y dejar los mismos números con otros trenes. Nula en un pedido anterior a la migración 0008.
+ */
+export type CuentaConHuella = CuentaDeCambios & { huella: string | null };
+
 export type CambioDeLado = {
   /** `pendiente` en la primera hora de la línea; en un cambio, el otro lado. */
   de: "pendiente" | "propia" | "bcyl";
@@ -193,24 +199,28 @@ const enPalabras = (cuenta: CuentaDeCambios) =>
 
 /**
  * Contrato 5.5.2: quien confirma lo hace sobre los números que vio. Si entre el pedido y la confirmación cambiaron, 409.
- * Un pedido sin números es anterior a la migración 0007: tampoco hay qué ver.
+ * Un pedido sin números es anterior a la migración 0007: tampoco hay qué ver. Con los mismos números tienen que ser además
+ * los mismos trenes y hechos, y al mismo lado: un pedido anterior a la 0008 no guardó cuáles eran.
  */
-export function exigirLosMismosNumeros(pedidos: CuentaDeCambios | null, ahora: CuentaDeCambios): void {
-  if (
+export function exigirLosMismosNumeros(pedidos: CuentaConHuella | null, ahora: CuentaConHuella): void {
+  const mismosNumeros =
     pedidos !== null &&
     pedidos.trenesAPropia === ahora.trenesAPropia &&
     pedidos.hechosAPropia === ahora.hechosAPropia &&
     pedidos.trenesABcyl === ahora.trenesABcyl &&
-    pedidos.hechosABcyl === ahora.hechosABcyl
-  ) {
-    return;
-  }
+    pedidos.hechosABcyl === ahora.hechosABcyl;
+  if (mismosNumeros && pedidos.huella === ahora.huella) return;
   const antes = pedidos === null ? "El pedido no los tiene contados" : `Al pedirla pasaban ${enPalabras(pedidos)}`;
+  const despues = !mismosNumeros
+    ? `ahora pasan ${enPalabras(ahora)}`
+    : pedidos.huella === null
+      ? "el pedido no tiene guardado cuáles eran"
+      : "ahora pasan los mismos números, pero no son los mismos";
   throw error(
     409,
     "cambiaron-los-numeros",
     "Cambió lo que pasa de lado con esa hora",
-    `${antes}; ahora pasan ${enPalabras(ahora)}. Descartá este pedido y pedila de nuevo`,
+    `${antes}; ${despues}. Descartá este pedido y pedila de nuevo`,
   );
 }
 
@@ -260,12 +270,11 @@ const normalizada = (actor: string) =>
 export const esLaMismaPersona = (a: string, b: string) => normalizada(a) === normalizada(b);
 
 /** Separación de funciones: quien cargó la hora no la confirma, como el acta. La base también lo exige. */
-export function exigirOtraPersona(cargadoPor: string, actor: string): void {
+export function exigirOtraPersona(
+  cargadoPor: string,
+  actor: string,
+  detalle = "La hora de la toma de posesión la confirma otro usuario de la concesionaria",
+): void {
   if (!esLaMismaPersona(cargadoPor, actor)) return;
-  throw error(
-    403,
-    "separacion-de-funciones",
-    "Quien cargó la hora no la confirma",
-    "La hora de la toma de posesión la confirma otro usuario de la concesionaria",
-  );
+  throw error(403, "separacion-de-funciones", "Quien cargó la hora no la confirma", detalle);
 }

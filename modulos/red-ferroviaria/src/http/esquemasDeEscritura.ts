@@ -605,6 +605,29 @@ export const kmCorregido = respuesta("El km nuevo y el que regía hasta ese día
   vigenteDesde: fecha,
 });
 
+export const correccionDeKmMalCargado = objeto(["estacionId", "km"], {
+  estacionId: id,
+  km: { ...km, description: `El correcto. ${km.description}` },
+  enFecha: { ...fecha, description: "Un día en que regía el km equivocado (AAAA-MM-DD). Sin ella, el último" },
+  vigenteDesde: {
+    ...fecha,
+    description:
+      "No va, 422: el km correcto vale desde el principio. Si cambió un día, `/red/correcciones/km-de-estaciones`",
+  },
+  numeracion,
+  motivo,
+});
+export const kmMalCargadoCorregido = respuesta("El km correcto, el que estaba mal y los días en que vale", {
+  estacionId: id,
+  linea: codigo,
+  ramal: codigo,
+  kmAnterior: km,
+  km,
+  vigenteDesde: fecha,
+  vigenteHasta: { type: ["string", "null"], description: "Si ya había un km posterior, el día en que empieza" },
+  motivo: { type: "string" },
+});
+
 export const correccionDeProgresivas = objeto(["tramoId", "kmDesde", "kmHasta", "acto", "actoFecha"], {
   tramoId: id,
   kmDesde: km,
