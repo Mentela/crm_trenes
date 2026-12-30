@@ -35,7 +35,7 @@ El rol `crm_worker` lo crea quien administra la base (en las pruebas, `@crm/db/p
 
 El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; REQ-PLA-003 y REQ-PLA-011; T1-541). pg-boss guarda en `pgboss.job.output` lo que se le lanza, con sus propiedades y su `cause`, y lo copia en `source_output` si la cola tiene una de fallidos (hoy ninguna la tiene).
 
-| Qué falla | En `pgboss.job.output` | En el log, por `alFallar` |
+| Qué falla | En `pgboss.job.output` | A `alFallar` |
 | --- | --- | --- |
 | Un suscriptor interno | `IntentoFallido`: el suscriptor, la clase y el código | `FallaDeTrabajo` |
 | La base durante una entrega | `IntentoFallido`: el id de la entrega, la clase y el código | `FallaDeTrabajo` |
@@ -43,12 +43,16 @@ El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4; R
 | El receptor responde con un error | Si se reintenta, `ErrorDeEntrega` con el id y el código HTTP | Nada: no hay error, y el código queda en `ultimo_error` |
 | El trabajo vence | Un texto fijo de pg-boss | `FallaDeTrabajo`, si el suscriptor falla después |
 | El error falla al leerlo (un getter que lanza otro) | Lo mismo que en su fila, con «error ilegible» en lugar de la clase y el código | `FallaDeTrabajo` con lo que se pudo leer, o con «error ilegible» |
-| El log | Lo mismo que en su fila | Nada: la falla sale por la consola |
+| El log | Lo mismo que en su fila | Nada: el resumen de la falla sale por la consola |
 | El trabajo sale bien y falla la consulta con que pg-boss lo marca terminado | El error de esa consulta, entero: si se cortó la conexión, con la dirección y el puerto de la base, sin usuario ni clave. Si el reintento sale bien, se pierde | Nada: ese error es de pg-boss y no pasa por `alFallar` |
 
-`FallaDeTrabajo` lleva la cola, el id y los datos del trabajo (que son solo ids) y, en `errors`, el error original y cada una de sus causas. Puede citar datos: es para el log y no se guarda en la base. Sale en cada intento, también en el último.
+`FallaDeTrabajo` lleva la cola, el id y los datos del trabajo (que son solo ids) y, en `errors`, el error original y cada una de sus causas. Puede citar datos: no se guarda en la base, y quien la escribe en el log deja solo el resumen (`resumenDelError` del núcleo), como hace el worker desde T1-582. Sale en cada intento, también en el último.
 
 Si el error trae bytes de la red o datos del pedido, en `errors` va una copia sin ellos (`src/errorParaElLog.ts`): un receptor puede devolver lo que recibió, con la firma, el token y la clave de la URL. Se sacan `rawPacket` y cualquier otro valor binario, `data` en un error `HPE_*` o `HTTPParserError` de `fetch`, `input` y `base` en `ERR_INVALID_URL`, y `cert` en `ERR_TLS_CERT_ALTNAME_INVALID`. Quedan el mensaje, `code` y `reason`.
+
+**La consola también es una salida del proceso** (T1-632; Ley 25.326, arts. 4 y 9). Si `alFallar` falla, o si no se pasó ninguno, sale por ahí una línea con un texto fijo y el resumen: la cola, el id del trabajo, la clase, el código, la tabla, la restricción y dónde falló. Ni el mensaje, ni los datos del trabajo, ni el mensaje del error del log, que puede repetir lo que no pudo escribir. Un `alFallar` que falla tampoco corta el barrido ni cambia el resultado de una entrega.
+
+**Los avisos del despachador** tienen su clase, `AvisoDelDespachador`, que exporta el índice: que los webhooks no se envían por la marca de la base, y que una suscripción pide un tipo que no es externo. No son la falla de nadie y todo lo que dicen está en su mensaje, que se arma con textos fijos, ids, tipos y códigos: es el único que puede ir entero al log. Quien agregue uno no puede poner ahí el mensaje de otro error.
 
 Otro proceso con colas de pg-boss usa lo mismo por la entrada `@crm/eventos/fallas` (T1-549): `codigoSeguro`, `sinBytes`, `FallaDeTrabajo` y `registrarFalla`. El índice del paquete no las suma. El último parámetro de `registrarFalla` es el prefijo con que escribe en la consola si falla el log: un texto fijo de quien llama, nunca un dato. Sin él es «Despachador de eventos».
 
