@@ -14,6 +14,8 @@ import { fuenteDeMigracionesTrafico } from "./migraciones.ts";
 let base: BaseDePrueba;
 /** Una circulación cargada con la migración 0005, antes de la 0006 (T2-88). */
 const ANTERIOR = 900;
+/** Una con fracción de segundo en la salida, cargada con la 0006, antes de la 0007 (T2-102). */
+const CON_FRACCION = 901;
 beforeAll(async () => {
   base = await crearBaseDePrueba();
   await base.migrar([{ ...fuenteDeMigracionesTrafico, hasta: "0005" }]);
@@ -22,6 +24,11 @@ beforeAll(async () => {
     paso(ANTERIOR, 1, null, "programada", { hora_del_hecho: "2027-03-01T10:00:00Z" }),
     paso(ANTERIOR, 2, "programada", "alistada", { fuente: "operador", hora_del_hecho: "2026-03-01T15:00:00Z" }),
     paso(ANTERIOR, 3, "alistada", "lista_para_partir", { hora_del_hecho: "2027-03-01T15:00:30Z" }),
+  );
+  await base.migrar([{ ...fuenteDeMigracionesTrafico, hasta: "0006" }]);
+  await enUna(
+    circulacion(CON_FRACCION, { salida_programada: "2027-03-01T15:00:00.500Z" }),
+    paso(CON_FRACCION, 1, null, "programada"),
   );
   await base.migrar([fuenteDeMigracionesTrafico]);
 });
@@ -218,6 +225,19 @@ describe("las circulaciones en la base", () => {
     }
     const { rows } = await base.poolApp.query("select tren from trafico.circulaciones where id = $1", [cir(ANTERIOR)]);
     expect(rows).toEqual([{ tren: "5012 " }]);
+  });
+
+  it("REQ-TRA-004: una salida nueva no entra con fracción de segundo; la que ya estaba queda como vino", async () => {
+    for (const salida of ["2027-03-01T15:00:00.500Z", "2027-03-01T15:00:00.000001Z"]) {
+      await expect(
+        enUna(circulacion(6, { salida_programada: salida }), paso(6, 1, null, "programada")),
+        salida,
+      ).rejects.toMatchObject({ code: "23514", constraint: "salida_sin_fraccion_de_segundo" });
+    }
+    const { rows } = await base.poolApp.query("select salida_programada from trafico.circulaciones where id = $1", [
+      cir(CON_FRACCION),
+    ]);
+    expect(rows).toEqual([{ salida_programada: new Date("2027-03-01T15:00:00.500Z") }]);
   });
 
   it("REQ-PLA-003: el motivo no va marcado reservado: queda en claro, igual que en la auditoría (T1-503)", async () => {

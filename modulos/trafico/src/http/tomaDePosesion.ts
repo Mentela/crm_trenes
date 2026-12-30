@@ -100,7 +100,8 @@ export function montarTomaDePosesion(app: FastifyInstance, dependencias: Depende
         description:
           "Solo la concesionaria. La fecha tiene que ser la del Acta de Toma de Posesión que confirmó la red. El " +
           "pliego no da la hora: se carga con su respaldo y no se completa sola («Interpretación: validar con el " +
-          "asesor»). Queda pendiente hasta que la confirme otra persona. Cambiar una hora que ya rige exige motivo.",
+          "asesor»). Queda pendiente hasta que la confirme otra persona. Cambiar una hora que ya rige exige motivo. " +
+          "La respuesta dice cuántos trenes y hechos cambian de lado (contrato 5.5.2).",
         tags: TAGS,
         body: nuevaHoraDeLaToma,
         response: { 201: pedidoDeTomaDePosesion, ...erroresAlCargarLaHora },
@@ -132,6 +133,9 @@ export function montarTomaDePosesion(app: FastifyInstance, dependencias: Depende
       config: escribir,
       schema: {
         summary: "Confirma la hora otra persona que la que la cargó; desde ahí rige (REQ-TRA-001)",
+        description:
+          "Antes de confirmar, `cambianDeLado` del pedido dice cuántos trenes y hechos cambian de lado. Si ya no son esos, " +
+          "409 `cambiaron-los-numeros`: se descarta y se pide de nuevo.",
         tags: TAGS,
         params: parametroId,
         response: { 200: tomaDePosesion, ...erroresAlResponderLaHora },

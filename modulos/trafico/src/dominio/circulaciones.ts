@@ -143,10 +143,17 @@ export type NuevaCirculacion = {
   salidaProgramada: string;
 };
 
-/** La salida programada, o un 422. Los demás campos los acota el esquema de la ruta. */
+/**
+ * La salida programada, o un 422. Va al segundo, como se muestra: una con fracción se vería igual que otra y pasaría por
+ * otro tren (técnico 9.2.1 inc. 1), y truncarla sería guardar otra cosa que la escrita. Los demás campos los acota el
+ * esquema de la ruta.
+ */
 export function salidaProgramadaDe({ salidaProgramada }: Pick<NuevaCirculacion, "salidaProgramada">): Date {
   const salida = instanteDe(salidaProgramada);
   if (salida === null) faltas([{ campo: "salidaProgramada", mensaje: INSTANTE_INVALIDO }]);
+  if (salida?.getUTCMilliseconds()) {
+    faltas([{ campo: "salidaProgramada", mensaje: "Al segundo, sin fracción de segundo" }]);
+  }
   return salida as Date;
 }
 
