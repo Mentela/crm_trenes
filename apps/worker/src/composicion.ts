@@ -10,7 +10,7 @@
 // Devuelve los suscriptores, las tareas y los trabajos de todos los módulos, listos para `crearWorker`, y no deja
 // arrancar si un nombre se repite o no es del módulo que lo registra.
 import { type Almacen, crearAlmacen, crearAlmacenDeExportaciones } from "@crm/archivos";
-import type { Suscriptor } from "@crm/eventos";
+import { filtroValido, type Suscriptor } from "@crm/eventos";
 import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { crearConsultasDeRed } from "@crm/red-ferroviaria/consultas";
 import type { PgBoss } from "pg-boss";
@@ -81,6 +81,18 @@ function exigirDelModulo(modulo: string, que: "La tarea" | "El suscriptor" | "El
   }
 }
 
+const NOMBRE_DE_SUSCRIPTOR = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
+
+/** Las mismas reglas del despachador, que lanza un `Error` común: el log no diría qué suscriptor es (T1-582). */
+function validarSuscriptor({ nombre, tipos }: Suscriptor) {
+  if (!NOMBRE_DE_SUSCRIPTOR.test(nombre)) {
+    throw new RegistroInvalido(`Suscriptor con nombre inválido "${nombre}": usá <modulo>.<proposito>`);
+  }
+  if (!tipos.length || !tipos.every(filtroValido)) {
+    throw new RegistroInvalido(`El suscriptor ${nombre} tiene un filtro inválido: usá *, modulo.* o un tipo exacto`);
+  }
+}
+
 export function componerModulos({
   configuracion,
   exportacion,
@@ -111,6 +123,7 @@ export function componerModulos({
   for (const modulo of modulos) {
     for (const suscriptor of modulo.suscriptores?.(puertos) ?? []) {
       exigirDelModulo(modulo.nombre, "El suscriptor", suscriptor.nombre);
+      validarSuscriptor(suscriptor);
       suscriptores.push(suscriptor);
     }
     for (const tarea of modulo.tareas?.(puertos) ?? []) {

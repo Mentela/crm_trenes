@@ -401,6 +401,16 @@ describe("proceso del worker", () => {
       'const partes = { tareas: () => [{ nombre: "prueba.aviso", cron: "0 3 * * *", zonaHoraria: "Marte/Olympus", manejar }] };',
       'La tarea prueba.aviso tiene una zona horaria inexistente: "Marte/Olympus"',
     ],
+    [
+      "un suscriptor con un filtro inválido",
+      'const partes = { suscriptores: () => [{ nombre: "prueba.hechos", tipos: ["sucesos.**"], manejar }] };',
+      "El suscriptor prueba.hechos tiene un filtro inválido",
+    ],
+    [
+      "un suscriptor con un nombre inválido",
+      'const partes = { suscriptores: () => [{ nombre: "prueba.Hechos_1", tipos: ["sucesos.*"], manejar }] };',
+      'Suscriptor con nombre inválido "prueba.Hechos_1"',
+    ],
   ])(
     "REQ-PLA-003: con %s el worker no arranca, y el log dice cuál fue",
     async (_, partes, mensaje) => {
