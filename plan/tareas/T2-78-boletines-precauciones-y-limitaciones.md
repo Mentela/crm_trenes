@@ -4,7 +4,7 @@ titulo: Boletines: precauciones de Vía y Obras y limitaciones exigidas por trab
 etapa: 2
 modulo: modulos/boletines
 estado: lista
-depende: [T2-01, T2-12, T2-73]
+depende: [T2-01, T2-12, T2-73, T2-98]
 requisitos: [REQ-BOL-017, REQ-BOL-018]
 requiere_humano: true
 ---
@@ -34,3 +34,4 @@ Que cada precaución temporaria la ordene Vía y Obras y la emita el centro de c
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md) (revisión de la PR #625): espera a [T2-98](T2-98-worker-registrar-el-suscriptor-de-precauciones-de-la-red.md). Sin ese suscriptor, un evento de este módulo no llega nunca a la red. La carga máxima de una precaución va en el mismo contrato que la velocidad.
