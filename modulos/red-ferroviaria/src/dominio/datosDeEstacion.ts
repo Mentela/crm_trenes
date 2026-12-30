@@ -43,7 +43,7 @@ type PosicionPedida = Posicion & { latitudOriginal: string; longitudOriginal: st
 export type PedidoDeDatosDeEstacion = PedidoDeCaso & {
   tipo?: string;
   limitesDePatio?: { kmInicio: number | string; kmFin: number | string };
-  /** Solo con «cambio». */
+  /** Solo con «cambio»: el mal cargado se corrige por su ruta (`kmMalCargadoDeEstacion.ts`; T1-651). */
   km?: number | string;
   /** Como las imprime el anexo 2; `null`, que no se sabe. */
   posicion?: { latitud: string; longitud: string } | null;
@@ -101,6 +101,10 @@ export function primerDiaDeLosDos(
 }
 
 const CON_SUS_LIMITES = "y, si es un patio, con sus límites en el mismo pedido";
+/** T1-651: la otra ruta, que sí lo corrige desde el principio. */
+const KM_QUE_NUNCA_FUE =
+  "Si nunca estuvo en ese km y la línea no tiene su Acta de Toma de Posesión, va en " +
+  "`/red/carga-inicial/correcciones-de-km-de-estaciones`";
 
 /** El km pedido ya es el que rige ese día (el último, sin fecha): mandarlo no cambia nada. */
 export function esElKmDeEseDia(kms: readonly (Dias & { km: number })[], fecha: FechaCivil | null, km: number): boolean {
@@ -120,7 +124,7 @@ export function exigirFechaParaElKm(
   const dia = primerDiaDeLosDos(atributos, primerDia, km) as FechaCivil;
   const mensaje =
     `El km que rige empieza el ${kms.at(-1)?.vigenteDesde} y no se reescribe: el nuevo va después de ese día. La primera ` +
-    `fecha que sirve es ${conCambioDesde(dia, hoy)} ${CON_SUS_LIMITES}`;
+    `fecha que sirve es ${conCambioDesde(dia, hoy)} ${CON_SUS_LIMITES}. ${KM_QUE_NUNCA_FUE}`;
   throw cambioInvalido([{ campo: "vigenteDesde", mensaje }]);
 }
 
@@ -149,14 +153,14 @@ export function validarPedidoDeEstacion(
     pedida.limitesDePatio = { kmInicio, kmFin };
   }
   if (km !== undefined) {
-    // El km es de `plataforma/red`, que no reescribe una versión que ya rigió: solo admite uno nuevo desde un día posterior.
+    // Vale también después del acta: acá solo uno nuevo desde un día posterior. El mal cargado, hasta el acta, tiene su ruta.
     pedida.km = normalizarKm(km, "km");
     if (caso.caso === "mal-cargado") {
       const { dia, hoy, yaRige } = diaParaElKm(pedida.km, caso.fecha);
       const mensaje = yaRige
         ? `El km ${pedida.km} ya es el que rige: el pedido va sin el km`
-        : "El km de una estación no se corrige desde el principio, sino desde un día posterior al inicio del que rige: " +
-          `mandalo ${conCambioDesde(dia, hoy)} ${CON_SUS_LIMITES}`;
+        : "El km de una estación no se corrige por acá desde el principio, sino desde un día posterior al inicio del que rige: " +
+          `mandalo ${conCambioDesde(dia, hoy)} ${CON_SUS_LIMITES}. ${KM_QUE_NUNCA_FUE}`;
       errores.push({ campo: "km", mensaje });
     }
   }
@@ -265,6 +269,27 @@ export function decidirPosicion(
 
 export const sinNadaQueCorregir = () => conflicto("La estación ya tiene esos datos en esa fecha");
 
+/** El primer día desde `desde` en que un patio queda con su km fuera de sus límites, si hay alguno. */
+function kmFueraDeLosLimites(
+  atributos: readonly TramoDeValor[],
+  kms: readonly (Dias & { km: number })[],
+  desde: FechaCivil,
+): { dia: FechaCivil; km: number; limites: LimitesDePatio } | undefined {
+  const dias = [desde, ...[...atributos, ...kms].map((v) => v.vigenteDesde).filter((d) => d > desde)].sort();
+  for (const dia of dias) {
+    const valor = atributos.find((v) => rigeEn(v, dia))?.valor;
+    const km = kms.find((v) => rigeEn(v, dia))?.km;
+    const limites = valor ? atributosDelTexto(valor).limitesDePatio : null;
+    if (limites && km !== undefined && !admiteElKm({ tipo: "patio", limitesDePatio: limites }, km)) {
+      return { dia, km, limites };
+    }
+  }
+  return undefined;
+}
+
+const seriaElKm = ({ dia, km, limites }: { dia: FechaCivil; km: number; limites: LimitesDePatio }) =>
+  `El km del patio queda entre sus límites: el ${dia} sería el ${km}, con límites ${limites.kmInicio} y ${limites.kmFin}. `;
+
 /**
  * Reglamento operativo art. 14: todos los días desde `desde`, el km de un patio queda entre sus límites (422 con el primer
  * día en que no). Los límites van en cualquier orden: en un tramo que se invirtió, el de inicio es el mayor. Se llama con lo
@@ -277,24 +302,35 @@ export function exigirKmEntreLosLimites(
   desde: FechaCivil,
   pedido: KmQueRige & { km?: number | undefined },
 ): void {
-  const dias = [desde, ...[...atributos, ...kms].map((v) => v.vigenteDesde).filter((d) => d > desde)].sort();
-  for (const dia of dias) {
-    const valor = atributos.find((v) => rigeEn(v, dia))?.valor;
-    const km = kms.find((v) => rigeEn(v, dia))?.km;
-    const limites = valor ? atributosDelTexto(valor).limitesDePatio : null;
-    if (!limites || km === undefined) continue;
-    if (admiteElKm({ tipo: "patio", limitesDePatio: limites }, km)) continue;
-    const { primerDia, hoy } = pedido;
-    const juntos = primerDiaDeLosDos(atributos, desde > primerDia ? desde : primerDia, pedido.km);
-    const mensaje =
-      `El km del patio queda entre sus límites: el ${dia} sería el ${km}, con límites ${limites.kmInicio} y ` +
-      `${limites.kmFin}. ` +
-      (juntos
-        ? "Si se mueven los dos, van en el mismo pedido (`/red/correcciones/datos-de-estaciones`), " +
-          conCambioDesde(juntos, hoy)
-        : "Ese día el km ya no se puede mover: los límites tienen que incluirlo");
-    throw puntoInvalido([{ campo: "km", mensaje }]);
-  }
+  const afuera = kmFueraDeLosLimites(atributos, kms, desde);
+  if (!afuera) return;
+  const { primerDia, hoy } = pedido;
+  const juntos = primerDiaDeLosDos(atributos, desde > primerDia ? desde : primerDia, pedido.km);
+  const mensaje =
+    seriaElKm(afuera) +
+    (juntos
+      ? "Si se mueven los dos, van en el mismo pedido (`/red/correcciones/datos-de-estaciones`), " +
+        conCambioDesde(juntos, hoy)
+      : "Ese día el km ya no se puede mover: los límites tienen que incluirlo");
+  throw puntoInvalido([{ campo: "km", mensaje }]);
+}
+
+/**
+ * Lo mismo después de corregir un km mal cargado (T1-651). Ese km y los límites no se corrigen en el mismo pedido: el error
+ * dice cómo se llega con tres.
+ */
+export function exigirKmCorregidoEntreLosLimites(
+  atributos: readonly TramoDeValor[],
+  kms: readonly (Dias & { km: number })[],
+  desde: FechaCivil,
+): void {
+  const afuera = kmFueraDeLosLimites(atributos, kms, desde);
+  if (!afuera) return;
+  const mensaje =
+    `${seriaElKm(afuera)}Si los límites también están mal, primero se corrigen con «mal-cargado» en ` +
+    "`/red/correcciones/datos-de-estaciones`, por unos que incluyan el km de ahora y el correcto; después se corrige el km " +
+    "y, al final, se ponen los límites definitivos";
+  throw puntoInvalido([{ campo: "km", mensaje }]);
 }
 
 type Km = { kmDesde: number; kmHasta: number };

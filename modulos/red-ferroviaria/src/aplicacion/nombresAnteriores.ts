@@ -27,24 +27,30 @@ export async function nombresAnterioresDeEstaciones(
 }
 
 /**
- * La estación del ramal que se llamaba así antes de una corrección y que está, o estuvo, en ese km. El km distingue la
- * misma estación cargada otra vez de otra que de verdad lleva el nombre que se corrigió. Primero una que vale; si no,
- * una que se dio de baja por mal cargada (`dadaDeBaja`; T1-514).
+ * La estación del ramal que se llamaba así antes de una corrección y que está, estuvo o se cargó mal en ese km. El km
+ * distingue la misma estación cargada otra vez de otra que de verdad lleva el nombre que se corrigió. Primero una que vale;
+ * si no, una que se dio de baja por mal cargada (`dadaDeBaja`; T1-514). `km` es el último que vale.
+ *
+ * Es la única lectura del módulo que mira también los km mal cargados (`red.versiones_de_km_de_estaciones`; T1-651): la
+ * planilla original los sigue trayendo. Las demás leen la vista, que no los tiene.
  */
 export async function estacionConNombreAnterior(
   conexion: Conexion,
   punto: { ramal: string; nombre: string; km: number },
-): Promise<{ id: string; nombre: string; dadaDeBaja: boolean } | undefined> {
-  const { rows } = await sql<{ id: string; nombre: string; anterior: string; vale: boolean }>`
-    select e.id::text as id, e.nombre, c.anterior, ${noDadoDeBaja("estacion", sql`e.id`)} as vale
+): Promise<{ id: string; nombre: string; km: number; dadaDeBaja: boolean } | undefined> {
+  const { rows } = await sql<{ id: string; nombre: string; anterior: string; km: number; vale: boolean }>`
+    select e.id::text as id, e.nombre, c.anterior,
+           (select u.km::float8 from red.km_de_estaciones u where u.estacion = e.id
+             order by u.vigente_desde desc limit 1) as km,
+           ${noDadoDeBaja("estacion", sql`e.id`)} as vale
       from red_ferroviaria.correcciones_de_nombres c
       join red.estaciones e on e.id::text = c.elemento_id
      where c.de = 'estacion' and e.ramal = ${punto.ramal}
-       and exists (select 1 from red.km_de_estaciones k
+       and exists (select 1 from red.versiones_de_km_de_estaciones k
                     where k.estacion = e.id and k.km = ${punto.km.toFixed(3)}::numeric)
      order by c.id`.execute(conexion);
   const buscado = nombreComparable(punto.nombre);
   const seLlamaban = rows.filter((f) => nombreComparable(f.anterior) === buscado);
   const estacion = seLlamaban.find((f) => f.vale) ?? seLlamaban[0];
-  return estacion && { id: estacion.id, nombre: estacion.nombre, dadaDeBaja: !estacion.vale };
+  return estacion && { id: estacion.id, nombre: estacion.nombre, km: estacion.km, dadaDeBaja: !estacion.vale };
 }
