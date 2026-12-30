@@ -55,6 +55,7 @@ import { corregirDatosDeEstacion } from "../aplicacion/correccionesDeEstacion.ts
 import { corregirDatosDeObraDeArte } from "../aplicacion/correccionesDeObra.ts";
 import { corregirCondicionLegalDePaso, corregirDatosDePaso } from "../aplicacion/correccionesDePaso.ts";
 import type { DependenciasDeEscritura } from "../aplicacion/escrituraDelUsuario.ts";
+import { corregirKmMalCargadoDeEstacion } from "../aplicacion/kmMalCargadoDeEstacion.ts";
 import { corregirFilaDelListado, darDeBajaTramo, incorporarFila } from "../aplicacion/tramosMalCargados.ts";
 import { tramo } from "./esquemas.ts";
 import * as esquemas from "./esquemasDeEscritura.ts";
@@ -85,6 +86,7 @@ const LEIDOS_SEGUN_EL_CASO = numeracion(
   "a la fecha de `vigenteDesde` con `cambio`, y con `mal-cargado`, hoy o, si lo que se corrige ya terminó, a uno de sus " +
     "últimos días",
 );
+const LEIDOS_MAL_CARGADO = numeracion("hoy o, si el km que se corrige ya terminó, a uno de sus últimos días");
 const LEIDOS_AL_PARTIR = numeracion("hoy o, si la versión ya terminó, a uno de sus últimos días");
 const LEIDOS_HOY = numeracion("hoy (en `/red/tramos/:tramoId`, los de la última versión)");
 const LISTADO =
@@ -276,6 +278,21 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
     ejecutar: corregirFilaDelListado,
   });
   cargar({
+    url: "/red/carga-inicial/correcciones-de-km-de-estaciones",
+    summary: "Corrige el km mal cargado de una estación, también desde su primer día (REQ-RED-012)",
+    description:
+      "Con motivo (422 si falta), para una estación que nunca estuvo en ese km. El correcto vale todos los días en que regía " +
+      "el equivocado, que no se borra: queda marcado y ninguna lectura lo muestra. Si tuvo varios km, `enFecha` dice cuál; los " +
+      "demás no cambian. Si de verdad cambió de km un día, va en `/red/correcciones/km-de-estaciones`. Repetir la carga " +
+      "original no duplica la estación. El km no pasa al otro lado de un límite de la concesión (422 `cambio-de-extension`) y " +
+      "el de un patio queda entre sus límites (422 `punto-invalido`, que dice cómo se corrigen los dos; reglamento operativo " +
+      `art. 14). ${FUERA_DE_ALCANCE} ${LEIDOS_MAL_CARGADO} ` +
+      `${corteCon("/red/correcciones/km-de-estaciones")} ${ACTA_PENDIENTE}`,
+    body: esquemas.correccionDeKmMalCargado,
+    respuesta: esquemas.kmMalCargadoCorregido,
+    ejecutar: corregirKmMalCargadoDeEstacion,
+  });
+  cargar({
     url: "/red/carga-inicial/listados-de-ramales",
     summary: "Importa el listado de ramales del anexo 1 de una línea (REQ-RED-002 y REQ-RED-004)",
     description:
@@ -455,7 +472,7 @@ export function montarEscrituras(app: FastifyInstance, deps: DependenciasDeEscri
       "se sigue leyendo lo que regía (REQ-RED-033). Un patio lleva los dos límites y los demás tipos, ninguno: al dejar de " +
       "ser patio se van con el tipo. El km del patio queda entre ellos todos los días (422; reglamento operativo art. 14): " +
       "si se mueven las dos cosas, van en el mismo pedido. El km va solo con `cambio`, desde un día posterior al inicio del " +
-      "que rige; si cambia, los límites se aceptan también desde el día en que empiezan los de antes. El 422 dice la primera " +
+      "que rige; el mal cargado va en `/red/carga-inicial/correcciones-de-km-de-estaciones`, hasta el acta. Si cambia, los límites se aceptan también desde el día en que empiezan los de antes. El 422 dice la primera " +
       "fecha que sirve. La posición se escribe como en el " +
       "anexo 2; si dos estaciones tienen la posición cruzada, va un pedido por cada una. Una estación dada de baja, 422. Un " +
       "km que pasa al otro lado de un límite de la concesión, o un patio que empieza a ocupar otro lado o crece hacia " +

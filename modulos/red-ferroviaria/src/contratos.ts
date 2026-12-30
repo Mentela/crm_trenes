@@ -1003,8 +1003,8 @@ type CorregidoDeEstacion<C extends string, V> = {
 
 /**
  * La corrección del tipo, los límites de patio, el km o la posición de una estación (T1-420; REQ-RED-012 y REQ-RED-033):
- * `mal-cargado` vale desde el principio de lo equivocado y `cambio`, desde un día. Si cambia el km se publica además
- * `red-ferroviaria.km-de-estacion-corregido`. No lleva el motivo, que es un texto libre (Ley 25.326).
+ * `mal-cargado` vale desde el principio de lo equivocado y `cambio`, desde un día. Si el km cambió un día se publica además
+ * `red-ferroviaria.km-de-estacion-corregido`; el mal cargado (T1-651) sale solo en este, con los días en que regía. No lleva el motivo, que es un texto libre (Ley 25.326).
  */
 export type DatosDeEstacionCorregidos = {
   estacionId: string;
