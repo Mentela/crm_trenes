@@ -47,6 +47,7 @@ Con la máquina cargada fallaron `fallasEnElLog.test.ts` y el 413 por partes de 
 - Con la máquina muchísimo más cargada (400 ms por vuelta) el primero tampoco entra en 4 minutos. Ahí el log guardado dice que seguía aplicando las migraciones.
 - Ese test pide `/salud`, que responde 503 si la base tarda más de 2 s. Es el plazo del producto y no se tocó; si falla por eso, queda guardado.
 - Si falla la limpieza de un test, los siguientes de `fallasEnElLog.test.ts` fallan en cadena. Es anterior: hay que mirar la primera falla.
+- Si falla el test del 413 por partes, la limpieza del archivo también se pasa de sus 2 minutos y deja una base de prueba sin borrar. No da un falso verde. Lo encontró la revisión de la PR #640; sumado el 2026-12-30 por [T2-106](T2-106-plan-seguimientos-de-las-pr-625-637-639-y-640.md), sin tarea nueva.
 
 ### Verificación
 
