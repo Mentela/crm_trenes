@@ -1,5 +1,6 @@
 // La 0002 convierte lo que ya hubiera cargado con la 0001 (eje en el ramal, puntos fijos y estaciones sin vigencia) en
-// versiones que rigen desde siempre, sin perder la calibración. La 0006 agrega el nombre liberado sin tocar ninguna fila.
+// versiones que rigen desde siempre, sin perder la calibración. La 0006 agrega el nombre liberado, y la 0007 la marca
+// de un km mal cargado, sin tocar ninguna fila.
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -94,5 +95,43 @@ describe("migración 0006 con estaciones ya cargadas", () => {
     await expect(
       cargada.pool.query("insert into red.estaciones (ramal, nombre) values ('r1', 'Federal')"),
     ).rejects.toMatchObject({ code: "23505" });
+  });
+});
+
+describe("migración 0007 sobre estaciones ya cargadas", () => {
+  let cargada: BaseDePrueba;
+  beforeAll(async () => {
+    cargada = await crearBaseDePrueba();
+  });
+  afterAll(async () => {
+    await cargada?.cerrar();
+  });
+
+  it("REQ-RED-012: no reescribe ni marca ninguna versión, y quien leía red.km_de_estaciones lee lo mismo que antes", async () => {
+    await migrar(cargada.pool, [fuenteDeMigracionesRed], { hasta: { red: "0006" } });
+    await sql`
+      insert into red.lineas (codigo, nombre) values ('l', 'Línea');
+      insert into red.ramales (id, linea, nombre) values ('r1', 'l', 'Uno');
+      insert into red.estaciones (ramal, nombre) values ('r1', 'Federal'), ('r1', 'Vecina');
+      insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde, vigente_hasta)
+        select id, ramal, id, '-infinity'::date, '2020-01-01'::date from red.estaciones
+        union all select id, ramal, id + 10, '2020-01-01'::date, null::date from red.estaciones;`.execute(cargada.db);
+    // `xmin` y `ctid` cambian si la fila se vuelve a escribir.
+    const fisicas = async (tabla: string) =>
+      (await cargada.pool.query(`select id, xmin::text, ctid::text from red.${tabla} order by id`)).rows;
+    const leidas = async () => (await cargada.pool.query("select * from red.km_de_estaciones order by id")).rows;
+    const [antesFisicas, antesLeidas] = [await fisicas("km_de_estaciones"), await leidas()];
+    expect(antesLeidas).toHaveLength(4);
+
+    const aplicadas = await migrar(cargada.pool, [fuenteDeMigracionesRed], { hasta: { red: "0007" } });
+    expect(aplicadas.map((m) => m.nombre)).toEqual(["0007-km-de-estacion-mal-cargado.sql"]);
+    expect(await fisicas("versiones_de_km_de_estaciones")).toEqual(antesFisicas);
+    expect(await leidas()).toEqual(antesLeidas);
+    // Dos versiones que valen siguen sin poder regir el mismo día.
+    await expect(
+      cargada.pool.query(
+        "insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde) select id, ramal, 5, '2021-01-01' from red.estaciones",
+      ),
+    ).rejects.toMatchObject({ code: "23P01" });
   });
 });

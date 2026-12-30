@@ -1,4 +1,4 @@
-// Tablas del esquema `red` (db/migraciones/0001, 0002 y 0006) para Kysely. Se escriben con las funciones de escritura.ts,
+// Tablas del esquema `red` (db/migraciones/0001, 0002, 0006 y 0007) para Kysely. Se escriben con las funciones de escritura.ts,
 // dentro de la transacción del caso de uso de `modulos/red-ferroviaria`, que audita y publica; acá están los tipos
 // para leerlas y para los tests. Las fechas (`date`) se leen como texto con `::text` para no pasar por la zona horaria.
 import type { ColumnType, GeneratedAlways } from "kysely";
@@ -43,6 +43,19 @@ export type TablasDeRed = {
     /** Se cargó mal y su nombre lo puede usar otra (T1-528): ya no cuenta. Lo marca `liberarNombreDeEstacion`. */
     nombre_liberado: ColumnType<boolean, never, true>;
   };
-  /** Versiones del km de cada estación. */
+  /** Versiones del km de cada estación que valen: una vista de la tabla que sigue, sin las mal cargadas (T1-613). */
   "red.km_de_estaciones": { id: GeneratedAlways<string>; estacion: string; ramal: string; km: Km } & Vigencia;
+  /** Todas las versiones del km, también las mal cargadas. Para leer la red va la vista. Las marca `corregirKmMalCargado`. */
+  "red.versiones_de_km_de_estaciones": {
+    id: GeneratedAlways<string>;
+    estacion: string;
+    ramal: string;
+    km: Km;
+    /** Por qué estaba mal, quién la corrigió y cuándo; `null` si vale. */
+    mal_cargado_motivo: ColumnType<string | null, never, string>;
+    mal_cargado_por: ColumnType<string | null, never, string>;
+    mal_cargado_en: ColumnType<Date | null, never, never>;
+    /** La mal cargada a la que reemplaza, de la que la base copia los días. */
+    reemplaza_a: ColumnType<string | null, string | null | undefined, never>;
+  } & Vigencia;
 };
