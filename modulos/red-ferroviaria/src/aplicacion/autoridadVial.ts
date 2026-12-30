@@ -50,6 +50,7 @@ import {
 import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { datosDelPasoEnElTiempo, pasosANivelALaFecha } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type FilaDeAutoridad = {
@@ -240,13 +241,17 @@ export async function registrarSenalColocada<E>(
       ]);
     }
     const registrada = aSenal(fila);
-    await auditar<TablasDeRedFerroviaria>(trx, {
+    await auditarSinTextos(trx, {
+      de: "senalColocada",
+      linea: paso.linea,
       actor: contexto.actor,
       accion: "registrar-senal-colocada-en-paso-a-nivel",
       recurso: `red-ferroviaria.${recursoDePaso(pasoANivelId)}`,
       despues: registrada,
     });
-    const datos: DatosSenalDePasoColocada = { ...registrada, linea: paso.linea, ramal: paso.ramal };
+    // Ley 25.326: la constancia queda en el módulo; el evento lleva el id de la colocación (anexo IV 5.3.3).
+    const { constancia: _constancia, ...sinConstancia } = registrada;
+    const datos: DatosSenalDePasoColocada = { ...sinConstancia, linea: paso.linea, ramal: paso.ramal };
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.senalDePasoColocada, datos });
     return registrada;
   });

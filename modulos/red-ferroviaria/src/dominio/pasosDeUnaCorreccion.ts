@@ -74,6 +74,14 @@ function kmDePaso(n: Numeraciones, v: VersionDeSegmento, campos: readonly CampoD
   );
 }
 
+/** Con `impiden`, desde qué día rigen las otras que no pueden cambiar ni quedar atrás, si se sabe cuáles son. */
+export type LoQueSeCorrige = {
+  enteras: readonly Entera[];
+  corregida: Corregida;
+  van: Progresivas;
+  impiden?: readonly FechaCivil[];
+};
+
 /**
  * Los pasos para que la versión leída quede como se pidió y ningún otro día cambie, ensayados; `null` si no hay otra versión
  * que cuidar o si así tampoco se puede. `enteras` y `van` están en la numeración de `base`.
@@ -81,7 +89,7 @@ function kmDePaso(n: Numeraciones, v: VersionDeSegmento, campos: readonly CampoD
 export function pasosPara(
   n: Numeraciones,
   base: FechaCivil,
-  { enteras, corregida, van }: { enteras: readonly Entera[]; corregida: Corregida; van: Progresivas },
+  { enteras, corregida, van, impiden = [] }: LoQueSeCorrige,
   versiones: Versiones,
   pedido: PedidoDeCorreccionDeSegmento,
   { km, dia, seLee }: Pedido,
@@ -103,9 +111,13 @@ export function pasosPara(
     despues.push({ v, campos });
     hasta = { era: v, desde: v.vigenteDesde, seLeeDesde: v.vigenteDesde, pedida: [] };
   }
+  const hastaCual = siguen.findLastIndex((v) => impiden.includes(v.vigenteDesde));
+  for (const v of siguen.slice(despues.length, hastaCual + 1)) despues.push({ v, campos: [...CAMPOS] });
   const anterior = pedido.caso === "cambio" ? undefined : laDeAlLado(enteras, lugar, -1);
   const conAnterior = anterior
-    ? cambian(era, van).filter((c) => comparten(n, corregida, [c], anterior).campos.length > 0)
+    ? cambian(era, van).filter(
+        (c) => impiden.includes(anterior.vigenteDesde) || comparten(n, corregida, [c], anterior).campos.length > 0,
+      )
     : [];
   if (despues.length === 0 && conAnterior.length === 0) return null;
   // Si con esas no alcanza, también las que siguen: un tramo entero invertido termina en dos puntos con el mismo número.
@@ -157,14 +169,24 @@ export function pasosPara(
       const esSuya = desde <= d && (era.vigenteHasta === null || d < era.vigenteHasta);
       return via(la(vs, d)) === (esSuya ? pedida : via(la(versiones, d)));
     });
-  /** Las de después vuelven a los km que tenían. */
-  const terminar = (c: Camino | null): Camino | null => {
+  /** Las de después vuelven a los km que tenían; `alReves`, las que se piden para el otro lado. */
+  const devolver = (c: Camino | null, alReves: readonly FechaCivil[] = []): Camino | null => {
     let quedan = c;
     for (const { v } of despues) {
       const dia = v.vigenteDesde;
-      quedan = quedan && mal(quedan, dia, soloKm(la(versiones, dia)), dia);
+      quedan = quedan && mal(quedan, dia, soloKm(la(versiones, dia)), dia, { darVuelta: alReves.includes(dia) });
     }
     return quedan && quedaBien(quedan.versiones) ? quedan : null;
+  };
+  const dadasVuelta = (c: Camino) =>
+    despues.map(({ v }) => v.vigenteDesde).filter((dia) => !mismoSentido(la(c.versiones, dia), la(versiones, dia)));
+  /** Si se puede, vuelven también con `kmDesde` y `kmHasta` como estaban: el acta los congela (contrato 5.4.2). */
+  const terminar = (c: Camino | null): Camino | null => {
+    const listo = devolver(c);
+    const vueltas = listo ? dadasVuelta(listo) : [];
+    if (vueltas.length === 0) return listo;
+    const otro = devolver(c, vueltas);
+    return otro && dadasVuelta(otro).length < vueltas.length ? otro : listo;
   };
 
   /** La versión que se corrige, sin tocar los días de antes. */

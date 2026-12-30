@@ -3,7 +3,9 @@
 // inicia de inmediato, antes de normalizar (contrato 7.6.4.1). No se guarda: se deduce de los informes, las firmas y la
 // presentación, así nunca los contradice.
 //
-// El pliego no nombra estos valores: los nombres son del sistema. Sin dependencias: también lo importa la pantalla.
+// El pliego no nombra estos valores: los nombres son del sistema. Solo depende de `operador.ts`, que no tiene
+// dependencias: también lo importa la pantalla.
+import { huboOperador } from "./operador.ts";
 
 export const INVESTIGACIONES = ["sin_abrir", "en_curso", "concluida"] as const;
 
@@ -15,7 +17,7 @@ export const HECHOS_DE_LA_INVESTIGACION = [
   "informeAbierto",
   /** El informe interno está firmado (contrato 7.6.4.3; técnico 8.3.4). */
   "informeFirmado",
-  /** El expediente dice que hubo un tren de un operador: el mismo dato que mira el cierre (`faltantesDelExpediente`). */
+  /** El expediente dice que hubo un tren de un operador. */
   "conOperador",
   /** El expediente está abierto: recién ahí se registra si hubo un operador. */
   "conExpediente",
@@ -23,6 +25,8 @@ export const HECHOS_DE_LA_INVESTIGACION = [
   "conjuntoFirmado",
   /** Esa versión, ya firmada por los dos, se presentó a la Autoridad de Control (técnico 8.3.6). */
   "conjuntoPresentado",
+  /** El suceso está vinculado a un convenio de pasajeros: cuenta como operador, diga lo que diga el expediente. */
+  "conConvenio",
 ] as const;
 
 export type HechosDeLaInvestigacion = Record<(typeof HECHOS_DE_LA_INVESTIGACION)[number], boolean>;
@@ -30,13 +34,14 @@ export type HechosDeLaInvestigacion = Record<(typeof HECHOS_DE_LA_INVESTIGACION)
 /**
  * - Concluye con el informe interno firmado, siempre: lo pide para cada suceso, con o sin operador (contrato 7.6.4.2 y
  *   7.6.4.3; técnico 8.3.3 y 8.3.4; REQ-SUC-009).
- * - Con operador hace falta además el informe conjunto firmado por las dos partes y presentado a la Autoridad de
- *   Control: el técnico 8.3.6 lo suma, no reemplaza al interno (REQ-SUC-012).
+ * - Con operador (`huboOperador`, la misma regla que mira el cierre) hace falta además el informe conjunto firmado por
+ *   las dos partes y presentado a la Autoridad de Control: el técnico 8.3.6 lo suma, no reemplaza al interno
+ *   (REQ-SUC-012).
  * - Sin expediente todavía no consta si hubo un operador: no se da por concluida.
  * - Si no concluyó, está en curso desde que se abre el informe interno, esté o no normalizado el suceso (7.6.4.1).
  */
 export function investigacionDelSuceso(h: HechosDeLaInvestigacion): Investigacion {
-  const conjuntoCumplido = !h.conOperador || (h.conjuntoFirmado && h.conjuntoPresentado);
+  const conjuntoCumplido = !huboOperador(h) || (h.conjuntoFirmado && h.conjuntoPresentado);
   if (h.informeFirmado && h.conExpediente && conjuntoCumplido) return "concluida";
   return h.informeAbierto ? "en_curso" : "sin_abrir";
 }

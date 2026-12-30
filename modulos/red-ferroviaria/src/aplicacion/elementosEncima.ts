@@ -60,7 +60,7 @@ export async function diasQueCambian(
     select dia::text as dia from (
       select vigente_hasta as dia from red_ferroviaria.tramos where ramal = ${ramal}
       union
-      select vigente_desde from red_ferroviaria.responsables where ramal = ${ramal}
+      select vigente_desde from red_ferroviaria.responsables where ramal = ${ramal} and anulada_cambio_id is null
       union
       select vigente_hasta from red_ferroviaria.limites where ramal = ${ramal} and baja_cambio_id is null
       union

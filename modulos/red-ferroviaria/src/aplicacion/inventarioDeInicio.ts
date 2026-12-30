@@ -24,6 +24,7 @@ import {
   type ContenidoDelInventarioDeInicio,
   type CorreccionEnLaLineaDeBase,
   type CorreccionNoAplicadaEnLaLineaDeBase,
+  type DatosDiscrepanciaRegistrada,
   type DiscrepanciaDelInformeInicial,
   type DiscrepanciasDelInformeInicial,
   EVENTOS_DE_RED_FERROVIARIA,
@@ -73,6 +74,7 @@ import { calificacionesDeObraDeArte, obrasDeArteALaFecha } from "./obrasDeArte.t
 import { pasosANivelALaFecha, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { situacionesALaFecha, situacionesDelTramo } from "./situacion.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.lineas" | "red.ramales">;
@@ -102,6 +104,18 @@ function ordenar(elementos: ElementoDeLaRed[]): ElementoDeLaRed[] {
   );
 }
 
+/**
+ * De qué fila del pliego sale, sin el nombre del archivo que se importó (T1-500; Ley 25.326): lo escribe quien importa y
+ * puede nombrar a una persona, y lo congelado no se corrige. La línea, la página y la fila ya dicen cuál es.
+ */
+function filaDeOrigen<O extends { archivo: string }>(origen: O): Omit<O, "archivo">;
+function filaDeOrigen<O extends { archivo: string }>(origen: O | null): Omit<O, "archivo"> | null;
+function filaDeOrigen<O extends { archivo: string }>(origen: O | null) {
+  if (origen === null) return null;
+  const { archivo: _archivo, ...fila } = origen;
+  return fila;
+}
+
 const deTramo = (t: VersionDeTramo, situacion: string | null): ElementoDeLaRed => ({
   clave: claveDeElemento("tramo", t.tramoId),
   tipo: "tramo",
@@ -121,7 +135,14 @@ const deSegmento = (s: SegmentoDeCapaDeLaRed): ElementoDeLaRed => ({
   ramal: s.ramal,
   kmDesde: s.kmDesde,
   kmHasta: s.kmHasta,
-  atributos: { capa: s.capa, via: s.via, kmDesde: s.kmDesde, kmHasta: s.kmHasta, [s.capa]: s.valor, origen: s.origen },
+  atributos: {
+    capa: s.capa,
+    via: s.via,
+    kmDesde: s.kmDesde,
+    kmHasta: s.kmHasta,
+    [s.capa]: s.valor,
+    origen: filaDeOrigen(s.origen),
+  },
   // Contrato 9.6.7: la clase exigida se congela con el acto que la fijó, y la recibida, con su fundamento.
   respaldos: s.respaldos,
 });
@@ -149,7 +170,7 @@ function dePaso(p: PasoANivelDeLaRed, legal: VersionDeCondicionLegal | undefined
       condicionLegal: legal
         ? { condicion: legal.condicion, antecedente: legal.antecedente }
         : { sinDato: true, texto: "" },
-      origen,
+      origen: filaDeOrigen(origen),
     },
   };
 }
@@ -164,7 +185,7 @@ function deObra(o: ObraDeArteDeLaRed): ElementoDeLaRed {
     ramal,
     kmDesde: km,
     kmHasta: km,
-    atributos: { km, ...datos, calificacion: calificacion?.calificacion ?? null, origen },
+    atributos: { km, ...datos, calificacion: calificacion?.calificacion ?? null, origen: filaDeOrigen(origen) },
   };
 }
 
@@ -684,13 +705,21 @@ export async function registrarDiscrepancia<E>(
               ${JSON.stringify(datos.fuente.fotos)}::jsonb, ${contexto.actor})
       returning ${columnasDeDiscrepancia}`.execute(trx);
     const discrepancia = aDiscrepancia(rows[0] as FilaDeDiscrepancia);
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "discrepancia",
+      linea: datos.linea,
       actor: contexto.actor,
       accion: "registrar-discrepancia-del-informe-inicial",
       recurso: `red-ferroviaria.discrepancia/${discrepancia.discrepanciaId}`,
       despues: discrepancia,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.discrepanciaRegistrada, datos: discrepancia });
+    // Ley 25.326: el nombre del archivo de cada foto queda en el módulo; el evento lleva su huella.
+    const { acta, fotos } = discrepancia.fuente;
+    const delEvento: DatosDiscrepanciaRegistrada = {
+      ...discrepancia,
+      fuente: { acta, fotos: fotos.map(({ nombre: _nombre, ...foto }) => foto) },
+    };
+    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.discrepanciaRegistrada, datos: delEvento });
     return discrepancia;
   });
 }

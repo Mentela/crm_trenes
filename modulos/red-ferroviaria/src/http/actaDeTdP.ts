@@ -16,6 +16,7 @@ import {
 } from "../aplicacion/actaDeTdP.ts";
 import { type EntradaDelActa, ESTADOS_DEL_ACTA, MOTIVO_MAXIMO } from "../dominio/actaDeTdP.ts";
 import { TIPOS_DE_ELEMENTO } from "../dominio/inventarioDeInicio.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { camposDeImportacion, cursor, erroresDeLectura, fueraDeTramo, limite, siguiente } from "./esquemas.ts";
 import {
   codigo,
@@ -111,7 +112,7 @@ const altaDeActa = objeto(["linea"], {
   referenciaDelActa: {
     type: "string",
     maxLength: 300,
-    description: "La misma del inventario inicial de bienes. Obligatoria: sin ella, 422",
+    description: `La misma del inventario inicial de bienes. Obligatoria: sin ella, 422. ${AYUDA_SIN_PERSONAS}`,
   },
   archivo: {
     type: "object",
@@ -121,7 +122,11 @@ const altaDeActa = objeto(["linea"], {
   },
 });
 const descarte = objeto([], {
-  motivo: { type: "string", maxLength: MOTIVO_MAXIMO, description: "Obligatorio: sin motivo, 422" },
+  motivo: {
+    type: "string",
+    maxLength: MOTIVO_MAXIMO,
+    description: `Obligatorio: sin motivo, 422. ${AYUDA_SIN_PERSONAS}`,
+  },
 });
 
 const sinAlcance = problema("No es del concesionario, o su alcance no cubre la línea entera");

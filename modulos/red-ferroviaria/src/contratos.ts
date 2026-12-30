@@ -205,6 +205,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   situacionCambiada: { tipo: "red-ferroviaria.situacion-cambiada", version: 1 },
   responsableAsignado: { tipo: "red-ferroviaria.responsable-asignado", version: 1 },
   responsableDadoDeBaja: { tipo: "red-ferroviaria.responsable-dado-de-baja", version: 1 },
+  responsableAnulado: { tipo: "red-ferroviaria.responsable-anulado", version: 1 },
   segmentoDeCapaRegistrado: { tipo: "red-ferroviaria.segmento-de-capa-registrado", version: 1 },
   claseDeViaCambiada: { tipo: "red-ferroviaria.clase-de-via-cambiada", version: 1 },
   anexoIIIImportado: { tipo: "red-ferroviaria.anexo-iii-importado", version: 1 },
@@ -214,8 +215,8 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   cargaDeZonasCerrada: { tipo: "red-ferroviaria.carga-de-zonas-cerrada", version: 1 },
   puntoRegistrado: { tipo: "red-ferroviaria.punto-registrado", version: 1 },
   coordenadasDelAnexo2Importadas: { tipo: "red-ferroviaria.coordenadas-del-anexo-2-importadas", version: 1 },
-  desvioParticularRegistrado: { tipo: "red-ferroviaria.desvio-particular-registrado", version: 1 },
-  desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 1 },
+  desvioParticularRegistrado: { tipo: "red-ferroviaria.desvio-particular-registrado", version: 2 },
+  desvioParticularDadoDeBaja: { tipo: "red-ferroviaria.desvio-particular-dado-de-baja", version: 2 },
   pasosANivelImportados: { tipo: "red-ferroviaria.pasos-a-nivel-importados", version: 1 },
   atributosDePasoANivelCambiados: { tipo: "red-ferroviaria.atributos-de-paso-a-nivel-cambiados", version: 1 },
   datosFijosDePasoANivelCompletados: {
@@ -224,12 +225,12 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   },
   condicionLegalDePasoCorregida: { tipo: "red-ferroviaria.condicion-legal-de-paso-corregida", version: 1 },
   condicionLegalDePasoCambiada: { tipo: "red-ferroviaria.condicion-legal-de-paso-cambiada", version: 1 },
-  accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 1 },
+  accionLegalDePasoRegistrada: { tipo: "red-ferroviaria.accion-legal-de-paso-registrada", version: 2 },
   pasoANivelDadoDeBaja: { tipo: "red-ferroviaria.paso-a-nivel-dado-de-baja", version: 1 },
   autoridadVialDePasoAsignada: { tipo: "red-ferroviaria.autoridad-vial-de-paso-asignada", version: 1 },
-  senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 1 },
+  senalDePasoColocada: { tipo: "red-ferroviaria.senal-de-paso-colocada", version: 2 },
   obrasDeArteImportadas: { tipo: "red-ferroviaria.obras-de-arte-importadas", version: 1 },
-  obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 1 },
+  obraDeArteCalificada: { tipo: "red-ferroviaria.obra-de-arte-calificada", version: 2 },
   activoRegistrado: { tipo: "red-ferroviaria.activo-registrado", version: 1 },
   ejeRegistrado: { tipo: "red-ferroviaria.eje-registrado", version: 1 },
   desafectacionPedida: { tipo: "red-ferroviaria.desafectacion-pedida", version: 1 },
@@ -238,7 +239,7 @@ export const EVENTOS_DE_RED_FERROVIARIA = {
   inventarioDeInicioCongelado: { tipo: "red-ferroviaria.inventario-de-inicio-congelado", version: 1 },
   actaDeTdPRegistrada: { tipo: "red-ferroviaria.acta-de-tdp-registrada", version: 1 },
   actaDeTdPDescartada: { tipo: "red-ferroviaria.acta-de-tdp-descartada", version: 1 },
-  discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 1 },
+  discrepanciaRegistrada: { tipo: "red-ferroviaria.discrepancia-registrada", version: 2 },
   informeInicialCerrado: { tipo: "red-ferroviaria.informe-inicial-cerrado", version: 1 },
   conformidadDeCorreccionesRegistrada: {
     tipo: "red-ferroviaria.conformidad-de-correcciones-registrada",
@@ -563,6 +564,7 @@ export type DatosListadoImportado = {
   importacionId: string;
   linea: string;
   listado: "ramales";
+  /** Siempre «[reservado]» (T1-500; Ley 25.326): el nombre está en la importación. */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -615,6 +617,7 @@ export type SituacionDelTramo = {
   cambio: CambioConVigencia;
 };
 
+/** Las dos situaciones, con su `causa` y el `fundamento` de su cambio como «[reservado]» (T1-422; Ley 25.326). */
 export type DatosSituacionCambiada = {
   tramoId: string;
   linea: string;
@@ -649,17 +652,29 @@ export type ResponsableDeLaRed = {
   cambio: CambioConVigencia;
 };
 
+/** Con el `fundamento` de su cambio como «[reservado]» (T1-422; Ley 25.326): lo que dice está en el módulo. */
 export type DatosResponsableAsignado = ResponsableDeLaRed;
 
 export type EventoResponsableAsignado = Evento<"red-ferroviaria.responsable-asignado", DatosResponsableAsignado>;
 
-/** La asignación con su baja y el cambio que se la puso. */
-export type DatosResponsableDadoDeBaja = ResponsableDeLaRed & { baja: CambioConVigencia };
+/** La asignación con su baja, el fin que tenía si la baja lo adelantó (T1-422) y el cambio que se la puso. */
+export type DatosResponsableDadoDeBaja = ResponsableDeLaRed & {
+  finAnterior: FechaCivil | null;
+  baja: CambioConVigencia;
+};
 
 export type EventoResponsableDadoDeBaja = Evento<
   "red-ferroviaria.responsable-dado-de-baja",
   DatosResponsableDadoDeBaja
 >;
+
+/**
+ * Lo que decía una asignación que se cargó por error y se anuló (REQ-RED-006; T1-422). Deja de contar a toda fecha, también
+ * anterior. No lleva el motivo, que es texto libre: está en la auditoría.
+ */
+export type DatosResponsableAnulado = Omit<ResponsableDeLaRed, "instrumento" | "autorizacion" | "cambio">;
+
+export type EventoResponsableAnulado = Evento<"red-ferroviaria.responsable-anulado", DatosResponsableAnulado>;
 
 /** La fila del anexo III o del listado de activos lineales (REQ-RED-011) de la que sale un segmento. */
 export type OrigenDelSegmento = {
@@ -730,8 +745,8 @@ export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-camb
  * dato corregido lleva lo que decía y los días en que vale el nuevo; `null` es «sin dato».
  *
  * Los km de `corregidos` van en la numeración en que se los pidió. `kmPorNumeracion` viene solo si los días corregidos tienen
- * más de una, porque en el ramal se corrió un tramo (T1-517), o si cambió algún día que `corregidos` no dice: los dice todos,
- * cada uno con el número que tuvo esos días.
+ * más de una, porque en el ramal se corrió un tramo (T1-517), o si `corregidos` no dice lo mismo que quedó guardado: los dice
+ * todos, cada uno con el número que tuvo esos días y en el extremo que cambió en la versión de esos días (T1-556).
  * `corrimientos` viene solo si se corrigió el inicio para atrás, pasando el día en que se corrió su tramo: los días agregados
  * van con los km de `antes`, y desde cada `vigenteDesde`, con los de `despues`.
  */
@@ -843,6 +858,7 @@ export type EventoInicioDeImportacionCorregido = Evento<
 export type DatosAnexoIIIImportado = {
   importacionId: string;
   linea: string;
+  /** Siempre «[reservado]» (T1-500; Ley 25.326): el nombre está en la importación. */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -858,6 +874,7 @@ export type EventoAnexoIIIImportado = Evento<"red-ferroviaria.anexo-iii-importad
 export type DatosActivosLinealesImportados = {
   importacionId: string;
   linea: string;
+  /** Siempre «[reservado]» (T1-500; Ley 25.326): el nombre está en la importación. */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -970,6 +987,7 @@ export type EventoPuntoRegistrado = Evento<"red-ferroviaria.punto-registrado", D
 export type DatosCoordenadasDelAnexo2Importadas = {
   importacionId: string;
   linea: string;
+  /** Siempre «[reservado]» (T1-500; Ley 25.326): el nombre está en la importación. */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -1001,15 +1019,19 @@ export type DesvioParticular = {
   baja: CambioConVigencia | null;
 };
 
-export type DatosDesvioParticularRegistrado = DesvioParticular;
+/** Sin el titular ni la descripción, que pueden nombrar a una persona (T1-500; Ley 25.326): están en el módulo. */
+export type DatosDesvioParticularRegistrado = Omit<DesvioParticular, "titular" | "descripcion">;
 
 export type EventoDesvioParticularRegistrado = Evento<
   "red-ferroviaria.desvio-particular-registrado",
   DatosDesvioParticularRegistrado
 >;
 
-/** El desvío con su baja y el cambio que se la puso. */
-export type DatosDesvioParticularDadoDeBaja = DesvioParticular & { baja: CambioConVigencia; vigenteHasta: FechaCivil };
+/** El desvío con su baja y el cambio que se la puso, sin el titular ni la descripción (T1-500). */
+export type DatosDesvioParticularDadoDeBaja = DatosDesvioParticularRegistrado & {
+  baja: CambioConVigencia;
+  vigenteHasta: FechaCivil;
+};
 
 export type EventoDesvioParticularDadoDeBaja = Evento<
   "red-ferroviaria.desvio-particular-dado-de-baja",
@@ -1020,6 +1042,7 @@ export type EventoDesvioParticularDadoDeBaja = Evento<
 export type DatosPasosANivelImportados = {
   importacionId: string;
   linea: string;
+  /** Siempre «[reservado]» (T1-500; Ley 25.326): el nombre está en la importación. */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -1238,7 +1261,11 @@ export type EventoCondicionLegalDePasoCorregida = Evento<
   DatosCondicionLegalDePasoCorregida
 >;
 
-export type DatosAccionLegalDePasoRegistrada = AccionLegalDePaso & { linea: string; ramal: string };
+/** Sin el tipo ni la constancia, que pueden nombrar a la otra parte (T1-500; Ley 25.326): están en el módulo. */
+export type DatosAccionLegalDePasoRegistrada = Omit<AccionLegalDePaso, "tipo" | "constancia"> & {
+  linea: string;
+  ramal: string;
+};
 
 export type EventoAccionLegalDePasoRegistrada = Evento<
   "red-ferroviaria.accion-legal-de-paso-registrada",
@@ -1305,7 +1332,8 @@ export type EventoAutoridadVialDePasoAsignada = Evento<
   DatosAutoridadVialDePasoAsignada
 >;
 
-export type DatosSenalDePasoColocada = SenalColocada & { linea: string; ramal: string };
+/** Sin la constancia, que puede nombrar a una persona (T1-500; Ley 25.326): está en el módulo. */
+export type DatosSenalDePasoColocada = Omit<SenalColocada, "constancia"> & { linea: string; ramal: string };
 
 export type EventoSenalDePasoColocada = Evento<"red-ferroviaria.senal-de-paso-colocada", DatosSenalDePasoColocada>;
 
@@ -1318,6 +1346,7 @@ export type EventoSenalDePasoColocada = Evento<"red-ferroviaria.senal-de-paso-co
 export type DatosObrasDeArteImportadas = {
   importacionId: string;
   linea: string;
+  /** Siempre «[reservado]» (T1-500; Ley 25.326): el nombre está en la importación. */
   archivo: string;
   /** SHA-256 del contenido del archivo. */
   huella: string;
@@ -1365,8 +1394,8 @@ export type ObraDeArteParaRelevar = {
   campos: CampoDeObraSinDato[];
 };
 
-/** Una calificación nueva de una OdA, con la OdA a la que corresponde. */
-export type DatosObraDeArteCalificada = CalificacionDeObraDeArte & {
+/** Una calificación nueva de una OdA, con la OdA a la que corresponde y sin el inspector (T1-500; Ley 25.326). */
+export type DatosObraDeArteCalificada = Omit<CalificacionDeObraDeArte, "inspector"> & {
   obraDeArteId: string;
   linea: string;
   ramal: string;
@@ -1608,7 +1637,10 @@ export type DiscrepanciaDelInformeInicial = UbicacionDelElemento & {
   registradoEn: string;
 };
 
-export type DatosDiscrepanciaRegistrada = DiscrepanciaDelInformeInicial;
+/** Las fotos van sin el nombre del archivo, que puede nombrar a una persona (T1-500; Ley 25.326). */
+export type DatosDiscrepanciaRegistrada = Omit<DiscrepanciaDelInformeInicial, "fuente"> & {
+  fuente: { acta: string; fotos: Omit<FuenteDelRelevamiento["fotos"][number], "nombre">[] };
+};
 
 export type EventoDiscrepanciaRegistrada = Evento<
   "red-ferroviaria.discrepancia-registrada",
@@ -1656,7 +1688,8 @@ export type ConformidadDeCorrecciones = {
   /** La huella SHA-256 del contenido de esas correcciones: la impresa en el acta. */
   huellaDelContenido: string;
   /** Constancia de quién dio la conformidad según el acta (nunca una firma). */
-  constancia: ConstanciaDeConformidad;
+  /** `documentoId`: la fila de `textos_de_la_auditoria` con el documento del representante; `null` si no se cargó (T1-500). */
+  constancia: ConstanciaDeConformidad & { documentoId: string | null };
   /** El PDF del acta o nota de conformidad. */
   acta: ArchivoDelAlmacen;
   comunicacion: {

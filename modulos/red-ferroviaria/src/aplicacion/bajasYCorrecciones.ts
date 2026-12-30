@@ -1,6 +1,6 @@
 // Lo que se sacó y lo que se corrigió de la carga de una línea (T1-514; REQ-RED-004 y REQ-RED-007): los tramos (T1-497), los
 // límites (T1-433), las estaciones, los pasos a nivel, las obras de arte y los segmentos de capa dados de baja por mal
-// cargados, y las filas corregidas del listado de ramales. Es lo que mira quien confirma el Acta de TdP, que congela la red
+// cargados, los responsables anulados (T1-422) y las filas corregidas del listado de ramales. Es lo que mira quien confirma el Acta de TdP, que congela la red
 // (contrato 5.4.2 y 9.6.7). Solo lee. El motivo y el autor son del concesionario: a los demás no les llegan.
 import { condicionDeAlcance, sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
@@ -14,7 +14,7 @@ export type FiltroDeBajasYCorrecciones = { linea: string; limite?: number; curso
 export type BajaOCorreccion = {
   cambioId: string;
   que: "baja" | "correccion";
-  tipo: "tramo" | "limite" | "fila-del-listado" | TipoDeElementoDadoDeBaja;
+  tipo: "tramo" | "limite" | "responsable" | "fila-del-listado" | TipoDeElementoDadoDeBaja;
   /** El id de lo que se sacó o de la fila que se corrigió. */
   id: string;
   linea: string;
@@ -76,6 +76,11 @@ export async function bajasYCorreccionesDelUsuario(
              null::jsonb, null::jsonb
         from red_ferroviaria.limites l
        where l.linea = ${linea} and l.baja_cambio_id is not null
+    ), de_responsables as (
+      select r.anulada_cambio_id, 'baja', 'responsable', r.id, r.linea, r.ramal, r.ramal, r.km_desde, r.km_hasta, null,
+             null::int, null::int, null::jsonb, null::jsonb
+        from red_ferroviaria.responsables r
+       where r.linea = ${linea} and r.anulada_cambio_id is not null
     ), de_elementos as (
       select b.cambio_id, 'baja', b.tipo, b.elemento_id, b.linea, b.ramal, b.ramal, b.km_desde, b.km_hasta, b.capa,
              b.pagina, b.fila, null::jsonb, null::jsonb
@@ -100,8 +105,8 @@ export async function bajasYCorreccionesDelUsuario(
     select x.cambio_id::text as "cambioId", x.que, x.tipo, x.id::text as id, x.linea, x.ramal,
            x.km_desde::float8 as "kmDesde", x.km_hasta::float8 as "kmHasta", x.capa, x.pagina, x.fila, x.antes, x.ahora,
            c.registrado_en as "registradoEn", c.fundamento as motivo, c.autor
-      from (select * from todo union all select * from de_limites union all select * from de_elementos
-            union all select * from de_filas) x
+      from (select * from todo union all select * from de_limites union all select * from de_responsables
+            union all select * from de_elementos union all select * from de_filas) x
       join red_ferroviaria.cambios c on c.id = x.cambio_id
      where ${enElAlcance("ramal")} and ${enElAlcance("ramal_anterior")}
        and ${cursor === undefined ? sql`true` : sql`x.cambio_id < ${idDelCursor(cursor)}::bigint`}

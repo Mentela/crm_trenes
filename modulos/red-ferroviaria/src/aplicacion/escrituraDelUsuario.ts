@@ -3,8 +3,15 @@
 // lecturas, que responden 404 a lo que está fuera del alcance, una escritura ajena responde 403: las líneas y los
 // ramales están en el pliego, que es público, y quien carga tiene que saber por qué se le rechaza.
 import type { Kysely } from "@crm/db";
-import { dentroDeAlcance, rolesDelConcesionarioValidos, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
-import { prohibido, type Reloj } from "@crm/nucleo";
+import {
+  dentroDeAlcance,
+  rolesDelConcesionarioValidos,
+  rolPermite,
+  SIN_RESTRICCION,
+  tieneRol,
+  type Usuario,
+} from "@crm/identidad";
+import { ErrorDeDominio, prohibido, type Reloj } from "@crm/nucleo";
 import { motivoObligatorio, type TablasDeRed } from "@crm/red";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { textoNoAdmitido } from "../dominio/cargaInicial.ts";
@@ -42,6 +49,31 @@ export function exigirEscrituraDeLaRed(
         : `Tu alcance no cubre el ramal ${recurso.ramal} de ${recurso.linea}`,
     );
   }
+}
+
+/**
+ * Dónde está lo que se pide, sin contarle a quien tiene un alcance restringido si existe lo que no ve (T1-422; contrato
+ * 7.2.10.2): para él, lo ajeno y lo que no está en la red responden el mismo 403. A quien ve toda la red, lo que no está le
+ * responde 404.
+ */
+export async function ubicarSinDelatar<D extends { linea: string; ramal?: string }>(
+  usuario: Usuario,
+  empresaConcesionaria: string,
+  que: string,
+  ubicar: () => Promise<D>,
+): Promise<D> {
+  const ajeno = () => prohibido(`Tu alcance no cubre ${que}, o no está en la red`);
+  const { lineas, ramales } = usuario.alcance;
+  let donde: D;
+  try {
+    donde = await ubicar();
+  } catch (error) {
+    const veTodo = lineas === SIN_RESTRICCION && ramales === SIN_RESTRICCION;
+    throw error instanceof ErrorDeDominio && error.estado === 404 && !veTodo ? ajeno() : error;
+  }
+  const { linea, ramal } = donde;
+  if (!dentroDeAlcance(usuario, { tipo: "Red", empresa: empresaConcesionaria, linea, ramal })) throw ajeno();
+  return donde;
 }
 
 /** Con el rol `concesionario` y de su empresa: solo él ve el motivo y el autor de una baja (T1-514). */
