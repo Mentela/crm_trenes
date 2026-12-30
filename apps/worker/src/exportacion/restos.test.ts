@@ -108,5 +108,19 @@ describe("restos en claro de una exportación cortada", () => {
 
     expect(lineas).toHaveLength(1);
     expect(lineas[0]).toMatchObject({ level: 40, msg: "no se pudieron buscar restos de exportaciones cortadas" });
+    expect(lineas[0]).toMatchObject({ falla: { clase: "Error", codigo: "ENOENT" } });
+    expect(lineas[0]).not.toHaveProperty("err");
+  });
+
+  it("REQ-PLA-003: si una carpeta no se puede borrar, en el log quedan la carpeta y el código, no el mensaje", async () => {
+    const carpeta = await carpetaDeIntento("crm-exportacion-trabada", VIEJA);
+    const borrar = async () => {
+      throw Object.assign(new Error("EBUSY: reclamo de Juana Inventada.pdf"), { code: "EBUSY" });
+    };
+    const lineas = await limpiar({ borrar });
+
+    expect(lineas).toHaveLength(1);
+    expect(lineas[0]).toMatchObject({ level: 50, carpeta, falla: { clase: "Error", codigo: "EBUSY" } });
+    expect(JSON.stringify(lineas)).not.toContain("Juana");
   });
 });

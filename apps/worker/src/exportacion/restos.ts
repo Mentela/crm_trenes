@@ -9,6 +9,7 @@
 import type { Stats } from "node:fs";
 import { lstat, lutimes, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { escribirFalla, paraElLog } from "../fallas.ts";
 import type { Log } from "../log.ts";
 
 /** Prefijo de la carpeta temporal de cada intento (`mkdtemp`). */
@@ -67,7 +68,7 @@ export async function borrarRestosDeExportacion({
   try {
     nombres = await readdir(temporales);
   } catch (error) {
-    log.warn({ err: error, temporales }, "no se pudieron buscar restos de exportaciones cortadas");
+    log.warn({ falla: paraElLog(error), temporales }, "no se pudieron buscar restos de exportaciones cortadas");
     return [{ ruta: temporales, codigo: codigoDe(error) }];
   }
   const fallas: FallaDeLimpieza[] = [];
@@ -83,7 +84,7 @@ export async function borrarRestosDeExportacion({
     } catch (error) {
       // Otro worker que arranca a la vez ya la borró.
       if (codigoDe(error) === "ENOENT") continue;
-      log.error({ err: error, carpeta }, "no se pudo borrar un resto en claro de una exportación cortada");
+      escribirFalla(log, error, { carpeta }, "no se pudo borrar un resto en claro de una exportación cortada");
       fallas.push({ ruta: carpeta, codigo: codigoDe(error) });
       // Un borrado a medias cambia la fecha de la carpeta: con la nueva, lo que queda esperaría otras 6 h.
       if (datos) await lutimes(carpeta, datos.atime, datos.mtime).catch(() => undefined);
