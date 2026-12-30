@@ -41,6 +41,7 @@ import {
   type DependenciasDeTrafico,
   exigirConcesionario,
   limiteDeListado,
+  soloVeLasSuyas,
   type Trx,
 } from "./comun.ts";
 import { puertoDe } from "./tomaDePosesion.ts";
@@ -206,13 +207,13 @@ async function conTransiciones(db: Db | Trx, fila: Fila): Promise<CirculacionCon
 }
 
 /** La empresa que decide el alcance: para un operador, la que corre el tren; para los demás, la concesionaria. */
-const empresaDelAlcance = (usuario: Usuario) => (tieneRol(usuario, "operador") ? "operador_empresa_id" : "empresa_id");
+const empresaDelAlcance = (usuario: Usuario) => (soloVeLasSuyas(usuario) ? "operador_empresa_id" : "empresa_id");
 
 async function circulacionAutorizada(db: Db | Trx, usuario: Usuario, accion: Accion, id: string): Promise<Fila> {
   const fila = await consultaDeCirculaciones(db).where("c.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   // Contrato 7.2.10.2: un operador no ve ni informa las de otro, aunque tenga esa empresa en su alcance.
-  if (tieneRol(usuario, "operador") && fila.operador_empresa_id !== usuario.empresa) throw noEncontrado(TIPO, id);
+  if (soloVeLasSuyas(usuario) && fila.operador_empresa_id !== usuario.empresa) throw noEncontrado(TIPO, id);
   const { linea, ramal } = fila;
   exigir(usuario, accion, { tipo: TIPO, id, empresa: fila[empresaDelAlcance(usuario)], linea, ramal });
   return fila;
@@ -461,7 +462,7 @@ export function visiblesPara(usuario: Usuario) {
     linea: "linea",
     ramal: "ramal",
   });
-  if (!tieneRol(usuario, "operador")) return (alias: string) => alcance.enAlias(alias);
+  if (!soloVeLasSuyas(usuario)) return (alias: string) => alcance.enAlias(alias);
   return (alias: string) =>
     sql<boolean>`(${alcance.enAlias(alias)} and ${sql.ref(`${alias}.operador_empresa_id`)} = ${usuario.empresa})`;
 }

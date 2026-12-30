@@ -52,6 +52,7 @@ import {
   exigirConcesionario,
   limiteDeListado,
   type PuertoDeLaTomaDePosesion,
+  soloVeLasSuyas,
   type Trx,
 } from "./comun.ts";
 
@@ -253,9 +254,17 @@ const tomaDe = (f: FilaDeToma): TomaGuardada => ({
   confirmadaEn: f.confirmada_en.toISOString(),
 });
 
-/** Lo guardado, como sale en las respuestas. */
-const respuestaDe = <T extends HoraGuardada>(puerto: PuertoDeLaTomaDePosesion, guardada: T): T & ConDiferencia => ({
+/**
+ * Lo guardado, como sale en todas las respuestas. Los números son de todos los trenes de la línea: quien solo ve los
+ * suyos recibe la hora sin ellos (contrato 7.2.10.2). Van nulos y no en cero, que parecería un dato.
+ */
+const respuestaDe = <T extends HoraGuardada>(
+  puerto: PuertoDeLaTomaDePosesion,
+  usuario: Usuario,
+  guardada: T,
+): T & ConDiferencia => ({
   ...guardada,
+  cambianDeLado: soloVeLasSuyas(usuario) ? null : guardada.cambianDeLado,
   diferenciaConLaConfiguracion: diferenciaConLaConfiguracion(
     new Date(guardada.tomaDePosesion),
     puerto.concesion.tomaDePosesion,
@@ -373,7 +382,7 @@ export async function cargarTomaDePosesion(
       despues: pedido,
     });
     await publicar(trx, { ...EVENTOS_DE_TRAFICO.tomaDePosesionCargada, datos: publicado(pedido) });
-    return respuestaDe(puerto, pedido);
+    return respuestaDe(puerto, usuario, pedido);
   });
 }
 
@@ -482,7 +491,7 @@ export async function confirmarTomaDePosesion(
         ...EVENTOS_DE_TRAFICO.tomaDePosesionFijada,
         datos: { ...publicado(pedido), tomaDePosesionId: toma.id, anterior: antes?.tomaDePosesion ?? null },
       });
-      return respuestaDe(puerto, toma);
+      return respuestaDe(puerto, usuario, toma);
     },
   );
 }
@@ -500,7 +509,7 @@ export async function descartarTomaDePosesion(
       ...EVENTOS_DE_TRAFICO.tomaDePosesionDescartada,
       datos: { ...publicado(pedido), motivoDelDescarte: pedido.motivoDelDescarte as string },
     });
-    return respuestaDe(puerto, pedido);
+    return respuestaDe(puerto, usuario, pedido);
   });
 }
 
@@ -510,7 +519,7 @@ export async function leerPedidoDeTomaDePosesion(
   usuario: Usuario,
   id: string,
 ): Promise<PedidoDeTomaDePosesion> {
-  return respuestaDe(puertoDe(deps), pedidoDe(await pedidoAutorizado(deps.db, usuario, "leer", id)));
+  return respuestaDe(puertoDe(deps), usuario, pedidoDe(await pedidoAutorizado(deps.db, usuario, "leer", id)));
 }
 
 export type FiltroDePedidosDeToma = {
@@ -549,7 +558,7 @@ export async function listarPedidosDeTomaDePosesion(
   const filas = await consulta.execute();
   const pagina = filas.slice(0, limite);
   return {
-    pedidos: pagina.map((f) => respuestaDe(puerto, pedidoDe(f))),
+    pedidos: pagina.map((f) => respuestaDe(puerto, usuario, pedidoDe(f))),
     siguiente: filas.length > limite ? (pagina.at(-1)?.id ?? null) : null,
   };
 }
@@ -563,7 +572,7 @@ export async function leerTomaDePosesion(
   const fila = await consultaDeTomas(deps.db).where("t.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO_TOMA, id);
   exigirSobre(usuario, "leer", TIPO_TOMA, fila);
-  return respuestaDe(puertoDe(deps), tomaDe(fila));
+  return respuestaDe(puertoDe(deps), usuario, tomaDe(fila));
 }
 
 /** Las que rigen, de las líneas que el usuario puede ver: a lo sumo una por línea, así que no se pagina. */
@@ -577,5 +586,5 @@ export async function listarTomasDePosesion(
     .where(condicionDeLinea(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), "t"))
     .orderBy("t.linea");
   if (filtro.linea) consulta = consulta.where("t.linea", "=", filtro.linea);
-  return { tomas: (await consulta.execute()).map((f) => respuestaDe(puerto, tomaDe(f))) };
+  return { tomas: (await consulta.execute()).map((f) => respuestaDe(puerto, usuario, tomaDe(f))) };
 }

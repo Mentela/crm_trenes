@@ -113,8 +113,9 @@ const camposDeLaHora = {
     type: ["array", "null"],
     description:
       "Cuántos trenes y hechos pasan a propios y a BCyL con esta hora (contrato 5.5.2), contados al pedirla y otra vez al " +
-      "confirmarla. Un tren cambia con su primer hecho. No cuenta lo que pasó y se recibió después del pedido. Nulo en " +
-      "un pedido anterior a esta regla",
+      "confirmarla. Un tren cambia con su primer hecho. No cuenta lo que pasó y se recibió después del pedido. Nulo si " +
+      "el pedido es anterior a esta regla, y también para quien solo ve los trenes de su empresa (un operador), porque son " +
+      "de todos los trenes de la línea (contrato 7.2.10.2): nulo no quiere decir cero",
     items: {
       type: "object",
       properties: {

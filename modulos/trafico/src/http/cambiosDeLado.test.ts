@@ -2,7 +2,7 @@
 // hora mal confirmada (T2-102; REQ-TRA-001; contrato 5.4.1, 5.4.2 y 5.5.2). Por ruta, contra PostgreSQL real y con
 // `crm_app`, la credencial de la API (ADR 0011).
 import { enTransaccion, sql } from "@crm/db";
-import type { Usuario } from "@crm/identidad";
+import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { transicionarCirculacion } from "../aplicacion/index.ts";
 import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
@@ -68,7 +68,7 @@ async function cargada(hora: string, mas: object = {}) {
   expect(r.statusCode, r.body).toBe(201);
   return r.json();
 }
-async function fijada(hora: string, mas: object = {}): Promise<{ cambianDeLado: object[] }> {
+async function fijada(hora: string, mas: object = {}): Promise<{ id: string; cambianDeLado: object[] }> {
   const r = await confirmar((await cargada(hora, mas)).id);
   expect(r.statusCode, r.body).toBe(200);
   return r.json();
@@ -331,6 +331,105 @@ describe("si los números cambiaron entre el pedido y la confirmación", () => {
     await noGuardaNada(() => confirmar(id), 409, "cambiaron-los-numeros");
     expect((await descartar(id)).statusCode).toBe(200);
     await fijada("10:30");
+  });
+});
+
+describe("quién ve los números", () => {
+  const de = (id: string, empresa: string, roles: Usuario["roles"]): Usuario => ({
+    id,
+    nombre: id,
+    empresa,
+    roles,
+    alcance: { empresas: [empresa, EMPRESA], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+  });
+  const OPERADOR_DOS = de("u-operador-dos", "operador-dos", ["operador"]);
+  /** Con cuántas circulaciones ve cada uno: hay un solo tren, y lo corre operador-ejemplo. */
+  const RECORTADOS = [
+    [OPERADOR_DOS, 0],
+    // Ve su tren, pero los números son de toda la línea.
+    [de("u-operador-del-tren", "operador-ejemplo", ["operador"]), 1],
+    [de("u-operador-propio", EMPRESA, ["operador"]), 0],
+    [de("u-subcontratista-y-operador", "via-norte", ["subcontratista", "operador"]), 0],
+  ] as const;
+  const SIN_RECORTE = [ANA, EVA, USUARIOS.cnrt, de("u-subcontratista-de-linea", "via-norte", ["subcontratista"])];
+
+  /** Un tren de operador-ejemplo, la hora fijada y otra pendiente, que lo pasa a BCyL. */
+  async function preparada() {
+    await tren(["11:00", "11:10"]);
+    const toma = await fijada("10:30");
+    const pedido = await cargada("12:00", ACEPTA);
+    return { toma, pedido };
+  }
+  /** Lo que ese usuario recibe por las cuatro lecturas. */
+  async function lecturas(usuario: Usuario, { toma, pedido }: Awaited<ReturnType<typeof preparada>>) {
+    const [tomas, unaToma, pedidos, unPedido] = await Promise.all(
+      [TOMAS, `${TOMAS}/${toma.id}`, PEDIDOS, `${PEDIDOS}/${pedido.id}`].map((url) => pedir(usuario, "GET", url)),
+    ).then((rs) =>
+      rs.map((r) => {
+        expect(r.statusCode, r.body).toBe(200);
+        return r.json();
+      }),
+    );
+    return { tomas: tomas.tomas, unaToma, pedidos: pedidos.pedidos, unPedido };
+  }
+  const circulacionesQueVe = async (usuario: Usuario) =>
+    (await pedir(usuario, "GET", CIRCULACIONES)).json().circulaciones.length;
+
+  it.each(RECORTADOS.map(([usuario, ve]) => ({ id: usuario.id, usuario, ve })))(
+    "REQ-TRA-001: $id solo ve sus trenes, así que lee la hora sin los números, en las cuatro lecturas (contrato 7.2.10.2)",
+    async ({ usuario, ve }) => {
+      const datos = await preparada();
+      expect(await circulacionesQueVe(usuario)).toBe(ve);
+      const completas = await lecturas(ANA, datos);
+      const sin = (r: object) => ({ ...r, cambianDeLado: null });
+      // Todo lo demás le llega igual, y nulo no es cero.
+      expect(await lecturas(usuario, datos)).toEqual({
+        tomas: completas.tomas.map(sin),
+        unaToma: sin(completas.unaToma),
+        pedidos: completas.pedidos.map(sin),
+        unPedido: sin(completas.unPedido),
+      });
+    },
+  );
+
+  it.each(SIN_RECORTE)("REQ-TRA-001: $id ($roles) ve los trenes de todos, y también los números", async (usuario) => {
+    const datos = await preparada();
+    expect(await circulacionesQueVe(usuario)).toBe(1);
+    const primera = cambian("pendiente", [1, 2], [0, 0]);
+    const cambio = cambian("cambio", [0, 0], [1, 2]);
+    expect(await lecturas(usuario, datos)).toMatchObject({
+      tomas: [{ cambianDeLado: primera }],
+      unaToma: { cambianDeLado: primera },
+      pedidos: [{ cambianDeLado: cambio }, { cambianDeLado: primera }],
+      unPedido: { cambianDeLado: cambio },
+    });
+  });
+
+  it("REQ-TRA-001: los números de los 409 son para la concesionaria: a un operador el rechazo no se los dice", async () => {
+    const { pedido } = await preparada();
+    await tren(["11:30"]);
+    // La concesionaria recibe los de antes y los de ahora.
+    const suyo = await noGuardaNada(() => confirmar(pedido.id), 409, "cambiaron-los-numeros");
+    expect(suyo.json().detail).toContain("2 trenes y 3 hechos");
+    for (const hacer of [
+      () => confirmar(pedido.id, OPERADOR_DOS),
+      () => pedir(OPERADOR_DOS, "POST", `${PEDIDOS}/${pedido.id}/descarte`, { motivo: "Otro motivo" }),
+      () => cargar("12:00", { motivo: MOTIVO }, OPERADOR_DOS),
+    ]) {
+      const r = await noGuardaNada(hacer, 403);
+      expect(r.body).not.toMatch(/\d+ (tren|hecho)/);
+    }
+  });
+
+  it("REQ-TRA-001: los tres eventos de la toma llevan los números y no salen a ningún sistema externo", async () => {
+    const { pedido } = await preparada();
+    await descartar(pedido.id);
+    const { rows } = await sql`
+      select distinct tipo, externo from eventos.outbox
+       where tipo like 'trafico.toma-de-posesion-%' order by tipo`.execute(entorno.dbDuena);
+    expect(rows).toEqual(
+      ["cargada", "descartada", "fijada"].map((e) => ({ tipo: `trafico.toma-de-posesion-${e}`, externo: false })),
+    );
   });
 });
 

@@ -93,7 +93,10 @@ export type DatosTomaDePosesionCargada = Alcance & {
   respaldo: string;
   /** Por qué se cambia la que regía; `null` la primera vez, si no se escribió. */
   motivo: string | null;
-  /** Cuántos trenes y hechos pasan a propios y a BCyL (contrato 5.5.2); `null` en un pedido anterior a T2-102. */
+  /**
+   * Cuántos trenes y hechos pasan a propios y a BCyL (contrato 5.5.2); `null` en un pedido anterior a T2-102. Son de toda
+   * la línea: un operador no los puede ver (contrato 7.2.10.2), así que quien reciba el evento no se los muestra ni reenvía.
+   */
   cambianDeLado: CambioDeLado[] | null;
   /** Quien la pidió aceptó expresamente que hechos ya propios pasen a BCyL. */
   aceptaPropiasAntes: boolean;

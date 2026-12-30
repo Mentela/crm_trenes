@@ -4,8 +4,8 @@
 -- Contrato 5.5.2: la hora de la toma decide qué trenes y qué hechos son de BCyL y cuáles del concesionario. Cada pedido
 -- guarda cuántos cambian de lado, contados al pedirlo: son los que ve quien lo confirma, y al confirmar se cuentan otra
 -- vez. De qué lado vienen lo dice la versión: en la 1 estaban pendientes de la toma de posesión, y en un cambio, del otro
--- lado. Nulos los cuatro en los pedidos anteriores a esta migración, que no se tocan: no se pueden confirmar, se
--- descartan y se piden de nuevo.
+-- lado. Nulos los cuatro en los pedidos anteriores a esta migración, que no se tocan. Que esos no se confirmen, sino que
+-- se descarten y se pidan de nuevo, lo exige solo la aplicación (`exigirLosMismosNumeros`): la base no lo impide.
 --
 -- `acepta_propias_antes`: quien pide acepta expresamente que hechos ya propios vuelvan a BCyL, para corregir una hora
 -- mal confirmada. Siempre con motivo; el respaldo ya es obligatorio.
