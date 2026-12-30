@@ -24,7 +24,7 @@ Dar la vista consolidada de la operación a un instante, la cronología completa
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
 - Pasa REQ-TRA-032 a `Estado: hecho`, con al menos un test que lo nombra en el título.
 - Pasa REQ-TRA-024 a `Estado: hecho`, con al menos un test que lo nombra en el título.
-- Pasa REQ-TRA-001 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T2-05), con al menos un test que lo nombra en el título.
+- Pasa REQ-TRA-001 a `Estado: hecho` (es la última tarea del grafo que lo cubre; antes: T2-05, T2-87, T2-89, T2-90 y T2-91), con al menos un test que lo nombra en el título.
 
 ## Fuentes
 

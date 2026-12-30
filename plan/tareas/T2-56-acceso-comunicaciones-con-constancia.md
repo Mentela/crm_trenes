@@ -37,3 +37,4 @@ Generar y enviar con constancia los textos que fijan o limitan derechos de los o
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: de T2-07 no necesita más que los criterios. Lo que usa de los vinculados le llega por T2-14.
