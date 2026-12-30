@@ -62,7 +62,7 @@ Toman la cabeza temprano y siguen trabajando: de 173 clases de transacción (rec
 
 ### Lo que cambia en otros módulos (cada uno va en su tarea)
 
-**Las dos primeras tienen que entrar antes que esta, o junto con ella:** con el tope, pierden algo que antes esperaba. Se pueden hacer sin esperarla, tratando como transitorio a un `ErrorDeDominio` con estado 500 o más.
+**Esta no se integra antes que las dos primeras:** con el tope, pierden algo que antes esperaba. No dependen de esta. Ver «Antes de integrar», abajo.
 
 1. **`modulos/red-ferroviaria`, `cierreDeCruce.ts` (`aplicar`)**: el suscriptor atrapa todo `ErrorDeDominio`, vuelve a su savepoint y lo anota como `baja-rechazada`. Con la auditoría ocupada, la baja del cruce no se hace y el evento queda por hecho, sin reintento.
 2. **`apps/api`, `modoDegradado.ts` (`esErrorPermanente`)**: todo `ErrorDeDominio` es permanente. El cambio del modo degradado sale de la cola y queda solo en el log, sin su registro en la auditoría.
@@ -73,6 +73,22 @@ Toman la cabeza temprano y siguen trabajando: de 173 clases de transacción (rec
 **El intento rechazado que se audita aparte**, probado con la app de `apps/api` y su log, con la cabeza tomada durante todo el pedido (test que no quedó en el repo: es de otro módulo): el acta y la comunicación contestan 503 `auditoria-ocupada` a los 4 s (dos esperas). No se guarda nada, y el log trae «solicitud rechazada» con `falloDeLaAuditoria.codigo: auditoria-ocupada`. El archivo ya subido queda en el almacén sin registro, y el log no dice su clave: conviene sumarla con el punto 5.
 
 **Límite:** quien vuelve a un savepoint propio y confirma guarda lo que escribió antes de él. Hoy solo lo hace `cierreDeCruce.ts`.
+
+### Antes de integrar: dos arreglos en otros módulos
+
+La revisión de esta PR lo reprodujo y se confirmó el 2026-12-30, con la cabeza tomada por otra conexión más de 2 s y el código de los dos módulos tal como está en `desarrollo`:
+
+- **Cierre de cruce, con el suscriptor real:** termina bien, sin eventos ni registros de la baja y con `baja-rechazada` en `mensajes_rechazados`. El mismo evento, entregado otra vez con la cabeza libre, da la baja: el error era transitorio.
+- **Modo degradado, con la cola real:** el cambio sale de la cola como error permanente. Con la cabeza ya libre, la evaluación siguiente tampoco lo audita.
+
+**Falta una PR de plan que cree estas dos tareas y las ponga en `depende` de T1-640.** No puede ir en esta: `pr.mjs` frena a una PR de módulo que agrega otras tareas o cambia su `depende`, y `pnpm tareas` falla si `depende` nombra una que no existe. `depende` tampoco frena una PR ya abierta (`pr.mjs` no lo mira): hasta que las dos estén `hecha` en `desarrollo`, esta no recibe el «apta». Los ids libres hoy son T1-644 y T1-645.
+
+| Tarea | Módulo | Cambio | Test, en rojo antes |
+| --- | --- | --- | --- |
+| La baja por cierre de cruce se reintenta si el sistema no pudo atenderla (REQ-RED-014) | `modulos/red-ferroviaria` | El `catch` de `aplicar` relanza un `ErrorDeDominio` con `estado >= 500` | Un caso de uso que falla con 503 hace fallar al suscriptor, sin nada en `mensajes_rechazados`; entregado otra vez, da la baja una sola vez |
+| Un cambio del modo degradado que no se pudo auditar por un error del sistema queda en la cola (REQ-STC-002, REQ-PLA-003) | `apps/api` | `esErrorPermanente` da `false` para un `ErrorDeDominio` con `estado >= 500` | Un 503 deja el cambio en la cola y el intento siguiente lo audita una sola vez; un 4xx sigue siendo permanente |
+
+Los dos cambios se probaron sobre esta rama, sin guardarlos: con la cabeza tomada, el suscriptor falla con `auditoria-ocupada` y da la baja al reintentar, y el cambio del modo degradado queda auditado una vez. Los tests que ya tienen los dos archivos (`cierreDeCruce.test.ts` y `modoDegradado.test.ts`) siguen en verde sin tocarlos. Como van antes que esta, sus tests no pueden esperar al tope: simulan el 503. **Al actualizar esta rama con los dos arreglos, se repiten las dos pruebas con la cabeza tomada de verdad.**
 
 ### Verificación
 
@@ -85,5 +101,5 @@ Toman la cabeza temprano y siguen trabajando: de 173 clases de transacción (rec
 - **Prioridad:** alta
 - **Qué cambió:** Todo lo que se guarda en el sistema queda en una auditoría en cadena, que se escribe de a uno. Antes, cada operación esperaba su turno sin límite, y con diez esperando el sistema no contestaba nada. Ahora espera hasta 2 segundos. Si no le toca, no se guarda nada y se avisa que hay que reintentar.
 - **Por qué es sensible:** Vale para toda operación que guarda algo. La auditoría la lee la CNRT (contrato 7.2.9.1) y nada puede quedar guardado sin su registro (REQ-PLA-003).
-- **Qué mirar:** Mientras se importa un anexo de bienes de más de unas 200 filas, las demás operaciones que guardan algo pueden recibir ese aviso durante unos segundos. ¿Se acepta hasta que se cambie esa importación? Mirar también que hayan entrado antes los arreglos de la baja automática de cruces y del registro del modo degradado, que están en la nota.
+- **Qué mirar:** Mientras se importa un anexo de bienes de más de unas 200 filas, las demás operaciones que guardan algo pueden recibir ese aviso durante unos segundos. ¿Se acepta hasta que se cambie esa importación? ¿Entraron antes los arreglos de la baja automática de cruces y del registro del modo degradado? Sin ellos esta no se integra: se comprobó que los dos datos se pierden.
 - **Si está mal:** Si 2 segundos es poco, se cambia un solo número, siempre por debajo de los 5 que se espera una conexión. Sin los dos arreglos, un cruce cerrado podría seguir figurando abierto, o un cambio del modo degradado quedar fuera de la auditoría; el dato queda en los mensajes rechazados o en el log y se carga a mano.
