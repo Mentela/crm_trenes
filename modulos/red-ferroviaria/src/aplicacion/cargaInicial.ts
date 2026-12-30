@@ -42,6 +42,7 @@ import { candadoDe, candadoDelActaDeTdP, leerInventario } from "./inventarioDeIn
 import { registrarLimite } from "./limites.ts";
 import { registrarLinea, registrarRamal } from "./lineasYRamales.ts";
 import { type DatosDeImportacion, importarListadoDeRamales } from "./listados.ts";
+import type { ConNumeracion } from "./numeracionLeida.ts";
 import { importarObrasDeArte } from "./obrasDeArte.ts";
 import { importarPasosANivel } from "./pasosANivel.ts";
 import { registrarPunto } from "./puntos.ts";
@@ -304,24 +305,32 @@ export const cargarSituacion = (
     usuario,
     entrada,
     (trx) => ubicarTramo(trx, entrada.tramoId),
-    async (trx, contexto, reloj) => {
-      const vigente = (await situacionesDelTramo(trx, entrada)).find((s) => s.vigenteHasta === null);
-      if (
-        vigente?.situacion === entrada.situacion &&
-        vigente.causa === entrada.causa.trim() &&
-        vigente.vigenteDesde === (entrada.vigenteDesde ?? entrada.actoFecha)
-      ) {
-        throw conflicto(`El tramo ${entrada.tramoId} ya tiene esa situación desde el ${vigente.vigenteDesde}`);
-      }
-      const { cambio: _cambio, ...situacion } = await cambiarSituacion(trx, entrada, contexto, reloj);
-      return situacion;
-    },
+    (trx, contexto, reloj) => situacionPedida(trx, entrada, contexto, reloj),
   );
+
+/** Cambia la situación; la misma, desde el mismo día y con la misma causa, es un pedido repetido (409). */
+export async function situacionPedida(
+  trx: Trx,
+  entrada: DatosDeCambioDeSituacion & { tramoId: string },
+  contexto: ContextoDeEscritura,
+  reloj: Reloj,
+): Promise<Omit<SituacionDelTramo, "cambio">> {
+  const vigente = (await situacionesDelTramo(trx, entrada)).find((s) => s.vigenteHasta === null);
+  if (
+    vigente?.situacion === entrada.situacion &&
+    vigente.causa === entrada.causa.trim() &&
+    vigente.vigenteDesde === (entrada.vigenteDesde ?? entrada.actoFecha)
+  ) {
+    throw conflicto(`El tramo ${entrada.tramoId} ya tiene esa situación desde el ${vigente.vigenteDesde}`);
+  }
+  const { cambio: _cambio, ...situacion } = await cambiarSituacion(trx, entrada, contexto, reloj);
+  return situacion;
+}
 
 export const cargarResponsable = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
-  entrada: DatosDeResponsable,
+  { numeracion, ...entrada }: DatosDeResponsable & ConNumeracion,
 ): Promise<Omit<ResponsableDeLaRed, "cambio">> =>
   cargar(
     deps,
@@ -329,7 +338,8 @@ export const cargarResponsable = (
     entrada,
     (trx) => ubicarRamal(trx, entrada.ramal),
     async (trx, contexto, reloj) => {
-      const { cambio: _cambio, ...responsable } = await asignarResponsable(trx, entrada, contexto, reloj);
+      const leida = { numeracion };
+      const { cambio: _cambio, ...responsable } = await asignarResponsable(trx, entrada, contexto, reloj, leida);
       return responsable;
     },
   );

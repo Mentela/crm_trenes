@@ -24,12 +24,20 @@ import {
   type Verificador,
 } from "@crm/identidad";
 import { type Reloj, relojDelSistema } from "@crm/nucleo";
+import { type ResumenDelError, resumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Logger } from "pino";
 import { cerrarConTope } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import type { Configuracion } from "./configuracion.ts";
-import { exigirMarcaDeProduccion, rechazarBaseDeProduccion } from "./marcaDeProduccion.ts";
+import {
+  BaseDeProduccionFueraDeProduccion,
+  BaseSinMarcaDeProduccion,
+  exigirMarcaDeProduccion,
+  MarcaIlegibleFueraDeProduccion,
+  MarcaSinRespuesta,
+  rechazarBaseDeProduccion,
+} from "./marcaDeProduccion.ts";
 import { crearModoDegradado, type EvaluacionDelStc, TOPE_DE_CIERRE_MS } from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -50,6 +58,27 @@ export class BaseDesactualizada extends Error {
     );
     this.name = "BaseDesactualizada";
   }
+}
+
+/**
+ * Los errores del arranque que escribe esta API para quien despliega: dicen qué falta y cómo se arregla, y se arman con
+ * textos fijos, nombres de migraciones, el valor de la marca y un código. Ninguno repite el mensaje de otro error.
+ */
+const CON_INSTRUCCIONES = [
+  BaseDesactualizada,
+  BaseSinMarcaDeProduccion,
+  BaseDeProduccionFueraDeProduccion,
+  MarcaIlegibleFueraDeProduccion,
+  MarcaSinRespuesta,
+];
+
+/**
+ * Lo que va al log si la API no pudo arrancar (T1-581; Ley 25.326, arts. 4 y 9): el resumen y, solo en los de
+ * `CON_INSTRUCCIONES`, el `motivo`. De cualquier otro error, el mensaje no se escribe.
+ */
+export function fallaDelArranque(error: unknown): { falla: ResumenDelError; motivo?: string } {
+  const propio = CON_INSTRUCCIONES.find((clase) => error instanceof clase);
+  return { falla: resumenDelError(error), ...(propio ? { motivo: (error as Error).message } : {}) };
 }
 
 /**
@@ -79,7 +108,7 @@ async function cerrarPoolConTope(pool: ReturnType<typeof crearPool>, topeMs: num
   const fin = pool.end().then(
     () => "cerrado" as const,
     (error: unknown) => {
-      log.error({ err: error }, "error al cerrar el pool de la base");
+      log.error({ falla: resumenDelError(error) }, "error al cerrar el pool de la base");
       return "cerrado" as const;
     },
   );
@@ -160,7 +189,7 @@ export async function iniciarApi({
   clavesDelRealm,
 }: OpcionesDeArranque): Promise<Api> {
   const pool = crearPool({ url: configuracion.databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
-  pool.on("error", (error) => log.error({ err: error }, "error en una conexión ociosa del pool"));
+  pool.on("error", (error) => log.error({ falla: resumenDelError(error) }, "error en una conexión ociosa del pool"));
   const db = crearDb<object>(pool);
   const modoDegradado =
     configuracion.produccion && evaluacionDelStc

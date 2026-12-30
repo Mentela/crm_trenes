@@ -53,6 +53,7 @@ const DIRECTOS_EN_EVENTOS = [
   "outbox.datos: SELECT",
   "outbox.despachado_en: SELECT",
   "outbox.despachado_en: UPDATE",
+  "outbox.externo: SELECT",
   "outbox.id: SELECT",
   "outbox.ocurrido: SELECT",
   "outbox.reservados: SELECT",
@@ -73,6 +74,7 @@ const DIRECTOS_EN_EVENTOS = [
 /** Lo que crm_worker hereda de crm_app en eventos (0002, T1-227): publicar en el outbox. */
 const HEREDADOS_EN_EVENTOS = [
   "outbox.datos: INSERT",
+  "outbox.externo: INSERT",
   "outbox.id: INSERT",
   "outbox.ocurrido: INSERT",
   "outbox.reservados: INSERT",
@@ -258,7 +260,7 @@ describe("permisos de crm_worker", () => {
 });
 
 describe("crm_app no recibió nada del worker", () => {
-  it("REQ-PLA-004: en todo el esquema eventos, crm_app tiene exactamente USAGE e INSERT en las seis columnas del outbox", async () => {
+  it("REQ-PLA-004: en todo el esquema eventos, crm_app tiene exactamente USAGE e INSERT en las siete columnas del outbox", async () => {
     const acl = await filas<{ objeto: string; privilegio: string }>(`
       with app as (select oid from pg_roles where rolname = 'crm_app')
       select 'esquema eventos' as objeto, a.privilege_type as privilegio
@@ -280,6 +282,7 @@ describe("crm_app no recibió nada del worker", () => {
     expect(acl).toEqual([
       { objeto: "esquema eventos", privilegio: "USAGE" },
       { objeto: "outbox.datos", privilegio: "INSERT" },
+      { objeto: "outbox.externo", privilegio: "INSERT" },
       { objeto: "outbox.id", privilegio: "INSERT" },
       { objeto: "outbox.ocurrido", privilegio: "INSERT" },
       { objeto: "outbox.reservados", privilegio: "INSERT" },

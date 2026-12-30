@@ -8,11 +8,15 @@ import { crearDb, crearPool, enTransaccion } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { PgBoss } from "pg-boss";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eventoExterno } from "./definicion.ts";
 import { COLA_WEBHOOKS, crearDespachador, type OpcionesDeDespachador, type TrabajoDeWebhook } from "./despachador.ts";
 import { crearReceptor, desarrollo } from "./pruebas.test-utils.ts";
 import { publicar } from "./publicar.ts";
 import { cambiarActividad, crearSuscripcion } from "./suscripciones.ts";
 import type { TablasDeEventos } from "./tablas.ts";
+
+// Los eventos de estos tests salen por webhook: se declaran externos, como en el contrato de un módulo (T1-550).
+eventoExterno({ tipo: "sucesos.suceso-registrado", version: 1, motivo: "Evento de prueba que sale por webhook" });
 
 const carpeta = path.resolve(import.meta.dirname, "../db/migraciones");
 

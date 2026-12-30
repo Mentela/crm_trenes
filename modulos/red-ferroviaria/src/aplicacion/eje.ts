@@ -34,6 +34,7 @@ import {
   validarUmbralDeCalibracion,
 } from "../dominio/eje.ts";
 import { SITUACIONES_NO_OPERATIVAS } from "../dominio/situacion.ts";
+import { cambioSinFundamento } from "../dominio/textosEnLaAuditoria.ts";
 import {
   type DatosDelCambio,
   esFechaCivil,
@@ -100,7 +101,10 @@ export async function registrarEjeDeRamal<E>(
       recurso: `red-ferroviaria.${recurso(eje.ramal)}`,
       despues: { ...registrado, vertices: eje.vertices.length },
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.ejeRegistrado, datos: registrado });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.ejeRegistrado,
+      datos: { ...registrado, cambio: cambioSinFundamento(cambio) },
+    });
     return registrado;
   });
 }

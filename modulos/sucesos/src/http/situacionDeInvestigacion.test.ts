@@ -89,6 +89,15 @@ const abrirExpediente = (usuario: Usuario, id: string, conOperador: boolean, emp
     201,
   );
 
+async function vincular(usuario: Usuario, id: string) {
+  const { convenios } = await ok(pedir(usuario, "GET", "/sucesos/convenios-de-pasajeros"));
+  const convenio = convenios.find((c: { lineas: string[] }) => c.lineas.includes("belgrano"));
+  await ok(
+    pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, { convenio: convenio.id, tren: "Tren 301" }),
+    201,
+  );
+}
+
 /** Lo que dicen del suceso el detalle, el listado y el tablero: tienen que decir lo mismo. */
 async function situacion(usuario: Usuario, id: string) {
   const detalle = await ok(pedir(usuario, "GET", `/sucesos/${id}`));
@@ -244,18 +253,29 @@ describe("la investigación, aparte del estado", () => {
     expect((await situacion(usuario, suceso.id)).investigacion).toBe("concluida");
   });
 
-  it("REQ-SUC-012: si hubo operador lo dice el expediente, como en el cierre: el vínculo con un convenio no lo cambia", async () => {
+  it("REQ-SUC-012, REQ-SUC-028: vinculado a un convenio de pasajeros, con el expediente «sin operador» no concluye sin el informe conjunto; el filtro dice lo mismo", async () => {
     const usuario = concesionarioDe("emp-sit-convenio");
     const id = await alta(usuario);
     await abrirExpediente(usuario, id, false);
     await firmarInforme(usuario, await abrirInforme(usuario, id));
-    const { convenios } = await ok(pedir(usuario, "GET", "/sucesos/convenios-de-pasajeros"));
-    const convenio = convenios.find((c: { lineas: string[] }) => c.lineas.includes("belgrano"));
-    await ok(
-      pedir(usuario, "POST", `/sucesos/${id}/convenio-de-pasajeros`, { convenio: convenio.id, tren: "Tren 301" }),
-      201,
-    );
     expect((await situacion(usuario, id)).investigacion).toBe("concluida");
+    await vincular(usuario, id);
+    // El detalle, el listado y el tablero (`situacion`), y el filtro de los dos.
+    expect((await situacion(usuario, id)).investigacion).toBe("en_curso");
+    for (const ruta of ["/sucesos", "/sucesos/tablero"]) {
+      const filtrados = async (valor: string) =>
+        (await ok(pedir(usuario, "GET", `${ruta}?investigacion=${valor}`))).sucesos.map((s: { id: string }) => s.id);
+      expect(await filtrados("en_curso"), ruta).toEqual([id]);
+      expect(await filtrados("concluida"), ruta).toEqual([]);
+    }
+  });
+
+  it("REQ-SUC-012, REQ-SUC-028: vinculado a un convenio, concluye con el informe conjunto firmado por las dos partes y presentado", async () => {
+    const usuario = conCargos(concesionarioDe("emp-sit-convenio-ok"), { cargo: "responsable_concesionario" });
+    const operador = conCargos(operadorDe("op-sit"), { cargo: "responsable_operador" });
+    const suceso = await presentadoDespuesDeFirmar(usuario, operador);
+    await vincular(usuario, suceso.id);
+    expect((await situacion(usuario, suceso.id)).investigacion).toBe("concluida");
   });
 });
 

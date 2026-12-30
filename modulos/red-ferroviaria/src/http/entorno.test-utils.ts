@@ -61,6 +61,20 @@ function normalizar(error: unknown): unknown {
   });
 }
 
+/** Las rutas que piden la numeración de los km leídos (T1-560), y de qué fila sale el ramal si el pedido no lo dice. */
+const CON_NUMERACION: Record<string, readonly [tabla: string, columna: string, dato: string] | null> = {
+  "/red/carga-inicial/segmentos-de-capa": null,
+  "/red/carga-inicial/responsables": null,
+  "/red/cambios/responsables": null,
+  "/red/cambios/ejes": null,
+  "/red/carga-inicial/particiones-de-segmentos-de-clase": ["red_ferroviaria.segmentos_de_capa", "id", "versionId"],
+  "/red/correcciones/segmentos-de-capa": ["red_ferroviaria.segmentos_de_capa", "id", "versionId"],
+  "/red/correcciones/progresivas": ["red_ferroviaria.tramos", "tramo_id", "tramoId"],
+  "/red/correcciones/km-de-estaciones": ["red.estaciones", "id", "estacionId"],
+  "/red/correcciones/datos-de-pasos-a-nivel": ["red_ferroviaria.pasos_a_nivel", "id", "pasoANivelId"],
+  "/red/correcciones/datos-de-obras-de-arte": ["red_ferroviaria.obras_de_arte", "id", "obraDeArteId"],
+};
+
 export type Entorno = Awaited<ReturnType<typeof crearEntorno>>;
 
 export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerroviaria> = {}) {
@@ -87,12 +101,47 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   );
   await app.ready();
 
+  /**
+   * El pedido de quien acaba de leer los km a la fecha en que los pide: con `vigenteDesde`, ese día; si no, hoy o, si la
+   * versión del segmento ya terminó, su último día. Lee por la ruta y manda la numeración que vino, si en el ramal se corrió
+   * un tramo. El que ya dice una queda como está, y con `numeracion: undefined` va sin ella.
+   */
+  async function conNumeracion(url: string, payload: object): Promise<object> {
+    const p = payload as Record<string, unknown>;
+    if (!(url in CON_NUMERACION) || "numeracion" in p) return payload;
+    if (!["km", "kmDesde", "kmHasta", "kmInicial"].some((c) => p[c] !== undefined)) return payload;
+    const fila = CON_NUMERACION[url];
+    let { ramal } = p;
+    if (fila) {
+      const [tabla, columna, dato] = fila;
+      const consulta = `select ramal from ${tabla} where ${columna}::text = $1 limit 1`;
+      ramal = (await base.pool.query<{ ramal: string }>(consulta, [p[dato]])).rows[0]?.ramal;
+    }
+    // Las progresivas nuevas de un tramo rigen desde su `vigenteDesde`, pero los km que se leen son los de hoy.
+    let dia: unknown = url === "/red/correcciones/progresivas" ? HOY : (p.vigenteDesde ?? p.enFecha ?? HOY);
+    // Un responsable o un eje sin `vigenteDesde` rige desde la fecha de su acto.
+    if (/\/(responsables|ejes)$/.test(url)) dia = p.vigenteDesde ?? p.actoFecha;
+    if (p.vigenteDesde === undefined && fila?.[0] === "red_ferroviaria.segmentos_de_capa") {
+      const { rows } = await base.pool.query<{ dia: string }>(
+        `select (case when vigente_desde > $2::date then vigente_desde
+                      else least($2::date, vigente_hasta - 1) end)::text as dia from ${fila[0]} where id::text = $1`,
+        [p.versionId, HOY],
+      );
+      dia = rows[0]?.dia ?? HOY;
+    }
+    const leer = `/red/segmentos-de-capa?ramal=${ramal}&fecha=${dia}`;
+    const authorization = `Bearer ${await emisor.tokenDe(USUARIOS.concesionario)}`;
+    const leido = await app.inject({ method: "GET", url: leer, headers: { authorization } });
+    const numeracion = leido.statusCode === 200 ? leido.json().numeracion : "0";
+    return numeracion === "0" ? payload : { ...p, numeracion };
+  }
+
   const pedir = async (method: "GET" | "POST" | "DELETE", quien: Usuario | null, url: string, payload?: object) =>
     app.inject({
       method,
       url,
       headers: quien ? { authorization: `Bearer ${await emisor.tokenDe(quien)}` } : {},
-      ...(payload === undefined ? {} : { payload }),
+      ...(payload === undefined ? {} : { payload: await conNumeracion(url, payload) }),
     });
 
   return {

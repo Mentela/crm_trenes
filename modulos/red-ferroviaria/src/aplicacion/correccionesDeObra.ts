@@ -18,7 +18,7 @@ import {
   type PedidoDeDatosDeObra,
   validarPedidoDeDatosDeObra,
 } from "../dominio/datosDeObraDeArte.ts";
-import { iniciosQueReemplaza } from "../dominio/datosDePaso.ts";
+import { iniciosQueReemplaza, tramoPedido } from "../dominio/datosDePaso.ts";
 import { claveDeObra } from "../dominio/obrasDeArte.ts";
 import { type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { insertarCambio } from "./capas.ts";
@@ -27,10 +27,11 @@ import { corregir, hoyEnArgentina, type TrxDeCorreccion } from "./correcciones.t
 import { limitesDelRamal } from "./cruces.ts";
 import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { contextoDe, type DependenciasDeEscritura, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
+import { type ConNumeracion, exigirNumeracionDelDato } from "./numeracionLeida.ts";
 import { candadoDeObra, datosDeLaObraEnElTiempo, insertarCalificacion, obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { primerRepetido } from "./repetidos.ts";
 
-export type EntradaDeDatosDeObra = PedidoDeDatosDeObra & { obraDeArteId: string; motivo: string };
+export type EntradaDeDatosDeObra = PedidoDeDatosDeObra & ConNumeracion & { obraDeArteId: string; motivo: string };
 
 async function ubicarObra(trx: TrxDeCorreccion, id: string): Promise<{ linea: string; ramal: string }> {
   const { rows } = await sql<{ linea: string; ramal: string }>`
@@ -130,6 +131,15 @@ export const corregirDatosDeObraDeArte = (
       await candadoDeImportacion(linea).execute(trx);
       await candadoDeObra(obraDeArteId).execute(trx);
       const enElTiempo = await datosDeLaObraEnElTiempo(trx, obraDeArteId);
+      if (entrada.km !== undefined) {
+        await exigirNumeracionDelDato(
+          trx,
+          ramal,
+          entrada,
+          { ...pedida, rige: tramoPedido(pedida, enElTiempo.km, "La obra de arte") },
+          hoy,
+        );
+      }
       const corregidos = decidirCorreccionDeObra(pedida, enElTiempo);
 
       for (const c of corregidos) {

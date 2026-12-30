@@ -5,6 +5,7 @@ import { inspect } from "node:util";
 import { enTransaccion, sql } from "@crm/db";
 import { aProblema, ErrorDeDominio, relojFijo } from "@crm/nucleo";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eventoExterno } from "./definicion.ts";
 import {
   COLA_INTERNA,
   COLA_WEBHOOKS,
@@ -18,6 +19,16 @@ import { crearReceptor, desarrollo, type Entorno, prepararEntorno } from "./prue
 import { publicar } from "./publicar.ts";
 import { cambiarActividad, crearSuscripcion } from "./suscripciones.ts";
 import type { Evento, NuevoEvento } from "./tipos.ts";
+
+// Los eventos de estos tests salen por webhook: se declaran externos, como en el contrato de un módulo (T1-550).
+for (const tipo of [
+  "sucesos.suceso-registrado",
+  "sucesos.victima-registrada",
+  "trafico.tren-circulado",
+  "obras.obra-iniciada",
+]) {
+  eventoExterno({ tipo, version: 1, motivo: "Evento de prueba que sale por webhook" });
+}
 
 let entorno: Entorno;
 let receptor: Awaited<ReturnType<typeof crearReceptor>>;
@@ -518,6 +529,7 @@ describe("seguridad de las entregas externas", () => {
   async function entregaHacia(url: string, despachador: Despachador) {
     // Un tipo por destino, para que los otros tests no le creen entregas. No se pausa: no saldría (T1-437).
     const tipo = `seguridad.prueba-${++destinos}`;
+    eventoExterno({ tipo, version: 1, motivo: "Evento de prueba que sale por webhook" });
     const suscripcion = await crearSuscripcion(
       entorno.db,
       { nombre: "Destino", url, tipos: [tipo] },
@@ -637,6 +649,7 @@ describe("seguridad de las entregas externas", () => {
 
   it("REQ-PLA-004: una suscripción ya guardada con usuario y clave se puede reactivar y sigue despachando", async () => {
     const tipo = `seguridad.prueba-${++destinos}`;
+    eventoExterno({ tipo, version: 1, motivo: "Evento de prueba que sale por webhook" });
     const url = receptor.url.replace("http://", "http://fulano:s3creta@");
     await entorno.db
       .insertInto("eventos.suscripciones")

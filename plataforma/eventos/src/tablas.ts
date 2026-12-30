@@ -10,6 +10,8 @@ export type TablasDeEventos = {
     ocurrido: Date;
     datos: unknown;
     reservados: Generated<string[]>;
+    /** Su módulo lo declaró externo (`eventoExterno`). No se cambia después de guardado. */
+    externo: Generated<boolean>;
     publicado_en: Generated<Date>;
     despachado_en: Date | null;
   };
@@ -46,7 +48,7 @@ export type TablasDeEventos = {
  * - `retenida`: la marca es dudosa. Sin trabajo en pg-boss: espera a que diga `produccion`.
  * - `reencolada`: estuvo retenida y tiene otra vez su trabajo. Es una pendiente que solo sale si la marca dice
  *   `produccion`, también después de reiniciar.
- * - `no_realizada`: la base es de pruebas. Es final.
+ * - `no_realizada`: la base es de pruebas, o el evento no está declarado externo (T1-550). Es final.
  *
  * Los decide la pausa de la suscripción, y no exigen la marca:
  * - `pausada`: nunca estuvo retenida. Sin trabajo en pg-boss: espera a que se reactive la suscripción.

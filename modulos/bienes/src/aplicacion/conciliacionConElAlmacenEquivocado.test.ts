@@ -297,7 +297,12 @@ describe("la comprobación previa del almacén con una foto guardada (T1-393)", 
       Object.getOwnPropertyNames(error).map((k) => [k, (error as Record<string, unknown>)[k]]),
     );
     expect(JSON.stringify(guardadoPorPgBoss)).not.toContain("cuenta interna");
-    expect(JSON.stringify(log.error)).toContain("Access Denied a la cuenta interna");
+    // T1-557: al log va el código, no el mensaje.
+    expect(log.error[0]?.[0]).toMatchObject({
+      codigo: "AccessDenied",
+      error: { codigo: "AccessDenied", estado: null, pedido: null },
+    });
+    expect(JSON.stringify(log)).not.toContain("cuenta interna");
     expect(await estados([perdida])).toEqual(["pendiente"]);
   });
 

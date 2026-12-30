@@ -48,6 +48,7 @@ import { decidirCorreccionEnCadaNumeracion } from "../dominio/correccionTrasCorr
 import { normalizarKm } from "../dominio/km.ts";
 import { enLaVia, type Numeraciones, tramosEn } from "../dominio/numeraciones.ts";
 import { ubicarCorte } from "../dominio/particionDeSegmento.ts";
+import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
@@ -76,6 +77,7 @@ import {
   exigirMotivo,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
+import { type ConNumeracion, diaDeLosKm, exigirNumeracionLeida } from "./numeracionLeida.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import {
   conSuOrigen,
@@ -110,15 +112,16 @@ function exigirDentroDelRamal(
 // ---------------------------------------------------------------------------------------------------------------------
 // Cargar
 
-export type EntradaDeSegmento = Omit<DatosDelCambio, "vigenteDesde"> & {
-  ramal: string;
-  capa: CapaDelInventario;
-  via?: Via;
-  kmDesde: number | string;
-  kmHasta: number | string;
-  valor: Record<string, unknown>;
-  vigenteDesde: FechaCivil;
-};
+export type EntradaDeSegmento = Omit<DatosDelCambio, "vigenteDesde"> &
+  ConNumeracion & {
+    ramal: string;
+    capa: CapaDelInventario;
+    via?: Via;
+    kmDesde: number | string;
+    kmHasta: number | string;
+    valor: Record<string, unknown>;
+    vigenteDesde: FechaCivil;
+  };
 
 /**
  * Carga un segmento de una de las cuatro capas, con el acto o el fundamento que lo respalda. La clase exigida pide el
@@ -128,7 +131,7 @@ export type EntradaDeSegmento = Omit<DatosDelCambio, "vigenteDesde"> & {
 export const cargarSegmentoDeCapa = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
-  entrada: EntradaDeSegmento,
+  { numeracion, ...entrada }: EntradaDeSegmento,
 ): Promise<SegmentoPublico> =>
   cargar(
     deps,
@@ -150,6 +153,7 @@ export const cargarSegmentoDeCapa = (
       const { ramal, vigenteDesde } = segmento;
       exigirVigenciaHastaHoy(vigenteDesde, fechaCivilEnArgentina(reloj.ahora()), { que: "Un segmento" });
       exigirDentroDelRamal(await tramosALaFecha(trx, { fecha: vigenteDesde, ramal }), segmento, vigenteDesde);
+      await exigirNumeracionLeida(trx, ramal, { numeracion }, vigenteDesde);
       const deEstaVia = enLaVia(await numeracionesDelRamal(trx, ramal), segmento, vigenteDesde);
       const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), { ...segmento, enLaVia: deEstaVia });
       if (acto !== null && (entrada.acto ?? "").trim() === "") throw cambioInvalido([{ campo: "acto", mensaje: acto }]);
@@ -218,16 +222,23 @@ async function ubicarVersion(trx: Trx, versionId: string): Promise<DondeEsta> {
   return { linea: fila.linea, ramal: fila.ramal, segmentoId: fila.segmento_id, capa: fila.capa };
 }
 
+/** `diaDeLosKm` de una versión. La que ya no vale se rechaza después (409 `segmento-concurrente`): da lo mismo qué día. */
+async function diaDeLaVersion(trx: Trx, donde: DondeEsta, versionId: string, hoy: FechaCivil): Promise<FechaCivil> {
+  const leida = (await versionesDelSegmento(trx, donde)).find((v) => v.versionId === versionId);
+  return leida ? diaDeLosKm(trx, donde.ramal, leida, hoy) : hoy;
+}
+
 function exigirCapaDeClase({ capa }: DondeEsta): void {
   if (capa === "clase") return;
   throw segmentoInvalido([{ campo: "versionId", mensaje: `Ese segmento es de ${capa}, no de clase de vía` }]);
 }
 
-export type EntradaDeCorreccionDeSegmento = PedidoDeCorreccionDeSegmento & {
-  motivo: string;
-  acto?: string;
-  actoFecha?: FechaCivil;
-};
+export type EntradaDeCorreccionDeSegmento = PedidoDeCorreccionDeSegmento &
+  ConNumeracion & {
+    motivo: string;
+    acto?: string;
+    actoFecha?: FechaCivil;
+  };
 
 /** Lo corregido y las versiones con que queda el segmento, de la primera a la última. */
 export type SegmentoCorregido = DatosSegmentoDeCapaCorregido & { versiones: SegmentoPublico[] };
@@ -235,7 +246,8 @@ export type SegmentoCorregido = DatosSegmentoDeCapaCorregido & { versiones: Segm
 /**
  * Corrige la vía, los km o los datos de un segmento de las cuatro capas. «mal-cargado» vale desde el principio del dato
  * equivocado y reemplaza las versiones que lo traían; «cambio», desde `vigenteDesde`. Con `inicio`, lo que estaba mal
- * cargado es el día desde el que rige el segmento. Ninguna versión se borra.
+ * cargado es el día desde el que rige el segmento. Ninguna versión se borra. Con km, el pedido dice en qué numeración se
+ * leyeron: si no es la del día en que se toman, o si después se corrió un tramo del ramal, 409 (T1-560).
  */
 export const corregirSegmentoDeCapa = (
   deps: DependenciasDeEscritura,
@@ -249,7 +261,13 @@ export const corregirSegmentoDeCapa = (
     (trx) => ubicarVersion(trx, entrada.versionId),
     async (trx, donde, motivo) => {
       await candadoDeImportacion(donde.linea).execute(trx);
-      const { motivo: _motivo, acto, actoFecha, ...pedido } = entrada;
+      const { motivo: _motivo, acto, actoFecha, numeracion, ...pedido } = entrada;
+      if (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined) {
+        const { caso, vigenteDesde, versionId } = pedido;
+        const suyo = caso === "cambio" ? vigenteDesde : undefined;
+        const dia = suyo ?? (await diaDeLaVersion(trx, donde, versionId, hoyEnArgentina(deps)));
+        await exigirNumeracionLeida(trx, donde.ramal, { numeracion }, dia);
+      }
       exigirVigenciaHastaHoy(pedido.inicio, hoyEnArgentina(deps), { campo: "inicio" });
       return aplicar(trx, usuario, donde, pedido, {
         accion: "corregir-segmento-de-capa",
@@ -337,8 +355,8 @@ async function aplicar(
     actor,
     accion: respaldo.accion,
     recurso: `red-ferroviaria.segmento-de-capa/${segmentoId}`,
-    antes: { versiones: versiones.map(segmentoSinAutor) },
-    despues: { ...datos, versiones: quedan },
+    antes: sinNombreDeArchivo({ versiones: versiones.map(segmentoSinAutor) }),
+    despues: sinNombreDeArchivo({ ...datos, versiones: quedan }),
   });
   await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos });
   return { ...datos, versiones: quedan };
@@ -550,7 +568,7 @@ async function ubicarImportacionDeCapas(trx: Trx, id: string) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Partir
 
-export type EntradaDeParticion = { versionId: string; km: number | string; motivo?: string };
+export type EntradaDeParticion = ConNumeracion & { versionId: string; km: number | string; motivo?: string };
 
 /** La partición y sus dos partes, con las versiones de cada una de la primera a la última. */
 export type SegmentoPartido = DatosSegmentoDeCapaPartido & {
@@ -581,8 +599,9 @@ export const partirSegmentoDeClase = (
       const donde = await ubicarVersion(trx, entrada.versionId);
       exigirCapaDeClase(donde);
       const { linea, ramal, segmentoId } = donde;
-      const versiones = await bloquearVersiones(trx, donde, entrada.versionId);
       const hoy = fechaCivilEnArgentina(reloj.ahora());
+      await exigirNumeracionLeida(trx, ramal, entrada, await diaDeLaVersion(trx, donde, entrada.versionId, hoy));
+      const versiones = await bloquearVersiones(trx, donde, entrada.versionId);
       const n = await numeracionesDelRamal(trx, ramal);
       const corte = ubicarCorte(versiones, { versionId: entrada.versionId, km }, n, hoy);
       // REQ-RED-003: el corte pasa a ser una progresiva de las dos partes, y la vía entre dos tramos no es de ninguno.
@@ -618,8 +637,8 @@ export const partirSegmentoDeClase = (
           actor,
           accion: "partir-segmento-de-clase",
           recurso: `red-ferroviaria.segmento-de-capa/${parte.segmentoId}`,
-          antes,
-          despues: { ...datos, versiones: parte.versiones },
+          antes: sinNombreDeArchivo(antes),
+          despues: sinNombreDeArchivo({ ...datos, versiones: parte.versiones }),
         });
       }
       await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaPartido, datos });

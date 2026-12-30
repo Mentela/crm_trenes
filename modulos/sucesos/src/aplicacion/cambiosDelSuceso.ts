@@ -4,10 +4,13 @@
 // columna nueva entra sola. Qué se lista y con qué valores lo dice `dominio/cambiosDelSuceso.ts`.
 import { sql } from "@crm/db";
 import { nuevoId } from "@crm/nucleo";
-import { cambiosDelSuceso, type FotoDeLaFila } from "../dominio/cambiosDelSuceso.ts";
+import { CON_VALORES_RESERVADOS, cambiosDelSuceso, type FotoDeLaFila } from "../dominio/cambiosDelSuceso.ts";
 import type { Trx } from "./comun.ts";
 
 export type FotosDeSucesos = ReadonlyMap<string, FotoDeLaFila>;
+
+/** Un dato que cambió y su fila en `cambios_del_suceso`: lo que lleva la auditoría en lugar de los dos valores (T1-567). */
+export type CambioGuardado = { campo: string; id: string };
 
 /** La fila de cada suceso como está ahora. Se llama con los sucesos ya bloqueados y antes de escribirlos. */
 export async function fotosDeSucesos(trx: Trx, ids: readonly string[]): Promise<FotosDeSucesos> {
@@ -21,12 +24,15 @@ export async function fotosDeSucesos(trx: Trx, ids: readonly string[]): Promise<
  * sube la versión y antes de la auditoría, que frena a las demás. `personas`: el conductor o el jefe de tren que se
  * corrigieron. Uno igual al guardado también cuenta: si no, el expediente sin reservados lo confirmaría (T1-485; Ley 25.326,
  * arts. 9 y 10).
+ *
+ * Devuelve, por suceso, las filas de los campos que la auditoría no lleva en claro y cuyos valores están solo acá
+ * (`CON_VALORES_RESERVADOS`): quien audita el suceso se las pasa a `auditarCambio`.
  */
 export async function registrarCambiosDelSuceso(
   trx: Trx,
   antes: FotosDeSucesos,
   personas: Parameters<typeof cambiosDelSuceso>[2] = [],
-): Promise<void> {
+): Promise<ReadonlyMap<string, readonly CambioGuardado[]>> {
   const filas = [...(await fotosDeSucesos(trx, [...antes.keys()]))].flatMap(([id, foto]) =>
     cambiosDelSuceso(antes.get(id) as FotoDeLaFila, foto, personas).map((cambio) => ({
       id: nuevoId("cds"),
@@ -37,4 +43,11 @@ export async function registrarCambiosDelSuceso(
     })),
   );
   if (filas.length > 0) await trx.insertInto("sucesos.cambios_del_suceso").values(filas).execute();
+  const reservadas = filas.filter(({ campo }) => CON_VALORES_RESERVADOS.includes(campo));
+  return new Map(
+    [...antes.keys()].map((id) => [
+      id,
+      reservadas.filter((fila) => fila.suceso_id === id).map((fila) => ({ campo: fila.campo, id: fila.id })),
+    ]),
+  );
 }

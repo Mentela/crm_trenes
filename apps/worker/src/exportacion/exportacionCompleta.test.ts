@@ -198,7 +198,10 @@ describe("exportación completa de punta a punta", () => {
     await correr(pedidoId);
 
     const { carpeta, manifiesto } = await exportado(pedidoId);
-    expect(await leerTexto(carpeta, "eventos/suscripciones.csv")).toContain("https://cnrt.example/webhook");
+    // La dirección sale solo hasta el puerto (T1-562): antes salía entera, con «/webhook».
+    const suscripciones = await leerTexto(carpeta, "eventos/suscripciones.csv");
+    expect(suscripciones).toContain("https://cnrt.example,");
+    expect(suscripciones).not.toContain("/webhook");
     for (const archivo of await archivosDe(carpeta)) {
       expect(await leerTexto(carpeta, archivo), archivo).not.toContain(secreto);
     }

@@ -35,6 +35,7 @@ import { auditado } from "../dominio/textosEnLaAuditoria.ts";
 import { actorDe, ahoraDe, condicionDe, conservarDe, type Db, iso, limiteDeListado, type Trx } from "./comun.ts";
 import { recursoDeLaCarga } from "./conciliacionDeCargasDeEvidencia.ts";
 import { recursoDe, sucesoAutorizado } from "./delSuceso.ts";
+import { sinLoQueContesta } from "./errorDelAlmacen.ts";
 import { huellaDe } from "./expediente.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
 
@@ -163,7 +164,7 @@ const recursoDeLaEvidencia = (id: string) => `sucesos.evidencia/${id}`;
 const EXTENSIONES: Record<TipoArchivo, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
 const TIPOS_DE_EVIDENCIA = Object.keys(EXTENSIONES) as TipoArchivo[];
 
-/** El almacén de evidencias; 503 si la API no lo tiene configurado. */
+/** El almacén de evidencias, sin lo que contesta en sus errores (T1-558); 503 si la API no lo tiene configurado. */
 export function almacenDeEvidencias(deps: DependenciasDeSucesos): Almacen {
   if (!deps.almacen) {
     throw new ErrorDeDominio({
@@ -173,7 +174,7 @@ export function almacenDeEvidencias(deps: DependenciasDeSucesos): Almacen {
       detalle: "La API no tiene configurado el almacén de archivos con bloqueo de objetos",
     });
   }
-  return deps.almacen;
+  return sinLoQueContesta(deps.almacen);
 }
 
 const textoONulo = (valor: string | null | undefined) => (typeof valor === "string" && valor.trim()) || null;
