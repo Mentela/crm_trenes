@@ -156,10 +156,19 @@ describe("un borrador de los criterios de asignación", () => {
       },
     ]);
     const alta = (await auditadoDesde("0")).filter((r) => r.recurso === `${RECURSO}/${borrador.id}`)[0];
-    expect(alta).toMatchObject({ accion: "crear", actor: "usuario:u-conc-a", despues: { numero: 1 } });
-    // Los textos escritos a mano no se copian a la cadena (T1-502); los pesos sí.
-    expect(JSON.stringify(alta)).not.toContain(criteriosDePrueba().factores.eficiencia.medicion);
-    expect(alta?.despues.factores).toMatchObject({ eficiencia: { peso: 20, medicion: "[reservado]" } });
+    expect(alta).toMatchObject({ accion: "crear", actor: "usuario:u-conc-a" });
+    // Contrato 7.2.10.2: ni un peso, ni una medición, ni el resumen de un borrador van a la cadena, que se exporta entera.
+    const compromiso = expect.stringMatching(/^[0-9a-f]{64}$/);
+    expect(alta?.despues).toEqual({
+      id: borrador.id,
+      empresaId: "concesionaria",
+      numero: 1,
+      estado: "borrador",
+      registradoPor: "usuario:u-conc-a",
+      registradoEn: leido.registradoEn,
+      conservarHasta: "2087-02-28",
+      compromisos: { contenido: compromiso, mediciones: compromiso },
+    });
   });
 
   it.each(NO_LEEN)(

@@ -488,7 +488,8 @@ export const nuevosCriterios = {
     factores: factores(
       texto(
         "Al publicar la versión la ve cualquier usuario del sistema: no escribas nombres ni datos de personas. " +
-          `${AYUDA_RESERVADO}, y no sale en una exportación sin los datos reservados, tampoco si está publicada`,
+          "Se guarda reservado (Ley 25.326): la auditoría lleva solo un compromiso con sal, y no sale en una exportación " +
+          "sin los datos reservados, tampoco si está publicada",
         "Cómo se mide el factor",
       ),
     ),

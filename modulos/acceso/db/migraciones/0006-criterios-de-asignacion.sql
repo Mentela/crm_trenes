@@ -33,6 +33,13 @@ create table criterios (
   conservar_hasta date not null,
   registrado_por text not null,
   registrado_en timestamptz not null default now(),
+  -- La auditoría lleva un compromiso con sal de los pesos y el resumen, y otro de las mediciones, en vez de su valor
+  -- (`src/dominio/criteriosEnLaAuditoria.ts`). 32 bytes al azar en hexadecimal: la misma sal en dos versiones dejaría
+  -- compararlas, y en los dos compromisos, probar las mediciones cuando se publica la de los pesos.
+  sal_del_contenido text not null constraint una_sal_del_contenido unique check (sal_del_contenido ~ '^[0-9a-f]{64}$'),
+  sal_de_las_mediciones text not null constraint una_sal_de_las_mediciones unique
+    check (sal_de_las_mediciones ~ '^[0-9a-f]{64}$'),
+  constraint dos_sales_distintas check (sal_del_contenido <> sal_de_las_mediciones),
   constraint un_numero_de_criterios unique (empresa_id, numero),
   constraint una_publicacion_por_instante unique (empresa_id, publicada_en),
   constraint instante_de_la_publicacion unique (id, publicada_en),
@@ -54,10 +61,10 @@ begin
       using errcode = 'insufficient_privilege', hint = 'Contrato 7.2.3.3: criterios previamente publicados';
   end if;
   if (new.id, new.empresa_id, new.numero, new.factores, new.cambios, new.conservar_hasta, new.registrado_por,
-      new.registrado_en)
+      new.registrado_en, new.sal_del_contenido, new.sal_de_las_mediciones)
      is distinct from
      (old.id, old.empresa_id, old.numero, old.factores, old.cambios, old.conservar_hasta, old.registrado_por,
-      old.registrado_en) then
+      old.registrado_en, old.sal_del_contenido, old.sal_de_las_mediciones) then
     raise exception 'acceso.criterios: de la versión % solo cambia su publicación; un cambio es otra versión', old.id
       using errcode = 'insufficient_privilege';
   end if;
@@ -107,11 +114,17 @@ create trigger rechazar_truncate before truncate on constancias_de_criterios
 create trigger rechazar_cambio before update on constancias_de_criterios
   for each row execute function acceso.rechazar_cambio();
 
--- Ley 25.326: la medición de cada factor es texto libre, y un borrador que nunca se publica tampoco se borra. La columna no
--- sale en una exportación sin datos reservados (`@crm/db`, comentario `reservado`), ni la de una versión publicada: la marca
--- es de la columna entera. Con los reservados sale todo.
+-- Lo que no sale en una exportación sin los datos reservados (`@crm/db`, comentario `reservado`). La marca es de la
+-- columna entera, así que tampoco sale de una versión publicada: sus pesos y su resumen están en la auditoría de la
+-- publicación. Un borrador que nunca se publica no se borra, y nadie recibe su contenido antes (contrato 7.2.10.2).
 comment on column criterios.factores is
-  'reservado: la medición es texto libre, puede nombrar a una persona (Ley 25.326)';
+  'reservado: los pesos de un borrador no se conocen antes de publicarlo (contrato 7.2.10.2), y la medición es texto libre que puede nombrar a una persona (Ley 25.326)';
+comment on column criterios.cambios is
+  'reservado: el resumen de un borrador puede decir sus pesos (contrato 7.2.10.2)';
+comment on column criterios.sal_del_contenido is
+  'reservado: con ella se prueban los pesos de un borrador contra el compromiso de la auditoría. Al publicar, la auditoría la lleva';
+comment on column criterios.sal_de_las_mediciones is
+  'reservado: con ella se prueba el texto de las mediciones contra el compromiso de la auditoría (Ley 25.326)';
 
 -- ADR 0011: la aplicación agrega y publica; no borra, y las constancias no las cambia.
 select plataforma.otorgar_a_app('criterios', array['select', 'insert', 'update']);

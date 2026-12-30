@@ -5,6 +5,7 @@
 //
 // Un rechazo se audita en su propia transacción, que se confirma antes de responder el 404 o el 403: por eso estas
 // lecturas reciben la conexión (`deps.db`) y no una transacción que el error revertiría.
+import { randomBytes } from "node:crypto";
 import { auditar, auditarConsulta } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
@@ -12,6 +13,7 @@ import { exigir, filtroDeAlcance, puede, type Usuario } from "@crm/identidad";
 import { conflicto, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { EVENTOS_DE_ACCESO } from "../contratos.ts";
 import type { TablasDeAcceso } from "../db/esquema.ts";
+import { BYTES_DE_LA_SAL } from "../dominio/compromisoDeHuellas.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
   type DatosDeCriterios,
@@ -22,6 +24,7 @@ import {
   motivoParaNoPublicar,
   puedeGestionarCriterios,
 } from "../dominio/criterios.ts";
+import { borradorAuditado, publicacionAuditada } from "../dominio/criteriosEnLaAuditoria.ts";
 import { exigirSinErrores } from "../dominio/operadores.ts";
 import { actorDe } from "../dominio/separacion.ts";
 import {
@@ -38,7 +41,6 @@ import {
   limiteDeListado,
   type Trx,
 } from "./comun.ts";
-import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import { condicionDeAlcanceDeVersiones } from "./versiones.ts";
 
 export type Criterios = {
@@ -105,6 +107,8 @@ const criteriosDe = (fila: Fila, conPersonas: boolean): Criterios => ({
   registradoEn: iso(fila.registrado_en),
   conservarHasta: fila.conservar_hasta,
 });
+
+const nuevaSal = () => randomBytes(BYTES_DE_LA_SAL).toString("hex");
 
 const gestiona = (deps: DependenciasDeAcceso, usuario: Usuario) =>
   puedeGestionarCriterios(usuario, deps.concesion.empresa);
@@ -211,6 +215,7 @@ export async function crearCriterios(
         .where("empresa_id", "=", empresa)
         .executeTakeFirstOrThrow();
       const id = nuevoId("cri");
+      const sales = { contenido: nuevaSal(), mediciones: nuevaSal() };
       await trx
         .insertInto("acceso.criterios")
         .values({
@@ -222,16 +227,18 @@ export async function crearCriterios(
           conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
           registrado_por: actor,
           registrado_en: ahora(deps),
+          sal_del_contenido: sales.contenido,
+          sal_de_las_mediciones: sales.mediciones,
         })
         .execute();
       const fila = await consultaDeCriterios(trx).where("c.id", "=", id).executeTakeFirstOrThrow();
       const criterios = await conConstancias(deps, trx, usuario, fila);
-      await auditarSinTextos(trx, {
-        de: "criterios",
+      // Contrato 7.2.10.2: el contenido de un borrador no va a la auditoría, que sale entera; va su compromiso con sal.
+      await auditar<TablasDeAcceso>(trx, {
         actor,
         accion: "crear",
         recurso: `${RECURSO}/${id}`,
-        despues: criterios,
+        despues: borradorAuditado(criterios, sales),
       });
       await publicar(trx, {
         ...EVENTOS_DE_ACCESO.criteriosCreados,
@@ -275,7 +282,10 @@ export async function publicarCriterios(
     await bloquear(trx, pedida.empresa_id);
     // Contrato 7.2.10.1: antes de fijar la hora, para que no le falte la constancia a un operador con el alta en curso.
     await bloquearAltasDeOperadores(trx, "exclusivo");
-    const antes = await consultaDeCriterios(trx).where("c.id", "=", id).executeTakeFirstOrThrow();
+    const antes = await consultaDeCriterios(trx)
+      .select(["c.sal_del_contenido", "c.sal_de_las_mediciones"])
+      .where("c.id", "=", id)
+      .executeTakeFirstOrThrow();
     if (antes.publicada_en !== null) throw conflicto("La versión de los criterios ya está publicada");
     const ultima = await trx
       .selectFrom("acceso.criterios")
@@ -323,13 +333,14 @@ export async function publicarCriterios(
     }
     const fila = await consultaDeCriterios(trx).where("c.id", "=", id).executeTakeFirstOrThrow();
     const criterios = await conConstancias(deps, trx, usuario, fila);
-    await auditarSinTextos(trx, {
-      de: "criterios",
+    // Desde acá los pesos son públicos: van con la sal que comprueba el compromiso del alta. Las mediciones, no.
+    const sales = { contenido: antes.sal_del_contenido, mediciones: antes.sal_de_las_mediciones };
+    await auditar<TablasDeAcceso>(trx, {
       actor,
       accion: "publicar",
       recurso: `${RECURSO}/${id}`,
-      antes: criteriosDe(antes, true),
-      despues: criterios,
+      antes: borradorAuditado(criteriosDe(antes, true), sales),
+      despues: publicacionAuditada(criterios, sales),
     });
     // Contrato 7.2.10.2: el evento avisa, sin factores ni pesos; quien los necesita los pide por la API.
     await publicar(trx, {

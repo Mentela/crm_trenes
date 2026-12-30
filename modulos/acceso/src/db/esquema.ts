@@ -125,6 +125,9 @@ export type TablasDeAcceso = {
     conservar_hasta: Fecha;
     registrado_por: string;
     registrado_en: Instante;
+    /** Reservadas: las de los compromisos que lleva la auditoría (`criteriosEnLaAuditoria.ts`). Ninguna ruta las muestra. */
+    sal_del_contenido: ColumnType<string, string, never>;
+    sal_de_las_mediciones: ColumnType<string, string, never>;
   };
   /** Una por operador registrado y línea en cada publicación, con el mismo instante. */
   "acceso.constancias_de_criterios": Alcance & {

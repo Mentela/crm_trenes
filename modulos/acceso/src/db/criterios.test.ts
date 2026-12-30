@@ -14,17 +14,25 @@ const raiz = path.resolve(import.meta.dirname, "../../../..");
 const id = (n: number, prefijo = "cri") => `${prefijo}_00000000-0000-4000-8000-00000000000${n}`;
 const PUBLICADA = "2026-06-11T10:00:00Z";
 
-const insertar = (n: number, cambios: { factores?: object; publicadaEn?: string } = {}) =>
+/** Una sal por versión y por compromiso, todas distintas. */
+const sal = (n: number, letra = "a") => `${letra}${n}`.padEnd(64, "0");
+
+const insertar = (
+  n: number,
+  cambios: { factores?: object; publicadaEn?: string; contenido?: string | null; mediciones?: string | null } = {},
+) =>
   base.poolApp.query(
     `insert into acceso.criterios (id, empresa_id, numero, factores, publicada_en, publicada_por, conservar_hasta,
-       registrado_por, registrado_en)
-     values ($1, 'concesionaria', $2, $3, $4, $5, '2087-02-28', 'usuario:a', '2026-06-10T10:00:00Z')`,
+       registrado_por, registrado_en, sal_del_contenido, sal_de_las_mediciones)
+     values ($1, 'concesionaria', $2, $3, $4, $5, '2087-02-28', 'usuario:a', '2026-06-10T10:00:00Z', $6, $7)`,
     [
       id(n),
       n,
       JSON.stringify(cambios.factores ?? criteriosDePrueba().factores),
       cambios.publicadaEn ?? null,
       cambios.publicadaEn ? "usuario:a" : null,
+      cambios.contenido === undefined ? sal(n) : cambios.contenido,
+      cambios.mediciones === undefined ? sal(n, "b") : cambios.mediciones,
     ],
   );
 const publicar = (n: number, en = PUBLICADA) =>
@@ -73,7 +81,14 @@ describe("criterios de asignación en la base", () => {
   });
 
   it("REQ-ACC-009: de un borrador solo cambia su publicación: ni su contenido ni su empresa", async () => {
-    for (const cambio of ["cambios = 'otro'", "empresa_id = 'otra'", "numero = 9", "conservar_hasta = '2030-01-01'"]) {
+    for (const cambio of [
+      "cambios = 'otro'",
+      "empresa_id = 'otra'",
+      "numero = 9",
+      "conservar_hasta = '2030-01-01'",
+      `sal_del_contenido = '${sal(9)}'`,
+      `sal_de_las_mediciones = '${sal(9)}'`,
+    ]) {
       await expect(
         base.pool.query(
           `update acceso.criterios set ${cambio}, publicada_en = '2026-06-12T10:00:00Z', publicada_por = 'usuario:a'
@@ -114,6 +129,20 @@ describe("criterios de asignación en la base", () => {
       { ...factores, eficiencia: { peso: 19.5, medicion: "a" }, continuidad: { peso: 20.5, medicion: "b" } },
     ]) {
       await expect(insertar(5, { factores: malos }), JSON.stringify(malos)).rejects.toMatchObject({ code: "23514" });
+    }
+  });
+
+  it("REQ-ACC-019: cada versión lleva sus dos sales, de 32 bytes, distintas entre sí y de las de otra versión", async () => {
+    for (const [cambios, code] of [
+      [{ contenido: null }, "23502"],
+      [{ mediciones: null }, "23502"],
+      [{ contenido: "abc" }, "23514"],
+      [{ mediciones: "A".repeat(64) }, "23514"],
+      [{ contenido: sal(5), mediciones: sal(5) }, "23514"],
+      [{ contenido: sal(1) }, "23505"],
+      [{ mediciones: sal(1, "b") }, "23505"],
+    ] as const) {
+      await expect(insertar(5, cambios), JSON.stringify(cambios)).rejects.toMatchObject({ code });
     }
   });
 
