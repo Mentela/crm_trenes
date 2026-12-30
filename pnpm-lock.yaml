@@ -62,6 +62,9 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/operacion':
+        specifier: workspace:*
+        version: link:../../plataforma/operacion
       '@crm/peaje':
         specifier: workspace:*
         version: link:../../modulos/peaje
