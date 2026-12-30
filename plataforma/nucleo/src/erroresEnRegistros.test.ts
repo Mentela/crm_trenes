@@ -1,5 +1,6 @@
 // El código de un error, sin su mensaje (T1-512 y T1-537; Ley 25.326, art. 4): REQ-PLA-003 y REQ-PLA-011.
 // Entra por la entrada del paquete, que es la que usan los demás (T1-540 y T1-541).
+import { createRequire } from "node:module";
 import { conflicto, ErrorDeDominio } from "@crm/nucleo";
 import { codigoDelError, type ResumenDelError, resumenDelError } from "@crm/nucleo/errores-en-registros";
 import { describe, expect, it } from "vitest";
@@ -49,6 +50,42 @@ describe("codigoDelError", () => {
     ["un objeto sin clase", Object.assign(Object.create(null), { code: PERSONA }), "object"],
   ])("REQ-PLA-003 y REQ-PLA-011: no copia %s", (_, error, codigo) => {
     expect(codigoDelError(error)).toBe(codigo);
+  });
+
+  // Los códigos de Fastify (T1-604). Este paquete no depende de Fastify: se leen los de la versión que usa la API. Si una
+  // versión nueva trae otros, este test falla y hay que sumarlos a `CODIGOS_DE_FASTIFY`.
+  const { errorCodes }: { errorCodes: Record<string, new () => Error & { code: string }> } = createRequire(
+    new URL("../../../apps/api/package.json", import.meta.url),
+  )("fastify");
+
+  it("REQ-PLA-003: queda el código de cada error que trae Fastify", () => {
+    const errores = Object.values(errorCodes).map((Clase) => new Clase());
+    expect(errores.map(({ code }) => code)).toContain("FST_ERR_REP_ALREADY_SENT");
+    expect(errores.map(codigoDelError)).toEqual(errores.map(({ code }) => `FastifyError ${code}`));
+    expect(errores.map((error) => resumenDelError(error).codigo)).toEqual(errores.map(({ code }) => code));
+  });
+
+  it("REQ-PLA-003: queda el de validación, que Fastify le pone a un error común", () => {
+    expect(codigoDelError(Object.assign(new Error(PERSONA), { code: "FST_ERR_VALIDATION" }))).toBe(
+      "Error FST_ERR_VALIDATION",
+    );
+  });
+
+  it.each([
+    "FST_Juana Pérez",
+    "FST_JUANA_PEREZ",
+    "FST_ERR_JUANA_PEREZ",
+    "FST_ERR_20111222",
+    "FST_ERR_VALIDATION_JUANA_PEREZ",
+    "FST_ERR_VALIDATION\nJuana",
+    "JUANA_FST_ERR_VALIDATION",
+    "fst_err_validation",
+    "FST_ERR_",
+    "FST_",
+  ])("REQ-PLA-003: no copia un texto que imita un código de Fastify: %j", (code) => {
+    const error = Object.assign(new (errorCodes.FST_ERR_VALIDATION as new () => Error)(), { code });
+    expect(codigoDelError(error)).toBe("FastifyError");
+    expect(resumenDelError(error).codigo).toBeUndefined();
   });
 });
 
