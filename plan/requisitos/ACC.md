@@ -175,7 +175,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Fuente: Contrato 7.2.10.2 y 7.2.4.2
 - Obligación: Ningún operador vinculado puede recibir información privilegiada sobre capacidad, programación o futuras restricciones antes de su publicación oficial
 - Plazo y multa: Permanente; 5.000 UP por infracción (anexo IV 5.2). Se trata como vinculado todo usuario que actúe por un operador vinculado, incluido el personal del concesionario asignado a su operación propia («Interpretación: validar con el asesor»)
-- Criterio de aceptación: Un usuario de un operador vinculado no puede leer capacidad, programación ni restricciones no publicadas: el intento se rechaza y queda en la auditoría; el registro de accesos a información no publicada dice quién la vio y cuándo, y el informe de accesos de usuarios vinculados antes de cada publicación sale vacío o con alerta
+- Criterio de aceptación: Un usuario de un operador vinculado no puede leer capacidad, programación ni restricciones no publicadas: el intento se rechaza y queda en la auditoría; si no se pudo registrar a tiempo, el intento se rechaza igual, queda en el log y el informe lo advierte; el registro de accesos a información no publicada dice quién la vio y cuándo, y el informe de accesos de usuarios vinculados antes de cada publicación sale vacío o con alerta
 - Etapa: 2
 - Estado: pendiente
 
