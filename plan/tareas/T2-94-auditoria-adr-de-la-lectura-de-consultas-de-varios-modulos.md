@@ -3,7 +3,7 @@ id: T2-94
 titulo: Auditoría: prioridad alta: ADR de la lectura de consultas de varios módulos y de sus campos
 etapa: 2
 modulo: plataforma/auditoria
-estado: bloqueada
+estado: hecha
 depende: []
 requisitos: [REQ-ACC-019]
 requiere_humano: true
@@ -39,6 +39,7 @@ El informe de accesos de vinculados necesita leer las consultas auditadas de tod
   - **e) Publicaciones por versión:** cada una lista qué versiones cubre. El registro guarda `version` y `publicacionId`; salen `publicado` y `cambiadoEn`.
   - **f) Ramales:** una entrada por dato con su lista. El informe muestra el dato si comparte al menos uno.
   - **g) Actor:** lo arma la función a partir del usuario.
+- **Hecha, 2026-12-30:** la sesión de revisión aceptó el ADR 0025, por delegación, y Lorenzo integra la PR que cambia su estado: `pr.mjs` no deja que una sesión lo haga sola. T2-99 lleva la lista de abajo a cada tarea.
 - **El costo de la cabeza** sale de una prueba propia, con base local y máquina compartida. No se volvió a medir. Los valores de 2 s, 3, 1 y 2 conexiones y el ejemplo de volumen son propuestas, no medidas.
 - **Agregado al escribirlo, para que la sesión de revisión lo confirme:**
   - Una lectura de algo no publicado da 404 también en tráfico y boletines. T2-20 y T2-81 pedían 403, que confirma que existe; es lo ya decidido para T2-92 en `plan/decisiones.md`.

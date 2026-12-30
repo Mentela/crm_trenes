@@ -1,6 +1,6 @@
 # 0025. Qué guarda cada consulta de información no publicada y quién lee las de todos los módulos
 
-Estado: Propuesta · Fecha: 2026-12-30 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-94 · Aplica: T2-95, y después T2-07, T2-10, T2-14, T2-15, T2-18, T2-20, T2-26, T2-81, T2-92, T2-93 y T2-96
+Estado: Aceptada · Fecha: 2026-12-30 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-94 · Aplica: T2-95, y después T2-07, T2-10, T2-14, T2-15, T2-18, T2-20, T2-26, T2-81, T2-92, T2-93 y T2-96
 
 ## Contexto
 
