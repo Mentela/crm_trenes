@@ -4,7 +4,7 @@ titulo: API: montar boletines y STC con el adaptador del sistema conectado e iny
 etapa: 2
 modulo: apps/api
 estado: lista
-depende: [T2-48, T2-61, T2-62, T2-72, T2-69, T1-288]
+depende: [T2-48, T2-61, T2-62, T2-72, T2-69, T1-288, T2-98]
 requisitos: []
 requiere_humano: true
 ---
@@ -33,3 +33,4 @@ Montar el plugin de boletines e inyectar en STC el adaptador que corresponde al 
 - Ajustada en la revisión de la PR #53 (2026-11-27): agrega T2-62 a depende, porque inyecta el adaptador del STC en el módulo cuya recepción y estado del enlace crea T2-62.
 - Ajustada el 2026-12-15 por [T1-301](T1-301-plan-seguimientos-de-las-pr-309-a-312-y-enmienda-del-adr-0020.md) (revisión de la PR de plan #309, medio): cablea el puerto de huella de [T2-69](T2-69-stc-aviso-de-cambio-prueba-y-acceso.md) y suma T2-69 y T1-288 a depende (el puerto lo define T2-69 y `leerAnclajes()` lo da T1-288). Las dos son humanas, como esta.
 - **REQ-STC-022 no se cierra acá:** pasa a `Estado: hecho` por [T2-69](T2-69-stc-aviso-de-cambio-prueba-y-acceso.md), que tiene el requisito y su test de dominio. Esta tarea solo suma el test de composición con `REQ-STC-022` en el título (por eso `requisitos: []`); no se usa para cerrar el requisito.
+- Ajustada el 2026-12-30 por [T1-629](T1-629-plan-registros-al-dia-despues-de-la-587.md) (revisión de la PR #625): suma [T2-98](T2-98-worker-registrar-el-suscriptor-de-precauciones-de-la-red.md) a depende. Si boletines publica una precaución antes de que el worker tenga registrado el suscriptor de la red, ese evento no le llega nunca.

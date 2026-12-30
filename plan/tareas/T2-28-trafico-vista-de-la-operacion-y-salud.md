@@ -4,7 +4,7 @@ titulo: Tráfico: vista consolidada de la operación, cronología para la AC y s
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-19, T2-22, T2-24, T2-25]
+depende: [T2-19, T2-22, T2-24, T2-25, T2-89, T2-91]
 requisitos: [REQ-TRA-032, REQ-TRA-024, REQ-TRA-001]
 requiere_humano: false
 ---
@@ -34,3 +34,4 @@ Dar la vista consolidada de la operación a un instante, la cronología completa
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada el 2026-12-30 por [T1-629](T1-629-plan-registros-al-dia-despues-de-la-587.md) (revisión de la PR #626): suma [T2-89](T2-89-api-conectar-la-toma-de-posesion-de-trafico.md) y [T2-91](T2-91-worker-avisar-si-la-toma-de-posesion-no-coincide-con-el-acta.md) a depende. La vista de la operación necesita la toma de posesión conectada en la API y el aviso de que su fecha no coincide con la del acta.
