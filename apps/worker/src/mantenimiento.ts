@@ -56,16 +56,15 @@ export function crearMantenimiento({ trabajos, boss, db, log, temporizador }: Op
 
   /** Nunca lanza: una vuelta que falla no frena al worker ni a las que siguen. */
   async function correr(cola: string, mantenimiento: NonNullable<TrabajoADemanda["enCadaProceso"]>) {
-    const proceso = { cola, id: `del proceso ${process.pid}` };
     const rastro = { mantenimiento: cola };
     try {
       await mantenimiento.correr({ log });
     } catch (error) {
-      dejarEnElLog(log, proceso, error, rastro, "falló el mantenimiento de este proceso");
+      dejarEnElLog(log, { cola }, error, rastro, "falló el mantenimiento de este proceso");
       try {
         await dejarFallido(cola, error);
       } catch (errorAlRegistrar) {
-        dejarEnElLog(log, proceso, errorAlRegistrar, rastro, "no se pudo dejar el trabajo fallido");
+        dejarEnElLog(log, { cola }, errorAlRegistrar, rastro, "no se pudo dejar el trabajo fallido");
       }
     }
   }

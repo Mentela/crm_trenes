@@ -1,6 +1,6 @@
 // Apagado prolijo del proceso (ADR 0008): SIGTERM (el orquestador de contenedores) o SIGINT (Ctrl+C) detienen el
 // worker, que termina el trabajo en curso antes de cerrar. Una segunda señal no espera más: sale con 1.
-import { paraElLog } from "./fallas.ts";
+import { escribirFalla } from "./fallas.ts";
 import type { Log } from "./log.ts";
 
 type Senal = "SIGTERM" | "SIGINT";
@@ -36,7 +36,7 @@ export function instalarApagado({ proceso, detener, log, salir }: OpcionesDeApag
         salir(0);
       },
       (error: unknown) => {
-        log.error({ err: paraElLog(error) }, "el apagado falló");
+        escribirFalla(log, error, {}, "el apagado falló");
         salir(1);
       },
     );

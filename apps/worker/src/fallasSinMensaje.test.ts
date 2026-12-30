@@ -1,6 +1,6 @@
-// Lo que queda guardado cuando falla algo del worker que no es un evento (T1-540; Ley 25.326, art. 4; contrato 24.3.3):
-// una tarea programada, un trabajo a demanda y el mantenimiento. El mensaje de un error puede citar el dato de una
-// persona: va solo al log, y pg-boss guarda la clase y el código. PostgreSQL y pg-boss reales, con el worker en modo
+// Lo que queda guardado cuando falla algo del worker (T1-540 y T1-582; Ley 25.326, arts. 4 y 9; contrato 24.3.3): una tarea
+// programada, un trabajo a demanda, el mantenimiento y un suscriptor. El mensaje de un error puede citar el dato de una
+// persona: no va a ningún lado. pg-boss guarda la clase y el código, y el log, además, dónde falló. PostgreSQL y pg-boss reales, con el worker en modo
 // producción como `crm_worker`.
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -26,10 +26,9 @@ import type { TrabajoADemanda } from "./trabajos.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
 const VALOR = "Juana Pérez, DNI 20111222";
-const MENSAJE = `invalid input syntax for type integer: "${VALOR}"`;
 const TAREA = "regulatorio.recordatorio";
 const TRABAJO = "regulatorio.aviso";
-const EN_EL_LOG = "El mensaje del error quedó en el log del worker";
+const EN_EL_LOG = "En el log del worker quedó dónde falló, sin el mensaje del error";
 
 let base: BaseDePrueba;
 const workers: Worker[] = [];
@@ -38,6 +37,8 @@ beforeAll(async () => {
   base = await crearBaseDePrueba();
   await base.migrar(RAIZ_DEL_MONOREPO);
   await marcarBase(base);
+  await base.pool.query("create table public.personas_de_prueba (nombre text constraint personas_nombre_unico unique)");
+  await base.pool.query("grant select, insert on public.personas_de_prueba to crm_app");
 }, 120_000);
 
 afterEach(async () => {
@@ -74,6 +75,18 @@ async function iniciar({ log, ...partes }: Partes) {
 const consultaQueCita = async ({ db }: { db: Kysely<object> }) => {
   await sql`select ${VALOR}::text::integer`.execute(db);
 };
+
+/** El segundo viola la restricción, y PostgreSQL cita el nombre en el detalle. Nada queda: se deshace la transacción. */
+const repetirUnNombre = async (trx: Kysely<object>) => {
+  for (let i = 0; i < 2; i++) await sql`insert into public.personas_de_prueba values (${VALOR})`.execute(trx);
+};
+const NOMBRE_REPETIDO = {
+  clase: "DatabaseError",
+  codigo: "23505",
+  restriccion: "personas_nombre_unico",
+  tabla: "personas_de_prueba",
+};
+const ESTE_ARCHIVO = "apps/worker/src/fallasSinMensaje.test.ts:";
 
 const tareaCon = (manejar: TareaProgramada["manejar"], reintentos = 0): TareaProgramada => ({
   nombre: TAREA,
@@ -135,8 +148,15 @@ function soloElCodigo({ output }: Fila, que: string, codigo: string) {
   expect(Object.keys(output ?? {}).sort()).toEqual(["message", "name", "stack"]);
 }
 
-type LineaDeError = LineaDeLog & { err: Record<string, unknown>; causas?: Record<string, unknown>[] };
+type LineaDeError = LineaDeLog & { falla: Record<string, unknown> & { pila: string[] } };
 const errores = (lineas: readonly LineaDeLog[]) => lineas.filter((l) => l.level === 50) as LineaDeError[];
+
+/** Ni en el log ni en la consola, tampoco como parte de otro texto. */
+function sinElDato(escrito: unknown) {
+  for (const parte of ["Juana", "20111222", "invalid input syntax", "already exists"]) {
+    expect(inspect(escrito, { depth: 12 })).not.toContain(parte);
+  }
+}
 
 /** Un log cuyo `error` falla y cita lo que tenía que escribir. */
 function logCaido(): Log {
@@ -160,7 +180,7 @@ function ilegible() {
 }
 
 describe("falla una tarea programada", () => {
-  it("REQ-PLA-003 y REQ-PLA-011: un error de la base que cita a una persona no queda en ninguna tabla y sí en el log, en cada intento", async () => {
+  it("REQ-PLA-003 y REQ-PLA-011: un error de la base que cita a una persona no queda en ninguna tabla ni en el log, donde está la falla de cada intento", async () => {
     const manejar = vi.fn(consultaQueCita);
     const { worker, lineas } = await iniciar({ tareas: [tareaCon(manejar, 1)] });
     const id = await worker.ejecutarAhora(TAREA);
@@ -176,13 +196,33 @@ describe("falla una tarea programada", () => {
 
     expect(errores(lineas)).toHaveLength(2);
     for (const linea of errores(lineas)) {
-      expect(linea).toMatchObject({ tarea: TAREA, trabajoId: id, err: { message: MENSAJE, code: "22P02" } });
+      expect(linea).toMatchObject({
+        tarea: TAREA,
+        cola: TAREA,
+        trabajoId: id,
+        falla: { clase: "DatabaseError", codigo: "22P02" },
+      });
+      expect(linea.falla.pila.join()).toContain(ESTE_ARCHIVO);
       expect(linea.msg).toContain(TAREA);
     }
+    sinElDato(lineas);
   }, 60_000);
 
-  it("REQ-PLA-003: las causas van al log con su detalle, y a la cola no va ninguna", async () => {
-    const causa = Object.assign(new Error("fila repetida"), { detail: `Key (nombre)=(${VALOR}) already exists.` });
+  it("REQ-PLA-003 y REQ-PLA-011: de un nombre repetido quedan en el log la restricción y la tabla, y el nombre en ningún lado", async () => {
+    const { worker, lineas } = await iniciar({
+      tareas: [tareaCon(({ db }) => db.transaction().execute(repetirUnNombre))],
+    });
+    const id = await worker.ejecutarAhora(TAREA);
+
+    soloElCodigo(await trabajoEn(TAREA, "failed"), TAREA, "DatabaseError 23505");
+    await sinRastros();
+    expect(errores(lineas)).toMatchObject([{ cola: TAREA, trabajoId: id, falla: NOMBRE_REPETIDO }]);
+    expect(errores(lineas)[0]?.falla.pila.join()).toContain(ESTE_ARCHIVO);
+    sinElDato(lineas);
+  }, 40_000);
+
+  it("REQ-PLA-003: las causas van al log resumidas, sin su detalle, y a la cola no va ninguna", async () => {
+    const causa = Object.assign(new RangeError("fila repetida"), { detail: `Key (nombre)=(${VALOR}) already exists.` });
     const { worker, lineas } = await iniciar({
       tareas: [
         tareaCon(async () => {
@@ -195,7 +235,9 @@ describe("falla una tarea programada", () => {
     soloElCodigo(await trabajoEn(TAREA, "failed"), TAREA, "Error");
     await sinRastros("fila repetida");
     expect(errores(lineas)).toHaveLength(1);
-    expect(errores(lineas)[0]?.causas).toMatchObject([{ message: "fila repetida", detail: causa.detail }]);
+    expect(errores(lineas)[0]?.falla).toMatchObject({ clase: "Error", causa: { clase: "RangeError" } });
+    expect(JSON.stringify(lineas)).not.toContain("fila repetida");
+    sinElDato(lineas);
   }, 40_000);
 
   it.each([
@@ -217,23 +259,25 @@ describe("falla una tarea programada", () => {
       soloElCodigo(await trabajoEn(TAREA, "failed"), TAREA, codigo);
       await sinRastros("se pudo leer");
       expect(errores(lineas)).toHaveLength(1);
+      sinElDato(lineas);
     },
     40_000,
   );
 
-  it("REQ-PLA-003: con el log caído, el error sale por la consola y a la cola va el código del original", async () => {
+  it("REQ-PLA-003: con el log caído, el resumen del error sale por la consola y a la cola va el código del original", async () => {
     const consola = vi.spyOn(console, "error").mockImplementation(() => {});
     const { worker } = await iniciar({ tareas: [tareaCon(consultaQueCita)], log: logCaido() });
     await worker.ejecutarAhora(TAREA);
 
     soloElCodigo(await trabajoEn(TAREA, "failed"), TAREA, "DatabaseError 22P02");
     await sinRastros();
-    expect(inspect(consola.mock.calls, { depth: 8 })).toContain(MENSAJE);
+    expect(inspect(consola.mock.calls)).toContain('"codigo":"22P02"');
+    sinElDato(consola.mock.calls);
   }, 40_000);
 });
 
 describe("falla un trabajo a demanda", () => {
-  it("REQ-PLA-003: un `manejar` que lanza de forma síncrona deja solo el código, y el error en el log", async () => {
+  it("REQ-PLA-003: un `manejar` que lanza de forma síncrona deja solo el código, y en el log dónde falló", async () => {
     const { worker, lineas } = await iniciar({
       trabajos: [
         trabajoCon({
@@ -248,8 +292,10 @@ describe("falla un trabajo a demanda", () => {
     soloElCodigo(await trabajoEn(TRABAJO, "failed"), TRABAJO, "RangeError");
     await sinRastros();
     expect(errores(lineas)).toMatchObject([
-      { msg: "falló un intento del trabajo", trabajo: TRABAJO, trabajoId: id, err: { message: VALOR } },
+      { msg: "falló un intento del trabajo", trabajo: TRABAJO, trabajoId: id, falla: { clase: "RangeError" } },
     ]);
+    expect(errores(lineas)[0]?.falla.pila[0]).toContain(ESTE_ARCHIVO);
+    sinElDato(lineas);
   }, 40_000);
 
   it("REQ-PLA-003: un error que falla al leerlo deja un texto fijo en la cola", async () => {
@@ -258,10 +304,12 @@ describe("falla un trabajo a demanda", () => {
 
     soloElCodigo(await trabajoEn(TRABAJO, "failed"), TRABAJO, "error ilegible");
     await sinRastros("se pudo leer");
-    expect(errores(lineas)).toMatchObject([{ err: { message: "se pudo leer" } }]);
+    expect(errores(lineas)).toMatchObject([{ falla: { clase: "Error" } }]);
+    expect(errores(lineas)[0]?.falla.pila[0]).toContain(ESTE_ARCHIVO);
+    sinElDato(lineas);
   }, 40_000);
 
-  it("REQ-PLA-003: con el log caído, su error no llega a la cola y el original sale por la consola", async () => {
+  it("REQ-PLA-003: con el log caído, su error no llega a la cola y el resumen del original sale por la consola", async () => {
     const consola = vi.spyOn(console, "error").mockImplementation(() => {});
     const { worker } = await iniciar({
       trabajos: [trabajoCon({ manejar: (_, c) => consultaQueCita(c) })],
@@ -271,7 +319,8 @@ describe("falla un trabajo a demanda", () => {
 
     soloElCodigo(await trabajoEn(TRABAJO, "failed"), TRABAJO, "DatabaseError 22P02");
     await sinRastros();
-    expect(inspect(consola.mock.calls, { depth: 8 })).toContain(MENSAJE);
+    expect(inspect(consola.mock.calls)).toContain('"codigo":"22P02"');
+    sinElDato(consola.mock.calls);
   }, 40_000);
 
   const invalido = () =>
@@ -285,16 +334,17 @@ describe("falla un trabajo a demanda", () => {
     });
 
   it("REQ-PLA-003: si no se puede cancelar un trabajo con el payload inválido, el error de la base no llega a la cola", async () => {
-    vi.spyOn(PgBoss.prototype, "cancel").mockRejectedValue(new Error(`la base falló con ${VALOR}`));
+    vi.spyOn(PgBoss.prototype, "cancel").mockRejectedValue(new RangeError(`la base falló con ${VALOR}`));
     const { worker, lineas } = await iniciar({ trabajos: [invalido()] });
     await worker.encolar(TRABAJO, {});
 
-    soloElCodigo(await trabajoEn(TRABAJO, "failed"), TRABAJO, "Error");
+    soloElCodigo(await trabajoEn(TRABAJO, "failed"), TRABAJO, "RangeError");
     await sinRastros();
     expect(errores(lineas)).toMatchObject([
-      { msg: "payload inválido: trabajo rechazado", err: { message: "payload inválido" } },
-      { msg: "falló un intento del trabajo", err: { message: `la base falló con ${VALOR}` } },
+      { msg: "payload inválido: trabajo rechazado", falla: { clase: "Error" } },
+      { msg: "falló un intento del trabajo", falla: { clase: "RangeError" } },
     ]);
+    sinElDato(lineas);
   }, 40_000);
 
   it("REQ-PLA-003: con el log caído, un payload inválido se cancela igual y no deja nada en la cola", async () => {
@@ -334,7 +384,7 @@ describe("falla el mantenimiento de un proceso", () => {
   const conMantenimiento = (correr: () => Promise<void>) =>
     trabajoCon({ enCadaProceso: { proposito: "limpiar", cadaMs: 60_000, correr } });
 
-  it("REQ-PLA-003: el trabajo failed guarda solo el código, y el error queda una vez en el log", async () => {
+  it("REQ-PLA-003: el trabajo failed guarda solo el código, y la falla queda una vez en el log", async () => {
     const { lineas } = await iniciar({
       trabajos: [conMantenimiento(() => Promise.reject(Object.assign(new Error(VALOR), { code: "EACCES" })))],
     });
@@ -343,8 +393,9 @@ describe("falla el mantenimiento de un proceso", () => {
     expect(output).toEqual({ message: `falló ${COLA}: Error EACCES. ${EN_EL_LOG}` });
     await sinRastros();
     expect(errores(lineas)).toMatchObject([
-      { msg: "falló el mantenimiento de este proceso", mantenimiento: COLA, err: { message: VALOR } },
+      { msg: "falló el mantenimiento de este proceso", mantenimiento: COLA, cola: COLA, falla: { codigo: "EACCES" } },
     ]);
+    sinElDato(lineas);
   }, 40_000);
 
   it("REQ-PLA-003: con el log caído, el worker arranca igual y a la cola va solo el código", async () => {
@@ -353,6 +404,29 @@ describe("falla el mantenimiento de un proceso", () => {
 
     expect((await trabajoEn(COLA, "failed")).output).toEqual({ message: `falló ${COLA}: Error. ${EN_EL_LOG}` });
     await sinRastros();
+  }, 40_000);
+});
+
+describe("falla pg-boss", () => {
+  it("REQ-PLA-003: el error que avisa por su cuenta deja en el log el código y la cola, sin el mensaje de la base", async () => {
+    const { lineas } = await iniciar({ tareas: [tareaCon(async () => {})] });
+    await base.pool.query("revoke update on pgboss.job_common, pgboss.job from crm_worker");
+    try {
+      await vi.waitFor(
+        () =>
+          expect(errores(lineas)).toContainEqual(
+            expect.objectContaining({
+              msg: "error de pg-boss",
+              cola: TAREA,
+              falla: expect.objectContaining({ clase: "DatabaseError", codigo: "42501" }),
+            }),
+          ),
+        { timeout: 15_000, interval: 100 },
+      );
+    } finally {
+      await base.pool.query("grant update on pgboss.job_common, pgboss.job to crm_worker");
+    }
+    expect(JSON.stringify(lineas)).not.toContain("permission denied");
   }, 40_000);
 });
 
@@ -374,7 +448,75 @@ describe("falla el despachador de eventos", () => {
     const { rows } = await base.pool.query<{ id: string }>("select id from pgboss.job where name = 'eventos-internos'");
     const [linea] = errores(lineas);
     expect(linea?.msg).toBe(`Falló un intento del trabajo ${rows[0]?.id} de la cola eventos-internos`);
-    expect(linea?.err.aggregateErrors).toMatchObject([{ message: MENSAJE }]);
+    expect(linea).toMatchObject({
+      cola: "eventos-internos",
+      trabajoId: rows[0]?.id,
+      falla: { clase: "DatabaseError", codigo: "22P02" },
+    });
+    sinElDato(lineas);
+  }, 40_000);
+
+  it("REQ-PLA-003 y REQ-PLA-011: un suscriptor que repite un nombre no lo deja en el log ni en la cola, y se ve qué restricción fue", async () => {
+    const { lineas } = await iniciar({
+      suscriptores: [{ nombre: "regulatorio.hechos", tipos: ["sucesos.*"], manejar: (_, trx) => repetirUnNombre(trx) }],
+    });
+    await publicarComoApp();
+
+    await vi.waitFor(() => expect(errores(lineas)).toHaveLength(1), { timeout: 15_000, interval: 100 });
+    const { rows } = await vi.waitFor(async () => {
+      const guardado = await base.pool.query<Fila>(
+        "select id, output from pgboss.job where name = 'eventos-internos' and output is not null",
+      );
+      expect(guardado.rows).toHaveLength(1);
+      return guardado;
+    });
+    expect(rows[0]?.output?.message).toContain("regulatorio.hechos: DatabaseError 23505.");
+    await sinRastros();
+    expect(errores(lineas)).toMatchObject([{ trabajoId: rows[0]?.id, falla: NOMBRE_REPETIDO }]);
+    expect(errores(lineas)[0]?.falla.pila.join()).toContain(ESTE_ARCHIVO);
+    sinElDato(lineas);
+  }, 40_000);
+
+  it("REQ-PLA-003: con el log caído, el despachador tampoco escribe el error entero en la consola", async () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    await iniciar({
+      suscriptores: [{ nombre: "regulatorio.hechos", tipos: ["sucesos.*"], manejar: (_, trx) => repetirUnNombre(trx) }],
+      log: logCaido(),
+    });
+    await publicarComoApp();
+
+    await vi.waitFor(() => expect(consola).toHaveBeenCalled(), { timeout: 15_000, interval: 100 });
+    expect(inspect(consola.mock.calls)).toContain("personas_nombre_unico");
+    sinElDato(consola.mock.calls);
+  }, 40_000);
+
+  it("REQ-PLA-003: los dos avisos que arma el despachador, sin datos de nadie, siguen diciendo qué pasa", async () => {
+    const { lineas } = await iniciar({});
+    try {
+      // La marca vacía es dudosa: el envío queda retenido y no se llama a ningún servidor.
+      await base.pool.query("delete from datos_de_prueba.marca");
+      await base.pool.query(
+        `insert into eventos.suscripciones (id, nombre, url, secreto, tipos)
+         values ('sus_1', 'De prueba', 'https://ejemplo.invalid', 'whsec_de_prueba', '{sucesos.suceso-registrado,sucesos.externo}')`,
+      );
+      await publicarComoApp();
+      await base.pool.query(
+        `insert into eventos.outbox (id, tipo, version, ocurrido, datos, externo)
+         values ('ev_externo_582', 'sucesos.externo', 1, now(), '{}', true)`,
+      );
+      await vi.waitFor(() => expect(errores(lineas)).toHaveLength(2), { timeout: 15_000, interval: 100 });
+      expect(errores(lineas).map((l) => l.msg)).toEqual([
+        "La suscripción sus_1 pide sucesos.suceso-registrado: un evento de ese tipo se guardó sin estar declarado externo y no sale",
+        "Los webhooks no se envían: la marca de la base está vacía. Las entregas quedan retenidas y salen cuando la marca vuelva a decir produccion",
+      ]);
+    } finally {
+      await workers.pop()?.detener();
+      await base.pool.query("delete from eventos.entregas");
+      await base.pool.query("delete from eventos.suscripciones");
+      await base.pool.query(
+        "insert into datos_de_prueba.marca (entorno, semilla, referencia) values ('produccion', 'ninguna', now())",
+      );
+    }
   }, 40_000);
 
   it("REQ-PLA-003: si el almacén le falla a un suscriptor, el log no lleva la clave del objeto ni la de acceso", async () => {
@@ -401,24 +543,30 @@ describe("falla el despachador de eventos", () => {
 
     await vi.waitFor(() => expect(errores(lineas)).toHaveLength(1), { timeout: 15_000, interval: 100 });
     const escrito = JSON.stringify(errores(lineas));
-    expect(escrito).toContain("El almacén contestó SignatureDoesNotMatch (HTTP 403)");
+    expect(errores(lineas)[0]?.falla.almacen).toEqual([{ codigo: "SignatureDoesNotMatch", estado: 403 }]);
     expect(escrito).not.toContain(objeto);
     expect(escrito).not.toContain(acceso);
     await sinRastros(objeto, acceso);
   }, 40_000);
 
-  it("REQ-PLA-003: un error del barrido dice que falló el despacho", async () => {
+  it("REQ-PLA-003: un error del barrido dice que falló el despacho y qué código dio la base, sin su mensaje", async () => {
     const { lineas } = await iniciar({});
     await base.pool.query("revoke select on eventos.outbox from crm_worker");
     try {
       await vi.waitFor(
         () =>
-          expect(errores(lineas)).toContainEqual(expect.objectContaining({ msg: "falló el despacho de los eventos" })),
+          expect(errores(lineas)).toContainEqual(
+            expect.objectContaining({
+              msg: "falló el despacho de los eventos",
+              falla: expect.objectContaining({ clase: "DatabaseError", codigo: "42501" }),
+            }),
+          ),
         { timeout: 15_000, interval: 100 },
       );
     } finally {
       await base.pool.query("grant select on eventos.outbox to crm_worker");
     }
+    expect(JSON.stringify(lineas)).not.toContain("permission denied");
   }, 40_000);
 });
 
@@ -436,10 +584,11 @@ describe("el almacén devuelve lo que recibe", () => {
   const escapado = (texto: string) => texto.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
   const recibidoEn = (pedido: http.IncomingMessage) =>
     `${pedido.method} ${pedido.url} ${pedido.headers.authorization ?? ""}`;
-  const casos: [string, string, (anotar: (texto: string) => void) => Server][] = [
+  const casos: [string, string, object, (anotar: (texto: string) => void) => Server][] = [
     [
       "en crudo, sin ser HTTP",
       "Error",
+      { codigo: "HPE_INVALID_CONSTANT" },
       (anotar) =>
         createServer((conexion) => {
           conexion.on("error", () => {});
@@ -452,6 +601,7 @@ describe("el almacén devuelve lo que recibe", () => {
     [
       "como texto, con un 400",
       "Error HTTP 400",
+      { codigo: "Error", estado: 400 },
       (anotar) =>
         http.createServer((pedido, respuesta) => {
           anotar(recibidoEn(pedido));
@@ -463,6 +613,7 @@ describe("el almacén devuelve lo que recibe", () => {
       // Lo que contesta S3 de verdad cuando la firma no coincide: cita la clave, la credencial y lo firmado.
       "en un error de S3 bien formado",
       "S3ServiceException HTTP 403",
+      { codigo: "SignatureDoesNotMatch", estado: 403 },
       (anotar) =>
         http.createServer((pedido, respuesta) => {
           anotar(recibidoEn(pedido));
@@ -480,7 +631,7 @@ describe("el almacén devuelve lo que recibe", () => {
 
   it.each(casos)(
     "REQ-PLA-003 y REQ-PLA-011: %s, y ni la clave del objeto ni el identificador de la clave de acceso llegan al log ni a la cola",
-    async (_caso, codigo, crear) => {
+    async (_caso, codigo, delAlmacen, crear) => {
       let recibido = "";
       servidor = crear((texto) => {
         recibido += texto;
@@ -518,7 +669,7 @@ describe("el almacén devuelve lo que recibe", () => {
       soloElCodigo(fila, "exportacion.completa", codigo);
       const falla = errores(lineas).filter((l) => l.msg === "falló un intento del trabajo");
       expect(falla).toHaveLength(1);
-      expect(falla[0]?.err.$metadata).toBeDefined();
+      expect(falla[0]?.falla.almacen).toEqual([delAlmacen]);
       for (const parte of [clave, CLAVE_DE_ACCESO, secreto]) {
         expect(JSON.stringify(lineas)).not.toContain(parte);
         expect(await tablasCon(parte)).toEqual([]);
