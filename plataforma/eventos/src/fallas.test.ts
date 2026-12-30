@@ -129,7 +129,7 @@ function ilegible() {
 describe("IntentoFallido", () => {
   it("REQ-PLA-003: un error que falla al leerlo deja un texto fijo", () => {
     expect(new IntentoFallido("a.b", ilegible()).message).toBe(
-      "Falló a.b: error ilegible. El mensaje del error quedó en el log del worker",
+      "Falló a.b: error ilegible. En el log del worker quedó dónde falló, sin el mensaje del error",
     );
   });
 });

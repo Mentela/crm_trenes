@@ -1,5 +1,6 @@
 export * from "./despachador.ts";
 export { type Direccion, direccionPermitida, type Resolver } from "./destinos.ts";
+export { AvisoDelDespachador } from "./fallas.ts";
 export * from "./filtros.ts";
 export * from "./firma.ts";
 export * from "./publicar.ts";

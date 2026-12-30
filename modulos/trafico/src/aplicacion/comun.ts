@@ -3,10 +3,19 @@ import type { Almacen } from "@crm/archivos";
 import { condicionDeAlcance, type Kysely, type Transaction } from "@crm/db";
 import { type Alcance, tieneRol, type Usuario } from "@crm/identidad";
 import { conflicto, prohibido, type Reloj } from "@crm/nucleo";
+import type { LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import type { TablasDeTrafico } from "../db/esquema.ts";
 
 export type Db = Kysely<TablasDeTrafico>;
 export type Trx = Transaction<TablasDeTrafico>;
+
+/** Lo que hace falta para fijar la hora de la toma de posesión de cada línea (REQ-TRA-001; T2-87). */
+export type PuertoDeLaTomaDePosesion = {
+  /** El Acta de TdP confirmada de la línea: `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`. */
+  actaDeLaRed: LeerActaConfirmadaDeLaRed;
+  /** La empresa concesionaria y la toma de posesión de la configuración (`CONCESION_TOMA_DE_POSESION`). */
+  concesion: { empresa: string; tomaDePosesion: Date };
+};
 
 export type DependenciasDeTrafico = {
   db: Db;
@@ -14,6 +23,8 @@ export type DependenciasDeTrafico = {
   almacen: Almacen;
   /** De dónde sale «hoy» (la fecha máxima de una comunicación y el estado de los hitos); por defecto, el del sistema. */
   reloj?: Reloj;
+  /** Sin él no se montan las rutas de la toma de posesión, y sus casos de uso responden 503. */
+  tomaDePosesion?: PuertoDeLaTomaDePosesion;
 };
 
 export const actorDe = (usuario: Usuario) => `usuario:${usuario.id}`;

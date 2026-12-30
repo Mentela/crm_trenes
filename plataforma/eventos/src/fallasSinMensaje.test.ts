@@ -174,7 +174,7 @@ const enElLog = () => avisos as (AggregateError & { cola: string; trabajoId: str
 
 const salida = (que: string, codigo: string) => ({
   name: "IntentoFallido",
-  message: `Falló ${que}: ${codigo}. El mensaje del error quedó en el log del worker`,
+  message: `Falló ${que}: ${codigo}. En el log del worker quedó dónde falló, sin el mensaje del error`,
 });
 
 /** Al guardar el resultado de una entrega, PostgreSQL falla y cita el valor. */
@@ -293,7 +293,7 @@ describe("falla un suscriptor interno", () => {
     await sinRastros();
   }, 40_000);
 
-  it("REQ-PLA-003: si el log falla, su error no va a la cola y el original sale por la consola", async () => {
+  it("REQ-PLA-003: si el log falla, su error no va a la cola y por la consola sale el resumen del original, sin el dato", async () => {
     const consola = vi.spyOn(console, "error").mockImplementation(() => {});
     await iniciar(consultaQueCita, {
       maxIntentos: 0,
@@ -306,8 +306,61 @@ describe("falla un suscriptor interno", () => {
     const { output } = await trabajoEn(COLA_INTERNA, "failed");
     expect(output).toMatchObject(salida(SUSCRIPTOR, "DatabaseError 22P02"));
     await sinRastros();
-    expect(inspect(consola.mock.calls, { depth: 8 })).toContain(MENSAJE);
+    const enLaConsola = inspect(consola.mock.calls, { depth: 8 });
+    expect(enLaConsola).toContain('"clase":"DatabaseError","codigo":"22P02"');
+    for (const parte of [...PARTES, "invalid input syntax"]) expect(enLaConsola).not.toContain(parte);
   }, 40_000);
+
+  it("REQ-PLA-003: sin `alFallar`, la consola lleva el trabajo y el resumen, sin el dato", async () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    await iniciar(consultaQueCita, { maxIntentos: 0, alFallar: undefined });
+    await publicarComoApp();
+
+    const { id } = await trabajoEn(COLA_INTERNA, "failed");
+    expect(consola).toHaveBeenCalledTimes(1);
+    const [texto, linea] = consola.mock.calls[0] as [string, string];
+    expect(texto).toBe(`Despachador de eventos: Falló un intento del trabajo ${id} de la cola ${COLA_INTERNA}`);
+    expect(JSON.parse(linea)).toEqual({
+      cola: COLA_INTERNA,
+      trabajoId: id,
+      falla: { clase: "DatabaseError", codigo: "22P02", pila: expect.any(Array) },
+    });
+    for (const parte of PARTES) expect(texto + linea).not.toContain(parte);
+  }, 40_000);
+
+  it.each([
+    [
+      "falla el log",
+      () => {
+        throw new Error(`no se pudo escribir: ${VALOR}`);
+      },
+    ],
+    ["no hay `alFallar`", undefined],
+  ])(
+    "REQ-PLA-003 y REQ-PLA-011: si %s cuando falla el barrido, la consola lleva el resumen y el despacho sigue",
+    async (_caso, alFallar) => {
+      const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+      const manejar = vi.fn(async () => {});
+      await base.pool.query(`create function public.romper() returns trigger language plpgsql as $$
+        begin raise exception 'no se pudo despachar a ${VALOR}'; end $$;
+      create trigger romper before update on eventos.outbox for each row execute function public.romper()`);
+      try {
+        await iniciar(manejar, { alFallar });
+        await publicarComoApp();
+        await vi.waitFor(() => expect(consola).toHaveBeenCalled(), 15_000);
+      } finally {
+        await base.pool.query("drop trigger romper on eventos.outbox");
+      }
+      const [texto, linea] = consola.mock.calls[0] as [string, string];
+      expect(texto).toBe("Despachador de eventos: falló el despacho de los eventos");
+      expect(JSON.parse(linea)).toMatchObject({ falla: { clase: "DatabaseError", codigo: "P0001" } });
+      const enLaConsola = inspect(consola.mock.calls, { depth: 8 });
+      for (const parte of PARTES) expect(enLaConsola).not.toContain(parte);
+      // La pasada siguiente lo despacha.
+      await vi.waitFor(() => expect(manejar).toHaveBeenCalledTimes(1), 15_000);
+    },
+    60_000,
+  );
 
   it("REQ-PLA-003: un error que falla al leerle la causa o el código deja un texto fijo en la cola", async () => {
     await iniciar(

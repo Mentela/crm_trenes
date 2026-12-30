@@ -13,7 +13,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde la TdP; sin multa propia (la demora de la transición por culpa propia tiene penalidades del contrato 5.2)
 - Criterio de aceptación: Cada línea tiene su fecha y hora de TdP; desde ese instante toda circulación de la línea se registra en TRA y antes no se puede registrar ninguna como propia; los datos anteriores importados quedan marcados «BCyL, anterior a la TdP» (REQ-TRA-003); la salud del módulo por línea informa «operativo» solo si responden la planificación, el registro de autorizaciones y la supervisión, y si el adaptador del STC está conectado o la línea está en modo de contingencia declarado (REQ-TRA-026)
 - Etapa: 2
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-TRA-002 · Decisión y comunicación del sistema de tráfico en la transición
 

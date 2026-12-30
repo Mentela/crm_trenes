@@ -102,7 +102,9 @@ describe("@crm/eventos/fallas", () => {
 
     const { consola } = registrar(error, { fallaElLog: true, prefijo: PREFIJO });
     expect(consola).toHaveLength(1);
-    expect(format(...(consola[0] as [unknown]))).toContain((error as Error).message);
+    // Lo que contestó el otro sistema puede estar también en el mensaje: queda la clase (T1-632).
+    expect(format(...(consola[0] as [unknown]))).toContain(`"clase":"${clase}"`);
+    expect(format(...(consola[0] as [unknown]))).not.toContain((error as Error).message);
     expect(formasEn(entero(consola))).toEqual([]);
   });
 
@@ -118,8 +120,51 @@ describe("@crm/eventos/fallas", () => {
     [PREFIJO, PREFIJO],
     [undefined, "Despachador de eventos"],
   ])("REQ-PLA-011: si falla el log, la consola dice de quién es la falla (prefijo %s)", (prefijo, esperado) => {
-    const { log, consola } = registrar(new Error("falla"), { fallaElLog: true, prefijo });
-    expect(consola).toEqual([[`${esperado}:`, log[0], new Error("no se pudo escribir")]]);
+    const { consola } = registrar(new RangeError("falla"), { fallaElLog: true, prefijo });
+    expect(consola).toEqual([
+      [`${esperado}: Falló un intento del trabajo trabajo-1 de la cola tareas.vencimientos`, expect.any(String)],
+    ]);
+    expect(JSON.parse(consola[0]?.[1])).toEqual({
+      cola: TRABAJO.cola,
+      trabajoId: TRABAJO.id,
+      falla: {
+        clase: "RangeError",
+        pila: expect.arrayContaining([expect.stringContaining("entradaDeFallas.test.ts")]),
+      },
+      falloDelLog: { clase: "Error", pila: expect.any(Array) },
+    });
+  });
+
+  it("REQ-PLA-003: si falla el log, la consola no lleva el nombre que citan el error, su causa, los datos del trabajo ni el error del log", () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    class DatabaseError extends Error {}
+    const cause = Object.assign(new DatabaseError(`Key (nombre)=(${DATO}) already exists.`), {
+      code: "23505",
+      detail: DATO,
+      table: "personas",
+      constraint: "personas_nombre_unico",
+    });
+    registrarFalla(
+      (falla) => {
+        throw new Error(`no se pudo escribir ${inspect(falla)}`, { cause });
+      },
+      { ...TRABAJO, datos: { motivo: DATO } },
+      new Error(`no se pudo avisar a ${DATO}`, { cause }),
+    );
+    expect(consola).toHaveBeenCalledTimes(1);
+    expect(formasEn(entero(consola.mock.calls))).toEqual([]);
+    // Con lo que queda se encuentra la falla.
+    expect(JSON.parse(consola.mock.calls[0]?.[1])).toMatchObject({
+      trabajoId: TRABAJO.id,
+      falla: { causa: { codigo: "23505", tabla: "personas", restriccion: "personas_nombre_unico" } },
+    });
+  });
+
+  it("REQ-PLA-003: si falla el log y el error no se puede leer, la consola dice que es ilegible", () => {
+    const { consola } = registrar(ilegible(), { fallaElLog: true });
+    expect(consola).toHaveLength(1);
+    expect(JSON.parse(consola[0]?.[1])).toMatchObject({ trabajoId: TRABAJO.id, falla: { clase: "ilegible" } });
+    expect(formasEn(entero(consola))).toEqual([]);
   });
 
   it.each([
