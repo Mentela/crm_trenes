@@ -34,6 +34,8 @@ const QUEDAN_EN_EL_LOG =
 const SOLO_EN_EL_LOG = "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log";
 const DESPUES_DEL_TOPE =
   "el último intento de auditar los cambios del modo degradado terminó después del tope: quedaron auditados";
+const UNA_PARTE =
+  "el último intento de auditar los cambios del modo degradado terminó después del tope: solo una parte quedó auditada";
 const SE_REINTENTA = "no se pudo auditar el modo degradado al arrancar: se reintenta y la API todavía no escucha";
 
 const MODULOS = leerConfiguracionDeLosModulos({ CONCESION_TOMA_DE_POSESION: "2026-03-01T00:00:00-03:00" });
@@ -332,6 +334,33 @@ describe("el cierre con la auditoría ocupada (T1-646)", () => {
 
     await vi.waitFor(() => expect(con(DESPUES_DEL_TOPE)).toHaveLength(1), { timeout: 5000 });
     expect(await auditados("cambio")).toEqual([{ momento: "cambio", lineasDegradadas: [vencida], evaluadoEn }]);
+  }, 60_000);
+
+  it("REQ-STC-002 y REQ-PLA-003: con dos cambios, si el primero se audita después del tope, el segundo no empieza y el log dice cuál quedó auditado y cuál no", async () => {
+    const { modo, con, cambiar } = await modoSolo({ topeDeLaAuditoriaMs: 2000, topeDeCierreMs: 3000 });
+    const soltar = await ocuparLaAuditoria();
+    const primero = cambiar([vencida]);
+    await primero.evaluado;
+    const segundo = cambiar([simulador]);
+    await segundo.evaluado;
+    const auditado = { momento: "cambio", lineasDegradadas: [vencida], evaluadoEn: primero.evaluadoEn };
+    const pendiente = { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: segundo.evaluadoEn };
+
+    await modo.cerrar();
+    expect(con(SOLO_EN_EL_LOG)).toEqual([expect.objectContaining({ pendientes: [auditado, pendiente] })]);
+    await soltar();
+
+    await vi.waitFor(() => expect(con(UNA_PARTE)).toHaveLength(1), { timeout: 5000 });
+    expect(con(UNA_PARTE)[0]).toMatchObject({
+      level: 50,
+      topeDeCierreMs: 3000,
+      auditados: [auditado],
+      pendientes: [pendiente],
+    });
+    // Con la auditoría ya libre, un intento del segundo dejaría su registro.
+    await esperar(1000);
+    expect(await auditados("cambio")).toEqual([auditado]);
+    expect(con(DESPUES_DEL_TOPE)).toEqual([]);
   }, 60_000);
 });
 

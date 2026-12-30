@@ -289,6 +289,10 @@ export function crearModoDegradado<Esquema>({
   const pendientes: Evaluacion[] = [];
   /** El reintento en segundo plano: uno solo en vuelo; resuelve `true` si dejó la cola vacía. */
   let auditando: Promise<ResultadoDeLaCola> | undefined;
+  /** Desde cuándo no empieza ningún registro de la cola (de `performance.now()`). Lo fija el cierre. */
+  let limiteDelCierre = Number.POSITIVE_INFINITY;
+  /** Lo que quedó auditado después de ese límite, por un intento que ya estaba en curso. */
+  const auditadosTarde: Evaluacion[] = [];
 
   /** Lo que se audita de una evaluación, y lo que va completo al log si no se puede auditar. Sin datos personales. */
   const contenido = ({ momento, lineas: nuevas, evaluadoEn, fusion }: Evaluacion) => ({
@@ -403,14 +407,16 @@ export function crearModoDegradado<Esquema>({
   /**
    * Audita los cambios pendientes en orden. Un error permanente saca de la cola ese cambio (completo al log) y sigue con
    * el próximo; uno transitorio detiene la auditoría: ese cambio y los que siguen quedan para el próximo intento, y el
-   * log lleva la cola completa.
+   * log lleva la cola completa. Al cerrar, tampoco empieza el de otro cambio si ya venció el tope.
    */
   async function auditarPendientes(): Promise<ResultadoDeLaCola> {
     while (pendientes[0]) {
+      if (performance.now() >= limiteDelCierre) return "fallida";
       const evaluacion = pendientes[0];
       try {
         await registrar(evaluacion);
         sacar(evaluacion);
+        if (performance.now() >= limiteDelCierre) auditadosTarde.push(evaluacion);
       } catch (error) {
         if (esErrorPermanente(error)) {
           sacar(evaluacion);
@@ -456,17 +462,17 @@ export function crearModoDegradado<Esquema>({
   /**
    * El último intento de vaciar la cola al cerrar; devuelve si quedó vacía. Con la auditoría ocupada lo repite mientras
    * quede tiempo (T1-646; contrato 7.7.2; técnico 9.1.4): un despliegue no puede dejar un cambio solo en el log porque
-   * la cabeza de la cadena estuvo tomada unos segundos. Con cualquier otro error no insiste. Ningún intento empieza
-   * desde `limite` (de `performance.now()`); el que esté en curso no se corta.
+   * la cabeza de la cadena estuvo tomada unos segundos. Con cualquier otro error no insiste. Ningún registro empieza
+   * desde `limiteDelCierre`, tampoco el del cambio siguiente; el que esté en curso no se corta.
    */
-  async function auditarAlCerrar(limite: number): Promise<boolean> {
+  async function auditarAlCerrar(): Promise<boolean> {
     await enCurso?.catch(() => undefined);
     await auditando;
     while (pendientes.length) {
-      if (performance.now() >= limite) return false;
+      if (performance.now() >= limiteDelCierre) return false;
       const resultado = await auditarEnSegundoPlano();
       if (resultado !== "ocupada") return resultado === "vacia";
-      if (performance.now() + ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS >= limite) return false;
+      if (performance.now() + ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS >= limiteDelCierre) return false;
       await esperar(ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS);
     }
     return true;
@@ -544,7 +550,8 @@ export function crearModoDegradado<Esquema>({
         );
       }
       // Reloj monótono, no `reloj`: mide una espera del proceso, no una fecha.
-      const ultimoIntento = auditarAlCerrar(performance.now() + topeDeCierreMs);
+      limiteDelCierre = performance.now() + topeDeCierreMs;
+      const ultimoIntento = auditarAlCerrar();
       let temporizador: ReturnType<typeof setTimeout> | undefined;
       const tope = new Promise<"vencido">((listo) => {
         temporizador = setTimeout(() => listo("vencido"), topeDeCierreMs);
@@ -558,10 +565,17 @@ export function crearModoDegradado<Esquema>({
       if (resultado === true) return;
       if (resultado === "vencido") {
         // El intento colgado sigue en vuelo y puede terminar bien después del tope (p. ej., al liberarse el bloqueo de
-        // la cabeza): si llega a dejar la cola vacía, el log lo dice, para que no quede como «solo en este log» un
-        // cambio que sí quedó auditado.
-        void ultimoIntento.then((auditados) => {
-          if (auditados) {
+        // la cabeza): el log lo dice, para que no quede como «solo en este log» un cambio que sí quedó auditado. Con
+        // ese log se reconstruye la auditoría: si fue solo una parte, dice cuál quedó auditada y cuál no.
+        const sinAuditar = [...pendientes];
+        void ultimoIntento.then(() => {
+          const quedan = sinAuditar.filter((evaluacion) => !auditadosTarde.includes(evaluacion));
+          if (auditadosTarde.length && quedan.length) {
+            log.error(
+              { topeDeCierreMs, auditados: auditadosTarde.map(contenido), pendientes: quedan.map(contenido) },
+              "el último intento de auditar los cambios del modo degradado terminó después del tope: solo una parte quedó auditada",
+            );
+          } else if (auditadosTarde.length) {
             log.warn(
               { topeDeCierreMs },
               "el último intento de auditar los cambios del modo degradado terminó después del tope: quedaron auditados",
