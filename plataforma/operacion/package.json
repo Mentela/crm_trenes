@@ -1,0 +1,21 @@
+{
+  "name": "@crm/operacion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Avisos para quien opera el sistema: uno abierto por problema, con su cierre automático o a mano",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crm/db": "workspace:*",
+    "@crm/nucleo": "workspace:*"
+  },
+  "devDependencies": {
+    "@crm/auditoria": "workspace:*",
+    "@crm/eventos": "workspace:*"
+  }
+}
