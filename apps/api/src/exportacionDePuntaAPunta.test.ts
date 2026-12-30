@@ -125,6 +125,10 @@ beforeAll(async () => {
     WORKER_DESPACHO_MS: "100",
     WORKER_SONDEO_S: "0.5",
     TMPDIR: temporales,
+    // El worker las exige en producción desde T1-427 (ADR 0024): el nombre de la máquina y la carpeta con el id de su
+    // disco, en el mismo disco que TMPDIR y fuera de ella.
+    WORKER_MAQUINA: "worker-de-punta-a-punta",
+    WORKER_CARPETA_DEL_DISCO: `${temporales}-disco`,
   });
 }, 240_000);
 
@@ -136,7 +140,9 @@ afterAll(async () => {
   }
   await app?.close();
   await Promise.all([base?.cerrar(), s3?.detener()]);
-  if (temporales) await rm(temporales, { recursive: true, force: true });
+  if (temporales) {
+    for (const carpeta of [temporales, `${temporales}-disco`]) await rm(carpeta, { recursive: true, force: true });
+  }
 }, 60_000);
 
 async function pedir(usuario: Usuario, metodo: "GET" | "POST", url: string, cuerpo?: unknown) {
