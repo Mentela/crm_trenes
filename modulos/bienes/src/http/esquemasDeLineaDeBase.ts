@@ -97,6 +97,11 @@ export const pedidoDeComunicacion = {
   },
 } as const;
 
+const sinVerificar = {
+  type: "boolean",
+  description: "No se pudo verificar: no coincide, pero no se vio una alteración (el detalle dice por qué)",
+} as const;
+
 const detalleDeLaComprobacion = {
   type: "string",
   description: "En palabras: qué documento y qué no coincidió, sin la clave ni la versión del almacén",
@@ -306,10 +311,7 @@ export const verificacionDelInventario = {
             ],
           },
           coincide: { type: "boolean" },
-          sinVerificar: {
-            type: "boolean",
-            description: "No se pudo verificar: no coincide, pero no se vio una alteración (el detalle dice por qué)",
-          },
+          sinVerificar,
           detalle: detalleDeLaComprobacion,
         },
       },
@@ -714,7 +716,10 @@ export const verificacionDeLaConstatacion = {
   additionalProperties: false,
   properties: {
     reclamoId: { type: "string" },
-    integro: { type: "boolean", description: "Hay acta y todas las comprobaciones coinciden" },
+    integro: {
+      type: "boolean",
+      description: "Hay acta y todas las comprobaciones coinciden; false también si alguna no se pudo verificar",
+    },
     comprobaciones: {
       type: "array",
       items: {
@@ -733,6 +738,7 @@ export const verificacionDeLaConstatacion = {
             ],
           },
           coincide: { type: "boolean" },
+          sinVerificar,
           detalle: detalleDeLaComprobacion,
         },
       },

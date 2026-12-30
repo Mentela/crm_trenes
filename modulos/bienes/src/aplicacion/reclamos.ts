@@ -47,7 +47,7 @@ import {
   type Db,
   exigirEmpresaDelUsuario,
   fechaDe,
-  instante,
+  instanteDeLaFila,
   limiteDeListado,
   registroCambiado,
   type Trx,
@@ -211,12 +211,12 @@ function constatacionDe(leida: ConstatacionLeida | null): ConstatacionDelReclamo
   return {
     ...leida,
     archivo: { ...leida.archivo, tamano: Number(leida.archivo.tamano) },
-    cargadaEn: instante(leida.cargadaEn),
+    cargadaEn: instanteDeLaFila(leida.cargadaEn),
     registro: { secuencia: Number(leida.registro.secuencia), huella: leida.registro.huella },
     confirmacion: leida.confirmacion
       ? {
           ...leida.confirmacion,
-          confirmadaEn: instante(leida.confirmacion.confirmadaEn),
+          confirmadaEn: instanteDeLaFila(leida.confirmacion.confirmadaEn),
           registro: {
             secuencia: Number(leida.confirmacion.registro.secuencia),
             huella: leida.confirmacion.registro.huella,
@@ -226,7 +226,7 @@ function constatacionDe(leida: ConstatacionLeida | null): ConstatacionDelReclamo
     comunicaciones: leida.comunicaciones.map((c) => ({
       ...c,
       constanciaDeEnvio: { ...c.constanciaDeEnvio, tamano: Number(c.constanciaDeEnvio.tamano) },
-      registradaEn: instante(c.registradaEn),
+      registradaEn: instanteDeLaFila(c.registradaEn),
       registro: { secuencia: Number(c.registro.secuencia), huella: c.registro.huella },
     })),
   };
@@ -292,9 +292,9 @@ function reclamoDe(f: Fila): Reclamo {
     constatacion,
     version: f.version,
     registradoPor: f.registrado_por,
-    registradoEn: instante(f.registrado_en),
+    registradoEn: instanteDeLaFila(f.registrado_en),
     actualizadoPor: f.actualizado_por,
-    actualizadoEn: instante(f.actualizado_en),
+    actualizadoEn: instanteDeLaFila(f.actualizado_en),
     evaluacion: {
       ...evaluacion,
       inventarioInicialId: base?.inventarioId ?? null,
