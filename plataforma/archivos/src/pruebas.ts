@@ -19,6 +19,7 @@ import { setTimeout as esperar } from "node:timers/promises";
 import { promisify } from "node:util";
 import { ListBucketsCommand, S3Client } from "@aws-sdk/client-s3";
 import { etiquetasDeCorrida, limpiarUnaVezPorProceso } from "./limpieza.ts";
+import { type Azar, elegirPuerto, primerPuertoDeSalida } from "./puertos.ts";
 
 const ejecutar = promisify(execFile);
 
@@ -45,24 +46,31 @@ export type S3DePrueba = {
   detener(): Promise<void>;
 };
 
-// Docker elige el puerto libre y lo abre después: en el medio lo puede tomar una conexión saliente de otra suite,
-// porque los dos salen del mismo rango (32768 en adelante), y `docker run` falla con «address already in use».
-// Los reintentos seguidos caen en la misma ráfaga de conexiones y se agotan en un par de segundos (T1-542): por eso
-// espera antes de cada uno. En total son 7,5 s, que entran en los `beforeAll` que levantan MinIO (el más corto, 60 s).
+// Entre que se elige el puerto y Docker lo abre, otro proceso lo puede tomar, y `docker run` falla con «address already
+// in use». El puerto sale de abajo del rango de las conexiones salientes, que es donde más pasaba (T1-630, puertos.ts).
+// Espera antes de cada reintento para no agotarlos en la misma ráfaga (T1-542). En total son 7,5 s, que entran en los
+// `beforeAll` que levantan MinIO (el más corto, 60 s).
 const ESPERAS_ENTRE_INTENTOS_MS = [500, 1_000, 2_000, 4_000];
 
 /**
- * `docker run` con un puerto que elige Docker: si otro proceso se lo gana, espera y prueba con otro, cinco veces en
- * total. Los demás errores salen tal cual, sin esperar.
+ * `docker run` con el 9000 del contenedor publicado en un puerto al azar: si otro proceso se lo gana, espera y prueba
+ * con otro, cinco veces en total. Los demás errores salen tal cual, sin esperar.
  */
 async function correrEnUnPuertoLibre(
   docker: string,
-  pausar: (ms: number) => Promise<unknown>,
+  opciones: Opciones,
   argumentos: readonly string[],
 ): Promise<string> {
+  const pausar = opciones.esperar ?? esperar;
+  const primeroDeSalida = await primerPuertoDeSalida(opciones.rangoDeSalida);
+  const yaProbados = new Set<number>();
   for (let intento = 0; ; intento++) {
+    const puerto = await elegirPuerto({ primeroDeSalida, yaProbados, azar: opciones.azar });
+    if (puerto !== undefined) yaProbados.add(puerto);
     try {
-      const { stdout } = await ejecutar(docker, [...argumentos]);
+      // Sin puerto (no hay lugar debajo del rango de salida) lo elige Docker.
+      const publicar = ["--publish", `127.0.0.1:${puerto ?? ""}:9000`];
+      const { stdout } = await ejecutar(docker, ["run", ...publicar, ...argumentos]);
       return stdout.trim();
     } catch (error) {
       const espera = ESPERAS_ENTRE_INTENTOS_MS[intento];
@@ -80,6 +88,10 @@ type Opciones = {
   esperaMs?: number;
   /** Cómo esperar entre un puerto ocupado y el siguiente (para probarlo sin tardar). */
   esperar?: (ms: number) => Promise<unknown>;
+  /** Archivo con el rango de las conexiones salientes (para probar otros rangos). */
+  rangoDeSalida?: string;
+  /** Cómo sortear el puerto (para probar uno en particular). */
+  azar?: Azar;
 };
 
 // /minio/health/ready puede responder 200 antes de que MinIO termine de cargar las credenciales del root: en un
@@ -136,15 +148,12 @@ export async function levantarS3DePrueba(opciones: Opciones = {}): Promise<S3DeP
   await limpiarUnaVezPorProceso(docker);
   let contenedor: string;
   try {
-    contenedor = await correrEnUnPuertoLibre(docker, opciones.esperar ?? esperar, [
-      "run",
+    contenedor = await correrEnUnPuertoLibre(docker, opciones, [
       "--detach",
       "--rm",
       ...etiquetasDeCorrida(),
       "--user",
       "0:0",
-      "--publish",
-      "127.0.0.1::9000",
       "--env",
       `MINIO_ROOT_USER=${accessKeyId}`,
       "--env",
