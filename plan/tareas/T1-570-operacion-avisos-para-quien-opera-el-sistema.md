@@ -36,6 +36,7 @@ Hoy ningún aviso le llega a la persona que opera el sistema. El [ADR 0024](../.
 - **La máquina y la ruta llevan la marca `credencial`,** aunque no son una clave: es la única que las deja afuera también con los reservados. El manifiesto las lista en `excluidos.credenciales`, igual que el secreto de los webhooks, y no en `excluidos.columnas` como dice el ADR 0024, que con los reservados va vacío.
 - **El id del disco lo da quien llama.** El paquete solo exige que venga. Crearlo y guardarlo es de T1-427.
 - **Para T1-427:** si la carpeta de restos no se puede leer, tampoco se puede leer un id guardado adentro. Hay que resolver de dónde sale el id en ese caso, para que ese aviso no se repita al reiniciar.
+- **Revisión independiente:** sin errores en el código. Señaló que ningún test comprobaba que `darPorResuelto` cierre solo el aviso de esa ruta y ese tipo. Se sumó el test, que falla si se saca cualquiera de los dos filtros.
 
 ## Para la revisión final
 

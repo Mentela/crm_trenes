@@ -143,6 +143,22 @@ describe("dar por resuelto (ADR 0024, punto 4 y enmienda 2)", () => {
     ]);
   });
 
+  it("cierra solo el de esa ruta y ese tipo: los otros avisos del mismo disco siguen abiertos", async () => {
+    const disco = "disco-cierra-uno";
+    const otraRuta = "/tmp/ruta-secreta/crm-exportacion-xyz";
+    const { id } = await dejar(entorno.worker, { disco });
+    await dejar(entorno.worker, { disco, ruta: otraRuta, ahora: despues(1) });
+    await dejar(entorno.worker, { disco, tipo: "carpeta-de-exportacion-ilegible", ahora: despues(2) });
+
+    expect(await resolver(entorno.worker, { disco })).toBe(true);
+
+    expect((await filas(entorno, disco)).filter((f) => f.resuelto_en !== null).map((f) => f.id)).toEqual([id]);
+    expect(await abiertosDelDisco(entorno.worker, { disco })).toEqual([
+      { tipo: "resto-de-exportacion-sin-borrar", ruta: otraRuta },
+      { tipo: "carpeta-de-exportacion-ilegible", ruta: resto().ruta },
+    ]);
+  });
+
   it("si vuelve a aparecer después de resuelto, es otro aviso", async () => {
     const disco = "disco-vuelve";
     const primero = await dejar(entorno.worker, { disco });
