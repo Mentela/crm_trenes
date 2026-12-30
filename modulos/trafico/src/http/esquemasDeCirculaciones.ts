@@ -28,7 +28,7 @@ const { 404: _, ...sinRecurso } = erroresDeLectura;
 export const erroresAlListarDesfases = {
   400: problema("Filtro mal formado"),
   ...sinRecurso,
-  422: problema("`dia-invalido`: esa fecha no existe"),
+  422: problema("`dia-invalido`: esa fecha no existe o todavía no llegó, en la hora argentina"),
 } as const;
 
 export const erroresAlTransicionar = {
@@ -66,7 +66,7 @@ export const filtroDeDesfases = {
     dia: {
       type: "string",
       pattern: "^20\\d{2}-\\d{2}-\\d{2}$",
-      description: "Día argentino en que se recibieron los datos; sin él, hoy",
+      description: "Día argentino en que se recibieron los datos, hasta hoy; sin él, hoy",
     },
     linea,
   },
@@ -81,7 +81,10 @@ export const nuevaCirculacion = {
     ramal: { ...codigo, description: "El ramal de donde sale" },
     tren: { type: "string", maxLength: 60, pattern: PATRON_DE_TREN, description: "El número o la clave del tren" },
     operadorEmpresaId: { ...codigo, description: "La empresa que corre el tren" },
-    salidaProgramada: { ...instanteEscrito, description: "Fecha y hora con su huso" },
+    salidaProgramada: {
+      ...instanteEscrito,
+      description: "Fecha y hora con su huso, al segundo: con una fracción distinta de cero, 422",
+    },
   },
 } as const;
 
