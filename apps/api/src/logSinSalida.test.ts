@@ -46,8 +46,15 @@ const discoLleno = () => {
   return abierto;
 };
 
-/** Corre la API hasta que termina, con `antes` cargado primero, y devuelve cómo salió y lo que escribió. */
-async function correr(antes: string, stdout: Salida, { nivel = "info", stderr = "sana" as "sana" | "llena" } = {}) {
+/**
+ * Corre la API hasta que termina, con `antes` cargado primero, y devuelve cómo salió y lo que escribió. Con `hasta`, la
+ * mata apenas escribe eso en la salida estándar: así lo que llegó salió mientras corría, y no al terminar.
+ */
+async function correr(
+  antes: string,
+  stdout: Salida,
+  { nivel = "info", stderr = "sana" as "sana" | "llena" | "cerrada", hasta = undefined as string | undefined } = {},
+) {
   const { DATABASE_URL: _, DATABASE_URL_MIGRACION: __, NODE_ENV: ___, ...heredado } = process.env;
   const precarga = `data:text/javascript,${encodeURIComponent(antes)}`;
   const proceso = spawn(process.execPath, ["--import", "tsx", "--import", precarga, "src/servidor.ts"], {
@@ -64,7 +71,12 @@ async function correr(antes: string, stdout: Salida, { nivel = "info", stderr = 
   });
   hijo = proceso;
   const escrito = { stdout: "", stderr: "" };
-  if (stdout === "sana") proceso.stdout?.on("data", (parte: Buffer) => (escrito.stdout += parte.toString("utf8")));
+  const leer = () =>
+    proceso.stdout?.setEncoding("utf8").on("data", (parte: string) => {
+      escrito.stdout += parte;
+      if (hasta && escrito.stdout.endsWith(hasta)) proceso.kill("SIGKILL");
+    });
+  if (stdout === "sana") leer();
   let avisoEn: number | undefined;
   let atraso: NodeJS.Timeout | undefined;
   const alAvisar = () => {
@@ -72,7 +84,7 @@ async function correr(antes: string, stdout: Salida, { nivel = "info", stderr = 
     if (stdout !== "atrasada" && stdout !== "abandonada") return;
     atraso = setTimeout(() => {
       if (stdout === "abandonada") proceso.stdout?.destroy();
-      else proceso.stdout?.setEncoding("utf8").on("data", (parte: string) => (escrito.stdout += parte));
+      else leer();
     }, ATRASO_DEL_LECTOR_MS);
   };
   proceso.stderr?.on("data", (parte: Buffer) => {
@@ -85,6 +97,7 @@ async function correr(antes: string, stdout: Salida, { nivel = "info", stderr = 
   if (stdout === "trabada") proceso.once("exit", () => proceso.stdout?.destroy());
   // Antes de que el proceso llegue a escribir: la primera línea ya no tiene quien la lea.
   if (stdout === "cerrada") proceso.stdout?.destroy();
+  if (stderr === "cerrada") proceso.stderr?.destroy();
   const limite = setTimeout(() => proceso.kill("SIGKILL"), PLAZO_DEL_PROCESO_MS);
   try {
     const [codigo, senal] = await once(proceso, "close");
@@ -125,9 +138,10 @@ const LINEAS_SIN_ESCRIBIR = `for (const paso of [1, 2, 3]) app.log.info({ paso }
 
 /** Mucho más de lo que entra en la salida sin que nadie lea (en Linux, unos cientos de KB): el resto queda en memoria. */
 const CUANTAS = 3_000;
-const MUCHAS_LINEAS = `
-  for (let paso = 1; paso <= ${CUANTAS}; paso++) app.log.info({ paso, relleno: "ñ".repeat(300) }, "antes de fallar");
+const muchasLineas = (cuantas: number) => `
+  for (let paso = 1; paso <= ${cuantas}; paso++) app.log.info({ paso, relleno: "ñ".repeat(300) }, "antes de fallar");
   (await import("node:fs")).writeSync(2, ${JSON.stringify(AVISO)});`;
+const MUCHAS_LINEAS = muchasLineas(CUANTAS);
 const CON_MUCHAS_PENDIENTES = [
   ["el error del arranque", `${MUCHAS_LINEAS} throw ${ERROR};`, "la api no pudo arrancar"],
   [
@@ -136,7 +150,12 @@ const CON_MUCHAS_PENDIENTES = [
     "error sin atender: la api se cierra",
   ],
 ] as const;
-const PASOS = Array.from({ length: CUANTAS }, (_, indice) => indice + 1);
+const pasosHasta = (cuantos: number) => Array.from({ length: cuantos }, (_, indice) => indice + 1);
+const PASOS = pasosHasta(CUANTAS);
+/** Unos 40 MB: mucho más de lo que salía en el plazo cuando se esperaban 20 ms cada vez que la salida se llenaba. */
+const MUCHISIMAS = 60_000;
+/** Como la API que ya atiende: no termina sola. */
+const SEGUIR_CORRIENDO = "setInterval(() => {}, 1_000); await new Promise(() => {});";
 
 const lineas = (texto: string) =>
   texto
@@ -236,6 +255,21 @@ describe("las últimas líneas de la API cuando el log no se puede escribir", ()
     PLAZO_DEL_TEST_MS,
   );
 
+  it(
+    "con 60.000 líneas pendientes y quien lee al día, al salir llegan todas",
+    async () => {
+      const alMontarlo = `${muchasLineas(MUCHISIMAS)} process.exit(0);`;
+      const { termino, stdout, stderr } = await correr(conUnModulo(alMontarlo), "sana");
+
+      expect(stderr).toBe(AVISO);
+      expect(termino).toEqual({ codigo: 0, senal: null });
+      const pasos = lineas(stdout).map((linea) => linea.paso);
+      expect(pasos).toHaveLength(MUCHISIMAS);
+      expect(pasos).toEqual(pasosHasta(MUCHISIMAS));
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+
   it.each(
     CON_MUCHAS_PENDIENTES.flatMap((caso) => [
       [caso[0], "no vuelve nunca", caso, "trabada", "EAGAIN"] as const,
@@ -266,6 +300,81 @@ describe("las últimas líneas de la API cuando el log no se puede escribir", ()
     async (_, antes) => {
       const { termino } = await correr(antes, "llena", { stderr: "llena" });
       expect(termino).toEqual({ codigo: 1, senal: null });
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+});
+
+describe("el log de la API mientras corre", () => {
+  it(
+    "si quien lee se atrasa y vuelve, las líneas pendientes llegan sin esperar a que la API salga",
+    async () => {
+      const alMontarlo = `${MUCHAS_LINEAS} app.log.info("todas"); ${SEGUIR_CORRIENDO}`;
+      const { termino, stdout, stderr } = await correr(conUnModulo(alMontarlo), "atrasada", {
+        hasta: '"msg":"todas"}\n',
+      });
+
+      expect(termino).toEqual({ codigo: null, senal: "SIGKILL" });
+      expect(lineas(stdout).map((linea) => linea.paso)).toEqual([...PASOS, undefined]);
+      expect(stderr).toBe(AVISO);
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+
+  it(
+    "REQ-PLA-003: con el disco lleno, una línea cualquiera cierra la API con 1, y dice por qué",
+    async () => {
+      const alMontarlo = `app.log.info("Juana Inventada"); ${SEGUIR_CORRIENDO}`;
+      const { termino, stderr } = await correr(conUnModulo(alMontarlo), "llena");
+
+      expect(termino).toEqual({ codigo: 1, senal: null });
+      expect(stderr).toContain("API: error sin atender: la api se cierra ");
+      expect(stderr).toContain('"codigo":"ENOSPC"');
+      expect(stderr).toContain("API: se descartaron 1 líneas del log sin escribir\n");
+      sinDatos(stderr);
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+
+  it(
+    "REQ-PLA-003: si quien lee se va, la API sigue y lo dice una sola vez en ese momento, sin citar ninguna línea",
+    async () => {
+      const alMontarlo = `
+        const { writeSync } = await import("node:fs");
+        for (const paso of [1, 2, 3]) {
+          app.log.info({ paso }, "Juana Inventada");
+          await new Promise((listo) => setTimeout(listo, 50));
+          writeSync(2, "sigue " + paso + "\\n");
+        }
+        process.exit(0);`;
+      const { termino, stderr } = await correr(conUnModulo(alMontarlo), "cerrada");
+
+      expect(termino).toEqual({ codigo: 0, senal: null });
+      expect(stderr.split("\n")).toEqual([
+        "API: ya nadie lee el log (EPIPE): lo que se escriba desde ahora se descarta",
+        "sigue 1",
+        "sigue 2",
+        "sigue 3",
+        "API: se descartaron 3 líneas del log sin escribir",
+        "",
+      ]);
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+});
+
+describe("el log de la API sin nadie que lea ninguna de las dos salidas", () => {
+  it(
+    "la API sigue: el aviso que nadie lee no la cierra",
+    async () => {
+      const alMontarlo = `
+        for (const paso of [1, 2, 3]) {
+          app.log.info({ paso }, "sin nadie");
+          await new Promise((listo) => setTimeout(listo, 50));
+        }
+        process.exit(0);`;
+      const { termino } = await correr(conUnModulo(alMontarlo), "cerrada", { stderr: "cerrada" });
+      expect(termino).toEqual({ codigo: 0, senal: null });
     },
     PLAZO_DEL_TEST_MS,
   );
