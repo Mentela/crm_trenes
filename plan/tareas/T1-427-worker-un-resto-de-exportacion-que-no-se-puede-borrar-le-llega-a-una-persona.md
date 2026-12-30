@@ -3,7 +3,7 @@ id: T1-427
 titulo: Worker: un resto de exportación que no se puede borrar le llega a una persona
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: [T1-411, T1-570]
 requisitos: []
 requiere_humano: true
@@ -41,13 +41,40 @@ Cada worker borra los restos de exportaciones cortadas al arrancar y cada media 
   1. Una PR de plan abre tres tareas: el paquete `plataforma/operacion` (tabla, permisos y funciones), la ruta en `apps/api` y Panorama en `apps/web`. Esta tarea pasa a `lista` y depende de la primera.
   2. Acá, en `apps/worker`: `src/mantenimiento.ts` y `src/exportacion/restos.ts` dejan el aviso por resto y por carpeta ilegible, y lo cierran cuando ya no está. Hace falta el nombre estable de la máquina en la configuración. `borrarRestosDeExportacion` hoy devuelve solo las fallas: tiene que decir también si pudo leer la carpeta, para no cerrar nada a ciegas.
   3. Tests en rojo antes, con `crm_worker`: uno por resto y no por vuelta, el cierre, un reinicio, dos workers con discos distintos, la carpeta ilegible y que el aviso no lleve contenido.
+- **Hecha (2026-12-30).** Diseño aprobado por la sesión de revisión el 2026-12-30:
+  - **De dónde sale el id del disco:** el despliegue da una carpeta propia del worker, en el mismo volumen que la de restos y fuera de ella. Ahí hay un archivo por nombre de máquina, con un id al azar y ese nombre. No va adentro de la carpeta de restos, como proponía el ADR: si esa no se puede leer, el id tampoco.
+  - **Crearlo:** se escribe aparte y se publica con `link`, que no pisa. De dos que arrancan a la vez, el que pierde lee el que quedó. Carpeta 0700, archivo 0600, sin seguir enlaces. Uno roto o vacío no se reemplaza.
+  - **Id seguro:** el archivo se lee bien, el nombre guardado es el de la configuración y la carpeta está en el mismo sistema de archivos que la de restos. Se lee en cada vuelta, y otra vez después de mirar los restos. Si algo no coincide, en esa vuelta no se cierra nada.
+  - **Sin id seguro:** el worker arranca igual, lo deja en el log como error con el motivo y la carpeta, avisa con un id provisorio de ese proceso y no cierra nada, ni lo que abrió él. Esos avisos los cierra una persona (T1-571 y T1-572).
+  - **Cuándo cierra:** si en esa vuelta leyó la carpeta que contiene el resto y `lstat` del resto da `ENOENT`. El de la carpeta ilegible, cuando la vuelve a leer.
+  - **Lo de antes sigue:** el trabajo `failed`, la línea del log y la cola. Si el aviso no se puede guardar, queda en el log y nada de eso cambia.
+- **Dos variables nuevas, obligatorias en producción:** `WORKER_MAQUINA` y `WORKER_CARPETA_DEL_DISCO`. Si falta una, el worker no arranca y la nombra junto con los demás problemas. Tampoco arranca si la carpeta no es una ruta absoluta o está adentro de la temporal. En desarrollo valen el `hostname` y `~/.crm-ferroviario-worker`. `.env.example` no se tocó, porque es un archivo de control. El texto que iría:
+
+  ```
+  # Worker: nombre de la máquina y carpeta del id de su disco, en el mismo volumen que TMPDIR y fuera de ella. Obligatorias en producción.
+  WORKER_MAQUINA=
+  WORKER_CARPETA_DEL_DISCO=
+  ```
+
+- **Para el despliegue:**
+  - `WORKER_CARPETA_DEL_DISCO` y `TMPDIR` van en el mismo volumen. Conviene que la primera sea una subcarpeta que todavía no existe: la crea el worker, si existe la de arriba. Si ya existe, tiene que ser de su usuario y sin permisos para otros; si no, el id no es seguro.
+  - Un volumen que cambia los permisos al montarse (`fsGroup` de Kubernetes) también deja el id como no seguro. El log lo dice en cada vuelta.
+- **Límites:**
+  - Un disco copiado entero a otra máquina con el mismo nombre comparte el id (aceptado por la sesión de revisión). También está en la cabecera de `identidadDelDisco.ts`.
+  - Dos volúmenes de contenedores guardados en el mismo disco del anfitrión se ven como un solo sistema de archivos. Si el id está en uno, los restos en otro, y el segundo se reemplaza por uno vacío, se cerrarían avisos. Se evita con las dos carpetas en el mismo volumen.
+  - Si la carpeta de restos no existe, no se sabe en qué sistema de archivos estaría: ese aviso va con el id provisorio y se repite en cada arranque.
+- **Tests en rojo antes,** con el worker en modo producción y `crm_worker`. Después se rompió a propósito cada condición de cierre, y siempre falló algún test. El caso sin permiso de lectura corre como un usuario sin privilegios si los tests corren como root. El montaje real se probó a mano con dos `tmpfs`.
+- **Tests existentes que cambiaron.** Solo lo que preparan; ningún assert:
+  - `principal.test.ts`: el entorno completo de producción (`EXPORTACION_DE_PRODUCCION`) suma las dos variables. Sin ellas el worker sale antes de llegar a lo que cada test mira.
+  - `composicion.test.ts` (REQ-PLA-011, «exportación registra su vencimiento…»): la configuración de la exportación suma `disco`, que la composición ahora exige.
+  - `apps/api/src/exportacionDePuntaAPunta.test.ts`: levanta el worker real en producción, así que le da las dos variables y borra la carpeta al final. Es lo único fuera de `apps/worker`, y es solo del test.
 - **Mientras tanto** sigue la revisión diaria de la cola ([handoff](../handoff-cierre.md), sección c), y sigue hasta que esté la pantalla.
 
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** media
-- **Qué cambió:** nada en el sistema. Se propone cómo avisarle a una persona que en el disco de un worker quedó una carpeta con datos personales en claro que no se pudo borrar: un aviso en la aplicación, que se cierra solo cuando la carpeta ya no está (ADR 0024).
-- **Por qué es sensible:** esa carpeta puede tener los datos reservados de toda la concesión (Ley 25.326, art. 9), y el aviso dice en qué máquina y en qué ruta está.
-- **Qué mirar:** ¿la persona que opera el sistema puede tener el rol de administración, que también pide y aprueba exportaciones completas, o conviene un rol aparte solo para ver estos avisos?
-- **Si está mal:** se elige otra opción del ADR o se suma un rol propio; no hay código que deshacer. Mientras tanto alguien revisa todos los días la cola `exportacion.completa.limpiar-restos`.
+- **Qué cambió:** si en el disco de un worker queda una carpeta con datos personales en claro que no se puede borrar, queda un aviso guardado para quien opera el sistema, uno por carpeta. Dice la máquina, la ruta y el código del error, y se cierra solo cuando la carpeta ya no está. La pantalla que lo muestra es de T1-572. Para ponerlo en marcha hay que darle a cada worker un nombre de máquina y una carpeta propia.
+- **Por qué es sensible:** esa carpeta puede tener los datos reservados de toda la concesión (Ley 25.326, art. 9). Si un aviso se cerrara de más, nadie iría a borrarla.
+- **Qué mirar:** ¿está bien que, ante cualquier duda sobre el disco, el aviso quede abierto hasta que una persona lo cierre, aunque a veces la carpeta ya no esté?
+- **Si está mal:** se dejan de escribir los avisos sin tocar datos del negocio; el log y la cola `exportacion.completa.limpiar-restos` siguen como estaban. Hasta que esté la pantalla, alguien revisa esa cola todos los días.
