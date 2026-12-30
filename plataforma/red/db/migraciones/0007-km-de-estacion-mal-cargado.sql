@@ -41,7 +41,7 @@ create view km_de_estaciones with (security_invoker = true) as
   select id, estacion, ramal, km, vigente_desde, vigente_hasta
     from versiones_de_km_de_estaciones where mal_cargado_motivo is null;
 comment on view km_de_estaciones is
-  'Versiones del km de cada estación que valen: no trae las mal cargadas (T1-613). Se escribe como una tabla';
+  'Versiones del km de cada estación que valen: no trae las mal cargadas (T1-613). Se agrega y se pone la baja como en una tabla, salvo que un «on conflict do nothing» se ignora (el alta va por un trigger) y lo superpuesto falla con 23P01';
 
 -- El alta por la vista va con un trigger. La que PostgreSQL arma solo rechaza una sentencia que carga la estación y su km a la
 -- vez (`with n as (insert into red.estaciones … returning id) insert into red.km_de_estaciones …`): repite sobre la primera

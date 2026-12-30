@@ -176,6 +176,21 @@ describe("corregirKmMalCargado", () => {
     expect(await verificarCadena(base.db)).toMatchObject({ integra: true });
   });
 
+  it("REQ-RED-012: cuándo se marcó es la hora de la transacción que corrige, y solo en la versión marcada", async () => {
+    const id = await cargar("Hora de la marca", 15);
+    const marcas = await enTransaccion(app, async (trx) => {
+      await corregirEn(trx, id, 16);
+      const { rows } = await sql<{ km: number; ahora: boolean | null }>`
+        select km::float8 as km, mal_cargado_en = now() as ahora
+          from red.versiones_de_km_de_estaciones where estacion = ${id}::bigint order by id`.execute(trx);
+      return rows;
+    });
+    expect(marcas).toEqual([
+      { km: 15, ahora: true },
+      { km: 16, ahora: null },
+    ]);
+  });
+
   it("REQ-RED-012: con otra versión después, la nueva rige los mismos días que la equivocada y la otra no cambia", async () => {
     const id = await cargar("Dos versiones", 20);
     await enTransaccion(app, (trx) => cambiarKmDeEstacion(trx, { estacion: id, km: 21, vigenteDesde: "2022-01-01" }));
@@ -426,6 +441,38 @@ describe("dos a la vez", () => {
     expect(error).toBeUndefined();
     expect((await guardadas(id)).map((v) => v[0])).toEqual([92, 93, 94]);
     expect(await seLeen(id)).toEqual([[94, DESDE, null]]);
+  });
+
+  // La mudanza no toma el candado del acta: la corrección espera a la versión misma y la vuelve a leer al soltarse.
+  const mudar = (estacion: string, km: number) => (trx: Trx) =>
+    cambiarKmDeEstacion(trx, { estacion, km, vigenteDesde: "2024-01-01" });
+
+  it("REQ-RED-012: una corrección que esperaba a un cambio de km, sin el candado del acta, da 404 si su día es posterior a la mudanza", async () => {
+    const id = await cargar("Mudanza y día posterior", 100);
+    expect(await enCarrera(mudar(id, 101), () => corregir(id, 102, { dia: "2025-01-01" }))).toMatchObject({
+      codigo: "no-encontrado",
+      estado: 404,
+    });
+    expect(await guardadas(id)).toEqual([
+      [100, DESDE, "2024-01-01", null, null],
+      [101, "2024-01-01", null, null, null],
+    ]);
+    expect(await auditados(id)).toEqual([]);
+  });
+
+  it("REQ-RED-012: una corrección que esperaba a un cambio de km, sin el candado del acta, audita la baja que puso la mudanza si su día es anterior", async () => {
+    const id = await cargar("Mudanza y día anterior", 103);
+    expect(await enCarrera(mudar(id, 104), () => corregir(id, 105, { dia: "2021-01-01" }))).toBeUndefined();
+    expect(await seLeen(id)).toEqual([
+      [105, DESDE, "2024-01-01"],
+      [104, "2024-01-01", null],
+    ]);
+    expect(await auditados(id)).toMatchObject([
+      {
+        antes: { km: 103, vigenteDesde: DESDE, vigenteHasta: "2024-01-01" },
+        despues: { km: 105, vigenteDesde: DESDE, vigenteHasta: "2024-01-01" },
+      },
+    ]);
   });
 
   it("REQ-RED-012: un cambio de km que esperaba a la corrección, sin el candado del acta, no deja dos que rigen", async () => {

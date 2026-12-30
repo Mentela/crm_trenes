@@ -53,7 +53,7 @@ Quien lea `red.estaciones` por nombre puede encontrar, además de la que vale, l
 
 - `dia` es cualquier día en que regía la versión equivocada. La nueva rige sus mismos días, que copia la base, y las demás versiones no cambian. Si hay varias mal cargadas, se corrige cada una.
 - La versión equivocada no se borra ni se le cambia nada: queda marcada con el motivo, quién la corrigió y cuándo (`mal_cargado_motivo`, `mal_cargado_por`, `mal_cargado_en`). La marca no se saca. `reemplaza_a`, en la nueva, dice cuál reemplaza.
-- **Solo hasta el Acta de Toma de Posesión de la línea, y nunca con una pendiente** (contrato 5.4.2 y 9.6.7). Este paquete no conoce las actas: la función exige `exigirSinActa(trx, { linea, ramal, estacion })`, que toma el candado del acta de la línea, después la busca y falla si hay una confirmada o pendiente. Corre antes de leer lo que se corrige.
+- **Solo hasta el Acta de Toma de Posesión de la línea, y nunca con una pendiente** (contrato 5.4.2 y 9.6.7). Este paquete no conoce las actas: la función exige `exigirSinActa(trx, { linea, ramal, estacion })`, que toma el candado del acta de la línea, después la busca y falla si hay una confirmada o pendiente. Corre antes de leer lo que se corrige. Hoy el inventario que congela el acta no guarda las estaciones (`TIPOS_DE_ELEMENTO` de `modulos/red-ferroviaria`; las suma T1-611): su km solo entra en la huella que se compara al confirmar un acta pendiente, así que un cambio posterior no saltaría al comparar con el inventario. Por eso el control es este.
 - Quien llama controla además lo que este paquete no sabe: que la estación no esté dada de baja por mal cargada, el límite de la concesión y los límites de un patio.
 - Audita con la acción `corregir-km-mal-cargado` y el recurso `red.estacion/<id>`. No publica ningún evento.
 - La base impide marcar una versión sin otra que la reemplace, reemplazar dos veces la misma, que una versión nazca marcada y cambiar una marcada (`0007`).
@@ -65,7 +65,7 @@ Quien lea `red.estaciones` por nombre puede encontrar, además de la que vale, l
 | No está en la red, se liberó su nombre o no regía ese día | `no-encontrado` | 404 |
 | Ya está en ese km | `conflicto` | 409 |
 
-**Dónde se leen los km:** en `red.km_de_estaciones`, una vista con las versiones que valen y las columnas de siempre. La tabla `red.versiones_de_km_de_estaciones` tiene además las mal cargadas: sirve para ver qué se corrigió, no para saber dónde está una estación. Se agrega y se pone la baja por la vista, como antes. Una vista no admite `truncate` ni guarda estadísticas: eso va sobre la tabla.
+**Dónde se leen los km:** en `red.km_de_estaciones`, una vista con las versiones que valen y las columnas de siempre. La tabla `red.versiones_de_km_de_estaciones` tiene además las mal cargadas: sirve para ver qué se corrigió, no para saber dónde está una estación. Se agrega y se pone la baja por la vista, como antes. Una vista no admite `truncate` ni guarda estadísticas: eso va sobre la tabla. Tampoco respeta `on conflict do nothing`: el alta la hace un trigger, la cláusula se ignora y una versión que se superpone falla con `23P01`.
 
 ## Permisos de `crm_app`
 

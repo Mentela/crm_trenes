@@ -355,8 +355,9 @@ export type RegistroDeKmMalCargado = {
 /** Lo que pone el caso de uso porque este paquete no lo conoce (ADR 0009 §1). */
 export type ControlesDeKmMalCargado<T> = {
   /**
-   * Toma el candado del Acta de Toma de Posesión de la línea y falla si tiene una confirmada o pendiente: el acta congela la
-   * red (contrato 5.4.2 y 9.6.7). El candado va antes que la lectura del acta y dura hasta el fin de la transacción.
+   * Toma el candado del Acta de Toma de Posesión de la línea y falla si tiene una confirmada o pendiente: el
+   * inventario de la red acompaña el acta (contrato 5.4.2 y 9.6.7). Las estaciones todavía no están en lo que se congela
+   * (T1-611): un cambio posterior no saltaría al comparar. El candado va antes que la lectura del acta y dura hasta el fin de la transacción.
    */
   exigirSinActa: (trx: T, donde: UbicacionDeLaEstacion) => Promise<void>;
   auditar: (trx: T, registro: RegistroDeKmMalCargado) => Promise<unknown>;
