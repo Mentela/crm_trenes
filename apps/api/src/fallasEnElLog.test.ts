@@ -1,11 +1,15 @@
 // Qué queda en el log cuando algo falla (T1-581): se lee cada línea ya escrita, no el objeto que se le pasa a pino. Los
 // errores son de PostgreSQL de verdad, con la credencial de la aplicación (crm_app), y citan a una persona inventada.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
+import { inspect } from "node:util";
 import { crearDb, crearPool, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba, ROLES } from "@crm/db/pruebas";
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cerrarConTope, instalarApagado } from "./apagado.ts";
 import { crearApp } from "./app.ts";
 import { type Api, iniciarApi } from "./arranque.ts";
@@ -18,6 +22,14 @@ const NOMBRE = "Juana Inventada";
 const DNI = "99111222";
 const publica = { config: { permiso: "publico" as const } };
 
+/**
+ * Cuánto se espera lo que ya tiene que haber pasado (T1-620). Solo acota la espera: ningún test mide cuánto tarda. Con la
+ * máquina cargada no alcanzan ni el segundo de `vi.waitFor` ni el minuto por test de vitest.config.ts para el que crea una
+ * base y le aplica todas las migraciones.
+ */
+const PLAZO_DEL_LOG_MS = 15_000;
+const PLAZO_CON_MIGRACIONES_MS = 240_000;
+
 type Linea = Record<string, unknown> & { msg?: string; falla?: Record<string, unknown> };
 
 let base: BaseDePrueba<object>;
@@ -26,6 +38,8 @@ let app: FastifyInstance | undefined;
 let api: Api | undefined;
 let otraBase: BaseDePrueba<object> | undefined;
 let escrito = "";
+/** Todo lo que escribió el test, también al cerrar: `escrito` se vacía antes de saber si falló. */
+let registro = "";
 
 beforeAll(async () => {
   base = await crearBaseDePrueba<object>();
@@ -39,6 +53,18 @@ beforeAll(async () => {
     grant usage on schema fallas_de_prueba to ${ROLES.app};
     grant select, insert on fallas_de_prueba.personas to ${ROLES.app};
     insert into fallas_de_prueba.personas values ('${NOMBRE}', '1');`);
+});
+// Si un test falla, su error completo y lo que escribió la API quedan en un archivo y en la salida (T1-620): un test que
+// se pasa de tiempo no dice en qué paso estaba, y las líneas del log tienen su hora. Los datos son inventados.
+beforeEach(({ onTestFailed }) => {
+  registro = "";
+  onTestFailed(({ task }) => {
+    const errores = inspect(task.result?.errors, { depth: 10, maxStringLength: null, maxArrayLength: null });
+    const detalle = `${task.name}\n\n${errores}\n\nLo que escribió la API:\n${registro}`;
+    const archivo = join(mkdtempSync(join(tmpdir(), "crm-fallas-en-el-log-")), "falla.txt");
+    writeFileSync(archivo, detalle);
+    console.error(`Falla guardada en ${archivo}\n${detalle}`);
+  });
 });
 afterEach(async () => {
   await app?.close();
@@ -55,6 +81,7 @@ const logDePrueba = () =>
   crearLog("trace", {
     write: (texto: string) => {
       escrito += texto;
+      registro += texto;
     },
   });
 const lineas = (): Linea[] =>
@@ -243,7 +270,7 @@ describe("lo que Fastify escribe por su cuenta", () => {
     await fetch(`${url}/descarga`)
       .then((r) => r.text())
       .catch(() => undefined);
-    await vi.waitFor(() => linea("response terminated with an error with headers already sent"));
+    await vi.waitFor(() => linea("response terminated with an error with headers already sent"), PLAZO_DEL_LOG_MS);
     sinDatos();
     expect(linea("response terminated with an error with headers already sent").falla).toMatchObject({
       codigo: "23505",
@@ -259,7 +286,7 @@ describe("lo que Fastify escribe por su cuenta", () => {
       }),
     );
     await instancia.inject({ url: "/tarde" });
-    await vi.waitFor(() => linea("Promise errored, but reply.sent = true was set"));
+    await vi.waitFor(() => linea("Promise errored, but reply.sent = true was set"), PLAZO_DEL_LOG_MS);
     sinDatos();
     expect(linea("Promise errored, but reply.sent = true was set").falla).toMatchObject({ codigo: "23505" });
   });
@@ -288,7 +315,10 @@ describe("lo que Fastify escribe por su cuenta", () => {
       expect(respuesta.statusCode).toBe(estado);
       sinDatos(respuesta.body);
     }
-    await vi.waitFor(() => expect(lineas().filter((l) => l.falla?.codigo === "23505")).toHaveLength(4));
+    await vi.waitFor(
+      () => expect(lineas().filter((l) => l.falla?.codigo === "23505")).toHaveLength(4),
+      PLAZO_DEL_LOG_MS,
+    );
     sinDatos();
     expect(linea("request errored")).toMatchObject({ falla: { codigo: "23505" }, traceId: expect.any(String) });
   });
@@ -367,7 +397,7 @@ describe("los errores del proceso", () => {
     }
   });
 
-  it("REQ-PLA-003: una conexión ociosa del pool que se corta", async () => {
+  it("REQ-PLA-003: una conexión ociosa del pool que se corta", { timeout: PLAZO_CON_MIGRACIONES_MS }, async () => {
     // Base propia: se cortan sus conexiones de crm_app, y las de la común las usan los demás tests.
     otraBase = await crearBaseDePrueba<object>();
     const { verificar } = await identidadDePrueba();
@@ -387,7 +417,7 @@ describe("los errores del proceso", () => {
         where datname = current_database() and usename = $1 and pid <> pg_backend_pid()`,
       [new URL(otraBase.urlApp).username],
     );
-    await vi.waitFor(() => linea("error en una conexión ociosa del pool"));
+    await vi.waitFor(() => linea("error en una conexión ociosa del pool"), PLAZO_DEL_LOG_MS);
     const escrita = linea("error en una conexión ociosa del pool");
     expect(escrita).not.toHaveProperty("err");
     expect(escrita.falla).toMatchObject({ clase: "DatabaseError", codigo: "57P01" });
@@ -411,7 +441,7 @@ describe("los errores del proceso", () => {
       salir,
     });
     alRecibir?.("SIGTERM");
-    await vi.waitFor(() => expect(salir).toHaveBeenCalledWith(1));
+    await vi.waitFor(() => expect(salir).toHaveBeenCalledWith(1), PLAZO_DEL_LOG_MS);
     app = undefined;
     sinDatos();
     expect(linea("el apagado no terminó prolijo").falla).toMatchObject({ codigo: "23505" });
