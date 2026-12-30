@@ -4,8 +4,8 @@ titulo: Tráfico: circulaciones con una máquina de estados única y sus fuentes
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-87]
-requisitos: [REQ-TRA-004, REQ-TRA-001]
+depende: [T1-388, T2-87]
+requisitos: [REQ-TRA-004, REQ-TRA-036, REQ-TRA-001]
 requiere_humano: false
 ---
 
@@ -32,6 +32,7 @@ La base del sistema de tráfico: cada circulación sigue la misma máquina de es
 - **Separación de funciones:** las transiciones a «con AUV», «en marcha», «cerrada» y «cancelada» que no llegan del STC exigen, en el caso de uso, el rol `concesionario` en `usuario.roles` (T2-13 agrega la designación vigente de controlador de tráfico); son acciones únicas de la concesión, así que un subcontratista también recibe 403; `config.permiso` y `exigir` no distinguen roles, porque el operador también escribe (como T1-59). Un operador con la línea en su alcance recibe 403 (test).
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
 - Pasa REQ-TRA-004 a `Estado: hecho`, con al menos un test que lo nombra en el título.
+- Deja REQ-TRA-036 en `Estado: en-curso`, con el test de las dos horas guardadas: lo pasa a `hecho` T2-88.
 - Deja REQ-TRA-001 en `Estado: en-curso`: lo pasa a `hecho` T2-28.
 
 ## Fuentes

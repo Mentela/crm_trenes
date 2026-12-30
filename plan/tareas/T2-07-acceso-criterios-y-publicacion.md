@@ -5,7 +5,7 @@ etapa: 2
 modulo: modulos/acceso
 estado: lista
 depende: []
-requisitos: [REQ-ACC-009]
+requisitos: [REQ-ACC-009, REQ-ACC-018, REQ-ACC-019]
 requiere_humano: true
 ---
 
@@ -16,7 +16,7 @@ Publicar a todos los operadores a la vez los criterios con los que se asignan la
 ## Criterio de aceptación
 
 - Los criterios de asignación tienen versiones con factores, pesos y fecha y hora de publicación. Una versión publicada no se modifica: lo rechaza la base (test REQ-ACC-009). La asignación que los usa es T2-14.
-- Cada publicación queda disponible para todos los operadores registrados en el mismo instante, con su constancia (test REQ-ACC-009). El evento de la publicación no lleva factores ni pesos.
+- Cada publicación queda disponible para todos los operadores registrados en el mismo instante, con su constancia y sin costo (test REQ-ACC-018). El evento de la publicación no lleva factores ni pesos.
 - **Un borrador lo lee solo** quien tiene el rol `concesionario`, es de la empresa concesionaria y la tiene en su alcance. El resto recibe 404 por id y no lo ve en el listado (tests con un operador, un subcontratista, la CNRT y un `concesionario` de otra empresa). Copiar `leerVersion` no alcanza: no mira la empresa.
 - Cada lectura de un borrador, y cada intento rechazado, se audita con `auditarConsulta` y estos campos: empresa, línea, tipo de dato, período, versión, si estaba publicado y resultado (permitida o rechazada). Los fija el ADR de [T2-94](T2-94-auditoria-adr-de-la-lectura-de-consultas-de-varios-modulos.md); si cambian, se ajustan en su PR (test que busca el registro en la base).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
@@ -25,6 +25,7 @@ Publicar a todos los operadores a la vez los criterios con los que se asignan la
 - **Separación de funciones:** crear, publicar o reemplazar una versión exige, en el caso de uso, el rol `concesionario` en `usuario.roles`. Un operador o un subcontratista con la línea en su alcance recibe 403 (tests).
 - Las reglas viven en `src/dominio/` como funciones puras que citan su artículo (`// Técnico 9.2: …`), con la hora y el calendario inyectados; los plazos usan `@crm/plazos` con el calendario de su cláusula. Los suscriptores escriben en la `trx` que reciben y son idempotentes por `evento.id`; los tests de integración corren contra la base real, sin mocks de la base.
 - Deja REQ-ACC-009 en `Estado: en-curso`, con sus tests nombrándolo: lo pasa a `hecho` T2-14.
+- Deja en `Estado: en-curso`, con sus tests nombrándolos, REQ-ACC-018 (la publicación simultánea de los criterios; lo pasa a `hecho` T2-97) y REQ-ACC-019 (nadie ajeno lee un borrador; lo pasa a `hecho` T2-81).
 
 ## Fuentes
 

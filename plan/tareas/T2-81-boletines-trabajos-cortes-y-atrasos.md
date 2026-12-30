@@ -4,7 +4,7 @@ titulo: Boletines: avisos de trabajos que afectan ventanas, cortes de vía por o
 etapa: 2
 modulo: modulos/boletines
 estado: lista
-depende: [T2-92, T2-96, T2-18, T2-19, T2-20, T2-74, T2-76, T2-77, T2-78, T2-79, T2-80]
+depende: [T2-07, T2-92, T2-96, T2-18, T2-19, T2-20, T2-74, T2-76, T2-77, T2-78, T2-79, T2-80]
 requisitos: [REQ-BOL-023, REQ-BOL-024, REQ-BOL-025, REQ-BOL-027, REQ-ACC-019]
 requiere_humano: true
 ---
@@ -43,4 +43,4 @@ Controlar los plazos de aviso de los trabajos que afectan ventanas y de los cort
 - Ajustada en la revisión de la PR #53 (2026-11-27): rechaza con `auditarConsulta` las lecturas de restricciones futuras no publicadas por un vinculado y cierra REQ-ACC-019 (agrega T2-07 y T2-20); cierra REQ-BOL-027 con el DELETE rechazado en todas las tablas y la exportación completa (agrega T2-74 y T2-77, que con T2-80 la hacen descendiente de todas las que lo listan).
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): proyecta también `acceso.operador.vinculado` y `acceso.publicacion.realizada` de T2-07 (vinculado es también todo usuario de una empresa vinculada vigente; no publicado es lo que no cubre una publicación) y agrega T2-76, T2-78 y T2-79 a depende, porque crean registros que recorre el test de cierre de REQ-BOL-027.
 - Ajustada en la revisión final del último commit de la PR #53 (2026-11-28, sesión de revisión): la restricción está publicada recién con la constancia del último operador destinatario (no la del primero) y se publica `boletines.restriccion.publicada` para el informe de accesos de T2-07.
-- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: cambia T2-07 por T2-92 y T2-96. Los campos van en camelCase, y `acceso.operador.vinculado` trae `esLaConcesionaria`. La forma de `boletines.restriccion.publicada` la fija T2-96.
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: suma T2-92 y T2-96, que tienen lo que antes daba T2-07. Los campos van en camelCase, y `acceso.operador.vinculado` trae `esLaConcesionaria`. La forma de `boletines.restriccion.publicada` la fija T2-96.

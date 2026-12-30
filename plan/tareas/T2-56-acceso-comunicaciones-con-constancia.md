@@ -4,7 +4,7 @@ titulo: Acceso: comunicaciones con constancia al operador y a la CNRT de decisio
 etapa: 2
 modulo: modulos/acceso
 estado: lista
-depende: [T2-06, T2-08, T2-14, T2-15, T2-16, T2-17, T2-33, T2-34, T2-37, T2-38]
+depende: [T2-06, T2-07, T2-08, T2-14, T2-15, T2-16, T2-17, T2-33, T2-34, T2-37, T2-38]
 requisitos: [REQ-ACC-011, REQ-ACC-021, REQ-ACC-022, REQ-ACC-025]
 requiere_humano: true
 ---
@@ -37,4 +37,4 @@ Generar y enviar con constancia los textos que fijan o limitan derechos de los o
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
-- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: ya no la nombra; le llega por T2-14.
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: de T2-07 no necesita más que los criterios. Lo que usa de los vinculados le llega por T2-14.
