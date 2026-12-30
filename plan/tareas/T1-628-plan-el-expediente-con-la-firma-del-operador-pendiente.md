@@ -29,7 +29,7 @@ Asentar la decisión de Lorenzo del 2026-12-30: si el operador no firma el acta 
 
 - **Tema:** 2. Plazos y comunicaciones a la CNRT, el Concedente y la AC
 - **Prioridad:** alta
-- **Qué cambió:** el requisito REQ-SUC-011 admite presentar el expediente sin la firma del operador, si está la del concesionario y la constancia de que se le pidió. Cambia también una tarea que ya existía: T1-600, bloqueada → lista. No cambia código.
+- **Qué cambió:** el requisito REQ-SUC-011 admite presentar el expediente sin la firma del operador, si está la del concesionario y la constancia de que se le pidió. Cambia también una tarea que ya existía. T1-600: bloqueada → lista. No cambia código.
 - **Por qué es sensible:** el expediente vence a los 5 días hábiles y se presenta a la Autoridad de Control con un acta que todavía no firmaron las dos partes (SO-001 IV.4.5; SO-PE-001 V.3.8 y V.5; técnico 8.3.2 y 8.3.3).
 - **Qué mirar:** ¿confirmó el asesor que alcanza la constancia del pedido para presentar en término? ¿El cierre sigue exigiendo las dos firmas?
 - **Si está mal:** otra PR vuelve al criterio anterior. Mientras no esté T1-600, el sistema sigue pidiendo las dos firmas.
