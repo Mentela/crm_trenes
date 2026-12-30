@@ -6,6 +6,8 @@
 // Un lector atrasado no frena a la API solo si la salida no bloquea, y eso depende del despliegue: con una tubería propia,
 // Node la abre así. En una terminal, o si la tubería la comparte otro proceso de Node que termina y la deja bloqueante, cada
 // escritura espera a que lean: con el lector parado, la API no atiende nada, ni SIGTERM, y el plazo de abajo no corre.
+//
+// La salida de error tiene que ir por otra tubería: si es la misma y el plazo vence, el aviso también se pierde.
 import { writeSync } from "node:fs";
 import type { DestinationStream } from "pino";
 
