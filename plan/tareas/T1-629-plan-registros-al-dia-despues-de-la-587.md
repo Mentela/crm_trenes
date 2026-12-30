@@ -19,7 +19,7 @@ Poner al día `plan/handoff-cierre.md` y `plan/decisiones.md` con lo decidido en
 - Tiene los cuidados del despliegue y las preguntas nuevas para el asesor.
 - `plan/decisiones.md` suma una fila por decisión, con quién la tomó, sin cambiar las que estaban. Las que reemplazan a otra dicen a cuál.
 - `plan/revision-final.md` tiene las filas de las PR #579, #582, #587, #596, #597, #610, #611, #615, #616 y #619, sin tocar las que ya estaban.
-- T1-630 está cargada, con los criterios que pidió la sesión de revisión.
+- T1-630 y T1-633 están cargadas, con los criterios que pidió la sesión de revisión.
 - Lo que depende de una PR sin integrar lo dice, con su número.
 - `node herramientas/tareas.mjs` y `node herramientas/trazabilidad.mjs` no dan errores.
 
