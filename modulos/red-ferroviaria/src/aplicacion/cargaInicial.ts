@@ -30,12 +30,16 @@ import { importarCoordenadasDelAnexo2 } from "./anexo2.ts";
 import { importarAnexoIII } from "./anexoIII.ts";
 import { registrarEjeDeRamal } from "./eje.ts";
 import {
+  ahoraEn,
   contextoDe,
   type DependenciasDeEscritura,
-  exigirConcesionarioDeLaRed,
+  EL_CONCESIONARIO,
   exigirEscrituraDeLaRed,
   exigirTextosAdmitidos,
+  type LugarDeLaEscritura,
+  type QuienEscribe,
   type TablasDeEscritura,
+  ubicarParaEscribir,
 } from "./escrituraDelUsuario.ts";
 import { avisoDeCarga, avisoDeImportacion } from "./fueraDeTramo.ts";
 import { candadoDe, candadoDelActaDeTdP, leerInventario } from "./inventarioDeInicio.ts";
@@ -51,7 +55,7 @@ import { cambiarSituacion, situacionesDelTramo } from "./situacion.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Trx = Transaction<TablasDeEscritura>;
-type Donde = { linea: string; ramal?: string };
+type Donde = LugarDeLaEscritura;
 
 /** El candado de las importaciones de una línea, el que toman los importadores: ordena lo que mira nombres. */
 export const candadoDeImportacion = (linea: string) => candadoDe("importacion", linea);
@@ -67,14 +71,14 @@ export async function cargar<T>(
   entrada: unknown,
   ubicar: (trx: Trx) => Donde | Promise<Donde>,
   trabajo: (trx: Trx, contexto: ContextoDeEscritura, reloj: Reloj) => Promise<T>,
-  despuesDelActa?: string,
+  { despuesDelActa, quien = EL_CONCESIONARIO }: { despuesDelActa?: string; quien?: QuienEscribe } = {},
 ): Promise<T> {
-  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  quien.antes(usuario, deps.empresaConcesionaria);
   exigirTextosAdmitidos(entrada);
   return deps.db.transaction().execute(async (trx) => {
-    const donde = await ubicar(trx);
-    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+    const donde = await ubicarParaEscribir(usuario, () => ubicar(trx));
     await candadoDelActaDeTdP(donde.linea).execute(trx);
+    await quien.ahi(usuario, deps.empresaConcesionaria, donde, ahoraEn(trx, deps));
     const inventario = await leerInventario(trx, donde.linea);
     if (inventario) {
       throw cargaInicialCerrada(donde.linea, inventario.acta, inventario.fecha_de_tdp, despuesDelActa);
@@ -297,7 +301,7 @@ export const cargarEje = (
       const { cambio: _cambio, ...eje } = await registrarEjeDeRamal(trx, entrada, contexto, reloj);
       return eje;
     },
-    "/red/cambios/ejes",
+    { despuesDelActa: "/red/cambios/ejes" },
   );
 
 export const cargarSituacion = (
@@ -311,7 +315,7 @@ export const cargarSituacion = (
     entrada,
     (trx) => ubicarTramo(trx, entrada.tramoId),
     (trx, contexto, reloj) => situacionPedida(trx, entrada, contexto, reloj),
-    "/red/cambios/situaciones",
+    { despuesDelActa: "/red/cambios/situaciones" },
   );
 
 /** Cambia la situación; la misma, desde el mismo día y con la misma causa, es un pedido repetido (409). */
@@ -348,5 +352,5 @@ export const cargarResponsable = (
       const { cambio: _cambio, ...responsable } = await asignarResponsable(trx, entrada, contexto, reloj, leida);
       return responsable;
     },
-    "/red/cambios/responsables",
+    { despuesDelActa: "/red/cambios/responsables" },
   );

@@ -1,7 +1,7 @@
 // Implementación del puerto `ConsultasDeRed` (ADR 0009 §2). La interfaz está en `contratos.ts`, que nunca reexporta
 // este archivo: las apps la arman con `crearConsultasDeRed()` en su punto de composición y la inyectan al registrar a
 // cada consumidor. Solo lee, con el ejecutor del consumidor (su `Kysely` o su transacción) y la fecha explícita, y
-// devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. La red no tiene datos reservados.
+// devuelve objetos planos congelados, sin tipos de Kysely ni filas de la base. Lo que nombra a una persona no sale (ADR 0009 §2).
 // `leerActaConfirmada` va aparte del puerto: exige una transacción, porque además toma un candado (T1-453).
 import { sql } from "@crm/db";
 import { ubicacionInvalida } from "@crm/red";
@@ -11,6 +11,7 @@ import { candadoDelActaDeTdP } from "./aplicacion/inventarioDeInicio.ts";
 import { jurisdiccionesALaFecha } from "./aplicacion/jurisdicciones.ts";
 import { obrasDeArteCercanas } from "./aplicacion/obrasDeArte.ts";
 import { pasoANivelPorId, pasosANivelCercanos, pasosANivelCercanosDeVarias } from "./aplicacion/pasosANivel.ts";
+import { prestacionesDelKm, prestacionesDelTramo } from "./aplicacion/prestaciones.ts";
 import { estacionesCercanas } from "./aplicacion/puntos.ts";
 import { tramosALaFecha } from "./aplicacion/redALaFecha.ts";
 import { ramalesAsignados, responsablesALaFecha, responsablesDelKm } from "./aplicacion/responsables.ts";
@@ -24,6 +25,7 @@ import type {
   ConsultaDeCercania,
   ConsultaDeFicha,
   ConsultaDePasoANivel,
+  ConsultaDeTramo,
   ConsultaDeUbicacion,
   ConsultasDeRed,
   FichaDeUbicacion,
@@ -32,6 +34,8 @@ import type {
   SegmentoDeCapaDeLaRed,
   SoloLectura,
   UbicacionEnLaRed,
+  VelocidadesDeTramo,
+  VelocidadVigente,
   ZonaDelKm,
 } from "./contratos.ts";
 import { atributosEn, SIN_DATO, type ValorDeClase } from "./dominio/capas.ts";
@@ -262,6 +266,19 @@ async function jurisdiccion(
   });
 }
 
+/** Sin su contacto, que puede ser el nombre de una persona (Ley 25.326). */
+const sinContacto = <P extends { contacto: string | null }>({ contacto: _contacto, ...precaucion }: P) => precaucion;
+
+async function velocidadVigente(conexion: Conexion, consulta: ConsultaDeUbicacion): Promise<VelocidadVigente> {
+  const { precauciones, ...permanente } = await prestacionesDelKm(conexion, consulta);
+  return congelar({ ...permanente, precauciones: precauciones.map(sinContacto) });
+}
+
+async function velocidadesDeTramo(conexion: Conexion, consulta: ConsultaDeTramo): Promise<VelocidadesDeTramo> {
+  const { decisiones: _decisiones, precauciones, ...permanente } = await prestacionesDelTramo(conexion, consulta);
+  return congelar({ ...permanente, precauciones: precauciones.map(sinContacto) });
+}
+
 /**
  * La implementación del puerto de consulta de la red contra el esquema `red_ferroviaria`, con todos sus métodos
  * (también los opcionales de la interfaz, como `estacionesCercanas`, `pasosANivelCercanos` y `obrasDeArteCercanas`).
@@ -289,6 +306,9 @@ export function crearConsultasDeRed(opciones: OpcionesDeConsultasDeRed = {}): Re
     // REQ-RED-035 y REQ-RED-033: la ficha de una ubicación con todo lo que regía en ese punto a la fecha.
     ficha: (conexion: Conexion, consulta: ConsultaDeFicha) =>
       ficha(conexion, consulta, { empresaConcesionaria, tomaDePosesion: opciones.tomaDePosesion }),
+    // REQ-RED-010: la velocidad máxima y la carga por eje permanentes y, aparte, las precauciones de los boletines de vía.
+    velocidadVigente,
+    velocidadesDeTramo,
   });
 }
 

@@ -426,7 +426,7 @@ describe("rodeos de más de un paso", () => {
         await pideElActo(CORRIGE, { versionId: await versionEn(capa, 231), ...mal, kmHasta: 499 });
       });
 
-      it(`REQ-RED-010: ${cual}: el alta pide el acto y la importación rechaza la fila; un valor que no pasa, entra`, async () => {
+      it(`REQ-RED-010: ${cual}: el alta pide el acto y la importación rechaza la fila; un valor que no pasa entra por segmento, con su RTV`, async () => {
         await dejarHueco(cuando);
         const importar = async (fila: number, km: string, valor: number) =>
           e.escribir(
@@ -440,7 +440,13 @@ describe("rodeos de más de un paso", () => {
         );
         await pideElActo(SEGMENTOS, alta(capa, 350, 360, { [dato]: 6 }));
         await e.escribir(SEGMENTOS, alta(capa, 360, 370, { [dato]: 5 }));
-        expect((await importar(10, "370,000;380,000", 5)).nuevos).toBe(1);
+        // T2-01: tampoco entra por el listado, que no trae al RTV: esos km tuvieron antes otro valor.
+        const menor = await importar(10, "370,000;380,000", 5);
+        expect(menor.nuevos).toBe(0);
+        expect(menor.informe.entradas).toContainEqual(
+          expect.objectContaining({ estado: "rechazada", detalle: expect.stringMatching(/por segmento, con su RTV$/) }),
+        );
+        await e.escribir(SEGMENTOS, alta(capa, 370, 380, { [dato]: 5 }));
       });
 
       it(`REQ-RED-010: ${cual}: correr el inicio para atrás sobre esos días pide el acto`, async () => {
@@ -600,21 +606,20 @@ describe("llevar una suba a más km o a otra vía", () => {
 });
 
 describe("una fila del anexo III que se rechaza porque una capa pide el acto", () => {
-  /** Deja libres los km 499 a 500 en las cuatro capas, con 5 km/h y 5 t cargados antes en esos km. */
+  /** Deja libres los km 511 a 512 en las cuatro capas, que antes tuvieron 5 km/h, 5 t y la exigida IV, y nada más. */
   beforeEach(async () => {
     for (const [capa, valor] of [
+      ["clase", { recibida: null, actual: "I", exigida: "IV" }],
       ["velocidad", { kmPorHora: 5 }],
       ["carga-por-eje", { toneladas: 5 }],
     ] as const) {
-      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 350), ...mal, valor });
-    }
-    for (const capa of ["clase", "velocidad", "carga-por-eje"]) {
-      await e.escribir(CORRIGE, { versionId: await versionEn(capa, 350), ...mal, kmHasta: 499, ...acto });
+      const { versionId } = await e.escribir(SEGMENTOS, alta(capa, 510, 512, valor, acto));
+      await e.escribir(CORRIGE, { versionId, ...mal, kmHasta: 511, ...acto });
     }
   });
   /** Las celdas: toneladas, velocidad, clase actual, intervención y clase mínima. */
   const importar = async (celdas: string) => {
-    const fila = anexoIII([`528;9;UC;Otra;;499,000;500,000;1,000;${celdas}`]);
+    const fila = anexoIII([`528;9;UC;Otra;;511,000;512,000;1,000;${celdas}`]);
     const { nuevos, informe } = await e.escribir(`${CARGA}/anexo-iii`, fila);
     const rechazada = informe.entradas.find((x: { estado: string }) => x.estado === "rechazada");
     return { nuevos, detalle: (rechazada?.detalle ?? null) as string | null };
@@ -646,11 +651,11 @@ describe("una fila del anexo III que se rechaza porque una capa pide el acto", (
       expect(detalle).toContain("cargá esa capa por segmento, con su acto");
       // Las otras dos capas.
       expect(await importar(sinEsa)).toEqual({ nuevos: 2, detalle: null });
-      expect(await valorEn(capa, 499.5)).toBeNull();
-      await pideElActo(SEGMENTOS, alta(capa, 499, 500, valor));
-      expect(await valorEn(capa, 499.5)).toEqual(valor);
+      expect(await valorEn(capa, 511.5)).toBeNull();
+      await pideElActo(SEGMENTOS, alta(capa, 511, 512, valor));
+      expect(await valorEn(capa, 511.5)).toEqual(valor);
       for (const otra of ["clase", "velocidad", "carga-por-eje"]) {
-        expect(await valorEn(otra, 499.5), otra).not.toBeNull();
+        expect(await valorEn(otra, 511.5), otra).not.toBeNull();
       }
     });
   }

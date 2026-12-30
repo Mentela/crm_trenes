@@ -4,7 +4,7 @@ titulo: Worker: registrar el suscriptor de las precauciones de la red
 etapa: 2
 modulo: apps/worker
 estado: lista
-depende: [T2-01]
+depende: [T2-01, T2-104]
 requisitos: []
 requiere_humano: true
 ---
@@ -32,3 +32,4 @@ requiere_humano: true
 - **Sensible, prioridad media.** Lleva la sección «Para la revisión final»: tema 11 (Asserts cambiados en tests existentes).
 - Pedida por la sesión de revisión, 2026-12-30, por delegación, en la revisión de la PR #625.
 - Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): suma el aviso de una precaución que no llega a la vía.
+- Ajustada el 2026-12-30 por [T2-106](T2-106-plan-seguimientos-de-las-pr-625-637-639-y-640.md): espera a [T2-104](T2-104-red-ferroviaria-una-precaucion-registrada-tarde-no-pierde-ningun-km.md), que corrige los casos en que una precaución puede perderse.

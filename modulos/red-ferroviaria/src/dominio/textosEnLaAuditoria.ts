@@ -24,6 +24,10 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
   senalColocada: ["constancia"],
   // REQ-RED-023: el nombre del archivo de cada foto del relevamiento.
   discrepancia: ["fuente.fotos[].nombre"],
+  // REQ-RED-010: quien decide la velocidad máxima y la carga por eje.
+  cambioDelRtv: ["rtv.nombre", "rtv.cargo"],
+  // REQ-RED-010: el contacto de una precaución puede ser el nombre de quien está en la vía.
+  precaucion: ["contacto"],
   // REQ-RED-004: el nombre del archivo lo escribe quien importa.
   importacion: ["archivo"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;

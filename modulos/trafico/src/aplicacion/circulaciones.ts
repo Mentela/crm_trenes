@@ -8,7 +8,7 @@
 // Autorización por recurso (contrato 7.2.10.2): primero `exigir` (404 fuera del alcance) y después la separación de
 // funciones (403). Un operador se autoriza por la empresa que corre el tren, y solo si es la suya.
 import { auditar } from "@crm/auditoria";
-import { condicionDeAlcance, enTransaccion } from "@crm/db";
+import { condicionDeAlcance, enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { type Accion, exigir, filtroDeAlcance, tieneRol, type Usuario } from "@crm/identidad";
 import { noEncontrado, nuevoId, prohibido, type Reloj } from "@crm/nucleo";
@@ -19,16 +19,19 @@ import {
   type EstadoDeCirculacion,
   type EstadoInformado,
   esDelControlDeTrafico,
+  exigirQueNoEsteProgramada,
   exigirTransicion,
   type FuenteDeTransicion,
   type InformeDeTransicion,
   type NuevaCirculacion,
+  numeroDelTren,
   ORDEN_DEL_PRIMER_HECHO,
   type Pertenencia,
   pertenenciaDe,
   salidaProgramadaDe,
   validarTransicion,
 } from "../dominio/circulaciones.ts";
+import { desfaseEnSegundos } from "../dominio/desfases.ts";
 import { enHoraOficial } from "../dominio/tomaDePosesion.ts";
 import {
   actorDe,
@@ -62,6 +65,8 @@ type TransicionGuardada = {
   /** REQ-TRA-036: la hora de origen y la de recepción. */
   horaDelHecho: string;
   horaDeRecepcion: string;
+  /** La marca: la diferencia entre las dos si pasa de 30 segundos, positiva si la de origen está adelantada. */
+  desfaseSegundos: number | null;
   motivo: string | null;
 };
 /** `pertenencia` es `null` en la programación, que no es un hecho de la operación. Se calcula al leer: no se audita. */
@@ -86,10 +91,13 @@ export type Circulacion = CirculacionGuardada & {
    */
   pertenencia: Pertenencia | null;
   /**
-   * El hecho del que sale la pertenencia, con sus dos horas: si vino con la hora corrida, acá se ve. La marca de desfase
-   * es de T2-88.
+   * El hecho del que sale la pertenencia, con sus dos horas y su marca: si vino con la hora corrida, acá se ve que el
+   * tren puede estar del lado equivocado.
    */
-  primerHecho: Pick<TransicionGuardada, "hacia" | "fuente" | "horaDelHecho" | "horaDeRecepcion"> | null;
+  primerHecho: Pick<
+    TransicionGuardada,
+    "hacia" | "fuente" | "horaDelHecho" | "horaDeRecepcion" | "desfaseSegundos"
+  > | null;
 };
 export type CirculacionConTransiciones = Circulacion & { transiciones: Transicion[] };
 
@@ -158,6 +166,7 @@ function circulacionDe(f: Fila): Circulacion {
       fuente: primero.fuente,
       horaDelHecho: enHoraOficial(primero.hora),
       horaDeRecepcion: enHoraOficial(primero.recepcion),
+      desfaseSegundos: desfaseEnSegundos(primero.fuente, primero.hora, primero.recepcion),
     },
   };
 }
@@ -170,7 +179,7 @@ const transicionesDe = (db: Db | Trx, id: string) =>
     .orderBy("t.orden");
 type FilaDeTransicion = Awaited<ReturnType<ReturnType<typeof transicionesDe>["executeTakeFirstOrThrow"]>>;
 
-const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id">): TransicionGuardada => ({
+const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id" | "desfase_segundos">): TransicionGuardada => ({
   id: f.id,
   orden: f.orden,
   desde: f.desde,
@@ -179,6 +188,7 @@ const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id">): TransicionGu
   informadaPor: f.informada_por,
   horaDelHecho: enHoraOficial(f.hora_del_hecho),
   horaDeRecepcion: enHoraOficial(f.hora_de_recepcion),
+  desfaseSegundos: desfaseEnSegundos(f.fuente, f.hora_del_hecho, f.hora_de_recepcion),
   motivo: f.motivo,
 });
 const pertenenciaDeLaTransicion = (f: Pick<FilaDeTransicion, "hacia" | "hora_del_hecho">, toma: Date | null) =>
@@ -208,7 +218,10 @@ async function circulacionAutorizada(db: Db | Trx, usuario: Usuario, accion: Acc
   return fila;
 }
 
-type ParaGuardar = Omit<TablasDeTrafico["trafico.transiciones_de_circulacion"], "id" | "circulacion_id">;
+type ParaGuardar = Omit<
+  TablasDeTrafico["trafico.transiciones_de_circulacion"],
+  "id" | "circulacion_id" | "desfase_segundos"
+>;
 
 /** Guarda la transición y publica su evento. Todo lo que publica una circulación sale de acá. */
 async function guardarTransicion(
@@ -263,7 +276,10 @@ export function exigirPermisoDeProgramar(
   });
 }
 
-/** Programa una circulación, también antes del acta de toma de posesión (técnico 9.1.3): programar no es operar. */
+/**
+ * Programa una circulación, también antes del acta de toma de posesión (técnico 9.1.3): programar no es operar. 409 si el
+ * mismo tren ya está y no se canceló. Se mira con el candado de la línea tomado, así dos pedidos a la vez no pasan los dos.
+ */
 export async function programarCirculacion(
   deps: DependenciasDeTrafico,
   usuario: Usuario,
@@ -271,6 +287,7 @@ export async function programarCirculacion(
 ): Promise<CirculacionConTransiciones> {
   exigirPermisoDeProgramar(deps, usuario, entrada);
   const salida = salidaProgramadaDe(entrada);
+  const tren = numeroDelTren(entrada.tren);
   const ahora = ahoraDe(deps);
   const alcance = {
     empresa_id: usuario.empresa,
@@ -279,10 +296,23 @@ export async function programarCirculacion(
     ramal: entrada.ramal,
   };
   return enTransaccion(deps.db, async (trx) => {
+    await candadoDeLaLinea(trx, entrada.linea);
+    exigirQueNoEsteProgramada(
+      await consultaDeCirculaciones(trx)
+        .where("c.linea", "=", entrada.linea)
+        .where("c.ramal", "=", entrada.ramal)
+        .where("c.operador_empresa_id", "=", entrada.operadorEmpresaId)
+        .where("c.salida_programada", "=", salida)
+        // Uno guardado antes de la migración 0006 puede tener un espacio al final.
+        .where(sql<string>`btrim(c.tren)`, "=", tren)
+        .where("u.estado", "<>", "cancelada")
+        .limit(1)
+        .executeTakeFirst(),
+    );
     const circulacion = {
       ...alcance,
       id: nuevoId("cir"),
-      tren: entrada.tren,
+      tren,
       salida_programada: salida,
       programada_por: actorDe(usuario),
       programada_en: ahora,
@@ -412,9 +442,26 @@ export async function leerCirculacion(
 export type FiltroDeCirculaciones = {
   linea?: string;
   estado?: EstadoDeCirculacion;
+  /** Solo las que tienen la marca de desfase en el paso que decide de quién son. */
+  primerHechoConDesfase?: true;
   despuesDe?: string;
   limite?: number;
 };
+
+/**
+ * Lo que un usuario puede ver de las circulaciones, para la tabla con ese alias. Un operador, solo lo de su empresa,
+ * aunque tenga otras en su alcance (contrato 7.2.10.2).
+ */
+export function visiblesPara(usuario: Usuario) {
+  const alcance = condicionDeAlcance(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), {
+    empresa: empresaDelAlcance(usuario),
+    linea: "linea",
+    ramal: "ramal",
+  });
+  if (!tieneRol(usuario, "operador")) return (alias: string) => alcance.enAlias(alias);
+  return (alias: string) =>
+    sql<boolean>`(${alcance.enAlias(alias)} and ${sql.ref(`${alias}.operador_empresa_id`)} = ${usuario.empresa})`;
+}
 
 /** Las circulaciones que el usuario puede ver, las últimas programadas primero. Un operador, solo las suyas. */
 export async function listarCirculaciones(
@@ -423,22 +470,19 @@ export async function listarCirculaciones(
   filtro: FiltroDeCirculaciones = {},
 ): Promise<{ circulaciones: Circulacion[]; siguiente: string | null }> {
   const limite = limiteDeListado(filtro.limite);
-  const alcance = condicionDeAlcance(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), {
-    empresa: empresaDelAlcance(usuario),
-    linea: "linea",
-    ramal: "ramal",
-  });
+  const visibles = visiblesPara(usuario);
   let consulta = consultaDeCirculaciones(deps.db)
-    .where(alcance.enAlias("c"))
+    .where(visibles("c"))
     .orderBy("c.orden", "desc")
     .limit(limite + 1);
-  if (tieneRol(usuario, "operador")) consulta = consulta.where("c.operador_empresa_id", "=", usuario.empresa);
   if (filtro.linea) consulta = consulta.where("c.linea", "=", filtro.linea);
   if (filtro.estado) consulta = consulta.where("u.estado", "=", filtro.estado);
+  if (filtro.primerHechoConDesfase) consulta = consulta.where("h.desfase_segundos", "is not", null);
   if (filtro.despuesDe) {
     const { despuesDe } = filtro;
+    // Con el mismo alcance: el id de un tren ajeno contesta igual que uno que no existe.
     consulta = consulta.where("c.orden", "<", (eb) =>
-      eb.selectFrom("trafico.circulaciones as d").select("d.orden").where("d.id", "=", despuesDe),
+      eb.selectFrom("trafico.circulaciones as d").select("d.orden").where("d.id", "=", despuesDe).where(visibles("d")),
     );
   }
   const filas = await consulta.execute();

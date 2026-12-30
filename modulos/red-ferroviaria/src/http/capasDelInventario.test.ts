@@ -214,7 +214,9 @@ describe("POST /red/correcciones/segmentos-de-capa", () => {
     expect((await vigente("velocidad", 231, DESDE)).valor).toEqual({ kmPorHora: 35 });
     expect(versiones).toEqual([await vigente("velocidad", 231)]);
     expect(await e.asentados()).toEqual({ eventos: antes.eventos + 1, auditorias: antes.auditorias + 1 });
-    expect(await e.ultimoEvento()).toEqual({ tipo: "red-ferroviaria.segmento-de-capa-corregido", datos });
+    // Es el fundamento del RTV: lo recibe quien corrige, y el evento, que va a otros módulos, no lo lleva (T2-01).
+    const publicado = { ...datos, motivo: "[reservado]" };
+    expect(await e.ultimoEvento()).toEqual({ tipo: "red-ferroviaria.segmento-de-capa-corregido", datos: publicado });
     expect((await e.auditoriaDe(`red-ferroviaria.segmento-de-capa/${mala.segmentoId}`)).at(-1)).toMatchObject({
       actor: "usuario:u-concesionario",
       accion: "corregir-segmento-de-capa",
