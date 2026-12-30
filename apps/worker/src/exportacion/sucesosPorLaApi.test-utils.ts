@@ -53,7 +53,7 @@ const red = {
 } as unknown as DependenciasDeSucesos["consultasDeRed"];
 
 /** Una palabra que no está en ningún otro lado: solo letras, así ningún formato la escapa y no parece un documento. */
-const palabra = () => `zq${Array.from({ length: 14 }, () => String.fromCharCode(97 + randomInt(26))).join("")}`;
+export const palabra = () => `zq${Array.from({ length: 14 }, () => String.fromCharCode(97 + randomInt(26))).join("")}`;
 
 export type TextosDeSucesos = {
   /** Por `tabla.campo`, como lo escribe `TEXTOS_LIBRES`: los valores que se cargaron en ese campo. */
