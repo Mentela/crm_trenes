@@ -71,18 +71,21 @@ export type OpcionesDeConsultasDeRed = {
   tomaDePosesion?: string;
 };
 
+/** La ubicación con los tramos concesionados de su ramal que rigen ese día. */
+type UbicacionConTramos = {
+  ramal: string;
+  km: number;
+  fecha: string;
+  tramos: Awaited<ReturnType<typeof tramosALaFecha>>;
+};
+
 /**
  * El tramo concesionado del km a la fecha (REQ-RED-001), con la situación (REQ-RED-005) y los responsables
  * (REQ-RED-006) que regían ese día, o la marca «fuera de la concesión». Sin las capas: las suman `tramo` y la ficha.
  */
-async function tramoDelKm(
-  conexion: Conexion,
-  ubicacion: { ramal: string; km: number; fecha: string },
-  empresaConcesionaria: string,
-) {
-  const { ramal, km, fecha } = ubicacion;
-  // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
-  const enLaConcesion = situacionEnLaConcesion(await tramosALaFecha(conexion, { fecha, ramal }), ubicacion);
+async function tramoDelKm(conexion: Conexion, ubicacion: UbicacionConTramos, empresaConcesionaria: string) {
+  const { ramal, km, fecha, tramos } = ubicacion;
+  const enLaConcesion = situacionEnLaConcesion(tramos, { ramal, km, fecha });
   if (!enLaConcesion.dentro) return { dentro: false as const, situacion: enLaConcesion.situacion };
   const { cambio: _cambio, ...tramoDeLaUbicacion } = enLaConcesion.tramo;
   const [situacion] = await situacionesALaFecha(conexion, { fecha, tramoIds: [tramoDeLaUbicacion.tramoId] });
@@ -101,9 +104,11 @@ async function tramo(
   empresaConcesionaria: string,
 ): Promise<UbicacionEnLaRed> {
   const { ramal, km, fecha } = ubicacion(consulta);
-  const lugar = await tramoDelKm(conexion, { ramal, km, fecha }, empresaConcesionaria);
+  // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
+  const tramos = await tramosALaFecha(conexion, { fecha, ramal });
+  const lugar = await tramoDelKm(conexion, { ramal, km, fecha, tramos }, empresaConcesionaria);
   if (!lugar.dentro) return congelar({ ramal, km, fecha, ...lugar });
-  const { clase, velocidad, cargaPorEje, zona } = await capasDelKm(conexion, { ramal, km, fecha });
+  const { clase, velocidad, cargaPorEje, zona } = await capasDelKm(conexion, { ramal, km, fecha, tramos });
   return congelar({
     ramal,
     km,
@@ -116,8 +121,11 @@ async function tramo(
   });
 }
 
-/** Las capas del km a la fecha: los segmentos de clase, velocidad y carga por eje (o «sin dato») y la zona de vía. */
-async function capasDelKm(conexion: Conexion, ubicacion: { ramal: string; km: number; fecha: string }) {
+/**
+ * Las capas del km a la fecha: la clase, la velocidad y la carga por eje (o «sin dato»), con el menor valor de cada vía en el
+ * km que comparten dos segmentos (`segmentosDelKm`; REQ-RED-010), y la zona de vía, que es una sola.
+ */
+async function capasDelKm(conexion: Conexion, ubicacion: UbicacionConTramos) {
   const { ramal, km, fecha } = ubicacion;
   // REQ-RED-008 y REQ-RED-009: la clase, la velocidad y la carga por eje que regían en ese km, o «sin dato».
   const atributos = atributosEn(
@@ -171,10 +179,11 @@ async function ficha(
   const { ramal, km, fecha, distanciaKm, proyeccion } = await ubicacionDeLaFicha(conexion, consulta);
   const ubicacion = { ramal, km, fecha };
   const cercania = { ...ubicacion, distanciaKm };
+  const conTramos = { ...ubicacion, tramos: await tramosALaFecha(conexion, { fecha, ramal }) };
   const [lugar, provincia, capas, estaciones, pasosANivel, obrasDeArte] = await Promise.all([
-    tramoDelKm(conexion, ubicacion, opciones.empresaConcesionaria),
+    tramoDelKm(conexion, conTramos, opciones.empresaConcesionaria),
     jurisdiccion(conexion, ubicacion),
-    capasDelKm(conexion, ubicacion),
+    capasDelKm(conexion, conTramos),
     estacionesCercanas(conexion, cercania),
     pasosANivelCercanos(conexion, cercania),
     obrasDeArteCercanas(conexion, cercania),
@@ -229,7 +238,7 @@ async function ficha(
   }) as FichaDeUbicacion;
 }
 
-/** Una capa en el km para el puerto: los segmentos (uno por vía) con su valor, sin el cambio ni el origen, o «sin dato». */
+/** Una capa en el km para el puerto: el segmento que vale, o uno por vía, con su valor, sin el cambio ni el origen, o «sin dato». */
 function valorDelKm<V>(segmentos: SegmentoDeCapaDeLaRed[] | typeof SIN_DATO): AtributoDelKm<V> {
   if (segmentos === SIN_DATO) return SIN_DATO;
   return segmentos.map((s) => ({

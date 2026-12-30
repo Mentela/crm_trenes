@@ -176,8 +176,8 @@ describe("atributosEn", () => {
     expect(atributos["carga-por-eje"]).toBe(SIN_DATO);
     expect(atributos.superestructura).toBe(SIN_DATO);
     expect(atributos.regimen).toBe(SIN_DATO);
-    // El km que comparten dos segmentos contiguos cae en el que empieza ahí; el último km del último, en él.
-    expect(atributosEn(segmentos, { ramal: "c", km: 10, fecha: "2026-07-01" }).velocidad).toEqual([segmentos[1]]);
+    // En el km que comparten dos segmentos contiguos va el menor de los dos (T1-638); el último km del último, en él.
+    expect(atributosEn(segmentos, { ramal: "c", km: 10, fecha: "2026-07-01" }).velocidad).toEqual([segmentos[0]]);
     expect(atributosEn(segmentos, { ramal: "c", km: 20, fecha: "2026-07-01" }).velocidad).toEqual([segmentos[1]]);
     // A otra fecha rige otra cosa.
     expect(atributosEn(segmentos, { ramal: "c", km: 25, fecha: "2026-07-01" }).velocidad).toBe(SIN_DATO);
@@ -194,9 +194,59 @@ describe("atributosEn", () => {
       dobles[1],
     ]);
   });
+
+  it("REQ-RED-008: si valen lo mismo, o la capa no tiene menor ni mayor, en el km que comparten va el que empieza ahí", () => {
+    const enElKm = (capa: "intervencion" | "velocidad", antes: Extension["valor"], despues: Extension["valor"]) => {
+      const empieza = segmento(capa, 10, 20, { valor: despues });
+      const terminan = (["ascendente", "descendente"] as const).map((via) =>
+        segmento(capa, 0, 10, { via, valor: antes }),
+      );
+      const atributos = atributosEn([...terminan, empieza], { ramal: "c", km: 10, fecha: "2026-07-01" });
+      return { atributos: atributos[capa], empieza };
+    };
+    const obra = enElKm("intervencion", { intervencion: "mantenimiento" }, { intervencion: "renovacion" });
+    expect(obra.atributos).toEqual([obra.empieza]);
+    const igual = enElKm("velocidad", { kmPorHora: 30 }, { kmPorHora: 30 });
+    expect(igual.atributos).toEqual([igual.empieza]);
+  });
+
+  describe("REQ-RED-010: cuál de dos clases de vía es la menor en el km que comparten", () => {
+    type Clase = "I" | "II" | "III" | "IV" | null;
+    const clase = (actual: Clase, recibida: Clase, exigida: Clase) => ({ actual, recibida, exigida });
+    it.each([
+      ["la actual menor, aunque la exigida sea mayor", clase("II", "II", "IV"), clase("III", "I", "I")],
+      ["con la misma actual, la recibida menor", clase("II", "I", "IV"), clase("II", "II", "III")],
+      ["con las dos primeras iguales, la exigida menor", clase("II", "II", "III"), clase("II", "II", "IV")],
+      ["la que tiene la actual, si a la otra le falta", clase("III", null, null), clase(null, "I", "I")],
+      ["sin ninguna actual, la recibida menor", clase(null, "I", "IV"), clase(null, "II", "I")],
+    ])("REQ-RED-010: %s, desde los dos lados del km", (_caso, menor, mayor) => {
+      for (const [uno, otro] of [
+        [menor, mayor],
+        [mayor, menor],
+      ]) {
+        const dos = [segmento("clase", 0, 10, { valor: uno }), segmento("clase", 10, 20, { valor: otro })];
+        const elegidos = atributosEn(dos, { ramal: "c", km: 10, fecha: "2026-07-01" }).clase;
+        expect(elegidos).toMatchObject([{ valor: menor }]);
+      }
+    });
+  });
 });
 
 describe("huecosDeCapas", () => {
+  it("REQ-RED-008: el km donde cambia la vía no abre ni tapa un hueco", () => {
+    const vigente = { vigenteDesde: "2026-01-01", vigenteHasta: null };
+    const tramos = [{ tramoId: "1", linea: "belgrano", ramal: "c", kmDesde: 0, kmHasta: 30, ...vigente }];
+    const segmentos = [
+      segmento("velocidad", 0, 10, { via: "ascendente", valor: { kmPorHora: 90 } }),
+      segmento("velocidad", 0, 10, { via: "descendente", valor: { kmPorHora: 90 } }),
+      segmento("velocidad", 10, 20),
+      segmento("velocidad", 25, 30),
+    ];
+    expect(huecosDeCapas(tramos, segmentos, "2026-07-01", ["velocidad"])).toMatchObject([
+      { km: 5, huecos: [{ kmDesde: 20, kmHasta: 25 }] },
+    ]);
+  });
+
   it("REQ-RED-008: el listado de huecos sale por capa y por línea, con sus km", () => {
     const tramos = [
       {

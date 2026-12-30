@@ -4,12 +4,13 @@
 // autor del cambio (REQ-RED-033). Un cambio nunca pisa la versión anterior: le pone la baja en la fecha del cambio y
 // crea otra, así una ubicación de antes se sigue leyendo con lo que regía su día. La excepción es el nombre, que no
 // tiene versiones: `corregirNombre` lo pisa y por eso exige el motivo y la función con que se audita. Lo mismo exige
-// `liberarNombreDeEstacion`, que no lo pisa: deja que lo use otra.
+// `liberarNombreDeEstacion`, que no lo pisa: deja que lo use otra. `corregirKmMalCargado` tampoco pisa el km que nunca valió:
+// lo marca y pone otro en sus mismos días.
 import { sql } from "@crm/db";
 import { conflicto, noEncontrado } from "@crm/nucleo";
 import type { RawBuilder } from "kysely";
 import { motivoObligatorio, ubicacionInvalida, vigenciaSuperpuesta } from "./errores.ts";
-import { type FechaDeVigencia, validarFecha } from "./fechas.ts";
+import { type FechaDeVigencia, validarFecha, vigenteEn } from "./fechas.ts";
 import { type Coordenada, lineaWgs84, puntoDeCoordenada } from "./geometria.ts";
 import { type Conexion, exigirRamal, validarKm } from "./ubicacion.ts";
 
@@ -322,6 +323,114 @@ export async function darDeBajaEstacion(
     nombre: "Estación vigente",
     id: baja.estacion,
   });
+}
+
+export type CorreccionDeKmMalCargado = {
+  /** Id de la estación. */
+  estacion: string;
+  /** El km bien cargado. */
+  km: number;
+  /** Un día en que regía la versión equivocada: puede ser el primero de la estación. */
+  dia: FechaDeVigencia;
+  /** Por qué estaba mal: queda en la versión marcada y en la auditoría. */
+  motivo: string;
+  /** Quién corrige, como lo guarda la auditoría: `usuario:<id>`. */
+  actor: string;
+};
+
+export type UbicacionDeLaEstacion = { linea: string; ramal: string; estacion: string };
+
+type KmConVigencia = { km: number; vigenteDesde: FechaDeVigencia; vigenteHasta: FechaDeVigencia | null };
+
+/** Lo que se audita al corregir un km mal cargado, con la forma de la entrada de `auditar` de `@crm/auditoria`. */
+export type RegistroDeKmMalCargado = {
+  actor: string;
+  accion: "corregir-km-mal-cargado";
+  /** `red.estacion/<id>`. */
+  recurso: string;
+  antes: KmConVigencia;
+  despues: KmConVigencia & { motivo: string };
+};
+
+/** Lo que pone el caso de uso porque este paquete no lo conoce (ADR 0009 §1). */
+export type ControlesDeKmMalCargado<T> = {
+  /**
+   * Toma el candado del Acta de Toma de Posesión de la línea y falla si tiene una confirmada o pendiente: el
+   * inventario de la red acompaña el acta (contrato 5.4.2 y 9.6.7). Las estaciones todavía no están en lo que se congela
+   * (T1-611): un cambio posterior no saltaría al comparar. El candado va antes que la lectura del acta y dura hasta el fin de la transacción.
+   */
+  exigirSinActa: (trx: T, donde: UbicacionDeLaEstacion) => Promise<void>;
+  auditar: (trx: T, registro: RegistroDeKmMalCargado) => Promise<unknown>;
+};
+
+/**
+ * Corrige un km que estaba mal cargado desde que rige, también desde el primer día de la estación (T1-613; REQ-RED-012). La
+ * versión equivocada no se pisa: queda marcada, con su motivo y su autor, y otra rige sus mismos días. Las demás versiones no
+ * cambian. No es para una estación que cambió de km un día: eso es `cambiarKmDeEstacion`.
+ *
+ * Solo antes del acta de la línea y nunca con una pendiente: lo controla `exigirSinActa`, que corre antes de leer lo que se
+ * corrige. Rechaza sin motivo (`motivo-obligatorio`, 422), una estación que no está o que no regía ese día (404) y el mismo km
+ * (409).
+ */
+export async function corregirKmMalCargado<T extends Escritura>(
+  trx: T,
+  correccion: CorreccionDeKmMalCargado,
+  { exigirSinActa, auditar }: ControlesDeKmMalCargado<T>,
+): Promise<{
+  linea: string;
+  ramal: string;
+  kmAnterior: number;
+  km: number;
+  vigenteDesde: FechaDeVigencia;
+  vigenteHasta: FechaDeVigencia | null;
+}> {
+  exigirTransaccion(trx);
+  if (typeof exigirSinActa !== "function") throw new Error("corregirKmMalCargado necesita la función exigirSinActa");
+  if (typeof auditar !== "function")
+    throw new Error("corregirKmMalCargado necesita la función auditar de @crm/auditoria");
+  const { actor, dia } = correccion;
+  const km = kmExacto(correccion.km);
+  validarFecha(dia, "dia");
+  const motivo = typeof correccion.motivo === "string" ? correccion.motivo.trim() : "";
+  if (motivo === "") throw motivoObligatorio();
+  exigirIdDeEstacion(correccion.estacion);
+  const { rows: estaciones } = await sql<UbicacionDeLaEstacion>`
+    select r.linea, e.ramal, e.id::text as estacion from red.estaciones e join red.ramales r on r.id = e.ramal
+     where e.id = ${correccion.estacion}::bigint and not e.nombre_liberado`.execute(trx);
+  const donde = estaciones[0];
+  if (!donde) throw noEncontrado("Estación", correccion.estacion);
+  const { linea, ramal, estacion } = donde;
+  await exigirSinActa(trx, donde);
+
+  // Con el candado tomado: lo que se marca es lo que rige, y no lo que regía antes de esperar.
+  type Version = Omit<KmConVigencia, "km"> & { id: string; km: string; igual: boolean };
+  const { rows } = await sql<Version>`
+    select k.id::text as id, k.km::text as km, k.km = ${km}::numeric as igual,
+           greatest(k.vigente_desde, '0001-01-01')::text as "vigenteDesde", k.vigente_hasta::text as "vigenteHasta"
+      from red.km_de_estaciones k join red.estaciones e on e.id = k.estacion
+     where k.estacion = ${estacion}::bigint and ${vigenteEn("k", dia)} and not e.nombre_liberado
+       for update`.execute(trx);
+  const mala = rows[0];
+  if (!mala) throw noEncontrado(`Km de la estación al ${dia}`, estacion);
+  if (mala.igual) throw conflicto(`La estación ${estacion} ya está en el km ${km} al ${dia}`);
+
+  await sql`
+    update red.versiones_de_km_de_estaciones set mal_cargado_motivo = ${motivo}, mal_cargado_por = ${actor}
+     where id = ${mala.id}::bigint`.execute(trx);
+  // Los días los copia la base de la versión que reemplaza (0007).
+  await sql`
+    insert into red.versiones_de_km_de_estaciones (estacion, ramal, km, reemplaza_a)
+    values (${estacion}::bigint, ${ramal}, ${km}::numeric, ${mala.id}::bigint)`.execute(trx);
+  const { vigenteDesde, vigenteHasta } = mala;
+  const kmAnterior = Number(mala.km);
+  await auditar(trx, {
+    actor,
+    accion: "corregir-km-mal-cargado",
+    recurso: `red.estacion/${estacion}`,
+    antes: { km: kmAnterior, vigenteDesde, vigenteHasta },
+    despues: { km: Number(km), vigenteDesde, vigenteHasta, motivo },
+  });
+  return { linea, ramal, kmAnterior, km: Number(km), vigenteDesde, vigenteHasta };
 }
 
 /** Dónde está cada cosa que tiene nombre: su tabla, su clave (y el tipo) y cómo se la nombra en un error. */

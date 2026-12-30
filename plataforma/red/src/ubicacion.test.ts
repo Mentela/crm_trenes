@@ -369,7 +369,7 @@ describe("tramoEntre y enTramo", () => {
           from red.estaciones where ramal = 'prueba-carga';
       analyze prueba.elementos;
       analyze red.estaciones;
-      analyze red.km_de_estaciones;`.execute(db);
+      analyze red.versiones_de_km_de_estaciones;`.execute(db);
     let esperados = 0;
     for (let i = 1; i <= 5000; i++) {
       const km = 100 + (i % 2600) / 100;

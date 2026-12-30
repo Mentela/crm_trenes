@@ -1884,9 +1884,10 @@ export type ZonaDelKm = {
   vigenteHasta: FechaCivil | null;
 };
 
-/** El valor de una capa en un km: el segmento que rige, con sus km, su vía y su vigencia. */
+/** El valor de una capa en un km: el segmento que rige, con sus km y su vigencia. */
 export type ValorDelKm<V> = {
   segmentoId: string;
+  /** La vía en la que vale: `unica` si es el mismo para las dos. Un segmento de vía única sale con una sola si en la otra vale otro. */
   via: Via;
   kmDesde: number;
   kmHasta: number;
@@ -1896,8 +1897,9 @@ export type ValorDelKm<V> = {
 };
 
 /**
- * Una capa en un km (REQ-RED-008): los segmentos que rigen, uno por vía (dos en doble vía), o «sin dato» si la capa
- * tiene un hueco ahí. Nunca se completa con el valor de al lado.
+ * Una capa en un km (REQ-RED-008): el segmento que rige, o uno por vía, o «sin dato» si la capa tiene un hueco ahí. Nunca se
+ * completa con el valor de al lado. En el km que comparten dos segmentos va el menor de los dos en cada vía, igual que en
+ * `velocidadVigente` (REQ-RED-010; T1-638).
  */
 export type AtributoDelKm<V> = typeof SIN_DATO | ValorDelKm<V>[];
 

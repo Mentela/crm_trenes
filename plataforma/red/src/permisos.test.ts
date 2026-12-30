@@ -1,9 +1,9 @@
-// Permisos de crm_app sobre el esquema red (ADR 0011; ADR 0009 §1; T1-230, T1-378, T1-401 y T1-528), con la base migrada como
-// crm_migrador (`base.migrar()`), la red sembrada con la credencial dueña (`base.db`) y leída y escrita como crm_app
+// Permisos de crm_app sobre el esquema red (ADR 0011; ADR 0009 §1; T1-230, T1-378, T1-401, T1-528 y T1-613), con la base
+// migrada como crm_migrador (`base.migrar()`), la red sembrada con la credencial dueña (`base.db`) y leída y escrita como crm_app
 // (`base.dbApp`). La API atiende como crm_app: lee la red igual que la dueña y la escribe solo con lo que usan las
 // funciones de escritura.ts que montan las rutas de red-ferroviaria (T1-379 y T1-382): agregar filas, poner la baja a
-// una versión, corregir el nombre de una línea, un ramal o una estación y liberar el de una estación. No agrega una versión ya cerrada, no pisa otra
-// cosa, no borra, no vacía, no toca la calibración (la ponen los triggers, con los derechos de su dueño) y no tiene en
+// una versión, corregir el nombre de una línea, un ramal o una estación, liberar el de una estación y marcar un km mal
+// cargado. No agrega una versión ya cerrada, no pisa otra cosa, no borra, no vacía, no toca la calibración (la ponen los triggers, con los derechos de su dueño) y no tiene en
 // el esquema nada más que USAGE.
 import { enTransaccion, type Kysely, sql } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
@@ -32,7 +32,19 @@ import {
 import { coordenadaAKm, exigirRamal, kmACoordenada, tramoEntre } from "./ubicacion.ts";
 
 /** Las tablas de la red: crm_app las lee. */
-const TABLAS = ["lineas", "ramales", "ejes", "puntos_fijos", "calibracion", "estaciones", "km_de_estaciones"] as const;
+const TABLAS = [
+  "lineas",
+  "ramales",
+  "ejes",
+  "puntos_fijos",
+  "calibracion",
+  "estaciones",
+  "km_de_estaciones",
+  "versiones_de_km_de_estaciones",
+] as const;
+
+/** Las vistas entre las anteriores: el km de las estaciones sin las versiones mal cargadas (T1-613). */
+const VISTAS: readonly string[] = ["km_de_estaciones"];
 
 /** Una columna de cada tabla que crm_app no puede cambiar, para armar un `update` que no cambie nada. */
 const COLUMNA: Record<(typeof TABLAS)[number], string> = {
@@ -43,13 +55,14 @@ const COLUMNA: Record<(typeof TABLAS)[number], string> = {
   calibracion: "fraccion",
   estaciones: "ramal",
   km_de_estaciones: "km",
+  versiones_de_km_de_estaciones: "km",
 };
 
 /** Las tablas donde crm_app agrega filas con cualquier columna; lo único que cambia en ellas es el nombre y si se liberó. */
 const DE_ALTA_ENTERA = ["lineas", "ramales", "estaciones"] as const;
 
-/** Las tablas por versiones: crm_app agrega versiones abiertas y lo único que cambia en ellas es la baja. */
-const VERSIONADAS = ["ejes", "puntos_fijos", "km_de_estaciones"] as const;
+/** Las tablas por versiones: crm_app agrega versiones abiertas y solo cambia la baja (y, en la del km, la marca de mal cargado). */
+const VERSIONADAS = ["ejes", "puntos_fijos", "km_de_estaciones", "versiones_de_km_de_estaciones"] as const;
 
 let base: BaseDePrueba<EsquemaDePrueba>;
 let duena: Kysely<EsquemaDePrueba>;
@@ -239,13 +252,22 @@ describe("crm_app escribe la red con las funciones de escritura.ts", () => {
 
 describe("crm_app no pisa ni borra la red", () => {
   it.each(
-    TABLAS.flatMap((tabla) => [
+    TABLAS.flatMap((tabla): [string, string][] => [
       [`update en ${tabla}`, `update red.${tabla} set ${COLUMNA[tabla]} = ${COLUMNA[tabla]}`],
       [`delete en ${tabla}`, `delete from red.${tabla}`],
-      [`truncate en ${tabla}`, `truncate red.${tabla} cascade`],
+      // Una vista no se puede vaciar, con ningún permiso: se vacía su tabla, que también está en la lista.
+      ...(VISTAS.includes(tabla)
+        ? []
+        : ([[`truncate en ${tabla}`, `truncate red.${tabla} cascade`]] satisfies [string, string][])),
     ]),
   )("REQ-PLA-007: como crm_app, %s falla con permiso denegado", async (_caso, sentencia) => {
     expect(await codigoDe(base.poolApp.query(sentencia)), sentencia).toBe("42501");
+  });
+
+  it.each(VISTAS)("REQ-PLA-007: red.%s es una vista: no se vacía ni con la credencial dueña", async (vista) => {
+    for (const pool of [base.poolApp, base.pool]) {
+      expect(await codigoDe(pool.query(`truncate red.${vista} cascade`))).toBe("42809");
+    }
   });
 
   it.each([
@@ -301,6 +323,8 @@ describe("crm_app no pisa ni borra la red", () => {
   it("REQ-PLA-007: como crm_app, no se agrega una versión ya cerrada: la historia no se reescribe", async () => {
     for (const sentencia of [
       `insert into red.km_de_estaciones (estacion, ramal, km, vigente_desde, vigente_hasta)
+         select id, ramal, 999, '2015-01-01', '2016-01-01' from red.estaciones where ramal = 'prueba-app'`,
+      `insert into red.versiones_de_km_de_estaciones (estacion, ramal, km, vigente_desde, vigente_hasta)
          select id, ramal, 999, '2015-01-01', '2016-01-01' from red.estaciones where ramal = 'prueba-app'`,
       `insert into red.ejes (ramal, eje, vigente_desde, vigente_hasta)
          select ramal, eje, '2015-01-01', '2016-01-01' from red.ejes where ramal = 'prueba-app'`,
@@ -382,10 +406,16 @@ describe("el catálogo no le da a crm_app más que leer, agregar, poner la baja 
       "puntos_fijos.ramal",
       "puntos_fijos.ubicacion",
       "puntos_fijos.vigente_desde",
+      "versiones_de_km_de_estaciones.estacion",
+      "versiones_de_km_de_estaciones.km",
+      "versiones_de_km_de_estaciones.ramal",
+      // De la que reemplaza, la base copia los días (T1-613): la aplicación no los elige.
+      "versiones_de_km_de_estaciones.reemplaza_a",
+      "versiones_de_km_de_estaciones.vigente_desde",
     ]);
   });
 
-  it("REQ-PLA-007: las únicas columnas de red que crm_app puede cambiar son las tres vigente_hasta, los tres nombres y si se liberó el de una estación", async () => {
+  it("REQ-PLA-007: las únicas columnas de red que crm_app puede cambiar son las vigente_hasta, los tres nombres, si se liberó el de una estación y la marca de un km mal cargado", async () => {
     const { rows } = await sql<{ columna: string }>`
       select c.relname || '.' || a.attname as columna
         from pg_class c join pg_attribute a on a.attrelid = c.oid
@@ -401,6 +431,9 @@ describe("el catálogo no le da a crm_app más que leer, agregar, poner la baja 
       "lineas.nombre",
       "puntos_fijos.vigente_hasta",
       "ramales.nombre",
+      "versiones_de_km_de_estaciones.mal_cargado_motivo",
+      "versiones_de_km_de_estaciones.mal_cargado_por",
+      "versiones_de_km_de_estaciones.vigente_hasta",
     ]);
   });
 
