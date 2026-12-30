@@ -10,6 +10,7 @@ import type { InformeDeTransicion } from "../dominio/circulaciones.ts";
 import { concesionarioDe, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 const CIRCULACIONES = "/trafico/circulaciones";
+const DESFASES = `${CIRCULACIONES}/desfases`;
 const PEDIDOS = "/trafico/pedidos-de-toma-de-posesion";
 const EMPRESA = "concesionaria";
 const TREN = {
@@ -53,13 +54,21 @@ const cargar = (usuario: Usuario, id: string, estado: string, horaDelHecho: stri
 const informar = (usuario: Usuario, id: string, estado: string, horaDelHecho: string, mas: object = {}) =>
   pedir(usuario, "POST", `${CIRCULACIONES}/${id}/informes-del-operador`, { estado, horaDelHecho, ...mas });
 const leer = async (id: string, usuario = ANA) => (await pedir(usuario, "GET", `${CIRCULACIONES}/${id}`)).json();
+const desfases = (usuario: Usuario, consulta = "") => pedir(usuario, "GET", `${DESFASES}${consulta}`);
+/** Las filas de `sinDatos`: de cada línea, las fuentes de las que no llegó nada. */
+const sinDatosDe = (porLinea: Record<string, readonly string[]>) =>
+  Object.entries(porLinea).flatMap(([linea, fuentes]) => fuentes.map((fuente) => ({ linea, fuente })));
+const TODAS = ["stc", "operador", "carga_manual"] as const;
+const NADA_EN_NINGUNA = sinDatosDe({ belgrano: TODAS, "san-martin": TODAS, urquiza: TODAS });
 const delStc = (id: string, estado: InformeDeTransicion["estado"], horaDelHecho: string) =>
   enTransaccion(entorno.db, (trx) =>
     transicionarCirculacion(trx, entorno.dependencias, { tipo: "stc" }, id, { estado, horaDelHecho }),
   );
 
+/** Cada una con su número, desde el de `TREN`: el mismo tren no se programa dos veces (T2-88). */
+let numero = 0;
 async function programada(cambios: object = {}): Promise<string> {
-  const r = await programar(ANA, cambios);
+  const r = await programar(ANA, { tren: String(Number(TREN.tren) + numero++), ...cambios });
   expect(r.statusCode, r.body).toBe(201);
   return r.json().id;
 }
@@ -168,6 +177,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   ahora = AHORA;
+  numero = 0;
   soltar = () => {};
   // Nada se borra: cada test arranca de cero con la dueña y los triggers apagados.
   await sql`
@@ -502,6 +512,7 @@ describe("la toma de posesión de la línea", () => {
       fuente: "operador",
       horaDelHecho: "2026-03-01T11:00:00-03:00",
       horaDeRecepcion: alas("11:00"),
+      desfaseSegundos: -365 * 86_400,
     };
     expect(r.json()).toMatchObject({ pertenencia: "bcyl", primerHecho });
     // Los pasos siguientes no lo tapan, y el listado lo muestra igual.
@@ -607,7 +618,330 @@ describe("la toma de posesión de la línea", () => {
   });
 });
 
+describe("el mismo tren, una sola vez", () => {
+  it("REQ-TRA-004: un doble clic no programa dos veces el mismo tren: 409 y no guarda nada, tampoco con un espacio en el número", async () => {
+    const id = await programada();
+    for (const tren of ["5012", " 5012", "5012 ", "  5012  "]) {
+      const r = await noGuardaNada(() => programar(EVA, { tren }), 409, "circulacion-ya-programada");
+      expect(r.json().detail).toContain(id);
+    }
+    // El mismo instante escrito con otro huso es la misma salida.
+    await noGuardaNada(() => programar(ANA, { salidaProgramada: "2027-03-01T15:00:00Z" }), 409);
+    // Sigue siendo el mismo tren aunque ya haya salido y llegado.
+    for (const estado of [...HASTA_LA_MARCHA, "arribada", "cerrada"]) {
+      expect((await cargar(ANA, id, estado, alas("12:00"))).statusCode).toBe(201);
+      await noGuardaNada(() => programar(ANA), 409, "circulacion-ya-programada");
+    }
+  });
+
+  it("REQ-TRA-004: el 409 sugiere cancelar el otro solo si se puede; si ya salió, pide revisar la salida o el número", async () => {
+    const id = await programada();
+    const detalle = async () =>
+      (await noGuardaNada(() => programar(ANA), 409, "circulacion-ya-programada")).json().detail as string;
+    const seCancela = [await detalle()];
+    for (const estado of ["alistada", "lista_para_partir", "con_auv"]) {
+      expect((await cargar(ANA, id, estado, alas("12:00"))).statusCode).toBe(201);
+      seCancela.push(await detalle());
+    }
+    for (const texto of seCancela) {
+      expect(texto).toContain(id);
+      expect(texto).toContain("primero cancelá ese");
+      expect(texto).not.toContain("ya salió");
+    }
+    for (const estado of ["en_marcha", "arribada", "cerrada"]) {
+      expect((await cargar(ANA, id, estado, alas("12:00"))).statusCode).toBe(201);
+      const texto = await detalle();
+      expect(texto, estado).toContain(id);
+      expect(texto, estado).toContain("Ese tren ya salió: revisá la salida o el número");
+      expect(texto, estado).not.toMatch(/cancel/i);
+    }
+  });
+
+  it("REQ-TRA-004: un tren guardado con un espacio antes de la migración 0006 también cuenta como el mismo", async () => {
+    await programada();
+    await sql`
+      set session_replication_role = replica;
+      alter table trafico.circulaciones drop constraint tren_sin_espacios_en_los_bordes;
+      update trafico.circulaciones set tren = '5012 ';
+      alter table trafico.circulaciones
+        add constraint tren_sin_espacios_en_los_bordes check (tren = btrim(tren)) not valid;
+      set session_replication_role = default`.execute(entorno.dbDuena);
+    await noGuardaNada(() => programar(ANA), 409, "circulacion-ya-programada");
+  });
+
+  it("REQ-TRA-004: el número se guarda sin los espacios de los bordes, y los de adentro quedan", async () => {
+    const r = await programar(ANA, { tren: " 50 12 " });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().tren).toBe("50 12");
+    const { auditoria, eventos } = await ultimos(1);
+    expect(auditoria[0]?.despues).toMatchObject({ tren: "50 12" });
+    expect(eventos[0]?.datos).toMatchObject({ tren: "50 12" });
+    await noGuardaNada(() => programar(ANA, { tren: "   " }), 400);
+  });
+
+  it("REQ-TRA-004: con otra línea, ramal, número, operador o salida es otro tren; y uno cancelado se puede volver a programar", async () => {
+    const id = await programada();
+    for (const cambios of [
+      { linea: "urquiza" },
+      { ramal: "c4" },
+      { tren: "5013" },
+      { operadorEmpresaId: "operador-dos" },
+      { salidaProgramada: "2027-03-02T12:00:00-03:00" },
+    ]) {
+      expect((await programar(ANA, cambios)).statusCode, JSON.stringify(cambios)).toBe(201);
+    }
+    await cargar(ANA, id, "cancelada", alas("10:00"), { motivo: "Sin locomotora" });
+    expect((await programar(ANA)).statusCode).toBe(201);
+    await noGuardaNada(() => programar(ANA), 409, "circulacion-ya-programada");
+  });
+
+  it("REQ-TRA-004: con dos pedidos a la vez queda un solo tren: el segundo espera el candado de la línea, lo ve y da 409", async () => {
+    const adentro = senal();
+    const sigue = senal();
+    soltar = sigue.dar;
+    // El primero queda parado al auditar, ya con el candado de la línea.
+    const tapon = entorno.dbDuena.transaction().execute(async (trx) => {
+      await sql`select 1 from auditoria.cabeza for update`.execute(trx);
+      adentro.dar();
+      await sigue.dada;
+    });
+    await adentro.dada;
+    const primero = programar(ANA);
+    await hayUnaEsperando(false);
+    const segundo = programar(EVA, { tren: "5012 " });
+    await hayUnaEsperando(true);
+    sigue.dar();
+    await tapon;
+    expect((await primero).statusCode).toBe(201);
+    const r = await segundo;
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json().codigo).toBe("circulacion-ya-programada");
+    expect((await pedir(ANA, "GET", CIRCULACIONES)).json().circulaciones).toHaveLength(1);
+  });
+});
+
 describe("la hora de cada dato", () => {
+  it("REQ-TRA-036: un dato externo cuya hora difiere en más de 30 segundos de la de recepción queda marcado con la diferencia, por los tres canales, y no se rechaza", async () => {
+    const id = await programada();
+    ahora = new Date("2027-03-01T10:00:00-03:00");
+    const guardado = [
+      // Justo 30 segundos no es «más de 30», para ningún lado.
+      await delStc(id, "alistada", "2027-03-01T10:00:30-03:00"),
+      (await informar(OPERADOR, id, "lista_para_partir", "2027-03-01T09:59:30-03:00")).json(),
+      // Adelantada: da positivo. Atrasada: negativo.
+      await delStc(id, "con_auv", "2027-03-01T10:00:30.001-03:00"),
+      (await cargar(ANA, id, "en_marcha", "2027-03-01T09:59:29.999-03:00")).json(),
+      (await informar(OPERADOR, id, "arribada", "2027-03-01T11:00:00-03:00")).json(),
+    ];
+    expect(guardado.map((c) => c.transiciones.at(-1).desfaseSegundos)).toEqual([null, null, 30.001, -30.001, 3600]);
+    const leida = await leer(id);
+    expect(leida.transiciones.map((t: { desfaseSegundos: number }) => t.desfaseSegundos)).toEqual([
+      null,
+      null,
+      null,
+      30.001,
+      -30.001,
+      3600,
+    ]);
+    // Las dos horas siguen como llegaron.
+    expect(leida.transiciones.at(-1)).toMatchObject({ horaDelHecho: alas("11:00"), horaDeRecepcion: alas("10:00") });
+    // La marca sale de dos horas que no cambian: también queda en la auditoría.
+    expect((await ultimos(1)).auditoria[0]?.despues).toMatchObject({ transicion: { desfaseSegundos: 3600 } });
+  });
+
+  it("REQ-TRA-036: la programación no es un dato externo: no lleva marca ni cuenta en el listado", async () => {
+    const id = await programada();
+    expect((await leer(id)).transiciones[0].desfaseSegundos).toBeNull();
+    expect((await desfases(ANA)).json()).toEqual({
+      dia: "2027-03-02",
+      fuentes: [],
+      sinDatos: NADA_EN_NINGUNA,
+    });
+  });
+
+  it("REQ-TRA-036 y REQ-TRA-001: la marca del primer paso se ve en el tren, y se piden solo esos: es la hora que decide de quién es", async () => {
+    await fijarLaToma("10:30");
+    ahora = new Date("2027-03-01T11:00:00-03:00");
+    const corrido = await programada();
+    const enHora = await programada();
+    const corridoDespues = await programada();
+    await informar(OPERADOR, corrido, "alistada", "2026-03-01T11:00:00-03:00");
+    for (const id of [enHora, corridoDespues]) await informar(OPERADOR, id, "alistada", alas("11:00"));
+    // Una hora corrida en otro paso no es este caso.
+    await informar(OPERADOR, corridoDespues, "lista_para_partir", "2026-03-01T11:00:00-03:00");
+    const vistos = async (consulta: string) =>
+      (await pedir(ANA, "GET", `${CIRCULACIONES}${consulta}`))
+        .json()
+        .circulaciones.map((c: { id: string; pertenencia: string; primerHecho: { desfaseSegundos: number } }) => [
+          c.id,
+          c.pertenencia,
+          c.primerHecho.desfaseSegundos,
+        ]);
+    expect(await vistos("")).toEqual([
+      [corridoDespues, "propia", null],
+      [enHora, "propia", null],
+      [corrido, "bcyl", -365 * 86_400],
+    ]);
+    expect(await vistos("?primerHechoConDesfase=true")).toEqual([[corrido, "bcyl", -365 * 86_400]]);
+    expect((await desfases(ANA)).json().fuentes).toMatchObject([
+      { fuente: "operador", informados: 4, adelantados: 0, atrasados: 2, primerosHechos: 1 },
+    ]);
+  });
+
+  it("REQ-TRA-036: el listado de fuentes con desfase sale por día argentino de recepción, por línea y fuente, y al operador lo nombra", async () => {
+    const paso = async (cambios: object, hacer: (id: string) => Promise<unknown>) => hacer(await programada(cambios));
+    const delDos = { operadorEmpresaId: "operador-dos" };
+    // 1 de marzo, 23:59:59 argentinas: en UTC ya es 2.
+    ahora = new Date("2027-03-01T23:59:59.999-03:00");
+    await paso({}, (id) => informar(OPERADOR, id, "alistada", "2027-03-02T01:00:00-03:00"));
+    // 2 de marzo, desde las 00:00.
+    ahora = new Date("2027-03-02T00:00:00-03:00");
+    await paso({}, (id) => informar(OPERADOR, id, "alistada", "2027-03-02T00:01:00-03:00"));
+    await paso({}, (id) => informar(OPERADOR, id, "alistada", "2027-03-01T23:00:00-03:00"));
+    await paso({}, (id) => informar(OPERADOR, id, "alistada", "2027-03-01T23:50:00-03:00"));
+    await paso({}, (id) => informar(OPERADOR, id, "alistada", "2027-03-02T00:00:00-03:00"));
+    await paso(delDos, (id) => informar(OTRO_OPERADOR, id, "alistada", "2027-03-02T00:02:00-03:00"));
+    await paso({ linea: "urquiza" }, (id) => cargar(ANA, id, "alistada", "2027-03-01T22:00:00-03:00"));
+
+    const vacia = { adelantados: 0, atrasados: 0, mayorAdelantoSegundos: null, mayorAtrasoSegundos: null };
+    const delUno = {
+      linea: "belgrano",
+      fuente: "operador",
+      operadorEmpresaId: "operador-ejemplo",
+      informados: 4,
+      adelantados: 1,
+      atrasados: 2,
+      mayorAdelantoSegundos: 60,
+      mayorAtrasoSegundos: -3600,
+      primerosHechos: 3,
+    };
+    const dos = {
+      ...vacia,
+      linea: "belgrano",
+      fuente: "operador",
+      operadorEmpresaId: "operador-dos",
+      informados: 1,
+      adelantados: 1,
+      mayorAdelantoSegundos: 120,
+      primerosHechos: 1,
+    };
+    const aMano = {
+      ...vacia,
+      linea: "urquiza",
+      fuente: "carga_manual",
+      operadorEmpresaId: null,
+      informados: 1,
+      atrasados: 1,
+      mayorAtrasoSegundos: -7200,
+      primerosHechos: 1,
+    };
+    // Del STC no llegó nada: no figura en hora ni con desfase, sino sin datos.
+    const hoy = (await desfases(ANA)).json();
+    expect(hoy).toEqual({
+      dia: "2027-03-02",
+      fuentes: [dos, delUno, aMano],
+      sinDatos: sinDatosDe({ belgrano: ["stc", "carga_manual"], "san-martin": TODAS, urquiza: ["stc", "operador"] }),
+    });
+    expect((await desfases(ANA, "?dia=2027-03-02")).json()).toEqual(hoy);
+    expect((await desfases(ANA, "?linea=urquiza")).json()).toMatchObject({
+      fuentes: [aMano],
+      sinDatos: sinDatosDe({ urquiza: ["stc", "operador"] }),
+    });
+    expect((await desfases(ANA, "?dia=2027-03-01")).json()).toMatchObject({
+      fuentes: [{ informados: 1, mayorAdelantoSegundos: 3600.001 }],
+    });
+
+    // Cada uno ve lo suyo: un operador, solo lo de sus trenes, también lo que otra fuente informó de ellos.
+    expect((await desfases(OPERADOR)).json().fuentes).toEqual([delUno, aMano]);
+    expect((await desfases(OTRO_OPERADOR)).json().fuentes).toEqual([dos]);
+    expect((await desfases(USUARIOS.deBelgrano)).json().fuentes).toEqual([dos, delUno]);
+    expect((await desfases(USUARIOS.cnrt)).json().fuentes).toEqual([dos, delUno, aMano]);
+    for (const usuario of [operadorDe("operador-tres"), concesionarioDe("otra-concesionaria")]) {
+      expect((await desfases(usuario)).json()).toMatchObject({
+        fuentes: [],
+        sinDatos: NADA_EN_NINGUNA,
+      });
+    }
+  });
+
+  it("REQ-TRA-036: una fuente en hora no sale en el listado, y en su línea tampoco como sin datos", async () => {
+    await informar(OPERADOR, await programada(), "alistada", "2027-03-02T15:00:30-03:00");
+    expect((await desfases(ANA)).json()).toEqual({
+      dia: "2027-03-02",
+      fuentes: [],
+      sinDatos: sinDatosDe({ belgrano: ["stc", "carga_manual"], "san-martin": TODAS, urquiza: TODAS }),
+    });
+  });
+
+  it("REQ-TRA-036: sin filtrar, una línea en hora se distingue de una de la que no llegó nada", async () => {
+    // Belgrano informó en hora por los tres canales; de las otras dos no llegó nada.
+    const id = await programada();
+    await delStc(id, "alistada", "2027-03-02T15:00:00-03:00");
+    await informar(OPERADOR, id, "lista_para_partir", "2027-03-02T15:00:00-03:00");
+    await cargar(ANA, id, "con_auv", "2027-03-02T15:00:00-03:00");
+    const { fuentes, sinDatos } = (await desfases(ANA)).json();
+    expect(fuentes).toEqual([]);
+    expect(sinDatos).toEqual(sinDatosDe({ "san-martin": TODAS, urquiza: TODAS }));
+    expect((await desfases(ANA, "?linea=belgrano")).json().sinDatos).toEqual([]);
+    expect((await desfases(ANA, "?linea=urquiza")).json().sinDatos).toEqual(sinDatosDe({ urquiza: TODAS }));
+  });
+
+  it("REQ-TRA-036: `sinDatos` nombra solo líneas del alcance y no cambia por lo que informaron otros", async () => {
+    const soloUrquiza: Usuario = { ...OPERADOR, alcance: { ...OPERADOR.alcance, lineas: ["urquiza"] } };
+    const casos: [Usuario, object[]][] = [
+      [USUARIOS.deBelgrano, sinDatosDe({ belgrano: TODAS })],
+      [SUBCONTRATISTA, sinDatosDe({ belgrano: TODAS })],
+      [soloUrquiza, sinDatosDe({ urquiza: TODAS })],
+      [OPERADOR, NADA_EN_NINGUNA],
+      [concesionarioDe("otra-concesionaria"), NADA_EN_NINGUNA],
+    ];
+    const vistos = () => Promise.all(casos.map(async ([usuario]) => (await desfases(usuario)).json()));
+    const esperado = casos.map(([, sinDatos]) => ({ dia: "2027-03-02", fuentes: [], sinDatos }));
+    expect(await vistos()).toEqual(esperado);
+
+    // Otro operador informa, y con la hora corrida, donde ninguno de ellos lo ve.
+    const delDos = { operadorEmpresaId: "operador-dos" };
+    const id = await programada({ ...delDos, linea: "san-martin", ramal: "sm1" });
+    expect((await informar(OTRO_OPERADOR, id, "alistada", alas("10:00"))).statusCode).toBe(201);
+    await delStc(id, "lista_para_partir", alas("10:00"));
+    expect(await vistos()).toEqual(esperado);
+    // Quien lo ve, sí se entera; y el operador, tampoco si el tren ajeno es de una línea en la que él corre.
+    expect((await desfases(ANA)).json().sinDatos).toEqual(
+      sinDatosDe({ belgrano: TODAS, "san-martin": ["carga_manual"], urquiza: TODAS }),
+    );
+    const enUrquiza = await programada({ ...delDos, linea: "urquiza" });
+    expect((await informar(OTRO_OPERADOR, enUrquiza, "alistada", alas("10:00"))).statusCode).toBe(201);
+    expect((await desfases(soloUrquiza)).json()).toEqual(esperado[2]);
+
+    // Pedir una línea fuera del alcance no la nombra.
+    expect((await desfases(USUARIOS.deBelgrano, "?linea=san-martin")).json()).toMatchObject({
+      fuentes: [],
+      sinDatos: [],
+    });
+  });
+
+  it("REQ-TRA-036: el OpenAPI dice que `sinDatos` va por línea y fuente", () => {
+    const { paths } = entorno.app.swagger() as unknown as {
+      paths: Record<string, { get: { responses: Record<string, { content: Record<string, { schema: unknown }> }> } }>;
+    };
+    expect(paths[DESFASES]?.get.responses["200"]?.content["application/json"]?.schema).toMatchObject({
+      properties: {
+        sinDatos: {
+          items: {
+            properties: { linea: { enum: ["belgrano", "san-martin", "urquiza"] }, fuente: { enum: [...TODAS] } },
+          },
+        },
+      },
+    });
+  });
+
+  it("REQ-TRA-036: un día mal escrito da 400, uno que no existe 422 y sin token 401", async () => {
+    await noGuardaNada(() => desfases(ANA, "?dia=1/3/2027"), 400);
+    const r = await noGuardaNada(() => desfases(ANA, "?dia=2027-02-30"), 422, "dia-invalido");
+    expect(r.json().errores).toEqual([{ campo: "dia", mensaje: "Una fecha que exista, como 2027-03-01" }]);
+    expect((await pedir(null, "GET", DESFASES)).statusCode).toBe(401);
+  });
+
   it("REQ-TRA-036: se guardan la hora de origen y la de recepción, con sus milisegundos, y una hora corrida no se rechaza", async () => {
     const id = await programada();
     ahora = new Date("2027-03-01T10:00:00.250-03:00");
@@ -676,6 +1010,31 @@ describe("el alcance", () => {
     expect(segunda.json().siguiente).toBeNull();
     expect(trenes(await pedir(ANA, "GET", `${CIRCULACIONES}?estado=alistada`))).toEqual(["1"]);
     expect(trenes(await pedir(ANA, "GET", `${CIRCULACIONES}?linea=urquiza`))).toEqual([]);
+  });
+});
+
+describe("la página siguiente del listado", () => {
+  it("REQ-TRA-004: `despuesDe` con el id de un tren ajeno contesta lo mismo que con uno que no existe", async () => {
+    const propio = await programada();
+    const ajeno = await programada({ operadorEmpresaId: "operador-dos", linea: "urquiza" });
+    const inexistente = "cir_00000000-0000-4000-8000-000000000000";
+    const despuesDe = async (usuario: Usuario, id: string) => {
+      const r = await pedir(usuario, "GET", `${CIRCULACIONES}?despuesDe=${id}`);
+      return [r.statusCode, r.json()];
+    };
+    // Por el operador del tren, por la línea y por la empresa que la programó.
+    for (const usuario of [OPERADOR, USUARIOS.deBelgrano, SUBCONTRATISTA]) {
+      expect((await pedir(usuario, "GET", CIRCULACIONES)).json().circulaciones).toMatchObject([{ id: propio }]);
+      expect(await despuesDe(usuario, ajeno), usuario.id).toEqual(await despuesDe(usuario, inexistente));
+    }
+    // Un operador con la empresa del otro en su alcance tampoco lo distingue.
+    const delUno: Usuario = {
+      ...OPERADOR,
+      alcance: { ...OPERADOR.alcance, empresas: ["operador-ejemplo", "operador-dos"] },
+    };
+    expect(await despuesDe(delUno, ajeno)).toEqual(await despuesDe(delUno, inexistente));
+    // Con uno suyo, sigue desde ahí.
+    expect((await despuesDe(ANA, ajeno))[1].circulaciones).toMatchObject([{ id: propio }]);
   });
 });
 

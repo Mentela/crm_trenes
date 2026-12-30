@@ -2,12 +2,27 @@
 // valen sin importar quién escriba, y nada se cambia ni se borra. Con `crm_app`.
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ESTADOS_DE_CIRCULACION, ESTADOS_INFORMADOS, TRANSICIONES } from "../dominio/circulaciones.ts";
+import {
+  ESTADOS_DE_CIRCULACION,
+  ESTADOS_INFORMADOS,
+  type FuenteDeTransicion,
+  TRANSICIONES,
+} from "../dominio/circulaciones.ts";
+import { desfaseEnSegundos } from "../dominio/desfases.ts";
 import { fuenteDeMigracionesTrafico } from "./migraciones.ts";
 
 let base: BaseDePrueba;
+/** Una circulación cargada con la migración 0005, antes de la 0006 (T2-88). */
+const ANTERIOR = 900;
 beforeAll(async () => {
   base = await crearBaseDePrueba();
+  await base.migrar([{ ...fuenteDeMigracionesTrafico, hasta: "0005" }]);
+  await enUna(
+    circulacion(ANTERIOR, { tren: "5012 " }),
+    paso(ANTERIOR, 1, null, "programada", { hora_del_hecho: "2027-03-01T10:00:00Z" }),
+    paso(ANTERIOR, 2, "programada", "alistada", { fuente: "operador", hora_del_hecho: "2026-03-01T15:00:00Z" }),
+    paso(ANTERIOR, 3, "alistada", "lista_para_partir", { hora_del_hecho: "2027-03-01T15:00:30Z" }),
+  );
   await base.migrar([fuenteDeMigracionesTrafico]);
 });
 afterAll(() => base?.cerrar());
@@ -59,6 +74,14 @@ async function enUna(...sentencias: [string, unknown[]][]) {
     c.release();
   }
 }
+/** Marca de cada paso de una circulación, como quedó en la base. */
+const marcas = async (n: number) =>
+  (
+    await base.poolApp.query<{ desfase_segundos: number | null }>(
+      "select desfase_segundos from trafico.transiciones_de_circulacion where circulacion_id = $1 order by orden",
+      [cir(n)],
+    )
+  ).rows.map((f) => f.desfase_segundos);
 const programada = (n: number) => enUna(circulacion(n), paso(n, 1, null, "programada"));
 
 describe("las circulaciones en la base", () => {
@@ -111,6 +134,28 @@ describe("las circulaciones en la base", () => {
     await cancelar({ fuente: "carga_manual", motivo: "Sin locomotora" });
   });
 
+  it("REQ-TRA-004: la base rechaza «con AUV», «en marcha» y «cerrada» informadas por un operador, y las admite de los otros canales", async () => {
+    const camino = ["programada", "alistada", "lista_para_partir", "con_auv", "en_marcha", "arribada", "cerrada"];
+    let n = 300;
+    for (const hacia of ["con_auv", "en_marcha", "cerrada"]) {
+      const orden = camino.indexOf(hacia) + 1;
+      const llevar = async (fuente: string) => {
+        n += 1;
+        await enUna(
+          circulacion(n),
+          ...camino.slice(0, orden - 1).map((estado, i) => paso(n, i + 1, camino[i - 1] ?? null, estado)),
+        );
+        return enUna(paso(n, orden, camino[orden - 2] as string, hacia, { fuente }));
+      };
+      // La restricción que lo rechaza es la de la separación de funciones, no la de la máquina de estados.
+      await expect(llevar("operador"), hacia).rejects.toMatchObject({
+        code: "23514",
+        constraint: "el_operador_no_controla",
+      });
+      for (const fuente of ["stc", "carga_manual"]) await llevar(fuente);
+    }
+  });
+
   it("REQ-TRA-004: nada se cambia ni se borra, ni con la dueña; y cada tabla lleva su alcance con índice", async () => {
     for (const [tabla, columna] of [
       ["circulaciones", "tren"],
@@ -133,6 +178,46 @@ describe("las circulaciones en la base", () => {
       );
       expect(rowCount, tabla).toBe(1);
     }
+  });
+
+  it("REQ-TRA-036: lo que ya estaba guardado también queda marcado, con sus dos horas como llegaron", async () => {
+    expect(await marcas(ANTERIOR)).toEqual([null, -365 * 86_400, null]);
+    const { rows } = await base.poolApp.query(
+      "select hora_del_hecho, hora_de_recepcion from trafico.transiciones_de_circulacion where circulacion_id = $1 and orden = 2",
+      [cir(ANTERIOR)],
+    );
+    expect(rows).toEqual([
+      { hora_del_hecho: new Date("2026-03-01T15:00:00Z"), hora_de_recepcion: new Date("2027-03-01T15:00:00Z") },
+    ]);
+  });
+
+  it("REQ-TRA-036: la base marca lo mismo que el dominio, y la marca no la pone quien escribe", async () => {
+    const recepcion = new Date(EN);
+    const casos = [0, 30_000, 30_001, -30_000, -30_001, 86_400_000, -365 * 86_400_000, 45_123].flatMap((ms) =>
+      (["stc", "carga_manual", "operador"] as FuenteDeTransicion[]).map((fuente) => ({
+        fuente,
+        hecho: new Date(recepcion.getTime() + ms),
+      })),
+    );
+    for (const [i, { fuente, hecho }] of casos.entries()) {
+      await programada(400 + i);
+      await enUna(paso(400 + i, 2, "programada", "alistada", { fuente, hora_del_hecho: hecho }));
+      const esperada = desfaseEnSegundos(fuente, hecho, recepcion);
+      expect(await marcas(400 + i), `${fuente} ${hecho.toISOString()}`).toEqual([null, esperada]);
+    }
+    await expect(enUna(paso(400, 3, "alistada", "lista_para_partir", { desfase_segundos: 0 }))).rejects.toMatchObject({
+      code: "428C9",
+    });
+  });
+
+  it("REQ-TRA-004: un número de tren nuevo no entra con espacios en los bordes; lo que ya estaba queda como vino", async () => {
+    for (const tren of ["5012 ", " 5012"]) {
+      await expect(enUna(circulacion(5, { tren }), paso(5, 1, null, "programada"))).rejects.toMatchObject({
+        code: "23514",
+      });
+    }
+    const { rows } = await base.poolApp.query("select tren from trafico.circulaciones where id = $1", [cir(ANTERIOR)]);
+    expect(rows).toEqual([{ tren: "5012 " }]);
   });
 
   it("REQ-PLA-003: el motivo no va marcado reservado: queda en claro, igual que en la auditoría (T1-503)", async () => {

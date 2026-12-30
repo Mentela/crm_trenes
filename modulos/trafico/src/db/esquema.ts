@@ -127,6 +127,8 @@ export type TablasDeTrafico = {
     hora_del_hecho: Date;
     /** Cuándo se cargó, con el reloj del sistema. */
     hora_de_recepcion: Date;
+    /** La marca de desfase; la calcula la base (migración 0006). */
+    desfase_segundos: ColumnType<number | null, never, never>;
     motivo: string | null;
   };
 };

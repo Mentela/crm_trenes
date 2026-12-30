@@ -61,8 +61,10 @@ describe("montaje del módulo", () => {
       "GET /trafico/circulaciones/:id leer trafico.circulacion",
       "POST /trafico/circulaciones/:id/informes-del-operador escribir trafico.circulacion",
       "POST /trafico/circulaciones/:id/transiciones escribir trafico.circulacion",
+      // T2-88: el listado de fuentes con desfase sale de los pasos de las circulaciones, con su mismo permiso.
+      "GET /trafico/circulaciones/desfases leer trafico.circulacion",
     ]);
-    expect(rutas).toHaveLength(18);
+    expect(rutas).toHaveLength(19);
     await app.close();
   });
 
