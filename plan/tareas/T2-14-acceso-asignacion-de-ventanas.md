@@ -4,7 +4,7 @@ titulo: Acceso: asignación de ventanas con puntaje, algoritmo reproducible, ant
 etapa: 2
 modulo: modulos/acceso
 estado: lista
-depende: [T2-06, T2-07, T2-10]
+depende: [T2-06, T2-07, T2-92, T2-10]
 requisitos: [REQ-ACC-009, REQ-ACC-010, REQ-ACC-011]
 requiere_humano: false
 ---
@@ -38,3 +38,4 @@ Asignar ventanas de capacidad con los criterios publicados antes de la recepció
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: suma T2-92, que registra a los vinculados. **La capacidad que acceso guarda** no se le muestra a un vinculado antes de su publicación: el rechazo auditado va acá o en T2-15, en la primera que la muestre.

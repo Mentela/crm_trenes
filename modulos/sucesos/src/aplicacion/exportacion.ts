@@ -130,14 +130,10 @@ const DE_LINEA = [
  * Lo emitido para la CNRT, su envío, la decisión sobre un envío a validar (0031, T1-72) y su anulación (0032, T1-452): llevan sucesos de todas las
  * empresas de la línea, así que salen solo para quien las ve todas, como en la lectura. El destinatario, la constancia y
  * quién registró el envío, el fundamento de la decisión y quién la tomó, y el motivo de la anulación y quién anuló, son
- * `reservado` en la migración; la causa de la anulación (0034, T1-474) sale. Los documentos mismos, `documentos_a_la_cnrt`,
- * tienen además su propio filtro (abajo).
+ * `reservado` en la migración; la causa de la anulación (0034, T1-474) sale. Los cuatro siguen además la regla de su
+ * documento: el que no consta como mandado es del concesionario (`documentosEnviados.ts`).
  */
-const DE_TODAS_LAS_EMPRESAS = [
-  "envios_a_la_cnrt",
-  "validaciones_de_envio_a_la_cnrt",
-  "anulaciones_de_envio_a_la_cnrt",
-] as const;
+const DE_UN_ENVIO = ["validaciones_de_envio_a_la_cnrt", "anulaciones_de_envio_a_la_cnrt"] as const;
 
 const NADA: CondicionDeAlcance = condicionDeAlcance(null, {});
 
@@ -157,7 +153,7 @@ const TECNICAS = [
  * El filtro de cada tabla del esquema para el alcance del usuario. Con `sucesoId`, solo lo de ese suceso (lo de la
  * línea queda fuera). Sin `incluirReservados`, las versiones y las firmas de los documentos reservados (informe /03
  * y denuncia) no salen: su huella es la de un contenido con datos personales. Sin `conLoEmitidoSinEnviar`, no salen los
- * documentos para la CNRT que no tienen un envío registrado ni la fila que dice que se emitieron (T1-495).
+ * documentos para la CNRT que no constan como mandados, sus envíos ni la fila que dice que se emitieron (T1-495 y T1-553).
  */
 export function filtrosDeSucesos(
   alcance: Alcance,
@@ -191,12 +187,22 @@ export function filtrosDeSucesos(
     ) => sql<boolean>`(${sql.ref(`${alias}.tipo`)} in ('valor_anterior', 'motivo_de_correccion', 'fundamento_de_descarte') and (${conRamal.enAlias(alias)} or exists (
       select 1 from sucesos.sucesos as ts where ts.id = ${sql.ref(`${alias}.suceso_id`)} and ${raiz.enAlias("ts")})))`,
   };
-  // Contrato 7.6.5.1 (T1-495): lo emitido y sin enviar es del concesionario.
+  // Contrato 7.6.5.1 (T1-495 y T1-553): lo emitido y sin enviar, o con su envío cargado por error, es del concesionario.
   const enviado = (documento: ReturnType<typeof sql.ref>) =>
     enviadoOVisible(opciones.conLoEmitidoSinEnviar === true, documento);
   const deTodasLasEmpresas = veTodasLasEmpresas(alcance) ? deLinea : NADA;
   const documentosALaCnrt: CondicionDeAlcance = {
     enAlias: (alias) => sql<boolean>`(${deTodasLasEmpresas.enAlias(alias)} and ${enviado(sql.ref(`${alias}.id`))})`,
+  };
+  const enviosALaCnrt: CondicionDeAlcance = {
+    enAlias: (alias) =>
+      sql<boolean>`(${deTodasLasEmpresas.enAlias(alias)} and ${enviado(sql.ref(`${alias}.documento_id`))})`,
+  };
+  /** La decisión sobre un envío y su anulación, con la regla de su documento. */
+  const deUnEnvio: CondicionDeAlcance = {
+    enAlias: (alias) => sql<boolean>`(${deTodasLasEmpresas.enAlias(alias)} and exists (
+      select 1 from sucesos.envios_a_la_cnrt as de
+      where de.id = ${sql.ref(`${alias}.envio_id`)} and ${enviado(sql.ref("de.documento_id"))}))`,
   };
   // Qué informes emitidos ya se auditaron y publicaron (0023, T1-144): solo ids, empresa, línea y horas. También los de los
   // documentos para la CNRT, con el mismo id.
@@ -215,7 +221,8 @@ export function filtrosDeSucesos(
     ...Object.fromEntries(CON_RAMAL.map((t) => [t, { condicion: conRamal }])),
     ...Object.fromEntries(DE_LINEA.map((t) => [t, { condicion: deLinea }])),
     informes_registrados: { condicion: informesRegistrados },
-    ...Object.fromEntries(DE_TODAS_LAS_EMPRESAS.map((t) => [t, { condicion: deTodasLasEmpresas }])),
+    envios_a_la_cnrt: { condicion: enviosALaCnrt },
+    ...Object.fromEntries(DE_UN_ENVIO.map((t) => [t, { condicion: deUnEnvio }])),
     documentos_a_la_cnrt: { condicion: documentosALaCnrt },
     ...Object.fromEntries(TECNICAS.map((t) => [t, { condicion: NADA }])),
   };
@@ -497,8 +504,8 @@ export type ExportacionDelModulo = {
  * con las huellas de todos los archivos, más `contenidos_de_documentos.json` con el de los documentos no reservados.
  * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres y los
  * valores del contenido de los documentos, solo con el rol de datos reservados. Queda auditada con el alcance, el
- * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`). Lo emitido para la CNRT y sin enviar sale solo para
- * el concesionario (T1-495).
+ * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`). Lo emitido para la CNRT que no consta como
+ * mandado sale solo para el concesionario (T1-495 y T1-553).
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,

@@ -40,3 +40,4 @@ Recibir las ventanas asignadas por acceso, calcular la capacidad comprometida y 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): depende de T2-13 y usa su registro de designaciones para el agente de Vía y Obras, en lugar de crear otro.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda las designaciones por módulo.
+- Ajustada por la sesión de revisión al partir T2-07, 2026-12-30: la capacidad y las ventanas de trabajo no se le muestran a un operador hasta que esté la regla de T2-20.

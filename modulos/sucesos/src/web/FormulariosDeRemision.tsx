@@ -511,7 +511,7 @@ export function FormularioDeAnulacion({
           )}
           <CampoDeSeleccion
             etiqueta="Causa"
-            ayuda="La ve la CNRT."
+            ayuda="Con «Cargado por error» o «Documento equivocado», si no queda otro envío, la CNRT deja de ver el documento. Con las demás, lo sigue viendo, con la causa."
             opciones={opcionesDe(CAUSAS_DE_LA_ANULACION)}
             vacia="Elegí…"
             value={datos.causa}

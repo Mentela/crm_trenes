@@ -185,7 +185,7 @@ export const nuevoEnvio = {
       additionalProperties: false,
       description:
         "Solo si el documento lleva en claro un texto reservado a mano, u otro que dice lo mismo (409 `envio-con-textos-reservados`), y ya se " +
-        "mandó así. Con el envío registrado lo ve la CNRT, y anularlo no lo vuelve a ocultar",
+        "mandó así. Con el envío registrado lo ve la CNRT",
       properties: {
         motivo: {
           type: "string",
@@ -220,7 +220,9 @@ export const nuevaAnulacion = {
     causa: {
       type: "string",
       enum: CAUSAS_DE_ANULACION,
-      description: "Obligatoria: por qué el envío no vale. La ve la CNRT",
+      description:
+        "Obligatoria: por qué el envío no vale. Con `cargado_por_error` o `documento_equivocado`, y sin otro envío, el " +
+        "documento lo ve solo el concesionario. Con `rebotado` u `otra`, la CNRT lo sigue viendo, y ve la causa",
     },
     motivo: {
       type: "string",
@@ -246,6 +248,11 @@ const remision = {
 } as const;
 
 const soloDelConcesionario = { type: ["string", "null"], description: "Null si no es del concesionario" } as const;
+
+const delRechazado = {
+  type: ["string", "null"],
+  description: "Null para quien no es del concesionario, si ese documento nunca se mandó",
+} as const;
 
 const propiedadesDelEnvio = {
   id: texto,
@@ -281,8 +288,8 @@ const propiedadesDelEnvio = {
       "El rechazo del período que hay que mirar, y nombrar, para decidir sobre este envío, o el que ya se nombró",
     properties: {
       id: texto,
-      envioId: texto,
-      documentoId: texto,
+      envioId: delRechazado,
+      documentoId: delRechazado,
       decididaEn: instante,
       fundamento: { type: ["string", "null"], description: "Null para quien no lo puede ver" },
     },
@@ -360,7 +367,7 @@ export const paginaDeDocumentos = {
       description:
         "Si el alcance del usuario tiene todas las empresas y todos los ramales, que es lo que lleva cada documento. Con " +
         "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión. Con `true` y sin ser " +
-        "del concesionario, vacío quiere decir que no hay ninguno con un envío registrado, no que no se haya emitido",
+        "del concesionario, vacío quiere decir que no hay ninguno que conste como enviado, no que no se haya emitido",
     },
     documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
     siguiente: { type: ["string", "null"] },
