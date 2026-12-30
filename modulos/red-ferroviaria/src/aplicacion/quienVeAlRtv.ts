@@ -5,10 +5,9 @@
 // una función del Estado o por una obligación legal. Interpretación: validar con el asesor.
 import { tieneRol, type Usuario } from "@crm/identidad";
 import type { Conexion } from "../contratos.ts";
-import { laDecideElRtv, type Rtv } from "../dominio/rtv.ts";
-import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
+import type { Rtv } from "../dominio/rtv.ts";
 import type { FechaCivil } from "../dominio/vigencia.ts";
-import { type DecisionDelRtv, decisionesDeLosRespaldos } from "./decisionesDelRtv.ts";
+import { type DecisionDelRtv, taparFundamentos } from "./decisionesDelRtv.ts";
 import { esDelConcesionario } from "./escrituraDelUsuario.ts";
 import { type KmDesdeUnDia, kmQueMantiene } from "./kmQueMantiene.ts";
 import type { SegmentoPublico } from "./versionesDeSegmento.ts";
@@ -38,32 +37,10 @@ export async function vistaDelRtv(
   return (d, segmento) => (d?.empresa === usuario.empresa && mantiene([segmento]) ? entera(d) : undefined);
 }
 
-/**
- * Los segmentos con el fundamento de cada decisión del RTV tapado para quien no lo ve: es el mismo texto, en el cambio de la
- * versión y en `respaldos`. Lo que no decidió un RTV, como lo importado del anexo III, no se tapa.
- */
-export async function taparFundamentosDelRtv<S extends SegmentoPublico>(
+/** Los segmentos, de cualquier capa, con el fundamento de cada decisión del RTV tapado para quien no lo ve. */
+export const taparFundamentosDelRtv = <S extends SegmentoPublico>(
   conexion: Conexion,
   ver: VistaDelRtv,
   segmentos: readonly S[],
-): Promise<S[]> {
-  const suyos = segmentos.filter((s) => laDecideElRtv(s.capa)).map((s) => s.versionId);
-  const decisiones = await decisionesDeLosRespaldos(conexion, suyos);
-  return segmentos.map((s) => {
-    const deEsta = decisiones.filter((d) => d.versionId === s.versionId);
-    if (deEsta.length === 0) return s;
-    const tapar = <T extends { fundamento: string | null }>(dato: T, campos: readonly string[]): T => {
-      const decision = deEsta.find((d) => campos.includes(d.campo))?.decision;
-      if (decision === undefined || dato.fundamento === null) return dato;
-      const visto = ver(decision, s);
-      return visto && "fundamento" in visto ? dato : { ...dato, fundamento: MARCA_DE_RESERVADO };
-    };
-    const conCampos = deEsta.some((d) => d.campo !== "");
-    return {
-      ...s,
-      cambio: tapar(s.cambio, [""]),
-      // Una versión sin respaldos propios los tiene todos en su cambio.
-      respaldos: s.respaldos.map((r) => tapar(r, conCampos ? r.campos : ["", ...r.campos])),
-    };
-  });
-}
+): Promise<S[]> =>
+  taparFundamentos(conexion, segmentos, (decision, segmento) => "fundamento" in (ver(decision, segmento) ?? {}));

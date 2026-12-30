@@ -522,11 +522,23 @@ const prestacion = (valor: object, que: string) =>
     description: `${que}; \`null\` es «sin dato»`,
     properties: {
       segmentoId: { type: "string" },
-      kmDesde: { type: "number", description: "Del segmento entero, que puede ser más largo que el tramo pedido" },
+      kmDesde: {
+        type: "number",
+        description: "Del segmento entero, que puede ser más largo que el tramo pedido, en las progresivas de la fecha",
+      },
       kmHasta: { type: "number" },
       valor: { type: "object", properties: valor },
-      vigenteDesde: fecha,
-      vigenteHasta: fechaONulo,
+      vigenteDesde: {
+        ...fecha,
+        description:
+          "Desde qué día rigen seguidos ese valor y esa decisión en esos km. Corregir otro km del segmento o correr el tramo " +
+          "no la cambia",
+      },
+      vigenteHasta: {
+        ...fechaONulo,
+        description:
+          "La baja de la versión del segmento que rige a la fecha, si la tiene. Después puede seguir el mismo valor, con otros km",
+      },
       tieneDecisionDelRtv: {
         type: "boolean",
         description: "Si lo decidió un RTV; no la tiene lo que viene del pliego. Lo ven todos",
@@ -557,7 +569,7 @@ export const prestacionesDelTramo = {
     segmentos: {
       type: "array",
       description:
-        "De menor a mayor, cortados donde cambia alguno de los dos valores o quién lo decidió. Sin los km que no son de un tramo",
+        "De menor a mayor, cortados donde cambia alguno de los dos valores, quién lo decidió o desde cuándo. Sin los km que no son de un tramo",
       items: {
         type: "object",
         properties: {

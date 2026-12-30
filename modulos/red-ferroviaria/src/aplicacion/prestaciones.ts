@@ -1,10 +1,13 @@
 // La velocidad máxima y la carga por eje permanentes que regían en unos km a una fecha, con la decisión del RTV, y aparte las
 // precauciones de los boletines de vía (T2-01; REQ-RED-010 y REQ-RED-033; técnico anexo III y 25.3.7.9; anexo IV 5). Solo lee:
 // lo usan el puerto (`consultas.ts`) y la ruta `/red/prestaciones`.
+import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import type { Conexion, SegmentoDeCapaDeLaRed } from "../contratos.ts";
-import { atributosEn, SIN_DATO } from "../dominio/capas.ts";
+import { desdeCuandoRige } from "../dominio/alcancesDelRtv.ts";
+import { SIN_DATO } from "../dominio/capas.ts";
 import { kmInvalido, normalizarKm } from "../dominio/km.ts";
+import type { Numeraciones } from "../dominio/numeraciones.ts";
 import {
   type CapasDePrestaciones,
   type Prestacion,
@@ -13,67 +16,97 @@ import {
   porVia,
   prestacionesDe,
 } from "../dominio/prestaciones.ts";
-import { CAPAS_DEL_RTV } from "../dominio/rtv.ts";
+import { CAPAS_DEL_RTV, type CapaDelRtv } from "../dominio/rtv.ts";
 import { situacionEnLaConcesion } from "../dominio/tramos.ts";
-import type { FechaCivil } from "../dominio/vigencia.ts";
-import { numeracionesDelRamal, segmentosDeCapaALaFecha } from "./capas.ts";
-import { decisionesDeLosSegmentos } from "./decisionesDelRtv.ts";
+import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
+import { leerSegmentos, numeracionesDelRamal } from "./capas.ts";
+import { type DecisionesDeLosSegmentos, decisionesDeLosSegmentos } from "./decisionesDelRtv.ts";
 import { esDelConcesionario } from "./escrituraDelUsuario.ts";
 import { exigirRamalALaVista } from "./lecturas.ts";
 import { precaucionesALaFecha } from "./precauciones.ts";
 import { vistaDelRtv } from "./quienVeAlRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 
-type Decisiones = Awaited<ReturnType<typeof decisionesDeLosSegmentos>>;
+type Lectura = {
+  /** Las versiones de las dos capas que regían a la fecha o antes, para saber desde cuándo rige cada valor. */
+  versiones: readonly SegmentoDeCapaDeLaRed[];
+  decisiones: DecisionesDeLosSegmentos;
+  n: Numeraciones;
+  fecha: FechaCivil;
+};
 
-/** Los segmentos de las dos capas en la forma de `dominio/prestaciones.ts`, cortados donde cambia quién decidió. */
-function comoPrestaciones(segmentos: readonly SegmentoDeCapaDeLaRed[], decisiones: Decisiones): CapasDePrestaciones {
-  const deLa = <V>(capa: SegmentoDeCapaDeLaRed["capa"]) =>
-    segmentos
-      .filter((s) => s.capa === capa)
-      .flatMap((s) =>
-        (decisiones.get(s.versionId) ?? []).map(({ via, kmDesde, kmHasta, decision }) => ({
-          segmentoId: s.segmentoId,
-          via,
-          kmDesde: s.kmDesde,
-          kmHasta: s.kmHasta,
-          pedazo: { kmDesde, kmHasta },
-          valor: s.valor as V,
-          vigenteDesde: s.vigenteDesde,
-          vigenteHasta: s.vigenteHasta,
-          decisionDelRtvId: decision?.decisionId ?? null,
-        })),
-      );
+/**
+ * Lo que rige a la fecha en la forma de `dominio/prestaciones.ts`, cortado donde cambia quién decidió o desde cuándo. Dos
+ * decisiones de la misma escritura son una: una corrección guarda un cambio por cada versión que toca.
+ */
+function comoPrestaciones({ versiones, decisiones, n, fecha }: Lectura): CapasDePrestaciones {
+  const deLa = <V>(capa: CapaDelRtv) => {
+    const suyas = versiones.filter((s) => s.capa === capa);
+    const pedazosEn = (dia: FechaCivil) =>
+      suyas
+        .filter((s) => rigeEn(s, dia))
+        .flatMap((segmento) =>
+          decisiones.enElDia(segmento.versionId, dia).map(({ decision, ...pedazo }) => ({
+            ...pedazo,
+            segmento,
+            decision,
+            clave: JSON.stringify([segmento.valor, decision?.escritura ?? null]),
+          })),
+        );
+    const cambian = [...suyas.flatMap((s) => [s.vigenteDesde, s.vigenteHasta]), ...decisiones.dias];
+    const dias = [...new Set(cambian)]
+      .filter((d): d is FechaCivil => d !== null && d <= fecha)
+      .sort()
+      .reverse();
+    const leidos = new Map<FechaCivil, ReturnType<typeof pedazosEn>>();
+    const eseDia = (dia: FechaCivil) => {
+      const pedazos = leidos.get(dia) ?? pedazosEn(dia);
+      leidos.set(dia, pedazos);
+      return pedazos;
+    };
+    return pedazosEn(fecha)
+      .flatMap((p) => desdeCuandoRige(n, p, fecha, dias, eseDia))
+      .map(({ via, kmDesde, kmHasta, vigenteDesde, segmento: s, decision }) => ({
+        segmentoId: s.segmentoId,
+        via,
+        kmDesde: s.kmDesde,
+        kmHasta: s.kmHasta,
+        pedazo: { kmDesde, kmHasta },
+        valor: s.valor as V,
+        vigenteDesde,
+        vigenteHasta: s.vigenteHasta,
+        decisionDelRtvId: decision?.decisionId ?? null,
+      }));
+  };
   return { velocidad: deLa("velocidad"), cargaPorEje: deLa("carga-por-eje") };
 }
 
 async function leerLasDosCapas(conexion: Conexion, { ramal, fecha }: { ramal: string; fecha: FechaCivil }) {
   // `tramosALaFecha` rechaza una fecha inválida (`ubicacion-invalida`, 400).
   const tramos = await tramosALaFecha(conexion, { fecha, ramal });
-  const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha, ramal, capa: CAPAS_DEL_RTV });
-  const decisiones = await decisionesDeLosSegmentos(conexion, segmentos, fecha, () =>
-    numeracionesDelRamal(conexion, ramal),
-  );
-  return { tramos, segmentos, decisiones };
+  const hastaLaFecha = sql<boolean>`s.ramal = ${ramal} and s.capa in (${sql.join(CAPAS_DEL_RTV)})
+    and s.vigente_desde <= ${fecha}::date`;
+  const versiones = await leerSegmentos(conexion, hastaLaFecha);
+  const n = await numeracionesDelRamal(conexion, ramal);
+  const decisiones = await decisionesDeLosSegmentos(conexion, versiones, n);
+  const deLaFecha = versiones.flatMap((v) => decisiones.enElDia(v.versionId, fecha).flatMap((p) => p.decision ?? []));
+  return { tramos, capas: comoPrestaciones({ versiones, decisiones, n, fecha }), decisiones: deLaFecha };
 }
 
-/** Lo de un km. En el que comparten dos segmentos vale el que empieza ahí, como en las demás consultas (`atributosEn`). */
+/** Lo de un km. En el que comparten dos segmentos vale el que empieza ahí, como en el tramo que empieza en ese km. */
 export async function prestacionesDelKm(
   conexion: Conexion,
   consulta: { ramal: string; km: number; fecha: FechaCivil },
 ) {
   const [ramal, km, fecha] = [String(consulta?.ramal ?? ""), normalizarKm(consulta?.km), consulta?.fecha];
-  const { tramos, segmentos, decisiones } = await leerLasDosCapas(conexion, { ramal, fecha });
-  const aca = atributosEn(segmentos, { ramal, km, fecha });
-  const enElKm = [aca.velocidad, aca["carga-por-eje"]].flatMap((s) => (s === SIN_DATO ? [] : s));
-  const { velocidad, cargaPorEje } = comoPrestaciones(enElKm, decisiones);
+  const { tramos, capas } = await leerLasDosCapas(conexion, { ramal, fecha });
   const { dentro } = situacionEnLaConcesion(tramos, { ramal, km, fecha });
   return {
     ramal,
     km,
     fecha,
     permanentes: dentro
-      ? porVia({ velocidad: pedazosDelKm(velocidad, km), cargaPorEje: pedazosDelKm(cargaPorEje, km) })
+      ? porVia({ velocidad: pedazosDelKm(capas.velocidad, km), cargaPorEje: pedazosDelKm(capas.cargaPorEje, km) })
       : [],
     precauciones: await precaucionesALaFecha(conexion, { ramal, fecha, kmDesde: km, kmHasta: km }),
   };
@@ -88,15 +121,15 @@ export async function prestacionesDelTramo(
   const ramal = String(consulta?.ramal ?? "");
   const [kmDesde, kmHasta] = [normalizarKm(consulta?.kmDesde, "kmDesde"), normalizarKm(consulta?.kmHasta, "kmHasta")];
   if (kmDesde === kmHasta) throw kmInvalido("kmHasta", "kmHasta: un tramo va de un km a otro distinto");
-  const { tramos, segmentos, decisiones } = await leerLasDosCapas(conexion, { ramal, fecha });
+  const { tramos, capas, decisiones } = await leerLasDosCapas(conexion, { ramal, fecha });
   return {
     ramal,
     kmDesde,
     kmHasta,
     fecha,
-    segmentos: prestacionesDe(tramos, comoPrestaciones(segmentos, decisiones), { kmDesde, kmHasta }),
+    segmentos: prestacionesDe(tramos, capas, { kmDesde, kmHasta }),
     precauciones: await precaucionesALaFecha(conexion, { ramal, fecha, kmDesde, kmHasta }),
-    decisiones: [...decisiones.values()].flatMap((pedazos) => pedazos.flatMap((p) => p.decision ?? [])),
+    decisiones,
   };
 }
 
@@ -122,7 +155,8 @@ export async function prestacionesDelUsuario(
     if (p === SIN_DATO) return null;
     const { decisionDelRtvId, ...publica } = p;
     const decision = decisiones.find((d) => d.decisionId === decisionDelRtvId) ?? null;
-    const rtv = verAlRtv(decision, p);
+    // Los km van en las progresivas de la fecha consultada, y no en las del día desde el que rige el valor.
+    const rtv = verAlRtv(decision, { kmDesde: p.kmDesde, kmHasta: p.kmHasta, vigenteDesde: consulta.fecha });
     return { ...publica, tieneDecisionDelRtv: decision !== null, ...(rtv !== undefined && { rtv }) };
   };
   return {

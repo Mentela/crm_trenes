@@ -49,7 +49,7 @@ import { normalizarKm } from "../dominio/km.ts";
 import { enLaVia, type Numeraciones, tramosEn } from "../dominio/numeraciones.ts";
 import { ubicarCorte } from "../dominio/particionDeSegmento.ts";
 import { exigirFundamentoDelRtv, exigirRtv, type Rtv } from "../dominio/rtv.ts";
-import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
+import { MARCA_DE_RESERVADO, sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
@@ -405,9 +405,16 @@ async function aplicar(
     antes: sinNombreDeArchivo({ versiones: versiones.map(segmentoSinAutor) }),
     despues: sinNombreDeArchivo({ ...datos, versiones: quedan, ...(rtv && { rtv }) }),
   });
-  await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos });
+  await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos: sinMotivoDelRtv(datos, rtv) });
   return { ...datos, versiones: quedan };
 }
+
+/**
+ * Lo que se publica de una corrección: si la decidió un RTV, el motivo es su fundamento y no va. Un evento va a otros módulos y
+ * pierde la regla de quién lo ve (`quienVeAlRtv.ts`; Ley 25.326, art. 4).
+ */
+const sinMotivoDelRtv = <D extends { motivo: string }>(datos: D, rtv: DecisionACargar | undefined): D =>
+  rtv === undefined ? datos : { ...datos, motivo: MARCA_DE_RESERVADO };
 
 type Corregida = SegmentoDeCapa & { nueva: VersionNueva };
 
@@ -604,7 +611,10 @@ export const corregirInicioDeImportacion = (
         antes: { reemplazadas: planes.flatMap((p) => p.plan.reemplazadas) },
         despues: { ...datos, ...(rtv && { rtv }) },
       });
-      await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inicioDeImportacionCorregido, datos });
+      await publicar(trx, {
+        ...EVENTOS_DE_RED_FERROVIARIA.inicioDeImportacionCorregido,
+        datos: sinMotivoDelRtv(datos, rtv),
+      });
       const { segmentoIds, ...resto } = datos;
       return { ...resto, segmentos: segmentoIds.length };
     },

@@ -724,7 +724,8 @@ export type SegmentoDeCapaDeLaRed = {
 
 /**
  * Con `corrimientos`, se cargó con vigencia desde antes de correr su tramo (T1-517): los km de arriba valen hasta
- * `vigenteHasta`, y desde ahí van los de cada corrimiento.
+ * `vigenteHasta`, y desde ahí van los de cada corrimiento. En el evento, el fundamento de una velocidad o de una carga por eje
+ * es «[reservado]»: es el del RTV (T2-01; Ley 25.326).
  */
 export type DatosSegmentoDeCapaRegistrado = SegmentoDeCapaDeLaRed & { corrimientos?: CorrimientoDeSegmento[] };
 
@@ -756,6 +757,9 @@ export type EventoClaseDeViaCambiada = Evento<"red-ferroviaria.clase-de-via-camb
  * todos, cada uno con el número que tuvo esos días y en el extremo que cambió en la versión de esos días (T1-556).
  * `corrimientos` viene solo si se corrigió el inicio para atrás, pasando el día en que se corrió su tramo: los días agregados
  * van con los km de `antes`, y desde cada `vigenteDesde`, con los de `despues`.
+ *
+ * En el evento, `motivo` es «[reservado]» si la corrección es de velocidad o de carga por eje: es el fundamento del RTV
+ * (T2-01; Ley 25.326).
  */
 export type DatosSegmentoDeCapaCorregido = {
   segmentoId: string;
@@ -842,6 +846,7 @@ export type EventoSegmentosDeCapaCorridos = Evento<
 /**
  * El inicio corregido de una vez en los segmentos de una importación del anexo III o de los activos lineales (T1-444).
  * `corridos` viene solo si el inicio nuevo es de antes de correr un tramo (T1-517): los segmentos que esos días tenían otros km.
+ * En el evento, `motivo` es «[reservado]» si alguno es de velocidad o de carga por eje (T2-01; Ley 25.326).
  */
 export type DatosInicioDeImportacionCorregido = {
   importacionId: string;

@@ -10,12 +10,17 @@ import type { VersionNueva } from "../dominio/correccionDeCapas.ts";
 import { normalizarKm } from "../dominio/km.ts";
 import type { Numeraciones } from "../dominio/numeraciones.ts";
 import { DATO_QUE_DECIDE_EL_RTV, laDecideElRtv, type Rtv } from "../dominio/rtv.ts";
-import type { FechaCivil } from "../dominio/vigencia.ts";
+import { cambioSinFundamento } from "../dominio/textosEnLaAuditoria.ts";
+import { type FechaCivil, rigeEn } from "../dominio/vigencia.ts";
+import type { SegmentoPublico } from "./versionesDeSegmento.ts";
 
 /** El RTV que decide y la empresa de quien carga su decisión, que sale del usuario y no del pedido. */
 export type DecisionACargar = Rtv & { empresa: string };
-/** `empresa` es la de quien la cargó; el fundamento es el del cambio. */
-export type DecisionDelRtv = DecisionACargar & { decisionId: string; fundamento: string | null };
+/**
+ * `empresa` es la de quien la cargó; el fundamento es el del cambio. `escritura` es la misma en las que se registraron juntas:
+ * una corrección que toca varias versiones guarda un cambio por cada una, y es una sola decisión.
+ */
+export type DecisionDelRtv = DecisionACargar & { decisionId: string; fundamento: string | null; escritura: string };
 
 /** Guarda quién decidió cada uno de esos cambios. */
 export async function guardarDecisionDelRtv(
@@ -62,21 +67,28 @@ const CAMBIO_DEL_VALOR = sql`coalesce(
      when 'velocidad' then ${DATO_QUE_DECIDE_EL_RTV.velocidad}::text
      when 'carga-por-eje' then ${DATO_QUE_DECIDE_EL_RTV["carga-por-eje"]}::text end))::bigint,
   s.cambio_id)`;
-const DECISION = sql`d.id as "decisionId", d.nombre, d.cargo, d.empresa, c.fundamento`;
+const DECISION = sql`d.id as "decisionId", d.nombre, d.cargo, d.empresa, c.fundamento,
+  c.recurso || ' ' || c.registrado_en::text as escritura`;
 const enLista = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}::bigint`));
 
+/** Los pedazos de una versión un día en que rige, cada uno con la decisión que hizo regir ahí su valor. */
+export type DecisionesDeLosSegmentos = {
+  enElDia: (versionId: string, dia: FechaCivil) => PedazoDecidido<DecisionDelRtv | null>[];
+  /** Los días en que cambia quién decidió el valor de alguna de esas versiones. */
+  dias: FechaCivil[];
+};
+
 /**
- * Los pedazos de cada versión a una fecha, con la decisión que hizo regir ahí su valor, por su `versionId`. Es la del cambio
- * que puso el valor o, en los km, la vía o los días que una corrección le agregó después, la de esa corrección. `null` si no
- * tiene: se cargó antes de T2-01, o viene del anexo III.
+ * Quién decidió el valor de cada versión, cada día. Es la decisión del cambio que puso el valor o, en los km, la vía o los
+ * días que una corrección le agregó después, la de esa corrección. `null` si no tiene: se cargó antes de T2-01, o viene del
+ * anexo III.
  */
 export async function decisionesDeLosSegmentos(
   conexion: Conexion,
   segmentos: readonly SegmentoDeCapaDeLaRed[],
-  fecha: FechaCivil,
-  numeraciones: () => Promise<Numeraciones>,
-): Promise<Map<string, PedazoDecidido<DecisionDelRtv | null>[]>> {
-  if (segmentos.length === 0) return new Map();
+  n: Numeraciones,
+): Promise<DecisionesDeLosSegmentos> {
+  if (segmentos.length === 0) return { enElDia: () => [], dias: [] };
   const ids = segmentos.map((s) => s.versionId);
   const { rows: delValor } = await sql<{ versionId: string } & DecisionDelRtv>`
     select s.id::text as "versionId", ${DECISION}
@@ -91,13 +103,11 @@ export async function decisionesDeLosSegmentos(
       from red_ferroviaria.segmentos_de_capa s
       join red_ferroviaria.alcances_de_decisiones_del_rtv a
         on a.ramal = s.ramal and a.capa = s.capa and a.cambio_id > ${CAMBIO_DEL_VALOR}
-       and daterange(a.vigente_desde, a.vigente_hasta) @> ${fecha}::date
       join red_ferroviaria.decisiones_del_rtv d on d.cambio_id = a.cambio_id
       join red_ferroviaria.cambios c on c.id = d.cambio_id
      where s.id in (${enLista(ids)})
      order by a.cambio_id, a.id`.execute(conexion);
-  const n = agregados.length === 0 ? [] : await numeraciones();
-  return new Map(
+  const deCada = new Map(
     segmentos.map((s) => {
       const suya = delValor.find((d) => d.versionId === s.versionId);
       const alcances = agregados
@@ -106,21 +116,61 @@ export async function decisionesDeLosSegmentos(
           ...{ via, kmDesde, kmHasta, vigenteDesde, vigenteHasta },
           decision,
         }));
-      return [s.versionId, porDecision<DecisionDelRtv | null>(n, s, suya ? sinVersion(suya) : null, alcances, fecha)];
+      return [s.versionId, { segmento: s, delValor: suya ? sinVersion(suya) : null, alcances }];
     }),
   );
+  return {
+    enElDia: (versionId, dia) => {
+      const suyo = deCada.get(versionId);
+      if (suyo === undefined || !rigeEn(suyo.segmento, dia)) return [];
+      const alcances = suyo.alcances.filter((a) => rigeEn(a, dia));
+      return porDecision<DecisionDelRtv | null>(n, suyo.segmento, suyo.delValor, alcances, dia);
+    },
+    dias: agregados.flatMap((a) => [a.vigenteDesde, a.vigenteHasta ?? []].flat()),
+  };
 }
 
 const sinVersion = ({ versionId: _v, ...decision }: { versionId: string } & DecisionDelRtv): DecisionDelRtv => decision;
 
+/**
+ * Los segmentos con el fundamento de cada decisión del RTV tapado donde `ve` dice que no: es el mismo texto, en el cambio de
+ * la versión y en `respaldos`. De cualquier capa: la corrección del inicio de una importación lo pone también en la clase y en
+ * la intervención de esos km. Lo que no decidió un RTV, como lo importado del anexo III, no se tapa.
+ */
+export async function taparFundamentos<S extends Pick<SegmentoPublico, "versionId" | "cambio" | "respaldos">>(
+  conexion: Conexion,
+  segmentos: readonly S[],
+  ve: (decision: DecisionDelRtv, segmento: S) => boolean,
+): Promise<S[]> {
+  const decisiones = await decisionesDeLosRespaldos(
+    conexion,
+    segmentos.map((s) => s.versionId),
+  );
+  return segmentos.map((s) => {
+    const deEsta = decisiones.filter((d) => d.versionId === s.versionId);
+    if (deEsta.length === 0) return s;
+    const tapar = <T extends { fundamento: string | null }>(dato: T, campos: readonly string[]): T => {
+      const decision = deEsta.find((d) => campos.includes(d.campo))?.decision;
+      return decision === undefined || ve(decision, s) ? dato : cambioSinFundamento(dato);
+    };
+    const conRespaldos = deEsta.some((d) => d.conRespaldos);
+    return {
+      ...s,
+      cambio: tapar(s.cambio, [""]),
+      // Una versión sin respaldos propios los tiene todos en su cambio.
+      respaldos: s.respaldos.map((r) => tapar(r, conRespaldos ? r.campos : [""])),
+    };
+  });
+}
+
 /** De cada versión, la decisión del RTV de su cambio (`campo` vacío) y de los que respaldan cada uno de sus datos. */
-export async function decisionesDeLosRespaldos(
+async function decisionesDeLosRespaldos(
   conexion: Conexion,
   versionIds: readonly string[],
-): Promise<{ versionId: string; campo: string; decision: DecisionDelRtv }[]> {
+): Promise<{ versionId: string; campo: string; conRespaldos: boolean; decision: DecisionDelRtv }[]> {
   if (versionIds.length === 0) return [];
-  const { rows } = await sql<{ versionId: string; campo: string } & DecisionDelRtv>`
-    select s.id::text as "versionId", x.campo, ${DECISION}
+  const { rows } = await sql<{ versionId: string; campo: string; conRespaldos: boolean } & DecisionDelRtv>`
+    select s.id::text as "versionId", x.campo, s.respaldos is not null as "conRespaldos", ${DECISION}
       from red_ferroviaria.segmentos_de_capa s
       cross join lateral (
         select '' as campo, s.cambio_id as cambio_id
@@ -130,5 +180,5 @@ export async function decisionesDeLosRespaldos(
       join red_ferroviaria.decisiones_del_rtv d on d.cambio_id = x.cambio_id
       join red_ferroviaria.cambios c on c.id = d.cambio_id
      where s.id in (${enLista(versionIds)})`.execute(conexion);
-  return rows.map(({ versionId, campo, ...decision }) => ({ versionId, campo, decision }));
+  return rows.map(({ versionId, campo, conRespaldos, ...decision }) => ({ versionId, campo, conRespaldos, decision }));
 }

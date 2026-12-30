@@ -81,3 +81,51 @@ export function porDecision<D>(
     de.flatMap(({ metros, decision }) => metros.map((m) => ({ via, ...enSusKm(n, m, fecha), decision }))),
   );
 }
+
+/** Un valor con su decisión en unos km de una vía. `clave` es igual si no cambian ni el valor ni la decisión. */
+export type ValorDecidido = Progresivas & { via: Via; clave: string };
+
+/**
+ * Desde qué día rige seguido lo de `pedazo`, que es como está en `fecha`. Va para atrás por `dias`, los días en que algo cambió
+ * hasta esa fecha, del último al primero, y mira qué regía cada uno (`eseDia`) en la misma vía, aunque tuviera otros números.
+ * Corregir un km o correr el tramo empieza una versión nueva del segmento, pero no cambia su valor ni quién lo decidió
+ * (REQ-RED-033). Si una parte de los km lo tiene desde antes, el pedazo sale cortado ahí.
+ */
+export function desdeCuandoRige<P extends ValorDecidido>(
+  n: Numeraciones,
+  pedazo: P,
+  fecha: FechaCivil,
+  dias: readonly FechaCivil[],
+  eseDia: (dia: FechaCivil) => readonly ValorDecidido[],
+): (P & { vigenteDesde: FechaCivil })[] {
+  const enLaViaDe = (km: Progresivas, dia: FechaCivil) => unidos(enLaVia(n, km, dia));
+  const suyos = enLaViaDe(pedazo, fecha);
+  const porVia = viasDe(pedazo.via).map((via) => {
+    const de: { metros: Metros[]; vigenteDesde: FechaCivil }[] = [];
+    let quedan = suyos;
+    let vigenteDesde = dias[0] ?? fecha;
+    for (const dia of dias) {
+      const iguales = eseDia(dia)
+        .filter((p) => p.clave === pedazo.clave && viasDe(p.via).includes(via))
+        .flatMap((p) => enLaViaDe(p, dia));
+      const empiezan = menos(quedan, iguales);
+      if (empiezan.length > 0) de.push({ metros: unidos(empiezan), vigenteDesde });
+      quedan = unidos(menos(quedan, empiezan));
+      if (quedan.length === 0) break;
+      vigenteDesde = dia;
+    }
+    if (quedan.length > 0) de.push({ metros: quedan, vigenteDesde });
+    return { via, de };
+  });
+  const [primero, ...otros] = porVia.flatMap(({ de }) => de);
+  if (primero && otros.every((o) => o.vigenteDesde === primero.vigenteDesde)) {
+    return [{ ...pedazo, vigenteDesde: primero.vigenteDesde }];
+  }
+  return juntas(pedazo.via, porVia).flatMap(({ via, de }) =>
+    de
+      .flatMap(({ metros, vigenteDesde }) =>
+        metros.map((m) => ({ ...pedazo, via, ...enSusKm(n, m, fecha), vigenteDesde })),
+      )
+      .sort((a, b) => a.kmDesde - b.kmDesde),
+  );
+}

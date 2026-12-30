@@ -1,7 +1,7 @@
 // La velocidad máxima y la carga por eje permanentes de unos km, por segmento (T2-01; REQ-RED-010; técnico anexo III y
 // 25.3.7.9). Reglas puras: arma con los segmentos de las dos capas, que se cortan en km distintos, pedazos en los que cada una
 // vale lo mismo. Donde una capa tiene un hueco va «sin dato», nunca el valor de al lado (REQ-RED-008).
-import { SIN_DATO, type ValoresDeCapa, type Via } from "./capas.ts";
+import { SIN_DATO, type ValoresDeCapa, VIAS_DE_DOBLE_VIA, type Via } from "./capas.ts";
 import type { Progresivas } from "./elementosEncima.ts";
 import { enMetros, extremosEnMetros } from "./km.ts";
 import type { FechaCivil } from "./vigencia.ts";
@@ -9,11 +9,16 @@ import type { FechaCivil } from "./vigencia.ts";
 /** El valor permanente de una de las dos capas, con el segmento del que sale. */
 export type Prestacion<V> = {
   segmentoId: string;
-  /** Los km del segmento entero, que pueden ser más que los pedidos. */
+  /** Los km del segmento entero, que pueden ser más que los pedidos, en las progresivas de la fecha consultada. */
   kmDesde: number;
   kmHasta: number;
   valor: V;
+  /**
+   * Desde qué día rigen seguidos este valor y esta decisión en estos km. No es el inicio de la versión del segmento, que
+   * cambia al corregirle un km o al correr el tramo (`desdeCuandoRige`, `alcancesDelRtv.ts`).
+   */
   vigenteDesde: FechaCivil;
+  /** La baja de la versión del segmento que rige a la fecha: después puede seguir el mismo valor con otros km. */
   vigenteHasta: FechaCivil | null;
   /**
    * La decisión del RTV por la que el valor rige en estos km (`alcancesDelRtv.ts`); `null` si no tiene (viene del pliego, o
@@ -44,7 +49,7 @@ const sinVia = <V>({ via: _via, pedazo: _pedazo, ...prestacion }: DeUnaCapa<V>):
  */
 export function porVia(aca: CapasDePrestaciones): Omit<PrestacionesDeUnSegmento, "kmDesde" | "kmHasta">[] {
   const enDos = [...aca.velocidad, ...aca.cargaPorEje].some((s) => s.via !== "unica");
-  const vias: Via[] = enDos ? ["ascendente", "descendente"] : ["unica"];
+  const vias: readonly Via[] = enDos ? VIAS_DE_DOBLE_VIA : ["unica"];
   const deLa = <V>(segmentos: readonly DeUnaCapa<V>[], via: Via) => {
     const suyo = segmentos.find((s) => s.via === via) ?? segmentos.find((s) => s.via === "unica");
     return suyo ? sinVia(suyo) : SIN_DATO;
@@ -52,18 +57,23 @@ export function porVia(aca: CapasDePrestaciones): Omit<PrestacionesDeUnSegmento,
   return vias.map((via) => ({ via, velocidad: deLa(aca.velocidad, via), cargaPorEje: deLa(aca.cargaPorEje, via) }));
 }
 
-/** De lo que hay en un km, el pedazo que lo tiene en cada vía: en el km que comparten dos, el que empieza ahí. */
+/**
+ * De los pedazos de una capa, los que rigen en un km. Cada vía se resuelve entre los suyos y los de vía única: el que empieza
+ * ahí o lo cubre y, solo si no hay ninguno, el que termina ahí. Mirar cada vía por separado daría, donde la vía pasa de doble
+ * a única, la velocidad de la doble que termina, que puede ser mayor que la que rige (anexo IV 5.2).
+ */
 export function pedazosDelKm<P extends { via: Via; pedazo: Progresivas }>(pedazos: readonly P[], km: number): P[] {
   const m = enMetros(km);
-  return [...new Set(pedazos.map((p) => p.via))].flatMap((via) => {
-    const suyos = pedazos.filter((p) => p.via === via);
+  const deCadaVia = VIAS_DE_DOBLE_VIA.flatMap((via) => {
+    const suyos = pedazos.filter((p) => p.via === via || p.via === "unica");
     const empieza = suyos.find(({ pedazo }) => extremosEnMetros(pedazo)[0] <= m && m < extremosEnMetros(pedazo)[1]);
     const termina = suyos.find(({ pedazo }) => extremosEnMetros(pedazo)[1] === m);
     return empieza ?? termina ?? [];
   });
+  return [...new Set(deCadaVia)];
 }
 
-/** Los km pedidos que son de algún tramo, cortados donde cambia alguna de las dos capas o su decisión, de menor a mayor. */
+/** Los km pedidos que son de algún tramo, cortados donde cambia una de las dos capas, su decisión o su fecha, de menor a mayor. */
 export function prestacionesDe(
   tramos: readonly Progresivas[],
   capas: CapasDePrestaciones,
@@ -97,6 +107,6 @@ export function prestacionesDe(
 
 type Valores = Pick<PrestacionesDeUnSegmento, "velocidad" | "cargaPorEje">;
 const idDe = (p: Prestacion<unknown> | typeof SIN_DATO) =>
-  p === SIN_DATO ? SIN_DATO : `${p.segmentoId}/${p.decisionDelRtvId}`;
+  p === SIN_DATO ? SIN_DATO : `${p.segmentoId}/${p.decisionDelRtvId}/${p.vigenteDesde}`;
 const valenLoMismo = (a: Valores, b: Valores) =>
   idDe(a.velocidad) === idDe(b.velocidad) && idDe(a.cargaPorEje) === idDe(b.cargaPorEje);

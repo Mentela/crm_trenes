@@ -50,7 +50,7 @@ import {
   type Numeraciones,
   numeracionesDe,
 } from "../dominio/numeraciones.ts";
-import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
+import { cambioSinFundamento, sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   type CambioConVigencia,
   cambioInvalido,
@@ -61,7 +61,7 @@ import {
   type RespaldoDeDatos,
   validarCambio,
 } from "../dominio/vigencia.ts";
-import { type DecisionACargar, guardarDecisionDelRtv } from "./decisionesDelRtv.ts";
+import { type DecisionACargar, guardarDecisionDelRtv, taparFundamentos } from "./decisionesDelRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import { type ContextoDeEscritura, tramosDelRamal } from "./tramos.ts";
@@ -423,13 +423,21 @@ export async function registrarSegmentoDeCapa<E>(
       recurso: `red-ferroviaria.segmento-de-capa/${id}`,
       despues: { ...registrado, ...corridos, ...(rtv && { rtv }) },
     });
+    // Ley 25.326, art. 4: un evento va a otros módulos y pierde la regla de quién ve el fundamento del RTV (`quienVeAlRtv.ts`).
+    const publicado = rtv === undefined ? registrado : sinFundamento(registrado);
     await publicar(trx, {
       ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaRegistrado,
-      datos: { ...registrado, ...corridos },
+      datos: { ...publicado, ...corridos },
     });
     return registrado;
   });
 }
+
+const sinFundamento = (s: SegmentoDeCapaDeLaRed): SegmentoDeCapaDeLaRed => ({
+  ...s,
+  cambio: cambioSinFundamento(s.cambio),
+  respaldos: s.respaldos.map((r) => cambioSinFundamento(r)),
+});
 
 /** Registra un cambio de la red (REQ-RED-033) y devuelve su id. */
 export async function insertarCambio(
@@ -597,9 +605,15 @@ export async function cambiarClaseDeVia<E>(
       antes: sinNombreDeArchivo(anterior),
       despues: sinNombreDeArchivo(nueva),
     });
+    // El inicio de la clase lo pudo respaldar el motivo de un RTV, si se corrigió el de toda la importación.
+    const [antes, despues] = (await taparFundamentos(trx, [anterior, nueva], () => false)) as [
+      SegmentoDeClaseDeLaRed,
+      SegmentoDeClaseDeLaRed,
+    ];
+    const { linea, ramal } = vigente;
     await publicar(trx, {
       ...EVENTOS_DE_RED_FERROVIARIA.claseDeViaCambiada,
-      datos: sinNombreDeArchivo({ segmentoId, linea: vigente.linea, ramal: vigente.ramal, anterior, nueva }),
+      datos: sinNombreDeArchivo({ segmentoId, linea, ramal, anterior: antes, nueva: despues }),
     });
     return nueva;
   });
