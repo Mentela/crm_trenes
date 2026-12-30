@@ -25,7 +25,12 @@
 //   marca queda puesta: si falta la regla, la columna entera sigue afuera.
 // - Determinista: cada valor sale con su representación de texto de PostgreSQL (zona horaria y estilos fijos) y las
 //   filas en el orden de la clave primaria; los mismos datos dan las mismas huellas.
-// - Por lotes: un cursor dentro de una transacción REPEATABLE READ de solo lectura, de `tamanoDeLote` filas por vez.
+// - Por lotes: un cursor dentro de una transacción REPEATABLE READ de solo lectura, de hasta `tamanoDeLote` filas por vez.
+// - Por partes (técnico 9.2.6, T1-644): la entrega no puede fallar por la cantidad de datos. El archivo se escribe a medida
+//   que se arma, sin juntar un lote ni una fila en un solo texto. Y un lote se corta antes de pasar
+//   `BYTES_POR_LECTURA`: otro cursor, con el mismo filtro y el mismo orden, mide las filas sin traerlas. El límite que
+//   queda es el de una fila: cada columna tiene que entrar en un texto de Node (unos 512 MB) y la fila en 1 GB, que es lo
+//   que PostgreSQL manda de una vez. Con una regla, además, lo que la regla use.
 // - Una sola foto para varios esquemas (T1-127, entrega final de T1-126): si `db` es una transacción del llamador, la
 //   exportación la usa en lugar de abrir otra, como `verificarCadena` de @crm/auditoria, y exige que sea REPEATABLE
 //   READ o SERIALIZABLE de solo lectura. Trabaja dentro de un savepoint que deshace al terminar: el formato fijo y el
@@ -43,7 +48,7 @@
 //   apertura y borrado) usa esa ruta absoluta; si no existía se crea sin `recursive`, así algo que aparece entre el
 //   control y la creación (carpeta, archivo o enlace) hace fallar la exportación en lugar de recibir el paquete.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { isPromise } from "node:util/types";
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
@@ -144,7 +149,7 @@ type OpcionesComunes = {
    * que es una credencial o que es parte de la clave primaria hace fallar la exportación, también con `incluirReservados`.
    */
   reglas?: Readonly<Record<`${string}.${string}`, ReglaDeColumna>>;
-  /** Filas por lote leído de la base (por defecto, 1000). */
+  /** Filas por lote leído de la base, como mucho (por defecto, 1000): con filas grandes el lote es más chico (T1-644). */
   tamanoDeLote?: number;
   /** Se llama después de leer cada lote; sirve para observar la lectura. */
   alLeerLote?: (tabla: string, filas: number) => void;
@@ -200,6 +205,13 @@ export type TablaSinPermiso = { tabla: string; dueno: string };
 export const ARCHIVO_DE_MANIFIESTO = "manifiesto.json";
 /** Modo de los archivos del paquete: pueden llevar datos reservados, solo los lee el dueño. */
 const MODO_DE_ARCHIVO = 0o600;
+
+/** Cuánto se lee de la base de una vez, como mucho (T1-644). Una fila más grande se lee sola. */
+const BYTES_POR_LECTURA = 16 * 1024 * 1024;
+/** Caracteres que se juntan antes de escribirlos, y de a cuántos se escribe un campo más largo que eso (T1-644). */
+const CARACTERES_POR_ESCRITURA = 1024 * 1024;
+/** De a cuánto se lee cada archivo al comprobar una exportación recibida (T1-653). */
+const BYTES_POR_TROZO = 1024 * 1024;
 
 const IDENTIFICADOR = /^[a-z_][a-z0-9_]{0,62}$/;
 const MARCA_DE_RESERVADO = /^\s*reservado\b/i;
@@ -396,10 +408,14 @@ async function exportarEnFoto(
   };
   const handle = await crearArchivo(carpeta, ARCHIVO_DE_MANIFIESTO);
   try {
-    await handle.write(`${JSON.stringify(manifiesto, null, 2)}\n`);
-  } finally {
+    // Técnico 9.2.6 (T1-644): `write` puede escribir solo una parte, sin fallar, si el disco se está llenando.
+    await handle.writeFile(`${JSON.stringify(manifiesto, null, 2)}\n`);
+  } catch (error) {
     await handle.close();
+    await rm(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), { force: true });
+    throw error;
   }
+  await handle.close();
   return manifiesto;
 }
 
@@ -740,41 +756,71 @@ async function exportarTabla(
   const orden = tabla.clave.length > 0 ? sql.join(tabla.clave.map((c) => sql.ref(`t.${c}`))) : sql`t::text collate "C"`;
   const donde = filtro ? condicionDeFiltro(esquema, filtro) : sql`true`;
 
+  const desde = sql`from ${sql.table(`${esquema}.${tabla.nombre}`)} as t where ${donde} order by ${orden}`;
+  // Lo que ocupa cada fila como texto. `float8` llega como número y no se desborda.
+  const ocupa = sql.join(
+    [sql`0::float8`, ...columnas.map((c) => sql`coalesce(octet_length(${sql.ref(`t.${c}`)}::text), 0)`)],
+    sql` + `,
+  );
+
+  // En el JSON, el orden de las claves de un objeto: una que es un número va primero.
+  const claves = Object.keys(Object.fromEntries(columnas.map((c) => [c, null])));
+
   const hash = createHash("sha256");
   // Si la apertura falla no hay nada que borrar: con `wx`, el `rm` de abajo solo borra lo que este llamado creó.
   const handle = await crearArchivo(carpeta, archivo);
   let filas = 0;
   try {
-    const escribir = async (texto: string) => {
-      hash.update(texto);
-      await handle.write(texto);
+    let pendiente = "";
+    const volcar = async () => {
+      const contenido = Buffer.from(pendiente);
+      pendiente = "";
+      hash.update(contenido);
+      // `writeFile` sigue desde donde quedó y, a diferencia de `write`, insiste hasta escribir todo.
+      await handle.writeFile(contenido);
     };
-    await escribir(formato === "csv" ? `${columnas.map(campoCsv).join(",")}\n` : "[");
-
-    await sql`declare crm_exportacion no scroll cursor for
-      select ${seleccion} from ${sql.table(`${esquema}.${tabla.nombre}`)} as t where ${donde} order by ${orden}`.execute(
-      trx,
-    );
-    for (;;) {
-      const { rows } = await sql<FilaDeTexto>`fetch forward ${sql.lit(tamanoDeLote)} from crm_exportacion`.execute(trx);
-      if (rows.length === 0) break;
-      alLeerLote?.(tabla.nombre, rows.length);
-      let bloque = "";
-      for (const leida of rows) {
-        const fila = aplicarReglas(leida, reglas, filas + 1);
-        if (formato === "csv") {
-          bloque += `${columnas.map((c) => (fila[c] === null ? "" : campoCsv(fila[c] as string))).join(",")}\n`;
-        } else {
-          const objeto = Object.fromEntries(columnas.map((c) => [c, fila[c] ?? null]));
-          bloque += `${filas === 0 ? "\n" : ",\n"}${JSON.stringify(objeto)}`;
-        }
-        filas++;
+    /** Solo espera cuando hay que escribir: con filas chicas, esperar por cada parte tardaría más que armarlas. */
+    const escribir = async (partes: Iterable<string>) => {
+      for (const parte of partes) {
+        pendiente += parte;
+        if (pendiente.length >= CARACTERES_POR_ESCRITURA) await volcar();
       }
-      await escribir(bloque);
-      if (rows.length < tamanoDeLote) break;
+    };
+    await escribir([formato === "csv" ? `${columnas.map(campoCsv).join(",")}\n` : "["]);
+
+    // T1-644: la foto es una sola y el orden es el mismo, así que los dos cursores recorren las mismas filas.
+    await sql`declare crm_exportacion_medida no scroll cursor for select ${ocupa} as bytes ${desde}`.execute(trx);
+    await sql`declare crm_exportacion no scroll cursor for select ${seleccion} ${desde}`.execute(trx);
+    for (;;) {
+      const { rows: medidas } = await sql<{ bytes: number }>`
+        fetch forward ${sql.lit(tamanoDeLote)} from crm_exportacion_medida`.execute(trx);
+      for (const cantidad of repartir(medidas.map((m) => m.bytes))) {
+        const { rows } = await sql<FilaDeTexto>`fetch forward ${sql.lit(cantidad)} from crm_exportacion`.execute(trx);
+        if (rows.length !== cantidad) {
+          throw new ErrorDeExportacion(`La lectura de "${esquema}.${tabla.nombre}" dio otra cantidad de filas`);
+        }
+        alLeerLote?.(tabla.nombre, rows.length);
+        for (const leida of rows) {
+          const fila = aplicarReglas(leida, reglas, filas + 1);
+          if (formato === "csv") await escribir(filaCsv(fila, columnas));
+          else {
+            await escribir([filas === 0 ? "\n" : ",\n"]);
+            await escribir(filaJson(fila, claves));
+          }
+          filas++;
+        }
+      }
+      if (medidas.length < tamanoDeLote) break;
     }
-    await sql`close crm_exportacion`.execute(trx);
-    if (formato === "json") await escribir(filas === 0 ? "]\n" : "\n]\n");
+    // Técnico 9.2.6: la entrega no sale incompleta sin avisar. El corte lo decide lo medido, así que se comprueba que al
+    // cursor que lee no le quede ninguna fila.
+    const { rows: sobrantes } = await sql`fetch forward 1 from crm_exportacion`.execute(trx);
+    if (sobrantes.length > 0) {
+      throw new ErrorDeExportacion(`La lectura de "${esquema}.${tabla.nombre}" tiene más filas que las medidas`);
+    }
+    await sql`close crm_exportacion; close crm_exportacion_medida`.execute(trx);
+    if (formato === "json") await escribir([filas === 0 ? "]\n" : "\n]\n"]);
+    await volcar();
   } catch (error) {
     await handle.close();
     await rm(path.join(carpeta, archivo), { force: true });
@@ -784,32 +830,170 @@ async function exportarTabla(
   return { tabla: tabla.nombre, archivo, filas, huella: hash.digest("hex"), columnas };
 }
 
+/** Cuántas filas leer cada vez para no pasar `BYTES_POR_LECTURA` (T1-644); nunca menos de una. */
+function* repartir(medidas: readonly number[]): Generator<number> {
+  let cantidad = 0;
+  let suma = 0;
+  for (const bytes of medidas) {
+    if (cantidad > 0 && suma + bytes > BYTES_POR_LECTURA) {
+      yield cantidad;
+      cantidad = 0;
+      suma = 0;
+    }
+    cantidad++;
+    suma += bytes;
+  }
+  if (cantidad > 0) yield cantidad;
+}
+
+/** Una fila en CSV, por partes: ningún campo largo se copia entero (T1-644). */
+function* filaCsv(fila: FilaDeTexto, columnas: readonly string[]): Generator<string> {
+  let separador = "";
+  for (const columna of columnas) {
+    yield separador;
+    separador = ",";
+    const valor = fila[columna] ?? null;
+    if (valor === null) continue;
+    if (valor.length <= CARACTERES_POR_ESCRITURA) yield campoCsv(valor);
+    else if (!llevaComillas(valor)) yield* enPartes(valor);
+    else {
+      yield '"';
+      for (const parte of enPartes(valor)) yield duplicarComillas(parte);
+      yield '"';
+    }
+  }
+  yield "\n";
+}
+
+/** Una fila en JSON, por partes: el mismo texto que da `JSON.stringify` con el objeto entero (T1-644). */
+function* filaJson(fila: FilaDeTexto, claves: readonly string[]): Generator<string> {
+  let separador = "{";
+  for (const clave of claves) {
+    yield `${separador}${JSON.stringify(clave)}:`;
+    separador = ",";
+    const valor = fila[clave] ?? null;
+    if (valor === null || valor.length <= CARACTERES_POR_ESCRITURA) yield JSON.stringify(valor);
+    else {
+      yield '"';
+      for (const parte of enPartes(valor)) yield JSON.stringify(parte).slice(1, -1);
+      yield '"';
+    }
+  }
+  yield claves.length > 0 ? "}" : "{}";
+}
+
+/** El texto en partes de hasta `CARACTERES_POR_ESCRITURA`, sin separar un par sustituto: suelto, no tiene UTF-8. */
+function* enPartes(texto: string): Generator<string> {
+  for (let desde = 0; desde < texto.length; ) {
+    let hasta = Math.min(desde + CARACTERES_POR_ESCRITURA, texto.length);
+    const ultimo = texto.charCodeAt(hasta - 1);
+    if (hasta < texto.length && ultimo >= 0xd800 && ultimo <= 0xdbff) hasta--;
+    yield texto.slice(desde, hasta);
+    desde = hasta;
+  }
+}
+
 /**
  * Campo CSV (RFC 4180): entre comillas si tiene coma, comillas o fin de línea, y siempre el texto vacío, así un campo
  * vacío sin comillas es NULL y `""` es el texto vacío.
  */
 function campoCsv(valor: string): string {
-  return valor === "" || /[",\r\n]/.test(valor) ? `"${valor.replaceAll('"', '""')}"` : valor;
+  return valor === "" || llevaComillas(valor) ? `"${duplicarComillas(valor)}"` : valor;
 }
 
-export type ResultadoDeVerificacion = { valida: boolean; alterados: string[]; faltantes: string[] };
+const llevaComillas = (valor: string) => /[",\r\n]/.test(valor);
+const duplicarComillas = (valor: string) => valor.replaceAll('"', '""');
 
-/** Recalcula la huella de cada archivo del manifiesto de `carpeta` y dice cuáles cambiaron o faltan. */
+export type ResultadoDeVerificacion = {
+  /** `true` solo si se leyeron enteros todos los archivos del manifiesto y coinciden sus huellas. */
+  valida: boolean;
+  /** Se leyeron enteros y su huella no coincide. */
+  alterados: string[];
+  /** No están en la carpeta. */
+  faltantes: string[];
+  /** Están, pero no se pudieron leer enteros: no se sabe si cambiaron. Solo si hay. */
+  ilegibles?: string[];
+};
+
+/** Lo que la verificación usa del manifiesto. */
+type ArchivoConHuella = Pick<TablaExportada, "archivo" | "huella">;
+
+/**
+ * Recalcula la huella de cada archivo del manifiesto de `carpeta` y dice cuáles cambiaron, faltan o no se pudieron
+ * leer. Técnico 9.2.6 (T1-653): lee por trozos, así que no hay un tamaño máximo, y lo que no se pudo leer nunca se da
+ * por bueno. Sin un manifiesto legible no hay qué comparar: lanza `ErrorDeExportacion`, sin citar su contenido.
+ */
 export async function verificarExportacion(carpeta: string): Promise<ResultadoDeVerificacion> {
-  const manifiesto = JSON.parse(await readFile(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
   const alterados: string[] = [];
   const faltantes: string[] = [];
-  for (const { archivo, huella } of manifiesto.tablas) {
-    if (path.basename(archivo) !== archivo)
-      throw new ErrorDeExportacion(`Archivo inválido en el manifiesto: ${archivo}`);
-    let contenido: Buffer;
-    try {
-      contenido = await readFile(path.join(carpeta, archivo));
-    } catch {
-      faltantes.push(archivo);
-      continue;
-    }
-    if (createHash("sha256").update(contenido).digest("hex") !== huella) alterados.push(archivo);
+  const ilegibles: string[] = [];
+  for (const { archivo, huella } of await leerManifiesto(carpeta)) {
+    const leida = await huellaDelArchivo(path.join(carpeta, archivo));
+    if (leida === "falta") faltantes.push(archivo);
+    else if (leida === "ilegible") ilegibles.push(archivo);
+    else if (leida.huella !== huella) alterados.push(archivo);
   }
-  return { valida: alterados.length === 0 && faltantes.length === 0, alterados, faltantes };
+  const valida = alterados.length === 0 && faltantes.length === 0 && ilegibles.length === 0;
+  return { valida, alterados, faltantes, ...(ilegibles.length > 0 ? { ilegibles } : {}) };
+}
+
+const codigoDe = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
+
+/**
+ * Los archivos que lista el manifiesto. Los errores no llevan la causa ni lo leído: `JSON.parse` cita el texto, y el
+ * paquete puede tener datos reservados.
+ */
+async function leerManifiesto(carpeta: string): Promise<ArchivoConHuella[]> {
+  let texto: string;
+  try {
+    texto = await readFile(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), "utf8");
+  } catch (error) {
+    const codigo = codigoDe(error);
+    if (codigo === "ENOENT") throw new ErrorDeExportacion(`Falta ${ARCHIVO_DE_MANIFIESTO}`);
+    throw new ErrorDeExportacion(`No se pudo leer ${ARCHIVO_DE_MANIFIESTO} (${codigo ?? "error desconocido"})`);
+  }
+  let tablas: unknown;
+  try {
+    tablas = (JSON.parse(texto) as Partial<Manifiesto> | null)?.tablas;
+  } catch {
+    throw new ErrorDeExportacion(`${ARCHIVO_DE_MANIFIESTO} está roto: no es un JSON válido`);
+  }
+  if (!Array.isArray(tablas)) throw new ErrorDeExportacion(`${ARCHIVO_DE_MANIFIESTO} está roto: no lista las tablas`);
+  return tablas.map((tabla: Partial<ArchivoConHuella> | null, i) => {
+    const { archivo, huella } = tabla ?? {};
+    // Solo archivos de la carpeta: una ruta a otro lado comprobaría algo que no es del paquete.
+    if (typeof archivo !== "string" || typeof huella !== "string" || path.basename(archivo) !== archivo) {
+      throw new ErrorDeExportacion(
+        `${ARCHIVO_DE_MANIFIESTO} está roto: la tabla ${i + 1} no dice su archivo y su huella`,
+      );
+    }
+    return { archivo, huella };
+  });
+}
+
+/** La huella de un archivo, leído por trozos. Solo falta si no existe al abrirlo; con cualquier otro error, ilegible. */
+async function huellaDelArchivo(ruta: string): Promise<{ huella: string } | "falta" | "ilegible"> {
+  let handle: FileHandle;
+  try {
+    handle = await open(ruta, "r");
+  } catch (error) {
+    return codigoDe(error) === "ENOENT" ? "falta" : "ilegible";
+  }
+  try {
+    const hash = createHash("sha256");
+    try {
+      const trozo = Buffer.allocUnsafe(BYTES_POR_TROZO);
+      for (;;) {
+        const { bytesRead } = await handle.read(trozo, 0, trozo.length, null);
+        if (bytesRead === 0) break;
+        hash.update(trozo.subarray(0, bytesRead));
+      }
+    } finally {
+      await handle.close();
+    }
+    return { huella: hash.digest("hex") };
+  } catch {
+    // Un error a mitad de la lectura o al cerrar: lo que se alcanzó a leer no dice nada del archivo.
+    return "ilegible";
+  }
 }
