@@ -71,6 +71,7 @@ const CON_NUMERACION: Record<string, readonly [tabla: string, columna: string, d
   "/red/correcciones/segmentos-de-capa": ["red_ferroviaria.segmentos_de_capa", "id", "versionId"],
   "/red/correcciones/progresivas": ["red_ferroviaria.tramos", "tramo_id", "tramoId"],
   "/red/correcciones/km-de-estaciones": ["red.estaciones", "id", "estacionId"],
+  "/red/correcciones/datos-de-estaciones": ["red.estaciones", "id", "estacionId"],
   "/red/correcciones/datos-de-pasos-a-nivel": ["red_ferroviaria.pasos_a_nivel", "id", "pasoANivelId"],
   "/red/correcciones/datos-de-obras-de-arte": ["red_ferroviaria.obras_de_arte", "id", "obraDeArteId"],
 };
@@ -109,7 +110,7 @@ export async function crearEntorno(dependencias: Partial<DependenciasDeRedFerrov
   async function conNumeracion(url: string, payload: object): Promise<object> {
     const p = payload as Record<string, unknown>;
     if (!(url in CON_NUMERACION) || "numeracion" in p) return payload;
-    if (!["km", "kmDesde", "kmHasta", "kmInicial"].some((c) => p[c] !== undefined)) return payload;
+    if (!["km", "kmDesde", "kmHasta", "kmInicial", "limitesDePatio"].some((c) => p[c] !== undefined)) return payload;
     const fila = CON_NUMERACION[url];
     let { ramal } = p;
     if (fila) {

@@ -483,6 +483,39 @@ export type TablasDeRedFerroviaria = {
     cambio_id: ColumnType<string, string, never>;
     registrado_en: ColumnType<Date, never, never> & Generated<Date>;
   };
+  /**
+   * Correcciones del tipo y de los límites de patio de una estación (T1-420). Solo se agregan. `puntos_de_la_red` guarda lo
+   * cargado: para leer una estación a una fecha se usa `aplicacion/datosDeEstacion.ts`.
+   */
+  "red_ferroviaria.correcciones_de_puntos": {
+    id: GeneratedAlways<string>;
+    estacion_id: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    tipo_anterior: ColumnType<string, string, never>;
+    patio_km_inicio_anterior: ColumnType<string | null, string | null, never>;
+    patio_km_fin_anterior: ColumnType<string | null, string | null, never>;
+    tipo: ColumnType<string, string, never>;
+    patio_km_inicio: ColumnType<string | null, string | null, never>;
+    patio_km_fin: ColumnType<string | null, string | null, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
+  /** Correcciones de la posición de una estación (T1-420); `null` es sin posición. Solo se agregan. */
+  "red_ferroviaria.correcciones_de_posiciones": {
+    id: GeneratedAlways<string>;
+    estacion_id: ColumnType<string, string, never>;
+    caso: ColumnType<string, string, never>;
+    latitud_anterior: ColumnType<string | null, string | number | null, never>;
+    longitud_anterior: ColumnType<string | null, string | number | null, never>;
+    latitud_original: ColumnType<string | null, string | null, never>;
+    longitud_original: ColumnType<string | null, string | null, never>;
+    latitud: ColumnType<string | null, string | number | null, never>;
+    longitud: ColumnType<string | null, string | number | null, never>;
+    vigente_desde: Fecha;
+    cambio_id: ColumnType<string, string, never>;
+    registrado_en: ColumnType<Date, never, never> & Generated<Date>;
+  };
   /** Calificación de cada OdA con fecha, origen e inspector (REQ-RED-018). Solo se agregan. */
   "red_ferroviaria.calificaciones_de_obras_de_arte": {
     id: GeneratedAlways<string>;

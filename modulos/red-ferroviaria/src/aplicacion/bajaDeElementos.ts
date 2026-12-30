@@ -29,6 +29,7 @@ import { bloquearCapasDelRamal, insertarCambio, versionesDelSegmento } from "./c
 import { cargar } from "./cargaInicial.ts";
 import { condicionesDelPaso } from "./condicionLegal.ts";
 import { candadoDelElemento, estaDadoDeBaja } from "./dadosDeBaja.ts";
+import { atributosALaFecha } from "./datosDeEstacion.ts";
 import { type DependenciasDeEscritura, exigirMotivo, type TablasDeEscritura } from "./escrituraDelUsuario.ts";
 import { obrasConSusDatos } from "./obrasDeArte.ts";
 import { inicioDelPaso, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
@@ -100,7 +101,7 @@ async function leerEstacion(trx: Trx, id: string): Promise<QueSale> {
       from red.estaciones e
       join lateral (select * from red.km_de_estaciones x where x.estacion = e.id
                      order by x.vigente_desde desc limit 1) k on true
-      left join red_ferroviaria.puntos_de_la_red p on p.estacion_id = e.id
+      left join ${atributosALaFecha("9999-12-31")} p on p.estacion_id = e.id
      where e.id = ${id}::bigint`.execute(trx);
   if (!rows[0]) throw noEncontrado("Estación", id);
   const { km, desde, hasta, antes } = rows[0];
