@@ -156,7 +156,10 @@ describe("registro del worker (ADR 0009 §2)", () => {
       DATABASE_URL_EXPORTACION: "postgres://crm_exportacion:clave@localhost:5432/crm",
       ARCHIVOS_S3_BUCKET: "crm-archivos",
     });
-    const conExportacion = componerModulos({ configuracion, exportacion });
+    const conExportacion = componerModulos({
+      configuracion,
+      exportacion: exportacion && { ...exportacion, disco: { maquina: "worker-1", carpeta: "/datos/worker/id" } },
+    });
     expect(conExportacion.trabajos.map((t) => t.nombre)).toEqual(["exportacion.completa"]);
     expect(conExportacion.trabajos[0]?.encoladoPor).toEqual({
       suscriptor: "exportacion.encolar-exportacion-completa",

@@ -33,10 +33,13 @@ const CONCESION_DE_PRODUCCION = {
   CONCESION_FIRMA_DEL_CONTRATO: "2026-11-01",
 };
 
-/** Lo que la exportación completa necesita en producción (configuracionDeExportacion.ts, ADR 0015; T1-126). */
+/** Lo que la exportación completa necesita en producción (configuracionDeExportacion.ts, ADR 0015; T1-126), con la
+ * máquina y la carpeta del id de su disco (configuracionDelDisco.ts, ADR 0024; T1-427). */
 const EXPORTACION_DE_PRODUCCION = {
   DATABASE_URL_EXPORTACION: "postgres://crm_exportacion:clave@localhost:5432/crm",
   ARCHIVOS_S3_BUCKET: "crm-archivos",
+  WORKER_MAQUINA: "worker-1",
+  WORKER_CARPETA_DEL_DISCO: "/datos/worker/id",
 };
 
 type OpcionesDeLanzar = {
@@ -55,6 +58,8 @@ function lanzar(entorno: Record<string, string | undefined>, { antes, stdout }: 
     DATABASE_URL_MIGRACION: ___,
     DATABASE_URL_EXPORTACION: ____,
     ARCHIVOS_S3_BUCKET: _____,
+    WORKER_MAQUINA: _______,
+    WORKER_CARPETA_DEL_DISCO: ________,
     NODE_ENV: __,
     ...heredado
   } = process.env;
@@ -207,6 +212,17 @@ describe("proceso del worker", () => {
     expect(codigo).toBe(1);
     expect(salida.stderr).toContain("DATABASE_URL_EXPORTACION: obligatoria en producción");
     expect(salida.stderr).not.toContain("CONCESION_");
+  }, 30_000);
+
+  it("REQ-PLA-011: en producción, sin el nombre de la máquina ni la carpeta de su disco, no arranca y las nombra con lo demás", async () => {
+    const { WORKER_MAQUINA: _, WORKER_CARPETA_DEL_DISCO: __, ...sinDisco } = EXPORTACION_DE_PRODUCCION;
+    const { proceso, salida } = lanzar({ ...CONCESION_DE_PRODUCCION, ...sinDisco, NODE_ENV: "production" });
+    const [codigo] = await once(proceso, "exit");
+    expect(codigo).toBe(1);
+    expect(salida.stderr.match(/Configuración inválida del worker/g)).toHaveLength(1);
+    for (const variable of ["DATABASE_URL_WORKER", "WORKER_MAQUINA", "WORKER_CARPETA_DEL_DISCO"]) {
+      expect(salida.stderr).toContain(`  - ${variable}: obligatoria en producción`);
+    }
   }, 30_000);
 
   it("REQ-PLA-003: en producción, con migraciones pendientes, no migra, sale con 1 y dice cómo migrar", async () => {
