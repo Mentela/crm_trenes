@@ -13,7 +13,8 @@
 //     dentro de ella, verifica la cadena de auditoría (`verificarCadena`) y exporta cada esquema con
 //     `exportarEsquemaCompleto` (T1-127). La cadena verificada es la que va en el archivo. Sin los datos reservados, lo
 //     que cada evento declara reservado sale como «[reservado]» (reservadosDeLosEventos.ts, T1-480), y los textos libres
-//     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469). Con y sin ellos, la dirección de cada sistema
+//     de sucesos y sus huellas no salen (`RESERVADOS_POR_ESQUEMA`, T1-469); el informe conjunto y el inventario inicial salen
+//     sin los nombres de personas (contenidosDeBienes.ts, T1-509). Con y sin ellos, la dirección de cada sistema
 //     suscripto sale solo hasta el puerto (direccionesDeSuscripciones.ts, T1-562). La auditoría sale siempre entera, para que
 //     quien recibe recalcule la cadena, y con ella lo que cada módulo auditó en claro, aunque su migración lo marque
 //     `reservado` y el manifiesto lo declare excluido de su tabla. Hoy: los fundamentos y las observaciones técnicas de
@@ -77,6 +78,12 @@ import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker
 import { dejarEnElLog, escribirFalla, QUE_QUEDO_EN_EL_LOG } from "../fallas.ts";
 import type { ColaDeTrabajo, ContextoDeTrabajo, TrabajoADemanda } from "../trabajos.ts";
 import { RAIZ_DEL_MONOREPO } from "../worker.ts";
+import {
+  type ContenidoTapado,
+  leerInformesConHuellaSinSal,
+  NOTA_DE_LOS_CONTENIDOS,
+  reservarContenidosDeBienes,
+} from "./contenidosDeBienes.ts";
 import { exportarEsquemaSinDirecciones, NOTA_DE_LAS_DIRECCIONES } from "./direccionesDeSuscripciones.ts";
 import { type EntradaDelPaquete, empaquetar } from "./empaquetado.ts";
 import { reservarDatosDelEvento } from "./reservadosDeLosEventos.ts";
@@ -175,6 +182,8 @@ export type ManifiestoDelPaquete = {
   cabeza: { secuencia: number; huella: string };
   /** Lo que quien recibe tiene que saber para no leer mal un archivo (contrato 7.6.4.2; T1-562). */
   notas: string[];
+  /** Solo sin los datos reservados: qué se tapó en los contenidos que salen con una parte reservada (T1-509). */
+  contenidosTapados?: ContenidoTapado[];
   /** El manifiesto de cada esquema (`exportarEsquemaCompleto`), con lo excluido y las tablas sin permiso. */
   esquemas: Manifiesto[];
   /** Cada archivo del paquete, salvo este manifiesto, con su tamaño y su SHA-256. */
@@ -273,22 +282,28 @@ export function crearTrabajoDeExportacionCompleta(
           // `verificarCadena` sobre la misma transacción: la cadena verificada es la que se exporta.
           const cadena = await verificarCadenaEn(trx);
           const manifiestos: Manifiesto[] = [];
+          const contenidosTapados: ContenidoTapado[] = [];
           for (const esquema of lista) {
             senal.throwIfAborted();
-            manifiestos.push(
-              await exportarEsquemaSinDirecciones(trx, {
-                esquema,
-                destino: path.join(destino, esquema),
-                formato: "csv",
-                incluirReservados: incluyeReservados,
-                credenciales: CREDENCIALES_POR_ESQUEMA[esquema] ?? [],
-                reservados: { columnas: RESERVADOS_POR_ESQUEMA[esquema]?.columnas ?? [] },
-                reglas: RESERVADOS_POR_ESQUEMA[esquema]?.reglas ?? {},
-                alLeerLote: () => senal.throwIfAborted(),
-              }),
-            );
+            const contenidos =
+              esquema === "bienes" && !incluyeReservados
+                ? reservarContenidosDeBienes(await leerInformesConHuellaSinSal(trx))
+                : null;
+            const manifiesto = await exportarEsquemaSinDirecciones(trx, {
+              esquema,
+              destino: path.join(destino, esquema),
+              formato: "csv",
+              incluirReservados: incluyeReservados,
+              credenciales: CREDENCIALES_POR_ESQUEMA[esquema] ?? [],
+              reservados: { columnas: RESERVADOS_POR_ESQUEMA[esquema]?.columnas ?? [] },
+              reglas: RESERVADOS_POR_ESQUEMA[esquema]?.reglas ?? {},
+              reglasDeReservadas: contenidos?.reglas ?? {},
+              alLeerLote: () => senal.throwIfAborted(),
+            });
+            manifiestos.push(manifiesto);
+            contenidosTapados.push(...(contenidos?.tapados(manifiesto) ?? []));
           }
-          return { snapshot, cadena, manifiestos, esquemas: lista };
+          return { snapshot, cadena, manifiestos, contenidosTapados, esquemas: lista };
         });
     } finally {
       await pool.end();
@@ -322,7 +337,12 @@ export function crearTrabajoDeExportacionCompleta(
       generadoEn: generadoEn.toISOString(),
       foto: { snapshot: foto.snapshot, aislamiento: "repeatable read" },
       cabeza: { secuencia: foto.cadena.registros, huella: foto.cadena.cabeza },
-      notas: [NOTA_DE_LAS_DIRECCIONES, NOTA_DE_LOS_CAMBIOS_DEL_SUCESO],
+      notas: [
+        NOTA_DE_LAS_DIRECCIONES,
+        NOTA_DE_LOS_CAMBIOS_DEL_SUCESO,
+        ...(foto.contenidosTapados.length > 0 ? [NOTA_DE_LOS_CONTENIDOS] : []),
+      ],
+      ...(foto.contenidosTapados.length > 0 ? { contenidosTapados: foto.contenidosTapados } : {}),
       esquemas: foto.manifiestos,
       archivos,
     };
