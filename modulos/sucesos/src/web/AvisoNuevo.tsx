@@ -30,8 +30,10 @@ import {
   verificarAlta,
 } from "./api.ts";
 import {
+  AyudaSinNombres,
   BotonOcupable,
   CampoDeSeleccion,
+  CampoDeTexto,
   CampoDeTextoLargo,
   CampoSiNo,
   Casilla,
@@ -558,7 +560,30 @@ function FormularioDelAviso({
   const cantidad = (campo: "fatales" | "heridosGraves" | "heridosLeves", etiqueta: string) =>
     texto(campo, etiqueta, { inputMode: "numeric", pattern: "[0-9]*", placeholder: "0", maxLength: 4 });
 
-  const dato = (id: DatoMinimoId, children: ReactNode) => {
+  /** El id de la ayuda de un dato que queda a la vista. */
+  const idSinNombres = (id: DatoMinimoId) => ID(`${id}-sin-nombres`);
+
+  /** Un texto que queda a la vista: se describe con la ayuda de su dato (Ley 25.326, arts. 4 y 9). */
+  const textoALaVista = (
+    campo: "tren" | "locomotora" | "origen" | "destino" | "clima",
+    etiqueta: string,
+    del: DatoMinimoId,
+  ) => (
+    <CampoDeTexto
+      etiqueta={etiqueta}
+      id={ID(campo)}
+      name={campo}
+      autoComplete="off"
+      maxLength={200}
+      value={datos[campo]}
+      error={faltas[campo]}
+      descritoPor={idSinNombres(del)}
+      onChange={(e) => cambiar(campo, e.target.value)}
+    />
+  );
+
+  /** Uno de los once. `aLaVista`: sus campos comparten la ayuda que pide no escribir nombres, debajo de ellos. */
+  const dato = (id: DatoMinimoId, children: ReactNode, { aLaVista = false } = {}) => {
     const d = DATOS_MINIMOS.find((x) => x.id === id);
     return (
       <div className="sucesos-dato">
@@ -567,7 +592,10 @@ function FormularioDelAviso({
             <span className="sucesos-dato__numero mono">{d?.n}</span> {d?.nombre}
           </legend>
           <div className="sucesos-pila">
-            <div className="sucesos-grilla">{children}</div>
+            <div className="sucesos-grupo">
+              <div className="sucesos-grilla">{children}</div>
+              {aLaVista && <AyudaSinNombres id={idSinNombres(id)} />}
+            </div>
             {d?.admiteNoAplica && noAplica(id)}
           </div>
         </fieldset>
@@ -769,9 +797,10 @@ function FormularioDelAviso({
             {dato(
               "tren",
               <>
-                {texto("tren", "Tren")}
-                {texto("locomotora", "Locomotora")}
+                {textoALaVista("tren", "Tren", "tren")}
+                {textoALaVista("locomotora", "Locomotora", "tren")}
               </>,
+              { aLaVista: true },
             )}
             {dato(
               "conductor",
@@ -783,9 +812,10 @@ function FormularioDelAviso({
             {dato(
               "origen_destino",
               <>
-                {texto("origen", "Origen")}
-                {texto("destino", "Destino")}
+                {textoALaVista("origen", "Origen", "origen_destino")}
+                {textoALaVista("destino", "Destino", "origen_destino")}
               </>,
+              { aLaVista: true },
             )}
             {dato(
               "via_principal",
@@ -809,8 +839,10 @@ function FormularioDelAviso({
                 ayuda="Por ejemplo: vagones 4 y 5 descarrilados, en posición 12 y 13."
                 value={datos.magnitud}
                 error={faltas.magnitud}
+                descritoPor={idSinNombres("magnitud")}
                 onChange={(e) => cambiar("magnitud", e.target.value)}
               />,
+              { aLaVista: true },
             )}
             {dato(
               "danos_via",
@@ -820,7 +852,7 @@ function FormularioDelAviso({
                 ayuda: "Cero si no hay daños en la vía.",
               }),
             )}
-            {dato("clima", texto("clima", "Estado del tiempo"))}
+            {dato("clima", textoALaVista("clima", "Estado del tiempo", "clima"), { aLaVista: true })}
             {dato(
               "acceso_vehicular",
               <CampoSiNo

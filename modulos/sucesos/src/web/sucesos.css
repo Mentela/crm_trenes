@@ -270,6 +270,8 @@
   gap: var(--esp-2);
   min-width: 0;
   min-height: var(--area-tactil);
+  /* Chromium no desplaza si el foco sale de la ventana por una fracción de píxel: con aire, el enlace queda entero. */
+  scroll-margin-block: var(--esp-2);
   color: var(--tinta-2);
   text-decoration: none;
 }

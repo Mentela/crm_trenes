@@ -494,6 +494,84 @@ describe("aviso nuevo: foco, anuncios y errores ligados (WCAG 2.2 AA, T1-105)", 
   });
 });
 
+describe("aviso nuevo: ayuda para no escribir nombres de personas (T1-586; Ley 25.326, arts. 4 y 9)", () => {
+  const AYUDA = "No escribas nombres de personas: lo que pongas acá queda a la vista.";
+  /** Los datos que salen en claro en las exportaciones, por grupo: cada grupo muestra la ayuda una sola vez. */
+  const GRUPOS = [
+    ["Tren", "Locomotora"],
+    ["Origen", "Destino"],
+    ["Vagones afectados y su posición"],
+    ["Estado del tiempo"],
+  ];
+  const campo = (nombre: string) => screen.getByRole("textbox", { name: nombre });
+  const descripciones = (nombre: string) =>
+    (campo(nombre).getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .map((id) => document.getElementById(id));
+
+  it("REQ-SUC-004 y REQ-PLA-003: la ayuda se ve sin tocar nada, una vez por grupo, y describe a cada campo del grupo", async () => {
+    abrir();
+    await formulario();
+    expect(screen.getAllByText(AYUDA)).toHaveLength(GRUPOS.length);
+    for (const nombres of GRUPOS) {
+      const ayudas = nombres.map((n) => descripciones(n).find((e) => e?.textContent === AYUDA));
+      expect(ayudas[0], nombres.join(" y ")).toBeTruthy();
+      // La misma para los campos del grupo, y dentro de su `fieldset`.
+      expect(new Set(ayudas).size).toBe(1);
+      expect(
+        campo(nombres[0] ?? "")
+          .closest("fieldset")
+          ?.contains(ayudas[0] ?? null),
+      ).toBe(true);
+      // Con la forma de las demás ayudas, y ni oculta ni en un `title`.
+      expect(ayudas[0]?.className).toBe("campo__ayuda");
+      expect(ayudas[0]?.closest("[hidden], [aria-hidden='true'], .oculto-visual")).toBeNull();
+    }
+  });
+
+  it("REQ-PLA-003: los vagones conservan su ejemplo, y el conductor y el jefe de tren, que sí piden un nombre, no llevan la ayuda", async () => {
+    abrir();
+    await formulario();
+    expect(descripciones("Vagones afectados y su posición").map((e) => e?.textContent)).toEqual([
+      "Por ejemplo: vagones 4 y 5 descarrilados, en posición 12 y 13.",
+      AYUDA,
+    ]);
+    for (const nombre of ["Conductor", "Jefe de tren"]) {
+      expect(descripciones(nombre).map((e) => e?.textContent)).not.toContain(AYUDA);
+    }
+  });
+
+  it("REQ-SUC-004 y REQ-PLA-003: con un error, el campo se describe con la ayuda y con el error", async () => {
+    const usuario = userEvent.setup();
+    abrir();
+    await completarLoMinimo(usuario);
+    await usuario.click(screen.getByRole("button", { name: "Registrar e informar" }));
+    for (const [nombre, id] of [
+      ["Tren", "aviso-tren-error"],
+      ["Origen", "aviso-origen-error"],
+      ["Estado del tiempo", "aviso-clima-error"],
+    ] as const) {
+      const elementos = descripciones(nombre);
+      expect(elementos.map((e) => e?.textContent)).toContain(AYUDA);
+      expect(elementos.at(-1)?.id).toBe(id);
+      expect(campo(nombre).getAttribute("aria-invalid")).toBe("true");
+    }
+  });
+
+  it("REQ-SUC-004 y REQ-PLA-003: es una ayuda y no una validación: con un nombre escrito, el aviso se guarda igual", async () => {
+    const usuario = userEvent.setup();
+    const { pedidos } = abrir();
+    await completarLoMinimo(usuario);
+    await usuario.type(campo("Tren"), "Tren de Juan Pérez");
+    await usuario.type(campo("Estado del tiempo"), "Según Juan Pérez, llovía");
+    await usuario.click(screen.getByRole("button", { name: "Registrar sin informar" }));
+    expect(await screen.findByRole("region", { name: "Suceso registrado" })).toBeTruthy();
+    const alta = pedidos.find((p) => p.ruta === "/api/sucesos");
+    expect(alta?.cuerpo).toMatchObject({ tren: "Tren de Juan Pérez", clima: "Según Juan Pérez, llovía" });
+  });
+});
+
 describe("aviso nuevo: reintento seguro del paso a informado (T1-105)", () => {
   /** Alta 201 y la relectura del suceso; el paso a informado, lo que digan `informes` en orden. */
   const conInformes = (informes: (() => Response)[], relectura: () => Response = () => json(suceso())) => {
