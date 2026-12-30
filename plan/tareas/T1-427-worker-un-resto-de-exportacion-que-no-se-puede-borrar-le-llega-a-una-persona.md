@@ -4,7 +4,7 @@ titulo: Worker: un resto de exportación que no se puede borrar le llega a una p
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-411, T1-570]
+depende: [T1-411, T1-570, T1-650]
 requisitos: []
 requiere_humano: true
 ---
@@ -42,6 +42,7 @@ Cada worker borra los restos de exportaciones cortadas al arrancar y cada media 
   2. Acá, en `apps/worker`: `src/mantenimiento.ts` y `src/exportacion/restos.ts` dejan el aviso por resto y por carpeta ilegible, y lo cierran cuando ya no está. Hace falta el nombre estable de la máquina en la configuración. `borrarRestosDeExportacion` hoy devuelve solo las fallas: tiene que decir también si pudo leer la carpeta, para no cerrar nada a ciegas.
   3. Tests en rojo antes, con `crm_worker`: uno por resto y no por vuelta, el cierre, un reinicio, dos workers con discos distintos, la carpeta ilegible y que el aviso no lleve contenido.
 - **Mientras tanto** sigue la revisión diaria de la cola ([handoff](../handoff-cierre.md), sección c), y sigue hasta que esté la pantalla.
+- Ajustada el 2026-12-30 por [T2-107](T2-107-plan-seguimientos-de-las-pr-642-a-649.md): espera a [T1-650](T1-650-api-el-test-de-punta-a-punta-de-la-exportacion-levanta-el-worker-con-su-maquina-y-su-carpeta.md), que le da al test de punta a punta de la API las dos variables nuevas del worker.
 
 ## Para la revisión final
 

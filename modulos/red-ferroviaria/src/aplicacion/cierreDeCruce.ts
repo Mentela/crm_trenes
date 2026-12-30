@@ -9,6 +9,8 @@
 //   una sola vez: el mismo cierre en otro evento no hace nada.
 // - Nunca tira el worker por un mensaje: lo que no valida o no se puede aplicar va a `mensajes_rechazados` con su
 //   motivo y el handler termina bien. Un error de la base sí se propaga, para que el worker reintente.
+// - Un `ErrorDeDominio` de estado 500 o más no rechaza el mensaje: dice que ahora no se pudo (la auditoría ocupada, 503).
+//   También se propaga: sin el reintento, el cruce cerrado seguiría figurando abierto (T1-645).
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import type { Evento } from "@crm/eventos";
 import { ErrorDeDominio, type Reloj, relojDelSistema } from "@crm/nucleo";
@@ -192,7 +194,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
     await sql`release savepoint baja_por_cierre_de_cruce`.execute(trx);
     return { resultado: "dado-de-baja", pasoANivelId } as const;
   } catch (error) {
-    if (!(error instanceof ErrorDeDominio)) throw error;
+    // SO-PE-001 V.3.3.4: el cruce ya se cerró. Solo un 4xx es un rechazo; con lo demás el evento se reintenta (ADR 0003).
+    if (!(error instanceof ErrorDeDominio) || error.estado >= 500) throw error;
     await sql`rollback to savepoint baja_por_cierre_de_cruce`.execute(trx);
     return rechazar(trx, evento, error.estado === 404 ? "cruce-inexistente" : "baja-rechazada", erroresDe(error));
   }
@@ -203,7 +206,8 @@ async function aplicar(trx: Trx, evento: Evento, cierre: CierreDeCruce, cruceId:
  * identificado (por `cruceId` o, sin él, el único no autorizado sin baja en el ramal y km del suceso), en la línea, el
  * ramal y el km del suceso, sin baja y no autorizado el día del cierre (cruce irregular), lo da de baja desde el día del cierre con el suceso y el
  * acta como acto y fundamento, conserva su historia y lo saca del listado de exposición. Cualquier otro caso queda en
- * `mensajes_rechazados` (una vez por evento) y el handler termina bien.
+ * `mensajes_rechazados` (una vez por evento) y el handler termina bien. Si no se pudo por algo que pasa (la base, o un
+ * `ErrorDeDominio` de 500 o más), falla sin dejar nada y el evento se reintenta.
  */
 export async function bajaPorCierreDeCruce(
   conexion: Transaction<object>,
