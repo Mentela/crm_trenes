@@ -11,8 +11,10 @@ import {
   type FiltroDeDocumentos,
   leerDocumentoALaCnrt,
   listarDocumentosALaCnrt,
+  listarEnviosAnulados,
   type NuevoEnvioDelDocumento,
   type PedidoDeDocumento,
+  type PeriodoRemitido,
   pdfDelDocumentoALaCnrt,
   registrarEnvioALaCnrt,
   validarEnvioALaCnrt,
@@ -23,6 +25,7 @@ import {
   documentoConEnvios,
   documentoEmitido,
   envioRegistrado,
+  enviosAnulados,
   erroresDeAnulacion,
   erroresDeEmision,
   erroresDeEnvio,
@@ -37,6 +40,7 @@ import {
   parametroDeDocumento,
   parametroDeEnvio,
   pedidoDeDocumento,
+  periodoRemitido,
   verificacion,
 } from "./esquemasDeDocumentosALaCnrt.ts";
 
@@ -46,7 +50,7 @@ const TAGS = ["Sucesos · parte y registro"];
 const SIN_ENVIO =
   "Sin ningún envío registrado, o con todos anulados por `cargado_por_error` o `documento_equivocado`, lo ve solo el " +
   "concesionario: a los demás les responde el mismo 404 que si no existiera (contrato 7.6.5.1). Uno anulado por otra causa " +
-  "cuenta como enviado.";
+  "cuenta como enviado. Que se anuló lo dice `GET /sucesos/envios-a-la-cnrt/anulados`.";
 const BINARIO = { type: "string", format: "binary" } as const;
 
 type ConId = { Params: { id: string } };
@@ -67,7 +71,8 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
         description:
           "De las líneas que el usuario ve enteras y con todas las empresas (si no, vacío y `veTodasLasEmpresas` en `false`), " +
           "del más reciente al más viejo. A quien no es del concesionario, solo los que tienen algún envío que no se " +
-          "anuló por `cargado_por_error` ni por `documento_equivocado`. Paginado con `despuesDe`.",
+          "anuló por `cargado_por_error` ni por `documento_equivocado`; los envíos anulados de los otros, en " +
+          "`GET /sucesos/envios-a-la-cnrt/anulados`. Paginado con `despuesDe`.",
         tags: TAGS,
         querystring: filtroDeDocumentos,
         response: { 200: paginaDeDocumentos, ...erroresDeLectura },
@@ -222,9 +227,9 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
           "remisión vuelve a `pendiente` o `vencida` y la alerta se enciende de nuevo. Lo anula el concesionario que puede " +
           "emitir, también quien lo registró. Una sola vez y sin vuelta atrás: si estaba bien, se registra otro. Si ya " +
           "tiene una decisión, hay que mandar su id en `validacionId`. Anular uno rechazado no borra el rechazo: permite una " +
-          "sola validación más, sobre un envío registrado después. La `causa` la ve quien ve el documento; el motivo y quién lo anuló, no. " +
+          "sola validación más, sobre un envío registrado después. La `causa` la ven también la CNRT y los demás externos; el motivo y quién lo anuló, no. " +
           "Con `cargado_por_error` o `documento_equivocado` se dice que ese documento no se mandó: si no le queda otro " +
-          "envío, desde ahí lo ve solo el concesionario. Si llegó a la CNRT, la causa es otra (Ley 25.326; contrato 7.6.5.1).",
+          "envío, desde ahí lo ve solo el concesionario, y los demás ven que hubo un envío y se anuló. Si llegó a la CNRT, la causa es otra (Ley 25.326; contrato 7.6.5.1).",
         tags: TAGS,
         params: parametroDeEnvio,
         body: nuevaAnulacion,
@@ -235,6 +240,27 @@ export function rutasDeDocumentosALaCnrt(app: FastifyInstance, dependencias: Dep
       const envio = await anularEnvioALaCnrt(dependencias, usuarioDe(request), request.params.id, request.body);
       return reply.status(201).send(envio);
     },
+  );
+
+  app.get<{ Querystring: PeriodoRemitido }>(
+    `${ENVIOS}/anulados`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Los envíos anulados de un período cuyo documento no ve quien pregunta (contrato 7.6.5.1 y 24)",
+        description:
+          "Para que la CNRT y los demás externos sepan que un período tuvo un envío y se anuló, aunque no quede ningún " +
+          "documento a la vista: cuándo se registró, cuándo se anuló y la causa. No dice qué documento era, a quién se mandó, el " +
+          "motivo escrito ni quién lo anuló (Ley 25.326). Solo los de un documento con todos sus envíos anulados por " +
+          "`cargado_por_error` o `documento_equivocado`. Si se anuló por `rebotado` u `otra`, o hay otro envío que vale, el documento " +
+          "sigue a la vista y la anulación se lee ahí. Al concesionario, que ve todos los documentos, siempre vacío. Con el mismo " +
+          "alcance que el listado de documentos.",
+        tags: TAGS,
+        querystring: periodoRemitido,
+        response: { 200: enviosAnulados, ...erroresDeLectura },
+      },
+    },
+    (request) => listarEnviosAnulados(dependencias, usuarioDe(request), request.query),
   );
 
   app.get<ConId>(

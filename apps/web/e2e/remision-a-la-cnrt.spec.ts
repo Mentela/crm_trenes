@@ -276,3 +276,27 @@ test("REQ-SUC-014: la CNRT ve el documento, el envío y la causa de la anulació
   await expect(panel.getByRole("button")).toHaveText(["Bajar el PDF"]);
   await accesible(page);
 });
+
+test("REQ-SUC-014: la CNRT ve que se anuló el único envío del período, cuándo y la causa, aunque no vea el documento", async ({
+  page,
+}) => {
+  const api = await ingresarComo(page, "cnrt", AL_DIA_SIGUIENTE);
+  const { tipo, linea, periodo } = PARTE;
+  api.anulados.push({
+    ...{ tipo, linea, periodo },
+    registradoEn: "2026-11-30T15:00:00.000Z",
+    anuladoEn: "2026-11-30T18:20:00.000Z",
+    causa: "documento_equivocado",
+  });
+  await irAlParteDeAyer(page, 2);
+  const panel = remision(page);
+  await expect(panel).toContainText("Estado: Vencida");
+  await expect(panel).toContainText("No hay ningún parte de Belgrano a la vista: el envío registrado se anuló.");
+  const envio = panel.getByRole("list", { name: "Envíos anulados de Belgrano" }).getByRole("listitem");
+  await expect(envio).toHaveCount(1);
+  await expect(envio).toContainText("30/11/2026 12:00");
+  await expect(envio).toContainText("30/11/2026 15:20");
+  await expect(envio).toContainText("Documento equivocado");
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await accesible(page);
+});

@@ -501,7 +501,7 @@ export function FormularioDeAnulacion({
         <>
           <p>
             Deja de contar para la remisión y no se puede deshacer: si estaba bien, hay que registrarlo de nuevo. Queda
-            en el historial.
+            en el historial. La CNRT ve siempre que hubo un envío, cuándo se anuló y la causa.
           </p>
           {validacion && (
             <p>

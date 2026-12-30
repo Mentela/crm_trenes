@@ -20,7 +20,7 @@
 // validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, con la
 // causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4). Sin
 // un envío registrado, o con todos anulados porque nunca se mandó, lo ve solo el concesionario: a los demás, 404 y fuera del
-// listado (`documentosEnviados.ts`).
+// listado (`documentosEnviados.ts`). De un envío anulado así ven que se registró y que se anuló, sin nada que lo nombre (T1-633).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -104,7 +104,12 @@ import {
   type Trx,
   veTodasLasEmpresas,
 } from "./comun.ts";
-import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
+import {
+  type EnvioAnuladoSinDocumento,
+  enviadoOVisible,
+  enviosAnuladosSinDocumento,
+  veLoEmitidoSinEnviar,
+} from "./documentosEnviados.ts";
 import { almacenDeEvidencias } from "./evidencias.ts";
 import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
 import { emitirConRegistro } from "./informes.ts";
@@ -625,6 +630,21 @@ export async function listarDocumentosALaCnrt(
     documentos: pagina.map((f) => documentoDe(deps, usuario, f, porPeriodo.get(claveDelPeriodo(f)) ?? [])),
     siguiente: filas.length > limite ? cursorDe(ultimo) : null,
   };
+}
+
+export type PeriodoRemitido = Pick<EnvioAnuladoSinDocumento, "tipo" | "linea" | "periodo">;
+
+/**
+ * Los envíos anulados de una línea, tipo y período cuyo documento el usuario no ve (T1-633), con el alcance del listado de
+ * documentos. Van todos, sin páginas: los topes por período y por documento los acotan, y un cursor llevaría un id.
+ */
+export async function listarEnviosAnulados(
+  deps: DependenciasDeSucesos,
+  usuario: Usuario,
+  periodo: PeriodoRemitido,
+): Promise<{ veTodasLasEmpresas: boolean; envios: EnvioAnuladoSinDocumento[] }> {
+  const envios = await enviosAnuladosSinDocumento(deps.db, usuario, periodo);
+  return { veTodasLasEmpresas: veTodasLasEmpresas(usuario.alcance), envios };
 }
 
 /** El PDF tal como quedó guardado (el almacén comprueba su huella al leerlo). */
@@ -1337,7 +1357,7 @@ export async function validarEnvioALaCnrt(
  * y por qué, y la remisión del período se calcula sin él. La causa, de una lista, la ve la CNRT; el motivo escrito y quién,
  * no (T1-474; Ley 25.326). Lo hace el concesionario que puede emitir, también quien lo registró: anular, por sí solo, nunca
  * mejora el cumplimiento, porque ni quita un rechazo. Con `cargado_por_error` o `documento_equivocado`, si no queda otro envío
- * el documento deja de verlo quien no es del concesionario (T1-553). Una sola vez y sin vuelta atrás. Si el envío tiene una
+ * el documento deja de verlo quien no es del concesionario (T1-553), que ve solo que se anuló, cuándo y la causa (T1-633). Una sola vez y sin vuelta atrás. Si el envío tiene una
  * decisión, hay que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación que entró mientras
  * tanto lo frena con 409.
  */

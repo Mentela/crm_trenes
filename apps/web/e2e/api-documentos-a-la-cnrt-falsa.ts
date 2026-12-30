@@ -53,6 +53,8 @@ const claimsDe = (token: string) =>
 
 export class ApiDeDocumentosFalsa {
   readonly documentos: DocumentoFalsoALaCnrt[] = [];
+  /** Los envíos anulados cuyo documento la CNRT no ve (T1-633): la regla se prueba contra la base, acá los pone el test. */
+  readonly anulados: { tipo: string; linea: string; periodo: string; [dato: string]: string }[] = [];
   /** Los POST que llegaron, en orden. */
   readonly escrituras: Escritura[] = [];
   ahora: () => number = () => Date.now();
@@ -184,9 +186,12 @@ export class ApiDeDocumentosFalsa {
         },
       });
     }
+    const es = (d: { tipo: string; linea: string; periodo: string }) =>
+      (["tipo", "linea", "periodo"] as const).every((c) => d[c] === url.searchParams.get(c));
+    if (ruta === "/envios-a-la-cnrt/anulados") {
+      return route.fulfill({ json: { veTodasLasEmpresas: true, envios: this.anulados.filter(es) } });
+    }
     if (ruta === "/documentos-a-la-cnrt") {
-      const es = (d: DocumentoFalsoALaCnrt) =>
-        (["tipo", "linea", "periodo"] as const).every((c) => d[c] === url.searchParams.get(c));
       // Como la API: con el alcance limitado no ve ninguno, y se le dice que es por eso.
       const { empresas, ramales } = claimsDe(this.token);
       const veTodasLasEmpresas = empresas.includes("*") && ramales.includes("*");

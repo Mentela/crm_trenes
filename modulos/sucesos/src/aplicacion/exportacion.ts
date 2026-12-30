@@ -40,6 +40,7 @@ import {
   type FiltroDeTabla,
   type FormatoDeExportacion,
   type Manifiesto,
+  type ReglaDeColumna,
   sql,
 } from "@crm/db";
 import { type Alcance, filtroDeAlcance, rolPermite, tieneRol, type Usuario } from "@crm/identidad";
@@ -50,7 +51,7 @@ import { COLUMNAS_RESERVADAS, reservarContenidoDeDocumento, reservarTextosLibres
 import { veElFundamento } from "../dominio/validacionDeEnvio.ts";
 import { actorDe, conservarDe, enFoto, type Trx, veTodasLasEmpresas } from "./comun.ts";
 import { sucesoAutorizado } from "./delSuceso.ts";
-import { enviadoOVisible, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
+import { enviadoOVisible, enviosAnuladosSinDocumento, veLoEmitidoSinEnviar } from "./documentosEnviados.ts";
 import { almacenDeEvidencias, tamanoMaximoDeArchivoDe } from "./evidencias.ts";
 import { guardarHuellas } from "./huellasDeLaAuditoria.ts";
 import type { DependenciasDeSucesos } from "./sucesos.ts";
@@ -60,6 +61,9 @@ export const RECURSO_DE_EXPORTACION = "sucesos.exportacion";
 
 /** Archivo con el contenido de las versiones de los documentos que salen en la exportación. */
 export const ARCHIVO_DE_CONTENIDOS = "contenidos_de_documentos.json";
+
+/** Archivo de la exportación del módulo con los envíos anulados cuyo documento no ve quien exporta (T1-633). */
+export const ARCHIVO_DE_ENVIOS_ANULADOS = "envios_anulados_sin_documento.json";
 
 /** Tablas que cuelgan de un suceso: todas guardan su `suceso_id`. */
 const HIJAS_DEL_SUCESO = [
@@ -234,11 +238,14 @@ function alcanceDeLectura(usuario: Usuario): Alcance {
   return alcance;
 }
 
-/** Un archivo del paquete con su huella SHA-256: una tabla, los contenidos de los documentos o una evidencia. */
+/**
+ * Un archivo del paquete con su huella SHA-256: una tabla, los contenidos de los documentos, los envíos anulados o una
+ * evidencia.
+ */
 export type ArchivoDelPaquete = {
   archivo: string;
   huella: string;
-  tipo: "tabla" | "contenidos" | "evidencia";
+  tipo: "tabla" | "contenidos" | "envios_anulados" | "evidencia";
   /** Solo en las evidencias: su id. */
   evidenciaId?: string;
 };
@@ -311,6 +318,30 @@ async function escribirContenidos(
   const contenido = `${JSON.stringify(versiones, null, 2)}\n`;
   await writeFile(path.join(destino, ARCHIVO_DE_CONTENIDOS), contenido, "utf8");
   return { archivo: ARCHIVO_DE_CONTENIDOS, versiones: versiones.length, huella: sha256(contenido) };
+}
+
+/**
+ * Contrato 7.6.5.1 y 24 (T1-633): las filas de un envío anulado no salen si quien exporta no ve su documento. Sale en su lugar
+ * que se registró y se anuló, sin ningún id. Va siempre, vacío si no hay ninguno, y en JSON también con las tablas en CSV.
+ */
+async function escribirEnviosAnulados(trx: Trx, usuario: Usuario, destino: string): Promise<ArchivoDelPaquete> {
+  const contenido = `${JSON.stringify(await enviosAnuladosSinDocumento(trx, usuario), null, 2)}\n`;
+  await writeFile(path.join(destino, ARCHIVO_DE_ENVIOS_ANULADOS), contenido, "utf8");
+  return { archivo: ARCHIVO_DE_ENVIOS_ANULADOS, huella: sha256(contenido), tipo: "envios_anulados" };
+}
+
+/**
+ * La alerta de un período que se quedó sin envío nombra la última anulación (T1-452). Ley 25.326, art. 4: a quien no ve el
+ * documento no le sale ese id, que se uniría por tipo, línea y período con lo de arriba (T1-633). Queda solo el de las
+ * anulaciones que deja pasar `filtro`, el de su propia tabla: una regla sola para las dos.
+ */
+async function reglaDeLasAlertas(trx: Trx, filtro: FiltroDeTabla | undefined): Promise<ReglaDeColumna> {
+  if (!filtro) throw new Error("anulaciones_de_envio_a_la_cnrt no tiene filtro de exportación");
+  const { rows } = await sql<{ id: string }>`
+    select a.id from sucesos.anulaciones_de_envio_a_la_cnrt as a
+    where ${filtro.condicion.enAlias("a")}`.execute(trx);
+  const visibles = new Set(rows.map((a) => a.id));
+  return ({ anulacion_id: id }) => (id && visibles.has(id) ? id : null);
 }
 
 /**
@@ -473,14 +504,14 @@ async function escribirManifiesto(
   destino: string,
   manifiesto: Manifiesto,
   contenidos: ContenidosExportados,
-  evidencias: readonly ArchivoDelPaquete[],
+  otros: readonly ArchivoDelPaquete[],
 ): Promise<ManifiestoDelPaquete> {
   const completo: ManifiestoDelPaquete = {
     ...manifiesto,
     archivos: [
       ...manifiesto.tablas.map(({ archivo, huella }) => ({ archivo, huella, tipo: "tabla" as const })),
       { archivo: contenidos.archivo, huella: contenidos.huella, tipo: "contenidos" },
-      ...evidencias,
+      ...otros,
     ],
     notas: [NOTA_DE_LOS_CAMBIOS_DEL_SUCESO],
   };
@@ -505,7 +536,8 @@ export type ExportacionDelModulo = {
  * Sin datos personales reservados ni archivos de evidencias (solo sus filas con la huella); los textos libres y los
  * valores del contenido de los documentos, solo con el rol de datos reservados. Queda auditada con el alcance, el
  * formato y cada huella o, con ese rol, su compromiso con sal (`resumen`). Lo emitido para la CNRT que no consta como
- * mandado sale solo para el concesionario (T1-495 y T1-553).
+ * mandado sale solo para el concesionario (T1-495 y T1-553); a los demás, que se anuló su envío (`escribirEnviosAnulados`),
+ * y las alertas de remisión no les nombran esa anulación (`reglaDeLasAlertas`).
  */
 export async function exportarSucesos(
   deps: DependenciasDeSucesos,
@@ -515,14 +547,21 @@ export async function exportarSucesos(
   const alcance = alcanceDeLectura(usuario);
   const formato = opciones.formato ?? "csv";
   const textosLibres = conRolDeDatosReservados(usuario) ? "completos" : "reservados";
-  const filtros = filtrosDeSucesos(alcance, { conLoEmitidoSinEnviar: veLoEmitidoSinEnviar(usuario) });
+  const conLoEmitidoSinEnviar = veLoEmitidoSinEnviar(usuario);
+  const filtros = filtrosDeSucesos(alcance, { conLoEmitidoSinEnviar });
   const { manifiesto, contenidos } = await enFoto(deps, async (trx) => {
-    let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino: opciones.destino, formato, filtros });
+    // Al concesionario le sale entera: la anulación es suya, aunque su alcance no le deje ver el documento.
+    const reglas: Record<`${string}.${string}`, ReglaDeColumna> = conLoEmitidoSinEnviar
+      ? {}
+      : { "alertas_de_remision.anulacion_id": await reglaDeLasAlertas(trx, filtros.anulaciones_de_envio_a_la_cnrt) };
+    const { destino } = opciones;
+    let manifiesto = await exportarEsquema(trx, { esquema: "sucesos", destino, formato, filtros, reglas });
     if (textosLibres === "reservados") manifiesto = await reservarTextosLibresDelPaquete(manifiesto, opciones.destino);
     const contenidos = await escribirContenidos(trx, opciones.destino, filtros.versiones_de_documento, {
       reservado: textosLibres === "reservados",
     });
-    return { manifiesto: await escribirManifiesto(opciones.destino, manifiesto, contenidos, []), contenidos };
+    const anulados = await escribirEnviosAnulados(trx, usuario, opciones.destino);
+    return { manifiesto: await escribirManifiesto(opciones.destino, manifiesto, contenidos, [anulados]), contenidos };
   });
   const registro = { actor: actorDe(usuario), recurso: RECURSO_DE_EXPORTACION };
   await enTransaccion(deps.db, async (trx) => {
