@@ -47,15 +47,36 @@ await enTransaccion(db, (trx) =>
 
 Quien lea `red.estaciones` por nombre puede encontrar, además de la que vale, las liberadas: si espera una sola, agrega `and not nombre_liberado`.
 
+### Corregir un km mal cargado
+
+`corregirKmMalCargado(trx, { estacion, km, dia, motivo, actor }, { exigirSinActa, auditar })` corrige un km que estaba mal desde que rige, también desde el primer día de la estación (T1-613, REQ-RED-012). Devuelve `{ linea, ramal, kmAnterior, km, vigenteDesde, vigenteHasta }`. Si la estación cambió de km un día, va `cambiarKmDeEstacion`.
+
+- `dia` es cualquier día en que regía la versión equivocada. La nueva rige sus mismos días, que copia la base, y las demás versiones no cambian. Si hay varias mal cargadas, se corrige cada una.
+- La versión equivocada no se borra ni se le cambia nada: queda marcada con el motivo, quién la corrigió y cuándo (`mal_cargado_motivo`, `mal_cargado_por`, `mal_cargado_en`). La marca no se saca. `reemplaza_a`, en la nueva, dice cuál reemplaza.
+- **Solo hasta el Acta de Toma de Posesión de la línea, y nunca con una pendiente** (contrato 5.4.2 y 9.6.7). Este paquete no conoce las actas: la función exige `exigirSinActa(trx, { linea, ramal, estacion })`, que toma el candado del acta de la línea, después la busca y falla si hay una confirmada o pendiente. Corre antes de leer lo que se corrige.
+- Quien llama controla además lo que este paquete no sabe: que la estación no esté dada de baja por mal cargada, el límite de la concesión y los límites de un patio.
+- Audita con la acción `corregir-km-mal-cargado` y el recurso `red.estacion/<id>`. No publica ningún evento.
+- La base impide marcar una versión sin otra que la reemplace, reemplazar dos veces la misma, que una versión nazca marcada y cambiar una marcada (`0007`).
+
+| Rechazo | Código | Estado |
+| --- | --- | --- |
+| Sin motivo, o en blanco | `motivo-obligatorio` | 422 |
+| Km o día inválidos | `ubicacion-invalida` | 400 |
+| No está en la red, se liberó su nombre o no regía ese día | `no-encontrado` | 404 |
+| Ya está en ese km | `conflicto` | 409 |
+
+**Dónde se leen los km:** en `red.km_de_estaciones`, una vista con las versiones que valen y las columnas de siempre. La tabla `red.versiones_de_km_de_estaciones` tiene además las mal cargadas: sirve para ver qué se corrigió, no para saber dónde está una estación. Se agrega y se pone la baja por la vista, como antes. Una vista no admite `truncate` ni guarda estadísticas: eso va sobre la tabla.
+
 ## Permisos de `crm_app`
 
-Los fijan las migraciones `0003` a `0006` y los comprueba [src/permisos.test.ts](src/permisos.test.ts) ([ADR 0011](../../docs/adr/0011-roles-de-base-separados.md)). `crm_worker` los hereda (ADR 0018).
+Los fijan las migraciones `0003` a `0007` y los comprueba [src/permisos.test.ts](src/permisos.test.ts) ([ADR 0011](../../docs/adr/0011-roles-de-base-separados.md)). `crm_worker` los hereda (ADR 0018).
 
 | Tablas | Leer | Agregar | Cambiar |
 | --- | --- | --- | --- |
 | `lineas`, `ramales` | Sí | Sí | Solo `nombre` |
 | `estaciones` | Sí | Sí, sin el nombre liberado | Solo `nombre` y `nombre_liberado` |
 | `ejes`, `puntos_fijos`, `km_de_estaciones` | Sí | Sí, sin `vigente_hasta` | Solo `vigente_hasta` |
+| `versiones_de_km_de_estaciones` | Sí | Sí, sin `vigente_hasta` ni la marca | Solo `vigente_hasta`, `mal_cargado_motivo` y `mal_cargado_por` |
 | `calibracion` | Sí | No: la escriben los triggers | No |
 
 Nunca borra ni vacía.
