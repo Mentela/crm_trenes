@@ -206,7 +206,7 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
       'puntos', ${ids("red_ferroviaria.puntos_de_la_red", sql`${deLaLinea} and ${noDadoDeBaja("estacion", sql`estacion_id`)}`)},
       'coordenadas', ${ids("red_ferroviaria.coordenadas_de_puntos", sql`${deLaLinea} and ${noDadoDeBaja("estacion", sql`estacion_id`)}`)},
       'limites', ${ids("red_ferroviaria.limites", sql`${deLaLinea} and ${rige} and baja_cambio_id is null`)},
-      'responsables', ${ids("red_ferroviaria.responsables", sql`${deLaLinea} and ${rige}`)},
+      'responsables', ${ids("red_ferroviaria.responsables", sql`${deLaLinea} and ${rige} and anulada_cambio_id is null`)},
       'ejes', ${ids("red.ejes", sql`${deSusRamales} and ${rige}`)},
       'puntosFijos', ${ids("red.puntos_fijos", sql`${deSusRamales} and ${rige}`)},
       'situaciones', ${ids("red_ferroviaria.situaciones", sql`${deLaLinea} and ${rige}`)},

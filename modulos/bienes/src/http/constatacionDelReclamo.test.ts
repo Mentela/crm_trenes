@@ -4,7 +4,7 @@
 // el estado constatado cargado en el mismo paso y confirmada por otra persona; lo que entra en COMPLIANCE no se borra,
 // así que un pedido rechazado no sube nada (el almacén del módulo es el real, con un registro de lo que se sube).
 import { createHash } from "node:crypto";
-import type { Almacen } from "@crm/archivos";
+import type { Almacen, AlmacenS3 } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ import {
   congelarPorHttp,
   type Entorno,
   levantarAlmacenDePrueba,
+  pdfGuardado,
   prepararEntorno,
   USUARIOS,
 } from "../entorno.test-utils.ts";
@@ -45,7 +46,7 @@ function promesaAbierta() {
 let retencion: { llego: () => void; soltada: Promise<void> } | undefined;
 
 const almacenReal = () => (real as NonNullable<typeof real>).almacen;
-const almacen: Almacen = {
+const almacen: Almacen & Pick<AlmacenS3, "versionesDe"> = {
   prepararBucket: () => almacenReal().prepararBucket(),
   async subir(entrada) {
     subidas.push(entrada.clave);
@@ -61,6 +62,8 @@ const almacen: Almacen = {
   },
   leer: (referencia) => almacenReal().leer(referencia),
   urlFirmada: (referencia) => almacenReal().urlFirmada(referencia),
+  // T1-372: la verificación mira el historial de cada clave.
+  versionesDe: (clave, opciones) => almacenReal().versionesDe(clave, opciones),
 };
 
 /** El tope de las cargas de bienes en este entorno: chico, para probar el 413 sin mandar 50 MB. */
@@ -369,11 +372,14 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       const { archivo, registro } = reclamo.constatacion;
       expect(reclamo.evaluacion.constatacion.huellaDelActa).toBe(archivo.huella);
       expect(reclamo.evaluacion.detalle).toContain(archivo.huella);
-      expect(archivo.clave).toBe(`bienes/concesionaria/reclamos/${id}/constataciones/${reclamo.constatacion.id}.pdf`);
+      // T1-381: la respuesta lleva la huella y el tamaño; dónde está guardado, solo la fila.
+      const guardado = await pdfGuardado(entorno.dbAdmin, reclamo.constatacion.id);
+      expect(archivo).toEqual({ huella: guardado.huella, tamano: guardado.tamano });
+      expect(guardado.clave).toBe(`bienes/concesionaria/reclamos/${id}/constataciones/${reclamo.constatacion.id}.pdf`);
       // Nada se llama «firma» (la «confirmación» es otra cosa: la separación de funciones).
       expect(claves(reclamo).filter((c) => /^firma|Firma/.test(c))).toEqual([]);
       // El PDF está en el almacén con su SHA-256 (que `leer` verifica).
-      const leido = await almacenReal().leer({ clave: archivo.clave, version: archivo.version });
+      const leido = await almacenReal().leer({ clave: guardado.clave, version: guardado.version });
       expect(Buffer.from(leido.contenido).equals(Buffer.from(bytes))).toBe(true);
       expect(leido.huella).toBe(archivo.huella);
       // Encadenada: el registro de la auditoría tiene la huella y lo que figura en el acta.
@@ -384,7 +390,7 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
         {
           secuencia: String(registro.secuencia),
           huella: registro.huella,
-          despues: expect.objectContaining({ archivo, estadoConstatado: "regular", constatadaPor: CONSTATO }),
+          despues: expect.objectContaining({ archivo: guardado, estadoConstatado: "regular", constatadaPor: CONSTATO }),
         },
       ]);
     }
@@ -548,10 +554,9 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
       registradaPor: "usuario:u-concesionario",
     });
     expect(reclamo.constatacion.comunicaciones).toEqual([comunicacion]);
-    const leido = await almacenReal().leer({
-      clave: comunicacion.constanciaDeEnvio.clave,
-      version: comunicacion.constanciaDeEnvio.version,
-    });
+    const guardada = await pdfGuardado(entorno.dbAdmin, comunicacion.id);
+    expect(comunicacion.constanciaDeEnvio).toEqual({ huella: guardada.huella, tamano: guardada.tamano });
+    const leido = await almacenReal().leer({ clave: guardada.clave, version: guardada.version });
     expect(leido.huella).toBe(comunicacion.constanciaDeEnvio.huella);
     const { rows } = await sql<{ secuencia: string; huella: string; despues: Record<string, unknown> }>`
       select secuencia, huella, despues from auditoria.registro
@@ -564,7 +569,7 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
         huella: comunicacion.registro.huella,
         despues: expect.objectContaining({
           huellaDelActa: reclamo.constatacion.archivo.huella,
-          constanciaDeEnvio: comunicacion.constanciaDeEnvio,
+          constanciaDeEnvio: guardada,
         }),
       },
     ]);
@@ -627,7 +632,10 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
   it("REQ-BIE-007: la respuesta de la verificación no nombra la clave ni la versión de los PDF, sanos o alterados: quedan en la auditoría (T1-356)", async () => {
     const id = porRol.get("concesionario") as string;
     const { constatacion } = await leer(id);
-    const pdfs = [constatacion.archivo, constatacion.comunicaciones[0].constanciaDeEnvio];
+    const pdfs = [
+      await pdfGuardado(entorno.dbAdmin, constatacion.id),
+      await pdfGuardado(entorno.dbAdmin, constatacion.comunicaciones[0].id),
+    ] as const;
     const verificar = async () => {
       const respuesta = await pedir(USUARIOS.cnrt, "POST", `${RECLAMOS}/${id}/verificacion`);
       expect(respuesta.statusCode, respuesta.body).toBe(200);
@@ -834,7 +842,7 @@ describe("constatación de la AC en el reclamo, con el acta adjunta (ADR 0017, A
     expect(rechazada?.json()).toMatchObject({ codigo: "reclamo-inmutable" });
     expect(subidas.slice(antes)).toHaveLength(1);
     const reclamo = await leer(id);
-    expect(reclamo.constatacion.archivo.clave).toBe(subidas[antes]);
+    expect((await pdfGuardado(entorno.dbAdmin, reclamo.constatacion.id)).clave).toBe(subidas[antes]);
   });
 
   it("REQ-BIE-007: dos pedidos en paralelo adjuntan la misma acta a dos reclamos de la misma empresa: uno la guarda, el otro da 409, el almacén recibe un solo PDF y ninguna subida queda sin auditar", async () => {

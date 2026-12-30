@@ -51,6 +51,7 @@ import {
 } from "./escrituraDelUsuario.ts";
 import { candadoDelActaDeTdP } from "./inventarioDeInicio.ts";
 import type { TramoPublico } from "./lecturas.ts";
+import { type ConNumeracion, diaDeLosKm, exigirNumeracionLeida } from "./numeracionLeida.ts";
 import { CAMPOS_VERSIONADOS, cambiarAtributosDePasoANivel, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { cambiarProgresivas } from "./progresivas.ts";
 import { leerVersiones } from "./redALaFecha.ts";
@@ -63,7 +64,30 @@ type ConMotivo = { motivo: string };
 export const hoyEnArgentina = (deps: DependenciasDeEscritura) =>
   fechaCivilEnArgentina((deps.reloj ?? relojDelSistema).ahora());
 
-/** Corre `trabajo` con el motivo, si el usuario puede escribir donde dice `ubicar` y la corrección no es a futuro. */
+/**
+ * Corre `trabajo` si el usuario puede escribir donde dice `ubicar`, antes o después del Acta de TdP, con el candado de la
+ * línea tomado.
+ */
+export async function escribirEnLaRed<T, D extends Donde>(
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  entrada: unknown,
+  ubicar: (trx: Trx) => Promise<D>,
+  trabajo: (trx: Trx, donde: D) => Promise<T>,
+): Promise<T> {
+  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
+  exigirTextosAdmitidos(entrada);
+  return deps.db.transaction().execute(async (trx) => {
+    const donde = await ubicar(trx);
+    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+    // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
+    // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
+    await candadoDelActaDeTdP(donde.linea).execute(trx);
+    return trabajo(trx, donde);
+  });
+}
+
+/** Como `escribirEnLaRed`, con el motivo, y si la corrección no es a futuro. */
 export async function corregir<T, D extends Donde>(
   deps: DependenciasDeEscritura,
   usuario: Usuario,
@@ -71,16 +95,9 @@ export async function corregir<T, D extends Donde>(
   ubicar: (trx: Trx) => Promise<D>,
   trabajo: (trx: Trx, donde: D, motivo: string) => Promise<T>,
 ): Promise<T> {
-  exigirConcesionarioDeLaRed(usuario, deps.empresaConcesionaria);
-  exigirTextosAdmitidos(entrada);
-  return deps.db.transaction().execute(async (trx) => {
-    const donde = await ubicar(trx);
-    exigirEscrituraDeLaRed(usuario, deps.empresaConcesionaria, donde);
+  return escribirEnLaRed(deps, usuario, entrada, ubicar, async (trx, donde) => {
     const motivo = exigirMotivo(entrada.motivo);
     exigirVigenciaHastaHoy(entrada.vigenteDesde, hoyEnArgentina(deps));
-    // El mismo candado que la carga inicial y el Acta de TdP: una corrección a la vez que la confirmación entra antes (y
-    // la confirmación responde 409) o espera a que la red quede congelada (T1-421; contrato 5.4.2).
-    await candadoDelActaDeTdP(donde.linea).execute(trx);
     return trabajo(trx, donde, motivo);
   });
 }
@@ -153,7 +170,8 @@ export type EntradaDeKmDeEstacion = {
   estacionId: string;
   km: number | string;
   vigenteDesde: FechaCivil;
-} & ConMotivo;
+} & ConMotivo &
+  ConNumeracion;
 
 /**
  * Corrige el km de una estación, apeadero, puerto o patio desde una fecha; el km anterior sigue valiendo para antes.
@@ -173,6 +191,7 @@ export const corregirKmDeEstacion = (
     (trx) => ubicarEstacion(trx, entrada.estacionId),
     async (trx, { linea, ramal }, motivo) => {
       const { actor } = contextoDe(usuario);
+      await exigirNumeracionLeida(trx, ramal, entrada, entrada.vigenteDesde);
       const km = normalizarKm(entrada.km, "km");
       const cambio = validarCambio(
         { vigenteDesde: entrada.vigenteDesde, fundamento: motivo },
@@ -227,7 +246,8 @@ async function exigirKmDentroDelPatio(trx: Trx, estacionId: string, km: number):
   throw puntoInvalido([{ campo: "km", mensaje: `El km del patio queda entre sus límites (${inicio} a ${fin})` }]);
 }
 
-export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"> & { tramoId: string } & ConMotivo;
+export type EntradaDeProgresivas = Omit<DatosDeCambioDeProgresivas, "fundamento"> & { tramoId: string } & ConMotivo &
+  ConNumeracion;
 
 /**
  * Corrige las progresivas de un tramo sin cambiarle el largo, con el acto de la AC que las fija y su fecha (técnico
@@ -246,13 +266,19 @@ export const corregirProgresivas = (
     usuario,
     entrada,
     (trx) => ubicarTramo(trx, entrada.tramoId),
-    async (trx, _donde, motivo) => {
-      const { motivo: _motivo, ...datos } = entrada;
+    async (trx, { ramal }, motivo) => {
+      const { motivo: _motivo, numeracion, ...datos } = entrada;
       const [vigente] = await leerVersiones(trx, sql<boolean>`t.tramo_id = ${entrada.tramoId}::bigint`, {
         ultima: true,
         bloquear: true,
       });
       if (!vigente) throw noEncontrado("Tramo", entrada.tramoId);
+      await exigirNumeracionLeida(
+        trx,
+        ramal,
+        { numeracion },
+        await diaDeLosKm(trx, ramal, vigente, hoyEnArgentina(deps)),
+      );
       const corregidas = {
         kmDesde: normalizarKm(entrada.kmDesde, "kmDesde"),
         kmHasta: normalizarKm(entrada.kmHasta, "kmHasta"),
