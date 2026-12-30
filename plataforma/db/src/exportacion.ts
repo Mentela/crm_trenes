@@ -48,7 +48,7 @@
 //   apertura y borrado) usa esa ruta absoluta; si no existía se crea sin `recursive`, así algo que aparece entre el
 //   control y la creación (carpeta, archivo o enlace) hace fallar la exportación en lugar de recibir el paquete.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { isPromise } from "node:util/types";
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
@@ -210,6 +210,8 @@ const MODO_DE_ARCHIVO = 0o600;
 const BYTES_POR_LECTURA = 16 * 1024 * 1024;
 /** Caracteres que se juntan antes de escribirlos, y de a cuántos se escribe un campo más largo que eso (T1-644). */
 const CARACTERES_POR_ESCRITURA = 1024 * 1024;
+/** De a cuánto se lee cada archivo al comprobar una exportación recibida (T1-653). */
+const BYTES_POR_TROZO = 1024 * 1024;
 
 const IDENTIFICADOR = /^[a-z_][a-z0-9_]{0,62}$/;
 const MARCA_DE_RESERVADO = /^\s*reservado\b/i;
@@ -902,24 +904,96 @@ function campoCsv(valor: string): string {
 const llevaComillas = (valor: string) => /[",\r\n]/.test(valor);
 const duplicarComillas = (valor: string) => valor.replaceAll('"', '""');
 
-export type ResultadoDeVerificacion = { valida: boolean; alterados: string[]; faltantes: string[] };
+export type ResultadoDeVerificacion = {
+  /** `true` solo si se leyeron enteros todos los archivos del manifiesto y coinciden sus huellas. */
+  valida: boolean;
+  /** Se leyeron enteros y su huella no coincide. */
+  alterados: string[];
+  /** No están en la carpeta. */
+  faltantes: string[];
+  /** Están, pero no se pudieron leer enteros: no se sabe si cambiaron. Solo si hay. */
+  ilegibles?: string[];
+};
 
-/** Recalcula la huella de cada archivo del manifiesto de `carpeta` y dice cuáles cambiaron o faltan. */
+/** Lo que la verificación usa del manifiesto. */
+type ArchivoConHuella = Pick<TablaExportada, "archivo" | "huella">;
+
+/**
+ * Recalcula la huella de cada archivo del manifiesto de `carpeta` y dice cuáles cambiaron, faltan o no se pudieron
+ * leer. Técnico 9.2.6 (T1-653): lee por trozos, así que no hay un tamaño máximo, y lo que no se pudo leer nunca se da
+ * por bueno. Sin un manifiesto legible no hay qué comparar: lanza `ErrorDeExportacion`, sin citar su contenido.
+ */
 export async function verificarExportacion(carpeta: string): Promise<ResultadoDeVerificacion> {
-  const manifiesto = JSON.parse(await readFile(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), "utf8")) as Manifiesto;
   const alterados: string[] = [];
   const faltantes: string[] = [];
-  for (const { archivo, huella } of manifiesto.tablas) {
-    if (path.basename(archivo) !== archivo)
-      throw new ErrorDeExportacion(`Archivo inválido en el manifiesto: ${archivo}`);
-    let contenido: Buffer;
-    try {
-      contenido = await readFile(path.join(carpeta, archivo));
-    } catch {
-      faltantes.push(archivo);
-      continue;
-    }
-    if (createHash("sha256").update(contenido).digest("hex") !== huella) alterados.push(archivo);
+  const ilegibles: string[] = [];
+  for (const { archivo, huella } of await leerManifiesto(carpeta)) {
+    const leida = await huellaDelArchivo(path.join(carpeta, archivo));
+    if (leida === "falta") faltantes.push(archivo);
+    else if (leida === "ilegible") ilegibles.push(archivo);
+    else if (leida.huella !== huella) alterados.push(archivo);
   }
-  return { valida: alterados.length === 0 && faltantes.length === 0, alterados, faltantes };
+  const valida = alterados.length === 0 && faltantes.length === 0 && ilegibles.length === 0;
+  return { valida, alterados, faltantes, ...(ilegibles.length > 0 ? { ilegibles } : {}) };
+}
+
+const codigoDe = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
+
+/**
+ * Los archivos que lista el manifiesto. Los errores no llevan la causa ni lo leído: `JSON.parse` cita el texto, y el
+ * paquete puede tener datos reservados.
+ */
+async function leerManifiesto(carpeta: string): Promise<ArchivoConHuella[]> {
+  let texto: string;
+  try {
+    texto = await readFile(path.join(carpeta, ARCHIVO_DE_MANIFIESTO), "utf8");
+  } catch (error) {
+    const codigo = codigoDe(error);
+    if (codigo === "ENOENT") throw new ErrorDeExportacion(`Falta ${ARCHIVO_DE_MANIFIESTO}`);
+    throw new ErrorDeExportacion(`No se pudo leer ${ARCHIVO_DE_MANIFIESTO} (${codigo ?? "error desconocido"})`);
+  }
+  let tablas: unknown;
+  try {
+    tablas = (JSON.parse(texto) as Partial<Manifiesto> | null)?.tablas;
+  } catch {
+    throw new ErrorDeExportacion(`${ARCHIVO_DE_MANIFIESTO} está roto: no es un JSON válido`);
+  }
+  if (!Array.isArray(tablas)) throw new ErrorDeExportacion(`${ARCHIVO_DE_MANIFIESTO} está roto: no lista las tablas`);
+  return tablas.map((tabla: Partial<ArchivoConHuella> | null, i) => {
+    const { archivo, huella } = tabla ?? {};
+    // Solo archivos de la carpeta: una ruta a otro lado comprobaría algo que no es del paquete.
+    if (typeof archivo !== "string" || typeof huella !== "string" || path.basename(archivo) !== archivo) {
+      throw new ErrorDeExportacion(
+        `${ARCHIVO_DE_MANIFIESTO} está roto: la tabla ${i + 1} no dice su archivo y su huella`,
+      );
+    }
+    return { archivo, huella };
+  });
+}
+
+/** La huella de un archivo, leído por trozos. Solo falta si no existe al abrirlo; con cualquier otro error, ilegible. */
+async function huellaDelArchivo(ruta: string): Promise<{ huella: string } | "falta" | "ilegible"> {
+  let handle: FileHandle;
+  try {
+    handle = await open(ruta, "r");
+  } catch (error) {
+    return codigoDe(error) === "ENOENT" ? "falta" : "ilegible";
+  }
+  try {
+    const hash = createHash("sha256");
+    try {
+      const trozo = Buffer.allocUnsafe(BYTES_POR_TROZO);
+      for (;;) {
+        const { bytesRead } = await handle.read(trozo, 0, trozo.length, null);
+        if (bytesRead === 0) break;
+        hash.update(trozo.subarray(0, bytesRead));
+      }
+    } finally {
+      await handle.close();
+    }
+    return { huella: hash.digest("hex") };
+  } catch {
+    // Un error a mitad de la lectura o al cerrar: lo que se alcanzó a leer no dice nada del archivo.
+    return "ilegible";
+  }
 }
