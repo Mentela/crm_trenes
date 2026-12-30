@@ -121,6 +121,7 @@ describe("textos_de_la_auditoria (0005)", () => {
       "convenios.clausula_peaje",
       "convenios.clausula_resolucion_de_conflictos",
       "convenios.clausula_seguridad_y_mantenimiento",
+      "criterios.factores",
       "operadores.razon_social",
       "operadores.rnof_constancia",
       "operadores.rnof_numero",

@@ -30,6 +30,13 @@ const deOtraEmpresa: Usuario = {
   alcance: { empresas: ["concesionaria"], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
 };
 
+/** Puede publicar, y su alcance no nombra a las empresas de los operadores. */
+const soloLaConcesionaria: Usuario = {
+  ...concesionarioA,
+  id: "u-solo-concesionaria",
+  alcance: { empresas: ["concesionaria"], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+};
+
 const NO_LEEN: [string, Usuario][] = [
   ["un operador", operadorNorte],
   ["un subcontratista", subcontratista],
@@ -410,5 +417,150 @@ describe("publicación de los criterios de asignación", () => {
     const conEmpresa = await pedir(concesionarioA, "POST", RUTA, { ...criteriosDePrueba(), empresaId: "otra" });
     expect(conEmpresa.json().empresaId).toBe("concesionaria");
     expect(continuidad.peso).toBe(20);
+  });
+});
+
+describe("la prueba de la publicación simultánea", () => {
+  type Constancia = { operadorEmpresaId: string; linea: string; publicadaEn: string };
+
+  /** Las constancias que están en la base, leídas como la dueña y sin ningún filtro. */
+  async function guardadas(id: string) {
+    const { rows } = await sql<{ operadorEmpresaId: string; linea: string; en: Date }>`
+      select operador_empresa_id as "operadorEmpresaId", linea, publicada_en as en
+        from acceso.constancias_de_criterios where criterios_id = ${id}
+       order by operador_empresa_id, linea`.execute(entorno.dbDuena);
+    return rows.map(({ en, ...k }): Constancia => ({ ...k, publicadaEn: en.toISOString() }));
+  }
+
+  const auditada = async (id: string) =>
+    (await auditadoDesde("0")).find((r) => r.recurso === `${RECURSO}/${id}` && r.accion === "publicar")?.despues;
+
+  const operadores = async () =>
+    (
+      await sql<{ empresa: string; confirmada: Date | null }>`
+        select operador_empresa_id as empresa, alta_confirmada_en as confirmada from acceso.operadores`.execute(
+        entorno.dbDuena,
+      )
+    ).rows;
+
+  /** Pedidos de la aplicación detenidos en un bloqueo de la base. */
+  const esperando = async () =>
+    (
+      await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`.execute(entorno.dbDuena)
+    ).rows[0]?.n;
+
+  /**
+   * Retiene la cabeza de la auditoría, el último bloqueo de toda escritura, hasta que los dos pedidos están detenidos en
+   * el orden dado; `antesDeSoltar` corre con los dos en espera.
+   */
+  async function aLaVez(pedidos: (() => ReturnType<typeof pedir>)[], antesDeSoltar = () => {}) {
+    const enCurso = await entorno.dbDuena.transaction().execute(async (trx) => {
+      await sql`select auditoria.tomar_cabeza()`.execute(trx);
+      const respuestas = [];
+      for (const [i, pedido] of pedidos.entries()) {
+        respuestas.push(pedido());
+        await expect.poll(esperando, { timeout: 5000 }).toBe(i + 1);
+      }
+      antesDeSoltar();
+      return respuestas;
+    });
+    return Promise.all(enCurso);
+  }
+
+  it("REQ-ACC-018: la auditoría y la respuesta llevan todas las constancias, aunque el alcance de quien publica no nombre a los operadores", async () => {
+    const nueva = await crear({ cambios: "La publica quien solo tiene la concesionaria en su alcance" });
+    entorno.reloj.fijar("2026-06-15T10:00:00Z");
+    const respuesta = await pedir(soloLaConcesionaria, "POST", `${RUTA}/${nueva.id}/publicacion`);
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+    const enLaBase = await guardadas(nueva.id);
+    expect(enLaBase.map((k) => k.operadorEmpresaId)).toEqual(["cargas-norte", "cargas-sur"]);
+    expect((await auditada(nueva.id))?.constancias).toEqual(enLaBase);
+    expect(respuesta.json().constancias).toEqual(enLaBase);
+    // Después también las ve todas quien puede publicar; un operador sigue viendo solo la suya.
+    const leida = await pedir(soloLaConcesionaria, "GET", `${RUTA}/${nueva.id}`);
+    expect(leida.json().constancias).toEqual(enLaBase);
+    const delOperador = await pedir(operadorNorte, "GET", `${RUTA}/${nueva.id}`);
+    expect(delOperador.json().constancias).toEqual(enLaBase.slice(0, 1));
+  });
+
+  it.each([
+    [
+      "dado de alta",
+      "cargas-oeste",
+      "2026-06-16",
+      () => pedir(concesionarioA, "POST", "/acceso/operadores", operadorNuevo("cargas-oeste")),
+    ],
+    [
+      "cuya alta se confirma",
+      "concesionaria",
+      "2026-06-17",
+      async () => {
+        const { operadores: todos } = (await pedir(concesionarioB, "GET", "/acceso/operadores")).json();
+        const { id } = todos.find((o: { operadorEmpresaId: string }) => o.operadorEmpresaId === "concesionaria");
+        return pedir(concesionarioB, "POST", `/acceso/operadores/${id}/confirmacion`);
+      },
+    ],
+  ])(
+    "REQ-ACC-018: un operador %s mientras se publica tiene su constancia: la publicación espera a su alta",
+    async (_que, empresa, dia, alta) => {
+      const nueva = await crear({ cambios: `Con el alta de ${empresa} en curso` });
+      entorno.reloj.fijar(`${dia}T09:59:00Z`);
+      const respuestas = await aLaVez([
+        alta,
+        () => {
+          entorno.reloj.fijar(`${dia}T10:00:00Z`);
+          return pedir(concesionarioB, "POST", `${RUTA}/${nueva.id}/publicacion`);
+        },
+      ]);
+      for (const r of respuestas) expect([200, 201], r.body).toContain(r.statusCode);
+      const operador = (await operadores()).find((o) => o.empresa === empresa);
+      expect(operador?.confirmada?.toISOString()).toBe(`${dia}T09:59:00.000Z`);
+      const enLaBase = await guardadas(nueva.id);
+      expect(enLaBase).toContainEqual({
+        operadorEmpresaId: empresa,
+        linea: "belgrano",
+        publicadaEn: `${dia}T10:00:00.000Z`,
+      });
+      expect((await auditada(nueva.id))?.constancias).toEqual(enLaBase);
+    },
+  );
+
+  it("REQ-ACC-018: un alta que llega con la publicación en curso queda registrada después de ella, y no le falta constancia", async () => {
+    const nueva = await crear({ cambios: "Con un alta que llega después" });
+    entorno.reloj.fijar("2026-06-18T10:00:00Z");
+    const respuestas = await aLaVez(
+      [
+        () => pedir(concesionarioB, "POST", `${RUTA}/${nueva.id}/publicacion`),
+        () => pedir(concesionarioA, "POST", "/acceso/operadores", operadorNuevo("cargas-este")),
+      ],
+      () => entorno.reloj.fijar("2026-06-18T10:00:05Z"),
+    );
+    expect(respuestas.map((r) => r.statusCode)).toEqual([200, 201]);
+    const conConstancia = (await guardadas(nueva.id)).map((k) => k.operadorEmpresaId);
+    const registradosAntes = (await operadores())
+      .filter((o) => o.confirmada && o.confirmada <= new Date("2026-06-18T10:00:00Z"))
+      .map((o) => o.empresa);
+    expect(conConstancia).toEqual(registradosAntes.sort());
+    expect(conConstancia).not.toContain("cargas-este");
+  });
+
+  it("REQ-ACC-018: altas, cambios de marca, cargas y publicaciones a la vez terminan todas, sin interbloqueos", async () => {
+    const versiones = [await crear({ cambios: "Una" }), await crear({ cambios: "Dos" })];
+    const { operadores: todos } = (await pedir(concesionarioA, "GET", "/acceso/operadores")).json();
+    const norte = todos.find((o: { operadorEmpresaId: string }) => o.operadorEmpresaId === "cargas-norte").id;
+    entorno.reloj.fijar("2026-06-19T10:00:00Z");
+    const respuestas = await Promise.all([
+      ...["a", "b", "c"].map((n) => pedir(concesionarioA, "POST", "/acceso/operadores", operadorNuevo(`cargas-${n}`))),
+      ...versiones.map((v) => pedir(concesionarioB, "POST", `${RUTA}/${v.id}/publicacion`)),
+      pedir(concesionarioA, "POST", `/acceso/operadores/${norte}/vinculacion`, {
+        vinculado: false,
+        vigenteDesde: "2026-06-01",
+        fundamento: "Declaración jurada nueva",
+      }),
+      pedir(concesionarioB, "POST", RUTA, criteriosDePrueba()),
+    ]);
+    // Las dos publicaciones llevan la misma hora: una sale y la otra es un 409, nunca un error de la base.
+    expect(respuestas.map((r) => r.statusCode).sort()).toEqual([200, 200, 201, 201, 201, 201, 409]);
   });
 });

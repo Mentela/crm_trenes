@@ -23,7 +23,7 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
     "clausulas.resolucionDeConflictos",
     "adendas[].referencia",
   ],
-  // Cómo se mide cada factor se publica a todos los operadores: sale en la exportación, pero no en la cadena.
+  // Es texto libre, y un borrador que no se publica no se borra: tampoco sale en la exportación sin los reservados (0006).
   criterios: FACTORES.map((factor) => `factores.${factor}.medicion`),
   version: ["titulo", "referencia", "presentacion.constancia", "aprobacion.acto", "respuesta.constancia"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;

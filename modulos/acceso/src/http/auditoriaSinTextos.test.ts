@@ -476,4 +476,10 @@ describe("la ayuda de cada campo en el OpenAPI", () => {
   ])("REQ-PLA-003: en %s, %s dice que se guarda reservado", (ruta, campo) => {
     expect(propiedad(ruta, campo)).toMatch(/Se guarda reservado/);
   });
+
+  it("REQ-ACC-019: la ayuda de la medición dice quién la ve al publicarse y que no sale en la exportación sin los reservados", () => {
+    const ayuda = propiedad("/acceso/criterios-de-asignacion", "factores.eficiencia.medicion");
+    expect(ayuda).toMatch(/Al publicar la versión la ve cualquier usuario/);
+    expect(ayuda).toMatch(/no sale en una exportación sin los datos reservados, tampoco si está publicada/);
+  });
 });

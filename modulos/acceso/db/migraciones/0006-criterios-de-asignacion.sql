@@ -107,6 +107,12 @@ create trigger rechazar_truncate before truncate on constancias_de_criterios
 create trigger rechazar_cambio before update on constancias_de_criterios
   for each row execute function acceso.rechazar_cambio();
 
+-- Ley 25.326: la medición de cada factor es texto libre, y un borrador que nunca se publica tampoco se borra. La columna no
+-- sale en una exportación sin datos reservados (`@crm/db`, comentario `reservado`), ni la de una versión publicada: la marca
+-- es de la columna entera. Con los reservados sale todo.
+comment on column criterios.factores is
+  'reservado: la medición es texto libre, puede nombrar a una persona (Ley 25.326)';
+
 -- ADR 0011: la aplicación agrega y publica; no borra, y las constancias no las cambia.
 select plataforma.otorgar_a_app('criterios', array['select', 'insert', 'update']);
 select plataforma.otorgar_a_app('constancias_de_criterios', array['select', 'insert']);

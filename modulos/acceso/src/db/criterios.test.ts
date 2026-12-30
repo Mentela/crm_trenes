@@ -1,8 +1,10 @@
 // Los criterios de asignación en la base (0006, REQ-ACC-009; contrato 7.2.3.3), contra PostgreSQL real (ADR 0006): una
 // versión publicada no se modifica ni la dueña, no se borra, la hora de publicación no retrocede y cada constancia lleva
 // el mismo instante que su publicación.
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { descubrirFuentes } from "@crm/db";
+import { descubrirFuentes, exportarEsquemaCompleto } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { criteriosDePrueba } from "../entorno.test-utils.ts";
@@ -121,6 +123,32 @@ describe("criterios de asignación en la base", () => {
     await expect(base.pool.query("update acceso.constancias_de_criterios set linea = 'otra'")).rejects.toMatchObject({
       code: "42501",
     });
+  });
+
+  it("REQ-ACC-019: la exportación final sin los reservados no lleva los factores de ninguna versión, y con ellos sale todo", async () => {
+    const { medicion } = criteriosDePrueba().factores.eficiencia;
+    const destino = await mkdtemp(path.join(tmpdir(), "crm-acceso-cri-"));
+    const exportar = async (incluirReservados: boolean) => {
+      const carpeta = path.join(destino, String(incluirReservados));
+      await exportarEsquemaCompleto(base.db as never, {
+        esquema: "acceso",
+        destino: carpeta,
+        formato: "json",
+        incluirReservados,
+      });
+      return readFile(path.join(carpeta, "criterios.json"), "utf8");
+    };
+    try {
+      const sinReservados = await exportar(false);
+      // La 1 está publicada y la 2 es un borrador: de las dos quedan el número y las fechas.
+      const filas = JSON.parse(sinReservados) as Record<string, unknown>[];
+      expect(filas.map((f) => Number(f.numero)).sort()).toEqual([1, 2, 3]);
+      expect(sinReservados).not.toContain(medicion);
+      for (const fila of filas) expect(fila).not.toHaveProperty("factores");
+      expect(await exportar(true)).toContain(medicion);
+    } finally {
+      await rm(destino, { recursive: true, force: true });
+    }
   });
 
   it.each(["criterios", "constancias_de_criterios"])(

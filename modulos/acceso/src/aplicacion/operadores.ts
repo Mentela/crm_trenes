@@ -22,6 +22,7 @@ import { actorDe, exigirSeparacionDeFunciones } from "../dominio/separacion.ts";
 import {
   ahora,
   alcanceDeLectura,
+  bloquearAltasDeOperadores,
   comoTexto,
   comoTextoOpcional,
   condicionDeAlcance,
@@ -245,6 +246,7 @@ export async function registrarOperador(
   const actor = actorDe(usuario);
   try {
     return await enTransaccion(deps.db, async (trx) => {
+      await bloquearAltasDeOperadores(trx, "compartido");
       await trx
         .insertInto("acceso.operadores")
         .values({
@@ -293,6 +295,8 @@ export async function confirmarAltaDeOperador(
   id: string,
 ): Promise<OperadorConHistorial> {
   return enTransaccion(deps.db, async (trx) => {
+    // Antes que la fila: el orden de los bloqueos está en `bloquearAltasDeOperadores`.
+    await bloquearAltasDeOperadores(trx, "compartido");
     const fila = await consultaDeOperadores(trx).where("o.id", "=", id).forUpdate().executeTakeFirst();
     if (!fila) throw noEncontrado(TIPO, id);
     exigir(usuario, "escribir", alcanceDe(fila));

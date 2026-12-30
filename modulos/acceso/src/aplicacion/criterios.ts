@@ -27,6 +27,7 @@ import { actorDe } from "../dominio/separacion.ts";
 import {
   ahora,
   alcanceDeLectura,
+  bloquearAltasDeOperadores,
   comoTexto,
   condicionDeAlcance,
   type Db,
@@ -108,19 +109,29 @@ const criteriosDe = (fila: Fila, conPersonas: boolean): Criterios => ({
 const gestiona = (deps: DependenciasDeAcceso, usuario: Usuario) =>
   puedeGestionarCriterios(usuario, deps.concesion.empresa);
 
-/** El detalle con las constancias que el usuario puede ver: el operador, la suya (contrato 7.2.10.2). */
+/** Quien puede publicar una versión: gestiona los criterios y tiene a su empresa en el alcance para escribir. */
+const puedePublicar = (deps: DependenciasDeAcceso, usuario: Usuario, criterios: { id: string; empresa_id: string }) =>
+  gestiona(deps, usuario) && puede(usuario, "escribir", recursoDe(criterios.empresa_id, criterios.id));
+
+/**
+ * El detalle con las constancias que el usuario puede ver: el operador, la suya (contrato 7.2.10.2). Quien puede publicar
+ * las ve todas, sin mirar qué operadores nombra su alcance: juntas son la prueba de la publicación simultánea (contrato
+ * 7.2.10.1), y así van también en la auditoría de la publicación.
+ */
 async function conConstancias(
   deps: DependenciasDeAcceso,
   db: Db | Trx,
   usuario: Usuario,
   fila: Fila,
 ): Promise<CriteriosConConstancias> {
-  const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
+  const suAlcance = puedePublicar(deps, usuario, fila)
+    ? sql<boolean>`true`
+    : condicionDeAlcance(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), "k");
   const constancias = await db
     .selectFrom("acceso.constancias_de_criterios as k")
     .select(["k.operador_empresa_id", "k.linea", "k.publicada_en"])
     .where("k.criterios_id", "=", fila.id)
-    .where(condicionDeAlcance(alcance, "k"))
+    .where(suAlcance)
     .orderBy("k.operador_empresa_id")
     .orderBy("k.linea")
     .execute();
@@ -141,9 +152,9 @@ type Acceso = {
 };
 
 /**
- * Quién, sobre qué y con qué resultado accedió a un borrador (contrato 7.2.10.2). Los campos son los que fija el ADR de
- * T2-94: van todos, también los que los criterios no tienen (línea y período), para que el informe de accesos los lea
- * igual en todos los módulos. No lleva factores ni pesos.
+ * Quién, sobre qué y con qué resultado accedió a un borrador (contrato 7.2.10.2). Es la forma que pide T2-07 hoy: van
+ * todos los campos, también los que los criterios no tienen (línea y período). El ADR 0025 (T2-94), en Propuesta, puede
+ * cambiarla antes de producción. No lleva factores ni pesos.
  */
 const accesoAuditable = (deps: DependenciasDeAcceso, usuario: Usuario, { criterios, resultado }: Acceso) => ({
   actor: usuario.roles.includes("cnrt") ? `cnrt:${usuario.id}` : actorDe(usuario),
@@ -249,8 +260,7 @@ export async function publicarCriterios(
   id: string,
 ): Promise<CriteriosConConstancias> {
   const pedida = await consultaDeCriterios(deps.db).where("c.id", "=", id).executeTakeFirst();
-  const autorizado =
-    gestiona(deps, usuario) && (!pedida || puede(usuario, "escribir", recursoDe(pedida.empresa_id, pedida.id)));
+  const autorizado = pedida ? puedePublicar(deps, usuario, pedida) : gestiona(deps, usuario);
   if (!autorizado) {
     if (pedida?.estado === "borrador") {
       await auditarPublicacionRechazada(deps, usuario, pedida);
@@ -263,6 +273,8 @@ export async function publicarCriterios(
 
   return enTransaccion(deps.db, async (trx) => {
     await bloquear(trx, pedida.empresa_id);
+    // Contrato 7.2.10.1: antes de fijar la hora, para que no le falte la constancia a un operador con el alta en curso.
+    await bloquearAltasDeOperadores(trx, "exclusivo");
     const antes = await consultaDeCriterios(trx).where("c.id", "=", id).executeTakeFirstOrThrow();
     if (antes.publicada_en !== null) throw conflicto("La versión de los criterios ya está publicada");
     const ultima = await trx

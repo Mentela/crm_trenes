@@ -487,7 +487,8 @@ export const nuevosCriterios = {
   properties: {
     factores: factores(
       texto(
-        `La publicación la muestra a todos los operadores: no escribas nombres ni datos de personas. ${AYUDA_RESERVADO}`,
+        "Al publicar la versión la ve cualquier usuario del sistema: no escribas nombres ni datos de personas. " +
+          `${AYUDA_RESERVADO}, y no sale en una exportación sin los datos reservados, tampoco si está publicada`,
         "Cómo se mide el factor",
       ),
     ),
@@ -525,7 +526,8 @@ export const criterios = {
     ...datosDeCriterios,
     constancias: {
       type: "array",
-      description: "A qué operadores registrados les quedó disponible, y desde cuándo: cada operador ve la suya",
+      description:
+        "A qué operadores registrados les quedó disponible, y desde cuándo: cada operador ve la suya, y quien puede publicar, todas",
       items: {
         type: "object",
         properties: {
