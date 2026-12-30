@@ -92,6 +92,9 @@ export const alDia = (remision: RemisionDelPeriodo, ahora: Date): RemisionDelPer
     ? { ...remision, estado: "vencida" }
     : remision;
 
+/** Que se registró un envío y se anuló, cuando el documento no se ve: sin nada que lo nombre (T1-633; Ley 25.326, art. 4). */
+export type EnvioAnulado = PeriodoARemitir & { registradoEn: string; anuladoEn: string; causa: string | null };
+
 /** Los documentos de un período con sus envíos. */
 export type DocumentosDelPeriodo = {
   /** Si no, `documentos` va vacío aunque haya alguno: no se sabe cómo está la remisión (contrato 7.2.10.2). */
@@ -134,6 +137,18 @@ export async function leerDocumentos(
     documentos.map((d) => leer<DocumentoALaCnrt>(rutaDelDocumento(d.id), { senal, cliente, prohibido: PROHIBIDO })),
   );
   return { veTodasLasEmpresas, documentos: conEnvios, desfaseDelServidor };
+}
+
+/** Los envíos anulados de los documentos del período que el usuario no ve (contrato 7.6.5.1 y 24). */
+export async function leerEnviosAnulados(
+  { tipo, linea, periodo }: PeriodoARemitir,
+  { senal, cliente = pedir }: { senal?: AbortSignal; cliente?: Pedir } = {},
+): Promise<EnvioAnulado[]> {
+  const { envios } = await leer<{ envios: EnvioAnulado[] }>(
+    `${RUTA_DE_ENVIOS}/anulados?${new URLSearchParams({ tipo, linea, periodo })}`,
+    { senal, cliente, prohibido: PROHIBIDO },
+  );
+  return envios;
 }
 
 // --- Escrituras -----------------------------------------------------------------------------------------------------
@@ -431,7 +446,7 @@ export const CANALES_DEL_ENVIO: Record<string, string> = {
   tramites_a_distancia: "Trámites a Distancia (TAD / GDE)",
 };
 
-/** Por qué dejó de valer un envío (`CAUSAS_DE_ANULACION` del dominio). La CNRT la ve si sigue viendo el documento (T1-553). */
+/** Por qué dejó de valer un envío (`CAUSAS_DE_ANULACION` del dominio). La CNRT la ve siempre: en el documento o, si ya no lo ve, aparte (T1-633). */
 export const CAUSAS_DE_LA_ANULACION: Record<string, string> = {
   rebotado: "Rebotó",
   cargado_por_error: "Cargado por error",

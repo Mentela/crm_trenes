@@ -96,7 +96,10 @@ export function rutasDeExportacion(app: FastifyInstance, dependencias: Dependenc
           "que está en el alcance del usuario, sin datos personales reservados; los textos libres (del suceso, " +
           "sus comunicaciones, avisos, evidencias, daños, investigación, medidas, normalización, demandas, correcciones " +
           "de documentos y plan de respuesta), los valores del contenido de los documentos y las huellas de lo reservado salen como «[reservado]» " +
-          "salvo con el rol `datos_reservados` (Ley 25.326). Queda auditada. " +
+          "salvo con el rol `datos_reservados` (Ley 25.326). A quien no es del concesionario, los documentos para la CNRT cuyos " +
+          "envíos se anularon todos por `cargado_por_error` o `documento_equivocado` no le salen: `envios_anulados_sin_documento.json` " +
+          "le dice tipo, línea, período, cuándo se registró el envío, cuándo se anuló y la causa (contrato 7.6.5.1). Vacío es que " +
+          "ninguno está en ese caso o que el alcance no tiene todas las empresas y todos los ramales. Queda auditada. " +
           "Corre de a una por proceso: si ya hay otra en curso responde 429.",
         tags: TAGS,
         querystring: consultaDeExportacionDelModulo,

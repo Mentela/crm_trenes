@@ -20,7 +20,7 @@ import {
 } from "./pruebas.test-utils.tsx";
 import RegistroSemestral from "./RegistroSemestral.tsx";
 import { documentoDeEjemplo, envioDeEjemplo, HUELLA } from "./remision.test-utils.ts";
-import type { DocumentoALaCnrt } from "./remision.ts";
+import type { DocumentoALaCnrt, EnvioAnulado } from "./remision.ts";
 
 /** 09:00 del viernes 10/9/2027 en la hora oficial: el parte del 9/9 vence hoy a las 23:59. */
 const AHORA = new Date("2027-09-10T12:00:00Z");
@@ -68,6 +68,8 @@ type Estado = {
   documentos: DocumentoALaCnrt[];
   /** Si el alcance de quien pregunta tiene todas las empresas; si no, la lista va vacía. Por omisión, sí. */
   veTodas?: boolean;
+  /** Los envíos anulados cuyo documento no ve quien pregunta (T1-633). Por omisión, ninguno. */
+  anulados?: EnvioAnulado[];
 };
 
 const api =
@@ -80,6 +82,9 @@ const api =
       const veTodasLasEmpresas = estado.veTodas ?? true;
       const documentos = veTodasLasEmpresas ? estado.documentos.filter((d) => d.linea === linea) : [];
       return json({ veTodasLasEmpresas, documentos, siguiente: null });
+    }
+    if (ruta === `${ENVIOS}/anulados`) {
+      return json({ veTodasLasEmpresas: estado.veTodas ?? true, envios: estado.anulados ?? [] });
     }
     const documento = estado.documentos.find((d) => ruta === `${DOCUMENTOS}/${d.id}`);
     if (documento) return json(documento);
@@ -1119,6 +1124,83 @@ describe("remisión a la CNRT: anular", () => {
     expect(con.textContent).not.toContain("Lo anuló");
     const sin = within(panel()).getByRole("article", { name: "Envío del 10/09/2027 08:40" });
     expect(sin.textContent).toContain("Causa de la anulaciónSin dato");
+  });
+});
+
+describe("remisión a la CNRT: un envío anulado cuyo documento no se ve (T1-633)", () => {
+  const anulado = (cambios: Partial<EnvioAnulado> = {}): EnvioAnulado => ({
+    tipo: "parte_diario",
+    linea: "belgrano",
+    periodo: "2027-09-09",
+    registradoEn: "2027-09-10T11:35:00.000Z",
+    anuladoEn: "2027-09-10T11:50:00.000Z",
+    causa: "cargado_por_error",
+    ...cambios,
+  });
+  const lista = () => within(panel()).findByRole("list", { name: "Envíos anulados de Belgrano" });
+
+  it.each([
+    ["cargado_por_error", "Cargado por error"],
+    ["documento_equivocado", "Documento equivocado"],
+  ])(
+    "REQ-SUC-014: anulado por %s y sin ningún documento a la vista, la CNRT ve que hubo un envío, cuándo se registró, cuándo se anuló y la causa",
+    async (causa, texto) => {
+      await abrirElParte(api({ documentos: [], anulados: [anulado({ causa })] }), CNRT);
+      const envio = within(await lista()).getByRole("listitem");
+      expect([...envio.querySelectorAll("dt")].map((t) => t.textContent)).toEqual(["Registrado", "Anulado", "Causa"]);
+      expect([...envio.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
+        "10/09/2027 08:35",
+        "10/09/2027 08:50",
+        texto,
+      ]);
+      expect(within(panel()).getByText(/^Estado:/).textContent).toBe("Estado: Pendiente");
+      expect(panel().textContent).not.toContain("No hay ningún parte de Belgrano con un envío registrado");
+      expect(panel().textContent).toContain(
+        "No hay ningún parte de Belgrano a la vista: el envío registrado se anuló.",
+      );
+      expect(within(panel()).queryByRole("button")).toBeNull();
+    },
+  );
+
+  it("REQ-SUC-014: con más de uno, lo dice en plural y los muestra todos", async () => {
+    const anulados = [anulado(), anulado({ registradoEn: "2027-09-10T11:40:00.000Z" })];
+    await abrirElParte(api({ documentos: [], anulados }), CNRT);
+    expect(within(await lista()).getAllByRole("listitem")).toHaveLength(2);
+    expect(panel().textContent).toContain("a la vista: los 2 envíos registrados se anularon.");
+  });
+
+  it("REQ-SUC-014: con otro documento a la vista, la CNRT ve los dos: el documento y el envío anulado", async () => {
+    const documentos = [documentoDeEjemplo({ envios: [envioDeEjemplo()] })];
+    await abrirElParte(api({ documentos, anulados: [anulado()] }), CNRT);
+    expect(within(await lista()).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(panel()).getByRole("article", { name: "Envío del 10/09/2027 08:30" })).toBeTruthy();
+  });
+
+  it("REQ-SUC-014: sin ninguno anulado no aparece nada; el concesionario, que ve sus documentos, no los pide", async () => {
+    const m = await abrirElParte(api({ documentos: [] }), CNRT);
+    await within(panel()).findByText(/^Estado:/);
+    expect(panel().textContent).not.toMatch(/anul/i);
+    const pedidos = (p: Pedido[]) => p.filter((x) => x.ruta.startsWith(`${ENVIOS}/anulados`)).map((x) => x.ruta);
+    expect(pedidos(m.pedidos)).toEqual([`${ENVIOS}/anulados?tipo=parte_diario&linea=belgrano&periodo=2027-09-09`]);
+    cleanup();
+    const suyo = await abrirElParte(api({ documentos: [], anulados: [anulado()] }), JEFE);
+    await within(panel()).findByText(/^Estado:/);
+    expect(pedidos(suyo.pedidos)).toEqual([]);
+  });
+
+  it("REQ-SUC-014: si no se pueden traer los anulados, no afirma que no hubo ningún envío", async () => {
+    const red = api({ documentos: [] });
+    await abrirElParte((p) => (p.ruta.startsWith(`${ENVIOS}/anulados`) ? json({ title: "Error" }, 503) : red(p)), CNRT);
+    expect((await within(panel()).findByRole("alert")).textContent).toContain("No pudimos traer los documentos");
+    expect(panel().textContent).not.toContain("No hay ningún parte");
+  });
+
+  it("REQ-SUC-014: antes de anular, el concesionario sabe que la CNRT ve que se anuló, con cualquier causa", async () => {
+    await abrirElParte(api({ documentos: [documentoDeEjemplo({ envios: [envioDeEjemplo()] })] }), JEFE);
+    await userEvent.click(await boton("Anular el envío"));
+    expect(within(panel()).getByRole("form", { name: "Anular el envío" }).textContent).toContain(
+      "La CNRT ve siempre que hubo un envío, cuándo se anuló y la causa.",
+    );
   });
 });
 

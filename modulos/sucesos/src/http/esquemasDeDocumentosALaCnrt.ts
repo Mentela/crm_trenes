@@ -102,6 +102,13 @@ export const filtroDeDocumentos = {
   },
 } as const;
 
+export const periodoRemitido = {
+  type: "object",
+  required: ["tipo", "linea", "periodo"],
+  additionalProperties: false,
+  properties: { tipo, linea: codigo, periodo },
+} as const;
+
 export const pedidoDeDocumento = {
   type: "object",
   required: ["tipo", "linea", "periodo", "corte"],
@@ -222,7 +229,7 @@ export const nuevaAnulacion = {
       enum: CAUSAS_DE_ANULACION,
       description:
         "Obligatoria: por qué el envío no vale. Con `cargado_por_error` o `documento_equivocado`, y sin otro envío, el " +
-        "documento lo ve solo el concesionario. Con `rebotado` u `otra`, la CNRT lo sigue viendo, y ve la causa",
+        "documento lo ve solo el concesionario, y la CNRT ve que se anuló, cuándo y la causa. Con `rebotado` u `otra`, la CNRT lo sigue viendo, y ve la causa",
     },
     motivo: {
       type: "string",
@@ -367,10 +374,39 @@ export const paginaDeDocumentos = {
       description:
         "Si el alcance del usuario tiene todas las empresas y todos los ramales, que es lo que lleva cada documento. Con " +
         "`false`, `documentos` va siempre vacío, haya o no alguno emitido: no dice nada de la remisión. Con `true` y sin ser " +
-        "del concesionario, vacío quiere decir que no hay ninguno que conste como enviado, no que no se haya emitido",
+        "del concesionario, vacío quiere decir que no hay ninguno que conste como enviado, no que no se haya emitido ni que no " +
+        "haya un envío anulado (`GET /sucesos/envios-a-la-cnrt/anulados`)",
     },
     documentos: { type: "array", items: { type: "object", properties: propiedadesDelDocumento } },
     siguiente: { type: ["string", "null"] },
+  },
+} as const;
+
+/** Sin ningún id, ni la huella, el corte, a quién, el motivo o quién (Ley 25.326, art. 4; T1-633). */
+export const enviosAnulados = {
+  type: "object",
+  properties: {
+    veTodasLasEmpresas: {
+      type: "boolean",
+      description:
+        "Si el alcance del usuario tiene todas las empresas y todos los ramales. Con `false`, `envios` va siempre vacío, " +
+        "haya o no alguno",
+    },
+    envios: {
+      type: "array",
+      description: "Del primero que se registró al último",
+      items: {
+        type: "object",
+        properties: {
+          tipo,
+          linea: texto,
+          periodo: texto,
+          registradoEn: instante,
+          anuladoEn: instante,
+          causa: { type: ["string", "null"], enum: [...CAUSAS_DE_ANULACION, null] },
+        },
+      },
+    },
   },
 } as const;
 

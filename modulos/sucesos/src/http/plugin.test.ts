@@ -86,6 +86,8 @@ describe("montaje del módulo", () => {
       `POST /sucesos/documentos-a-la-cnrt/:id/envios ${permiso("escribir", aLaCnrt)}`,
       `POST /sucesos/envios-a-la-cnrt/:id/validacion ${permiso("escribir", aLaCnrt)}`,
       `POST /sucesos/envios-a-la-cnrt/:id/anulacion ${permiso("escribir", aLaCnrt)}`,
+      // T1-633: que se anuló un envío, sin el documento.
+      `GET /sucesos/envios-a-la-cnrt/anulados ${permiso("leer", aLaCnrt)}`,
       `GET /sucesos/envios-a-la-cnrt/:id/archivo ${permiso("leer", aLaCnrt)}`,
       `GET /sucesos/expedientes ${permiso("leer", expediente)}`,
       `GET /sucesos/:id/expediente ${permiso("leer", expediente)}`,

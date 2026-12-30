@@ -86,14 +86,14 @@ const manifiesto = {
     archivos: {
       type: "array",
       description:
-        "Todos los archivos del paquete con su huella SHA-256 (las tablas, `contenidos_de_documentos.json` y, en el " +
-        "expediente, los archivos de las evidencias), salvo el propio `manifiesto.json`",
+        "Todos los archivos del paquete con su huella SHA-256 (las tablas, `contenidos_de_documentos.json`, en el módulo " +
+        "`envios_anulados_sin_documento.json` y, en el expediente, los archivos de las evidencias), salvo el propio `manifiesto.json`",
       items: {
         type: "object",
         properties: {
           archivo: { type: "string" },
           huella: { type: "string" },
-          tipo: { type: "string", enum: ["tabla", "contenidos", "evidencia"] },
+          tipo: { type: "string", enum: ["tabla", "contenidos", "envios_anulados", "evidencia"] },
           evidenciaId: { type: "string" },
         },
       },

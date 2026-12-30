@@ -25,11 +25,13 @@ import {
   type Descarga,
   type DocumentoALaCnrt,
   type EnvioALaCnrt,
+  type EnvioAnulado,
   ESTADOS_DE_LA_REMISION,
   esDelConcesionario,
   esPropio,
   leerArchivo,
   leerDocumentos,
+  leerEnviosAnulados,
   lineasEnteras,
   nombreDelDocumento,
   pdfDe,
@@ -111,7 +113,17 @@ function Presentacion({
   const clave = ["sucesos", "documentos-a-la-cnrt", tipo, linea, periodo] as const;
   const consulta = useQuery({
     queryKey: clave,
-    queryFn: ({ signal }) => leerDocumentos({ tipo, linea, periodo }, { senal: signal, cliente }),
+    queryFn: async ({ signal }) => {
+      const pedido = [
+        { tipo, linea, periodo },
+        { senal: signal, cliente },
+      ] as const;
+      const leido = await leerDocumentos(...pedido);
+      // Después de los documentos: si uno se anula entre las dos lecturas, se ve dos veces y no ninguna. El concesionario ve
+      // todos los documentos con sus envíos: no hay ninguno aparte.
+      const aparte = leido.veTodasLasEmpresas && !esDelConcesionario(usuario);
+      return { ...leido, anulados: aparte ? await leerEnviosAnulados(...pedido) : [] };
+    },
   });
   // `sinReleer`: la lectura que se ve es de antes del cambio, y de cuándo es. Con otra que salga bien, deja de valer.
   const [hecho, setHecho] = useState<{ mensaje: string; vez: number; sinReleer: number | null }>({
@@ -157,7 +169,7 @@ function Presentacion({
   }
   return (
     <Seccion consulta={consulta} carga={`Cargando los documentos del ${que}…`} error="No pudimos traer los documentos">
-      {({ veTodasLasEmpresas, documentos, desfaseDelServidor }) => {
+      {({ veTodasLasEmpresas, documentos, anulados, desfaseDelServidor }) => {
         const reloj = () => ahora ?? new Date(Date.now() + desfaseDelServidor);
         // La hora del servidor, que es la que decide si venció: el reloj del navegador puede estar corrido.
         const instante = ahora ?? new Date(vivo.getTime() + desfaseDelServidor);
@@ -194,8 +206,7 @@ function Presentacion({
             {documentos.length === 0 ? (
               <p ref={nota} tabIndex={-1} className="sucesos-detalle__nota">
                 {veTodasLasEmpresas
-                  ? // Lo emitido y sin enviar lo ve solo el concesionario (T1-495): a los demás no se les afirma que no haya.
-                    `No hay ningún ${que} ${esDelConcesionario(usuario) ? `emitido de ${donde}` : `de ${donde} con un envío registrado`}.`
+                  ? sinDocumentos(que, donde, esDelConcesionario(usuario), anulados.length)
                   : "El documento que se manda a la CNRT lleva los sucesos de todas las empresas: con tu alcance no se ve si ya se emitió o se envió."}
               </p>
             ) : (
@@ -207,6 +218,7 @@ function Presentacion({
                 ))}
               </ul>
             )}
+            {anulados.length > 0 && <EnviosAnulados envios={anulados} donde={donde} />}
             {esDelConcesionario(usuario) && (
               <Accion
                 etiqueta={
@@ -234,6 +246,52 @@ function Presentacion({
         );
       }}
     </Seccion>
+  );
+}
+
+/**
+ * Por qué no hay ningún documento a la vista. Lo emitido y sin enviar lo ve solo el concesionario (T1-495): a los demás no se
+ * les afirma que no haya. Si hubo un envío y se anuló, tampoco se dice que no lo hubo (T1-633).
+ */
+function sinDocumentos(que: string, donde: string, delConcesionario: boolean, anulados: number): string {
+  if (delConcesionario) return `No hay ningún ${que} emitido de ${donde}.`;
+  if (anulados === 0) return `No hay ningún ${que} de ${donde} con un envío registrado.`;
+  const envios = anulados === 1 ? "el envío registrado se anuló" : `los ${anulados} envíos registrados se anularon`;
+  return `No hay ningún ${que} de ${donde} a la vista: ${envios}.`;
+}
+
+/**
+ * Los envíos que se anularon y cuyo documento no se ve (T1-633; contrato 7.6.5.1 y 24): cuándo y por qué causa. Que ese
+ * documento no se mandó lo dice el concesionario al elegirla; la pantalla no lo afirma.
+ */
+function EnviosAnulados({ envios, donde }: { envios: readonly EnvioAnulado[]; donde: string }) {
+  return (
+    <div className="sucesos-remision__documento">
+      <h3 className="sucesos-remision__titulo">
+        Envíos anulados <Insignia tono="alerta">Sin documento a la vista</Insignia>
+      </h3>
+      <p className="sucesos-detalle__nota">
+        El concesionario los anuló porque, según la causa que eligió, ese documento no se le mandó a la CNRT. Por eso no
+        se muestra.
+      </p>
+      <ul className="sucesos-remision__lista" aria-label={`Envíos anulados de ${donde}`}>
+        {envios.map((e, i) => (
+          // La API no da ningún id, y dos pueden ser iguales. La lista no se reordena.
+          // biome-ignore lint/suspicious/noArrayIndexKey: no hay otra clave.
+          <li key={i}>
+            <dl className="sucesos-ficha">
+              <Fila termino="Registrado" dato>
+                {fechaHora(e.registradoEn)}
+              </Fila>
+              <Fila termino="Anulado" dato>
+                {fechaHora(e.anuladoEn)}
+              </Fila>
+              <Fila termino="Causa">{causaDe(e.causa)}</Fila>
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
