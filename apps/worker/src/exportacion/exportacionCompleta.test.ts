@@ -325,6 +325,7 @@ describe("lo que cada evento declara reservado (T1-480)", () => {
     const tratadas = manifiesto.esquemas.filter((m) => m.columnasTratadas).map((m) => [m.esquema, m.columnasTratadas]);
     expect(tratadas).toEqual([
       ["eventos", ["outbox.datos"]],
+      ["bienes", ["informes_conjuntos.contenido", "inventarios_iniciales.contenido"]],
       ["exportacion", ["pedidos.manifiesto"]],
       [
         "sucesos",

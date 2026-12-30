@@ -1,30 +1,26 @@
 // Los textos libres de sucesos en la exportación completa (T1-469; REQ-PLA-011; Ley 25.326, arts. 4 y 10; técnico 9.2.6),
 // contra PostgreSQL y S3 reales (ADR 0006). Cada texto se carga por la API con un valor único y se busca en todos los
 // archivos de dos paquetes: sin los datos reservados no está en ninguno, y con ellos está, así que la búsqueda encuentra.
-import { createHash, randomUUID } from "node:crypto";
-import { appendFile, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { appendFile } from "node:fs/promises";
 import path from "node:path";
 import { GENESIS, huellaDeRegistro } from "@crm/auditoria";
-import { type Kysely, sql, verificarExportacion } from "@crm/db";
+import { sql, verificarExportacion } from "@crm/db";
 import { HUELLAS_DE_TEXTOS_RESERVADOS, TEXTOS_LIBRES } from "@crm/sucesos/worker";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearTrabajoDeExportacionCompleta, type ManifiestoDelPaquete } from "./exportacionCompleta.ts";
 import {
-  abrirPaquete,
-  archivosDe,
-  type EntornoDeExportacion,
-  filaDelPedido,
-  leerCsv,
-  leerTexto,
-  logDePrueba,
-  pedidoAprobado,
-  prepararEntornoDeExportacion,
-} from "./pruebas.test-utils.ts";
+  archivosCon,
+  columnasDe,
+  excluidas,
+  exportarPaquete,
+  lleva,
+  type Paquete,
+  tratadas,
+} from "./buscarEnElPaquete.test-utils.ts";
+import { type EntornoDeExportacion, leerCsv, prepararEntornoDeExportacion } from "./pruebas.test-utils.ts";
 import { cargarTextosDeSucesos, type TextosDeSucesos } from "./sucesosPorLaApi.test-utils.ts";
 
 const RESERVADO = "[reservado]";
-
-type Paquete = { carpeta: string; manifiesto: ManifiestoDelPaquete; archivos: Map<string, Buffer> };
 
 let entorno: EntornoDeExportacion;
 let textos: TextosDeSucesos;
@@ -32,34 +28,6 @@ let textos: TextosDeSucesos;
 const huellas = new Map<string, string[]>();
 let conReservados: Paquete;
 let sinReservados: Paquete;
-
-/** El trabajo lee con `crm_exportacion` y escribe el pedido con `crm_app`, como en el worker. */
-async function exportar(incluyeReservados: boolean): Promise<Paquete> {
-  const pedidoId = await pedidoAprobado(entorno.base, { incluyeReservados });
-  const trabajo = crearTrabajoDeExportacionCompleta({
-    databaseUrlExportacion: entorno.base.urlExportacion,
-    almacen: entorno.almacen,
-    vencimientoDias: 7,
-    carpetaTemporal: entorno.temporales,
-  });
-  await trabajo.manejar(
-    { pedidoId },
-    {
-      trabajoId: randomUUID(),
-      db: entorno.base.dbApp as unknown as Kysely<object>,
-      log: logDePrueba().log,
-      senal: new AbortController().signal,
-      intento: 1,
-      ultimoIntento: true,
-      apagando: () => false,
-    },
-  );
-  const { clave, version } = await filaDelPedido(entorno.base, pedidoId);
-  const carpeta = await abrirPaquete(entorno, clave ?? "", version ?? "");
-  const archivos = new Map<string, Buffer>();
-  for (const archivo of await archivosDe(carpeta)) archivos.set(archivo, await readFile(path.join(carpeta, archivo)));
-  return { carpeta, manifiesto: JSON.parse(await leerTexto(carpeta, "manifiesto.json")), archivos };
-}
 
 beforeAll(async () => {
   entorno = await prepararEntornoDeExportacion();
@@ -72,27 +40,11 @@ beforeAll(async () => {
       huellas.set(`${tabla}.${columna}`, [...new Set(rows.map((r) => r.valor))]);
     }
   }
-  conReservados = await exportar(true);
-  sinReservados = await exportar(false);
+  conReservados = await exportarPaquete(entorno, true);
+  sinReservados = await exportarPaquete(entorno, false);
 }, 180_000);
 
 afterAll(() => entorno?.cerrar());
-
-/** El valor tal cual, en hexadecimal (como sale un `bytea`) o en base64, empiece donde empiece. */
-function lleva(contenido: Buffer, valor: string): boolean {
-  const bytes = Buffer.from(valor);
-  const enBase64 = [0, 1, 2].map((corrido) => {
-    const texto = Buffer.concat([Buffer.alloc(corrido), bytes])
-      .toString("base64")
-      .replace(/=+$/, "");
-    // Sin los caracteres que dependen de lo que hay antes o después del valor.
-    return texto.slice(corrido === 0 ? 0 : corrido + 1, -1);
-  });
-  return [valor, bytes.toString("hex"), ...enBase64].some((forma) => contenido.includes(forma));
-}
-
-const archivosCon = ({ archivos }: Paquete, valor: string) =>
-  [...archivos].filter(([, contenido]) => lleva(contenido, valor)).map(([archivo]) => archivo);
 
 /** Las filas de una tabla exportada, por el nombre de cada columna. */
 function filas({ archivos }: Paquete, archivo: string): Record<string, string>[] {
@@ -114,13 +66,6 @@ function guardadasEn(id: string): { sal: string; huellas: Record<string, string>
   expect(fila?.sal).toMatch(/^[0-9a-f]{64}$/);
   return { sal: fila?.sal ?? "", huellas: JSON.parse(fila?.huellas ?? "{}") };
 }
-const columnasDe = ({ manifiesto }: Paquete, esquema: string, tabla: string) =>
-  manifiesto.esquemas.find((m) => m.esquema === esquema)?.tablas.find((t) => t.tabla === tabla)?.columnas ?? [];
-const excluidas = ({ manifiesto }: Paquete, esquema: string) =>
-  manifiesto.esquemas.find((m) => m.esquema === esquema)?.excluidos.columnas ?? [];
-const tratadas = ({ manifiesto }: Paquete, esquema: string) =>
-  manifiesto.esquemas.find((m) => m.esquema === esquema)?.columnasTratadas ?? [];
-
 const CAMPOS = Object.entries(TEXTOS_LIBRES).flatMap(([tabla, campos]) => campos.map((campo) => ({ tabla, campo })));
 const HUELLAS = Object.entries(HUELLAS_DE_TEXTOS_RESERVADOS).flatMap(([tabla, columnas]) =>
   columnas.map((columna) => ({ tabla, columna })),

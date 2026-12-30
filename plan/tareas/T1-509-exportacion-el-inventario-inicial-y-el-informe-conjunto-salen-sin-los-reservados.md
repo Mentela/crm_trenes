@@ -3,7 +3,7 @@ id: T1-509
 titulo: Exportación: el inventario inicial y el informe conjunto salen también sin los reservados
 etapa: 1
 modulo: apps/worker
-estado: lista
+estado: hecha
 depende: [T1-499, T1-563, T1-564]
 requisitos: [REQ-PLA-011, REQ-PLA-003]
 requiere_humano: true
@@ -40,6 +40,50 @@ Desde [T1-499](T1-499-bienes-prioridad-alta-la-auditoria-no-lleva-datos-de-perso
 - **Lo que frenaba** se resuelve en [T1-563](T1-563-base-una-columna-reservada-puede-salir-en-parte-con-una-regla-declarada.md), con la opción `reglasDeReservadas` como está propuesta abajo.
 - **El límite de la huella** no se resuelve con un mínimo de textos: con los datos que salen en otras tablas se puede rearmar el contenido aunque la columna salga entera como «[reservado]». Se resuelve en [T1-564](T1-564-bienes-prioridad-alta-la-huella-del-inventario-inicial-no-deja-probar-nombres.md), y reemplaza la «Decisión propuesta» de abajo.
 - **Los textos que T1-499 dejó en claro siguen en claro.** La lista blanca y el test guardián, como están propuestos.
+
+### Qué se hizo (2026-12-30)
+
+- **La regla**: `apps/worker/src/exportacion/contenidosDeBienes.ts`, que entra por `reglasDeReservadas` (T1-563). Es la lista blanca propuesta abajo, con el tipo de cada campo: también sale «[reservado]» un texto donde se esperaba un número, o al revés. Se siguió la tabla de abajo sin cambios, más `sal`.
+- **Sin el valor al azar**: el inventario y su informe salen enteros como «[reservado]». Antes de exportar se busca, en la misma foto, qué informes tienen una huella calculada sin él.
+- **Un caso que la decisión no nombraba**: una línea con un pedido viejo sin `sal`, rechazado o retirado, y un inventario nuevo que sí la lleva. La huella del pedido viejo sale en su tabla, y con ella se pueden probar los nombres. Esa línea también sale tapada entera, para no facilitarlo. Es el mismo criterio, aplicado a la otra huella pública.
+- **Si quien exporta no puede leer alguna de las dos tablas**, no se sabe qué huellas hay: los contenidos que salgan van tapados enteros.
+- **El manifiesto** suma `contenidosTapados`, con los campos y los ids de las filas que salieron enteras de cada columna, y una nota sobre la huella, que vale también para la de `pedidos_de_congelamiento`. Los dos, solo sin los reservados.
+- **Una clave que la exportación no conoce** sale con su nombre y «[reservado]» como valor.
+- **Los criterios, uno por uno**, en `contenidosDeBienes.test.ts` (16 tests). El escenario se carga por las rutas de bienes con `crm_app`, y cada valor se busca en todos los archivos del paquete, tal cual, en hexadecimal y en base64. Lo que ninguna ruta deja cargar (lo de antes de T1-564 y un contenido de otra forma) lo siembra la dueña de la base.
+- **El campo nuevo**: el test compara las rutas del contenido guardado, y también las que declara la API, con dos listas escritas en el test. Un campo opcional que el escenario no cargue igual se detecta por la API. Aunque el test faltara, saldría tapado. Lo que ningún test ve es que alguien escriba un nombre en un campo que ya sale en claro.
+
+### Tiempo y memoria, con la exportación real
+
+El trabajo entero (leer la base, exportar, armar el tar y subirlo), con Node 24, contenidos inventados de 2,2 kB por bien y todas las migraciones. La memoria es el pico del proceso; en reposo usa unos 110 a 140 MB. La máquina estaba compartida, así que los tiempos son aproximados.
+
+| Bienes por línea | Líneas | Cada contenido | Sin los reservados | Con los reservados |
+| --- | --- | --- | --- | --- |
+| 100 | 3 | 0,2 MB | 2,0 s, 194 MB | 1,4 s, 161 MB |
+| 10.000 | 1 | 22 MB | 5,3 s, 614 MB | sin medir |
+| 10.000 | 3 | 22 MB | 9,5 s, 1,2 GB | 11,2 s, 1,3 GB |
+| 50.000 | 1 | 111 MB | 19,8 s, 1,9 GB | 20,5 s, 2,0 GB |
+| 50.000 | 3 | 111 MB | 55,9 s, 3,2 GB | 44,6 s, 4,5 GB |
+
+- **La regla no agrega memoria** frente a la exportación con los reservados, que ya leía y escribía los dos contenidos enteros. Sí la usa ahora la que va sin ellos, que antes los dejaba afuera.
+- **El límite es de antes y es de `@crm/db`**: las tres líneas entran en un solo lote y su CSV se arma en un solo texto. Node no admite un texto de más de unos 512 MB, así que por encima de unos 200.000 bienes en total la exportación fallaría, con y sin los reservados. No se probó ese tamaño. El worker necesita unos 1,5 GB libres con 10.000 bienes por línea. Si se esperan más, conviene que `@crm/db` escriba fila por fila, en otra tarea.
+
+### Lo que pidió la revisión de la PR #639 (2026-12-30)
+
+Solo textos y dos tests; la exportación hace lo mismo.
+
+- **Tapar entero no protege los nombres de una línea con una huella sin el valor al azar.** Se pueden seguir probando con el resto del paquete. Es anterior a esta tarea, y tapar no lo empeora. Lo que lo resuelve es el valor de T1-564, y solo en las huellas que se calculan con él. La cabecera de `contenidosDeBienes.ts`, el título y un comentario del test del inventario sin ese valor, y la nota del manifiesto daban a entender que quedaba cubierto. Los asserts de ese test no cambiaron.
+- **La nota del manifiesto** dice ahora que en esas líneas reservar el contenido no alcanza. Suma el tercer motivo por el que una fila sale entera: que la exportación no pueda leer los inventarios o los pedidos. Remite a `excluidos.tablasSinPermiso`.
+- **Dos tests nuevos**, con el trabajo entero y el rol de la exportación sin un permiso: sin SELECT en `inventarios_iniciales` y sin USAGE en el esquema `bienes`. En los dos la exportación termina, y el manifiesto no habla de la columna que no salió. Cada control se sacó por separado y falló su test; sin el filtro por `columnasTratadas` fallaron los dos.
+- **Ningún assert existente cambió**, tampoco los que miran el texto de la nota.
+
+### Asserts existentes que cambiaron
+
+- `exportacionCompleta.test.ts` («el legajo de un arrollamiento…»): exigía la lista exacta de columnas tratadas de eventos, exportación y sucesos. Ahora exige la misma lista con las dos de bienes. Sigue siendo exacta.
+- `textosDeSucesos.test.ts`: ningún assert cambia ni se mueve. Las funciones que exportan y buscan en el paquete pasaron a `buscarEnElPaquete.test-utils.ts`, para usar la misma búsqueda en los dos tests.
+
+### Verificación de esta entrega
+
+Con Node 24, la base y el almacén reales: lint, límites, trazabilidad y los tipos de `apps/worker`, sin errores; Vitest sobre `apps/worker`, 32 archivos y 505 tests en verde. Después de lo que pidió la revisión, y con desarrollo unido, se repitió todo: 32 archivos y 507 tests en verde. Ningún otro paquete importa `apps/worker`. Antes de escribir la regla fallaban 6 de los 10 tests escritos primero. Con ella hecha, siete cambios a propósito hicieron fallar cada uno algún test: `responsable` y `sal` en claro, un campo desconocido en claro, un texto de más tapado, no mirar los pedidos, no mirar los inventarios y no controlar el permiso. `pnpm verificar` entero, con cobertura, queda para el CI. **No se hizo una revisión independiente**: solo la de quien lo escribió.
 
 ### Por qué se bloqueó (2026-12-28): `@crm/db` no deja sacar una parte de una columna marcada `reservado`
 
@@ -112,3 +156,12 @@ La regla trata una fila por vez, pero `@crm/db` lee hasta 1000 filas por lote, y
 #### Verificación
 
 Se corrió la prueba de las dos reglas y se leyó el manifiesto real del esquema `bienes` con un test temporal, que no queda en la PR. No hay código que probar: los tests guardianes de credenciales y reservados no se tocaron.
+
+## Para la revisión final
+
+- **Tema:** 7. Exportación completa
+- **Prioridad:** media
+- **Qué cambió:** la exportación completa sin los datos reservados ahora lleva el inventario inicial y el informe conjunto de cada línea. Antes los dejaba afuera enteros. Salen con «[reservado]» en lo que nombra a una persona (quién relevó, quién sacó cada foto y el nombre del archivo, el estado jurídico, los contratos y gravámenes, y el detalle de cada ocupación) y en el número al azar que protege la huella. Lo demás sale igual. Si alguna huella de la línea se calculó antes de que existiera ese número, los dos contenidos de esa línea salen tapados enteros. Eso no alcanza para proteger los nombres de esas líneas: se pueden seguir probando con el resto del paquete, como ya pasaba antes de este cambio. Hoy no hay datos reales así. El manifiesto dice qué se tapó, que en esas líneas no alcanza y que la huella es la del contenido original. Con los datos reservados no cambia nada. Cambió una comprobación de un test que ya existía: `exportacionCompleta.test.ts` exigía la lista exacta de columnas que salen con una parte tapada, y ahora esa lista suma estas dos y sigue siendo exacta.
+- **Por qué es sensible:** decide qué datos de personas salen al terminar la concesión (Ley 25.326, art. 4). Lo que sale en un paquete entregado no se puede recuperar.
+- **Qué mirar:** ¿está bien que la descripción del bien, su estado físico, el texto de cada observación, el dato del anexo y la referencia del acta salgan en claro? Son textos escritos a mano donde alguien pudo poner un nombre. Ya salían en claro en sus propias tablas, y la pantalla pide no escribir nombres ahí. Taparlos solo acá no protegería nada.
+- **Si está mal:** antes de entregar un paquete se corrige `apps/worker/src/exportacion/contenidosDeBienes.ts` y se exporta de nuevo, sin migración. Si se saca esa regla, los dos contenidos vuelven a quedar afuera enteros. Un paquete ya entregado con un nombre de más no se puede corregir.

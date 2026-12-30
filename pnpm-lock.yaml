@@ -849,6 +849,22 @@ importers:
         specifier: 10.4.0
         version: 10.4.0
 
+  plataforma/operacion:
+    dependencies:
+      '@crm/db':
+        specifier: workspace:*
+        version: link:../db
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
+    devDependencies:
+      '@crm/auditoria':
+        specifier: workspace:*
+        version: link:../auditoria
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../eventos
+
   plataforma/plazos:
     dependencies:
       '@crm/nucleo':

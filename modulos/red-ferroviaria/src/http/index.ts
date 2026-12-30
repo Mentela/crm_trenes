@@ -229,7 +229,8 @@ export function crearPluginDeRedFerroviaria(dependencias: DependenciasDeRedFerro
           description:
             "Todo lo que hay y regía en ese punto ese día (técnico 9.2.1 inc. 2 y 25.3.7.10; anexo IV 5): tramo, " +
             "situación, responsables, clase, velocidad, carga por eje, jurisdicción, zona y lo cercano. La coordenada " +
-            "(lon y lat en WGS 84, o x e y en POSGAR 07) se proyecta al eje del ramal pedido o del más cercano.",
+            "(lon y lat en WGS 84, o x e y en POSGAR 07) se proyecta al eje del ramal pedido o del más cercano. En el km " +
+            "que comparten dos segmentos de vía, la clase, la velocidad y la carga por eje son las del menor, en cada vía.",
           tags: TAGS_DE_LA_RED,
           querystring: esquemas.consultaDeFicha,
           response: { 200: esquemas.ficha, ...esquemas.erroresDeLectura },
