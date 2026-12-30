@@ -7,6 +7,8 @@
 // técnica, con una ayuda en el campo que pide no escribir datos de personas (`AYUDA_SIN_PERSONAS`). Todo otro texto
 // escrito a mano va a la tabla: el operador puede ser una persona, y una constancia puede nombrar a quien la firmó.
 
+import { FACTORES } from "./criterios.ts";
+
 /** Lo que va en la auditoría en lugar de un texto reservado. */
 export const MARCA_DE_RESERVADO = "[reservado]";
 
@@ -21,6 +23,8 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
     "clausulas.resolucionDeConflictos",
     "adendas[].referencia",
   ],
+  // Cómo se mide cada factor se publica a todos los operadores: sale en la exportación, pero no en la cadena.
+  criterios: FACTORES.map((factor) => `factores.${factor}.medicion`),
   version: ["titulo", "referencia", "presentacion.constancia", "aprobacion.acto", "respuesta.constancia"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 

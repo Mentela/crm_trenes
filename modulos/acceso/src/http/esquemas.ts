@@ -3,6 +3,7 @@
 // 422 que junta todas las faltas; acá solo la forma.
 import { CAUSAS_DE_VINCULACION, ESTADOS_DE_SOLICITUD, MOTIVOS_DE_RECHAZO } from "../dominio/catalogos.ts";
 import { CLAUSULAS_OBLIGATORIAS } from "../dominio/convenios.ts";
+import { ESTADOS_DE_CRITERIOS, FACTORES } from "../dominio/criterios.ts";
 import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { DOCUMENTOS, ESTADOS_DE_VERSION, ESTADOS_DEL_SILENCIO, RESULTADOS_DE_RESPUESTA } from "../dominio/versiones.ts";
 
@@ -458,6 +459,91 @@ export const version = {
 export const paginaDeVersiones = {
   type: "object",
   properties: { versiones: { type: "array", items: version }, siguiente: { type: ["string", "null"] } },
+} as const;
+
+// Criterios de asignación de ventanas (REQ-ACC-009; contrato 7.2.3.3).
+
+const factores = (medicion: object) =>
+  ({
+    type: "object",
+    description: "Los cinco factores del contrato 7.2.3.3; los pesos suman 100",
+    additionalProperties: false,
+    properties: Object.fromEntries(
+      FACTORES.map((factor) => [
+        factor,
+        {
+          type: "object",
+          additionalProperties: false,
+          properties: { peso: { type: "number", description: "Entero de 1 a 100" }, medicion },
+        },
+      ]),
+    ),
+  }) as const;
+
+export const nuevosCriterios = {
+  type: "object",
+  required: ["factores"],
+  additionalProperties: false,
+  properties: {
+    factores: factores(
+      texto(
+        `La publicación la muestra a todos los operadores: no escribas nombres ni datos de personas. ${AYUDA_RESERVADO}`,
+        "Cómo se mide el factor",
+      ),
+    ),
+    cambios: texto(AYUDA_SIN_PERSONAS, "Qué cambia respecto de la versión anterior"),
+  },
+} as const;
+
+export const filtroDeCriterios = {
+  type: "object",
+  additionalProperties: false,
+  properties: { estado: { type: "string", enum: ESTADOS_DE_CRITERIOS }, ...paginado },
+} as const;
+
+const datosDeCriterios = {
+  id: { type: "string" },
+  empresaId: { type: "string" },
+  numero: { type: "integer" },
+  estado: { type: "string", enum: ESTADOS_DE_CRITERIOS, description: "La vigente es la última publicada" },
+  factores: factores({ type: "string" }),
+  cambios: { type: ["string", "null"] },
+  publicadaEn: {
+    type: ["string", "null"],
+    format: "date-time",
+    description: "Instante desde el que la ven todos los operadores; null si es un borrador",
+  },
+  publicadaPor: { type: ["string", "null"], description: "Solo para el concesionario de la concesionaria" },
+  registradoPor: { type: ["string", "null"], description: "Solo para el concesionario de la concesionaria" },
+  registradoEn: { type: "string", format: "date-time" },
+  conservarHasta: { type: "string", format: "date" },
+} as const;
+
+export const criterios = {
+  type: "object",
+  properties: {
+    ...datosDeCriterios,
+    constancias: {
+      type: "array",
+      description: "A qué operadores registrados les quedó disponible, y desde cuándo: cada operador ve la suya",
+      items: {
+        type: "object",
+        properties: {
+          operadorEmpresaId: { type: "string" },
+          linea: { type: "string" },
+          publicadaEn: { type: "string", format: "date-time" },
+        },
+      },
+    },
+  },
+} as const;
+
+export const paginaDeCriterios = {
+  type: "object",
+  properties: {
+    criterios: { type: "array", items: { type: "object", properties: datosDeCriterios } },
+    siguiente: { type: ["string", "null"] },
+  },
 } as const;
 
 export const nuevaAdenda = {
