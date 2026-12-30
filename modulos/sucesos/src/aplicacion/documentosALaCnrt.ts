@@ -18,8 +18,9 @@
 // (técnico 8.4.1); el suyo es el concesionario obligado. Lo lee quien ve todas las empresas y la línea entera; los demás
 // reciben 404. Lo emite solo quien las ve todas: con menos saldría incompleto, y responde 403. Emitir, registrar el envío,
 // validarlo y anularlo son del concesionario de esa empresa (contrato 7.6.5.1). La CNRT lee el documento y sus envíos, con la
-// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4). Hasta
-// que tenga un envío registrado lo ve solo el concesionario: a los demás, 404 y fuera del listado (`documentosEnviados.ts`).
+// causa de una anulación, y sin a quién se mandó, la constancia, el motivo escrito ni quién anuló (Ley 25.326, art. 4). Sin
+// un envío registrado, o con todos anulados porque nunca se mandó, lo ve solo el concesionario: a los demás, 404 y fuera del
+// listado (`documentosEnviados.ts`).
 import { type ArchivoLeido, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
@@ -161,8 +162,9 @@ export type EnvioDelDocumentoALaCnrt = {
    */
   rechazoAnterior: {
     id: string;
-    envioId: string;
-    documentoId: string;
+    /** Null, como `documentoId`, si quien mira no ve ese documento porque nunca se mandó (T1-553). */
+    envioId: string | null;
+    documentoId: string | null;
     decididaEn: string;
     fundamento: string | null;
   } | null;
@@ -390,6 +392,8 @@ const consultaDeEnvios = (db: Db | Trx) =>
       "a.motivo",
       "a.anulado_por",
       "a.anulado_en",
+      /** Lo que ve quien no es del concesionario. */
+      enviadoOVisible(false, sql.ref("e.documento_id")).as("documento_mandado"),
     ])
     .orderBy("e.registrado_en")
     .orderBy("e.id");
@@ -479,6 +483,8 @@ function envioDe(
   const rechazo = e.validacion_id
     ? delPeriodo.find((f) => f.validacion_id !== null && f.validacion_id === e.rechazo_anterior_id)
     : delPeriodo.find((f) => aValidar && f.decision === "rechazada");
+  // Que hubo un rechazo lo ve quien ve este envío (contrato 24); de qué documento, solo quien ve ese documento (T1-553).
+  const veElRechazado = veLoEmitidoSinEnviar(usuario) || rechazo?.documento_mandado === true;
   return {
     id: e.id,
     documentoId: e.documento_id,
@@ -505,8 +511,8 @@ function envioDe(
       rechazo?.validacion_id && rechazo.decidida_en
         ? {
             id: rechazo.validacion_id,
-            envioId: rechazo.id,
-            documentoId: rechazo.documento_id,
+            envioId: veElRechazado ? rechazo.id : null,
+            documentoId: veElRechazado ? rechazo.documento_id : null,
             decididaEn: iso(rechazo.decidida_en),
             fundamento: fundamentoDe(rechazo),
           }
@@ -532,8 +538,12 @@ async function documentoVisible(db: Db | Trx, usuario: Usuario, id: string): Pro
   return fila;
 }
 
+/** El envío, si el usuario ve su documento; si no, el mismo 404 que si no existe. */
 async function envioVisible(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaDeEnvio> {
-  const fila = await consultaDeEnvios(db).where("e.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeEnvios(db)
+    .where("e.id", "=", id)
+    .where(enviadoOVisible(veLoEmitidoSinEnviar(usuario), sql.ref("e.documento_id")))
+    .executeTakeFirst();
   if (!fila) throw noEncontrado(ENVIO, id);
   exigirLectura(usuario, { tipo: ENVIO, id, empresa: fila.empresa_id, linea: fila.linea });
   return fila;
@@ -567,7 +577,7 @@ function leerCursor(cursor: string): { emitidoEn: Date; id: string } {
 
 /**
  * Los documentos emitidos de las líneas que el usuario ve enteras y con todas las empresas, del más reciente al más viejo. A
- * quien no es del concesionario, solo los que tienen un envío registrado.
+ * quien no es del concesionario, solo los que constan como mandados (`enviadoOVisible`).
  */
 export async function listarDocumentosALaCnrt(
   deps: DependenciasDeSucesos,
@@ -1326,9 +1336,10 @@ export async function validarEnvioALaCnrt(
  * Anula un envío cargado por error o que rebotó (T1-452; contrato 24; anexo IV 5.5): queda en el historial con quién, cuándo
  * y por qué, y la remisión del período se calcula sin él. La causa, de una lista, la ve la CNRT; el motivo escrito y quién,
  * no (T1-474; Ley 25.326). Lo hace el concesionario que puede emitir, también quien lo registró: anular, por sí solo, nunca
- * mejora el cumplimiento, porque ni quita un rechazo. Una sola vez y sin vuelta atrás. Si el envío tiene una decisión, hay
- * que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación que entró mientras tanto lo
- * frena con 409.
+ * mejora el cumplimiento, porque ni quita un rechazo. Con `cargado_por_error` o `documento_equivocado`, si no queda otro envío
+ * el documento deja de verlo quien no es del concesionario (T1-553). Una sola vez y sin vuelta atrás. Si el envío tiene una
+ * decisión, hay que nombrarla en `validacionId`: quien anula sabe que la deja sin efecto, y una validación que entró mientras
+ * tanto lo frena con 409.
  */
 export async function anularEnvioALaCnrt(
   deps: DependenciasDeSucesos,
