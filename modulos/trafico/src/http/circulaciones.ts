@@ -143,8 +143,8 @@ export function montarCirculaciones(app: FastifyInstance, dependencias: Dependen
       schema: {
         summary: "Las fuentes que un día mandaron una hora con más de 30 segundos de diferencia (REQ-TRA-036)",
         description:
-          "Por día argentino de recepción, línea y fuente. Una fuente de la que no llegó nada va en `sinDatos`: no se " +
-          "sabe si está en hora. Un operador ve solo lo de sus trenes.",
+          "Por día argentino de recepción, línea y fuente. Una fuente de la que no llegó nada en una línea va en " +
+          "`sinDatos`, con esa línea: no se sabe si está en hora. Un operador ve solo lo de sus trenes.",
         tags: TAGS,
         querystring: filtroDeDesfases,
         response: { 200: desfasesDelDia, ...erroresAlListarDesfases },

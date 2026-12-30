@@ -584,6 +584,24 @@ describe("quién puede", () => {
     expect(horas(segunda)).toEqual(["10:00"]);
     expect(segunda.json().siguiente).toBeNull();
   });
+
+  it("REQ-TRA-001: `despuesDe` con el id de un pedido ajeno contesta lo mismo que con uno que no existe", async () => {
+    await confirmarLaRed("belgrano");
+    await confirmarLaRed("urquiza");
+    const propio = await cargada();
+    const ajeno = await cargada({ linea: "urquiza" });
+    const despuesDe = async (usuario: Usuario, id: string) => {
+      const r = await pedir(usuario, "GET", `${PEDIDOS}?despuesDe=${id}`);
+      return [r.statusCode, r.json()];
+    };
+    const inexistente = "ptp_00000000-0000-4000-8000-000000000000";
+    // Por la línea: ve el suyo, que es anterior al ajeno.
+    const { deBelgrano } = USUARIOS;
+    expect((await pedir(deBelgrano, "GET", PEDIDOS)).json().pedidos).toMatchObject([{ id: propio }]);
+    expect(await despuesDe(deBelgrano, ajeno)).toEqual(await despuesDe(deBelgrano, inexistente));
+    // Con uno que sí ve, sigue desde ahí.
+    expect((await despuesDe(ANA, ajeno))[1].pedidos).toMatchObject([{ id: propio }]);
+  });
 });
 
 describe("la documentación de las rutas", () => {

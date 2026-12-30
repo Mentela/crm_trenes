@@ -19,7 +19,8 @@ export const erroresAlProgramar = {
   403: problema("El usuario no es de la concesionaria (separación de funciones)"),
   404: problema("La línea o el ramal están fuera del alcance del usuario"),
   409: problema(
-    "`circulacion-ya-programada`: hay otro sin cancelar con la misma línea, ramal, número, operador y salida",
+    "`circulacion-ya-programada`: hay otro sin cancelar con la misma línea, ramal, número, operador y salida; el " +
+      "detalle dice cuál es y si se puede cancelar",
   ),
 } as const;
 
@@ -213,8 +214,14 @@ export const desfasesDelDia = {
     },
     sinDatos: {
       type: "array",
-      items: { type: "string", enum: FUENTES_EXTERNAS },
-      description: "Las fuentes de las que ese día no llegó nada: no se sabe si están en hora",
+      description:
+        "Por línea del alcance del usuario, o solo la pedida, las fuentes de las que ese día no llegó nada de lo que él " +
+        "ve: no se sabe si están en hora. La fuente `operador` es por todos los operadores juntos: ninguno informó, sin " +
+        "decir que alguno debía hacerlo",
+      items: {
+        type: "object",
+        properties: { linea, fuente: { type: "string", enum: FUENTES_EXTERNAS } },
+      },
     },
   },
 } as const;

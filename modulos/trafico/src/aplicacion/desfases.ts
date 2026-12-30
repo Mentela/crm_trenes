@@ -2,12 +2,13 @@
 // qué fuentes mandaron ese día una hora que difiere en más de 30 segundos de la de recepción. Solo lee: la marca la
 // calcula la base (migración 0006).
 import { sql } from "@crm/db";
-import type { Usuario } from "@crm/identidad";
+import { filtroDeAlcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { LINEAS_DE_LA_CONCESION, type LineaDeLaConcesion } from "../dominio/catalogos.ts";
 import type { CanalDeTransicion } from "../dominio/circulaciones.ts";
 import { ORDEN_DEL_PRIMER_HECHO } from "../dominio/circulaciones.ts";
 import { diaDe, FUENTES_EXTERNAS } from "../dominio/desfases.ts";
 import { visiblesPara } from "./circulaciones.ts";
-import { ahoraDe, type DependenciasDeTrafico } from "./comun.ts";
+import { ahoraDe, alcanceDeLectura, type DependenciasDeTrafico } from "./comun.ts";
 
 export type FuenteConDesfase = {
   linea: string;
@@ -25,12 +26,24 @@ export type FuenteConDesfase = {
   /** Cuántos de los marcados son el primer paso de su tren, el que decide de quién es (contrato 5.5.2). */
   primerosHechos: number;
 };
+/** De esa línea no llegó ese día ningún dato de esa fuente, entre lo que el usuario ve: no se sabe si está en hora. */
+export type FuenteSinDatos = { linea: LineaDeLaConcesion; fuente: CanalDeTransicion };
 export type DesfasesDelDia = {
   dia: string;
   fuentes: FuenteConDesfase[];
-  /** Las fuentes de las que ese día no llegó nada: no se sabe si están en hora. */
-  sinDatos: CanalDeTransicion[];
+  sinDatos: FuenteSinDatos[];
 };
+
+/**
+ * Las líneas del alcance del usuario (contrato 7.2.10.2), o solo la pedida. Salen de su permiso y no de los datos: así
+ * `sinDatos` no deja saber qué informaron otros.
+ */
+function lineasDe(usuario: Usuario, pedida: string | undefined): LineaDeLaConcesion[] {
+  const { lineas } = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
+  return LINEAS_DE_LA_CONCESION.filter(
+    (linea) => (lineas === SIN_RESTRICCION || lineas.includes(linea)) && (pedida === undefined || pedida === linea),
+  );
+}
 
 /** Las fuentes con desfase de un día argentino, por la hora de recepción: la de origen es la que puede estar corrida. */
 export async function listarDesfases(
@@ -71,6 +84,10 @@ export async function listarDesfases(
   return {
     dia,
     fuentes: grupos.filter((g) => g.adelantados + g.atrasados > 0),
-    sinDatos: FUENTES_EXTERNAS.filter((fuente) => !grupos.some((g) => g.fuente === fuente)),
+    sinDatos: lineasDe(usuario, filtro.linea).flatMap((linea) =>
+      FUENTES_EXTERNAS.filter((fuente) => !grupos.some((g) => g.linea === linea && g.fuente === fuente)).map(
+        (fuente) => ({ linea, fuente }),
+      ),
+    ),
   };
 }
