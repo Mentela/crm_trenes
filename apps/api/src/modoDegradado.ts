@@ -10,6 +10,7 @@
 // crea el modo en producción y llama a `iniciar` antes de escuchar (audita y loguea); app.ts instala los hooks.
 
 import { randomUUID } from "node:crypto";
+import { setTimeout as esperar } from "node:timers/promises";
 import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
 import { dentroDeAlcance } from "@crm/identidad";
@@ -115,7 +116,10 @@ const lineaNoComprobada = () =>
   });
 
 export type ModoDegradado = {
-  /** Evalúa por primera vez, audita y loguea qué líneas quedan degradadas y por qué. La API no escucha antes. */
+  /**
+   * Evalúa por primera vez, audita y loguea qué líneas quedan degradadas y por qué. La API no escucha antes. Con la
+   * auditoría ocupada reintenta unas pocas veces (`REINTENTOS_DEL_ARRANQUE`); si no puede auditar, lanza.
+   */
   iniciar(): Promise<readonly LineaDegradada[]>;
   /** Las líneas degradadas, reevaluadas si cambió el día o se cargó configuración del STC desde la última vez. */
   vigentes(): Promise<readonly LineaDegradada[]>;
@@ -143,7 +147,26 @@ export type OpcionesDelModoDegradado<Esquema> = EvaluacionDelStc & {
   topeDePendientes?: number;
   /** Cuánto espera `cerrar()` como mucho el último intento de auditar (por omisión, `TOPE_DE_CIERRE_MS`). */
   topeDeCierreMs?: number;
+  /** Los reintentos de `iniciar()` con la auditoría ocupada (por omisión, `REINTENTOS_DEL_ARRANQUE`). */
+  reintentosDelArranque?: ReintentosDelArranque;
 };
+
+export type ReintentosDelArranque = {
+  /** Cuántas veces se intenta auditar en total, contando la primera. */
+  intentos: number;
+  /** Cuánto se espera entre un intento y el siguiente. */
+  esperaMs: number;
+  /** Desde el primer intento: pasado este tiempo no empieza otro, aunque queden. No corta el que está en curso. */
+  topeMs: number;
+};
+
+/**
+ * El arranque con la auditoría ocupada (T1-646; contrato 7.7.2; técnico 9.1.4): la API no escucha sin su registro, pero
+ * tampoco se rinde a la primera, porque otra instancia puede estar importando un anexo grande con la cabeza de la cadena
+ * tomada (hoy, unos 6 s con 700 filas; T1-648). Con los 2 s que va a esperar cada intento (T1-640), los cinco y sus
+ * cuatro esperas llevan 14 s. El tope cubre los intentos que tarden más, por ejemplo por una conexión que no llega.
+ */
+export const REINTENTOS_DEL_ARRANQUE: ReintentosDelArranque = { intentos: 5, esperaMs: 1000, topeMs: 15_000 };
 
 /**
  * Tope del último intento de auditar al cerrar: una base colgada a mitad de una consulta no debe dejar el cierre sin
@@ -169,13 +192,19 @@ export const TOPE_DE_PENDIENTES = 100;
 const TRANSITORIOS_DE_CLASE_23 = new Set(["23514"]);
 
 /**
+ * Un `ErrorDeDominio` de estado 500 o más no habla del registro sino del momento (la auditoría ocupada, 503): el mismo
+ * registro se puede guardar más tarde (T1-646; técnico 9.1.4). Los 4xx rechazan el registro mismo.
+ */
+const esDominioTransitorio = (error: unknown) => error instanceof ErrorDeDominio && error.estado >= 500;
+
+/**
  * Un error de la auditoría que no se arregla reintentando: el registro mismo no se puede guardar. Son los rechazos
- * de `acotar()` (fuera de límite, `ErrorDeDominio`) y los SQLSTATE de clase 22 (dato inválido, p. ej. 22P05) y 23
+ * de `acotar()` (fuera de límite, `ErrorDeDominio` 4xx) y los SQLSTATE de clase 22 (dato inválido, p. ej. 22P05) y 23
  * (restricción violada), salvo 23514 (`TRANSITORIOS_DE_CLASE_23`). Los demás (conexión, solo lectura, serialización,
- * timeouts) son transitorios: el cambio queda en la cola (contrato 7.7.2; técnico 9.1.4).
+ * timeouts, `ErrorDeDominio` de estado 500 o más) son transitorios: el cambio queda en la cola (contrato 7.7.2; técnico 9.1.4).
  */
 export function esErrorPermanente(error: unknown): boolean {
-  if (error instanceof ErrorDeDominio) return true;
+  if (error instanceof ErrorDeDominio) return !esDominioTransitorio(error);
   const codigo = (error as { code?: unknown } | null)?.code;
   if (typeof codigo !== "string" || TRANSITORIOS_DE_CLASE_23.has(codigo)) return false;
   return /^2[23][0-9A-Z]{3}$/.test(codigo);
@@ -198,6 +227,7 @@ export function crearModoDegradado<Esquema>({
   reloj,
   topeDePendientes = TOPE_DE_PENDIENTES,
   topeDeCierreMs = TOPE_DE_CIERRE_MS,
+  reintentosDelArranque = REINTENTOS_DEL_ARRANQUE,
 }: OpcionesDelModoDegradado<Esquema>): ModoDegradado {
   let lineas: readonly LineaDegradada[] = [];
   let diaEvaluado: string | undefined;
@@ -282,6 +312,30 @@ export function crearModoDegradado<Esquema>({
       antes: null,
       despues: contenido(evaluacion),
     });
+  }
+
+  /**
+   * Audita la evaluación del arranque. Con la auditoría ocupada reintenta unas pocas veces, con tope
+   * (`REINTENTOS_DEL_ARRANQUE`); con cualquier otro error, o si se acaban, lanza: la API no arranca sin su registro
+   * (contrato 7.7.2; técnico 9.1.4; ADR 0019 §3). El intento que dio 503 se revirtió entero: no se audita dos veces.
+   */
+  async function registrarElArranque(evaluacion: Evaluacion) {
+    const { intentos, esperaMs, topeMs } = reintentosDelArranque;
+    // Reloj monótono, no `reloj`: mide una espera del proceso, no una fecha.
+    const limite = performance.now() + topeMs;
+    for (let intento = 1; ; intento++) {
+      try {
+        return await registrar(evaluacion);
+      } catch (error) {
+        const queda = intento < intentos && performance.now() + esperaMs < limite;
+        if (!esDominioTransitorio(error) || !queda) throw error;
+        log.warn(
+          { falla: resumenDelError(error), intento, intentos, esperaMs },
+          "no se pudo auditar el modo degradado al arrancar: se reintenta y la API todavía no escucha",
+        );
+        await esperar(esperaMs);
+      }
+    }
   }
 
   /**
@@ -401,7 +455,7 @@ export function crearModoDegradado<Esquema>({
       const evaluacion = { momento, lineas, evaluadoEn: ahora };
       loguear(evaluacion);
       // En el arranque, sin auditoría no se arranca (como toda escritura): no queda pendiente, lanza.
-      await registrar(evaluacion);
+      await registrarElArranque(evaluacion);
       return lineas;
     }
     // ADR 0019 §3: el estado nuevo rige ya (la línea se corta o vuelve a operar sin esperar a la auditoría) y el cambio

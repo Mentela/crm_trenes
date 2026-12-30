@@ -3,7 +3,7 @@ id: T1-646
 titulo: API: prioridad alta: un cambio del modo degradado que no se pudo auditar queda en la cola
 etapa: 1
 modulo: apps/api
-estado: lista
+estado: hecha
 depende: []
 requisitos: [REQ-STC-002, REQ-PLA-003]
 requiere_humano: true
@@ -32,3 +32,21 @@ Tests vistos en rojo antes.
 - **Sensible, prioridad alta.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
 - Se reprodujo con la cola real y la auditoría tomada por otra conexión.
 - La encontró la revisión de la PR #641, 2026-12-30.
+- **Hecha (2026-12-30).** En `apps/api/src/modoDegradado.ts`:
+  - `esErrorPermanente`: un `ErrorDeDominio` de estado 500 o más es transitorio. Un 4xx, o uno sin estado (422), sigue siendo permanente.
+  - `iniciar`: ante ese mismo error, cinco intentos en total, con 1 s de espera entre uno y otro. Pasados 15 s del primero no empieza ninguno más (`REINTENTOS_DEL_ARRANQUE`). Con los 2 s de T1-640 son 14 s. Si se acaban, lanza y el proceso sale con código 1 sin haber escuchado. Los demás errores (la base caída, un 4xx) terminan el arranque enseguida, como antes.
+  - El tope no corta el intento en curso: cortarlo podría dejar un registro de un arranque que no ocurrió. Hasta que se integre T1-640, un intento con la auditoría tomada espera lo que haga falta, como hoy.
+  - Cada reintento deja un aviso en el log con el resumen del error, sin su mensaje.
+- **No se tocó** `arranque.ts`, `servidor.ts` ni los archivos del log, ni ningún test existente.
+- **Tests** (`modoDegradadoConAuditoriaOcupada.test.ts`): por la API de producción con `crm_app` y la cabeza tomada de verdad por otra conexión. El 503 de T1-640 lo simula `topeDeLaAuditoria.test-utils.ts` con `statement_timeout` sobre `tomar_cabeza()`. Seis de los ocho fallaron antes del cambio. Los otros dos fijan lo que no cambia o el límite: el 4xx no se reintenta y el tope corta. El código 1 se prueba con el proceso real.
+- **Al integrar T1-640,** `topeDeLaAuditoria.test-utils.ts` y `topeEnElProceso.test-utils.ts` se pueden borrar y usar el tope de verdad.
+- **Queda como estaba:** la cola se reintenta cuando llega un pedido de operación de STC o tráfico, o al cerrar la API. Si no llega ninguno, el cambio sigue esperando.
+
+## Para la revisión final
+
+- **Tema:** 5. STC y sistema de tráfico
+- **Prioridad:** alta
+- **Qué cambió:** Cuando una línea deja de poder operar con el STC, o vuelve a poder, la API lo registra en la auditoría. Si la auditoría contestaba que estaba ocupada, ese cambio se descartaba y quedaba solo en el log. Ahora espera y se registra una sola vez, en el orden en que pasó. Al arrancar, si la auditoría está ocupada, la API prueba cinco veces, con 1 segundo entre una y otra, antes de rendirse. Pasados 15 segundos no empieza otro intento. Sin ese registro no arranca.
+- **Por qué es sensible:** Es la constancia de desde cuándo una línea operó o no con un sistema habilitado (contrato 7.7.2), en el registro que no se puede alterar y que lee la CNRT (técnico 9.1.4).
+- **Qué mirar:** ¿Está bien que la API no arranque si la auditoría sigue ocupada después de esos cinco intentos? Hoy importar un anexo de 700 filas la ocupa unos 6 segundos; uno mucho más grande podría pasar los 14. Lo acorta la T1-648. Mientras un cambio espera, está solo en la memoria y en el log: si el servidor se corta de golpe, queda solo en el log.
+- **Si está mal:** Faltaría en la auditoría un período en que una línea estuvo cortada o volvió a operar, o aparecería repetido, y habría que reconstruirlo con el log. Si los reintentos fallan, reiniciar la API durante una importación grande la dejaría caída hasta que termine.
