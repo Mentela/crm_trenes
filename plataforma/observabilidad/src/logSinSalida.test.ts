@@ -193,15 +193,6 @@ describe.concurrent("el log de un proceso real mientras corre y al salir", () =>
     expect(stderr).toBe(AVISO);
   });
 
-  it("con 60.000 líneas pendientes y quien lee al día, al salir llegan todas", async () => {
-    const { termino, stdout, stderr } = await correr(`muchas(${MUCHISIMAS}); process.exit(0);`, "sana");
-    expect(stderr).toBe(AVISO);
-    expect(termino).toEqual({ codigo: 0, senal: null });
-    const pasos = lineas(stdout).map((linea) => linea.paso);
-    expect(pasos).toHaveLength(MUCHISIMAS);
-    expect(pasos).toEqual(pasosHasta(MUCHISIMAS));
-  });
-
   it("REQ-PLA-003: con el disco lleno, una línea cualquiera cierra el proceso con 1, y dice por qué", async () => {
     const { termino, stderr } = await correr('log.info("Juana Inventada"); seguir();', "llena");
     expect(termino).toEqual({ codigo: 1, senal: null });
@@ -234,5 +225,18 @@ describe.concurrent("el log de un proceso real mientras corre y al salir", () =>
   it("sin nadie que lea ninguna de las dos salidas, sigue: el aviso que nadie lee no lo cierra", async () => {
     const { termino } = await correr(TRES, "cerrada", "cerrada");
     expect(termino).toEqual({ codigo: 0, senal: null });
+  });
+});
+
+// Solo, cuando los demás ya terminaron: sus 40 MB tienen que salir en el plazo real de 5 s, y con otros procesos a la vez
+// una máquina muy cargada no llega.
+describe("el log de un proceso real con mucho pendiente", () => {
+  it("con 60.000 líneas pendientes y quien lee al día, al salir llegan todas", async () => {
+    const { termino, stdout, stderr } = await correr(`muchas(${MUCHISIMAS}); process.exit(0);`, "sana");
+    expect(stderr).toBe(AVISO);
+    expect(termino).toEqual({ codigo: 0, senal: null });
+    const pasos = lineas(stdout).map((linea) => linea.paso);
+    expect(pasos).toHaveLength(MUCHISIMAS);
+    expect(pasos).toEqual(pasosHasta(MUCHISIMAS));
   });
 });
