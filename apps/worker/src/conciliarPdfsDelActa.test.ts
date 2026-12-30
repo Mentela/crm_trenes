@@ -1,7 +1,7 @@
 // La conciliación de los PDF pendientes del acta del inventario inicial en el worker real (T1-218; REQ-BIE-006):
 // `componerModulos()` con un almacén de prueba (sin MinIO), pg-boss y las migraciones del monorepo sobre una base efímera
 // de `pnpm infra`, en modo producción y como `crm_worker` (ADR 0018), igual que conciliarFotos.test.ts.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Almacen } from "@crm/archivos";
 import { CONCILIAR_PDFS_DEL_ACTA } from "@crm/bienes/worker";
 import { sql } from "@crm/db";
@@ -77,20 +77,22 @@ async function sembrarInventario() {
   const [quienPide, quienConfirma] = ["usuario:prueba", "usuario:prueba-que-confirma"];
   // Lo que se pide y lo que se congela tienen que coincidir.
   const [fecha, referencia, huella] = ["2027-05-31", "Acta 1", "a".repeat(64)];
+  // Ley 25.326, art. 4: el valor al azar del pedido va también adentro del contenido (T1-564; migración 0025 de bienes).
+  const sal = randomBytes(32).toString("hex");
   await base.db.transaction().execute(async (trx) => {
     await sql`
       insert into bienes.informes_conjuntos (id, empresa_id, linea, contenido, bienes, en_discrepancia, cerrado_por, cerrado_en)
       values (${informe}, ${EMPRESA}, 'belgrano', '{"bienes":[]}', 1, 0, ${quienPide}, now())`.execute(trx);
     await sql`
       insert into bienes.pedidos_de_congelamiento (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
-        referencia_del_acta, huella, pedido_por, pedido_en)
-      values (${pedido}, ${EMPRESA}, 'belgrano', ${informe}, ${fecha}, ${referencia}, ${huella}, ${quienPide}, now())`.execute(
-      trx,
-    );
+        referencia_del_acta, huella, sal, pedido_por, pedido_en)
+      values (${pedido}, ${EMPRESA}, 'belgrano', ${informe}, ${fecha}, ${referencia}, ${huella}, ${sal}, ${quienPide},
+        now())`.execute(trx);
     await sql`
       insert into bienes.inventarios_iniciales (id, empresa_id, linea, informe_conjunto_id, fecha_del_acta,
         referencia_del_acta, contenido, huella, bienes, en_discrepancia, congelado_por, congelado_en, pedido_id, pedido_por)
-      values (${id}, ${EMPRESA}, 'belgrano', ${informe}, ${fecha}, ${referencia}, '{"bienes":[]}', ${huella}, 1, 0,
+      values (${id}, ${EMPRESA}, 'belgrano', ${informe}, ${fecha}, ${referencia},
+        ${JSON.stringify({ sal, bienes: [] })}, ${huella}, 1, 0,
         ${quienConfirma}, now(), ${pedido}, ${quienPide})`.execute(trx);
     await sql`
       update bienes.pedidos_de_congelamiento
