@@ -68,9 +68,12 @@ Cambian tres, en `src/http/documentosSinEnvio.test.ts`, porque cambió la decisi
 | Las páginas dan los que ve, sin huecos | Todos los documentos con algún envío | Todos los que tienen uno sin anular, o anulado por `rebotado` u `otra` |
 | La exportación del módulo, con el envío anulado | Que lleve el documento con `documento_equivocado` | Que lo lleve con `rebotado`; con las otras dos, que no lleve nada de él |
 
+### El formulario de anulación
+
+Decía «La ve la CNRT.» para cualquier causa, y con esta tarea dejaba de ser cierto en dos. Ahora avisa, antes de anular, con cuáles la CNRT deja de ver el documento, porque anular no se deshace. Lo encontraron las dos revisiones aparte. Con test visto en rojo.
+
 ### Sin cubrir
 
-- **El formulario de anulación no dice que la causa cambia qué ve la CNRT.** Se propone sumarlo a T1-554.
 - El listado vacío le dice a la CNRT que no hay ninguno «con un envío registrado». Si lo hubo y se anuló por error, la frase no es exacta. No se cambió: solo se ajustó un tipo de la pantalla.
 
 ### Verificación

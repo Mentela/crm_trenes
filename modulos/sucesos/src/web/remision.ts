@@ -431,7 +431,7 @@ export const CANALES_DEL_ENVIO: Record<string, string> = {
   tramites_a_distancia: "Trámites a Distancia (TAD / GDE)",
 };
 
-/** Por qué dejó de valer un envío (`CAUSAS_DE_ANULACION` del dominio). La ve la CNRT. */
+/** Por qué dejó de valer un envío (`CAUSAS_DE_ANULACION` del dominio). La CNRT la ve si sigue viendo el documento (T1-553). */
 export const CAUSAS_DE_LA_ANULACION: Record<string, string> = {
   rebotado: "Rebotó",
   cargado_por_error: "Cargado por error",
