@@ -83,7 +83,7 @@ La segunda versión esperaba 20 ms cada vez que la tubería (64 KB) se llenaba, 
 - El test de más de 512 MB repite 600 veces la misma línea de 1 MB: en memoria está una sola vez.
 - No necesitan la base. Cada proceso tiene 90 s para terminar y se mata aunque el test falle.
 - **Un assert de esta misma PR ahora exige más:** el del arranque con el log sano pedía las cuatro líneas sin mirar el orden, y ahora las pide en orden. Ningún otro cambió, ni se tocó ninguno anterior a la PR.
-- En verde, con Node 24: `pnpm lint`, el control de tipos de `apps/api`, `pnpm limites`, `pnpm trazabilidad` y los tests de `apps/api`. En la corrida entera, con la máquina cargada, 424 de 425: `src/textosNoAdmitidos.test.ts`, que esta tarea no toca, pasó su plazo de 5 s, y solo pasa. `apps/worker` no usa nada de lo que cambió. `pnpm verificar` entero queda para el CI.
+- En verde, con Node 24: `pnpm lint`, el control de tipos de `apps/api`, `pnpm limites`, `pnpm trazabilidad` y los tests de `apps/api`. La última corrida entera de `apps/api`, con `desarrollo` unido: 442 de 442. `apps/worker` no usa nada de lo que cambió. `pnpm verificar` entero queda para el CI.
 
 ## Para la revisión final
 
