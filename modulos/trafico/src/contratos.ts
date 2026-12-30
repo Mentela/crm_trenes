@@ -6,10 +6,12 @@ import type { Evento } from "@crm/eventos";
 import type { DecisionDeSistema, FaltaDelAviso } from "./dominio/catalogos.ts";
 import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
 import type { Hito } from "./dominio/reloj.ts";
+import type { CambioDeLado } from "./dominio/tomaDePosesion.ts";
 
 export type { DecisionDeSistema, FaltaDelAviso, LineaDeLaConcesion } from "./dominio/catalogos.ts";
 export type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
 export type { Hito } from "./dominio/reloj.ts";
+export type { CambioDeLado } from "./dominio/tomaDePosesion.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
 export const EVENTOS_DE_TRAFICO = {
@@ -91,6 +93,10 @@ export type DatosTomaDePosesionCargada = Alcance & {
   respaldo: string;
   /** Por qué se cambia la que regía; `null` la primera vez, si no se escribió. */
   motivo: string | null;
+  /** Cuántos trenes y hechos pasan a propios y a BCyL (contrato 5.5.2); `null` en un pedido anterior a T2-102. */
+  cambianDeLado: CambioDeLado[] | null;
+  /** Quien la pidió aceptó expresamente que hechos ya propios pasen a BCyL. */
+  aceptaPropiasAntes: boolean;
 };
 
 /** La hora que confirmó otra persona: desde acá rige. */

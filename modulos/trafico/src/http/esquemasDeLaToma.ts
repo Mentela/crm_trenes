@@ -17,7 +17,7 @@ export const erroresAlCargarLaHora = {
   403: problema(SOLO_LA_CONCESIONARIA),
   409: problema(
     "`sin-acta-confirmada`, `fecha-distinta-de-la-del-acta`, `toma-de-posesion-pendiente` (hay otra sin confirmar) o " +
-      "`circulaciones-propias-antes` (la hora nueva dejaría antes un hecho propio)",
+      "`circulaciones-propias-antes` (la hora nueva dejaría antes un hecho propio, y no se mandó `aceptaPropiasAntes`)",
   ),
   503: SIN_CONEXION,
 } as const;
@@ -26,7 +26,10 @@ export const erroresAlResponderLaHora = {
   ...erroresDeEscritura,
   403: problema(`${SOLO_LA_CONCESIONARIA}, o confirma quien la cargó (\`separacion-de-funciones\`)`),
   404: problema("No existe, o la línea está fuera del alcance del usuario"),
-  409: problema("`pedido-ya-respondido` o, al confirmar, `circulaciones-propias-antes`"),
+  409: problema(
+    "`pedido-ya-respondido` o, al confirmar, `circulaciones-propias-antes` y `cambiaron-los-numeros` (ya no cambian de " +
+      "lado los trenes y hechos que decía el pedido: se descarta y se pide de nuevo)",
+  ),
   503: SIN_CONEXION,
 } as const;
 
@@ -69,7 +72,14 @@ export const nuevaHoraDeLaToma = {
     motivo: {
       type: ["string", "null"],
       maxLength: LARGO_MAXIMO_DEL_MOTIVO,
-      description: `Por qué se cambia; obligatorio si la línea ya tiene su hora. ${AYUDA_SIN_PERSONAS}`,
+      description: `Por qué se cambia; obligatorio si la línea ya tiene su hora o con \`aceptaPropiasAntes\`. ${AYUDA_SIN_PERSONAS}`,
+    },
+    aceptaPropiasAntes: {
+      type: "boolean",
+      enum: [true, false],
+      description:
+        "Acepta expresamente que hechos que ya son propios pasen a BCyL, para corregir una hora mal confirmada " +
+        "(contrato 5.5.2). Sin él, 409 `circulaciones-propias-antes`",
     },
   },
 } as const;
@@ -99,6 +109,30 @@ const camposDeLaHora = {
   referenciaDelActa: { type: "string" },
   tomaDePosesion: { ...instante, description: "El instante, en la hora oficial argentina" },
   respaldo: { type: "string" },
+  cambianDeLado: {
+    type: ["array", "null"],
+    description:
+      "Cuántos trenes y hechos pasan a propios y a BCyL con esta hora (contrato 5.5.2), contados al pedirla y otra vez al " +
+      "confirmarla. Un tren cambia con su primer hecho. No cuenta lo que pasó y se recibió después del pedido. Nulo en " +
+      "un pedido anterior a esta regla",
+    items: {
+      type: "object",
+      properties: {
+        de: {
+          type: "string",
+          enum: ["pendiente", "propia", "bcyl"],
+          description: "`pendiente` en la primera hora de la línea",
+        },
+        a: { type: "string", enum: ["propia", "bcyl"] },
+        trenes: { type: "integer" },
+        hechos: { type: "integer", description: "También los que no frenan el cambio" },
+      },
+    },
+  },
+  aceptaPropiasAntes: {
+    type: "boolean",
+    description: "Quien la pidió aceptó expresamente que hechos ya propios pasen a BCyL",
+  },
   diferenciaConLaConfiguracion: {
     type: ["object", "null"],
     description: "Si la configuración de la concesión dice otra hora: se informa y manda la de la línea",

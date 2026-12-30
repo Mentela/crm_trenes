@@ -78,6 +78,12 @@ export type TablasDeTrafico = {
     respondido_por: string | null;
     respondido_en: Date | null;
     motivo_del_descarte: string | null;
+    /** Cuántos cambian de lado, contados al pedirlo; los cuatro nulos en los anteriores a la migración 0007. */
+    trenes_a_propia: number | null;
+    hechos_a_propia: number | null;
+    trenes_a_bcyl: number | null;
+    hechos_a_bcyl: number | null;
+    acepta_propias_antes: Generated<boolean>;
   };
   /** La que rige: una fila por línea, idéntica a su pedido confirmado (la base lo exige). */
   "trafico.tomas_de_posesion": {

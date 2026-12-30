@@ -31,7 +31,6 @@ import {
   salidaProgramadaDe,
   validarTransicion,
 } from "../dominio/circulaciones.ts";
-import { desfaseEnSegundos } from "../dominio/desfases.ts";
 import { enHoraOficial } from "../dominio/tomaDePosesion.ts";
 import {
   actorDe,
@@ -135,6 +134,7 @@ const consultaDeCirculaciones = (db: Db | Trx) =>
       "h.fuente as primera_fuente",
       "h.hora_del_hecho as primera_hora_del_hecho",
       "h.hora_de_recepcion as primera_hora_de_recepcion",
+      "h.desfase_segundos as primer_desfase",
     ]);
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeCirculaciones>["executeTakeFirstOrThrow"]>>;
 
@@ -166,7 +166,7 @@ function circulacionDe(f: Fila): Circulacion {
       fuente: primero.fuente,
       horaDelHecho: enHoraOficial(primero.hora),
       horaDeRecepcion: enHoraOficial(primero.recepcion),
-      desfaseSegundos: desfaseEnSegundos(primero.fuente, primero.hora, primero.recepcion),
+      desfaseSegundos: f.primer_desfase,
     },
   };
 }
@@ -179,7 +179,7 @@ const transicionesDe = (db: Db | Trx, id: string) =>
     .orderBy("t.orden");
 type FilaDeTransicion = Awaited<ReturnType<ReturnType<typeof transicionesDe>["executeTakeFirstOrThrow"]>>;
 
-const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id" | "desfase_segundos">): TransicionGuardada => ({
+const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id">): TransicionGuardada => ({
   id: f.id,
   orden: f.orden,
   desde: f.desde,
@@ -188,7 +188,7 @@ const transicionDe = (f: Omit<FilaDeTransicion, "circulacion_id" | "desfase_segu
   informadaPor: f.informada_por,
   horaDelHecho: enHoraOficial(f.hora_del_hecho),
   horaDeRecepcion: enHoraOficial(f.hora_de_recepcion),
-  desfaseSegundos: desfaseEnSegundos(f.fuente, f.hora_del_hecho, f.hora_de_recepcion),
+  desfaseSegundos: f.desfase_segundos,
   motivo: f.motivo,
 });
 const pertenenciaDeLaTransicion = (f: Pick<FilaDeTransicion, "hacia" | "hora_del_hecho">, toma: Date | null) =>
@@ -231,11 +231,12 @@ async function guardarTransicion(
   tomaDePosesion: Date | null,
 ): Promise<TransicionGuardada> {
   const fila = { ...datos, id: nuevoId("trc") };
-  await trx
+  const marca = await trx
     .insertInto("trafico.transiciones_de_circulacion")
     .values({ ...fila, circulacion_id: circulacion.id })
-    .execute();
-  const guardada = transicionDe(fila);
+    .returning("desfase_segundos")
+    .executeTakeFirstOrThrow();
+  const guardada = transicionDe({ ...fila, ...marca });
   const publicado: DatosTransicionDeCirculacion = {
     circulacionId: circulacion.id,
     transicionId: guardada.id,
@@ -302,7 +303,9 @@ export async function programarCirculacion(
         .where("c.linea", "=", entrada.linea)
         .where("c.ramal", "=", entrada.ramal)
         .where("c.operador_empresa_id", "=", entrada.operadorEmpresaId)
-        .where("c.salida_programada", "=", salida)
+        // Una guardada antes de la migración 0007 puede tener fracción de segundo, y se ve igual que esta.
+        .where("c.salida_programada", ">=", salida)
+        .where("c.salida_programada", "<", new Date(salida.getTime() + 1000))
         // Uno guardado antes de la migración 0006 puede tener un espacio al final.
         .where(sql<string>`btrim(c.tren)`, "=", tren)
         .where("u.estado", "<>", "cancelada")
