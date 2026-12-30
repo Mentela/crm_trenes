@@ -163,7 +163,7 @@ REQ-RED-008 y REQ-RED-009; técnico anexo III, p. 511 a 531, 25.3.7.9, 26.2.6 y 
 - **El km que comparten dos segmentos de vía** (T1-638; REQ-RED-010; técnico anexo III y 25.3.7.9; anexo IV 5.2): una sola regla, `segmentosDelKm` (`src/dominio/capas.ts`), para `GET /red/ficha`, `tramo`, `ficha`, `atributosALaFecha` y `velocidadVigente`.
   - En cada vía y en cada capa va el menor de los dos segmentos; si uno no tiene dato, el que tiene; si valen lo mismo, el que empieza ahí. Vale también donde la vía pasa de doble a única o al revés.
   - Sale un renglón si las dos vías toman el mismo segmento de vía única. Si no, uno por vía: `via` dice en cuál vale, también cuando el segmento es de vía única, y `segmentoId`, `kmDesde` y `kmHasta` son los de ese segmento.
-  - En la clase, el menor es el de la actual menor; si es la misma, el de la recibida, y después el de la exigida. Sale el segmento entero: la exigida puede ser mayor que la del otro lado.
+  - En la clase, el menor es el de la actual menor; si es la misma, el de la recibida, y después el de la exigida. Sale el segmento entero: la exigida puede ser mayor que la del otro lado, y si le falta la recibida o la exigida, sale sin ese dato aunque el otro lado lo tenga.
   - La superestructura, la intervención y el régimen no tienen menor ni mayor: en cada vía, el que empieza ahí.
   - Donde termina la concesión cuenta solo el lado del tramo que rige ese día. Si el km no es de ningún tramo, cuentan los dos.
   - La zona de vía y la jurisdicción siguen siendo una sola, la que empieza ahí. Los huecos (REQ-RED-008) no cambian.
