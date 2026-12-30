@@ -39,6 +39,7 @@ import { huecosDeJurisdiccion } from "./jurisdicciones.ts";
 import { numeracionDeCadaRamal, numeracionDelRamal } from "./numeracionLeida.ts";
 import { obrasDeArteParaRelevar } from "./obrasDeArte.ts";
 import { pasosANivelSinDato } from "./pasosANivel.ts";
+import { taparFundamentosDelRtv, vistaDelRtv } from "./quienVeAlRtv.ts";
 import { leerVersiones, tramosALaFecha, versionesDelTramo } from "./redALaFecha.ts";
 import { situacionesALaFecha } from "./situacion.ts";
 import { type SegmentoPublico, segmentoSinAutor } from "./versionesDeSegmento.ts";
@@ -149,6 +150,17 @@ async function exigirRamal(conexion: Conexion, usuario: Usuario, ramal: string):
   const fila = rows[0];
   if (!fila || !cubre(usuario, { linea: fila.linea, ramal })) throw noEncontrado("Ramal", ramal);
   return fila;
+}
+
+/** Para una lectura de un ramal a una fecha: la fecha existe (400), el rol lee (403) y el ramal está a la vista (404). */
+export async function exigirRamalALaVista(
+  conexion: Conexion,
+  usuario: Usuario,
+  { fecha, ramal }: { fecha: FechaCivil; ramal: string },
+): Promise<void> {
+  exigirFecha(fecha);
+  alcanceDeLaRed(usuario);
+  await exigirRamal(conexion, usuario, ramal);
 }
 
 /** La línea está en el alcance del usuario; si no, 404. */
@@ -287,19 +299,23 @@ export type SegmentosDelRamal = { fecha: FechaCivil; ramal: string; numeracion: 
 
 /**
  * Los segmentos de las capas de la vía de un ramal que regían en `fecha` (REQ-RED-008 y REQ-RED-033), con su versión, que
- * es lo que pide una corrección, la numeración de los km a esa fecha y sin el autor del cambio. Un ramal fuera del alcance responde 404.
+ * es lo que pide una corrección, la numeración de los km a esa fecha y sin el autor del cambio. El fundamento de una
+ * decisión del RTV sale solo para quien lo ve (`quienVeAlRtv.ts`). Un ramal fuera del alcance responde 404.
  */
 export async function segmentosDelUsuario(
   conexion: Conexion,
   usuario: Usuario,
   { fecha, ramal, capa }: ConsultaDeSegmentos,
+  { empresaConcesionaria, hoy }: { empresaConcesionaria: string; hoy: FechaCivil },
 ): Promise<SegmentosDelRamal> {
   exigirFecha(fecha);
   alcanceDeLaRed(usuario);
   await exigirRamal(conexion, usuario, ramal);
   const numeracion = await numeracionDelRamal(conexion, ramal, fecha);
   const segmentos = await segmentosDeCapaALaFecha(conexion, { fecha, ramal, ...(capa === undefined ? {} : { capa }) });
-  return { fecha, ramal, numeracion, segmentos: segmentos.map(segmentoSinAutor) };
+  const ver = await vistaDelRtv(conexion, usuario, { ramal, hoy, empresaConcesionaria });
+  const vistos = await taparFundamentosDelRtv(conexion, ver, segmentos.map(segmentoSinAutor));
+  return { fecha, ramal, numeracion, segmentos: vistos };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

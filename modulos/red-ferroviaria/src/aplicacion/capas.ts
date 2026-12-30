@@ -50,7 +50,7 @@ import {
   type Numeraciones,
   numeracionesDe,
 } from "../dominio/numeraciones.ts";
-import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
+import { cambioSinFundamento, sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   type CambioConVigencia,
   cambioInvalido,
@@ -61,7 +61,9 @@ import {
   type RespaldoDeDatos,
   validarCambio,
 } from "../dominio/vigencia.ts";
+import { type DecisionACargar, guardarDecisionDelRtv, taparFundamentos } from "./decisionesDelRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import { type ContextoDeEscritura, tramosDelRamal } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales">;
@@ -347,13 +349,15 @@ export const corrimientosDe = (dias: readonly KmDeUnosDias[]): CorrimientoDeSegm
  * `cambio-invalido`, 422), un ramal que no está en la red (404) y uno que comparte km de la misma vía con otro vigente
  * de la misma capa (`segmento-superpuesto`, 409; también si otra alta lo gana en paralelo). Los km van en la numeración del
  * día en que empieza: si después el tramo se corrió, el segmento sigue en los km nuevos (T1-517), y si ahí quedaría en
- * pedazos separados, 422. Devuelve la primera versión.
+ * pedazos separados, 422. Devuelve la primera versión. `rtv` es quien decide la velocidad o la carga por eje: lo exige
+ * `cargarSegmentoDeCapa` (REQ-RED-010), y no vuelve en lo que devuelve ni va en el evento (Ley 25.326).
  */
 export async function registrarSegmentoDeCapa<E>(
   db: Kysely<E> | Transaction<E>,
   entrada: DatosDeSegmentoDeCapa & Omit<DatosDelCambio, "vigenteDesde">,
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
+  rtv?: DecisionACargar,
 ): Promise<SegmentoDeCapaDeLaRed> {
   const hoy = fechaCivilEnArgentina(reloj.ahora());
   const segmento = validarSegmentoDeCapa(entrada);
@@ -389,6 +393,7 @@ export async function registrarSegmentoDeCapa<E>(
     if (superpuesto) throw segmentoSuperpuesto(`Esos km ya tienen ${describirSegmento(superpuesto)}`);
 
     const cambioId = await insertarCambio(trx, `ramal/${segmento.ramal}`, "segmento-de-capa", cambio);
+    await guardarDecisionDelRtv(trx, [cambioId], { linea: ramal.linea, ramal: segmento.ramal, rtv });
     let id: string;
     try {
       id = await insertarEnCadaNumeracion(trx, { ...segmento, linea: ramal.linea, cambioId }, dias);
@@ -412,19 +417,27 @@ export async function registrarSegmentoDeCapa<E>(
     } as SegmentoDeCapaDeLaRed;
     // Quien guarda una copia tiene que saber que después está en otros km.
     const corridos = dias.length > 1 ? { corrimientos: corrimientosDe(dias) } : {};
-    await auditar<Tablas>(trx, {
-      actor: contexto.actor,
+    await auditarSinTextos<Tablas>(trx, {
+      ...{ de: "cambioDelRtv", actor: contexto.actor, linea: ramal.linea },
       accion: "crear",
       recurso: `red-ferroviaria.segmento-de-capa/${id}`,
-      despues: { ...registrado, ...corridos },
+      despues: { ...registrado, ...corridos, ...(rtv && { rtv }) },
     });
+    // Ley 25.326, art. 4: un evento va a otros módulos y pierde la regla de quién ve el fundamento del RTV (`quienVeAlRtv.ts`).
+    const publicado = rtv === undefined ? registrado : sinFundamento(registrado);
     await publicar(trx, {
       ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaRegistrado,
-      datos: { ...registrado, ...corridos },
+      datos: { ...publicado, ...corridos },
     });
     return registrado;
   });
 }
+
+const sinFundamento = (s: SegmentoDeCapaDeLaRed): SegmentoDeCapaDeLaRed => ({
+  ...s,
+  cambio: cambioSinFundamento(s.cambio),
+  respaldos: s.respaldos.map((r) => cambioSinFundamento(r)),
+});
 
 /** Registra un cambio de la red (REQ-RED-033) y devuelve su id. */
 export async function insertarCambio(
@@ -592,9 +605,15 @@ export async function cambiarClaseDeVia<E>(
       antes: sinNombreDeArchivo(anterior),
       despues: sinNombreDeArchivo(nueva),
     });
+    // El inicio de la clase lo pudo respaldar el motivo de un RTV, si se corrigió el de toda la importación.
+    const [antes, despues] = (await taparFundamentos(trx, [anterior, nueva], () => false)) as [
+      SegmentoDeClaseDeLaRed,
+      SegmentoDeClaseDeLaRed,
+    ];
+    const { linea, ramal } = vigente;
     await publicar(trx, {
       ...EVENTOS_DE_RED_FERROVIARIA.claseDeViaCambiada,
-      datos: sinNombreDeArchivo({ segmentoId, linea: vigente.linea, ramal: vigente.ramal, anterior, nueva }),
+      datos: sinNombreDeArchivo({ segmentoId, linea, ramal, anterior: antes, nueva: despues }),
     });
     return nueva;
   });

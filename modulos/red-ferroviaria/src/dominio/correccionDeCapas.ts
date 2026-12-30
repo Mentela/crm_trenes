@@ -8,7 +8,7 @@
 // cambiado la clase actual.
 import { conflicto } from "@crm/nucleo";
 import { camposImpresos } from "./activosLineales.ts";
-import { type Capa, esCampoSinDato, seCruzanLasVias, segmentoInvalido, type Via } from "./capas.ts";
+import { type Capa, esCampoSinDato, seCruzanLasVias, segmentoInvalido, VIAS_DE_DOBLE_VIA, type Via } from "./capas.ts";
 import type { CasoDeCorreccion } from "./datosDePaso.ts";
 import { CAPAS_DEL_INVENTARIO } from "./inventarioDeInicio.ts";
 import { extremosEnMetros, normalizarKm } from "./km.ts";
@@ -324,8 +324,6 @@ export type LoQueRegia = Omit<LoQueDijo, "descartada" | "ajeno"> & {
   vale: boolean;
 };
 
-const VIAS_DE_DOBLE_VIA = ["ascendente", "descendente"] as const;
-
 /** Los km y los días de un segmento. */
 type Zona = { desdeKm: number; hastaKm: number; desde: FechaCivil; hasta: FechaCivil };
 function zonaDe(e: Extension, desde: FechaCivil, hasta: FechaCivil | null): Zona {
@@ -411,6 +409,27 @@ export function actoPorLoQueRegia(
   });
   if (!pide) return null;
   return deClase ? ACTO_POR_LA_EXIGIDA : ACTO_POR_SUBIR;
+}
+
+/**
+ * Si en esos km y esa vía se cargó alguna vez otra velocidad máxima u otra carga por eje, mayor o menor, aunque se haya dado
+ * de baja por mal cargada. Un listado no dice qué RTV decide el cambio (REQ-RED-010; técnico 25.3.7.9).
+ */
+export function tuvoOtroValorDelRtv(
+  historia: readonly LoQueRegia[],
+  nueva: Extension & { capa: Capa; ramal: string; valor: object; vigenteDesde: FechaCivil },
+): boolean {
+  const suyo = loQueNoSube(nueva.valor as Valor);
+  if (suyo === null) return false;
+  const suyos = metrosDe(nueva);
+  return historia.some(
+    (h) =>
+      h.capa === nueva.capa &&
+      h.ramal === nueva.ramal &&
+      seCruzanLasVias(h.via, nueva.via) &&
+      loQueNoSube(h.valor) !== suyo &&
+      metrosDe(h).some(([a, b]) => suyos.some(([x, y]) => Math.max(a, x) < Math.min(b, y))),
+  );
 }
 
 /**

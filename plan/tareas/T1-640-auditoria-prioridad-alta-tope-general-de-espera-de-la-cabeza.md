@@ -4,7 +4,7 @@ titulo: Auditoría: prioridad alta: tope general de espera de la cabeza en `audi
 etapa: 1
 modulo: plataforma/auditoria
 estado: lista
-depende: []
+depende: [T1-645, T1-646]
 requisitos: [REQ-PLA-003]
 requiere_humano: true
 ---

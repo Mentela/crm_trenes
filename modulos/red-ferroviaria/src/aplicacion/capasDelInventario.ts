@@ -48,7 +48,8 @@ import { decidirCorreccionEnCadaNumeracion } from "../dominio/correccionTrasCorr
 import { normalizarKm } from "../dominio/km.ts";
 import { enLaVia, type Numeraciones, tramosEn } from "../dominio/numeraciones.ts";
 import { ubicarCorte } from "../dominio/particionDeSegmento.ts";
-import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
+import { exigirFundamentoDelRtv, exigirRtv, type Rtv } from "../dominio/rtv.ts";
+import { MARCA_DE_RESERVADO, sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   cambioInvalido,
   type DatosDelCambio,
@@ -71,14 +72,19 @@ import {
 } from "./capas.ts";
 import { candadoDeImportacion, cargar, ubicarRamal } from "./cargaInicial.ts";
 import { corregir, hoyEnArgentina } from "./correcciones.ts";
+import { type DecisionACargar, guardarAlcanceDeLaDecision, guardarDecisionDelRtv } from "./decisionesDelRtv.ts";
 import {
+  ahoraEn,
   contextoDe,
   type DependenciasDeEscritura,
   exigirMotivo,
+  QUIEN_ESCRIBE_LAS_CAPAS,
   type TablasDeEscritura,
 } from "./escrituraDelUsuario.ts";
 import { type ConNumeracion, diaDeLosKm, exigirNumeracionLeida } from "./numeracionLeida.ts";
+import { taparFundamentosDelRtv, vistaDelRtv } from "./quienVeAlRtv.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import {
   conSuOrigen,
   copiarVersion,
@@ -121,26 +127,30 @@ export type EntradaDeSegmento = Omit<DatosDelCambio, "vigenteDesde"> &
     kmHasta: number | string;
     valor: Record<string, unknown>;
     vigenteDesde: FechaCivil;
+    rtv?: Rtv;
   };
 
 /**
  * Carga un segmento de una de las cuatro capas, con el acto o el fundamento que lo respalda. La clase exigida pide el
  * acto de la AC (REQ-RED-009), y la recibida, su fundamento aunque haya acto: es la referencia del 9.6.7 y no sale de
- * ningún listado. De la superestructura, lo que imprime el listado de la línea y no vino queda «sin dato».
+ * ningún listado. De la superestructura, lo que imprime el listado de la línea y no vino queda «sin dato». La velocidad y la
+ * carga por eje llevan el RTV que las decide y su fundamento (REQ-RED-010); también las carga el subcontratista del ramal.
  */
 export const cargarSegmentoDeCapa = (
   deps: DependenciasDeEscritura,
   usuario: Usuario,
-  { numeracion, ...entrada }: EntradaDeSegmento,
+  { numeracion, rtv, ...entrada }: EntradaDeSegmento,
 ): Promise<SegmentoPublico> =>
   cargar(
     deps,
     usuario,
-    entrada,
-    (trx) => ubicarRamal(trx, entrada.ramal),
+    { ...entrada, rtv },
+    async (trx) => ({ ...(await ubicarRamal(trx, entrada.ramal)), capa: entrada.capa, km: async () => [entrada] }),
     async (trx, contexto, reloj) => {
       const { linea } = await ubicarRamal(trx, entrada.ramal);
       exigirDatosDeLaCapa(entrada.capa, linea, entrada.valor);
+      const decide = conSuEmpresa(usuario, exigirRtv([entrada.capa], rtv));
+      exigirFundamentoDelRtv(entrada.capa, entrada.fundamento);
       if (typeof entrada.valor.recibida === "string") exigirFundamentoDeLaRecibida(entrada.fundamento);
       const valor =
         entrada.capa === "clase"
@@ -157,9 +167,29 @@ export const cargarSegmentoDeCapa = (
       const deEstaVia = enLaVia(await numeracionesDelRamal(trx, ramal), segmento, vigenteDesde);
       const acto = actoPorLoQueRegia(await loQueRegiaEn(trx, [ramal]), { ...segmento, enLaVia: deEstaVia });
       if (acto !== null && (entrada.acto ?? "").trim() === "") throw cambioInvalido([{ campo: "acto", mensaje: acto }]);
-      return segmentoSinAutor(await registrarSegmentoDeCapa(trx, datos, contexto, reloj));
+      const cargado = segmentoSinAutor(await registrarSegmentoDeCapa(trx, datos, contexto, reloj, decide));
+      const [visto] = await comoLosVe(trx, deps, usuario, ramal, [cargado]);
+      return visto as SegmentoPublico;
     },
+    { quien: QUIEN_ESCRIBE_LAS_CAPAS },
   );
+
+/** La empresa sale del usuario autenticado, nunca del pedido: es la que después ve la decisión (`quienVeAlRtv.ts`). */
+const conSuEmpresa = ({ empresa }: Usuario, rtv: Rtv | undefined): DecisionACargar | undefined =>
+  rtv && { ...rtv, empresa };
+
+/** Lo que responde una escritura, con lo mismo a la vista que en las lecturas. */
+const comoLosVe = async (
+  trx: Trx,
+  deps: DependenciasDeEscritura,
+  usuario: Usuario,
+  ramal: string,
+  versiones: readonly SegmentoPublico[],
+): Promise<SegmentoPublico[]> => {
+  const { empresaConcesionaria } = deps;
+  const ver = await vistaDelRtv(trx, usuario, { ramal, hoy: hoyEnArgentina(deps), empresaConcesionaria });
+  return taparFundamentosDelRtv(trx, ver, versiones);
+};
 
 function exigirFundamentoDeLaRecibida(fundamento: unknown): string {
   const texto = typeof fundamento === "string" ? fundamento.trim() : "";
@@ -238,6 +268,7 @@ export type EntradaDeCorreccionDeSegmento = PedidoDeCorreccionDeSegmento &
     motivo: string;
     acto?: string;
     actoFecha?: FechaCivil;
+    rtv?: Rtv;
   };
 
 /** Lo corregido y las versiones con que queda el segmento, de la primera a la última. */
@@ -248,6 +279,9 @@ export type SegmentoCorregido = DatosSegmentoDeCapaCorregido & { versiones: Segm
  * equivocado y reemplaza las versiones que lo traían; «cambio», desde `vigenteDesde`. Con `inicio`, lo que estaba mal
  * cargado es el día desde el que rige el segmento. Ninguna versión se borra. Con km, el pedido dice en qué numeración se
  * leyeron: si no es la del día en que se toman, o si después se corrió un tramo del ramal, 409 (T1-560).
+ *
+ * En la velocidad y la carga por eje, toda corrección lleva el RTV que la decide, con los dos casos y también si baja, si
+ * corre los km o si cambia el inicio (REQ-RED-010; anexo IV 5.2). También las corrige el subcontratista del ramal.
  */
 export const corregirSegmentoDeCapa = (
   deps: DependenciasDeEscritura,
@@ -258,10 +292,14 @@ export const corregirSegmentoDeCapa = (
     deps,
     usuario,
     entrada,
-    (trx) => ubicarVersion(trx, entrada.versionId),
+    async (trx) => {
+      const donde = await ubicarVersion(trx, entrada.versionId);
+      return { ...donde, km: () => versionesDelSegmento(trx, donde) };
+    },
     async (trx, donde, motivo) => {
+      const { motivo: _motivo, acto, actoFecha, numeracion, rtv, ...pedido } = entrada;
+      const decide = conSuEmpresa(usuario, exigirRtv([donde.capa], rtv));
       await candadoDeImportacion(donde.linea).execute(trx);
-      const { motivo: _motivo, acto, actoFecha, numeracion, ...pedido } = entrada;
       if (pedido.kmDesde !== undefined || pedido.kmHasta !== undefined) {
         const { caso, vigenteDesde, versionId } = pedido;
         const suyo = caso === "cambio" ? vigenteDesde : undefined;
@@ -269,17 +307,25 @@ export const corregirSegmentoDeCapa = (
         await exigirNumeracionLeida(trx, donde.ramal, { numeracion }, dia);
       }
       exigirVigenciaHastaHoy(pedido.inicio, hoyEnArgentina(deps), { campo: "inicio" });
-      return aplicar(trx, usuario, donde, pedido, {
+      const { versiones, ...datos } = await aplicar(trx, usuario, donde, pedido, {
         accion: "corregir-segmento-de-capa",
         motivo,
         acto,
         actoFecha,
+        rtv: decide,
         hoy: hoyEnArgentina(deps),
+        // Los km con que queda también tienen que ser de quien escribe: si no, extendería lo suyo a lo que mantiene otro.
+        exigirSusKm: (nuevas) => {
+          const lugar = { ...donde, km: async () => nuevas };
+          return QUIEN_ESCRIBE_LAS_CAPAS.ahi(usuario, deps.empresaConcesionaria, lugar, ahoraEn(trx, deps));
+        },
       });
+      return { ...datos, versiones: await comoLosVe(trx, deps, usuario, donde.ramal, versiones) };
     },
+    QUIEN_ESCRIBE_LAS_CAPAS,
   );
 
-type Respaldo = RespaldoDeLaEscritura & { accion: string };
+type Respaldo = RespaldoDeLaEscritura & { accion: string; rtv?: DecisionACargar };
 
 /**
  * Las versiones de un segmento, bloqueadas hasta el fin de la transacción. Rechaza (409) si la que se leyó ya no vale y
@@ -311,10 +357,10 @@ async function aplicar(
   usuario: Usuario,
   donde: DondeEsta,
   pedido: PedidoDeCorreccionDeSegmento,
-  respaldo: Respaldo,
+  { exigirSusKm, ...respaldo }: Respaldo & { exigirSusKm?: (nuevas: readonly VersionNueva[]) => Promise<void> },
 ): Promise<SegmentoCorregido> {
   const { linea, ramal, segmentoId, capa } = donde;
-  const { motivo } = respaldo;
+  const { motivo, rtv } = respaldo;
   const { actor } = contextoDe(usuario);
   const versiones = await bloquearVersiones(trx, donde, pedido.versionId);
   const historia = await loQueRegiaEn(trx, [ramal]);
@@ -331,9 +377,10 @@ async function aplicar(
     return corregidas.some((c) => pideActoPorLoQueRegia(historia, n, c) !== null);
   };
   const plan = decidirCorreccionEnCadaNumeracion(n, conOrigen, pedido, { capa, linea }, dicho, respaldo.hoy, controlar);
+  await exigirSusKm?.(plan.nuevas);
   await guardar(trx, actor, [{ segmentoId, versiones, plan }], new Map([[ramal, n]]), {
     ...respaldo,
-    recurso: `segmento/${segmentoId}`,
+    ...{ linea, ramal, recurso: `segmento/${segmentoId}` },
     tipo: pedido.inicio === undefined ? `correccion-de-${capa}` : CORRECCION_DEL_INICIO,
   });
 
@@ -351,16 +398,23 @@ async function aplicar(
     motivo,
   };
   const quedan = (await versionesDelSegmento(trx, { segmentoId })).map(segmentoSinAutor);
-  await auditar<TablasDeEscritura>(trx, {
-    actor,
+  await auditarSinTextos(trx, {
+    ...{ de: "cambioDelRtv", actor, linea },
     accion: respaldo.accion,
     recurso: `red-ferroviaria.segmento-de-capa/${segmentoId}`,
     antes: sinNombreDeArchivo({ versiones: versiones.map(segmentoSinAutor) }),
-    despues: sinNombreDeArchivo({ ...datos, versiones: quedan }),
+    despues: sinNombreDeArchivo({ ...datos, versiones: quedan, ...(rtv && { rtv }) }),
   });
-  await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos });
+  await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.segmentoDeCapaCorregido, datos: sinMotivoDelRtv(datos, rtv) });
   return { ...datos, versiones: quedan };
 }
+
+/**
+ * Lo que se publica de una corrección: si la decidió un RTV, el motivo es su fundamento y no va. Un evento va a otros módulos y
+ * pierde la regla de quién lo ve (`quienVeAlRtv.ts`; Ley 25.326, art. 4).
+ */
+const sinMotivoDelRtv = <D extends { motivo: string }>(datos: D, rtv: DecisionACargar | undefined): D =>
+  rtv === undefined ? datos : { ...datos, motivo: MARCA_DE_RESERVADO };
 
 type Corregida = SegmentoDeCapa & { nueva: VersionNueva };
 
@@ -407,7 +461,7 @@ async function guardar(
   actor: string,
   planes: readonly PlanDeSegmento[],
   numeraciones: ReadonlyMap<string, Numeraciones>,
-  respaldo: Omit<Respaldo, "accion"> & { recurso: string; tipo: string },
+  respaldo: Omit<Respaldo, "accion"> & { recurso: string; tipo: string; linea: string; ramal: string | null },
 ): Promise<void> {
   const { acto } = respaldo;
   const deInicio = respaldo.tipo === CORRECCION_DEL_INICIO;
@@ -439,6 +493,14 @@ async function guardar(
     dias: corregidas.map((c) => c.vigenteDesde),
     reemplazadas: planes.flatMap((p) => p.plan.reemplazadas),
   });
+  await guardarDecisionDelRtv(trx, cambios.values(), respaldo);
+  for (const { plan, versiones } of respaldo.rtv === undefined ? [] : planes) {
+    for (const nueva of plan.nuevas.filter((x) => x.corregida)) {
+      const era = versiones.find((v) => v.versionId === nueva.versionId) as SegmentoDeCapaDeLaRed;
+      const cambioId = cambios.get(nueva.vigenteDesde) as string;
+      await guardarAlcanceDeLaDecision(trx, cambioId, delRamal(era.ramal), { era, nueva });
+    }
+  }
   for (const { plan } of planes) {
     if (plan.baja) {
       await sql`
@@ -459,12 +521,13 @@ export type EntradaDeInicioDeImportacion = {
   motivo: string;
   acto?: string;
   actoFecha?: FechaCivil;
+  rtv?: Rtv;
 };
 
 /**
  * Corrige de una vez el día desde el que rigen los segmentos de una importación del anexo III o de los activos lineales
  * cargada con otra fecha (REQ-RED-033), también los de intervención. Entran todos o ninguno, con el motivo y, si alguno
- * trae la clase exigida, con el acto de la AC.
+ * trae la clase exigida, con el acto de la AC. Si alguno es de velocidad o de carga por eje, con el RTV (REQ-RED-010).
  */
 export const corregirInicioDeImportacion = (
   deps: DependenciasDeEscritura,
@@ -514,7 +577,10 @@ export const corregirInicioDeImportacion = (
       if (planes.length === 0) {
         throw conflicto(`Ningún segmento de la importación ${importacionId} empieza el ${inicioAnterior}`);
       }
+      const capas = planes.flatMap(({ versiones }) => versiones.map((v) => v.capa));
+      const rtv = conSuEmpresa(usuario, exigirRtv(capas, entrada.rtv));
       await guardar(trx, actor, planes, numeraciones, {
+        ...{ linea, ramal: null, rtv },
         motivo,
         acto,
         actoFecha,
@@ -538,14 +604,17 @@ export const corregirInicioDeImportacion = (
         actoFecha: actoFecha ?? null,
         motivo,
       };
-      await auditar<TablasDeEscritura>(trx, {
-        actor,
+      await auditarSinTextos(trx, {
+        ...{ de: "cambioDelRtv", actor, linea },
         accion: "corregir-inicio-de-importacion",
         recurso: `red-ferroviaria.importacion/${importacionId}`,
         antes: { reemplazadas: planes.flatMap((p) => p.plan.reemplazadas) },
-        despues: datos,
+        despues: { ...datos, ...(rtv && { rtv }) },
       });
-      await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inicioDeImportacionCorregido, datos });
+      await publicar(trx, {
+        ...EVENTOS_DE_RED_FERROVIARIA.inicioDeImportacionCorregido,
+        datos: sinMotivoDelRtv(datos, rtv),
+      });
       const { segmentoIds, ...resto } = datos;
       return { ...resto, segmentos: segmentoIds.length };
     },

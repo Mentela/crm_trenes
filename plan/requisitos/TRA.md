@@ -328,4 +328,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Toda hora que guarda TRA se toma del servidor sincronizado y se muestra en la hora oficial argentina; un dato externo (STC, OF, TB) cuya hora difiere en más de 30 segundos de la de recepción queda marcado con la diferencia, y se guardan las dos horas; el listado de fuentes con desfase sale por día
 - Etapa: 2
-- Estado: en-curso
+- Estado: hecho
