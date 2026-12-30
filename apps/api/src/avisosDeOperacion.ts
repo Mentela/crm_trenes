@@ -4,12 +4,13 @@
 //
 // - Las dos rutas exigen el rol `administracion` por nombre: el plugin de identidad responde 403 antes de leer la entrada
 //   y la base, y audita cada uso aceptado (ADR 0024, punto 7).
+// - Un aviso es de toda la concesión: con el alcance limitado a una línea o a un ramal da 404, como la exportación.
 // - La máquina y la ruta salen solo en la respuesta del listado. Ni la auditoría, ni el log, ni un error las llevan (punto
 //   8), y tampoco el cursor, que viaja en la dirección.
 // - El motivo del cierre es de una lista cerrada, sin texto libre (punto 6).
 import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
-import { usuarioDe } from "@crm/identidad";
+import { type Accion, exigir, usuarioDe } from "@crm/identidad";
 import type { Reloj } from "@crm/nucleo";
 import {
   ACTOR_DEL_SISTEMA,
@@ -19,7 +20,7 @@ import {
   listarAvisos,
   MOTIVOS_DE_CIERRE_A_MANO,
 } from "@crm/operacion";
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { esquemaDeProblema } from "./problema.ts";
 
 const AVISOS = "/operacion/avisos";
@@ -190,6 +191,13 @@ const cierre = {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** Un aviso no es de una línea ni de un ramal: solo lo alcanza quien ve toda la concesión. */
+function exigirTodaLaConcesion(request: FastifyRequest, accion: Accion) {
+  const usuario = usuarioDe(request);
+  exigir(usuario, accion, { tipo: RECURSO, empresa: usuario.empresa });
+  return usuario;
+}
+
 export type DependenciasDeLosAvisos = {
   /** La base con `crm_app`, que lee los avisos y solo escribe el cierre a mano (ADR 0024, punto 9). */
   db: Kysely<object>;
@@ -209,10 +217,15 @@ export function crearRutasDeAvisosDeOperacion({ db, reloj }: DependenciasDeLosAv
             "consulta queda auditada, sin la máquina ni la ruta: se pide al entrar, sin repetirla sola cada tanto.",
           tags: TAGS,
           querystring: pagina,
-          response: { 200: paginaDeAvisos, ...ERRORES_DE_AUTORIZACION },
+          response: {
+            200: paginaDeAvisos,
+            ...ERRORES_DE_AUTORIZACION,
+            404: problema("El alcance no llega a toda la concesión"),
+          },
         },
       },
       async (request, reply) => {
+        exigirTodaLaConcesion(request, "leer");
         const ahora = reloj.ahora();
         const { avisos, siguiente } = paginar(await listarAvisos(db, { ahora }), request.query);
         return reply
@@ -236,7 +249,7 @@ export function crearRutasDeAvisosDeOperacion({ db, reloj }: DependenciasDeLosAv
             204: { type: "null", description: "Cerrado" },
             400: problema("Sin motivo, o con uno demasiado largo"),
             ...ERRORES_DE_AUTORIZACION,
-            404: problema("No existe"),
+            404: problema("No existe, o el alcance no llega a toda la concesión"),
             409: problema("Ya está resuelto: no cambia quién lo cerró"),
             422: problema("El motivo no está en la lista (`motivo-invalido`)"),
           },
@@ -244,7 +257,7 @@ export function crearRutasDeAvisosDeOperacion({ db, reloj }: DependenciasDeLosAv
       },
       async (request, reply) => {
         const { id } = request.params;
-        const actor = `usuario:${usuarioDe(request).id}`;
+        const actor = `usuario:${exigirTodaLaConcesion(request, "escribir").id}`;
         await cerrarAvisoAMano(db, { id, motivo: request.body.motivo, actor, ahora: reloj.ahora() }, auditar<object>);
         return reply.status(204).send();
       },

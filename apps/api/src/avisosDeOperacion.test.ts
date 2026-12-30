@@ -394,6 +394,20 @@ describe("quién puede (ADR 0024, punto 7; contrato 7.2.10.2)", () => {
     });
   }
 
+  for (const [cual, alcance] of [
+    ["una línea", { lineas: ["belgrano"] }],
+    ["un ramal", { ramales: ["ramal-c"] }],
+  ] satisfies [string, Partial<Usuario["alcance"]>][]) {
+    it(`con el rol, pero con ${cual} en su alcance, recibe 404 en las dos: un aviso es de toda la concesión`, async () => {
+      const id = await dejar();
+      const limitado = { ...ANA, alcance: { ...ANA.alcance, ...alcance } };
+      const respuestas = [await pedir(limitado, "GET", AVISOS), await cerrar(limitado, id)];
+      expect(respuestas.map((r) => r.statusCode)).toEqual([404, 404]);
+      for (const { body } of respuestas) sinDondeEsta(body);
+      expect(await filaDe(id)).toEqual({ resolucion: null, cerrado_por: null });
+    });
+  }
+
   it("sin token, 401 en las dos", async () => {
     expect((await pedir(null, "GET", AVISOS)).statusCode).toBe(401);
     expect((await pedir(null, "POST", cierreDe(await dejar()), { motivo: MOTIVO })).statusCode).toBe(401);
@@ -448,7 +462,7 @@ describe("OpenAPI de los avisos", () => {
     const { paths } = (await app.inject({ method: "GET", url: RUTA_OPENAPI })).json();
     const leer = paths[AVISOS].get;
     const cierre = paths[`${AVISOS}/{id}/cierre`].post;
-    expect(Object.keys(leer.responses).sort()).toEqual(["200", "400", "401", "403", "422"]);
+    expect(Object.keys(leer.responses).sort()).toEqual(["200", "400", "401", "403", "404", "422"]);
     expect(Object.keys(cierre.responses).sort()).toEqual(["204", "400", "401", "403", "404", "409", "422"]);
     for (const ruta of [leer, cierre]) expect(ruta.security).toEqual([{ bearer: [] }]);
     const { motivo } = cierre.requestBody.content["application/json"].schema.properties;
