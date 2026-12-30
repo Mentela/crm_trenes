@@ -61,7 +61,7 @@ Saber qué fuentes mandan la hora corrida: la marca cuando un dato externo difie
 ## Para la revisión final
 
 - **Tema:** 5. STC y sistema de tráfico
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** Cada dato que llega de afuera con una hora que difiere en más de 30 segundos de la hora en que se recibió queda marcado con la diferencia, también lo ya guardado. Hay un listado por día de las fuentes que mandaron horas así, y se pueden pedir los trenes cuyo primer paso tiene la marca, que es el que decide si el tren es propio o de BCyL. Una fuente de la que no llegó nada en una línea figura «sin datos» en esa línea, no «en hora». Además, el mismo tren ya no se puede programar dos veces, y el aviso solo propone cancelar el otro si todavía no salió. El listado de trenes y el de horas de toma de posesión ya no dejan saber si existe uno ajeno. Todavía no se usa: las rutas se conectan en otra tarea. Cambiaron tres valores en tests existentes, por el campo y la ruta nuevos.
 - **Por qué es sensible:** La hora del primer paso decide de quién es cada tren (contrato 5.5.2), y esta marca es la única señal de que puede estar mal. No corrige nada.
 - **Qué mirar:** Lo que el centro de control carga a mano después de ocurrido queda marcado casi siempre, aunque la hora esté bien. ¿Conviene así, o la carga manual no debería contar? ¿Está bien que un tren ya cerrado tampoco se pueda programar de nuevo con la misma salida? «Sin datos» de los operadores quiere decir que no informó ninguno, no que alguno debía hacerlo: ¿alcanza así? Interpretación: validar con el asesor.
