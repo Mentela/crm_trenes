@@ -31,7 +31,7 @@ export const ahoraDe = ({ reloj }: { reloj?: Reloj }) => (reloj ?? relojDelSiste
 
 /**
  * Ordena, hasta el fin de la transacción, lo que depende de la toma de posesión de una línea: fijarla o cambiarla, y cada
- * transición de una circulación. Se toma antes de auditar, y lo que se lee después de tenerlo es lo último confirmado
+ * transición de una circulación. También programar un tren, para que no entre dos veces (T2-88). Se toma antes de auditar, y lo que se lee después de tenerlo es lo último confirmado
  * (READ COMMITTED).
  */
 export const candadoDeLaLinea = (trx: Trx, linea: string) =>

@@ -434,16 +434,22 @@ export async function listarPedidosDeTomaDePosesion(
 ): Promise<{ pedidos: PedidoDeTomaDePosesion[]; siguiente: string | null }> {
   const puerto = puertoDe(deps);
   const limite = limiteDeListado(filtro.limite);
+  const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
   let consulta = consultaDePedidos(deps.db)
-    .where(condicionDeLinea(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), "p"))
+    .where(condicionDeLinea(alcance, "p"))
     .orderBy("p.orden", "desc")
     .limit(limite + 1);
   if (filtro.linea) consulta = consulta.where("p.linea", "=", filtro.linea);
   if (filtro.estado) consulta = consulta.where("p.estado", "=", filtro.estado);
   if (filtro.despuesDe) {
     const { despuesDe } = filtro;
+    // Con el mismo alcance (contrato 7.2.10.2): el id de un pedido ajeno contesta igual que uno que no existe.
     consulta = consulta.where("p.orden", "<", (eb) =>
-      eb.selectFrom("trafico.pedidos_de_toma_de_posesion as d").select("d.orden").where("d.id", "=", despuesDe),
+      eb
+        .selectFrom("trafico.pedidos_de_toma_de_posesion as d")
+        .select("d.orden")
+        .where("d.id", "=", despuesDe)
+        .where(condicionDeLinea(alcance, "d")),
     );
   }
   const filas = await consulta.execute();
