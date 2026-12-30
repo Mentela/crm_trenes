@@ -3,6 +3,7 @@
 import type { ColumnType, Generated } from "kysely";
 import type { DecisionDeSistema, FaltaDelAviso } from "../dominio/catalogos.ts";
 import type { Hito } from "../dominio/reloj.ts";
+import type { EstadoDePedidoDeToma } from "../dominio/tomaDePosesion.ts";
 
 type Fecha = ColumnType<Date | string, string, string>;
 type Instante = ColumnType<Date, Date | string | undefined, Date | string>;
@@ -55,5 +56,41 @@ export type TablasDeTrafico = {
     /** El día hábil en que se avisó un hito vencido; `null` en los avisos anticipados. */
     avisado_el: Fecha | null;
     emitido_en: Instante;
+  };
+  /** Cada hora de la toma de posesión cargada: solo cambia cómo termina, una vez. */
+  "trafico.pedidos_de_toma_de_posesion": {
+    id: string;
+    /** El orden de carga; lo pone la base. */
+    orden: ColumnType<string, never, never>;
+    empresa_id: string;
+    linea: string;
+    /** La versión de la toma de posesión que deja si se confirma. */
+    version: number;
+    fecha_del_acta: Fecha;
+    referencia_del_acta: string;
+    toma_de_posesion: Date;
+    respaldo: string;
+    motivo: string | null;
+    cargado_por: string;
+    cargado_en: Date;
+    estado: Generated<EstadoDePedidoDeToma>;
+    respondido_por: string | null;
+    respondido_en: Date | null;
+    motivo_del_descarte: string | null;
+  };
+  /** La que rige: una fila por línea, idéntica a su pedido confirmado (la base lo exige). */
+  "trafico.tomas_de_posesion": {
+    id: string;
+    empresa_id: string;
+    linea: string;
+    version: number;
+    fecha_del_acta: Fecha;
+    referencia_del_acta: string;
+    toma_de_posesion: Date;
+    respaldo: string;
+    pedido_id: string;
+    cargada_por: string;
+    confirmada_por: string;
+    confirmada_en: Date;
   };
 };

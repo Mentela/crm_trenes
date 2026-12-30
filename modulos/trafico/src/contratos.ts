@@ -15,6 +15,9 @@ export const EVENTOS_DE_TRAFICO = {
   decisionDelSistemaActualizada: { tipo: "trafico.decision-del-sistema-actualizada", version: 1 },
   sistemaComunicadoALaAc: { tipo: "trafico.sistema-comunicado-a-la-ac", version: 1 },
   comunicacionDelSistemaPendiente: { tipo: "trafico.comunicacion-del-sistema-pendiente", version: 2 },
+  tomaDePosesionCargada: { tipo: "trafico.toma-de-posesion-cargada", version: 1 },
+  tomaDePosesionFijada: { tipo: "trafico.toma-de-posesion-fijada", version: 1 },
+  tomaDePosesionDescartada: { tipo: "trafico.toma-de-posesion-descartada", version: 1 },
 } as const;
 
 /** Empresa y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). La decisión no tiene ramal. */
@@ -71,6 +74,31 @@ export type DatosComunicacionPendiente = Alcance & {
   restanteDias: number;
 };
 
+/** Una hora de la toma de posesión de una línea, todavía sin confirmar (REQ-TRA-001; contrato 5.5.2). */
+export type DatosTomaDePosesionCargada = Alcance & {
+  pedidoId: string;
+  /** La versión que deja si se confirma: 1 la primera vez. */
+  version: number;
+  /** `AAAA-MM-DD`: la del Acta de TdP que confirmó la red. */
+  fechaDelActa: string;
+  referenciaDelActa: string;
+  /** El instante, en la hora oficial argentina: `2027-03-01T10:30:00-03:00`. */
+  tomaDePosesion: string;
+  /** Escrito a mano y en claro, como `motivo` y `motivoDelDescarte`: la ayuda del campo pide no nombrar personas. */
+  respaldo: string;
+  /** Por qué se cambia la que regía; `null` la primera vez, si no se escribió. */
+  motivo: string | null;
+};
+
+/** La hora que confirmó otra persona: desde acá rige. */
+export type DatosTomaDePosesionFijada = DatosTomaDePosesionCargada & {
+  tomaDePosesionId: string;
+  /** El instante que regía antes; `null` la primera vez. */
+  anterior: string | null;
+};
+
+export type DatosTomaDePosesionDescartada = DatosTomaDePosesionCargada & { motivoDelDescarte: string };
+
 export type EventoDecisionDelSistemaRegistrada = Evento<
   "trafico.decision-del-sistema-registrada",
   DatosDecisionDelSistema
@@ -83,4 +111,10 @@ export type EventoSistemaComunicadoALaAc = Evento<"trafico.sistema-comunicado-a-
 export type EventoComunicacionDelSistemaPendiente = Evento<
   "trafico.comunicacion-del-sistema-pendiente",
   DatosComunicacionPendiente
+>;
+export type EventoTomaDePosesionCargada = Evento<"trafico.toma-de-posesion-cargada", DatosTomaDePosesionCargada>;
+export type EventoTomaDePosesionFijada = Evento<"trafico.toma-de-posesion-fijada", DatosTomaDePosesionFijada>;
+export type EventoTomaDePosesionDescartada = Evento<
+  "trafico.toma-de-posesion-descartada",
+  DatosTomaDePosesionDescartada
 >;
