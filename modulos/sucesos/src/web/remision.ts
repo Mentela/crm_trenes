@@ -47,8 +47,9 @@ export type EnvioALaCnrt = {
   validacion: { id: string; decision: Decision; decididaEn: string; fundamento: string | null } | null;
   rechazoAnterior: {
     id: string;
-    envioId: string;
-    documentoId: string;
+    /** Null, como `documentoId`, si quien mira no ve ese documento. */
+    envioId: string | null;
+    documentoId: string | null;
     decididaEn: string;
     fundamento: string | null;
   } | null;

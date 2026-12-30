@@ -1,5 +1,5 @@
-// Un documento emitido para la CNRT y sin ningún envío registrado lo ve solo el concesionario (T1-495; REQ-SUC-014 y
-// REQ-SUC-018; contrato 7.6.5.1). Por la API, atendida con `crm_app` (ADR 0011) y contra PostgreSQL y un almacén reales (ADR
+// Un documento emitido para la CNRT y sin ningún envío registrado, o con todos anulados porque nunca se mandó (T1-553), lo ve
+// solo el concesionario (T1-495; REQ-SUC-014 y REQ-SUC-018; contrato 7.6.5.1; Ley 25.326, art. 4). Por la API, atendida con `crm_app` (ADR 0011) y contra PostgreSQL y un almacén reales (ADR
 // 0006). Se recorre cada ruta que muestra un documento, su contenido o que existe.
 import { randomUUID } from "node:crypto";
 import { sql } from "@crm/db";
@@ -78,17 +78,81 @@ const cuerpoDelEnvio = (huella: string) => ({
 });
 const enviar = (d: Documento): Promise<{ id: string }> =>
   ok(pedir(concesionario, "POST", `${DOCUMENTOS}/${d.id}/envios`, cuerpoDelEnvio(d.huella)), 201);
-const anular = (envioId: string) =>
+/** Las causas que dicen que ese documento no se mandó, y las que no lo dicen (T1-553). */
+const NUNCA_SE_MANDO = ["cargado_por_error", "documento_equivocado"] as const;
+const PUDO_MANDARSE = ["rebotado", "otra"] as const;
+const anular = (envioId: string, causa: string) =>
   ok(
     pedir(concesionario, "POST", `${ENVIOS}/${envioId}/anulacion`, {
-      causa: "documento_equivocado",
+      causa,
       motivo: "Se mandó el parte de otro día",
     }),
     201,
   );
+/** Un documento con un envío por causa, todos anulados. */
+async function anuladoPor(...causas: string[]) {
+  const documento = await emitir();
+  const envios: string[] = [];
+  for (const causa of causas) {
+    const { id } = await enviar(documento);
+    await anular(id, causa);
+    envios.push(id);
+  }
+  return { documento, envios };
+}
 const listar = (quien: Usuario, consulta: string) => ok(pedir(quien, "GET", `${DOCUMENTOS}?${consulta}`));
 const ids = (pagina: { documentos: Documento[] }) => pagina.documentos.map((d) => d.id);
 const RUTAS = ["", "/pdf", "/verificacion"];
+
+/** El envío en plazo según la hora declarada, cargado tarde con su acuse: lo decide un Jefe de UP. */
+const JEFE: Usuario = { ...concesionario, id: "u-jefe-sin-envio", cargos: [{ cargo: "jefe_up", linea: "belgrano" }] };
+const siguiente = (dia: string) => new Date(Date.parse(dia) + 86_400_000).toISOString().slice(0, 10);
+/** Emitido en plazo, al día siguiente del parte. */
+async function emitirEnPlazo(periodo: string, hora: string) {
+  const corte = `${siguiente(periodo)}T${hora}:00-03:00`;
+  entorno.dependencias.reloj = relojFijo(corte);
+  try {
+    return await emitir({ periodo, corte });
+  } finally {
+    entorno.dependencias.reloj = relojFijo(HOY);
+  }
+}
+const tardio = ({ huella, periodo }: Documento) => ({
+  ...cuerpoDelEnvio(huella),
+  enviadoEn: `${siguiente(periodo)}T12:00:00-03:00`,
+  archivo: { tipo: "application/pdf", contenido: Buffer.from(`%PDF-1.7\n${randomUUID()}`).toString("base64") },
+});
+async function rechazadoYAnulado(causa: string) {
+  const documento = await emitirEnPlazo(proximoDia(), "08:00");
+  const { id } = await ok(pedir(concesionario, "POST", `${DOCUMENTOS}/${documento.id}/envios`, tardio(documento)), 201);
+  const decision = { decision: "rechazada", fundamento: "El acuse no trae la hora del servidor de correo" };
+  const { validacion } = await ok(pedir(JEFE, "POST", `${ENVIOS}/${id}/validacion`, decision), 201);
+  await ok(
+    pedir(concesionario, "POST", `${ENVIOS}/${id}/anulacion`, {
+      causa,
+      motivo: "Se cargó el acuse de otro parte",
+      validacionId: validacion.id,
+    }),
+    201,
+  );
+  return { documento, envio: id as string, rechazo: validacion.id as string };
+}
+
+const exportar = async (quien: Usuario) => {
+  const r = await pedir(quien, "GET", "/sucesos/exportacion?formato=json");
+  expect(r.statusCode, r.body.slice(0, 300)).toBe(200);
+  const { archivos } = r.json() as { archivos: { archivo: string; contenido: string }[] };
+  const de = (tabla: string): Record<string, string>[] =>
+    JSON.parse(archivos.find((a) => a.archivo === `${tabla}.json`)?.contenido ?? "null");
+  return {
+    cuerpo: r.body,
+    documentos: de("documentos_a_la_cnrt").map((f) => f.id),
+    informes: de("informes_registrados").map((f) => f.informe_id),
+    envios: de("envios_a_la_cnrt").map((f) => f.id),
+    validaciones: de("validaciones_de_envio_a_la_cnrt").map((f) => f.envio_id),
+    anulaciones: de("anulaciones_de_envio_a_la_cnrt").map((f) => f.envio_id),
+  };
+};
 
 /** Todo lo que se puede comparar de una respuesta, con el id pedido y el número de pedido (`traceId`) tapados. */
 const sinElId = (r: LightMyRequestResponse, id: string) => {
@@ -114,53 +178,118 @@ describe.each(EXTERNOS)("%s", (_quien, externo) => {
     }
   });
 
-  it("REQ-SUC-014: pedido por su id, sin envío responde igual que uno que no existe, y la consulta se audita igual", async () => {
-    const documento = await emitir();
-    const inexistente = `inf_${randomUUID()}`;
-    const conSuConsulta = async (id: string, ruta: string) => {
-      const antes = consultas.length;
-      const r = await pedir(externo, "GET", `${DOCUMENTOS}/${id}${ruta}`);
-      const auditadas = consultas
-        .slice(antes)
-        .map(({ traceId: _traceId, momento: _momento, ...c }) => ({ ...c, url: c.url.replaceAll(id, "<id>") }));
-      return { respuesta: sinElId(r, id), auditadas };
-    };
-    for (const ruta of RUTAS) {
-      const emitido = await conSuConsulta(documento.id, ruta);
-      expect(emitido.respuesta.estado, ruta).toBe(404);
-      expect(emitido, ruta).toEqual(await conSuConsulta(inexistente, ruta));
-      expect(emitido.auditadas, ruta).toHaveLength(externo === CNRT ? 1 : 0);
-    }
-    // Registrar un envío tampoco los distingue.
-    const registrar = async (id: string) =>
-      sinElId(await pedir(externo, "POST", `${DOCUMENTOS}/${id}/envios`, cuerpoDelEnvio(documento.huella)), id);
-    const alEmitido = await registrar(documento.id);
-    expect(alEmitido.estado).toBe(externo === CNRT ? 403 : 404);
-    expect(alEmitido).toEqual(await registrar(inexistente));
-    // Es otro tipo de informe, pero está en la misma tabla de informes emitidos.
-    const comoEstado = async (id: string) =>
-      sinElId(await pedir(externo, "GET", `/sucesos/estado-de-situacion/${id}?empresa=${EMPRESA}`), id);
-    expect((await comoEstado(documento.id)).estado).toBe(404);
-    expect(await comoEstado(documento.id)).toEqual(await comoEstado(inexistente));
-  });
+  it.each<readonly [string, readonly string[]]>([
+    ["sin envío", []],
+    ...NUNCA_SE_MANDO.map((causa) => [`con su envío anulado por ${causa}`, [causa]] as const),
+    ["con un envío anulado por cada una de esas causas", NUNCA_SE_MANDO],
+  ])(
+    "REQ-SUC-014: pedido por su id, %s responde igual que uno que no existe, y la consulta se audita igual",
+    async (_caso, causas) => {
+      const { documento } = await anuladoPor(...causas);
+      const inexistente = `inf_${randomUUID()}`;
+      const conSuConsulta = async (id: string, ruta: string) => {
+        const antes = consultas.length;
+        const r = await pedir(externo, "GET", `${DOCUMENTOS}/${id}${ruta}`);
+        const auditadas = consultas
+          .slice(antes)
+          .map(({ traceId: _traceId, momento: _momento, ...c }) => ({ ...c, url: c.url.replaceAll(id, "<id>") }));
+        return { respuesta: sinElId(r, id), auditadas };
+      };
+      for (const ruta of RUTAS) {
+        const emitido = await conSuConsulta(documento.id, ruta);
+        expect(emitido.respuesta.estado, ruta).toBe(404);
+        expect(emitido, ruta).toEqual(await conSuConsulta(inexistente, ruta));
+        expect(emitido.auditadas, ruta).toHaveLength(externo === CNRT ? 1 : 0);
+      }
+      // Registrar un envío tampoco los distingue.
+      const registrar = async (id: string) =>
+        sinElId(await pedir(externo, "POST", `${DOCUMENTOS}/${id}/envios`, cuerpoDelEnvio(documento.huella)), id);
+      const alEmitido = await registrar(documento.id);
+      expect(alEmitido.estado).toBe(externo === CNRT ? 403 : 404);
+      expect(alEmitido).toEqual(await registrar(inexistente));
+      // Es otro tipo de informe, pero está en la misma tabla de informes emitidos.
+      const comoEstado = async (id: string) =>
+        sinElId(await pedir(externo, "GET", `/sucesos/estado-de-situacion/${id}?empresa=${EMPRESA}`), id);
+      expect((await comoEstado(documento.id)).estado).toBe(404);
+      expect(await comoEstado(documento.id)).toEqual(await comoEstado(inexistente));
+    },
+  );
 
-  it("REQ-SUC-014: con un envío registrado lo ve y lo baja, y lo sigue viendo si ese envío se anula", async () => {
-    const documento = await emitir();
-    const envio = await enviar(documento);
-    const loVe = async () => {
+  it.each(PUDO_MANDARSE)(
+    "REQ-SUC-014: con un envío registrado lo ve y lo baja, y lo sigue viendo si ese envío se anula por %s",
+    async (causa) => {
+      const documento = await emitir();
+      const envio = await enviar(documento);
+      const loVe = async () => {
+        const visto = await ok(pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}`));
+        expect(visto.envios.map((e: { id: string }) => e.id)).toEqual([envio.id]);
+        expect(ids(await listar(externo, `periodo=${documento.periodo}`))).toEqual([documento.id]);
+        const pdf = await pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}/pdf`);
+        expect(pdf.statusCode).toBe(200);
+        expect(pdf.rawPayload.subarray(0, 5).toString()).toBe("%PDF-");
+        expect((await ok(pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}/verificacion`))).coincide).toBe(true);
+        return visto;
+      };
+      expect((await loVe()).envios[0].anulacion).toBeNull();
+      await anular(envio.id, causa);
+      expect((await loVe()).envios[0].anulacion).toMatchObject({ causa });
+    },
+  );
+
+  it.each(NUNCA_SE_MANDO)(
+    "REQ-SUC-014: si su único envío se anula por %s deja de verlo en el listado, y el concesionario lo ve con su envío; si después se manda, lo vuelve a ver",
+    async (causa) => {
+      const { documento, envios } = await anuladoPor(causa);
+      const delDia = `periodo=${documento.periodo}`;
+      expect(await listar(externo, delDia)).toEqual({ veTodasLasEmpresas: true, documentos: [], siguiente: null });
+      expect(ids(await listar(concesionario, delDia))).toEqual([documento.id]);
+      const suyo = await ok(pedir(concesionario, "GET", `${DOCUMENTOS}/${documento.id}`));
+      expect(suyo.envios).toMatchObject([{ id: envios[0], anulacion: { causa } }]);
+      for (const ruta of RUTAS) {
+        expect((await pedir(concesionario, "GET", `${DOCUMENTOS}/${documento.id}${ruta}`)).statusCode, ruta).toBe(200);
+      }
+      const otro = await enviar(documento);
+      expect(ids(await listar(externo, delDia))).toEqual([documento.id]);
+      // Enviado, se ve con todo su historial.
       const visto = await ok(pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}`));
-      expect(visto.envios.map((e: { id: string }) => e.id)).toEqual([envio.id]);
+      expect(visto.envios.map((e: { id: string }) => e.id).sort()).toEqual([...envios, otro.id].sort());
+    },
+  );
+
+  it.each(PUDO_MANDARSE.flatMap((pudo) => NUNCA_SE_MANDO.map((nunca) => [pudo, nunca] as const)))(
+    "REQ-SUC-014: con un envío anulado por %s y otro por %s lo sigue viendo",
+    async (pudo, nunca) => {
+      const { documento, envios } = await anuladoPor(nunca, pudo);
       expect(ids(await listar(externo, `periodo=${documento.periodo}`))).toEqual([documento.id]);
-      const pdf = await pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}/pdf`);
-      expect(pdf.statusCode).toBe(200);
-      expect(pdf.rawPayload.subarray(0, 5).toString()).toBe("%PDF-");
-      expect((await ok(pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}/verificacion`))).coincide).toBe(true);
-      return visto;
-    };
-    expect((await loVe()).envios[0].anulacion).toBeNull();
-    await anular(envio.id);
-    expect((await loVe()).envios[0].anulacion).toMatchObject({ causa: "documento_equivocado" });
-  });
+      for (const ruta of RUTAS) {
+        expect((await pedir(externo, "GET", `${DOCUMENTOS}/${documento.id}${ruta}`)).statusCode, ruta).toBe(200);
+      }
+      const { envios: suyos, anulaciones } = await exportar(externo);
+      expect(suyos).toEqual(expect.arrayContaining(envios));
+      expect(anulaciones).toEqual(expect.arrayContaining(envios));
+    },
+  );
+
+  it.each(NUNCA_SE_MANDO)(
+    "REQ-SUC-014: el envío anulado por %s, pedido por su id, responde igual que uno que no existe",
+    async (causa) => {
+      const { envios } = await anuladoPor(causa);
+      const responde = async (id: string) =>
+        Promise.all(
+          [
+            pedir(externo, "GET", `${ENVIOS}/${id}/archivo`),
+            pedir(externo, "POST", `${ENVIOS}/${id}/anulacion`, { causa, motivo: "Se cargó en el parte de otro día" }),
+            pedir(externo, "POST", `${ENVIOS}/${id}/validacion`, {
+              decision: "aprobada",
+              fundamento: "El acuse lo prueba",
+            }),
+          ].map(async (r) => sinElId(await r, id)),
+        );
+      const alAnulado = await responde(envios[0] as string);
+      expect(alAnulado.map((r) => r.estado)).toEqual(externo === CNRT ? [404, 403, 403] : [404, 404, 404]);
+      expect(alAnulado).toEqual(await responde(`env_${randomUUID()}`));
+    },
+  );
 
   it("REQ-SUC-014: de dos cortes del mismo período ve solo el enviado, y el listado paginado no cuenta los otros", async () => {
     const enviado = await emitir();
@@ -187,8 +316,11 @@ describe.each(EXTERNOS)("%s", (_quien, externo) => {
       vistos.push(...ids(pagina));
       siguiente = pagina.siguiente;
     } while (siguiente);
+    // T1-553: tampoco los que tienen todos sus envíos anulados porque no se mandaron.
     const { rows } = await sql<{ id: string }>`
-      select distinct documento_id as id from sucesos.envios_a_la_cnrt`.execute(entorno.db);
+      select distinct e.documento_id as id from sucesos.envios_a_la_cnrt e
+      left join sucesos.anulaciones_de_envio_a_la_cnrt a on a.envio_id = e.id
+      where a.id is null or a.causa in ('rebotado', 'otra')`.execute(entorno.db);
     expect(vistos.sort()).toEqual(rows.map((r) => r.id).sort());
   });
 
@@ -202,18 +334,6 @@ describe.each(EXTERNOS)("%s", (_quien, externo) => {
       }),
       201,
     );
-    const exportar = async (quien: Usuario) => {
-      const r = await pedir(quien, "GET", "/sucesos/exportacion?formato=json");
-      expect(r.statusCode, r.body.slice(0, 300)).toBe(200);
-      const { archivos } = r.json() as { archivos: { archivo: string; contenido: string }[] };
-      const de = (tabla: string): Record<string, string>[] =>
-        JSON.parse(archivos.find((a) => a.archivo === `${tabla}.json`)?.contenido ?? "null");
-      return {
-        cuerpo: r.body,
-        documentos: de("documentos_a_la_cnrt").map((f) => f.id),
-        informes: de("informes_registrados").map((f) => f.informe_id),
-      };
-    };
     const sin = await exportar(externo);
     expect(sin.cuerpo).not.toContain(documento.id);
     expect(sin.cuerpo).not.toContain(documento.huella);
@@ -222,11 +342,54 @@ describe.each(EXTERNOS)("%s", (_quien, externo) => {
     expect(delConcesionario.documentos).toContain(documento.id);
     expect(delConcesionario.informes).toContain(documento.id);
 
-    await anular((await enviar(documento)).id);
+    await anular((await enviar(documento)).id, "rebotado");
     const con = await exportar(externo);
     expect(con.documentos).toContain(documento.id);
     expect(con.informes).toContain(documento.id);
   });
+
+  it.each(NUNCA_SE_MANDO)(
+    "REQ-SUC-016: con su envío anulado por %s, su exportación no lleva el documento, su emisión, el envío, su decisión ni su anulación; la del concesionario, sí",
+    async (causa) => {
+      const { documento, envios } = await anuladoPor(causa);
+      const [envio] = envios as [string];
+      // Con la decisión de un Jefe de UP: es la tercera tabla de los envíos.
+      const { envio: decidido, documento: otro } = await rechazadoYAnulado(causa);
+      const suya = await exportar(externo);
+      for (const dato of [documento.id, documento.huella, envio, otro.id, decidido])
+        expect(suya.cuerpo).not.toContain(dato);
+      const { cuerpo: _, ...todo } = await exportar(concesionario);
+      expect(todo).toEqual({
+        documentos: expect.arrayContaining([documento.id, otro.id]),
+        informes: expect.arrayContaining([documento.id, otro.id]),
+        envios: expect.arrayContaining([envio, decidido]),
+        validaciones: expect.arrayContaining([decidido]),
+        anulaciones: expect.arrayContaining([envio, decidido]),
+      });
+    },
+  );
+
+  it.each(NUNCA_SE_MANDO)(
+    "REQ-SUC-014: si el envío rechazado se anuló por %s y se mandó otro corte, ve que hubo un rechazo sin que se le nombre el documento",
+    async (causa) => {
+      const { documento, envio, rechazo } = await rechazadoYAnulado(causa);
+      const corregido = await emitirEnPlazo(documento.periodo, "09:00");
+      const nuevo = await ok(
+        pedir(concesionario, "POST", `${DOCUMENTOS}/${corregido.id}/envios`, tardio(corregido)),
+        201,
+      );
+      const visto = await pedir(externo, "GET", `${DOCUMENTOS}/${corregido.id}`);
+      expect(visto.statusCode).toBe(200);
+      expect(visto.json().envios).toMatchObject([
+        { id: nuevo.id, aValidar: true, rechazoAnterior: { id: rechazo, envioId: null, documentoId: null } },
+      ]);
+      for (const dato of [documento.id, documento.huella, envio]) expect(visto.body).not.toContain(dato);
+      const delJefe = await ok(pedir(JEFE, "GET", `${DOCUMENTOS}/${corregido.id}`));
+      expect(delJefe.envios).toMatchObject([
+        { puedeValidar: true, rechazoAnterior: { id: rechazo, envioId: envio, documentoId: documento.id } },
+      ]);
+    },
+  );
 
   it("REQ-SUC-018: mientras el envío no se confirma no lo ve ni espera; confirmado, lo ve con su envío", async () => {
     const documento = await emitir();
@@ -276,4 +439,14 @@ it.each([
   });
   const { documentos } = await listarDocumentosALaCnrt(entorno.dependencias, mezclado, { periodo: documento.periodo });
   expect(documentos).toEqual([]);
+});
+
+it("REQ-SUC-014: el OpenAPI dice con qué causas la anulación deja el documento solo para el concesionario", () => {
+  const { paths } = entorno.app.swagger() as {
+    paths: Record<string, Record<string, { description?: string }>>;
+  };
+  const DE_UNO = ["", "/pdf", "/verificacion"].map((ruta) => [`${DOCUMENTOS}/{id}${ruta}`, "get"] as const);
+  for (const [ruta, metodo] of [[DOCUMENTOS, "get"], ...DE_UNO, [`${ENVIOS}/{id}/anulacion`, "post"]] as const) {
+    for (const causa of NUNCA_SE_MANDO) expect(paths[ruta]?.[metodo]?.description, ruta).toContain(`\`${causa}\``);
+  }
 });

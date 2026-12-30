@@ -375,8 +375,8 @@ const confirmacionInvalida = (campo: string, mensaje: string) =>
   });
 
 /**
- * Registrar el envío de un documento que lleva en claro textos reservados a mano. Con un envío registrado lo ve la CNRT, y
- * anularlo no lo vuelve a ocultar (contrato 7.6.5.1): sin confirmar, 409 (Ley 25.326, art. 4). Si ya se mandó hay que poder
+ * Registrar el envío de un documento que lleva en claro textos reservados a mano. Con un envío registrado lo ve la CNRT
+ * hasta que se anule por no haberse mandado (contrato 7.6.5.1; T1-553): sin confirmar, 409 (Ley 25.326, art. 4). Si ya se mandó hay que poder
  * asentarlo, porque el registro tiene que ser fiel: se confirma con un motivo. Devuelve el motivo, o null si no hacía falta.
  */
 export function exigirConfirmacionEnClaro(
