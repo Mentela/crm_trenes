@@ -13,8 +13,8 @@
 //     `reencolarPausadas()` las pausadas cuando se reactiva su suscripción.
 //  5. A un sistema externo sale solo el evento que su módulo declaró externo (T1-550; contrato 7.6.5.1; técnico 9.2.1
 //     inc. 4). Lo dice `outbox.externo`, y se mira en 1, 3 y 4: una entrega que ya estaba queda `no_realizada`.
-//  6. Si un trabajo falla, el error va al log por `alFallar` en cada intento, y a pg-boss, que lo guarda en la
-//     base, solo la clase y el código (fallas.ts; Ley 25.326, art. 4; T1-541).
+//  6. Si un trabajo falla, el error va a `alFallar` en cada intento, y a pg-boss, que lo guarda en la base, solo la
+//     clase y el código (fallas.ts; Ley 25.326, art. 4; T1-541). A la consola va solo el resumen (T1-632).
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -24,7 +24,7 @@ import { CompiledQuery } from "kysely";
 import type { JobInsert, PgBoss } from "pg-boss";
 import { opcionDeDesarrollo } from "./desarrollo.ts";
 import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
-import { codigoSeguro, IntentoFallido, registrarFalla } from "./fallas.ts";
+import { AvisoDelDespachador, avisar, codigoSeguro, IntentoFallido, porLaConsola, registrarFalla } from "./fallas.ts";
 import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
 import { crearControlDeEnvio, type Decision, MarcaSinRespuesta } from "./marca.ts";
@@ -77,8 +77,9 @@ export type OpcionesDeDespachador<Esquema = TablasDeEventos> = {
   /** Eventos por pasada del despacho y entregas por pasada del reencolado. Por defecto, 100. */
   lote?: number;
   /**
-   * Va al log: errores del barrido periódico, avisos de una marca de la base dudosa y cada intento fallido de un trabajo
-   * (`FallaDeTrabajo`). Puede citar datos de una persona: no se guarda en la base.
+   * Recibe los errores del barrido periódico, cada intento fallido de un trabajo (`FallaDeTrabajo`) y los avisos del
+   * despachador (`AvisoDelDespachador`), que son los únicos con un mensaje que puede ir entero al log. Los demás pueden
+   * citar datos de una persona: no se guardan en la base, y al log va su resumen. Por defecto, el resumen a la consola.
    */
   alFallar?: (error: unknown) => void;
 };
@@ -112,18 +113,26 @@ export class ErrorDeEntrega extends Error {
   }
 }
 
-const NOMBRE_DE_SUSCRIPTOR = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
+/** `<modulo>.<proposito>`: es también el nombre con que se registra quién recibió cada evento. */
+export const NOMBRE_DE_SUSCRIPTOR = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
+
+/** Qué está mal en el nombre o en los filtros de un suscriptor, o `undefined`. Quien compone los módulos usa la misma regla. */
+export function suscriptorInvalido({ nombre, tipos }: Pick<Suscriptor, "nombre" | "tipos">): string | undefined {
+  if (!NOMBRE_DE_SUSCRIPTOR.test(nombre)) {
+    return `Suscriptor con nombre inválido "${nombre}": usá <modulo>.<proposito>`;
+  }
+  if (!tipos.length || !tipos.every(filtroValido)) {
+    return `El suscriptor ${nombre} tiene un filtro inválido: usá *, modulo.* o un tipo exacto`;
+  }
+  return undefined;
+}
 
 function validarSuscriptores(suscriptores: readonly Suscriptor[]) {
   const nombres = new Set<string>();
   for (const s of suscriptores) {
-    if (!NOMBRE_DE_SUSCRIPTOR.test(s.nombre)) {
-      throw new Error(`Suscriptor con nombre inválido "${s.nombre}": usá <modulo>.<proposito>`);
-    }
+    const motivo = suscriptorInvalido(s);
+    if (motivo) throw new Error(motivo);
     if (nombres.has(s.nombre)) throw new Error(`Suscriptor repetido: ${s.nombre}`);
-    if (!s.tipos.length || !s.tipos.every(filtroValido)) {
-      throw new Error(`El suscriptor ${s.nombre} tiene un filtro inválido: usá *, modulo.* o un tipo exacto`);
-    }
     nombres.add(s.nombre);
   }
 }
@@ -264,15 +273,17 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   const maxIntentos = opciones.maxIntentos ?? 8;
   const tiempoLimiteMs = opciones.tiempoLimiteMs ?? 10_000;
   const lote = opciones.lote ?? 100;
-  const alFallar = opciones.alFallar ?? ((error: unknown) => console.error("Despachador de eventos:", error));
+  const alLog = opciones.alFallar ?? ((error: unknown) => porLaConsola(error));
+  // Un log que falla no corta el barrido ni cambia el resultado de una entrega.
+  const alFallar = (error: unknown) => avisar(alLog, error);
   const registrar = (cola: string, trabajo: { id: string; data: object }, error: unknown) =>
-    registrarFalla(alFallar, { cola, id: trabajo.id, datos: trabajo.data }, error);
+    registrarFalla(alLog, { cola, id: trabajo.id, datos: trabajo.data }, error);
   const decidirEnvio = crearControlDeEnvio(db, ({ accion, motivo }) => {
     const destino =
       accion === "retener"
         ? "Las entregas quedan retenidas y salen cuando la marca vuelva a decir produccion"
         : "Las entregas quedan no realizadas y no salen después; este proceso no envía más hasta reiniciarlo";
-    alFallar(new Error(`Los webhooks no se envían: ${motivo}. ${destino}`));
+    alFallar(new AvisoDelDespachador(`Los webhooks no se envían: ${motivo}. ${destino}`));
   });
   // Cada trabajo lleva su política de reintentos: no depende de cómo se haya creado la cola.
   const reintentos: Pick<JobInsert, "retryLimit" | "retryDelay" | "retryBackoff" | "retryDelayMax"> = {
@@ -316,19 +327,12 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       if (vistos.size) siguen.set(id, vistos);
     }
     avisados = siguen;
-    for (const aviso of nuevos) {
-      try {
-        alFallar(new Error(aviso));
-      } catch (delLog) {
-        console.error("Despachador de eventos:", aviso, delLog);
-      }
-    }
+    for (const aviso of nuevos) alFallar(new AvisoDelDespachador(aviso));
   }
 
   async function despacharOutbox(): Promise<number> {
     await asegurarColas();
     const { cantidad, suscripciones, noExternos } = await despacharUnLote();
-    // Ya confirmado: si el log falla, el despacho no se deshace.
     if (cantidad) avisarNoExternos(suscripciones, noExternos);
     return cantidad;
   }

@@ -32,7 +32,7 @@ export const esquemaDeProblema = {
   },
 } as const;
 
-const problema = (description: string) => ({ description, ...esquemaDeProblema });
+export const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
 export const erroresDeLectura = {
   401: problema("Sin token o token inválido"),
@@ -72,7 +72,7 @@ export const erroresDeComunicacion = {
  * arts. 4, 9 y 10): la cadena no se corrige ni se borra y sale entera en la entrega final (técnico 9.2.6). Un campo de
  * texto nuevo se clasifica antes: si suele nombrar a una persona, va a una tabla reservada y no acá.
  */
-const AYUDA_SIN_PERSONAS = "No escribas nombres ni datos de personas: queda en la auditoría, que no se corrige";
+export const AYUDA_SIN_PERSONAS = "No escribas nombres ni datos de personas: queda en la auditoría, que no se corrige";
 
 const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;
 const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;

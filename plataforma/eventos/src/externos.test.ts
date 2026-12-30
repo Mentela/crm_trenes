@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { crearDb, crearPool, enTransaccion } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
+import { AvisoDelDespachador } from "@crm/eventos";
 import { eventoExterno } from "@crm/eventos/definicion";
 import { PgBoss } from "pg-boss";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -326,6 +327,29 @@ describe("aviso de una suscripción que pide por su tipo exacto un evento no ext
     expect(await despachador.despacharOutbox()).toBe(1);
     expect(await despachador.despacharOutbox()).toBe(0);
     expect(consola).toHaveBeenCalledTimes(1);
+  });
+
+  it("REQ-PLA-003: el aviso tiene su clase y su texto fijo, y si el log falla sale entero por la consola, sin el error del log", async () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    const recibidos: unknown[] = [];
+    const id = await suscribir(EVENTOS.documentoEmitido.tipo);
+    await emitir();
+    const despachador = crear({
+      alFallar: (error) => {
+        recibidos.push(error);
+        throw new Error("no se pudo escribir: Juana Pérez");
+      },
+    });
+    await despachador.despacharOutbox();
+
+    // El worker lo reconoce hoy por este texto, de punta a punta (avisoDelDespachador, T1-582).
+    const texto = `La suscripción ${id} pide sucesos.documento-emitido: un evento de ese tipo se guardó sin estar declarado externo y no sale`;
+    expect(recibidos).toEqual([expect.any(AvisoDelDespachador)]);
+    expect((recibidos[0] as Error).message).toBe(texto);
+    expect(consola.mock.calls).toEqual([[`Despachador de eventos: ${texto}`, expect.any(String)]]);
+    expect(JSON.parse(consola.mock.calls[0]?.[1])).toEqual({
+      falloDelLog: { clase: "Error", pila: expect.any(Array) },
+    });
   });
 });
 

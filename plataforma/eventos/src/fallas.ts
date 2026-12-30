@@ -1,8 +1,9 @@
 // Un intento fallido de un trabajo del despachador, partido en dos (T1-541; REQ-PLA-003 y REQ-PLA-011). pg-boss guarda
 // en `pgboss.job.output` todo lo que se le lanza, con sus propiedades y su `cause`, y lo copia a la cola de fallidos si
 // la hay. El mensaje de un error puede citar el dato de una persona (Ley 25.326, art. 4): a la cola van solo la clase y
-// el código, y el error va al log, sin los bytes de la red (errorParaElLog.ts).
-import { codigoDelError } from "@crm/nucleo/errores-en-registros";
+// el código, y el error va a `alFallar`, sin los bytes de la red (errorParaElLog.ts). Quien lo escribe en el log deja solo
+// su resumen, y la consola de acá también (T1-632).
+import { codigoDelError, resumenDelError } from "@crm/nucleo/errores-en-registros";
 import { sinBytes } from "./errorParaElLog.ts";
 
 const ILEGIBLE = "error ilegible";
@@ -17,10 +18,10 @@ export function codigoSeguro(error: unknown): string {
   }
 }
 
-/** Lo que se le lanza a pg-boss: sin el error original, que también se guardaría. */
+/** Lo que se le lanza a pg-boss, con lo que deja el log del worker de verdad (T1-582): sin el error original, que también se guardaría. */
 export class IntentoFallido extends Error {
   constructor(que: string, error: unknown) {
-    super(`Falló ${que}: ${codigoSeguro(error)}. El mensaje del error quedó en el log del worker`);
+    super(`Falló ${que}: ${codigoSeguro(error)}. En el log del worker quedó dónde falló, sin el mensaje del error`);
     this.name = "IntentoFallido";
   }
 }
@@ -55,8 +56,62 @@ export class FallaDeTrabajo extends AggregateError {
 }
 
 /**
+ * Un aviso del despachador: no es la falla de nadie, y lo que hay que saber está solo en su texto, que puede ir entero al
+ * log. Lo arma este paquete con textos fijos, ids, tipos de evento y códigos, nunca con el mensaje de otro error (T1-632).
+ */
+export class AvisoDelDespachador extends Error {
+  constructor(texto: string) {
+    super(texto);
+    this.name = "AvisoDelDespachador";
+  }
+}
+
+const DESPACHADOR = "Despachador de eventos";
+
+/** Lo que se puede escribir de lo que recibe `alFallar`: un texto fijo y el resumen del error, sin su mensaje. */
+function paraLaConsola(error: unknown): { texto: string; campos: object } {
+  if (error instanceof AvisoDelDespachador) return { texto: error.message, campos: {} };
+  if (!(error instanceof FallaDeTrabajo)) {
+    return { texto: "falló el despacho de los eventos", campos: { falla: resumenDelError(error) } };
+  }
+  // El primero es el original, con sus causas adentro. Los datos del trabajo no van: con el id se los encuentra en la cola.
+  const [original] = error.errors;
+  const falla = original === ILEGIBLE ? { clase: "ilegible", pila: [] } : resumenDelError(original);
+  return { texto: error.message, campos: { cola: error.cola, trabajoId: error.trabajoId, falla } };
+}
+
+/**
+ * Escribe en la consola el resumen de lo que iba al log (T1-632; REQ-PLA-003; Ley 25.326, arts. 4 y 9): la consola también
+ * es una salida del proceso, y el mensaje de un error puede citar a una persona. `delLog`, el error del log, puede repetir
+ * lo que no pudo escribir: va resumido igual. Nunca lanza.
+ */
+export function porLaConsola(error: unknown, prefijo = DESPACHADOR, delLog?: { error: unknown }): void {
+  try {
+    const { texto, campos } = paraLaConsola(error);
+    const linea = delLog ? { ...campos, falloDelLog: resumenDelError(delLog.error) } : campos;
+    console.error(`${prefijo}: ${texto}`, JSON.stringify(linea));
+  } catch {
+    try {
+      const que = error instanceof FallaDeTrabajo ? "falló un trabajo" : "hubo un aviso";
+      console.error(`${prefijo}: ${que} y no se pudo escribir su error`);
+    } catch {
+      // Tampoco hay consola: no queda dónde avisar, y pg-boss igual guarda la clase y el código.
+    }
+  }
+}
+
+/** Manda algo a `alFallar`. Nunca lanza: si el log falla, el resumen sale por la consola. */
+export function avisar(alFallar: (error: unknown) => void, error: unknown, prefijo = DESPACHADOR): void {
+  try {
+    alFallar(error);
+  } catch (delLog) {
+    porLaConsola(error, prefijo, { error: delLog });
+  }
+}
+
+/**
  * Manda a `alFallar` un intento fallido. Nunca lanza un error, porque ese también llegaría a pg-boss: si el original no
- * se puede leer va un texto fijo en su lugar, y si el log falla, sale por la consola.
+ * se puede leer va un texto fijo en su lugar, y si el log falla, sale su resumen por la consola.
  *
  * `prefijo` dice en la consola de quién es la falla. Es un texto fijo de quien llama y nunca lleva un dato: ni un id, ni
  * el mensaje de un error.
@@ -65,25 +120,13 @@ export function registrarFalla(
   alFallar: (falla: unknown) => void,
   trabajo: { cola: string; id: string; datos: object },
   error: unknown,
-  prefijo = "Despachador de eventos",
+  prefijo = DESPACHADOR,
 ): void {
+  let falla: FallaDeTrabajo;
   try {
-    let falla: FallaDeTrabajo;
-    try {
-      falla = new FallaDeTrabajo(trabajo, error);
-    } catch {
-      falla = new FallaDeTrabajo(trabajo, ILEGIBLE);
-    }
-    try {
-      alFallar(falla);
-    } catch (delLog) {
-      console.error(`${prefijo}:`, falla, delLog);
-    }
+    falla = new FallaDeTrabajo(trabajo, error);
   } catch {
-    try {
-      console.error(`${prefijo}: falló un trabajo y no se pudo escribir su error`);
-    } catch {
-      // Tampoco hay consola: no queda dónde avisar, y pg-boss igual guarda la clase y el código.
-    }
+    falla = new FallaDeTrabajo(trabajo, ILEGIBLE);
   }
+  avisar(alFallar, falla, prefijo);
 }
