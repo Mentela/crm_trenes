@@ -4,7 +4,7 @@ titulo: Red ferroviaria: rutas de los cambios de extensión, con el acto del Con
 etapa: 1
 modulo: modulos/red-ferroviaria
 estado: lista
-depende: [T1-379]
+depende: [T1-379, T1-621]
 requisitos: [REQ-RED-032]
 requiere_humano: true
 ---
@@ -19,6 +19,7 @@ El concesionario no decide solo qué forma parte de la concesión: cada alta o b
 - **Todo cambio de extensión lleva la referencia al acto:** tipo, número, fecha y documento adjunto. Sin acto, 422. Rige desde la fecha del acto.
 - **Separación de funciones:** quien carga el cambio no lo confirma (403); lo confirma otro usuario del concesionario con alcance sobre la línea. Sin confirmar, no cambia el alcance ni los totales, y se ve como pendiente.
 - Nunca se borra: los cambios van por vigencia y la historia se consulta a una fecha.
+- Antes de la ruta que desafecta: cuando solo un pedazo sale de la concesión, `responsable-cambia-de-via` deja de cortar la parte entera sin avisar. Con 0 a 10 invertido el 1 de marzo y 20 a 30 desafectado el 1 de mayo, pedir 5 a 25 propone 10 a 25 hasta el 1 de mayo y no dice que desde ahí 10 a 20 queda sin asignar. Propone lo que queda o dice qué km salen y cuándo, con test.
 - Auditoría y outbox en la misma transacción, también al confirmar. OpenAPI y `SPEC.md` al día.
 - Tests `REQ-RED-032` atendidos con `crm_app`: sin acto, 422; quien carga no confirma, 403; dos confirmaciones a la vez, una sola; lectura a una fecha anterior al cambio; intento de borrado, rechazado; rol de solo lectura, 403.
 - Ningún test existente se afloja. `pnpm verificar` en verde.
