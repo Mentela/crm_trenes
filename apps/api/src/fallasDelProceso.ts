@@ -15,16 +15,15 @@ export type OpcionesDeFallasDelProceso = {
 };
 
 /**
- * Escribe lo último que dice la API antes de salir, como el worker (T1-582; T1-636). `escribir` lanza si la salida estándar
- * falla (`salidaEnElActo`, log.ts): el disco lleno, nadie que la lea. Entonces lo mismo va a la salida de error, con lo que
- * pasó con el log. `queda` lleva resúmenes, nunca un error entero.
+ * Escribe lo último que dice la API antes de salir (T1-636). `escribir` lanza si la salida estándar falla (`alSalir`,
+ * salidaDelLog.ts): enseguida con el disco lleno o sin nadie que la lea; si quien lee está atrasado, recién al vencer el
+ * plazo. Entonces lo mismo va a la salida de error, con lo que pasó con el log. `queda` lleva resúmenes, nunca un error
+ * entero.
  */
 export function ultimaLinea(escribir: (queda: object, texto: string) => void, queda: object, texto: string): void {
   try {
     escribir(queda, texto);
   } catch (delLog) {
-    // Al salir, pino reintenta sin fin las líneas anteriores que le quedaron por escribir, y el proceso no terminaría.
-    process.removeAllListeners("exit");
     console.error(`API: ${texto}`, JSON.stringify({ ...queda, falloDelLog: resumenDelError(delLog) }));
   }
 }

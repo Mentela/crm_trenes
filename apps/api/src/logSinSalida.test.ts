@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { closeSync, openSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { PLAZO_DE_SALIDA_MS } from "./salidaDelLog.ts";
 
 /**
  * Cuánto se espera a que el proceso termine solo. Es para reconocer al que no termina nunca, no para medir: con la máquina
@@ -12,6 +13,13 @@ import { afterEach, describe, expect, it } from "vitest";
  */
 const PLAZO_DEL_PROCESO_MS = 90_000;
 const PLAZO_DEL_TEST_MS = PLAZO_DEL_PROCESO_MS + 30_000;
+
+/** Lo que se le perdona a la máquina cargada por encima de `PLAZO_DE_SALIDA_MS`. */
+const HOLGURA_MS = 30_000;
+/** Lo que tarda el lector atrasado desde el aviso: menos que lo que la API espera al salir (`PLAZO_DE_SALIDA_MS`). */
+const ATRASO_DEL_LECTOR_MS = 1_000;
+/** Lo que escribe el proceso en la salida de error cuando está por fallar: ahí empieza a contar el atraso. */
+const AVISO = "por fallar\n";
 
 const carpeta = path.resolve(import.meta.dirname, "..");
 const abiertos: number[] = [];
@@ -27,8 +35,11 @@ afterEach(async () => {
   for (const abierto of abiertos.splice(0)) closeSync(abierto);
 });
 
-/** «trabada»: hay quien la lea, pero no la está leyendo. */
-type Salida = "sana" | "llena" | "cerrada" | "trabada";
+/**
+ * «trabada»: hay quien la lea, pero no la está leyendo. «atrasada»: empieza a leer un rato después de que el proceso avisa
+ * (`AVISA`). «abandonada»: a ese rato, se va sin haber leído.
+ */
+type Salida = "sana" | "llena" | "cerrada" | "trabada" | "atrasada" | "abandonada";
 const discoLleno = () => {
   const abierto = openSync("/dev/full", "w");
   abiertos.push(abierto);
@@ -54,7 +65,22 @@ async function correr(antes: string, stdout: Salida, { nivel = "info", stderr = 
   hijo = proceso;
   const escrito = { stdout: "", stderr: "" };
   if (stdout === "sana") proceso.stdout?.on("data", (parte: Buffer) => (escrito.stdout += parte.toString("utf8")));
-  proceso.stderr?.on("data", (parte: Buffer) => (escrito.stderr += parte.toString("utf8")));
+  let avisoEn: number | undefined;
+  let atraso: NodeJS.Timeout | undefined;
+  const alAvisar = () => {
+    avisoEn = performance.now();
+    if (stdout !== "atrasada" && stdout !== "abandonada") return;
+    atraso = setTimeout(() => {
+      if (stdout === "abandonada") proceso.stdout?.destroy();
+      else proceso.stdout?.setEncoding("utf8").on("data", (parte: string) => (escrito.stdout += parte));
+    }, ATRASO_DEL_LECTOR_MS);
+  };
+  proceso.stderr?.on("data", (parte: Buffer) => {
+    escrito.stderr += parte.toString("utf8");
+    if (avisoEn === undefined && escrito.stderr.includes(AVISO)) alAvisar();
+  });
+  let tardo = Number.NaN;
+  proceso.once("exit", () => (tardo = performance.now() - (avisoEn ?? Number.NaN)));
   // Sin esto, «close» no llega: queda lo que nadie leyó.
   if (stdout === "trabada") proceso.once("exit", () => proceso.stdout?.destroy());
   // Antes de que el proceso llegue a escribir: la primera línea ya no tiene quien la lea.
@@ -62,8 +88,9 @@ async function correr(antes: string, stdout: Salida, { nivel = "info", stderr = 
   const limite = setTimeout(() => proceso.kill("SIGKILL"), PLAZO_DEL_PROCESO_MS);
   try {
     const [codigo, senal] = await once(proceso, "close");
-    return { termino: { codigo, senal }, ...escrito };
+    return { termino: { codigo, senal }, tardo, ...escrito };
   } finally {
+    clearTimeout(atraso);
     clearTimeout(limite);
   }
 }
@@ -93,8 +120,23 @@ ${alEmpezarAAtender(`
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
   throw ${ERROR};`)}`;
-// Más de una: la primera está escribiéndose y la otra espera. Al salir, pino reintenta sin fin la que espera.
+// Más de una: con la salida de pino, la primera está escribiéndose y la otra espera, y al salir la reintenta sin fin.
 const LINEAS_SIN_ESCRIBIR = `for (const paso of [1, 2, 3]) app.log.info({ paso }, "antes de fallar");`;
+
+/** Mucho más de lo que entra en la salida sin que nadie lea (en Linux, unos cientos de KB): el resto queda en memoria. */
+const CUANTAS = 3_000;
+const MUCHAS_LINEAS = `
+  for (let paso = 1; paso <= ${CUANTAS}; paso++) app.log.info({ paso, relleno: "ñ".repeat(300) }, "antes de fallar");
+  (await import("node:fs")).writeSync(2, ${JSON.stringify(AVISO)});`;
+const CON_MUCHAS_PENDIENTES = [
+  ["el error del arranque", `${MUCHAS_LINEAS} throw ${ERROR};`, "la api no pudo arrancar"],
+  [
+    "un error sin atender",
+    `${MUCHAS_LINEAS} process.nextTick(() => { throw ${ERROR}; }); await new Promise(() => {});`,
+    "error sin atender: la api se cierra",
+  ],
+] as const;
+const PASOS = Array.from({ length: CUANTAS }, (_, indice) => indice + 1);
 
 const lineas = (texto: string) =>
   texto
@@ -167,6 +209,58 @@ describe("las últimas líneas de la API cuando el log no se puede escribir", ()
     PLAZO_DEL_TEST_MS,
   );
 
+  it.each(CON_MUCHAS_PENDIENTES)(
+    "REQ-PLA-003: si quien lee el log se atrasa y vuelve, llegan todas las líneas pendientes, enteras y en orden, y al final %s",
+    async (_, alMontarlo, texto) => {
+      const { termino, stdout, stderr } = await correr(conUnModulo(alMontarlo), "atrasada");
+
+      expect(termino).toEqual({ codigo: 1, senal: null });
+      const escritas = lineas(stdout);
+      expect(escritas.slice(0, -1).map((linea) => linea.paso)).toEqual(PASOS);
+      expect(escritas.at(-1)).toMatchObject({ ...LINEA_COMUN, msg: texto });
+      expect(stderr).toBe(AVISO);
+      sinDatos(stdout);
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+
+  it(
+    "si quien lee el log se atrasa y vuelve, una salida cualquiera del proceso tampoco pierde líneas",
+    async () => {
+      const { termino, stdout, stderr } = await correr(conUnModulo(`${MUCHAS_LINEAS} process.exit(0);`), "atrasada");
+
+      expect(termino).toEqual({ codigo: 0, senal: null });
+      expect(lineas(stdout).map((linea) => linea.paso)).toEqual(PASOS);
+      expect(stderr).toBe(AVISO);
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+
+  it.each(
+    CON_MUCHAS_PENDIENTES.flatMap((caso) => [
+      [caso[0], "no vuelve nunca", caso, "trabada", "EAGAIN"] as const,
+      [caso[0], "se va mientras se lo espera", caso, "abandonada", "EPIPE"] as const,
+    ]),
+  )(
+    "REQ-PLA-003: %s, con líneas pendientes y un lector que %s, va a la salida de error, que dice que se descartaron líneas, y sale con 1 en el plazo",
+    async (_, __, [, alMontarlo, texto], lector, codigo) => {
+      const { termino, tardo, stderr } = await correr(conUnModulo(alMontarlo), lector);
+
+      expect(termino).toEqual({ codigo: 1, senal: null });
+      expect(tardo).toBeLessThan(PLAZO_DE_SALIDA_MS + HOLGURA_MS);
+      expect(stderr).toContain(`API: ${texto} `);
+      expect(stderr).toContain(`"falloDelLog":{"clase":"Error","codigo":"${codigo}"`);
+      const descartadas = Number(/API: se descartaron (\d+) líneas del log sin escribir\n/.exec(stderr)?.[1]);
+      expect(descartadas, stderr).toBeGreaterThan(0);
+      expect(descartadas).toBeLessThanOrEqual(CUANTAS);
+      // Solo cuántas: nada de lo que decían.
+      expect(stderr).not.toContain("antes de fallar");
+      expect(stderr).not.toContain("ñ");
+      sinDatos(stderr);
+    },
+    PLAZO_DEL_TEST_MS,
+  );
+
   it.each(casos)(
     "con las dos salidas en un disco lleno, %s termina igual con 1",
     async (_, antes) => {
@@ -184,17 +278,12 @@ describe("las últimas líneas de la API con el log sano", () => {
       const { termino, stdout, stderr } = await correr(conUnModulo(`${LINEAS_SIN_ESCRIBIR} throw ${ERROR};`), "sana");
       expect(termino).toEqual({ codigo: 1, senal: null });
       const anterior = { level: 30, time: expect.any(Number), proceso: "api", msg: "antes de fallar" };
-      const escritas = lineas(stdout);
-      // Sin mirar el orden: las anteriores las escribe pino por su cuenta, y puede terminar después.
-      expect(escritas).toHaveLength(4);
-      expect(escritas).toEqual(
-        expect.arrayContaining([
-          { ...anterior, paso: 1 },
-          { ...anterior, paso: 2 },
-          { ...anterior, paso: 3 },
-          { ...LINEA_COMUN, level: 50, msg: "la api no pudo arrancar" },
-        ]),
-      );
+      expect(lineas(stdout)).toEqual([
+        { ...anterior, paso: 1 },
+        { ...anterior, paso: 2 },
+        { ...anterior, paso: 3 },
+        { ...LINEA_COMUN, level: 50, msg: "la api no pudo arrancar" },
+      ]);
       expect(stderr).toBe("");
       sinDatos(stdout);
     },
