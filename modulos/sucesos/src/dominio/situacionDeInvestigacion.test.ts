@@ -9,6 +9,7 @@ const con = (hechos: Partial<HechosDeLaInvestigacion>) =>
     conExpediente: false,
     conjuntoFirmado: false,
     conjuntoPresentado: false,
+    conConvenio: false,
     ...hechos,
   });
 
@@ -48,6 +49,13 @@ describe("la investigación del suceso", () => {
     expect(con({ ...operado, conjuntoFirmado: true })).toBe("en_curso");
     expect(con({ ...operado, conjuntoPresentado: true })).toBe("en_curso");
     expect(con({ ...operado, conjuntoFirmado: true, conjuntoPresentado: true })).toBe("concluida");
+  });
+
+  it("REQ-SUC-012, REQ-SUC-028: vinculado a un convenio de pasajeros, el expediente «sin operador» no alcanza: pide el conjunto firmado y presentado", () => {
+    const vinculado = { ...FIRMADO, ...SIN_OPERADOR, conConvenio: true };
+    expect(con(vinculado)).toBe("en_curso");
+    expect(con({ ...vinculado, conjuntoFirmado: true })).toBe("en_curso");
+    expect(con({ ...vinculado, conjuntoFirmado: true, conjuntoPresentado: true })).toBe("concluida");
   });
 
   it("REQ-SUC-009, REQ-SUC-012: con operador, el conjunto firmado y presentado no reemplaza al informe interno (contrato 7.6.4.2 y 7.6.4.3)", () => {

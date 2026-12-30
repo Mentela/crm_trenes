@@ -11,6 +11,7 @@ export * from "./cierreDePdf.ts";
 export * from "./conciliacionDeFotos.ts";
 export * from "./conciliacionDePdfsDelActa.ts";
 export * from "./constatacionDelReclamo.ts";
+export * from "./descargaDeLosPdf.ts";
 export * from "./fotos.ts";
 export * from "./informeConjunto.ts";
 export * from "./informesConjuntos.ts";

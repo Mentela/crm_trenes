@@ -39,25 +39,25 @@ import {
 import {
   ACCIONES_ENCADENADAS,
   type ActaDelInventario,
-  type ArchivosLeidos,
   type Comprobacion,
   type ComunicacionDeLaHuella,
   type FilaContraElCongelamiento,
-  leerArchivos,
+  pdfsDe,
   pdfsParaAuditar,
   pruebaDelInventario,
   pruebasDelInventario,
   type RegistroEncadenado,
   recursoDeInventario as recurso,
   recursoDelInventario,
-  sinLeerNada,
   TIPO_DEL_INVENTARIO as TIPO,
 } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes, recursoDe } from "./bienes.ts";
-import { type Db, instante, limiteDeListado, type Trx } from "./comun.ts";
-import { historialesParaAuditar, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
+import { type Db, instante, instanteDeLaFila, limiteDeListado, type Trx } from "./comun.ts";
+import { alertasDe, type LogDeLaVerificacion } from "./historialDeLosPdfDelActa.ts";
 import type { BienDelInformeCerrado } from "./informesConjuntos.ts";
+import { type ArchivosLeidos, auditarLoVisto, conLosPdfLeidos, sinLeerNada } from "./lecturaDeLosPdf.ts";
 import { candadoDelInforme } from "./observaciones.ts";
+import { registroDeLaTerminada } from "./registroDeLaVerificacion.ts";
 import { contarVerificacion } from "./topeDeVerificacion.ts";
 
 /** Un bien tal como quedó en el inventario inicial: lo del informe conjunto más su versión del maestro y su estado. */
@@ -187,7 +187,7 @@ const resumenDe = (f: Fila): ResumenDelInventarioInicial => ({
   bienes: f.bienes,
   enDiscrepancia: f.en_discrepancia,
   congeladoPor: f.congelado_por,
-  congeladoEn: instante(f.congelado_en),
+  congeladoEn: instanteDeLaFila(f.congelado_en),
   pedidoId: f.pedido_id,
   pedidoPor: f.pedido_por,
 });
@@ -479,10 +479,11 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
  *
  * T1-356 (contrato 5.4.2 y 34.3): de cada PDF mira también el historial de su clave. Otra versión o una marca de borrado
  * además de la registrada, aun con la misma huella, no coincide: alerta en `log` y deja el historial en la auditoría.
- * Si el almacén no da permiso para ver el historial, la comprobación queda `sinVerificar` (nunca íntegra), con alerta y
- * auditoría. Si la verificación falla después de haber visto una manipulación, un PDF con otro contenido (huella que no
- * coincide, otro archivo, clave inválida o de otro almacén) o un historial que no se deja ver, eso se audita igual, en
- * su propia transacción (`verificar-incompleta`), y sale el error original.
+ * Si el almacén no da permiso para ver el historial o para leer ese PDF, la comprobación queda `sinVerificar` (nunca
+ * íntegra), con alerta y auditoría, y se sigue con los demás (T1-372). Si la verificación falla después de haber visto una
+ * manipulación, un PDF con otro contenido (huella que no coincide, otro archivo, clave inválida o de otro almacén) o un
+ * historial que no se deja ver, eso se audita igual, en su propia transacción (`verificar-incompleta`), y sale el error
+ * original.
  * La respuesta la lee cualquier rol con lectura: el detalle nombra el documento y el motivo, nunca la clave ni la
  * versión del almacén, que van completas en el registro `verificar` (`archivos`, y `historiales` si los hay) y en el log.
  *
@@ -490,7 +491,8 @@ function filaContraElCongelamiento(inventario: ResumenDelInventarioInicial): Fil
  * 1. Autoriza (contrato 7.2.10.2): carga el inventario y llama `exigir` antes de contar, de auditar y de leer el
  *    almacén o el historial. Uno de otra empresa y uno que no existe dan el mismo 404, sin contar ni dejar registro.
  * 2. Cuenta para el tope por usuario e inventario (`contarVerificacion`): pasado, 429 sin leer nada más.
- * 3. Lee los PDF del almacén, sin ninguna transacción abierta.
+ * 3. Lee los PDF del almacén, sin ninguna transacción abierta. Si en la foto del paso 4 aparece uno que se cargó mientras
+ *    tanto, sale de la transacción, lo lee y saca otra (`conLosPdfLeidos`, T1-372).
  * 4. Lee las filas y los registros en una transacción `repeatable read`, sin `candadoDelActa`: una sola foto de la base,
  *    en la que una carga del acta o una comunicación en curso se ve entera o no se ve (su fila y su registro se
  *    escriben en la misma transacción). Así la verificación, que recorre la cadena con `comprobarRegistro`, no frena
@@ -512,49 +514,26 @@ export async function verificarInventarioInicial(
   try {
     return await verificarYAuditar(deps, usuario, id, autorizado, archivos, log);
   } catch (error) {
-    await auditarLoVisto(deps, usuario, id, archivos, log);
+    const incompleta = {
+      accion: ACCION_DE_VERIFICACION_INCOMPLETA,
+      recurso: recurso(id),
+      registro: { inventarioId: id },
+    };
+    await auditarLoVisto(deps, usuario, incompleta, archivos, log);
     throw error;
   }
 }
 
-/** Lo que la verificación audita de los PDF, además de su resultado: solo si vio algo. */
-function loVistoEnElAlmacen(archivos: ArchivosLeidos) {
-  const lecturas = [...archivos.porVersion.values()];
-  const manipulaciones = lecturas.flatMap((a) => (a.manipulacion ? [a.manipulacion] : []));
-  const sinVerificar = lecturas.flatMap((a) => (a.sinVerificar ? [a.sinVerificar] : []));
-  return {
-    ...(manipulaciones.length > 0 ? { historiales: historialesParaAuditar(manipulaciones) } : {}),
-    ...(sinVerificar.length > 0 ? { sinVerificar } : {}),
-  };
-}
-
 /**
- * Una verificación que falló después de ver una manipulación, del historial o del contenido de un PDF, o un historial
- * que el almacén no deja ver, lo deja en la auditoría, sin afirmar un resultado (T1-356; contrato 5.4.2 y 34.3): el log
- * solo no es evidencia. Los `alterados` van solo acá: en una verificación que termina ya los dicen sus `archivos`. Si la
- * auditoría también falla, eso va al log: el error que sale es el de la verificación.
+ * La huella del contenido tal como está en la base. Uno del que no se puede calcular (un número que no entra en un
+ * `double`, un anidamiento sin fin) solo lo deja quien reescribe la fila: no es la guardada, y se dice en vez de dar un
+ * error (T1-372).
  */
-async function auditarLoVisto(
-  deps: DependenciasDeBienes,
-  usuario: Usuario,
-  id: string,
-  archivos: ArchivosLeidos,
-  log?: LogDeLaVerificacion,
-): Promise<void> {
-  const visto = loVistoEnElAlmacen(archivos);
-  const { alterados } = archivos;
-  if (!visto.historiales && !visto.sinVerificar && alterados.length === 0) return;
+function huellaDeLoGuardado(contenido: unknown): string {
   try {
-    await enTransaccion(deps.db, (trx) =>
-      auditar<TablasDeBienes>(trx, {
-        actor: actorDe(usuario),
-        accion: ACCION_DE_VERIFICACION_INCOMPLETA,
-        recurso: recurso(id),
-        despues: { inventarioId: id, ...visto, ...(alterados.length > 0 ? { alterados } : {}) },
-      }),
-    );
-  } catch (err) {
-    log?.error({ err, inventarioId: id }, "No se pudo auditar lo visto en el almacén por una verificación que falló");
+    return huellaDeContenido(contenido);
+  } catch {
+    return "no se puede calcular";
   }
 }
 
@@ -567,60 +546,72 @@ async function verificarYAuditar(
   archivos: ArchivosLeidos,
   log?: LogDeLaVerificacion,
 ): Promise<VerificacionDelInventarioInicial> {
-  // Los PDF se leen antes de abrir la transacción: no la tiene abierta mientras responde el almacén.
-  await leerArchivos(deps, id, autorizado, archivos, log);
-  const { resultado, pdfs } = await deps.db
-    .transaction()
-    .setIsolationLevel("repeatable read")
-    .execute(async (trx) => {
-      const inventario = await inventarioAutorizado(trx, usuario, id);
-      // Un acta o una comunicación confirmada entre la lectura de los PDF y la foto: su PDF se lee ahora (pasa poco).
-      await leerArchivos(deps, id, inventario, archivos, log);
-      const huellaRecalculada = huellaDeContenido(inventario.contenido);
-      const prueba = await pruebaDelInventario(
-        trx,
-        {
-          id,
-          empresaId: inventario.empresaId,
-          registro: inventario.registro,
+  const lectura = { deps, leidos: archivos, alertas: alertasDe(log, { inventarioId: id }) };
+  const { resultado, porAcotar } = await conLosPdfLeidos(lectura, pdfsDe(autorizado), (estanLeidos) =>
+    deps.db
+      .transaction()
+      .setIsolationLevel("repeatable read")
+      .execute(async (trx) => {
+        const inventario = await inventarioAutorizado(trx, usuario, id);
+        if (!estanLeidos(pdfsDe(inventario))) return null;
+        const huellaRecalculada = huellaDeLoGuardado(inventario.contenido);
+        const prueba = await pruebaDelInventario(
+          trx,
+          {
+            id,
+            empresaId: inventario.empresaId,
+            registro: inventario.registro,
+            huellaRecalculada,
+            fila: filaContraElCongelamiento(inventario),
+          },
+          inventario,
+          archivos,
+        );
+        const guardada = inventario.huella === huellaRecalculada;
+        const comprobaciones: Comprobacion[] = [
+          {
+            comprobado: "contenido",
+            contra: "huella-guardada",
+            coincide: guardada,
+            detalle: guardada
+              ? "La huella recalculada del contenido es la guardada en el inventario"
+              : "El contenido ya no da la huella guardada en el inventario",
+          },
+          ...prueba.comprobaciones,
+        ];
+        const resultado: VerificacionDelInventarioInicial = {
+          inventarioId: id,
+          huella: inventario.huella,
           huellaRecalculada,
-          fila: filaContraElCongelamiento(inventario),
-        },
-        inventario,
-        archivos,
-      );
-      const guardada = inventario.huella === huellaRecalculada;
-      const comprobaciones: Comprobacion[] = [
-        {
-          comprobado: "contenido",
-          contra: "huella-guardada",
-          coincide: guardada,
-          detalle: guardada
-            ? "La huella recalculada del contenido es la guardada en el inventario"
-            : "El contenido ya no da la huella guardada en el inventario",
-        },
-        ...prueba.comprobaciones,
-      ];
-      const resultado: VerificacionDelInventarioInicial = {
-        inventarioId: id,
-        huella: inventario.huella,
-        huellaRecalculada,
-        integro: comprobaciones.every((c) => c.coincide),
-        comprobaciones,
-        actaCargada: prueba.actaCargada,
-        comunicadaA: prueba.comunicadaA,
-        faltaComunicarA: prueba.faltaComunicarA,
-        autoria: AUTORIA_DEL_ACTA,
-      };
-      return { resultado, pdfs: pdfsParaAuditar(inventario, archivos) };
-    });
+          integro: comprobaciones.every((c) => c.coincide),
+          comprobaciones,
+          actaCargada: prueba.actaCargada,
+          comunicadaA: prueba.comunicadaA,
+          faltaComunicarA: prueba.faltaComunicarA,
+          autoria: AUTORIA_DEL_ACTA,
+        };
+        const pdfs = pdfsParaAuditar(inventario, archivos);
+        const { comprobaciones: _, ...fijo } = resultado;
+        const porAcotar = {
+          fijo,
+          // Las claves y las versiones van acá y no en el detalle de las comprobaciones, que también sale en la respuesta.
+          detalle: { comprobaciones, ...(pdfs.length > 0 ? { archivos: pdfs } : {}) },
+          pdfs,
+          contraElRegistro: prueba.malRegistrados,
+          comprobaciones: {
+            sinPdf: [...comprobaciones.filter((c) => c.contra === "huella-guardada" && !c.coincide), ...prueba.sinPdf],
+            habia: comprobaciones.length,
+          },
+        };
+        return { resultado, porAcotar };
+      }),
+  );
   await enTransaccion(deps.db, (trx) =>
     auditar<TablasDeBienes>(trx, {
       actor: actorDe(usuario),
       accion: "verificar",
       recurso: recurso(id),
-      // Las claves y las versiones van acá y no en el detalle, que también sale en la respuesta.
-      despues: { ...resultado, ...(pdfs.length > 0 ? { archivos: pdfs } : {}), ...loVistoEnElAlmacen(archivos) },
+      despues: registroDeLaTerminada(porAcotar, archivos),
     }),
   );
   return resultado;
@@ -651,8 +642,13 @@ export async function listarInventariosIniciales(
 // ---------------------------------------------------------------------------------------------------------------------
 // Línea de base de un bien (REQ-BIE-007)
 
-/** Fin del día argentino (UTC−3, sin horario de verano) de una fecha SQL: el corte del inventario «a una fecha». */
-const finDelDiaEnSql = (fecha: RawBuilder<unknown>) => sql`((${fecha} + 1)::timestamp at time zone interval '-03:00')`;
+/**
+ * Fin del día argentino (UTC−3, sin horario de verano) de una fecha SQL: el corte del inventario «a una fecha». Un `date`
+ * llega más lejos que un `timestamp`: una fila reescrita con uno así daría un error al leerla (T1-372), y después del año
+ * 9999 no hay versiones que distinguir.
+ */
+const finDelDiaEnSql = (fecha: RawBuilder<unknown>) =>
+  sql`((least(${fecha}, date '9999-12-31') + 1)::timestamp at time zone interval '-03:00')`;
 
 /**
  * Subconsulta (jsonb) con la línea de base de un bien: el primer inventario inicial de su empresa que lo tiene, con

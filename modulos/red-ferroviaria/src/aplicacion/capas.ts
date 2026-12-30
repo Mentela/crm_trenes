@@ -50,6 +50,7 @@ import {
   type Numeraciones,
   numeracionesDe,
 } from "../dominio/numeraciones.ts";
+import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import {
   type CambioConVigencia,
   cambioInvalido,
@@ -588,12 +589,12 @@ export async function cambiarClaseDeVia<E>(
       actor: contexto.actor,
       accion: "cambiar-clase-de-via",
       recurso: `red-ferroviaria.segmento-de-capa/${segmentoId}`,
-      antes: anterior,
-      despues: nueva,
+      antes: sinNombreDeArchivo(anterior),
+      despues: sinNombreDeArchivo(nueva),
     });
     await publicar(trx, {
       ...EVENTOS_DE_RED_FERROVIARIA.claseDeViaCambiada,
-      datos: { segmentoId, linea: vigente.linea, ramal: vigente.ramal, anterior, nueva },
+      datos: sinNombreDeArchivo({ segmentoId, linea: vigente.linea, ramal: vigente.ramal, anterior, nueva }),
     });
     return nueva;
   });

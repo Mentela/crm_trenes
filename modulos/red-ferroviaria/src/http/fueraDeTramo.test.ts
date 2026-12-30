@@ -164,8 +164,10 @@ describe("asignar un responsable", () => {
     await importar(deRamales("a1", 1, [[50, 90]]));
     await correr("a1", 50, [60, 100], "2026-03-01");
     await rechazarAsignacion(asignacion("a1", 55, 70), "2026-03-01", "55 a 60");
-    // En los km que son del tramo antes y después, entra; y desde el cambio, en los nuevos.
-    await asignar("a1", 60, 70);
+    // En los km que son del tramo antes y después también son otra vía desde el cambio (T1-422): hasta ese día en unos, y
+    // desde ese día en los nuevos.
+    await asignar("a1", 60, 70, { vigenteHasta: "2026-03-01" });
+    await asignar("a1", 70, 80, { vigenteDesde: "2026-03-01" });
     await asignar("a1", 90, 100, { vigenteDesde: "2026-03-01" });
   });
 

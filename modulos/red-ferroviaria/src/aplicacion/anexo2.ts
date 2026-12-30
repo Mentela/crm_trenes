@@ -11,7 +11,6 @@
 // (`nombre-anterior`). Idempotencia: una fila del anexo es una sola por línea, página y fila; volver a importar el mismo
 // archivo no carga nada nuevo y da el mismo informe.
 import { createHash } from "node:crypto";
-import { auditar } from "@crm/auditoria";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { noEncontrado } from "@crm/nucleo";
@@ -27,10 +26,12 @@ import {
 } from "../dominio/anexo2.ts";
 import { filaDadaDeBaja } from "../dominio/bajaDeElementos.ts";
 import type { RechazoPosterior } from "../dominio/listadoDeRamales.ts";
+import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
 import { canonico } from "./anexoIII.ts";
 import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { type DatosDeImportacion, validarImportacion } from "./listados.ts";
 import { nombresAnterioresDeEstaciones } from "./nombresAnteriores.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 type Tablas = TablasDeRedFerroviaria & Pick<TablasDeRed, "red.ramales" | "red.lineas" | "red.estaciones">;
@@ -254,13 +255,18 @@ export async function importarCoordenadasDelAnexo2<E>(
       filas: informe.filas,
       coordenadasNuevas,
     };
-    await auditar<Tablas>(trx, {
+    await auditarSinTextos(trx, {
+      de: "importacion",
+      linea,
       actor: contexto.actor,
       accion: "crear",
       recurso: `red-ferroviaria.importacion/${importacionId}`,
       despues: datos,
     });
-    await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.coordenadasDelAnexo2Importadas, datos });
+    await publicar(trx, {
+      ...EVENTOS_DE_RED_FERROVIARIA.coordenadasDelAnexo2Importadas,
+      datos: { ...datos, archivo: MARCA_DE_RESERVADO },
+    });
     return { importacionId, huella, informe, coordenadasNuevas };
   });
 }

@@ -97,14 +97,19 @@ describe("cambiarSituacion", () => {
       select datos from eventos.outbox
        where tipo = 'red-ferroviaria.situacion-cambiada' and datos->>'tramoId' = ${tramoId}
        order by datos->'nueva'->>'vigenteDesde'`.execute(base.db);
+    // T1-422 (Ley 25.326): la causa y el fundamento son textos libres, y el evento no los lleva.
+    const enElEvento = (s: typeof primera) => ({
+      ...{ ...s, causa: "[reservado]" },
+      cambio: { ...s.cambio, fundamento: s.cambio.fundamento && "[reservado]" },
+    });
     expect(rows.map((r) => r.datos)).toEqual([
-      { tramoId, linea: "belgrano", ramal: "c", anterior: null, nueva: primera },
+      { tramoId, linea: "belgrano", ramal: "c", anterior: null, nueva: enElEvento(primera) },
       {
         tramoId,
         linea: "belgrano",
         ramal: "c",
-        anterior: { ...primera, vigenteHasta: "2027-03-10" },
-        nueva: clausura,
+        anterior: { ...enElEvento(primera), vigenteHasta: "2027-03-10" },
+        nueva: enElEvento(clausura),
       },
     ]);
     const auditorias = await sql<{ n: number }>`

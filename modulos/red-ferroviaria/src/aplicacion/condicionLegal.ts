@@ -54,6 +54,7 @@ import { insertarCambio } from "./capas.ts";
 import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { inicioDelPaso, pasosANivelALaFecha, pasosConSusDatos, SIN_FECHA } from "./pasosANivel.ts";
 import { fechaInvalida } from "./puntos.ts";
+import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
 
 const RE_ID = /^\d{1,18}$/;
@@ -459,13 +460,17 @@ export async function registrarAccionLegalDePaso<E>(
       returning id::text as id, paso_a_nivel_id::text as paso_a_nivel_id, fecha::text as fecha, tipo, constancia,
                 actor`.execute(trx);
     const registrada = aAccion(rows[0] as FilaDeAccion);
-    await auditar<TablasDeRedFerroviaria>(trx, {
+    await auditarSinTextos(trx, {
+      de: "accionLegal",
+      linea: paso.linea,
       actor: contexto.actor,
       accion: "registrar-accion-legal-de-paso-a-nivel",
       recurso: `red-ferroviaria.${recursoDePaso(pasoANivelId)}`,
       despues: registrada,
     });
-    const datos: DatosAccionLegalDePasoRegistrada = { ...registrada, linea: paso.linea, ramal: paso.ramal };
+    // Ley 25.326: qué acción es y contra quién queda en el módulo; el evento lleva su id y su fecha (anexo IV 5.3.3).
+    const { tipo: _tipo, constancia: _constancia, ...sinTextos } = registrada;
+    const datos: DatosAccionLegalDePasoRegistrada = { ...sinTextos, linea: paso.linea, ramal: paso.ramal };
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.accionLegalDePasoRegistrada, datos });
     return registrada;
   });

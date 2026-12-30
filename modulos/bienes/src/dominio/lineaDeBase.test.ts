@@ -103,6 +103,10 @@ describe("acta de TdP con el inventario firmado fuera del sistema (REQ-BIE-006)"
 });
 
 describe("línea de base de los dos primeros años (REQ-BIE-007)", () => {
+  it("REQ-BIE-007: de una fecha que solo admite la base sale la misma fecha, no un error (T1-372)", () => {
+    for (const fecha of ["infinity", "0044-03-15 BC", "5874897-12-31"]) expect(finDeLaLineaDeBase(fecha)).toBe(fecha);
+  });
+
   it("REQ-BIE-007: la línea de base rige dos años desde la TdP, con el día de la TdP incluido y el del aniversario no", () => {
     expect(finDeLaLineaDeBase("2027-05-31")).toBe("2029-05-31");
     expect(finDeLaLineaDeBase("2028-02-29")).toBe("2030-03-01");

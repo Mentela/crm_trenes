@@ -13,6 +13,7 @@ import { CARACTERES_DE_PASO, PROTECCIONES_DE_PASO, TIPOS_DE_PASO } from "../domi
 import { TIPOS_DE_PUNTO } from "../dominio/puntos.ts";
 import { FUNCIONES_DE_RESPONSABLE, TIPOS_DE_RESPONSABLE } from "../dominio/responsables.ts";
 import { SITUACIONES_DE_TRAMO } from "../dominio/situacion.ts";
+import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { avisoDeCarga, esquemaDeProblema, segmentoDeCapa } from "./esquemas.ts";
 
 /**
@@ -28,7 +29,10 @@ export const erroresDeEscritura = {
   401: problema("Sin token o token inválido"),
   403: problema("No es del concesionario, o su alcance no cubre la línea o el ramal"),
   404: problema("La línea, el ramal o el elemento no está en la red"),
-  409: problema("Ya está cargado o se superpone; en la carga inicial, también si la línea ya tiene su Acta de TdP"),
+  409: problema(
+    "Ya está cargado o se superpone; los km del pedido se leyeron con otras progresivas (`numeracion-concurrente`); en la " +
+      "carga inicial, también si la línea ya tiene su Acta de TdP",
+  ),
   422: problema("No cumple una regla del pliego; en una corrección, también si falta el motivo"),
 } as const;
 
@@ -44,13 +48,29 @@ const texto = (maxLength: number, description?: string) =>
   ({ type: "string", minLength: 1, maxLength, ...(description ? { description } : {}) }) as const;
 const nombre = texto(200);
 const km = { type: "number", description: "Progresiva global del ramal, a la milésima" } as const;
-const acto = texto(500, "El acto, convenio o resolución que lo respalda");
+/** La que vino con los km leídos (T1-560; REQ-RED-003 y REQ-RED-010). */
+const numeracion = {
+  type: "string",
+  pattern: "^\\d{1,18}(\\.\\d{4}-\\d{2}-\\d{2})?$",
+  description:
+    "La `numeracion` que vino con los km leídos (`GET /red/segmentos-de-capa`, `/red/ficha` o `/red/tramos/:tramoId`). " +
+    "Obligatoria si trae km y alguna vez se corrió un tramo del ramal. Es la de una lectura a la fecha en cuyas progresivas " +
+    "se toman los km, que dice la descripción de la ruta: si falta, si es la de una fecha con otras progresivas o si después " +
+    "se corrió un tramo del ramal, 409 `numeracion-concurrente`, que dice a qué fecha leer",
+} as const;
+/** Un texto que queda en claro en la auditoría (Ley 25.326, art. 4; T1-500): lo que es y qué no escribir en él. */
+const enClaro = (description: string) => `${description}. ${AYUDA_SIN_PERSONAS}`;
+const acto = texto(500, enClaro("El acto, convenio o resolución que lo respalda"));
 const motivo = {
   type: "string",
   maxLength: 1000,
-  description: "Por qué se corrige. Obligatorio: sin motivo responde 422. Queda en la auditoría",
+  description: enClaro("Por qué se corrige. Obligatorio: sin motivo responde 422"),
 } as const;
-const fundamento = { type: ["string", "null"], maxLength: 1000 } as const;
+const fundamento = {
+  type: ["string", "null"],
+  maxLength: 1000,
+  description: enClaro("En qué se apoya"),
+} as const;
 const fechaONulo = { type: ["string", "null"], description: "AAAA-MM-DD; `null` si sigue vigente" } as const;
 const abierto = { type: "object", additionalProperties: true } as const;
 
@@ -78,8 +98,14 @@ export const ramal = respuesta("El ramal cargado, sin tramos", { id: codigo, lin
 
 export const importacion = objeto(["linea", "archivo", "contenido", "vigenteDesde"], {
   linea: codigo,
-  archivo: texto(200, "De qué archivo sale; queda en el informe y en el origen de cada fila"),
-  contenido: { type: "string", description: "El texto de la planilla, separado por «;», con página y fila del PDF" },
+  archivo: texto(
+    200,
+    "De qué archivo sale; queda en el informe y en el origen de cada fila. En la auditoría va reservado: puede nombrar a una persona",
+  ),
+  contenido: {
+    type: "string",
+    description: enClaro("El texto de la planilla, separado por «;», con página y fila del PDF: solo lo que imprime"),
+  },
   vigenteDesde: fecha,
 });
 const deLaImportacion = {
@@ -108,7 +134,7 @@ const estacion = {
   nombre,
   ramal: codigo,
   km,
-  fuente: texto(200, "De dónde sale (por ejemplo «PBCP Urquiza anexo 1, p. 27»)"),
+  fuente: texto(200, enClaro("De dónde sale (por ejemplo «PBCP Urquiza anexo 1, p. 27»)")),
   vigenteDesde: fecha,
   limitesDePatio,
 };
@@ -130,8 +156,8 @@ const limite = {
   ramal: codigo,
   km,
   tipo: { type: "string", enum: TIPOS_DE_LIMITE },
-  fuente: texto(500),
-  descripcion: { type: ["string", "null"], maxLength: 500 },
+  fuente: texto(500, enClaro("De dónde sale")),
+  descripcion: { type: ["string", "null"], maxLength: 500, description: enClaro("Qué hay en el límite") },
 };
 export const altaDeLimite = objeto(["ramal", "km", "tipo", "fuente", "vigenteDesde"], {
   ...limite,
@@ -226,8 +252,7 @@ const numeroDeFila = { type: "integer", minimum: 1, maximum: 9999, description: 
 const origenDeFila = { linea: codigo, pagina, fila: numeroDeFila };
 const motivoDeCarga = {
   ...motivo,
-  description:
-    "Por qué. Obligatorio: sin motivo responde 422. Queda en la auditoría: no hace falta nombrar a ninguna persona",
+  description: enClaro("Por qué. Obligatorio: sin motivo responde 422"),
 } as const;
 const limiteDelPedido = {
   ...bajaDeLimite.properties.enSuLugar,
@@ -298,7 +323,8 @@ export const bajaDeSegmentoDeCapa = objeto(["segmentoId"], {
   segmentoId: id,
   acto: texto(
     500,
-    "El acto de la AC, solo si el segmento tiene la Clase de Vía exigida. Si se cargó distinto del anexo III, el que " +
+    `${AYUDA_SIN_PERSONAS}. ` +
+      "El acto de la AC, solo si el segmento tiene la Clase de Vía exigida. Si se cargó distinto del anexo III, el que " +
       "aprobó el pliego, con la página y la fila del anexo",
   ),
   actoFecha: fecha,
@@ -322,7 +348,7 @@ const longitud = { type: "number", minimum: 0, maximum: 99_999, description: "Co
 const kmDeTramo = { ...km, minimum: -99_999, maximum: 99_999 } as const;
 const datosDeFila = {
   ramal: codigo,
-  entre: { type: ["string", "null"], maxLength: 200, description: "Entre qué estaciones, como está impreso" },
+  entre: { type: ["string", "null"], maxLength: 200, description: enClaro("Entre qué estaciones, como está impreso") },
   kmDesde: kmDeTramo,
   kmHasta: kmDeTramo,
   longitudImpresa: longitud,
@@ -378,7 +404,7 @@ export const eje = respuesta("El eje cargado", {
 const situacion = {
   tramoId: id,
   situacion: { type: "string", enum: SITUACIONES_DE_TRAMO },
-  causa: texto(500),
+  causa: texto(500, enClaro("Por qué pasa a esa situación")),
 };
 const actoConFecha = { acto, fecha };
 export const altaDeSituacion = objeto(["tramoId", "situacion", "causa", "acto", "actoFecha"], {
@@ -388,7 +414,7 @@ export const altaDeSituacion = objeto(["tramoId", "situacion", "causa", "acto", 
   vigenteDesde: fecha,
   fundamento,
   habilitacion: {
-    ...objeto(["obra", "acto", "fecha"], { obra: texto(500), ...actoConFecha }),
+    ...objeto(["obra", "acto", "fecha"], { obra: texto(500, enClaro("Qué obra")), ...actoConFecha }),
     type: ["object", "null"],
     description: "La obra que rehabilita un tramo no operativo",
   },
@@ -415,6 +441,7 @@ export const altaDeResponsable = objeto(
   ["ramal", "kmDesde", "kmHasta", "funcion", "empresa", "tipo", "acto", "actoFecha"],
   {
     ...responsable,
+    numeracion,
     acto,
     actoFecha: fecha,
     vigenteDesde: fecha,
@@ -436,6 +463,49 @@ export const responsableCargado = respuesta("El responsable asignado", {
   vigenteDesde: fecha,
   vigenteHasta: fechaONulo,
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lo que cambia durante toda la concesión (T1-422)
+
+const { fundamento: _delEje, ...delEje } = altaDeEje.properties;
+export const cambioDeEje = objeto(["ramal", "vertices", "kmInicial", "kmFinal"], { ...delEje, numeracion, motivo });
+const { fundamento: _deLaSituacion, ...deLaSituacion } = altaDeSituacion.properties;
+export const cambioDeSituacion = objeto(["tramoId", "situacion", "causa", "acto", "actoFecha"], {
+  ...deLaSituacion,
+  motivo,
+});
+const { fundamento: _delResponsable, ...delResponsable } = altaDeResponsable.properties;
+export const asignacionDeResponsable = objeto(
+  ["ramal", "kmDesde", "kmHasta", "funcion", "empresa", "tipo", "acto", "actoFecha"],
+  { ...delResponsable, motivo },
+);
+export const bajaDeResponsable = objeto(["responsableId"], {
+  responsableId: id,
+  vigenteDesde: { ...fecha, description: "AAAA-MM-DD: el primer día en que ya no rige; si falta, la fecha del acto" },
+  acto,
+  actoFecha: fecha,
+  motivo,
+});
+export const responsableDadoDeBaja = respuesta("La asignación con su fin", {
+  ...responsableCargado.properties,
+  finAnterior: { type: ["string", "null"], description: "El fin que tenía, si la baja lo adelantó; si no, `null`" },
+});
+export const anulacionDeResponsable = objeto(["responsableId"], { responsableId: id, motivo });
+export const responsableAnulado = respuesta("Lo que decía la asignación anulada", responsableCargado.properties);
+/** Los textos quedan en el módulo; la auditoría y el evento no los llevan (T1-500; Ley 25.326). */
+export const accionLegalDePaso = objeto(["pasoANivelId", "fecha", "tipo", "constancia"], {
+  pasoANivelId: id,
+  fecha,
+  tipo: texto(200, enClaro("Qué acción es")),
+  constancia: texto(500, enClaro("Dónde consta: el expediente o la presentación, con su número")),
+});
+export const accionLegalRegistrada = respuesta("La acción legal registrada, sin sus textos", {
+  accionId: id,
+  pasoANivelId: id,
+  fecha,
+});
+
+// ---------------------------------------------------------------------------------------------------------------
 
 const datosDeCapa = {
   type: "object",
@@ -465,6 +535,7 @@ export const altaDeSegmento = objeto(["ramal", "capa", "kmDesde", "kmHasta", "va
   via,
   kmDesde: { ...km, description: "En las progresivas que rigen en `vigenteDesde`" },
   kmHasta: { ...km, description: "En las progresivas que rigen en `vigenteDesde`" },
+  numeracion,
   valor: datosDeCapa,
   vigenteDesde: fecha,
   acto,
@@ -482,7 +553,7 @@ const versionId = { ...id, description: "La versión que se leyó con `GET /red/
 export const altaDeClaseRecibida = objeto(["versionId", "recibida"], {
   versionId,
   recibida: claseDeVia,
-  fundamento: { ...fundamento, description: "De qué relevamiento o acta sale. Obligatorio: sin él, 422" },
+  fundamento: { ...fundamento, description: enClaro("De qué relevamiento o acta sale. Obligatorio: sin él, 422") },
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -508,6 +579,7 @@ export const nombreCorregido = respuesta("El nombre corregido y el anterior", {
 export const correccionDeKm = objeto(["estacionId", "km", "vigenteDesde"], {
   estacionId: id,
   km,
+  numeracion,
   vigenteDesde: fecha,
   motivo,
 });
@@ -524,6 +596,7 @@ export const correccionDeProgresivas = objeto(["tramoId", "kmDesde", "kmHasta", 
   tramoId: id,
   kmDesde: km,
   kmHasta: km,
+  numeracion,
   acto,
   actoFecha: fecha,
   vigenteDesde: fecha,
@@ -554,7 +627,11 @@ export const pasoCorregido = respuesta("La versión nueva: cada atributo con su 
 });
 
 const datosDelAnexo = {
-  denominacion: nombre,
+  // Identifica al paso y queda en claro en la auditoría: por eso la ayuda es la suya (Ley 25.326, art. 4; T1-500).
+  denominacion: texto(
+    200,
+    "La calle, la ruta o el lugar del cruce; en uno particular, no el nombre del propietario: queda en la auditoría, que no se corrige",
+  ),
   provincia: texto(60, "Nombre o código ISO 3166-2:AR"),
   tipo: { type: "string", enum: TIPOS_DE_PASO },
   caracter: { type: "string", enum: CARACTERES_DE_PASO },
@@ -588,6 +665,7 @@ export const correccionDeDatosDePaso = objeto(["pasoANivelId", "caso"], {
   vigenteDesde: desdeCuandoCambio,
   enFecha: enQueFecha,
   km,
+  numeracion,
   ...datosDelAnexo,
   motivo,
 });
@@ -638,11 +716,12 @@ export const correccionDeDatosDeObra = objeto(["obraDeArteId", "caso"], {
   vigenteDesde: desdeCuandoCambio,
   enFecha: enQueFecha,
   km,
+  numeracion,
   tipo: oSinDato({ type: "string", enum: TIPOS_DE_OBRA_DE_ARTE }, "La clase de obra de arte"),
   tablero: oSinDato({ type: "string", enum: TABLEROS }, "Solo en las clases que tienen tablero"),
   longitud: oSinDato(metros, "Metros"),
   luz: oSinDato(metros, "Metros"),
-  material: oSinDato({ type: "string", minLength: 1, maxLength: 200 }, "El material"),
+  material: oSinDato({ type: "string", minLength: 1, maxLength: 200 }, enClaro("El material")),
   provincia: oSinDato({ type: "string", minLength: 1, maxLength: 100 }, "Por su nombre o su código ISO 3166-2:AR"),
   estados: {
     ...objeto([], {
@@ -657,7 +736,7 @@ export const correccionDeDatosDeObra = objeto(["obraDeArteId", "caso"], {
     type: ["string", "null"],
     minLength: 1,
     maxLength: 1000,
-    description: "`null` las saca, solo con `mal-cargado`",
+    description: enClaro("Lo que se ve en la obra. `null` las saca, solo con `mal-cargado`"),
   },
   motivo,
 });
@@ -698,7 +777,9 @@ const condicionLegal = {
   antecedente: {
     type: ["string", "null"],
     maxLength: 500,
-    description: "El acto, expediente o convenio que lo habilita; obligatorio si está autorizado (técnico 25.3.10.4)",
+    description: enClaro(
+      "El acto, expediente o convenio que lo habilita, sin su carátula; obligatorio si está autorizado (técnico 25.3.10.4)",
+    ),
   },
 } as const;
 export const correccionDeCondicionLegal = objeto(["pasoANivelId", "condicion"], {
@@ -724,7 +805,7 @@ const kmDeSegmento = {
 } as const;
 const actoDeCapa = {
   ...acto,
-  description: "El acto de la AC, o el que autoriza subir la velocidad o la carga por eje",
+  description: enClaro("El acto de la AC, o el que autoriza subir la velocidad o la carga por eje"),
 } as const;
 export const correccionDeSegmento = objeto(["versionId", "caso"], {
   versionId,
@@ -733,6 +814,7 @@ export const correccionDeSegmento = objeto(["versionId", "caso"], {
   via: { ...via, description: "Solo si se corrige la vía" },
   kmDesde: kmDeSegmento,
   kmHasta: kmDeSegmento,
+  numeracion,
   valor: { ...datosDeCapa, description: `Solo los datos que se corrigen. ${datosDeCapa.description}` },
   inicio: {
     ...fecha,
@@ -776,8 +858,8 @@ export const segmentoCorregido = respuesta(
     kmPorNumeracion: {
       ...datosCorregidos,
       description:
-        "Solo si los días corregidos tienen más de una numeración, porque se corrió un tramo, o si cambió algún día que " +
-        "`corregidos` no dice: los km de todos, con el número de cada uno",
+        "Solo si los días corregidos tienen más de una numeración, porque se corrió un tramo, o si `corregidos` no " +
+        "dice lo mismo que quedó guardado: los km de todos, con el número de cada uno y en el extremo que cambió esos días",
     },
     corrimientos: {
       ...corrimientos,
@@ -799,6 +881,7 @@ export const particionDeSegmento = objeto(["versionId", "km"], {
       "El km del corte: adentro del segmento, sin los bordes. Como se lee hoy; si la versión ya terminó, como se leía su " +
       "último día",
   },
+  numeracion,
   motivo,
 });
 export const segmentoPartido = respuesta("La partición y las dos partes, cada una con todas sus versiones", {
@@ -835,7 +918,10 @@ export const correccionDeInicioDeImportacion = objeto(["importacionId", "inicioA
     description: "El día que quedó mal: se corrigen los segmentos de la importación que hoy empiezan ahí",
   },
   inicio: { ...fecha, description: "El día desde el que rigen de verdad (AAAA-MM-DD)" },
-  acto: { ...actoDeCapa, description: "El acto de la AC si alguno trae la clase exigida, o el que autoriza una suba" },
+  acto: {
+    ...actoDeCapa,
+    description: enClaro("El acto de la AC si alguno trae la clase exigida, o el que autoriza una suba"),
+  },
   actoFecha: fecha,
   motivo,
 });

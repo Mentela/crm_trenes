@@ -23,6 +23,7 @@ import {
   elementoYaDadoDeBaja,
   recursoDelElemento,
 } from "../dominio/bajaDeElementos.ts";
+import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import { cambioInvalido, type FechaCivil, fechaCivilEnArgentina, validarCambio } from "../dominio/vigencia.ts";
 import { bloquearCapasDelRamal, insertarCambio, versionesDelSegmento } from "./capas.ts";
 import { cargar } from "./cargaInicial.ts";
@@ -298,7 +299,7 @@ const darDeBaja =
         actor: contexto.actor,
         accion: "dar-de-baja-por-mal-cargado",
         recurso: `red-ferroviaria.${tipo === "estacion" ? "punto" : tipo}/${id}`,
-        antes,
+        antes: sinNombreDeArchivo(antes),
         despues,
       });
       await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.elementoDadoDeBaja, datos });

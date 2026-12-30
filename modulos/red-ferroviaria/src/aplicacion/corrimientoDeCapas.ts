@@ -25,6 +25,7 @@ import {
 } from "../dominio/corrimientoDeCapas.ts";
 import { enMetros, extremosEnMetros } from "../dominio/km.ts";
 import type { Numeraciones } from "../dominio/numeraciones.ts";
+import { sinNombreDeArchivo } from "../dominio/textosEnLaAuditoria.ts";
 import { type CambioConVigencia, cambioInvalido, type FechaCivil, validarCambio } from "../dominio/vigencia.ts";
 import { bloquearCapasDelRamal, insertarCambio, leerSegmentos, versionesDelSegmento } from "./capas.ts";
 import type { TablasDeEscritura } from "./escrituraDelUsuario.ts";
@@ -111,11 +112,11 @@ export async function correrCapas(
       actor: cambio.autor,
       accion: "correr-con-su-tramo",
       recurso: `red-ferroviaria.segmento-de-capa/${segmentoId}`,
-      antes: {
+      antes: sinNombreDeArchivo({
         segmentoId: original ?? segmentoId,
         versiones: (antes.get(original ?? segmentoId) ?? []).map(segmentoSinAutor),
-      },
-      despues: {
+      }),
+      despues: sinNombreDeArchivo({
         segmentoId,
         tramoId,
         linea,
@@ -127,7 +128,7 @@ export async function correrCapas(
         actoFecha: cambio.actoFecha,
         motivo: cambio.fundamento,
         versiones: versiones.map(segmentoSinAutor),
-      },
+      }),
     });
     datos.segmentos.push({ segmentoId, capa, via, partidoDe: original, corrimientos });
   }
