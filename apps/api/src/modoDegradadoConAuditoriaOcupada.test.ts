@@ -1,12 +1,14 @@
 // El modo degradado con la auditoría ocupada (T1-646; REQ-STC-002 y REQ-PLA-003; contrato 7.7.2; técnico 9.1.4;
 // ADR 0019 §3): un 503 de la auditoría es transitorio. El cambio espera en la cola y se audita una sola vez, en orden, y
-// el arranque reintenta unas pocas veces antes de rendirse, sin escuchar nunca sin su registro.
+// el arranque reintenta unas pocas veces antes de rendirse, sin escuchar nunca sin su registro. El cierre reintenta
+// mientras le quede tiempo de su tope.
 //
 // La cabeza la toma otra conexión de verdad y la API corre con crm_app; el tope de T1-640 lo simula
 // topeDeLaAuditoria.test-utils.ts.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
+import { setTimeout as esperar } from "node:timers/promises";
 import { crearDb, crearPool } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
@@ -27,6 +29,11 @@ import { identidadDePrueba, marcarBase } from "./pruebas.test-utils.ts";
 import { DATO_EN_EL_MENSAJE, simularElTope } from "./topeDeLaAuditoria.test-utils.ts";
 
 const NO_SE_PUDO = "no se pudo auditar el cambio del modo degradado";
+const QUEDAN_EN_EL_LOG =
+  "la API se cierra con cambios del modo degradado sin auditar: quedan en este log y se intenta auditarlos por última vez";
+const SOLO_EN_EL_LOG = "la API se cierra con cambios del modo degradado sin auditar: quedan solo en este log";
+const DESPUES_DEL_TOPE =
+  "el último intento de auditar los cambios del modo degradado terminó después del tope: quedaron auditados";
 const SE_REINTENTA = "no se pudo auditar el modo degradado al arrancar: se reintenta y la API todavía no escucha";
 
 const MODULOS = leerConfiguracionDeLosModulos({ CONCESION_TOMA_DE_POSESION: "2026-03-01T00:00:00-03:00" });
@@ -96,7 +103,7 @@ async function auditados(momento: "arranque" | "cambio") {
 }
 
 /** La API de producción, atendida con crm_app, con la evaluación del STC y el reloj en manos del test. */
-async function preparar(inicial: readonly LineaDegradada[]) {
+async function preparar(inicial: readonly LineaDegradada[], topeDeLaAuditoriaMs = 200) {
   const { verificar, emisor } = await identidadDePrueba();
   const token = await emisor.tokenDe(USUARIOS_DE_EJEMPLO.concesionario);
   const lineas: Registro[] = [];
@@ -114,7 +121,7 @@ async function preparar(inicial: readonly LineaDegradada[]) {
         reloj: { ahora: () => new Date(ahora) },
         componer: (pool) => componerModulos({ pool, configuracion: MODULOS }),
         evaluacionDelStc: (pool) => {
-          simularElTope(pool, 200);
+          simularElTope(pool, topeDeLaAuditoriaMs);
           return { empresa: MODULOS.concesion.empresa, evaluar: async () => resultado };
         },
       }),
@@ -196,6 +203,136 @@ describe("un cambio con la auditoría ocupada (T1-646)", () => {
     for (const estado of [undefined, 400, 409, 422, 499]) expect(esErrorPermanente(conEstado(estado))).toBe(true);
     for (const estado of [500, 503, 504]) expect(esErrorPermanente(conEstado(estado))).toBe(false);
   });
+});
+
+describe("el cierre con la auditoría ocupada (T1-646)", () => {
+  /** El modo degradado solo, con crm_app y su pool abierto después de `cerrar()`: se ve si algo empieza más tarde. */
+  async function modoSolo(topes: { topeDeLaAuditoriaMs: number; topeDeCierreMs: number }) {
+    const pool = crearPool({ url: base.urlApp, max: 1 });
+    simularElTope(pool, topes.topeDeLaAuditoriaMs);
+    const db = crearDb<object>(pool);
+    alCerrar.push(() => db.destroy());
+    const lineas: Registro[] = [];
+    let resultado: readonly LineaDegradada[] = [];
+    let ahora = new Date("2026-12-10T12:00:00-03:00").getTime();
+    const modo = crearModoDegradado({
+      empresa: MODULOS.concesion.empresa,
+      evaluar: async () => resultado,
+      db,
+      log: crearLog("info", { write: (linea: string) => void lineas.push(JSON.parse(linea)) }),
+      reloj: { ahora: () => new Date(ahora) },
+      topeDeCierreMs: topes.topeDeCierreMs,
+    });
+    await modo.iniciar();
+    return {
+      modo,
+      con: (msg: string) => lineas.filter((l) => l.msg === msg),
+      cambiar(nuevas: readonly LineaDegradada[]) {
+        resultado = nuevas;
+        ahora += 60_000;
+        return { evaluado: modo.vigentes(), evaluadoEn: new Date(ahora).toISOString() };
+      },
+    };
+  }
+
+  it("REQ-STC-002 y REQ-PLA-003: si la auditoría se libera entre los 2 y los 5 s del cierre, el cambio queda auditado una sola vez", async () => {
+    const prueba = await preparar([], 2000);
+    api = await prueba.arrancar();
+    const soltar = await ocuparLaAuditoria();
+    const { evaluadoEn } = await prueba.pedir([vencida]);
+
+    const deteniendo = api.detener();
+    api = undefined;
+    await esperar(3000);
+    expect(await auditados("cambio")).toEqual([]);
+    await soltar();
+    await deteniendo;
+
+    expect(await auditados("cambio")).toEqual([{ momento: "cambio", lineasDegradadas: [vencida], evaluadoEn }]);
+    // El respaldo salió antes que el resultado de cualquier intento del cierre, y nada dice que quedó sin auditar.
+    const mensajes = prueba.lineas.map((l) => l.msg);
+    expect(prueba.con(QUEDAN_EN_EL_LOG)).toHaveLength(1);
+    expect(mensajes.indexOf(QUEDAN_EN_EL_LOG)).toBeLessThan(mensajes.lastIndexOf(NO_SE_PUDO));
+    expect(prueba.con(SOLO_EN_EL_LOG)).toEqual([]);
+  }, 60_000);
+
+  it("REQ-STC-002 y REQ-PLA-003: con dos cambios pendientes, el cierre que reintenta audita los dos, en orden y una vez cada uno", async () => {
+    const prueba = await preparar([], 2000);
+    api = await prueba.arrancar();
+    const soltar = await ocuparLaAuditoria();
+    const primero = await prueba.pedir([vencida]);
+    const segundo = await prueba.pedir([simulador]);
+
+    const deteniendo = api.detener();
+    api = undefined;
+    await esperar(3000);
+    await soltar();
+    await deteniendo;
+
+    expect(await auditados("cambio")).toEqual([
+      { momento: "cambio", lineasDegradadas: [vencida], evaluadoEn: primero.evaluadoEn },
+      { momento: "cambio", lineasDegradadas: [simulador], evaluadoEn: segundo.evaluadoEn },
+    ]);
+    expect(prueba.con(SOLO_EN_EL_LOG)).toEqual([]);
+  }, 60_000);
+
+  it("REQ-STC-002 y REQ-PLA-003: si la auditoría no se libera nunca, el cierre reintenta hasta su tope, deja la cola en el log y ningún intento empieza después", async () => {
+    const { modo, con, cambiar } = await modoSolo({ topeDeLaAuditoriaMs: 1000, topeDeCierreMs: 2000 });
+    const soltar = await ocuparLaAuditoria();
+    const { evaluado, evaluadoEn } = cambiar([vencida]);
+    await evaluado;
+    expect(con(NO_SE_PUDO)).toHaveLength(1);
+
+    const desde = performance.now();
+    await modo.cerrar();
+    const tardo = performance.now() - desde;
+
+    // El segundo intento del cierre (desde 1,25 s) sigue en curso al vencer el tope.
+    expect(tardo).toBeGreaterThan(1900);
+    expect(tardo).toBeLessThan(2700);
+    expect(con(SOLO_EN_EL_LOG)).toEqual([
+      expect.objectContaining({
+        topeDeCierreMs: 2000,
+        cambiosPendientes: 1,
+        pendientes: [{ momento: "cambio", lineasDegradadas: [vencida], evaluadoEn }],
+      }),
+    ]);
+    // Ese intento falla después del tope. Con la auditoría ya libre, otro intento dejaría su registro.
+    await modo.esperarAuditoria();
+    await soltar();
+    await esperar(1000);
+    expect(con(NO_SE_PUDO)).toHaveLength(3);
+    expect(await auditados("cambio")).toEqual([]);
+    expect(con(DESPUES_DEL_TOPE)).toEqual([]);
+  }, 60_000);
+
+  it("REQ-PLA-003: si el intento que ya estaba en curso al cerrar falla después del tope, el cierre no empieza otro", async () => {
+    const { modo, con, cambiar } = await modoSolo({ topeDeLaAuditoriaMs: 1000, topeDeCierreMs: 300 });
+    const soltar = await ocuparLaAuditoria();
+    const { evaluado } = cambiar([vencida]);
+    await modo.cerrar();
+    expect(con(NO_SE_PUDO)).toEqual([]);
+
+    await evaluado;
+    await soltar();
+    await esperar(1000);
+    expect(con(NO_SE_PUDO)).toHaveLength(1);
+    expect(await auditados("cambio")).toEqual([]);
+  }, 60_000);
+
+  it("REQ-STC-002 y REQ-PLA-003: si un reintento del cierre termina bien después del tope, el cambio queda auditado una vez y el log lo dice", async () => {
+    const { modo, con, cambiar } = await modoSolo({ topeDeLaAuditoriaMs: 2000, topeDeCierreMs: 3000 });
+    const soltar = await ocuparLaAuditoria();
+    const { evaluado, evaluadoEn } = cambiar([vencida]);
+    await evaluado;
+
+    await modo.cerrar();
+    expect(con(DESPUES_DEL_TOPE)).toEqual([]);
+    await soltar();
+
+    await vi.waitFor(() => expect(con(DESPUES_DEL_TOPE)).toHaveLength(1), { timeout: 5000 });
+    expect(await auditados("cambio")).toEqual([{ momento: "cambio", lineasDegradadas: [vencida], evaluadoEn }]);
+  }, 60_000);
 });
 
 describe("el arranque con la auditoría ocupada (T1-646)", () => {

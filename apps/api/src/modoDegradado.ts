@@ -127,8 +127,8 @@ export type ModoDegradado = {
   invalidar(): void;
   /**
    * Al cerrar la API, antes de cerrar la base: deja la cola completa en el log antes de esperar nada, espera el
-   * reintento en curso y hace un último intento de auditar los cambios pendientes, todo con tope de tiempo
-   * (`topeDeCierreMs`); lo que no se pudo auditar o no terminó a tiempo queda completo en el log (ADR 0019 §3). No lanza.
+   * reintento en curso y hace un último intento de auditar los cambios pendientes, que repite mientras la auditoría
+   * esté ocupada, todo con tope de tiempo (`topeDeCierreMs`); lo que no se pudo auditar o no terminó a tiempo queda completo en el log (ADR 0019 §3). No lanza.
    */
   cerrar(): Promise<void>;
   /** Espera el reintento de la auditoría que corre en segundo plano, si hay uno (para el cierre y los tests). */
@@ -145,7 +145,7 @@ export type OpcionesDelModoDegradado<Esquema> = EvaluacionDelStc & {
   reloj: Reloj;
   /** Cuántos cambios sin auditar guarda como mucho la cola en memoria (por omisión, `TOPE_DE_PENDIENTES`). */
   topeDePendientes?: number;
-  /** Cuánto espera `cerrar()` como mucho el último intento de auditar (por omisión, `TOPE_DE_CIERRE_MS`). */
+  /** Cuánto espera `cerrar()` como mucho los últimos intentos de auditar (por omisión, `TOPE_DE_CIERRE_MS`). */
   topeDeCierreMs?: number;
   /** Los reintentos de `iniciar()` con la auditoría ocupada (por omisión, `REINTENTOS_DEL_ARRANQUE`). */
   reintentosDelArranque?: ReintentosDelArranque;
@@ -164,7 +164,9 @@ export type ReintentosDelArranque = {
  * El arranque con la auditoría ocupada (T1-646; contrato 7.7.2; técnico 9.1.4): la API no escucha sin su registro, pero
  * tampoco se rinde a la primera, porque otra instancia puede estar importando un anexo grande con la cabeza de la cadena
  * tomada (hoy, unos 6 s con 700 filas; T1-648). Con los 2 s que va a esperar cada intento (T1-640), los cinco y sus
- * cuatro esperas llevan 14 s. El tope cubre los intentos que tarden más, por ejemplo por una conexión que no llega.
+ * cuatro esperas llevan 14 s. El tope cubre los intentos que tarden más que eso en contestar 503, por ejemplo porque la
+ * conexión llegó despacio. Una conexión que no llega no es de este caso: su error no es de dominio y termina el arranque
+ * enseguida, sin reintento.
  */
 export const REINTENTOS_DEL_ARRANQUE: ReintentosDelArranque = { intentos: 5, esperaMs: 1000, topeMs: 15_000 };
 
@@ -173,6 +175,13 @@ export const REINTENTOS_DEL_ARRANQUE: ReintentosDelArranque = { intentos: 5, esp
  * volver (el orquestador mandaría SIGKILL). Igual que el `connectionTimeoutMillis` del pool de la API.
  */
 export const TOPE_DE_CIERRE_MS = 5000;
+
+/**
+ * Cuánto se espera al cerrar entre un intento y el siguiente con la auditoría ocupada (T1-646). Cada intento ya espera
+ * la cabeza (2 s con T1-640), así que alcanza con una pausa corta; si contestara 503 enseguida, son unos veinte intentos
+ * hasta el tope, no un ciclo sin pausa.
+ */
+const ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS = 250;
 
 /**
  * Tope de la cola de cambios sin auditar. Un cambio entra con cada reevaluación que cambia el conjunto: la del plazo de
@@ -218,6 +227,9 @@ const DIA = new Intl.DateTimeFormat("en-CA", {
 });
 
 const clave = (lineas: readonly LineaDegradada[]) => JSON.stringify(lineas.map((l) => [l.linea, l.motivo, l.detalle]));
+
+/** Cómo terminó un intento de vaciar la cola: vacía, detenido por la auditoría ocupada (503) o por otro error. */
+type ResultadoDeLaCola = "vacia" | "ocupada" | "fallida";
 
 export function crearModoDegradado<Esquema>({
   empresa,
@@ -276,7 +288,7 @@ export function crearModoDegradado<Esquema>({
    */
   const pendientes: Evaluacion[] = [];
   /** El reintento en segundo plano: uno solo en vuelo; resuelve `true` si dejó la cola vacía. */
-  let auditando: Promise<boolean> | undefined;
+  let auditando: Promise<ResultadoDeLaCola> | undefined;
 
   /** Lo que se audita de una evaluación, y lo que va completo al log si no se puede auditar. Sin datos personales. */
   const contenido = ({ momento, lineas: nuevas, evaluadoEn, fusion }: Evaluacion) => ({
@@ -393,7 +405,7 @@ export function crearModoDegradado<Esquema>({
    * el próximo; uno transitorio detiene la auditoría: ese cambio y los que siguen quedan para el próximo intento, y el
    * log lleva la cola completa.
    */
-  async function auditarPendientes(): Promise<boolean> {
+  async function auditarPendientes(): Promise<ResultadoDeLaCola> {
     while (pendientes[0]) {
       const evaluacion = pendientes[0];
       try {
@@ -416,22 +428,22 @@ export function crearModoDegradado<Esquema>({
           },
           "no se pudo auditar el cambio del modo degradado",
         );
-        return false;
+        return esDominioTransitorio(error) ? "ocupada" : "fallida";
       }
     }
-    return true;
+    return "vacia";
   }
 
   /** Lanza el reintento en segundo plano, o devuelve el que ya está en vuelo (nunca hay dos a la vez). */
-  function auditarEnSegundoPlano(): Promise<boolean> {
+  function auditarEnSegundoPlano(): Promise<ResultadoDeLaCola> {
     if (!auditando) {
-      const enVuelo: Promise<boolean> = auditarPendientes()
-        .catch((error) => {
+      const enVuelo: Promise<ResultadoDeLaCola> = auditarPendientes()
+        .catch((error): ResultadoDeLaCola => {
           log.error(
             { falla: resumenDelError(error), pendientes: pendientes.map(contenido) },
             "error inesperado al auditar el modo degradado",
           );
-          return false;
+          return "fallida";
         })
         .finally(() => {
           if (auditando === enVuelo) auditando = undefined;
@@ -439,6 +451,25 @@ export function crearModoDegradado<Esquema>({
       auditando = enVuelo;
     }
     return auditando;
+  }
+
+  /**
+   * El último intento de vaciar la cola al cerrar; devuelve si quedó vacía. Con la auditoría ocupada lo repite mientras
+   * quede tiempo (T1-646; contrato 7.7.2; técnico 9.1.4): un despliegue no puede dejar un cambio solo en el log porque
+   * la cabeza de la cadena estuvo tomada unos segundos. Con cualquier otro error no insiste. Ningún intento empieza
+   * desde `limite` (de `performance.now()`); el que esté en curso no se corta.
+   */
+  async function auditarAlCerrar(limite: number): Promise<boolean> {
+    await enCurso?.catch(() => undefined);
+    await auditando;
+    while (pendientes.length) {
+      if (performance.now() >= limite) return false;
+      const resultado = await auditarEnSegundoPlano();
+      if (resultado !== "ocupada") return resultado === "vacia";
+      if (performance.now() + ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS >= limite) return false;
+      await esperar(ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS);
+    }
+    return true;
   }
 
   async function reevaluar(momento: "arranque" | "cambio") {
@@ -468,8 +499,8 @@ export function crearModoDegradado<Esquema>({
       loguear(evaluacion);
       encolar(evaluacion);
       // Si el reintento en vuelo ya había vaciado la cola antes de este cambio, se lanza otro para este.
-      let colaVacia = await auditarEnSegundoPlano();
-      while (colaVacia && pendientes.includes(evaluacion)) colaVacia = await auditarEnSegundoPlano();
+      let cola = await auditarEnSegundoPlano();
+      while (cola === "vacia" && pendientes.includes(evaluacion)) cola = await auditarEnSegundoPlano();
     } else if (pendientes.length) {
       void auditarEnSegundoPlano();
     }
@@ -512,11 +543,8 @@ export function crearModoDegradado<Esquema>({
           "la API se cierra con cambios del modo degradado sin auditar: quedan en este log y se intenta auditarlos por última vez",
         );
       }
-      const ultimoIntento = (async () => {
-        await enCurso?.catch(() => undefined);
-        await auditando;
-        return !pendientes.length || (await auditarEnSegundoPlano());
-      })();
+      // Reloj monótono, no `reloj`: mide una espera del proceso, no una fecha.
+      const ultimoIntento = auditarAlCerrar(performance.now() + topeDeCierreMs);
       let temporizador: ReturnType<typeof setTimeout> | undefined;
       const tope = new Promise<"vencido">((listo) => {
         temporizador = setTimeout(() => listo("vencido"), topeDeCierreMs);
