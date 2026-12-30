@@ -617,7 +617,7 @@ export async function leerVersion(
  * Alcance del concesionario sobre las versiones, en SQL: son de toda la concesión (sin línea ni ramal), así que un
  * usuario restringido a algunas líneas o ramales no las ve, como en `exigir`.
  */
-function condicionDeAlcanceDeVersiones(alcance: Alcance, alias: string) {
+export function condicionDeAlcanceDeVersiones(alcance: Alcance, alias: string) {
   if (alcance.lineas !== SIN_RESTRICCION || alcance.ramales !== SIN_RESTRICCION) return sql<boolean>`false`;
   if (alcance.empresas === SIN_RESTRICCION) return sql<boolean>`true`;
   return sql<boolean>`${sql.ref(`${alias}.empresa_id`)} = any(${[...alcance.empresas]}::text[])`;

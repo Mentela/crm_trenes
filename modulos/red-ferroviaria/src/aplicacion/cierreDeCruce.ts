@@ -39,7 +39,10 @@ export type MotivoDeRechazo =
   | "cruce-de-otro-ramal"
   | "cruce-en-otro-km"
   | "cruce-no-irregular"
-  | "baja-rechazada";
+  | "baja-rechazada"
+  // De las precauciones de boletines (T2-01).
+  | "ramal-inexistente"
+  | "renglon-repetido";
 
 export type ResultadoDelCierre =
   | { resultado: "dado-de-baja"; pasoANivelId: string }
@@ -60,16 +63,18 @@ export type MensajeRechazado = {
 
 type Trx = Transaction<TablasDeRedFerroviaria>;
 
-async function rechazar(
+/** Deja un evento que un suscriptor del módulo no pudo aplicar en `mensajes_rechazados`, una sola vez, sin sus datos. */
+export async function registrarRechazo(
   trx: Trx,
+  suscriptor: string,
   evento: Evento,
   motivo: MotivoDeRechazo,
   errores: ErrorDeCampo[],
-): Promise<ResultadoDelCierre> {
+): Promise<void> {
   await trx
     .insertInto("red_ferroviaria.mensajes_rechazados")
     .values({
-      suscriptor: BAJA_POR_CIERRE_DE_CRUCE,
+      suscriptor,
       evento_id: evento.id,
       tipo: evento.tipo,
       version: evento.version,
@@ -78,6 +83,15 @@ async function rechazar(
     })
     .onConflict((oc) => oc.columns(["suscriptor", "evento_id"]).doNothing())
     .execute();
+}
+
+async function rechazar(
+  trx: Trx,
+  evento: Evento,
+  motivo: MotivoDeRechazo,
+  errores: ErrorDeCampo[],
+): Promise<ResultadoDelCierre> {
+  await registrarRechazo(trx, BAJA_POR_CIERRE_DE_CRUCE, evento, motivo, errores);
   return { resultado: "rechazado", motivo };
 }
 

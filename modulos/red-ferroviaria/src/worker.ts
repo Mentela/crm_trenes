@@ -3,7 +3,9 @@
 import type { Kysely } from "@crm/db";
 import type { Suscriptor } from "@crm/eventos";
 import { BAJA_POR_CIERRE_DE_CRUCE, bajaPorCierreDeCruce } from "./aplicacion/cierreDeCruce.ts";
+import { guardarPrecaucion, PRECAUCIONES_DE_BOLETINES } from "./aplicacion/precauciones.ts";
 import { EVENTO_CRUCE_IRREGULAR_CERRADO } from "./dominio/cierreDeCruce.ts";
+import { EVENTO_RESTRICCION_EXCLUIDA, EVENTO_RESTRICCION_INCLUIDA } from "./dominio/precauciones.ts";
 
 /**
  * Forma de una tarea programada del worker (`TareaProgramada` de `apps/worker/src/tareas.ts`), escrita acá porque un
@@ -30,5 +32,21 @@ export const suscriptores: readonly Suscriptor[] = [
     },
   },
 ];
+
+/**
+ * REQ-RED-010 (T2-01): los renglones de los boletines de vía que restringen la circulación, para darlos junto con la
+ * velocidad permanente, que no cambian. El contrato de los dos eventos está en el SPEC.md (ADR 0012).
+ *
+ * Todavía no lo corre nadie: no está en `suscriptores` porque el registro es de `apps/worker`. Lo registra una tarea de
+ * `apps/worker` (T2-98), ANTES de que boletines empiece a publicar: un evento publicado sin este suscriptor es una
+ * precaución que la red no da.
+ */
+export const suscriptorDePrecaucionesDeBoletines: Suscriptor = {
+  nombre: PRECAUCIONES_DE_BOLETINES,
+  tipos: [EVENTO_RESTRICCION_INCLUIDA, EVENTO_RESTRICCION_EXCLUIDA],
+  async manejar(evento, trx) {
+    await guardarPrecaucion(trx, evento);
+  },
+};
 
 export const tareas: readonly TareaDeRedFerroviaria[] = [];

@@ -87,7 +87,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Cada asignación; 5.000 UP por infracción por inobservancia del procedimiento de asignación o restricciones indebidas al acceso (anexo IV 5.2). Se aplica la versión de los criterios publicada antes de la recepción de la solicitud («Interpretación: validar con el asesor»: el pliego dice «previamente publicados» sin fijar respecto de qué)
 - Criterio de aceptación: Los criterios tienen versiones con fecha y hora de publicación; una asignación no puede usar una versión publicada después de la recepción de la solicitud; cuando las solicitudes superan la capacidad de un tramo y franja, cada una recibe un puntaje por factor con los pesos de la versión aplicada y la asignación queda con el puntaje, la versión y el orden resultante
 - Etapa: 2
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-ACC-010 · Asignación reproducible y antecedentes conservados toda la concesión
 
@@ -168,7 +168,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Permanente; 5.000 UP por infracción (anexo IV 5.2)
 - Criterio de aceptación: Cada publicación (procedimiento, criterios, convenio modelo, capacidad disponible, restricciones y programación) tiene una sola fecha y hora de publicación y queda disponible para todos los operadores registrados en ese mismo instante, con constancia; no tiene costo ni requiere convenio; la publicación en la web es de WEB
 - Etapa: 2
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-ACC-019 · Sin información privilegiada para los operadores vinculados
 
@@ -177,7 +177,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Permanente; 5.000 UP por infracción (anexo IV 5.2). Se trata como vinculado todo usuario que actúe por un operador vinculado, incluido el personal del concesionario asignado a su operación propia («Interpretación: validar con el asesor»)
 - Criterio de aceptación: Un usuario de un operador vinculado no puede leer capacidad, programación ni restricciones no publicadas: el intento se rechaza y queda en la auditoría; el registro de accesos a información no publicada dice quién la vio y cuándo, y el informe de accesos de usuarios vinculados antes de cada publicación sale vacío o con alerta
 - Etapa: 2
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-ACC-020 · Fiscalización continua de los operadores
 

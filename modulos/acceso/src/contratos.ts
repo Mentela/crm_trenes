@@ -7,6 +7,7 @@ import type { CausaDeVinculacion, MotivoDeRechazo } from "./dominio/catalogos.ts
 import type { Documento, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 export type { CausaDeVinculacion, EstadoDeSolicitud, MotivoDeRechazo } from "./dominio/catalogos.ts";
+export type { EstadoDeCriterios, Factor } from "./dominio/criterios.ts";
 export type { Documento, EstadoDeVersion, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -25,6 +26,8 @@ export const EVENTOS_DE_ACCESO = {
   versionAprobada: { tipo: "acceso.version-aprobada", version: 1 },
   versionRespondida: { tipo: "acceso.version-respondida", version: 1 },
   adendaRegistrada: { tipo: "acceso.adenda-registrada", version: 1 },
+  criteriosCreados: { tipo: "acceso.criterios-creados", version: 1 },
+  criteriosPublicados: { tipo: "acceso.criterios-publicados", version: 1 },
 } as const;
 
 /** Empresas y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). */
@@ -144,6 +147,18 @@ export type DatosAdendaRegistrada = Alcance & {
   conservarHasta: string;
 };
 
+/** Versión de los criterios de asignación (contrato 7.2.3.3), sin factores ni pesos: se piden por la API. */
+type DeCriterios = { criteriosId: string; empresaId: string; numero: number };
+
+export type DatosCriteriosCreados = DeCriterios & { conservarHasta: string };
+
+export type DatosCriteriosPublicados = DeCriterios & {
+  /** Instante desde el que la ven todos los operadores, el mismo para todos. */
+  publicadaEn: string;
+  /** La que regía, que queda reemplazada. */
+  reemplazaA: string | null;
+};
+
 export type EventoOperadorRegistrado = Evento<"acceso.operador-registrado", DatosOperadorRegistrado>;
 export type EventoAltaDeOperadorConfirmada = Evento<
   "acceso.alta-de-operador-confirmada",
@@ -159,3 +174,5 @@ export type EventoVersionPresentada = Evento<"acceso.version-presentada", DatosV
 export type EventoVersionAprobada = Evento<"acceso.version-aprobada", DatosVersionAprobada>;
 export type EventoVersionRespondida = Evento<"acceso.version-respondida", DatosVersionRespondida>;
 export type EventoAdendaRegistrada = Evento<"acceso.adenda-registrada", DatosAdendaRegistrada>;
+export type EventoCriteriosCreados = Evento<"acceso.criterios-creados", DatosCriteriosCreados>;
+export type EventoCriteriosPublicados = Evento<"acceso.criterios-publicados", DatosCriteriosPublicados>;

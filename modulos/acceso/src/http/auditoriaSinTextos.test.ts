@@ -454,6 +454,7 @@ describe("la ayuda de cada campo en el OpenAPI", () => {
     ["/acceso/operadores/{id}/vinculacion", "fundamento"],
     ["/acceso/solicitudes/{id}/rechazo", "fundamento"],
     ["/acceso/procedimiento/versiones", "cambios"],
+    ["/acceso/criterios-de-asignacion", "cambios"],
     ["/acceso/convenio-modelo/versiones/{id}/presentacion", "correccion"],
   ])("REQ-PLA-003: en %s, %s pide no escribir nombres ni datos de personas", (ruta, campo) => {
     expect(propiedad(ruta, campo)).toMatch(/No escribas nombres ni datos de personas/);
@@ -466,6 +467,7 @@ describe("la ayuda de cada campo en el OpenAPI", () => {
     ["/acceso/solicitudes", "descripcion"],
     ["/acceso/convenios", "clausulas.peaje"],
     ["/acceso/convenios/{id}/adendas", "referencia"],
+    ["/acceso/criterios-de-asignacion", "factores.eficiencia.medicion"],
     ["/acceso/procedimiento/versiones", "titulo"],
     ["/acceso/procedimiento/versiones", "referencia"],
     ["/acceso/procedimiento/versiones/{id}/presentacion", "constancia"],
@@ -473,5 +475,12 @@ describe("la ayuda de cada campo en el OpenAPI", () => {
     ["/acceso/procedimiento/versiones/{id}/respuesta", "constancia"],
   ])("REQ-PLA-003: en %s, %s dice que se guarda reservado", (ruta, campo) => {
     expect(propiedad(ruta, campo)).toMatch(/Se guarda reservado/);
+  });
+
+  it("REQ-ACC-019: la ayuda de la medición dice quién la ve al publicarse y que no sale en la exportación sin los reservados", () => {
+    const ayuda = propiedad("/acceso/criterios-de-asignacion", "factores.eficiencia.medicion");
+    expect(ayuda).toMatch(/Al publicar la versión la ve cualquier usuario/);
+    expect(ayuda).toMatch(/la auditoría lleva solo un compromiso con sal/);
+    expect(ayuda).toMatch(/no sale en una exportación sin los datos reservados, tampoco si está publicada/);
   });
 });

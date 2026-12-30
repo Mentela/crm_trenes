@@ -40,7 +40,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Desde la TdP; sin multa propia
 - Criterio de aceptación: Toda circulación de las tres líneas sigue la misma máquina de estados (programada, alistada, lista para partir, con AUV, en marcha, arribada, cerrada o cancelada); una transición no permitida se rechaza con el motivo; cada transición guarda quién, cuándo y desde qué fuente (STC, operador, CCT, carga manual) y queda en el registro inalterable (REQ-PLA-003)
 - Etapa: 2
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-TRA-005 · Diagramas y horarios de circulación
 
@@ -328,4 +328,4 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente; sin multa propia
 - Criterio de aceptación: Toda hora que guarda TRA se toma del servidor sincronizado y se muestra en la hora oficial argentina; un dato externo (STC, OF, TB) cuya hora difiere en más de 30 segundos de la de recepción queda marcado con la diferencia, y se guardan las dos horas; el listado de fuentes con desfase sale por día
 - Etapa: 2
-- Estado: pendiente
+- Estado: en-curso

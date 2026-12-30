@@ -1,14 +1,14 @@
 # Módulo de planificación y supervisión del tráfico
 
-Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la transición (firma del contrato y TdP), la decisión sobre el sistema de tráfico (mantener el STC de BCyL con licencias o un sistema alternativo), su comunicación a la AC con la constancia y su huella, y el reloj que avisa si la comunicación falta; fija la hora de la toma de posesión de cada línea; y genera la matriz de cumplimiento del técnico 9.2 y 9.3. Después suma la planificación, la capacidad, la supervisión de la circulación y lo demás de [plan/requisitos/TRA.md](../../plan/requisitos/TRA.md). Fuentes: contrato 5.2.1 inc. 7, 5.2.2 inc. 2 y 7.7.2; PBCG 3.2.11; técnico 9.2 y 9.3.
+Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la transición (firma del contrato y TdP), la decisión sobre el sistema de tráfico (mantener el STC de BCyL con licencias o un sistema alternativo), su comunicación a la AC con la constancia y su huella, y el reloj que avisa si la comunicación falta; fija la hora de la toma de posesión de cada línea; lleva las circulaciones con una sola máquina de estados; y genera la matriz de cumplimiento del técnico 9.2 y 9.3. Después suma la planificación, la capacidad, la supervisión de la circulación y lo demás de [plan/requisitos/TRA.md](../../plan/requisitos/TRA.md). Fuentes: contrato 5.2.1 inc. 7, 5.2.2 inc. 2 y 7.7.2; PBCG 3.2.11; técnico 9.2 y 9.3.
 
 ## Estructura
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), datos de la decisión y de la comunicación (`decision.ts`), constancia (`constancia.ts`), hora de la toma de posesión (`tomaDePosesion.ts`), reloj del día 120 y de la TdP (`reloj.ts`) y matriz del técnico 9.2 y 9.3 (`matriz.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`decisiones.ts`, `avisos.ts`, `tomaDePosesion.ts`) |
-| `src/http/` | `crearPluginDeTrafico(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-84), con sus esquemas (`esquemas.ts` y `esquemasDeLaToma.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), datos de la decisión y de la comunicación (`decision.ts`), constancia (`constancia.ts`), hora de la toma de posesión (`tomaDePosesion.ts`), máquina de estados y pertenencia de las circulaciones (`circulaciones.ts`), reloj del día 120 y de la TdP (`reloj.ts`) y matriz del técnico 9.2 y 9.3 (`matriz.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`decisiones.ts`, `avisos.ts`, `tomaDePosesion.ts`, `circulaciones.ts`) |
+| `src/http/` | `crearPluginDeTrafico(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-84), con sus esquemas (`esquemas.ts`, `esquemasDeLaToma.ts` y `esquemasDeCirculaciones.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/worker.ts` | `suscriptores` y `crearTareasDeTrafico`: `apps/worker` registra los suscriptores y las tareas que arma la función (T1-85, T1-389) |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
@@ -21,7 +21,7 @@ Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la tr
 - `db`: el Kysely de la base única.
 - `almacen`: el almacén de `@crm/archivos` (S3 con bloqueo de objetos) donde quedan las constancias.
 - `reloj` (opcional): de dónde sale «hoy»; por defecto, el del sistema.
-- `tomaDePosesion` (opcional; T2-87): `{ actaDeLaRed, concesion: { empresa, tomaDePosesion } }`, con `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`, la empresa concesionaria y el instante de `CONCESION_TOMA_DE_POSESION`. Sin él, las rutas de la toma de posesión no se montan y sus casos de uso responden 503. Lo conectan la API (T2-89) y los datos de prueba (T2-90).
+- `tomaDePosesion` (opcional; T2-87): `{ actaDeLaRed, concesion: { empresa, tomaDePosesion } }`, con `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`, la empresa concesionaria y el instante de `CONCESION_TOMA_DE_POSESION`. Sin él, las rutas de la toma de posesión y las de las circulaciones no se montan, y cargar o confirmar la hora y programar una circulación responden 503. Pasar una circulación de estado no lo necesita: lee solo `tomas_de_posesion`, así el worker puede hacerlo sin el puerto. Lo conectan la API (T2-89) y los datos de prueba (T2-90).
 
 En el worker, `crearTareasDeTrafico({ firmaDelContrato, tomaDePosesion, empresa, lineas, reloj?, calendario? })` (`@crm/trafico/worker`) arma las tareas con los datos de la concesión: las dos fechas son civiles (`AAAA-MM-DD`), la TdP posterior a la firma, y las líneas, del catálogo; con datos que no sirven, falla al armarlas. `apps/worker` registra lo que arma esta función, con los datos de su configuración (T1-389).
 
@@ -45,13 +45,36 @@ Contrato 5.5.2 y 7.1.1; técnico 9.1.1 a 9.1.3. Cada línea tiene un solo instan
 
 - **La fecha es la del acta confirmada de la red** (`actaDeLaRed`). Se lee una sola vez, al cargar la hora, en READ COMMITTED y en este orden: candado propio de la línea, lectura del acta (toma el candado de la red y espera a una confirmación en curso), comparación, y recién ahí se escribe y se audita. Sin acta confirmada, 409 `sin-acta-confirmada`; con otra fecha, 409 `fecha-distinta-de-la-del-acta`; sin el puerto, 503 `acta-de-la-red-sin-conexion`; si la lectura falla, sale su error. Quedan guardadas la fecha y la referencia del acta. Confirmar no la vuelve a leer: el acta confirmada no cambia.
 - **La hora la carga la concesionaria con su respaldo**, el documento que la dice, escrito como texto. El pliego no la da y nunca se completa sola: ni con 00:00 ni con la de la configuración. «Interpretación: validar con el asesor».
+- **Tiene que haber pasado:** una hora posterior al reloj del módulo da 422 al cargarla, también como cambio; la del mismo instante, no. Al confirmar no se vuelve a mirar: se confirma después de cargarla, y la base exige `toma_de_posesion <= cargado_en`.
 - **La confirma otra persona** (403 `separacion-de-funciones` si es la misma, también con el id en otras mayúsculas o con espacios) y ahí rige. Una hora sin confirmar por línea (409); se descarta con motivo, también quien la cargó.
-- **Cambiarla** exige motivo (422) y la misma confirmación. `tomas_de_posesion` tiene una fila por línea, que sube de versión; los pedidos confirmados son el historial.
+- **Cambiarla** exige motivo (422) y la misma confirmación. No se corre más tarde que un hecho propio de la línea: 409 `circulaciones-propias-antes`, al cargar el cambio y otra vez al confirmarlo, con el candado de la línea tomado. Cuentan el primer hecho de cada tren y todo otro paso propio, salvo uno con una hora anterior a las de todos los pasos previos de su tren: esa hora está corrida y, como nada se corrige, trabaría el cambio para siempre. Una hora corrida que no contradice a los pasos previos, o la del primer hecho, sí puede trabarlo. Un pedido que quedó así se descarta. Más temprano sí se puede: lo que queda después pasa a propio. `tomas_de_posesion` tiene una fila por línea, que sube de versión; los pedidos confirmados son el historial.
 - **Quién escribe:** rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la empresa concesionaria. Los demás, 403; en las rutas por id, 404 si está fuera de su alcance.
 - **Diferencia con la configuración:** si el instante no es el de `CONCESION_TOMA_DE_POSESION`, manda el de la línea y las respuestas traen `diferenciaConLaConfiguracion` (la configurada y los segundos). No bloquea. Va solo en las respuestas: no se guarda ni sale en la auditoría ni en los eventos, porque se calcula con la configuración del momento.
 - **Anterior o posterior:** `respectoDeLaToma(hecho, tomaDePosesion)`, en el dominio, compara la hora del hecho, no la de carga. El mismo instante de la toma ya es posterior. Quien la necesite lee `tomas_de_posesion`, nunca el acta.
-- **Lo que llega antes de fijar la hora** se guarda como «pendiente de la toma de posesión», con la hora del hecho y la de carga. Al fijarla, lo posterior pasa a ser propio y lo anterior queda de BCyL. Lo implementa T2-05, con las circulaciones.
+- **Lo que llega antes de fijar la hora** se guarda como «pendiente de la toma de posesión» (sección siguiente).
 - No reemplaza la `tomaDePosesion` de la decisión del sistema, que es una fecha civil prevista para el reloj de la comunicación.
+
+## Circulaciones (REQ-TRA-004, REQ-TRA-036 y REQ-TRA-001)
+
+Técnico 9.1.1 a 9.1.3 y 9.2.1 inc. 1 y 3; contrato 5.5.2 y 7.2.10.2.
+
+- **Una sola máquina de estados** en las tres líneas: `programada` → `alistada` → `lista_para_partir` → `con_auv` → `en_marcha` → `arribada` → `cerrada`. Se cancela hasta `con_auv`; un tren que ya salió, arriba. Lo demás, 409 `transicion-no-permitida`, con el motivo y a qué estados sí pasa. La tabla está en el dominio (`TRANSICIONES`) y la base la exige igual. El estado es el de la última transición: no se guarda aparte.
+- **Cada transición guarda** quién, la hora del hecho (la de origen), la de recepción (el reloj del módulo) y la fuente. Las dos horas se guardan como llegan y una hora corrida no se rechaza: la marca de desfase y su listado son de T2-88. Se muestran en la hora oficial argentina, al segundo; la base conserva los milisegundos.
+- **La fuente sale del canal, nunca del cuerpo:**
+
+| Fuente | Canal | Quién | A qué estados |
+| --- | --- | --- | --- |
+| `cct` | `POST /trafico/circulaciones` | La concesionaria | `programada` |
+| `operador` | `POST …/:id/informes-del-operador` | El rol `operador` de la empresa que corre el tren | `alistada`, `lista_para_partir` y `arribada`; los otros, 403 |
+| `carga_manual` | `POST …/:id/transiciones` | La concesionaria: `concesionario`, sin `operador` ni `subcontratista` sumados | Todos |
+| `stc` | `transicionarCirculacion(trx, { reloj }, { tipo: "stc" }, id, …)`, para un suscriptor | `sistema:stc` | Todos |
+
+- **De quién es cada hecho** (contrato 5.5.2), por su hora contra la fila de la línea en `tomas_de_posesion`, nunca el acta: `propia` si es posterior o del mismo instante, `bcyl` si es anterior, `pendiente` si la línea todavía no tiene su hora fijada. **Se calcula al leer y no se guarda:** al fijar o cambiar la hora, lo ya cargado se resuelve solo. Por eso no va a la auditoría; el evento lleva la del momento en que se publica. Programar no es un hecho de la operación: `null`, y se admite antes del acta.
+- **De quién es la circulación:** la de su **primer hecho, por orden**: el primer paso después de la programación (`orden` 2), no el de hora más temprana. Así una hora corrida en otro paso afecta solo a ese paso, y una llegada informada con la fecha vieja no le pasa a BCyL un tren propio. Un tren que ya operaba antes de la toma no cuenta como propio, aunque cada hecho posterior sí lo sea. «Interpretación: validar con el asesor».
+- **Si la hora corrida es la del primer hecho,** el tren queda del lado que dice esa hora: no se rechaza ni se corrige. La respuesta lo deja ver en `primerHecho` (`hacia`, `fuente`, `horaDelHecho` y `horaDeRecepcion`), también en el listado; `null` si solo está programada. La marca es de T2-88.
+- **Candado:** cada transición toma el de la línea, el mismo de la toma de posesión, y recién ahí lee el estado y la hora que rige. Necesita READ COMMITTED.
+- **Un operador** se autoriza por `operador_empresa_id`, no por la concesionaria, y ve e informa solo las de su empresa, aunque tenga otras en su alcance: 404.
+- **Sin cubrir todavía:** no se controla que el ramal y el operador existan (el recorrido y los surcos son de T2-09; la habilitación, de T2-21); una AUV anulada sin reemplazo no vuelve el tren a `lista_para_partir` (T2-13).
 
 ## Matriz del técnico 9.2 y 9.3
 
@@ -74,8 +97,13 @@ Contrato 5.5.2 y 7.1.1; técnico 9.1.1 a 9.1.3. Cada línea tiene un solo instan
 | `GET /trafico/pedidos-de-toma-de-posesion/:id` | leer `trafico.pedido-de-toma-de-posesion` | Una hora cargada, con su `linea` |
 | `POST /trafico/pedidos-de-toma-de-posesion/:id/confirmacion` | escribir `trafico.pedido-de-toma-de-posesion` | La confirma otra persona; responde la toma de posesión que rige |
 | `POST /trafico/pedidos-de-toma-de-posesion/:id/descarte` | escribir `trafico.pedido-de-toma-de-posesion` | La descarta, con motivo |
+| `GET /trafico/circulaciones` | leer `trafico.circulacion` | Las del alcance (empresa, línea y ramal), las últimas programadas primero, por `linea` y `estado`, en páginas |
+| `POST /trafico/circulaciones` | escribir `trafico.circulacion` | Programa una: `{ linea, ramal, tren, operadorEmpresaId, salidaProgramada }` |
+| `GET /trafico/circulaciones/:id` | leer `trafico.circulacion` | Una, con su `linea` y todas sus transiciones |
+| `POST /trafico/circulaciones/:id/informes-del-operador` | escribir `trafico.circulacion` | Un paso informado por el operador: `{ estado, horaDelHecho, motivo? }` |
+| `POST /trafico/circulaciones/:id/transiciones` | escribir `trafico.circulacion` | Un paso cargado a mano por el CCT, con el mismo cuerpo; cancelar pide motivo |
 
-Las siete de la toma de posesión se montan solo con el puerto `tomaDePosesion`.
+Las siete de la toma de posesión y las cinco de las circulaciones se montan solo con el puerto `tomaDePosesion`.
 
 Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edición y la comunicación a la AC exigen además, en el caso de uso, que el usuario sea el concesionario dueño de la decisión (`exigirConcesionario` en `aplicacion/comun.ts`, después de `exigir`): rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la misma empresa que la decisión. Un operador o un subcontratista que ve la decisión, aun en su propia empresa, un usuario que suma alguno de esos roles al de concesionario y un concesionario de otra empresa con la decisión en su alcance reciben 403; fuera de su alcance sigue siendo 404. En el alta, el alcance y el rol se controlan antes que el cuerpo (`preValidation` con `exigirPermisoDeAlta`): quien no puede registrar recibe 404 o 403, nunca un 400 o un 422.
 
@@ -85,6 +113,7 @@ Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edi
 - Cada tabla lleva `empresa_id` y, decisiones y avisos, `linea`, con índice (contrato 7.2.10.2); ninguna lleva ramal: la decisión es de la línea entera. La base rechaza el cambio de `empresa_id` de una decisión (`trafico.empresa_inmutable()`) y cualquier `UPDATE` de una comunicación o un aviso (`trafico.rechazar_cambio()`).
 - La migración `0003-avisos-de-lo-vencido-y-sin-decision.sql` admite el aviso sin decisión (`decision_id` nulo) y el de lo vencido (`umbral_dias` nulo y `avisado_el`), y pasa la unicidad de la decisión a la línea. Los avisos anteriores quedan como estaban, con `falta` nulo; un umbral que ya avisaron no se repite.
 - `pedidos_de_toma_de_posesion` y `tomas_de_posesion` (migración `0004-toma-de-posesion-por-linea.sql`) llevan empresa y línea, sin ramal. La base exige que la hora sea del día argentino del acta, que un pedido nazca pendiente y termine una vez, que lo confirme otra persona, y que lo que rige sea idéntico a su pedido confirmado y suba una versión por vez. `crm_app` tiene `select`, `insert` y `update` sobre las dos.
+- `circulaciones` y `transiciones_de_circulacion` (migración `0005-circulaciones.sql`) llevan empresa, empresa del operador, línea y ramal, con índice, y solo se agregan: `crm_app` tiene `select` e `insert`, y la base rechaza `UPDATE`, `DELETE` y `TRUNCATE`. La base exige la máquina de estados, que cada paso salga del anterior, que un operador no informe los del control de tráfico y que una persona no cancele sin motivo.
 - `crm_app` tiene `select`, `insert` y `update` sobre decisiones, y `select` e `insert` sobre comunicaciones y avisos.
 
 ## Textos escritos a mano en la auditoría y en los eventos
@@ -99,11 +128,13 @@ T1-503; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | `respaldo` | El documento que dice la hora de la toma de posesión (contrato 5.5.2) | Carga, confirmación y descarte | Los tres de la toma de posesión |
 | `motivo` | Por qué se cambia la hora que rige | Carga, confirmación y descarte | Los tres de la toma de posesión |
 | `motivoDelDescarte` | Por qué se descarta una hora sin confirmar | Descarte | `trafico.toma-de-posesion-descartada` |
+| `motivo` de una transición | Por qué se cancela una circulación, o una aclaración de otro paso | La transición, en `despues` | Ninguno: se lee por la ruta. Queda en claro también en la columna y en la exportación |
 
 - El resto son ids, listas cerradas, fechas, versiones y, de la constancia, su clave, su tipo, su tamaño y su huella. El contenido de la constancia, que puede nombrar a quien la firma, está solo en el almacén. Quien registra figura con el id de su usuario, sin el nombre.
+- El `motivo` que mande el STC no pasó por la ayuda del campo, porque no lo escribe una persona en una ruta de este sistema. Antes de conectar ese canal, T2-12 decide si va reservado.
 - Los avisos del reloj no llevan ningún texto escrito a mano.
 - La ayuda es un pedido, no un control: un nombre escrito en uno de esos campos no se detecta y queda en la auditoría.
-- Un campo de texto nuevo se clasifica antes de sumarlo. Lo que suele nombrar a una persona, y lo dudoso, va a una tabla reservada del módulo y la auditoría lleva su id. `src/http/textosDeLaAuditoria.test.ts` (y `tomaDePosesion.test.ts`, para sus rutas) falla si un cuerpo suma un texto libre que no está en su lista.
+- Un campo de texto nuevo se clasifica antes de sumarlo. Lo que suele nombrar a una persona, y lo dudoso, va a una tabla reservada del módulo y la auditoría lleva su id. `src/http/textosDeLaAuditoria.test.ts` (y `tomaDePosesion.test.ts` y `circulaciones.test.ts`, para sus rutas) falla si un cuerpo suma un texto libre que no está en su lista.
 
 ## Eventos que publica
 
@@ -196,5 +227,29 @@ Reservados: ninguno.
 ### `trafico.toma-de-posesion-descartada` · versión 1
 
 Lo publica el descarte de una hora sin confirmar (REQ-TRA-001). Datos: los de `trafico.toma-de-posesion-cargada`, más `motivoDelDescarte` (string).
+
+Reservados: ninguno.
+
+### `trafico.circulacion.transicion` · versión 1
+
+Lo publica cada paso de una circulación, también su programación (REQ-TRA-004). Datos: `empresaId`, `linea` y:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `circulacionId` | string | Id de la circulación (`cir_…`) |
+| `transicionId` | string | Id del paso (`trc_…`) |
+| `operadorEmpresaId` | string | La empresa que corre el tren |
+| `ramal` | string | El ramal de donde sale |
+| `tren` | string | Su número o su clave |
+| `salidaProgramada` | string | El instante, en la hora oficial argentina, como los otros |
+| `orden` | number | 1 la programación; cada paso suma uno |
+| `desde` | string \| null | El estado anterior; `null` en la programación |
+| `hacia` | string | El estado al que pasó |
+| `fuente` | `stc` \| `operador` \| `cct` \| `carga_manual` | Por dónde llegó |
+| `horaDelHecho` | string | Cuándo pasó, según quien informa |
+| `horaDeRecepcion` | string | Cuándo se cargó |
+| `pertenencia` | `propia` \| `bcyl` \| `pendiente` \| null | De quién es el hecho al publicarlo; `null` en la programación |
+
+Si después se fija o se cambia la hora de la línea, el evento no se vuelve a publicar: quien lo necesite compara `horaDelHecho` con la `tomaDePosesion` de `trafico.toma-de-posesion-fijada`. De quién es la circulación sale del evento con `orden` 2, no del de `horaDelHecho` más temprana. El motivo no va: se lee por la ruta.
 
 Reservados: ninguno.

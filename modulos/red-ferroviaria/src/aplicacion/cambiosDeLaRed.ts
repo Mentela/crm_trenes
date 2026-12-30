@@ -123,7 +123,7 @@ export const anularResponsableMalCargado = (
       const { cambio: _cambio, ...anulada } = await anularResponsable(trx, { responsableId, motivo }, contexto, reloj);
       return anulada;
     },
-    "/red/cambios/bajas-de-responsables",
+    { despuesDelActa: "/red/cambios/bajas-de-responsables" },
   );
 };
 

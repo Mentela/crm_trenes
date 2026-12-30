@@ -24,7 +24,7 @@ import {
 } from "../dominio/anexoIII.ts";
 import { segmentosDadosDeBaja } from "../dominio/bajaDeElementos.ts";
 import { type Capa, kmFueraDelRamal, type SegmentoDeCapa, seSuperponenSegmentos } from "../dominio/capas.ts";
-import { actoPorLoQueRegia, type LoQueRegia } from "../dominio/correccionDeCapas.ts";
+import { actoPorLoQueRegia, type LoQueRegia, tuvoOtroValorDelRtv } from "../dominio/correccionDeCapas.ts";
 import { formatearKm, type RechazoPosterior } from "../dominio/listadoDeRamales.ts";
 import { enLaVia, type KmDeUnosDias, llevarKm, porQueNoSeLlevan } from "../dominio/numeraciones.ts";
 import { MARCA_DE_RESERVADO } from "../dominio/textosEnLaAuditoria.ts";
@@ -75,6 +75,9 @@ export function canonico(valor: unknown): string {
   }
   return JSON.stringify(valor);
 }
+
+const OTRO_VALOR_DEL_RTV =
+  "Ya tuvieron otra velocidad u otra carga por eje, y cambiarla, también a la baja, lo decide el RTV (técnico 25.3.7.9)";
 
 /** Los segmentos de una fila, uno por capa, desde la vigencia de la importación. */
 const segmentosDeLaFila = (f: FilaDelAnexoIII, vigenteDesde: string) =>
@@ -217,17 +220,18 @@ export async function importarAnexoIII<E>(
       const historia = historias.get(f.ramal) ?? (await loQueRegiaEn(trx, [f.ramal]));
       historias.set(f.ramal, historia);
       const deEstaVia = enLaVia(n, f, vigenteDesde);
-      const pidenActo = segmentosDeLaFila(f, vigenteDesde).flatMap((nuevo) => {
-        const porQue = actoPorLoQueRegia(historia, { ...nuevo, enLaVia: deEstaVia });
-        return porQue === null ? [] : [{ capa: nuevo.capa, porQue }];
+      // REQ-RED-010 (técnico 25.3.7.9): tampoco trae al RTV que decide cambiar la velocidad o la carga por eje, también a la
+      // baja: dar de baja el segmento por mal cargado y reimportar otro valor sería cambiarla sin que nadie la decida.
+      const porSegmento = segmentosDeLaFila(f, vigenteDesde).flatMap((nuevo) => {
+        const enSuVia = { ...nuevo, enLaVia: deEstaVia };
+        const acto = actoPorLoQueRegia(historia, enSuVia);
+        const rtv = tuvoOtroValorDelRtv(historia, enSuVia);
+        if (acto === null && !rtv) return [];
+        return [{ capa: nuevo.capa, porQue: acto ?? OTRO_VALOR_DEL_RTV, acto: acto !== null, rtv }];
       });
-      if (pidenActo.length > 0) {
-        const porQue = [...new Set(pidenActo.map((p) => p.porQue))].join(". ");
-        const sigue = comoSeguirPorSegmento(
-          linea,
-          f,
-          pidenActo.map((p) => p.capa),
-        );
+      if (porSegmento.length > 0) {
+        const porQue = [...new Set(porSegmento.map((p) => p.porQue))].join(". ");
+        const sigue = comoSeguirPorSegmento(linea, f, porSegmento);
         rechazar(f, "superposicion", `Otro segmento ya había ocupado esos km. ${porQue}. ${sigue}`);
         continue;
       }

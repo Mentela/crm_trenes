@@ -30,6 +30,7 @@ import {
   type ContadorEnCurso,
   crearContadorEnCurso,
   instalarTopesAntesDeParsear,
+  type PlazosDelCuerpo,
   topeEnCurso,
 } from "./topesAntesDeParsear.ts";
 
@@ -52,6 +53,11 @@ const SOLO_C3: Usuario = {
 };
 
 const VENTANA_MS = 60_000;
+/**
+ * Cuánto se espera, con la máquina cargada, a preparar la base y a mandar un cuerpo por partes de más de 10 MiB (T1-620). No
+ * mide el corte: eso lo dicen el 413 de un cuerpo que no termina nunca y los relojes de la API, que ahí no llegan a vencer.
+ */
+const PLAZO_CON_CARGA_MS = 240_000;
 const RECLAMOS = "/bienes/reclamos";
 const CONSTATACION = "POST /bienes/reclamos/:id/constatacion";
 
@@ -195,6 +201,8 @@ async function appCon(limite: {
   enCurso?: ContadorEnCurso;
   /** Retiene la verificación del token (el `onRequest` asíncrono de la identidad) hasta que el test la suelta. */
   retencionDeLaIdentidad?: ReturnType<typeof crearRetencion>;
+  /** Sin esto, los de la API. */
+  plazosDelCuerpo?: PlazosDelCuerpo;
 }) {
   const enCurso = limite.enCurso ?? crearContadorEnCurso({ maximo: 1 });
   const bienes = crearPluginDeBienes({
@@ -214,6 +222,7 @@ async function appCon(limite: {
       : verificar,
     modulos: [montarBajoSuPrefijo({ nombre: "bienes", prefijo: "/bienes" }, bienes)],
     limiteDeSubidasDeLaConstatacion: { pedidos: limite.pedidos, ventanaMs: limite.ventanaMs, reloj, enCurso },
+    ...(limite.plazosDelCuerpo ? { plazosDelCuerpo: limite.plazosDelCuerpo } : {}),
   });
   const limites = new Map<string, number>();
   app.addHook("onRoute", (ruta) => {
@@ -410,7 +419,7 @@ beforeAll(async () => {
   bienes.c3 = await bien(app, CONCESIONARIO, "c3");
   bienes.c4 = await bien(app, CONCESIONARIO, "c4");
   bienes.otraEmpresa = await bien(app, OTRA_EMPRESA, "c3");
-}, 60_000);
+}, PLAZO_CON_CARGA_MS);
 
 afterAll(async () => {
   retencionDelAlmacen.soltarTodas();
@@ -479,8 +488,15 @@ describe("topes de las subidas de la constatación antes de leer el cuerpo (T1-3
     expect(valido.statusCode, valido.body).toBe(429);
   });
 
-  it("REQ-BIE-007: un cuerpo por partes se corta con 413 apenas pasa el bodyLimit de la ruta, sin esperar a que termine", async () => {
-    const { app, limiteDelActa, enCurso } = await appCon({ pedidos: 100, ventanaMs: VENTANA_MS });
+  it("REQ-BIE-007: un cuerpo por partes se corta con 413 apenas pasa el bodyLimit de la ruta, sin esperar a que termine", {
+    timeout: PLAZO_CON_CARGA_MS,
+  }, async () => {
+    const { app, limiteDelActa, enCurso } = await appCon({
+      pedidos: 100,
+      ventanaMs: VENTANA_MS,
+      // Vencen después que el test: si algo cierra la conexión, es el corte por tamaño y no el minuto sin datos.
+      plazosDelCuerpo: { sinDatosMs: 2 * PLAZO_CON_CARGA_MS, totalMs: 2 * PLAZO_CON_CARGA_MS },
+    });
     const id = await reclamoNuevo(app);
     const puerto = await escuchar(app);
     const mib = Buffer.alloc(1024 * 1024, "A");
