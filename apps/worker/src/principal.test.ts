@@ -266,4 +266,81 @@ describe("proceso del worker", () => {
     },
     60_000,
   );
+
+  it.each([
+    ["uncaughtException", "throw error"],
+    ["unhandledRejection", "Promise.reject(error)"],
+  ])(
+    "REQ-PLA-003: un error que nadie atendió (%s) cierra el proceso con 1 y no deja su mensaje ni su detalle en ninguna salida",
+    async (origen, falla) => {
+      base = await crearBaseDePrueba();
+      // Se carga antes que el worker y falla cuando el test se lo pide, ya iniciado.
+      const provocar = `process.on("SIGUSR2", () => {
+        const error = Object.assign(new RangeError("Juana Inventada"), { detail: "Key (dni)=(99111222)" });
+        ${falla};
+      });`;
+      const { proceso, salida } = lanzar({
+        DATABASE_URL: base.url,
+        NODE_ENV: "development",
+        LOG_LEVEL: "info",
+        NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(provocar)}`,
+      });
+      await vi.waitFor(() => expect(salida.stdout).toContain('"msg":"worker iniciado"'), {
+        timeout: 45_000,
+        interval: 200,
+      });
+      proceso.kill("SIGUSR2");
+      const [codigo] = await once(proceso, "close");
+
+      expect(codigo).toBe(1);
+      for (const dato of ["Juana", "99111222"]) expect(salida.stdout + salida.stderr).not.toContain(dato);
+      const linea = salida.stdout.split("\n").find((l) => l.includes("error sin atender"));
+      expect(JSON.parse(linea ?? "{}")).toMatchObject({
+        proceso: "worker",
+        level: 60,
+        origen,
+        falla: { clase: "RangeError" },
+      });
+    },
+    60_000,
+  );
+
+  it.each<[string, string, object]>([
+    [
+      "una cola con otra política, y el log la nombra",
+      `select pgboss.create_queue('exportacion.completa', '{"policy":"standard"}')`,
+      { msg: expect.stringContaining("La cola exportacion.completa existe con la política standard") },
+    ],
+    [
+      "un permiso que falta, y el log dice qué código dio la base",
+      "revoke select on pgboss.version from crm_worker",
+      { msg: "el worker no pudo arrancar", falla: { clase: "DatabaseError", codigo: "42501" } },
+    ],
+  ])(
+    "REQ-PLA-003: en producción no arranca con %s",
+    async (_, preparar, queda) => {
+      base = await crearBaseDePrueba();
+      await base.migrar(RAIZ_DEL_MONOREPO);
+      await marcarBase(base);
+      await base.pool.query(preparar);
+      const { proceso, salida } = lanzar({
+        ...CONCESION_DE_PRODUCCION,
+        ...EXPORTACION_DE_PRODUCCION,
+        DATABASE_URL_WORKER: base.urlWorker,
+        NODE_ENV: "production",
+        LOG_LEVEL: "info",
+      });
+      const [codigo] = await once(proceso, "close");
+
+      expect(codigo).toBe(1);
+      const errores = salida.stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+        .filter((l) => l.level === 50);
+      expect(errores.at(-1)).toMatchObject(queda);
+      for (const linea of errores) expect(linea).not.toHaveProperty("err");
+    },
+    60_000,
+  );
 });

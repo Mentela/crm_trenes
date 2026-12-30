@@ -8,8 +8,8 @@
 // Como todo handler, una tarea es idempotente: pg-boss la reintenta si falla, dos veces enseguida (su valor por
 // omisión) o las que diga `reintentos`. Con 0, la que falla queda `failed` y el próximo intento es la corrida siguiente
 // del cron: un trabajo fallido no ocupa la cola `singleton`.
-// El error de cada intento queda en el log, y pg-boss recibe una `TareaFallida` con el código y sin el mensaje, que puede
-// citar un dato de una persona (Ley 25.326, art. 4; T1-540).
+// De cada intento que falla queda en el log dónde falló, y pg-boss recibe una `TareaFallida` con el código: nunca el
+// mensaje, que puede citar un dato de una persona (Ley 25.326, arts. 4 y 9; T1-540 y T1-582).
 import type { Kysely } from "@crm/db";
 import { codigoSeguro } from "@crm/eventos/fallas";
 import { PgBoss, type SendOptions } from "pg-boss";

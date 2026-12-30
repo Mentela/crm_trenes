@@ -9,8 +9,8 @@
 //  - `encoladoPor`: el evento que lo encola. El worker arma un suscriptor del despachador que valida los datos del
 //    evento con el esquema del trabajo y lo encola dentro de la transacción de la recepción (idempotente por
 //    `evento.id`, ADR 0003: si la recepción ya existe, el despachador no lo vuelve a correr).
-// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. El error de cada intento queda en el
-// log; pg-boss guarda en `pgboss.job.output` lo que se lanza, con todas sus propiedades, así que recibe un
+// Como todo handler, `manejar` es idempotente: pg-boss lo reintenta si lanza. De cada intento queda en el log dónde
+// falló (T1-582); pg-boss guarda en `pgboss.job.output` lo que se lanza, con todas sus propiedades, así que recibe un
 // `TrabajoFallido` con el código y sin el mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; T1-512).
 import type { Kysely, Transaction } from "@crm/db";
 import type { Evento, Suscriptor } from "@crm/eventos";

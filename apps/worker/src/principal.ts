@@ -6,10 +6,14 @@ import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./c
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDelArranque } from "./configuracionDeLosModulos.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
-import { paraElLog } from "./fallas.ts";
+import { escribirFalla } from "./fallas.ts";
+import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
 import { crearLog } from "./log.ts";
 import { MarcaNoAdmitida } from "./marcaDeProduccion.ts";
+import { PoliticaDeColaDistinta } from "./trabajos.ts";
 import { crearWorker } from "./worker.ts";
+
+instalarFallasDelProceso(process, crearLog("fatal"));
 
 /** Lee las configuraciones y, si alguna falla, nombra juntos los problemas de todas. */
 function leer<T>(lectura: () => T, problemas: string[]): T | undefined {
@@ -49,11 +53,10 @@ instalarApagado({ proceso: process, detener: worker.detener, log, salir: (codigo
 try {
   await worker.iniciar();
 } catch (error) {
-  // Con el esquema (o el de pg-boss) atrasado el mensaje ya dice qué hacer (migrar con la credencial del migrador,
-  // ADR 0011 y 0018).
+  // El mensaje va solo en estos cuatro, que escribe el worker para quien despliega: dicen qué hacer y no citan otro error.
   if (error instanceof EsquemaDesactualizado) log.error({ pendientes: error.pendientes.length }, error.message);
-  else if (error instanceof PgBossDesactualizado) log.error(error.message);
+  else if (error instanceof PgBossDesactualizado || error instanceof PoliticaDeColaDistinta) log.error(error.message);
   else if (error instanceof MarcaNoAdmitida) log.error({ motivo: error.motivo }, error.message);
-  else log.error({ err: paraElLog(error) }, "el worker no pudo arrancar");
+  else escribirFalla(log, error, {}, "el worker no pudo arrancar");
   process.exit(1);
 }
