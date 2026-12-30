@@ -15,6 +15,10 @@ Registrar la velocidad máxima y la carga por eje permanentes de cada segmento c
 
 ## Criterio de aceptación
 
+- **Se construye sobre lo que ya existe.** Las capas `velocidad` y `carga-por-eje` ya tienen vigencia, correcciones y el acto que se pide si suben ([T1-444](T1-444-red-ferroviaria-prioridad-alta-cargar-las-capas-de-via-que-congela-el-acta.md)). No hay una segunda tabla de valores permanentes. Lo que se suma es el RTV, su fundamento y la autorización.
+- **La misma regla por todas las rutas:** una suba no esquiva la autorización por `/red/correcciones` ni declarándola `mal-cargado`, con un test por ruta.
+- **El RTV es una persona:** se guardan su nombre y su cargo, y no van en el evento ni en el log (Ley 25.326, art. 4), con test.
+
 - Cada cambio de velocidad máxima o de carga por eje de un segmento es un registro nuevo con fecha desde, el RTV que lo decide y su fundamento; un aumento sin la autorización registrada se rechaza (test REQ-RED-010).
 - La consulta a una fecha devuelve el valor vigente ese día, también para fechas pasadas después de un cambio (test REQ-RED-010).
 - Agrega al puerto `ConsultasDeRed` (solo tipos en `src/contratos.ts`, implementación en `src/consultas.ts`) `velocidadVigente(conexion, { ramal, km, fecha })` y `velocidadesDeTramo(conexion, { ramal, kmDesde, kmHasta, fecha })`, que devuelven por segmento la velocidad máxima y la carga por eje permanentes, su fecha desde y su RTV, y aparte las precauciones vigentes que se superponen. La implementación se prueba contra la base.
@@ -35,6 +39,7 @@ Registrar la velocidad máxima y la carga por eje permanentes de cada segmento c
 
 ## Notas
 
+- Puesta al día por la sesión de revisión, 2026-12-29: la tarea era anterior a las capas de la vía. Los tres primeros criterios mandan sobre los demás.
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): se agrega la separación de funciones (concesionario, o subcontratista en sus ramales) para que un operador no cambie velocidades ni cargas por eje.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): se enlaza en las fuentes el ADR 0012, que respalda el contrato de eventos fijado por el consumidor.

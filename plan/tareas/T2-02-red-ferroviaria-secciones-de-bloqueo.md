@@ -34,5 +34,6 @@ Registrar los sectores y las secciones de bloqueo (SB) de cada ramal con su vige
 
 ## Notas
 
+- Las secciones de bloqueo no se congelan con el acta: ordenan la circulación y no son un bien recibido. Interpretación de la sesión de revisión, 2026-12-29: validar con el asesor.
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): se agrega la separación de funciones (concesionario, o subcontratista en sus ramales) para que un operador no cambie las secciones de bloqueo.
