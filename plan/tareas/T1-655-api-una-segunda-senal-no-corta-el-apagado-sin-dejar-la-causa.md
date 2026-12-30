@@ -20,6 +20,7 @@ Tests con el proceso real, vistos en rojo antes.
 - Se ve si la API puede arrancar con `node` directo. Si se puede, el `start` cambia y la nota dice qué se comprobó. Si no, la nota dice por qué, y se le pregunta a la sesión de revisión antes de seguir.
 - Una segunda señal durante el apagado, y una señal mientras espera para escribir una falla, no pierden la causa.
 - Usa la salida del log de `@crm/observabilidad` y borra la propia. Con el log sano, las líneas son las mismas.
+- El test del log de T1-636 se queda en `apps/api` y sigue probando el proceso real: no se borra ni se afloja al mover el código.
 - No toca el `package.json` de la raíz ni `infra/`, que son de control: si hiciera falta, lo dice la nota.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
