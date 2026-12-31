@@ -43,6 +43,7 @@ import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
 import { huellaDeContenido } from "../dominio/huella.ts";
 import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
 import {
+  type EstacionMasAllaDelLimite,
   FORMATO_DEL_INVENTARIO,
   type Omision,
   type OmisionPedida,
@@ -200,7 +201,7 @@ const informesPorArchivo = (linea: string) => sql`(
  * vía, con el fundamento de su Clase de Vía recibida (contrato 9.6.7); y los archivos importados con su informe. De lo que tiene vigencia, lo que
  * rige el día del acta: una versión no se pisa (`proteger_historia`), así que alcanza con su id. Parte de esto se congela
  * desde T1-611 (nombres, estaciones de la concesión, límites, responsables y situaciones) y sigue contando acá entero,
- * también lo de más allá de un límite, que no se congela. De las capas cuenta, en
+ * también lo de más allá de un límite, que no se recibe. De las capas cuenta, en
  * lugar del id, lo que conserva la copia de una versión partida por un cambio posterior: su segmento, su cambio y lo que
  * dice. Una corrección que va y vuelve deja otro cambio. También las correcciones de las obras de arte y de las estaciones
  * (T1-420), que alcanzan a las de fuera de la concesión; su clave va solo si hay alguna, para que un acta registrada antes de que existieran se pueda
@@ -266,6 +267,8 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
 type FotoDeLaRed = {
   cantidades: CantidadesDelInventario;
   pasosSinCondicionLegal: number;
+  /** `null` si el acta es de un formato que no las lleva. */
+  estacionesMasAllaDelLimite: EstacionMasAllaDelLimite[] | null;
   vacia: boolean;
   delInventario: string;
   delResto: string;
@@ -301,6 +304,7 @@ async function fotoDeLaRed(conexion: Conexion, acta: DatosDelActa, conQue: ConQu
   return {
     cantidades: contar(elementos),
     pasosSinCondicionLegal: elementos.filter((e) => "sinDato" in Object(e.atributos.condicionLegal)).length,
+    estacionesMasAllaDelLimite: contenido.formato === undefined ? null : contenido.estacionesMasAllaDelLimite,
     vacia: elementos.length === 0,
     delInventario: huellaDeContenido(contenido),
     delResto: await huellaDelResto(conexion, acta.linea, acta.fechaDelActa),
@@ -545,6 +549,11 @@ async function responder(
 /** Lo que se congelaría al confirmar un acta pendiente, para mirarlo antes. */
 export type LoQueSeCongela = {
   cantidades: CantidadesDelInventario;
+  /**
+   * Las estaciones de los ramales de la línea que están más allá de un límite: no cuentan como recibidas, y si alguna está
+   * ahí por un km mal cargado, hay que descartar el acta y cargarla bien antes de confirmar. `null` en un acta de un formato anterior.
+   */
+  estacionesMasAllaDelLimite: EstacionMasAllaDelLimite[] | null;
   /** La red ya no es la que se registró: confirmar respondería 409. */
   cambioLaRed: boolean;
   /** Filas de los listados del pliego que se cargaron observadas o no se cargaron: cada archivo cuenta una sola vez. */
@@ -635,6 +644,7 @@ export async function actaDelUsuario(
     ...acta,
     seCongela: {
       cantidades: foto.cantidades,
+      estacionesMasAllaDelLimite: foto.estacionesMasAllaDelLimite,
       cambioLaRed: !esLaRegistrada(foto, fila),
       filas: rows[0] ?? { observadas: 0, rechazadas: 0 },
       importaciones,

@@ -11,6 +11,7 @@ import { calificacionDelEstadoCorregido } from "../dominio/datosDeObraDeArte.ts"
 import type { CasoDeCorreccion } from "../dominio/datosDePaso.ts";
 import { datosDeFila } from "../dominio/filasDelListado.ts";
 import type { ElementoDeLaRed } from "../dominio/inventarioDeInicio.ts";
+import { limiteSuperado } from "../dominio/limites.ts";
 import type { DatosDeFila } from "../dominio/listadoDeRamales.ts";
 import type { TipoDePunto } from "../dominio/puntos.ts";
 import {
@@ -19,6 +20,7 @@ import {
   type CorreccionDeEstacionRecibida,
   type CorreccionDeNombre,
   dondeQueda,
+  type EstacionMasAllaDelLimite,
   type EstacionRecibida,
   type EstacionSinUbicar,
   type FilaRecibida,
@@ -386,12 +388,15 @@ export async function completarLaRed(conexion: Conexion, consulta: Consulta, lei
   ];
   const estaciones: EstacionRecibida[] = [];
   const estacionesSinUbicar: EstacionSinUbicar[] = [];
+  const estacionesMasAllaDelLimite: EstacionMasAllaDelLimite[] = [];
   for (const p of await leerPuntos(conexion, fecha, sql<boolean>`k.ramal in ${deLosRamales(linea)}`, false)) {
     const comun = { estacionId: p.estacion_id, nombre: p.nombre, ramal: p.ramal, km: Number(p.km) };
     const lugar = { ...comun, limitesDePatio: patio(p.patio_km_inicio, p.patio_km_fin) };
     const correcciones = correccionesDe(p.estacion_id);
     const donde = dondeQueda(lugar, leida.tramos, limites);
     if (donde === "fuera-de-tramo") estacionesSinUbicar.push({ ...comun, motivo: donde, correcciones });
+    const pasado = donde === "mas-alla-del-limite" && limiteSuperado(limites, comun);
+    if (pasado) estacionesMasAllaDelLimite.push({ ...comun, limiteId: pasado.limiteId });
     if (donde !== "en-la-concesion") continue;
     const enElMapa = posicion(p.latitud, p.longitud);
     estaciones.push({
@@ -426,6 +431,7 @@ export async function completarLaRed(conexion: Conexion, consulta: Consulta, lei
     nombres,
     estaciones,
     estacionesSinUbicar,
+    estacionesMasAllaDelLimite,
     limites: limites.map((l) => ({
       limiteId: l.limiteId,
       ramal: l.ramal,

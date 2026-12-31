@@ -64,6 +64,7 @@ describe("omitir un texto anterior", () => {
         correcciones: [nombre(9, "Otra", "Persona")],
       },
     ],
+    estacionesMasAllaDelLimite: [],
     limites: [],
     responsables: [],
   });

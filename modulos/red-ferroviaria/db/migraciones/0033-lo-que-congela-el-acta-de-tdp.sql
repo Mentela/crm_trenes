@@ -1,7 +1,7 @@
 -- Qué formato congela cada Acta de TdP y qué textos omite (T1-611; REQ-RED-022; contrato 6.1.4 a 6.1.6 y 9.6.7; Ley 25.326,
 -- arts. 4 y 9). El inventario congelado ya dice los dos, dentro de su huella; el acta los guarda desde que se registra para
 -- volver a armar el mismo contenido al confirmar. Solo agrega columnas: las actas registradas antes quedan con el formato 1,
--- que es el que tenían, y sin omisiones.
+-- que es el que tenían, y sin omisiones. Las ya confirmadas y sus inventarios no se tocan.
 
 alter table actas_de_tdp
   add column formato integer not null default 1 check (formato >= 1),
@@ -13,7 +13,10 @@ comment on column actas_de_tdp.formato is
 comment on column actas_de_tdp.textos_omitidos is
   'Los textos anteriores a una corrección que no se congelan: el id de la corrección, el campo y el motivo (REQ-RED-022)';
 
--- Tampoco cambian después de registrarla. Es la función de la 0020 con las dos columnas nuevas.
+-- Tampoco cambian después de registrarla. Es la función de la 0020 con las dos columnas nuevas y una regla más: un acta del
+-- formato 1 no se confirma. Lo exige la base, y no solo la API, porque una API anterior que siga atendiendo durante el
+-- despliegue la confirmaría, y ese inventario quedaría para siempre sin estaciones, límites ni responsables. Descartarla,
+-- sí se puede.
 create or replace function red_ferroviaria.acta_de_tdp_se_responde() returns trigger
 language plpgsql as $$
 begin
@@ -27,6 +30,11 @@ begin
          old.registrada_en, old.formato, old.textos_omitidos) then
     raise exception using errcode = 'restrict_violation',
       message = 'red_ferroviaria.actas_de_tdp: un acta solo se confirma o se descarta, una vez';
+  end if;
+  if new.estado = 'confirmada' and new.formato < 2 then
+    raise exception using errcode = 'check_violation',
+      message = 'red_ferroviaria.actas_de_tdp: el acta es de un formato anterior del inventario; se descarta y se registra '
+                'de nuevo';
   end if;
   if new.estado = 'confirmada' and not exists (
     select 1 from red_ferroviaria.inventarios_de_inicio i

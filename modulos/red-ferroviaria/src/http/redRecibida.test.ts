@@ -331,7 +331,7 @@ describe("lo que congela el acta", () => {
     ]);
   });
 
-  it("REQ-RED-022: una estación que no se puede ubicar va en una lista aparte, y la de más allá del límite no es de la concesión", () => {
+  it("REQ-RED-022: una estación que no se puede ubicar va en una lista aparte, y la de más allá del límite, en otra con el límite que la deja afuera", async () => {
     expect(contenido.estacionesSinUbicar).toEqual([
       {
         ...{ estacionId: ids.sinTramo, nombre: "Sin tramo", ramal: "uc", km: 100 },
@@ -342,7 +342,13 @@ describe("lo que congela el acta", () => {
         ...{ motivo: "todavia-no-rige", correcciones: [] },
       },
     ]);
-    expect(JSON.stringify(contenido)).not.toContain('Posadas"');
+    const limiteId = await deId("select id::text as id from red_ferroviaria.limites where km = 582.4");
+    expect(contenido.estacionesMasAllaDelLimite).toEqual([
+      { estacionId: ids.masAlla, nombre: "Posadas", ramal: "uc", km: 598, limiteId },
+    ]);
+    const { estacionesMasAllaDelLimite: _, ...sinLaLista } = contenido;
+    expect(JSON.stringify(sinLaLista)).not.toContain('Posadas"');
+    expect(huellaDeContenido(sinLaLista)).not.toBe(huellaDeContenido(contenido));
   });
 
   it("REQ-RED-006: van los responsables sin los anulados, y donde no hay otro, «concesionario (por defecto)»", async () => {
@@ -564,6 +570,83 @@ describe("lo que cambió antes y después de la fecha del acta", () => {
   });
 });
 
+describe("una estación cargada más allá de un límite", () => {
+  it("REQ-RED-022: una estación mal cargada del otro lado del límite se ve con el acta pendiente y no cuenta como recibida; cargada bien, entra", async () => {
+    const e = await crear();
+    try {
+      const estaciones: Record<string, string> = {};
+      // La Belgrano también tiene una del otro lado de su límite: no es de la línea del acta.
+      for (const [linea, ramal, nombre] of [
+        ["urquiza", "UC", "Yuquerí"],
+        ["belgrano", "C", "Socompa"],
+      ] as const) {
+        await e.escribir(`${CARGA}/lineas`, { codigo: linea, nombre: linea });
+        await e.escribir(
+          `${CARGA}/listados-de-ramales`,
+          ramales(linea, [`21;1;${ramal};;231,000;582,400;351,400;;;en operación`]),
+        );
+        const alta = await e.escribir(`${CARGA}/estaciones`, {
+          linea,
+          // El km es 263: se cargó 623.
+          estaciones: [estacion(nombre, 623, ramal.toLowerCase()), estacion("Bien", 240, ramal.toLowerCase())],
+        });
+        estaciones[linea] = alta.estaciones[0].estacionId;
+      }
+      const limites: Record<string, string> = {};
+      for (const [ramal, km] of [
+        ["uc", 582.4],
+        ["uc", 600],
+        ["uc", 700],
+        ["c", 582.4],
+      ] as const) {
+        const { limiteId } = await e.escribir(`${CARGA}/limites`, {
+          ...{ ramal, km, tipo: "fin-de-concesion", fuente: "Mapa", vigenteDesde: DESDE },
+        });
+        limites[`${ramal} ${km}`] = limiteId;
+      }
+      const { actaId, huellaDelInventario } = await e.escribir(ACTAS, acta("urquiza"));
+      // La deja afuera el límite más cercano de los que pasó.
+      const limiteId = limites["uc 600"];
+      const afuera = [{ estacionId: estaciones.urquiza, nombre: "Yuquerí", ramal: "uc", km: 623, limiteId }];
+      for (const quien of [USUARIOS.otroConcesionario, USUARIOS.cnrt]) {
+        const { seCongela } = await e.leer(`${ACTAS}/${actaId}`, quien);
+        expect(seCongela.estacionesMasAllaDelLimite, quien.id).toEqual(afuera);
+        expect(seCongela.cambioLaRed).toBe(false);
+      }
+      await descartar(e, actaId);
+
+      // Si nadie la corrige, queda escrita en su lista y en ninguna otra.
+      const belgrano = await congelar(e, "belgrano");
+      expect(belgrano.estacionesMasAllaDelLimite).toEqual([
+        { estacionId: estaciones.belgrano, nombre: "Socompa", ramal: "c", km: 623, limiteId: limites["c 582.4"] },
+      ]);
+      expect(belgrano.estaciones.map((x) => x.nombre)).toEqual(["Bien"]);
+      expect(belgrano.estacionesSinUbicar).toEqual([]);
+
+      // Su km no se corrige a través del límite (`cambio-de-extension`): se libera el nombre, se da de baja y se carga bien.
+      const motivo = "Se cargó 623 y es 263";
+      const deBaja = { estacionId: estaciones.urquiza, motivo };
+      await e.rechazar(422, `${CARGA}/correcciones-de-km-de-estaciones`, { ...deBaja, km: 263 });
+      await e.escribir(`${CORRIGE}/nombres`, { de: "estacion", id: estaciones.urquiza, nombre: "Error 623", motivo });
+      await e.escribir(`${CARGA}/bajas-de-estaciones`, deBaja);
+      await e.escribir(`${CARGA}/estaciones`, { linea: "urquiza", estaciones: [estacion("Yuquerí", 263)] });
+      const otra = await e.escribir(ACTAS, acta("urquiza"));
+      expect(otra.huellaDelInventario).not.toBe(huellaDelInventario);
+      expect((await e.leer(`${ACTAS}/${otra.actaId}`)).seCongela.estacionesMasAllaDelLimite).toEqual([]);
+      const r = await confirmar(e, otra.actaId);
+      expect(r.statusCode, r.body).toBe(201);
+      const urquiza = await contenidoDe(e, "urquiza");
+      expect(urquiza.estacionesMasAllaDelLimite).toEqual([]);
+      expect(urquiza.estaciones.map((x) => [x.nombre, x.km])).toEqual([
+        ["Bien", 240],
+        ["Yuquerí", 263],
+      ]);
+    } finally {
+      await e.cerrar();
+    }
+  });
+});
+
 describe("omitir un texto anterior a una corrección", () => {
   let e: Entorno;
   let estacionId: string;
@@ -726,6 +809,12 @@ describe("omitir un texto anterior a una corrección", () => {
   });
 });
 
+/** El contenido como se armaba antes: sin decir su formato. */
+const contenidoAnterior = async (e: Entorno, linea: string) => ({
+  ...{ linea, fechaDeTdP: HOY, acta: `Acta ${linea}` },
+  elementos: await elementosDeLaRedALaFecha(e.base.db, { linea, fecha: HOY }),
+});
+
 describe("lo registrado o congelado antes de este formato", () => {
   let e: Entorno;
   beforeAll(async () => {
@@ -743,11 +832,7 @@ describe("lo registrado o congelado antes de este formato", () => {
   });
   afterAll(() => e?.cerrar());
 
-  /** El contenido como se armaba antes: sin decir su formato. */
-  const anterior = async (linea: string) => ({
-    ...{ linea, fechaDeTdP: HOY, acta: `Acta ${linea}` },
-    elementos: await elementosDeLaRedALaFecha(e.base.db, { linea, fecha: HOY }),
-  });
+  const anterior = (linea: string) => contenidoAnterior(e, linea);
 
   it("REQ-RED-022: un acta registrada antes y confirmada después responde 409 y dice por qué y qué hacer", async () => {
     const huella = huellaDeContenido(await anterior("urquiza"));
@@ -766,7 +851,10 @@ describe("lo registrado o congelado antes de este formato", () => {
     );
     const id = vieja.rows[0].id;
     // La red es la que se registró: no hay que decir que cambió.
-    expect((await e.leer(`${ACTAS}/${id}`)).seCongela.cambioLaRed).toBe(false);
+    // La lista de las estaciones de más allá de un límite no se arma con ese formato: no se dice que no hay ninguna.
+    expect((await e.leer(`${ACTAS}/${id}`)).seCongela).toMatchObject({
+      ...{ cambioLaRed: false, estacionesMasAllaDelLimite: null },
+    });
     const r = await confirmar(e, id);
     expect(r.statusCode, r.body).toBe(409);
     expect(r.json()).toMatchObject({
@@ -813,5 +901,95 @@ describe("lo registrado o congelado antes de este formato", () => {
       await expect(cambiar(actaId)).rejects.toMatchObject({ code: "23001" });
       await expect(cambiar(rows[0].id)).rejects.toMatchObject({ code: "23001" });
     }
+  });
+});
+
+describe("la API anterior, que sigue atendiendo durante el despliegue", () => {
+  let e: Entorno;
+  beforeAll(async () => {
+    e = await crear();
+    for (const [codigo, ramal] of [
+      ["urquiza", "UC"],
+      ["belgrano", "C"],
+    ] as const) {
+      await e.escribir(`${CARGA}/lineas`, { codigo, nombre: codigo });
+      await e.escribir(
+        `${CARGA}/listados-de-ramales`,
+        ramales(codigo, [`21;1;${ramal};;1,000;9,000;8,000;;;en operación`]),
+      );
+    }
+  });
+  afterAll(() => e?.cerrar());
+
+  /** Lo que escribe la API anterior, con sus mismas sentencias y con `crm_app`: no conoce el formato ni lo omitido. */
+  const comoLaApiAnterior = {
+    async registrar(linea: string) {
+      const contenido = await contenidoAnterior(e, linea);
+      const { rows } = await e.base.poolApp.query<{ id: string }>(
+        `insert into red_ferroviaria.actas_de_tdp as a
+                (linea, fecha_del_acta, referencia_del_acta, archivo_clave, archivo_version, archivo_huella, archivo_tamano,
+                 huella_del_inventario, huella_del_resto, registrada_por, registrada_en)
+         values ($1, $2::date, $3, $4, '1', $5, 20, $6, $5, 'usuario:quien-registra', now()) returning a.id::text as id`,
+        [linea, HOY, contenido.acta, `vieja/${linea}.pdf`, "a".repeat(64), huellaDeContenido(contenido)],
+      );
+      return { id: rows[0]?.id as string, contenido };
+    },
+    /** Congela y confirma en una transacción, como hace: si la base rechaza algo, no queda nada. */
+    async confirmar(id: string, contenido: Awaited<ReturnType<typeof contenidoAnterior>>) {
+      const conexion = await e.base.poolApp.connect();
+      try {
+        await conexion.query("begin");
+        const { rows } = await conexion.query(
+          `insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
+           values ($1, $2::date, $3, $4::jsonb, $5, 'usuario:quien-confirma') returning id::text as id`,
+          [contenido.linea, HOY, contenido.acta, jsonCanonico(contenido), huellaDeContenido(contenido)],
+        );
+        await conexion.query(
+          `update red_ferroviaria.actas_de_tdp a
+              set estado = 'confirmada', respondida_por = 'usuario:quien-confirma', respondida_en = now(),
+                  inventario_id = $2::bigint, motivo_del_descarte = null
+            where a.id = $1::bigint`,
+          [id, rows[0].id],
+        );
+        await conexion.query("commit");
+      } catch (error) {
+        await conexion.query("rollback");
+        throw error;
+      } finally {
+        conexion.release();
+      }
+    },
+  };
+  it("REQ-RED-022: la base rechaza que la API anterior confirme un acta del formato 1, y no queda nada congelado; descartarla, sí", async () => {
+    const { id, contenido } = await comoLaApiAnterior.registrar("urquiza");
+    await expect(comoLaApiAnterior.confirmar(id, contenido)).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringMatching(/formato anterior.*descarta.*registra/i),
+    });
+    expect(await inventarioDeInicio(e.base.db, { linea: "urquiza" })).toBeNull();
+    expect((await e.leer(`${ACTAS}/${id}`)).estado).toBe("pendiente");
+    const { rowCount } = await e.base.poolApp.query(
+      `update red_ferroviaria.actas_de_tdp a
+          set estado = 'descartada', respondida_por = 'usuario:quien-confirma', respondida_en = now(),
+              inventario_id = null, motivo_del_descarte = 'Se registra de nuevo'
+        where a.id = $1::bigint`,
+      [id],
+    );
+    expect(rowCount).toBe(1);
+    expect((await congelar(e, "urquiza")).formato).toBe(2);
+  });
+
+  it("REQ-RED-022: un acta del formato 1 confirmada antes de la migración se sigue leyendo, con su inventario como se guardó", async () => {
+    const { id, contenido } = await comoLaApiAnterior.registrar("belgrano");
+    // Se confirmó cuando la base todavía no tenía la regla.
+    await e.base.pool.query("alter table red_ferroviaria.actas_de_tdp disable trigger se_responde");
+    await comoLaApiAnterior.confirmar(id, contenido);
+    await e.base.pool.query("alter table red_ferroviaria.actas_de_tdp enable trigger se_responde");
+    const leida = await e.leer(`${ACTAS}/${id}`);
+    expect(leida).toMatchObject({ estado: "confirmada", seCongela: null, textosOmitidos: [] });
+    const inventario = await inventarioDeInicio(crearDb(e.base.poolApp), { linea: "belgrano" });
+    expect(inventario).toMatchObject({ inventarioId: leida.inventarioId, verificacion: { coincide: true } });
+    expect(inventario?.contenido).toEqual(JSON.parse(jsonCanonico(contenido)));
+    expect((await e.rechazar(409, ACTAS, acta("belgrano"))).codigo).toBe("inventario-de-inicio-registrado");
   });
 });

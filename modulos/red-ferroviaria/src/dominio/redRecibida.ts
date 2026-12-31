@@ -6,7 +6,8 @@
 // - Ley 25.326, art. 4: ni quién cargó cada dato, ni el nombre de los archivos, ni el del inspector, que va por el id de su
 //   calificación.
 // - Lo corregido antes del acta lleva lo anterior, lo corregido y el id de la corrección.
-// - Lo que no se sabe va como «sin dato» y lo que no se puede ubicar, en su lista: nada se omite en silencio.
+// - Lo que no se sabe va como «sin dato», y la estación que no se puede ubicar o que está más allá de un límite, en su
+//   lista: nada se omite en silencio.
 import { ErrorDeDominio } from "@crm/nucleo";
 import type { CampoSinDato } from "./capas.ts";
 import type { CasoDeCorreccion } from "./datosDePaso.ts";
@@ -150,6 +151,19 @@ export type EstacionSinUbicar = {
   correcciones: CorreccionDeEstacionRecibida[];
 };
 
+/**
+ * Una estación de un ramal de la línea que está más allá de un límite (REQ-RED-007). No es de la concesión ni cuenta como
+ * recibida: va en su lista para que quien confirma vea si está ahí por un km mal cargado.
+ */
+export type EstacionMasAllaDelLimite = {
+  estacionId: string;
+  nombre: string;
+  ramal: string;
+  km: number;
+  /** El límite que la deja afuera: el más cercano de los que pasa. */
+  limiteId: string;
+};
+
 export type LimiteRecibido = {
   limiteId: string;
   ramal: string;
@@ -199,6 +213,7 @@ export type RedRecibida = {
   nombres: NombresRecibidos;
   estaciones: EstacionRecibida[];
   estacionesSinUbicar: EstacionSinUbicar[];
+  estacionesMasAllaDelLimite: EstacionMasAllaDelLimite[];
   limites: LimiteRecibido[];
   responsables: ResponsableRecibido[];
 };

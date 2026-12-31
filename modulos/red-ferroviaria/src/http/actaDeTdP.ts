@@ -84,6 +84,17 @@ const actaConLoQueSeCongela = respuesta("El acta y, si está pendiente, lo que s
         description: "Cuántos elementos de cada tipo",
         properties: Object.fromEntries(TIPOS_DE_ELEMENTO.map((tipo) => [tipo, entero])),
       },
+      estacionesMasAllaDelLimite: {
+        type: ["array", "null"],
+        description:
+          "Las estaciones de la línea que están más allá de un límite de la concesión, con el `limiteId` que las deja " +
+          "afuera. No cuentan como recibidas; quedan escritas aparte en el inventario. Si alguna está ahí por un km mal " +
+          "cargado, no se confirma: se descarta el acta, se da de baja la estación y se carga con su km. `null` en un acta de un formato anterior",
+        items: {
+          type: "object",
+          properties: { estacionId: id, nombre: texto, ramal: codigo, km: { type: "number" }, limiteId: id },
+        },
+      },
       cambioLaRed: { type: "boolean", description: "La red no es la que se registró: confirmar responde 409" },
       filas: {
         type: "object",
@@ -189,7 +200,7 @@ const erroresAlRegistrar = {
   ...erroresDeEscritura,
   403: sinAlcance,
   409: problema("La línea ya tiene su acta, o una pendiente, o el acta no es la del inventario inicial de bienes"),
-  413: problema("El PDF supera el tamaño máximo"),
+  413: problema("El PDF supera el tamaño máximo de archivo, o el cuerpo entero, el de la ruta"),
   415: problema("El archivo no es un PDF"),
   422: problema(
     "Falta la fecha, la referencia o el PDF; la fecha es posterior a hoy; o la línea no tiene red ese día; o " +
@@ -288,8 +299,8 @@ export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa
       schema: {
         summary: "Un acta y, si está pendiente, lo que se congela al confirmarla (REQ-RED-022)",
         description:
-          "Cantidades por tipo, filas observadas, datos «sin dato», lo que está en km sin tramo el día del acta, los textos " +
-          "que se omiten y si la red cambió desde el registro.",
+          "Cantidades por tipo, filas observadas, datos «sin dato», lo que está en km sin tramo el día del acta, las " +
+          "estaciones más allá de un límite, los textos que se omiten y si la red cambió desde el registro.",
         tags,
         params,
         response: { 200: actaConLoQueSeCongela, ...erroresDeLectura },
