@@ -24,6 +24,7 @@ import type { TablasDeTrafico } from "../db/esquema.ts";
 import type { LineaDeLaConcesion } from "../dominio/catalogos.ts";
 import { numeroDelTren } from "../dominio/circulaciones.ts";
 import {
+  cambiaLaVia,
   cambiosDeLaRed,
   DIAS_SEGUIDOS,
   juntarSinVelocidad,
@@ -32,6 +33,7 @@ import {
   lecturasDe,
   medirRecorrido,
   type Punto,
+  primerosSinTramo,
   salidasDespuesDe,
   sinAceptar,
   ULTIMO_DIA,
@@ -402,9 +404,10 @@ const candadoDelSurco = (trx: Trx, id: string) =>
 /**
  * Los días, después de `desde`, en los que la red ya tiene cargado que algo cambia en los km del recorrido. El puerto no los
  * lista: contesta cómo está un día, con el principio y el fin de lo que rige. Se miran el primer día, los que le siguen, el
- * último posible y, por cada cambio que aparece, el día anterior y el mismo, hasta que no aparece ninguno nuevo.
+ * último posible y, por cada cambio que aparece, el día anterior y el mismo, hasta que no aparece ninguno nuevo. En los días
+ * seguidos se compara además cada uno con el anterior: así se ve lo que cambia aunque nada diga su fecha.
  *
- * Se escapa lo que no rige ninguno de esos días: una velocidad o una precaución que empieza y termina más allá de
+ * Se escapa lo que no rige ninguno de esos días: un tramo, una velocidad o una precaución que empieza y termina más allá de
  * `DIAS_SEGUIDOS`, entre dos tiempos sin nada cargado en esos km.
  */
 async function cambiosYaCargados(red: LectorDeLaRed, puntos: readonly Punto[], desde: FechaCivil) {
@@ -418,8 +421,14 @@ async function cambiosYaCargados(red: LectorDeLaRed, puntos: readonly Punto[], d
         porVer.push(sumarDias(dia, -1), dia);
       }
     };
-    for (let i = 1; i < DIAS_SEGUIDOS; i++)
-      anotar(cambiosDeLaRed(await red.velocidades(ramal, sumarDias(desde, i)), [], desde));
+    let ayer = await red.velocidades(ramal, desde);
+    for (let i = 1; i < DIAS_SEGUIDOS; i++) {
+      const dia = sumarDias(desde, i);
+      const hoy = await red.velocidades(ramal, dia);
+      anotar(cambiosDeLaRed(hoy, [], desde));
+      if (dia <= ULTIMO_DIA && cambiaLaVia(ayer, hoy)) anotar([dia]);
+      ayer = hoy;
+    }
     for (let dia = porVer.pop(); dia !== undefined; dia = porVer.pop()) {
       if (vistos.has(dia)) continue;
       vistos.add(dia);
@@ -431,32 +440,46 @@ async function cambiosYaCargados(red: LectorDeLaRed, puntos: readonly Punto[], d
 
 /** Lo que se le pregunta a la red sobre los km del recorrido, cada cosa una sola vez. */
 type LectorDeLaRed = ReturnType<typeof lectorDeLaRed>;
+type TramoDeLaRed = Extract<UbicacionEnLaRed, { dentro: true }>["tramo"];
 function lectorDeLaRed(red: ConsultasDeRed, trx: Trx, puntos: readonly Punto[]) {
   const leidas = new Map<string, LecturaDeVia>();
-  const kmDe = (ramal: string) => puntos.filter((p) => p.ramal === ramal).map((p) => p.km);
-  return {
-    async velocidades(ramal: string, fecha: FechaCivil): Promise<LecturaDeVia> {
-      const clave = `${ramal}/${fecha}`;
-      const ya = leidas.get(clave);
-      if (ya) return ya;
-      const km = kmDe(ramal);
-      const pedido = { ramal, fecha, kmDesde: Math.min(...km), kmHasta: Math.max(...km) };
-      const lectura = await red.velocidadesDeTramo?.(trx, pedido);
-      if (!lectura) throw sinLecturaDeLaRed();
-      leidas.set(clave, lectura);
-      return lectura;
-    },
-    /** Los tramos de la concesión en que caen los puntos, con su vigencia; ninguno si el ramal no tiene. */
-    async tramos(ramal: string, fecha: FechaCivil) {
-      const tramos: Extract<UbicacionEnLaRed, { dentro: true }>["tramo"][] = [];
-      for (const km of kmDe(ramal)) {
-        if (tramos.some((t) => Math.min(t.kmDesde, t.kmHasta) < km && km < Math.max(t.kmDesde, t.kmHasta))) continue;
-        const donde = await red.tramo(trx, { ramal, km, fecha });
-        if (donde.dentro) tramos.push(donde.tramo);
+  const conocidos: TramoDeLaRed[] = [];
+  async function velocidades(ramal: string, fecha: FechaCivil): Promise<LecturaDeVia> {
+    const clave = `${ramal}/${fecha}`;
+    const ya = leidas.get(clave);
+    if (ya) return ya;
+    const km = puntos.filter((p) => p.ramal === ramal).map((p) => p.km);
+    const pedido = { ramal, fecha, kmDesde: Math.min(...km), kmHasta: Math.max(...km) };
+    const lectura = await red.velocidadesDeTramo?.(trx, pedido);
+    if (!lectura) throw sinLecturaDeLaRed();
+    leidas.set(clave, lectura);
+    return lectura;
+  }
+  /**
+   * Todos los tramos de la concesión que el recorrido atraviesa ese día, con su vigencia, tenga o no un punto en cada uno;
+   * ninguno si el ramal no tiene. Los km salen de las velocidades. Un tramo que ya se leyó no se vuelve a preguntar.
+   */
+  async function tramos(ramal: string, fecha: FechaCivil): Promise<TramoDeLaRed[]> {
+    const { segmentos } = await velocidades(ramal, fecha);
+    const rigen = conocidos.filter(
+      (t) => t.ramal === ramal && t.vigenteDesde <= fecha && (t.vigenteHasta === null || fecha < t.vigenteHasta),
+    );
+    const vistos: { kmDesde: number; kmHasta: number }[] = [...rigen];
+    for (let km = primerosSinTramo(segmentos, vistos); km; km = primerosSinTramo(segmentos, vistos)) {
+      // En el medio, que es de un solo tramo: un extremo puede ser de dos.
+      const donde = await red.tramo(trx, { ramal, km: (km.kmDesde + km.kmHasta) / 2, fecha });
+      if (donde.dentro) {
+        rigen.push(donde.tramo);
+        conocidos.push(donde.tramo);
+        vistos.push(donde.tramo);
       }
-      return tramos;
-    },
-  };
+      // Si lo que contestó no toca esos km, no se vuelve a preguntar por ellos.
+      const quedan = primerosSinTramo([km], vistos);
+      if (quedan?.kmDesde === km.kmDesde && quedan.kmHasta === km.kmHasta) vistos.push(km);
+    }
+    return rigen;
+  }
+  return { velocidades, tramos };
 }
 
 /**
@@ -475,6 +498,7 @@ async function medir(
   const { consultasDeRed } = deps;
   if (!consultasDeRed?.velocidadesDeTramo) throw sinLecturaDeLaRed();
   const primerDia = primerDiaQueCircula(horario);
+  const desdeUnDia = (vigenteDesde: FechaCivil) => primerDiaQueCircula({ vigenteDesde, dias });
   /** El día en que deja de cumplir, si no es el primero de su vigencia. */
   const desdeCuando = (dia: FechaCivil) => (dia === horario.vigenteDesde ? null : dia);
   const mediciones = await deps.db
@@ -486,7 +510,7 @@ async function medir(
       const medirElDia = async (dia: FechaCivil) => {
         const lecturas: LecturaDeVia[] = [];
         for (const { ramal, fecha } of lecturasDe(puntos, dia)) lecturas.push(await red.velocidades(ramal, fecha));
-        const medicion = medirRecorrido(puntos, dia, lecturas);
+        const medicion = medirRecorrido(puntos, dia, lecturas, desdeUnDia(sumarDias(dia, 1)));
         exigirQueRespeteLaVia(medicion, desdeCuando(dia));
         return { dia, ...medicion };
       };
@@ -498,7 +522,6 @@ async function medir(
       // Si el primer día ya no cumple, no hace falta mirar los que siguen.
       const medidas = [await medirElDia(primerDia)];
       const cambios = await cambiosYaCargados(red, puntos, primerDia);
-      const desdeUnDia = (vigenteDesde: FechaCivil) => primerDiaQueCircula({ vigenteDesde, dias });
       for (const dia of salidasDespuesDe(cambios, puntos, primerDia, desdeUnDia)) medidas.push(await medirElDia(dia));
       return medidas;
     });

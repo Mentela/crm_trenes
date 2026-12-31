@@ -67,7 +67,8 @@ export function lecturasDe(puntos: readonly Punto[], primerDia: FechaCivil): Ped
 export const ULTIMO_DIA: FechaCivil = "2999-12-31";
 /**
  * Los días seguidos que se leen uno por uno desde el primero. Una precaución ya cargada con su fin, que empieza y termina
- * después, no se ve ni desde el primer día ni desde el último: la red solo contesta cómo está un día.
+ * después, no se ve ni desde el primer día ni desde el último: la red solo contesta cómo está un día. Tampoco un tramo ni una
+ * velocidad así, donde antes y después no hay nada cargado.
  */
 export const DIAS_SEGUIDOS = 31;
 
@@ -111,6 +112,39 @@ export function salidasDespuesDe(
     }
   }
   return [...salidas].sort();
+}
+
+/**
+ * Si de un día al otro cambian los km que son de algún tramo, o su velocidad. Un tramo que se da de baja no cambia la vigencia
+ * de su velocidad: los km dejan de salir en la lectura, y nada de lo que sigue rigiendo lo dice.
+ */
+export function cambiaLaVia(ayer: Pick<LecturaDeVia, "segmentos">, hoy: Pick<LecturaDeVia, "segmentos">): boolean {
+  const deUna = ({ segmentos }: Pick<LecturaDeVia, "segmentos">, via: string) =>
+    unidos(
+      segmentos
+        .filter((s) => s.via === via)
+        .map((s) => ({ ...tramoDe(s), kmPorHora: s.velocidad === SIN_DATO ? null : s.velocidad.valor.kmPorHora })),
+      (a, b) => a.kmPorHora === b.kmPorHora,
+    );
+  const vias = new Set([...ayer.segmentos, ...hoy.segmentos].map((s) => s.via));
+  return [...vias].some((via) => JSON.stringify(deUna(ayer, via)) !== JSON.stringify(deUna(hoy, via)));
+}
+
+type Kilometros = { kmDesde: number; kmHasta: number };
+/** Los primeros km de esos segmentos que no son de ninguno de esos tramos; `null` si están todos. */
+export function primerosSinTramo(segmentos: readonly Kilometros[], tramos: readonly Kilometros[]): Kilometros | null {
+  const conocidos = tramos.map(tramoDe);
+  for (const segmento of segmentos.map(tramoDe)) {
+    let desde = segmento.desde;
+    for (let t: Tramo | undefined = segmento; t; ) {
+      t = conocidos.find((c) => c.desde <= desde && desde < c.hasta);
+      if (t) desde = t.hasta;
+    }
+    if (desde >= segmento.hasta) continue;
+    const hasta = Math.min(segmento.hasta, ...conocidos.map((c) => c.desde).filter((m) => m > desde));
+    return { kmDesde: desde / 1000, kmHasta: hasta / 1000 };
+  }
+  return null;
 }
 
 /** Metros, de menor a mayor. */
@@ -177,16 +211,25 @@ const km = (metros: number) => String(metros / 1000).replace(".", ",");
 const delKm = ({ desde, hasta }: Tramo) =>
   desde === hasta ? `en el km ${km(desde)}` : `del km ${km(desde)} al ${km(hasta)}`;
 
+/** Cuándo está el tren entre dos puntos, y cuándo vuelve a salir del primero el próximo día que circula. */
+type Pasada = { sale: Date; llega: Date; vuelveASalir: Date };
+
 /** Por qué no se puede unir dos puntos en ese tiempo, en las condiciones de un día; vacío si se puede. */
 function impedimentosDe(
   { ramal, de, a }: Intervalo,
-  sale: Date,
+  { sale, llega, vuelveASalir }: Pasada,
   lectura: LecturaDeVia,
 ): { mensajes: string[]; pedazos: Pedazo[] } {
   const trayecto = tramoDe({ kmDesde: de.km, kmHasta: a.km });
   const minutos = a.llega - de.sale;
-  // Una que terminó antes de que salga el tren no cuenta. Una que empieza más tarde ese día, sí: al día siguiente rige.
-  const precauciones = lectura.precauciones.filter((p) => p.rigeHasta === null || new Date(p.rigeHasta) > sale);
+  // Reglamento operativo, art. 120: una precaución vale mientras rige. No cuenta la que terminó antes de que salga el tren, ni
+  // la que empieza cuando ya llegó y termina antes de que vuelva a salir: ninguna pasada la encuentra. La que empieza cuando ya
+  // llegó y sigue, sí: rige en la próxima.
+  const precauciones = lectura.precauciones.filter(({ rigeDesde, rigeHasta }) => {
+    if (rigeHasta === null) return true;
+    const termina = new Date(rigeHasta);
+    return termina > (new Date(rigeDesde) > llega ? vuelveASalir : sale);
+  });
   const cabeza = `Ramal ${ramal}, del km ${km(enMetros(de.km))} al ${km(enMetros(a.km))}`;
   // Reglamento operativo, art. 120: por una precaución B no se circula sin autorización de quien está en la vía.
   const cerrados = precauciones.flatMap((p) => {
@@ -213,15 +256,26 @@ function impedimentosDe(
 
 /**
  * Mide todo el recorrido del tren que sale un día con lo que rige ese día, y el siguiente si pasa la medianoche. `lecturas`
- * tiene las de `lecturasDe`, que pueden ser de más km.
+ * tiene las de `lecturasDe`, que pueden ser de más km; `proximaSalida` es el próximo día que circula.
  */
-export function medirRecorrido(puntos: readonly Punto[], dia: FechaCivil, lecturas: readonly LecturaDeVia[]): Medicion {
+export function medirRecorrido(
+  puntos: readonly Punto[],
+  dia: FechaCivil,
+  lecturas: readonly LecturaDeVia[],
+  proximaSalida: FechaCivil = sumarDias(dia, 1),
+): Medicion {
   const enLaRed = new Set<number>();
   const impedimentos: Medicion["impedimentos"] = [];
   const faltantes: (Tramo & Pick<KmSinVelocidad, "ramal" | "porque">)[] = [];
   const intervalos = intervalosDe(puntos, dia);
   for (const intervalo of intervalos) {
-    const sale = new Date(inicioDelDiaAR(dia).getTime() + intervalo.de.sale * 60_000);
+    const enMinuto = (salida: FechaCivil, minuto: number) =>
+      new Date(inicioDelDiaAR(salida).getTime() + minuto * 60_000);
+    const pasada: Pasada = {
+      sale: enMinuto(dia, intervalo.de.sale),
+      llega: enMinuto(dia, intervalo.a.llega),
+      vuelveASalir: enMinuto(proximaSalida, intervalo.de.sale),
+    };
     const mensajes = new Set<string>();
     for (const fecha of intervalo.fechas) {
       const lectura = lecturas.find((l) => l.ramal === intervalo.ramal && l.fecha === fecha);
@@ -233,7 +287,7 @@ export function medirRecorrido(puntos: readonly Punto[], dia: FechaCivil, lectur
         const aca = tramoDe({ kmDesde: punto.km, kmHasta: punto.km });
         if (lectura.segmentos.some((s) => cubre(tramoDe(s), aca))) enLaRed.add(orden);
       }
-      const medido = impedimentosDe(intervalo, sale, lectura);
+      const medido = impedimentosDe(intervalo, pasada, lectura);
       for (const mensaje of medido.mensajes) mensajes.add(mensaje);
       for (const { falta, desde, hasta } of medido.pedazos) {
         if (falta) faltantes.push({ ramal: intervalo.ramal, desde, hasta, porque: falta });

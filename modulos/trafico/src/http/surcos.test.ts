@@ -196,13 +196,15 @@ beforeAll(async () => {
 beforeEach(async () => {
   ahora = AHORA;
   soltar = () => {};
-  red.vias = [
-    { ramal: "c3", kmDesde: 0, kmHasta: 100, kmPorHora: 60 },
-    { ramal: "c4", kmDesde: 0, kmHasta: 100, kmPorHora: 60 },
-    { ramal: "uc", kmDesde: 0, kmHasta: 100, kmPorHora: 60, linea: "urquiza" },
+  red.tramos = [
+    { ramal: "c3", kmDesde: 0, kmHasta: 100 },
+    { ramal: "c4", kmDesde: 0, kmHasta: 100 },
+    { ramal: "uc", kmDesde: 0, kmHasta: 100, linea: "urquiza" },
   ];
+  red.velocidades = red.tramos.map(({ ramal, kmDesde, kmHasta }) => ({ ramal, kmDesde, kmHasta, kmPorHora: 60 }));
   red.precauciones = [];
   red.consultas = [];
+  red.consultasDeTramo = 0;
   // Nada se borra: cada test arranca de cero con la dueña y los triggers apagados.
   await sql`
     set session_replication_role = replica;
@@ -392,7 +394,7 @@ describe("el surco", () => {
 
 describe("contra la velocidad vigente de la vía", () => {
   it("REQ-TRA-005: el que no respeta la velocidad de un tramo se rechaza con el tramo que lo impide, al darlo de alta y al versionarlo", async () => {
-    red.vias = [
+    red.velocidades = [
       { ramal: "c3", kmDesde: 0, kmHasta: 10, kmPorHora: 60 },
       { ramal: "c3", kmDesde: 10, kmHasta: 20, kmPorHora: 30 },
     ];
@@ -418,7 +420,7 @@ describe("contra la velocidad vigente de la vía", () => {
 
   it("REQ-TRA-005: se mide desde el primer día que circula, no con la velocidad de hoy ni con la del día en que se carga", async () => {
     // Desde el viernes 16 se baja a 30 km/h; el surco rige desde el sábado 10 y circula solo los viernes.
-    red.vias = [
+    red.velocidades = [
       { ramal: "c3", kmDesde: 0, kmHasta: 20, kmPorHora: 60, hasta: "2027-04-16" },
       { ramal: "c3", kmDesde: 0, kmHasta: 20, kmPorHora: 30, desde: "2027-04-16" },
     ];
@@ -434,22 +436,22 @@ describe("contra la velocidad vigente de la vía", () => {
       },
     ]);
     // Al revés: con la de hoy no entraría, y con la del viernes en que empieza, sí.
-    red.vias = red.vias.map((v) => ({ ...v, kmPorHora: v.kmPorHora === 60 ? 30 : 60 }));
+    red.velocidades = red.velocidades.map((v) => ({ ...v, kmPorHora: v.kmPorHora === 60 ? 30 : 60 }));
     await noGuardaNada(() => alta({ dias: [4, 5], ...enMinutos(20) }), 422, "surco-mas-rapido-que-la-via");
     await creado({ dias: [5], ...enMinutos(20) });
   });
 
   it("REQ-TRA-005: una baja de velocidad que la red ya tiene cargada para después lo rechaza y dice desde qué día no cumple, al darlo de alta, al versionarlo y al aprobarlo", async () => {
-    const [, ...otras] = red.vias as [(typeof red.vias)[number], ...typeof red.vias];
+    const [, ...otras] = red.velocidades;
     const c3 = { ramal: "c3", kmDesde: 0, kmHasta: 100 };
-    const parejo = red.vias;
+    const parejo = red.velocidades;
     const conBajas = [
       { ...c3, kmPorHora: 60, hasta: "2027-07-01" },
       { ...c3, kmPorHora: 40, desde: "2027-07-01", hasta: "2028-01-04" },
       { ...c3, kmPorHora: 30, desde: "2028-01-04" },
       ...otras,
     ];
-    red.vias = conBajas;
+    red.velocidades = conBajas;
     const rechazado = async (hacer: () => ReturnType<typeof pedir>, desde: string) => {
       const { errores } = await noGuardaNada(hacer, 422, "surco-mas-rapido-que-la-via");
       expect(errores).toEqual([
@@ -463,15 +465,83 @@ describe("contra la velocidad vigente de la vía", () => {
     const { id } = await creado(enMinutos(40));
     await rechazado(() => versionar(id, 1, enMinutos(39)), "2028-01-04");
     // Al aprobarlo se mira igual, con lo que se cargó mientras se tramitaba.
-    red.vias = parejo;
+    red.velocidades = parejo;
     const deTramite = await creado({ tipo: "pasajeros", tren: "9", ...enMinutos(20) });
-    red.vias = conBajas;
+    red.velocidades = conBajas;
     await rechazado(() => aprobar(deTramite.id, 1), "2027-07-01");
+  });
+
+  describe("un tramo del medio que la red ya tiene dado de baja con fecha posterior, sin ningún punto del recorrido adentro", () => {
+    const c3 = (kmDesde: number, kmHasta: number, cambios: object = {}) => ({
+      ramal: "c3",
+      kmDesde,
+      kmHasta,
+      ...cambios,
+    });
+    /** Del km 5 al 25: pasa por el tramo del 10 al 20 sin parar ni tener una hora en él. */
+    const DE_PUNTA_A_PUNTA = {
+      recorrido: [
+        { ramal: "c3", km: 5, hora: "08:00" },
+        { ramal: "c3", km: 25, hora: "08:30" },
+      ],
+    };
+    const mediosDesde = (desde: string) => [
+      { campo: "aceptaKmSinVelocidad", mensaje: `Desde el ${desde}: ${DEL_MEDIO}` },
+    ];
+    const DEL_MEDIO = "Ramal c3, del km 10 al 20: no es de ningún tramo de la concesión";
+    beforeEach(() => {
+      // Su velocidad sigue sin fin: la red cierra solo el tramo.
+      red.velocidades = [c3(0, 10), c3(10, 20), c3(20, 30)].map((v) => ({ ...v, kmPorHora: 60 }));
+    });
+
+    it.each([
+      ["dentro de los primeros 31 días", MAS(15)],
+      ["más allá de los primeros 31 días", "2027-09-20"],
+    ])("REQ-TRA-005: %s lo rechaza y dice desde qué día y qué km", async (_cuando, baja) => {
+      red.tramos = [c3(0, 10), c3(10, 20, { hasta: baja }), c3(20, 30)];
+      const r = await noGuardaNada(() => alta(DE_PUNTA_A_PUNTA), 422, "km-sin-velocidad");
+      expect(r.errores).toEqual(mediosDesde(baja));
+      // Si rige desde ese día, también, y si se acepta queda a la vista.
+      const ya = await noGuardaNada(() => alta({ ...DE_PUNTA_A_PUNTA, vigenteDesde: baja }), 422, "km-sin-velocidad");
+      expect(ya.errores).toEqual([{ campo: "aceptaKmSinVelocidad", mensaje: DEL_MEDIO }]);
+      const { versiones } = await creado({ ...DE_PUNTA_A_PUNTA, aceptaKmSinVelocidad: true });
+      expect(versiones[0].kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 10, kmHasta: 20, porque: "sin-via" }]);
+    });
+
+    it("REQ-TRA-005: también si vuelve a la concesión más adelante, y si el que se da de baja empieza recién dentro del mes", async () => {
+      red.tramos = [c3(0, 10), c3(10, 20, { hasta: "2027-09-20" }), c3(10, 20, { desde: "2027-11-01" }), c3(20, 30)];
+      const vuelve = await noGuardaNada(() => alta(DE_PUNTA_A_PUNTA), 422, "km-sin-velocidad");
+      expect(vuelve.errores).toEqual(mediosDesde("2027-09-20"));
+      // El que lo reemplaza rige tres días, y entra y sale sin que cambie nada en los puntos.
+      red.tramos = [
+        c3(0, 10),
+        c3(10, 20, { hasta: MAS(15) }),
+        c3(10, 20, { desde: MAS(15), hasta: MAS(18) }),
+        c3(10, 20, { desde: MAS(20) }),
+        c3(20, 30),
+      ];
+      const corto = await noGuardaNada(() => alta(DE_PUNTA_A_PUNTA), 422, "km-sin-velocidad");
+      expect(corto.errores).toEqual(mediosDesde(MAS(18)));
+    });
+
+    it("REQ-TRA-005: por cada tramo se pregunta una vez, y no una por cada día que se mira", async () => {
+      red.tramos = [c3(0, 10), c3(10, 20), c3(20, 30)];
+      await creado(DE_PUNTA_A_PUNTA);
+      // Los primeros 31 días y el último posible.
+      expect(red.consultas).toHaveLength(32);
+      expect(red.consultasDeTramo).toBe(3);
+      [red.consultas, red.consultasDeTramo] = [[], 0];
+      red.tramos = [c3(0, 10), c3(10, 20, { hasta: "2027-09-20" }), c3(20, 30)];
+      await creado({ ...DE_PUNTA_A_PUNTA, tren: "9", aceptaKmSinVelocidad: true });
+      // Se suman el día de la baja y el anterior.
+      expect(red.consultas).toHaveLength(34);
+      expect(red.consultasDeTramo).toBe(3);
+    });
   });
 
   it("REQ-TRA-005: el tren que pasa la medianoche se mide también si el cambio lo encuentra en camino", async () => {
     // Desde el miércoles 21 el C4 baja a 10 km/h; el tren sale los martes a la noche y entra al C4 el miércoles.
-    red.vias = [
+    red.velocidades = [
       { ramal: "c3", kmDesde: 0, kmHasta: 100, kmPorHora: 60 },
       { ramal: "c4", kmDesde: 0, kmHasta: 100, kmPorHora: 60, hasta: "2027-04-21" },
       { ramal: "c4", kmDesde: 0, kmHasta: 100, kmPorHora: 10, desde: "2027-04-21", hasta: "2027-04-22" },
@@ -492,10 +562,7 @@ describe("contra la velocidad vigente de la vía", () => {
 
   it("REQ-TRA-005: también se miden los km que hoy no tienen velocidad y más adelante sí, y los que más adelante la pierden", async () => {
     const c3 = { ramal: "c3", kmDesde: 0, kmHasta: 20 };
-    red.vias = [
-      { ...c3, kmPorHora: null, hasta: "2028-02-01" },
-      { ...c3, kmPorHora: 30, desde: "2028-02-01" },
-    ];
+    red.velocidades = [{ ...c3, kmPorHora: 30, desde: "2028-02-01" }];
     const lento = await noGuardaNada(
       () => alta({ ...enMinutos(20), aceptaKmSinVelocidad: true }),
       422,
@@ -503,10 +570,9 @@ describe("contra la velocidad vigente de la vía", () => {
     );
     expect(lento.detail).toMatch(/^Desde el 2028-02-01: /);
 
-    red.vias = [
+    red.velocidades = [
       { ...c3, kmPorHora: 60, hasta: "2027-08-01" },
       { ...c3, kmHasta: 10, kmPorHora: 60, desde: "2027-08-01" },
-      { ...c3, kmDesde: 10, kmPorHora: null, desde: "2027-08-01" },
     ];
     const sinDato = await noGuardaNada(() => alta(enMinutos(20)), 422, "km-sin-velocidad");
     expect(sinDato.errores).toEqual([
@@ -519,9 +585,10 @@ describe("contra la velocidad vigente de la vía", () => {
     expect(versiones[0].kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 10, kmHasta: 20, porque: "sin-dato" }]);
 
     // Un tramo que deja de ser de la concesión no se acepta: el punto queda fuera de la red.
-    red.vias = [
-      { ...c3, kmPorHora: null, hasta: "2027-08-01" },
-      { ...c3, kmHasta: 10, kmPorHora: null, desde: "2027-08-01" },
+    red.velocidades = [];
+    red.tramos = [
+      { ...c3, hasta: "2027-08-01" },
+      { ...c3, kmHasta: 10, desde: "2027-08-01" },
     ];
     const fuera = await noGuardaNada(
       () => alta({ tren: "9", ...enMinutos(20), aceptaKmSinVelocidad: true }),
@@ -554,11 +621,34 @@ describe("contra la velocidad vigente de la vía", () => {
     await creado({ tren: "9", ...enMinutos(39) });
   });
 
+  it("REQ-TRA-005: una precaución de la tarde no rechaza al tren de la mañana, tampoco una B, y la que lo encuentra pasando sí", async () => {
+    // El sábado 10, el primer día que circula, y el martes 20.
+    for (const dia of [MAS(5), MAS(15)]) {
+      for (const tipo of [
+        { tipo: "A", velocidad: 20 },
+        { tipo: "B", velocidad: 0 },
+      ] as const) {
+        const con = (desde: string, hasta: string) => {
+          const cuando = { rigeDesde: `${dia}T${desde}:00-03:00`, rigeHasta: `${dia}T${hasta}:00-03:00` };
+          red.precauciones = [{ ramal: "c3", ...precaucion({ kmDesde: 5, kmHasta: 10, ...tipo, ...cuando }) }];
+        };
+        con("14:00", "16:00");
+        await creado({ tren: `${dia}${tipo.tipo}`, ...enMinutos(20) });
+        con("08:10", "16:00");
+        const r = await noGuardaNada(() => alta(enMinutos(20)), 422, "surco-mas-rapido-que-la-via");
+        expect(r.detail).toContain("boletín BV-12");
+      }
+    }
+  });
+
   it("REQ-TRA-005: donde falta la velocidad es «sin dato»: se rechaza diciendo dónde, salvo que se acepte expresamente, y queda a la vista", async () => {
-    red.vias = [
+    // Entre el 15 y el 16 no hay vía: las progresivas saltan.
+    red.tramos = [
+      { ramal: "c3", kmDesde: 0, kmHasta: 15 },
+      { ramal: "c3", kmDesde: 16, kmHasta: 20 },
+    ];
+    red.velocidades = [
       { ramal: "c3", kmDesde: 0, kmHasta: 5, kmPorHora: 60 },
-      { ramal: "c3", kmDesde: 5, kmHasta: 15, kmPorHora: null },
-      // Entre el 15 y el 16 no hay vía: las progresivas saltan.
       { ramal: "c3", kmDesde: 16, kmHasta: 20, kmPorHora: 60 },
     ];
     const r = await noGuardaNada(() => alta(enMinutos(30)), 422, "km-sin-velocidad");
@@ -789,19 +879,19 @@ describe("el horario de pasajeros", () => {
 
   it("REQ-TRA-005: al aprobarlo se vuelve a medir con la velocidad de la red de ese momento", async () => {
     const { id } = await creado({ ...PASAJEROS, ...enMinutos(20) });
-    const [c3, ...otras] = red.vias as [(typeof red.vias)[number], ...typeof red.vias];
-    red.vias = [{ ...c3, kmPorHora: 40 }, ...otras];
+    const [c3, ...otras] = red.velocidades as [(typeof red.velocidades)[number], ...typeof red.velocidades];
+    red.velocidades = [{ ...c3, kmPorHora: 40 }, ...otras];
     await noGuardaNada(() => aprobar(id, 1), 422, "surco-mas-rapido-que-la-via");
-    red.vias = [{ ...c3, kmPorHora: null }, ...otras];
+    red.velocidades = otras;
     await noGuardaNada(() => aprobar(id, 1), 422, "km-sin-velocidad");
-    red.vias = [c3, ...otras];
+    red.velocidades = [c3, ...otras];
     await aprobado(id, 1);
     // Los km sin velocidad que ya se aceptaron al cargarlo no frenan; otros nuevos, sí.
-    red.vias = [{ ...c3, kmHasta: 10 }, { ...c3, kmDesde: 10, kmPorHora: null }, ...otras];
+    red.velocidades = [{ ...c3, kmHasta: 10 }, ...otras];
     const otro = await creado({ ...PASAJEROS, tren: "9", ...enMinutos(20), aceptaKmSinVelocidad: true });
-    red.vias = [{ ...c3, kmPorHora: null }, ...otras];
+    red.velocidades = otras;
     await noGuardaNada(() => aprobar(otro.id, 1), 422, "km-sin-velocidad");
-    red.vias = [{ ...c3, kmHasta: 12 }, { ...c3, kmDesde: 12, kmPorHora: null }, ...otras];
+    red.velocidades = [{ ...c3, kmHasta: 12 }, ...otras];
     await aprobado(otro.id, 1);
   });
 

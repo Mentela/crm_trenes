@@ -2,27 +2,43 @@
 // `http/surcos.test.ts`.
 import type { VelocidadesDeTramo } from "@crm/red-ferroviaria/contratos";
 import { describe, expect, it } from "vitest";
-import { crearRedEnMemoria, precaucion, type ViaEnMemoria } from "../redEnMemoria.test-utils.ts";
-import { cambiosDeLaRed, lecturasDe, medirRecorrido, type Punto, salidasDespuesDe } from "./recorrido.ts";
+import {
+  crearRedEnMemoria,
+  precaucion,
+  type TramoEnMemoria,
+  type VelocidadEnMemoria,
+} from "../redEnMemoria.test-utils.ts";
+import {
+  cambiaLaVia,
+  cambiosDeLaRed,
+  lecturasDe,
+  medirRecorrido,
+  type Punto,
+  primerosSinTramo,
+  salidasDespuesDe,
+} from "./recorrido.ts";
 
 const DIA = "2027-04-05";
+const C3: TramoEnMemoria = { ramal: "c3", kmDesde: 0, kmHasta: 100 };
 const punto = (km: number, llega: number, sale = llega, ramal = "c3"): Punto => ({ ramal, km, llega, sale });
 
 async function medir(
   puntos: Punto[],
-  vias: ViaEnMemoria[],
+  velocidades: VelocidadEnMemoria[],
   precauciones: (Parameters<typeof precaucion>[0] & { ramal?: string })[] = [],
+  { tramos = [C3], proximaSalida }: { tramos?: TramoEnMemoria[]; proximaSalida?: string } = {},
 ) {
   const red = crearRedEnMemoria();
-  red.vias = vias;
+  red.tramos = tramos;
+  red.velocidades = velocidades;
   red.precauciones = precauciones.map((p) => ({ ramal: "c3", ...precaucion(p) }));
   const lecturas: VelocidadesDeTramo[] = [];
   for (const lectura of lecturasDe(puntos, DIA)) {
     lecturas.push(await red.velocidadesDeTramo({} as Parameters<typeof red.velocidadesDeTramo>[0], lectura));
   }
-  return medirRecorrido(puntos, DIA, lecturas);
+  return medirRecorrido(puntos, DIA, lecturas, proximaSalida);
 }
-const VIA: ViaEnMemoria = { ramal: "c3", kmDesde: 0, kmHasta: 100, kmPorHora: 60 };
+const VIA: VelocidadEnMemoria = { ...C3, kmPorHora: 60 };
 const mensajes = async (...args: Parameters<typeof medir>) => (await medir(...args)).impedimentos.map((i) => i.mensaje);
 
 describe("el recorrido contra la velocidad de la vía", () => {
@@ -47,7 +63,7 @@ describe("el recorrido contra la velocidad de la vía", () => {
   });
 
   it("REQ-TRA-005: en doble vía vale la menor de las dos, porque el surco no dice por cuál va", async () => {
-    const vias: ViaEnMemoria[] = [
+    const vias: VelocidadEnMemoria[] = [
       { ...VIA, via: "ascendente", kmPorHora: 90 },
       { ...VIA, via: "descendente", kmPorHora: 45 },
     ];
@@ -56,23 +72,25 @@ describe("el recorrido contra la velocidad de la vía", () => {
   });
 
   it("REQ-TRA-005: donde falta la velocidad es «sin dato», nunca la del tramo de al lado ni la de la otra vía", async () => {
-    const vias: ViaEnMemoria[] = [
+    // Entre el 30 y el 31 no hay vía. Del 10 al 20 no hay ninguna velocidad y del 20 al 30, la de una sola vía.
+    const tramos = [
+      { ...C3, kmHasta: 30 },
+      { ...C3, kmDesde: 31 },
+    ];
+    const vias: VelocidadEnMemoria[] = [
       { ...VIA, kmHasta: 10 },
-      { ...VIA, kmDesde: 10, kmHasta: 20, kmPorHora: null },
       { ...VIA, kmDesde: 20, kmHasta: 30, via: "ascendente" },
-      { ...VIA, kmDesde: 20, kmHasta: 30, via: "descendente", kmPorHora: null },
-      // Entre el 30 y el 31 no hay vía.
       { ...VIA, kmDesde: 31, kmHasta: 40 },
     ];
     // Los 19 km medidos piden 19 min; con la velocidad de al lado en el resto pedirían 40.
-    const { impedimentos, kmSinVelocidad } = await medir([punto(0, 0), punto(40, 19)], vias);
+    const { impedimentos, kmSinVelocidad } = await medir([punto(0, 0), punto(40, 19)], vias, [], { tramos });
     expect(impedimentos).toEqual([]);
     expect(kmSinVelocidad).toEqual([
       { ramal: "c3", kmDesde: 10, kmHasta: 30, porque: "sin-dato" },
       { ramal: "c3", kmDesde: 30, kmHasta: 31, porque: "sin-via" },
     ]);
     // Lo que sí se sabe alcanza para rechazarlo.
-    expect(await mensajes([punto(0, 0), punto(40, 18)], vias)).toHaveLength(1);
+    expect(await mensajes([punto(0, 0), punto(40, 18)], vias, [], { tramos })).toHaveLength(1);
   });
 
   it("REQ-TRA-005: una precaución A baja la velocidad de sus km, también donde falta la permanente, y una que no la limita no cuenta", async () => {
@@ -87,7 +105,7 @@ describe("el recorrido contra la velocidad de la vía", () => {
     expect(await mensajes(puntos(20), [VIA], [{ ...diez, velocidad: 90 }])).toEqual([]);
     expect(await mensajes(puntos(19), [VIA], [{ ...diez, velocidad: 90 }])).toHaveLength(1);
     expect(await mensajes(puntos(20), [VIA], [{ ...diez, velocidad: null, cargaPorEje: 15 }])).toEqual([]);
-    const sinDato = [{ ...VIA, kmPorHora: null }];
+    const sinDato: VelocidadEnMemoria[] = [];
     expect(await mensajes(puntos(30), sinDato, [diez])).toEqual([]);
     expect(await mensajes(puntos(29), sinDato, [diez])).toHaveLength(1);
     expect((await medir(puntos(30), sinDato, [diez])).kmSinVelocidad).toEqual([
@@ -117,6 +135,36 @@ describe("el recorrido contra la velocidad de la vía", () => {
     expect(await en({ rigeHasta: `${DIA}T11:00:00.000Z` })).toEqual([]);
     expect(await en({ rigeHasta: `${DIA}T11:00:01.000Z` })).toHaveLength(1);
     expect(await en({ rigeDesde: `${DIA}T20:00:00.000Z` })).toHaveLength(1);
+  });
+
+  it("REQ-TRA-005: una precaución que empieza cuando el tren ya pasó y termina antes de que vuelva a pasar no cuenta; la que coincide con alguna pasada, sí", async () => {
+    const recorrido = [punto(0, 8 * 60), punto(20, 8 * 60 + 20)];
+    /** `desde` y `hasta` en hora de la Argentina. */
+    const con = (puntos: Punto[], desde: string, hasta: string, cambios: object = {}, proximaSalida?: string) =>
+      mensajes(
+        puntos,
+        [VIA],
+        [{ kmHasta: 20, rigeDesde: `${desde}:00-03:00`, rigeHasta: `${hasta}:00-03:00`, ...cambios }],
+        { proximaSalida },
+      );
+    const B = { tipo: "B" as const, velocidad: 0 };
+    for (const tipo of [{}, B]) {
+      expect(await con(recorrido, `${DIA}T14:00`, `${DIA}T16:00`, tipo)).toEqual([]);
+      // Un minuto después de que llega, hasta que sale el del otro día.
+      expect(await con(recorrido, `${DIA}T08:21`, "2027-04-06T08:00", tipo)).toEqual([]);
+      // Coincide con una parte de la pasada, o con la del día siguiente.
+      expect(await con(recorrido, `${DIA}T08:19`, `${DIA}T16:00`, tipo)).toHaveLength(1);
+      expect(await con(recorrido, `${DIA}T07:00`, `${DIA}T08:01`, tipo)).toHaveLength(1);
+      expect(await con(recorrido, `${DIA}T14:00`, "2027-04-06T08:01", tipo)).toHaveLength(1);
+      // Si no vuelve a salir hasta el lunes que viene, la que dura tres días tampoco lo encuentra.
+      expect(await con(recorrido, `${DIA}T14:00`, "2027-04-08T08:00", tipo, "2027-04-12")).toEqual([]);
+      expect(await con(recorrido, `${DIA}T14:00`, "2027-04-12T08:01", tipo, "2027-04-12")).toHaveLength(1);
+      // El que pasa la medianoche está en la vía de las 23:50 a las 00:30.
+      const deNoche = [punto(0, 23 * 60 + 50), punto(20, 24 * 60 + 30)];
+      expect(await con(deNoche, "2027-04-06T14:00", "2027-04-06T16:00", tipo)).toEqual([]);
+      expect(await con(deNoche, "2027-04-06T00:10", "2027-04-06T05:00", tipo)).toHaveLength(1);
+      expect(await con(deNoche, "2027-04-06T14:00", "2027-04-06T23:51", tipo)).toHaveLength(1);
+    }
   });
 
   it("REQ-TRA-005: cada tramo se pide a la red en el día en que el tren lo pasa, y el que cruza la medianoche, en los dos", async () => {
@@ -159,7 +207,8 @@ describe("el recorrido contra la velocidad de la vía", () => {
 
   it("REQ-TRA-005: los cambios salen de la vigencia de cada velocidad, de cada tramo y de cada precaución, por día argentino", async () => {
     const red = crearRedEnMemoria();
-    red.vias = [{ ...VIA, desde: "2027-04-01", hasta: "2027-05-01" }];
+    red.tramos = [C3];
+    red.velocidades = [{ ...VIA, desde: "2027-04-01", hasta: "2027-05-01" }];
     // Termina el 9 a las 22:00 de la Argentina: el 9 todavía rige.
     const p = precaucion({ rigeDesde: "2027-04-05T12:00:00.000Z", rigeHasta: "2027-04-10T01:00:00.000Z" });
     red.precauciones = [{ ramal: "c3", ...p }];
@@ -168,5 +217,41 @@ describe("el recorrido contra la velocidad de la vía", () => {
     const tramos = [{ vigenteDesde: "2027-03-01", vigenteHasta: "2028-01-01" }];
     expect(cambiosDeLaRed(lectura, tramos, DIA).sort()).toEqual(["2027-04-10", "2027-05-01", "2028-01-01"]);
     expect(cambiosDeLaRed(lectura, [], "2027-03-15").sort()).toContain("2027-04-05");
+  });
+
+  it("REQ-TRA-005: se busca el tramo de todos los km de la vía, también donde una misma velocidad sigue por varios tramos", () => {
+    const km = (kmDesde: number, kmHasta: number) => ({ kmDesde, kmHasta });
+    // Una velocidad del 0 al 30, un salto de progresivas y otra del 31 al 40, en las dos vías.
+    const segmentos = [km(0, 30), km(31, 40), km(31, 40)];
+    expect(primerosSinTramo(segmentos, [])).toEqual(km(0, 30));
+    // Los tramos se conocen de a uno, en cualquier orden y en cualquier sentido.
+    expect(primerosSinTramo(segmentos, [km(20, 10)])).toEqual(km(0, 10));
+    expect(primerosSinTramo(segmentos, [km(20, 10), km(0, 10)])).toEqual(km(20, 30));
+    expect(primerosSinTramo(segmentos, [km(20, 10), km(0, 10), km(20, 30)])).toEqual(km(31, 40));
+    expect(primerosSinTramo(segmentos, [km(20, 10), km(0, 10), km(20, 30), km(31, 50)])).toBeNull();
+  });
+
+  it("REQ-TRA-005: la vía cambió de un día al otro si cambian los km que cubre o su velocidad, no si cambia solo dónde se corta", async () => {
+    const red = crearRedEnMemoria();
+    red.tramos = [
+      { ...C3, kmHasta: 10 },
+      { ...C3, kmDesde: 10, kmHasta: 20, hasta: "2027-04-06" },
+      { ...C3, kmDesde: 20 },
+    ];
+    red.velocidades = [VIA];
+    const conexion = {} as Parameters<typeof red.velocidadesDeTramo>[0];
+    const el = (fecha: string) => red.velocidadesDeTramo(conexion, { ramal: "c3", fecha, kmDesde: 0, kmHasta: 30 });
+    const [entera, conHueco] = [await el(DIA), await el("2027-04-06")];
+    expect(cambiaLaVia(entera, conHueco)).toBe(true);
+    expect(cambiaLaVia(conHueco, await el("2027-04-07"))).toBe(false);
+    red.velocidades = [
+      { ...VIA, kmHasta: 5 },
+      { ...VIA, kmDesde: 5 },
+    ];
+    expect(cambiaLaVia(entera, await el(DIA))).toBe(false);
+    red.velocidades = [{ ...VIA, kmHasta: 5 }];
+    expect(cambiaLaVia(entera, await el(DIA))).toBe(true);
+    red.velocidades = [{ ...VIA, kmPorHora: 50 }];
+    expect(cambiaLaVia(entera, await el(DIA))).toBe(true);
   });
 });
