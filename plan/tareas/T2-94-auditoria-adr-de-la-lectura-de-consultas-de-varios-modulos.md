@@ -3,7 +3,7 @@ id: T2-94
 titulo: Auditoría: prioridad alta: ADR de la lectura de consultas de varios módulos y de sus campos
 etapa: 2
 modulo: plataforma/auditoria
-estado: bloqueada
+estado: hecha
 depende: []
 requisitos: [REQ-ACC-019]
 requiere_humano: true
@@ -39,6 +39,7 @@ El informe de accesos de vinculados necesita leer las consultas auditadas de tod
   - **e) Publicaciones por versión:** cada una lista qué versiones cubre. El registro guarda `version` y `publicacionId`; salen `publicado` y `cambiadoEn`.
   - **f) Ramales:** una entrada por dato con su lista. El informe muestra el dato si comparte al menos uno.
   - **g) Actor:** lo arma la función a partir del usuario.
+- **Hecha, 2026-12-30:** la sesión de revisión aceptó el ADR 0025, por delegación, y Lorenzo integra la PR que cambia su estado: `pr.mjs` no deja que una sesión lo haga sola. T2-99 lleva la lista de abajo a cada tarea.
 - **El costo de la cabeza** sale de una prueba propia, con base local y máquina compartida. No se volvió a medir. Los valores de 2 s, 3, 1 y 2 conexiones y el ejemplo de volumen son propuestas, no medidas.
 - **Agregado al escribirlo, para que la sesión de revisión lo confirme:**
   - Una lectura de algo no publicado da 404 también en tráfico y boletines. T2-20 y T2-81 pedían 403, que confirma que existe; es lo ya decidido para T2-92 en `plan/decisiones.md`.
@@ -100,7 +101,7 @@ Lo hace una PR de plan; esta no toca esas tareas.
 
 - **Tema:** 6. Auditoría encadenada y anclas
 - **Prioridad:** alta
-- **Qué cambió:** se propone, en el ADR 0025, qué guarda la auditoría cuando alguien consulta información no publicada, o cuando un operador vinculado recibe algo ya publicado; quién lee esas consultas; y qué pasa si la auditoría está ocupada. Los puntos abiertos los resolvió la sesión de revisión. No cambia código.
+- **Qué cambió:** el ADR 0025 quedó aceptado el 2026-12-30. Fija qué guarda la auditoría cuando alguien consulta información no publicada, o cuando un operador vinculado recibe algo ya publicado; quién lee esas consultas; y qué pasa si la auditoría está ocupada. Los puntos abiertos los resolvió la sesión de revisión, por delegación, y la aceptación la integra Lorenzo. No cambia código.
 - **Por qué es sensible:** con esos registros se prueba que ningún operador vinculado leyó algo antes de su publicación (contrato 7.2.10.2; anexo IV 5.2: 5.000 UP por infracción). Lo registrado no se puede corregir ni borrar, y dice qué leyó cada persona (Ley 25.326, arts. 4 y 9).
 - **Qué mirar:** ¿se acepta que lo que leyó cada persona salga en la exportación completa, aunque se pida sin datos reservados? Es para el asesor. ¿Está bien que, con la auditoría ocupada, un vinculado no reciba ni lo ya publicado, y que el personal que opera sí reciba el programa en curso, aunque esa lectura quede solo en el log? ¿Y que un intento rechazado que no se pudo registrar también quede solo ahí? Si es así, ¿quién guarda y lee ese log, por cuánto tiempo, y cómo se precisa el texto de REQ-ACC-019?
-- **Si está mal:** mientras nada se implemente, se cambia el ADR. Con consultas ya registradas, los campos nuevos valen solo de ahí en adelante.
+- **Si está mal:** mientras nada se implemente, se corrige con otro ADR que reemplace a este. Con consultas ya registradas, los campos nuevos valen solo de ahí en adelante.
