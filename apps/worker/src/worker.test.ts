@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import type { Configuracion } from "./configuracion.ts";
 import { EsquemaDesactualizado, PgBossDesactualizado } from "./esquema.ts";
 import { marcarBase } from "./pruebas.test-utils.ts";
-import type { TareaProgramada } from "./tareas.ts";
+import { type TareaProgramada, validarTareas } from "./tareas.ts";
 import type { TrabajoADemanda } from "./trabajos.ts";
 import { crearWorker, RAIZ_DEL_MONOREPO, type Worker } from "./worker.ts";
 
@@ -199,6 +199,23 @@ describe("worker", () => {
       );
     }
   }, 40_000);
+
+  it("una tarea con una espera que pg-boss rechazaría, o sin reintentos que esperar, no arma el worker (T1-667)", () => {
+    const tarea: TareaProgramada = { nombre: "peaje.liquidacion", cron: "0 3 1 1 *", async manejar() {} };
+    const espera = { inicialSegundos: 60, maximaSegundos: 1800 };
+    for (const mal of [
+      { espera },
+      { espera, reintentos: 0 },
+      { reintentos: 2, espera: { ...espera, inicialSegundos: 0 } },
+      { reintentos: 2, espera: { ...espera, inicialSegundos: 1.5 } },
+      { reintentos: 2, espera: { ...espera, maximaSegundos: 59 } },
+    ]) {
+      expect(() => validarTareas([{ ...tarea, ...mal }]), JSON.stringify(mal)).toThrow(
+        "La tarea peaje.liquidacion tiene una espera inválida",
+      );
+    }
+    expect(() => validarTareas([{ ...tarea, reintentos: 2, espera }])).not.toThrow();
+  });
 
   it("apagado prolijo: termina el handler del outbox en curso y confirma su efecto", async () => {
     const base = await nuevaBase();

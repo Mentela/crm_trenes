@@ -45,7 +45,7 @@ import {
   crearTrabajoDeExportacionCompleta,
   type DependenciasDeExportacionCompleta,
 } from "./exportacion/exportacionCompleta.ts";
-import type { TareaProgramada } from "./tareas.ts";
+import { REINTENTOS_DE_UNA_VEZ_POR_DIA, type TareaProgramada } from "./tareas.ts";
 import type { TrabajoADemanda } from "./trabajos.ts";
 
 /** Lo que el punto de composición pone a disposición de las fábricas. */
@@ -98,7 +98,10 @@ export const modulos: readonly ModuloDelWorker[] = [
       const configuracion = configuracionDeTareasDeSucesos(concesion);
       return [
         ...tareasDeSucesos,
-        ...crearTareasDeSucesos(configuracion),
+        // Contrato 7.6.2.3 y 7.6.2.4: los relojes del plan de respuesta. Corre una vez por día, y lo que un intento no avisó
+        // sale en el siguiente con el estado de ese momento: el aviso guarda la hora en que salió, así que lee el reloj del
+        // sistema también en un reintento (T1-667). Lo mismo la remisión del registro, abajo.
+        ...crearTareasDeSucesos(configuracion).map(unaVezPorDia),
         // Técnico 8.3.1 y contrato 24.3.1: restitución, restablecimiento y hecho relevante avisan a la hora 18 y al
         // vencer las 24 h (T1-27).
         crearTareaDeRelojesDelSuceso(configuracion),
@@ -110,7 +113,7 @@ export const modulos: readonly ModuloDelWorker[] = [
         crearTareaDePartesSinEnviar(configuracion),
         // Técnico 8.4.1 y contrato 7.6.5.1: el registro semestral se remite a la CNRT; avisa por vencer y vencido
         // (REQ-SUC-014; T1-145).
-        crearTareaDeRemisionDelRegistro(configuracion),
+        unaVezPorDia(crearTareaDeRemisionDelRegistro(configuracion)),
       ];
     },
   },
@@ -160,7 +163,7 @@ export const modulos: readonly ModuloDelWorker[] = [
   {
     nombre: "stc",
     suscriptores: () => suscriptoresDeStc,
-    tareas: (puertos) => crearTareasDeStc(concesionDeLosAvisos(puertos)),
+    tareas: (puertos) => conLaFechaEnQueTeniaQueSalir(crearTareasDeStc, puertos),
   },
   // REQ-TRA-002 (los 30 y 7 días son un umbral propio): avisa antes del día 120 y de la TdP si falta la comunicación a
   // la AC. Contrato 5.2.2 inc. 2: comunicarla; PBCG 3.2.11: transición de hasta 120 días. Cada
@@ -169,16 +172,45 @@ export const modulos: readonly ModuloDelWorker[] = [
   {
     nombre: "trafico",
     suscriptores: () => suscriptoresDeTrafico,
-    tareas: (puertos) => crearTareasDeTrafico(concesionDeLosAvisos(puertos)),
+    tareas: (puertos) => conLaFechaEnQueTeniaQueSalir(crearTareasDeTrafico, puertos),
   },
 ];
 
 /**
+ * La tarea que corre una vez por día, con reintentos que esperan (T1-667). Las que corren cada hora o dos veces por día
+ * siguen con los suyos: la corrida siguiente recupera lo que faltó.
+ */
+const unaVezPorDia = <T extends TareaProgramada>(tarea: T) => ({ ...tarea, ...REINTENTOS_DE_UNA_VEZ_POR_DIA });
+
+/**
+ * Los avisos diarios de STC y de tráfico con la fecha del día en que tenían que salir, aunque el reintento caiga al día
+ * siguiente (T1-667). Contrato 7.7.2 y 5.2.1 inc. 7: lo vencido se avisa por día hábil, y un viernes que se reintenta el
+ * sábado se perdería. El módulo toma la hora del reloj con que se arma: en cada intento se arma con la hora en que se encoló.
+ */
+function conLaFechaEnQueTeniaQueSalir(
+  crear: (datos: ReturnType<typeof concesionDeLosAvisos>) => readonly TareaProgramada[],
+  puertos: Puertos,
+): TareaProgramada[] {
+  const datos = concesionDeLosAvisos(puertos);
+  return crear(datos).map((tarea, i) => ({
+    ...unaVezPorDia(tarea),
+    async manejar(contexto) {
+      const teniaQueSalir = new Date(puertos.reloj.ahora().getTime() - contexto.atrasoMs);
+      const deEseDia = crear({ ...datos, reloj: { ahora: () => teniaQueSalir } })[i];
+      // La fábrica devuelve siempre las mismas: una corrida que no avisa nada no puede pasar por terminada.
+      if (!deEseDia) throw new Error(`La fábrica no volvió a armar la tarea ${tarea.nombre}`);
+      await deEseDia.manejar(contexto);
+    },
+  }));
+}
+
+/**
  * Las tareas de exportación con el vencimiento armado con pg-boss (técnico 9.2.6; T1-267). La lista del módulo trae el
  * suyo con el puerto transitorio «sin trabajo», que fallaría un pedido con su trabajo todavía en la cola: se reemplaza.
+ * Corre una vez por día y compara plazos con la hora del momento, también en un reintento (T1-667).
  */
 function tareasDeExportacionCon(trabajos: TrabajosDeExportacion): TareaDeExportacion[] {
-  const vencimiento = crearTareaDeVencimiento({ trabajos });
+  const vencimiento = unaVezPorDia(crearTareaDeVencimiento({ trabajos }));
   return [...tareasDeExportacion.filter((t) => t.nombre !== vencimiento.nombre), vencimiento];
 }
 
