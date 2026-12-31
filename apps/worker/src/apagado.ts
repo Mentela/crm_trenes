@@ -1,6 +1,7 @@
 // Apagado prolijo del proceso (ADR 0008): SIGTERM (el orquestador de contenedores) o SIGINT (Ctrl+C) detienen el
 // worker, que termina el trabajo en curso antes de cerrar. Una segunda señal no espera más: sale con 1.
-import { escribirFalla } from "./fallas.ts";
+import { ultimaLinea } from "@crm/observabilidad";
+import { paraElLog } from "./fallas.ts";
 import type { Log } from "./log.ts";
 
 type Senal = "SIGTERM" | "SIGINT";
@@ -16,15 +17,19 @@ export type OpcionesDeApagado = {
   proceso: ProcesoConSenales;
   detener: () => Promise<void>;
   log: Log;
+  /** El log de la última línea: lanza si no se pudo escribir (`alSalir`). Por defecto, el mismo `log`. */
+  alSalir?: Log;
   salir: (codigo: number) => void;
 };
 
 /** Instala los manejadores de señales; devuelve la función que los quita. */
-export function instalarApagado({ proceso, detener, log, salir }: OpcionesDeApagado): () => void {
+export function instalarApagado({ proceso, detener, log, alSalir = log, salir }: OpcionesDeApagado): () => void {
   let apagando = false;
   const alRecibir = (senal: Senal) => {
     if (apagando) {
-      log.warn({ senal }, "segunda señal: salida inmediata sin esperar el trabajo en curso");
+      // Por qué se cerró tiene que quedar, aunque el log no se pueda escribir (T1-635).
+      const texto = "segunda señal: salida inmediata sin esperar el trabajo en curso";
+      ultimaLinea("Worker", (...linea) => alSalir.warn(...linea), { senal }, texto);
       salir(1);
       return;
     }
@@ -36,7 +41,7 @@ export function instalarApagado({ proceso, detener, log, salir }: OpcionesDeApag
         salir(0);
       },
       (error: unknown) => {
-        escribirFalla(log, error, {}, "el apagado falló");
+        ultimaLinea("Worker", (...linea) => alSalir.error(...linea), { falla: paraElLog(error) }, "el apagado falló");
         salir(1);
       },
     );
