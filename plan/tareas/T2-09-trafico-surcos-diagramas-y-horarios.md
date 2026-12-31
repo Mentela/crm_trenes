@@ -64,7 +64,7 @@ Planificar los surcos de cada operador con su recorrido por ramal y km y su hora
 ## Para la revisión final
 
 - **Tema:** 5. STC y sistema de tráfico
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** La concesionaria ahora puede planificar los trenes: quién corre cada uno, de qué tipo es, por dónde va, a qué hora pasa por cada punto y desde qué día. Cada cambio queda como una versión nueva y se puede consultar qué diagrama regía un día. El sistema rechaza un horario más rápido que lo que permite la vía y dice qué tramo lo impide. Si de un tramo no se sabe la velocidad, también lo rechaza, salvo que la concesionaria lo acepte expresamente; esos km quedan a la vista. Un horario de pasajeros no rige hasta que se registra el acto que lo aprueba. Un operador ve solo sus trenes y no puede cambiar nada. Todavía no se usa: las rutas se conectan en otra tarea. Cambió un control en un test existente, solo por las rutas nuevas.
 - **Por qué es sensible:** De la velocidad y del horario planificados depende la seguridad de la circulación, y el horario de pasajeros necesita la aprobación de la autoridad concedente. La base suma tablas con sus permisos y el control de que nada se borra.
 - **Qué mirar:** ¿Está bien que la concesionaria pueda aceptar un surco con km sin velocidad cargada, o tiene que esperar el dato? Si después de guardarlo baja la velocidad de un tramo o sale una precaución, el sistema no vuelve a medir el surco ni avisa. ¿Hace falta el documento del acuerdo con el prestador además del acto, y también para que un tren de pasajeros deje de circular? Lo registra una sola persona de la concesionaria, sin adjuntar el documento. Los días no distinguen feriados. Interpretación: validar con el asesor.
