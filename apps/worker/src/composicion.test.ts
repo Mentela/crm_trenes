@@ -114,6 +114,14 @@ describe("registro del worker (ADR 0009 §2)", () => {
     for (const t of tareas.filter((t) => t.espera)) expect(t, t.nombre).toMatchObject(REINTENTOS_DE_UNA_VEZ_POR_DIA);
   });
 
+  it("REQ-PLA-004: toda tarea que corre una vez por día recupera la corrida que se perdió con el worker apagado, y ninguna otra", () => {
+    // T1-688: las demás vuelven a correr el mismo día.
+    const { tareas } = componerModulos({ configuracion });
+    for (const t of tareas) {
+      expect(t.recuperaLaPerdida === true, t.nombre).toBe(/^\d+ \d+ \* \* \*$/.test(t.cron));
+    }
+  });
+
   it("los reintentos de una tarea de una vez por día esperan al menos una hora y terminan antes de la corrida siguiente", () => {
     const { reintentos, espera } = REINTENTOS_DE_UNA_VEZ_POR_DIA;
     // La espera de pg-boss (`failJobsBody`): al azar entre la mínima y el doble, con tope.

@@ -6,7 +6,8 @@
 //    migró; en desarrollo migra (el migrador toma un lock: la API y otro worker pueden arrancar a la vez),
 //  - levanta pg-boss con su cron y su mantenimiento (en producción sin instalar ni migrar su esquema, ADR 0018),
 //  - corre el despachador del outbox de @crm/eventos con los handlers (`Suscriptor`) de cada módulo,
-//  - las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts),
+//  - las tareas programadas, sin duplicarlas aunque haya dos instancias (ver tareas.ts), y la corrida
+//    diaria que se perdió con el worker apagado (ver recuperacion.ts),
 //  - los trabajos a demanda con payload, con la política de cola de cada uno (ver trabajos.ts),
 //  - y el mantenimiento del disco de este proceso, con su propio reloj (ver mantenimiento.ts).
 // Nada de estado de negocio en memoria: pasar a dos instancias es solo levantar otra.
@@ -14,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { crearDb, crearPool } from "@crm/db";
 import { crearDespachador, type Despachador, type Suscriptor } from "@crm/eventos";
 import { FallaDeTrabajo } from "@crm/eventos/fallas";
+import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { PgBoss } from "pg-boss";
 import type { Configuracion } from "./configuracion.ts";
 import { comoPgBossDesactualizado, prepararEsquema } from "./esquema.ts";
@@ -21,6 +23,7 @@ import { avisoDelDespachador, dejarEnElLog, escribir, escribirFalla, fallaDePgBo
 import type { Log } from "./log.ts";
 import { crearMantenimiento, type Mantenimiento, type Temporizador, temporizadorDelSistema } from "./mantenimiento.ts";
 import { comprobarMarca } from "./marcaDeProduccion.ts";
+import { crearRecuperacion, type Recuperacion } from "./recuperacion.ts";
 import { opcionesDeEnvioDe, registrarTareas, type TareaProgramada, validarTareas } from "./tareas.ts";
 import {
   encolarTrabajo,
@@ -48,8 +51,10 @@ export type OpcionesDeWorker = {
   /** Recibe el pg-boss ya iniciado, antes de atender ninguna cola: el de `componerModulos`, que lo da a las tareas. */
   alIniciarPgBoss?: (boss: PgBoss) => void;
   log: Log;
-  /** Solo para los tests: el reloj de las vueltas de mantenimiento. */
+  /** Solo para los tests: el reloj de las vueltas de mantenimiento y de la recuperación que no se pudo encolar. */
   temporizador?: Temporizador;
+  /** Solo para los tests: la hora con que se busca la corrida diaria perdida. La misma que la de `componerModulos`. */
+  reloj?: Reloj;
 };
 
 export type Worker = {
@@ -89,6 +94,7 @@ export function crearWorker({
   alIniciarPgBoss,
   log,
   temporizador = temporizadorDelSistema,
+  reloj = relojDelSistema,
 }: OpcionesDeWorker): Worker {
   validarTareas(tareas);
   validarTrabajos(trabajos, tareas);
@@ -103,6 +109,7 @@ export function crearWorker({
   let boss: PgBoss | undefined;
   let despachador: Despachador | undefined;
   let mantenimiento: Mantenimiento | undefined;
+  let recuperacion: Recuperacion | undefined;
   let arranque: Promise<void> | undefined;
   let deteniendo: Promise<void> | undefined;
   const trabajosEnCurso = new Set<Promise<void>>();
@@ -163,11 +170,20 @@ export function crearWorker({
       },
     });
     await despachador.iniciar({ cadaMs: configuracion.despachoCadaMs, sondeoSegundos: configuracion.sondeoSegundos });
-    await registrarTareas(tareas, { boss, db, log, sondeoSegundos: configuracion.sondeoSegundos });
+    const cronsPrevios = await registrarTareas(tareas, {
+      boss,
+      db,
+      log,
+      sondeoSegundos: configuracion.sondeoSegundos,
+      reloj,
+    });
     log.info(
       { suscriptores: suscriptores.length + deLosTrabajos.length, tareas: tareas.length, trabajos: trabajos.length },
       "worker iniciado",
     );
+    // Sin esperarla: el worker ya atiende.
+    recuperacion = crearRecuperacion({ tareas, cronsPrevios, boss, log, reloj, temporizador });
+    recuperacion.iniciar();
   }
 
   async function iniciar() {
@@ -207,6 +223,7 @@ export function crearWorker({
     // El reloj del mantenimiento se para ya. Una vuelta que está corriendo termina mientras se detiene el despachador, y
     // antes de cerrar pg-boss: si falla, todavía puede dejar su trabajo fallido.
     const mantenimientoDetenido = mantenimiento?.detener();
+    const recuperacionDetenida = recuperacion?.detener();
     // 1. El despachador deja de barrer el outbox y espera los handlers de sus colas que estén corriendo.
     if (despachador && !(await conTope(despachador.detener(), restante()))) {
       log.warn("el despachador no terminó a tiempo: pg-boss devuelve sus trabajos a la cola");
@@ -217,6 +234,8 @@ export function crearWorker({
     ) {
       log.warn("el apagado no esperó más al mantenimiento en curso");
     }
+    // Le queda a lo sumo una consulta y un envío: si no terminan, la próxima vez que arranque un worker se vuelve a mirar.
+    if (recuperacionDetenida) await conTope(recuperacionDetenida, Math.min(restante(), 1000));
     // 2. pg-boss deja de tomar trabajos y espera las tareas en curso; lo que no termine a tiempo vuelve a la
     //    cola para otro worker (por eso todo handler es idempotente). Una tarea sin reintentos queda fallida, y la
     //    retoma la corrida siguiente de su cron.

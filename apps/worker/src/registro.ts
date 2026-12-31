@@ -7,6 +7,7 @@
 import { suscriptores as suscriptoresDeAcceso, tareas as tareasDeAcceso } from "@crm/acceso/worker";
 import { crearSuscriptoresDeAmbiente, crearTareasDeAmbiente, tareas as tareasDeAmbiente } from "@crm/ambiente/worker";
 import type { Almacen } from "@crm/archivos";
+import { AuditoriaOcupada } from "@crm/auditoria";
 import {
   crearTareaDeConciliarFotos,
   crearTareaDeConciliarPdfsDelActa,
@@ -45,7 +46,12 @@ import {
   crearTrabajoDeExportacionCompleta,
   type DependenciasDeExportacionCompleta,
 } from "./exportacion/exportacionCompleta.ts";
-import { REINTENTOS_DE_UNA_VEZ_POR_DIA, type TareaProgramada } from "./tareas.ts";
+import {
+  LO_QUE_DURAN_LOS_REINTENTOS_MS,
+  REINTENTOS_DE_UNA_VEZ_POR_DIA,
+  type TareaProgramada,
+  ZONA_HORARIA_POR_DEFECTO,
+} from "./tareas.ts";
 import type { TrabajoADemanda } from "./trabajos.ts";
 
 /** Lo que el punto de composición pone a disposición de las fábricas. */
@@ -177,15 +183,26 @@ export const modulos: readonly ModuloDelWorker[] = [
 ];
 
 /**
- * La tarea que corre una vez por día, con reintentos que esperan (T1-667). Las que corren cada hora o dos veces por día
- * siguen con los suyos: la corrida siguiente recupera lo que faltó.
+ * La tarea que corre una vez por día, con reintentos que esperan (T1-667) y la corrida que se perdió con el worker apagado
+ * (T1-688). Las que corren cada hora o dos veces por día siguen con los suyos: la corrida siguiente recupera lo que faltó.
  */
-const unaVezPorDia = <T extends TareaProgramada>(tarea: T) => ({ ...tarea, ...REINTENTOS_DE_UNA_VEZ_POR_DIA });
+const unaVezPorDia = <T extends TareaProgramada>(tarea: T) => ({
+  ...tarea,
+  ...REINTENTOS_DE_UNA_VEZ_POR_DIA,
+  recuperaLaPerdida: true,
+});
+
+/** El día en la Argentina: el de los plazos. */
+const DIA_EN_LA_ARGENTINA = new Intl.DateTimeFormat("en-CA", { timeZone: ZONA_HORARIA_POR_DEFECTO });
 
 /**
  * Los avisos diarios de STC y de tráfico con la fecha del día en que tenían que salir, aunque el reintento caiga al día
  * siguiente (T1-667). Contrato 7.7.2 y 5.2.1 inc. 7: lo vencido se avisa por día hábil, y un viernes que se reintenta el
- * sábado se perdería. El módulo toma la hora del reloj con que se arma: en cada intento se arma con la hora en que se encoló.
+ * sábado se perdería. El módulo toma la hora del reloj con que se arma: en cada intento se arma con la hora en que tenía que
+ * salir.
+ *
+ * Si el worker estuvo apagado y corre recién otro día, avisa **primero** lo de hoy y después lo de aquel día (T1-688): un
+ * umbral se guarda una sola vez, y así dice los días que faltan de verdad. Lo que ya salió no se repite.
  */
 function conLaFechaEnQueTeniaQueSalir(
   crear: (datos: ReturnType<typeof concesionDeLosAvisos>) => readonly TareaProgramada[],
@@ -195,11 +212,29 @@ function conLaFechaEnQueTeniaQueSalir(
   return crear(datos).map((tarea, i) => ({
     ...unaVezPorDia(tarea),
     async manejar(contexto) {
-      const teniaQueSalir = new Date(puertos.reloj.ahora().getTime() - contexto.atrasoMs);
-      const deEseDia = crear({ ...datos, reloj: { ahora: () => teniaQueSalir } })[i];
-      // La fábrica devuelve siempre las mismas: una corrida que no avisa nada no puede pasar por terminada.
-      if (!deEseDia) throw new Error(`La fábrica no volvió a armar la tarea ${tarea.nombre}`);
-      await deEseDia.manejar(contexto);
+      const correrComoSiFuera = async (hora: Date) => {
+        const deEseDia = crear({ ...datos, reloj: { ahora: () => hora } })[i];
+        // La fábrica devuelve siempre las mismas: una corrida que no avisa nada no puede pasar por terminada.
+        if (!deEseDia) throw new Error(`La fábrica no volvió a armar la tarea ${tarea.nombre}`);
+        await deEseDia.manejar(contexto);
+      };
+      const ahora = puertos.reloj.ahora();
+      const teniaQueSalir = new Date(ahora.getTime() - contexto.atrasoMs);
+      const esDeOtroDia = DIA_EN_LA_ARGENTINA.format(teniaQueSalir) !== DIA_EN_LA_ARGENTINA.format(ahora);
+      // Un reintento que solo cruza la medianoche es la corrida de ayer: la de hoy sale a su hora (T1-667).
+      if (!esDeOtroDia || contexto.atrasoMs <= LO_QUE_DURAN_LOS_REINTENTOS_MS) return correrComoSiFuera(teniaQueSalir);
+
+      let deHoy: { error: unknown } | undefined;
+      try {
+        await correrComoSiFuera(ahora);
+      } catch (error) {
+        // Con la auditoría ocupada se reintenta todo: si se soltara justo ahora, un umbral saldría con los días de antes.
+        if (error instanceof AuditoriaOcupada) throw error;
+        // Una línea que falla siempre no puede cortar lo de aquel día en las demás (T1-684).
+        deHoy = { error };
+      }
+      await correrComoSiFuera(teniaQueSalir);
+      if (deHoy) throw deHoy.error;
     },
   }));
 }
