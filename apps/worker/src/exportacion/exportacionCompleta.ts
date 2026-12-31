@@ -40,6 +40,15 @@
 // no es una falla del pedido: pg-boss devuelve el trabajo a la cola y el reintento lo retoma (`en-curso` → `en-curso`).
 // En el último intento no hay quien lo retome: ninguna falla, ni el apagado ni la carga del pedido, relanza sin pasar
 // antes el pedido a `fallido` (T1-221).
+// Con la auditoría ocupada (T1-649; REQ-PLA-003: nada cambia sin su registro) se reintenta el paso, no la exportación:
+//  - Marcarla lista: con el paquete ya subido se reintenta solo eso, con un tope. Si no se pudo, se borra el paquete y sigue
+//    como cualquier otra falla. Si el proceso muere mientras espera, el log ya dijo la clave de la copia, que vence sola con
+//    el ciclo de vida del almacén, y el pedido lo levanta el reintento o `exportacion.vencer-pedidos`.
+//  - Anotar que falló: si queda otro intento del trabajo, ese intento solo lo anota y no exporta de nuevo. En el último se
+//    prueba unas veces y, si no se pudo, lo cierra `exportacion.vencer-pedidos`.
+//    Lo que falta anotar está en la memoria de este proceso. Si el intento siguiente lo toma otro, la cadena rota se vuelve a
+//    encontrar al verificarla, antes de exportar nada. Un trabajo vencido se exportaría otra vez: por eso ahí se prueba unas
+//    veces en cualquier intento.
 // El motivo de la falla queda para siempre en la auditoría y sale en la exportación final: lleva un texto fijo y el
 // código del error, nunca su mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; contrato 24.3.3). En
 // el log queda dónde falló cada intento, que escribe trabajos.ts, también sin el mensaje (T1-582).
@@ -53,8 +62,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as dormir } from "node:timers/promises";
 import type { AlmacenDeExportaciones } from "@crm/archivos";
-import { auditar, verificarCadena } from "@crm/auditoria";
+import { AuditoriaOcupada, auditar, verificarCadena } from "@crm/auditoria";
 import { crearDb, crearPool, descubrirFuentes, enTransaccion, type Kysely, type Manifiesto, sql } from "@crm/db";
 import { codigoSeguro } from "@crm/eventos/fallas";
 import {
@@ -107,6 +117,22 @@ export const VENCIMIENTO_DEL_TRABAJO_SEGUNDOS = 21_600;
 /** Reintentos después del primer intento, con espera exponencial desde 5 min (un corte del almacén o de la base). */
 export const REINTENTOS_DEL_TRABAJO = 2;
 export const ESPERA_ENTRE_REINTENTOS_SEGUNDOS = 300;
+
+/**
+ * Lo que se espera entre un intento y otro de marcarla lista con la auditoría ocupada (T1-649). Son siete intentos, de hasta
+ * 2 s cada uno (`ESPERA_DE_LA_CABEZA_MS`), en menos de 2 min. Lo que más ocupa hoy la auditoría son unos 7 s (la carga
+ * inicial de estaciones; T1-640), así que alcanza para varias cargas seguidas. Rendirse antes sale caro: es borrar el paquete,
+ * esperar 5 min o más y generar todo de nuevo. Y 2 min no se notan en un trabajo que puede durar 6 h; entre un intento y otro
+ * no se retiene ninguna conexión.
+ */
+export const ESPERAS_PARA_MARCARLA_LISTA_MS: readonly number[] = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+
+/**
+ * Lo mismo para anotar que falló, en el último intento del trabajo o si venció: cuatro intentos en unos 22 s, el triple de lo que más
+ * ocupa hoy la auditoría. Menos que para marcarla lista porque rendirse cuesta poco: el pedido queda `en-curso` y lo pasa a
+ * `fallido` la tarea diaria.
+ */
+export const ESPERAS_PARA_ANOTAR_LA_FALLA_MS: readonly number[] = [2_000, 4_000, 8_000];
 
 /** Suscriptor del despachador que encola el trabajo al aprobarse el pedido. */
 export const SUSCRIPTOR_DEL_PEDIDO_APROBADO = "exportacion.encolar-exportacion-completa";
@@ -216,6 +242,8 @@ export type DependenciasDeExportacionCompleta = {
   borrarResto?: (carpeta: string) => Promise<void>;
   /** Solo para los tests: cambia la política de reintentos y el vencimiento (nunca la política `exclusive`). */
   cola?: Partial<Pick<ColaDeTrabajo<DatosPedidoAprobado>, "vencimientoSegundos" | "reintentos" | "esperaSegundos">>;
+  /** Solo para los tests: otras esperas con la auditoría ocupada, para no tardar lo que tardan las de verdad en agotarse. */
+  esperasMs?: { alMarcarlaLista?: readonly number[]; alAnotarLaFalla?: readonly number[] };
   /** Solo para los tests: se llaman con la carpeta del intento ya creada y con la foto ya abierta. */
   observar?: { alCrearCarpeta?(carpeta: string): Promise<void>; alAbrirFoto?(): Promise<void> };
 };
@@ -236,6 +264,34 @@ const enLaCola = ({ trabajoId }: ContextoDeTrabajo) => ({ cola: TRABAJO_DE_EXPOR
 
 /** Ley 25.326, art. 4; contrato 24.3.3: la auditoría no se corrige, así que va el código del error y no su mensaje. */
 const motivoDe = (error: unknown) => `reintentos agotados: ${codigoSeguro(error)}. ${QUE_QUEDO_EN_EL_LOG}`;
+
+/**
+ * Corre `paso` y, solo si falla porque la auditoría está ocupada, lo repite después de cada espera mientras `seguir` lo
+ * permita. Ese error revierte la transacción entera, así que repetirlo no escribe nada dos veces. Cualquier otro sale igual.
+ */
+async function insistirConLaAuditoria(
+  paso: () => Promise<void>,
+  opciones: {
+    esperasMs: readonly number[];
+    senal: AbortSignal;
+    seguir(): boolean;
+    alEsperar(error: AuditoriaOcupada, esperaMs: number): void;
+  },
+): Promise<void> {
+  const { esperasMs, senal, seguir, alEsperar } = opciones;
+  for (let i = 0; ; i++) {
+    try {
+      return await paso();
+    } catch (error) {
+      const esperaMs = esperasMs[i];
+      if (!(error instanceof AuditoriaOcupada) || esperaMs === undefined || !seguir()) throw error;
+      alEsperar(error, esperaMs);
+      // Un corte del trabajo despierta la espera. Si ya venía cortado (venció), se espera igual.
+      await dormir(esperaMs, undefined, senal.aborted ? {} : { signal: senal }).catch(() => undefined);
+      if (!seguir()) throw error;
+    }
+  }
+}
 
 async function sha256De(archivo: string): Promise<string> {
   const huella = createHash("sha256");
@@ -270,6 +326,11 @@ export function crearTrabajoDeExportacionCompleta(
   const esquemas = dependencias.esquemas ?? esquemasDelMonorepo;
   const temporales = dependencias.carpetaTemporal ?? tmpdir();
   const avisos = dependencias.disco && crearAvisosDeRestos({ ...dependencias.disco, temporales });
+
+  const esperasAlMarcarla = dependencias.esperasMs?.alMarcarlaLista ?? ESPERAS_PARA_MARCARLA_LISTA_MS;
+  const esperasAlAnotar = dependencias.esperasMs?.alAnotarLaFalla ?? ESPERAS_PARA_ANOTAR_LA_FALLA_MS;
+  /** Por trabajo, el motivo de la falla que no se pudo anotar: su próximo intento solo la anota (T1-649). */
+  const fallasSinAnotar = new Map<string, string>();
 
   /** La foto: una transacción de solo lectura con `crm_exportacion`, verificada y exportada. */
   async function exportarFoto(destino: string, incluyeReservados: boolean, { senal, log }: ContextoDeTrabajo) {
@@ -376,25 +437,44 @@ export function crearTrabajoDeExportacionCompleta(
     };
   }
 
-  /** Deja el pedido `fallido` por la capa de aplicación; si ya no puede (otro lo cambió), lo deja en el log. */
+  /**
+   * Deja el pedido `fallido` por la capa de aplicación; si ya no puede (otro lo cambió), lo deja en el log. Con la auditoría
+   * ocupada, prueba unas veces más si es el último intento del trabajo o si venció; si no se pudo y queda otro intento,
+   * lanza, y ese lo anota (T1-649).
+   */
   async function fallar(db: BaseDelPedido, contexto: ContextoDeTrabajo, pedidoId: string, motivo: string) {
+    const { log, senal, trabajoId, ultimoIntento } = contexto;
+    const rastro = { pedidoId, trabajoId, motivo };
+    fallasSinAnotar.delete(trabajoId);
     try {
-      await marcarFallido(db, pedidoId, motivo, { reloj });
-      contexto.log.error({ pedidoId, trabajoId: contexto.trabajoId, motivo }, "exportación completa fallida");
+      await insistirConLaAuditoria(() => marcarFallido(db, pedidoId, motivo, { reloj }), {
+        esperasMs: esperasAlAnotar,
+        senal,
+        // Cortado por el apagado quedan unos segundos, y son para borrar la carpeta en claro: no se insiste. Vencido se
+        // insiste en cualquier intento: el siguiente lo puede tomar otro proceso, que no sabe que venció.
+        seguir: () => (senal.aborted ? !contexto.apagando() : ultimoIntento),
+        alEsperar(error, esperaMs) {
+          const texto = "la auditoría está ocupada: se vuelve a intentar anotar que la exportación falló";
+          dejarEnElLog(log, enLaCola(contexto), error, { ...rastro, esperaMs }, texto);
+        },
+      });
+      log.error(rastro, "exportación completa fallida");
     } catch (error) {
-      dejarEnElLog(
-        contexto.log,
-        enLaCola(contexto),
-        error,
-        { pedidoId, trabajoId: contexto.trabajoId, motivo },
-        "la exportación falló y el pedido no se pudo pasar a fallido",
-      );
+      const texto = "la exportación falló y el pedido no se pudo pasar a fallido";
+      dejarEnElLog(log, enLaCola(contexto), error, rastro, texto);
+      if (error instanceof AuditoriaOcupada && !ultimoIntento) {
+        fallasSinAnotar.set(trabajoId, motivo);
+        throw error;
+      }
     }
   }
 
   async function manejar({ pedidoId }: DatosPedidoAprobado, contexto: ContextoDeTrabajo): Promise<void> {
     const { log, senal } = contexto;
     const db = contexto.db as unknown as BaseDelPedido;
+
+    const sinAnotar = fallasSinAnotar.get(contexto.trabajoId);
+    if (sinAnotar !== undefined) return fallar(db, contexto, pedidoId, sinAnotar);
 
     let cargado: Awaited<ReturnType<typeof cargarPedidoParaExportar>>;
     try {
@@ -453,7 +533,19 @@ export function crearTrabajoDeExportacionCompleta(
       });
       const venceEl = new Date(reloj.ahora().getTime() + dependencias.vencimientoDias * DIA_MS);
       try {
-        await marcarListo(db, pedidoId, { clave, version: guardada.version, manifiesto, venceEl }, { reloj });
+        const archivo = { clave, version: guardada.version, manifiesto, venceEl };
+        await insistirConLaAuditoria(() => marcarListo(db, pedidoId, archivo, { reloj }), {
+          esperasMs: esperasAlMarcarla,
+          senal,
+          // Cortado (venció o se apaga), otra corrida puede retomar el pedido: esta ya no lo marca.
+          seguir: () => !senal.aborted,
+          alEsperar(error, esperaMs) {
+            const texto = "la auditoría está ocupada: se vuelve a intentar marcar lista la exportación ya subida";
+            // Con la clave: si el proceso muere mientras espera, es la copia que nadie más nombra.
+            const rastro = { pedidoId, clave, version: guardada.version, esperaMs };
+            dejarEnElLog(log, enLaCola(contexto), error, rastro, texto);
+          },
+        });
       } catch (error) {
         // Sin el pedido `listo` nadie descargaría ni borraría la copia: se borra ya.
         await dependencias.almacen.borrar({ clave, version: guardada.version }).catch((errorAlBorrar: unknown) => {
