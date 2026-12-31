@@ -33,6 +33,16 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 - **Pasivo**: tipo de un catálogo cerrado (`basural`, `rezago_de_infraestructura`, `derrame`, `otro`; `otro` con descripción obligatoria), línea, ramal, km de inicio y fin, extensión estimada en metros, fecha del relevamiento y al menos una foto.
 - **Fotos**: JPEG o PNG, hasta 20 por alta, en base64 en el cuerpo JSON. Cada una se anota antes de subirla («Envíos con archivos», más abajo) y se sube antes de abrir la transacción que guarda, con huella SHA-256 y bloqueo en modo compliance; el registro guarda clave, versión, huella, tamaño y la captura. La fecha, hora y posición de captura salen del EXIF del archivo (DateTimeOriginal, OffsetTimeOriginal o, si falta, hora argentina, y GPS) y lo que el archivo no trae, de `dispositivo` (lo que manda la PWA); nunca de la hora de carga. Sin fecha o sin posición, la foto no entra. Una foto tomada en la TdP o después se rechaza para la línea de base. Las fotos no se editan.
 - Las faltas salen todas juntas en un 422 `linea-de-base-invalida` con `errores[]` por campo.
+- **Números** (T1-683): ninguno se redondea ni llega a la base sin entrar en su columna; si no entra, 422 en su campo, que dice cuántos decimales admite y cuál es el máximo. La regla está una sola vez, en `src/dominio/numeros.ts`, para la pantalla y la API, y `src/db/numeros.test.ts` la compara con la definición de cada columna `numeric`. Vale para todo el módulo.
+
+  | Número | Columna | Admite |
+  | --- | --- | --- |
+  | Km (puntos, pasivos, inspecciones, residuos, gestión social) | `numeric(9, 3)`, desde 0 | hasta tres decimales y 999.999,999 (y dentro del eje del ramal) |
+  | Extensión estimada, en metros | `numeric(12, 2)`, mayor que 0 | hasta dos decimales, de 0,01 a 9.999.999.999,99 |
+  | Cantidad de un retiro de residuos | `numeric(14, 3)`, mayor que 0 | hasta tres decimales, de 0,001 a 99.999.999.999,999 |
+
+  Los decimales se cuentan en el texto del número, no con multiplicaciones (`4.35 * 100` no da 435). En la pantalla se cuentan en lo que se escribió: «1.500» lleva tres y no pasa por 1,5. En la API, en el número que dio el JSON. El km de un incidente viene del evento del suceso y no pasa por esta regla: su columna de origen es igual.
+- **Un alta rechazada en el teléfono** (T1-683): la lista de pendientes muestra el motivo y ofrece «Corregir», que abre la captura con lo cargado y sus mismas fotos (con la hora y la posición de cuando se sacaron). El corregido es un envío nuevo, con otra clave; al guardarse, en el servidor o en la cola, el rechazado sale de la lista.
 
 ## Versiones de la línea de base (REQ-AMB-003)
 
@@ -112,7 +122,7 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 
 ## Residuos y materiales peligrosos (REQ-AMB-011)
 
-- **Retiro** (técnico 21.4.1 y 21.4.2, 25.2.10.17, 25.3.14 y 25.3.26.1; `POST /ambiente/residuos/retiros`): tipo del catálogo `tipos_residuo` (`GET /ambiente/residuos/tipos`, con su marca `peligroso`; un tipo nuevo se agrega con una migración), cantidad (mayor que 0, hasta tres decimales) y unidad (`kg`, `t`, `m3`, `l`, `unidad`), origen (obra o actividad, línea, ramal y km en el eje del ramal a la fecha), `retiradoEl` (no futuro), transportista, destino de disposición final y, si lo hay, el manifiesto. Cada retiro guarda la marca de peligroso del catálogo. La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance. Entra `abierto`. Qué tipos son peligrosos es lectura propia: el pliego no cita la ley de residuos peligrosos («Interpretación: validar con el asesor»).
+- **Retiro** (técnico 21.4.1 y 21.4.2, 25.2.10.17, 25.3.14 y 25.3.26.1; `POST /ambiente/residuos/retiros`): tipo del catálogo `tipos_residuo` (`GET /ambiente/residuos/tipos`, con su marca `peligroso`; un tipo nuevo se agrega con una migración), cantidad (mayor que 0, hasta tres decimales; «Números», más arriba) y unidad (`kg`, `t`, `m3`, `l`, `unidad`), origen (obra o actividad, línea, ramal y km en el eje del ramal a la fecha), `retiradoEl` (no futuro), transportista, destino de disposición final y, si lo hay, el manifiesto. Cada retiro guarda la marca de peligroso del catálogo. La empresa es la del usuario y la línea y el ramal tienen que estar en su alcance. Entra `abierto`. Qué tipos son peligrosos es lectura propia: el pliego no cita la ley de residuos peligrosos («Interpretación: validar con el asesor»).
 - **Edición** (`PATCH` con `version`): solo abierto; un tipo nuevo trae su marca de peligroso; si cambian la línea o el ramal, la ubicación nueva también pasa por `exigir`.
 - **Cierre** (`POST …/:id/cierre` con `version`): `dispuestoEl` (no anterior al retiro ni futuro) y el certificado de disposición final (PDF o imagen), que va al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo, bajo `ambiente/documentos/residuos/<id>/…`. Un retiro **peligroso no se cierra sin el certificado** (422 en `certificado`; la base también lo rechaza); uno no peligroso, con o sin él. El cierre es definitivo (409 `retiro-cerrado`; la base rechaza cualquier cambio).
 - **Totales** (`GET /ambiente/residuos/totales`): suma de la cantidad y cantidad de retiros por tipo, origen (línea, ramal y obra) y período (`periodo=mes` o `anio` del retiro), siempre por unidad (no se suman kilos con litros); `por` elige las dimensiones (todas si no se pasa). Filtra por `desde`, `hasta`, `linea`, `ramal`, `tipo` y `peligroso`, y por el alcance en SQL. Hasta 2.000 filas (`completo: false` si hubo más).
@@ -183,7 +193,7 @@ El almacén no deja borrar (técnico 17.2.2; ADR 0002) y una foto puede mostrar 
 | Con la misma clave | Respuesta |
 | --- | --- |
 | El mismo envío, que no se había guardado | Usa el mismo id y las mismas claves, sube solo lo que falte y guarda: 201 |
-| El mismo envío, ya guardado | 201 con el registro como está hoy; no guarda, no audita y no sube nada |
+| El mismo envío, ya guardado | 201 con el registro como está hoy; no guarda, no audita y no sube nada. También si se guardó redondeado antes de T1-683: los números se controlan después de buscarlo |
 | El mismo envío, ya guardado, que después pasó a una línea o un ramal que esa persona no ve | 204 sin cuerpo ni `Location`: la cola lo da por enviado y no se muestra nada del registro (contrato 7.2.10.2) |
 | El mismo envío, de quien ya no puede escribir ahí | El rechazo de siempre, esté guardado o no: 403 sin el rol, 404 sin el ramal que mandó |
 | El mismo envío, que se está guardando en ese momento | 503 `envio-en-curso`: la cola lo reintenta |

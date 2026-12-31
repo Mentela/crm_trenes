@@ -12,7 +12,13 @@ import { type DatosPuntoDeLineaDeBase, EVENTOS_DE_AMBIENTE } from "../contratos.
 import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { leerExif } from "../dominio/exif.ts";
-import { capturasDeFotos, type DatosDePunto, erroresDePunto, exigirSinErrores } from "../dominio/lineaDeBase.ts";
+import {
+  capturasDeFotos,
+  type DatosDePunto,
+  erroresDePunto,
+  exigirSinErrores,
+  sonSoloDeNumeros,
+} from "../dominio/lineaDeBase.ts";
 import {
   actorDe,
   alcanceDeLectura,
@@ -152,7 +158,8 @@ export async function registrarPunto(
     entrada.fotos.map((f) => ({ tipo: f.tipo, exif: leerExif(f.contenido), dispositivo: f.dispositivo })),
     deps.concesion,
   );
-  exigirSinErrores([...erroresDePunto(datos, deps.concesion), ...errores], "El punto");
+  const faltas = [...erroresDePunto(datos, deps.concesion), ...errores];
+  if (!sonSoloDeNumeros(faltas)) exigirSinErrores(faltas, "El punto");
   // La empresa es la del usuario, nunca la del cuerpo; la línea y el ramal tienen que estar en su alcance.
   const empresa = usuario.empresa;
   exigir(usuario, "escribir", { tipo: "Ramal", id: datos.ramal, empresa, linea: datos.linea, ramal: datos.ramal });
@@ -193,6 +200,7 @@ export async function registrarPunto(
     archivos: entrada.fotos,
     leer: (db, id) => leerDelEnvio(db, usuario, id),
     controlar: async () => {
+      exigirSinErrores(faltas, "El punto");
       await ubicarEnRed(deps.db, { ...datos, fecha: datos.relevadoEl });
     },
     guardar: (trx, id, archivos) => guardar(trx, id, fotosConCaptura(archivos, capturas)),

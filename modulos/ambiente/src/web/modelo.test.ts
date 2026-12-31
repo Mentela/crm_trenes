@@ -14,9 +14,11 @@ import {
   faltasDeProblema,
   fechaCorta,
   formatearKm,
+  formularioDeEntrada,
   fotoCapturada,
   hoyEnArgentina,
   leerNumero,
+  motivoLegible,
   NOMBRE_DE_TIPO_DE_PASIVO,
   RUTA_DE_PASIVOS,
   RUTA_DE_PUNTOS,
@@ -206,6 +208,48 @@ describe("modelo de la app de campo de la línea de base", () => {
         kmFin: "Km mayor o igual a cero, con hasta tres decimales.",
         fotos: "Sumá al menos una foto: sin foto no entra a la línea de base.",
       });
+    });
+
+    it("REQ-AMB-002: dice cuántos decimales admite la extensión y cuál es el máximo, sin redondear (T1-683)", () => {
+      const limites = "Con dos decimales como máximo, como 12,35, y hasta 9.999.999.999,99 metros.";
+      const falta = (extensionEstimadaM: string) => validarPasivo({ ...pasivo, extensionEstimadaM }, [foto()]);
+      for (const texto of ["0,004", "12345678901", "12,345", "1.500", "9999999999,9900000001"]) {
+        expect(falta(texto), texto).toEqual({ extensionEstimadaM: limites });
+      }
+      for (const texto of ["0,01", "12,35", "9999999999,99"]) expect(falta(texto), texto).toEqual({});
+      expect(validarPasivo({ ...pasivo, kmInicio: "1234567", kmFin: "2,0004" }, [foto()])).toEqual({
+        kmInicio: "El km más grande que se puede cargar es 999.999,999.",
+        kmFin: "Km mayor o igual a cero, con hasta tres decimales.",
+      });
+    });
+
+    it("REQ-AMB-002: un alta de la cola vuelve al formulario tal cual, con la captura de cada foto (T1-683)", () => {
+      const conDecimales = { ...pasivo, tipo: "otro", descripcion: "Escombros", extensionEstimadaM: "12,345" };
+      const fotos = [foto({ contenido: aBase64(jpegConExif({ fechaHora: "2026:11:20 09:15:00" })) })];
+      for (const escritura of [escrituraDePasivo(conDecimales, fotos), escrituraDePunto(punto, fotos)]) {
+        const entrada = {
+          clave: "k1",
+          ruta: escritura.ruta,
+          cuerpo: JSON.stringify(escritura.cuerpo),
+        } as EntradaDeCola;
+        const vuelta = formularioDeEntrada(entrada);
+        const rearmada =
+          escritura.ruta === RUTA_DE_PUNTOS
+            ? escrituraDePunto(vuelta.datos as typeof punto, vuelta.fotos)
+            : escrituraDePasivo(vuelta.datos as typeof pasivo, vuelta.fotos);
+        expect(rearmada).toEqual(escritura);
+        expect(capturaDeFoto(vuelta.fotos[0] as FotoCapturada)).toMatchObject({
+          origenFecha: "archivo",
+          tomadaEn: new Date("2026-11-20T12:15:00.000Z"),
+        });
+      }
+    });
+
+    it("el motivo de un rechazo nombra los campos como el formulario", () => {
+      expect(motivoLegible("kmFin: Km mayor; extensionEstimadaM: Con dos decimales; fotos[0].tipo: Foto")).toBe(
+        "Km de fin: Km mayor; Extensión estimada: Con dos decimales; fotos[0].tipo: Foto",
+      );
+      expect(motivoLegible("km: el km no está en el ramal c3")).toBe("km: el km no está en el ramal c3");
     });
 
     it("REQ-AMB-002: arma el alta encolable, sin descripción si quedó vacía", () => {

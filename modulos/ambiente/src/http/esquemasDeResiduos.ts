@@ -10,6 +10,7 @@ import {
   LARGO_MAXIMO_DE_TEXTO,
   MAXIMO_DE_PARTES,
 } from "../dominio/gestionSocial.ts";
+import { CANTIDAD_DE_RESIDUO } from "../dominio/numeros.ts";
 import {
   DIMENSIONES_DE_TOTALES,
   ESTADOS_DE_RETIRO,
@@ -19,7 +20,7 @@ import {
   UNIDADES_DE_RESIDUO,
 } from "../dominio/residuos.ts";
 import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
-import { esquemaDeProblema } from "./esquemas.ts";
+import { descripcionDeNumero, esquemaDeProblema, km } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -40,7 +41,6 @@ const base64 = { type: "string", minLength: 4, pattern: "^[A-Za-z0-9+/]+={0,2}$"
 const nombre = { type: "string", maxLength: LARGO_MAXIMO_DE_NOMBRE } as const;
 const texto = { type: "string", maxLength: LARGO_MAXIMO_DE_TEXTO } as const;
 const id = { type: "string", maxLength: 100 } as const;
-const km = { type: "number", minimum: 0 } as const;
 const paginado = {
   despuesDe: { ...id, description: "Id del último de la página anterior" },
   limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
@@ -65,7 +65,7 @@ const camposDelRetiro = {
   km,
   obra: { ...nombre, description: `La obra o actividad que generó el residuo. ${AYUDA_RESERVADO}` },
   tipo: { type: "string", maxLength: 60, description: "Código del catálogo de tipos de residuo" },
-  cantidad: { type: "number", exclusiveMinimum: 0, description: "Con hasta tres decimales" },
+  cantidad: { type: "number", exclusiveMinimum: 0, description: descripcionDeNumero(CANTIDAD_DE_RESIDUO) },
   unidad: { type: "string", enum: UNIDADES_DE_RESIDUO },
   retiradoEl: { ...fecha, description: "El día del retiro: no futuro" },
   transportista: { ...nombre, description: AYUDA_RESERVADO },

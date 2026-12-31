@@ -8,6 +8,7 @@ import {
   Campo,
   type ColaSinConexion,
   clasesDeBoton,
+  type EntradaDeCola,
   EstadoVacio,
   enviarOEncolar,
   fechaHoraOficialCorta,
@@ -16,7 +17,7 @@ import {
   useAlcancePermitido,
   useUsuario,
 } from "@crm/ui";
-import { type FormEvent, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { mensajeDeError } from "./api.ts";
@@ -25,6 +26,7 @@ import {
   CampoDeSeleccion,
   CampoDeTextoLargo,
   Encabezado,
+  PARAMETRO_CORREGIR,
   Pendientes,
   rutaDe,
   useAlcanceDeLaVista,
@@ -32,6 +34,7 @@ import {
 } from "./comun.tsx";
 import {
   capturaDeFoto,
+  entradasDeLaLineaDeBase,
   escrituraDePasivo,
   escrituraDePunto,
   type Faltas,
@@ -39,11 +42,15 @@ import {
   type FormularioDePunto,
   type FotoCapturada,
   faltasDeProblema,
+  formularioDeEntrada,
   fotoCapturada,
   hoyEnArgentina,
   MAXIMO_DE_FOTOS,
+  motivoLegible,
   NOMBRE_DE_TIPO_DE_PASIVO,
   type Posicion,
+  RUTA_DE_PASIVOS,
+  RUTA_DE_PUNTOS,
   TIPOS_DE_FOTO,
   ubicacionesPermitidas,
   validarPasivo,
@@ -79,6 +86,18 @@ type Props = PropsDePagina & { clase: Clase; cola?: ColaSinConexion; dispositivo
 
 type Formulario = FormularioDePunto & FormularioDePasivo;
 
+const VACIO: Formulario = {
+  linea: "",
+  ramal: "",
+  relevadoEl: "",
+  km: "",
+  kmInicio: "",
+  kmFin: "",
+  tipo: "",
+  descripcion: "",
+  extensionEstimadaM: "",
+};
+
 const TEXTOS = {
   punto: {
     titulo: "Capturar punto",
@@ -107,6 +126,9 @@ const ORDEN_DE_CAMPOS = [
   "descripcion",
   "fotos",
 ] as const;
+
+const VALIDAR = { punto: validarPunto, pasivo: validarPasivo } as const;
+const RUTA = { punto: RUTA_DE_PUNTOS, pasivo: RUTA_DE_PASIVOS } as const;
 
 const OPCIONES_DE_TIPO = TIPOS_DE_PASIVO.map((t) => ({ valor: t, texto: NOMBRE_DE_TIPO_DE_PASIVO[t] }));
 
@@ -182,15 +204,10 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
   const formulario = useRef<HTMLFormElement>(null);
 
   const inicial = (): Formulario => ({
+    ...VACIO,
     linea: vista.linea ?? ubicaciones.lineas[0]?.id ?? "",
     ramal: vista.ramal ?? (ubicaciones.ramales?.length === 1 ? (ubicaciones.ramales[0] ?? "") : ""),
     relevadoEl: hoyEnArgentina(dispositivo.ahora()),
-    km: "",
-    kmInicio: "",
-    kmFin: "",
-    tipo: "",
-    descripcion: "",
-    extensionEstimadaM: "",
   });
 
   const [datos, setDatos] = useState<Formulario>(inicial);
@@ -200,6 +217,39 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
   const [problema, setProblema] = useState("");
   const [resultado, setResultado] = useState("");
   const [enviando, setEnviando] = useState(false);
+  // El registro rechazado que se está corrigiendo: sale de la cola recién cuando el corregido queda guardado (T1-683).
+  const [corrigiendo, setCorrigiendo] = useState<EntradaDeCola | null>(null);
+  const porCorregir = useRef(new URLSearchParams(globalThis.location?.search).get(PARAMETRO_CORREGIR));
+
+  useEffect(() => {
+    const clave = porCorregir.current;
+    if (!clave || !usuario) return;
+    let vigente = true;
+    cola.entradasDe(usuario).then(
+      (entradas) => {
+        if (!vigente) return;
+        porCorregir.current = null;
+        const entrada = entradasDeLaLineaDeBase(entradas).find(
+          (e) => e.clave === clave && e.estado === "rechazado" && e.ruta === RUTA[clase],
+        );
+        if (!entrada) {
+          setProblema("El registro que ibas a corregir ya no está en este teléfono.");
+          return;
+        }
+        const guardado = formularioDeEntrada(entrada);
+        setCorrigiendo(entrada);
+        setFotos(guardado.fotos);
+        const nuevos = { ...VACIO, ...guardado.datos };
+        setDatos(nuevos);
+        setFaltas(VALIDAR[clase](nuevos, guardado.fotos));
+      },
+      // La lista de pendientes ya dice que no se pudo leer la cola.
+      () => {},
+    );
+    return () => {
+      vigente = false;
+    };
+  }, [cola, usuario, clase]);
 
   if (ubicaciones.lineas.length === 0) {
     return (
@@ -254,7 +304,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
     evento.preventDefault();
     setResultado("");
     setProblema("");
-    const nuevas = clase === "punto" ? validarPunto(datos, fotos) : validarPasivo(datos, fotos);
+    const nuevas = VALIDAR[clase](datos, fotos);
     setFaltas(nuevas);
     if (Object.keys(nuevas).length > 0) {
       const cuantas = Object.keys(nuevas).length;
@@ -270,6 +320,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
     setEnviando(true);
     try {
       const r = await enviarOEncolar(escritura, { cola, usuario });
+      if (r.estado === "encolado" || r.respuesta.ok) await sacarElCorregido();
       if (r.estado === "encolado") {
         limpiar("Sin conexión: quedó guardado en el teléfono como pendiente y se envía solo cuando vuelva la señal.");
         return;
@@ -297,6 +348,16 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
     } finally {
       setEnviando(false);
     }
+  };
+
+  /** El corregido ya está guardado, en el servidor o en la cola: el rechazado sale de la lista. */
+  const sacarElCorregido = async () => {
+    if (!corrigiendo) return;
+    setCorrigiendo(null);
+    // Que recargar la página no lo busque otra vez.
+    history.replaceState(history.state, "", rutaDe(clase));
+    // Si no se puede borrar, queda a la vista como rechazado y se descarta a mano: el corregido no se pierde.
+    await cola.descartar(corrigiendo.clave, usuario).catch(() => {});
   };
 
   const limpiar = (mensaje: string) => {
@@ -333,6 +394,15 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
         {problema && (
           <p className="ambiente-captura__problema" id={idResumen} role="alert">
             {problema}
+          </p>
+        )}
+        {corrigiendo && (
+          <p className="ambiente-captura__correccion">
+            Estás corrigiendo «{corrigiendo.descripcion}», con las fotos que ya tenía.{" "}
+            {corrigiendo.rechazo && (
+              <>Se rechazó por esto: {motivoLegible(corrigiendo.rechazo.mensaje).replace(/\.$/, "")}. </>
+            )}
+            Cuando lo guardes, el rechazado sale de la lista de pendientes.
           </p>
         )}
         <p className="ambiente-captura__resultado" role="status">
@@ -392,6 +462,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                     name="kmInicio"
                     km
                     inputMode="decimal"
+                    ayuda="Con hasta tres decimales, como 12,400."
                     value={datos.kmInicio}
                     error={faltas.kmInicio}
                     onChange={(e) => cambiar("kmInicio")(e.target.value)}
@@ -401,6 +472,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                     name="kmFin"
                     km
                     inputMode="decimal"
+                    ayuda="Con hasta tres decimales, como 12,650."
                     value={datos.kmFin}
                     error={faltas.kmFin}
                     onChange={(e) => cambiar("kmFin")(e.target.value)}
@@ -436,6 +508,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                     etiqueta="Extensión estimada (m)"
                     name="extensionEstimadaM"
                     inputMode="decimal"
+                    ayuda="Con hasta dos decimales, como 1250,50. Sin punto para los miles."
                     value={datos.extensionEstimadaM}
                     error={faltas.extensionEstimadaM}
                     onChange={(e) => cambiar("extensionEstimadaM")(e.target.value)}

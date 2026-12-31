@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jpegConExif, jpegSinExif } from "../pruebas.test-utils.ts";
 import { CapturaDePasivo, CapturaDePunto, type Dispositivo } from "./Captura.tsx";
-import { RUTA_DE_PASIVOS, RUTA_DE_PUNTOS } from "./modelo.ts";
-import { CUADRILLA, conConexion, json, montar, type Responder, sinRed } from "./pruebas.test-utils.tsx";
+import { aBase64, RUTA_DE_PASIVOS, RUTA_DE_PUNTOS } from "./modelo.ts";
+import { CUADRILLA, conConexion, json, montar, nuevaCola, type Responder, sinRed } from "./pruebas.test-utils.tsx";
 
 /** La hora del teléfono cuando se sacó la foto; el envío pasa días después. */
 const SACADA = Date.parse("2026-11-26T10:00:00Z");
@@ -309,6 +309,136 @@ describe("captura de campo de un pasivo de la línea de base", () => {
       extensionEstimadaM: 250,
       relevadoEl: "2026-11-27",
     });
+  });
+});
+
+describe("un número que no entra en su columna (T1-683)", () => {
+  const LIMITES = "Con dos decimales como máximo, como 12,35, y hasta 9.999.999.999,99 metros";
+  const capturarPasivo = (responder: Responder = sinPedidos, opciones?: Parameters<typeof montar>[2]) =>
+    montar((cola) => <CapturaDePasivo params={{}} cola={cola} dispositivo={dispositivo} />, responder, opciones);
+  const campoDeExtension = () => screen.getByRole("textbox", { name: "Extensión estimada (m)" }) as HTMLInputElement;
+
+  /** Un pasivo cargado antes de T1-683, que la API de ahora rechaza por sus decimales. */
+  async function conUnRechazado() {
+    const cola = nuevaCola();
+    const contenido = aBase64(jpegSinExif());
+    const cuerpo = {
+      linea: "belgrano",
+      ramal: "c3",
+      kmInicio: 12.4,
+      kmFin: 12.65,
+      tipo: "basural",
+      descripcion: null,
+      extensionEstimadaM: 12.345,
+      relevadoEl: "2026-11-20",
+      fotos: [
+        {
+          tipo: "image/jpeg",
+          contenido,
+          dispositivo: { tomadaEn: "2026-11-20T13:00:00.000Z", posicion: { lat: -26.7, lon: -65.3 } },
+        },
+      ],
+    };
+    const { clave } = await cola.encolar(
+      { ruta: RUTA_DE_PASIVOS, metodo: "POST", cuerpo, descripcion: "Pasivo viejo", sinConexion: true },
+      CUADRILLA,
+    );
+    const pedir = async () => json({ detail: `extensionEstimadaM: ${LIMITES}` }, 422);
+    await cola.enviarPendientes({ usuario: () => CUADRILLA, pedir });
+    return { cola, clave, cuerpo };
+  }
+
+  afterEach(() => history.replaceState(null, "", "/"));
+
+  it("REQ-AMB-002: lo dice junto al campo, no encola ni manda nada, y corregido sale", async () => {
+    const usuario = userEvent.setup();
+    const { cola, escrituras } = capturarPasivo(({ metodo }) => (metodo === "POST" ? json({}, 201) : json({})));
+    await usuario.type(screen.getByRole("textbox", { name: "Ramal" }), "c3");
+    await usuario.type(screen.getByRole("textbox", { name: "Km de inicio" }), "12,4");
+    await usuario.type(screen.getByRole("textbox", { name: "Km de fin" }), "12,65");
+    await usuario.selectOptions(screen.getByRole("combobox", { name: "Tipo" }), "Basural");
+    await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+    await screen.findByRole("img", { name: "Foto 1: IMG_0001.jpg" });
+    for (const texto of ["0,004", "12345678901"]) {
+      await usuario.clear(campoDeExtension());
+      await usuario.type(campoDeExtension(), texto);
+      await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+      const error = screen.getByText(`${LIMITES}.`).closest("[id]") as HTMLElement;
+      expect(campoDeExtension().getAttribute("aria-describedby")).toContain(error.id);
+      expect(campoDeExtension().getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(campoDeExtension());
+      // Lo escrito no se redondea ni se borra.
+      expect(campoDeExtension().value).toBe(texto);
+    }
+    expect(escrituras()).toEqual([]);
+    expect(await entradas(cola)).toEqual([]);
+    await usuario.clear(campoDeExtension());
+    await usuario.type(campoDeExtension(), "0,01");
+    await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+    expect(await screen.findByText("Pasivo registrado en la línea de base.")).toBeTruthy();
+    expect(escrituras()[0]?.cuerpo).toMatchObject({ extensionEstimadaM: 0.01 });
+  });
+
+  it("REQ-AMB-002: un rechazado se ve con su motivo y se abre para corregirlo", async () => {
+    const { cola, clave } = await conUnRechazado();
+    capturarPasivo(sinPedidos, { cola });
+    const item = (await screen.findByText("Rechazado")).closest("li") as HTMLElement;
+    expect(item.textContent).toContain(`La API lo rechazó (422): Extensión estimada: ${LIMITES}`);
+    const corregir = within(item).getByRole("link", { name: "Corregir «Pasivo viejo»" });
+    expect(corregir.getAttribute("href")).toBe(`/modulos/ambiente/campo/pasivo?corregir=${clave}`);
+  });
+
+  it.each([true, false])(
+    "REQ-AMB-002: corregir conserva los datos y las fotos con su fecha, y al guardar reemplaza al rechazado (con señal: %s)",
+    async (conSenal) => {
+      const { cola, clave, cuerpo } = await conUnRechazado();
+      history.replaceState(null, "", `/modulos/ambiente/campo/pasivo?corregir=${clave}`);
+      conConexion(conSenal);
+      const usuario = userEvent.setup();
+      const { escrituras } = capturarPasivo(({ metodo }) => (metodo === "POST" ? json({}, 201) : json({})), { cola });
+      expect(await screen.findByText(/Estás corrigiendo «Pasivo viejo»/)).toBeTruthy();
+      expect(campoDeExtension().value).toBe("12,345");
+      expect(screen.getByText(`${LIMITES}.`)).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Fotos adjuntas" }).textContent).toContain("Tomada el 20/11 10:00");
+
+      await usuario.clear(campoDeExtension());
+      await usuario.type(campoDeExtension(), "12,35");
+      await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+      await screen.findByText(conSenal ? "Pasivo registrado en la línea de base." : /Sin conexión: quedó guardado/);
+      expect(screen.queryByText(/Estás corrigiendo/)).toBeNull();
+      expect(location.search).toBe("");
+      const quedan = await entradas(cola);
+      expect(quedan.map((e) => e.estado)).toEqual(conSenal ? [] : ["pendiente"]);
+      const enviado = conSenal ? escrituras()[0]?.cuerpo : JSON.parse(quedan[0]?.cuerpo ?? "{}");
+      expect(enviado).toEqual({ ...cuerpo, extensionEstimadaM: 12.35 });
+      // Es otro envío: lleva otra clave.
+      const nueva = conSenal ? escrituras()[0]?.encabezados.get("idempotency-key") : quedan[0]?.clave;
+      expect(nueva).toBeTruthy();
+      expect(nueva).not.toBe(clave);
+    },
+  );
+
+  it("REQ-AMB-002: si el corregido no se guarda, el rechazado sigue en la lista", async () => {
+    const { cola, clave } = await conUnRechazado();
+    history.replaceState(null, "", `/modulos/ambiente/campo/pasivo?corregir=${clave}`);
+    const usuario = userEvent.setup();
+    capturarPasivo(({ metodo }) => (metodo === "POST" ? json({ title: "Error" }, 503) : json({})), { cola });
+    await screen.findByText(/Estás corrigiendo «Pasivo viejo»/);
+    await usuario.clear(campoDeExtension());
+    await usuario.type(campoDeExtension(), "12,35");
+    await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Tus datos siguen acá.");
+    expect((await entradas(cola)).map((e) => [e.clave, e.estado])).toEqual([[clave, "rechazado"]]);
+    expect(screen.getByText(/Estás corrigiendo/)).toBeTruthy();
+  });
+
+  it("si lo que se iba a corregir ya no está, lo dice y deja cargar uno nuevo", async () => {
+    history.replaceState(null, "", "/modulos/ambiente/campo/pasivo?corregir=otra");
+    capturarPasivo();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "El registro que ibas a corregir ya no está en este teléfono.",
+    );
+    expect(campoDeExtension().value).toBe("");
   });
 });
 

@@ -5,6 +5,7 @@
 // de disposición final sea lo que cierra un retiro peligroso es lectura propia («Interpretación: validar con el asesor»).
 import type { ErrorDeCampo } from "./captura.ts";
 import { fechaValida, TIPOS_DE_DOCUMENTO } from "./documentos.ts";
+import { CANTIDAD_DE_RESIDUO, faltaDeNumero, KM } from "./numeros.ts";
 
 /** Unidades de la cantidad retirada: kilos, toneladas, metros cúbicos, litros o unidades (postes, durmientes). */
 export const UNIDADES_DE_RESIDUO = ["kg", "t", "m3", "l", "unidad"] as const;
@@ -23,8 +24,6 @@ export type PeriodoDeTotales = (typeof PERIODOS_DE_TOTALES)[number];
 
 export const LARGO_MAXIMO_DE_NOMBRE = 200;
 export const LARGO_MAXIMO_DEL_MANIFIESTO = 100;
-/** Tope de la cantidad de un retiro: entra en `numeric(14, 3)`. */
-export const CANTIDAD_MAXIMA = 99_999_999_999;
 
 export type DatosDeRetiro = {
   linea: string;
@@ -54,8 +53,6 @@ function erroresDeTexto(valor: string, campo: string, largo: number, falta: stri
   else if (texto.length > largo) errores.push({ campo, mensaje: `Hasta ${largo} caracteres` });
 }
 
-const conHastaTresDecimales = (n: number) => Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6;
-
 /** Faltas de un retiro (REQ-AMB-011). El tipo lo valida el catálogo, que está en la base. */
 export function erroresDeRetiro(datos: DatosDeRetiro, contexto: { hoy: string }): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
@@ -63,16 +60,11 @@ export function erroresDeRetiro(datos: DatosDeRetiro, contexto: { hoy: string })
     errores.push({ campo: "retiradoEl", mensaje: "Fecha del retiro como AAAA-MM-DD" });
   else if (datos.retiradoEl > contexto.hoy)
     errores.push({ campo: "retiradoEl", mensaje: "El retiro no puede ser futuro" });
-  if (!Number.isFinite(datos.km) || datos.km < 0) errores.push({ campo: "km", mensaje: "Km mayor o igual a 0" });
+  const faltaDelKm = faltaDeNumero(datos.km, KM);
+  if (faltaDelKm) errores.push({ campo: "km", mensaje: faltaDelKm });
   erroresDeTexto(datos.obra, "obra", LARGO_MAXIMO_DE_NOMBRE, "Indicá la obra o actividad de origen", errores);
-  if (
-    !Number.isFinite(datos.cantidad) ||
-    datos.cantidad <= 0 ||
-    datos.cantidad > CANTIDAD_MAXIMA ||
-    !conHastaTresDecimales(datos.cantidad)
-  ) {
-    errores.push({ campo: "cantidad", mensaje: "Cantidad mayor que 0, con hasta tres decimales" });
-  }
+  const faltaDeLaCantidad = faltaDeNumero(datos.cantidad, CANTIDAD_DE_RESIDUO);
+  if (faltaDeLaCantidad) errores.push({ campo: "cantidad", mensaje: faltaDeLaCantidad });
   if (!incluido(UNIDADES_DE_RESIDUO, datos.unidad)) {
     errores.push({ campo: "unidad", mensaje: `Una de: ${UNIDADES_DE_RESIDUO.join(", ")}` });
   }

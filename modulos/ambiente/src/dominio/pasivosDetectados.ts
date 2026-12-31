@@ -9,6 +9,7 @@ import { type Calendario, calendarioAdministrativo, crearReloj, type EstadoReloj
 import type { ErrorDeCampo } from "./captura.ts";
 import { esTipoDePasivo, TIPOS_DE_PASIVO } from "./catalogos.ts";
 import type { Concesion } from "./lineaDeBase.ts";
+import { faltaDeNumero, KM } from "./numeros.ts";
 import type { PasivoCongelado } from "./versiones.ts";
 
 /** Contrato 19.5.1 a 19.5.3: las tres clases de pasivo detectado. */
@@ -60,10 +61,6 @@ export type Coincidencia = {
 const CODIGO = /^[a-z0-9][a-z0-9-]*$/;
 const INSTANTE = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-/** Km con resolución de 1 m (tres decimales), como lo guarda `plataforma/red`. */
-const kmValido = (km: number) =>
-  Number.isFinite(km) && km >= 0 && km < 1e6 && Math.abs(km * 1000 - Math.round(km * 1000)) < 1e-6;
-
 /** Un instante ISO 8601 con zona horaria y fecha real; `null` si no lo es. */
 export function instanteValido(texto: string): Date | null {
   const partes = INSTANTE.exec(texto);
@@ -83,10 +80,10 @@ export function erroresDePasivoDetectado(
   const errores: ErrorDeCampo[] = [];
   if (!CODIGO.test(datos.linea)) errores.push({ campo: "linea", mensaje: "Código de línea de la red" });
   if (!CODIGO.test(datos.ramal)) errores.push({ campo: "ramal", mensaje: "Código de ramal de la red" });
-  const kmBien = { inicio: kmValido(datos.kmInicio), fin: kmValido(datos.kmFin) };
-  if (!kmBien.inicio) errores.push({ campo: "kmInicio", mensaje: "Km mayor o igual a cero, con hasta tres decimales" });
-  if (!kmBien.fin) errores.push({ campo: "kmFin", mensaje: "Km mayor o igual a cero, con hasta tres decimales" });
-  if (kmBien.inicio && kmBien.fin && datos.kmFin < datos.kmInicio) {
+  const faltaDelKm = { inicio: faltaDeNumero(datos.kmInicio, KM), fin: faltaDeNumero(datos.kmFin, KM) };
+  if (faltaDelKm.inicio) errores.push({ campo: "kmInicio", mensaje: faltaDelKm.inicio });
+  if (faltaDelKm.fin) errores.push({ campo: "kmFin", mensaje: faltaDelKm.fin });
+  if (!faltaDelKm.inicio && !faltaDelKm.fin && datos.kmFin < datos.kmInicio) {
     errores.push({ campo: "kmFin", mensaje: "El km de fin no puede ser menor que el de inicio" });
   }
   if (!esTipoDePasivo(datos.tipo)) errores.push({ campo: "tipo", mensaje: `Uno de: ${TIPOS_DE_PASIVO.join(", ")}` });

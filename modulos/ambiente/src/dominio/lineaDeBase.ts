@@ -7,6 +7,7 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { type Captura, type DatosDelDispositivo, type ErrorDeCampo, resolverCaptura } from "./captura.ts";
 import { esTipoDePasivo, TIPOS_DE_PASIVO } from "./catalogos.ts";
 import type { DatosExif } from "./exif.ts";
+import { EXTENSION_ESTIMADA, faltaDeNumero, KM, type ReglaDeNumero } from "./numeros.ts";
 
 /** Fechas de la concesión que usan las reglas: la TdP (instante) y el fin de la concesión (`AAAA-MM-DD`). */
 export type Concesion = { tomaDePosesion: Date; finDeConcesion: string };
@@ -43,10 +44,6 @@ export const fechaArgentina = (instante: Date) =>
 const fechaValida = (texto: string) =>
   FECHA.test(texto) && new Date(`${texto}T00:00:00Z`).toISOString().slice(0, 10) === texto;
 
-/** Km con resolución de 1 m (tres decimales), como lo guarda `plataforma/red`. */
-const kmValido = (km: number) =>
-  Number.isFinite(km) && km >= 0 && km < 1e6 && Math.abs(km * 1000 - Math.round(km * 1000)) < 1e-6;
-
 function erroresDeUbicacion(datos: Ubicacion, concesion: Concesion, errores: ErrorDeCampo[]) {
   if (!CODIGO.test(datos.linea)) errores.push({ campo: "linea", mensaje: "Código de línea de la red" });
   if (!CODIGO.test(datos.ramal)) errores.push({ campo: "ramal", mensaje: "Código de ramal de la red" });
@@ -58,8 +55,9 @@ function erroresDeUbicacion(datos: Ubicacion, concesion: Concesion, errores: Err
   }
 }
 
-function erroresDeKm(km: number, campo: string, errores: ErrorDeCampo[]) {
-  if (!kmValido(km)) errores.push({ campo, mensaje: "Km mayor o igual a cero, con hasta tres decimales" });
+function erroresDeNumero(valor: number, campo: string, regla: ReglaDeNumero, errores: ErrorDeCampo[]) {
+  const mensaje = faltaDeNumero(valor, regla);
+  if (mensaje) errores.push({ campo, mensaje });
 }
 
 function erroresDeDescripcion(descripcion: string | null, obligatoria: boolean, errores: ErrorDeCampo[]) {
@@ -74,7 +72,7 @@ function erroresDeDescripcion(descripcion: string | null, obligatoria: boolean, 
 export function erroresDePunto(datos: DatosDePunto, concesion: Concesion): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
   erroresDeUbicacion(datos, concesion, errores);
-  erroresDeKm(datos.km, "km", errores);
+  erroresDeNumero(datos.km, "km", KM, errores);
   erroresDeDescripcion(datos.descripcion, true, errores);
   return errores;
 }
@@ -83,16 +81,14 @@ export function erroresDePunto(datos: DatosDePunto, concesion: Concesion): Error
 export function erroresDePasivo(datos: DatosDePasivo, concesion: Concesion): ErrorDeCampo[] {
   const errores: ErrorDeCampo[] = [];
   erroresDeUbicacion(datos, concesion, errores);
-  erroresDeKm(datos.kmInicio, "kmInicio", errores);
-  erroresDeKm(datos.kmFin, "kmFin", errores);
+  erroresDeNumero(datos.kmInicio, "kmInicio", KM, errores);
+  erroresDeNumero(datos.kmFin, "kmFin", KM, errores);
   if (!esTipoDePasivo(datos.tipo)) {
     errores.push({ campo: "tipo", mensaje: `Uno de: ${TIPOS_DE_PASIVO.join(", ")}` });
   }
   // REQ-AMB-002: «otro» con descripción obligatoria; los demás tipos la admiten.
   erroresDeDescripcion(datos.descripcion, datos.tipo === "otro", errores);
-  if (!(Number.isFinite(datos.extensionEstimadaM) && datos.extensionEstimadaM > 0)) {
-    errores.push({ campo: "extensionEstimadaM", mensaje: "Extensión estimada en metros, mayor que cero" });
-  }
+  erroresDeNumero(datos.extensionEstimadaM, "extensionEstimadaM", EXTENSION_ESTIMADA, errores);
   return errores;
 }
 
@@ -127,6 +123,16 @@ export function capturasDeFotos(
   });
   return { capturas, errores };
 }
+
+const CAMPOS_NUMERICOS = ["km", "kmInicio", "kmFin", "extensionEstimadaM"];
+
+/**
+ * Todas las faltas son de un número que no entra en su columna. En un alta con archivos se exigen recién después de buscar
+ * si el envío ya se guardó: hasta T1-683 los decimales de más se guardaban redondeados, y el reintento de uno de esos
+ * envíos tiene que contestar lo guardado (T1-665).
+ */
+export const sonSoloDeNumeros = (errores: readonly ErrorDeCampo[]) =>
+  errores.every((e) => CAMPOS_NUMERICOS.includes(e.campo));
 
 /** Lanza el 422 con todas las faltas juntas. */
 export function exigirSinErrores(errores: readonly ErrorDeCampo[], que: string): void {

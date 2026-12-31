@@ -24,6 +24,18 @@ export type AltaDePunto = {
   fotos: FotoEnviada[];
 };
 
+export type AltaDePasivo = {
+  linea: string;
+  ramal: string;
+  kmInicio: number;
+  kmFin: number;
+  tipo: string;
+  descripcion: string | null;
+  extensionEstimadaM: number;
+  relevadoEl: string;
+  fotos: FotoEnviada[];
+};
+
 export type PuntoFalso = {
   id: string;
   empresaId: string;
@@ -68,6 +80,11 @@ export class ApiDeAmbienteFalsa {
     return this.pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/ambiente/linea-de-base/puntos");
   }
 
+  /** Las altas de pasivos que llegaron, aceptadas o no. */
+  altasDePasivos(): Pedido[] {
+    return this.pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/ambiente/linea-de-base/pasivos");
+  }
+
   private async atender(route: Route) {
     const pedido = route.request();
     const url = new URL(pedido.url());
@@ -90,15 +107,28 @@ export class ApiDeAmbienteFalsa {
       return route.fulfill({ json: { pasivos: [], siguiente: null } });
     }
     if (pedido.method() === "POST" && ruta === "/ambiente/linea-de-base/puntos") return this.altaDePunto(route);
+    if (pedido.method() === "POST" && ruta === "/ambiente/linea-de-base/pasivos") return this.altaDePasivo(route);
     return problema(route, 404, "No existe en la API de ambiente de prueba");
   }
 
+  /** El rechazo pedido por el test, una sola vez. */
+  private rechazo(route: Route) {
+    if (!this.rechazarElProximo) return null;
+    const { estado, detalle } = this.rechazarElProximo;
+    this.rechazarElProximo = null;
+    return problema(route, estado, "Datos inválidos", detalle);
+  }
+
+  private altaDePasivo(route: Route) {
+    const cuerpo = route.request().postDataJSON() as AltaDePasivo;
+    return (
+      this.rechazo(route) ?? route.fulfill({ status: 201, json: { ...cuerpo, id: "pas_1", version: 1, fotos: [] } })
+    );
+  }
+
   private altaDePunto(route: Route) {
-    if (this.rechazarElProximo) {
-      const { estado, detalle } = this.rechazarElProximo;
-      this.rechazarElProximo = null;
-      return problema(route, estado, "Datos inválidos", detalle);
-    }
+    const rechazo = this.rechazo(route);
+    if (rechazo) return rechazo;
     const cuerpo = route.request().postDataJSON() as AltaDePunto;
     const punto: PuntoFalso = {
       id: `pun_${this.puntos.length + 1}`,

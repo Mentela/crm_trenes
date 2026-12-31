@@ -89,6 +89,21 @@ async function auditados(id: string) {
 }
 
 describe("retiros de residuos", () => {
+  it.each([1e-10, 1.2345, 100_000_000_000])(
+    "REQ-AMB-011: una cantidad de %s, que no entra en su columna, responde 422 en el alta y en la corrección (T1-683)",
+    async (cantidad) => {
+      const usuario = concesionarioDe("residuos-numeros");
+      const alta = await pedir(usuario, "POST", RETIROS, nuevoRetiro({ cantidad }));
+      expect(alta.statusCode, alta.body).toBe(422);
+      const retiro = await retirar(usuario);
+      const correccion = await pedir(usuario, "PATCH", `${RETIROS}/${retiro.id}`, { version: 1, cantidad });
+      expect(correccion.statusCode, correccion.body).toBe(422);
+      for (const r of [alta, correccion]) {
+        expect(r.json().errores.map((e: { campo: string }) => e.campo)).toEqual(["cantidad"]);
+      }
+    },
+  );
+
   it("REQ-AMB-011: cada retiro registra tipo del catálogo con su marca de peligroso, cantidad y unidad, origen, transportista y destino", async () => {
     const usuario = concesionarioDe("residuos-alta");
     const catalogo = (await pedir(usuario, "GET", "/ambiente/residuos/tipos")).json();

@@ -6,6 +6,7 @@ import {
   Boton,
   Cargando,
   type ColaSinConexion,
+  clasesDeBoton,
   type EntradaDeCola,
   EstadoError,
   EstadoVacio,
@@ -27,7 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { entradasDeLaLineaDeBase } from "./modelo.ts";
+import { entradasDeLaLineaDeBase, motivoLegible, RUTA_DE_PUNTOS } from "./modelo.ts";
 import "./ambiente.css";
 
 /** Dónde monta la web las páginas del módulo (ADR 0010: `/modulos/<slug>`). */
@@ -42,6 +43,12 @@ const SECCIONES: readonly { clave: Seccion; texto: string; ruta: string }[] = [
 ];
 
 export const rutaDe = (seccion: Seccion) => SECCIONES.find((s) => s.clave === seccion)?.ruta ?? RAIZ_DEL_MODULO;
+
+/** El parámetro de la captura que abre una entrada rechazada de la cola para corregirla (T1-683). */
+export const PARAMETRO_CORREGIR = "corregir";
+
+const rutaParaCorregir = (entrada: EntradaDeCola) =>
+  `${rutaDe(entrada.ruta === RUTA_DE_PUNTOS ? "punto" : "pasivo")}?${PARAMETRO_CORREGIR}=${encodeURIComponent(entrada.clave)}`;
 
 /** Encabezado de informe: título, bajada, acciones y las pestañas de campo (la actual marcada). */
 export function Encabezado({
@@ -254,19 +261,29 @@ function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar
       {rechazada && entrada.rechazo && (
         <div className="ambiente-cola__rechazo">
           <p>
-            <b>La API lo rechazó ({entrada.rechazo.estado}):</b> {entrada.rechazo.mensaje}
+            <b>La API lo rechazó ({entrada.rechazo.estado}):</b> {motivoLegible(entrada.rechazo.mensaje)}
           </p>
           <p className="ambiente-cola__nota">
-            No se reintenta. Volvé a capturarlo con los datos corregidos y descartá este.
+            No se reintenta solo. Al corregirlo se abre con lo que cargaste y sus fotos; cuando lo guardás, sale de esta
+            lista.
           </p>
-          <Boton
-            tamano="chico"
-            variante="peligro"
-            onClick={() => alDescartar(entrada)}
-            aria-label={`Descartar «${entrada.descripcion}»`}
-          >
-            Descartar
-          </Boton>
+          <div className="ambiente-acciones">
+            <a
+              className={clasesDeBoton("secundario", "chico")}
+              href={rutaParaCorregir(entrada)}
+              aria-label={`Corregir «${entrada.descripcion}»`}
+            >
+              Corregir
+            </a>
+            <Boton
+              tamano="chico"
+              variante="peligro"
+              onClick={() => alDescartar(entrada)}
+              aria-label={`Descartar «${entrada.descripcion}»`}
+            >
+              Descartar
+            </Boton>
+          </div>
         </div>
       )}
     </li>

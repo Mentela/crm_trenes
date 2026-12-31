@@ -3,7 +3,7 @@ id: T1-683
 titulo: Ambiente: prioridad alta: un número fuera de rango no traba la cola del teléfono
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-665]
 requisitos: []
 requiere_humano: true
@@ -35,3 +35,48 @@ Un pasivo con una extensión de 0,004 o de 12345678901 pasa los controles de la 
 - **Sensible, prioridad alta, antes de usar la carga sin conexión en el campo.** Al cerrarla lleva la sección «Para la revisión final»: tema 1 (Actas, inventario inicial y escudo del 9.6.7).
 - Que la cola no se detenga para siempre con un 500 que se repite es de `plataforma/ui`: si hace falta, se propone en la nota.
 - Pedida por la sesión de revisión al leer la PR #668, 2026-12-31. No la frenó.
+
+### Cómo quedó
+
+**Reproducido primero, con la cola real contra las rutas reales** (`src/http/colaDelTelefono.test.ts`, sin tocar `cola.ts`). Con el código anterior, un pasivo de 0,004 o de 12345678901 daba 500 y la cola quedaba en `enviados: 0, rechazados: 0, pendientes: 2, detenido: "servidor"`. Dos causas distintas: 0,004 se redondea a 0,00 y choca con el control «mayor que cero» de la tabla; 12345678901 desborda la columna. Había además un redondeo callado: 12,345 y 0,1 + 0,2 de extensión, y un km de 5,2500000001, se guardaban con otro valor y un 201.
+
+**La regla está una sola vez**, en `src/dominio/numeros.ts`, para la pantalla y la API. `src/db/numeros.test.ts` lee `information_schema` y las restricciones de la base y falla si una columna `numeric` del módulo no coincide con su regla, o si aparece una sin regla.
+
+- **Método exacto:** se cuentan los dígitos en el texto del número, el mismo que recibe la base. No se multiplica: 4,35 × 100 da 434,99999999999994 y se rechazaría un número bueno.
+- **Límite:** un JSON con más dígitos de los que guarda un número de JavaScript (unos 17) ya llega recortado a la API. La pantalla cuenta lo que se escribió, así que ahí no pasa.
+- **En la pantalla, «1.500» ahora se rechaza.** Antes pasaba por 1,5 sin avisar. El campo aclara que no lleva punto para los miles.
+
+**Lo que ya está en los teléfonos:**
+
+- Un envío cargado antes con un número que no entra queda rechazado con su motivo, y el siguiente sale.
+- Hasta ahora, con un rechazado la persona solo podía leer el motivo y descartarlo: no veía el número que había cargado y perdía las fotos. Sacarlas de nuevo cambia la fecha, y después de la toma de posesión ya no sirven. Por eso se agregó **«Corregir»**: abre la captura con lo cargado y las mismas fotos, con su hora y su posición. El rechazado sale de la lista recién cuando el corregido quedó guardado, en el servidor o en la cola.
+- «Corregir» sirve para cualquier rechazo de un punto o un pasivo, no solo el de un número. El corregido es un envío nuevo, con otra clave.
+- El reintento de un envío **ya guardado** contesta como antes, aunque sus números no cumplan la regla: por eso los números se controlan dentro de `controlar`, después de buscar el envío. No cambió `aplicacion/envios.ts` ni lo que se sella.
+- Si un envío había quedado anotado con sus fotos subidas y sin guardar, esas fotos siguen anotadas y el corregido las sube otra vez.
+
+**Los otros números del módulo:** tenían el mismo problema y se arreglaron acá.
+
+| Flujo | Qué pasaba |
+| --- | --- |
+| Residuos, cantidad | 0,0000000001 daba 500. El máximo pasa a ser el de la columna |
+| Residuos, inspecciones y gestión social, km | 5,2504 se redondeaba sin avisar |
+| Pasivos detectados, km | un km casi entero, como 999.999,9999999999, pasaba el control |
+| Incidentes | sin cambios: el km viene del evento del suceso, de una columna igual, y nadie lo escribe acá |
+
+**Tests:** ningún assert existente cambió. Los dos del reintento de lo ya guardado y el de los km comunes ya pasaban con el código anterior: cuidan que no se rompa.
+
+**Pantalla:** la skill `impeccable` no está disponible en esta sesión; se siguió la guía de `/delta4c-dev:ui` y se miraron las capturas a 375 y 1280. Queda en `e2e` en los dos anchos, con axe.
+
+**Para otras tareas:**
+
+- T1-676, al anotar los demás flujos: la regla de los números tiene que quedar dentro de `controlar`, como en puntos y pasivos.
+- Propuesta para `plataforma/ui`: la cola se sigue deteniendo para siempre con un 500 que se repite en el mismo envío. Convendría que, después de varios intentos con el servidor contestando, lo aparte a la vista y siga con el próximo.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** en ambiente, un número que no entra en la base (una extensión de 0,004 metros o de 12345678901, un km con cuatro decimales) se rechaza con un mensaje que dice cuántos decimales admite y cuál es el máximo. Antes el servidor fallaba y la carga del teléfono quedaba trabada, o el número se guardaba redondeado sin avisar. Un punto o un pasivo rechazado ahora se puede abrir en el teléfono, corregir y mandar otra vez con sus mismas fotos.
+- **Por qué es sensible:** la línea de base prueba qué pasivos ambientales ya estaban antes de la toma de posesión (contrato 19.4.1 y 9.6.7). Con la cola trabada, todo lo cargado después no salía, y la única salida era cerrar la sesión, que lo borraba.
+- **Qué mirar:** al corregir un rechazado se conservan la hora y la posición de cada foto tal como quedaron al sacarla, y la persona puede cambiar todo lo demás, también el km y la fecha del relevamiento. ¿Está bien, o al corregir solo se debería poder cambiar lo que se rechazó?
+- **Si está mal:** se limita qué campos se pueden cambiar al corregir, en la pantalla; no toca lo guardado. Lo que se guardó redondeado antes de este cambio queda como está y se puede corregir a mano; el número escrito originalmente no se recupera.

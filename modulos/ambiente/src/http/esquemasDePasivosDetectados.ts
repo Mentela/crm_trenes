@@ -4,7 +4,7 @@
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { CLASIFICACIONES } from "../dominio/pasivosDetectados.ts";
 import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
-import { esquemaDeProblema } from "./esquemas.ts";
+import { esquemaDeProblema, km } from "./esquemas.ts";
 import { comunicacion } from "./esquemasDeComunicaciones.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
@@ -21,7 +21,6 @@ export const erroresDeEscrituraDePasivosDetectados = {
 } as const;
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
-const km = { type: "number", minimum: 0 } as const;
 const instante = {
   type: "string",
   maxLength: 40,
