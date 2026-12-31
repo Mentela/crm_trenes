@@ -3,7 +3,7 @@
 // constancia de qué se congeló al labrar el acta de TdP (contrato 6.1.4 a 6.1.6 y 9.6.7). Aparte de
 // `inventarioDeInicio.ts` porque usa `node:crypto` y `contratos.ts` no puede arrastrarlo. Misma regla que la huella del
 // inventario inicial de bienes (ADR 0017), sin importar de otro módulo.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 function esObjetoPlano(valor: object): valor is Record<string, unknown> {
   const prototipo = Object.getPrototypeOf(valor);
@@ -33,3 +33,10 @@ export const jsonCanonico = (valor: unknown): string => escribir(valor, "conteni
 /** SHA-256 (hexadecimal) del JSON canónico del contenido. */
 export const huellaDeContenido = (contenido: unknown): string =>
   createHash("sha256").update(jsonCanonico(contenido)).digest("hex");
+
+/**
+ * El valor al azar que entra en el contenido (`sal`; T1-611; Ley 25.326, arts. 4 y 9): 32 bytes, siempre en hexadecimal en
+ * minúsculas. La huella es pública y el contenido lleva textos que pueden nombrar a una persona: sin este valor, quien la
+ * tiene los prueba hasta que coincide. No sale en una respuesta, un evento, la auditoría, el log ni un error.
+ */
+export const nuevaSal = (): string => randomBytes(32).toString("hex");

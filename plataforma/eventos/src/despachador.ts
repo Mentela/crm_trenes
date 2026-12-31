@@ -106,10 +106,16 @@ export type Despachador = {
   /** Cierra las agotadas que ya se recibieron y encola un lote de las que se pidió reenviar; devuelve cuántas atendió. */
   atenderReenvios(): Promise<number>;
   /**
-   * Antes de atender nada registra las que agotaron sus intentos; si no puede, a los diez segundos sigue sin eso.
-   * `revisionMs`: cada cuánto se vuelven a buscar. Por defecto, un minuto.
+   * Antes de atender nada registra las que agotaron sus intentos; si no puede, a los diez segundos sigue sin eso y avisa.
+   * `revisionMs`: cada cuánto se vuelven a buscar. Por defecto, un minuto. `avisoDelCandadoMs`: cuánto puede no poder
+   * hacerlo, porque otro proceso tiene el candado, antes de avisar. Por defecto, cinco minutos.
    */
-  iniciar(opciones?: { cadaMs?: number; sondeoSegundos?: number; revisionMs?: number }): Promise<void>;
+  iniciar(opciones?: {
+    cadaMs?: number;
+    sondeoSegundos?: number;
+    revisionMs?: number;
+    avisoDelCandadoMs?: number;
+  }): Promise<void>;
   detener(): Promise<void>;
 };
 
@@ -185,8 +191,10 @@ const NO_DECLARADO = "el evento no está declarado externo";
 /** Cada cuánto se lee la marca cuando todo lo que espera es de suscripciones pausadas. */
 const LECTURA_EN_PAUSA_MS = 60_000;
 
-/** Lo que el arranque espera a la primera revisión de agotadas. El mantenimiento de pg-boss corre recién al minuto. */
+/** Lo que el arranque espera, en total, por la primera revisión de agotadas. Corre desde antes de aplazar la limpieza. */
 const TOPE_DE_LA_PRIMERA_REVISION_MS = 10_000;
+/** Cuánto puede seguir tomado el candado de la revisión antes de avisar: dos workers se lo turnan, y cada uno lo tiene segundos. */
+const AVISO_DEL_CANDADO_MS = 5 * 60_000;
 /** Cada cuánto prueba el arranque si el candado de la revisión se soltó. */
 const ESPERA_DEL_CANDADO_MS = 100;
 /** Cuándo se repite una revisión de agotadas que falló: antes del minuto, y sin leer los trabajos en cada pasada. */
@@ -525,7 +533,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     return decision.accion === "enviar" ? devolverALaCola("retenida", "reencolada") : 0;
   }
 
-  const { registrarAgotadas, aplazarLaLimpieza, atenderReenvios } = crearRevisionDeAgotadas({
+  const { registrarAgotadas, aplazarLaLimpieza, devolverLaLimpieza, atenderReenvios } = crearRevisionDeAgotadas({
     db,
     lote,
     asegurarColas,
@@ -703,24 +711,49 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
    * hecha solo si corrió y no quedó ninguna. Con el candado tomado (`undefined`) se repite en la pasada siguiente, y si falla,
    * a los segundos. Mientras no haya una completa reciente, pg-boss no borra trabajos: serían entregas perdidas sin rastro.
    */
-  function crearRevision(revisionMs: number) {
+  function crearRevision(revisionMs: number, avisoDelCandadoMs: number) {
     let completa = Number.NEGATIVE_INFINITY;
     let proxima = Number.NEGATIVE_INFINITY;
+    /** Desde cuándo está tomado el candado cada vez que se lo prueba, y si ya se avisó: una vez hasta que se suelte. */
+    let tomadoDesde: number | undefined;
+    let avisado = false;
+    function mirarElCandado(tomado: boolean) {
+      if (!tomado) {
+        tomadoDesde = undefined;
+        avisado = false;
+        return;
+      }
+      tomadoDesde ??= performance.now();
+      if (avisado || performance.now() - tomadoDesde < avisoDelCandadoMs) return;
+      avisado = true;
+      const aviso =
+        "Otro proceso tiene tomado el candado de las entregas que agotaron sus intentos y no lo suelta: mientras tanto no se " +
+        "registra ni se reenvía ninguna. Si no hay otro worker andando, hay que cerrar esa sesión de la base";
+      alFallar(new AvisoDelDespachador(aviso));
+    }
+    /** La del arranque puede seguir corriendo cuando empieza el barrido: no se superponen. */
+    let revisando = false;
     return async (topeMs?: number): Promise<number | undefined> => {
       const ahora = performance.now();
-      if (ahora < proxima) return 0;
+      if (revisando || ahora < proxima) return 0;
+      revisando = true;
       let cuantas: number | undefined;
       try {
         cuantas = await registrarAgotadas(topeMs);
+        mirarElCandado(cuantas === undefined);
         if (cuantas !== undefined && cuantas < lote) {
           completa = ahora;
           proxima = ahora + revisionMs;
         }
       } catch (error) {
+        // Falló por otra cosa: el candado no estaba tomado.
+        mirarElCandado(false);
         proxima = ahora + Math.min(revisionMs, REINTENTO_DE_LA_REVISION_MS);
         throw error;
       } finally {
         if (ahora - completa > 2 * revisionMs) await aplazarLaLimpieza().catch(alFallar);
+        else if (completa === ahora) await devolverLaLimpieza().catch(alFallar);
+        revisando = false;
       }
       return cuantas;
     };
@@ -728,40 +761,59 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
 
   /**
    * La primera revisión, antes de atender nada: si el worker estuvo parado más de siete días, va antes que la limpieza de
-   * pg-boss. No lanza: si no puede terminar, el worker arranca igual, el barrido la sigue intentando y la limpieza espera.
+   * pg-boss. Dice si terminó. No lanza: si no puede, el worker arranca igual y el barrido la sigue intentando.
    */
-  async function primeraRevision(revisar: ReturnType<typeof crearRevision>) {
-    const limite = performance.now() + TOPE_DE_LA_PRIMERA_REVISION_MS;
+  async function primeraRevision(revisar: ReturnType<typeof crearRevision>, limite: number): Promise<boolean> {
     try {
-      while (trabajando) {
-        const cuantas = await revisar(TOPE_DE_LA_PRIMERA_REVISION_MS);
-        if (cuantas !== undefined && cuantas < lote) return;
-        if (performance.now() > limite) break;
+      while (trabajando && performance.now() < limite) {
+        const cuantas = await revisar(limite - performance.now());
+        if (cuantas !== undefined && cuantas < lote) return true;
         if (cuantas === undefined) await esperar(ESPERA_DEL_CANDADO_MS);
-      }
-      if (trabajando) {
-        const aviso =
-          "El worker arranca sin terminar de registrar las entregas que agotaron sus intentos: lo sigue intentando";
-        alFallar(new AvisoDelDespachador(aviso));
       }
     } catch (error) {
       alFallar(error);
     }
+    return false;
   }
 
-  async function iniciar({ cadaMs = 1000, sondeoSegundos = 2, revisionMs = 60_000 } = {}) {
+  /**
+   * Espera la primera revisión hasta `limite` y ni un poco más, aunque la base no conteste: lo que quede corriendo lo corta su
+   * propio tope, y `detener` lo espera.
+   */
+  async function esperarLaPrimeraRevision(revisar: ReturnType<typeof crearRevision>, limite: number) {
+    const primera = primeraRevision(revisar, limite);
+    const enCurso = primera.then(() => {}).finally(() => pasadasEnCurso.delete(enCurso));
+    pasadasEnCurso.add(enCurso);
+    const corte = new AbortController();
+    const plazo = esperar(Math.max(0, limite - performance.now()), false, { signal: corte.signal }).catch(() => false);
+    const termino = await Promise.race([primera, plazo]);
+    corte.abort();
+    if (termino || !trabajando) return;
+    const aviso =
+      "El worker arranca sin terminar de registrar las entregas que agotaron sus intentos: lo sigue intentando";
+    alFallar(new AvisoDelDespachador(aviso));
+  }
+
+  async function iniciar({
+    cadaMs = 1000,
+    sondeoSegundos = 2,
+    revisionMs = 60_000,
+    avisoDelCandadoMs = AVISO_DEL_CANDADO_MS,
+  } = {}) {
     if (trabajando) return;
     trabajando = true;
+    const limite = performance.now() + TOPE_DE_LA_PRIMERA_REVISION_MS;
+    // Antes que nada: el mantenimiento de pg-boss corre al minuto de arrancar, y si la base está lenta la primera revisión
+    // puede no llegar antes.
+    await aplazarLaLimpieza().catch(alFallar);
     try {
       await asegurarColas();
     } catch (error) {
       trabajando = false;
       throw error;
     }
-    const revisar = crearRevision(revisionMs);
-    const primera = primeraRevision(revisar).finally(() => pasadasEnCurso.delete(primera));
-    pasadasEnCurso.add(primera);
-    await primera;
+    const revisar = crearRevision(revisionMs, avisoDelCandadoMs);
+    await esperarLaPrimeraRevision(revisar, limite);
     // Se detuvo mientras esperaba.
     if (!trabajando) return;
     const sondeo = { pollingIntervalSeconds: sondeoSegundos };

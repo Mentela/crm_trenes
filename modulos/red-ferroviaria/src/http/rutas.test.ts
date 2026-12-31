@@ -601,6 +601,7 @@ describe("OpenAPI", () => {
     const rutas = Object.keys(documento.paths).filter((r) => r.startsWith("/red/") && documento.paths[r]?.get);
     expect(rutas.sort()).toEqual([
       "/red/actas-de-tdp",
+      "/red/actas-de-tdp/textos-corregidos",
       "/red/actas-de-tdp/{actaId}",
       "/red/actas-de-tdp/{actaId}/pdf",
       "/red/bajas-y-correcciones",

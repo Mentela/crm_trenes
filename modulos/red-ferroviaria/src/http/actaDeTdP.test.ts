@@ -338,6 +338,7 @@ describe("responder el acta", () => {
     const acta = await e.leer(`${ACTAS}/${actaId}`, cnrt);
     expect(acta.seCongela).toEqual({
       cantidades: { tramo: 4, "segmento-de-capa": 0, "paso-a-nivel": 2, "obra-de-arte": 1 },
+      estacionesMasAllaDelLimite: [],
       cambioLaRed: false,
       filas: { observadas: 1, rechazadas: 0 },
       importaciones,
