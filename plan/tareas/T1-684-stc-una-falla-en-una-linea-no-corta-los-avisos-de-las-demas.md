@@ -50,7 +50,7 @@ Los avisos diarios se recorren línea por línea. Si una falla siempre, por ejem
 ## Para la revisión final
 
 - **Tema:** 5. STC y sistema de tráfico
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** Los avisos diarios del STC (licencia o contrato por vencer o vencido, línea sin sistema) salen línea por línea. Antes, si una línea fallaba, las que seguían no avisaban, ni ese día ni los siguientes. Ahora avisan todas las demás, y la que falló se vuelve a intentar sin repetir lo que ya salió. El log dice qué línea falló, sin copiar los datos de la licencia. Además quedó escrito qué día es cada fecha de un aviso que sale después de la medianoche.
 - **Por qué es sensible:** Esos avisos anticipan obligaciones ante el Concedente: tener las licencias vigentes (contrato 7.7.2) y el sistema de cada línea para la toma de posesión (contrato 5.2.1 inc. 7; anexo IV 5.5).
 - **Qué mirar:** Una línea que falla siempre no avisa, y por ahora eso se ve solo en el log del worker (T1-689 y T1-690 avisan a una persona). La fecha «avisado el» es el día en que el aviso tenía que salir en los de licencia vencida y línea sin sistema, y el día en que salió en los de 90 y 30 días. ¿Alcanza con que esté explicado, o conviene mostrar las dos?
