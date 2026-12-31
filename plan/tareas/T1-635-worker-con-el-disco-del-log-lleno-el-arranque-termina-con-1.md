@@ -97,7 +97,7 @@ El plazo del log es uno solo, de 5 s (`PLAZO_DE_SALIDA_MS`), y se suma al final.
 - **Segunda vuelta, en verde con Node 24:** los 571 tests de `apps/worker` enteros, lint, los tipos de `apps/worker`, límites y trazabilidad. `pnpm install --frozen-lockfile --offline` también pasa.
 - **En rojo antes, con el proceso real (primera vuelta):** 10 de los 11 tests de `src/logSinSalida.test.ts`; el otro fija que con el log sano las líneas no cambian. También el nuevo de `src/apagado.test.ts` (un apagado que falla con el log roto). El archivo tarda unos 9 s: los procesos corren a la par, y 5 s son lo que el worker espera a una base que no contesta. No mueve muchos MB: alcanza con llenar una tubería.
 - **Cada pieza, quitada de a una, hace fallar al menos un test:** el `start` nuevo (1), no sacar los manejadores de `exit` (2), cerrar el log en `exit` (5) y `alSalir` en el apagado (1).
-- **Ningún assert existente cambió.**
+- **Ningún assert existente cambió.** Los tests que usan el `start` se colgaban con la caché de `tsx` vacía, por cómo llenaban la tubería; lo encontró la revisión independiente y está corregido en el test, sin tocar ningún assert.
 - En verde, con Node 24: `pnpm lint`, los tipos de `apps/worker`, `pnpm limites`, `pnpm trazabilidad` y los 623 tests de `apps/worker` y `plataforma/observabilidad`. `apps/api` no usa nada de lo que cambió. `pnpm verificar` entero queda para el CI.
 
 ## Para la revisión final

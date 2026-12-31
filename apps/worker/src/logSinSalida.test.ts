@@ -84,11 +84,15 @@ const alAtenderSenales = (hacer: string) => `
     process.nextTick(() => { ${hacer} });
   });
   const avisar = (texto) => writeSync(2, texto);`;
-/** Llena la tubería, que nadie lee todavía: desde ahí, todo lo que escribe el worker queda pendiente. */
+/**
+ * Llena la tubería, que nadie lee todavía: desde ahí, todo lo que escribe el worker queda pendiente. Solo en el hilo principal:
+ * `tsx` compila en otro hilo lo que no tiene en su caché, y ahí también se carga esto, pero no hay salida que llenar.
+ */
 const CON_LA_SALIDA_OCUPADA = `
   import { writeSync as escribirEnLaSalida } from "node:fs";
+  import { isMainThread } from "node:worker_threads";
   const salida = process.stdout.fd;
-  for (const cuantos of [1024, 1]) {
+  for (const cuantos of isMainThread ? [1024, 1] : []) {
     try { for (;;) escribirEnLaSalida(salida, "\\n".repeat(cuantos)); } catch (error) { if (error.code !== "EAGAIN") throw error; }
   }`;
 
