@@ -90,6 +90,27 @@ describe("omitir un texto anterior", () => {
     expect(omitir(true)).toEqual(con);
   });
 
+  it("REQ-RED-022: las formas del texto omitido se buscan en ese dato y no en otro, y no cuenta la puntuación", () => {
+    const con = red(
+      "Urquiza",
+      nombre(1, "Persona", "PERSÓNA"),
+      nombre(2, "PERSÓNA", "Per-sona"),
+      nombre(3, "Per-sona", "Urquiza"),
+    );
+    const omitir = (...ids: string[]) => omitirTextos(con, ids.map(pedida), { registrada: false });
+    expect(() => omitir("nombre/1")).toThrow(/nombre\/2/);
+    expect(() => omitir("nombre/1")).not.toThrow(/nombre\/9/);
+    expect(omitir("nombre/1", "nombre/2").nombres.linea.correcciones.map((c) => c.corregido)).toEqual([
+      ...[{ omitido: true }, "Per-sona", "Urquiza"],
+    ]);
+  });
+
+  it("REQ-RED-022: el motivo de una omisión tampoco puede decir el texto de otra", () => {
+    const con = red("Urquiza", nombre(1, "Persona", "Vecino"), nombre(2, "Vecino", "Urquiza"));
+    const omisiones = [pedida("nombre/1"), { ...pedida("nombre/2"), motivo: "Nombraba a la misma persona" }];
+    expect(() => omitirTextos(con, omisiones, { registrada: false })).toThrow(/nombre\/2: El motivo/);
+  });
+
   it("REQ-RED-022: van siempre en el mismo orden y hasta el máximo", () => {
     const muchas = Array.from({ length: MAXIMO_DE_OMISIONES }, (_, i) => pedida(`nombre/${i + 1}`));
     expect(validarOmisiones(muchas.toReversed())).toEqual(validarOmisiones(muchas));

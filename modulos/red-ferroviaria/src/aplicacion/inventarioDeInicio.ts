@@ -42,7 +42,7 @@ import {
 } from "../contratos.ts";
 import type { TablasDeRedFerroviaria } from "../db/esquema.ts";
 import { redCambiada } from "../dominio/actaDeTdP.ts";
-import { huellaDeContenido, jsonCanonico } from "../dominio/huella.ts";
+import { huellaDeContenido, jsonCanonico, nuevaSal } from "../dominio/huella.ts";
 import {
   CAPAS_DEL_INVENTARIO,
   type CorreccionDelInforme,
@@ -75,12 +75,14 @@ import {
   type Omision,
   type OmisionPedida,
   omitirTextos,
+  type RedRecibida,
   validarOmisiones,
 } from "../dominio/redRecibida.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha, versionesDelSegmento } from "./capas.ts";
 import { condicionesALaFecha } from "./condicionLegal.ts";
-import { calificacionesDeObraDeArte, obrasDeArteALaFecha } from "./obrasDeArte.ts";
+import { sinCitarLaFila } from "./errorSinLaFila.ts";
+import { calificacionesDeObraDeArte, obrasDeArteALaFecha, obrasDeArteRecibidas } from "./obrasDeArte.ts";
 import { pasosANivelALaFecha, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
 import { completarLaRed, type RedLeida } from "./redRecibida.ts";
@@ -200,24 +202,28 @@ function deObra(o: ObraDeArteDeLaRed): ElementoDeLaRed {
   };
 }
 
+type ConsultaDeElementos = {
+  linea: string;
+  fecha: FechaCivil;
+  tipos?: readonly TipoDeElemento[];
+  comoSeRecibe?: boolean;
+};
+
 /**
  * La red de una línea que rige en `fecha`, elemento por elemento (de los tipos pedidos; por omisión, todos): los tramos
  * con su situación, los segmentos de las capas del inventario, los PaN con sus atributos y su condición legal y las OdA
  * dentro de la concesión con su calificación vigente. Ordenada por tipo, ramal, km e id: el mismo estado da el mismo
- * contenido.
+ * contenido. Con `comoSeRecibe`, la calificación es la que congela el acta (`calificacionRecibidaEn`).
  */
 export async function elementosDeLaRedALaFecha(
   conexion: Conexion,
-  consulta: { linea: string; fecha: FechaCivil; tipos?: readonly TipoDeElemento[] },
+  consulta: ConsultaDeElementos,
 ): Promise<ElementoDeLaRed[]> {
   if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida("fecha");
   return (await leerLaRed(conexion, consulta)).elementos;
 }
 
-async function leerLaRed(
-  conexion: Conexion,
-  consulta: { linea: string; fecha: FechaCivil; tipos?: readonly TipoDeElemento[] },
-): Promise<RedLeida> {
+async function leerLaRed(conexion: Conexion, consulta: ConsultaDeElementos): Promise<RedLeida> {
   const { linea, fecha } = consulta;
   const tipos = new Set(consulta.tipos ?? TIPOS_DE_ELEMENTO);
   const elementos: ElementoDeLaRed[] = [];
@@ -243,29 +249,37 @@ async function leerLaRed(
   }
   if (tipos.has("obra-de-arte")) {
     // REQ-RED-007: lo que queda más allá de un límite no es de la concesión.
-    obras = (await obrasDeArteALaFecha(conexion, { fecha, linea })).filter((o) => o.alcance === "concesion");
+    const leer = consulta.comoSeRecibe ? obrasDeArteRecibidas : obrasDeArteALaFecha;
+    obras = (await leer(conexion, { fecha, linea })).filter((o) => o.alcance === "concesion");
     elementos.push(...obras.map(deObra));
   }
   return { elementos: ordenar(elementos), tramos, situaciones, obras };
 }
 
+/** La red de la línea como se recibe ese día, con lo que la describe y la respalda y sin omitir nada (T1-611). */
+export async function redRecibidaALaFecha(
+  conexion: Conexion,
+  consulta: { linea: string; fecha: FechaCivil },
+): Promise<RedRecibida> {
+  return completarLaRed(conexion, consulta, await leerLaRed(conexion, { ...consulta, comoSeRecibe: true }));
+}
+
 /**
- * Lo que congela el acta: la red de la línea que rige ese día con lo que la describe y la respalda, y los textos omitidos
- * (T1-611). Lo arman igual quien registra el acta, quien la mira y quien la confirma: la huella es la misma si nada cambió.
+ * Lo que congela el acta: la red recibida, los textos omitidos y el valor al azar de su huella (T1-611). Lo arman igual quien
+ * registra el acta, quien la mira y quien la confirma, con el valor guardado: la huella es la misma si nada cambió.
  */
 export async function contenidoDelActa(
   conexion: Conexion,
   acta: { linea: string; fechaDeTdP: FechaCivil; acta: string },
-  omisiones: readonly Omision[],
-  opciones: { registrada: boolean },
+  { omisiones, sal, registrada }: { omisiones: readonly Omision[]; sal: string; registrada: boolean },
 ): Promise<ContenidoRecibido> {
-  const consulta = { linea: acta.linea, fecha: acta.fechaDeTdP };
-  const red = await completarLaRed(conexion, consulta, await leerLaRed(conexion, consulta));
+  const red = await redRecibidaALaFecha(conexion, { linea: acta.linea, fecha: acta.fechaDeTdP });
   return {
     formato: FORMATO_DEL_INVENTARIO,
     ...acta,
-    ...omitirTextos(red, omisiones, opciones),
+    ...omitirTextos(red, omisiones, { registrada }),
     textosOmitidos: [...omisiones],
+    sal,
   };
 }
 
@@ -326,6 +340,7 @@ const aInventario = (f: FilaDeInventario): InventarioDeInicio => ({
  * 422), una línea que no existe (404), una línea que ya tiene su inventario (`inventario-de-inicio-registrado`, 409) y
  * una línea sin red ese día (`inventario-de-inicio-vacio`, 422). La huella queda en la auditoría y en el evento.
  * `omisiones` son los textos anteriores a una corrección que no se congelan (`omision-invalida`, 422; T1-611).
+ * `sal` es el valor al azar del acta registrada; sin él se genera uno: no se congela nada con una huella que deje probar textos.
  * Con `huellaEsperada` congela solo esa red: si la que lee para congelar es otra, 409 `red-cambiada` sin insertar nada.
  * Por HTTP solo se llega confirmando un acta que registró otra persona (`actaDeTdP.ts`, T1-421).
  */
@@ -336,6 +351,7 @@ export async function registrarActaDeTdP<E>(
     fechaDeTdP: FechaCivil;
     acta: string;
     omisiones?: readonly OmisionPedida[];
+    sal?: string;
     huellaEsperada?: string;
   },
   contexto: ContextoDeEscritura,
@@ -343,7 +359,7 @@ export async function registrarActaDeTdP<E>(
 ): Promise<InventarioDeInicio> {
   const datos = validarActaDeTdP(entrada, fechaCivilEnArgentina(reloj.ahora()));
   const omisiones = validarOmisiones(entrada.omisiones);
-  return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
+  const congelar = async (trx: Transaction<Tablas>) => {
     await candadoDelActaDeTdP(datos.linea).execute(trx);
     await exigirLinea(trx, datos.linea);
     const previo = await leerInventario(trx, datos.linea);
@@ -352,7 +368,9 @@ export async function registrarActaDeTdP<E>(
         `${datos.linea} ya tiene su inventario de inicio (${previo.acta}, TdP del ${previo.fecha_de_tdp}): no se cambia`,
       );
     }
-    const contenido = await contenidoDelActa(trx, datos, omisiones, {
+    const contenido = await contenidoDelActa(trx, datos, {
+      omisiones,
+      sal: entrada.sal ?? nuevaSal(),
       registrada: entrada.huellaEsperada !== undefined,
     });
     const huella = huellaDeContenido(contenido);
@@ -385,7 +403,8 @@ export async function registrarActaDeTdP<E>(
     const { autor: _autor, ...datosDelEvento } = inventario;
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.inventarioDeInicioCongelado, datos: datosDelEvento });
     return inventario;
-  });
+  };
+  return sinCitarLaFila(enTransaccion(db as unknown as Kysely<Tablas>, congelar));
 }
 
 /**
@@ -406,11 +425,18 @@ export async function inventarioDeInicio(
   };
 }
 
+/**
+ * Si se compara con la calificación como se recibió. Un inventario del formato 1 la congeló «sin dato» cuando era del mismo
+ * día del acta, y se sigue comparando igual.
+ */
+const comoSeRecibe = ({ contenido }: Pick<FilaDeInventario, "contenido">) => contenido.formato !== undefined;
+
 /** Los valores de un atributo de un elemento a lo largo del tiempo, con el día desde el que rige cada uno. */
 async function historiaDelAtributo(
   conexion: Conexion,
   elemento: ElementoDeLaRed,
   atributo: string,
+  inventario: Pick<FilaDeInventario, "contenido" | "fecha_de_tdp">,
 ): Promise<{ desde: FechaCivil; valor: unknown }[]> {
   switch (elemento.tipo) {
     case "tramo":
@@ -429,9 +455,13 @@ async function historiaDelAtributo(
         valor: (v as unknown as Record<string, unknown>)[atributo],
       }));
     case "obra-de-arte":
-      // REQ-RED-018: una calificación rige desde el día siguiente al de la inspección.
+      // REQ-RED-018: una calificación rige desde el día siguiente al de la inspección. La del inventario inicial con la fecha
+      // del acta, desde ese día: es como se recibió (`calificacionRecibidaEn`).
       return (await calificacionesDeObraDeArte(conexion, { obraDeArteId: elemento.id })).map((c) => ({
-        desde: diaSiguiente(c.fecha),
+        desde:
+          comoSeRecibe(inventario) && c.origen === "inventario-inicial" && c.fecha === inventario.fecha_de_tdp
+            ? c.fecha
+            : diaSiguiente(c.fecha),
         valor: c.calificacion,
       }));
   }
@@ -520,13 +550,15 @@ export async function compararConElInventarioDeInicio(
   } = lineaDeBase(fila.contenido.elementos, await correccionesDelInforme(conexion, fila.linea), {
     relevadasHasta: finDelInformeInicial(fila.fecha_de_tdp),
   });
-  const actual = await elementosDeLaRedALaFecha(conexion, { linea: fila.linea, fecha: consulta.fecha });
+  const actual = await elementosDeLaRedALaFecha(conexion, {
+    ...{ linea: fila.linea, fecha: consulta.fecha, comoSeRecibe: comoSeRecibe(fila) },
+  });
   const { empeorados, sinVigencia } = empeoramientos(inicial, actual);
   const porClave = new Map(inicial.map((e) => [e.clave, e]));
   const resultado: AtributoEmpeorado[] = [];
   for (const e of empeorados) {
     const elemento = porClave.get(e.clave) as ElementoDeLaRed;
-    const historia = await historiaDelAtributo(conexion, elemento, e.atributo);
+    const historia = await historiaDelAtributo(conexion, elemento, e.atributo, fila);
     const desde = inicioDelEmpeoramiento(
       historia,
       (valor) => esPeor(elemento.tipo, e.atributo, e.inicial, valor),
@@ -694,7 +726,10 @@ export async function registrarDiscrepancia<E>(
     }
     const clave = claveDeElemento(datos.elemento.tipo, datos.elemento.id);
     const elemento = (
-      await elementosDeLaRedALaFecha(trx, { linea: datos.linea, fecha: datos.relevadoEl, tipos: [datos.elemento.tipo] })
+      await elementosDeLaRedALaFecha(trx, {
+        ...{ linea: datos.linea, fecha: datos.relevadoEl, tipos: [datos.elemento.tipo] },
+        comoSeRecibe: comoSeRecibe(inventario),
+      })
     ).find((e) => e.clave === clave);
     if (!elemento) throw noEncontrado(`Elemento de la red de ${datos.linea} el ${datos.relevadoEl}`, clave);
 

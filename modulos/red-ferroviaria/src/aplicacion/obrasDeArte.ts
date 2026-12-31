@@ -53,6 +53,7 @@ import {
   type Calificacion,
   COMPONENTES_DE_OBRA,
   calificacionInvalida,
+  calificacionRecibidaEn,
   calificacionVigenteEn,
   camposDeObraSinDato,
   cerrarInformeDeObrasDeArte,
@@ -444,11 +445,12 @@ export async function calificacionesDeObraDeArte(
   return (await leerCalificaciones(conexion, [consulta.obraDeArteId])).map(aCalificacion);
 }
 
-/** La calificación vigente de cada OdA en `fecha` (REQ-RED-018), por id de la OdA. */
+/** La calificación de cada OdA en `fecha`, por id: la vigente (REQ-RED-018) o la que da `calificacionEn`. */
 async function calificacionesVigentes(
   conexion: Conexion,
   obraIds: readonly string[],
   fecha: FechaCivil,
+  calificacionEn: typeof calificacionRecibidaEn = calificacionVigenteEn,
 ): Promise<Map<string, CalificacionDeObraDeArte>> {
   const porObra = new Map<string, (FilaDeCalificacion & { orden: number })[]>();
   for (const f of await leerCalificaciones(conexion, obraIds)) {
@@ -459,7 +461,7 @@ async function calificacionesVigentes(
   }
   const vigentes = new Map<string, CalificacionDeObraDeArte>();
   for (const [obraId, lista] of porObra) {
-    const vigente = calificacionVigenteEn(lista, fecha);
+    const vigente = calificacionEn(lista, fecha);
     if (vigente) vigentes.set(obraId, aCalificacion(vigente));
   }
   return vigentes;
@@ -573,6 +575,7 @@ async function leerObras(
   conexion: Conexion,
   fecha: FechaCivil,
   donde: RawBuilder<boolean>,
+  calificacionEn?: typeof calificacionRecibidaEn,
 ): Promise<ObraDeArteDeLaRed[]> {
   const { rows } = await sql<FilaDeObra & { corregidos: Partial<ValoresDeObra> }>`
     select ${COLUMNAS_DE_OBRA}, o.corregidos
@@ -583,6 +586,7 @@ async function leerObras(
     conexion,
     rows.map((f) => f.id),
     fecha,
+    calificacionEn,
   );
   // REQ-RED-007: como en `puntosALaFecha`, el alcance sale de los límites que rigen ese día y no del que se guardó al
   // cargar: así nunca los contradice, tampoco cuando se da de baja uno mal cargado (T1-433).
@@ -629,6 +633,12 @@ export async function obrasDeArteALaFecha(
   const obras = await leerObras(conexion, consulta.fecha, sql.join(condiciones, sql` and `));
   return consulta.ramal === undefined ? obras : obrasDeArteEntre(obras, { ramal: consulta.ramal, kmDesde, kmHasta });
 }
+
+/** Las OdA de una línea como se reciben el día del acta: con la calificación de `calificacionRecibidaEn` (REQ-RED-022). */
+export const obrasDeArteRecibidas = (
+  conexion: Conexion,
+  { linea, fecha }: { linea: string; fecha: FechaCivil },
+): Promise<ObraDeArteDeLaRed[]> => leerObras(conexion, fecha, sql<boolean>`o.linea = ${linea}`, calificacionRecibidaEn);
 
 /**
  * El listado para relevar (REQ-RED-017): las OdA cargadas hasta `fecha` con algún campo que el anexo no trae (o que no

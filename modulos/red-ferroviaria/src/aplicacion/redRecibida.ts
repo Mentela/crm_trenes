@@ -194,21 +194,29 @@ const deLaSituacion = (s: SituacionDelTramo): TramoRecibido["situacion"] => ({
   desde: s.vigenteDesde,
 });
 
-/** La calificación de cada obra con lo que la respalda y las correcciones de la del inventario inicial (REQ-RED-018). */
-async function leerObrasRecibidas(conexion: Conexion, linea: string, obras: readonly ObraDeArteDeLaRed[]) {
-  // La del inventario inicial sale del estado general del primer día de la obra: la de un cambio posterior no la toca.
+/** Lo que daba un estado general: su calificación, o sus códigos si no tiene ninguna («CR»). */
+const delEstado = (codigos: string | null) =>
+  calificacionDelEstadoCorregido(codigos) ??
+  (codigos === null ? NO_SE_SABE : { sinDato: true as const, texto: codigos });
+
+/** La calificación de cada obra con lo que la respalda y lo que cambió de su estado general hasta ese día (REQ-RED-018). */
+async function leerObrasRecibidas(conexion: Conexion, { linea, fecha }: Consulta, obras: readonly ObraDeArteDeLaRed[]) {
+  // La del inventario inicial sale del estado general del primer día de la obra: una corrección de ese estado la corrige. La
+  // de un cambio posterior no la toca, y va para que se entienda por qué el estado dice otra cosa que la calificación.
   const { rows } = await sql<{
     id: string;
     obra: string;
     caso: CasoDeCorreccion;
     desde: FechaCivil;
+    del_primer_dia: boolean;
     anterior: string | null;
     valor: string | null;
   }>`
-    select c.id::text as id, c.obra_de_arte_id::text as obra, c.caso, c.vigente_desde::text as desde, c.anterior, c.valor
+    select c.id::text as id, c.obra_de_arte_id::text as obra, c.caso, c.vigente_desde::text as desde,
+           c.vigente_desde = o.vigente_desde as del_primer_dia, c.anterior, c.valor
       from red_ferroviaria.correcciones_de_obras_de_arte c
       join red_ferroviaria.obras_de_arte o on o.id = c.obra_de_arte_id
-     where o.linea = ${linea} and c.campo = 'estado.general' and c.vigente_desde = o.vigente_desde
+     where o.linea = ${linea} and c.campo = 'estado.general' and c.vigente_desde <= ${fecha}::date
      order by c.id`.execute(conexion);
   const correcciones = agrupar(rows, (c) => c.obra);
   const recibida = ({ obraDeArteId, calificacion: c }: ObraDeArteDeLaRed): ObraRecibida => ({
@@ -225,11 +233,11 @@ async function leerObrasRecibidas(conexion: Conexion, linea: string, obras: read
       : NO_SE_SABE,
     correcciones: (correcciones.get(obraDeArteId) ?? []).map((x) => ({
       correccionId: `estado-de-obra/${x.id}`,
-      campo: "calificacion",
+      campo: x.del_primer_dia ? "calificacion" : "estado-general",
       caso: x.caso,
       desde: x.desde,
-      anterior: oSinDato(calificacionDelEstadoCorregido(x.anterior)),
-      corregido: oSinDato(calificacionDelEstadoCorregido(x.valor)),
+      anterior: delEstado(x.anterior),
+      corregido: delEstado(x.valor),
     })),
   });
   return new Map(obras.map((o) => [o.obraDeArteId, recibida(o)]));
@@ -361,7 +369,7 @@ export async function completarLaRed(conexion: Conexion, consulta: Consulta, lei
   const { linea, fecha } = consulta;
   const { nombres, correcciones: deNombre } = await leerNombres(conexion, linea);
   const filas = await leerFilas(conexion, linea);
-  const obras = await leerObrasRecibidas(conexion, linea, leida.obras);
+  const obras = await leerObrasRecibidas(conexion, consulta, leida.obras);
   const situaciones = new Map(leida.situaciones.map((s) => [s.tramoId, s]));
   const nombreDelRamal = new Map(nombres.ramales.map((r) => [r.ramal, r.nombre]));
   const tramoRecibido = (id: string, ramal: string): TramoRecibido => {

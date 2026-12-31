@@ -586,3 +586,15 @@ export function calificacionVigenteEn<C extends { fecha: FechaCivil; orden: numb
   }
   return vigente;
 }
+
+/**
+ * La calificación con que se recibe una obra el día del acta (REQ-RED-022; contrato 6.1.4 a 6.1.6). La del inventario inicial
+ * vale desde su propio día, porque dice cómo se recibió: cargada con vigencia desde el día del acta, si no, se congelaría «sin
+ * dato». Una inspección de ese día no entra: rige desde el siguiente (REQ-RED-018). «Interpretación: validar con el asesor».
+ */
+export const calificacionRecibidaEn = <C extends { fecha: FechaCivil; orden: number; origen: OrigenDeCalificacion }>(
+  calificaciones: readonly C[],
+  fecha: FechaCivil,
+): C | null =>
+  calificaciones.find((c) => c.origen === "inventario-inicial" && c.fecha === fecha) ??
+  calificacionVigenteEn(calificaciones, fecha);

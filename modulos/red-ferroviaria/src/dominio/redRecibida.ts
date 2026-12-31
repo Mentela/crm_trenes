@@ -119,8 +119,11 @@ export type ObraRecibida = {
       inspector: OSinDato<{ calificacionId: string }>;
     }
   >;
-  /** Las del estado general del anexo, del que sale la calificación del inventario inicial. */
-  correcciones: CorreccionAnterior<"calificacion", OSinDato<CalificacionLeida>>[];
+  /**
+   * Las del estado general del anexo. `calificacion` es la del que valía al principio, del que sale la calificación del
+   * inventario inicial; `estado-general`, la de uno posterior, que cambia el estado y no la calificación.
+   */
+  correcciones: CorreccionAnterior<"calificacion" | "estado-general", OSinDato<CalificacionLeida>>[];
 };
 
 export type EstacionRecibida = {
@@ -283,6 +286,12 @@ export function responsablesPorDefecto(
 export const MAXIMO_DE_OMISIONES = 500;
 const MOTIVO_MAXIMO = 1000;
 
+/** Lo que no se ve o no cambia qué dice un texto: espacios, tildes, controles e invisibles de Unicode (U+2800, un blanco). */
+const SIN_IMPORTANCIA = /[\p{White_Space}\p{M}\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** Un texto sin contar mayúsculas, tildes ni espacios: con el mismo resultado, dicen lo mismo. */
+const loQueDice = (texto: string) =>
+  texto.normalize("NFKD").toUpperCase().normalize("NFKD").replace(SIN_IMPORTANCIA, "");
+
 const omisionInvalida = (codigo: string, titulo: string, errores: ErrorDeCampo[]) =>
   new ErrorDeDominio({ codigo, titulo, estado: 422, detalle: errores.map((e) => e.mensaje).join("; "), errores });
 
@@ -303,7 +312,7 @@ export function validarOmisiones(pedidas: readonly OmisionPedida[] | null | unde
     if (vistas.has(clave)) errores.push({ campo: en, mensaje: "La omisión está repetida" });
     vistas.add(clave);
     const escrito = typeof motivo === "string" ? motivo.trim() : "";
-    if (escrito === "" || escrito.length > MOTIVO_MAXIMO) {
+    if (loQueDice(escrito) === "" || escrito.length > MOTIVO_MAXIMO) {
       errores.push({ campo: `${en}/motivo`, mensaje: `Por qué se omite, hasta ${MOTIVO_MAXIMO} caracteres` });
     }
     return { correccionId, campo: campo as CampoQueSeOmite, motivo: escrito };
@@ -370,11 +379,18 @@ function textosConVigente(red: RedRecibida): ConVigente[] {
 export const textosCorregidos = (red: RedRecibida): TextoCorregido[] =>
   textosConVigente(red).map(({ vigente: _, ...t }) => t);
 
+const SALVO = "salvo mayúsculas, tildes o espacios";
+
 /**
  * La red sin los textos omitidos. Uno omitido sale de toda la historia de ese dato: lo anterior a una corrección es también
- * lo corregido por la que vino antes. Rechaza (`omision-invalida`, 422) una corrección que no se congela o que no cambió
- * ese texto, y un texto que volvió a ser el que vale, que se congela siempre. Con `registrada`, que es volver a armar un
- * acta ya registrada, no rechaza: si una dejó de caber es porque la red cambió, y la huella ya no es la misma.
+ * lo corregido por la que vino antes. Rechaza (`omision-invalida`, 422), sin contar mayúsculas, tildes ni espacios:
+ * - una corrección que no se congela o que no cambió ese texto;
+ * - un texto que es el que vale hoy, que se congela siempre;
+ * - uno del que queda otra forma en la historia de ese dato: se omite también, o la omisión no tapa nada;
+ * - un motivo que dice un texto omitido, el suyo o el de otra: va en claro en lo congelado.
+ *
+ * Ningún error repite el texto. Con `registrada`, que es volver a armar un acta ya registrada, no rechaza: si una dejó de
+ * caber es porque la red cambió, y la huella ya no es la misma.
  */
 export function omitirTextos(
   red: RedRecibida,
@@ -382,20 +398,42 @@ export function omitirTextos(
   { registrada }: { registrada: boolean },
 ): RedRecibida {
   if (omisiones.length === 0) return red;
-  const textos = new Map(textosConVigente(red).map((t) => [`${t.correccionId}\n${t.campo}`, t]));
+  const todos = textosConVigente(red);
+  const textos = new Map(todos.map((t) => [`${t.correccionId}\n${t.campo}`, t]));
   const errores: ErrorDeCampo[] = [];
   const omitidos = new Map<string, Set<string>>();
+  const claveDe = ({ de }: TextoCorregido) => `${de.tipo}/${de.id}`;
+  const rechazar = (correccionId: string, porque: string) =>
+    errores.push({ campo: "omisiones", mensaje: `La corrección ${correccionId}: ${porque}` });
   for (const { correccionId, campo } of omisiones) {
     const texto = textos.get(`${correccionId}\n${campo}`);
-    if (!texto || texto.anterior === texto.vigente) {
-      const porque = texto
-        ? "su texto anterior es el que vale hoy, y ese se congela: primero hay que corregirlo"
-        : "no está entre las que se congelan, o no cambió ese texto";
-      errores.push({ campo: "omisiones", mensaje: `La corrección ${correccionId}: ${porque}` });
+    if (!texto) {
+      rechazar(correccionId, "no está entre las que se congelan, o no cambió ese texto");
       continue;
     }
-    const clave = `${texto.de.tipo}/${texto.de.id}`;
+    if (texto.vigente !== null && loQueDice(texto.anterior) === loQueDice(texto.vigente)) {
+      const cual = texto.anterior === texto.vigente ? "es el que vale hoy" : `es, ${SALVO}, el que vale hoy`;
+      rechazar(correccionId, `su texto anterior ${cual}, y ese se congela: primero hay que corregirlo`);
+      continue;
+    }
+    const clave = claveDe(texto);
     omitidos.set(clave, (omitidos.get(clave) ?? new Set()).add(texto.anterior));
+  }
+  if (!registrada) {
+    const loOmitido = new Map([...omitidos].map(([clave, suyos]) => [clave, new Set([...suyos].map(loQueDice))]));
+    for (const t of todos) {
+      const clave = claveDe(t);
+      if (omitidos.get(clave)?.has(t.anterior) || !loOmitido.get(clave)?.has(loQueDice(t.anterior))) continue;
+      rechazar(t.correccionId, `su texto anterior es, ${SALVO}, uno de los que se omiten: hay que omitirla también`);
+    }
+    // Un texto sin nada visible está en cualquier motivo: no dice nada.
+    const dichos = [...new Set([...loOmitido.values()].flatMap((suyos) => [...suyos]))].filter((d) => d !== "");
+    for (const { correccionId, motivo } of omisiones) {
+      const dice = loQueDice(motivo);
+      if (!dichos.some((d) => dice.includes(d))) continue;
+      const mensaje = `${correccionId}: El motivo repite un texto que se omite, y el motivo se congela: escribilo sin él`;
+      errores.push({ campo: "omisiones", mensaje });
+    }
   }
   if (errores.length > 0 && !registrada) {
     throw omisionInvalida("omision-invalida", "La omisión no se puede hacer", errores);

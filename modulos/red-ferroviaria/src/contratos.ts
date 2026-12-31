@@ -1561,6 +1561,8 @@ export type ContenidoRecibido = RedRecibida & {
   fechaDeTdP: FechaCivil;
   acta: string;
   textosOmitidos: Omision[];
+  /** El valor al azar de su huella. Una ruta que muestre el contenido no lo lleva (Ley 25.326). */
+  sal: string;
 };
 
 /** Lo que se congeló, en el formato con que se firmó su huella. */

@@ -7,6 +7,7 @@ import path from "node:path";
 import { type Almacen, huellaSha256 } from "@crm/archivos";
 import { crearDb, exportarEsquemaCompleto } from "@crm/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { huellaDelResto } from "../aplicacion/actaDeTdP.ts";
 import {
   compararConElInventarioDeInicio,
   elementosDeLaRedALaFecha,
@@ -831,6 +832,90 @@ describe("omitir un texto anterior a una corrección", () => {
   });
 });
 
+describe("lo que una omisión no puede dejar a la vista", () => {
+  const OTRA_FORMA = "PARADA DE  JUAN PEREZ";
+  let e: Entorno;
+  let estacionId: string;
+  let ids: string[];
+  const nombrar = (nombre: string) =>
+    e.escribir(`${CORRIGE}/nombres`, { de: "estacion", id: estacionId, nombre, motivo: "Mal escrito" });
+  const omitir = (cuales: number[], motivo = MOTIVO_DE_OMISION) =>
+    acta("urquiza", { omisiones: cuales.map((i) => ({ correccionId: ids[i], campo: "nombre", motivo })) });
+  const leerIds = async () => {
+    const { correcciones } = await e.leer(`${ACTAS}/textos-corregidos?linea=urquiza&fechaDelActa=${HOY}`);
+    ids = correcciones.map((c: { correccionId: string }) => c.correccionId);
+  };
+  /** Rechaza sin registrar nada y sin repetir el texto, y devuelve lo que dice. */
+  const rechaza = async (cuerpo: object): Promise<string> => {
+    const antes = await e.asentados();
+    const r = await e.rechazar(422, ACTAS, cuerpo);
+    expect(r.codigo).toBe("omision-invalida");
+    expect(await e.asentados()).toEqual(antes);
+    expect(JSON.stringify(r)).not.toMatch(/p[eé]rez|juan/i);
+    return r.detail;
+  };
+
+  beforeAll(async () => {
+    e = await crear();
+    await e.escribir(`${CARGA}/lineas`, { codigo: "urquiza", nombre: "Urquiza" });
+    await e.escribir(
+      `${CARGA}/listados-de-ramales`,
+      ramales("urquiza", ["21;1;UC;;231,000;582,400;351,400;;;en operación"]),
+    );
+    const { estaciones } = await e.escribir(`${CARGA}/estaciones`, {
+      ...{ linea: "urquiza", estaciones: [estacion(NOMBRE_VIEJO, 235)] },
+    });
+    estacionId = estaciones[0].estacionId;
+    for (const nombre of [OTRA_FORMA, "Yuquerí"]) await nombrar(nombre);
+    await leerIds();
+  });
+  afterAll(() => e?.cerrar());
+
+  it("REQ-RED-022: el motivo no puede decir el texto que se omite, con otras mayúsculas, tildes o espacios, ni uno de los otros", async () => {
+    for (const motivo of [
+      `Decía «${NOMBRE_VIEJO}»`,
+      "decia parada de juan perez, un vecino",
+      "ParadaDeJuanPérez",
+      "Parada\u200b de Juan\u00a0Pe\u0301rez",
+    ]) {
+      expect(await rechaza(omitir([0, 1], motivo)), motivo).toContain("El motivo");
+    }
+  });
+
+  it("REQ-RED-022: un motivo sin ningún carácter visible responde 422", async () => {
+    for (const motivo of ["\u200b\u2060", "\u00ad", "\u3164", "\u2800", "\u202e \u0301"]) {
+      expect(await rechaza(omitir([0, 1], motivo)), JSON.stringify(motivo)).toContain("Por qué se omite");
+    }
+  });
+
+  it("REQ-RED-022: si queda otra forma del mismo texto responde 422 con el id de su corrección, y con las dos se registra", async () => {
+    expect(await rechaza(omitir([0]))).toContain(`${ids[1]}:`);
+    expect(await rechaza(omitir([1]))).toContain(`${ids[0]}:`);
+    const { actaId } = await e.escribir(ACTAS, omitir([0, 1]));
+    expect((await e.leer(`${ACTAS}/${actaId}`)).seCongela.cambioLaRed).toBe(false);
+    await descartar(e, actaId);
+  });
+
+  it("REQ-RED-022: si otra forma del texto es la que vale hoy, se congela y no se omite ninguna: primero hay que corregirla", async () => {
+    await nombrar("Parada de Juan Perez");
+    await leerIds();
+    for (const cuales of [[0], [0, 1]]) expect(await rechaza(omitir(cuales))).toContain("primero hay que corregirlo");
+    await nombrar("Yuquerí Viejo");
+    await leerIds();
+    expect(ids).toHaveLength(4);
+    // «Yuquerí», la tercera, no se parece a ninguno.
+    const contenido = await congelar(e, "urquiza", omitir([0, 1, 3]));
+    const todo = JSON.stringify(contenido);
+    expect(todo).not.toMatch(/p[eé]rez/i);
+    expect(contenido.estaciones[0]?.correcciones).toMatchObject([
+      { anterior: { omitido: true }, corregido: { omitido: true } },
+      { anterior: { omitido: true }, corregido: "Yuquerí" },
+      { anterior: "Yuquerí", corregido: { omitido: true } },
+      { anterior: { omitido: true }, corregido: "Yuquerí Viejo" },
+    ]);
+  });
+});
+
 /** El contenido como se armaba antes: sin decir su formato. */
 const contenidoAnterior = async (e: Entorno, linea: string) => ({
   ...{ linea, fechaDeTdP: HOY, acta: `Acta ${linea}` },
@@ -859,17 +944,15 @@ describe("lo registrado o congelado antes de este formato", () => {
   it("REQ-RED-022: un acta registrada antes y confirmada después responde 409 y dice por qué y qué hacer", async () => {
     const huella = huellaDeContenido(await anterior("urquiza"));
     const { actaId } = await e.escribir(ACTAS, acta("urquiza"));
-    const { rows } = await e.base.pool.query(
-      "select huella_del_resto as resto from red_ferroviaria.actas_de_tdp where id = $1",
-      [actaId],
-    );
+    // Sin el valor al azar, que las de antes no tenían.
+    const resto = await huellaDelResto(e.base.db, "urquiza", HOY, null);
     await descartar(e, actaId);
     const vieja = await e.base.pool.query(
       `insert into red_ferroviaria.actas_de_tdp (linea, fecha_del_acta, referencia_del_acta, archivo_clave, archivo_version,
               archivo_huella, archivo_tamano, huella_del_inventario, huella_del_resto, registrada_por)
        select linea, fecha_del_acta, referencia_del_acta, archivo_clave || '.vieja', archivo_version, archivo_huella,
               archivo_tamano, $2, $3, registrada_por from red_ferroviaria.actas_de_tdp where id = $1 returning id::text as id`,
-      [actaId, huella, rows[0].resto],
+      [actaId, huella, resto],
     );
     const id = vieja.rows[0].id;
     // La red es la que se registró: no hay que decir que cambió.

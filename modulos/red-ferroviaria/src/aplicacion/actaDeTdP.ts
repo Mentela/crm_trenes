@@ -40,7 +40,7 @@ import {
   validarActa,
 } from "../dominio/actaDeTdP.ts";
 import type { FueraDeTramo } from "../dominio/fueraDeTramo.ts";
-import { huellaDeContenido } from "../dominio/huella.ts";
+import { huellaDeContenido, nuevaSal } from "../dominio/huella.ts";
 import { inventarioDeInicioRegistrado, inventarioDeInicioVacio } from "../dominio/inventarioDeInicio.ts";
 import {
   type EstacionMasAllaDelLimite,
@@ -56,6 +56,7 @@ import { kmSinDatoDeLasCapas } from "./capasDelInventario.ts";
 import { CONDICIONES_REGISTRADAS } from "./condicionLegal.ts";
 import { almacenDeLasActas, type PdfNuevo, subirPdf, validarPdf } from "./conformidades.ts";
 import { noDadoDeBaja } from "./dadosDeBaja.ts";
+import { sinCitarLaFila } from "./errorSinLaFila.ts";
 import {
   contextoDe,
   type DependenciasDeEscritura,
@@ -73,6 +74,7 @@ import {
   elementosDeLaRedALaFecha,
   exigirLinea,
   leerInventario,
+  redRecibidaALaFecha,
   registrarActaDeTdP,
 } from "./inventarioDeInicio.ts";
 import {
@@ -134,13 +136,15 @@ type FilaDelActa = {
   inventario_id: string | null;
   formato: number;
   textos_omitidos: Omision[];
+  /** El valor al azar de sus dos huellas; `null` en una del formato 1. No sale de acá (Ley 25.326). */
+  sal: string | null;
 };
 
 const COLUMNAS = sql`
   a.id::text as id, a.linea, a.fecha_del_acta::text as fecha, a.referencia_del_acta as referencia,
   a.archivo_clave as clave, a.archivo_version as version, a.archivo_huella as huella, a.archivo_tamano::text as tamano,
   a.huella_del_inventario, a.huella_del_resto, a.registrada_por, a.registrada_en, a.estado, a.respondida_en,
-  a.motivo_del_descarte, a.inventario_id::text as inventario_id, a.formato, a.textos_omitidos`;
+  a.motivo_del_descarte, a.inventario_id::text as inventario_id, a.formato, a.textos_omitidos, a.sal`;
 
 const datosDe = (f: FilaDelActa): DatosDelActa => ({
   linea: f.linea,
@@ -206,9 +210,14 @@ const informesPorArchivo = (linea: string) => sql`(
  * dice. Una corrección que va y vuelve deja otro cambio. También las correcciones de las obras de arte y de las estaciones
  * (T1-420), que alcanzan a las de fuera de la concesión; su clave va solo si hay alguna, para que un acta registrada antes de que existieran se pueda
  * confirmar (T1-482). Lo dado de baja por mal cargado no cuenta (T1-514). Lo que no tiene ruta de carga ni de corrección (jurisdicciones, zonas, desvíos y otros activos) no
- * cuenta.
+ * cuenta. Lleva nombres y queda en la auditoría, así que entra también el valor al azar del acta; una del formato 1 no lo tiene.
  */
-async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCivil): Promise<string> {
+export async function huellaDelResto(
+  conexion: Conexion,
+  linea: string,
+  fecha: FechaCivil,
+  sal: string | null,
+): Promise<string> {
   const rige = sql`vigente_desde <= ${fecha}::date and (vigente_hasta is null or vigente_hasta > ${fecha}::date)`;
   const deLaLinea = sql`linea = ${linea}`;
   const deSusRamales = sql`ramal in (select id from red.ramales where linea = ${linea})`;
@@ -261,7 +270,8 @@ async function huellaDelResto(conexion: Conexion, linea: string, fecha: FechaCiv
                  and c.vigente_desde <= ${fecha}::date
                order by c.estacion_id, c.dato, c.vigente_desde desc, c.id desc) rige
       having count(*) > 0), '{}') as resto`.execute(conexion);
-  return huellaDeContenido(rows[0]?.resto);
+  const resto = rows[0]?.resto;
+  return huellaDeContenido(sal === null ? resto : { resto, sal });
 }
 
 type FotoDeLaRed = {
@@ -274,7 +284,7 @@ type FotoDeLaRed = {
   delResto: string;
 };
 
-type ConQueSeCongela = { formato: number; omisiones: readonly Omision[]; registrada: boolean };
+type ConQueSeCongela = { formato: number; omisiones: readonly Omision[]; sal: string | null; registrada: boolean };
 
 /**
  * El mismo contenido que congela `registrarActaDeTdP`: la confirmación comprueba que la huella sea la misma. El de un acta
@@ -283,10 +293,11 @@ type ConQueSeCongela = { formato: number; omisiones: readonly Omision[]; registr
 async function loQueCongela(
   conexion: Conexion,
   { linea, fechaDelActa: fechaDeTdP, referenciaDelActa: acta }: DatosDelActa,
-  { formato, omisiones, registrada }: ConQueSeCongela,
+  { formato, omisiones, sal, registrada }: ConQueSeCongela,
 ): Promise<ContenidoDelInventarioDeInicio> {
-  if (formato === FORMATO_DEL_INVENTARIO) {
-    return contenidoDelActa(conexion, { linea, fechaDeTdP, acta }, omisiones, { registrada });
+  // La base exige el valor al azar en toda acta de este formato.
+  if (formato === FORMATO_DEL_INVENTARIO && sal !== null) {
+    return contenidoDelActa(conexion, { linea, fechaDeTdP, acta }, { omisiones, sal, registrada });
   }
   return { linea, fechaDeTdP, acta, elementos: await elementosDeLaRedALaFecha(conexion, { linea, fecha: fechaDeTdP }) };
 }
@@ -294,6 +305,7 @@ async function loQueCongela(
 const comoSeRegistro = (acta: FilaDelActa): ConQueSeCongela => ({
   formato: acta.formato,
   omisiones: acta.textos_omitidos,
+  sal: acta.sal,
   registrada: true,
 });
 
@@ -307,7 +319,7 @@ async function fotoDeLaRed(conexion: Conexion, acta: DatosDelActa, conQue: ConQu
     estacionesMasAllaDelLimite: contenido.formato === undefined ? null : contenido.estacionesMasAllaDelLimite,
     vacia: elementos.length === 0,
     delInventario: huellaDeContenido(contenido),
-    delResto: await huellaDelResto(conexion, acta.linea, acta.fechaDelActa),
+    delResto: await huellaDelResto(conexion, acta.linea, acta.fechaDelActa, conQue.sal),
   };
 }
 
@@ -325,7 +337,7 @@ async function exigirSinActa(
   conexion: Kysely<TablasDeEscritura>,
   deps: DependenciasDelActa,
   acta: DatosDelActa,
-  omisiones: readonly Omision[],
+  conQue: ConQueSeCongela,
 ) {
   await exigirLinea(conexion, acta.linea);
   const inventario = await leerInventario(conexion, acta.linea);
@@ -338,7 +350,6 @@ async function exigirSinActa(
     select 1 from red_ferroviaria.actas_de_tdp where linea = ${acta.linea} and estado = 'pendiente'`.execute(conexion);
   if (rows.length > 0) throw actaPendiente(acta.linea);
   exigirLaDeBienes(acta, await leerBienes(conexion, deps, acta.linea));
-  const conQue = { formato: FORMATO_DEL_INVENTARIO, omisiones, registrada: false };
   const foto = await fotoDeLaRed(conexion, acta, conQue);
   if (foto.vacia) throw inventarioDeInicioVacio(`${acta.linea} no tiene red que rija el ${acta.fechaDelActa}`);
   return foto;
@@ -362,7 +373,9 @@ export async function registrarActa(
   const pdf = validarPdf(deps, archivo, "archivo", errores);
   if (!datos || !pdf || errores.length > 0) throw actaIncompleta(errores);
   const omisiones = validarOmisiones(pedidas);
-  await exigirSinActa(deps.db, deps, datos, omisiones);
+  const sal = nuevaSal();
+  const conQue = { formato: FORMATO_DEL_INVENTARIO, omisiones, sal, registrada: false };
+  await exigirSinActa(deps.db, deps, datos, conQue);
   const almacen = almacenDeLasActas(deps);
 
   const { actor } = contextoDe(usuario);
@@ -377,16 +390,18 @@ export async function registrarActa(
   );
   const guardado = await subirPdf(almacen, clave, pdf, []);
 
-  return deps.db.transaction().execute(async (trx) => {
+  const registrar = async (trx: Trx) => {
     await candadoDelActaDeTdP(datos.linea).execute(trx);
-    const foto = await exigirSinActa(trx, deps, datos, omisiones);
+    const foto = await exigirSinActa(trx, deps, datos, conQue);
     const { rows } = await sql<FilaDelActa>`
       insert into red_ferroviaria.actas_de_tdp as a
              (linea, fecha_del_acta, referencia_del_acta, archivo_clave, archivo_version, archivo_huella, archivo_tamano,
-              huella_del_inventario, huella_del_resto, registrada_por, registrada_en, formato, textos_omitidos)
+              huella_del_inventario, huella_del_resto, registrada_por, registrada_en, formato, textos_omitidos,
+              sal)
       values (${datos.linea}, ${datos.fechaDelActa}::date, ${datos.referenciaDelActa}, ${guardado.clave},
               ${guardado.version}, ${guardado.huella}, ${guardado.tamano}, ${foto.delInventario}, ${foto.delResto},
-              ${actor}, ${ahoraDe(deps)}, ${FORMATO_DEL_INVENTARIO}, ${JSON.stringify(omisiones)}::jsonb)
+              ${actor}, ${ahoraDe(deps)}, ${FORMATO_DEL_INVENTARIO}, ${JSON.stringify(omisiones)}::jsonb,
+              ${sal})
       returning ${COLUMNAS}`.execute(trx);
     const fila = rows[0] as FilaDelActa;
     const { cantidades, delInventario, delResto } = foto;
@@ -406,7 +421,8 @@ export async function registrarActa(
     });
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.actaDeTdPRegistrada, datos: datosDelEvento(fila) });
     return aActa(fila, usuario);
-  });
+  };
+  return sinCitarLaFila(deps.db.transaction().execute(registrar));
 }
 
 const sinMotivo = ({ correccionId, campo }: Omision) => ({ correccionId, campo });
@@ -429,10 +445,7 @@ export async function textosQueSePuedenOmitir(
   );
   if (!datos) throw actaIncompleta(errores);
   await exigirLinea(deps.db, linea);
-  const contenido = await contenidoDelActa(deps.db, { linea, fechaDeTdP: fechaDelActa, acta: "" }, [], {
-    registrada: false,
-  });
-  return { correcciones: textosCorregidos(contenido) };
+  return { correcciones: textosCorregidos(await redRecibidaALaFecha(deps.db, { linea, fecha: fechaDelActa })) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -469,7 +482,7 @@ export async function confirmarActa(deps: DependenciasDelActa, usuario: Usuario,
   if (!deps.actaDeBienes) throw sinControlDeBienes();
   await exigirPdfIntacto(almacenDeLasActas(deps), registrada);
 
-  return deps.db.transaction().execute(async (trx) => {
+  const confirmar = async (trx: Trx) => {
     await candadoDelActaDeTdP(registrada.linea).execute(trx);
     const acta = await leerPendiente(trx, id);
     const datos = datosDe(acta);
@@ -484,13 +497,15 @@ export async function confirmarActa(deps: DependenciasDelActa, usuario: Usuario,
         fechaDeTdP: acta.fecha,
         acta: acta.referencia,
         omisiones: acta.textos_omitidos,
+        ...(acta.sal === null ? {} : { sal: acta.sal }),
         huellaEsperada: acta.huella_del_inventario,
       },
       contexto,
       deps.reloj ?? relojDelSistema,
     );
     return responder(deps, trx, usuario, acta, { estado: "confirmada", inventarioId: inventario.inventarioId });
-  });
+  };
+  return sinCitarLaFila(deps.db.transaction().execute(confirmar));
 }
 
 /**
@@ -506,13 +521,14 @@ export async function descartarActa(
   const { linea } = await actaParaResponder(deps, usuario, id);
   exigirTextosAdmitidos(entrada);
   const motivo = motivoDelDescarte(entrada.motivo);
-  return deps.db.transaction().execute(async (trx) => {
+  const descartar = async (trx: Trx) => {
     await candadoDelActaDeTdP(linea).execute(trx);
     const acta = await leerPendiente(trx, id);
     const descartada = await responder(deps, trx, usuario, acta, { estado: "descartada", motivo });
     await publicar(trx, { ...EVENTOS_DE_RED_FERROVIARIA.actaDeTdPDescartada, datos: datosDelEvento(acta) });
     return descartada;
-  });
+  };
+  return sinCitarLaFila(deps.db.transaction().execute(descartar));
 }
 
 type Respuesta = { estado: "confirmada"; inventarioId: string } | { estado: "descartada"; motivo: string };

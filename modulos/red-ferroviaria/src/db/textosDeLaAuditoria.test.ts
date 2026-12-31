@@ -174,6 +174,7 @@ describe("textos_de_la_auditoria (0029)", () => {
     expect(rows.map((r) => r.columna).sort()).toEqual([
       "acciones_legales_de_pasos.constancia",
       "acciones_legales_de_pasos.tipo",
+      "actas_de_tdp.sal",
       "actas_de_tdp.textos_omitidos",
       "calificaciones_de_obras_de_arte.inspector",
       "coordenadas_de_puntos.archivo",
