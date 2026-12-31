@@ -155,14 +155,22 @@ const altaDeActa = objeto(["linea"], {
     description:
       "Los textos anteriores a una corrección que no se congelan, uno por uno (Ley 25.326). Si no va, se congelan todos. En " +
       "el inventario queda que se omitió, con el motivo y el id de la corrección. Un valor de estado (calificación, " +
-      "situación, km, clase o tipo) no se omite: 422 `omision-de-un-valor-de-estado`",
+      "situación, km, clase o tipo) no se omite: 422 `omision-de-un-valor-de-estado`. Responde 422 `omision-invalida`, con el " +
+      "id de la corrección y sin repetir el texto, si el texto omitido queda a la vista en la historia del mismo dato: escrito " +
+      "de otra forma o entero dentro de otro texto anterior, que se omite también; o en el que vale hoy, que primero hay que " +
+      "corregir. No cuentan mayúsculas, tildes, espacios ni puntuación. Un texto que tiene solo una parte del omitido no se " +
+      "rechaza: conviene leer todos los de ese dato en `textos-corregidos`",
     items: objeto(["correccionId", "campo"], {
       correccionId: omision.correccionId,
       campo: { type: "string", pattern: "^[a-zA-Z-]{1,40}$", description: CAMPOS_QUE_SE_OMITEN.join(" o ") },
       motivo: {
         type: "string",
         maxLength: MOTIVO_MAXIMO,
-        description: `Obligatorio: sin motivo, 422. Se congela y no se puede cambiar. ${AYUDA_SIN_PERSONAS}`,
+        description:
+          "Obligatorio: sin motivo, o sin ninguna letra ni número, 422. Se congela y no se puede cambiar. No puede repetir un " +
+          "texto que se omite en esta acta ni dos de sus palabras seguidas, en cualquier orden y sin contar mayúsculas, " +
+          "tildes, puntuación ni partículas como «de» o «la»: 422. Una sola palabra en común no se rechaza, así que hay que " +
+          `leerlo antes de confirmar. ${AYUDA_SIN_PERSONAS}`,
       },
     }),
   },

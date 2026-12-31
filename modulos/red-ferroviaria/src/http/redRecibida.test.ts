@@ -574,6 +574,76 @@ describe("lo que cambió antes y después de la fecha del acta", () => {
   });
 });
 
+describe("las progresivas de un tramo corregidas antes del acta", () => {
+  it("REQ-RED-022, REQ-RED-003: van los cambios que rigen hasta la fecha del acta, con los km de antes, los nuevos, desde cuándo, el acto y el id; uno que rige después no entra", async () => {
+    const e = await crear();
+    try {
+      const FECHA = "2026-06-10";
+      const ACTO = "Nota de la AC firmada por Marta Quiroga";
+      await e.escribir(`${CARGA}/lineas`, { codigo: "urquiza", nombre: "Urquiza" });
+      await e.escribir(
+        `${CARGA}/listados-de-ramales`,
+        ramales("urquiza", [
+          "21;1;UC;;231,000;582,400;351,400;;;en operación",
+          "21;2;U2;;3,350;22,028;18,678;;;en operación",
+        ]),
+      );
+      const { rows: tramos } = await e.base.pool.query<{ id: string }>(
+        "select tramo_id::text as id from red_ferroviaria.tramos where ramal = 'uc'",
+      );
+      const tramoId = tramos[0]?.id as string;
+      const correr = (kmDesde: number, kmHasta: number, vigenteDesde: string, actoFecha: string) =>
+        e.escribir(`${CORRIGE}/progresivas`, {
+          ...{ tramoId, kmDesde, kmHasta, vigenteDesde, acto: ACTO, actoFecha, motivo: "La AC las volvió a medir" },
+        });
+      await correr(232, 583.4, "2026-03-01", "2026-02-20");
+      await correr(233, 584.4, FECHA, "2026-06-01");
+      const { actaId } = await e.escribir(ACTAS, { ...acta("urquiza"), fechaDelActa: FECHA });
+      // Rige después de la fecha del acta: no entra, y no cambia la huella.
+      await correr(234, 585.4, "2026-06-11", "2026-06-05");
+      expect((await e.leer(`${ACTAS}/${actaId}`)).seCongela.cambioLaRed).toBe(false);
+      const r = await confirmar(e, actaId);
+      expect(r.statusCode, r.body).toBe(201);
+      const contenido = await contenidoDe(e, "urquiza");
+      const { rows } = await e.base.pool.query<{ id: string }>(
+        "select id::text as id from red_ferroviaria.tramos where tramo_id = $1 order by vigente_desde",
+        [tramoId],
+      );
+      const comun = { campo: "progresivas", caso: "cambio", acto: ACTO };
+      const corrido = contenido.elementos.find((x) => x.id === tramoId);
+      expect(corrido?.atributos).toMatchObject({ kmDesde: 233, kmHasta: 584.4 });
+      expect(corrido?.recibido).toMatchObject({
+        fila: { loCargadoDeLaPlanilla: { kmDesde: 231, kmHasta: 582.4 }, correcciones: [] },
+        correcciones: [
+          {
+            ...{ correccionId: `progresivas-de-tramo/${rows[1]?.id}`, ...comun },
+            ...{ desde: "2026-03-01", actoFecha: "2026-02-20" },
+            ...{ anterior: { kmDesde: 231, kmHasta: 582.4 }, corregido: { kmDesde: 232, kmHasta: 583.4 } },
+          },
+          {
+            ...{ correccionId: `progresivas-de-tramo/${rows[2]?.id}`, ...comun, desde: FECHA, actoFecha: "2026-06-01" },
+            ...{ anterior: { kmDesde: 232, kmHasta: 583.4 }, corregido: { kmDesde: 233, kmHasta: 584.4 } },
+          },
+        ],
+      });
+      const otro = contenido.elementos.find((x) => x.tipo === "tramo" && x.ramal === "u2");
+      expect(otro?.recibido).toMatchObject({ correcciones: [] });
+      // Ni el motivo ni quién la cargó, como en las demás correcciones; y el acto, solo en lo congelado.
+      expect(JSON.stringify(contenido)).not.toContain("La AC las volvió a medir");
+      expect(JSON.stringify(contenido.elementos.map((x) => x.atributos))).not.toContain(ACTO);
+      const { rows: escritos } = await e.base.pool.query<{ todo: string }>(
+        `select datos::text as todo from eventos.outbox where tipo like '%acta-de-tdp%' or tipo like '%inventario-de-inicio%'
+         union all
+         select concat(antes, despues) from auditoria.registro where accion like '%acta-de-tdp%' or accion like '%inventario%'`,
+      );
+      expect(escritos.length).toBeGreaterThanOrEqual(4);
+      expect(escritos.map((x) => x.todo).join() + e.log.join()).not.toContain(ACTO);
+    } finally {
+      await e.cerrar();
+    }
+  });
+});
+
 describe("una estación cargada más allá de un límite", () => {
   it("REQ-RED-022: una estación mal cargada del otro lado del límite se ve con el acta pendiente y no cuenta como recibida; cargada bien, entra", async () => {
     const e = await crear();
@@ -746,6 +816,17 @@ describe("omitir un texto anterior a una corrección", () => {
     }
     await e.rechazar(400, ACTAS, acta("urquiza", { omisiones: [{ ...suya, motivo: "Nombraba\u0000" }] }));
     expect(await e.asentados()).toEqual(antes);
+    // El nombre omitido vuelve a ser el que vale: se congela, así que no se omite.
+    const nombrar = (nombre: string) =>
+      e.escribir(`${CORRIGE}/nombres`, { de: "estacion", id: estacionId, nombre, motivo: "Mal escrito" });
+    await nombrar(NOMBRE_VIEJO);
+    const conElNombre = await e.asentados();
+    const problema = await e.rechazar(422, ACTAS, acta("urquiza", { omisiones: [suya] }));
+    expect(problema.codigo).toBe("omision-invalida");
+    expect(problema.detail).toContain(`${suya.correccionId}: su texto anterior es el que vale hoy`);
+    expect(JSON.stringify(problema)).not.toContain(NOMBRE_VIEJO);
+    expect(await e.asentados()).toEqual(conElNombre);
+    await nombrar("Yuquerí");
   });
 
   it("REQ-RED-022: con un acta pendiente se ve lo omitido con su motivo y el id; el motivo, solo el concesionario", async () => {
@@ -882,6 +963,30 @@ describe("lo que una omisión no puede dejar a la vista", () => {
     }
   });
 
+  it("REQ-RED-022: el motivo tampoco puede nombrar a la persona con dos palabras seguidas del texto, ni cortarlo con puntuación", async () => {
+    for (const motivo of [
+      "Nombraba a Juan Pérez",
+      "Nombraba a JUAN PEREZ, un vecino",
+      "Nombraba a Pérez, Juan",
+      "Nombraba a Juan de la Pérez",
+      "Nombraba a JuanPérez",
+      "Nombraba a Juan-Pérez",
+      "Nombraba a Ju.an P_é_r_e_z",
+      "Decía Parada, de Juan",
+      "Parada+de.Juan|Pérez",
+    ]) {
+      expect(await rechaza(omitir([0, 1], motivo)), motivo).toContain("El motivo");
+    }
+  });
+
+  it("REQ-RED-022: un motivo legítimo que comparte una sola palabra con el texto se acepta", async () => {
+    const motivo = "El nombre de la parada llevaba el de un vecino";
+    const { actaId } = await e.escribir(ACTAS, omitir([0, 1], motivo));
+    const { textosOmitidos } = await e.leer(`${ACTAS}/${actaId}`);
+    expect(textosOmitidos.map((t: { motivo: string }) => t.motivo)).toEqual([motivo, motivo]);
+    await descartar(e, actaId);
+  });
+
   it("REQ-RED-022: un motivo sin ningún carácter visible responde 422", async () => {
     for (const motivo of ["\u200b\u2060", "\u00ad", "\u3164", "\u2800", "\u202e \u0301"]) {
       expect(await rechaza(omitir([0, 1], motivo)), JSON.stringify(motivo)).toContain("Por qué se omite");
@@ -913,6 +1018,57 @@ describe("lo que una omisión no puede dejar a la vista", () => {
       { anterior: "Yuquerí", corregido: { omitido: true } },
       { anterior: { omitido: true }, corregido: "Yuquerí Viejo" },
     ]);
+  });
+});
+
+describe("un texto que contiene entero al que se omite", () => {
+  it("REQ-RED-022: si queda en la historia responde 422 con su id, y si es el que vale hoy no se omite ninguno; una parte de una palabra no cuenta", async () => {
+    const e = await crear();
+    try {
+      await e.escribir(`${CARGA}/lineas`, { codigo: "urquiza", nombre: "Urquiza" });
+      await e.escribir(
+        `${CARGA}/listados-de-ramales`,
+        ramales("urquiza", ["21;1;UC;;231,000;582,400;351,400;;;en operación"]),
+      );
+      const { estaciones } = await e.escribir(`${CARGA}/estaciones`, {
+        ...{ linea: "urquiza", estaciones: [estacion("Juan Pérez", 235)] },
+      });
+      const nombrar = (nombre: string) =>
+        e.escribir(`${CORRIGE}/nombres`, {
+          ...{ de: "estacion", id: estaciones[0].estacionId, nombre, motivo: "Mal escrito" },
+        });
+      const omisiones = async (...cuales: number[]) => {
+        const { correcciones } = await e.leer(`${ACTAS}/textos-corregidos?linea=urquiza&fechaDelActa=${HOY}`);
+        return cuales.map((i) => ({
+          ...{ correccionId: correcciones[i].correccionId as string, campo: "nombre", motivo: MOTIVO_DE_OMISION },
+        }));
+      };
+      const rechaza = async (pedidas: object[]): Promise<string> => {
+        const antes = await e.asentados();
+        const r = await e.rechazar(422, ACTAS, acta("urquiza", { omisiones: pedidas }));
+        expect(r.codigo).toBe("omision-invalida");
+        expect(JSON.stringify(r)).not.toMatch(/p[eé]rez/i);
+        expect(await e.asentados()).toEqual(antes);
+        return r.detail;
+      };
+      await nombrar("Parada (JUAN PEREZ)");
+      // El que lo contiene es el que vale hoy.
+      expect(await rechaza(await omisiones(0))).toContain("primero hay que corregirlo");
+      // «San Juan Perezoso» tiene las mismas letras seguidas, pero no la misma palabra.
+      await nombrar("San Juan Perezoso");
+      await nombrar("Yuquerí");
+      const [, conMas] = await omisiones(0, 1);
+      expect(await rechaza(await omisiones(0))).toContain(`${conMas?.correccionId}:`);
+      const contenido = await congelar(e, "urquiza", { omisiones: await omisiones(0, 1) });
+      expect(contenido.estaciones[0]?.correcciones).toMatchObject([
+        { anterior: { omitido: true }, corregido: { omitido: true } },
+        { anterior: { omitido: true }, corregido: "San Juan Perezoso" },
+        { anterior: "San Juan Perezoso", corregido: "Yuquerí" },
+      ]);
+      expect(JSON.stringify(contenido)).not.toMatch(/p[eé]rez(?!oso)/i);
+    } finally {
+      await e.cerrar();
+    }
   });
 });
 

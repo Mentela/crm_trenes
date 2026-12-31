@@ -90,7 +90,7 @@ describe("omitir un texto anterior", () => {
     expect(omitir(true)).toEqual(con);
   });
 
-  it("REQ-RED-022: las formas del texto omitido se buscan en ese dato y no en otro, y no cuenta la puntuación", () => {
+  it("REQ-RED-022: las formas del texto omitido se buscan en ese dato y no en otro, y la puntuación no hace otro texto", () => {
     const con = red(
       "Urquiza",
       nombre(1, "Persona", "PERSÓNA"),
@@ -98,11 +98,52 @@ describe("omitir un texto anterior", () => {
       nombre(3, "Per-sona", "Urquiza"),
     );
     const omitir = (...ids: string[]) => omitirTextos(con, ids.map(pedida), { registrada: false });
-    expect(() => omitir("nombre/1")).toThrow(/nombre\/2/);
+    expect(() => omitir("nombre/1")).toThrow(/nombre\/2.*nombre\/3/);
     expect(() => omitir("nombre/1")).not.toThrow(/nombre\/9/);
-    expect(omitir("nombre/1", "nombre/2").nombres.linea.correcciones.map((c) => c.corregido)).toEqual([
-      ...[{ omitido: true }, "Per-sona", "Urquiza"],
+    expect(() => omitir("nombre/1", "nombre/2")).toThrow(/nombre\/3/);
+    const omitido = { omitido: true };
+    expect(omitir("nombre/1", "nombre/2", "nombre/3").nombres.linea.correcciones.map((c) => c.corregido)).toEqual([
+      ...[omitido, omitido, "Urquiza"],
     ]);
+  });
+
+  it("REQ-RED-022: el texto omitido se busca entero y por palabras enteras: ni una parte de una palabra ni un texto más corto", () => {
+    const omitir = (otro: string) =>
+      omitirTextos(red("Urquiza", nombre(1, "Km 12", otro), nombre(2, otro, "Urquiza")), [pedida("nombre/1")], {
+        registrada: false,
+      });
+    for (const otro of ["Parada KM12", "km.12 (viejo)", "El «Km» 12"])
+      expect(() => omitir(otro), otro).toThrow(/nombre\/2/);
+    // Lo que tiene menos que el omitido sigue a la vista: lo dice el SPEC.
+    for (const otro of ["Km 120", "Hkm 12", "Km", "12 km", "—"]) expect(() => omitir(otro), otro).not.toThrow();
+  });
+
+  it("REQ-RED-022: del motivo cuentan dos palabras seguidas del texto, sin las partículas; de un texto de una sola palabra, esa", () => {
+    const con = (motivo: string, texto: string) => () =>
+      omitirTextos(red("Urquiza", nombre(1, texto, "Urquiza")), [{ ...pedida("nombre/1"), motivo }], {
+        registrada: false,
+      });
+    for (const [motivo, texto] of [
+      ["Era de la Persona", "Persona"],
+      ["Era Persona", "La Persona"],
+      ["Era J. Paz", "Casa de J. Paz"],
+      ["Era Persona Dos", "Campo de la Persona y Dos"],
+      // «del» es parte de la palabra cortada, no una partícula.
+      ["Era Gar-del Paz", "Casa de Gardel Paz"],
+    ] as const) {
+      expect(con(motivo, texto), motivo).toThrow(/El motivo/);
+    }
+    for (const [motivo, texto] of [
+      // Una sola palabra en común no alcanza: quien confirma lee los motivos antes.
+      ["Nombraba a Persona", "Parada Persona"],
+      // Dos partículas seguidas, o dos palabras que en el texto no van juntas, tampoco.
+      ["Era el nombre de la casa", "Vuelta de la Persona"],
+      ["La parada era de un campo", "Parada Persona del Campo"],
+      // Un texto sin letras ni números no está en ningún motivo.
+      ["Era un guion", "—"],
+    ] as const) {
+      expect(con(motivo, texto), motivo).not.toThrow();
+    }
   });
 
   it("REQ-RED-022: el motivo de una omisión tampoco puede decir el texto de otra", () => {

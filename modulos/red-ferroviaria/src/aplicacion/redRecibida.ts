@@ -19,6 +19,7 @@ import {
   type CorreccionAnterior,
   type CorreccionDeEstacionRecibida,
   type CorreccionDeNombre,
+  type CorreccionDeProgresivas,
   dondeQueda,
   type EstacionMasAllaDelLimite,
   type EstacionRecibida,
@@ -38,6 +39,7 @@ import { noDadoDeBaja } from "./dadosDeBaja.ts";
 import { type FilaDelListado, filasDeLaLinea } from "./filasDelListado.ts";
 import { limitesALaFecha } from "./limites.ts";
 import { leerPuntos } from "./puntos.ts";
+import { leerVersiones } from "./redALaFecha.ts";
 import { responsablesALaFecha } from "./responsables.ts";
 
 /** Los elementos de la red de una línea en una fecha y las lecturas de las que salieron. */
@@ -193,6 +195,37 @@ const deLaSituacion = (s: SituacionDelTramo): TramoRecibido["situacion"] => ({
   habilitacion: s.habilitacion,
   desde: s.vigenteDesde,
 });
+
+/**
+ * Los cambios de progresivas de cada tramo que rigen hasta ese día (REQ-RED-003): sin ellos, los km de los atributos no serían
+ * los de la planilla y nada diría por qué. El acto va en claro, como el de la situación; el motivo no, como en las demás
+ * correcciones.
+ */
+async function leerCorreccionesDeProgresivas(conexion: Conexion, { linea, fecha }: Consulta) {
+  const versiones = await leerVersiones(
+    conexion,
+    sql<boolean>`t.linea = ${linea} and t.vigente_desde <= ${fecha}::date`,
+  );
+  const correcciones = new Map<string, CorreccionDeProgresivas[]>();
+  for (const [tramoId, suyas] of agrupar(versiones, (v) => v.tramoId)) {
+    const enOrden = suyas.sort((a, b) => (a.vigenteDesde < b.vigenteDesde ? -1 : 1));
+    const cambios = enOrden.slice(1).map((v, i): CorreccionDeProgresivas => {
+      const { kmDesde, kmHasta } = enOrden[i] as VersionDeTramo;
+      return {
+        correccionId: `progresivas-de-tramo/${v.versionId}`,
+        campo: "progresivas",
+        caso: "cambio",
+        desde: v.vigenteDesde,
+        anterior: { kmDesde, kmHasta },
+        corregido: { kmDesde: v.kmDesde, kmHasta: v.kmHasta },
+        acto: oSinDato(v.cambio?.acto),
+        actoFecha: oSinDato(v.cambio?.actoFecha),
+      };
+    });
+    correcciones.set(tramoId, cambios);
+  }
+  return correcciones;
+}
 
 /** Lo que daba un estado general: su calificación, o sus códigos si no tiene ninguna («CR»). */
 const delEstado = (codigos: string | null) =>
@@ -369,6 +402,7 @@ export async function completarLaRed(conexion: Conexion, consulta: Consulta, lei
   const { linea, fecha } = consulta;
   const { nombres, correcciones: deNombre } = await leerNombres(conexion, linea);
   const filas = await leerFilas(conexion, linea);
+  const progresivas = await leerCorreccionesDeProgresivas(conexion, consulta);
   const obras = await leerObrasRecibidas(conexion, consulta, leida.obras);
   const situaciones = new Map(leida.situaciones.map((s) => [s.tramoId, s]));
   const nombreDelRamal = new Map(nombres.ramales.map((r) => [r.ramal, r.nombre]));
@@ -384,6 +418,7 @@ export async function completarLaRed(conexion: Conexion, consulta: Consulta, lei
       kmDeVia: delListado?.vigente.kmDeVia ?? NO_SE_SABE,
       fila: delListado?.fila ?? NO_SE_SABE,
       situacion: situacion ? deLaSituacion(situacion) : NO_SE_SABE,
+      correcciones: progresivas.get(id) ?? [],
     };
   };
 
