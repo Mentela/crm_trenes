@@ -14,6 +14,7 @@ import type { RouteOptions } from "fastify";
 export const ACCION_ESCRITURA = "escritura";
 
 type Accion = "leer" | "escribir";
+type ConsultaAuditable = Parameters<OpcionesIdentidad["auditarConsulta"]>[0];
 
 /**
  * La acción que declara cada ruta (`config.permiso`), por método y ruta. El plugin de identidad da a la auditoría el
@@ -43,28 +44,55 @@ export function crearAccionesDeRuta() {
 
 export type AccionesDeRuta = ReturnType<typeof crearAccionesDeRuta>;
 
+/** Donde queda el pedido que la auditoría no pudo anotar: el log de la API. */
+type LogDeAuditoria = { error(objeto: object, mensaje: string): void };
+
+const SIN_AUDITAR =
+  "No se pudo auditar una consulta de la CNRT o el uso de una ruta reservada: el pedido no se atendió";
+
+/**
+ * Audita antes de llegar al módulo. Si no se puede (la auditoría ocupada, T1-640, o cualquier otra falla), el error sale
+ * igual y el pedido no se atiende, pero nada diría quién lo hizo: queda en el log (T1-687; REQ-PLA-003; técnico 10.2). Van
+ * el id de la persona, el motivo y la ruta declarada; ni la dirección, ni nombres, ni el error (Ley 25.326, art. 9): la
+ * causa la escribe el manejador común, con el mismo `traceId`.
+ */
 export function auditarConsultasEn<Esquema>(
   db: Kysely<Esquema>,
   acciones: Pick<AccionesDeRuta, "accionDe">,
+  log: LogDeAuditoria,
 ): OpcionesIdentidad["auditarConsulta"] {
-  return async ({ usuario, metodo, ruta, url, recurso, traceId, motivo, momento }) => {
-    // Sin query string (la corta el plugin): no se guardan en la cadena datos que viajen en la URL.
-    if (motivo === "consulta-cnrt") {
-      const prefijo = usuario.roles.includes("cnrt") ? "cnrt" : "usuario";
-      await auditarConsulta(db, {
-        actor: `${prefijo}:${usuario.id}`,
-        recurso,
-        parametros: { metodo, ruta, url, traceId },
-      });
-      return;
+  return async (consulta) => {
+    try {
+      await registrarEnLaCadena(db, acciones, consulta);
+    } catch (error) {
+      const { traceId, usuario, motivo, ruta } = consulta;
+      log.error({ traceId, usuario: usuario.id, motivo, ruta }, SIN_AUDITAR);
+      throw error;
     }
-    // Ruta reservada (T1-86): quién, qué ruta, por qué rol y cuándo. Una escritura se registra como escritura.
-    await auditar(db, {
-      actor: `usuario:${usuario.id}`,
-      accion: acciones.accionDe(metodo, ruta) === "escribir" ? ACCION_ESCRITURA : ACCION_CONSULTA,
-      recurso,
-      antes: null,
-      despues: { metodo, ruta, url, traceId, motivo, momento: momento.toISOString() },
-    });
   };
+}
+
+async function registrarEnLaCadena<Esquema>(
+  db: Kysely<Esquema>,
+  acciones: Pick<AccionesDeRuta, "accionDe">,
+  { usuario, metodo, ruta, url, recurso, traceId, motivo, momento }: ConsultaAuditable,
+): Promise<void> {
+  // Sin query string (la corta el plugin): no se guardan en la cadena datos que viajen en la URL.
+  if (motivo === "consulta-cnrt") {
+    const prefijo = usuario.roles.includes("cnrt") ? "cnrt" : "usuario";
+    await auditarConsulta(db, {
+      actor: `${prefijo}:${usuario.id}`,
+      recurso,
+      parametros: { metodo, ruta, url, traceId },
+    });
+    return;
+  }
+  // Ruta reservada (T1-86): quién, qué ruta, por qué rol y cuándo. Una escritura se registra como escritura.
+  await auditar(db, {
+    actor: `usuario:${usuario.id}`,
+    accion: acciones.accionDe(metodo, ruta) === "escribir" ? ACCION_ESCRITURA : ACCION_CONSULTA,
+    recurso,
+    antes: null,
+    despues: { metodo, ruta, url, traceId, motivo, momento: momento.toISOString() },
+  });
 }

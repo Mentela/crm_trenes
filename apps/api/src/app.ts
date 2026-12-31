@@ -189,7 +189,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
   instalarControlDeTextos(app);
   app.register(identidad, {
     verificar: opciones.verificar,
-    auditarConsulta: auditarConsultasEn(opciones.db, acciones),
+    auditarConsulta: auditarConsultasEn(opciones.db, acciones, app.log),
     ...(opciones.asignacionesDeRed ? { asignacionesDeRed: opciones.asignacionesDeRed } : {}),
   });
   app.register(rutasDeSalud, {
