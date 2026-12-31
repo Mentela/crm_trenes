@@ -19,6 +19,7 @@ import {
 } from "../dominio/avisosDeLinea.ts";
 import { ACTOR_DE_AVISOS } from "./avisos.ts";
 import type { Db } from "./comun.ts";
+import { type AlFallarUnaLinea, reunirFallas } from "./fallasDeAvisos.ts";
 import { type ConfiguracionConRenovaciones, configuracionesConRenovaciones, porLinea } from "./sistemas.ts";
 
 /** Los datos de la concesión que necesitan los relojes; las fechas son civiles argentinas, `AAAA-MM-DD`. */
@@ -106,32 +107,40 @@ function emitir(
 /**
  * Emite los avisos que correspondan en `ahora` y todavía no se emitieron; devuelve los que emitió. La licencia vencida
  * se avisa en toda línea con un sistema cargado, de cualquier empresa (lo corre el sistema, no un usuario), como los
- * avisos de 90 y 30 días; la falta de un sistema que pueda operar, en las líneas de la concesión.
+ * avisos de 90 y 30 días; la falta de un sistema que pueda operar, en las líneas de la concesión. Una línea que falla no
+ * corta las demás: va a `alFallar` o, sin él, se lanza al final.
  */
 export async function avisarLineasQueNoPuedenOperar(
   db: Db,
   concesion: ConcesionDeLosAvisos,
   ahora: Date,
   calendario: Calendario = calendarioAdministrativo(),
+  alFallar?: AlFallarUnaLinea,
 ): Promise<AvisoDeLineaEmitido[]> {
   const { tomaDePosesion } = concesion;
   const dia = fechaCivilAR(ahora);
   const grupos = porLinea(await configuracionesConRenovaciones(db));
   const emitidos: AvisoDeLineaEmitido[] = [];
+  const fallas = reunirFallas(alFallar);
   const emitirUno = async (empresa: string, linea: string, aviso: Aviso) => {
     const emitido = await emitir(db, { empresa, linea, dia, tomaDePosesion }, aviso);
     if (emitido) emitidos.push(emitido);
   };
 
   for (const { empresa, linea, configuraciones } of grupos) {
-    const vencida = avisoDeLicenciaVencida(configuraciones, linea, ahora, calendario);
-    if (vencida) await emitirUno(empresa, linea, vencida);
+    await fallas.en({ aviso: "licencia-vencida", empresaId: empresa, linea }, async () => {
+      const vencida = avisoDeLicenciaVencida(configuraciones, linea, ahora, calendario);
+      if (vencida) await emitirUno(empresa, linea, vencida);
+    });
   }
   for (const linea of new Set(concesion.lineas)) {
-    const suyas = grupos.find((g) => g.empresa === concesion.empresa && g.linea === linea)?.configuraciones ?? [];
-    for (const aviso of avisosSinSistema(suyas, linea, tomaDePosesion, ahora, calendario)) {
-      await emitirUno(concesion.empresa, linea, aviso);
-    }
+    await fallas.en({ aviso: "linea-sin-sistema", empresaId: concesion.empresa, linea }, async () => {
+      const suyas = grupos.find((g) => g.empresa === concesion.empresa && g.linea === linea)?.configuraciones ?? [];
+      for (const aviso of avisosSinSistema(suyas, linea, tomaDePosesion, ahora, calendario)) {
+        await emitirUno(concesion.empresa, linea, aviso);
+      }
+    });
   }
+  fallas.terminar();
   return emitidos;
 }

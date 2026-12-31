@@ -48,6 +48,25 @@ Con el reloj de `@crm/plazos` (días corridos, hora argentina), la licencia o el
 
 **Sin resolver** (`GET …/avisos`): un aviso es una constancia y no cambia; si sigue sin resolver se calcula al leer. Uno de vencimiento sigue sin resolver mientras ese vencimiento sea el que hay que cubrir (vence y nada sigue, o venció y nada lo reemplazó). Uno de línea sin sistema, mientras la línea no haya tenido desde entonces un sistema real con su instrumento vigente (antes de la TdP, para ese día); cargar un sistema cuya licencia no empezó no lo resuelve. Si pasa a ser un vencimiento, sigue el aviso de vencimiento. Si la TdP cambia, los de la TdP anterior quedan resueltos: la lectura los distingue cuando la app le pasa la TdP vigente (`tomaDePosesion` en las dependencias). Volver a la misma situación más adelante emite avisos nuevos y no reabre los viejos.
 
+### Si una línea falla (T1-684)
+
+- Cada línea corre aparte, en los tres recorridos: si una falla, por ejemplo porque la base rechaza un dato, las demás avisan igual. Lo mismo entre las dos funciones de la tarea: si la primera falla entera, la segunda corre.
+- Al terminar, la tarea lanza lo que falló y el trabajo se reintenta. El reintento emite solo lo que faltó.
+- El log del worker lleva una línea por falla, con `aviso`, `empresaId`, `linea` y el resumen del error (`falla`). Ni el log ni el error que se lanza (`AvisosSinSalir`) llevan el mensaje de la base, que puede citar la fila. Si todas las fallas son la auditoría ocupada, se lanza ese mismo error (`auditoria-ocupada`).
+
+### Qué día es cada fecha (T1-684)
+
+Un aviso puede salir en un reintento, después de la medianoche del día en que tenía que salir (T1-667). Ahí difieren:
+
+| Dato | Qué día es |
+| --- | --- |
+| `restanteDias` de los tres eventos | Contado desde el día en que el aviso tenía que salir |
+| `avisadoEl` (ruta) de `licencia-vencida` y `linea-sin-sistema` | El día en que tenía que salir: es la clave de «uno por día hábil» |
+| `avisadoEl` (ruta) de `licencia-por-vencer` | El día en que salió |
+| `restanteDias` (ruta) | Contado desde hoy, al leer |
+
+La hora real en que salió queda en `avisado_en`, en las dos tablas, y en la auditoría.
+
 ### Control del arranque
 
 La API arranca siempre: si la configuración de una línea no sirve, sus rutas de operación de STC y de tráfico responden 503 `stc-no-habilitado` y las otras líneas siguen (ADR 0019). La configuración sirve (`permite`) si en cada línea el sistema que rige (el de `rigeDesde` más reciente que ya empezó) es real y alguno de sus instrumentos (el del alta o una renovación) está vigente a la fecha civil argentina. Falla con el simulador, sin sistema, con el instrumento vencido (el último que venció), con la renovación vigente cargada en otra configuración de la línea y no en la que rige (T1-121) o con el instrumento que todavía no empezó (contrato 7.7.2; anexo IV 5.5). Así, la renovación cargada un mes antes no traba la línea y empieza a contar cuando vence la actual.
@@ -139,7 +158,7 @@ Lo publica la tarea `stc.avisos-de-licencia` cuando el instrumento vigente de un
 | `referencia` | string | Número o identificación del instrumento |
 | `venceEl` | string | Último día de vigencia (`AAAA-MM-DD`) |
 | `umbralDias` | number | 90 o 30 |
-| `restanteDias` | number | Días civiles que faltan al emitir el aviso |
+| `restanteDias` | number | Días civiles que faltan, desde el día en que el aviso tenía que salir ([qué día es cada fecha](#qué-día-es-cada-fecha-t1-684)) |
 
 Reservados: ninguno.
 
@@ -156,7 +175,7 @@ Lo publica la tarea `stc.avisos-de-licencia` cada día hábil mientras una líne
 | `tipoDeInstrumento` | `licencia` \| `contrato` | Qué venció |
 | `referencia` | string | Número o identificación del instrumento |
 | `venceEl` | string | Último día de vigencia (`AAAA-MM-DD`) |
-| `restanteDias` | number | Días civiles desde `venceEl` al emitir el aviso, en negativo |
+| `restanteDias` | number | Días civiles desde `venceEl` hasta el día en que el aviso tenía que salir ([qué día es cada fecha](#qué-día-es-cada-fecha-t1-684)), en negativo |
 
 Reservados: ninguno.
 
@@ -174,6 +193,6 @@ Lo publica la tarea `stc.avisos-de-licencia` cuando una línea de la concesión 
 | `tomaDePosesion` | string | TdP (`AAAA-MM-DD`) |
 | `venceEl` | string | Último día del plazo, el anterior a la TdP (`AAAA-MM-DD`) |
 | `umbralDias` | number \| null | 30 o 7; `null` en el aviso de cada día hábil |
-| `restanteDias` | number | Días civiles hasta `venceEl` al emitir el aviso; negativo, los que pasaron |
+| `restanteDias` | number | Días civiles hasta `venceEl`, desde el día en que el aviso tenía que salir ([qué día es cada fecha](#qué-día-es-cada-fecha-t1-684)); negativo, los que pasaron |
 
 Reservados: ninguno.
