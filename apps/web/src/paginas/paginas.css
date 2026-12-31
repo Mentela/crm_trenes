@@ -113,6 +113,170 @@
   font-size: var(--texto-control);
 }
 
+/* ---------- Avisos de operación (T1-572) ---------- */
+
+/* Renglones de informe con filete, como los sucesos del tablero: qué pasó y su estado arriba, los datos en una ficha. */
+.avisos-op__grupo {
+  padding: var(--esp-3) var(--esp-4-5) 0;
+  font-size: var(--texto-etiqueta);
+  font-weight: var(--peso-medio);
+  color: var(--tenue);
+}
+
+.avisos-op__lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.avisos-op__lista > li + li,
+.avisos-op__lista + .avisos-op__grupo {
+  border-top: var(--borde) solid var(--filete);
+}
+
+.avisos-op__nota {
+  max-width: var(--medida-lectura);
+  padding: var(--esp-3) var(--esp-4-5);
+  font-size: var(--texto-control);
+  color: var(--tenue);
+}
+
+.avisos-op__pie {
+  display: grid;
+  justify-items: start;
+  gap: var(--esp-2);
+  padding: var(--esp-3) var(--esp-4-5);
+  border-top: var(--borde) solid var(--filete);
+  font-size: var(--texto-control);
+  color: var(--tinta-2);
+}
+
+.avisos-op__aviso {
+  display: grid;
+  justify-items: start;
+  gap: var(--esp-2);
+  padding: var(--esp-3) var(--esp-4-5) var(--esp-4);
+}
+
+.avisos-op__cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--esp-2);
+}
+
+.avisos-op__titulo {
+  font-size: var(--texto-titulo-chico);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-chico);
+}
+
+.avisos-op__texto {
+  max-width: var(--medida-lectura);
+  font-size: var(--texto-control);
+  color: var(--tinta-2);
+}
+
+.avisos-op__alerta {
+  max-width: var(--medida-lectura);
+  padding: var(--esp-2) var(--esp-3);
+  border-radius: var(--r);
+  background: var(--trigo-suave);
+  font-size: var(--texto-control);
+  color: var(--trigo-tinta);
+}
+
+.avisos-op__alerta--falla {
+  background: var(--alerta-suave);
+  color: var(--alerta-tinta);
+}
+
+.avisos-op__aviso .ficha {
+  width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ancho-aside)), 1fr));
+  column-gap: var(--esp-6);
+}
+
+.avisos-op__aviso .ficha__fila,
+.cierre .ficha__fila {
+  padding: var(--esp-1) 0;
+  border-top: 0;
+}
+
+/* Ocupado sin `disabled`, que perdería el foco (WCAG 2.4.3): se ve igual que un botón deshabilitado. */
+.boton.avisos-op__boton[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.boton.avisos-op__boton[aria-disabled="true"]:active {
+  transform: none;
+}
+
+/* La confirmación del cierre a mano: el mismo diálogo que la hoja de atajos, con el ancho de una lectura. */
+.cierre {
+  width: min(var(--medida-estado), calc(100vw - var(--esp-8)));
+  max-height: calc(100dvh - var(--esp-8));
+  padding: 0;
+  overflow: auto;
+  border: var(--borde) solid var(--filete);
+  border-radius: var(--r-dialogo);
+  background: var(--superficie);
+  color: var(--tinta);
+  box-shadow: var(--sombra-alta);
+}
+
+.cierre::backdrop {
+  background: var(--velo);
+}
+
+.cierre__cuerpo {
+  display: grid;
+  gap: var(--esp-3);
+  padding: var(--esp-4-5);
+  font-size: var(--texto-control);
+}
+
+.cierre__titulo {
+  font-size: var(--texto-titulo);
+  font-weight: var(--peso-fuerte);
+  letter-spacing: var(--tracking-titulo);
+}
+
+.cierre__motivos {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cierre__motivos legend {
+  padding: 0;
+}
+
+.cierre__opcion {
+  display: flex;
+  align-items: center;
+  gap: var(--esp-2);
+  min-height: var(--area-tactil);
+  font-size: var(--texto-cuerpo);
+  cursor: pointer;
+}
+
+.cierre__opcion input {
+  width: var(--icono);
+  height: var(--icono);
+  margin: 0;
+  accent-color: var(--accion);
+  cursor: pointer;
+}
+
+.cierre__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--esp-2);
+}
+
 /* ---------- Sistema de diseño ---------- */
 
 .diseno__fila {

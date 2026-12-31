@@ -16,3 +16,15 @@ export class ErrorDeRolNoHabilitado extends ErrorDeApi {
 export function esRolNoHabilitado(error: unknown): error is ErrorDeRolNoHabilitado {
   return error instanceof ErrorDeRolNoHabilitado;
 }
+
+/** Un error con el `codigo` del problem+json (RFC 9457): dos respuestas con el mismo estado pueden decir cosas distintas. */
+export class ErrorConCodigo extends ErrorDeApi {
+  constructor(
+    estado: number,
+    readonly codigo: string | null,
+    mensaje: string,
+  ) {
+    super(estado, mensaje);
+    this.name = "ErrorConCodigo";
+  }
+}
