@@ -4,7 +4,7 @@ titulo: Worker: registrar los suscriptores y tareas de boletines y STC con sus p
 etapa: 2
 modulo: apps/worker
 estado: lista
-depende: [T2-49, T2-62, T2-68, T2-74, T2-83, T2-69]
+depende: [T2-49, T2-62, T2-68, T2-74, T2-83, T2-69, T2-71]
 requisitos: []
 requiere_humano: true
 ---
@@ -31,3 +31,4 @@ Registrar en el worker los suscriptores y tareas programadas de boletines y STC 
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada en la revisión de la PR #53 (2026-11-27): agrega T2-62, T2-68 y T2-74 a depende, porque su test usa los latidos del enlace (T2-62), el envío de restricciones al STC (T2-68) y el acuse en boletines (T2-74).
 - Ajustada el 2026-12-15 por [T1-301](T1-301-plan-seguimientos-de-las-pr-309-a-312-y-enmienda-del-adr-0020.md) (revisión de la PR de plan #309): se revisó si la exportación de STC corre en el worker (no: es una ruta de la API de T2-69), así que el puerto de huella va solo en T2-83. Suma T2-69 a depende para registrar las fábricas de STC con su firma final; T2-69 es humana, como esta.
+- Ajustada el 2026-12-31 por [T2-126](T2-126-plan-los-datos-vacios-no-se-guardan-como-cero-y-seguimientos.md): espera a [T2-71](T2-71-boletines-distribucion-seguimiento-y-confidencialidad.md), por el mismo motivo que T2-83.
