@@ -242,6 +242,7 @@ describe("el surco", () => {
       kmSinVelocidad: [],
       faltaAprobacion: false,
       aprobacion: null,
+      descarte: null,
       rige: { desde: MAS(5), hasta: null },
       registradaPor: "usuario:u-concesionario",
       registradaEn: "2027-04-05T10:00:00-03:00",
@@ -633,13 +634,14 @@ describe("contra la velocidad vigente de la vía", () => {
       const r = await noGuardaNada(() => alta({ ...enMinutos(39), ...cambios }), 422, "surco-mas-rapido-que-la-via");
       expect(r.detail).toMatch(new RegExp(`^Desde el ${desde}: .*por la precaución del boletín BV-12$`));
     };
-    // Empieza el 1 de septiembre a las 23:00 de la Argentina, que en UTC ya es el 2.
+    // Empieza el 1 de septiembre a las 23:00 de la Argentina, que en UTC ya es el 2: el tren de las 08:00 la encuentra el 2.
     con({ rigeDesde: "2027-09-02T02:00:00.000Z" });
-    await rechazado("2027-09-01");
+    await rechazado("2027-09-02");
     // Los domingos: el 5.
     await rechazado("2027-09-05", { dias: [7] });
     con({ rigeDesde: `${MAS(20)}T12:00:00.000Z`, rigeHasta: `${MAS(22)}T12:00:00.000Z` });
-    await rechazado(MAS(20));
+    // Empieza a las 09:00, cuando ya pasó.
+    await rechazado(MAS(21));
     // Rige del domingo 25 al martes 27, y el tren corre los sábados.
     await creado({ dias: [6], ...enMinutos(39) });
     con({ rigeDesde: `${MAS(1)}T12:00:00.000Z`, rigeHasta: `${MAS(4)}T12:00:00.000Z` });
@@ -1294,6 +1296,8 @@ describe("quién ve y quién escribe", () => {
         Object.values(post?.requestBody?.content ?? {}).flatMap(({ schema }) => libres(schema, ruta)),
       );
     expect(campos).toEqual([
+      // Este no queda en la auditoría: va a una tabla reservada (T2-118; `correccionDeSurcos.test.ts`).
+      [`${SURCOS} motivoDeLaCorreccion`, expect.stringMatching(/reservado \(Ley 25\.326\)/i)],
       [`${SURCOS}/{id}/aprobacion acto`, expect.stringMatching(/no escribas nombres ni datos de personas/i)],
       [
         `${SURCOS}/{id}/aprobacion acuerdoConElPrestador`,

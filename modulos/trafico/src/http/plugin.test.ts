@@ -80,8 +80,10 @@ describe("montaje del módulo", () => {
       "GET /trafico/surcos/:id leer trafico.surco",
       "POST /trafico/surcos/:id/versiones escribir trafico.surco",
       "POST /trafico/surcos/:id/aprobacion escribir trafico.surco",
+      // T2-118
+      "POST /trafico/surcos/:id/descarte escribir trafico.surco",
     ]);
-    expect(rutas).toHaveLength(30);
+    expect(rutas).toHaveLength(31);
     await app.close();
   });
 

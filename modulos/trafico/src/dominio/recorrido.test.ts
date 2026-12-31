@@ -302,6 +302,38 @@ describe("el recorrido contra la velocidad de la vía", () => {
     }
   });
 
+  it("REQ-TRA-005: un ramal con miles de segmentos y precauciones se mide sin recorrerlos todos por cada par de puntos", () => {
+    const [segmentos, pares] = [2_000, 199];
+    let miradas = 0;
+    /** Cuenta cuántas veces se mira ese dato de cada uno, sin medir cuánto tarda. */
+    const contada = <T extends object, K extends keyof T>(objeto: T, campo: K): T => {
+      const valor = objeto[campo];
+      return Object.defineProperty({ ...objeto }, campo, {
+        get: () => {
+          miradas++;
+          return valor;
+        },
+      });
+    };
+    const de = (i: number) => ({ kmDesde: i / 10, kmHasta: (i + 1) / 10 });
+    const cada = <T>(hacer: (i: number) => T) => Array.from({ length: segmentos }, (_, i) => hacer(i));
+    const velocidad = { valor: { kmPorHora: 60 }, vigenteDesde: "2027-03-01", vigenteHasta: null };
+    const lectura = {
+      ramal: "c3",
+      fecha: DIA,
+      segmentos: cada((i) => contada({ via: "unica", ...de(i), velocidad }, "velocidad")),
+      precauciones: cada((i) => contada(precaucion({ ...de(i), velocidad: 50 }), "rigeHasta")),
+    } as unknown as VelocidadesDeTramo;
+    const enPares = Array.from({ length: pares + 1 }, (_, i) => punto(i, i * 2));
+    const { impedimentos, kmSinVelocidad } = medirRecorrido(enPares, DIA, [lectura]);
+    expect([impedimentos, kmSinVelocidad]).toEqual([[], []]);
+    // De los 2.000, cada par toca 10 y mira solo esos. Antes, los 2.000 por cada uno de los 199 pares: 796.000.
+    expect(miradas).toBeLessThanOrEqual(pares * 10 * 4);
+    miradas = 0;
+    expect(medirRecorrido([punto(0, 0), punto(200, 300)], DIA, [lectura]).impedimentos).toEqual([]);
+    expect(miradas).toBeLessThanOrEqual(segmentos * 4);
+  });
+
   it("REQ-TRA-005: cada tramo se pide a la red en el día en que el tren lo pasa, y el que cruza la medianoche, en los dos", async () => {
     const puntos = [punto(0, 1380), punto(10, 1390), punto(30, 1470), punto(40, 1480), punto(5, 1480, 1480, "c4")];
     puntos.push(punto(0, 1500, 1500, "c4"));
