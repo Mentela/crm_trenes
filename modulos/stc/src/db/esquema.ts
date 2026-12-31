@@ -65,7 +65,7 @@ export type TablasDeStc = {
     vence_el: Fecha;
     /** 30 o 7 antes de la TdP; nulo en los de cada día hábil. */
     umbral_dias: number | null;
-    /** Fecha civil argentina en que se emitió. */
+    /** Fecha civil argentina en que el aviso tenía que salir; `avisado_en`, la hora real en que salió (T1-667). */
     dia: Fecha;
     avisado_en: Instante;
     /** Nula si no hay un sistema del que tomarla: se conserva sin fecha límite. */
