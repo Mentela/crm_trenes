@@ -30,5 +30,6 @@ Tests con el proceso real, vistos en rojo antes.
 
 ## Notas
 
-- **Sensible, prioridad media.** Al cerrarla lleva la sección «Para la revisión final»: tema 3 (Datos personales y reservados).
+- **Sensible, prioridad media, antes de producción.** Al cerrarla lleva la sección «Para la revisión final»: tema 3 (Datos personales y reservados).
 - Pedida por la sesión de revisión en la PR #644, 2026-12-30. Lo mismo en el worker es parte de [T1-635](T1-635-worker-con-el-disco-del-log-lleno-el-arranque-termina-con-1.md).
+- Ajustada el 2026-12-30 por [T2-109](T2-109-plan-seguimientos-de-las-pr-649-a-660.md): va antes de producción. Hasta que esté, ninguna otra tarea cambia sola `apps/api/src/salidaDelLog.ts`, que tiene una copia en `@crm/observabilidad`. Hoy la API no arranca con `node` directo: `plataforma/archivos/src/s3.ts` y `plataforma/observabilidad/src/observabilidad.ts` usan una sintaxis de TypeScript que Node no saca solo, y arreglarla es de esos paquetes (revisión de la PR #658).
