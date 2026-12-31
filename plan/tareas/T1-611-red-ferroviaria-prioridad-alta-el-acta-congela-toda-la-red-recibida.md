@@ -3,7 +3,7 @@ id: T1-611
 titulo: Red ferroviaria: prioridad alta: el acta congela toda la red recibida
 etapa: 1
 modulo: modulos/red-ferroviaria
-estado: lista
+estado: hecha
 depende: [T1-420, T2-01]
 requisitos: [REQ-RED-022]
 requiere_humano: true
@@ -48,3 +48,36 @@ El inventario que congela el Acta de Toma de Posesión lleva tramos, capas de la
 - La pantalla que muestra los textos antes de registrar es [T1-625](T1-625-red-ferroviaria-prioridad-alta-revisar-los-textos-antes-de-registrar-el-acta.md).
 - Al desplegarla no puede haber un acta pendiente. Se descarta antes.
 - Decidida por la sesión de revisión en la PR #616, 2026-12-29, por delegación.
+- **Qué se hizo:** el inventario pasa al formato 2, que está descrito clave por clave en [SPEC.md](../../modulos/red-ferroviaria/SPEC.md), «Qué se congela». Las reglas están en `src/dominio/redRecibida.ts` y las lecturas en `src/aplicacion/redRecibida.ts`. Registrar, mirar y confirmar el acta arman el contenido con la misma función (`contenidoDelActa`). La migración 0033 agrega a `actas_de_tdp` el formato y los textos omitidos; no toca ninguna fila.
+- **El acta de antes de este cambio** no se confirma: 409 `acta-de-un-formato-anterior`, que dice que la red no cambió por eso y que hay que descartarla y registrarla de nuevo. Se prefirió a confirmarla con el formato viejo, que dejaría para siempre un inventario sin estaciones ni límites.
+- **Decisiones que el criterio no dice, todas reversibles antes de la primera toma de posesión:**
+  - Para omitir un texto hay que conocer el id de su corrección, y ninguna lectura lo daba. Se agregó `GET /red/actas-de-tdp/textos-corregidos?linea&fechaDelActa`, solo para el concesionario con la línea entera. La puede usar [T1-625](T1-625-red-ferroviaria-prioridad-alta-revisar-los-textos-antes-de-registrar-el-acta.md).
+  - Texto libre anterior a una corrección hay en dos lugares: los nombres y el «entre» de una fila. Son los únicos que se omiten; cualquier otro campo responde 422.
+  - Un texto omitido sale de toda la historia de ese dato, porque lo anterior a una corrección es también lo corregido por la de antes. Si ese texto volvió a ser el que vale, no se puede omitir.
+  - El motivo de una omisión lo ven, con el acta pendiente, solo los usuarios del concesionario; los demás ven qué se omitió. La auditoría lleva el id y el campo, sin el motivo.
+  - Un cambio «desde un día» de una estación anterior al acta también va con lo anterior, con `caso: "cambio"`.
+  - Una estación que está más allá de un límite no va en ninguna lista, porque no es de la concesión. La que cae fuera de los tramos sin un límite que lo explique va en `estacionesSinUbicar`.
+- **Lo que queda limitado:**
+  - Lo corregido de un paso a nivel, de un segmento de capa y de los demás datos de una obra va solo como vale el día del acta. El criterio enumera nombres, estaciones, posición, filas y calificaciones, y se siguió esa lista.
+  - La capa del régimen tarifario tampoco se congela. El criterio no la nombra; el `SPEC.md` dice por qué no.
+  - Omitir un texto no lo borra de la red: sigue en la tabla de correcciones o en la fila del listado, y en lo que la auditoría ya tenía.
+  - Solo se omite lo que se corrigió. Si un «entre» o una causa que valen hoy nombran a la misma persona, van.
+- **Tamaño y tiempos,** medidos con una red inventada de una línea: 300 tramos, 1.800 segmentos de capa, 3.000 pasos a nivel, 2.000 obras de arte y 500 estaciones, todas con el nombre corregido, y 500 textos omitidos.
+  - Auditoría: el registro más grande es el del acta registrada, 26 KB contra un tope de 128 KiB por campo. Sin omisiones pesa menos de 1 KB. El del inventario congelado pesa 336 bytes: lleva la huella y las cantidades, no el contenido.
+  - Cabeza de la auditoría: al confirmar se retiene unos 10 ms, lo mismo que antes. El contenido se arma antes de auditar.
+  - Confirmar tarda cerca de 1 s (antes, 0,8 s). El contenido pasa de 4,4 a 6,1 MB.
+- **Tests existentes que cambian:**
+  - `datosDeEstaciones.test.ts`, «con el acta confirmada se corrige y el inventario congelado no cambia»: exigía que el inventario no dijera «Parada 3», porque no llevaba estaciones. Ahora exige la estación congelada con su nombre, km, tipo, límites de patio y posición como eran el día del acta. Lo demás del test queda igual.
+  - `rutas.test.ts`, «cada ruta del módulo aparece…»: la lista exacta de rutas tiene una más, `/red/actas-de-tdp/textos-corregidos`.
+- **Tests vistos en rojo:** con el código anterior, 20 de los 26 por ruta no pasaban: 14 fallaron y 6 no pudieron empezar porque faltaba la ruta de los textos. Los otros 6 cuidan que algo no pase (que un texto no se filtre, que un inventario viejo se lea igual) y ya se cumplían. Por eso además se rompieron 15 reglas, de a una, y las 15 hicieron fallar algún test.
+- **Verificación:** lint, límites, trazabilidad y los tipos de `red-ferroviaria`, `api`, `worker`, `web` y `datos-de-prueba`, en verde. Tests de `modulos/red-ferroviaria` (1860), `apps/api` y `apps/worker` (963), en verde. La corrida completa queda para el CI.
+- **Revisión:** falta la independiente.
+
+## Para la revisión final
+
+- **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
+- **Prioridad:** alta
+- **Qué cambió:** Al confirmar el Acta de Toma de Posesión, el sistema congela también las estaciones, los límites de la concesión, los responsables, los nombres, lo que decía la planilla de cada tramo, la causa de su situación y el respaldo de la calificación de cada obra. Si un dato se corrigió antes del acta, quedan el valor anterior, el corregido y el número de la corrección. Quien registra el acta puede dejar afuera un nombre anterior o un «entre» anterior, con un motivo que también queda congelado. Un acta registrada antes de este cambio no se puede confirmar: hay que descartarla y registrarla otra vez. En dos tests que ya estaban cambió lo que se exige: uno pedía que el inventario no llevara estaciones y ahora pide la estación tal como era; el otro, que es la lista exacta de rutas, tiene una más.
+- **Por qué es sensible:** El inventario es la defensa del concesionario en los dos primeros años (contrato 9.6.7) y después de la primera toma de posesión no se le puede agregar nada. Además deja escritos, para siempre y en claro, textos que cargaron personas.
+- **Qué mirar:** Con el asesor: 1) si lo que se congela alcanza, contra el texto literal del 6.1.6 y las columnas de los anexos; lo que queda afuera y por qué está en el `SPEC.md`, «Qué se congela». 2) Si dejar en claro causas, fundamentos y observaciones cumple la Ley 25.326, arts. 4 y 9. 3) Si se puede omitir el texto anterior a una corrección porque nombraba a una persona. 4) Si hace falta congelar también lo anterior de los datos corregidos de pasos a nivel, capas de la vía y obras, que hoy van solo como valen ese día. Y al desplegar: que no quede ningún acta pendiente.
+- **Si está mal:** Si falta un dato, después de la toma de posesión no se puede agregar y habría que probarlo con la auditoría y las tablas del sistema. Si un texto nombra a una persona y nadie lo omitió, queda congelado sin forma de borrarlo. Antes de confirmar todo se arregla descartando el acta y registrándola de nuevo.

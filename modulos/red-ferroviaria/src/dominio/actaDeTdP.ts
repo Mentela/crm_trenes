@@ -75,6 +75,20 @@ export const redCambiada = (linea: string) =>
     `No se congeló nada: la red de ${linea} no es la que se registró. Hay que descartar el acta y registrarla de nuevo`,
   );
 
+/**
+ * Un acta que se registró antes de que el inventario congelara también los nombres, las estaciones, los límites, los
+ * responsables y las causas (T1-611). Quien la registró no vio que eso se congela, y la huella es de otro contenido.
+ */
+export const actaDeUnFormatoAnterior = (linea: string) =>
+  error(
+    409,
+    "acta-de-un-formato-anterior",
+    "El acta se registró con un formato anterior del inventario",
+    `No se congeló nada: el acta de ${linea} se registró antes de que el inventario congelara también los nombres, las ` +
+      "estaciones, los límites, los responsables y las causas. La red no cambió por eso: hay que descartar el acta y " +
+      "registrarla de nuevo",
+  );
+
 export const pdfAlterado = () =>
   error(
     409,

@@ -13,9 +13,11 @@ import {
   type FiltroDeActas,
   pdfDelActa,
   registrarActa,
+  textosQueSePuedenOmitir,
 } from "../aplicacion/actaDeTdP.ts";
 import { type EntradaDelActa, ESTADOS_DEL_ACTA, MOTIVO_MAXIMO } from "../dominio/actaDeTdP.ts";
 import { TIPOS_DE_ELEMENTO } from "../dominio/inventarioDeInicio.ts";
+import { CAMPOS_QUE_SE_OMITEN, MAXIMO_DE_OMISIONES, type OmisionPedida } from "../dominio/redRecibida.ts";
 import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { camposDeImportacion, cursor, erroresDeLectura, fueraDeTramo, limite, siguiente } from "./esquemas.ts";
 import {
@@ -35,6 +37,14 @@ const texto = { type: "string" } as const;
 const huella = { type: "string", description: "SHA-256" } as const;
 const entero = { type: "integer" } as const;
 const instanteONulo = { type: ["string", "null"], description: "Fecha y hora; `null` si está pendiente" } as const;
+const omision = {
+  correccionId: {
+    type: "string",
+    pattern: "^[a-z-]{1,40}/[1-9]\\d{0,17}$",
+    description: "El `correccionId` de `GET /red/actas-de-tdp/textos-corregidos`",
+  },
+  campo: { type: "string", enum: CAMPOS_QUE_SE_OMITEN },
+} as const;
 const params = objeto(["actaId"], { actaId: id });
 type ConActa = { Params: { actaId: string } };
 
@@ -59,6 +69,13 @@ const actas = respuesta("De la más nueva a la más vieja", {
 });
 const actaConLoQueSeCongela = respuesta("El acta y, si está pendiente, lo que se va a congelar", {
   ...camposDelActa,
+  textosOmitidos: {
+    type: "array",
+    description:
+      "Los textos anteriores a una corrección que quien registró el acta pidió no congelar: qué corrección, qué campo y, " +
+      "solo para el concesionario, por qué. El texto no se muestra",
+    items: { type: "object", properties: { ...omision, motivo: texto } },
+  },
   seCongela: {
     type: ["object", "null"],
     properties: {
@@ -120,6 +137,40 @@ const altaDeActa = objeto(["linea"], {
     properties: { tipo: texto, contenido: { type: "string", description: "El PDF en base64" } },
     description: "El acta firmada, en PDF. Obligatoria: sin ella, 422",
   },
+  omisiones: {
+    type: "array",
+    maxItems: MAXIMO_DE_OMISIONES,
+    description:
+      "Los textos anteriores a una corrección que no se congelan, uno por uno (Ley 25.326). Si no va, se congelan todos. En " +
+      "el inventario queda que se omitió, con el motivo y el id de la corrección. Un valor de estado (calificación, " +
+      "situación, km, clase o tipo) no se omite: 422 `omision-de-un-valor-de-estado`",
+    items: objeto(["correccionId", "campo"], {
+      correccionId: omision.correccionId,
+      campo: { type: "string", pattern: "^[a-zA-Z-]{1,40}$", description: CAMPOS_QUE_SE_OMITEN.join(" o ") },
+      motivo: {
+        type: "string",
+        maxLength: MOTIVO_MAXIMO,
+        description: `Obligatorio: sin motivo, 422. Se congela y no se puede cambiar. ${AYUDA_SIN_PERSONAS}`,
+      },
+    }),
+  },
+});
+const textosCorregidos = respuesta("En el orden en que se congelan", {
+  correcciones: {
+    type: "array",
+    items: {
+      type: "object",
+      properties: {
+        ...omision,
+        de: {
+          type: "object",
+          properties: { tipo: { type: "string", enum: ["linea", "ramal", "estacion", "fila-del-listado"] }, id: texto },
+        },
+        anterior: { ...texto, description: "Lo que decía antes: se congela si no se omite" },
+        corregido: { type: ["string", "null"], description: "`null` si quedó sin dato" },
+      },
+    },
+  },
 });
 const descarte = objeto([], {
   motivo: {
@@ -140,15 +191,19 @@ const erroresAlRegistrar = {
   409: problema("La línea ya tiene su acta, o una pendiente, o el acta no es la del inventario inicial de bienes"),
   413: problema("El PDF supera el tamaño máximo"),
   415: problema("El archivo no es un PDF"),
-  422: problema("Falta la fecha, la referencia o el PDF; la fecha es posterior a hoy; o la línea no tiene red ese día"),
+  422: problema(
+    "Falta la fecha, la referencia o el PDF; la fecha es posterior a hoy; o la línea no tiene red ese día; o " +
+      "una omisión no se puede hacer",
+  ),
   ...delAlmacen,
 };
 const erroresAlConfirmar = {
   ...erroresDeEscritura,
   403: problema("No es del concesionario con alcance sobre la línea entera, o es quien registró el acta"),
   409: problema(
-    "El acta ya se respondió, la red de la línea cambió desde que se registró, el PDF no es el registrado o el acta no " +
-      "es la del inventario inicial de bienes",
+    "El acta ya se respondió, la red de la línea cambió desde que se registró, el PDF no es el registrado, el acta no " +
+      "es la del inventario inicial de bienes, o se registró con un formato anterior del inventario " +
+      "(`acta-de-un-formato-anterior`): se descarta y se registra de nuevo",
   ),
   ...delAlmacen,
 };
@@ -166,7 +221,10 @@ const desdeBase64 = (contenido: string | undefined) =>
     ? new Uint8Array(Buffer.from(contenido, "base64"))
     : null;
 
-type CuerpoDelActa = EntradaDelActa & { archivo?: { tipo?: string; contenido?: string } };
+type CuerpoDelActa = EntradaDelActa & {
+  archivo?: { tipo?: string; contenido?: string };
+  omisiones?: OmisionPedida[];
+};
 
 export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa): void {
   const leer = { accion: "leer", recurso: "red-ferroviaria.red" } as const;
@@ -196,6 +254,33 @@ export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa
     (request) => actasDelUsuario(deps.db, usuarioDe(request), request.query),
   );
 
+  app.get<{ Querystring: { linea: string; fechaDelActa: string } }>(
+    `${ACTAS}/textos-corregidos`,
+    {
+      config: { permiso: leer },
+      schema: {
+        summary: "Los textos anteriores a una corrección que se pueden omitir al registrar el acta (REQ-RED-022)",
+        description:
+          "Los nombres de la línea, los ramales y las estaciones, y el «entre» de cada fila del listado de ramales, que " +
+          "congelaría un acta con esa fecha, con el `correccionId` que pide `omisiones`. Solo el concesionario con alcance " +
+          "sobre la línea entera: un texto anterior puede nombrar a una persona (Ley 25.326).",
+        tags,
+        querystring: objeto(["linea", "fechaDelActa"], { linea: codigo, fechaDelActa: fecha }),
+        response: {
+          200: textosCorregidos,
+          ...erroresDeLectura,
+          403: sinAlcance,
+          404: problema("La línea no está en la red"),
+          422: problema("La fecha es posterior a hoy"),
+        },
+      },
+    },
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      return textosQueSePuedenOmitir(deps, usuarioDe(request), request.query);
+    },
+  );
+
   app.get<ConActa>(
     `${ACTAS}/:actaId`,
     {
@@ -203,8 +288,8 @@ export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa
       schema: {
         summary: "Un acta y, si está pendiente, lo que se congela al confirmarla (REQ-RED-022)",
         description:
-          "Cantidades por tipo, filas observadas, datos «sin dato», lo que está en km sin tramo el día del acta y si " +
-          "la red cambió desde el registro.",
+          "Cantidades por tipo, filas observadas, datos «sin dato», lo que está en km sin tramo el día del acta, los textos " +
+          "que se omiten y si la red cambió desde el registro.",
         tags,
         params,
         response: { 200: actaConLoQueSeCongela, ...erroresDeLectura },
@@ -248,7 +333,9 @@ export function montarActasDeTdP(app: FastifyInstance, deps: DependenciasDelActa
         summary: "Registra el Acta de Toma de Posesión de una línea y la deja pendiente (REQ-RED-022)",
         description:
           "Solo el concesionario con alcance sobre la línea entera. Pendiente no congela nada ni cierra la carga " +
-          "inicial: la confirma otra persona. Una sola pendiente por línea.",
+          "inicial: la confirma otra persona. Una sola pendiente por línea. Congela también los nombres, las estaciones, los " +
+          "límites, los responsables, las causas y lo que decía cada dato antes de corregirse; `omisiones` deja afuera un " +
+          "texto anterior.",
         tags,
         body: altaDeActa,
         response: { 201: acta, ...erroresAlRegistrar },

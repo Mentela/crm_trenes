@@ -38,6 +38,7 @@ import type {
 import type { ExclusionDePrecaucion, Precaucion } from "./dominio/precauciones.ts";
 import type { PrestacionesDeUnSegmento } from "./dominio/prestaciones.ts";
 import type { LimitesDePatio, TipoDePunto } from "./dominio/puntos.ts";
+import type { FORMATO_DEL_INVENTARIO, Omision, RedRecibida } from "./dominio/redRecibida.ts";
 import type { AutorizacionDelConcedente, FuncionDeResponsable, TipoDeResponsable } from "./dominio/responsables.ts";
 import type { HabilitacionDeObra, SituacionDeTramo } from "./dominio/situacion.ts";
 import type { FechaCivil, FUERA_DE_LA_CONCESION, OrigenDelTramo } from "./dominio/tramos.ts";
@@ -1526,8 +1527,8 @@ export type CantidadesDelInventario = Record<TipoDeElemento, number>;
 
 /**
  * La red de una línea congelada al labrar el acta de TdP (REQ-RED-022; contrato 6.1.4 a 6.1.6 y 9.6.7): la fecha de la
- * TdP, la referencia del acta, la huella SHA-256 del contenido (JSON canónico de `{ linea, fechaDeTdP, acta,
- * elementos }`), cuántos elementos tiene, quién lo registró y cuándo.
+ * TdP, la referencia del acta, la huella SHA-256 del contenido (JSON canónico de `ContenidoDelInventarioDeInicio`, con su
+ * formato), cuántos elementos tiene, quién lo registró y cuándo.
  */
 export type InventarioDeInicio = {
   inventarioId: string;
@@ -1540,13 +1541,30 @@ export type InventarioDeInicio = {
   registradoEn: string;
 };
 
-/** Lo que se congeló: la red de la línea que regía el día de la TdP, elemento por elemento. */
-export type ContenidoDelInventarioDeInicio = {
+/** Lo que congelaban las actas de antes de T1-611, que no decía su formato: es el 1. */
+export type ContenidoAnterior = {
+  formato?: undefined;
   linea: string;
   fechaDeTdP: FechaCivil;
   acta: string;
   elementos: ElementoDeLaRed[];
 };
+
+/**
+ * Lo que congela el acta (T1-611): la red recibida tal como regía el día de la TdP. Los atributos que se comparan van en
+ * cada elemento; lo que los describe y los respalda, en su `recibido`; las estaciones, los límites, los responsables y los
+ * nombres, aparte. `textosOmitidos` dice qué texto anterior a una corrección no se congeló y por qué.
+ */
+export type ContenidoRecibido = RedRecibida & {
+  formato: typeof FORMATO_DEL_INVENTARIO;
+  linea: string;
+  fechaDeTdP: FechaCivil;
+  acta: string;
+  textosOmitidos: Omision[];
+};
+
+/** Lo que se congeló, en el formato con que se firmó su huella. */
+export type ContenidoDelInventarioDeInicio = ContenidoAnterior | ContenidoRecibido;
 
 /** El inventario con su contenido y la huella recalculada sobre lo guardado (`coincide`: no cambió). */
 export type InventarioDeInicioCompleto = InventarioDeInicio & {

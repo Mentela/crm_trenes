@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import {
+  dondeQueda,
+  limitesQueToca,
+  MAXIMO_DE_OMISIONES,
+  NO_SE_SABE,
+  omitirTextos,
+  type RedRecibida,
+  responsablesPorDefecto,
+  textosCorregidos,
+  validarOmisiones,
+} from "./redRecibida.ts";
+
+const tramos = [{ ramal: "uc", kmDesde: 0, kmHasta: 100 }];
+const limites = [{ limiteId: "1", ramal: "uc", km: 100 }];
+const en = (km: number, patio?: [number, number], ramal = "uc") => ({
+  ramal,
+  km,
+  limitesDePatio: patio ? { kmInicio: patio[0], kmFin: patio[1] } : null,
+});
+
+describe("qué estación es de la concesión", () => {
+  it("REQ-RED-022: la que está justo en el límite entra, la que lo pasa por un metro no, y el patio que lo cruza entra entero", () => {
+    expect(dondeQueda(en(100), tramos, limites)).toBe("en-la-concesion");
+    expect(dondeQueda(en(100.001), tramos, limites)).toBe("mas-alla-del-limite");
+    expect(dondeQueda(en(101, [99, 102]), tramos, limites)).toBe("en-la-concesion");
+    // Un patio que empieza en el límite no tiene vías en la concesión.
+    expect(dondeQueda(en(101, [100, 102]), tramos, limites)).toBe("mas-alla-del-limite");
+    // Sin un límite que la deje afuera, no se sabe dónde va: no se omite en silencio.
+    expect(dondeQueda(en(101), tramos, [])).toBe("fuera-de-tramo");
+    expect(dondeQueda(en(50, undefined, "u2"), tramos, limites)).toBe("fuera-de-tramo");
+  });
+
+  it("REQ-RED-022: se dice en qué límite está y cuál queda adentro del patio", () => {
+    expect(limitesQueToca(en(100), limites)).toEqual([{ limiteId: "1", donde: "en-el-limite" }]);
+    expect(limitesQueToca(en(99, [98, 102]), limites)).toEqual([{ limiteId: "1", donde: "cruza-el-patio" }]);
+    expect(limitesQueToca(en(99, [98, 100]), limites)).toEqual([]);
+    expect(limitesQueToca(en(100, undefined, "u2"), limites)).toEqual([]);
+  });
+});
+
+it("REQ-RED-006: el concesionario por defecto queda en los km que no tienen otro para esa función", () => {
+  const rige = { vigenteDesde: "2026-01-01", vigenteHasta: null };
+  const deTramos = tramos.map((t) => ({ ...t, ...rige, tramoId: "1" }));
+  const otro = { ramal: "uc", kmDesde: 20, kmHasta: 30, funcion: "circulacion" as const, ...rige };
+  const huecos = responsablesPorDefecto(deTramos, [otro], "2026-06-01").map((r) => [r.funcion, r.kmDesde, r.kmHasta]);
+  expect(huecos).toEqual([
+    ["mantenimiento", 0, 100],
+    ["circulacion", 0, 20],
+    ["circulacion", 30, 100],
+  ]);
+});
+
+describe("omitir un texto anterior", () => {
+  const nombre = (id: number, anterior: string, corregido: string) =>
+    ({ correccionId: `nombre/${id}`, campo: "nombre", caso: "mal-cargado", desde: null, anterior, corregido }) as const;
+  const red = (nombreDeHoy: string, ...correcciones: ReturnType<typeof nombre>[]): RedRecibida => ({
+    elementos: [],
+    nombres: { linea: { codigo: "u", nombre: nombreDeHoy, correcciones }, ramales: [] },
+    estaciones: [],
+    estacionesSinUbicar: [
+      {
+        ...{ estacionId: "7", nombre: "Persona", ramal: "uc", km: NO_SE_SABE, motivo: "sin-km" },
+        correcciones: [nombre(9, "Otra", "Persona")],
+      },
+    ],
+    limites: [],
+    responsables: [],
+  });
+  const pedida = (correccionId: string) => ({ correccionId, campo: "nombre" as const, motivo: "Era un nombre" });
+
+  it("REQ-RED-022: sale de todas las correcciones de ese dato y de ningún otro", () => {
+    const con = red("Urquiza", nombre(1, "Persona", "X"), nombre(2, "X", "Persona"), nombre(3, "Persona", "Urquiza"));
+    const sin = omitirTextos(con, [pedida("nombre/1")], { registrada: false });
+    const omitido = { omitido: true };
+    expect(sin.nombres.linea.correcciones.map((c) => [c.anterior, c.corregido])).toEqual([
+      [omitido, "X"],
+      ["X", omitido],
+      [omitido, "Urquiza"],
+    ]);
+    expect(sin.estacionesSinUbicar).toEqual(con.estacionesSinUbicar);
+    expect(textosCorregidos(con).map((t) => t.correccionId)).toEqual(["nombre/1", "nombre/2", "nombre/3", "nombre/9"]);
+  });
+
+  it("REQ-RED-022: un texto que es el que vale no se omite; al volver a armar un acta registrada no se rechaza", () => {
+    const con = red("Persona", nombre(1, "Persona", "X"), nombre(2, "X", "Persona"));
+    const omitir = (registrada: boolean) => omitirTextos(con, [pedida("nombre/1")], { registrada });
+    expect(() => omitir(false)).toThrow(expect.objectContaining({ codigo: "omision-invalida", estado: 422 }));
+    expect(omitir(true)).toEqual(con);
+  });
+
+  it("REQ-RED-022: van siempre en el mismo orden y hasta el máximo", () => {
+    const muchas = Array.from({ length: MAXIMO_DE_OMISIONES }, (_, i) => pedida(`nombre/${i + 1}`));
+    expect(validarOmisiones(muchas.toReversed())).toEqual(validarOmisiones(muchas));
+    expect(() => validarOmisiones([...muchas, pedida("nombre/501")])).toThrow(
+      expect.objectContaining({ codigo: "omision-invalida" }),
+    );
+    expect(validarOmisiones(undefined)).toEqual([]);
+  });
+});

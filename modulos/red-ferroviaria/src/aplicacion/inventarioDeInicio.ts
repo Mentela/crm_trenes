@@ -2,7 +2,8 @@
 //
 // - `registrarActaDeTdP`: al labrar el acta de TdP congela la red de la línea que rige ese día (tramos con su situación,
 //   capas de clase, velocidad, carga por eje y superestructura, PaN y OdA con su calificación) con su huella SHA-256
-//   (contrato 6.1.4 a 6.1.6 y 9.6.7). La base rechaza editarlo o borrarlo.
+//   (contrato 6.1.4 a 6.1.6 y 9.6.7), y lo que la describe y la respalda: nombres, estaciones, límites, responsables, causas
+//   y lo corregido antes del acta (`redRecibida.ts`; T1-611). La base rechaza editarlo o borrarlo.
 // - `compararConElInventarioDeInicio`: por elemento, qué atributo empeoró respecto del inventario y desde cuándo
 //   (contrato 9.6.7; circular 5, C125 (a) y (b): en los 2 primeros años solo se sanciona el deterioro).
 // - `registrarDiscrepancia`: una corrección de un dato del pliego (el valor que regía el día del relevamiento y el
@@ -22,6 +23,7 @@ import {
   type ComparacionConElInventarioDeInicio,
   type Conexion,
   type ContenidoDelInventarioDeInicio,
+  type ContenidoRecibido,
   type CorreccionEnLaLineaDeBase,
   type CorreccionNoAplicadaEnLaLineaDeBase,
   type DatosDiscrepanciaRegistrada,
@@ -33,6 +35,7 @@ import {
   type ObraDeArteDeLaRed,
   type PasoANivelDeLaRed,
   type SegmentoDeCapaDeLaRed,
+  type SituacionDelTramo,
   type UbicacionDelElemento,
   type VersionDeCondicionLegal,
   type VersionDeTramo,
@@ -67,12 +70,20 @@ import {
   validarDiscrepancia,
   valorCorregidoVigente,
 } from "../dominio/inventarioDeInicio.ts";
+import {
+  FORMATO_DEL_INVENTARIO,
+  type Omision,
+  type OmisionPedida,
+  omitirTextos,
+  validarOmisiones,
+} from "../dominio/redRecibida.ts";
 import { esFechaCivil, type FechaCivil, fechaCivilEnArgentina } from "../dominio/vigencia.ts";
 import { segmentosDeCapaALaFecha, versionesDelSegmento } from "./capas.ts";
 import { condicionesALaFecha } from "./condicionLegal.ts";
 import { calificacionesDeObraDeArte, obrasDeArteALaFecha } from "./obrasDeArte.ts";
 import { pasosANivelALaFecha, versionesDelPasoANivel } from "./pasosANivel.ts";
 import { tramosALaFecha } from "./redALaFecha.ts";
+import { completarLaRed, type RedLeida } from "./redRecibida.ts";
 import { situacionesALaFecha, situacionesDelTramo } from "./situacion.ts";
 import { auditarSinTextos } from "./textosDeLaAuditoria.ts";
 import type { ContextoDeEscritura } from "./tramos.ts";
@@ -200,12 +211,22 @@ export async function elementosDeLaRedALaFecha(
   consulta: { linea: string; fecha: FechaCivil; tipos?: readonly TipoDeElemento[] },
 ): Promise<ElementoDeLaRed[]> {
   if (!esFechaCivil(consulta?.fecha)) throw fechaInvalida("fecha");
+  return (await leerLaRed(conexion, consulta)).elementos;
+}
+
+async function leerLaRed(
+  conexion: Conexion,
+  consulta: { linea: string; fecha: FechaCivil; tipos?: readonly TipoDeElemento[] },
+): Promise<RedLeida> {
   const { linea, fecha } = consulta;
   const tipos = new Set(consulta.tipos ?? TIPOS_DE_ELEMENTO);
   const elementos: ElementoDeLaRed[] = [];
+  let tramos: VersionDeTramo[] = [];
+  let situaciones: SituacionDelTramo[] = [];
+  let obras: ObraDeArteDeLaRed[] = [];
   if (tipos.has("tramo")) {
-    const tramos = (await tramosALaFecha(conexion, { fecha })).filter((t) => t.linea === linea);
-    const situaciones =
+    tramos = (await tramosALaFecha(conexion, { fecha })).filter((t) => t.linea === linea);
+    situaciones =
       tramos.length === 0 ? [] : await situacionesALaFecha(conexion, { fecha, tramoIds: tramos.map((t) => t.tramoId) });
     const porTramo = new Map(situaciones.map((s) => [s.tramoId, s.situacion]));
     elementos.push(...tramos.map((t) => deTramo(t, porTramo.get(t.tramoId) ?? null)));
@@ -222,10 +243,30 @@ export async function elementosDeLaRedALaFecha(
   }
   if (tipos.has("obra-de-arte")) {
     // REQ-RED-007: lo que queda más allá de un límite no es de la concesión.
-    const obras = (await obrasDeArteALaFecha(conexion, { fecha, linea })).filter((o) => o.alcance === "concesion");
+    obras = (await obrasDeArteALaFecha(conexion, { fecha, linea })).filter((o) => o.alcance === "concesion");
     elementos.push(...obras.map(deObra));
   }
-  return ordenar(elementos);
+  return { elementos: ordenar(elementos), tramos, situaciones, obras };
+}
+
+/**
+ * Lo que congela el acta: la red de la línea que rige ese día con lo que la describe y la respalda, y los textos omitidos
+ * (T1-611). Lo arman igual quien registra el acta, quien la mira y quien la confirma: la huella es la misma si nada cambió.
+ */
+export async function contenidoDelActa(
+  conexion: Conexion,
+  acta: { linea: string; fechaDeTdP: FechaCivil; acta: string },
+  omisiones: readonly Omision[],
+  opciones: { registrada: boolean },
+): Promise<ContenidoRecibido> {
+  const consulta = { linea: acta.linea, fecha: acta.fechaDeTdP };
+  const red = await completarLaRed(conexion, consulta, await leerLaRed(conexion, consulta));
+  return {
+    formato: FORMATO_DEL_INVENTARIO,
+    ...acta,
+    ...omitirTextos(red, omisiones, opciones),
+    textosOmitidos: [...omisiones],
+  };
 }
 
 /** Candado por línea y recurso: ordena las escrituras del inventario de inicio y del informe inicial de una línea. */
@@ -284,16 +325,24 @@ const aInventario = (f: FilaDeInventario): InventarioDeInicio => ({
  * 6.1.6 y 9.6.7). Uno por línea. Rechaza una entrada inválida o una TdP posterior a hoy (`inventario-de-inicio-invalido`,
  * 422), una línea que no existe (404), una línea que ya tiene su inventario (`inventario-de-inicio-registrado`, 409) y
  * una línea sin red ese día (`inventario-de-inicio-vacio`, 422). La huella queda en la auditoría y en el evento.
+ * `omisiones` son los textos anteriores a una corrección que no se congelan (`omision-invalida`, 422; T1-611).
  * Con `huellaEsperada` congela solo esa red: si la que lee para congelar es otra, 409 `red-cambiada` sin insertar nada.
  * Por HTTP solo se llega confirmando un acta que registró otra persona (`actaDeTdP.ts`, T1-421).
  */
 export async function registrarActaDeTdP<E>(
   db: Kysely<E> | Transaction<E>,
-  entrada: { linea: string; fechaDeTdP: FechaCivil; acta: string; huellaEsperada?: string },
+  entrada: {
+    linea: string;
+    fechaDeTdP: FechaCivil;
+    acta: string;
+    omisiones?: readonly OmisionPedida[];
+    huellaEsperada?: string;
+  },
   contexto: ContextoDeEscritura,
   reloj: Reloj = relojDelSistema,
 ): Promise<InventarioDeInicio> {
   const datos = validarActaDeTdP(entrada, fechaCivilEnArgentina(reloj.ahora()));
+  const omisiones = validarOmisiones(entrada.omisiones);
   return enTransaccion(db as unknown as Kysely<Tablas>, async (trx) => {
     await candadoDelActaDeTdP(datos.linea).execute(trx);
     await exigirLinea(trx, datos.linea);
@@ -303,12 +352,13 @@ export async function registrarActaDeTdP<E>(
         `${datos.linea} ya tiene su inventario de inicio (${previo.acta}, TdP del ${previo.fecha_de_tdp}): no se cambia`,
       );
     }
-    const elementos = await elementosDeLaRedALaFecha(trx, { linea: datos.linea, fecha: datos.fechaDeTdP });
-    const contenido: ContenidoDelInventarioDeInicio = { ...datos, elementos };
+    const contenido = await contenidoDelActa(trx, datos, omisiones, {
+      registrada: entrada.huellaEsperada !== undefined,
+    });
     const huella = huellaDeContenido(contenido);
     // Antes de insertar: con la credencial de la aplicación, la base rechaza otra huella con un 42501 (0020).
     if (entrada.huellaEsperada !== undefined && huella !== entrada.huellaEsperada) throw redCambiada(datos.linea);
-    if (elementos.length === 0) {
+    if (contenido.elementos.length === 0) {
       throw inventarioDeInicioVacio(`${datos.linea} no tiene red que rija el ${datos.fechaDeTdP}`);
     }
     const { rows } = await sql<{ id: string; registrado_en: Date }>`
