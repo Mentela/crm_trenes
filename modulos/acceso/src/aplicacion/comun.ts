@@ -1,10 +1,12 @@
 // Piezas que comparten los casos de uso del acceso abierto: dependencias, fecha de hoy con el reloj inyectable, filtro
 // de alcance en SQL, línea de la red y conversiones de fechas.
+import type { Almacen } from "@crm/archivos";
 import { type Kysely, sql, type Transaction } from "@crm/db";
-import { type Alcance, SIN_RESTRICCION } from "@crm/identidad";
+import { type Alcance, exigir, type Recurso, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import type { TablasDeAcceso } from "../db/esquema.ts";
+import { puedeGestionarCriterios } from "../dominio/criterios.ts";
 
 export type Db = Kysely<TablasDeAcceso>;
 export type Trx = Transaction<TablasDeAcceso>;
@@ -24,6 +26,10 @@ export type DependenciasDeAcceso = {
   concesion: Concesion;
   /** Hora actual inyectable (los tests fijan la fecha); por omisión, la del sistema. */
   reloj?: Reloj;
+  /** Donde van las evidencias, con bloqueo de objetos (ADR 0002). Sin él, presentar una responde 503. */
+  almacen?: Almacen;
+  /** Bytes de un archivo que acepta el almacén: con él se rechaza antes de anotarlo. */
+  tamanoMaximoDeArchivo?: number;
 };
 
 export const ahora = (deps: DependenciasDeAcceso) => (deps.reloj ?? relojDelSistema).ahora();
@@ -96,6 +102,21 @@ export const bloquearAltasDeOperadores = (trx: Trx, modo: "compartido" | "exclus
     ? sql`select pg_advisory_xact_lock(hashtextextended('acceso.altas-de-operadores', 0))`
     : sql`select pg_advisory_xact_lock_shared(hashtextextended('acceso.altas-de-operadores', 0))`
   ).execute(trx);
+
+/**
+ * Lo registra solo el concesionario, sobre toda la concesión (T2-17; contrato 7.2.6.1): rol `concesionario` de la empresa
+ * concesionaria. `exigir` no alcanza, porque el operador y el subcontratista también escriben. Si el recurso es de un
+ * operador, un tercero recibe 404 y el propio operador, 403. El subcontratista, 403 siempre: no hay nada suyo acá.
+ */
+export function exigirFiscalizador(deps: DependenciasDeAcceso, usuario: Usuario, recurso?: Recurso): void {
+  const detalle = "Lo registra el concesionario";
+  const { roles } = usuario;
+  if (roles.includes("subcontratista")) throw prohibido(detalle);
+  if (recurso) exigir(usuario, "escribir", recurso);
+  if (!puedeGestionarCriterios(usuario, deps.concesion.empresa)) throw prohibido(detalle);
+  // Lo de toda la concesión no lo toca un concesionario acotado a algunas líneas o ramales.
+  if (!recurso) exigir(usuario, "escribir", { tipo: "Concesión", empresa: deps.concesion.empresa });
+}
 
 /** Error de PostgreSQL por violar una restricción de unicidad. */
 export const esDuplicado = (error: unknown) => (error as { code?: string } | null)?.code === "23505";

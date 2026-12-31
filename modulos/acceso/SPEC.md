@@ -1,25 +1,29 @@
 # Módulo de acceso abierto y operadores
 
-Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en el RNOF con su marca de vinculación, sus solicitudes de acceso a la red y los convenios de circulación que las instrumentan, con el reloj de 60 días para firmarlos; el procedimiento de solicitud y el convenio modelo versionados ante la AR, con el silencio de 15 días hábiles, los convenios a ajustar y la lista de pendientes de la transición (T1-80). Después suma la capacidad, las ventanas y la fiscalización de los operadores. Requisitos: [plan/requisitos/ACC.md](../../plan/requisitos/ACC.md). Fuentes: contrato 1.1.1.115, 5.2.2, 5.2.4, 7.2.1.1, 7.2.3.4 y 7.2.5.1; técnico 2.1.1.8 y 5.1 a 5.4; circular 4, modificación 1.
+Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en el RNOF con su marca de vinculación, sus solicitudes de acceso a la red y los convenios de circulación que las instrumentan, con el reloj de 60 días para firmarlos; el procedimiento de solicitud y el convenio modelo versionados ante la AR, con el silencio de 15 días hábiles, los convenios a ajustar y la lista de pendientes de la transición (T1-80). También fiscaliza a los operadores y a su material rodante (T2-17). Después suma la capacidad, las ventanas y las verificaciones previas a la marcha (REQ-ACC-022). Requisitos: [plan/requisitos/ACC.md](../../plan/requisitos/ACC.md). Fuentes: contrato 1.1.1.115, 5.2.2, 5.2.4, 7.2.1.1, 7.2.3.4 y 7.2.5.1; técnico 2.1.1.8 y 5.1 a 5.4; circular 4, modificación 1.
 
 ## Estructura
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`), criterios de asignación (`criterios.ts`), lo que la auditoría lleva de ellos (`criteriosEnLaAuditoria.ts`, `compromisoDeHuellas.ts`), conservación (`conservacion.ts`) y los textos que la auditoría no copia (`textosEnLaAuditoria.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`, `criterios.ts`); `textosDeLaAuditoria.ts` audita sin los textos reservados (los criterios se auditan en `criterios.ts`) |
-| `src/http/` | `crearPluginDeAcceso(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), alta, marca e inscripción vigente de un operador (`operadores.ts`), separación de funciones (`separacion.ts`), reloj y contenido del convenio (`convenios.ts`), versiones, silencio de la AR, ajuste y atraso desde la TdP (`versiones.ts`), criterios de asignación (`criterios.ts`), lo que la auditoría lleva de ellos (`criteriosEnLaAuditoria.ts`, `compromisoDeHuellas.ts`), fiscalización de operadores (`fiscalizacion.ts`) y de material rodante (`materialRodante.ts`), conservación (`conservacion.ts`) y los textos que la auditoría no copia (`textosEnLaAuditoria.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`operadores.ts`, `solicitudes.ts`, `convenios.ts`, `versiones.ts`, `criterios.ts`, `aptitud.ts`, `evidencias.ts`, `materialRodante.ts`); `textosDeLaAuditoria.ts` audita sin los textos reservados (los criterios se auditan en `criterios.ts`) |
+| `src/http/` | `crearPluginDeAcceso(dependencias)`: el plugin de Fastify que monta `apps/api`, con sus esquemas (`esquemas.ts`); las rutas de la fiscalización, en `fiscalizacion.ts` y `esquemasDeFiscalizacion.ts` |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
-| `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías por ahora) |
+| `src/worker.ts` | `suscriptores` y `tareas` que registra `apps/worker` (vacías), y `crearSuscriptoresDeAcceso` y `crearTareasDeAcceso`, que necesitan la concesión |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
 
 ## Montaje
 
-`crearPluginDeAcceso({ db, concesion, reloj? })` recibe de la app:
+`crearPluginDeAcceso({ db, concesion, almacen?, tamanoMaximoDeArchivo?, reloj? })` recibe de la app:
 
 - `db`: el Kysely de la base única.
 - `concesion`: `{ empresa, tomaDePosesion, finDeConcesion }`. `empresa` es la de la concesionaria en la identidad (el claim `empresa` de sus usuarios); la TdP es un instante (`Date`); el fin de la concesión, una fecha `AAAA-MM-DD`. Salen de la configuración de la app.
+- `almacen`: el de `@crm/archivos`, para las evidencias. Sin él, presentar una o pedir su archivo responde 503 `almacen-no-configurado`.
+- `tamanoMaximoDeArchivo`: los bytes que acepta el almacén. Con él se rechaza un archivo antes de anotarlo, y las dos rutas que reciben evidencias admiten un cuerpo de ese tamaño en base64; sin él rige el tope de Fastify (1 MiB).
 - `reloj`: opcional, el `Reloj` de `@crm/nucleo` (los tests fijan la hora).
+
+`apps/worker` arma con `{ concesion }` la tarea `acceso.fiscalizacion-de-operadores` (`crearTareasDeAcceso`; cada hora, a los 5 minutos) y el suscriptor `acceso.compatibilidad-desde-stc` (`crearSuscriptoresDeAcceso`). Mientras no los registre, nadie recibe el aviso de los 30 días ni el evento de un vencimiento; la lectura de la aptitud igual lo calcula.
 
 ## Reglas
 
@@ -38,6 +42,34 @@ Paquete `@crm/acceso`, esquema `acceso`. Registra los operadores inscriptos en e
 - **Publicación de los criterios** (REQ-ACC-018; contrato 7.2.3.3 y 7.2.10.1): `borrador` → `vigente`, y `reemplazada` cuando se publica otra. La fecha y la hora las pone el sistema (`publicadaEn`), con precisión de milisegundos, y no se programan ni se retrasan: desde que se confirma, la ve cualquier usuario autenticado, también la reemplazada. Deja una constancia por cada operador registrado y línea, todas con ese mismo instante (el alta sin confirmar de la concesionaria no cuenta); un operador que se registra después la lee igual, sin constancia. La publicación espera a las altas y a las confirmaciones en curso, y las que llegan después la esperan a ella: todo operador registrado antes de `publicadaEn` tiene su constancia (`bloquearAltasDeOperadores`). Quien puede publicar ve todas las constancias, aunque su alcance no nombre a los operadores, y todas van en la auditoría de la publicación. No pide convenio ni pago. Las demás publicaciones y los rubros que faltan son T2-93 y T2-97. Publicar una ya publicada, o una con un número anterior al de la última publicada, es un 409.
 - **Textos que la base no admite** (T1-513 y T1-521): el carácter nulo (U+0000) o un surrogate UTF-16 sin pareja, en la dirección, la consulta o el cuerpo de cualquier ruta, responde 422 `texto-no-admitido` con cada campo en `errores`, sin repetir lo recibido y sin guardar nada. Va después del permiso y antes de validar la forma. El módulo no tiene un control propio: es el de la API para todas las rutas (`apps/api/src/controlDeTextos.ts`), con la regla de `@crm/nucleo`. Montado sin la API, el plugin no lo tiene; el entorno de los tests del módulo (`src/entorno.test-utils.ts`) monta la misma regla.
 
+## Fiscalización de los operadores
+
+REQ-ACC-020; contrato 7.2.6.1 a 7.2.6.3; técnico 5.6.1 a 5.6.4; anexo IV 5.2.
+
+- **Seis condiciones** (técnico 5.6.3): `inscripcion-rnof`, `reglamento-operativo`, `seguro-de-responsabilidad-civil`, `material-rodante`, `personal-habilitado` y `control-de-trafico-compatible`. A ellas se suman las **acreditaciones** que configure el concesionario para todos (técnico 5.6.4), exigibles desde mañana o después; se retiran con un motivo y su código no se reutiliza.
+- **Evidencia**: un archivo con el último día que vale (obligatorio para el operador) y el cargo que la sigue. Nace `presentada` y el concesionario la acepta o la rechaza con su motivo; una `aceptada` se puede revocar. Nada más cambia: una corrección es otra evidencia.
+- **Apto**: con todo lo exigido aceptado y vigente, hasta el último día inclusive. Vale la evidencia que vence más tarde. Las causas son `sin-evidencia`, `vencida`, `revocada` y, si falta confirmar el alta de la concesionaria, `sin-confirmar`. Nadie escribe la aptitud a mano: pasar a «no apto» es revocar la evidencia de la condición que no se cumple.
+- **Volver a «apto»** exige una evidencia presentada después de la revocación; aceptar una que ya estaba responde 409.
+- **Cuándo se publica**: al aceptar o revocar y en la tarea de cada hora, si cambió si es apto o por qué no lo es (`acceso.aptitudes`). `GET …/aptitud` la calcula en el momento. Un operador que nunca publicó nada no es apto.
+- **Aviso** 30 días antes («Interpretación: validar con el asesor»: el pliego no fija anticipación), una vez por evidencia. La tarea abre una transacción por operador; si uno falla sigue con los demás, y al final falla la corrida.
+- **Límites**: la suficiencia del seguro la juzga quien acepta la evidencia, porque el pliego no fija el monto. El vencimiento cargado en el alta de la inscripción en el RNOF no se cruza con el de su evidencia.
+
+## Material rodante
+
+REQ-ACC-021; técnico 5.4.3.1, 5.6.3 inc. 4 y 6, y 27.8.2.
+
+- **Unidad**: identificación, única en el operador; tipo (`locomotora`, `vagon`, `coche`, `otro`) y tara en kg, que se corrigen con rastro. Se acredita con evidencias, como el operador: `habilitacion` (con vencimiento), `certificacion-tecnica` y `equipo-compatible` (el vencimiento es opcional).
+- **Rueda**: vale la medición de fecha más reciente, contra el mínimo que rige para su tipo. El pliego no trae el número: el concesionario lo fija con su fundamento, y sin mínimo configurado la unidad no se puede declarar apta (`sin-minimo-configurado`).
+- **Equipo compatible**: manda lo último que informó STC, por fecha de verificación («Eventos que consume»); mientras no informe nada, la evidencia que aceptó el concesionario. Se le exige a toda unidad, también a la remolcada: «Interpretación: validar con el asesor».
+- **Formación**: `GET /acceso/operadores/:id/formacion?unidades=A,B` dice si se puede declarar apta y qué le falta a cada unidad. No lo es si una tiene una falta, no está registrada o es de otro operador. No mira si el operador es apto: son dos preguntas.
+- **Falta**: el rechazo de una unidad por comunicación fehaciente (T2-56) y las verificaciones previas a la marcha, su constancia y la inmovilización (REQ-ACC-022), que no están en este módulo todavía.
+
+## Archivos de las evidencias
+
+El almacén no deja borrar (ADR 0002). Por eso el tipo y el tamaño se controlan antes; después la clave se anota y se confirma en `acceso.cargas_de_evidencias`, se sube el archivo y recién entonces una transacción guarda la evidencia, la audita y la publica. Si la auditoría está ocupada (503) o algo falla, queda la clave anotada sin evidencia; el mismo pedido de la misma persona la retoma, con la huella comprobada, y no sube otra copia.
+
+Una evidencia puede ser la licencia de una persona (Ley 25.326). El módulo no pide ni guarda nombres, documentos ni números de licencia: una sola evidencia acredita la condición `personal-habilitado`, con el vencimiento más próximo. El archivo lo bajan el operador dueño, el concesionario y la CNRT con una URL de 5 minutos; cada pedido, también el rechazado, se audita antes de responder, y si no se pudo auditar queda en el log quién y qué evidencia, solo con los ids.
+
 ## Separación de funciones
 
 El operador solo crea y lee sus solicitudes. El alta de un operador, la confirmación de un alta, el cambio de la marca, aprobar o rechazar una solicitud y registrar un convenio exigen, en el caso de uso, el rol `concesionario` y que la empresa del usuario no sea la del operador (403 `prohibido` o `conflicto-de-interes`). `config.permiso` y `exigir` no distinguen roles, porque el operador también escribe.
@@ -53,6 +85,8 @@ Es una regla de conflicto de interés en el acceso abierto: la valida una person
 Las versiones del procedimiento y del modelo las crea, presenta, aprueba y responde un usuario con rol `concesionario` de la empresa de la concesionaria (un operador o un subcontratista reciben 403, y un usuario concesionario de otra empresa con la concesionaria en su alcance, también). La versión vigente la lee cualquier usuario autenticado; un borrador, una presentada sin silencio vencido o una reemplazada, solo un concesionario con la concesionaria en su alcance, sin restricción de línea ni ramal (si no, 404). Los criterios de asignación los carga y los publica un usuario con rol `concesionario`, sin rol `operador`, `subcontratista` ni `cnrt`, de la empresa concesionaria y con ella en su alcance, sin restricción de línea ni ramal; el mismo es el único que lee los borradores (`puedeGestionarCriterios`). A diferencia de las versiones del procedimiento y del modelo, no alcanza con el rol y el alcance: se mira la empresa del usuario. Al crear, los demás reciben 403; al publicar un borrador, 403 un operador o un subcontratista y 404 un concesionario de otra empresa. La regla de los vinculados designados (REQ-ACC-019) es T2-92.
 
 La adenda de ajuste sigue la misma separación de funciones que el convenio. La lista de pendientes de la transición es del concesionario (403 para los demás roles).
+
+En la fiscalización (T2-17), el operador solo adjunta evidencias, de su empresa y en su línea. Aceptar, rechazar o revocar, exigir o retirar una acreditación, registrar o corregir una unidad, medir su rueda y fijar un mínimo exigen el rol `concesionario`, sin los de operador, subcontratista ni CNRT, de la empresa concesionaria (`exigirFiscalizador`): el operador recibe 403 también sobre lo suyo, el subcontratista siempre, y otro operador, 404. Si el operador es la propia concesionaria, no resuelve quien presentó la evidencia. `empresa_id` es la de quien escribe y `operador_empresa_id`, la del operador registrado; ninguna sale del cuerpo.
 
 ## Rutas
 
@@ -83,6 +117,16 @@ La adenda de ajuste sigue la misma separación de funciones que el convenio. La 
 | `POST /acceso/criterios-de-asignacion` | escribir `acceso.criterios-de-asignacion` | Versión nueva en borrador |
 | `GET /acceso/criterios-de-asignacion/:id` | leer `acceso.criterios-de-asignacion` | Una versión con sus constancias (el operador, la suya; quien puede publicar, todas); 404 si es un borrador ajeno |
 | `POST /acceso/criterios-de-asignacion/:id/publicacion` | escribir `acceso.criterios-de-asignacion` | Publica para todos los operadores en un instante |
+| `GET /acceso/operadores/:id/aptitud` | leer `acceso.operador` | Si es apto, con cada condición, su evidencia, su vencimiento y su responsable |
+| `GET /acceso/operadores/:id/formacion` | leer `acceso.operador` | Si las `unidades` (separadas por comas, hasta 200) pueden formar un tren apto |
+| `POST /acceso/operadores/:id/evidencias`, `POST /acceso/material-rodante/:id/evidencias` | escribir `acceso.evidencia` | Presenta una evidencia, con el archivo en base64 |
+| `GET /acceso/evidencias`, `GET /acceso/evidencias/:id` | leer `acceso.evidencia` | Listado por alcance, `operadorId`, `unidadId` y `estado`, y detalle |
+| `GET /acceso/evidencias/:id/archivo` | leer `acceso.evidencia` | URL temporal del archivo, auditada |
+| `POST /acceso/evidencias/:id/resolucion`, `POST /acceso/evidencias/:id/revocacion` | escribir `acceso.evidencia` | La acepta o la rechaza; deja sin efecto una aceptada |
+| `GET` y `POST /acceso/acreditaciones`, `POST /acceso/acreditaciones/:id/retiro` | `acceso.acreditacion` | Lo que se exige además de las seis condiciones; lo lee todo usuario |
+| `GET` y `POST /acceso/material-rodante`, `GET /acceso/material-rodante/:id` | `acceso.unidad` | Unidades por alcance, `operadorId` y `tipo`, con lo que le falta a cada una; registro |
+| `POST /acceso/material-rodante/:id/correccion`, `POST /acceso/material-rodante/:id/mediciones` | escribir `acceso.unidad` | Corrige tipo y tara; registra una medición de rueda |
+| `GET` y `POST /acceso/diametros-minimos` | `acceso.diametro-minimo` | Mínimos de rueda por tipo; los lee todo usuario |
 | `GET /acceso/pendientes-de-transicion` | leer `acceso.transicion` | Procedimiento y modelo sin presentar, con el atraso desde la TdP |
 
 Los listados filtran en SQL por el alcance del usuario sobre `operador_empresa_id` y `linea` (contrato 7.2.10.2): el operador ve lo suyo. El acceso abierto no se asigna por ramal, así que un usuario restringido a ramales no ve estos registros. Las rutas por id cargan el registro y llaman `exigir(usuario, accion, { tipo, id, empresa: operadorEmpresaId, linea })` antes de leer o escribir.
@@ -109,7 +153,10 @@ T1-502; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6; 
 | Solicitud | `descripcion` | `rechazo.fundamento` |
 | Convenio | las cuatro `clausulas`, `adendas[].referencia` | |
 | Versión del procedimiento o del modelo | `titulo`, `referencia`, `presentacion.constancia`, `aprobacion.acto`, `respuesta.constancia` | `cambios`, `reemplazo.correccion` |
+| Evidencia | `responsable`, `resolucion.motivo`, `revocacion.motivo` | |
+| Acreditación, unidad, medición y mínimo | | `descripcion`, `retiro.motivo`, `identificacion`, `fundamento` |
 
+- **El archivo de una evidencia** no lleva su huella a la auditoría: lleva `compromisoDelArchivo`, con una sal de la fila, en el formato de «Compromisos de los criterios».
 - **Los criterios de asignación** no usan esta tabla: su auditoría lleva compromisos con sal («Compromisos de los criterios», abajo).
 - **Quién firma**: el módulo no guarda el nombre ni el cargo de quien firma un convenio, una adenda o un acto de la AR, solo las fechas y la referencia. Si alguien los escribe en la referencia, están en la tabla.
 - **Los eventos** tampoco llevan los textos de la tabla. Los fundamentos, `motivo` y `correccion` van en claro.
@@ -153,6 +200,25 @@ T2-07; REQ-ACC-019; contrato 7.2.10.2; Ley 25.326, art. 4. La auditoría sale en
 - `acceso.textos_de_la_auditoria` (migración `0005-textos-de-la-auditoria.sql`, T1-502): `recurso`, `campo`, `texto` (reservado), `empresa_id` con índice y `conservar_hasta` del registro de donde sale, quién y cuándo. No lleva operador ni línea: se autoriza por su recurso, y ninguna ruta la muestra. La base rechaza `DELETE`, `TRUNCATE` y todo `UPDATE`. La misma migración marca `reservado` las columnas de origen.
 - `acceso.criterios` (migración `0006-criterios-de-asignacion.sql`): `empresa_id` con índice, sin operador ni línea. La base exige los cinco factores con pesos que sumen 100, que la versión nazca en borrador, que de un borrador solo cambie su publicación, y que la hora y el número avancen con cada publicación; guarda las dos sales de cada versión (`sal_del_contenido` y `sal_de_las_mediciones`), que no se repiten ni cambian, y marca `reservado` las dos, `factores` y `cambios`; una versión publicada rechaza todo `UPDATE` (`acceso.criterios_inmutables()`). Que está reemplazada se calcula al leer. `acceso.constancias_de_criterios` lleva una fila por operador y línea, con índice por empresa y por alcance, no admite `UPDATE`, y su clave foránea `(criterios_id, publicada_en)` impide un instante distinto del de la publicación.
 - `crm_app` tiene `select`, `insert` y `update` sobre operadores, solicitudes, versiones y criterios, y `select` e `insert` sobre vinculaciones, convenios, adendas, constancias de criterios y los textos de la auditoría.
+
+- La fiscalización (migración `0007-fiscalizacion-de-operadores.sql`, T2-17) agrega nueve tablas: `acreditaciones`, `unidades`, `cargas_de_evidencias`, `evidencias`, `aptitudes`, `avisos_de_vencimiento`, `diametros_minimos`, `mediciones_de_rueda` y `compatibilidades_de_stc`. `crm_app` agrega y lee en todas y solo cambia acreditaciones (su retiro, una vez), unidades y evidencias (su estado, en el orden permitido, `acceso.evidencia_inmutable()`). Son `reservado`: `responsable` y los dos motivos de `evidencias`, y `huella` y `sal` de `cargas_de_evidencias`. Las acreditaciones y los mínimos son de toda la concesión, sin operador ni línea; lo de STC no trae línea.
+
+## Eventos que consume
+
+### De STC: `stc.terminal.compatibilidad` (versión 1)
+
+La compatibilidad de la terminal de cada locomotora (REQ-ACC-021), que publicará STC (T2-66). Se suscribe por su nombre y con esquema propio; campos de más se ignoran (ADR 0009 §3 y ADR 0012).
+
+| Campo | Forma |
+| --- | --- |
+| `operador` | Código de la empresa del operador, el mismo `operadorEmpresaId` de acceso |
+| `locomotora` | Su identificación, la del registro de acceso; sin distinguir mayúsculas |
+| `identificador` | El de la terminal, texto |
+| `version` | La de la terminal, texto |
+| `compatible` | `true` o `false` |
+| `ultimaVerificacion` | Instante ISO 8601 con zona horaria |
+
+Es idempotente por el id del evento, y uno que llega tarde no pisa al de verificación más reciente. Puede llegar antes que el registro de la unidad. Uno que no se puede leer falla, nombra los campos que faltan sin su valor y queda para reintentar: ignorarlo dejaría como compatible un equipo que no lo es.
 
 ## Eventos que publica
 
@@ -253,5 +319,65 @@ Reservados: ninguno.
 ### `acceso.criterios-publicados` · versión 1
 
 Lo publica la publicación de una versión (REQ-ACC-009). Datos: `criteriosId`, `empresaId`, `numero`, `publicadaEn` (el instante, el mismo para todos los operadores) y `reemplazaA` (id de la que regía, o `null`). No lleva factores ni pesos: se piden por la API.
+
+Reservados: ninguno.
+
+### `acceso.operador.aptitud` · versión 1
+
+Lo publica cada cambio de la aptitud de un operador en una línea (REQ-ACC-020), al aceptar o revocar una evidencia o en la tarea de cada hora. Lo usa tráfico (T2-21) en todos los ramales de la línea. Datos: `operadorId`, `empresaId` (la concesionaria), `operadorEmpresaId`, `linea`, `apto`, `desde` (instante desde el que es apto, o no lo es; no cambia si solo cambian las faltas), `faltas` (`[{ condicion, causa }]`) y `motivo` (las faltas en un texto, `personal-habilitado: vencida; …`, o `null`). **Sin ningún evento de un operador, no es apto.** Son códigos: no lleva nada de la evidencia.
+
+Reservados: ninguno.
+
+### `acceso.condicion-por-vencer` · versión 1
+
+Lo publica la tarea de cada hora, una vez por evidencia, desde 30 días antes de que venza (REQ-ACC-020). Lo usa el envío de los avisos (T2-56). Datos: `operadorId`, `empresaId`, `operadorEmpresaId`, `linea`, `condicion`, `evidenciaId` y `venceEl`.
+
+Reservados: ninguno.
+
+### `acceso.acreditacion-exigida` · versión 1
+
+Lo publica exigir una acreditación más (REQ-ACC-020). Datos: `acreditacionId`, `empresaId`, `codigo` y `exigibleDesde`.
+
+Reservados: ninguno.
+
+### `acceso.acreditacion-retirada` · versión 1
+
+Lo publica dejar de exigirla. Datos: `acreditacionId`, `empresaId`, `codigo` y `retiradaEn`.
+
+Reservados: ninguno.
+
+### `acceso.evidencia-presentada` · versión 1
+
+Lo publica la presentación de una evidencia (REQ-ACC-020 y REQ-ACC-021). Datos: `evidenciaId`, `empresaId` (la de quien la presentó), `operadorEmpresaId`, `linea`, `operadorId`, `unidadId` (`null` si es del operador), `condicion`, `venceEl` y `presentadaEn`. No lleva el archivo, su huella ni el responsable.
+
+Reservados: ninguno.
+
+### `acceso.evidencia-resuelta` · versión 1
+
+Lo publica aceptar, rechazar o revocar una evidencia. Con los de una unidad, tráfico (T2-21) sabe si la habilitación de una locomotora está vigente. Datos: los de la presentada menos `presentadaEn`, más `estado` (`aceptada`, `rechazada` o `revocada`) y `resueltaEn`. No lleva el motivo.
+
+Reservados: ninguno.
+
+### `acceso.unidad-registrada` · versión 1
+
+Lo publica el registro de una unidad (REQ-ACC-021). La tara la usa el tope transitorio del peaje de pasajeros (T2-31). Datos: `unidadId`, `empresaId`, `operadorEmpresaId`, `linea`, `operadorId`, `identificacion`, `tipo` y `taraKg`.
+
+Reservados: ninguno.
+
+### `acceso.unidad-corregida` · versión 1
+
+Lo publica corregir su tipo o su tara, con los mismos datos, ya corregidos.
+
+Reservados: ninguno.
+
+### `acceso.rueda-medida` · versión 1
+
+Lo publica una medición de rueda (REQ-ACC-021; técnico 27.8.2). Datos: `unidadId`, `empresaId`, `operadorEmpresaId`, `linea`, `diametroMm` y `medidaEl`.
+
+Reservados: ninguno.
+
+### `acceso.diametro-minimo-fijado` · versión 1
+
+Lo publica fijar el diámetro mínimo de un tipo de unidad. Datos: `diametroMinimoId`, `empresaId`, `tipo`, `minimoMm` y `rigeDesde`.
 
 Reservados: ninguno.

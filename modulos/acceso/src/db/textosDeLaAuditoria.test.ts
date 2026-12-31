@@ -117,6 +117,8 @@ describe("textos_de_la_auditoria (0005)", () => {
          and col_description(a.attrelid, a.attnum) ~* '^\\s*reservado\\M' order by 1`.execute(base.db);
     expect(rows.map((r) => r.columna)).toEqual([
       "adendas.referencia",
+      "cargas_de_evidencias.huella",
+      "cargas_de_evidencias.sal",
       "convenios.clausula_acceso",
       "convenios.clausula_peaje",
       "convenios.clausula_resolucion_de_conflictos",
@@ -125,6 +127,9 @@ describe("textos_de_la_auditoria (0005)", () => {
       "criterios.factores",
       "criterios.sal_de_las_mediciones",
       "criterios.sal_del_contenido",
+      "evidencias.motivo_de_la_revocacion",
+      "evidencias.motivo_del_rechazo",
+      "evidencias.responsable",
       "operadores.razon_social",
       "operadores.rnof_constancia",
       "operadores.rnof_numero",

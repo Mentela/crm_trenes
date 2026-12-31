@@ -22,6 +22,7 @@ export const RESERVADOS_EN_LA_AUDITORIA = {
     "adendas[].referencia",
   ],
   version: ["titulo", "referencia", "presentacion.constancia", "aprobacion.acto", "respuesta.constancia"],
+  evidencia: ["responsable", "resolucion.motivo", "revocacion.motivo"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type RegistroAuditado = keyof typeof RESERVADOS_EN_LA_AUDITORIA;
