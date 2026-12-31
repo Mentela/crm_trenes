@@ -22,6 +22,7 @@ Cargar las tres tareas que evitan que un número vacío se guarde como 0, y pone
 ## Notas
 
 - **Cambian cinco tareas que ya existían, sin sacar ningún criterio ni ninguna dependencia:** T2-71, T2-83, T2-84, T2-89 y T2-117. Las cuatro últimas esperan a una tarea más.
+- La fila de T1-679 en `plan/revision-final.md` no va acá: su consulta se está corrigiendo en otra PR, y la fila entra después, con las dos.
 - El texto de `plan/requisitos` no se toca.
 
 ## Para la revisión final
