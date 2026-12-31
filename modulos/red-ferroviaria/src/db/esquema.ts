@@ -595,6 +595,11 @@ export type TablasDeRedFerroviaria = {
     archivo_tamano: ColumnType<string, number, never>;
     huella_del_inventario: ColumnType<string, string, never>;
     huella_del_resto: ColumnType<string, string, never>;
+    /** El formato de lo que congela; una de antes de T1-611 es del 1. */
+    formato: ColumnType<number, number, never>;
+    textos_omitidos: ColumnType<unknown, string, never>;
+    /** El valor al azar de sus huellas; `null` en una del formato 1. */
+    sal: ColumnType<string | null, string, never>;
     registrada_por: ColumnType<string, string, never>;
     registrada_en: ColumnType<Date, Date, never>;
     estado: ColumnType<EstadoDelActa, never, EstadoDelActa>;
