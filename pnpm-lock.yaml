@@ -62,6 +62,9 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/operacion':
+        specifier: workspace:*
+        version: link:../../plataforma/operacion
       '@crm/peaje':
         specifier: workspace:*
         version: link:../../modulos/peaje
@@ -753,6 +756,13 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../nucleo
+    devDependencies:
+      '@crm/eventos':
+        specifier: workspace:*
+        version: link:../eventos
+      pg-boss:
+        specifier: 12.38.1
+        version: 12.38.1(@opentelemetry/api@1.10.0)
 
   plataforma/db:
     dependencies:
@@ -823,6 +833,9 @@ importers:
 
   plataforma/observabilidad:
     dependencies:
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
       '@opentelemetry/api':
         specifier: 1.9.1
         version: 1.9.1

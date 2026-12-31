@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Trazas y métricas con OpenTelemetry para la API y el worker: exportador OTLP configurable, latencia por ruta y relojes vencidos",
+  "description": "Trazas y métricas con OpenTelemetry para la API y el worker: exportador OTLP configurable, latencia por ruta y relojes vencidos; y la salida del log de los dos procesos",
   "exports": {
     ".": "./src/index.ts",
     "./pruebas": "./src/pruebas.ts"
@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@crm/nucleo": "workspace:*",
     "@opentelemetry/api": "1.9.1",
     "@opentelemetry/core": "2.12.1",
     "@opentelemetry/exporter-metrics-otlp-http": "0.223.1",
