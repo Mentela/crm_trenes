@@ -361,6 +361,26 @@ describe("una entrega agotada queda registrada", () => {
     expect(await despachador.registrarAgotadas()).toBe(0);
   });
 
+  it("REQ-PLA-004: dos suscriptores del mismo evento que se agotan en momentos distintos dejan una fila cada uno", async () => {
+    const nombres = ["ambiente.incidentes", SUSCRIPTOR];
+    const despachador = crear({
+      suscriptores: nombres.map((nombre) => ({ nombre, tipos: [INTERNO.tipo], manejar: async () => {} })),
+    });
+    const evento = await publicarComoApp();
+    await despachador.despacharOutbox();
+    for (const [i, nombre] of nombres.entries()) {
+      await base.pool.query(
+        "update pgboss.job set state = 'failed', completed_on = now() where data ->> 'suscriptor' = $1",
+        [nombre],
+      );
+      expect(await despachador.registrarAgotadas()).toBe(1);
+      expect(await listar()).toHaveLength(i + 1);
+    }
+    const filas = await listar();
+    expect(filas.map((a) => a.suscriptor).sort()).toEqual(nombres);
+    expect(filas.map((a) => a.eventoId)).toEqual([evento.id, evento.id]);
+  });
+
   it("REQ-PLA-004: con más agotadas que el lote, las registra todas en varias pasadas", async () => {
     const despachador = crear({ lote: 2 });
     for (let i = 0; i < 3; i++) await publicarComoApp();
@@ -373,6 +393,198 @@ describe("una entrega agotada queda registrada", () => {
     expect(await despachador.registrarAgotadas()).toBe(0);
     expect(await listar()).toHaveLength(3);
   });
+});
+
+/** Un trabajo que falló del todo hace ocho días: el mantenimiento de pg-boss lo borra en su próxima pasada. */
+async function internaDeOchoDias() {
+  const evento = await publicarComoApp();
+  await crear().despacharOutbox();
+  expect(await agotarTrabajos(COLA_INTERNA)).toBe(1);
+  await base.pool.query("update pgboss.job set completed_on = completed_on - interval '8 days'");
+  return evento.id;
+}
+
+const trabajosGuardados = async () => (await base.pool.query("select 1 from pgboss.job")).rowCount;
+
+const listadas = async () => (await listar()).map((a) => a.eventoId).sort();
+
+/** Otra sesión toma el candado de la revisión, como otro worker. Devuelve cómo soltarlo. */
+async function tomarElCandado() {
+  const otro = await poolWorker.connect();
+  await otro.query("begin; select pg_advisory_xact_lock(hashtextextended('eventos.entregas_agotadas', 0))");
+  return async () => {
+    await otro.query("rollback");
+    otro.release();
+  };
+}
+
+/** Hace fallar cada registro de una agotada hasta que se saca. */
+async function romperElRegistro() {
+  await base.pool.query(`create function public.romper_registro() returns trigger language plpgsql as $$
+      begin raise exception 'roto'; end $$;
+    create trigger romper_registro before insert on eventos.entregas_agotadas
+      for each row execute function public.romper_registro()`);
+  return () => base.pool.query("drop function public.romper_registro() cascade");
+}
+
+describe("la revisión va antes que la limpieza de pg-boss", () => {
+  // El mantenimiento de pg-boss le toca siempre a la cola que nunca lo tuvo.
+  beforeEach(() => base.pool.query("update pgboss.queue set maintain_on = null, monitor_on = null"));
+
+  it("REQ-PLA-004: con una pendiente previa y el mantenimiento de pg-boss andando, un trabajo de ocho días queda registrado y después se borra", async () => {
+    const { evento: previo } = await internaAgotada(crear());
+    await base.pool.query("delete from pgboss.job");
+    const viejo = await internaDeOchoDias();
+
+    // El mantenimiento de verdad, con su propio reloj, y los barridos del despachador recién a los cinco segundos.
+    const conMantenimiento = new PgBoss({
+      connectionString: base.urlWorker,
+      max: 4,
+      migrate: false,
+      schedule: false,
+      supervise: true,
+      superviseIntervalSeconds: 1,
+    });
+    conMantenimiento.on("error", (error) => avisos.push(error));
+    await conMantenimiento.start();
+    try {
+      iniciado = crear({ boss: conMantenimiento });
+      await iniciado.iniciar({ cadaMs: 5000 });
+      await vi.waitFor(async () => expect(await trabajosGuardados()).toBe(0), { timeout: 20_000, interval: 50 });
+      expect(await listadas()).toEqual([previo.id, viejo].sort());
+      expect(avisos).toEqual([]);
+    } finally {
+      await iniciado?.detener();
+      await conMantenimiento.stop({ graceful: false, close: true });
+    }
+  }, 40_000);
+
+  it("REQ-PLA-004: si otro tiene el candado en la primera pasada, el worker arranca igual, pg-boss no borra nada y se registra al soltarlo", async () => {
+    const { evento: previo } = await internaAgotada(crear());
+    const viejo = await internaDeOchoDias();
+    const soltar = await tomarElCandado();
+    try {
+      iniciado = crear();
+      // Con el plazo de siempre, un minuto: no puede esperar a la revisión siguiente.
+      await iniciado.iniciar({ cadaMs: 50 });
+      await new Promise((listo) => setTimeout(listo, 300));
+      await boss.supervise();
+      expect(await listadas()).toEqual([previo.id]);
+    } finally {
+      await soltar();
+    }
+    await vi.waitFor(async () => expect(await listadas()).toEqual([previo.id, viejo].sort()), {
+      timeout: 10_000,
+      interval: 50,
+    });
+    expect(avisos.map(String)).toEqual([expect.stringMatching(/^AvisoDelDespachador: .*agotaron sus intentos/)]);
+  }, 40_000);
+
+  it("REQ-PLA-004: si el candado se suelta mientras arranca, la primera pasada termina antes de que arranque", async () => {
+    const viejo = await internaDeOchoDias();
+    const soltar = await tomarElCandado();
+    iniciado = crear();
+    let arranco = false;
+    const arranque = iniciado.iniciar({ cadaMs: 60_000 }).then(() => {
+      arranco = true;
+    });
+    await new Promise((listo) => setTimeout(listo, 1000));
+    const antesDeSoltar = arranco;
+    await soltar();
+    await arranque;
+    expect(antesDeSoltar).toBe(false);
+    expect(await listadas()).toEqual([viejo]);
+    expect(avisos).toEqual([]);
+  }, 40_000);
+
+  it("REQ-PLA-004: si lo detienen mientras espera el candado, no queda atendiendo", async () => {
+    const soltar = await tomarElCandado();
+    const despachador = crear();
+    const arranque = despachador.iniciar({ cadaMs: 50 });
+    await new Promise((listo) => setTimeout(listo, 300));
+    await despachador.detener();
+    await arranque;
+    await soltar();
+    await publicarComoApp();
+    await new Promise((listo) => setTimeout(listo, 500));
+    expect((await base.pool.query("select despachado_en from eventos.outbox")).rows).toEqual([{ despachado_en: null }]);
+    expect(avisos).toEqual([]);
+  });
+
+  it("REQ-PLA-004: si la primera pasada falla, el worker arranca igual, pg-boss no borra nada y se registra sin esperar un minuto", async () => {
+    const viejo = await internaDeOchoDias();
+    const arreglar = await romperElRegistro();
+    try {
+      iniciado = crear();
+      await iniciado.iniciar({ cadaMs: 50 });
+      await vi.waitFor(() => expect(avisos.length).toBeGreaterThan(0), { timeout: 10_000, interval: 20 });
+      await boss.supervise();
+      expect(await trabajosGuardados()).toBe(1);
+    } finally {
+      await arreglar();
+    }
+    await vi.waitFor(async () => expect(await listadas()).toEqual([viejo]), { timeout: 20_000, interval: 50 });
+  }, 40_000);
+
+  it("REQ-PLA-004: si empieza a fallar con el worker andando, pg-boss tampoco borra lo que no se registró", async () => {
+    iniciado = crear();
+    await iniciado.iniciar({ cadaMs: 50, revisionMs: 50 });
+    const arreglar = await romperElRegistro();
+    let viejo: string;
+    try {
+      const evento = await publicarComoApp();
+      viejo = evento.id;
+      await vi.waitFor(async () => expect(await trabajosGuardados()).toBe(1), { timeout: 10_000, interval: 20 });
+      await base.pool.query("update pgboss.job set state = 'failed', completed_on = now() - interval '8 days'");
+      await vi.waitFor(() => expect(avisos.length).toBeGreaterThan(2), { timeout: 10_000, interval: 20 });
+      await boss.supervise();
+      expect(await trabajosGuardados()).toBe(1);
+    } finally {
+      await arreglar();
+    }
+    await vi.waitFor(async () => expect(await listadas()).toEqual([viejo]), { timeout: 20_000, interval: 50 });
+  }, 40_000);
+
+  it("REQ-PLA-004: arrancar con más agotadas que el lote las registra todas antes de seguir", async () => {
+    for (let i = 0; i < 5; i++) await publicarComoApp();
+    await crear().despacharOutbox();
+    await agotarTrabajos(COLA_INTERNA);
+    iniciado = crear({ lote: 2 });
+    await iniciado.iniciar({ cadaMs: 60_000 });
+    expect(await listar()).toHaveLength(5);
+  });
+
+  it("REQ-PLA-004: detener espera la pasada que está corriendo", async () => {
+    iniciado = crear();
+    await iniciado.iniciar({ cadaMs: 50, sondeoSegundos: 0.5, revisionMs: 50 });
+    const otro = await base.pool.connect();
+    let detenido = false;
+    let deteniendo: Promise<void>;
+    let antesDeSoltar: boolean;
+    try {
+      await otro.query("begin; lock table eventos.entregas_agotadas in access exclusive mode");
+      await vi.waitFor(
+        async () => {
+          const { rows } = await otro.query(
+            "select 1 from pg_stat_activity where datname = current_database() and pg_backend_pid() = any(pg_blocking_pids(pid))",
+          );
+          expect(rows.length).toBeGreaterThan(0);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+      deteniendo = iniciado.detener().then(() => {
+        detenido = true;
+      });
+      await new Promise((listo) => setTimeout(listo, 3000));
+      antesDeSoltar = detenido;
+    } finally {
+      await otro.query("rollback");
+      otro.release();
+    }
+    await deteniendo;
+    expect(antesDeSoltar).toBe(false);
+    expect(avisos).toEqual([]);
+  }, 40_000);
 });
 
 describe("reenviar una entrega interna", () => {

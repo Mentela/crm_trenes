@@ -20,6 +20,7 @@
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
+import { setTimeout as esperar } from "node:timers/promises";
 import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { CompiledQuery } from "kysely";
@@ -100,11 +101,14 @@ export type Despachador = {
   reencolarRetenidas(): Promise<number>;
   /** Un lote de pausadas vuelve a la cola si su suscripción está activa; devuelve cuántas. No lee la marca. */
   reencolarPausadas(): Promise<number>;
-  /** Un lote de entregas que agotaron sus intentos queda en `eventos.entregas_agotadas`; devuelve cuántas. */
+  /** Un lote de entregas que agotaron sus intentos queda en `eventos.entregas_agotadas`; devuelve cuántas (0 también si otro lo hace). */
   registrarAgotadas(): Promise<number>;
   /** Cierra las agotadas que ya se recibieron y encola un lote de las que se pidió reenviar; devuelve cuántas atendió. */
   atenderReenvios(): Promise<number>;
-  /** `revisionMs`: cada cuánto se buscan las que agotaron sus intentos. Por defecto, un minuto. */
+  /**
+   * Antes de atender nada registra las que agotaron sus intentos; si no puede, a los diez segundos sigue sin eso.
+   * `revisionMs`: cada cuánto se vuelven a buscar. Por defecto, un minuto.
+   */
   iniciar(opciones?: { cadaMs?: number; sondeoSegundos?: number; revisionMs?: number }): Promise<void>;
   detener(): Promise<void>;
 };
@@ -180,6 +184,13 @@ const NO_DECLARADO = "el evento no está declarado externo";
 
 /** Cada cuánto se lee la marca cuando todo lo que espera es de suscripciones pausadas. */
 const LECTURA_EN_PAUSA_MS = 60_000;
+
+/** Lo que el arranque espera a la primera revisión de agotadas. El mantenimiento de pg-boss corre recién al minuto. */
+const TOPE_DE_LA_PRIMERA_REVISION_MS = 10_000;
+/** Cada cuánto prueba el arranque si el candado de la revisión se soltó. */
+const ESPERA_DEL_CANDADO_MS = 100;
+/** Cuándo se repite una revisión de agotadas que falló: antes del minuto, y sin leer los trabajos en cada pasada. */
+const REINTENTO_DE_LA_REVISION_MS = 5000;
 
 const RED_NO_PERMITIDA = "el receptor resuelve a una dirección privada o reservada";
 
@@ -514,7 +525,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     return decision.accion === "enviar" ? devolverALaCola("retenida", "reencolada") : 0;
   }
 
-  const { registrarAgotadas, atenderReenvios } = crearRevisionDeAgotadas({
+  const { registrarAgotadas, aplazarLaLimpieza, atenderReenvios } = crearRevisionDeAgotadas({
     db,
     lote,
     asegurarColas,
@@ -688,19 +699,54 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
   }
 
   /**
-   * Cada `cadaMs` sería leer muy seguido los trabajos de siete días. La primera pasada no espera: si el worker estuvo parado,
-   * va antes que el mantenimiento de pg-boss, que corre al minuto y borra los trabajos viejos.
+   * La revisión de agotadas, cada `revisionMs`: en cada pasada sería leer muy seguido los trabajos de siete días. Cuenta como
+   * hecha solo si corrió y no quedó ninguna. Con el candado tomado (`undefined`) se repite en la pasada siguiente, y si falla,
+   * a los segundos. Mientras no haya una completa reciente, pg-boss no borra trabajos: serían entregas perdidas sin rastro.
    */
-  function revisarCada(revisionMs: number) {
-    let revisadas = Number.NEGATIVE_INFINITY;
-    return async () => {
+  function crearRevision(revisionMs: number) {
+    let completa = Number.NEGATIVE_INFINITY;
+    let proxima = Number.NEGATIVE_INFINITY;
+    return async (topeMs?: number): Promise<number | undefined> => {
       const ahora = performance.now();
-      if (ahora - revisadas < revisionMs) return 0;
-      revisadas = ahora;
-      const cuantas = await registrarAgotadas();
-      if (cuantas === lote) revisadas = Number.NEGATIVE_INFINITY;
+      if (ahora < proxima) return 0;
+      let cuantas: number | undefined;
+      try {
+        cuantas = await registrarAgotadas(topeMs);
+        if (cuantas !== undefined && cuantas < lote) {
+          completa = ahora;
+          proxima = ahora + revisionMs;
+        }
+      } catch (error) {
+        proxima = ahora + Math.min(revisionMs, REINTENTO_DE_LA_REVISION_MS);
+        throw error;
+      } finally {
+        if (ahora - completa > 2 * revisionMs) await aplazarLaLimpieza().catch(alFallar);
+      }
       return cuantas;
     };
+  }
+
+  /**
+   * La primera revisión, antes de atender nada: si el worker estuvo parado más de siete días, va antes que la limpieza de
+   * pg-boss. No lanza: si no puede terminar, el worker arranca igual, el barrido la sigue intentando y la limpieza espera.
+   */
+  async function primeraRevision(revisar: ReturnType<typeof crearRevision>) {
+    const limite = performance.now() + TOPE_DE_LA_PRIMERA_REVISION_MS;
+    try {
+      while (trabajando) {
+        const cuantas = await revisar(TOPE_DE_LA_PRIMERA_REVISION_MS);
+        if (cuantas !== undefined && cuantas < lote) return;
+        if (performance.now() > limite) break;
+        if (cuantas === undefined) await esperar(ESPERA_DEL_CANDADO_MS);
+      }
+      if (trabajando) {
+        const aviso =
+          "El worker arranca sin terminar de registrar las entregas que agotaron sus intentos: lo sigue intentando";
+        alFallar(new AvisoDelDespachador(aviso));
+      }
+    } catch (error) {
+      alFallar(error);
+    }
   }
 
   async function iniciar({ cadaMs = 1000, sondeoSegundos = 2, revisionMs = 60_000 } = {}) {
@@ -712,6 +758,12 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       trabajando = false;
       throw error;
     }
+    const revisar = crearRevision(revisionMs);
+    const primera = primeraRevision(revisar).finally(() => pasadasEnCurso.delete(primera));
+    pasadasEnCurso.add(primera);
+    await primera;
+    // Se detuvo mientras esperaba.
+    if (!trabajando) return;
     const sondeo = { pollingIntervalSeconds: sondeoSegundos };
     await boss.work<TrabajoInterno>(COLA_INTERNA, sondeo, async (trabajos) => {
       for (const t of trabajos) {
@@ -752,7 +804,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         }
         alFallar(error);
       }),
-      barrer(revisarCada(revisionMs), cadaMs, alFallar),
+      barrer(async () => (await revisar()) ?? 0, cadaMs, alFallar),
       barrer(atenderReenvios, cadaMs, alFallar),
     ];
   }
@@ -773,7 +825,7 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     entregar,
     reencolarRetenidas,
     reencolarPausadas,
-    registrarAgotadas,
+    registrarAgotadas: async () => (await registrarAgotadas()) ?? 0,
     atenderReenvios,
     iniciar,
     detener,

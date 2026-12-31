@@ -128,12 +128,14 @@ Las tres primeras son las pendientes. Las dos últimas quedan como historia.
 ### Cómo se registra y se reenvía
 
 - **Mira desde afuera** (`src/revisionDeAgotadas.ts`): lo que quedó fallido en pg-boss y en `eventos.entregas`. El camino de una entrega que anda bien, su orden y sus reintentos no cambian. Así se ve también la que venció sin que su handler llegara a fallar, y las `fallida` de antes de esta tabla.
-- **Una vez por minuto, y la primera al arrancar.** El mantenimiento de pg-boss corre recién al minuto: aunque el worker haya estado parado más de siete días, la copia va antes que el borrado.
+- **Una vez por minuto, y la primera dentro de `iniciar`,** antes de despachar, atender una cola o reenviar. El mantenimiento de pg-boss corre recién al minuto de `boss.start()`: aunque el worker haya estado parado más de siete días, la copia va antes que el borrado. Hay que llamar a `iniciar` dentro de ese minuto, como hace `apps/worker`.
+- **Cuenta como hecha solo si corrió y no quedó ninguna.** Encontrar el candado tomado no es lo mismo que no encontrar nada: se repite en la pasada siguiente. Si falla, se repite a los cinco segundos.
+- **Si la primera no puede terminar en diez segundos, o falla, el worker arranca igual y lo avisa.** No arrancar dejaría sin entregar todo lo demás por un problema de esta copia. Lo que espera es el borrado: mientras no haya una revisión completa reciente (dos minutos), `aplazarLaLimpieza` anota en `pgboss.queue.maintain_on` que a las dos colas ya se les hizo la limpieza, y pg-boss no borra sus trabajos hasta un día después. Lo repite mientras siga sin poder. No frena los reintentos, los vencimientos ni las entregas; en el peor caso, trabajos viejos quedan un día más. Usa el UPDATE sobre `pgboss.queue` que `crm_worker` ya tenía. Al actualizar pg-boss hay que ver que `maintain_on` siga significando lo mismo: lo cubren los tests de «la revisión va antes que la limpieza de pg-boss».
 - **No se registra lo que todavía puede llegar:** lo que espera un reintento, lo que tiene otro trabajo en la cola, y una externa `retenida` o `pausada`, que espera por su cuenta.
 - **Un worker por vez**, con un candado de la base. El estado y el trabajo se confirman en la misma transacción.
 - **El suscriptor que ya recibió el evento no lo procesa de nuevo:** además de no encolarlo, la marca de `eventos.recepciones` sigue valiendo.
 - **Una externa vuelve a pasar por todos los controles de `entregar`**, y sale solo si la marca de la base dice `produccion`: vuelve a la cola como `reencolada`, porque una `fallida` no recuerda si antes estuvo retenida. Sin la marca, o con la suscripción pausada, queda `retenida` y sale sola cuando se cumplen las dos cosas.
-- **El orden no se conserva:** un evento reenviado llega detrás de otros más nuevos. Un suscriptor nuevo que dependa del orden tiene que comparar `evento.ocurrido` con lo que ya aplicó, como hace ambiente con los sucesos.
+- **El orden no se conserva:** un evento reenviado llega detrás de otros más nuevos. Un suscriptor nuevo que dependa del orden tiene que comparar `evento.ocurrido` con lo que ya aplicó, como hace ambiente con los sucesos. Quien recibe una externa tiene el mismo cuidado con el `ocurrido` del sobre.
 
 ### Mientras esté pendiente, su evento no se borra
 

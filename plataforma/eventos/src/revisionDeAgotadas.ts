@@ -159,16 +159,19 @@ async function cerrarLasRecibidas(trx: Trx): Promise<void> {
 export function crearRevisionDeAgotadas({ db, lote, asegurarColas, encolar }: Opciones) {
   /**
    * Un worker por vez: lo que se lee después de tomar el candado ya cuenta lo que confirmó el otro, y ninguno decide con una
-   * foto vieja. Si otro lo tiene, no hace nada: lo está haciendo él.
+   * foto vieja. Si está tomado devuelve `undefined`, que no es lo mismo que 0: no se miró nada. Lo puede tener la otra
+   * tarea (registrar y reenviar lo comparten), así que quien llama tiene que volver a probar.
    */
-  const deAUno = (tarea: (trx: Trx) => Promise<number>) =>
+  const deAUno = (tarea: (trx: Trx) => Promise<number>, topeMs?: number) =>
     enTransaccion(db, async (trx) => {
+      if (topeMs) await sql`select set_config('statement_timeout', ${String(topeMs)}, true)`.execute(trx);
       const { rows } = await sql<{ tomado: boolean }>`
         select pg_try_advisory_xact_lock(hashtextextended('eventos.entregas_agotadas', 0)) as tomado`.execute(trx);
-      return rows[0]?.tomado ? tarea(trx) : 0;
+      return rows[0]?.tomado ? tarea(trx) : undefined;
     });
 
-  async function registrarAgotadas(): Promise<number> {
+  /** Registra un lote y dice cuántas; `undefined` si el candado estaba tomado. `topeMs`: lo que puede tardar cada consulta. */
+  async function registrarAgotadas(topeMs?: number): Promise<number | undefined> {
     return deAUno(async (trx) => {
       await devolverLasPerdidas(trx);
       const agotadas: Agotada[] = [];
@@ -197,7 +200,22 @@ export function crearRevisionDeAgotadas({ db, lote, asegurarColas, encolar }: Op
         )
         .execute();
       return agotadas.length;
-    });
+    }, topeMs);
+  }
+
+  /**
+   * Mientras la revisión no pudo terminar, pg-boss no borra los trabajos viejos de las dos colas: se anota su limpieza como
+   * recién hecha, en la columna con que pg-boss la reparte entre workers, y le vuelve a tocar un día después. Vencer,
+   * reintentar y entregar no cambian. Toma las filas en el mismo orden que pg-boss y saltea las que él tiene tomadas.
+   */
+  async function aplazarLaLimpieza(): Promise<void> {
+    await sql`
+      update pgboss.queue set maintain_on = now()
+       where name in (select name from pgboss.queue
+                       where name in (${COLA_INTERNA}, ${COLA_WEBHOOKS})
+                         and (maintain_on is null or maintain_on < now() - interval '1 minute')
+                       order by name
+                         for no key update skip locked)`.execute(db);
   }
 
   async function atenderReenvios(): Promise<number> {
@@ -211,7 +229,7 @@ export function crearRevisionDeAgotadas({ db, lote, asegurarColas, encolar }: Op
     if (!alguna) return 0;
     await asegurarColas();
     // El cierre va primero: si el evento ya se recibió, el pedido no encola nada. El estado y el trabajo se confirman juntos.
-    return deAUno(async (trx) => {
+    const atendidas = await deAUno(async (trx) => {
       await cerrarLasRecibidas(trx);
       const pedidas = await trx
         .selectFrom("eventos.entregas_agotadas as a")
@@ -259,7 +277,8 @@ export function crearRevisionDeAgotadas({ db, lote, asegurarColas, encolar }: Op
         .execute();
       return pedidas.length;
     });
+    return atendidas ?? 0;
   }
 
-  return { registrarAgotadas, atenderReenvios };
+  return { registrarAgotadas, aplazarLaLimpieza, atenderReenvios };
 }
