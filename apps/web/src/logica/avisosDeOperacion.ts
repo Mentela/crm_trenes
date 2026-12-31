@@ -57,7 +57,7 @@ export const sinRevisarHaceMasDeUnaHora = ({ resueltoEn, ultimaRevision, consult
 
 /** Qué dice la confirmación del cierre a mano: depende de qué es la carpeta del aviso. */
 type Cierre = {
-  /** Qué hacer, en vez de cerrarlo, si la máquina no está dada de baja. */
+  /** Qué hacer antes de cerrarlo si la máquina anda. No promete que se cierre solo: puede no pasar nunca (T1-427). */
   siSigueAndando: string;
   /** Qué borrar en una dada de baja: lo que se resalta y cómo sigue. */
   queBorrar: { resaltado: string; sigue: string };
@@ -72,7 +72,9 @@ const TIPOS: Readonly<Record<string, Explicacion>> = {
       "Una exportación se cortó y el sistema no pudo borrar lo que dejó en el disco. La carpeta puede tener datos " +
       "personales sin cifrar.",
     cierre: {
-      siSigueAndando: "borrá la carpeta y el aviso se cierra solo.",
+      siSigueAndando:
+        "primero borrá la carpeta y esperá una hora, hasta la próxima revisión. Si después el aviso sigue abierto, cerralo " +
+        "a mano.",
       queBorrar: {
         resaltado: "La carpeta se tiene que borrar",
         sigue:
@@ -88,11 +90,13 @@ const TIPOS: Readonly<Record<string, Explicacion>> = {
       "El sistema no pudo leer la carpeta donde arma las exportaciones, así que no sabe si quedó algo sin borrar. " +
       "Puede haber datos personales sin cifrar.",
     // Esta carpeta no es un resto: es donde el worker arma las exportaciones, y puede ser la temporal de toda la máquina.
-    // Borrada, no sale ninguna exportación y el aviso no se cierra solo, porque para eso hay que poder leerla.
+    // Borrada, no sale ninguna exportación y el aviso no se cierra solo, porque para eso hay que poder leerla. El worker
+    // borra un resto entre las 6 y las 7 h (apps/worker/src/exportacion/restos.ts): antes, puede estar en uso.
     cierre: {
       siSigueAndando:
-        "no borres la carpeta: ahí se arman las exportaciones. Devolvele al sistema el permiso o el acceso para leerla; lo " +
-        "normal es que el aviso se cierre solo en la revisión siguiente.",
+        "no borres la carpeta: ahí se arman las exportaciones. Devolvele al sistema el permiso o el acceso para leerla y " +
+        "esperá una hora, hasta la próxima revisión. Si después el aviso sigue abierto, cerralo a mano cuando no quede " +
+        "adentro ninguna «crm-exportacion-»: una de menos de 7 horas puede ser de una exportación en curso, y esa no se borra.",
       queBorrar: {
         resaltado: "No borres la carpeta entera",
         sigue:
@@ -112,7 +116,9 @@ const desconocido = (tipo: string): Explicacion => ({
   titulo: "Hay un problema en una máquina",
   texto: `La pantalla todavía no sabe explicar este aviso: ${tipo}.`,
   cierre: {
-    siSigueAndando: "hay que resolver el problema ahí, no cerrar el aviso.",
+    siSigueAndando:
+      "primero hay que resolver el problema ahí y esperar una hora, hasta la próxima revisión. Si después el aviso sigue " +
+      "abierto, se cierra a mano.",
     queBorrar: {
       resaltado: "No borres nada todavía",
       sigue: ": la pantalla no sabe explicar este aviso. Primero preguntale a quien administra la máquina.",
@@ -174,6 +180,12 @@ export function fechaYHora(iso: string): string {
   return `${dia}/${elAnio.format(fecha)} ${hora}`;
 }
 
+/**
+ * El código que pone esta web al 404 de un aviso que no existe (api.ts): la API contesta `no-encontrado` en ese caso y
+ * también cuando el alcance no llega a toda la concesión.
+ */
+export const AVISO_INEXISTENTE = "aviso-inexistente";
+
 const AUDITORIA_OCUPADA = "auditoria-ocupada";
 const es = (error: unknown, estado: number, codigo: string) =>
   error instanceof ErrorConCodigo && error.estado === estado && error.codigo === codigo;
@@ -181,7 +193,7 @@ const es = (error: unknown, estado: number, codigo: string) =>
 /** Con el rol, pero sin toda la concesión: la API contesta 404. No es una falla, así que no se muestra como un error. */
 export const esAlcanceLimitado = (error: unknown): boolean => es(error, 404, "no-encontrado");
 
-/** Con cualquiera de estos, lo que ya estaba a la vista se saca: la API dejó de permitir verlo. */
+/** Con cualquiera de estos, lo que ya se leyó se borra de la memoria: la API dejó de permitir verlo. */
 export const yaNoLosPuedeVer = (error: unknown): boolean =>
   esRolNoHabilitado(error) ||
   esAlcanceLimitado(error) ||
@@ -224,7 +236,7 @@ export function explicarFallaDelCierre(error: unknown): FallaDelCierre {
   if (estado === 404) {
     return {
       titulo: "No se cerró: no encontramos el aviso",
-      texto: "Puede que tu usuario ya no vea toda la concesión. Volvé a pedir los avisos.",
+      texto: "Puede que ya no exista. Volvé a pedir los avisos.",
       sigueIgual: true,
     };
   }

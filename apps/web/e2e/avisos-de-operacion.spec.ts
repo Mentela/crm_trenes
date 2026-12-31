@@ -216,6 +216,39 @@ test("el cierre de la carpeta que no se pudo leer dice que no se borre entera", 
   await page.screenshot({ path: info.outputPath(`cierre-ilegible-${info.project.name}.png`) });
 });
 
+test("si al cerrar uno la API ya no permite verlos (403), el diálogo se va y no queda ningún aviso", async ({
+  page,
+}, info) => {
+  await conSesionIniciada(page, "operacion-del-sistema");
+  const pedidos = await conLaApi(page);
+  await page.route("**/api/operacion/avisos/*/cierre", (ruta) => {
+    pedidos.push("cierre");
+    return ruta.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      body: JSON.stringify({ title: "Acción no permitida", status: 403, codigo: "prohibido" }),
+    });
+  });
+  await page.goto("/");
+  await panel(page)
+    .getByRole("button", { name: /Cerrar a mano/ })
+    .click();
+  const dialogo = page.getByRole("dialog", { name: "Cerrar el aviso a mano" });
+  await dialogo.getByRole("radio", { name: "Se borró la carpeta" }).check();
+  await dialogo.getByRole("button", { name: "Cerrar el aviso" }).click();
+
+  await expect(dialogo).toHaveCount(0);
+  await expect(panel(page)).toContainText("No se cerró: tu usuario no puede hacerlo.");
+  await expect(panel(page)).toContainText("Tu rol no permite ver los avisos de operación.");
+  await expect(panel(page).getByRole("article")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(MAQUINA);
+  await expect(panel(page).getByRole("button", { name: "Volver a pedir" })).toBeFocused();
+  expect(pedidos).toEqual(["GET /api/operacion/avisos", "cierre"]);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+  await page.screenshot({ path: info.outputPath(`sin-acceso-${info.project.name}.png`) });
+});
+
 test("en el teléfono, los controles de los avisos miden al menos 44 px de alto", async ({ page }) => {
   await conSesionIniciada(page, "operacion-del-sistema");
   await conLaApi(page);

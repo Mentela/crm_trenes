@@ -4,7 +4,7 @@
 // En desarrollo Vite reenvía /api/* a la API (vite.config.ts).
 
 import { ErrorDeApi, esRolReservadoNoHabilitado, type Pedir, pedir } from "@crm/ui";
-import type { MotivoDeCierre, PaginaDeAvisos } from "./logica/avisosDeOperacion.ts";
+import { AVISO_INEXISTENTE, type MotivoDeCierre, type PaginaDeAvisos } from "./logica/avisosDeOperacion.ts";
 import { ErrorConCodigo, ErrorDeRolNoHabilitado } from "./logica/errores.ts";
 import type { RamalesDeLaRed } from "./logica/ramales.ts";
 
@@ -56,7 +56,12 @@ export const CLAVE_DE_RAMALES = ["red", "ramales"] as const;
 const RUTA_DE_AVISOS = "/api/operacion/avisos";
 
 /** Pide y, si no sale bien, lanza con el `codigo` de la API. El mensaje no repite lo que ella contestó. */
-async function pedirDeOperacion(cliente: Pedir, ruta: string, init?: RequestInit): Promise<Response> {
+async function pedirDeOperacion(
+  cliente: Pedir,
+  ruta: string,
+  init?: RequestInit,
+  idDelAviso?: string,
+): Promise<Response> {
   let respuesta: Response;
   try {
     respuesta = await cliente(ruta, init);
@@ -67,7 +72,10 @@ async function pedirDeOperacion(cliente: Pedir, ruta: string, init?: RequestInit
   const mensaje = `La API respondió ${respuesta.status}.`;
   if (await esRolReservadoNoHabilitado(respuesta)) throw new ErrorDeRolNoHabilitado(mensaje);
   const problema: unknown = await respuesta.json().catch(() => null);
-  const codigo = (problema as { codigo?: unknown } | null)?.codigo;
+  const { codigo, detail } = (problema ?? {}) as { codigo?: unknown; detail?: unknown };
+  if (respuesta.status === 404 && codigo === "no-encontrado" && idDelAviso !== undefined && detail === idDelAviso) {
+    throw new ErrorConCodigo(404, AVISO_INEXISTENTE, mensaje);
+  }
   throw new ErrorConCodigo(respuesta.status, typeof codigo === "string" ? codigo : null, mensaje);
 }
 
@@ -91,15 +99,20 @@ export async function obtenerAvisosDeOperacion(
   return cuerpo as PaginaDeAvisos;
 }
 
-/** Cierra a mano el aviso de una máquina dada de baja (`POST /operacion/avisos/:id/cierre`; ADR 0024, punto 6). */
+/**
+ * Cierra a mano un aviso (`POST /operacion/avisos/:id/cierre`; ADR 0024, punto 6). La API da el mismo 404 a un aviso que no
+ * existe y a quien no ve toda la concesión; solo el primero lleva el id en `detail` (`noEncontrado`, @crm/nucleo). Ante la
+ * duda vale el segundo, que borra lo leído.
+ */
 export async function cerrarAvisoDeOperacion(
   id: string,
   motivo: MotivoDeCierre,
   cliente: Pedir = pedir,
 ): Promise<void> {
-  await pedirDeOperacion(cliente, `${RUTA_DE_AVISOS}/${encodeURIComponent(id)}/cierre`, {
+  const pedido = {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ motivo }),
-  });
+  };
+  await pedirDeOperacion(cliente, `${RUTA_DE_AVISOS}/${encodeURIComponent(id)}/cierre`, pedido, id);
 }

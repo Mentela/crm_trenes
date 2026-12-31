@@ -6,6 +6,8 @@
 //   (ADR 0024, enmienda 3). Tampoco se reintentan solos ni se vuelven a pedir después de un cierre.
 // - La máquina y la carpeta están solo en la memoria de la página, y se olvidan al salir de Panorama: no van a la
 //   dirección, al almacenamiento del navegador ni a la consola (punto 8).
+// - Si la API deja de permitir verlos, se borran de la memoria y no se piden solos: ocultarlos no alcanza, porque
+//   volverían a verse si el pedido siguiente falla por otra causa.
 import {
   avisar,
   Boton,
@@ -21,7 +23,7 @@ import {
   pedir,
   useUsuario,
 } from "@crm/ui";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { cerrarAvisoDeOperacion, obtenerAvisosDeOperacion } from "../api.ts";
@@ -54,12 +56,84 @@ export function AvisosDeOperacion({ cliente = pedir }: Props) {
   const usuario = useUsuario();
   // Sin el rol, el panel no se monta: la pantalla no hace el pedido (ADR 0024, punto 7).
   if (!usuario?.roles.includes("administracion")) return null;
-  return <PanelDeAvisos key={usuario.id} usuario={usuario.id} cliente={cliente} />;
+  return <ConOSinAcceso key={usuario.id} usuario={usuario.id} cliente={cliente} />;
 }
 
-function PanelDeAvisos({ usuario, cliente }: { usuario: string; cliente: Pedir }) {
+const claveDeLosAvisos = (usuario: string) => ["operacion", "avisos", usuario] as const;
+
+/** La API dejó de permitir verlos: con qué error, y si fue al cerrar uno. */
+type SinAcceso = { error: unknown; alCerrar: boolean };
+
+/**
+ * Todo lo leído vive en `PanelDeAvisos` y en su consulta. Sin acceso se desmonta uno y se borra la otra, así que no queda
+ * nada que pueda volver a verse, ni la respuesta de un pedido que estaba en camino (Ley 25.326, art. 9).
+ */
+function ConOSinAcceso({ usuario, cliente }: { usuario: string; cliente: Pedir }) {
+  const consultas = useQueryClient();
+  const [sinAcceso, setSinAcceso] = useState<SinAcceso | null>(null);
+  // Si la persona ya usó el panel, el botón que apretó desaparece y el foco pasa a «Volver a pedir» (WCAG 2.4.3).
+  const [enfocar, setEnfocar] = useState(false);
+  function perderElAcceso(perdida: SinAcceso, enUso: boolean) {
+    setSinAcceso(perdida);
+    setEnfocar(enUso);
+    consultas.removeQueries({ queryKey: claveDeLosAvisos(usuario) });
+  }
+  function volverAPedir() {
+    setSinAcceso(null);
+    setEnfocar(true);
+  }
+  return sinAcceso ? (
+    <PanelSinAcceso {...sinAcceso} enfocar={enfocar} alVolverAPedir={volverAPedir} />
+  ) : (
+    <PanelDeAvisos usuario={usuario} cliente={cliente} enfocar={enfocar} alPerderElAcceso={perderElAcceso} />
+  );
+}
+
+/** Le da el foco al montarse el panel, si corresponde. */
+function useBotonDePedir(enfocar: boolean) {
+  const boton = useRef<HTMLButtonElement>(null);
+  const alMontar = useRef(enfocar);
+  useEffect(() => {
+    if (alMontar.current) boton.current?.focus();
+  }, []);
+  return boton;
+}
+
+type PropsSinAcceso = SinAcceso & { enfocar: boolean; alVolverAPedir: () => void };
+
+function PanelSinAcceso({ error, alCerrar, enfocar, alVolverAPedir }: PropsSinAcceso) {
+  const boton = useBotonDePedir(enfocar);
+  return (
+    <Panel
+      titulo="Avisos de operación"
+      accion={
+        <BotonOcupable ref={boton} ocupado={false} icono={<RotateCw aria-hidden="true" />} alPulsar={alVolverAPedir}>
+          Volver a pedir
+        </BotonOcupable>
+      }
+      alRas
+    >
+      {alCerrar && (
+        <p className="avisos-op__nota" role="alert">
+          {explicarFallaDelCierre(error).titulo}.
+        </p>
+      )}
+      <SinAvisos error={error} />
+    </Panel>
+  );
+}
+
+type PropsDelPanel = {
+  usuario: string;
+  cliente: Pedir;
+  /** Se volvió a pedir desde el panel sin acceso. */
+  enfocar: boolean;
+  alPerderElAcceso: (perdida: SinAcceso, enUso: boolean) => void;
+};
+
+function PanelDeAvisos({ usuario, cliente, enfocar, alPerderElAcceso }: PropsDelPanel) {
   const consulta = useInfiniteQuery({
-    queryKey: ["operacion", "avisos", usuario],
+    queryKey: claveDeLosAvisos(usuario),
     queryFn: ({ pageParam }) => obtenerAvisosDeOperacion(pageParam, cliente),
     initialPageParam: null as string | null,
     getNextPageParam: (ultima) => ultima.siguiente,
@@ -81,13 +155,23 @@ function PanelDeAvisos({ usuario, cliente }: { usuario: string; cliente: Pedir }
   // Adónde va el foco cuando lo que lo tenía desaparece (WCAG 2.4.3): un aviso o, si no está, el botón de pedir.
   const [foco, setFoco] = useState<string | null>(null);
   const caja = useRef<HTMLDivElement>(null);
-  const botonDePedir = useRef<HTMLButtonElement>(null);
+  const botonDePedir = useBotonDePedir(enfocar);
   useEffect(() => {
     if (foco === null) return;
     const avisos = [...(caja.current?.querySelectorAll<HTMLElement>("[data-aviso]") ?? [])];
     (avisos.find((a) => a.dataset.aviso === foco) ?? botonDePedir.current)?.focus();
     setFoco(null);
-  }, [foco]);
+  }, [foco, botonDePedir]);
+  const sinPermiso = yaNoLosPuedeVer(consulta.error);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: una vez, al perder el acceso; el panel se desmonta ahí.
+  useEffect(() => {
+    if (!sinPermiso) return;
+    const enUso = consulta.data !== undefined || document.activeElement === botonDePedir.current;
+    alPerderElAcceso({ error: consulta.error, alCerrar: false }, enUso);
+  }, [sinPermiso]);
+  useEffect(() => {
+    if (enfocar && consulta.isSuccess) setAnuncio("Avisos actualizados.");
+  }, [enfocar, consulta.isSuccess]);
 
   async function volverAPedir() {
     // «Reintentar» y la confirmación desaparecen al pedir de nuevo: el foco queda en el botón que sigue.
@@ -111,7 +195,7 @@ function PanelDeAvisos({ usuario, cliente }: { usuario: string; cliente: Pedir }
     avisar({ titulo: "Cerraste el aviso", detalle: "Quedó registrado con tu usuario.", tono: "exito" });
   }
 
-  const leidos = consulta.data && !yaNoLosPuedeVer(consulta.error) ? consulta.data.pages : null;
+  const leidos = consulta.data && !sinPermiso ? consulta.data.pages : null;
   const consultado = leidos?.[0]?.consultadoEn;
   return (
     <Panel
@@ -143,7 +227,7 @@ function PanelDeAvisos({ usuario, cliente }: { usuario: string; cliente: Pedir }
       {consulta.isPending ? (
         <Cargando etiqueta="Cargando los avisos de operación…" lineas={4} />
       ) : !leidos ? (
-        <SinAvisos error={consulta.error} alReintentar={() => void volverAPedir()} />
+        <SinAvisos error={consulta.error} {...(!sinPermiso && { alReintentar: () => void volverAPedir() })} />
       ) : (
         <div ref={caja}>
           {consulta.isRefetchError && !consulta.isFetching && (
@@ -182,6 +266,7 @@ function PanelDeAvisos({ usuario, cliente }: { usuario: string; cliente: Pedir }
           alSalir={() => setPorCerrar(null)}
           alCerrar={(motivo) => alCerrar(porCerrar, motivo)}
           alVolverAPedir={() => void volverAPedir()}
+          alPerderElAcceso={(error) => alPerderElAcceso({ error, alCerrar: true }, true)}
         />
       )}
     </Panel>
@@ -189,7 +274,7 @@ function PanelDeAvisos({ usuario, cliente }: { usuario: string; cliente: Pedir }
 }
 
 /** Por qué no hay avisos a la vista. Solo una falla se muestra como un error. */
-function SinAvisos({ error, alReintentar }: { error: unknown; alReintentar: () => void }) {
+function SinAvisos({ error, alReintentar }: { error: unknown; alReintentar?: () => void }) {
   if (esAlcanceLimitado(error)) {
     return (
       <EstadoVacio titulo="Los avisos de operación son de toda la concesión">
@@ -207,7 +292,7 @@ function SinAvisos({ error, alReintentar }: { error: unknown; alReintentar: () =
     );
   }
   return (
-    <EstadoError titulo="No pudimos traer los avisos de operación" {...(!yaNoLosPuedeVer(error) && { alReintentar })}>
+    <EstadoError titulo="No pudimos traer los avisos de operación" {...(alReintentar && { alReintentar })}>
       {explicarFalla(error)}
     </EstadoError>
   );
@@ -324,7 +409,7 @@ function Aviso({ aviso, usuario, cerradoAca, alPedirCierre }: PropsDeAviso) {
       {sinRevisar && (
         <p className="avisos-op__alerta">
           La última revisión fue hace más de una hora: el proceso que revisa esa máquina (el worker) puede estar
-          apagado.
+          apagado. También pasa si la máquina cambió de nombre o de carpeta temporal, o si perdió el id de su disco.
         </p>
       )}
       <dl className="ficha">
@@ -369,14 +454,17 @@ type PropsDeCierre = {
   alSalir: () => void;
   alCerrar: (motivo: MotivoDeCierre) => void;
   alVolverAPedir: () => void;
+  /** La API ya no permite ver los avisos: este tampoco puede quedar en el diálogo. */
+  alPerderElAcceso: (error: unknown) => void;
 };
 
 /**
- * La confirmación del cierre a mano (ADR 0024, punto 6): es para una máquina dada de baja, no se deshace y los restos
- * tienen que estar borrados. Con otro nombre o en otro lugar, el sistema ya no los busca y los datos personales siguen
- * ahí. Qué se borra depende del tipo: la carpeta de un aviso puede ser un resto o la temporal entera de la máquina.
+ * La confirmación del cierre a mano (ADR 0024, punto 6): es para una máquina dada de baja o para un aviso que el sistema ya
+ * no puede cerrar (T1-427: id provisorio, nombre o carpeta de antes). No se deshace y los restos tienen que estar
+ * borrados: con otro nombre o en otro lugar, el sistema ya no los busca y los datos personales siguen ahí. Qué se borra
+ * depende del tipo: la carpeta de un aviso puede ser un resto o la temporal entera de la máquina.
  */
-function CierreAMano({ aviso, cliente, alSalir, alCerrar, alVolverAPedir }: PropsDeCierre) {
+function CierreAMano({ aviso, cliente, alSalir, alCerrar, alVolverAPedir, alPerderElAcceso }: PropsDeCierre) {
   const id = useId();
   const { siSigueAndando, queBorrar, motivos } = explicarTipo(aviso.tipo).cierre;
   const dialogo = useRef<HTMLDialogElement>(null);
@@ -403,6 +491,7 @@ function CierreAMano({ aviso, cliente, alSalir, alCerrar, alVolverAPedir }: Prop
       await cerrarAvisoDeOperacion(aviso.id, motivo, cliente);
       alCerrar(motivo);
     } catch (error) {
+      if (yaNoLosPuedeVer(error)) return alPerderElAcceso(error);
       setFalla(explicarFallaDelCierre(error));
       setCerrando(false);
     }
@@ -425,7 +514,11 @@ function CierreAMano({ aviso, cliente, alSalir, alCerrar, alVolverAPedir }: Prop
         <dl className="ficha">
           <Lugar aviso={aviso} />
         </dl>
-        <p>Es solo para una máquina dada de baja, que ya nadie revisa. Si la máquina sigue andando, {siSigueAndando}</p>
+        <p>
+          Es para una máquina dada de baja o para un aviso que el sistema ya no puede cerrar solo, porque la máquina
+          cambió de nombre o de carpeta temporal, o perdió el id de su disco.
+        </p>
+        <p>Si la máquina sigue andando, {siSigueAndando}</p>
         <p className="avisos-op__alerta" id={`${id}-advertencia`}>
           <b>{queBorrar.resaltado}</b>
           {queBorrar.sigue} Cerrar el aviso no borra nada y <b>no se deshace</b>. Queda registrado con tu usuario.

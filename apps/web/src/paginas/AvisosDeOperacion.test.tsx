@@ -48,8 +48,8 @@ const pagina =
   (avisos: AvisoDeOperacion[], siguiente: string | null = null, consultadoEn = CONSULTADO) =>
   () =>
     Response.json({ avisos, siguiente, consultadoEn });
-const problema = (status: number, codigo: string) => () =>
-  new Response(JSON.stringify({ type: "about:blank", title: "x", status, codigo }), {
+const problema = (status: number, codigo: string, detail?: string) => () =>
+  new Response(JSON.stringify({ type: "about:blank", title: "x", status, codigo, detail }), {
     status,
     headers: { "content-type": "application/problem+json" },
   });
@@ -152,6 +152,66 @@ describe("quién los ve", () => {
     await userEvent.click(pedirDeNuevo());
     await screen.findByText("Los avisos de operación son de toda la concesión");
     expect(screen.queryByText(MAQUINA)).toBeNull();
+  });
+});
+
+// Ley 25.326, art. 9: sin permiso para verlos, los avisos no se ocultan: se borran, también de la caché de TanStack Query.
+const nadaEnMemoria = ({ consultas }: { consultas: QueryClient }) =>
+  waitFor(() => expect(consultas.getQueryCache().getAll()).toEqual([]));
+
+describe("cuando la API deja de permitir verlos", () => {
+  it.each([
+    [404, "no-encontrado", "Los avisos de operación son de toda la concesión"],
+    [403, "prohibido", "Tu rol no permite ver los avisos de operación."],
+    [403, CODIGO_ROL_RESERVADO_NO_HABILITADO, "Se ven cuando corrijan tu asignación de roles."],
+    [401, "sin-token", "Tu sesión venció: ingresá de nuevo."],
+  ])(
+    "un %s (%s) borra los leídos: si el pedido siguiente falla por otra causa (500), no vuelven",
+    async (estado, codigo, texto) => {
+      const vista = montar([pagina([aviso()]), problema(estado, codigo), problema(500, "error-interno")]);
+      await screen.findByText(MAQUINA);
+      await userEvent.click(pedirDeNuevo());
+      await screen.findByText(texto);
+      await nadaEnMemoria(vista);
+      expect(screen.queryByText(MAQUINA)).toBeNull();
+      expect(document.activeElement).toBe(pedirDeNuevo());
+      await unRato();
+      expect(vista.pedidos).toHaveLength(2);
+
+      await userEvent.click(pedirDeNuevo());
+      expect((await screen.findByRole("alert")).textContent).toContain("No pudimos traer los avisos de operación");
+      expect(screen.queryByText(MAQUINA)).toBeNull();
+      expect(screen.queryByRole("article")).toBeNull();
+      expect(document.activeElement).toBe(pedirDeNuevo());
+      expect(vista.pedidos).toHaveLength(3);
+    },
+  );
+
+  it("también si el 403 llega al pedir la página siguiente", async () => {
+    const cursor = "abierto.1735500000000.avi_0001";
+    const vista = montar([pagina([aviso()], cursor), problema(403, "prohibido")]);
+    await userEvent.click(await screen.findByRole("button", { name: "Ver más avisos" }));
+    await screen.findByText("Tu rol no permite ver los avisos de operación.");
+    await nadaEnMemoria(vista);
+    expect(screen.queryByText(MAQUINA)).toBeNull();
+    expect(vista.pedidos).toHaveLength(2);
+  });
+
+  it("si al volver a pedirlos ya los puede ver, los muestra y avisa que se actualizaron", async () => {
+    const { pedidos } = montar([pagina([aviso()]), problema(403, "prohibido"), pagina([resuelto()])]);
+    await screen.findByText(MAQUINA);
+    await userEvent.click(pedirDeNuevo());
+    await screen.findByText("Tu rol no permite ver los avisos de operación.");
+    await userEvent.click(pedirDeNuevo());
+    await screen.findByText("worker-sur-2");
+    expect(screen.getByTestId("anuncio-de-avisos").textContent).toBe("Avisos actualizados.");
+    expect(pedidos).toHaveLength(3);
+  });
+
+  it("un 403 al entrar no le saca el foco a quien está en otro lado", async () => {
+    montar([problema(403, "prohibido")]);
+    await screen.findByText("Tu rol no permite ver los avisos de operación.");
+    expect(document.activeElement).toBe(document.body);
   });
 });
 
@@ -262,6 +322,10 @@ describe("qué se ve", () => {
     expect(alDia && within(alDia).queryByText("Sin revisar")).toBeNull();
     expect(apagado && within(apagado).getByText("Sin revisar")).toBeTruthy();
     expect(apagado?.textContent).toContain("La última revisión fue hace más de una hora");
+    // T1-427: esos avisos quedan con el nombre, la carpeta o el id de antes, y nadie los revisa aunque el worker ande.
+    expect(apagado?.textContent).toContain(
+      "También pasa si la máquina cambió de nombre o de carpeta temporal, o si perdió el id de su disco",
+    );
   });
 
   it("con un error al entrar lo dice y deja reintentar, sin perder el foco", async () => {
@@ -339,7 +403,14 @@ describe("cerrar a mano (ADR 0024, punto 6)", () => {
     const texto = dialogo.textContent ?? "";
     expect(texto).toContain("La carpeta se tiene que borrar: no alcanza con cambiarle el nombre ni con moverla");
     expect(texto).toContain("no se deshace");
-    expect(texto).toContain("solo para una máquina dada de baja");
+    // T1-427: el de una máquina que anda puede no cerrarse solo nunca (id provisorio, nombre o carpeta de antes).
+    expect(texto).not.toContain("solo para una máquina dada de baja");
+    expect(texto).not.toContain("se cierra solo");
+    expect(texto).toContain("Es para una máquina dada de baja o para un aviso que el sistema ya no puede cerrar solo");
+    expect(texto).toContain(
+      "Si la máquina sigue andando, primero borrá la carpeta y esperá una hora, hasta la próxima revisión. Si después el " +
+        "aviso sigue abierto, cerralo a mano.",
+    );
     expect(texto).toContain(RUTA);
     await userEvent.click(within(dialogo).getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -357,6 +428,11 @@ describe("cerrar a mano (ADR 0024, punto 6)", () => {
     expect(texto).not.toContain("La carpeta se tiene que borrar");
     expect(texto).toContain("Si la máquina sigue andando, no borres la carpeta");
     expect(texto).toContain("Devolvele al sistema el permiso o el acceso para leerla");
+    expect(texto).toContain(
+      "esperá una hora, hasta la próxima revisión. Si después el aviso sigue abierto, cerralo a mano",
+    );
+    expect(texto).toContain("de menos de 7 horas puede ser de una exportación en curso");
+    expect(texto).not.toContain("se cierre solo");
     const advertencia = document.getElementById(dialogo.getAttribute("aria-describedby") ?? "")?.textContent;
     expect(advertencia).toContain("No borres la carpeta entera");
     expect(advertencia).toContain("las que empiezan con «crm-exportacion-»");
@@ -445,5 +521,72 @@ describe("cerrar a mano (ADR 0024, punto 6)", () => {
     await confirmar(dialogo);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("article").textContent).toContain("Se borró la carpeta");
+  });
+
+  describe("si la API ya no le permite verlos, al salir del diálogo no queda nada", () => {
+    it.each([
+      [
+        403,
+        "prohibido",
+        "",
+        "No se cerró: tu usuario no puede hacerlo.",
+        "Tu rol no permite ver los avisos de operación.",
+      ],
+      [404, "no-encontrado", "", "No se cerró", "son de toda la concesión"],
+    ])("un %s (%s) borra los leídos sin pedir nada más", async (estado, codigo, detail, noSeCerro, motivo) => {
+      const vista = montar([pagina([aviso()]), problema(estado, codigo, detail), problema(500, "error-interno")]);
+      const dialogo = await abrirElCierre();
+      await userEvent.click(within(dialogo).getByRole("radio", { name: "Se borró la carpeta" }));
+      await confirmar(dialogo);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const panel = screen.getByRole("region", { name: "Avisos de operación" });
+      expect(panel.textContent).toContain(noSeCerro);
+      expect(panel.textContent).toContain(motivo);
+      expect(screen.queryByText(MAQUINA)).toBeNull();
+      expect(screen.queryByRole("article")).toBeNull();
+      expect(document.activeElement).toBe(pedirDeNuevo());
+      await nadaEnMemoria(vista);
+      await unRato();
+      expect(vista.pedidos.map((p) => p.metodo)).toEqual(["GET", "POST"]);
+
+      await userEvent.click(pedirDeNuevo());
+      expect((await screen.findByRole("alert")).textContent).toContain("No pudimos traer los avisos de operación");
+      expect(screen.queryByText(MAQUINA)).toBeNull();
+    });
+
+    it("tampoco vuelven con la respuesta de un pedido que había quedado en camino", async () => {
+      let contestar: (r: Response) => void = () => {};
+      const vista = montar([
+        pagina([aviso()]),
+        () => new Promise<Response>((r) => (contestar = r)),
+        problema(403, "prohibido"),
+      ]);
+      await screen.findByText(MAQUINA);
+      await userEvent.click(pedirDeNuevo());
+      const dialogo = await abrirElCierre();
+      await userEvent.click(within(dialogo).getByRole("radio", { name: "Se borró la carpeta" }));
+      await confirmar(dialogo);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await nadaEnMemoria(vista);
+      contestar(pagina([aviso()])());
+      await unRato();
+      expect(screen.queryByText(MAQUINA)).toBeNull();
+      expect(vista.consultas.getQueryCache().getAll()).toEqual([]);
+      expect(vista.pedidos).toHaveLength(3);
+    });
+
+    it("el 404 de un aviso que no existe no es eso: los demás siguen a la vista", async () => {
+      // `noEncontrado` de @crm/nucleo pone el id en `detail`; el del alcance no lo lleva.
+      const { pedidos } = montar([pagina([aviso()]), problema(404, "no-encontrado", "avi_0001")]);
+      const dialogo = await abrirElCierre();
+      await userEvent.click(within(dialogo).getByRole("radio", { name: "Se borró la carpeta" }));
+      await confirmar(dialogo);
+      const alerta = await within(dialogo).findByRole("alert");
+      expect(alerta.textContent).toContain("No se cerró: no encontramos el aviso");
+      expect(alerta.textContent).not.toContain("toda la concesión");
+      await userEvent.click(within(dialogo).getByRole("button", { name: "Cancelar" }));
+      expect(screen.getByRole("article").textContent).toContain(MAQUINA);
+      expect(pedidos).toHaveLength(2);
+    });
   });
 });
