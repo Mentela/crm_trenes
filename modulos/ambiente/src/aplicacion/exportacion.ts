@@ -61,14 +61,16 @@ const DE_LINEA = [
 ] as const;
 
 /**
- * Registros de toda la empresa (sin línea ni ramal): el SGAS, su reloj, los textos de la auditoría, sin el texto, y las
- * huellas que la auditoría compromete, una tabla reservada que no sale.
+ * Registros de toda la empresa (sin línea ni ramal): el SGAS, su reloj, los textos de la auditoría, sin el texto, las
+ * huellas que la auditoría compromete, una tabla reservada que no sale, y los archivos anotados antes de subirlos.
  */
 const DE_EMPRESA = [
   "versiones_sgas",
   "avisos_reloj_sgas",
   "textos_de_la_auditoria",
   "huellas_de_la_auditoria",
+  "envios_con_archivos",
+  "cargas_de_archivos",
 ] as const;
 
 /** Tablas hijas: el camino de uniones hasta su raíz (cada paso, la columna que apunta al `id` de la siguiente). */
