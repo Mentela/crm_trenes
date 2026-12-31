@@ -441,6 +441,159 @@ describe("un número que no entra en su columna (T1-683)", () => {
     expect(screen.getByText(/Estás corrigiendo/)).toBeTruthy();
   });
 
+  it("REQ-AMB-002: después de guardar el corregido, la captura siguiente vuelve a la fecha de hoy", async () => {
+    const { cola, clave, cuerpo } = await conUnRechazado();
+    history.replaceState(null, "", `/modulos/ambiente/campo/pasivo?corregir=${clave}`);
+    const usuario = userEvent.setup();
+    const { escrituras } = capturarPasivo(({ metodo }) => (metodo === "POST" ? json({}, 201) : json({})), { cola });
+    await screen.findByText(/Estás corrigiendo «Pasivo viejo»/);
+    const fecha = screen.getByLabelText("Relevado el") as HTMLInputElement;
+    expect(fecha.value).toBe("2026-11-20");
+    await usuario.clear(campoDeExtension());
+    await usuario.type(campoDeExtension(), "12,35");
+    await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+    await screen.findByText("Pasivo registrado en la línea de base.");
+    // El corregido sale con su fecha; la de hoy es para lo que se cargue después.
+    expect(escrituras()[0]?.cuerpo).toMatchObject({ relevadoEl: cuerpo.relevadoEl });
+    expect(fecha.value).toBe("2026-11-27");
+  });
+
+  describe("«Corregir» con una captura sin guardar", () => {
+    const CON_FOTOS =
+      "Hay una captura sin guardar. Si abrís «Pasivo viejo», se pierden los datos y las fotos que cargaste, y al sacarlas de nuevo cambia su hora. ¿Abrirlo igual?";
+    const SOLO_DATOS =
+      "Hay una captura sin guardar. Si abrís «Pasivo viejo», se pierden los datos que cargaste. ¿Abrirlo igual?";
+
+    /** Cómo contesta la persona, y si el navegador llega a seguir el enlace (jsdom no navega). */
+    function alPreguntar(respuesta: boolean) {
+      const confirmar = vi.fn((_pregunta?: string) => respuesta);
+      vi.stubGlobal("confirm", confirmar);
+      const abiertos: string[] = [];
+      const seguir = (e: MouseEvent) => {
+        const enlace = (e.target as Element).closest("a");
+        if (!enlace) return;
+        if (!e.defaultPrevented) abiertos.push(enlace.getAttribute("href") ?? "");
+        e.preventDefault();
+      };
+      document.addEventListener("click", seguir);
+      soltar = () => document.removeEventListener("click", seguir);
+      return { confirmar, abiertos };
+    }
+    let soltar = () => {};
+    afterEach(() => soltar());
+
+    const enlace = () => screen.findByRole("link", { name: "Corregir «Pasivo viejo»" });
+
+    it("REQ-AMB-002: con fotos pregunta antes de abrirlo y, si dice que no, sigue todo cargado", async () => {
+      const { cola } = await conUnRechazado();
+      const { confirmar, abiertos } = alPreguntar(false);
+      const usuario = userEvent.setup();
+      capturarPasivo(sinPedidos, { cola });
+      await usuario.type(screen.getByRole("textbox", { name: "Km de inicio" }), "7,5");
+      await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+      await screen.findByRole("img", { name: "Foto 1: IMG_0001.jpg" });
+      // Con el teclado, como con el dedo: el foco queda en el enlace.
+      (await enlace()).focus();
+      await usuario.keyboard("{Enter}");
+      expect(confirmar.mock.calls).toEqual([[CON_FOTOS]]);
+      expect(abiertos).toEqual([]);
+      expect(document.activeElement).toBe(await enlace());
+      expect((screen.getByRole("textbox", { name: "Km de inicio" }) as HTMLInputElement).value).toBe("7,5");
+      expect(screen.getByRole("img", { name: "Foto 1: IMG_0001.jpg" })).toBeTruthy();
+    });
+
+    it("REQ-AMB-002: si acepta, lo abre", async () => {
+      const { cola, clave } = await conUnRechazado();
+      const { confirmar, abiertos } = alPreguntar(true);
+      const usuario = userEvent.setup();
+      capturarPasivo(sinPedidos, { cola });
+      await usuario.type(
+        screen.getByRole("textbox", { name: "Descripción (obligatoria con el tipo «Otro»)" }),
+        "Basural",
+      );
+      await usuario.click(await enlace());
+      expect(confirmar.mock.calls).toEqual([[SOLO_DATOS]]);
+      expect(abiertos).toEqual([`/modulos/ambiente/campo/pasivo?corregir=${clave}`]);
+    });
+
+    it("REQ-AMB-002: mientras se leen las fotos ya hay algo que perder", async () => {
+      const { cola } = await conUnRechazado();
+      const { confirmar, abiertos } = alPreguntar(false);
+      const usuario = userEvent.setup();
+      const sinPosicionTodavia: Dispositivo = { ...dispositivo, posicion: () => new Promise(() => {}) };
+      montar((c) => <CapturaDePasivo params={{}} cola={c} dispositivo={sinPosicionTodavia} />, sinPedidos, { cola });
+      await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+      await screen.findByText(/Leyendo las fotos/);
+      await usuario.click(await enlace());
+      expect(confirmar.mock.calls).toEqual([[CON_FOTOS]]);
+      expect(abiertos).toEqual([]);
+    });
+
+    it("REQ-AMB-002: sin nada cargado, o si lo borró, lo abre sin preguntar", async () => {
+      const { cola } = await conUnRechazado();
+      const { confirmar, abiertos } = alPreguntar(false);
+      const usuario = userEvent.setup();
+      capturarPasivo(sinPedidos, { cola });
+      await usuario.click(await enlace());
+      await usuario.type(screen.getByRole("textbox", { name: "Km de inicio" }), "7");
+      await usuario.clear(screen.getByRole("textbox", { name: "Km de inicio" }));
+      await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+      await usuario.click(await screen.findByRole("button", { name: "Quitar IMG_0001.jpg" }));
+      await usuario.click(await enlace());
+      expect(confirmar).not.toHaveBeenCalled();
+      expect(abiertos).toHaveLength(2);
+    });
+
+    it("REQ-AMB-002: al corregir otro pregunta solo si cambió algo; recién guardada una captura, no pregunta", async () => {
+      const { cola, clave } = await conUnRechazado();
+      const { clave: otra } = await cola.encolar(
+        {
+          ruta: RUTA_DE_PASIVOS,
+          metodo: "POST",
+          cuerpo: JSON.parse((await entradas(cola))[0]?.cuerpo ?? "{}"),
+          descripcion: "El otro",
+          sinConexion: true,
+        },
+        CUADRILLA,
+      );
+      await cola.enviarPendientes({ usuario: () => CUADRILLA, pedir: async () => json({ detail: "No" }, 422) });
+      history.replaceState(null, "", `/modulos/ambiente/campo/pasivo?corregir=${otra}`);
+      const { confirmar, abiertos } = alPreguntar(false);
+      const usuario = userEvent.setup();
+      capturarPasivo(({ metodo }) => (metodo === "POST" ? json({}, 201) : json({})), { cola });
+      await screen.findByText(/Estás corrigiendo «El otro»/);
+      await usuario.click(await enlace());
+      expect(confirmar).not.toHaveBeenCalled();
+      expect(abiertos).toEqual([`/modulos/ambiente/campo/pasivo?corregir=${clave}`]);
+
+      await usuario.clear(campoDeExtension());
+      await usuario.type(campoDeExtension(), "12,35");
+      await usuario.click(await enlace());
+      // Las fotos del que se corrige siguen en el teléfono: no se pierden.
+      expect(confirmar.mock.calls).toEqual([[SOLO_DATOS]]);
+      expect(abiertos).toHaveLength(1);
+
+      await usuario.click(screen.getByRole("button", { name: "Guardar pasivo" }));
+      await screen.findByText("Pasivo registrado en la línea de base.");
+      await usuario.click(await enlace());
+      expect(confirmar).toHaveBeenCalledTimes(1);
+      expect(abiertos).toHaveLength(2);
+    });
+  });
+
+  it.each([
+    ["REQ-AMB-001", CapturaDePunto, ["Km"]],
+    ["REQ-AMB-002", CapturaDePasivo, ["Km de inicio", "Km de fin"]],
+  ] as const)("%s: los km dicen que no llevan punto para los miles", (_, Pantalla, campos) => {
+    montar((c) => <Pantalla params={{}} cola={c} dispositivo={dispositivo} />, sinPedidos);
+    for (const nombre of campos) {
+      const ayuda = screen.getByRole("textbox", { name: nombre }).getAttribute("aria-describedby") ?? "";
+      expect(document.getElementById(ayuda)?.textContent).toMatch(
+        /^Con hasta tres decimales, como 12,\d{3}\. Sin punto para los miles\.$/,
+      );
+    }
+  });
+
   it("si lo que se iba a corregir ya no está, lo dice y deja cargar uno nuevo", async () => {
     history.replaceState(null, "", "/modulos/ambiente/campo/pasivo?corregir=otra");
     capturarPasivo();
@@ -454,8 +607,11 @@ describe("un número que no entra en su columna (T1-683)", () => {
 describe("lo que se corrige ya no está en el alcance (T1-683, contrato 7.2.10.2)", () => {
   type Alcance = NonNullable<NonNullable<Parameters<typeof montar>[2]>["permitido"]>;
   const UNO: Alcance = { lineas: ["belgrano"], ramales: ["c3"] };
-  const SIN_LA_LINEA = "Ya no tenés asignada la línea San Martín. Elegí otra o descartá este registro.";
-  const SIN_EL_RAMAL = "Ya no tenés asignado el ramal sm1. Elegí otro o descartá este registro.";
+  // El original pudo haberse guardado y perderse la respuesta: con otra ubicación, quedaría dos veces.
+  const SIN_LA_LINEA =
+    "Ya no tenés asignada la línea San Martín. Puede que ya se haya guardado: elegí otra línea solo si la que cargaste estaba mal; si no, descartá este registro.";
+  const SIN_EL_RAMAL =
+    "Ya no tenés asignado el ramal sm1. Puede que ya se haya guardado: elegí otro ramal solo si el que cargaste estaba mal; si no, descartá este registro.";
   const PANTALLA = { punto: CapturaDePunto, pasivo: CapturaDePasivo };
   const PROPIO = {
     punto: { km: 12.4 },

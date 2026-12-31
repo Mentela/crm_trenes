@@ -17,7 +17,7 @@ import {
   useAlcancePermitido,
   useUsuario,
 } from "@crm/ui";
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { mensajeDeError } from "./api.ts";
@@ -98,6 +98,25 @@ const VACIO: Formulario = {
   descripcion: "",
   extensionEstimadaM: "",
 };
+
+type Cargado = { datos: Formulario; fotos: readonly FotoCapturada[] };
+
+/**
+ * Abrir un rechazado recarga la página y se lleva lo que no se guardó: qué se le pregunta antes a la persona, o `null` si
+ * no hay nada que perder. Una foto sacada otra vez lleva otra hora (contrato 19.4.1: vale la de la toma). Las fotos del que
+ * se está corrigiendo siguen en el teléfono y no cuentan.
+ */
+function preguntaAlAbrirOtro(cual: string, ahora: Cargado, alEmpezar: Cargado, leyendoFotos: boolean): string | null {
+  const fotosNuevas = leyendoFotos || ahora.fotos.some((f) => !alEmpezar.fotos.some((g) => g.id === f.id));
+  const cambio =
+    ahora.fotos.length !== alEmpezar.fotos.length ||
+    (Object.keys(VACIO) as (keyof Formulario)[]).some((campo) => ahora.datos[campo] !== alEmpezar.datos[campo]);
+  if (!fotosNuevas && !cambio) return null;
+  const seLleva = fotosNuevas
+    ? "se pierden los datos y las fotos que cargaste, y al sacarlas de nuevo cambia su hora"
+    : "se pierden los datos que cargaste";
+  return `Hay una captura sin guardar. Si abrís «${cual}», ${seLleva}. ¿Abrirlo igual?`;
+}
 
 const TEXTOS = {
   punto: {
@@ -214,6 +233,8 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
   const [cargados, setDatos] = useState<Formulario>(inicial);
   const [fotos, setFotos] = useState<FotoCapturada[]>([]);
   const [leyendoFotos, setLeyendoFotos] = useState(false);
+  // Con qué arrancó el formulario: lo que cambió desde ahí está sin guardar y se pierde al abrir otro registro.
+  const [alEmpezar, setAlEmpezar] = useState<Cargado>({ datos: cargados, fotos: [] });
   const [faltasDeLoCargado, setFaltas] = useState<Faltas>({});
   const [problema, setProblema] = useState("");
   const [resultado, setResultado] = useState("");
@@ -246,6 +267,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
         setFotos(guardado.fotos);
         const nuevos = { ...VACIO, ...guardado.datos };
         setDatos(nuevos);
+        setAlEmpezar({ datos: nuevos, fotos: guardado.fotos });
         setFaltas(VALIDAR[clase](nuevos, guardado.fotos));
       },
       // La lista de pendientes ya dice que no se pudo leer la cola.
@@ -366,10 +388,19 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
   };
 
   const limpiar = (mensaje: string) => {
-    setDatos((d) => ({ ...inicial(), linea: d.linea, ramal: d.ramal, relevadoEl: d.relevadoEl }));
+    const siguiente = { ...inicial(), linea: cargados.linea, ramal: cargados.ramal };
+    // La fecha se conserva entre capturas de la misma recorrida; la de un corregido es la de otro día.
+    if (!corrigiendo) siguiente.relevadoEl = cargados.relevadoEl;
+    setDatos(siguiente);
     setFotos([]);
+    setAlEmpezar({ datos: siguiente, fotos: [] });
     setFaltas({});
     setResultado(mensaje);
+  };
+
+  const alAbrirOtro = (evento: MouseEvent, entrada: EntradaDeCola) => {
+    const pregunta = preguntaAlAbrirOtro(entrada.descripcion, { datos: cargados, fotos }, alEmpezar, leyendoFotos);
+    if (pregunta && !window.confirm(pregunta)) evento.preventDefault();
   };
 
   const opcionesDeLinea = ubicaciones.lineas.map((l) => ({ valor: l.id, texto: l.nombre }));
@@ -455,7 +486,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                   name="km"
                   km
                   inputMode="decimal"
-                  ayuda="Con hasta tres decimales, como 12,400."
+                  ayuda="Con hasta tres decimales, como 12,400. Sin punto para los miles."
                   value={datos.km}
                   error={faltas.km}
                   onChange={(e) => cambiar("km")(e.target.value)}
@@ -467,7 +498,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                     name="kmInicio"
                     km
                     inputMode="decimal"
-                    ayuda="Con hasta tres decimales, como 12,400."
+                    ayuda="Con hasta tres decimales, como 12,400. Sin punto para los miles."
                     value={datos.kmInicio}
                     error={faltas.kmInicio}
                     onChange={(e) => cambiar("kmInicio")(e.target.value)}
@@ -477,7 +508,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                     name="kmFin"
                     km
                     inputMode="decimal"
-                    ayuda="Con hasta tres decimales, como 12,650."
+                    ayuda="Con hasta tres decimales, como 12,650. Sin punto para los miles."
                     value={datos.kmFin}
                     error={faltas.kmFin}
                     onChange={(e) => cambiar("kmFin")(e.target.value)}
@@ -591,7 +622,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
           </a>
         </div>
       </form>
-      <Pendientes cola={cola} />
+      <Pendientes cola={cola} alCorregir={alAbrirOtro} />
     </>
   );
 }

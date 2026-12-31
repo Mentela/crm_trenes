@@ -334,24 +334,28 @@ export function ubicacionesPermitidas({ lineas, ramales }: AlcancePermitido): {
 /**
  * Los datos como se ven con las líneas y los ramales que la persona tiene ahora (contrato 7.2.10.2): lo que ya no está en
  * su alcance queda sin elegir, con el motivo. Un `select` cuyo valor no está entre sus opciones muestra otra, y se mandaría
- * una ubicación distinta de la que se lee (T1-683).
+ * una ubicación distinta de la que se lee (T1-683). De un rechazado no se sabe si el envío original llegó a guardarse y se
+ * perdió la respuesta: por eso no se invita a cambiar la ubicación sin más, que lo cargaría dos veces.
  */
 export function segunElAlcance<T extends Ubicacion>(
   datos: T,
   { lineas, ramales }: ReturnType<typeof ubicacionesPermitidas>,
   { corrigiendo }: { corrigiendo: boolean },
 ): { datos: T; faltas: Faltas } {
-  const salida = corrigiendo ? " o descartá este registro." : ".";
+  const salida = (otra: string, que: string, la: string) =>
+    corrigiendo
+      ? `Puede que ya se haya guardado: elegí ${otra} ${que} solo si ${la} que cargaste estaba mal; si no, descartá este registro.`
+      : `Elegí ${otra}.`;
   const vigentes = { ...datos };
   const faltas: Faltas = {};
   if (datos.linea && !lineas.some((l) => l.id === datos.linea)) {
     const nombre = LINEAS.find((l) => l.id === datos.linea)?.nombre ?? datos.linea;
     vigentes.linea = "";
-    faltas.linea = `Ya no tenés asignada la línea ${nombre}. Elegí otra${salida}`;
+    faltas.linea = `Ya no tenés asignada la línea ${nombre}. ${salida("otra", "línea", "la")}`;
   }
   if (datos.ramal && ramales && !ramales.includes(datos.ramal)) {
     vigentes.ramal = "";
-    faltas.ramal = `Ya no tenés asignado el ramal ${datos.ramal}. Elegí otro${salida}`;
+    faltas.ramal = `Ya no tenés asignado el ramal ${datos.ramal}. ${salida("otro", "ramal", "el")}`;
   }
   return { datos: vigentes, faltas };
 }

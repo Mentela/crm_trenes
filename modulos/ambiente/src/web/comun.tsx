@@ -20,6 +20,7 @@ import {
   useUsuario,
 } from "@crm/ui";
 import {
+  type MouseEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -236,7 +237,16 @@ export function textoDelEnvio(r: ResultadoDeEnvio): string {
   return partes.join(" ");
 }
 
-function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar: (e: EntradaDeCola) => void }) {
+/** Antes de seguir el enlace de «Corregir»: la captura lo frena si hay algo sin guardar. */
+type AlCorregir = (evento: MouseEvent, entrada: EntradaDeCola) => void;
+
+type PropsDeEntrada = {
+  entrada: EntradaDeCola;
+  alDescartar: (e: EntradaDeCola) => void;
+  alCorregir?: AlCorregir;
+};
+
+function Entrada({ entrada, alDescartar, alCorregir }: PropsDeEntrada) {
   const rechazada = entrada.estado === "rechazado";
   return (
     <li
@@ -271,6 +281,7 @@ function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar
             <a
               className={clasesDeBoton("secundario", "chico")}
               href={rutaParaCorregir(entrada)}
+              onClick={(e) => alCorregir?.(e, entrada)}
               aria-label={`Corregir «${entrada.descripcion}»`}
             >
               Corregir
@@ -294,7 +305,7 @@ function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar
  * Lo que el usuario de la sesión capturó y todavía no entró a la línea de base: pendiente de envío o rechazado por la
  * API (con su motivo, junto al registro). Nunca lo capturado por otro usuario en el mismo teléfono.
  */
-export function Pendientes({ cola }: { cola: ColaSinConexion }) {
+export function Pendientes({ cola, alCorregir }: { cola: ColaSinConexion; alCorregir?: AlCorregir }) {
   const usuario = useUsuario();
   const estado = useColaSinConexion(cola);
   const [enviando, setEnviando] = useState(false);
@@ -349,7 +360,7 @@ export function Pendientes({ cola }: { cola: ColaSinConexion }) {
       ) : (
         <ul className="ambiente-cola" aria-label="Registros guardados en el teléfono">
           {entradas.map((e) => (
-            <Entrada key={e.clave} entrada={e} alDescartar={(x) => void descartar(x)} />
+            <Entrada key={e.clave} entrada={e} alDescartar={(x) => void descartar(x)} alCorregir={alCorregir} />
           ))}
         </ul>
       )}
