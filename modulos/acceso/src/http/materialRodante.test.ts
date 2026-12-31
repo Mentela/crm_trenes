@@ -238,7 +238,8 @@ describe("si una formación se puede declarar apta", () => {
 
 describe("la compatibilidad que informa STC (ADR 0009 §3)", () => {
   const recibir = async (datos: object, id: string = randomUUID(), version = 1) => {
-    const [suscriptor] = crearSuscriptoresDeAcceso({ concesion: entorno.dependencias.concesion });
+    const { concesion } = entorno.dependencias;
+    const [suscriptor] = crearSuscriptoresDeAcceso({ concesion, reloj: entorno.reloj });
     expect(suscriptor).toMatchObject({ tipos: ["stc.terminal.compatibilidad"] });
     const evento = { id, tipo: "stc.terminal.compatibilidad", version, datos } as Evento;
     await entorno.db.transaction().execute(async (trx) => {
@@ -282,6 +283,71 @@ describe("la compatibilidad que informa STC (ADR 0009 §3)", () => {
     await recibir({ ...mensaje, compatible: true, ultimaVerificacion: "2027-05-12T09:00:00-03:00" }, nuevo);
     expect({ ...(await guardado()), stc: await guardadas() }).toEqual(antes);
     expect((await formacion(norte, ["L-500"])).apta).toBe(true);
+  });
+
+  it("REQ-ACC-021: una verificación con fecha futura no tapa las siguientes ni da por compatible al equipo antes de esa fecha", async () => {
+    entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
+    const id = await enRegla(norte, "L-600", "locomotora");
+    const de = (compatible: boolean, ultimaVerificacion: string) =>
+      recibir({ ...mensaje, locomotora: "L-600", compatible, ultimaVerificacion });
+    const compatible = async () => (await leer(id)).compatibilidadDeStc?.compatible ?? null;
+
+    await de(false, "2027-05-20T12:00:00Z");
+    await de(true, "2027-06-20T12:00:00-03:00");
+    expect(await compatible()).toBe(false);
+    expect((await formacion(norte, ["L-600"])).apta).toBe(false);
+    // Desde su fecha cuenta, porque no llegó otra.
+    entorno.reloj.fijar("2027-06-20T12:00:01-03:00");
+    expect(await compatible()).toBe(true);
+
+    // Una de verdad, recibida después, manda, también cuando pasa la fecha de la futura.
+    entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
+    await de(true, "2027-06-10T12:00:00-03:00");
+    entorno.reloj.fijar("2027-06-02T12:00:00-03:00");
+    await de(false, "2027-06-02T11:00:00-03:00");
+    expect(await compatible()).toBe(false);
+    entorno.reloj.fijar("2027-06-25T12:00:00-03:00");
+    expect(await compatible()).toBe(false);
+
+    // Un equipo incompatible no espera a su fecha: es el lado seguro.
+    entorno.reloj.fijar("2027-06-26T12:00:00-03:00");
+    await de(true, "2027-06-26T11:00:00-03:00");
+    expect(await compatible()).toBe(true);
+    await de(false, "2027-07-30T12:00:00-03:00");
+    expect(await compatible()).toBe(false);
+
+    // Los relojes no son idénticos: unos minutos de adelanto se aceptan.
+    entorno.reloj.fijar("2027-06-27T12:00:00-03:00");
+    await de(true, "2027-06-27T12:04:00-03:00");
+    expect(await compatible()).toBe(true);
+    entorno.reloj.fijar("2027-06-28T12:00:00-03:00");
+    await de(false, "2027-06-28T11:00:00-03:00");
+    await de(true, "2027-06-28T12:06:00-03:00");
+    expect(await compatible()).toBe(false);
+    entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
+  });
+
+  it("REQ-ACC-021: revocar el equipo después de la última verificación de STC cuenta hasta que STC verifique de nuevo", async () => {
+    entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
+    const id = await enRegla(norte, "L-700", "locomotora");
+    const verificar = (ultimaVerificacion: string) =>
+      recibir({ ...mensaje, locomotora: "L-700", compatible: true, ultimaVerificacion });
+    await verificar("2027-05-31T12:00:00-03:00");
+    expect((await formacion(norte, ["L-700"])).apta).toBe(true);
+    const { condiciones } = await leer(id);
+    const equipo = condiciones.find((c: { condicion: string }) => c.condicion === "equipo-compatible").evidenciaId;
+    await hacer(concesionarioA, `/acceso/evidencias/${equipo}/revocacion`, { motivo: "El posicionador no transmite" });
+    const falta = [{ condicion: "equipo-compatible", causa: "revocada" }];
+    expect((await leer(id)).faltas).toEqual(falta);
+
+    // Ni una evidencia nueva ni una verificación anterior que llega tarde alcanzan.
+    entorno.reloj.fijar("2027-06-02T12:00:00-03:00");
+    await acreditar(`${UNIDADES}/${id}`, "equipo-compatible", { venceEl: null });
+    await verificar("2027-06-01T11:00:00-03:00");
+    expect((await leer(id)).faltas).toEqual(falta);
+    await verificar("2027-06-02T11:00:00-03:00");
+    expect((await leer(id)).faltas).toEqual([]);
+    entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
   });
 
   it("REQ-ACC-021: uno que no se puede leer falla sin guardar nada ni repetir lo que traía", async () => {

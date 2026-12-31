@@ -44,8 +44,8 @@ beforeAll(async () => {
   );
   await app(
     `insert into acceso.cargas_de_evidencias (id, operador_id, condicion, clave, tipo, tamano, huella, sal,
-       registrado_en, ${alcance})
-     values ($1, $2, 'inscripcion-rnof', 'k', 'application/pdf', 1, repeat('a', 64), repeat('b', 64), now(), ${valores})`,
+       por_renovacion, registrado_en, ${alcance})
+     values ($1, $2, 'inscripcion-rnof', 'k', 'application/pdf', 1, repeat('a', 64), repeat('b', 64), false, now(), ${valores})`,
     [evi, ope],
   );
   await app(
@@ -55,8 +55,8 @@ beforeAll(async () => {
     [evi, ope],
   );
   await app(
-    `insert into acceso.aptitudes (id, operador_id, numero, apto, desde, faltas, registrado_en, ${alcance})
-     values ($1, $2, 1, true, now(), '[]', now(), ${valores})`,
+    `insert into acceso.aptitudes (id, operador_id, numero, apto, desde, detectada_en, faltas, registrado_en, ${alcance})
+     values ($1, $2, 1, true, now(), now(), '[]', now(), ${valores})`,
     [nuevoId("apt"), ope],
   );
   await app(
@@ -128,6 +128,35 @@ describe("tablas de la fiscalización (0007)", () => {
         tabla,
       ).toEqual(["select", "insert", ...(CON_ESTADO.includes(tabla) ? ["update"] : [])]);
     }
+  });
+
+  it("REQ-ACC-021: de una unidad solo cambian el tipo y la tara, con la versión de a uno", async () => {
+    const { rows } = await base.pool.query<{ columna: string }>(
+      `select attname as columna from pg_attribute where attrelid = 'acceso.unidades'::regclass and attnum > 0`,
+    );
+    const fijas: Record<string, string> = {
+      id: "'uni_00000000-0000-0000-0000-000000000000'",
+      empresa_id: "'otra'",
+      operador_empresa_id: "'sur'",
+      linea: "'urquiza'",
+      operador_id: "'ope_otro'",
+      identificacion: "'V-9'",
+      conservar_hasta: "'2090-01-01'",
+      registrado_por: "'usuario:otro'",
+      registrado_en: "now() + interval '1 day'",
+    };
+    // Una columna nueva tiene que decir acá si cambia o no.
+    expect([...Object.keys(fijas), "tipo", "tara_kg", "version"].sort()).toEqual(rows.map((r) => r.columna).sort());
+    for (const [columna, valor] of Object.entries(fijas)) {
+      for (const db of [base.poolApp, base.pool]) {
+        const cambio = db.query(`update acceso.unidades set ${columna} = ${valor}, version = version + 1`);
+        await expect(cambio, columna).rejects.toMatchObject({ code: "42501" });
+      }
+    }
+    for (const que of ["tara_kg = 2", "tara_kg = 2, version = version + 2", "version = version - 1"]) {
+      await expect(app(`update acceso.unidades set ${que}`), que).rejects.toMatchObject({ code: "42501" });
+    }
+    await app("update acceso.unidades set tipo = 'coche', tara_kg = 2, version = version + 1");
   });
 
   it("REQ-ACC-020: una evidencia solo pasa de presentada a aceptada o rechazada, y de aceptada a revocada", async () => {

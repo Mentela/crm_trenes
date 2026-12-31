@@ -3,24 +3,37 @@
 // técnico 5.4.3.1 y 5.6.1 a 5.6.4). Aceptar o revocar una condición del operador es lo que lo pasa a «apto» o a «no apto».
 //
 // Ley 25.326: el archivo puede ser la licencia de una persona. Su huella no se muestra, y en la auditoría va solo un
-// compromiso con sal. Cada pedido del archivo queda auditado antes de responder.
+// compromiso con sal. El operador baja lo que cargó su empresa; el concesionario, solo con el rol `datos_reservados` y un motivo.
+// Cada pedido queda auditado antes de responder.
 import { randomBytes } from "node:crypto";
 import { type Almacen, huellaSha256, TIPOS, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { auditarConsulta } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, filtroDeAlcance, puede, type Usuario } from "@crm/identidad";
+import { exigir, filtroDeAlcance, puede, tieneRol, type Usuario } from "@crm/identidad";
 import { conflicto, ErrorDeDominio, noEncontrado, nuevoId, prohibido } from "@crm/nucleo";
 import { EVENTOS_DE_ACCESO } from "../contratos.ts";
 import type { TablasDeAcceso } from "../db/esquema.ts";
 import { BYTES_DE_LA_SAL, compromisoDeHuellas } from "../dominio/compromisoDeHuellas.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { puedeGestionarCriterios } from "../dominio/criterios.ts";
-import { CONDICIONES_DEL_OPERADOR, type EstadoDeEvidencia } from "../dominio/fiscalizacion.ts";
+import {
+  CONDICIONES_DEL_OPERADOR,
+  type EstadoDeEvidencia,
+  estaPorVencer,
+  situacionDe,
+} from "../dominio/fiscalizacion.ts";
+import { DemasiadasCargas, esperaDe, LIMITES_DE_CARGAS, type Limite } from "../dominio/limiteDeCargas.ts";
 import { CONDICIONES_DE_LA_UNIDAD } from "../dominio/materialRodante.ts";
 import { type ErrorDeCampo, exigirSinErrores, fechaValida, LARGO_MAXIMO_DE_TEXTO } from "../dominio/operadores.ts";
 import { actorDe, exigirSeparacionDeFunciones } from "../dominio/separacion.ts";
-import { bloquearOperador, motivoObligatorio, reevaluarAptitud } from "./aptitud.ts";
+import {
+  bloquearOperador,
+  evidenciasEvaluables,
+  motivoObligatorio,
+  reevaluarAptitud,
+  registrarLoVencido,
+} from "./aptitud.ts";
 import {
   ahora,
   alcanceDeLectura,
@@ -212,9 +225,65 @@ async function condicionConocida(db: Db, condicion: string, dueno: Dueno): Promi
 type Carga = { id: string; clave: string; tipo: string; tamano: number; huella: string; repetida: boolean };
 const EXTENSIONES: Record<TipoArchivo, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
 
+/** La condición de esa evidencia, de ese operador o de esa unidad, venció, se revocó o está por vencer: presentar es renovar. */
+async function esRenovacion(deps: DependenciasDeAcceso, trx: Trx, dueno: Dueno, condicion: string): Promise<boolean> {
+  const evidencias = await evidenciasEvaluables(
+    trx,
+    dueno.unidadId ? { unidades: [dueno.unidadId] } : { operadores: [dueno.operadorId] },
+  );
+  const { causa, evidencia } = situacionDe(
+    evidencias.filter((e) => e.condicion === condicion),
+    hoy(deps),
+  );
+  return causa === "vencida" || causa === "revocada" || estaPorVencer(evidencia?.venceEl ?? null, hoy(deps));
+}
+
 /**
- * Anota el archivo y lo confirma, sin auditar, para que quede aunque la auditoría esté ocupada: el almacén no deja borrar. Si
- * la misma persona ya había anotado el mismo archivo para lo mismo y no se llegó a presentar, la retoma y no sube otra copia.
+ * Los topes de cargas (`../dominio/limiteDeCargas.ts`), con el candado de la empresa operadora y el de la persona ya tomados.
+ * Devuelve si la carga entra por el cupo de renovación, o lanza 429 con la espera más corta que la destraba.
+ */
+async function admitirCarga(deps: DependenciasDeAcceso, trx: Trx, actor: string, dueno: Dueno, condicion: string) {
+  const { porPersona, porOperador, porRenovacion } = deps.limitesDeCargas ?? LIMITES_DE_CARGAS;
+  const cargas = trx.selectFrom("acceso.cargas_de_evidencias").select("registrado_en");
+  const espera = async (consulta: typeof cargas, limite: Limite) => {
+    const enesima = await consulta
+      .orderBy("registrado_en", "desc")
+      .offset(limite.cargas - 1)
+      .limit(1)
+      .executeTakeFirst();
+    return esperaDe(enesima?.registrado_en ?? null, limite, ahora(deps));
+  };
+  const persona = await espera(cargas.where("registrado_por", "=", actor), porPersona);
+  const operador = await espera(cargas.where("operador_empresa_id", "=", dueno.empresa), porOperador);
+  if (persona === 0 && operador === 0) return false;
+  let esperaMs = Math.max(persona, operador);
+  // REQ-ACC-020: volver a «apto» exige la evidencia nueva. El tope no puede impedirlo, y este cupo es por condición.
+  if (await esRenovacion(deps, trx, dueno, condicion)) {
+    const renovacion = await espera(
+      cargas
+        .where("por_renovacion", "=", true)
+        .where("operador_id", "=", dueno.operadorId)
+        .where(sql<boolean>`unidad_id is not distinct from ${dueno.unidadId}`)
+        .where("condicion", "=", condicion),
+      porRenovacion,
+    );
+    if (renovacion === 0) return true;
+    esperaMs = Math.min(esperaMs, renovacion);
+  }
+  throw operador >= persona
+    ? new DemasiadasCargas("operador", porOperador, esperaMs)
+    : new DemasiadasCargas("persona", porPersona, esperaMs);
+}
+
+const bloquear = (trx: Trx, que: string) =>
+  sql`select pg_advisory_xact_lock(hashtextextended(${`acceso.cargas-de-evidencias:${que}`}, 0))`.execute(trx);
+
+/**
+ * Anota el archivo y lo confirma, sin auditar, para que quede aunque la auditoría esté ocupada: el almacén no deja borrar.
+ *
+ * El mismo pedido, repetido o a la vez, no deja otra copia: un candado por persona, dueño, condición y huella los pone uno
+ * detrás del otro. Si el archivo ya se presentó y espera resolución, 409; si quedó anotado sin presentarse, se retoma esa carga.
+ * Solo una carga nueva cuenta para los topes. Los candados se toman siempre en este orden: pedido, operador y persona.
  */
 async function anotarCarga(
   deps: DependenciasDeAcceso,
@@ -225,42 +294,55 @@ async function anotarCarga(
 ): Promise<Carga> {
   const huella = huellaSha256(contenido);
   const actor = actorDe(usuario);
-  const pendiente = await deps.db
-    .selectFrom("acceso.cargas_de_evidencias as c")
-    .select(["c.id", "c.clave"])
-    .where("c.registrado_por", "=", actor)
-    .where("c.huella", "=", huella)
-    .where("c.tipo", "=", tipo)
-    .where("c.operador_id", "=", dueno.operadorId)
-    .where(sql<boolean>`c.unidad_id is not distinct from ${dueno.unidadId}`)
-    .where("c.condicion", "=", condicion)
-    .where(sql<boolean>`not exists (select 1 from acceso.evidencias e where e.id = c.id)`)
-    .orderBy("c.id")
-    .limit(1)
-    .executeTakeFirst();
   const archivo = { tipo, tamano: contenido.length, huella };
-  if (pendiente) return { ...pendiente, ...archivo, repetida: true };
-  const id = nuevoId("evi");
-  const clave = `acceso/evidencias/${dueno.operadorId}/${id}.${EXTENSIONES[tipo as TipoArchivo]}`;
-  await deps.db
-    .insertInto("acceso.cargas_de_evidencias")
-    .values({
-      id,
-      empresa_id: usuario.empresa,
-      operador_empresa_id: dueno.empresa,
-      linea: dueno.linea,
-      operador_id: dueno.operadorId,
-      unidad_id: dueno.unidadId,
-      condicion,
-      clave,
-      ...archivo,
-      sal: randomBytes(BYTES_DE_LA_SAL).toString("hex"),
-      conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
-      registrado_por: actor,
-      registrado_en: ahora(deps),
-    })
-    .execute();
-  return { id, clave, ...archivo, repetida: false };
+  return enTransaccion(deps.db, async (trx) => {
+    await bloquear(trx, `pedido:${JSON.stringify([actor, dueno.id, condicion, huella])}`);
+    const anterior = await trx
+      .selectFrom("acceso.cargas_de_evidencias as c")
+      .leftJoin("acceso.evidencias as e", "e.id", "c.id")
+      .select(["c.id", "c.clave", "e.estado"])
+      .where("c.registrado_por", "=", actor)
+      .where("c.huella", "=", huella)
+      .where("c.operador_id", "=", dueno.operadorId)
+      .where(sql<boolean>`c.unidad_id is not distinct from ${dueno.unidadId}`)
+      .where("c.condicion", "=", condicion)
+      .where(sql<boolean>`(e.id is null or e.estado = 'presentada')`)
+      .orderBy("c.id")
+      .limit(1)
+      .executeTakeFirst();
+    if (anterior?.estado) {
+      throw conflicto(
+        `Ya presentaste ese archivo para esa condición y espera resolución: es la evidencia ${anterior.id}`,
+      );
+    }
+    if (anterior) return { id: anterior.id, clave: anterior.clave, ...archivo, repetida: true };
+
+    await bloquear(trx, `operador:${dueno.empresa}`);
+    await bloquear(trx, `persona:${actor}`);
+    const por_renovacion = await admitirCarga(deps, trx, actor, dueno, condicion);
+    const id = nuevoId("evi");
+    const clave = `acceso/evidencias/${dueno.operadorId}/${id}.${EXTENSIONES[tipo as TipoArchivo]}`;
+    await trx
+      .insertInto("acceso.cargas_de_evidencias")
+      .values({
+        id,
+        empresa_id: usuario.empresa,
+        operador_empresa_id: dueno.empresa,
+        linea: dueno.linea,
+        operador_id: dueno.operadorId,
+        unidad_id: dueno.unidadId,
+        condicion,
+        clave,
+        ...archivo,
+        sal: randomBytes(BYTES_DE_LA_SAL).toString("hex"),
+        por_renovacion,
+        conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
+        registrado_por: actor,
+        registrado_en: ahora(deps),
+      })
+      .execute();
+    return { id, clave, ...archivo, repetida: false };
+  });
 }
 
 /** Sube el archivo a la clave anotada y devuelve su versión. Si ya estaba, tiene que ser exactamente ese y estar bloqueado. */
@@ -376,8 +458,8 @@ type Resolucion = Partial<
 >;
 
 /**
- * Lo común de aceptar, rechazar y revocar: bloquea al operador, controla quién y en qué estado está, cambia la evidencia, la
- * audita y la publica y, si es una condición del operador, vuelve a evaluar si es apto. Si el operador es la propia
+ * Lo común de aceptar, rechazar y revocar: bloquea al operador, registra lo que ya había vencido, controla quién y en qué
+ * estado está, cambia la evidencia, la audita y la publica y, si es una condición del operador, vuelve a evaluar si es apto. Si el operador es la propia
  * concesionaria, no resuelve quien la presentó.
  */
 async function resolver(
@@ -404,6 +486,7 @@ async function resolver(
       cargadoPor: pedida.registrado_por,
     });
     await bloquearOperador(trx, pedida.operador_id);
+    await registrarLoVencido(deps, trx, pedida.operador_id);
     const antes = await consulta().executeTakeFirstOrThrow();
     const { estado, accion, cambios } = await hacer(antes, trx);
     await trx
@@ -531,38 +614,17 @@ export async function listarEvidencias(
 export type LogDeEvidencias = { error(objeto: object, mensaje: string): void };
 
 const EXPIRA_EN_SEGUNDOS = 300;
+const TIPO_DE_DATO = "archivo-de-evidencia";
 
-/**
- * Una URL temporal del archivo, para el operador dueño, el concesionario y la CNRT. Puede tener datos de una persona: el
- * pedido, permitido o rechazado, se audita antes de responder, y si no se pudo auditar no se muestra y queda en el log quién
- * y cuál, solo con los ids (REQ-PLA-003; Ley 25.326, art. 9).
- */
-export async function urlDeLaEvidencia(
-  deps: DependenciasDeAcceso,
-  usuario: Usuario,
-  id: string,
-  log: LogDeEvidencias,
-): Promise<{ url: string; expiraEnSegundos: number }> {
-  const fila = await consultaDeEvidencias(deps.db).where("e.id", "=", id).executeTakeFirst();
-  if (!fila) throw noEncontrado(TIPO, id);
-  const { roles, empresa } = usuario;
-  const permitida =
-    puede(usuario, "leer", alcanceDe(fila)) &&
-    !roles.includes("subcontratista") &&
-    (roles.includes("cnrt") ||
-      puedeGestionarCriterios(usuario, deps.concesion.empresa) ||
-      (roles.includes("operador") && empresa === fila.operador_empresa_id));
+export type UrlDelArchivo = { url: string; expiraEnSegundos: number };
+
+/** Audita antes de mostrar. Si no se pudo, no se muestra y queda en el log quién y cuál, solo con los ids (REQ-PLA-003). */
+async function auditarOAnotar(
+  accion: () => Promise<unknown>,
+  { usuario, id, permitida, log }: { usuario: Usuario; id: string; permitida: boolean; log: LogDeEvidencias },
+) {
   try {
-    await auditarConsulta<TablasDeAcceso>(deps.db, {
-      actor: roles.includes("cnrt") ? `cnrt:${usuario.id}` : actorDe(usuario),
-      recurso: recurso(id),
-      parametros: {
-        empresa: fila.operador_empresa_id,
-        linea: fila.linea,
-        tipoDeDato: "archivo-de-evidencia",
-        resultado: permitida ? "permitida" : "rechazada",
-      },
-    });
+    await accion();
   } catch (error) {
     const intento = permitida
       ? "el pedido de una evidencia: no se mostró"
@@ -570,11 +632,99 @@ export async function urlDeLaEvidencia(
     log.error({ usuario: usuario.id, evidencia: id }, `No se pudo auditar ${intento}`);
     throw error;
   }
-  if (!permitida) throw noEncontrado(TIPO, id);
-  const url = await almacenDe(deps).urlFirmada({
-    clave: fila.clave,
-    version: fila.version_archivo,
-    expiraEnSegundos: EXPIRA_EN_SEGUNDOS,
+}
+
+/** Un pedido sin motivo: el del operador, o uno que se rechaza. */
+const auditarPedido = (deps: DependenciasDeAcceso, usuario: Usuario, fila: Fila, permitida: boolean) =>
+  auditarConsulta<TablasDeAcceso>(deps.db, {
+    actor: usuario.roles.includes("cnrt") ? `cnrt:${usuario.id}` : actorDe(usuario),
+    recurso: recurso(fila.id),
+    parametros: {
+      empresa: fila.operador_empresa_id,
+      linea: fila.linea,
+      tipoDeDato: TIPO_DE_DATO,
+      resultado: permitida ? "permitida" : "rechazada",
+    },
   });
+
+async function firmar(deps: DependenciasDeAcceso, fila: Fila): Promise<UrlDelArchivo> {
+  const { clave, version_archivo: version } = fila;
+  const url = await almacenDe(deps).urlFirmada({ clave, version, expiraEnSegundos: EXPIRA_EN_SEGUNDOS });
   return { url, expiraEnSegundos: EXPIRA_EN_SEGUNDOS };
+}
+
+/**
+ * Una URL temporal del archivo para el operador, solo de lo que cargó su empresa: lo demás, 404. El concesionario lo pide con un
+ * motivo (`leerArchivoDeLaEvidencia`); la CNRT no lo ve, como los datos reservados de bienes y sucesos (403).
+ */
+export async function urlDeLaEvidencia(
+  deps: DependenciasDeAcceso,
+  usuario: Usuario,
+  id: string,
+  log: LogDeEvidencias,
+): Promise<UrlDelArchivo> {
+  const fila = await consultaDeEvidencias(deps.db).where("e.id", "=", id).executeTakeFirst();
+  if (!fila) throw noEncontrado(TIPO, id);
+  const { roles, empresa } = usuario;
+  const esOperador = roles.includes("operador");
+  const visible = puede(usuario, "leer", alcanceDe(fila));
+  const permitida =
+    visible &&
+    esOperador &&
+    !roles.includes("subcontratista") &&
+    empresa === fila.operador_empresa_id &&
+    empresa === fila.empresa_id;
+  await auditarOAnotar(() => auditarPedido(deps, usuario, fila, permitida), { usuario, id, permitida, log });
+  if (permitida) return firmar(deps, fila);
+  if (!visible || esOperador) throw noEncontrado(TIPO, id);
+  throw prohibido("El archivo puede tener datos de personas: lo baja el concesionario con el rol de datos reservados");
+}
+
+/** Largo máximo del motivo de una lectura, como en bienes y sucesos. */
+export const MOTIVO_DE_LECTURA_MAXIMO = 500;
+
+/**
+ * Una URL temporal del archivo para el concesionario (Ley 25.326, arts. 9 y 10): exige el rol `datos_reservados` por nombre, además
+ * del suyo, y decir para qué. El sistema no sabe qué trae un archivo, así que vale para toda evidencia. El motivo se guarda
+ * reservado y la auditoría lleva su id.
+ */
+export async function leerArchivoDeLaEvidencia(
+  deps: DependenciasDeAcceso,
+  usuario: Usuario,
+  id: string,
+  entrada: { motivo: string },
+  log: LogDeEvidencias,
+): Promise<UrlDelArchivo> {
+  const sinPermiso = () => prohibido("Bajar el archivo de una evidencia exige el rol de datos reservados (Ley 25.326)");
+  if (!tieneRol(usuario, "datos_reservados")) throw sinPermiso();
+  const motivo = entrada.motivo.trim();
+  if (motivo === "" || motivo.length > MOTIVO_DE_LECTURA_MAXIMO) {
+    const mensaje = `Para qué se baja el archivo, hasta ${MOTIVO_DE_LECTURA_MAXIMO} caracteres`;
+    exigirSinErrores([{ campo: "motivo", mensaje }], "El motivo", "motivo-obligatorio");
+  }
+  const fila = await consultaDeEvidencias(deps.db).where("e.id", "=", id).executeTakeFirst();
+  if (!fila) throw noEncontrado(TIPO, id);
+  const visible = puede(usuario, "leer", alcanceDe(fila));
+  const permitida = visible && puedeGestionarCriterios(usuario, deps.concesion.empresa);
+  const lectura = {
+    evidenciaId: id,
+    // La empresa del texto guardado: el motivo es de quien lee, no del operador.
+    empresaId: usuario.empresa,
+    operadorEmpresaId: fila.operador_empresa_id,
+    linea: fila.linea,
+    tipoDeDato: TIPO_DE_DATO,
+    motivo,
+    conservarHasta: fila.conservar_hasta,
+  };
+  const registro = { actor: actorDe(usuario), accion: "leer-archivo", recurso: recurso(id), despues: lectura };
+  const auditarLectura = () =>
+    enTransaccion(deps.db, (trx) => auditarSinTextos(trx, { de: "lecturaDeEvidencia", ...registro }));
+  await auditarOAnotar(permitida ? auditarLectura : () => auditarPedido(deps, usuario, fila, false), {
+    usuario,
+    id,
+    permitida,
+    log,
+  });
+  if (permitida) return firmar(deps, fila);
+  throw visible ? sinPermiso() : noEncontrado(TIPO, id);
 }

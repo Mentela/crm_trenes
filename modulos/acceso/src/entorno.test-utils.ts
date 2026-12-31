@@ -42,6 +42,8 @@ export const USUARIOS = {
   /** Dos usuarios del concesionario: la separación de funciones con la concesionaria como operador usa los dos. */
   concesionarioA: usuario("u-conc-a", "concesionaria", ["concesionario"], todo),
   concesionarioB: usuario("u-conc-b", "concesionaria", ["concesionario"], todo),
+  /** El que además puede ver datos de personas (Ley 25.326): baja los archivos de las evidencias con un motivo. */
+  concesionarioConReservados: usuario("u-conc-r", "concesionaria", ["concesionario", "datos_reservados"], todo),
   /** Operador de cargas que solo trabaja en Belgrano. */
   operadorNorte: usuario("u-op-norte", "cargas-norte", ["operador"], deLaEmpresa("cargas-norte", ["belgrano"])),
   /** Otro operador, en todas las líneas. */
@@ -184,7 +186,13 @@ export async function prepararEntorno({ bucket }: { bucket?: string } = {}): Pro
   });
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
   await app.register(identidad, {
-    verificar: crearVerificador({ emisor: emisor.emisor, audiencia: emisor.audiencia, claves: emisor.claves }),
+    verificar: crearVerificador({
+      emisor: emisor.emisor,
+      audiencia: emisor.audiencia,
+      claves: emisor.claves,
+      // Sin ella ningún rol reservado vale (Ley 25.326).
+      empresaConcesionaria: CONCESION.empresa,
+    }),
     auditarConsulta: async () => {},
   });
   // El control de textos lo monta `apps/api` para todas las rutas (controlDeTextos.ts, T1-520) y el módulo no puede

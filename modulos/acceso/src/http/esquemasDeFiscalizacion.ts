@@ -46,6 +46,9 @@ export const resolucion = entrada(
   ["motivo"],
 );
 export const revocacion = entrada({ motivo: texto(AYUDA_RESERVADO) });
+export const lecturaDelArchivo = entrada({
+  motivo: texto(AYUDA_RESERVADO, "Para qué se baja, hasta 500 caracteres"),
+});
 export const retiro = entrada({ motivo: texto(AYUDA_SIN_PERSONAS) });
 
 export const nuevaAcreditacion = entrada({
@@ -106,7 +109,10 @@ const falta = (causas: readonly string[]) =>
 export const aptitud = objeto({
   ...deOperador,
   apto: { type: "boolean" },
-  desde: { ...cadenaONull, description: "Null si cambió y todavía no se publicó" },
+  desde: {
+    ...cadenaONull,
+    description: "Desde cuándo es apto, o no lo es. Null si todavía no se registró nada del operador",
+  },
   faltas: falta(CAUSAS_DE_FALTA),
   condiciones: lista(
     objeto({

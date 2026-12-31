@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  type AptitudRegistrada,
   CONDICIONES_DEL_OPERADOR,
   type EvidenciaEvaluada,
   estaPorVencer,
   evaluarOperador,
+  loQueVencio,
   motivoDe,
+  siguienteAptitud,
   situacionDe,
 } from "./fiscalizacion.ts";
 import {
@@ -81,22 +84,73 @@ describe("aptitud del operador", () => {
   });
 });
 
+describe("lo que venció desde lo último registrado", () => {
+  const registrada = (cambios: Partial<AptitudRegistrada> = {}): AptitudRegistrada => ({
+    numero: 4,
+    apto: true,
+    desde: new Date("2027-01-10T12:00:00Z"),
+    detectadaEn: new Date("2027-01-10T12:00:00Z"),
+    faltas: [],
+    ...cambios,
+  });
+  const con = (vencimientos: Record<string, string>) => ({
+    altaConfirmada: true,
+    evidencias: todas().map((e) => ({ ...e, venceEl: vencimientos[e.condicion] ?? "2028-12-31" })),
+  });
+  const ahora = new Date("2027-06-10T12:00:00Z");
+
+  it("REQ-ACC-020: recorre los días en orden: `desde` queda en el primero, y da lo mismo detectarlos juntos o por separado", () => {
+    const operador = con({ "material-rodante": "2027-03-05", "inscripcion-rnof": "2027-02-01" });
+    const juntos = loQueVencio(registrada(), operador, [], ahora);
+    const desde = new Date("2027-02-02T03:00:00Z");
+    expect(juntos.map((a) => [a.numero, a.apto, a.desde, a.faltas.length])).toEqual([
+      [5, false, desde, 1],
+      [6, false, desde, 2],
+    ]);
+    const [primera] = loQueVencio(registrada(), operador, [], new Date("2027-02-02T03:05:00Z"));
+    if (!primera) throw new Error("sin cambios");
+    const [segunda, ...mas] = loQueVencio(primera, operador, [], ahora);
+    expect(mas).toEqual([]);
+    expect(segunda).toEqual(juntos[1]);
+    expect(loQueVencio(segunda ?? null, operador, [], ahora)).toEqual([]);
+  });
+
+  it("REQ-ACC-020: sin nada vencido, con una que la reemplaza o sin nada registrado no hay cambios", () => {
+    expect(loQueVencio(registrada(), con({}), [], ahora)).toEqual([]);
+    const operador = con({ "material-rodante": "2027-03-05" });
+    const reemplazo = evidencia({ id: "evi_2", condicion: "material-rodante" });
+    const renovado = { ...operador, evidencias: [...operador.evidencias, reemplazo] };
+    expect(loQueVencio(registrada(), renovado, [], ahora)).toEqual([]);
+    expect(loQueVencio(null, operador, [], ahora)).toEqual([]);
+  });
+
+  it("REQ-ACC-020: con el reloj atrasado, `desde` no retrocede y la detección no queda antes", () => {
+    const noApto = { apto: false, faltas: [{ condicion: "otra", causa: "vencida" as const }], condiciones: [] };
+    const antes = new Date("2027-01-10T11:59:58Z");
+    expect(siguienteAptitud(registrada(), noApto, antes, antes)).toMatchObject({
+      desde: registrada().desde,
+      detectadaEn: registrada().desde,
+    });
+  });
+});
+
 describe("material rodante", () => {
   const enRegla = {
     evidencias: ["habilitacion", "certificacion-tecnica", "equipo-compatible"].map((condicion) =>
       evidencia({ condicion }),
     ),
-    compatibleSegunStc: null,
+    stc: null,
     diametroMm: 850,
     minimoMm: 850,
   };
 
   it("REQ-ACC-021: lo que informa STC manda sobre lo cargado a mano, en los dos sentidos", () => {
+    const en = new Date("2027-05-01T12:00:00Z");
     const sinEquipo = { ...enRegla, evidencias: enRegla.evidencias.slice(0, 2) };
     expect(evaluarUnidad(enRegla, HOY).faltas).toEqual([]);
     expect(evaluarUnidad(sinEquipo, HOY).faltas).toEqual([{ condicion: "equipo-compatible", causa: "sin-evidencia" }]);
-    expect(evaluarUnidad({ ...sinEquipo, compatibleSegunStc: true }, HOY).faltas).toEqual([]);
-    expect(evaluarUnidad({ ...enRegla, compatibleSegunStc: false }, HOY).faltas).toEqual([
+    expect(evaluarUnidad({ ...sinEquipo, stc: { compatible: true, en } }, HOY).faltas).toEqual([]);
+    expect(evaluarUnidad({ ...enRegla, stc: { compatible: false, en } }, HOY).faltas).toEqual([
       { condicion: "equipo-compatible", causa: "incompatible" },
     ]);
   });

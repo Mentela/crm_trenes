@@ -68,6 +68,7 @@ describe("montaje del módulo", () => {
       `GET /acceso/evidencias ${permiso("leer", evi)}`,
       `GET /acceso/evidencias/:id ${permiso("leer", evi)}`,
       `GET /acceso/evidencias/:id/archivo ${permiso("leer", evi)}`,
+      `POST /acceso/evidencias/:id/archivo/lecturas ${JSON.stringify({ rol: "datos_reservados", accion: "leer", recurso: evi })}`,
       `POST /acceso/evidencias/:id/resolucion ${permiso("escribir", evi)}`,
       `POST /acceso/evidencias/:id/revocacion ${permiso("escribir", evi)}`,
       `GET /acceso/acreditaciones ${permiso("leer", "acceso.acreditacion")}`,

@@ -55,6 +55,11 @@ export const erroresDeEscritura = {
   ),
 } as const;
 
+/** Los que se suman al recibir un archivo. */
+export const erroresDeCarga = {
+  429: problema("Demasiadas cargas de esa persona o de ese operador; cuánto esperar, en `Retry-After`"),
+} as const;
+
 export const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
 export const fecha = { type: "string", maxLength: 10, description: "AAAA-MM-DD" } as const;
 /** Todo texto escrito a mano dice en su descripción qué pasa con él en la auditoría (T1-502; Ley 25.326). */

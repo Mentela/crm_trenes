@@ -7,6 +7,7 @@ import { ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nuc
 import { fechaCivilAR } from "@crm/plazos";
 import type { TablasDeAcceso } from "../db/esquema.ts";
 import { puedeGestionarCriterios } from "../dominio/criterios.ts";
+import type { LimitesDeCargas } from "../dominio/limiteDeCargas.ts";
 
 export type Db = Kysely<TablasDeAcceso>;
 export type Trx = Transaction<TablasDeAcceso>;
@@ -30,12 +31,17 @@ export type DependenciasDeAcceso = {
   almacen?: Almacen;
   /** Bytes de un archivo que acepta el almacén: con él se rechaza antes de anotarlo. */
   tamanoMaximoDeArchivo?: number;
+  /** Cuántas evidencias se pueden cargar; por omisión, `LIMITES_DE_CARGAS`. */
+  limitesDeCargas?: LimitesDeCargas;
 };
 
-export const ahora = (deps: DependenciasDeAcceso) => (deps.reloj ?? relojDelSistema).ahora();
+/** Lo que necesita quien escribe sin un usuario ni una conexión propia: la tarea y el suscriptor. */
+export type DelSistema = Pick<DependenciasDeAcceso, "concesion" | "reloj">;
+
+export const ahora = (deps: Pick<DependenciasDeAcceso, "reloj">) => (deps.reloj ?? relojDelSistema).ahora();
 
 /** Fecha argentina `AAAA-MM-DD` de hoy. */
-export const hoy = (deps: DependenciasDeAcceso) => fechaCivilAR(ahora(deps));
+export const hoy = (deps: Pick<DependenciasDeAcceso, "reloj">) => fechaCivilAR(ahora(deps));
 
 /**
  * Condición SQL del alcance del usuario sobre un registro del acceso abierto, para filtrar un listado en la consulta
@@ -104,7 +110,7 @@ export const bloquearAltasDeOperadores = (trx: Trx, modo: "compartido" | "exclus
   ).execute(trx);
 
 /**
- * Lo registra solo el concesionario, sobre toda la concesión (T2-17; contrato 7.2.6.1): rol `concesionario` de la empresa
+ * Lo registra solo el concesionario, sobre toda la concesión (T2-119; contrato 7.2.6.1): rol `concesionario` de la empresa
  * concesionaria. `exigir` no alcanza, porque el operador y el subcontratista también escriben. Si el recurso es de un
  * operador, un tercero recibe 404 y el propio operador, 403. El subcontratista, 403 siempre: no hay nada suyo acá.
  */

@@ -179,9 +179,16 @@ export type DatosCriteriosPublicados = DeCriterios & {
  */
 export type DatosAptitudDeOperador = Alcance & {
   operadorId: string;
+  /** Crece de a uno por operador: el mayor es el que vale, aunque llegue antes que otro. */
+  numero: number;
   apto: boolean;
-  /** Instante desde el que es apto, o no lo es. No cambia si solo cambian las faltas. */
+  /**
+   * Instante desde el que es apto, o no lo es: el inicio del día siguiente al vencimiento, no el de la detección (anexo IV
+   * 5.2). No cambia si solo cambian las faltas.
+   */
   desde: string;
+  /** Instante en que lo supo el sistema. */
+  detectadaEn: string;
   /** Las faltas en un texto (`personal-habilitado: vencida; …`); `null` si es apto. */
   motivo: string | null;
   faltas: Falta[];

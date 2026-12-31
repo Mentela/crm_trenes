@@ -1,12 +1,12 @@
 // Si cada operador es apto (REQ-ACC-020; contrato 7.2.6.1 a 7.2.6.3; técnico 5.6.1 a 5.6.4) y las acreditaciones que se suman
 // a las seis condiciones. La aptitud no se escribe a mano: sale de las evidencias que aceptó o revocó el concesionario. Cada
-// cambio queda en `acceso.aptitudes` y se publica como `acceso.operador.aptitud`, al aceptar o revocar y en la tarea
-// programada, que encuentra lo que venció y avisa 30 días antes.
+// cambio queda en `acceso.aptitudes`, con desde cuándo y cuándo se detectó, y se publica como `acceso.operador.aptitud`: antes de
+// aplicar un cambio, lo que ya había vencido; después, lo que cambió. La tarea programada encuentra lo demás y avisa 30 días antes.
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, type Usuario } from "@crm/identidad";
-import { conflicto, noEncontrado, nuevoId, relojDelSistema } from "@crm/nucleo";
+import { conflicto, noEncontrado, nuevoId } from "@crm/nucleo";
 import { fechaCivilAR } from "@crm/plazos";
 import { type DatosAptitudDeOperador, type DatosCondicionPorVencer, EVENTOS_DE_ACCESO } from "../contratos.ts";
 import type { TablasDeAcceso } from "../db/esquema.ts";
@@ -14,12 +14,15 @@ import { conservarHasta } from "../dominio/conservacion.ts";
 import {
   type AcreditacionExigida,
   type AptitudEvaluada,
+  type AptitudRegistrada,
   type CausaDeFalta,
   CONDICIONES_DEL_OPERADOR,
   type EvidenciaEvaluada,
   evaluarOperador,
   type Falta,
+  loQueVencio,
   motivoDe,
+  siguienteAptitud,
 } from "../dominio/fiscalizacion.ts";
 import { type ErrorDeCampo, exigirSinErrores, fechaValida, LARGO_MAXIMO_DE_TEXTO } from "../dominio/operadores.ts";
 import { actorDe } from "../dominio/separacion.ts";
@@ -28,6 +31,7 @@ import {
   comoTexto,
   comoTextoOpcional,
   type Db,
+  type DelSistema,
   type DependenciasDeAcceso,
   esDuplicado,
   exigirFiscalizador,
@@ -97,43 +101,46 @@ type OperadorFiscalizado = {
   operador_empresa_id: string;
   linea: string;
   alta_confirmada: boolean;
-  /** Lo último que se publicó; `null` si todavía no se publicó nada. */
-  ultima: { numero: number; apto: boolean; desde: string; faltas: Falta[] } | null;
+  registrado_en: Date;
+  /** Lo último que se registró y se publicó; `null` si todavía nada. */
+  ultima: AptitudRegistrada | null;
 };
 
-/** Los operadores con su última aptitud publicada, en una sola consulta. */
+type FilaDeOperador = Omit<OperadorFiscalizado, "ultima"> & {
+  ultima: (Omit<AptitudRegistrada, "desde" | "detectadaEn"> & { desde: string; detectadaEn: string }) | null;
+};
+
+/** Los operadores con su última aptitud registrada, en una sola consulta. */
 async function operadoresFiscalizados(db: Db | Trx, id?: string): Promise<OperadorFiscalizado[]> {
-  const { rows } = await sql<OperadorFiscalizado>`
-    select o.id, o.operador_empresa_id, o.linea, o.alta_confirmada_en is not null as alta_confirmada,
-           (select jsonb_build_object('numero', a.numero, 'apto', a.apto, 'desde', a.desde, 'faltas', a.faltas)
+  const { rows } = await sql<FilaDeOperador>`
+    select o.id, o.operador_empresa_id, o.linea, o.alta_confirmada_en is not null as alta_confirmada, o.registrado_en,
+           (select jsonb_build_object('numero', a.numero, 'apto', a.apto, 'desde', a.desde,
+                                      'detectadaEn', a.detectada_en, 'faltas', a.faltas)
               from acceso.aptitudes a where a.operador_id = o.id order by a.numero desc limit 1) as ultima
       from acceso.operadores o
      where ${id === undefined ? sql`true` : sql`o.id = ${id}`}
      order by o.id`.execute(db);
-  return rows;
+  return rows.map(({ ultima, ...operador }) => ({
+    ...operador,
+    ultima: ultima && { ...ultima, desde: new Date(ultima.desde), detectadaEn: new Date(ultima.detectadaEn) },
+  }));
 }
-
-const mismasFaltas = (a: readonly Falta[], b: readonly Falta[]) => motivoDe(a) === motivoDe(b);
-
-const cambio = ({ ultima }: OperadorFiscalizado, { apto, faltas }: AptitudEvaluada<unknown>) =>
-  ultima === null || ultima.apto !== apto || !mismasFaltas(ultima.faltas, faltas);
 
 /** Lo que hay que tener tomado antes de evaluar y guardar: así dos cambios del mismo operador van uno después del otro. */
 export const bloquearOperador = (trx: Trx, id: string) =>
   trx.selectFrom("acceso.operadores").select("id").where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
 
-const evaluar = async (deps: DependenciasDeAcceso, db: Db | Trx, operador: OperadorFiscalizado) =>
-  evaluarOperador(
-    {
-      altaConfirmada: operador.alta_confirmada,
-      evidencias: await evidenciasEvaluables(db, { operadores: [operador.id] }),
-    },
-    await acreditacionesVigentes(db),
-    hoy(deps),
-  );
+/** Un operador con todo lo que hace falta para evaluarlo. */
+async function porEvaluar(db: Db | Trx, id: string) {
+  const [operador] = await operadoresFiscalizados(db, id);
+  if (!operador) throw noEncontrado("Operador", id);
+  const evidencias = await evidenciasEvaluables(db, { operadores: [id] });
+  const acreditaciones = await acreditacionesVigentes(db);
+  return { operador, situacion: { altaConfirmada: operador.alta_confirmada, evidencias }, acreditaciones };
+}
 
 /** Lo que llevan las filas que escribe la fiscalización sobre un operador. */
-const deEste = (deps: DependenciasDeAcceso, operador: OperadorFiscalizado, actor: string) => ({
+const deEste = (deps: DelSistema, operador: OperadorFiscalizado, actor: string) => ({
   empresa_id: deps.concesion.empresa,
   operador_empresa_id: operador.operador_empresa_id,
   linea: operador.linea,
@@ -143,28 +150,33 @@ const deEste = (deps: DependenciasDeAcceso, operador: OperadorFiscalizado, actor
   registrado_en: ahora(deps),
 });
 
-/** Evalúa a un operador ya bloqueado y, si cambió, lo guarda, lo audita y lo publica. */
-export async function reevaluarAptitud(
-  deps: DependenciasDeAcceso,
+const comoDatos = ({ numero, apto, desde, detectadaEn, faltas }: AptitudRegistrada) => ({
+  numero,
+  apto,
+  desde: iso(desde),
+  detectadaEn: iso(detectadaEn),
+  faltas,
+});
+
+/** Guarda, audita y publica un cambio de aptitud de un operador ya bloqueado. */
+async function registrarAptitud(
+  deps: DelSistema,
   trx: Trx,
-  operadorId: string,
+  operador: OperadorFiscalizado,
+  { anterior, nueva }: { anterior: AptitudRegistrada | null; nueva: AptitudRegistrada },
   actor: string,
-): Promise<{ operador: OperadorFiscalizado; evaluada: AptitudEvaluada<EvidenciaConResponsable> }> {
-  const [operador] = await operadoresFiscalizados(trx, operadorId);
-  if (!operador) throw noEncontrado("Operador", operadorId);
-  const evaluada = await evaluar(deps, trx, operador);
-  if (!cambio(operador, evaluada)) return { operador, evaluada };
-  const { apto, faltas } = evaluada;
-  const { ultima } = operador;
-  const desde = ultima && ultima.apto === apto ? iso(ultima.desde) : iso(ahora(deps));
+) {
   const comun = deEste(deps, operador, actor);
+  const { numero, apto, desde, detectadaEn, faltas } = comoDatos(nueva);
   const datos: DatosAptitudDeOperador = {
-    operadorId,
+    operadorId: operador.id,
     empresaId: comun.empresa_id,
     operadorEmpresaId: comun.operador_empresa_id,
     linea: comun.linea,
+    numero,
     apto,
     desde,
+    detectadaEn,
     motivo: motivoDe(faltas),
     faltas,
   };
@@ -173,21 +185,77 @@ export async function reevaluarAptitud(
     .values({
       ...comun,
       id: nuevoId("apt"),
-      numero: (ultima?.numero ?? 0) + 1,
+      numero,
       apto,
       desde,
+      detectada_en: detectadaEn,
       faltas: JSON.stringify(faltas),
     })
     .execute();
   await auditar<TablasDeAcceso>(trx, {
     actor,
     accion: apto ? "pasar-a-apto" : "pasar-a-no-apto",
-    recurso: `acceso.aptitud/${operadorId}`,
-    ...(ultima ? { antes: { apto: ultima.apto, desde: iso(ultima.desde), faltas: ultima.faltas } } : {}),
+    recurso: `acceso.aptitud/${operador.id}`,
+    ...(anterior ? { antes: comoDatos(anterior) } : {}),
     despues: datos,
   });
   await publicar(trx, { ...EVENTOS_DE_ACCESO.aptitudDeOperador, datos });
+}
+
+/**
+ * Registra y publica lo que ya había vencido de un operador bloqueado. Va antes de todo cambio que toque su aptitud: si no, al
+ * renovar antes de que corra la tarea se perdería el período en que no fue apto (anexo IV 5.2). Lo detecta el sistema, aunque
+ * lo dispare el pedido de una persona.
+ */
+export async function registrarLoVencido(deps: DelSistema, trx: Trx, operadorId: string): Promise<void> {
+  const { operador, situacion, acreditaciones } = await porEvaluar(trx, operadorId);
+  let anterior = operador.ultima;
+  for (const nueva of loQueVencio(anterior, situacion, acreditaciones, ahora(deps))) {
+    await registrarAptitud(deps, trx, operador, { anterior, nueva }, ACTOR_DE_LA_FISCALIZACION);
+    anterior = nueva;
+  }
+}
+
+/**
+ * Lo mismo para varios operadores: los bloquea todos, en orden, antes de auditar nada. Si tomara uno después de auditar,
+ * esperaría a quien ya lo tiene y espera la cabeza de la auditoría.
+ */
+export async function registrarLoVencidoDe(
+  deps: DelSistema,
+  trx: Trx,
+  de: { operadorEmpresaId: string } | "todos",
+): Promise<string[]> {
+  let consulta = trx.selectFrom("acceso.operadores").select("id").orderBy("id").forUpdate();
+  if (de !== "todos") consulta = consulta.where("operador_empresa_id", "=", de.operadorEmpresaId);
+  const ids = (await consulta.execute()).map((o) => o.id);
+  for (const id of ids) await registrarLoVencido(deps, trx, id);
+  return ids;
+}
+
+/** Evalúa a un operador ya bloqueado, con lo vencido ya registrado, y, si cambió, lo guarda, lo audita y lo publica. */
+export async function reevaluarAptitud(
+  deps: DelSistema,
+  trx: Trx,
+  operadorId: string,
+  actor: string,
+): Promise<{ operador: OperadorFiscalizado; evaluada: AptitudEvaluada<EvidenciaConResponsable> }> {
+  const { operador, situacion, acreditaciones } = await porEvaluar(trx, operadorId);
+  const evaluada = evaluarOperador(situacion, acreditaciones, hoy(deps));
+  const { ultima: anterior } = operador;
+  // El que nunca fue apto no lo es desde que se registró.
+  const instante = anterior || evaluada.apto ? ahora(deps) : operador.registrado_en;
+  const nueva = siguienteAptitud(anterior, evaluada, instante, ahora(deps));
+  if (nueva) await registrarAptitud(deps, trx, operador, { anterior, nueva }, actor);
   return { operador, evaluada };
+}
+
+/**
+ * Lo mismo después de un cambio que no es de una evidencia (el alta confirmada, una acreditación retirada). Si todavía no se
+ * registró nada del operador, lo hace la tarea programada: para quien recibe los eventos, sin ninguno no es apto.
+ */
+export async function reevaluarSiYaSeRegistro(deps: DelSistema, trx: Trx, id: string, actor: string) {
+  const [operador] = await operadoresFiscalizados(trx, id);
+  if (operador?.ultima) await reevaluarAptitud(deps, trx, id, actor);
 }
 
 export type AptitudDeOperador = {
@@ -209,25 +277,25 @@ export type AptitudDeOperador = {
 };
 
 /**
- * La aptitud calculada ahora, con cada condición, su evidencia, su vencimiento y su responsable. `desde` es `null` si cambió
- * y la tarea todavía no lo publicó.
+ * La aptitud calculada ahora, con la fecha de hoy, haya corrido o no la tarea, y con cada condición, su evidencia, su
+ * vencimiento y su responsable. `desde` es el que registraría la tarea; `null`, si todavía no se registró nada del operador.
  */
 export async function leerAptitud(
   deps: DependenciasDeAcceso,
   usuario: Usuario,
   operadorId: string,
 ): Promise<AptitudDeOperador> {
-  const [operador] = await operadoresFiscalizados(deps.db, operadorId);
-  if (!operador) throw noEncontrado("Operador", operadorId);
+  const { operador, situacion, acreditaciones } = await porEvaluar(deps.db, operadorId);
   const { operador_empresa_id: empresa, linea, ultima } = operador;
   exigir(usuario, "leer", { tipo: "Operador", id: operadorId, empresa, linea });
-  const { apto, faltas, condiciones } = await evaluar(deps, deps.db, operador);
+  const { apto, faltas, condiciones } = evaluarOperador(situacion, acreditaciones, hoy(deps));
+  const vigente = loQueVencio(ultima, situacion, acreditaciones, ahora(deps)).at(-1) ?? ultima;
   return {
     operadorId,
     operadorEmpresaId: empresa,
     linea,
     apto,
-    desde: ultima?.apto === apto ? iso(ultima.desde) : null,
+    desde: vigente?.apto === apto ? iso(vigente.desde) : null,
     faltas,
     condiciones: condiciones.map(({ evidencia, ...condicion }) => ({
       ...condicion,
@@ -242,7 +310,7 @@ export const ACTOR_DE_LA_FISCALIZACION = "sistema:acceso.fiscalizacion-de-operad
 
 /** Avisa una sola vez cada evidencia vigente a 30 días o menos de vencer. */
 async function avisar(
-  deps: DependenciasDeAcceso,
+  deps: DelSistema,
   trx: Trx,
   operador: OperadorFiscalizado,
   { condiciones }: AptitudEvaluada<EvidenciaConResponsable>,
@@ -283,7 +351,7 @@ async function avisar(
  * al final falla la corrida, para que quede en el log y se reintente; lo que ya se hizo no se repite.
  */
 export async function fiscalizarOperadores(
-  deps: Pick<DependenciasDeAcceso, "db" | "concesion" | "reloj">,
+  deps: DelSistema & Pick<DependenciasDeAcceso, "db">,
   senal?: AbortSignal,
 ): Promise<void> {
   const { db } = deps;
@@ -296,16 +364,18 @@ export async function fiscalizarOperadores(
   const fallas: unknown[] = [];
   for (const operador of operadores) {
     if (senal?.aborted) break;
+    const instante = ahora(deps);
     const evaluada = evaluarOperador(
       { altaConfirmada: operador.alta_confirmada, evidencias: evidencias.get(operador.id) ?? [] },
       acreditaciones,
-      fechaCivilAR((deps.reloj ?? relojDelSistema).ahora()),
+      fechaCivilAR(instante),
     );
     const falta = evaluada.condiciones.some((c) => c.porVencer && c.evidencia && !avisadas.has(c.evidencia.id));
-    if (!cambio(operador, evaluada) && !falta) continue;
+    if (!siguienteAptitud(operador.ultima, evaluada, instante, instante) && !falta) continue;
     try {
       await enTransaccion(db, async (trx) => {
         await bloquearOperador(trx, operador.id);
+        await registrarLoVencido(deps, trx, operador.id);
         const actual = await reevaluarAptitud(deps, trx, operador.id, ACTOR_DE_LA_FISCALIZACION);
         await avisar(deps, trx, actual.operador, actual.evaluada);
       });
@@ -375,7 +445,8 @@ export async function listarAcreditaciones(deps: DependenciasDeAcceso): Promise<
 
 /**
  * Técnico 5.6.4: exige a todos los operadores una acreditación más. Rige desde mañana o después, así el operador la conoce
- * antes de que le falte; ese día la tarea programada pasa a «no apto» a quien no la tenga.
+ * antes de que le falte; desde ese día no es apto quien no la tenga. No cambia nada de lo que ya venció, así que no hace falta
+ * registrarlo antes.
  */
 export async function exigirAcreditacion(
   deps: DependenciasDeAcceso,
@@ -432,7 +503,7 @@ export async function exigirAcreditacion(
   }
 }
 
-/** Deja de exigirla. Quien solo por ella no era apto vuelve a serlo con la próxima corrida de la tarea programada. */
+/** Deja de exigirla. Quien solo por ella no era apto vuelve a serlo en el acto, y queda registrado desde cuándo no lo fue. */
 export async function retirarAcreditacion(
   deps: DependenciasDeAcceso,
   usuario: Usuario,
@@ -445,6 +516,7 @@ export async function retirarAcreditacion(
     const fila = await consultaDeAcreditaciones(trx).where("a.id", "=", id).forUpdate().executeTakeFirst();
     if (!fila) throw noEncontrado("Acreditación", id);
     if (fila.retirada_en) throw conflicto("La acreditación ya está retirada");
+    const operadores = await registrarLoVencidoDe(deps, trx, "todos");
     const actor = actorDe(usuario);
     const retirada_en = ahora(deps);
     await trx
@@ -466,6 +538,7 @@ export async function retirarAcreditacion(
       ...EVENTOS_DE_ACCESO.acreditacionRetirada,
       datos: { acreditacionId: id, empresaId, codigo, retiradaEn: iso(retirada_en) },
     });
+    for (const operador of operadores) await reevaluarSiYaSeRegistro(deps, trx, operador, actor);
     return despues;
   });
 }

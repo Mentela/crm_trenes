@@ -6,10 +6,12 @@ import { enTransaccion, sql } from "@crm/db";
 import { type Evento, publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { conflicto, noEncontrado, nuevoId } from "@crm/nucleo";
+import { fechaCivilAR } from "@crm/plazos";
 import { type DatosUnidad, EVENTOS_DE_ACCESO } from "../contratos.ts";
 import type { TablasDeAcceso } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import {
+  ADELANTO_TOLERADO_MS,
   type CondicionDeLaUnidad,
   errorDeDiametro,
   errorDeIdentificacion,
@@ -23,13 +25,14 @@ import {
 } from "../dominio/materialRodante.ts";
 import { exigirSinErrores, fechaValida, LARGO_MAXIMO_DE_TEXTO } from "../dominio/operadores.ts";
 import { actorDe } from "../dominio/separacion.ts";
-import { evidenciasEvaluables } from "./aptitud.ts";
+import { evidenciasEvaluables, registrarLoVencidoDe } from "./aptitud.ts";
 import {
   ahora,
   alcanceDeLectura,
   comoTexto,
   condicionDeAlcance,
   type Db,
+  type DelSistema,
   type DependenciasDeAcceso,
   esDuplicado,
   exigirFiscalizador,
@@ -67,8 +70,16 @@ export type UnidadConSituacion = Unidad & {
 const TIPO = "Unidad";
 const recurso = (id: string) => `acceso.unidad/${id}`;
 
-/** Cada unidad con su última medición, el mínimo que rige hoy para su tipo y lo último que dijo STC: una sola consulta. */
-const consultaDeUnidades = (db: Db | Trx, hoy: string) =>
+/** De cuándo es lo que dijo STC: ninguna verificación es posterior a cuando se recibió, diga lo que diga su fecha. */
+const DE_CUANDO_ES = sql<Date>`least(s.verificada_en, s.registrado_en)`;
+
+/**
+ * Cada unidad con su última medición, el mínimo que rige para su tipo y lo último que dijo STC: una sola consulta.
+ *
+ * Una verificación con fecha futura no tapa a las que llegan después, porque se ordena por cuándo se recibió, y un «compatible»
+ * no cuenta antes de su fecha. Un «incompatible» cuenta en el acto: es el lado seguro.
+ */
+const consultaDeUnidades = (db: Db | Trx, ahora: Date) =>
   db
     .selectFrom("acceso.unidades as u")
     .leftJoinLateral(
@@ -89,7 +100,7 @@ const consultaDeUnidades = (db: Db | Trx, hoy: string) =>
           .selectFrom("acceso.diametros_minimos as d")
           .select("d.minimo_mm")
           .whereRef("d.tipo", "=", "u.tipo")
-          .where("d.rige_desde", "<=", sql<Date>`${hoy}::date`)
+          .where("d.rige_desde", "<=", sql<Date>`${fechaCivilAR(ahora)}::date`)
           .orderBy("d.rige_desde", "desc")
           .orderBy("d.secuencia", "desc")
           .limit(1)
@@ -101,9 +112,16 @@ const consultaDeUnidades = (db: Db | Trx, hoy: string) =>
         eb
           .selectFrom("acceso.compatibilidades_de_stc as s")
           .select(["s.compatible", "s.identificador", "s.version_de_la_terminal", "s.verificada_en"])
+          .select(DE_CUANDO_ES.as("en"))
           .whereRef("s.operador_empresa_id", "=", "u.operador_empresa_id")
           .whereRef("s.locomotora", "=", "u.identificacion")
-          .orderBy("s.verificada_en", "desc")
+          .where((e) =>
+            e.or([
+              e("s.compatible", "=", false),
+              e("s.verificada_en", "<=", new Date(ahora.getTime() + ADELANTO_TOLERADO_MS)),
+            ]),
+          )
+          .orderBy(DE_CUANDO_ES, "desc")
           .orderBy("s.secuencia", "desc")
           .limit(1)
           .as("stc"),
@@ -129,6 +147,7 @@ const consultaDeUnidades = (db: Db | Trx, hoy: string) =>
       "stc.identificador",
       "stc.version_de_la_terminal",
       "stc.verificada_en",
+      "stc.en",
     ]);
 type Fila = Awaited<ReturnType<ReturnType<typeof consultaDeUnidades>["executeTakeFirstOrThrow"]>>;
 
@@ -162,7 +181,7 @@ async function conSituacion(db: Db | Trx, filas: readonly Fila[], hoy: string): 
     const { faltas, condiciones } = evaluarUnidad(
       {
         evidencias: evidencias.get(fila.id) ?? [],
-        compatibleSegunStc: fila.compatible,
+        stc: fila.compatible === null || !fila.en ? null : { compatible: fila.compatible, en: fila.en },
         diametroMm: rueda?.diametroMm ?? null,
         minimoMm,
       },
@@ -211,7 +230,7 @@ const publicada = (u: Unidad): DatosUnidad => ({
 });
 
 async function unidadPorId(deps: DependenciasDeAcceso, db: Db | Trx, id: string): Promise<UnidadConSituacion> {
-  const fila = await consultaDeUnidades(db, hoy(deps)).where("u.id", "=", id).executeTakeFirstOrThrow();
+  const fila = await consultaDeUnidades(db, ahora(deps)).where("u.id", "=", id).executeTakeFirstOrThrow();
   const [unidad] = await conSituacion(db, [fila], hoy(deps));
   return unidad as UnidadConSituacion;
 }
@@ -369,7 +388,7 @@ export async function leerUnidad(
   usuario: Usuario,
   id: string,
 ): Promise<UnidadConSituacion> {
-  const fila = await consultaDeUnidades(deps.db, hoy(deps)).where("u.id", "=", id).executeTakeFirst();
+  const fila = await consultaDeUnidades(deps.db, ahora(deps)).where("u.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
   const [unidad] = await conSituacion(deps.db, [fila], hoy(deps));
@@ -384,7 +403,7 @@ export async function listarUnidades(
   filtro: FiltroDeUnidades,
 ): Promise<{ unidades: UnidadConSituacion[]; siguiente: string | null }> {
   const limite = limiteDeListado(filtro.limite);
-  let consulta = consultaDeUnidades(deps.db, hoy(deps))
+  let consulta = consultaDeUnidades(deps.db, ahora(deps))
     .where(condicionDeAlcance(alcanceDeLectura(filtroDeAlcance(usuario, "leer")), "u"))
     .orderBy("u.id")
     .limit(limite + 1);
@@ -425,7 +444,7 @@ export async function evaluarFormacion(
     const mensaje = `Entre 1 y ${UNIDADES_POR_FORMACION} unidades distintas`;
     exigirSinErrores([{ campo: "unidades", mensaje }], "La formación", "formacion-invalida");
   }
-  const filas = await consultaDeUnidades(deps.db, hoy(deps))
+  const filas = await consultaDeUnidades(deps.db, ahora(deps))
     .where("u.operador_id", "=", operadorId)
     .where("u.identificacion", "in", pedidas)
     .execute();
@@ -553,20 +572,17 @@ const VERSION_DE_LA_COMPATIBILIDAD = 1;
 
 /**
  * Guarda lo que informa STC de la terminal de una locomotora (`stc.terminal.compatibilidad`; ADR 0009 §3). Idempotente por el
- * id del evento; uno que llega tarde no pisa al más nuevo, porque vale el de verificación más reciente. Uno que no se puede
- * leer falla, para que se reintente y quede a la vista: ignorarlo dejaría circular con un equipo incompatible.
+ * id del evento; uno que llega tarde no pisa al más nuevo, porque vale el de verificación más reciente. Como todo cambio que
+ * puede tocar la aptitud, registra antes lo que ya había vencido de ese operador. Uno que no se puede leer falla, para que se reintente y quede a la vista: ignorarlo dejaría circular con un equipo incompatible.
  */
-export async function guardarCompatibilidadDeStc(
-  deps: Pick<DependenciasDeAcceso, "concesion">,
-  trx: Trx,
-  evento: Evento,
-): Promise<void> {
+export async function guardarCompatibilidadDeStc(deps: DelSistema, trx: Trx, evento: Evento): Promise<void> {
   const lectura = leerCompatibilidadDeStc(evento.datos);
   if (evento.version !== VERSION_DE_LA_COMPATIBILIDAD || "invalidos" in lectura) {
     const campos = "invalidos" in lectura ? lectura.invalidos : ["version del evento"];
     throw new Error(`${evento.tipo} no se puede leer: ${campos.join(", ")}`);
   }
   const { leida } = lectura;
+  await registrarLoVencidoDe(deps, trx, leida);
   const id = nuevoId("cst");
   const nueva = await trx
     .insertInto("acceso.compatibilidades_de_stc")
@@ -581,7 +597,7 @@ export async function guardarCompatibilidadDeStc(
       verificada_en: leida.verificadaEn,
       evento_id: evento.id,
       conservar_hasta: conservarHasta(deps.concesion.finDeConcesion),
-      registrado_en: sql<Date>`now()`,
+      registrado_en: ahora(deps),
     })
     .onConflict((oc) => oc.column("evento_id").doNothing())
     .returning("id")

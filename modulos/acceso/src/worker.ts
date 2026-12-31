@@ -39,14 +39,15 @@ export type ConfiguracionDelWorker = {
  * REQ-ACC-021: la compatibilidad de los equipos que informa STC, suscripta por su nombre (ADR 0009 §3). `apps/worker` lo tiene
  * que registrar ANTES de que STC empiece a publicar (T2-66): sin él, un equipo incompatible no se conoce acá.
  */
-export function crearSuscriptoresDeAcceso({ concesion }: ConfiguracionDelWorker): Suscriptor[] {
+export function crearSuscriptoresDeAcceso({ concesion, reloj }: ConfiguracionDelWorker): Suscriptor[] {
   return [
     ...suscriptores,
     {
       nombre: COMPATIBILIDAD_DESDE_STC,
       tipos: [EVENTO_COMPATIBILIDAD_DE_STC],
       async manejar(evento, trx) {
-        await guardarCompatibilidadDeStc({ concesion }, trx as unknown as Transaction<TablasDeAcceso>, evento);
+        const deps = { concesion, ...(reloj ? { reloj } : {}) };
+        await guardarCompatibilidadDeStc(deps, trx as unknown as Transaction<TablasDeAcceso>, evento);
       },
     },
   ];

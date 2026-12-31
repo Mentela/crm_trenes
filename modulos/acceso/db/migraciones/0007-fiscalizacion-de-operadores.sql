@@ -69,6 +69,8 @@ create table cargas_de_evidencias (
   huella text not null check (huella ~ '^[0-9a-f]{64}$'),
   -- 32 bytes al azar: la auditoría lleva el compromiso de la huella con esta sal (`src/dominio/compromisoDeHuellas.ts`).
   sal text not null unique check (sal ~ '^[0-9a-f]{64}$'),
+  -- Entró con el tope de cargas alcanzado, por el cupo de quien renueva una condición (`src/dominio/limiteDeCargas.ts`).
+  por_renovacion boolean not null,
   conservar_hasta date not null,
   registrado_por text not null,
   registrado_en timestamptz not null,
@@ -77,6 +79,11 @@ create table cargas_de_evidencias (
   constraint carga_de_la_unidad foreign key (unidad_id, operador_id) references unidades (id, operador_id)
 );
 create index cargas_de_evidencias_para_retomar on cargas_de_evidencias (registrado_por, huella);
+-- Los topes de cargas: por persona, por operador y por condición que se renueva.
+create index cargas_de_evidencias_por_persona on cargas_de_evidencias (registrado_por, registrado_en desc);
+create index cargas_de_evidencias_por_operador on cargas_de_evidencias (operador_empresa_id, registrado_en desc);
+create index cargas_de_evidencias_por_renovacion on cargas_de_evidencias (operador_id, condicion, registrado_en desc)
+  where por_renovacion;
 
 create table evidencias (
   id text primary key references cargas_de_evidencias (id),
@@ -147,12 +154,15 @@ create table aptitudes (
   operador_id text not null,
   numero integer not null check (numero >= 1),
   apto boolean not null,
+  -- Desde cuándo es apto, o no lo es, y cuándo lo supo el sistema: la multa es por circular incumpliendo (anexo IV 5.2).
   desde timestamptz not null,
+  detectada_en timestamptz not null,
   -- `[{ "condicion", "causa" }]`: códigos, sin textos escritos a mano.
   faltas jsonb not null check (jsonb_typeof(faltas) = 'array' and apto = (faltas = '[]'::jsonb)),
   conservar_hasta date not null,
   registrado_por text not null,
   registrado_en timestamptz not null,
+  constraint se_detecta_despues check (detectada_en >= desde),
   constraint una_aptitud_por_numero unique (operador_id, numero),
   constraint aptitud_del_operador foreign key (operador_id, operador_empresa_id, linea)
     references operadores (id, operador_empresa_id, linea)
@@ -208,7 +218,9 @@ create table mediciones_de_rueda (
 create index mediciones_de_rueda_por_unidad on mediciones_de_rueda (unidad_id, medida_el desc, secuencia desc);
 
 -- Lo que informa STC de la terminal de cada locomotora (`stc.terminal.compatibilidad`, ADR 0009 §3). Puede llegar antes que
--- la unidad: se cruzan por la empresa del operador y la identificación. El evento no trae línea.
+-- la unidad: se cruzan por la empresa del operador y la identificación. El evento no trae línea. Se ordenan por la fecha de la
+-- verificación o la de recepción, la anterior de las dos: ninguna se verificó después de recibirla, y una con fecha futura
+-- no puede tapar a las que siguen.
 create table compatibilidades_de_stc (
   id text primary key check (id ~ '^cst_[0-9a-f-]{36}$'),
   secuencia bigint generated always as identity,
@@ -224,7 +236,7 @@ create table compatibilidades_de_stc (
   registrado_en timestamptz not null
 );
 create index compatibilidades_de_stc_por_locomotora
-  on compatibilidades_de_stc (operador_empresa_id, locomotora, verificada_en desc, secuencia desc);
+  on compatibilidades_de_stc (operador_empresa_id, locomotora, least(verificada_en, registrado_en) desc, secuencia desc);
 
 do $$
 declare
@@ -252,6 +264,23 @@ begin
       for each row execute function acceso.empresas_inmutables()', tabla);
   end loop;
 end $$;
+
+-- De una unidad solo se corrigen el tipo y la tara, con la versión de a uno. Se compara la fila entera, así que una columna
+-- que se agregue después tampoco cambia, salvo que se diga acá.
+create function acceso.unidad_inmutable() returns trigger
+language plpgsql as $$
+begin
+  if new.version is distinct from old.version + 1
+     or to_jsonb(new) - array['tipo', 'tara_kg', 'version'] is distinct from
+        to_jsonb(old) - array['tipo', 'tara_kg', 'version'] then
+    raise exception 'acceso.unidades: de la unidad % solo cambian el tipo y la tara, con su versión de a uno', old.id
+      using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end;
+$$;
+create trigger unidad_inmutable before update on unidades
+  for each row execute function acceso.unidad_inmutable();
 
 -- De una acreditación solo cambia su retiro, una vez.
 create function acceso.acreditacion_inmutable() returns trigger

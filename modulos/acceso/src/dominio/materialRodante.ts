@@ -34,15 +34,16 @@ export type UnidadEvaluada<E> = { faltas: FaltaDeLaUnidad[]; condiciones: Record
 
 /**
  * Técnico 5.4.3.1, 5.6.3 inc. 4 y 6, y 27.8.2. La compatibilidad es la última que informó STC; mientras no informe ninguna,
- * la que el concesionario aceptó a mano. Sin un mínimo de rueda configurado para el tipo no se puede decir que cumple.
+ * la que el concesionario aceptó a mano. Si el concesionario la revocó después de esa verificación, falta hasta que STC verifique
+ * de nuevo: es más nuevo que lo que dijo STC. Sin un mínimo de rueda configurado para el tipo no se puede decir que cumple.
  * Interpretación: validar con el asesor. El técnico 5.6.3 inc. 6 pide el equipo al material rodante sin distinguir: se le
  * exige a toda unidad, también a la remolcada.
  */
 export function evaluarUnidad<E extends EvidenciaEvaluada>(
   unidad: {
     evidencias: readonly E[];
-    /** Lo último que dijo STC; `null`, todavía nada. */
-    compatibleSegunStc: boolean | null;
+    /** Lo último que dijo STC y de cuándo es; `null`, todavía nada. */
+    stc: { compatible: boolean; en: Date } | null;
     diametroMm: number | null;
     minimoMm: number | null;
   },
@@ -60,8 +61,13 @@ export function evaluarUnidad<E extends EvidenciaEvaluada>(
   };
   const faltas: FaltaDeLaUnidad[] = [];
   for (const condicion of Object.keys(condiciones) as CondicionDeLaUnidad[]) {
-    if (condicion === "equipo-compatible" && unidad.compatibleSegunStc !== null) {
-      if (!unidad.compatibleSegunStc) faltas.push({ condicion, causa: "incompatible" });
+    if (condicion === "equipo-compatible" && unidad.stc !== null) {
+      const { compatible, en } = unidad.stc;
+      const revocada = unidad.evidencias.some(
+        (e) => e.condicion === condicion && e.revocadaEn !== null && e.revocadaEn >= en,
+      );
+      if (!compatible) faltas.push({ condicion, causa: "incompatible" });
+      else if (revocada) faltas.push({ condicion, causa: "revocada" });
       continue;
     }
     const { causa } = condiciones[condicion];
@@ -109,6 +115,9 @@ export type CompatibilidadDeStc = {
   compatible: boolean;
   verificadaEn: Date;
 };
+
+/** Lo que se le admite al reloj de STC de adelanto respecto del nuestro. Más que eso es una fecha futura. */
+export const ADELANTO_TOLERADO_MS = 5 * 60 * 1000;
 
 export const EVENTO_COMPATIBILIDAD_DE_STC = "stc.terminal.compatibilidad";
 

@@ -25,7 +25,7 @@ type Caso = {
   textos: string[];
 };
 
-const { concesionarioA, concesionarioB, operadorNorte } = USUARIOS;
+const { concesionarioA, concesionarioB, concesionarioConReservados, operadorNorte } = USUARIOS;
 
 const NO_ADMITIDOS = [
   { nombre: "U+0000", caracter: "\u0000", mensaje: "No puede contener el carácter nulo (U+0000)" },
@@ -284,6 +284,14 @@ const POR_RECURSO: Record<string, Caso[]> = {
     },
     lectura("/acceso/evidencias", "evidenciaPresentada"),
     { metodo: "GET", ruta: "/acceso/evidencias/:id/archivo", id: id("evidenciaPresentada"), textos: ["ruta.id"] },
+    {
+      metodo: "POST",
+      ruta: "/acceso/evidencias/:id/archivo/lecturas",
+      id: id("evidenciaPresentada"),
+      usuario: concesionarioConReservados,
+      cuerpo: () => ({ motivo: "Verificarla antes de aceptarla" }),
+      textos: ["ruta.id", "cuerpo.motivo"],
+    },
     {
       metodo: "POST",
       ruta: "/acceso/evidencias/:id/resolucion",

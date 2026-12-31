@@ -6,8 +6,16 @@ import { type Entorno, prepararEntorno, TAMANO_MAXIMO_DE_ARCHIVO, USUARIOS } fro
 import { archivo, ayudas, CONDICIONES, evidencia, MOTIVO, pdf, RESPONSABLE } from "../fiscalizacion.test-utils.ts";
 import { crearTareasDeAcceso } from "../worker.ts";
 
-const { concesionarioA, concesionarioB, operadorNorte, operadorSur, concesionarioDelOperador, subcontratista, cnrt } =
-  USUARIOS;
+const {
+  concesionarioA,
+  concesionarioB,
+  concesionarioConReservados,
+  operadorNorte,
+  operadorSur,
+  concesionarioDelOperador,
+  subcontratista,
+  cnrt,
+} = USUARIOS;
 /** Operador y concesionario de la concesionaria, con Belgrano en su alcance. */
 const operadorDeLaConcesionaria = { ...concesionarioA, id: "u-op-conc", roles: ["operador" as const] };
 
@@ -26,6 +34,12 @@ const correrLaTarea = async () => {
   const [tarea] = crearTareasDeAcceso({ concesion: entorno.dependencias.concesion, reloj: entorno.reloj });
   await tarea?.manejar({ db: entorno.db as never, senal: new AbortController().signal, trabajoId: "t" });
 };
+/** Lo que el log anotó como error desde esa línea: quién y qué evidencia, sin nada más de ella. */
+const erroresDelLog = (desde: number) =>
+  entorno.log.slice(desde).flatMap((linea) => {
+    const { level, usuario, evidencia: cual, msg } = JSON.parse(linea);
+    return level >= 50 ? [{ usuario, evidencia: cual, msg }] : [];
+  });
 
 const HOY = "2026-06-10T15:00:00-03:00";
 let norte: string;
@@ -69,8 +83,10 @@ describe("las seis condiciones", () => {
       empresaId: "concesionaria",
       operadorEmpresaId: "cargas-norte",
       linea: "belgrano",
+      numero: 6,
       apto: true,
       desde: "2026-06-10T18:00:00.000Z",
+      detectadaEn: "2026-06-10T18:00:00.000Z",
       motivo: null,
       faltas: [],
     });
@@ -174,12 +190,14 @@ describe("vencimientos", () => {
     expect((await publicadas(id)).at(-1)).toMatchObject({ apto: true });
     entorno.reloj.fijar("2027-01-01T00:05:00-03:00");
     // Se calcula al leer: no espera a la tarea.
-    expect(await aptitudDe(id)).toMatchObject({ apto: false, desde: null });
+    expect(await aptitudDe(id)).toMatchObject({ apto: false, desde: "2027-01-01T03:00:00.000Z" });
     const antes = (await publicadas(id)).length;
     await correrLaTarea();
     await correrLaTarea();
     const nuevas = (await publicadas(id)).slice(antes);
-    expect(nuevas).toMatchObject([{ apto: false, desde: "2027-01-01T03:05:00.000Z" }]);
+    expect(nuevas).toMatchObject([
+      { apto: false, desde: "2027-01-01T03:00:00.000Z", detectadaEn: "2027-01-01T03:05:00.000Z" },
+    ]);
     expect(nuevas[0]?.faltas).toEqual(CONDICIONES.map((condicion) => ({ condicion, causa: "vencida" })));
   });
 
@@ -423,7 +441,7 @@ describe("el archivo de la evidencia (ADR 0002; Ley 25.326)", () => {
     expect(await guardado()).toEqual({ ...antes, cargas: (antes.cargas ?? 0) + 1 });
   });
 
-  it("REQ-ACC-020: el archivo lo bajan su operador, el concesionario y la CNRT; cada pedido se audita, también el rechazado", async () => {
+  it("REQ-ACC-020: el operador baja lo que cargó su empresa; lo de otra es 404; la CNRT y el concesionario sin el rol, 403; todo se audita", async () => {
     const contenido = pdf();
     const { id } = await hacer(
       operadorNorte,
@@ -431,33 +449,101 @@ describe("el archivo de la evidencia (ADR 0002; Ley 25.326)", () => {
       evidencia("personal-habilitado", { archivo: archivo(contenido) }),
     );
     const url = `/acceso/evidencias/${id}/archivo`;
-    for (const quien of [operadorNorte, concesionarioA, cnrt]) {
-      const antes = (await guardado()).registros ?? 0;
-      const respuesta = await pedir(quien, "GET", url);
-      expect(respuesta.statusCode, respuesta.body).toBe(200);
-      expect(respuesta.headers["cache-control"]).toBe("no-store");
-      expect(new Uint8Array(await (await fetch(respuesta.json().url)).arrayBuffer())).toEqual(contenido);
-      expect((await guardado()).registros).toBe(antes + 1);
-    }
-    for (const quien of [operadorSur, concesionarioDelOperador, subcontratista]) {
-      const antes = (await guardado()).registros ?? 0;
-      expect((await pedir(quien, "GET", url)).statusCode).toBe(404);
-      expect((await guardado()).registros).toBe(antes + 1);
+    const antes = (await guardado()).registros ?? 0;
+    const respuesta = await pedir(operadorNorte, "GET", url);
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+    expect(respuesta.headers["cache-control"]).toBe("no-store");
+    expect(new Uint8Array(await (await fetch(respuesta.json().url)).arrayBuffer())).toEqual(contenido);
+    expect((await guardado()).registros).toBe(antes + 1);
+
+    for (const [quien, estado] of [
+      [operadorSur, 404],
+      [subcontratista, 404],
+      [cnrt, 403],
+      [concesionarioA, 403],
+      // Tener el rol no alcanza: por esta ruta no dice para qué lo quiere.
+      [concesionarioConReservados, 403],
+      [concesionarioDelOperador, 403],
+    ] as const) {
+      const previos = (await guardado()).registros ?? 0;
+      const rechazo = await pedir(quien, "GET", url);
+      expect(rechazo.statusCode, `${quien.id} ${rechazo.body}`).toBe(estado);
+      expect((await guardado()).registros, quien.id).toBe(previos + 1);
     }
 
-    for (const [quien, mensaje] of [
-      [operadorSur, "No se pudo auditar un intento rechazado de ver una evidencia"],
-      [concesionarioA, "No se pudo auditar el pedido de una evidencia: no se mostró"],
-    ] as const) {
-      const desde = entorno.log.length;
-      const ocupada = await conLaAuditoriaOcupada(() => pedir(quien, "GET", url));
-      expect(ocupada.statusCode, ocupada.body).toBe(503);
-      const errores = entorno.log.slice(desde).flatMap((linea) => {
-        const { level, usuario, evidencia: cual, msg } = JSON.parse(linea);
-        return level >= 50 ? [{ usuario, evidencia: cual, msg }] : [];
-      });
-      expect(errores).toEqual([{ usuario: quien.id, evidencia: id, msg: mensaje }]);
+    // Lo que cargó el concesionario sobre este operador no lo cargó su empresa.
+    const ajena = await hacer(
+      concesionarioA,
+      `/acceso/operadores/${norte}/evidencias`,
+      evidencia("personal-habilitado"),
+    );
+    expect((await pedir(operadorNorte, "GET", `/acceso/evidencias/${ajena.id}/archivo`)).statusCode).toBe(404);
+
+    const desde = entorno.log.length;
+    const ocupada = await conLaAuditoriaOcupada(() => pedir(operadorSur, "GET", url));
+    expect(ocupada.statusCode, ocupada.body).toBe(503);
+    expect(erroresDelLog(desde)).toEqual([
+      { usuario: "u-op-sur", evidencia: id, msg: "No se pudo auditar un intento rechazado de ver una evidencia" },
+    ]);
+  }, 30_000);
+
+  it("REQ-ACC-020: el concesionario baja el archivo solo con el rol de datos reservados y un motivo, que queda guardado y no sale en la auditoría", async () => {
+    // Después de la revocación de más arriba: una anterior no se podría aceptar.
+    entorno.reloj.fijar("2026-06-20T10:00:00-03:00");
+    const contenido = pdf();
+    const { id } = await hacer(
+      operadorNorte,
+      `/acceso/operadores/${norte}/evidencias`,
+      evidencia("personal-habilitado", { archivo: archivo(contenido) }),
+    );
+    const url = `/acceso/evidencias/${id}/archivo/lecturas`;
+    const motivo = "Controlar la licencia de Ramiro Reservado antes de aceptarla";
+    const previos = await guardado();
+    for (const quien of [concesionarioA, operadorNorte, operadorSur, subcontratista, cnrt]) {
+      const respuesta = await pedir(quien, "POST", url, { motivo });
+      expect(respuesta.statusCode, `${quien.id} ${respuesta.body}`).toBe(403);
     }
+    for (const vacio of ["", "   ", "x".repeat(501)]) {
+      const respuesta = await pedir(concesionarioConReservados, "POST", url, { motivo: vacio });
+      expect(respuesta.statusCode, respuesta.body).toBe(422);
+      expect(respuesta.json().errores.map((e: { campo: string }) => e.campo)).toEqual(["motivo"]);
+    }
+    expect((await pedir(concesionarioConReservados, "POST", url, {})).statusCode).toBe(400);
+    expect(await guardado()).toEqual(previos);
+    // El rol no amplía el alcance.
+    const soloUrquiza = {
+      ...concesionarioConReservados,
+      id: "u-conc-urquiza",
+      alcance: { ...concesionarioConReservados.alcance, lineas: ["urquiza"] },
+    };
+    expect((await pedir(soloUrquiza, "POST", url, { motivo })).statusCode).toBe(404);
+    const deOtraEmpresa = { ...concesionarioConReservados, id: "u-otro", empresa: "cargas-norte" };
+    expect((await pedir(deOtraEmpresa, "POST", url, { motivo })).statusCode).toBe(403);
+
+    const antes = (await guardado()).registros ?? 0;
+    const respuesta = await pedir(concesionarioConReservados, "POST", url, { motivo: `  ${motivo} ` });
+    expect(respuesta.statusCode, respuesta.body).toBe(200);
+    expect(respuesta.headers["cache-control"]).toBe("no-store");
+    expect(new Uint8Array(await (await fetch(respuesta.json().url)).arrayBuffer())).toEqual(contenido);
+    expect((await guardado()).registros).toBe(antes + 1);
+    const { rows } = await sql<{ actor: string; despues: Record<string, unknown>; texto: string }>`
+      select r.actor, r.despues, t.texto from auditoria.registro r
+        join acceso.textos_de_la_auditoria t on t.id = r.despues->'textosGuardados'->0->>'id'
+       where r.recurso = ${`acceso.evidencia/${id}`} and r.accion = 'leer-archivo'`.execute(entorno.dbDuena);
+    expect(rows).toMatchObject([
+      { actor: "usuario:u-conc-r", texto: motivo, despues: { evidenciaId: id, motivo: "[reservado]" } },
+    ]);
+    expect(await loQueSalio()).not.toContain("Ramiro");
+
+    // Quien la acepta puede verla antes: el mismo usuario, con los dos roles.
+    await hacer(concesionarioConReservados, `/acceso/evidencias/${id}/resolucion`, { resultado: "aceptada" });
+
+    const desde = entorno.log.length;
+    const ocupada = await conLaAuditoriaOcupada(() => pedir(concesionarioConReservados, "POST", url, { motivo }));
+    expect(ocupada.statusCode, ocupada.body).toBe(503);
+    expect(erroresDelLog(desde)).toEqual([
+      { usuario: "u-conc-r", evidencia: id, msg: "No se pudo auditar el pedido de una evidencia: no se mostró" },
+    ]);
   }, 30_000);
 
   it("REQ-ACC-020: ni el responsable, ni los motivos, ni la huella salen en la auditoría, los eventos, el log o los errores", async () => {

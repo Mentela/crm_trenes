@@ -183,6 +183,8 @@ export type TablasDeAcceso = {
     /** Reservadas (Ley 25.326): ninguna ruta las muestra. */
     huella: string;
     sal: string;
+    /** Entró por el cupo de renovación, con el tope alcanzado. */
+    por_renovacion: boolean;
     registrado_en: Instante;
   };
   "acceso.evidencias": Alcance & {
@@ -207,6 +209,7 @@ export type TablasDeAcceso = {
     numero: number;
     apto: boolean;
     desde: Instante;
+    detectada_en: Instante;
     faltas: ColumnType<Falta[], string, never>;
     registrado_en: Instante;
   };

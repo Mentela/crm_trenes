@@ -13,6 +13,7 @@ import {
   type FiltroDeUnidades,
   fijarDiametroMinimo,
   leerAptitud,
+  leerArchivoDeLaEvidencia,
   leerEvidencia,
   leerUnidad,
   listarAcreditaciones,
@@ -32,7 +33,7 @@ import {
   revocarEvidencia,
   urlDeLaEvidencia,
 } from "../aplicacion/index.ts";
-import { erroresDeEscritura, erroresDeLectura, erroresSinEntrada, parametroId } from "./esquemas.ts";
+import { erroresDeCarga, erroresDeEscritura, erroresDeLectura, erroresSinEntrada, parametroId } from "./esquemas.ts";
 import * as esquemas from "./esquemasDeFiscalizacion.ts";
 
 const EVIDENCIAS = "/acceso/evidencias";
@@ -133,6 +134,7 @@ export function rutasDeFiscalizacion(app: FastifyInstance, dependencias: Depende
             esquemas.evidencia,
             201,
           ),
+          response: { 201: esquemas.evidencia, ...erroresDeEscritura, ...erroresDeCarga },
           params: parametroId,
         },
       },
@@ -177,7 +179,8 @@ export function rutasDeFiscalizacion(app: FastifyInstance, dependencias: Depende
       schema: {
         ...lectura(
           "URL temporal del archivo de una evidencia",
-          "Puede tener datos de personas (Ley 25.326): cada pedido queda auditado antes de responder.",
+          "Para el operador, solo de lo que cargó su empresa. Puede tener datos de personas (Ley 25.326): cada pedido queda " +
+            "auditado antes de responder.",
           esquemas.urlDelArchivo,
         ),
         params: parametroId,
@@ -186,6 +189,29 @@ export function rutasDeFiscalizacion(app: FastifyInstance, dependencias: Depende
     async (request, reply) => {
       reply.header("cache-control", "no-store");
       return urlDeLaEvidencia(dependencias, usuarioDe(request), request.params.id, request.log);
+    },
+  );
+
+  // Es POST porque cada lectura deja un registro y el motivo viaja en el cuerpo, no en la dirección ni en los logs.
+  app.post<PorId & { Body: { motivo: string } }>(
+    `${EVIDENCIAS}/:id/archivo/lecturas`,
+    {
+      config: { permiso: { rol: "datos_reservados", accion: "leer", recurso: "acceso.evidencia" } },
+      schema: {
+        ...escritura(
+          "URL temporal del archivo de una evidencia, para el concesionario",
+          "Exige el rol de datos reservados y un motivo (Ley 25.326), que se guarda reservado: la auditoría lleva su id.",
+          esquemas.lecturaDelArchivo,
+          esquemas.urlDelArchivo,
+          200,
+        ),
+        params: parametroId,
+      },
+    },
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      const { params, body, log } = request;
+      return leerArchivoDeLaEvidencia(dependencias, usuarioDe(request), params.id, body, log);
     },
   );
 
