@@ -18,6 +18,7 @@ import {
   textosDelRegistro,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { acortarElPlazoAlCerrar, servirSinTerminar } from "../lecturaLenta.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 
 const HORA = 60 * 60 * 1000;
@@ -665,6 +666,79 @@ describe("el tope de tamaño configurado es menor que un PDF que ya se había ac
   });
 });
 
+describe("la huella de un PDF sin metadato y más largo que el registrado (T1-565)", () => {
+  it("REQ-BIE-006: el pedido y la auditoría llevan la huella y el tamaño del archivo entero; si pasa el máximo, su tamaño y el tope, sin huella", async () => {
+    const { pendiente } = await conElControlPerdido();
+    const maximo = pendiente.tamano + 50;
+    entorno.dependencias.tamanoMaximoDeArchivo = maximo;
+    for (const [largo, entero] of [
+      [maximo + 1, false],
+      [maximo, true],
+    ] as const) {
+      const otro = new Uint8Array(largo).fill(0x20);
+      otro.set(contenidoDe("pendiente"));
+      const version = await escribirDirecto(elReal().directo, pendiente.clave, otro, { tipo: "application/pdf" });
+      const huella = entero ? huellaDe(otro) : null;
+      const creado = await pedido(pendiente);
+      expect(creado).toMatchObject({
+        hallazgo: "tamano-distinto",
+        quedaria: "huella-distinta",
+        encontrado: { version, huella },
+      });
+      const accion = entero ? "confirmar-cierre-de-pdf" : "rechazar-cierre-de-pdf";
+      falla(entero ? await confirmar(creado.id) : await terminar(creado.id, "rechazo"), 200);
+      const registros = (await auditoria()).filter((r) => r.recurso === `bienes.cierre-de-pdf/${creado.id}`);
+      expect(registros.map((r) => r.accion)).toEqual(["pedir-cierre-de-pdf", accion]);
+      expect(registros[0]?.despues.respuestaDelAlmacen).toEqual({
+        motivo: "tamano-distinto",
+        tamanoDeLaIntencion: pendiente.tamano,
+        encontrado: {
+          version,
+          tamano: largo,
+          huella,
+          huellaDelMetadato: null,
+          ...(entero ? {} : { topeDeLectura: maximo }),
+        },
+      });
+    }
+    expect(await estados(pendiente)).toEqual(["huella-distinta"]);
+  });
+
+  it("REQ-BIE-006: si no se termina de bajar en el plazo se cierra por su tamaño, y se confirma si después se lee entero, pero no con otro tamaño", async () => {
+    const { pendiente } = await conElControlPerdido();
+    const otro = new Uint8Array(pendiente.tamano + 50).fill(0x20);
+    const version = await escribirDirecto(elReal().directo, pendiente.clave, otro, { tipo: "application/pdf" });
+    const sinTerminar = await servirSinTerminar();
+    const plazo = acortarElPlazoAlCerrar();
+    const lento = (largo: number) => {
+      deLaConfiguracion = { ...elReal().almacen, urlFirmada: async () => sinTerminar.url(largo) };
+    };
+    try {
+      lento(otro.length);
+      const creado = await pedido(pendiente);
+      expect(creado).toMatchObject({
+        hallazgo: "tamano-distinto",
+        quedaria: "huella-distinta",
+        encontrado: { version, huella: null },
+      });
+      lento(otro.length + 1);
+      falla(await confirmar(creado.id), 409, "pdf-con-otro-hallazgo");
+      deLaConfiguracion = elReal().almacen;
+      falla(await confirmar(creado.id), 200);
+      expect(await estados(pendiente)).toEqual(["huella-distinta"]);
+      const registros = (await auditoria()).filter((r) => r.recurso === `bienes.cierre-de-pdf/${creado.id}`);
+      const visto = { version, tamano: otro.length, huellaDelMetadato: null };
+      expect(registros.map((r) => (r.despues.respuestaDelAlmacen as { encontrado: object }).encontrado)).toEqual([
+        { ...visto, huella: null, lecturaIncompleta: "plazo-vencido" },
+        { ...visto, huella: huellaDe(otro) },
+      ]);
+    } finally {
+      plazo.mockRestore();
+      await sinTerminar.cerrar();
+    }
+  });
+});
+
 describe("con el almacén equivocado no se cierra nada (T1-534)", () => {
   it("REQ-BIE-006: con la API apuntando a otro bucket no se pide ni se confirma ninguno, y no se registra ningún perdido", async () => {
     const { pendiente } = await conElControlPerdido();
@@ -1033,6 +1107,19 @@ describe("qué se puede pedir y cómo termina un pedido (T1-534)", () => {
     });
     await expect(responder("retirado", "usuario:u-colega", "No")).rejects.toMatchObject({
       constraint: "retira_quien_pidio",
+    });
+    // El tamaño es de un archivo que está, y no es negativo (T1-565). Otro pedido igual, con lo encontrado cambiado.
+    const conTamano = (version: string | null, tamano: number) =>
+      poolApp.query(
+        `insert into bienes.pedidos_de_cierre_de_pdf (id, intencion_id, empresa_id, linea, motivo, hallazgo, quedaria,
+           version_encontrada, tamano_encontrado, pedido_por, pedido_en)
+         select 'cpd_00000000-0000-4000-8000-000000000001', intencion_id, empresa_id, linea, motivo, $2, $3, $4, $5, pedido_por, pedido_en
+           from bienes.pedidos_de_cierre_de_pdf where id = $1`,
+        [id, ...(version ? ["tamano-distinto", "huella-distinta"] : ["archivo-ausente", "fallida"]), version, tamano],
+      );
+    await expect(conTamano(null, 10)).rejects.toMatchObject({ constraint: "tamano_de_lo_encontrado" });
+    await expect(conTamano("v1", -1)).rejects.toMatchObject({
+      constraint: "pedidos_de_cierre_de_pdf_tamano_encontrado_check",
     });
     // Confirmado sin cerrar el PDF, tampoco.
     await expect(responder("confirmado", "usuario:u-colega", null)).rejects.toMatchObject({ code: "23514" });

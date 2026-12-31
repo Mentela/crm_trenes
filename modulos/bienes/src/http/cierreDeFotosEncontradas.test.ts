@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AlmacenS3 } from "@crm/archivos";
 import type { Usuario } from "@crm/identidad";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ControlesCercanosSinComprobar } from "../aplicacion/comprobacionDelAlmacen.ts";
 import { conciliarFotosPendientes } from "../aplicacion/index.ts";
 import {
@@ -16,6 +16,7 @@ import {
   textosDelRegistro,
   USUARIOS,
 } from "../entorno.test-utils.ts";
+import { acortarElPlazoAlCerrar, servirSinTerminar } from "../lecturaLenta.test-utils.ts";
 import { escribirDirecto, marcarBorrado } from "../s3Directo.test-utils.ts";
 
 const HORA = 60 * 60 * 1000;
@@ -617,5 +618,237 @@ describe("dos pedidos a la vez que saltean las mismas guardadas (T1-536)", () =>
     const registradas = (await auditoria()).filter((r) => r.accion === "registrar-foto-guardada-perdida");
     expect(registradas.map((r) => r.despues.fotoId).sort()).toEqual(ids);
     expect((await eventos()).filter((e) => e.tipo === "bienes.foto-guardada-perdida")).toHaveLength(3);
+  });
+});
+
+describe("la huella del archivo encontrado y los controles del cierre (T1-565)", () => {
+  /** Dos pendientes seguidas que comparten el control perdido, con una guardada sana de cada lado. */
+  async function dosConElControlPerdido() {
+    await cargar("real", "anterior");
+    const control = await cargar("real", "control");
+    const [una, otra] = [await cargar("caida", "una"), await cargar("caida", "otra")];
+    await cargar("real", "ultima");
+    await perder(control);
+    esperar();
+    return [una, otra] as const;
+  }
+  /** Lo que la auditoría dice que respondió el almacén por cada foto. */
+  async function auditadas(accion: string) {
+    const registro = (await auditoria()).find((r) => r.accion === accion);
+    const fotos = registro?.despues.fotos as { id: string; respuestaDelAlmacen: object }[];
+    return Object.fromEntries(fotos.map((f) => [f.id, f.respuestaDelAlmacen]));
+  }
+
+  it("REQ-BIE-005: sin metadato y más larga que la registrada, el pedido y la auditoría llevan la huella y el tamaño del archivo entero; si pasa el máximo, su tamaño y el tope, sin huella", async () => {
+    const [cabe, pasa] = await dosConElControlPerdido();
+    const MAXIMO = 100;
+    const [enElMaximo, grande] = [new Uint8Array(MAXIMO).fill(0x41), new Uint8Array(MAXIMO + 1).fill(0x42)];
+    const versiones = [await escribir(cabe, enElMaximo, {}), await escribir(pasa, grande, {})];
+    entorno.dependencias.tamanoMaximoDeArchivo = MAXIMO;
+    const creado = await pedido(cabe, pasa);
+    expect(new Map(creado.fotos.map((f) => [f.fotoId, [f.hallazgo, f.encontrado]]))).toEqual(
+      new Map([
+        [cabe.id, ["archivo-sin-huella", { version: versiones[0], huella: huellaDe(enElMaximo) }]],
+        [pasa.id, ["archivo-sin-huella", { version: versiones[1], huella: null }]],
+      ]),
+    );
+    falla(await confirmar(creado.id), 200);
+    expect(await estados(cabe, pasa)).toEqual(["fallida", "fallida"]);
+    const motivo = "archivo-sin-huella";
+    const esperadas = {
+      [cabe.id]: {
+        motivo,
+        version: versiones[0],
+        huellas: { intencion: cabe.huella, metadato: null, recalculada: huellaDe(enElMaximo) },
+        tamano: MAXIMO,
+      },
+      [pasa.id]: {
+        motivo,
+        version: versiones[1],
+        huellas: { intencion: pasa.huella, metadato: null, recalculada: null },
+        tamano: MAXIMO + 1,
+        topeDeLectura: MAXIMO,
+      },
+    };
+    expect(await auditadas("pedir-cierre-de-fotos")).toEqual(esperadas);
+    expect(await auditadas("confirmar-cierre-de-fotos")).toEqual(esperadas);
+  });
+
+  it("REQ-BIE-005: es otra huella si no coincide el contenido, aunque el metadato diga que sí, y si no coincide el metadato, aunque el contenido sí", async () => {
+    const [porElContenido, porElMetadato] = await dosConElControlPerdido();
+    const otro = contenido("de otra cosa");
+    await escribir(porElContenido, otro, { sha256: porElContenido.huella });
+    await escribir(porElMetadato, contenido("otra"), { sha256: huellaDe(otro) });
+    const { fotos } = await pedido(porElContenido, porElMetadato);
+    expect(new Map(fotos.map((f) => [f.fotoId, [f.hallazgo, f.encontrado.huella]]))).toEqual(
+      new Map([
+        [porElContenido.id, ["otra-huella", huellaDe(otro)]],
+        [porElMetadato.id, ["otra-huella", porElMetadato.huella]],
+      ]),
+    );
+  });
+
+  it("REQ-BIE-005: si el archivo cambia entre que se mira su retención y se lee, 503 y no se cierra nada", async () => {
+    const { pendiente } = await conElControlPerdido();
+    await escribir(pendiente, contenido("de otra cosa"));
+    let miradas = 0;
+    reemplazos = {
+      consultar: async (clave) => {
+        const consultado = await elReal().almacen.consultar(clave);
+        // Lo que se miró ya no es lo que está en la clave cuando se lee.
+        if (clave === pendiente.clave && ++miradas === 1) await escribir(pendiente, contenido("de una tercera"));
+        return consultado;
+      },
+    };
+    falla(await pedirCierre([pendiente]), 503, "almacen-sin-comprobar");
+    expect(miradas).toBe(2);
+    expect(await todo()).toEqual({ auditoria: [], eventos: [] });
+    // Sin cambios en el medio, sale. Con otro contenido y su metadato el historial no se mira: no importa cuántas
+    // versiones tenga la clave.
+    reemplazos = {
+      versionesDe: async () => {
+        throw new Error("tiene más de 100 versiones y marcas de borrado");
+      },
+    };
+    const { id } = await pedido(pendiente);
+    const rechazo = { motivo: MOTIVO_DE_LA_RESPUESTA };
+    falla(await pedir(USUARIOS.colega, "POST", `${CIERRES}/${id}/rechazo`, rechazo), 200);
+    // Sin metadato, sí: 503.
+    await escribir(pendiente, contenido("de otra cosa"), {});
+    falla(await pedirCierre([pendiente]), 503, "almacen-sin-comprobar");
+  });
+
+  it("REQ-BIE-005: un motivo que la base no puede guardar da 422 al pedir, al rechazar y al retirar", async () => {
+    const { pendiente } = await conElControlPerdido();
+    await escribir(pendiente, contenido("de otra cosa"));
+    const { id } = await pedido(pendiente);
+    const antes = await todo();
+    // Un carácter nulo y medio par de un carácter de dos partes.
+    for (const motivo of ["con un nulo \u0000 adentro", "cortado \ud83d"]) {
+      const cuerpo = { motivo, fotos: [pendiente.id] };
+      falla(await pedir(USUARIOS.concesionario, "POST", CIERRES, cuerpo), 422, "cierre-incompleto");
+      falla(await pedir(USUARIOS.colega, "POST", `${CIERRES}/${id}/rechazo`, { motivo }), 422, "cierre-incompleto");
+      falla(
+        await pedir(USUARIOS.concesionario, "POST", `${CIERRES}/${id}/retiro`, { motivo }),
+        422,
+        "cierre-incompleto",
+      );
+    }
+    expect(await todo()).toEqual(antes);
+  });
+
+  it("REQ-BIE-005: el plazo de 30 segundos es del pedido y no de cada foto: vencido con la primera, la segunda ya no se lee", async () => {
+    const dos = await dosConElControlPerdido();
+    for (const foto of dos) await escribir(foto, contenido("de otra cosa"));
+    let ahora = Date.now();
+    const reloj = vi.spyOn(Date, "now").mockImplementation(() => ahora);
+    try {
+      const plazos: number[] = [];
+      let tarda = 20_000;
+      reemplazos = {
+        // La URL dura lo que queda del plazo. El tiempo pasa mientras se lee cada una.
+        urlFirmada: async (referencia) => {
+          plazos.push(referencia.expiraEnSegundos ?? 0);
+          ahora += tarda;
+          // Con el plazo vencido queda 1 ms: que pase antes de leer.
+          if (plazos.at(-1) === 1) await new Promise((seguir) => setTimeout(seguir, 20));
+          return elReal().almacen.urlFirmada({ ...referencia, expiraEnSegundos: 60 });
+        },
+      };
+      await pedido(...dos);
+      expect(plazos).toEqual([30, 10]);
+
+      const { rows } = await entorno.base.pool.query("select id from bienes.pedidos_de_cierre_de_fotos");
+      plazos.length = 0;
+      tarda = 31_000;
+      falla(await confirmar(rows[0].id), 503, "almacen-sin-comprobar");
+      expect(plazos).toEqual([30, 1]);
+      expect(await estados(...dos)).toEqual(["pendiente", "pendiente"]);
+    } finally {
+      reloj.mockRestore();
+    }
+  });
+
+  it("REQ-BIE-005: una más larga que la registrada que no se termina de bajar en el plazo se cierra por su tamaño, y se confirma aunque la huella se sepa en una sola de las dos lecturas", async () => {
+    const [lentaAlPedir, lentaAlConfirmar] = await dosConElControlPerdido();
+    const larga = new Uint8Array(500).fill(0x41);
+    const de = new Map<string, string>();
+    for (const foto of [lentaAlPedir, lentaAlConfirmar]) de.set(foto.id, await escribir(foto, larga, {}));
+    const sinTerminar = await servirSinTerminar();
+    const plazo = acortarElPlazoAlCerrar();
+    const lenta = (foto: Foto, largo = larga.length) => {
+      reemplazos = {
+        urlFirmada: async (referencia) =>
+          referencia.clave === foto.clave ? sinTerminar.url(largo) : elReal().almacen.urlFirmada(referencia),
+      };
+    };
+    try {
+      lenta(lentaAlPedir);
+      const creado = await pedido(lentaAlPedir, lentaAlConfirmar);
+      expect(new Map(creado.fotos.map((f) => [f.fotoId, [f.hallazgo, f.encontrado]]))).toEqual(
+        new Map([
+          [lentaAlPedir.id, ["archivo-sin-huella", { version: de.get(lentaAlPedir.id), huella: null }]],
+          [
+            lentaAlConfirmar.id,
+            ["archivo-sin-huella", { version: de.get(lentaAlConfirmar.id), huella: huellaDe(larga) }],
+          ],
+        ]),
+      );
+      // Con otro tamaño no es lo que se pidió, aunque no se sepa ninguna de las dos huellas.
+      lenta(lentaAlPedir, larga.length + 1);
+      falla(await confirmar(creado.id), 409, "foto-con-otro-hallazgo");
+      lenta(lentaAlConfirmar);
+      falla(await confirmar(creado.id), 200);
+      expect(await estados(lentaAlPedir, lentaAlConfirmar)).toEqual(["fallida", "fallida"]);
+      const vista = (foto: Foto, entera: boolean) => ({
+        motivo: "archivo-sin-huella",
+        version: de.get(foto.id),
+        huellas: { intencion: foto.huella, metadato: null, recalculada: entera ? huellaDe(larga) : null },
+        tamano: larga.length,
+        ...(entera ? {} : { lecturaIncompleta: "plazo-vencido" }),
+      });
+      expect(await auditadas("pedir-cierre-de-fotos")).toEqual({
+        [lentaAlPedir.id]: vista(lentaAlPedir, false),
+        [lentaAlConfirmar.id]: vista(lentaAlConfirmar, true),
+      });
+      expect(await auditadas("confirmar-cierre-de-fotos")).toEqual({
+        [lentaAlPedir.id]: vista(lentaAlPedir, true),
+        [lentaAlConfirmar.id]: vista(lentaAlConfirmar, false),
+      });
+    } finally {
+      plazo.mockRestore();
+      await sinTerminar.cerrar();
+    }
+  });
+
+  it("REQ-BIE-005: una lenta que gasta el plazo del pedido no hace que la siguiente se cierre sin mirarla: 503", async () => {
+    const [lenta, siguiente] = await dosConElControlPerdido();
+    await escribir(lenta, new Uint8Array(500).fill(0x41), {});
+    await escribir(siguiente, contenido("pendiente"), {});
+    const sinTerminar = await servirSinTerminar();
+    const plazo = acortarElPlazoAlCerrar();
+    let ahora = Date.now();
+    const reloj = vi.spyOn(Date, "now").mockImplementation(() => ahora);
+    const leidas: string[] = [];
+    try {
+      reemplazos = {
+        urlFirmada: async (referencia) => {
+          leidas.push(referencia.clave);
+          if (referencia.clave === lenta.clave) {
+            ahora += 31_000;
+            return sinTerminar.url(500);
+          }
+          await new Promise((seguir) => setTimeout(seguir, 20));
+          return elReal().almacen.urlFirmada({ ...referencia, expiraEnSegundos: 60 });
+        },
+      };
+      falla(await pedirCierre([lenta, siguiente]), 503, "almacen-sin-comprobar");
+      expect(leidas).toEqual([lenta.clave, siguiente.clave]);
+      expect(await todo()).toEqual({ auditoria: [], eventos: [] });
+    } finally {
+      reloj.mockRestore();
+      plazo.mockRestore();
+      await sinTerminar.cerrar();
+    }
   });
 });

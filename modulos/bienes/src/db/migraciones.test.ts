@@ -1242,6 +1242,14 @@ describe("el cierre manual de los PDF del acta (T1-534)", () => {
         ),
       ).rejects.toMatchObject({ code: "42501" });
     }
+    // T1-565: tampoco el tamaño del archivo que se encontró.
+    await expect(
+      base.poolApp.query(
+        `update ${PEDIDOS} set tamano_encontrado = 1, estado = 'confirmado', respondido_por = 'usuario:beto',
+           respondido_en = now() where id = $1`,
+        [cpd(1)],
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
     await responder(1, "confirmado", "usuario:beto");
   });
 

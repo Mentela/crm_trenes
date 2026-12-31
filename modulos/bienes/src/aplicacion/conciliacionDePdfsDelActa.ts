@@ -32,7 +32,10 @@
 //     (no es el PDF que se aceptó). Se compara con el mayor de los dos porque el tope configurado se puede haber bajado
 //     después de aceptar el PDF, o ser menor que el de la API (T1-533). Si es otro pero cabe, se baja para dejar su huella recalculada en la auditoría
 //     (como pide la de T1-299). Y la lectura se corta al pasar el tamaño esperado (el de la intención, o el de HEAD si
-//     es otro): un objeto enorme sin ContentLength, o debajo de una marca, no agota el plazo;
+//     es otro): un objeto enorme sin ContentLength, o debajo de una marca, no agota el plazo. De uno sin el metadato,
+//     `consultar` no da el tamaño: vale el que declara la respuesta al leerlo, y si pasa el registrado es
+//     `huella-distinta` aunque la lectura no termine (T1-565). Con metadato, si lo que se lee no es del tamaño de HEAD es
+//     un error, y no otro archivo;
 //   - la lectura que vence el plazo suma una lectura vencida (`lecturas_vencidas`, 0015); desde
 //     `LECTURAS_VENCIDAS_PARA_ALERTAR` corridas seguidas, alerta. Un corte por la señal (el worker se apaga) no cuenta;
 //   - más de 100 versiones y marcas en la clave (`versionesDe` de `@crm/archivos` no la lista truncada): alerta, y la
@@ -90,7 +93,7 @@ import {
   type LogDeLaConciliacion,
   registrarError,
 } from "./conciliacionDeFotos.ts";
-import { ClaveCambiada, detalleDelError, LecturaRechazada } from "./errorDelAlmacen.ts";
+import { ClaveCambiada, detalleDelError, LecturaRechazada, TamanoInconsistente } from "./errorDelAlmacen.ts";
 import { TAMANO_MAXIMO_PREDETERMINADO } from "./fotos.ts";
 import { recursoDeIntencionDePdf } from "./intencionesDePdfDelActa.ts";
 import { PDFS_DEL_ACTA, TEXTOS_DE_LOS_PDF } from "./pdfsDeControl.ts";
@@ -218,13 +221,36 @@ export type IntencionBuscada = Pick<Examinada, "clave" | "huella" | "tamano" | "
 /** Una entrada del historial de la clave que no es la versión vigente (T1-354). */
 export type OtraEntrada = { version: string; marcaDeBorrado: boolean; modificado: Date };
 
+/** Por qué no se terminó de leer un archivo: venció el plazo o se cortó la conexión. */
+export type LecturaIncompleta = "plazo-vencido" | "cortada";
+
 /**
- * Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido de `version`, o `null` si el
- * contenido pasó el tamaño de la intención y se dejó de leer.
+ * Lo que dice el almacén de la clave. `huella` es siempre la recalculada del contenido entero de `version`, o `null` si
+ * no se leyó entero: nunca la de un pedazo.
  */
 export type Hallazgo =
-  | { tipo: "esta"; version: string; huella: string; huellaDelMetadato: string | null; historial: OtraEntrada[] }
-  | { tipo: "tamano-distinto"; version: string; tamano: number | null; huellaDelMetadato: string | null }
+  | {
+      tipo: "esta";
+      version: string;
+      huella: string;
+      /** Bytes leídos. Solo de uno sin metadato: del otro, el tamaño lo dio `consultar`. */
+      tamano?: number;
+      huellaDelMetadato: string | null;
+      historial: OtraEntrada[];
+    }
+  | {
+      tipo: "tamano-distinto";
+      version: string;
+      /** El del archivo; `null` si no se sabe: el almacén no lo dijo y se dejó de leer al pasar `topeDeLectura`. */
+      tamano: number | null;
+      /** Está solo si se leyó entero: uno más largo que el registrado, sin metadato y que cabe en el máximo (T1-565). */
+      huella: string | null;
+      /** Si no se leyó entero por su tamaño, los bytes que se aceptaba leer: el archivo tiene más. */
+      topeDeLectura?: number;
+      /** Si no se terminó de leer, por qué: el tamaño que declaró ya prueba que no es el registrado (T1-565). */
+      lecturaIncompleta?: LecturaIncompleta;
+      huellaDelMetadato: string | null;
+    }
   | { tipo: "borrada"; version: string; huella: string | null; marcaDeBorrado: string }
   | { tipo: "ausente" }
   | { tipo: "error"; error: unknown; motivo: "lectura-vencida" | "demasiadas-versiones" | "almacen" };
@@ -242,40 +268,102 @@ class LecturaVencida extends Error {
 const DEMASIADAS_VERSIONES = /tiene más de \d+ versiones y marcas de borrado/;
 
 /**
+ * El contenido entero, con su huella y sus bytes; si pasa el tope, su tamaño si el almacén lo dijo; o, si no se terminó de
+ * leer y el largo que declaró ya pasa el esperado, ese largo.
+ */
+type Lectura =
+  | { huella: string; tamano: number }
+  | { huella: null; tamano: number | null; topeDeLectura: number }
+  | { huella: null; tamano: number; lecturaIncompleta: LecturaIncompleta };
+
+/**
+ * Hasta cuántos bytes leer. `siLoDeclara` vale si la respuesta dice su largo (`Content-Length`): uno que lo pasa no se
+ * baja. Si no lo dice, puede no terminar nunca, y se corta en `siNo` (T1-354), que es el largo esperado: uno que declara
+ * más es otro archivo aunque no se termine de leer (T1-565).
+ */
+type TopeDeLectura = { siLoDeclara: number; siNo: number };
+
+/** Lo que descomprime el `fetch` de Node 24. Con cualquier otra cosa en la lista, entrega lo que viaja tal cual. */
+const LAS_QUE_DESCOMPRIME_FETCH = new Set(["gzip", "x-gzip", "deflate", "br", "zstd"]);
+
+/** Si el contenido que entrega `fetch` no es lo que viaja: entonces ni el largo que declara ni el de HEAD son el suyo. */
+const vieneComprimida = ({ headers }: Response): boolean =>
+  (headers.get("content-encoding") ?? "")
+    .split(",")
+    .every((codificacion) => LAS_QUE_DESCOMPRIME_FETCH.has(codificacion.trim().toLowerCase()));
+
+/** El largo que declara la respuesta, o `null`. El de una comprimida no es el del contenido: no vale. */
+function largoDeclarado(respuesta: Response): number | null {
+  if (vieneComprimida(respuesta)) return null;
+  const largo = respuesta.headers.get("content-length");
+  return largo !== null && /^\d+$/.test(largo) ? Number(largo) : null;
+}
+
+/**
  * El SHA-256 del contenido de una versión exacta, leído en streaming por su URL firmada (sin guardarlo en memoria).
- * Deja de leer al pasar `tamano` bytes (T1-354): el contenido no es el de la intención y devuelve `null`.
+ * Si pasa el tope no lo lee, o deja de leerlo, y suelta la descarga: sin huella, porque la de un pedazo no es la suya.
+ *
+ * Si la lectura no termina porque venció el plazo o se cortó, es un error, salvo que haya declarado más que lo esperado.
+ * Si la canceló `senal` (el worker se apaga) es siempre un error: no puede cerrar nada.
+ *
+ * `deHead`: los bytes que dijo `consultar` de esa versión, si los dijo. Si no son los que declara o los que se leen, alguna
+ * de las dos respuestas está mal y es un error: no prueba qué archivo es. La que no declara su largo y pasa el tope se corta
+ * igual que siempre (T1-354). Solo vale una respuesta 200: un 206 es un pedazo.
  */
 async function huellaDelContenido(
   almacen: AlmacenDeLaConciliacionDePdfs,
   clave: string,
   version: string,
-  tamano: number,
+  { siLoDeclara, siNo }: TopeDeLectura,
+  deHead: number | null,
   senal: AbortSignal | undefined,
   plazoMs: number,
-): Promise<string | null> {
+): Promise<Lectura> {
   const plazo = AbortSignal.timeout(plazoMs);
   const url = await almacen.urlFirmada({
     clave,
     version,
     expiraEnSegundos: Math.max(1, Math.ceil(plazoMs / 1000)),
   });
+  let declarado: number | null = null;
   try {
     const respuesta = await fetch(url, { signal: senal ? AbortSignal.any([senal, plazo]) : plazo });
-    if (!respuesta.ok || !respuesta.body) {
+    if (respuesta.status !== 200 || !respuesta.body) {
       await respuesta.body?.cancel();
       throw new LecturaRechazada(respuesta);
+    }
+    const esperado = vieneComprimida(respuesta) ? null : deHead;
+    const inconsistente = () =>
+      new TamanoInconsistente(
+        `La versión ${version} de ${clave} no se leyó con los ${deHead} bytes que dijo el almacén`,
+      );
+    const largo = largoDeclarado(respuesta);
+    if (esperado !== null && largo !== null && largo !== esperado) {
+      await respuesta.body.cancel();
+      throw inconsistente();
+    }
+    declarado = largo;
+    const topeDeLectura = declarado === null ? siNo : siLoDeclara;
+    if (declarado !== null && declarado > topeDeLectura) {
+      await respuesta.body.cancel();
+      return { huella: null, tamano: declarado, topeDeLectura };
     }
     const hash = createHash("sha256");
     let leidos = 0;
     // Salir del `for await` cancela el resto del cuerpo.
     for await (const trozo of respuesta.body) {
       leidos += trozo.byteLength;
-      if (leidos > tamano) return null;
+      if (leidos > topeDeLectura) return { huella: null, tamano: null, topeDeLectura };
       hash.update(trozo);
     }
-    return hash.digest("hex");
+    if (esperado !== null && leidos !== esperado) throw inconsistente();
+    return { huella: hash.digest("hex"), tamano: leidos };
   } catch (error) {
-    if (plazo.aborted && !senal?.aborted) {
+    if (senal?.aborted) throw error;
+    if (declarado !== null && declarado > siNo) {
+      return { huella: null, tamano: declarado, lecturaIncompleta: plazo.aborted ? "plazo-vencido" : "cortada" };
+    }
+    if (plazo.aborted) {
       throw new LecturaVencida(`Venció el plazo de ${plazoMs} ms para leer la versión ${version} de ${clave}`, {
         cause: error,
       });
@@ -283,6 +371,14 @@ async function huellaDelContenido(
     throw error;
   }
 }
+
+/** Por qué no hay huella de uno que no es el registrado por su tamaño, para la auditoría; nada si la hay (T1-565). */
+export const porQueSinHuella = ({
+  huella,
+  topeDeLectura,
+  lecturaIncompleta,
+}: Extract<Hallazgo, { tipo: "tamano-distinto" }>) =>
+  huella !== null ? {} : lecturaIncompleta ? { lecturaIncompleta } : { topeDeLectura };
 
 /** `consultar`, con un objeto sin el metadato de `subir` como `sin-huella` (está, pero no se sabe su versión). */
 async function consultar(
@@ -312,8 +408,9 @@ export async function buscarEnElAlmacen(
   tamanoMaximo: number,
 ): Promise<Hallazgo> {
   const { clave } = intencion;
-  const leer = (version: string, tope = intencion.tamano) =>
-    huellaDelContenido(almacen, clave, version, tope, senal, plazoMs);
+  const maximo = Math.max(tamanoMaximo, intencion.tamano);
+  const leer = (version: string, siLoDeclara = intencion.tamano, siNo = siLoDeclara, deHead: number | null = null) =>
+    huellaDelContenido(almacen, clave, version, { siLoDeclara, siNo }, deHead, senal, plazoMs);
   const listar = () => almacen.versionesDe(clave, senal ? { signal: senal } : {});
   try {
     const consultado = await consultar(almacen, clave);
@@ -324,11 +421,14 @@ export async function buscarEnElAlmacen(
       // registrado se decide siempre por su huella (T1-533; contrato 5.4.2): se aceptó con el tope de su momento, que
       // puede ser mayor que el de hoy. `consultar` da 0 si HEAD no trajo ContentLength: entonces se lee con el tope de
       // la intención (que nunca es 0: `tamano > 0`, 0012).
-      if (consultado.tamano > Math.max(tamanoMaximo, intencion.tamano)) {
-        return { tipo: "tamano-distinto", version, tamano: consultado.tamano, huellaDelMetadato };
+      if (consultado.tamano > maximo) {
+        const { tamano } = consultado;
+        return { tipo: "tamano-distinto", version, huella: null, tamano, topeDeLectura: maximo, huellaDelMetadato };
       }
-      const huella = await leer(version, Math.max(intencion.tamano, consultado.tamano));
-      if (huella === null) return { tipo: "tamano-distinto", version, tamano: null, huellaDelMetadato };
+      const tope = Math.max(intencion.tamano, consultado.tamano);
+      const leida = await leer(version, tope, tope, consultado.tamano || null);
+      if (leida.huella === null) return { tipo: "tamano-distinto", version, ...leida, huellaDelMetadato };
+      const { huella } = leida;
       // Con otra huella no hace falta el historial: ya es `huella-distinta`.
       const historial = huella === intencion.huella ? otrasEntradas(await listar(), version) : [];
       return { tipo: "esta", version, huella, huellaDelMetadato, historial };
@@ -338,12 +438,16 @@ export async function buscarEnElAlmacen(
     const encima = versiones.find((v) => v.ultima);
     if (consultado === "sin-huella") {
       if (!encima || encima.marcaDeBorrado) throw new ClaveCambiada(`La clave ${clave} cambió mientras se conciliaba`);
-      const huella = await leer(encima.version);
-      if (huella === null) {
-        return { tipo: "tamano-distinto", version: encima.version, tamano: null, huellaDelMetadato: null };
+      const { version } = encima;
+      // Sin metadato no se sabe su tamaño antes de pedirlo: se lee hasta el máximo, como arriba, para que la auditoría
+      // diga qué archivo es (T1-565).
+      const leida = await leer(version, maximo, intencion.tamano);
+      // Más largo que el registrado sigue siendo `tamano-distinto`, con su huella si se leyó entero.
+      if (leida.huella === null || leida.tamano > intencion.tamano) {
+        return { tipo: "tamano-distinto", version, ...leida, huellaDelMetadato: null };
       }
-      const historial = otrasEntradas(versiones, encima.version);
-      return { tipo: "esta", version: encima.version, huella, huellaDelMetadato: null, historial };
+      const historial = otrasEntradas(versiones, version);
+      return { tipo: "esta", version, ...leida, huellaDelMetadato: null, historial };
     }
     if (versiones.length === 0) return { tipo: "ausente" };
     // Con versiones, alguna está encima; si no es una marca, el objeto apareció entre las dos consultas.
@@ -353,7 +457,7 @@ export async function buscarEnElAlmacen(
       .filter((v) => !v.marcaDeBorrado)
       .sort((a, b) => b.modificado.getTime() - a.modificado.getTime())[0];
     if (!retenida) return { tipo: "ausente" };
-    const huella = await leer(retenida.version);
+    const { huella } = await leer(retenida.version);
     return { tipo: "borrada", version: retenida.version, huella, marcaDeBorrado: encima.version };
   } catch (error) {
     const motivo =
@@ -519,17 +623,18 @@ export async function decidir(
 ): Promise<Decision> {
   const { version } = hallazgo;
   if (hallazgo.tipo === "tamano-distinto") {
-    // T1-354: no es el PDF de la intención; no se bajó (pasa el tope y el registrado) o se dejó de bajar al pasar el esperado.
-    const { tamano, huellaDelMetadato } = hallazgo;
+    // T1-354: no es el PDF de la intención. No se bajó (pasa el tope y el registrado), se dejó de bajar al pasar el
+    // esperado o, sin metadato, es más largo, se haya terminado de leer o no (T1-565).
+    const { tamano, huella, huellaDelMetadato } = hallazgo;
     return {
       estado: "huella-distinta",
       hallazgo: "tamano-distinto",
       version,
-      huella: null,
+      huella,
       detalle: {
         motivo: "tamano-distinto",
         tamanoDeLaIntencion: intencion.tamano,
-        encontrado: { version, tamano, huellaDelMetadato },
+        encontrado: { version, tamano, huella, huellaDelMetadato, ...porQueSinHuella(hallazgo) },
       },
       alerta: {
         objeto: { version, tamanoDeLaIntencion: intencion.tamano, tamanoEncontrado: tamano },
@@ -553,7 +658,8 @@ export async function decidir(
       },
     };
   }
-  const encontrado = { version, huella, huellaDelMetadato: hallazgo.huellaDelMetadato };
+  const { tamano, huellaDelMetadato } = hallazgo;
+  const encontrado = { version, huella, huellaDelMetadato, ...(tamano === undefined ? {} : { tamano }) };
   if (huella !== intencion.huella) {
     return {
       estado: "huella-distinta",
