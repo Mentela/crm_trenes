@@ -3,7 +3,9 @@
 import type { ColumnType, Generated } from "kysely";
 import type { DecisionDeSistema, FaltaDelAviso } from "../dominio/catalogos.ts";
 import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "../dominio/circulaciones.ts";
+import type { KmSinVelocidad } from "../dominio/recorrido.ts";
 import type { Hito } from "../dominio/reloj.ts";
+import type { TipoDeTren } from "../dominio/surcos.ts";
 import type { EstadoDePedidoDeToma } from "../dominio/tomaDePosesion.ts";
 
 type Fecha = ColumnType<Date | string, string, string>;
@@ -187,5 +189,66 @@ export type TablasDeTrafico = {
     hora_corregida: ColumnType<Date | null, never, never>;
     /** La corregida o, si no hay, la original. */
     hora_vigente: ColumnType<Date, never, never>;
+  };
+  "trafico.surcos": {
+    id: string;
+    orden: Generated<number>;
+    empresa_id: string;
+    /** La empresa que corre el tren. */
+    operador_empresa_id: string;
+    linea: string;
+    tren: string;
+    tipo: TipoDeTren;
+    creado_por: string;
+    creado_en: Date;
+  };
+  "trafico.versiones_de_surco": {
+    id: string;
+    surco_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    tipo: TipoDeTren;
+    version: number;
+    ramales: string[];
+    vigente_desde: Fecha;
+    /** 1 lunes a 7 domingo; nulo, deja de circular. */
+    dias: number[] | null;
+    cantidad_de_puntos: number;
+    km_sin_velocidad: ColumnType<KmSinVelocidad[], string, never>;
+    registrada_por: string;
+    registrada_en: Date;
+  };
+  "trafico.puntos_de_surco": {
+    version_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    orden: number;
+    ramal: string;
+    km: ColumnType<string, number, never>;
+    /** Desde las 00:00, hora argentina, del día en que sale el tren. */
+    llega_minuto: number;
+    sale_minuto: number;
+  };
+  "trafico.aprobaciones_de_surco": {
+    version_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    tipo: TipoDeTren;
+    acto: string;
+    fecha_del_acto: Fecha;
+    acuerdo_con_el_prestador: string;
+    registrada_por: string;
+    registrada_en: Date;
+  };
+  /** Vista: desde y hasta qué día rige cada versión; las que no rigen nunca no están. */
+  "trafico.vigencias_de_surco": {
+    version_id: ColumnType<string, never, never>;
+    surco_id: ColumnType<string, never, never>;
+    version: ColumnType<number, never, never>;
+    desde: ColumnType<Date, never, never>;
+    hasta: ColumnType<Date | null, never, never>;
   };
 };

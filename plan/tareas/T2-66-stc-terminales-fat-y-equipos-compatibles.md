@@ -4,7 +4,7 @@ titulo: STC: terminales y FAT de cada vehículo, actuaciones del FAT y equipos c
 etapa: 2
 modulo: modulos/stc
 estado: lista
-depende: [T2-12, T2-17, T2-62, T2-64]
+depende: [T2-12, T2-17, T2-62, T2-64, T2-121]
 requisitos: [REQ-STC-011, REQ-STC-012, REQ-STC-019]
 requiere_humano: true
 ---
@@ -36,3 +36,4 @@ Llevar la terminal y el FAT de cada vehículo, las actuaciones del FAT y de la c
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada en la revisión de la PR #53 (2026-11-27): agrega T2-64 a depende (las actuaciones del FAT guardan los límites de la AUV vigente que registra T2-64) y deja REQ-STC-019 en curso: el rechazo de la programación sin terminal compatible es de T2-67, que lo cierra.
+- Ajustada el 2026-12-31 por [T2-122](T2-122-plan-partida-de-t2-17-y-seguimientos-de-la-pr-673.md): espera a [T2-121](T2-121-worker-la-tarea-y-el-suscriptor-de-la-fiscalizacion-de-operadores.md). Si STC publica la compatibilidad antes de que el worker la escuche, esos eventos se pierden.
