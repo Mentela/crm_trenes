@@ -96,12 +96,12 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 
 ### REQ-SUC-011 · Acta conjunta con el operador en el suceso
 
-- Fuente: SO-001 IV.4.5; SO-PE-001 V.5; convenios con SOFSE del anexo 4 de los PBCP (acuerdo marco 2014 y adenda 2017, art. 8; acuerdos de Salta y Chaco 2025, cl. 7; Retiro–Rufino, cl. 6; Garupá–Encarnación, cl. 4)
+- Fuente: SO-001 IV.4.5; SO-PE-001 V.3.8 y V.5; convenios con SOFSE del anexo 4 de los PBCP (acuerdo marco 2014 y adenda 2017, art. 8; acuerdos de Salta y Chaco 2025, cl. 7; Retiro–Rufino, cl. 6; Garupá–Encarnación, cl. 4)
 - Obligación: En un accidente de un operador en la red, labrar un acta conjunta de ambas empresas con el hecho, la mecánica y las causas, firmada por los responsables de las dos, para presentar a la Autoridad de Control
 - Plazo y multa: En el suceso; 10.000 UP por infracción al PRE (anexo IV 5.2)
-- Criterio de aceptación: Si el suceso involucra un tren de un operador, el expediente exige el acta conjunta con hecho, mecánica y causas y las firmas del concesionario y del operador; con una sola firma el acta queda pendiente y el expediente no se presenta
+- Criterio de aceptación: Si el suceso involucra un tren de un operador, el expediente exige el acta conjunta con hecho, mecánica y causas y las firmas del concesionario y del operador. Con la sola firma del concesionario el acta queda pendiente y el expediente se presenta únicamente con la constancia de que se le requirió la firma al operador (a quién, cuándo, por qué medio y el comprobante); lo presentado dice «firma del operador pendiente». Sin la firma del concesionario, o sin esa constancia, no se presenta. La firma del operador puede sumarse después, con su fecha, sin cambiar lo presentado. El cierre exige siempre las dos firmas («Interpretación: validar con el asesor»)
 - Etapa: 1
-- Estado: hecho
+- Estado: en-curso
 
 ### REQ-SUC-012 · Informe conjunto final con el operador
 
