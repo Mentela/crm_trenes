@@ -13,5 +13,9 @@
   "dependencies": {
     "@crm/db": "workspace:*",
     "@crm/nucleo": "workspace:*"
+  },
+  "devDependencies": {
+    "@crm/eventos": "workspace:*",
+    "pg-boss": "12.38.1"
   }
 }
