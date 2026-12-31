@@ -38,7 +38,12 @@ import {
   MarcaSinRespuesta,
   rechazarBaseDeProduccion,
 } from "./marcaDeProduccion.ts";
-import { crearModoDegradado, type EvaluacionDelStc, TOPE_DE_CIERRE_MS } from "./modoDegradado.ts";
+import {
+  crearModoDegradado,
+  type EvaluacionDelStc,
+  REINTENTO_DE_LA_COLA_MS,
+  TOPE_DE_CIERRE_MS,
+} from "./modoDegradado.ts";
 
 export const RAIZ_DEL_MONOREPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -154,6 +159,8 @@ export type OpcionesDeArranque = {
    * `pool.end()`. Por omisión, `TOPE_DE_CIERRE_MS`; los tests lo acortan.
    */
   topeDeCierreMs?: number;
+  /** Pausa entre los reintentos de la cola del modo degradado. Por omisión, `REINTENTO_DE_LA_COLA_MS`; los tests la acortan. */
+  reintentoDeLaColaMs?: number;
   /** Por omisión, el del realm de la configuración (JWKS remoto). Los tests pasan el del emisor de prueba. */
   verificar?: Verificador;
   /**
@@ -184,6 +191,7 @@ export async function iniciarApi({
   evaluacionDelStc,
   reloj = relojDelSistema,
   topeDeCierreMs = TOPE_DE_CIERRE_MS,
+  reintentoDeLaColaMs = REINTENTO_DE_LA_COLA_MS,
   verificar,
   empresaConcesionaria,
   clavesDelRealm,
@@ -193,7 +201,7 @@ export async function iniciarApi({
   const db = crearDb<object>(pool);
   const modoDegradado =
     configuracion.produccion && evaluacionDelStc
-      ? crearModoDegradado({ ...evaluacionDelStc(pool), db, log, reloj, topeDeCierreMs })
+      ? crearModoDegradado({ ...evaluacionDelStc(pool), db, log, reloj, topeDeCierreMs, reintentoDeLaColaMs })
       : undefined;
   const app = crearApp({
     db,
