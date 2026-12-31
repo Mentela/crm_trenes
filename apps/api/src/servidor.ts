@@ -1,14 +1,15 @@
-// Proceso de la API: `pnpm --filter @crm/api dev` (contra la base de `pnpm infra`) o `start` en producción.
-import { instalarApagado } from "./apagado.ts";
-import { fallaDelArranque, iniciarApi } from "./arranque.ts";
+// Proceso de la API: `pnpm --filter @crm/api dev` (contra la base de `pnpm infra`) o, en producción, el
+// comando de `start` directo, sin pnpm ni un shell delante (README.md, T1-655).
+import { crearSalidaDelLog, ultimaLinea } from "@crm/observabilidad";
+import { detenerTrasElArranque, instalarApagado } from "./apagado.ts";
+import { type Api, fallaDelArranque, iniciarApi } from "./arranque.ts";
 import { componerAsignacionesDeRed, componerEvaluacionDelStc, componerModulos } from "./composicion.ts";
 import { type Configuracion, ErrorDeConfiguracion, leerConfiguracion } from "./configuracion.ts";
 import { type ConfiguracionDeLosModulos, leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
-import { instalarFallasDelProceso, ultimaLinea } from "./fallasDelProceso.ts";
+import { instalarFallasDelProceso } from "./fallasDelProceso.ts";
 import { crearLog } from "./log.ts";
-import { crearSalidaDelLog } from "./salidaDelLog.ts";
 
-const salida = crearSalidaDelLog();
+const salida = crearSalidaDelLog("API");
 // Salga como salga, también en el apagado prolijo: termina de escribir el log, y si no puede lo dice, sin citar ninguna línea.
 process.on("exit", () => {
   const descartadas = salida.cerrar();
@@ -43,8 +44,17 @@ const configuracion: Configuracion = leida;
 const modulos: ConfiguracionDeLosModulos = deLosModulos;
 
 const log = crearLog(configuracion.nivelDeLog, salida);
+// Con el mismo nivel, para lo último que se escribe: sale después de lo pendiente y, si el log falla, por la salida de error.
+const alSalir = crearLog(configuracion.nivelDeLog, salida.alSalir);
+let arranque: Promise<Api> | undefined;
+// Antes de arrancar: sin quien las tome, una señal corta el proceso y se pierde lo que falta escribir (T1-655). Si el arranque
+// falla con la API ya apagándose, lo atiende el `catch` de abajo, que espera la misma promesa desde antes: queda por qué falló.
+const detener = async () => {
+  if (arranque) await detenerTrasElArranque(arranque, configuracion.apagadoMaxMs);
+};
+instalarApagado({ proceso: process, detener, log, alSalir, salir: (codigo) => process.exit(codigo) });
 try {
-  const api = await iniciarApi({
+  arranque = iniciarApi({
     configuracion,
     log,
     // Los roles reservados solo valen en usuarios de la concesionaria (T1-86): la misma empresa que usan los módulos.
@@ -56,10 +66,8 @@ try {
     // la TdP, sin sistema queda en modo degradado (503 en sus rutas de operación de STC y tráfico); la API arranca igual.
     evaluacionDelStc: (pool) => componerEvaluacionDelStc({ pool, configuracion: modulos }),
   });
-  instalarApagado({ proceso: process, detener: api.detener, log, salir: (codigo) => process.exit(codigo) });
+  await arranque;
 } catch (error) {
-  // Con el mismo nivel y después de lo pendiente: si el log no se puede escribir, va a la salida de error (T1-636).
-  const alSalir = crearLog(configuracion.nivelDeLog, salida.alSalir);
-  ultimaLinea((...linea) => alSalir.error(...linea), fallaDelArranque(error), "la api no pudo arrancar");
+  ultimaLinea("API", (...linea) => alSalir.error(...linea), fallaDelArranque(error), "la api no pudo arrancar");
   process.exit(1);
 }

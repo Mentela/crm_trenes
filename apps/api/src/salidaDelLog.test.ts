@@ -1,7 +1,7 @@
 // La salida del log mientras la API corre y al salir (T1-636), con una salida simulada: lo que pasa con el proceso real está
 // en logSinSalida.test.ts. Sin plazos reales: el reloj y la espera los mueve el test.
+import { crearSalidaDelLog, PLAZO_DE_SALIDA_MS } from "@crm/observabilidad";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { crearSalidaDelLog, PLAZO_DE_SALIDA_MS } from "./salidaDelLog.ts";
 
 const falla = (codigo: string) => Object.assign(new Error(codigo), { code: codigo });
 const linea = (paso: number) => `${JSON.stringify({ paso, relleno: "ñ".repeat(300) })}\n`;
@@ -60,7 +60,7 @@ afterEach(() => {
 describe("la salida del log mientras la API corre", () => {
   it("reintenta sola lo que no entró, sin que se escriba nada más, y llega todo en orden", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     const todas = lineas(300);
     for (const una of todas) log.write(una);
     expect(salida.texto().length).toBeLessThan(todas.join("").length);
@@ -76,7 +76,7 @@ describe("la salida del log mientras la API corre", () => {
 
   it("con quien lee al día, lo pendiente sale a más de 25 MB por segundo", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     const todas = lineas(20_000); // unos 12 MB
     for (const una of todas) log.write(una);
 
@@ -89,7 +89,7 @@ describe("la salida del log mientras la API corre", () => {
 
   it("mientras hay algo pendiente, una línea nueva espera su turno y no agrega otro reintento", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     for (const una of lineas(200)) log.write(una);
     const { intentos } = salida;
     for (const una of lineas(50)) log.write(una);
@@ -100,7 +100,7 @@ describe("la salida del log mientras la API corre", () => {
   it("con el disco lleno, el error queda sin atender una sola vez, y eso cierra la API", () => {
     const salida = tuberia();
     salida.error = "ENOSPC";
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     for (const una of lineas(3)) log.write(una);
 
     expect(() => vi.runAllTimers()).toThrow("ENOSPC");
@@ -110,7 +110,7 @@ describe("la salida del log mientras la API corre", () => {
 
   it("si quien lee se va, sigue sin lanzar, lo dice una sola vez en ese momento y cuenta también lo que llega después", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     log.write(linea(1));
     expect(avisos).toEqual([]);
 
@@ -129,7 +129,7 @@ describe("la salida del log mientras la API corre", () => {
 
   it("si quien lee se va con líneas pendientes, cuenta esas y las que llegan después", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     const todas = lineas(300);
     for (const una of todas) log.write(una);
     const enteras = salida.texto().split("\n").length - 1;
@@ -145,7 +145,7 @@ describe("la salida del log mientras la API corre", () => {
 describe("la salida del log al salir", () => {
   it("con quien lee al día y mucho pendiente, llegan todas las líneas y al final la última", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     const todas = lineas(60_000); // unos 37 MB
     for (const una of todas) log.write(una);
 
@@ -158,7 +158,7 @@ describe("la salida del log al salir", () => {
 
   it("el plazo es uno solo: si lo pendiente tarda 4 s en entrar, a la última línea le queda 1 s", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     const pendientes = lineas(200).join("");
     log.write(pendientes);
     const empezo = ahora;
@@ -180,7 +180,7 @@ describe("la salida del log al salir", () => {
 
   it("el plazo es uno solo: el cierre no vuelve a esperar lo que ya esperó la última línea", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     for (const una of lineas(200)) log.write(una);
     const enteras = salida.texto().split("\n").length - 1;
     const empezo = ahora;
@@ -193,7 +193,7 @@ describe("la salida del log al salir", () => {
 
   it("si quien lee se va mientras se espera para la última línea, esa la recibe quien la escribió y no cuenta como descartada", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     salida.libre = 0;
     mientrasDuerme = () => (salida.error = "EPIPE");
     expect(() => log.alSalir.write("la última\n")).toThrow("EPIPE");
@@ -204,7 +204,7 @@ describe("la salida del log al salir", () => {
 
   it("nunca junta todo lo pendiente en un solo texto: escribe de a lotes", () => {
     const salida = tuberia();
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     for (const una of lineas(5_000)) log.write(una); // unos 3 MB
     mientrasDuerme = salida.leer;
     expect(log.cerrar()).toBe(0);
@@ -216,7 +216,7 @@ describe("la salida del log al salir", () => {
     const larga = `${"x".repeat(1024 * 1024)}\n`;
     const salida = tuberia();
     salida.libre = 0;
-    const log = crearSalidaDelLog(salida.escribir);
+    const log = crearSalidaDelLog("API", salida.escribir);
     for (let vez = 0; vez < 600; vez++) log.write(larga);
     expect(log.cerrar()).toBe(600);
   });

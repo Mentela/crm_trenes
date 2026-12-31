@@ -6,7 +6,7 @@
   "description": "Proceso HTTP: monta las rutas de cada módulo sobre la plataforma común",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/servidor.ts",
-    "start": "tsx src/servidor.ts",
+    "start": "node --import tsx src/servidor.ts",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "@crm/exportacion": "workspace:*",
     "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
+    "@crm/observabilidad": "workspace:*",
     "@crm/operacion": "workspace:*",
     "@crm/peaje": "workspace:*",
     "@crm/red-ferroviaria": "workspace:*",
@@ -28,6 +29,7 @@
     "@fastify/swagger": "9.9.5",
     "fastify": "^5.12.8",
     "pino": "10.4.0",
+    "tsx": "^4.23.15",
     "zod": "4.6.7"
   },
   "devDependencies": {
