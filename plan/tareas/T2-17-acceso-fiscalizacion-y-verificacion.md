@@ -4,7 +4,7 @@ titulo: Acceso: fiscalización de operadores, material rodante habilitado y veri
 etapa: 2
 modulo: modulos/acceso
 estado: lista
-depende: []
+depende: [T2-119]
 requisitos: [REQ-ACC-020, REQ-ACC-021, REQ-ACC-022]
 requiere_humano: false
 ---
@@ -38,5 +38,7 @@ Fiscalizar en forma continua las condiciones de cada operador y su material roda
 ## Notas
 
 - Creada por T0-31 (planificación de la etapa 2).
+- Ajustada el 2026-12-31 por [T2-122](T2-122-plan-partida-de-t2-17-y-seguimientos-de-la-pr-673.md): se parte y queda como la última parte. **Los criterios de las condiciones del operador, su aptitud y el material rodante (REQ-ACC-020 y REQ-ACC-021) se cumplen en [T2-119](T2-119-acceso-condiciones-y-aptitud-de-los-operadores-y-su-material-rodante.md)**, que pasa el 020 a `hecho` y deja el 021 en `en-curso`. Acá queda todo lo de REQ-ACC-022, y además declarar una formación con sus unidades y publicar su tara, que usa T2-31. Guarda la hora de cada inmovilización para que T2-56 mida la demora del informe a la CNRT, que sigue siendo de T2-56.
+- **Sensible, prioridad alta, antes de que circule un tren de otro operador.** Al cerrarla lleva la sección «Para la revisión final»: tema 4 (Quién firma y con qué cargo).
 - Ajustada en la revisión de la PR #53 (2026-11-27): la separación de funciones vaga se reemplaza por una completa para que el operador solo adjunte evidencia y no acepte, habilite ni levante lo propio.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): aceptar evidencia, pasar a apto o no apto, habilitar material rodante, medir rueda y cargar la compatibilidad a mano quedan solo para el `concesionario` (también el subcontratista recibe 403), porque son registros de toda la concesión sin ramal; el subcontratista solo registra verificaciones e inmovilizaciones en sus ramales y no levanta la inmovilización que puso otra empresa ni la del concesionario.

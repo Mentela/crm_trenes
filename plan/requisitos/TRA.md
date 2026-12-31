@@ -49,7 +49,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente desde la TdP; sin multa propia
 - Criterio de aceptación: Cada surco planificado tiene operador, tipo de tren (carga, pasajeros, servicio, zorra o maquinaria), origen, destino, recorrido por ramal y km, hora en cada punto y vigencia; un surco que no respeta las velocidades vigentes de los tramos (REQ-RED-010) se rechaza; un horario de pasajeros no entra en vigencia sin el acto de aprobación registrado; cada cambio crea una versión y la consulta a una fecha devuelve el diagrama que regía
 - Etapa: 2
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-TRA-006 · Prioridades de circulación
 

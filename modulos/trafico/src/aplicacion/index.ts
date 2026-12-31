@@ -7,4 +7,5 @@ export type { DependenciasDeTrafico, PuertoDeLaTomaDePosesion } from "./comun.ts
 export * from "./correcciones.ts";
 export * from "./decisiones.ts";
 export * from "./desfases.ts";
+export * from "./surcos.ts";
 export * from "./tomaDePosesion.ts";

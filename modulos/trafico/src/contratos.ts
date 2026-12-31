@@ -7,12 +7,14 @@ import type { DecisionDeSistema, FaltaDelAviso } from "./dominio/catalogos.ts";
 import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
 import type { CambioPorLaCorreccion } from "./dominio/correcciones.ts";
 import type { Hito } from "./dominio/reloj.ts";
+import type { TipoDeTren } from "./dominio/surcos.ts";
 import type { CambioDeLado } from "./dominio/tomaDePosesion.ts";
 
 export type { DecisionDeSistema, FaltaDelAviso, LineaDeLaConcesion } from "./dominio/catalogos.ts";
 export type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "./dominio/circulaciones.ts";
 export type { CambioPorLaCorreccion } from "./dominio/correcciones.ts";
 export type { Hito } from "./dominio/reloj.ts";
+export type { TipoDeTren } from "./dominio/surcos.ts";
 export type { CambioDeLado } from "./dominio/tomaDePosesion.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -28,6 +30,8 @@ export const EVENTOS_DE_TRAFICO = {
   correccionDeHoraPedida: { tipo: "trafico.correccion-de-hora-pedida", version: 1 },
   correccionDeHoraConfirmada: { tipo: "trafico.correccion-de-hora-confirmada", version: 1 },
   correccionDeHoraDescartada: { tipo: "trafico.correccion-de-hora-descartada", version: 1 },
+  surcoVersionado: { tipo: "trafico.surco.versionado", version: 1 },
+  surcoAprobado: { tipo: "trafico.surco.aprobado", version: 1 },
 } as const;
 
 /** Empresa y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). La decisión no tiene ramal. */
@@ -167,6 +171,38 @@ export type DatosCorreccionDeHora = Alcance & {
   cambioDeLado: CambioPorLaCorreccion;
 };
 
+/** Un punto del recorrido. Las horas son `HH:MM`, en la hora argentina, con `+1` si es del día siguiente al de la salida. */
+export type PuntoDelRecorrido = { ramal: string; km: number; hora: string; salida: string };
+
+/** Una versión de un surco (REQ-TRA-005). Habla de un solo tren; quién la registró se lee por la ruta. */
+type VersionDelSurco = Alcance & {
+  surcoId: string;
+  versionId: string;
+  /** La empresa que corre el tren: la única operadora que lo puede ver (contrato 7.2.10.2). */
+  operadorEmpresaId: string;
+  /** Los del recorrido; si deja de circular, los de la versión anterior. */
+  ramales: string[];
+  tren: string;
+  tipo: TipoDeTren;
+  /** 1 la primera; entre las que valen, rige la de mayor número que ya empezó. */
+  version: number;
+  /** `AAAA-MM-DD`, día argentino. */
+  vigenteDesde: string;
+  /** `false`: desde ese día el tren deja de circular. */
+  circula: boolean;
+};
+
+export type DatosSurcoVersionado = VersionDelSurco & {
+  /** 1 lunes a 7 domingo. */
+  dias: number[];
+  recorrido: PuntoDelRecorrido[];
+  /** De pasajeros: no rige hasta que salga `trafico.surco.aprobado` de esta versión. */
+  faltaAprobacion: boolean;
+};
+
+/** Se registró el acto que aprueba un horario de pasajeros. El acto y el acuerdo se leen por la ruta. */
+export type DatosSurcoAprobado = VersionDelSurco;
+
 export type EventoDecisionDelSistemaRegistrada = Evento<
   "trafico.decision-del-sistema-registrada",
   DatosDecisionDelSistema
@@ -190,3 +226,5 @@ export type EventoTransicionDeCirculacion = Evento<"trafico.circulacion.transici
 export type EventoCorreccionDeHoraPedida = Evento<"trafico.correccion-de-hora-pedida", DatosCorreccionDeHora>;
 export type EventoCorreccionDeHoraConfirmada = Evento<"trafico.correccion-de-hora-confirmada", DatosCorreccionDeHora>;
 export type EventoCorreccionDeHoraDescartada = Evento<"trafico.correccion-de-hora-descartada", DatosCorreccionDeHora>;
+export type EventoSurcoVersionado = Evento<"trafico.surco.versionado", DatosSurcoVersionado>;
+export type EventoSurcoAprobado = Evento<"trafico.surco.aprobado", DatosSurcoAprobado>;

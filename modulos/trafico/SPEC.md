@@ -1,14 +1,14 @@
 # Módulo de planificación y supervisión del tráfico
 
-Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la transición (firma del contrato y TdP), la decisión sobre el sistema de tráfico (mantener el STC de BCyL con licencias o un sistema alternativo), su comunicación a la AC con la constancia y su huella, y el reloj que avisa si la comunicación falta; fija la hora de la toma de posesión de cada línea; lleva las circulaciones con una sola máquina de estados, marca las horas con desfase y deja corregir la hora de un paso entre dos personas; y genera la matriz de cumplimiento del técnico 9.2 y 9.3. Después suma la planificación, la capacidad, la supervisión de la circulación y lo demás de [plan/requisitos/TRA.md](../../plan/requisitos/TRA.md). Fuentes: contrato 5.2.1 inc. 7, 5.2.2 inc. 2 y 7.7.2; PBCG 3.2.11; técnico 9.2 y 9.3.
+Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la transición (firma del contrato y TdP), la decisión sobre el sistema de tráfico (mantener el STC de BCyL con licencias o un sistema alternativo), su comunicación a la AC con la constancia y su huella, y el reloj que avisa si la comunicación falta; fija la hora de la toma de posesión de cada línea; lleva las circulaciones con una sola máquina de estados, marca las horas con desfase y deja corregir la hora de un paso entre dos personas; planifica los surcos y da el diagrama de cada día; y genera la matriz de cumplimiento del técnico 9.2 y 9.3. Después suma las prioridades, la capacidad, la supervisión de la circulación y lo demás de [plan/requisitos/TRA.md](../../plan/requisitos/TRA.md). Fuentes: contrato 5.2.1 inc. 7, 5.2.2 inc. 2 y 7.7.2; PBCG 3.2.11; técnico 9.2 y 9.3.
 
 ## Estructura
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), datos de la decisión y de la comunicación (`decision.ts`), constancia (`constancia.ts`), hora de la toma de posesión (`tomaDePosesion.ts`), máquina de estados y pertenencia de las circulaciones (`circulaciones.ts`), marca de desfase (`desfases.ts`), corrección de la hora de un paso (`correcciones.ts`), reloj del día 120 y de la TdP (`reloj.ts`) y matriz del técnico 9.2 y 9.3 (`matriz.ts`) |
-| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`decisiones.ts`, `avisos.ts`, `tomaDePosesion.ts`, `circulaciones.ts`, `correcciones.ts`) y la lectura de los desfases (`desfases.ts`) |
-| `src/http/` | `crearPluginDeTrafico(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-84), con sus esquemas (`esquemas.ts`, `esquemasDeLaToma.ts`, `esquemasDeCirculaciones.ts` y `esquemasDeCorrecciones.ts`) |
+| `src/dominio/` | Reglas puras con tests, cada una con su artículo: catálogos (`catalogos.ts`), datos de la decisión y de la comunicación (`decision.ts`), constancia (`constancia.ts`), hora de la toma de posesión (`tomaDePosesion.ts`), máquina de estados y pertenencia de las circulaciones (`circulaciones.ts`), marca de desfase (`desfases.ts`), corrección de la hora de un paso (`correcciones.ts`), horario y vigencia de los surcos (`surcos.ts`) y su recorrido contra la velocidad de la vía (`recorrido.ts`), reloj del día 120 y de la TdP (`reloj.ts`) y matriz del técnico 9.2 y 9.3 (`matriz.ts`) |
+| `src/aplicacion/` | Casos de uso: toda escritura, en una transacción que audita y publica el evento (`decisiones.ts`, `avisos.ts`, `tomaDePosesion.ts`, `circulaciones.ts`, `correcciones.ts`, `surcos.ts`) y la lectura de los desfases (`desfases.ts`) |
+| `src/http/` | `crearPluginDeTrafico(dependencias)`: el plugin de Fastify que monta `apps/api` (T1-84), con sus esquemas (`esquemas.ts`, `esquemasDeLaToma.ts`, `esquemasDeCirculaciones.ts`, `esquemasDeCorrecciones.ts` y `esquemasDeSurcos.ts`) |
 | `src/db/` | Tipos de Kysely del esquema y la fuente de migraciones (`db/migraciones/`) |
 | `src/worker.ts` | `suscriptores` y `crearTareasDeTrafico`: `apps/worker` registra los suscriptores y las tareas que arma la función (T1-85, T1-389) |
 | `src/contratos.ts` | Lo único que puede importar otro módulo: eventos y tipos públicos |
@@ -16,12 +16,13 @@ Paquete `@crm/trafico`, esquema `trafico`. Por ahora registra, por línea, la tr
 
 ## Montaje
 
-`crearPluginDeTrafico({ db, almacen, reloj? })` recibe de la app:
+`crearPluginDeTrafico({ db, almacen, reloj?, tomaDePosesion?, consultasDeRed? })` recibe de la app:
 
 - `db`: el Kysely de la base única.
 - `almacen`: el almacén de `@crm/archivos` (S3 con bloqueo de objetos) donde quedan las constancias.
 - `reloj` (opcional): de dónde sale «hoy»; por defecto, el del sistema.
-- `tomaDePosesion` (opcional; T2-87): `{ actaDeLaRed, concesion: { empresa, tomaDePosesion } }`, con `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`, la empresa concesionaria y el instante de `CONCESION_TOMA_DE_POSESION`. Sin él, las rutas de la toma de posesión, las de las circulaciones y las de las correcciones de hora no se montan, y cargar o confirmar la hora y programar una circulación responden 503. Pasar una circulación de estado no lo necesita: lee solo `tomas_de_posesion`, así el worker puede hacerlo sin el puerto. Lo conectan la API (T2-89) y los datos de prueba (T2-90).
+- `tomaDePosesion` (opcional; T2-87): `{ actaDeLaRed, concesion: { empresa, tomaDePosesion } }`, con `leerActaConfirmada` de `@crm/red-ferroviaria/consultas`, la empresa concesionaria y el instante de `CONCESION_TOMA_DE_POSESION`. Sin él, las rutas de la toma de posesión, las de las circulaciones, las de las correcciones de hora y las de los surcos no se montan, y cargar o confirmar la hora y programar una circulación responden 503. Pasar una circulación de estado no lo necesita: lee solo `tomas_de_posesion`, así el worker puede hacerlo sin el puerto. Lo conectan la API (T2-89) y los datos de prueba (T2-90).
+- `consultasDeRed` (opcional; T2-09): el puerto de la red (`ConsultasDeRed` de `@crm/red-ferroviaria/contratos`, ADR 0009 §2), que se arma con `crearConsultasDeRed`. Usa `tramo` y `velocidadesDeTramo`. Sin él, o sin `velocidadesDeTramo`, crear, versionar y aprobar un surco responden 503 `red-sin-conexion` y no guardan nada; leerlos no lo necesita. Lo conecta T2-48. El worker no lo usa.
 
 En el worker, `crearTareasDeTrafico({ firmaDelContrato, tomaDePosesion, empresa, lineas, reloj?, calendario? })` (`@crm/trafico/worker`) arma las tareas con los datos de la concesión: las dos fechas son civiles (`AAAA-MM-DD`), la TdP posterior a la firma, y las líneas, del catálogo; con datos que no sirven, falla al armarlas. `apps/worker` registra lo que arma esta función, con los datos de su configuración (T1-389).
 
@@ -85,7 +86,7 @@ Técnico 9.1.1 a 9.1.3 y 9.2.1 inc. 1 y 3; contrato 5.5.2 y 7.2.10.2.
 - **Un tren se programa una sola vez:** 409 `circulacion-ya-programada` si hay otro sin cancelar con la misma línea, ramal, número, operador y salida, también si ya cerró. Se mira con el candado de la línea tomado, así un doble clic no pasa. El número se guarda sin los espacios de los bordes. La salida va al segundo, como se muestra: con una fracción distinta de cero, 422, sin truncarla. Una guardada con fracción antes de la migración `0007` queda como vino y cuenta como la misma salida. Uno cancelado se puede volver a programar. El detalle del 409 nombra el otro tren y solo sugiere cancelarlo si desde su estado se puede (`TRANSICIONES`); si no, dice que ya salió y que se revise la salida o el número. La base no lo exige con una restricción: la cancelación está en otra tabla.
 - **Candado:** cada transición, y programar, toma el de la línea, el mismo de la toma de posesión, y recién ahí lee el estado y la hora que rige. Necesita READ COMMITTED.
 - **Un operador** se autoriza por `operador_empresa_id`, no por la concesionaria, y ve e informa solo las de su empresa, aunque tenga otras en su alcance: 404.
-- **Sin cubrir todavía:** no se controla que el ramal y el operador existan (el recorrido y los surcos son de T2-09; la habilitación, de T2-21); una AUV anulada sin reemplazo no vuelve el tren a `lista_para_partir` (T2-13).
+- **Sin cubrir todavía:** no se controla que el ramal y el operador existan, ni que el tren tenga surco (la habilitación es de T2-21); una AUV anulada sin reemplazo no vuelve el tren a `lista_para_partir` (T2-13).
 
 ## Corrección de la hora de un paso (REQ-TRA-001)
 
@@ -103,6 +104,29 @@ Contrato 5.5.2; técnico 9.2.5. De la hora del primer paso sale si responde BCyL
 - **Quién escribe:** `concesionario`, sin `operador` ni `subcontratista` sumados. El operador que informó el paso, 403; sobre un tren que no ve, 404.
 - **Quién ve:** quien ve el tren. Un operador, las de los suyos: la hora original, la corregida, el cambio de lado, los estados, las fechas y los ids de quienes la pidieron y respondieron. `motivo`, `respaldo` y `motivoDelDescarte` le van siempre en `null`, que ahí es «no se muestra» y no «no hay», porque un texto libre puede hablar de trenes ajenos (contrato 7.2.10.2).
 - **Todo lo que decide de quién es un hecho** lee la vista `trafico.pasos_de_circulacion` y su `hora_vigente`, nunca `hora_del_hecho` de la tabla.
+
+## Surcos y diagrama de cada día (REQ-TRA-005)
+
+Técnico 3.1 inc. 1; reglamento operativo de San Martín y Urquiza, introducción inc. k; contrato 7.2.10.2. Un surco es el recorrido y el horario planificados de un tren: operador, tipo (carga, pasajeros, servicio, zorra o maquinaria), origen, destino, recorrido por ramal y km con la hora en cada punto, y vigencia.
+
+- **Nada se edita:** cada cambio es una versión nueva, con el horario entero. Un tren es un solo surco por línea y operador (409); el tipo no cambia. Una versión con `circula: false` lo saca de circulación, y después puede volver con otra. En el alta, `circula: false` da 422: no hay surco de un tren que nunca circuló.
+- **Vigencia por día argentino,** según el día en que sale el tren. Una versión se registra antes de que empiece ese día: lo que regía un día que ya empezó no cambia nunca. Rige la versión de mayor número entre las que valen y ya empezaron, y `rige` dice desde y hasta qué día. No quedan huecos ni superposiciones, porque no se guarda el fin: sale de las demás versiones (vista `vigencias_de_surco`).
+- **Días:** los de la semana en que sale. No distingue feriados. «Interpretación: validar con el asesor».
+- **Pasajeros:** la versión no vale hasta que se registra el acto de la autoridad concedente, con su fecha y el documento del acuerdo con el prestador. Va sobre la última versión y antes de que empiece su vigencia (409 `vigencia-ya-empezada`). Si la versión que se quiere aprobar ya tiene una posterior, 409 `version-reemplazada`: dice cuál es la última y qué hacer, registrar el acto sobre esa o cargar el horario aprobado como otra versión. Mientras tanto sigue rigiendo la anterior. Dejar de circular también se aprueba.
+- **Contra la velocidad de la vía** (REQ-RED-010): entre cada par de puntos de un ramal, el tiempo no puede ser menor que la suma de lo que lleva cada pedazo a su velocidad máxima, con las precauciones. Si no alcanza, 422 `surco-mas-rapido-que-la-via` con los km que lo impiden, su velocidad y el boletín. El tiempo tiene que alcanzar entero: con un segundo menos se rechaza. En doble vía vale la menor de las dos, y si falta la de una, la que se sabe es el tope. Por una precaución B no se pasa. Una precaución que empieza cuando el tren ya llegó al segundo punto y termina antes de que vuelva a salir del primero, el próximo día que circula, no cuenta: ninguna pasada la encuentra. Se lee todo en una sola foto de la base.
+- **El tren que pasa la medianoche entre dos puntos:** no se sabe en qué km lo encuentra, así que cada km de ese pedazo vale con la **menor** de las velocidades y de las precauciones de todos los días en que el tren está ahí (dos, o más si pasa más de una medianoche). Si esa noche un tramo mejora y otro empeora, puede pedir más tiempo del que haría falta: es lo conservador, y se afina con un punto en el medio. Llegar o salir a las 00:00 ya es el día siguiente. Los km que uno de esos días no son de ningún tramo, o no tienen velocidad, son km sin velocidad. Un punto tiene que ser de la red el día en que el tren está ahí: el origen, el día en que sale; el destino, el día en que llega; una parada que pasa la medianoche, los dos.
+- **Se mide toda la vigencia con lo que la red ya tiene cargado:** el primer día que circula el tren y el primero que circula después de cada cambio con fecha posterior (una velocidad que baja, un tramo que se corre o deja de ser de la concesión, una precaución). El 422 dice «Desde el» y el día en que deja de cumplir. Una versión rige sin fin, así que no se puede cargar una que cumple solo hasta ese día: el horario tiene que servir desde que empieza, o empezar otro después. El puerto de la red contesta cómo está un día y no lista sus cambios: se leen los primeros 31 días uno por uno, el último posible (2999-12-31, que también es la última `vigenteDesde` que se acepta) y, por cada cambio que aparece, ese día y el anterior. Se mira la vigencia de cada tramo que el recorrido atraviesa, tenga o no un punto en él, y cada uno de los 31 días se compara con el anterior: la red, al dar de baja un tramo, no le pone fin a su velocidad. Por cada tramo se pregunta una sola vez. Se escapa un tramo, una velocidad o una precaución que ya tiene cargados su principio y su fin y cae entero más allá de esos 31 días, si no toca ninguno de los días leídos: por ejemplo, una precaución que dura una semana y empieza dentro de dos meses
+- **Donde falta la velocidad es «sin dato»,** nunca la del km de al lado ni la de la otra vía: 422 `km-sin-velocidad`, que dice cuáles son. Se puede aceptar expresamente (`aceptaKmSinVelocidad`), y quedan a la vista en `kmSinVelocidad`. `sin-via` son km que no son de ningún tramo, como un salto de progresivas. **Aceptarlos no tapa lo que sí se sabe de ellos:** la velocidad de la otra vía y la de una precaución A igual cuentan, y si no alcanza el tiempo el 422 las nombra, con su boletín. Una precaución que cae sobre un salto de progresivas pide unos minutos de más, porque esos km no se recorren: es lo conservador. «Interpretación: validar con el asesor».
+- **Se acepta cada km por su motivo.** Un `sin-dato` aceptado no cubre un `sin-via`, ni al revés: que falte cargar la velocidad y que ya no haya vía son dos hechos distintos. Si mientras se tramita un horario de pasajeros cambia el motivo, la aprobación da 422 `km-sin-velocidad` con esos km y el de ahora, y para aceptarlos se carga otra versión. El 422 del alta y el de otra versión también dicen los dos si unos km son una cosa primero y la otra después. «Interpretación: validar con el asesor».
+- **Un punto fuera de la red,** o en un ramal de otra línea, 422 siempre.
+- **Una lista más larga que la admitida** (más de 200 puntos o de 7 días) da 400 con una sola falta, sin mirar cada elemento.
+- **Un id mal escrito** contesta lo mismo que uno que no existe: 404 en las rutas por id y una página vacía en `despuesDe`. No llega a la base.
+- **Al aprobar se vuelve a medir,** porque la red pudo cambiar durante el trámite.
+- **Candado:** versionar y aprobar toman el del surco. De dos cambios a la vez sobre la misma versión entra uno, y el otro recibe 409.
+- **Quién escribe:** `concesionario` de la concesionaria, sin `operador` ni `subcontratista` sumados; si no, 403. Todos los ramales del recorrido tienen que estar en su alcance (404).
+- **Quién ve:** un operador o un subcontratista, solo los surcos de los trenes que corre su empresa, sin `acto` ni `acuerdoConElPrestador`, que le van en `null`. Los demás, los de su alcance. Quien está limitado a unos ramales ve solo las versiones que no salen de ellos. Con `sinAprobar`, un surco sale solo si la pendiente es su última versión real: si la última no la puede ver, el surco no está en la lista, y nada le dice que hay otra.
+- **Las lecturas** calculan la vigencia solo de las versiones que devuelven, por índice, y no de toda la tabla.
+- **Sin cubrir todavía:** el tipo de un tren cargado mal no se puede corregir, y su número queda tomado en esa línea y ese operador (T2-118); un cambio que se carga en la red **después** de guardar el surco no lo vuelve a medir ni avisa (solo se vuelve a medir al aprobarlo); no se controla que el operador exista, ni la carga por eje (T2-21), ni que dos ramales se toquen donde el tren pasa de uno a otro, ni los cruces entre surcos (T2-10 y T2-11). Un surco es de una sola línea.
 
 ## Hora oficial y desfases (REQ-TRA-036)
 
@@ -150,8 +174,14 @@ Reglamento operativo de San Martín y Urquiza, art. 30 y 32 (un reloj se ajusta 
 | `GET /trafico/pedidos-de-correccion-de-hora/:id` | leer `trafico.pedido-de-correccion-de-hora` | Una, con su `linea` |
 | `POST /trafico/pedidos-de-correccion-de-hora/:id/confirmacion` | escribir `trafico.pedido-de-correccion-de-hora` | La confirma otra persona; dice si el tren cambia de lado, y de cuál a cuál |
 | `POST /trafico/pedidos-de-correccion-de-hora/:id/descarte` | escribir `trafico.pedido-de-correccion-de-hora` | La descarta, con motivo |
+| `GET /trafico/surcos` | leer `trafico.surco` | Los del alcance con su última versión, los últimos cargados primero, por `linea` y `sinAprobar`, en páginas |
+| `POST /trafico/surcos` | escribir `trafico.surco` | Alta: `{ linea, tren, tipo, operadorEmpresaId, vigenteDesde, dias, recorrido: [{ ramal, km, hora, salida? }], aceptaKmSinVelocidad? }`. Las horas son `HH:MM`, con `+1` si son del día siguiente al de la salida |
+| `GET /trafico/surcos/diagrama` | leer `trafico.surco` | Los trenes que circulan un día (`fecha`; sin ella, hoy), con la versión que rige, por `linea`, en páginas |
+| `GET /trafico/surcos/:id` | leer `trafico.surco` | Uno, con su `linea` y todas sus versiones |
+| `POST /trafico/surcos/:id/versiones` | escribir `trafico.surco` | Otra versión, con la última que se vio en `version`: el horario entero o `circula: false` |
+| `POST /trafico/surcos/:id/aprobacion` | escribir `trafico.surco` | El acto que aprueba un horario de pasajeros: `{ version, acto, fechaDelActo, acuerdoConElPrestador }` |
 
-Las siete de la toma de posesión, las seis de las circulaciones, con la de los desfases, y las cinco de las correcciones se montan solo con el puerto `tomaDePosesion`.
+Las siete de la toma de posesión, las seis de las circulaciones, con la de los desfases, las cinco de las correcciones y las seis de los surcos se montan solo con el puerto `tomaDePosesion`.
 
 Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edición y la comunicación a la AC exigen además, en el caso de uso, que el usuario sea el concesionario dueño de la decisión (`exigirConcesionario` en `aplicacion/comun.ts`, después de `exigir`): rol `concesionario`, sin `subcontratista` ni `operador` sumados, y de la misma empresa que la decisión. Un operador o un subcontratista que ve la decisión, aun en su propia empresa, un usuario que suma alguno de esos roles al de concesionario y un concesionario de otra empresa con la decisión en su alcance reciben 403; fuera de su alcance sigue siendo 404. En el alta, el alcance y el rol se controlan antes que el cuerpo (`preValidation` con `exigirPermisoDeAlta`): quien no puede registrar recibe 404 o 403, nunca un 400 o un 422.
 
@@ -165,6 +195,7 @@ Separación de funciones (contrato 5.2.1 inc. 7 y 5.2.2 inc. 2): el alta, la edi
 - La migración `0006-desfases-y-tren-unico.sql` suma `desfase_segundos`, generada, y exige que un número de tren nuevo no tenga espacios en los bordes; los que ya estaban quedan como vinieron.
 - La migración `0007-cambios-de-lado-y-salida-al-segundo.sql` suma a los pedidos los cuatro números y `acepta_propias_antes`, que exige motivo, y a las circulaciones, que una salida nueva no tenga fracción de segundo. No reescribe ninguna fila.
 - La migración `0008-correccion-de-la-hora-de-un-paso.sql` suma `pedidos_de_correccion_de_hora`, con empresa, empresa del operador, línea y ramal, con índice y atados a los de su paso; la vista `pasos_de_circulacion`; y la huella en los pedidos de la toma. La base exige que la corrección nazca pendiente, sobre la hora que vale de un paso ya informado y con la versión que sigue, y que la confirme otra persona. Lo pedido no cambia, se responde una vez y no se borra. `crm_app` tiene `select`, `insert` y `update` sobre la tabla, y `select` sobre la vista. No toca ninguna fila.
+- La migración `0009-surcos.sql` suma `surcos`, `versiones_de_surco`, `puntos_de_surco` y `aprobaciones_de_surco`, con empresa, empresa del operador y línea, con índice; el ramal va en cada punto y, en la versión, la lista de los del recorrido. Las cuatro solo se agregan: `crm_app` tiene `select` e `insert`, y la base rechaza `UPDATE`, `DELETE` y `TRUNCATE`. La base exige que un surco nazca con su versión y una versión con su recorrido completo, que cada versión siga a la anterior, y que ella y su acto se registren antes de su vigencia. REQ-TRA-005 no pide una fecha de conservación propia. La vista `vigencias_de_surco` da los días en que rige cada versión.
 - `crm_app` tiene `select`, `insert` y `update` sobre decisiones, y `select` e `insert` sobre comunicaciones y avisos.
 
 ## Textos escritos a mano en la auditoría y en los eventos
@@ -182,12 +213,13 @@ T1-503; REQ-PLA-003 y REQ-PLA-011; Ley 25.326, arts. 4, 9 y 10; técnico 9.2.6. 
 | `motivo` de una transición | Por qué se cancela una circulación, o una aclaración de otro paso | La transición, en `despues` | Ninguno: se lee por la ruta. Queda en claro también en la columna y en la exportación |
 | `motivo` y `respaldo` de una corrección de hora | Por qué se corrige la hora de un paso, y el documento que dice la buena. Los leen todos los que ven el tren, también el subcontratista y la CNRT; un operador, no | Pedido, confirmación y descarte | Ninguno: se leen por la ruta |
 | `motivoDelDescarte` de una corrección de hora | Por qué se descarta. Lo leen los mismos | Descarte | Ninguno |
+| `acto` y `acuerdoConElPrestador` de un surco | El acto que aprueba un horario de pasajeros y el documento del acuerdo, por su tipo y número. Un operador y un subcontratista no los leen | La aprobación, en `despues`, y después en el `antes` de la versión siguiente | Ninguno: se leen por la ruta |
 
 - El resto son ids, listas cerradas, fechas, versiones y, de la constancia, su clave, su tipo, su tamaño y su huella. El contenido de la constancia, que puede nombrar a quien la firma, está solo en el almacén. Quien registra figura con el id de su usuario, sin el nombre.
 - El `motivo` que mande el STC no pasó por la ayuda del campo, porque no lo escribe una persona en una ruta de este sistema. Antes de conectar ese canal, T2-12 decide si va reservado.
 - Los avisos del reloj no llevan ningún texto escrito a mano.
 - La ayuda es un pedido, no un control: un nombre escrito en uno de esos campos no se detecta y queda en la auditoría.
-- Un campo de texto nuevo se clasifica antes de sumarlo. Lo que suele nombrar a una persona, y lo dudoso, va a una tabla reservada del módulo y la auditoría lleva su id. `src/http/textosDeLaAuditoria.test.ts` (y `tomaDePosesion.test.ts`, `circulaciones.test.ts` y `correcciones.test.ts`, para sus rutas) falla si un cuerpo suma un texto libre que no está en su lista.
+- Un campo de texto nuevo se clasifica antes de sumarlo. Lo que suele nombrar a una persona, y lo dudoso, va a una tabla reservada del módulo y la auditoría lleva su id. `src/http/textosDeLaAuditoria.test.ts` (y `tomaDePosesion.test.ts`, `circulaciones.test.ts`, `correcciones.test.ts` y `surcos.test.ts`, para sus rutas) falla si un cuerpo suma un texto libre que no está en su lista.
 
 ## Eventos que publica
 
@@ -342,5 +374,32 @@ Reservados: ninguno.
 ### `trafico.correccion-de-hora-descartada` · versión 1
 
 Lo publica el descarte de una corrección sin confirmar (REQ-TRA-001). Datos: los de `trafico.correccion-de-hora-pedida`.
+
+Reservados: ninguno.
+
+### `trafico.surco.versionado` · versión 1
+
+Lo publican el alta de un surco y cada versión nueva (REQ-TRA-005). Datos: `empresaId`, `linea` y:
+
+| Campo | Tipo | Qué es |
+| --- | --- | --- |
+| `surcoId`, `versionId` | string | Ids del surco (`sur_…`) y de la versión (`vsu_…`) |
+| `operadorEmpresaId` | string | La empresa que corre el tren |
+| `ramales` | string[] | Los del recorrido; si deja de circular, los de la versión anterior |
+| `tren`, `tipo` | string | El número y el tipo: `carga`, `pasajeros`, `servicio`, `zorra` o `maquinaria` |
+| `version` | number | 1 la primera; entre las que valen, rige la de mayor número que ya empezó |
+| `vigenteDesde` | string | Día argentino, siempre posterior al de la publicación |
+| `circula` | boolean | `false`: desde ese día el tren deja de circular, y `dias` y `recorrido` van vacíos |
+| `dias` | number[] | 1 lunes a 7 domingo, por el día en que sale |
+| `recorrido` | `{ ramal, km, hora, salida }[]` | Del origen al destino; las horas, `HH:MM`, con `+1` si son del día siguiente al de la salida |
+| `faltaAprobacion` | boolean | De pasajeros: la versión no vale hasta el evento siguiente |
+
+**Este evento y el siguiente pueden llegarle a la empresa que corre ese tren (`operadorEmpresaId`), y a ningún otro operador** (contrato 7.2.10.2). No llevan textos escritos ni personas. Hoy no los recibe nadie: ningún módulo está suscripto y no están declarados externos.
+
+Reservados: ninguno.
+
+### `trafico.surco.aprobado` · versión 1
+
+Lo publica el registro del acto que aprueba un horario de pasajeros (REQ-TRA-005): desde acá esa versión vale. Datos: los de `trafico.surco.versionado`, sin `dias`, `recorrido` ni `faltaAprobacion`. El acto y el acuerdo se leen por la ruta.
 
 Reservados: ninguno.
