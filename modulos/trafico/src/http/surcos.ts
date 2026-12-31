@@ -80,7 +80,8 @@ export function montarSurcos(app: FastifyInstance, dependencias: DependenciasDeT
           "Solo la concesionaria. Se compara con la velocidad de cada tramo, con sus precauciones, desde el primer día que " +
           "circula y en cada cambio que la red ya tiene cargado para después: si no la respeta, 422 con el tramo que lo " +
           "impide y desde qué día. El de pasajeros no rige hasta que se registra su acto de aprobación. Un tren cargado con " +
-          "otro tipo se corrige dándolo de alta de nuevo, cuando el anterior ya no circula o no llegó a regir.",
+          "otro tipo se corrige dándolo de alta de nuevo, cuando el anterior ya no circula o no llegó a regir; si era de " +
+          "pasajeros, con el motivo escrito.",
         tags: TAGS,
         body: nuevoSurco,
         response: { 201: surco, ...erroresAlCrearSurco },
@@ -114,8 +115,10 @@ export function montarSurcos(app: FastifyInstance, dependencias: DependenciasDeT
     {
       config: leer,
       schema: {
-        summary: "Un surco con todas sus versiones y los días en que rige cada una",
-        description: "Quien está limitado a unos ramales ve solo las versiones que no salen de ellos.",
+        summary: "Un surco con todas sus versiones, los días en que rige cada una y el historial de su tren",
+        description:
+          "Quien está limitado a unos ramales ve solo las versiones que no salen de ellos. Si se corrigió el tipo del tren, dice " +
+          "qué surco reemplaza y cuál lo reemplazó.",
         tags: TAGS,
         params: parametroId,
         response: { 200: surco, ...erroresDeLectura },
@@ -176,7 +179,7 @@ export function montarSurcos(app: FastifyInstance, dependencias: DependenciasDeT
       schema: {
         summary: "Descarta la última versión de pasajeros sin su acto, rechazada o cargada por error (REQ-TRA-005)",
         description:
-          "Queda en la historia y no rige nunca. La anterior que siga en trámite vuelve a ser la que se puede aprobar.",
+          "Queda en la historia y no rige nunca. El motivo `sin-acto-a-tiempo` vale cuando ya empezó su vigencia. La anterior que siga en trámite vuelve a ser la que se puede aprobar.",
         tags: TAGS,
         params: parametroId,
         body: nuevoDescarte,

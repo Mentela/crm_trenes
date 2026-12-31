@@ -255,6 +255,18 @@ export type TablasDeTrafico = {
     registrado_por: string;
     registrado_en: Date;
   };
+  /** Por qué cambió de tipo un tren. Quién lo escribió y cuándo son los de su surco. */
+  "trafico.motivos_de_correccion_de_surco": {
+    id: string;
+    /** El surco nuevo. */
+    surco_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    tipo: TipoDeTren;
+    /** Reservado (Ley 25.326): lo lee solo la concesionaria. */
+    motivo: string;
+  };
   /** Vista: desde y hasta qué día rige cada versión; las que no rigen nunca no están. */
   "trafico.vigencias_de_surco": {
     version_id: ColumnType<string, never, never>;

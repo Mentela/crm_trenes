@@ -1296,6 +1296,8 @@ describe("quién ve y quién escribe", () => {
         Object.values(post?.requestBody?.content ?? {}).flatMap(({ schema }) => libres(schema, ruta)),
       );
     expect(campos).toEqual([
+      // Este no queda en la auditoría: va a una tabla reservada (T2-118; `correccionDeSurcos.test.ts`).
+      [`${SURCOS} motivoDeLaCorreccion`, expect.stringMatching(/reservado \(Ley 25\.326\)/i)],
       [`${SURCOS}/{id}/aprobacion acto`, expect.stringMatching(/no escribas nombres ni datos de personas/i)],
       [
         `${SURCOS}/{id}/aprobacion acuerdoConElPrestador`,

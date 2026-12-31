@@ -1,5 +1,9 @@
 // Los surcos en la base (T2-09; REQ-TRA-005; ADR 0006 y 0011): solo se agregan, una versión no toca lo que ya regía ni se
 // completa después, y un horario de pasajeros no rige sin su acto. Con `crm_app`, sin importar quién escriba.
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { exportarEsquemaCompleto } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { conLaHoraDeLaBase, sinLaHoraDeLaBase } from "./horaDeLaBase.test-utils.ts";
@@ -10,6 +14,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 /** Las 23:30 del 5 en la Argentina. */
 const EN = "2027-04-06T02:30:00Z";
 const TABLAS = ["surcos", "versiones_de_surco", "puntos_de_surco", "aprobaciones_de_surco", "descartes_de_surco"];
+const MOTIVOS = "motivos_de_correccion_de_surco";
 
 type Valores = Record<string, unknown>;
 const insertar = (tabla: string, valores: Valores) => ({
@@ -75,6 +80,16 @@ const descarte = (n: number, numero: number, cambios: Valores = {}) =>
     motivo: "rechazada",
     registrado_por: "usuario:ana",
     registrado_en: EN,
+    ...cambios,
+  });
+
+const motivo = (n: number, tipo: string, cambios: Valores = {}) =>
+  insertar(MOTIVOS, {
+    id: `mcs_${uuid(n)}`,
+    surco_id: `sur_${uuid(n)}`,
+    ...ALCANCE,
+    tipo,
+    motivo: "Lo cargó mal Ana Prueba Nombrada",
     ...cambios,
   });
 
@@ -272,6 +287,61 @@ describe("los surcos en la base", () => {
     await expect(enUna(descarte(40, 1))).rejects.toMatchObject({ code: "23514" });
   });
 
+  it("REQ-TRA-005: el surco que reemplaza a uno de pasajeros lleva su motivo; el que no reemplaza a ninguno, no; y no se cambia ni se borra", async () => {
+    await enUna(surco(60, "pasajeros", { tren: "P" }), ...completa(60, 1, "pasajeros"));
+    await enUna(descarte(60, 1));
+    const deCarga = [surco(61, "carga", { tren: "P", reemplaza_a: `sur_${uuid(60)}` }), ...completa(61, 1, "carga")];
+    await expect(enUna(...deCarga)).rejects.toMatchObject({ code: "23514" });
+    await expect(enUna(...deCarga, motivo(61, "carga", { motivo: " " }))).rejects.toMatchObject({ code: "23514" });
+    await expect(enUna(...deCarga, motivo(61, "servicio"))).rejects.toMatchObject({ code: "23503" });
+    await enUna(...deCarga, motivo(61, "carga"));
+    await expect(enUna(motivo(61, "carga", { id: `mcs_${uuid(99)}` }))).rejects.toMatchObject({ code: "23505" });
+    await expect(enUna(motivo(1, "carga"))).rejects.toMatchObject({ code: "23514" });
+    for (const orden of [
+      `update trafico.${MOTIVOS} set motivo = 'x'`,
+      `delete from trafico.${MOTIVOS}`,
+      `truncate trafico.${MOTIVOS}`,
+    ]) {
+      for (const pool of [base.pool, base.poolApp]) {
+        await expect(pool.query(orden), orden).rejects.toMatchObject({ code: "42501" });
+      }
+    }
+  });
+
+  it("REQ-PLA-011: la exportación sin los datos reservados no lleva el motivo, y sí que está", async () => {
+    await enUna(surco(70, "carga", { tren: "E" }), ...completa(70, 1, "carga"));
+    await enUna(version(70, 2, "carga", { dias: null, cantidad_de_puntos: 0 }));
+    await enUna(
+      surco(71, "servicio", { tren: "E", reemplaza_a: `sur_${uuid(70)}` }),
+      ...completa(71, 1, "servicio"),
+      motivo(71, "servicio"),
+    );
+    const destino = await mkdtemp(path.join(tmpdir(), "crm-trafico-"));
+    try {
+      const carpeta = path.join(destino, "trafico");
+      await exportarEsquemaCompleto(base.db as never, { esquema: "trafico", destino: carpeta, formato: "json" });
+      const exportado = await readFile(path.join(carpeta, `${MOTIVOS}.json`), "utf8");
+      expect(JSON.parse(exportado)).toContainEqual(expect.objectContaining({ surco_id: `sur_${uuid(71)}` }));
+      expect(exportado).not.toContain("Nombrada");
+    } finally {
+      await rm(destino, { recursive: true, force: true });
+    }
+  });
+
+  it("REQ-TRA-005: «sin acto a tiempo» no va antes de que empiece la vigencia, en el día argentino, y en un surco reemplazado no se descarta nada", async () => {
+    await enUna(surco(80, "pasajeros", { tren: "V" }), ...completa(80, 1, "pasajeros"));
+    await enUna(...completa(80, 2, "pasajeros"));
+    const sinActo = (registrado_en: string) => descarte(80, 2, { motivo: "sin-acto-a-tiempo", registrado_en });
+    await expect(enUna(sinActo("2027-04-10T02:59:59Z"))).rejects.toMatchObject({ code: "23514" });
+    await enUna(sinActo("2027-04-10T03:00:00Z"));
+    await enUna(
+      surco(81, "carga", { tren: "V", reemplaza_a: `sur_${uuid(80)}` }),
+      ...completa(81, 1, "carga"),
+      motivo(81, "carga"),
+    );
+    await expect(enUna(descarte(80, 1))).rejects.toMatchObject({ code: "23514" });
+  });
+
   it("REQ-TRA-005: la base rechaza una hora de registro que se aparta más de cinco minutos de la suya", async () => {
     await conLaHoraDeLaBase(base.pool, async () => {
       const en = (minutos: number) => new Date(Date.now() + minutos * 60_000).toISOString();
@@ -299,7 +369,7 @@ describe("los surcos en la base", () => {
     const { rows } = await base.pool.query<{ tabla: string; indexdef: string }>(
       "select tablename as tabla, indexdef from pg_indexes where schemaname = 'trafico'",
     );
-    for (const tabla of TABLAS) {
+    for (const tabla of [...TABLAS, MOTIVOS]) {
       const suyos = rows.filter((r) => r.tabla === tabla).map((r) => r.indexdef);
       expect(
         suyos.some((d) => d.includes("(empresa_id, linea")),

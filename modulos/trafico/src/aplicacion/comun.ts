@@ -81,12 +81,13 @@ export function exigirConcesionario(
   empresaDelRecurso: string,
   detalle = "La decisión del sistema de tráfico y su comunicación a la AC las registra el concesionario de la línea",
 ): void {
-  const esConcesionario =
-    tieneRol(usuario, "concesionario") && !ROLES_AJENOS_AL_CONCESIONARIO.some((rol) => tieneRol(usuario, rol));
-  if (!esConcesionario || usuario.empresa !== empresaDelRecurso) {
-    throw prohibido(detalle);
-  }
+  if (!esDeLaConcesionaria(usuario, empresaDelRecurso)) throw prohibido(detalle);
 }
+/** La misma regla, para decidir qué se le muestra. */
+export const esDeLaConcesionaria = (usuario: Usuario, empresaDelRecurso: string) =>
+  tieneRol(usuario, "concesionario") &&
+  !ROLES_AJENOS_AL_CONCESIONARIO.some((rol) => tieneRol(usuario, rol)) &&
+  usuario.empresa === empresaDelRecurso;
 
 /** Límite de un listado: 50 por omisión, hasta 200. */
 export const limiteDeListado = (limite: number | undefined) => Math.min(Math.max(Math.trunc(limite ?? 50), 1), 200);

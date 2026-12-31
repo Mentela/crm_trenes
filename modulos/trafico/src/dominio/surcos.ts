@@ -7,7 +7,7 @@ import { ErrorDeDominio } from "@crm/nucleo";
 import { diaSemana, esFechaCivil, type FechaCivil, sumarDias } from "@crm/plazos";
 import { type ErrorDeCampo, exigirSinErrores } from "./decision.ts";
 import { enMetros, type KmSinVelocidad, type Medicion, MINUTOS_DEL_DIA, type Punto, ULTIMO_DIA } from "./recorrido.ts";
-import { LARGO_MAXIMO_DEL_RESPALDO, textoAdmitido } from "./tomaDePosesion.ts";
+import { LARGO_MAXIMO_DEL_MOTIVO, LARGO_MAXIMO_DEL_RESPALDO, textoAdmitido } from "./tomaDePosesion.ts";
 
 /** REQ-TRA-005: carga, pasajeros, servicio, zorra o maquinaria. No cambia: un tren de pasajeros no deja de serlo para no aprobarse. */
 export const TIPOS_DE_TREN = ["carga", "pasajeros", "servicio", "zorra", "maquinaria"] as const;
@@ -336,7 +336,7 @@ export type UltimaVersion = {
   aprobada: boolean;
   /** Solo si están todas descartadas. */
   descartada: boolean;
-  /** El número más alto, descartada o no. */
+  /** El número más alto que ve quien pregunta, descartada o no: de otra no se le dice nada (contrato 7.2.10.2). */
   masAlto: number;
 };
 
@@ -379,13 +379,49 @@ export function exigirQueSeDescarte(version: UltimaVersion, pedida: number): voi
   }
 }
 
+/**
+ * «Sin acto a tiempo» es que empezó la vigencia y el acto no llegó. Antes de ese día todavía puede llegar, y el motivo no sería
+ * cierto: si no se la quiere más, es otro.
+ */
+export function exigirMotivoCierto(motivo: MotivoDelDescarte, vigenteDesde: FechaCivil, hoy: FechaCivil): void {
+  if (motivo !== "sin-acto-a-tiempo" || vigenteDesde <= hoy) return;
+  faltas([
+    {
+      campo: "motivo",
+      mensaje:
+        `La vigencia de esa versión empieza el ${vigenteDesde}: todavía se puede registrar su acto. Si igual hay que descartarla, ` +
+        "el motivo es que la autoridad la rechazó o que se cargó por error",
+    },
+  ]);
+}
+
+/**
+ * Por qué se corrige el tipo de un tren. Uno que deja de ser de pasajeros circula sin el acto que lo aprueba (reglamento operativo,
+ * introducción inc. k), y lo cambia una sola persona: sin el motivo escrito, 422. En las demás correcciones es opcional.
+ * `reemplazado` es el tipo del surco anterior, o `null` si el alta no corrige ninguno.
+ */
+export function motivoDeLaCorreccion(escrito: string | undefined, reemplazado: TipoDeTren | null): string | null {
+  const texto = escrito?.trim() || null;
+  const falta = (mensaje: string) => faltas([{ campo: "motivoDeLaCorreccion", mensaje }]);
+  if (reemplazado === null && texto !== null) falta("Va solo al corregir el tipo de un tren que ya tiene su surco");
+  if (reemplazado === "pasajeros" && texto === null) {
+    falta(
+      "El surco que ya tiene ese tren es de pasajeros, y con otro tipo circula sin el acto que lo aprueba: escribí por qué se corrige",
+    );
+  }
+  if (texto !== null && !textoAdmitido(texto, LARGO_MAXIMO_DEL_MOTIVO)) {
+    falta(`Por qué se corrige el tipo, hasta ${LARGO_MAXIMO_DEL_MOTIVO} caracteres`);
+  }
+  return texto;
+}
+
 /** Lo que hay con ese número de tren, de ese operador en esa línea. */
 export type TrenYaCargado = {
   tipo: TipoDeTren;
   /** Si quien pide puede cambiar ese surco. */
   loVe: boolean;
-  /** Una versión de pasajeros sin su acto que todavía se puede aprobar. */
-  enTramite: boolean;
+  /** La versión de pasajeros sin su acto que todavía se puede aprobar. */
+  enTramite: { numero: number; circula: boolean; vigenteDesde: FechaCivil } | null;
   /** El último día en que circula, con cualquiera de sus surcos; `infinity` si no tiene fin, nulo si no circula ninguno. */
   circulaHasta: string | null;
 };
@@ -413,17 +449,25 @@ export function exigirTrenDisponible(
       "Ese operador ya tiene el surco de ese tren en la línea: un horario nuevo se carga como otra versión",
     );
   }
+  const sigue = todaviaCircula(circulaHasta, pedido.vigenteDesde);
+  if (enTramite && !enTramite.circula && sigue) {
+    // Es la que lo saca de circulación: descartarla no serviría, porque el tren seguiría circulando.
+    throw yaTiene(
+      `El surco de ese tren es de tipo ${tipo} y la versión ${enTramite.numero}, que lo saca de circulación desde el ` +
+        `${enTramite.vigenteDesde}, espera su acto: registralo y cargá el alta desde ese día o después`,
+    );
+  }
   if (enTramite) {
     throw yaTiene(
       `El surco de ese tren es de tipo ${tipo} y tiene una versión que todavía se puede aprobar: descartala antes de darlo de alta ` +
         `como ${pedido.tipo}`,
     );
   }
-  if (!todaviaCircula(circulaHasta, pedido.vigenteDesde)) return;
+  if (!sigue) return;
   const sinFin = circulaHasta === "infinity";
   throw yaTiene(
     `El surco de ese tren es de tipo ${tipo} y el tren circula ${sinFin ? "sin fin" : `hasta el ${circulaHasta}`}. Para corregir ` +
-      `el tipo, ${sinFin ? "sacalo antes de circulación con otra versión (`circula: false`) y " : ""}cargá el alta desde el día ` +
+      `el tipo, ${sinFin ? `sacalo antes de circulación con otra versión (\`circula: false\`)${tipo === "pasajeros" ? ", registrá su acto" : ""} y ` : ""}cargá el alta desde el día ` +
       "siguiente a ese o después",
   );
 }
@@ -441,7 +485,7 @@ export function exigirSinCircular(circulaHasta: string | null, vigenteDesde: Fec
   );
 }
 
-/** Un surco que ya tiene otro en su lugar es historia: no se cambia ni se aprueba. */
+/** Un surco que ya tiene otro en su lugar es historia: no se cambia, ni se aprueba ni se descarta nada en él. */
 export const surcoReemplazado = () =>
   conflicto(
     "surco-reemplazado",

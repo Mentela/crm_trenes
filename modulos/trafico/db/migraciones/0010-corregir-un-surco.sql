@@ -6,6 +6,9 @@
 --     Son dos índices únicos, así que valen también entre dos altas simultáneas.
 --   - `descartes_de_surco`: una versión de pasajeros que ya no se va a aprobar. Una sin su acto nunca rigió, así que descartarla
 --     no cambia lo que regía ningún día.
+--   - `motivos_de_correccion_de_surco`: por qué el tren cambió de tipo. Sacarlo de los de pasajeros lo exige: uno de otro tipo
+--     circula sin el acto que lo aprueba. Es texto libre y puede nombrar a una persona: va reservado (Ley 25.326), y la auditoría
+--     y el evento llevan el id de la fila.
 --
 -- Los controles que leen otras filas toman antes el candado del surco, el mismo que la aplicación: el segundo espera al primero y
 -- lee lo que dejó.
@@ -72,6 +75,51 @@ $$;
 create trigger del_ultimo_surco before insert on versiones_de_surco
   for each row execute function trafico.version_del_ultimo_surco();
 
+-- Quién lo escribió y cuándo son los de su surco.
+create table motivos_de_correccion_de_surco (
+  id text primary key check (id ~ '^mcs_[0-9a-f-]{36}$'),
+  surco_id text not null unique,
+  empresa_id text not null,
+  operador_empresa_id text not null,
+  linea text not null,
+  tipo text not null,
+  motivo text not null check (motivo ~ '\S' and length(motivo) <= 1000),
+  constraint alcance_de_su_surco foreign key (surco_id, empresa_id, operador_empresa_id, linea, tipo)
+    references surcos (id, empresa_id, operador_empresa_id, linea, tipo)
+);
+comment on column motivos_de_correccion_de_surco.motivo is
+  'reservado: texto libre, puede nombrar a una persona (Ley 25.326). Lo lee solo la concesionaria';
+create index motivos_de_correccion_por_alcance on motivos_de_correccion_de_surco (empresa_id, linea);
+create index motivos_de_correccion_por_operador on motivos_de_correccion_de_surco (operador_empresa_id, linea);
+
+create function trafico.motivo_de_un_surco_corregido() returns trigger
+language plpgsql as $$
+begin
+  if not exists (select 1 from trafico.surcos s where s.id = new.surco_id and s.reemplaza_a is not null) then
+    raise exception 'trafico.%: el surco % no está en lugar de otro', tg_table_name, new.surco_id
+      using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+create trigger de_un_surco_corregido before insert on motivos_de_correccion_de_surco
+  for each row execute function trafico.motivo_de_un_surco_corregido();
+
+create function trafico.deja_de_ser_de_pasajeros_con_motivo() returns trigger
+language plpgsql as $$
+begin
+  if exists (select 1 from trafico.surcos s where s.id = new.reemplaza_a and s.tipo = 'pasajeros')
+     and not exists (select 1 from trafico.motivos_de_correccion_de_surco m where m.surco_id = new.id) then
+    raise exception 'trafico.%: el surco % reemplaza a uno de pasajeros y no dice por qué', tg_table_name, new.id
+      using errcode = 'check_violation';
+  end if;
+  return null;
+end;
+$$;
+create constraint trigger deja_de_ser_de_pasajeros_con_motivo after insert on surcos
+  deferrable initially deferred
+  for each row when (new.reemplaza_a is not null) execute function trafico.deja_de_ser_de_pasajeros_con_motivo();
+
 create table descartes_de_surco (
   version_id text primary key,
   empresa_id text not null,
@@ -90,8 +138,19 @@ create index descartes_de_surco_por_operador on descartes_de_surco (operador_emp
 
 create function trafico.descarte_de_surco_sin_aprobar() returns trigger
 language plpgsql as $$
+declare
+  suya trafico.versiones_de_surco;
 begin
-  perform trafico.candado_de_surco((select v.surco_id from trafico.versiones_de_surco v where v.id = new.version_id));
+  select * into suya from trafico.versiones_de_surco v where v.id = new.version_id;
+  perform trafico.candado_de_surco(suya.surco_id);
+  if exists (select 1 from trafico.surcos r where r.reemplaza_a = suya.surco_id) then
+    raise exception 'trafico.%: el surco % ya tiene otro en su lugar', tg_table_name, suya.surco_id
+      using errcode = 'check_violation';
+  end if;
+  if new.motivo = 'sin-acto-a-tiempo' and suya.vigente_desde > trafico.dia_argentino(new.registrado_en) then
+    raise exception 'trafico.%: la vigencia de la versión % todavía no empezó', tg_table_name, new.version_id
+      using errcode = 'check_violation';
+  end if;
   if exists (select 1 from trafico.aprobaciones_de_surco a where a.version_id = new.version_id) then
     raise exception 'trafico.%: la versión % ya tiene su acto', tg_table_name, new.version_id
       using errcode = 'check_violation';
@@ -147,12 +206,18 @@ create trigger a_la_hora_de_la_base before insert on aprobaciones_de_surco
 create trigger a_la_hora_de_la_base before insert on descartes_de_surco
   for each row execute function trafico.a_la_hora_de_la_base('registrado_en');
 
-create trigger rechazar_cambio before update on descartes_de_surco
-  for each row execute function trafico.rechazar_cambio();
-create trigger rechazar_borrado before delete on descartes_de_surco
-  for each row execute function trafico.rechazar_borrado();
-create trigger rechazar_truncate before truncate on descartes_de_surco
-  for each statement execute function trafico.rechazar_borrado();
+do $$
+declare
+  tabla text;
+begin
+  foreach tabla in array array['descartes_de_surco', 'motivos_de_correccion_de_surco'] loop
+    execute format('create trigger rechazar_cambio before update on %I for each row execute function trafico.rechazar_cambio()', tabla);
+    execute format('create trigger rechazar_borrado before delete on %I for each row execute function trafico.rechazar_borrado()', tabla);
+    execute format('create trigger rechazar_truncate before truncate on %I for each statement execute function trafico.rechazar_borrado()', tabla);
+  end loop;
+end;
+$$;
 
 -- ADR 0011: la aplicación solo agrega.
 select plataforma.otorgar_a_app('descartes_de_surco', array['select', 'insert']);
+select plataforma.otorgar_a_app('motivos_de_correccion_de_surco', array['select', 'insert']);

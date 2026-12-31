@@ -10,7 +10,7 @@ import {
   PATRON_DE_HORA_DEL_RECORRIDO,
   TIPOS_DE_TREN,
 } from "../dominio/surcos.ts";
-import { LARGO_MAXIMO_DEL_RESPALDO } from "../dominio/tomaDePosesion.ts";
+import { LARGO_MAXIMO_DEL_MOTIVO, LARGO_MAXIMO_DEL_RESPALDO } from "../dominio/tomaDePosesion.ts";
 import { AYUDA_SIN_PERSONAS, erroresDeEscritura, erroresDeLectura, problema } from "./esquemas.ts";
 
 const { 404: _, ...sinRecurso } = erroresDeLectura;
@@ -27,6 +27,7 @@ const VELOCIDAD =
   "`surco-invalido`: datos del recorrido, del horario o de la vigencia. `surco-mas-rapido-que-la-via`: no respeta la " +
   "velocidad de la vía, con el tramo que lo impide y, si es por un cambio posterior ya cargado, desde qué día. `km-sin-velocidad`: hay km sin dato y no se aceptaron. Todas las faltas en " +
   "`errores`";
+const REEMPLAZADO = "`surco-reemplazado`: el tren ya se dio de alta con otro tipo";
 const RELOJ = "`reloj-desfasado`: la hora del sistema no es la de la base. No se guardó nada";
 const SIN_RED = problema(`\`red-sin-conexion\`: no se pudo comparar con la velocidad de la vía; o ${RELOJ}`);
 
@@ -38,21 +39,25 @@ export const erroresAlCrearSurco = {
     "`tren-con-surco`: ese tren ya tiene su surco, y dice qué hacer: cargar otra versión o, si el tipo está mal, sacarlo antes " +
       "de circulación. `tren-no-disponible`: el número está tomado en ramales que quien pide no ve",
   ),
-  422: problema(VELOCIDAD),
+  422: problema(
+    `${VELOCIDAD}. \`surco-invalido\` también si el tren deja de ser de pasajeros y falta \`motivoDeLaCorreccion\``,
+  ),
   503: SIN_RED,
 } as const;
 export const erroresAlVersionarSurco = {
   ...erroresAlCrearSurco,
+  422: problema(VELOCIDAD),
   404: problema("No existe, o es de otro operador, empresa, línea o ramal"),
   409: problema(
-    "Otra persona lo cambió: `version` no es la última. `surco-reemplazado`: el tren ya se dio de alta con otro tipo. " +
+    `Otra persona lo cambió: \`version\` no es la última que se puede ver. ${REEMPLAZADO}. ` +
       "`tren-con-surco`: ese día todavía circula con el surco anterior",
   ),
 } as const;
 export const erroresAlAprobarSurco = {
   ...erroresAlVersionarSurco,
   409: problema(
-    "`version-descartada`; `version-reemplazada`: esa versión ya tiene una posterior; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
+    `${REEMPLAZADO}. ` +
+      "`version-descartada`; `version-reemplazada`: esa versión ya tiene una posterior; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
       "de pasajeros, uno por versión, y va antes de su vigencia",
   ),
   422: problema(`\`aprobacion-invalida\`: datos del acto. ${VELOCIDAD}`),
@@ -61,10 +66,13 @@ export const erroresAlAprobarSurco = {
 export const erroresAlDescartarSurco = {
   ...erroresAlVersionarSurco,
   409: problema(
-    "`version-reemplazada`, `version-descartada` o `ya-aprobada`: se descarta la última versión, una vez y sin su acto; " +
+    `${REEMPLAZADO}. ` +
+      "`version-reemplazada`, `version-descartada` o `ya-aprobada`: se descarta la última versión, una vez y sin su acto; " +
       "`no-lleva-aprobacion`: no es de pasajeros",
   ),
-  422: problema("`surco-invalido`: `version` no es un número"),
+  422: problema(
+    "`surco-invalido`: `version` no es un número, o el motivo es `sin-acto-a-tiempo` y la vigencia todavía no empezó",
+  ),
   503: problema(RELOJ),
 } as const;
 
@@ -156,11 +164,23 @@ export const nuevoSurco = {
     tren: { type: "string", pattern: PATRON_DE_TREN, description: "El número del tren" },
     tipo: { ...tipo, description: "No cambia con las versiones: para corregirlo, el tren se da de alta de nuevo" },
     operadorEmpresaId: { ...codigo, description: "La empresa que corre el tren" },
+    motivoDeLaCorreccion: {
+      type: "string",
+      maxLength: LARGO_MAXIMO_DEL_MOTIVO,
+      description:
+        "Por qué se corrige el tipo de un tren que ya tiene su surco. Obligatorio si el anterior es de pasajeros: con otro tipo " +
+        "circula sin el acto que lo aprueba. Sin surco anterior, 422. Dato reservado (Ley 25.326): lo lee solo la concesionaria, y " +
+        "la auditoría lleva su id",
+    },
     ...horario,
   },
 } as const;
 
-const version = { type: "integer", minimum: 1, description: "La última que se vio: si ya hay otra, 409" } as const;
+const version = {
+  type: "integer",
+  minimum: 1,
+  description: "La última que se vio, descartada o no: si hay otra que quien la manda puede ver, 409",
+} as const;
 
 export const nuevaVersionDeSurco = {
   type: "object",
@@ -200,7 +220,14 @@ export const nuevoDescarte = {
   type: "object",
   required: ["version", "motivo"],
   additionalProperties: false,
-  properties: { version, motivo: { type: "string", enum: MOTIVOS_DEL_DESCARTE } },
+  properties: {
+    version,
+    motivo: {
+      type: "string",
+      enum: MOTIVOS_DEL_DESCARTE,
+      description: "`sin-acto-a-tiempo` vale recién cuando empezó la vigencia: antes, 422",
+    },
+  },
 } as const;
 
 // Respuestas.
@@ -310,6 +337,19 @@ const versionDeSurco = {
   },
 } as const;
 
+const enlace = (description: string) =>
+  ({
+    type: "object",
+    description: `${description}. No está si no hay o si quien pregunta no lo puede ver`,
+    required: ["id", "tipo"],
+    additionalProperties: false,
+    properties: { id: { type: "string" }, tipo },
+  }) as const;
+const enlaces = {
+  reemplazaA: enlace("El surco anterior del mismo tren, con otro tipo, al que este corrige"),
+  reemplazadoPor: enlace("El surco del mismo tren, con otro tipo, que quedó en lugar de este"),
+} as const;
+
 const campos = {
   id: { type: "string" },
   empresaId: { type: "string" },
@@ -327,7 +367,52 @@ export const surco = {
   additionalProperties: false,
   properties: {
     ...campos,
+    ...enlaces,
     versiones: { type: "array", description: "La última primero", items: versionDeSurco },
+    historial: {
+      type: "array",
+      description:
+        "Los surcos que tuvo el tren, el último primero, con su tipo, los días en que rigió cada versión y su acto. Solo si se le " +
+        "corrigió el tipo, y solo los que quien pregunta puede ver",
+      items: {
+        type: "object",
+        required: ["id", "tipo", "creadoEn", "versiones"],
+        additionalProperties: false,
+        properties: {
+          id: { type: "string" },
+          tipo,
+          creadoEn: instante,
+          motivoDeLaCorreccion: {
+            type: "object",
+            description: "Por qué se corrigió el tipo del anterior. No está si no se escribió",
+            required: ["id", "texto"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "string" },
+              texto: {
+                type: ["string", "null"],
+                description: "Lo lee solo la concesionaria; `null` si no se le muestra a quien pregunta (Ley 25.326)",
+              },
+            },
+          },
+          versiones: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["version", "vigenteDesde", "circula", "rige", "aprobacion"],
+              additionalProperties: false,
+              properties: {
+                version: versionDeSurco.properties.version,
+                vigenteDesde: versionDeSurco.properties.vigenteDesde,
+                circula: versionDeSurco.properties.circula,
+                rige: versionDeSurco.properties.rige,
+                aprobacion: versionDeSurco.properties.aprobacion,
+              },
+            },
+          },
+        },
+      },
+    },
   },
 } as const;
 
@@ -337,7 +422,7 @@ const surcos = {
     type: "object",
     required: [...Object.keys(campos), "version"],
     additionalProperties: false,
-    properties: { ...campos, version: versionDeSurco },
+    properties: { ...campos, ...enlaces, version: versionDeSurco },
   },
 } as const;
 const siguiente = { type: ["string", "null"], description: "Para `despuesDe`; nulo en la última página" } as const;

@@ -199,6 +199,10 @@ export type DatosSurcoVersionado = VersionDelSurco & {
   recorrido: PuntoDelRecorrido[];
   /** De pasajeros: no rige hasta que salga `trafico.surco.aprobado` de esta versión. */
   faltaAprobacion: boolean;
+  /** Solo en el alta que corrige el tipo de un tren: el surco anterior, que tenía otro. */
+  reemplazaA?: string;
+  /** Solo con `reemplazaA`: el id del motivo escrito, nunca el texto (Ley 25.326); nulo si no se escribió. */
+  motivoDeLaCorreccionId?: string | null;
 };
 
 /** Se registró el acto que aprueba un horario de pasajeros. El acto y el acuerdo se leen por la ruta. */

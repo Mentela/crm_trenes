@@ -46,6 +46,7 @@ import {
   ULTIMO_DIA,
 } from "../dominio/recorrido.ts";
 import {
+  exigirMotivoCierto,
   exigirQueCircule,
   exigirQueRespeteLaVia,
   exigirQueSeApruebe,
@@ -61,6 +62,7 @@ import {
   type HorarioEscrito,
   horaDe,
   type MotivoDelDescarte,
+  motivoDeLaCorreccion,
   type NuevaAprobacion,
   primerDiaQueCircula,
   ramalesDe,
@@ -80,6 +82,7 @@ import {
   conflictoSiDuplicado,
   type Db,
   type DependenciasDeTrafico,
+  esDeLaConcesionaria,
   exigirConcesionario,
   limiteDeListado,
   type Trx,
@@ -94,6 +97,8 @@ export type NuevoSurco = HorarioEscrito & {
   tren: string;
   tipo: TipoDeTren;
   operadorEmpresaId: string;
+  /** Obligatorio si el tren deja de ser de pasajeros. Reservado (Ley 25.326). */
+  motivoDeLaCorreccion?: string;
 };
 /** `version` es la última que se vio: si ya hay otra, 409. */
 export type NuevaVersionDeSurco = HorarioEscrito & { version: number };
@@ -137,8 +142,29 @@ type DatosDelSurco = {
   creadoPor: string;
   creadoEn: string;
 };
-export type SurcoConVersion = DatosDelSurco & { version: VersionDeSurco };
-export type Surco = DatosDelSurco & { versiones: VersionDeSurco[] };
+/** Otro surco del mismo tren. */
+type Enlace = { id: string; tipo: TipoDeTren };
+/** Los que quien pregunta puede ver; si no hay o no lo ve, no están (contrato 7.2.10.2). */
+type Enlaces = {
+  /** El anterior, con otro tipo, al que este corrige. */
+  reemplazaA?: Enlace;
+  /** El que quedó en lugar de este. */
+  reemplazadoPor?: Enlace;
+};
+/** Un surco del tren, con el tipo que tuvo, los días en que rigió cada versión y su acto. */
+export type EnElHistorial = Enlace & {
+  creadoEn: string;
+  /** Por qué se corrigió el anterior; `texto` nulo si no se le muestra a quien pregunta (Ley 25.326). */
+  motivoDeLaCorreccion?: { id: string; texto: string | null };
+  versiones: Pick<VersionDeSurco, "version" | "vigenteDesde" | "circula" | "rige" | "aprobacion">[];
+};
+export type SurcoConVersion = DatosDelSurco & Enlaces & { version: VersionDeSurco };
+export type Surco = DatosDelSurco &
+  Enlaces & {
+    versiones: VersionDeSurco[];
+    /** Todos los surcos del tren que quien pregunta puede ver, el último primero; no está si es uno solo. */
+    historial?: EnElHistorial[];
+  };
 
 type Paginado = { linea?: LineaDeLaConcesion; despuesDe?: string; limite?: number };
 /** `sinAprobar`: esperan su acto. `vencidas`: ya no se pueden aprobar, porque empezó su vigencia. */
@@ -274,9 +300,18 @@ function versionPara(usuario: Usuario, fila: Fila): VersionDeSurco {
   if (!soloVeLosSuyos(usuario) || !version.aprobacion) return version;
   return { ...version, aprobacion: { ...version.aprobacion, acto: null, acuerdoConElPrestador: null } };
 }
-const conVersion = (usuario: Usuario, fila: Fila): SurcoConVersion => ({
+const conVersion = (
+  usuario: Usuario,
+  fila: Fila & { anterior: Enlace | null; siguiente: Enlace | null },
+): SurcoConVersion => ({
   ...surcoDe(fila),
+  ...enlacesDe(fila.anterior, fila.siguiente),
   version: versionPara(usuario, fila),
+});
+const enlaceDe = ({ id, tipo }: Enlace): Enlace => ({ id, tipo });
+const enlacesDe = (anterior: Enlace | null | undefined, siguiente: Enlace | null | undefined): Enlaces => ({
+  ...(anterior ? { reemplazaA: enlaceDe(anterior) } : {}),
+  ...(siguiente ? { reemplazadoPor: enlaceDe(siguiente) } : {}),
 });
 
 /**
@@ -309,7 +344,12 @@ async function paginaDe(
 ): Promise<{ surcos: SurcoConVersion[]; siguiente: string | null }> {
   const limite = limiteDeListado(filtro.limite);
   const visibles = versionesVisibles(usuario);
+  /** El otro surco del tren, si quien pregunta ve alguna de sus versiones. */
+  const enlace = (esEl: RawBuilder<boolean>) => sql<Enlace | null>`(
+    select json_build_object('id', o.id, 'tipo', o.tipo) from trafico.surcos o where ${esEl}
+       and exists (select 1 from trafico.versiones_de_surco w where w.surco_id = o.id and ${visibles("w")}))`;
   let consulta = consultaBase
+    .select([enlace(sql`o.id = s.reemplaza_a`).as("anterior"), enlace(sql`o.reemplaza_a = s.id`).as("siguiente")])
     .where(visibles("v"))
     .orderBy("s.orden", "desc")
     .limit(limite + 1);
@@ -382,17 +422,52 @@ export async function leerDiagrama(deps: DependenciasDeTrafico, usuario: Usuario
   return { fecha, ...(await paginaDe(usuario, filtro, circulan)) };
 }
 
-/** Un surco con las versiones que el usuario puede ver, la última primero. */
+/**
+ * Un surco con las versiones que el usuario puede ver, la última primero, y el historial de su tren si se le corrigió el tipo. Se
+ * leen todos los surcos del tren de una vez: son de la misma foto de la base. Del que no ve ninguna versión no se dice nada, tampoco
+ * el motivo con que se lo corrigió, que habla de él.
+ */
 export async function leerSurco(deps: DependenciasDeTrafico, usuario: Usuario, id: string): Promise<Surco> {
   if (!esIdDeSurco(id)) throw noEncontrado(TIPO, id);
-  const filas = await consultaDeVersiones(deps.db)
-    .where("s.id", "=", id)
+  const delTren = await consultaDeVersiones(deps.db)
+    .leftJoin("trafico.motivos_de_correccion_de_surco as m", "m.surco_id", "s.id")
+    .select(["s.reemplaza_a", "m.id as motivo_id", "m.motivo as motivo_escrito"])
+    .where(
+      sql<boolean>`(s.empresa_id, s.linea, s.operador_empresa_id, s.tren) =
+        (select d.empresa_id, d.linea, d.operador_empresa_id, d.tren from trafico.surcos d where d.id = ${id})`,
+    )
     .where(versionesVisibles(usuario)("v"))
+    .orderBy("s.orden", "desc")
     .orderBy("v.version", "desc")
     .execute();
+  const filas = delTren.filter((f) => f.id === id);
   const [ultima] = filas;
   if (!ultima) throw noEncontrado(TIPO, id);
-  return { ...surcoDe(ultima), versiones: filas.map((f) => versionPara(usuario, f)) };
+  const surcos = [...new Map(delTren.map((f) => [f.id, f])).values()];
+  const anteriorA = (f: { reemplaza_a: string | null }) => surcos.find((s) => s.id === f.reemplaza_a);
+  const historial = surcos.map((s): EnElHistorial => {
+    const texto = esDeLaConcesionaria(usuario, s.empresa_id) ? s.motivo_escrito : null;
+    return {
+      ...enlaceDe(s),
+      creadoEn: enHoraOficial(s.creado_en),
+      ...(s.motivo_id !== null && anteriorA(s) ? { motivoDeLaCorreccion: { id: s.motivo_id, texto } } : {}),
+      versiones: delTren
+        .filter((f) => f.id === s.id)
+        .map((f) => {
+          const { version, vigenteDesde, circula, rige, aprobacion } = versionPara(usuario, f);
+          return { version, vigenteDesde, circula, rige, aprobacion };
+        }),
+    };
+  });
+  return {
+    ...surcoDe(ultima),
+    ...enlacesDe(
+      anteriorA(ultima),
+      surcos.find((s) => s.reemplaza_a === id),
+    ),
+    versiones: filas.map((f) => versionPara(usuario, f)),
+    ...(historial.length > 1 ? { historial } : {}),
+  };
 }
 
 /** Cada ramal del recorrido tiene que estar en el alcance: un surco no se planifica fuera de él (404). */
@@ -422,31 +497,40 @@ export function exigirPermisoDePlanificar(deps: DependenciasDeTrafico, usuario: 
   exigirRamales(usuario, { empresa, ...(typeof linea === "string" ? { linea } : {}) }, [...new Set(ramales)]);
 }
 
-/** La última versión sin contar las descartadas (si están todas descartadas, la última), y lo que hace falta para cambiar el surco. */
-type FilaUltima = Fila & { mas_alto: number; reemplazado: boolean };
-const ultimaFila = (db: Db | Trx, id: string): Promise<FilaUltima | undefined> =>
-  consultaDeVersiones(db)
+/**
+ * La última versión sin contar las descartadas, la vea o no quien pregunta, y lo que hace falta para cambiar el surco. Si están
+ * todas descartadas, la última que ve. `mas_alto` es el número más alto, y `visto` el más alto que ve: es lo que manda quien
+ * cambia el surco, porque de una descartada que no ve no se puede enterar (contrato 7.2.10.2).
+ */
+type FilaUltima = Fila & { mas_alto: number; visto: number | null; reemplazado: boolean };
+function ultimaFila(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaUltima | undefined> {
+  const visibles = versionesVisibles(usuario);
+  return consultaDeVersiones(db)
     .select([
       sql<number>`(select max(w.version) from trafico.versiones_de_surco w where w.surco_id = s.id)`.as("mas_alto"),
+      sql<number | null>`(select max(w.version) from trafico.versiones_de_surco w
+                          where w.surco_id = s.id and ${visibles("w")})`.as("visto"),
       sql<boolean>`exists (select 1 from trafico.surcos r where r.reemplaza_a = s.id)`.as("reemplazado"),
     ])
     .where("s.id", "=", id)
     .orderBy(sql`b.version_id is not null`)
+    .orderBy(sql`b.version_id is not null and not ${visibles("v")}`)
     .orderBy("v.version", "desc")
     .limit(1)
     .executeTakeFirst();
+}
 const estadoDe = (f: FilaUltima): UltimaVersion => ({
   numero: f.version,
   tipo: f.tipo,
   aprobada: f.fecha_del_acto !== null,
   descartada: f.motivo_del_descarte !== null,
-  masAlto: f.mas_alto,
+  masAlto: f.visto ?? f.version,
 });
 
 /** La última versión del surco, si es del alcance del usuario (404) y es de la concesionaria (403, también al que corre el tren). */
 async function ultimaVersion(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaUltima> {
   if (!esIdDeSurco(id)) throw noEncontrado(TIPO, id);
-  const fila = await ultimaFila(db, id);
+  const fila = await ultimaFila(db, usuario, id);
   if (!fila) throw noEncontrado(TIPO, id);
   if (soloVeLosSuyos(usuario) && fila.operador_empresa_id !== usuario.empresa) throw noEncontrado(TIPO, id);
   exigirRamales(usuario, { id, empresa: fila[empresaDelAlcance(usuario)], linea: fila.linea }, fila.ramales);
@@ -688,6 +772,7 @@ async function registrar(
   usuario: Usuario,
   fila: Fila,
   cambio: { accion: "crear" | "versionar" | "aprobar" | "descartar"; antes: unknown; despues: unknown },
+  correccion: Pick<DatosSurcoVersionado, "reemplazaA" | "motivoDeLaCorreccionId"> = {},
 ): Promise<void> {
   await auditar<TablasDeTrafico>(trx, { actor: actorDe(usuario), recurso: `trafico.surco/${fila.id}`, ...cambio });
   if (cambio.accion === "aprobar") {
@@ -700,7 +785,7 @@ async function registrar(
     return;
   }
   const { dias, recorrido, faltaAprobacion } = versionDe(fila);
-  const datos: DatosSurcoVersionado = { ...publicado(fila), dias, recorrido, faltaAprobacion };
+  const datos: DatosSurcoVersionado = { ...publicado(fila), dias, recorrido, faltaAprobacion, ...correccion };
   await publicar(trx, { ...EVENTOS_DE_TRAFICO.surcoVersionado, datos });
 }
 
@@ -739,7 +824,7 @@ async function surcoQueReemplaza(
   usuario: Usuario,
   alcance: Alcance,
   pedido: { tren: string; vigenteDesde: FechaCivil; hoy: FechaCivil },
-): Promise<string | null> {
+): Promise<Enlace | null> {
   const { tren, vigenteDesde, hoy } = pedido;
   const { empresa_id, linea, operador_empresa_id, tipo } = alcance;
   const ultimo = await trx
@@ -753,23 +838,26 @@ async function surcoQueReemplaza(
     .executeTakeFirst();
   if (!ultimo) return null;
   await candadoDelSurco(trx, ultimo.id);
-  const f = await ultimaFila(trx, ultimo.id);
+  const f = await ultimaFila(trx, usuario, ultimo.id);
   if (!f) throw new Error(`El surco ${ultimo.id} no tiene versiones`);
   exigirTrenDisponible(
     {
       tipo: f.tipo,
       loVe: f.ramales.every((ramal) => puede(usuario, "escribir", { tipo: TIPO, empresa: empresa_id, linea, ramal })),
-      enTramite: versionDe(f).faltaAprobacion && f.vigente_desde > hoy,
+      enTramite:
+        versionDe(f).faltaAprobacion && f.vigente_desde > hoy
+          ? { numero: f.version, circula: f.dias !== null, vigenteDesde: f.vigente_desde }
+          : null,
       circulaHasta: await circulaHasta(trx, alcance, tren, null),
     },
     { tren, tipo, operador: operador_empresa_id, linea, vigenteDesde },
   );
-  return f.id;
+  return enlaceDe(f);
 }
 
 /**
  * Da de alta el surco de un tren con su primera versión. La empresa es la del usuario autenticado. Si el tren ya tenía uno con
- * otro tipo, que dejó de circular o no llegó a regir, el nuevo queda en su lugar.
+ * otro tipo, que dejó de circular o no llegó a regir, el nuevo queda en su lugar, con el motivo si se escribió.
  */
 export async function crearSurco(deps: DependenciasDeTrafico, usuario: Usuario, entrada: NuevoSurco): Promise<Surco> {
   exigirPermisoDePlanificar(deps, usuario, entrada);
@@ -787,27 +875,43 @@ export async function crearSurco(deps: DependenciasDeTrafico, usuario: Usuario, 
   const guardar = escribir(deps, async (trx) => {
     await candadoDelTren(trx, alcance, tren);
     const { vigenteDesde } = horario;
-    const reemplazaA = await surcoQueReemplaza(trx, usuario, alcance, { tren, vigenteDesde, hoy: hoyDe(deps) });
+    const anterior = await surcoQueReemplaza(trx, usuario, alcance, { tren, vigenteDesde, hoy: hoyDe(deps) });
+    const motivo = motivoDeLaCorreccion(entrada.motivoDeLaCorreccion, anterior?.tipo ?? null);
     const ahora = ahoraDe(deps);
     exigirVigenciaPorEmpezar(vigenteDesde, fechaCivilAR(ahora));
     await trx
       .insertInto("trafico.surcos")
-      .values({ id, ...alcance, tren, creado_por: actorDe(usuario), creado_en: ahora, reemplaza_a: reemplazaA })
+      .values({
+        id,
+        ...alcance,
+        tren,
+        creado_por: actorDe(usuario),
+        creado_en: ahora,
+        reemplaza_a: anterior?.id ?? null,
+      })
       .execute();
+    // Ley 25.326: el texto puede nombrar a una persona. Queda en su tabla, y la auditoría y el evento llevan el id.
+    const motivoId = motivo === null ? null : nuevoId("mcs");
+    if (motivo !== null && motivoId !== null) {
+      await trx
+        .insertInto("trafico.motivos_de_correccion_de_surco")
+        .values({ id: motivoId, surco_id: id, ...alcance, motivo })
+        .execute();
+    }
+    const correccion = anterior ? { reemplazaA: anterior.id, motivoDeLaCorreccionId: motivoId } : {};
     const fila = await guardarVersion(trx, usuario, ahora, id, alcance, {
       version: 1,
       ramales: ramalesDe(horario.puntos),
       horario,
       kmSinVelocidad,
     });
-    const version = versionDe(fila);
-    const despues = { ...surcoDe(fila), ...(reemplazaA === null ? {} : { reemplazaA }), version };
-    await registrar(trx, usuario, fila, { accion: "crear", antes: null, despues });
+    const despues = { ...surcoDe(fila), ...correccion, version: versionDe(fila) };
+    await registrar(trx, usuario, fila, { accion: "crear", antes: null, despues }, correccion);
     exigirVigenciaPorEmpezar(horario.vigenteDesde, hoyDe(deps));
-    return { ...surcoDe(fila), versiones: [version] };
   });
   // Con el candado no pasa; si otro lo carga por fuera, lo frena la base.
-  return conflictoSiDuplicado(guardar, "Otra persona cargó ese tren a la vez: volvé a mirarlo");
+  await conflictoSiDuplicado(guardar, "Otra persona cargó ese tren a la vez: volvé a mirarlo");
+  return leerSurco(deps, usuario, id);
 }
 
 /** Cambia el horario, el recorrido o los días de un surco, o lo saca de circulación, desde un día que todavía no empezó. */
@@ -824,7 +928,11 @@ export async function versionarSurco(
   exigirRamales(usuario, { id, empresa: vista.empresa_id, linea: vista.linea }, ramales);
   const exigirQueSeCambie = async (db: Db | Trx, fila: FilaUltima) => {
     if (fila.reemplazado) throw surcoReemplazado();
-    if (fila.mas_alto !== entrada.version) throw versionCambiada();
+    if (fila.visto !== entrada.version) throw versionCambiada();
+    // Lo que se descarta mientras se mide no cambia el número: la última que vale es otra.
+    if (fila.version_id !== vista.version_id || fila.motivo_del_descarte !== vista.motivo_del_descarte) {
+      throw versionCambiada();
+    }
     // El que está en lugar de otro no circula ningún día en que el otro todavía circula.
     if (horario.dias.length > 0) {
       exigirSinCircular(await circulaHasta(db, fila, fila.tren, id), horario.vigenteDesde);
@@ -865,6 +973,7 @@ export async function aprobarSurco(
   entrada: NuevaAprobacion,
 ): Promise<Surco> {
   const revisar = (fila: FilaUltima, hoy: FechaCivil) => {
+    if (fila.reemplazado) throw surcoReemplazado();
     exigirSinDescartar(estadoDe(fila), entrada.version);
     exigirQueSeApruebe({ ...estadoDe(fila), vigenteDesde: fila.vigente_desde }, entrada.version, hoy);
     // Un número que todavía no existe.
@@ -921,8 +1030,11 @@ export async function descartarVersion(
     await ultimaVersion(trx, usuario, id);
     await candadoDelSurco(trx, id);
     const antes = await ultimaVersion(trx, usuario, id);
+    if (antes.reemplazado) throw surcoReemplazado();
     exigirQueSeDescarte(estadoDe(antes), version);
     if (antes.version !== version) throw versionCambiada();
+    const ahora = ahoraDe(deps);
+    exigirMotivoCierto(motivo, antes.vigente_desde, fechaCivilAR(ahora));
     const { version_id, empresa_id, operador_empresa_id, linea, tipo } = antes;
     await trx
       .insertInto("trafico.descartes_de_surco")
@@ -934,7 +1046,7 @@ export async function descartarVersion(
         tipo,
         motivo,
         registrado_por: actorDe(usuario),
-        registrado_en: ahoraDe(deps),
+        registrado_en: ahora,
       })
       .execute();
     const fila = await consultaDeVersiones(trx).where("v.id", "=", version_id).executeTakeFirstOrThrow();
