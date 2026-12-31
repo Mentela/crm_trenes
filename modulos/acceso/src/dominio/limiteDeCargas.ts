@@ -14,7 +14,7 @@ export type LimitesDeCargas = {
   porPersona: Limite;
   /** De todas las personas que cargan sobre una empresa operadora, en todas sus líneas y unidades. */
   porOperador: Limite;
-  /** Con alguno de los otros dos alcanzado: lo que todavía se admite para renovar una misma condición. */
+  /** Con alguno de los otros dos alcanzado: lo que todavía se admite para renovar una misma condición, o para una acreditación nueva. */
   porRenovacion: Limite;
 };
 
@@ -51,7 +51,8 @@ export class DemasiadasCargas extends ErrorDeDominio {
       estado: 429,
       detalle:
         `Hasta ${cargas} archivos por ${cual} en ${lapso}. Reintentá en ${reintentar} s. Pasado el tope solo se admite, ` +
-        "con un cupo propio, la evidencia que reemplaza una vencida, revocada o por vencer.",
+        "con un cupo propio, la evidencia que reemplaza una vencida, revocada o por vencer, o la primera de una acreditación " +
+        "que sumó el concesionario.",
     });
     this.reintentarEnSegundos = reintentar;
   }

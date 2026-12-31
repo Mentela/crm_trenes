@@ -69,7 +69,7 @@ create table cargas_de_evidencias (
   huella text not null check (huella ~ '^[0-9a-f]{64}$'),
   -- 32 bytes al azar: la auditoría lleva el compromiso de la huella con esta sal (`src/dominio/compromisoDeHuellas.ts`).
   sal text not null unique check (sal ~ '^[0-9a-f]{64}$'),
-  -- Entró con el tope de cargas alcanzado, por el cupo de quien renueva una condición (`src/dominio/limiteDeCargas.ts`).
+  -- Entró con el tope de cargas alcanzado, por el cupo de quien renueva una condición o acredita una nueva (`src/dominio/limiteDeCargas.ts`).
   por_renovacion boolean not null,
   conservar_hasta date not null,
   registrado_por text not null,
@@ -218,9 +218,10 @@ create table mediciones_de_rueda (
 create index mediciones_de_rueda_por_unidad on mediciones_de_rueda (unidad_id, medida_el desc, secuencia desc);
 
 -- Lo que informa STC de la terminal de cada locomotora (`stc.terminal.compatibilidad`, ADR 0009 §3). Puede llegar antes que
--- la unidad: se cruzan por la empresa del operador y la identificación. El evento no trae línea. Se ordenan por la fecha de la
--- verificación o la de recepción, la anterior de las dos: ninguna se verificó después de recibirla. Ese orden no alcanza para
--- un «compatible» recibido con fecha futura: además, deja de valer cuando llega otra verificación (una `secuencia` mayor).
+-- la unidad: se cruzan por la empresa del operador y la identificación. El evento no trae línea. Cuál vale lo decide una sola
+-- consulta (`src/aplicacion/materialRodante.ts`): el último compatible, si es posterior a todos los incompatibles por la fecha
+-- de la verificación y por la de recepción; si no, el último incompatible. Un compatible con fecha futura, además, deja de valer
+-- cuando llega otra verificación (una `secuencia` mayor).
 create table compatibilidades_de_stc (
   id text primary key check (id ~ '^cst_[0-9a-f-]{36}$'),
   secuencia bigint generated always as identity,
@@ -236,7 +237,7 @@ create table compatibilidades_de_stc (
   registrado_en timestamptz not null
 );
 create index compatibilidades_de_stc_por_locomotora
-  on compatibilidades_de_stc (operador_empresa_id, locomotora, least(verificada_en, registrado_en) desc, secuencia desc);
+  on compatibilidades_de_stc (operador_empresa_id, locomotora, compatible desc, least(verificada_en, registrado_en) desc, secuencia desc);
 
 do $$
 declare

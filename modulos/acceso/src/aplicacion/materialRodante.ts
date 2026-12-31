@@ -70,15 +70,24 @@ export type UnidadConSituacion = Unidad & {
 const TIPO = "Unidad";
 const recurso = (id: string) => `acceso.unidad/${id}`;
 
-/** De cuándo es lo que dijo STC: ninguna verificación es posterior a cuando se recibió, diga lo que diga su fecha. */
+/** Más adelantada de lo que se le tolera al reloj de STC: no se sabe cuándo se verificó, solo que fue antes de recibirla. */
+const ES_FUTURA = sql<boolean>`(s.verificada_en > s.registrado_en + ${ADELANTO_TOLERADO_MS}::int * interval '1 millisecond')`;
+/** Su lugar por el reloj de STC: la fecha de la verificación, o la de recepción si es futura. */
+const ORDEN = sql<Date>`case when ${ES_FUTURA} then s.registrado_en else s.verificada_en end`;
+/** De cuándo es por nuestro reloj, nunca después de recibida. Con este instante se compara una revocación. */
 const DE_CUANDO_ES = sql<Date>`least(s.verificada_en, s.registrado_en)`;
 
 /**
- * Un «compatible» no se recibió con fecha futura o, si fue así, no llegó otra verificación de esa locomotora después: su fecha
- * no es creíble, y no le gana a ninguna posterior, tampoco cuando esa fecha llega. Lo deciden las filas guardadas, no el reloj.
+ * Un «compatible» vale solo si es posterior a TODOS los incompatibles de su locomotora por los dos relojes, y si es futuro,
+ * también por la fecha que declara. En un empate, o si las cuentas no coinciden, gana el incompatible: ante la duda, no es apta.
  */
+const LE_GANA_A_TODO_INCOMPATIBLE = sql<boolean>`(
+  ${ORDEN} > incompatibles.orden and ${DE_CUANDO_ES} > incompatibles.en
+  and (not ${ES_FUTURA} or s.verificada_en > incompatibles.declarada))`;
+
+/** Además, uno futuro deja de valer con la primera verificación que llega después de él: no vuelve cuando llega su fecha. */
 const NO_ES_UNA_FUTURA_REEMPLAZADA = sql<boolean>`(
-  s.verificada_en <= s.registrado_en + ${ADELANTO_TOLERADO_MS}::int * interval '1 millisecond'
+  not ${ES_FUTURA}
   or not exists (
     select 1 from acceso.compatibilidades_de_stc p
      where p.operador_empresa_id = s.operador_empresa_id and p.locomotora = s.locomotora and p.secuencia > s.secuencia))`;
@@ -87,8 +96,8 @@ const NO_ES_UNA_FUTURA_REEMPLAZADA = sql<boolean>`(
  * Cada unidad con su última medición, el mínimo que rige para su tipo y lo último que dijo STC: una sola consulta, la única
  * que decide qué verificación vale, para la unidad, el listado, la formación y la revocación del equipo.
  *
- * Un «compatible» con fecha futura no cuenta antes de esa fecha, y deja de contar si llega otra verificación. Un «incompatible»
- * cuenta en el acto, y solo lo levanta una verificación posterior a cuando se recibió: es el lado seguro.
+ * De STC sale el último «compatible» que vale; si no hay ninguno, el último «incompatible», que cuenta en el acto aunque su
+ * fecha sea futura. Recibir otro incompatible nunca vuelve apta a una unidad. La tabla de casos: `../http/ordenDeStc.test.ts`.
  */
 const consultaDeUnidades = (db: Db | Trx, ahora: Date) =>
   db
@@ -122,6 +131,21 @@ const consultaDeUnidades = (db: Db | Trx, ahora: Date) =>
       (eb) =>
         eb
           .selectFrom("acceso.compatibilidades_de_stc as s")
+          .select([
+            sql<Date>`coalesce(max(${ORDEN}), '-infinity')`.as("orden"),
+            sql<Date>`coalesce(max(${DE_CUANDO_ES}), '-infinity')`.as("en"),
+            sql<Date>`coalesce(max(s.verificada_en), '-infinity')`.as("declarada"),
+          ])
+          .whereRef("s.operador_empresa_id", "=", "u.operador_empresa_id")
+          .whereRef("s.locomotora", "=", "u.identificacion")
+          .where("s.compatible", "=", false)
+          .as("incompatibles"),
+      (join) => join.onTrue(),
+    )
+    .leftJoinLateral(
+      (eb) =>
+        eb
+          .selectFrom("acceso.compatibilidades_de_stc as s")
           .select(["s.compatible", "s.identificador", "s.version_de_la_terminal", "s.verificada_en"])
           .select(DE_CUANDO_ES.as("en"))
           .whereRef("s.operador_empresa_id", "=", "u.operador_empresa_id")
@@ -131,10 +155,12 @@ const consultaDeUnidades = (db: Db | Trx, ahora: Date) =>
               e("s.compatible", "=", false),
               e.and([
                 e("s.verificada_en", "<=", new Date(ahora.getTime() + ADELANTO_TOLERADO_MS)),
+                LE_GANA_A_TODO_INCOMPATIBLE,
                 NO_ES_UNA_FUTURA_REEMPLAZADA,
               ]),
             ]),
           )
+          .orderBy("s.compatible", "desc")
           .orderBy(DE_CUANDO_ES, "desc")
           .orderBy("s.secuencia", "desc")
           .limit(1)

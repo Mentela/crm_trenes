@@ -11,7 +11,7 @@ const DIA = 24 * HORA;
 const HOY = "2026-06-10T15:00:00-03:00";
 
 let entorno: Entorno;
-const { pedir, hacer, operador, acreditar, guardado } = ayudas(() => entorno);
+const { pedir, hacer, operador, acreditar, acreditarTodo, guardado } = ayudas(() => entorno);
 
 /** Un usuario operador de esa empresa. */
 const deLaEmpresa = (empresa: string, id = `u-${empresa}`) => ({
@@ -140,6 +140,56 @@ describe("el tope de cargas", () => {
     // Renovada, deja de tener ese cupo.
     entorno.reloj.fijar("2026-06-14T10:00:00-03:00");
     expect((await pedirOtra("personal-habilitado")).statusCode).toBe(429);
+  });
+
+  it("REQ-ACC-020: en el tope se puede presentar la primera evidencia de una acreditación nueva, con el mismo cupo y solo del operador", async () => {
+    const id = await operador("tope-acreditacion");
+    const recurso = `/acceso/operadores/${id}`;
+    const quien = deLaEmpresa("tope-acreditacion");
+    const unidad = await hacer(concesionarioA, "/acceso/material-rodante", {
+      operadorId: id,
+      identificacion: "V-1",
+      tipo: "vagon",
+      taraKg: 20_000,
+    });
+    await acreditarTodo(id);
+    const { id: acreditacion } = await hacer(concesionarioA, "/acceso/acreditaciones", {
+      codigo: "tope-iso-39001",
+      descripcion: "ISO 39001",
+      exigibleDesde: "2026-06-11",
+    });
+    entorno.reloj.fijar("2026-06-12T10:00:00-03:00");
+    limitar(100, 6);
+    const aptitud = async () => (await pedir(quien, "GET", `${recurso}/aptitud`)).json();
+    expect(await aptitud()).toMatchObject({
+      apto: false,
+      faltas: [{ condicion: "tope-iso-39001", causa: "sin-evidencia" }],
+    });
+    const presentar = () => pedir(quien, "POST", `${recurso}/evidencias`, evidencia("tope-iso-39001"));
+    const primera = await presentar();
+    expect(primera.statusCode, primera.body).toBe(201);
+    // Que la rechacen no abre otro cupo: son 2 por día.
+    await hacer(concesionarioA, `/acceso/evidencias/${primera.json().id}/resolucion`, {
+      resultado: "rechazada",
+      motivo: MOTIVO,
+    });
+    const segunda = await presentar();
+    expect(segunda.statusCode, segunda.body).toBe(201);
+    const agotada = await presentar();
+    expect(agotada.statusCode, agotada.body).toBe(429);
+    expect(agotada.headers["retry-after"]).toBe(String((24 * HORA) / 1000));
+    // Lo de una unidad y lo que está vigente siguen en el tope.
+    const deUnidad = `/acceso/material-rodante/${unidad.id}/evidencias`;
+    expect((await pedir(quien, "POST", deUnidad, evidencia("habilitacion"))).statusCode).toBe(429);
+    const vigente = await pedir(quien, "POST", `${recurso}/evidencias`, evidencia("inscripcion-rnof"));
+    expect(vigente.statusCode).toBe(429);
+
+    await hacer(concesionarioA, `/acceso/evidencias/${segunda.json().id}/resolucion`, { resultado: "aceptada" });
+    expect(await aptitud()).toMatchObject({ apto: true, faltas: [] });
+    // Aceptada, deja de tener ese cupo.
+    entorno.reloj.fijar("2026-06-14T10:00:00-03:00");
+    expect((await presentar()).statusCode).toBe(429);
+    await hacer(concesionarioA, `/acceso/acreditaciones/${acreditacion}/retiro`, { motivo: "Terminó la prueba" });
   });
 
   it("REQ-ACC-020: el reintento de una carga que quedó a medias no gasta el tope ni lo frena", async () => {

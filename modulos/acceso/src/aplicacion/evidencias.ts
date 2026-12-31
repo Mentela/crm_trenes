@@ -225,7 +225,11 @@ async function condicionConocida(db: Db, condicion: string, dueno: Dueno): Promi
 type Carga = { id: string; clave: string; tipo: string; tamano: number; huella: string; repetida: boolean };
 const EXTENSIONES: Record<TipoArchivo, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
 
-/** La condición de esa evidencia, de ese operador o de esa unidad, venció, se revocó o está por vencer: presentar es renovar. */
+/**
+ * La condición de esa evidencia, de ese operador o de esa unidad, venció, se revocó o está por vencer: presentar es renovar.
+ * También lo es la primera de una acreditación que sumó el concesionario (técnico 5.6.4): el operador ya trabajaba y dejaría de
+ * ser apto sin poder presentarla. Las seis del técnico 5.6.3 se conocen desde el alta y entran por el tope común.
+ */
 async function esRenovacion(deps: DependenciasDeAcceso, trx: Trx, dueno: Dueno, condicion: string): Promise<boolean> {
   const evidencias = await evidenciasEvaluables(
     trx,
@@ -235,6 +239,7 @@ async function esRenovacion(deps: DependenciasDeAcceso, trx: Trx, dueno: Dueno, 
     evidencias.filter((e) => e.condicion === condicion),
     hoy(deps),
   );
+  if (causa === "sin-evidencia") return dueno.unidadId === null && !Object.hasOwn(CONDICIONES_DEL_OPERADOR, condicion);
   return causa === "vencida" || causa === "revocada" || estaPorVencer(evidencia?.venceEl ?? null, hoy(deps));
 }
 

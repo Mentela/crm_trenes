@@ -64,7 +64,7 @@ REQ-ACC-021; técnico 5.4.3.1, 5.6.3 inc. 4 y 6, y 27.8.2.
 
 - **Unidad**: identificación, única en el operador; tipo (`locomotora`, `vagon`, `coche`, `otro`) y tara en kg, que se corrigen con rastro. Se acredita con evidencias, como el operador: `habilitacion` (con vencimiento), `certificacion-tecnica` y `equipo-compatible` (el vencimiento es opcional).
 - **Rueda**: vale la medición de fecha más reciente, contra el mínimo que rige para su tipo. El pliego no trae el número: el concesionario lo fija con su fundamento, y sin mínimo configurado la unidad no se puede declarar apta (`sin-minimo-configurado`).
-- **Equipo compatible**: manda lo último que informó STC, por fecha de verificación («Eventos que consume»); mientras no informe nada, la evidencia que aceptó el concesionario. Si el concesionario **revoca** la evidencia `equipo-compatible` después de la última verificación de STC, falta (`revocada`) hasta que STC verifique de nuevo: ni otra evidencia ni una verificación anterior que llega tarde la levantan. Se le exige a toda unidad, también a la remolcada: «Interpretación: validar con el asesor».
+- **Equipo compatible**: manda lo último que informó STC, y ante la duda entre dos verificaciones vale la incompatible («Eventos que consume»); mientras no informe nada, la evidencia que aceptó el concesionario. Si el concesionario **revoca** la evidencia `equipo-compatible` después de la última verificación de STC, falta (`revocada`) hasta que STC verifique de nuevo: ni otra evidencia ni una verificación anterior que llega tarde la levantan. Se le exige a toda unidad, también a la remolcada: «Interpretación: validar con el asesor».
 - **Formación**: `GET /acceso/operadores/:id/formacion?unidades=A,B` dice si se puede declarar apta y qué le falta a cada unidad. No lo es si una tiene una falta, no está registrada o es de otro operador. No mira si el operador es apto: son dos preguntas.
 - **Falta**: el rechazo de una unidad por comunicación fehaciente (T2-56) y las verificaciones previas a la marcha, su constancia y la inmovilización (T2-17; REQ-ACC-022), que no están en este módulo todavía.
 
@@ -80,7 +80,7 @@ El almacén no deja borrar (ADR 0002). Por eso el tipo y el tamaño se controlan
 | --- | --- | --- |
 | Por persona (`demasiadas-cargas-de-evidencias`) | 100 por hora | Las tres evidencias de una formación de 30 unidades, de una sentada |
 | Por operador, con todas sus personas, líneas y unidades, y lo que carga el concesionario sobre él (`tope-de-cargas-del-operador`) | 1000 cada 30 días | Unas 300 unidades por mes. Lleva ventana y no un total de por vida: un operador circula durante años y un total lo frenaría del todo |
-| Cupo de renovación, con otro tope alcanzado | 3 por día y por condición | El tope no puede impedir volver a ser apto: la evidencia que reemplaza una vencida, revocada o por vencer entra igual |
+| Cupo de renovación, con otro tope alcanzado | 3 por día y por condición | El tope no puede impedir volver a ser apto: la evidencia que reemplaza una vencida, revocada o por vencer entra igual, y también la primera de una acreditación que sumó el concesionario. No entra la primera de las seis condiciones del técnico 5.6.3, que se conocen desde el alta, ni la primera de una unidad |
 
 Retomar una carga a medias no gasta el tope.
 
@@ -244,7 +244,14 @@ La compatibilidad de la terminal de cada locomotora (REQ-ACC-021), que publicar�
 | `compatible` | `true` o `false` |
 | `ultimaVerificacion` | Instante ISO 8601 con zona horaria |
 
-Es idempotente por el id del evento, y uno que llega tarde no pisa al de verificación más reciente. Se ordenan por la fecha de la verificación o la de recepción, la anterior de las dos: ninguna se verificó después de recibirla. **Un «compatible» con fecha futura** (más de 5 minutos después de recibirlo, por los relojes) no cuenta hasta ese momento, y no le gana a ninguna verificación recibida después de él, tampoco cuando llega su fecha: con la primera que llega deja de contar y manda el orden de las demás. **Un «incompatible» con fecha futura** cuenta en el acto, y lo levanta solo una verificación posterior a cuando se recibió: un «compatible» más viejo que llega tarde no alcanza. Puede llegar antes que el registro de la unidad. Uno que no se puede leer falla, nombra los campos que faltan sin su valor y queda para reintentar: ignorarlo dejaría como compatible un equipo que no lo es.
+Es idempotente por el id del evento. **Qué verificación vale** lo decide un solo lugar, `consultaDeUnidades` (`src/aplicacion/materialRodante.ts`), y sus casos están en la tabla de `src/http/ordenDeStc.test.ts`:
+
+- Cada una tiene dos instantes: su **orden**, que es la fecha de la verificación (o la de recepción, si es futura: más de 5 minutos después de recibirla), y **de cuándo es**, la anterior de las dos, que nunca queda en el futuro y se compara con la revocación de `equipo-compatible`.
+- Un «compatible» vale solo si es posterior a **todos** los «incompatibles» de esa locomotora por los dos instantes. Con un empate, o si no coinciden, gana el «incompatible»: ante la duda, la unidad no es apta. Vale el último que cumple; si no hay ninguno, el último «incompatible». Uno que llega tarde no pisa al más reciente.
+- Un «compatible» **futuro**, además, no cuenta hasta su fecha, deja de valer con la primera verificación que llega después de él, y le gana a un «incompatible» futuro solo si también declara una fecha posterior.
+- Un «incompatible» futuro cuenta en el acto, y lo levanta una verificación posterior a cuando se recibió.
+
+Puede llegar antes que el registro de la unidad. Uno que no se puede leer falla, nombra los campos que faltan sin su valor y queda para reintentar: ignorarlo dejaría como compatible un equipo que no lo es.
 
 ## Eventos que publica
 
