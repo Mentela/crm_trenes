@@ -39,6 +39,7 @@ import {
   paginaDeDecisiones,
   parametroId,
 } from "./esquemas.ts";
+import { montarSurcos } from "./surcos.ts";
 import { montarTomaDePosesion } from "./tomaDePosesion.ts";
 
 export type { DependenciasDeTrafico } from "../aplicacion/index.ts";
@@ -170,11 +171,12 @@ export function crearPluginDeTrafico(dependencias: DependenciasDeTrafico): Fasti
       (request) => listarAvisos(dependencias, usuarioDe(request), request.query),
     );
 
-    // Sin la lectura del acta de la red las rutas no existen (REQ-TRA-001; T2-87, T2-05 y T2-101).
+    // Sin la lectura del acta de la red las rutas no existen (REQ-TRA-001; T2-87, T2-05, T2-101 y T2-09).
     if (dependencias.tomaDePosesion) {
       montarTomaDePosesion(app, dependencias);
       montarCirculaciones(app, dependencias);
       montarCorrecciones(app, dependencias);
+      montarSurcos(app, dependencias);
     }
   };
 }

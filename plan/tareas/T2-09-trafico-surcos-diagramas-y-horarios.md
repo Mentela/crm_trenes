@@ -3,7 +3,7 @@ id: T2-09
 titulo: Tráfico: surcos, diagramas y horarios versionados contra las velocidades vigentes de la red
 etapa: 2
 modulo: modulos/trafico
-estado: lista
+estado: hecha
 depende: [T2-01, T2-05, T1-638]
 requisitos: [REQ-TRA-005]
 requiere_humano: false
@@ -37,3 +37,35 @@ Planificar los surcos de cada operador con su recorrido por ramal y km y su hora
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada el 2026-12-30 por [T2-99](T2-99-plan-ajustar-las-tareas-por-el-adr-0025.md): es la primera de tráfico que usa la velocidad de la vía, así que espera a [T1-638](T1-638-red-ferroviaria-prioridad-alta-la-ficha-y-el-tramo-dan-una-sola-via-en-el-km-donde-cambia.md). Los surcos usan `velocidadesDeTramo`, no la ficha ni `tramo`.
 - Ajustada el 2026-12-30 por [T2-107](T2-107-plan-seguimientos-de-las-pr-642-a-649.md): suma qué hacer donde falta la velocidad (revisión de la PR #647).
+- **Hecha (2026-12-31, corrida autónoma).** Migración `0009-surcos.sql`, reglas en `src/dominio/surcos.ts` y `src/dominio/recorrido.ts`, casos de uso en `src/aplicacion/surcos.ts`, rutas en `src/http/surcos.ts` y tests en `src/http/surcos.test.ts`, `src/db/surcos.test.ts` y `src/dominio/recorrido.test.ts`. REQ-TRA-005 pasa a `Estado: hecho`: hay un test de cada parte de su criterio de aceptación.
+  - Un surco es un tren de un operador en una línea, y cada cambio es una versión nueva. El fin de la vigencia no se guarda: sale de las demás versiones, así no quedan huecos ni superposiciones. Una versión y su acto de aprobación se registran antes de que empiece su primer día, y lo exige también la base: lo que regía un día que ya empezó no cambia.
+  - El diagrama de un día es `GET /trafico/surcos/diagrama?fecha=…`: los trenes que circulan ese día con la versión que rige.
+  - La velocidad se mide pedazo por pedazo, con las precauciones, y toda la red se lee en una sola foto de la base.
+- **Para [T2-89](T2-89-api-conectar-la-toma-de-posesion-de-trafico.md): hay una colección nueva.** `/trafico/surcos`, con el recurso `trafico.surco` en sus seis rutas (listado, alta, `/diagrama`, detalle, `/:id/versiones` y `/:id/aprobacion`). Se monta con el puerto `tomaDePosesion`, como las otras, porque de ahí sale cuál es la concesionaria. El alta lleva la `linea` en el cuerpo y el detalle la responde. `apps/api` no se tocó.
+- **Para T2-48:** la fábrica del plugin recibe `consultasDeRed`, opcional. Sin ella, crear, versionar y aprobar responden 503 `red-sin-conexion` (test) y leer funciona. En el worker no hace falta: ningún suscriptor la usa.
+- **Decisiones tomadas, por lo conservador** («Interpretación: validar con el asesor» en las seis primeras):
+  - Donde la red no tiene la velocidad, el surco se rechaza y dice qué km son. La concesionaria lo puede aceptar expresamente (`aceptaKmSinVelocidad`): sin eso no se podría planificar nada hasta tener toda la red cargada. Los km aceptados quedan a la vista y en la auditoría.
+  - En doble vía vale la menor de las dos velocidades, porque el surco no dice por cuál va; si falta la de una, es «sin dato».
+  - Por una precaución B no se planifica pasar. Una precaución sin fecha de fin cuenta, aunque pueda levantarse antes.
+  - Se mide con la red del primer día que circula el tren. Si después cambia una velocidad o sale una precaución, el surco no se vuelve a medir ni avisa: eso pide otra tarea.
+  - El horario de pasajeros pide, además del acto, el documento del acuerdo con el prestador, porque el reglamento nombra los dos. Dejar de circular también se aprueba.
+  - Los días son los de la semana, sin distinguir feriados.
+  - No hay versiones para hoy ni para atrás: un tren para el mismo día se programa como circulación.
+  - Un subcontratista ve solo los surcos de los trenes que corre su empresa, como el operador: lo pide el criterio de aceptación. En las circulaciones ve todas las de su alcance (T2-05). Sobre el surco de otro recibe 404; sobre el suyo, y en el alta, 403.
+  - Quien está limitado a unos ramales ve solo las versiones que no salen de ellos.
+  - Un cuerpo con un km o un `circula` nulo da 422: Fastify los convertiría en 0 y en «no circula».
+- **No se controla:** que el operador exista, la carga por eje (T2-21), que dos ramales se toquen donde el tren pasa de uno a otro, ni los cruces entre surcos (T2-10 y T2-11). Un surco es de una sola línea.
+- **Los eventos** `trafico.surco.versionado` y `trafico.surco.aprobado` (este no lo pedía la tarea: sin él, quien escucha no sabría cuándo vale un horario de pasajeros) no llevan textos escritos ni personas, y no están declarados externos.
+- **Assert existente que cambió,** solo por lo que se agrega: `src/http/plugin.test.ts` exigía 24 rutas; ahora 30, y las seis nuevas con su permiso exacto.
+- **Verificación, con Node 24:** lint, límites, trazabilidad y tipos (tráfico, API, worker y datos de prueba) en verde; `modulos/trafico` entero (333 tests) y `apps/api` con `apps/worker` (1012 tests) en verde.
+  - Los tests de las rutas se escribieron primero y fallaron los 27, porque las tablas no existían. Después se rompió el código de a una cosa: sacar el candado, la comparación de la versión, el alcance de los ramales nuevos, los textos al operador, la menor velocidad en doble vía, «sin dato» si falta la de una vía, el día en que pasa la medianoche, el primer día que circula o la exigencia del acto hicieron fallar, cada una, al menos un test.
+  - Los tests usan una red en memoria, como pide la tarea: con la red real se prueba al conectarla (T2-48). La corrida completa queda para el CI. `/delta4c-dev:revision` no se corrió.
+
+## Para la revisión final
+
+- **Tema:** 5. STC y sistema de tráfico
+- **Prioridad:** media
+- **Qué cambió:** La concesionaria ahora puede planificar los trenes: quién corre cada uno, de qué tipo es, por dónde va, a qué hora pasa por cada punto y desde qué día. Cada cambio queda como una versión nueva y se puede consultar qué diagrama regía un día. El sistema rechaza un horario más rápido que lo que permite la vía y dice qué tramo lo impide. Si de un tramo no se sabe la velocidad, también lo rechaza, salvo que la concesionaria lo acepte expresamente; esos km quedan a la vista. Un horario de pasajeros no rige hasta que se registra el acto que lo aprueba. Un operador ve solo sus trenes y no puede cambiar nada. Todavía no se usa: las rutas se conectan en otra tarea. Cambió un control en un test existente, solo por las rutas nuevas.
+- **Por qué es sensible:** De la velocidad y del horario planificados depende la seguridad de la circulación, y el horario de pasajeros necesita la aprobación de la autoridad concedente. La base suma tablas con sus permisos y el control de que nada se borra.
+- **Qué mirar:** ¿Está bien que la concesionaria pueda aceptar un surco con km sin velocidad cargada, o tiene que esperar el dato? Si después de guardarlo baja la velocidad de un tramo o sale una precaución, el sistema no vuelve a medir el surco ni avisa. ¿Hace falta el documento del acuerdo con el prestador además del acto, y también para que un tren de pasajeros deje de circular? Lo registra una sola persona de la concesionaria, sin adjuntar el documento. Los días no distinguen feriados. Interpretación: validar con el asesor.
+- **Si está mal:** Nada se borra ni se reescribe: se carga otra versión, que rige desde el día siguiente o después. Lo que ya rigió queda como estaba. Ningún otro módulo usa todavía los surcos.
