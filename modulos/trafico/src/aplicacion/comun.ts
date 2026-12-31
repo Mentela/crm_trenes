@@ -3,7 +3,7 @@ import type { Almacen } from "@crm/archivos";
 import { condicionDeAlcance, type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, tieneRol, type Usuario } from "@crm/identidad";
 import { conflicto, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
-import type { LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
+import type { ConsultasDeRed, LeerActaConfirmadaDeLaRed } from "@crm/red-ferroviaria/contratos";
 import type { TablasDeTrafico } from "../db/esquema.ts";
 
 export type Db = Kysely<TablasDeTrafico>;
@@ -25,6 +25,11 @@ export type DependenciasDeTrafico = {
   reloj?: Reloj;
   /** Sin él no se montan las rutas de la toma de posesión, y sus casos de uso responden 503. */
   tomaDePosesion?: PuertoDeLaTomaDePosesion;
+  /**
+   * La red (ADR 0009 §2): `crearConsultasDeRed` de `@crm/red-ferroviaria/consultas`, armada en el punto de composición. Sin
+   * ella un surco no se puede comparar con la velocidad de la vía y sus escrituras responden 503 (REQ-TRA-005).
+   */
+  consultasDeRed?: ConsultasDeRed;
 };
 
 export const ahoraDe = ({ reloj }: { reloj?: Reloj }) => (reloj ?? relojDelSistema).ahora();

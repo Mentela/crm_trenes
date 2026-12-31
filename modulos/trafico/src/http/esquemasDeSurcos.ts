@@ -1,0 +1,304 @@
+// Esquemas JSON de las rutas de los surcos (REQ-TRA-005; T2-09): validan la entrada y alimentan el OpenAPI. Las reglas de
+// negocio las aplica el dominio.
+import { LINEAS_DE_LA_CONCESION } from "../dominio/catalogos.ts";
+import { PATRON_DE_CODIGO, PATRON_DE_TREN } from "../dominio/circulaciones.ts";
+import { DIAS_DE_LA_SEMANA, MAXIMO_DE_PUNTOS, PATRON_DE_HORA_DEL_RECORRIDO, TIPOS_DE_TREN } from "../dominio/surcos.ts";
+import { LARGO_MAXIMO_DEL_RESPALDO } from "../dominio/tomaDePosesion.ts";
+import { AYUDA_SIN_PERSONAS, erroresDeEscritura, erroresDeLectura, problema } from "./esquemas.ts";
+
+const { 404: _, ...sinRecurso } = erroresDeLectura;
+export const erroresAlListarSurcos = {
+  400: problema("Filtro mal formado"),
+  ...sinRecurso,
+} as const;
+export const erroresAlLeerElDiagrama = {
+  ...erroresAlListarSurcos,
+  422: problema("`dia-invalido`: esa fecha no existe"),
+} as const;
+
+const VELOCIDAD =
+  "`surco-invalido`: datos del recorrido, del horario o de la vigencia. `surco-mas-rapido-que-la-via`: no respeta la " +
+  "velocidad de la vía, con el tramo que lo impide y, si es por un cambio posterior ya cargado, desde qué día. `km-sin-velocidad`: hay km sin dato y no se aceptaron. Todas las faltas en " +
+  "`errores`";
+const SIN_RED = problema("`red-sin-conexion`: no se pudo comparar con la velocidad de la vía; no se guardó nada");
+
+export const erroresAlCrearSurco = {
+  ...erroresDeEscritura,
+  403: problema("El usuario no es de la concesionaria (separación de funciones)"),
+  404: problema("La línea o un ramal del recorrido están fuera del alcance del usuario"),
+  409: problema("Ese operador ya tiene el surco de ese tren en la línea: se carga otra versión"),
+  422: problema(VELOCIDAD),
+  503: SIN_RED,
+} as const;
+export const erroresAlVersionarSurco = {
+  ...erroresAlCrearSurco,
+  404: problema("No existe, o es de otro operador, empresa, línea o ramal"),
+  409: problema("Otra persona lo cambió: `version` no es la última"),
+} as const;
+export const erroresAlAprobarSurco = {
+  ...erroresAlVersionarSurco,
+  409: problema(
+    "`version-reemplazada`: esa versión ya tiene una posterior; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
+      "de pasajeros, uno por versión, y va antes de su vigencia",
+  ),
+  422: problema(`\`aprobacion-invalida\`: datos del acto. ${VELOCIDAD}`),
+} as const;
+
+const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;
+const codigo = { type: "string", pattern: PATRON_DE_CODIGO } as const;
+const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
+const instante = { type: "string", format: "date-time" } as const;
+const hora = { type: "string", pattern: PATRON_DE_HORA_DEL_RECORRIDO } as const;
+const tipo = { type: "string", enum: TIPOS_DE_TREN } as const;
+
+const paginado = {
+  linea,
+  despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
+  limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+} as const;
+
+export const filtroDeSurcos = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    ...paginado,
+    sinAprobar: {
+      type: "boolean",
+      enum: [true],
+      description: "Solo los de pasajeros cuya última versión no tiene su acto de aprobación",
+    },
+  },
+} as const;
+export const filtroDelDiagrama = {
+  type: "object",
+  additionalProperties: false,
+  properties: { ...paginado, fecha: { ...fecha, description: "Día argentino en que salen los trenes; sin él, hoy" } },
+} as const;
+
+const horario = {
+  vigenteDesde: { ...fecha, description: "Día argentino, posterior a hoy, desde el que rige" },
+  dias: {
+    type: "array",
+    maxItems: DIAS_DE_LA_SEMANA,
+    items: { type: "integer", minimum: 1, maximum: 7 },
+    description: "Qué días sale el tren: 1 lunes a 7 domingo. No distingue feriados",
+  },
+  recorrido: {
+    type: "array",
+    maxItems: MAXIMO_DE_PUNTOS,
+    description: "Del origen al destino. En cada ramal van al menos dos puntos: donde entra y donde sale o termina",
+    items: {
+      type: "object",
+      required: ["ramal", "km", "hora"],
+      additionalProperties: false,
+      properties: {
+        ramal: codigo,
+        km: { type: "number", minimum: 0, maximum: 99_999, description: "La progresiva, hasta el metro" },
+        hora: {
+          ...hora,
+          description:
+            "Cuándo llega o pasa, y en el origen cuándo sale: `HH:MM`, hora argentina, con `+1` si es del día siguiente al " +
+            "de la salida",
+        },
+        salida: {
+          type: ["string", "null"],
+          pattern: PATRON_DE_HORA_DEL_RECORRIDO,
+          description: "Cuándo sale, si se detiene",
+        },
+      },
+    },
+  },
+  aceptaKmSinVelocidad: {
+    type: "boolean",
+    description: "Acepta que haya km sin velocidad cargada en la red: quedan a la vista en `kmSinVelocidad`",
+  },
+} as const;
+
+export const nuevoSurco = {
+  type: "object",
+  required: ["linea", "tren", "tipo", "operadorEmpresaId", "vigenteDesde", "dias", "recorrido"],
+  additionalProperties: false,
+  properties: {
+    linea,
+    tren: { type: "string", pattern: PATRON_DE_TREN, description: "El número del tren" },
+    tipo: { ...tipo, description: "No cambia con las versiones" },
+    operadorEmpresaId: { ...codigo, description: "La empresa que corre el tren" },
+    ...horario,
+  },
+} as const;
+
+const version = { type: "integer", minimum: 1, description: "La última que se vio: si ya hay otra, 409" } as const;
+
+export const nuevaVersionDeSurco = {
+  type: "object",
+  required: ["version", "vigenteDesde"],
+  additionalProperties: false,
+  properties: {
+    version,
+    circula: {
+      type: "boolean",
+      default: true,
+      description: "`false`: el tren deja de circular desde `vigenteDesde`, y no lleva días ni recorrido",
+    },
+    ...horario,
+  },
+} as const;
+
+const respaldo = (que: string) =>
+  ({
+    type: "string",
+    maxLength: LARGO_MAXIMO_DEL_RESPALDO,
+    description: `${que}. ${AYUDA_SIN_PERSONAS}`,
+  }) as const;
+
+export const nuevaAprobacion = {
+  type: "object",
+  required: ["version", "acto", "fechaDelActo", "acuerdoConElPrestador"],
+  additionalProperties: false,
+  properties: {
+    version,
+    acto: respaldo("El acto de la autoridad concedente que aprueba el horario: su tipo y su número"),
+    fechaDelActo: { ...fecha, description: "Hasta hoy" },
+    acuerdoConElPrestador: respaldo("El documento del acuerdo con el prestador del servicio: su tipo y su número"),
+  },
+} as const;
+
+// Respuestas.
+
+const km = { type: "number" } as const;
+const lugar = {
+  type: ["object", "null"],
+  required: ["ramal", "km"],
+  additionalProperties: false,
+  properties: { ramal: { type: "string" }, km },
+} as const;
+const textoReservado = {
+  type: ["string", "null"],
+  description: "`null` si no se le muestra a quien pregunta (contrato 7.2.10.2)",
+} as const;
+
+const versionDeSurco = {
+  type: "object",
+  required: [
+    "id",
+    "version",
+    "vigenteDesde",
+    "circula",
+    "dias",
+    "origen",
+    "destino",
+    "recorrido",
+    "kmSinVelocidad",
+    "faltaAprobacion",
+    "aprobacion",
+    "rige",
+    "registradaPor",
+    "registradaEn",
+  ],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string" },
+    version: { type: "integer" },
+    vigenteDesde: { type: "string", format: "date" },
+    circula: { type: "boolean" },
+    dias: { type: "array", items: { type: "integer" } },
+    origen: lugar,
+    destino: lugar,
+    recorrido: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["ramal", "km", "hora", "salida"],
+        additionalProperties: false,
+        properties: { ramal: { type: "string" }, km, hora: { type: "string" }, salida: { type: "string" } },
+      },
+    },
+    kmSinVelocidad: {
+      type: "array",
+      description:
+        "Los km que se aceptaron sin poder controlar la velocidad: nadie la cargó (`sin-dato`) o no son de ningún tramo " +
+        "(`sin-via`)",
+      items: {
+        type: "object",
+        required: ["ramal", "kmDesde", "kmHasta", "porque"],
+        additionalProperties: false,
+        properties: {
+          ramal: { type: "string" },
+          kmDesde: km,
+          kmHasta: km,
+          porque: { type: "string", enum: ["sin-dato", "sin-via"] },
+        },
+      },
+    },
+    faltaAprobacion: { type: "boolean", description: "De pasajeros y sin su acto: no rige" },
+    aprobacion: {
+      type: ["object", "null"],
+      required: ["acto", "fechaDelActo", "acuerdoConElPrestador", "registradaPor", "registradaEn"],
+      additionalProperties: false,
+      properties: {
+        acto: textoReservado,
+        fechaDelActo: { type: "string", format: "date" },
+        acuerdoConElPrestador: textoReservado,
+        registradaPor: { type: "string" },
+        registradaEn: instante,
+      },
+    },
+    rige: {
+      type: ["object", "null"],
+      description: "Los días en que rige, los dos incluidos; `hasta` nulo es sin fin. Nulo entero si no rige ninguno",
+      required: ["desde", "hasta"],
+      additionalProperties: false,
+      properties: {
+        desde: { type: "string", format: "date" },
+        hasta: { type: ["string", "null"], format: "date" },
+      },
+    },
+    registradaPor: { type: "string" },
+    registradaEn: instante,
+  },
+} as const;
+
+const campos = {
+  id: { type: "string" },
+  empresaId: { type: "string" },
+  operadorEmpresaId: { type: "string" },
+  linea: { type: "string" },
+  tren: { type: "string" },
+  tipo,
+  creadoPor: { type: "string" },
+  creadoEn: instante,
+} as const;
+
+export const surco = {
+  type: "object",
+  required: [...Object.keys(campos), "versiones"],
+  additionalProperties: false,
+  properties: {
+    ...campos,
+    versiones: { type: "array", description: "La última primero", items: versionDeSurco },
+  },
+} as const;
+
+const surcos = {
+  type: "array",
+  items: {
+    type: "object",
+    required: [...Object.keys(campos), "version"],
+    additionalProperties: false,
+    properties: { ...campos, version: versionDeSurco },
+  },
+} as const;
+const siguiente = { type: ["string", "null"], description: "Para `despuesDe`; nulo en la última página" } as const;
+
+export const paginaDeSurcos = {
+  type: "object",
+  required: ["surcos", "siguiente"],
+  additionalProperties: false,
+  properties: { surcos, siguiente },
+} as const;
+export const diagrama = {
+  type: "object",
+  required: ["fecha", "surcos", "siguiente"],
+  additionalProperties: false,
+  properties: { fecha: { type: "string", format: "date" }, surcos, siguiente },
+} as const;

@@ -4,7 +4,7 @@ titulo: Tráfico: alistamiento y tren listo para partir, y formación con vagone
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-05, T2-17]
+depende: [T2-05, T2-17, T2-121]
 requisitos: [REQ-TRA-016, REQ-TRA-017]
 requiere_humano: false
 ---
@@ -38,3 +38,4 @@ Exigir el alistamiento completo y la habilitación del operador y de la locomoto
 
 - Creada por T0-31 (planificación de la etapa 2).
 - Ajustada en la revisión de la PR #53 (2026-11-27): verificar los documentos de partida y clasificar o aceptar una anomalía exigen `concesionario` (403 al operador), para que el operador no se habilite a sí mismo el despacho.
+- Ajustada el 2026-12-31 por [T2-122](T2-122-plan-partida-de-t2-17-y-seguimientos-de-la-pr-673.md): espera también a [T2-121](T2-121-worker-la-tarea-y-el-suscriptor-de-la-fiscalizacion-de-operadores.md). Sin la tarea diaria, un operador con el seguro vencido seguiría figurando apto en tráfico.

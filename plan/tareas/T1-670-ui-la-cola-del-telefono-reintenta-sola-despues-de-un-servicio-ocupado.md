@@ -21,6 +21,7 @@ Lo cargado sin conexión se envía solo cuando vuelve la señal. Si el servidor 
 - Si la persona cambió algo antes de volver a guardar, va con una clave nueva: con la misma recibiría 422 (test).
 - La persona ve que está pendiente y que se va a reintentar, y puede hacerlo a mano.
 - Un rechazo definitivo (400, 403, 409, 422) no se reintenta solo.
+- Si el servidor contesta un 500 varias veces al mismo envío, ese queda aparte y a la vista, sin borrarse, y el próximo sale. Hoy la cola se detiene en él para siempre. La nota dice qué pasa con un envío que depende de otro anterior (test).
 - Si hay que cambiar un texto de ambiente, va en otra tarea de ese módulo.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
@@ -34,3 +35,4 @@ Lo cargado sin conexión se envía solo cuando vuelve la señal. Si el servidor 
 - Pedida por la sesión de revisión al leer la PR #641, 2026-12-31.
 - Ajustada el 2026-12-31 por [T2-114](T2-114-plan-seguimientos-de-las-pr-663-y-665.md): suma el envío directo que se vuelve a guardar (nota de T1-665, PR #668).
 - Ajustada el 2026-12-31 por [T2-115](T2-115-plan-seguimientos-de-la-pr-668.md): la misma clave vale para cualquier 5xx o corte, cambia el plazo y espera a [T1-683](T1-683-ambiente-prioridad-alta-un-numero-fuera-de-rango-no-traba-la-cola-del-telefono.md) (revisión de la PR #668).
+- Ajustada el 2026-12-31 por [T2-122](T2-122-plan-partida-de-t2-17-y-seguimientos-de-la-pr-673.md): suma el envío que siempre falla (nota de T1-683).

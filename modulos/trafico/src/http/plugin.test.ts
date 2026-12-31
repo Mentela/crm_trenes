@@ -72,7 +72,16 @@ describe("montaje del módulo", () => {
       "POST /trafico/pedidos-de-correccion-de-hora/:id/confirmacion escribir trafico.pedido-de-correccion-de-hora",
       "POST /trafico/pedidos-de-correccion-de-hora/:id/descarte escribir trafico.pedido-de-correccion-de-hora",
     ]);
-    expect(rutas).toHaveLength(24);
+    // T2-09: los surcos, en una sola colección con su recurso.
+    expect(rutas.filter((r) => r.includes("surco"))).toEqual([
+      "GET /trafico/surcos leer trafico.surco",
+      "POST /trafico/surcos escribir trafico.surco",
+      "GET /trafico/surcos/diagrama leer trafico.surco",
+      "GET /trafico/surcos/:id leer trafico.surco",
+      "POST /trafico/surcos/:id/versiones escribir trafico.surco",
+      "POST /trafico/surcos/:id/aprobacion escribir trafico.surco",
+    ]);
+    expect(rutas).toHaveLength(30);
     await app.close();
   });
 
