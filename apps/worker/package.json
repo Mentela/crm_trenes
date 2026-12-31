@@ -6,7 +6,7 @@
   "description": "Proceso de trabajo asíncrono: pg-boss, despachador del outbox, handlers de cada módulo y tareas programadas con lock",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/principal.ts",
-    "start": "tsx src/principal.ts",
+    "start": "node --import tsx src/principal.ts",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "@crm/eventos": "workspace:*",
     "@crm/exportacion": "workspace:*",
     "@crm/nucleo": "workspace:*",
+    "@crm/observabilidad": "workspace:*",
     "@crm/operacion": "workspace:*",
     "@crm/peaje": "workspace:*",
     "@crm/red-ferroviaria": "workspace:*",
