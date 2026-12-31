@@ -128,8 +128,27 @@ describe("permisos de crm_app sobre eventos", () => {
     ["insert en entregas", "insert into eventos.entregas (id, suscripcion_id, evento_id) values ('e', 's', 'evt_x')"],
     ["update en entregas", "update eventos.entregas set intentos = 9"],
     ["delete en entregas", "delete from eventos.entregas"],
+    [
+      "insert en entregas agotadas",
+      `insert into eventos.entregas_agotadas (id, suscriptor, evento_id, tipo, intentos, codigo, primera_vez_en, ultima_vez_en)
+       values ('agt_x', 'a.b', 'evt_x', 'a.b', 1, 'Error', now(), now())`,
+    ],
+    ["cerrar una entrega agotada", "update eventos.entregas_agotadas set cerrada_en = now(), cierre = 'recibida'"],
+    ["dar por reenviada una entrega agotada", "update eventos.entregas_agotadas set reenviada_en = now()"],
+    ["cambiar el suscriptor de una entrega agotada", "update eventos.entregas_agotadas set suscriptor = 'x.y'"],
+    ["cambiar el código de una entrega agotada", "update eventos.entregas_agotadas set codigo = 'Error'"],
+    ["delete en entregas agotadas", "delete from eventos.entregas_agotadas"],
+    ["truncate en entregas agotadas", "truncate eventos.entregas_agotadas"],
+    ["leer los trabajos de pg-boss", "select * from pgboss.job"],
   ])("REQ-PLA-004: como crm_app, %s falla con permiso denegado", async (_caso, sentencia) => {
     expect(await codigoDe(base.poolApp.query(sentencia)), sentencia).toBe("42501");
+  });
+
+  it("REQ-PLA-004: como crm_app, leer las entregas agotadas y pedir un reenvío anda (T1-656)", async () => {
+    expect((await base.poolApp.query("select * from eventos.entregas_agotadas")).rows).toEqual([]);
+    expect((await base.poolApp.query("update eventos.entregas_agotadas set reenvio_pedido_en = now()")).rowCount).toBe(
+      0,
+    );
   });
 
   it("REQ-PLA-004: el catálogo muestra USAGE en el esquema e INSERT por columna en el outbox, y nada más sobre el outbox", async () => {

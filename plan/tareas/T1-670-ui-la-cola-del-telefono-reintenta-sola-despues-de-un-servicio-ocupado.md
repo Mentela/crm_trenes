@@ -17,6 +17,7 @@ Lo cargado sin conexión se envía solo cuando vuelve la señal. Si el servidor 
 
 - Después de un 503 la cola reintenta sola, respetando la espera que indica el servidor (`Retry-After`). Sin ese dato usa una espera que crece, con tope (tests con reloj simulado).
 - Reintenta con la misma `Idempotency-Key`, así no se duplica nada ([T1-665](T1-665-ambiente-prioridad-alta-la-clave-de-un-archivo-se-anota-antes-de-subirlo.md)).
+- Si un envío directo recibe 503 y la persona vuelve a guardar lo mismo, va con la misma clave. Hoy `enviarOEncolar` (`src/sinConexion/escritura.ts`) genera otra cada vez y se sube otra copia de las fotos (test).
 - La persona ve que está pendiente y que se va a reintentar, y puede hacerlo a mano.
 - Un rechazo definitivo (400, 403, 409, 422) no se reintenta solo.
 - Si hay que cambiar un texto de ambiente, va en otra tarea de ese módulo.
@@ -30,3 +31,4 @@ Lo cargado sin conexión se envía solo cuando vuelve la señal. Si el servidor 
 
 - **Prioridad media, antes de usarla en el campo.**
 - Pedida por la sesión de revisión al leer la PR #641, 2026-12-31.
+- Ajustada el 2026-12-31 por [T2-114](T2-114-plan-seguimientos-de-las-pr-663-y-665.md): suma el envío directo que se vuelve a guardar (nota de T1-665, PR #668).

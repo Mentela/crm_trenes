@@ -26,6 +26,29 @@ export class IntentoFallido extends Error {
   }
 }
 
+/** Lo que pg-boss guarda en `output` cuando un trabajo falla: lo que se le lanzó, o un texto fijo suyo. */
+export type SalidaDeTrabajo = { name?: unknown; message?: unknown; value?: { message?: unknown } | null } | null;
+
+/** Un código como los de `codigoSeguro`, igual que el control de `eventos.entregas_agotadas.codigo`. */
+const CODIGO = /^[A-Za-z0-9_$][A-Za-z0-9_$ -]{0,179}$/;
+const DE_UN_INTENTO = /^Falló .+?: ([^:]+)\. En el log del worker/;
+/** Los textos con que pg-boss da por vencido un trabajo, desde el mantenimiento o desde el propio worker. */
+const VENCIDO = /^(job timed out|job heartbeat timeout|handler execution exceeded \d+s)$/;
+
+/**
+ * El código que dejó `IntentoFallido` en un trabajo, `VENCIDO` si se le pasó el tiempo, o `undefined`. Cualquier otro texto
+ * no se copia: podría ser un mensaje (Ley 25.326, art. 9). No hay una propiedad con el código porque lo que se guarda en la
+ * cola es un conjunto cerrado (T1-541).
+ */
+export function codigoDeLaSalida(salida: SalidaDeTrabajo): string | undefined {
+  const mensaje = salida?.message ?? salida?.value?.message;
+  if (typeof mensaje !== "string") return undefined;
+  if (VENCIDO.test(mensaje)) return "VENCIDO";
+  if (salida?.name !== "IntentoFallido") return undefined;
+  const codigo = DE_UN_INTENTO.exec(mensaje)?.[1];
+  return codigo !== undefined && CODIGO.test(codigo) ? codigo : undefined;
+}
+
 /** El error y sus causas, de afuera hacia adentro. */
 function conSusCausas(error: unknown): unknown[] {
   const cadena = [error];
