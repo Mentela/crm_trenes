@@ -823,6 +823,9 @@ importers:
 
   plataforma/observabilidad:
     dependencies:
+      '@crm/nucleo':
+        specifier: workspace:*
+        version: link:../nucleo
       '@opentelemetry/api':
         specifier: 1.9.1
         version: 1.9.1
