@@ -893,8 +893,13 @@ describe("el Acta de Toma de Posesión", () => {
     await e.escribir(DATOS, cambio(id, { tipo: "estacion", km: 6 }));
     expect(await dice(id, HOY)).toEqual(["estacion", null, 6]);
     expect(await congelado()).toEqual(antes);
-    // El inventario no lleva las estaciones: lo que decía el día del acta se conserva en lo cargado y en las correcciones.
-    expect(JSON.stringify(antes)).not.toContain("Parada 3");
+    // El inventario lleva la estación como regía el día del acta (T1-611), y sigue diciendo eso después de corregirla.
+    expect(antes[0].inventario.contenido.estaciones).toEqual([
+      expect.objectContaining({
+        ...{ estacionId: id, nombre: "Parada 3", km: 3, tipo: "patio", correcciones: [] },
+        ...{ limitesDePatio: { kmInicio: 2, kmFin: 4 }, posicion: { sinDato: true, texto: "" } },
+      }),
+    ]);
     const { rows } = await e.base.pool.query(
       `select p.tipo, p.patio_km_inicio::float8 as inicio, p.patio_km_fin::float8 as fin,
               c.tipo_anterior, c.patio_km_inicio_anterior::float8 as inicio_anterior,

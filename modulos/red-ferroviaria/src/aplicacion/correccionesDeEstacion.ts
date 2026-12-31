@@ -1,7 +1,7 @@
 // Corrección del tipo, los límites de patio, la posición y el km de una estación por HTTP (T1-420; REQ-RED-012 y
 // REQ-RED-033). Sigue a `correccionesDeObra.ts`: el concesionario, con su alcance, con motivo, con los mismos candados y sin
-// tocar lo cargado. Vale también después del Acta de TdP (REQ-RED-022; contrato 5.4.2). El inventario congelado no lleva las
-// estaciones (`TIPOS_DE_ELEMENTO`): lo que decían ese día se reconstruye con lo cargado, las correcciones y la auditoría.
+// tocar lo cargado. Vale también después del Acta de TdP (REQ-RED-022; contrato 5.4.2): el inventario congelado guarda su
+// propia copia de las estaciones (T1-611) y no cambia.
 import { auditar } from "@crm/auditoria";
 import { publicar } from "@crm/eventos";
 import type { Usuario } from "@crm/identidad";
