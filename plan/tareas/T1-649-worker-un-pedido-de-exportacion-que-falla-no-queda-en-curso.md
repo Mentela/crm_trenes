@@ -45,7 +45,7 @@ Todo en `apps/worker/src/exportacion/exportacionCompleta.ts`. No hizo falta toca
 - Cualquier otro error sigue como antes: no se reintenta ninguno de los dos pasos (tests).
 - **Dos corridas del mismo pedido no lo marcan a la vez:** el pedido se bloquea y solo pasa a `listo` una vez. La otra recibe un 409 y borra su paquete (test con las dos esperando juntas).
 
-**Las copias.** Mientras espera, el log ya nombra la clave y la versión del paquete. Si el proceso muere ahí, esa copia queda en el almacén hasta que la vence su ciclo de vida (`ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS`, en los días siguientes). Antes podía pasar lo mismo si moría justo entre subir y marcar; ahora esa ventana llega a 2 minutos y queda anotada. Los archivos en claro del disco quedan ese mismo tiempo de más mientras se marca lista, y los borra el `finally` o la limpieza de restos. Mientras se anota una falla ya no están.
+**Las copias.** Mientras espera, el log ya nombra la clave y la versión del paquete. Si el proceso muere ahí, esa copia queda en el almacén hasta que la vence su ciclo de vida (`ARCHIVOS_EXPORTACIONES_VENCIMIENTO_DIAS`, en los días siguientes). Antes podía pasar lo mismo si moría justo entre subir y marcar; ahora esa ventana llega a 2 minutos y queda anotada. Los archivos en claro del disco no esperan a la auditoría en ningún caso: se borran apenas se subió el paquete y, si algo falló, antes de anotarlo. Solo siguen si ese borrado falla: queda en el log, se vuelve a intentar al terminar y, si tampoco se puede, los borra la limpieza de restos.
 
 **Qué queda sin cubrir:**
 
@@ -64,13 +64,19 @@ Los 16 anteriores no cambiaron. El archivo ahora pasa `rm` por un doble que por 
 
 **Verificación de la corrección:** `apps/worker` entero (601 tests, Node 24, dos procesos), lint y tipos de `apps/worker`, límites y trazabilidad, en verde.
 
+**Segunda corrección de la revisión (2026-12-31).** Con el paquete ya subido, la carpeta en claro (los CSV y `paquete.tar`) seguía en el disco mientras se esperaba para marcarla lista, y si el proceso moría ahí quedaba entre 6 y 7 h. Ahora se borra apenas termina la subida: nada la vuelve a leer después (el manifiesto, el tamaño y las huellas ya se calcularon). Si ese borrado falla, queda en el log, la exportación sigue y el `finally` lo vuelve a intentar. Si salió bien, no se repite.
+
+Dos tests más (23 en total), vistos en rojo contra el código anterior: mientras espera no queda ninguna carpeta y se borra una sola vez; y, si ese primer borrado falla, la exportación igual queda lista, se avisa una vez y la carpeta se borra al terminar. Cambió el final de un test de esta misma PR, el que mata el proceso con `SIGKILL` mientras espera: borraba a mano la carpeta que quedaba, sin exigir nada, y ahora exige que no haya quedado ninguna (también visto en rojo). Los demás no cambiaron.
+
+**Verificación de la segunda corrección:** `apps/worker/src/exportacion` entero (273 tests en 15 archivos, Node 24, dos procesos), lint, tipos de `apps/worker`, límites y trazabilidad, en verde.
+
 **Verificación (primera versión):** `apps/worker` y `modulos/exportacion` enteros (847 tests, Node 24, dos procesos), lint, tipos de `apps/worker`, límites y trazabilidad, en verde. La corrida completa queda para el CI.
 
 ## Para la revisión final
 
 - **Tema:** 7. Exportación completa
 - **Prioridad:** media
-- **Qué cambió:** Una exportación completa ya generada y subida se perdía si, al anotarla como lista, la auditoría estaba ocupada más de 2 segundos: se borraba y se generaba todo de nuevo. Ahora se reintenta solo ese paso durante casi 2 minutos. Y una exportación que falló y no se pudo anotar por lo mismo ya no queda figurando «en curso»: el intento siguiente solo la anota como fallida, sin exportar de nuevo. Cuando una exportación falla, los archivos en claro se borran del disco antes de anotarlo, sin esperar a la auditoría.
-- **Por qué es sensible:** El paquete lleva los datos de toda la concesión, también los personales (técnico 9.2.6; Ley 25.326, art. 9). Este cambio alarga hasta 2 minutos el tiempo en que hay una copia subida que el pedido todavía no nombra, y en que los archivos en claro siguen en el disco del worker mientras se la marca lista.
+- **Qué cambió:** Una exportación completa ya generada y subida se perdía si, al anotarla como lista, la auditoría estaba ocupada más de 2 segundos: se borraba y se generaba todo de nuevo. Ahora se reintenta solo ese paso durante casi 2 minutos. Y una exportación que falló y no se pudo anotar por lo mismo ya no queda figurando «en curso»: el intento siguiente solo la anota como fallida, sin exportar de nuevo. Los archivos en claro se borran del disco apenas se subió el paquete o, si la exportación falló, antes de anotarlo: nunca esperan a la auditoría.
+- **Por qué es sensible:** El paquete lleva los datos de toda la concesión, también los personales (técnico 9.2.6; Ley 25.326, art. 9). Este cambio alarga hasta 2 minutos el tiempo en que hay una copia subida que el pedido todavía no nombra. Los archivos en claro del disco del worker no esperan ese tiempo; si no se pudieron borrar, queda en el log y se vuelve a intentar al terminar.
 - **Qué mirar:** Si el worker se corta de golpe en esos 2 minutos, la copia queda en el almacén hasta que vence sola, en los días que fija la configuración, y su nombre queda en el log. ¿Alcanza con eso, o tiene que llegarle un aviso a quien opera? ¿Está puesta en producción la regla que vence las exportaciones?
 - **Si está mal:** Los tiempos de espera son dos listas en un solo archivo. Si se vuelve atrás, regresa lo de antes: la exportación se genera de nuevo, o el pedido queda «en curso» hasta que lo cierra la tarea diaria. No cambia ningún dato guardado ni qué lleva el paquete.

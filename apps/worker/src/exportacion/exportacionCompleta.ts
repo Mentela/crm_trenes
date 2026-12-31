@@ -52,10 +52,10 @@
 // El motivo de la falla queda para siempre en la auditoría y sale en la exportación final: lleva un texto fijo y el
 // código del error, nunca su mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; contrato 24.3.3). En
 // el log queda dónde falló cada intento, que escribe trabajos.ts, también sin el mensaje (T1-582).
-// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos, y antes de anotar que falló: eso
-// puede esperar a la auditoría, y los CSV en claro no (T1-649). Si el proceso muere sin correrlo,
-// la borra el worker de esa máquina, al arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento
-// del trabajo (restos.ts, T1-411).
+// La carpeta temporal (`mkdtemp`, `0700`) se borra apenas se subió el paquete, antes de marcarla lista; si no se llegó a
+// subir, o ese borrado falló, la borra un `finally`, antes de anotar que falló. Marcarla y anotarlo pueden esperar a la
+// auditoría, y los datos en claro no (T1-649). Si el proceso muere antes de borrarla, la borra el worker de esa máquina, al
+// arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento del trabajo (restos.ts, T1-411).
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -499,6 +499,8 @@ export function crearTrabajoDeExportacionCompleta(
     }
 
     let carpeta: string | undefined;
+    const avisarSinBorrar = (error: unknown) =>
+      dejarEnElLog(log, enLaCola(contexto), error, { pedidoId }, "no se pudo borrar la carpeta temporal");
     /** Cómo terminó el intento si falló: qué se anota en el pedido, si toca, y si el error sale hacia la cola. */
     let falla: { error: unknown; motivo?: string; relanzar: boolean } | undefined;
     try {
@@ -534,6 +536,14 @@ export function crearTrabajoDeExportacionCompleta(
         contenido: leerConAborto(paquete, senal),
       });
       const venceEl = new Date(reloj.ahora().getTime() + dependencias.vencimientoDias * DIA_MS);
+      // Ley 25.326, art. 9 (seguridad de los datos): ya subido, nadie vuelve a leer la carpeta, y marcarla lista puede esperar
+      // a la auditoría. Si no se pudo borrar, la exportación sigue y lo vuelve a intentar el `finally`.
+      try {
+        await rm(carpeta, { recursive: true, force: true });
+        carpeta = undefined;
+      } catch (error) {
+        avisarSinBorrar(error);
+      }
       try {
         const archivo = { clave, version: guardada.version, manifiesto, venceEl };
         await insistirConLaAuditoria(() => marcarListo(db, pedidoId, archivo, { reloj }), {
@@ -583,7 +593,7 @@ export function crearTrabajoDeExportacionCompleta(
           // Si la exportación ya había fallado, este error taparía al que la hizo fallar, y el motivo dice que ese quedó
           // en el log. La carpeta la borra después la limpieza de restos (T1-411).
           if (!falla) throw errorAlBorrar;
-          dejarEnElLog(log, enLaCola(contexto), errorAlBorrar, { pedidoId }, "no se pudo borrar la carpeta temporal");
+          avisarSinBorrar(errorAlBorrar);
         });
       }
     }

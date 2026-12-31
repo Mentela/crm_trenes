@@ -344,11 +344,74 @@ describe("marcarla lista con la auditoría ocupada", () => {
       estado: "fallido",
       motivo_de_falla: MOTIVO_EN_CURSO_SIN_TERMINAR,
     });
-    // La carpeta en claro del proceso muerto la borra la limpieza de restos (T1-411). Acá, a mano: el test siguiente la mira.
-    for (const resto of await carpetasTemporales(entorno)) {
-      await rm(path.join(entorno.temporales, resto), { recursive: true });
-    }
+    // Ley 25.326, art. 9: el proceso murió sin correr su `finally` y aun así no dejó los datos en claro en el disco.
+    expect(await carpetasTemporales(entorno)).toEqual([]);
   }, 90_000);
+});
+
+// Ley 25.326, art. 9 (seguridad de los datos): con el paquete ya subido, los datos en claro no esperan a la auditoría.
+describe("la carpeta en claro se borra apenas se subió el paquete", () => {
+  const SIN_BORRAR = "no se pudo borrar la carpeta temporal";
+
+  /** Una exportación que encuentra la auditoría ocupada al marcarla lista; anota qué había en la carpeta al subir. */
+  function exportacionSubida() {
+    const visto = { carpeta: "", alSubir: [] as string[] };
+    const { almacen, cuenta } = almacenObservado(async () => {
+      visto.alSubir = await readdir(visto.carpeta);
+      await ocuparLaAuditoria();
+    });
+    const alCrearCarpeta = async (carpeta: string) => {
+      visto.carpeta = carpeta;
+    };
+    return { exportacion: trabajo({ almacen, observar: { alCrearCarpeta } }), cuenta, visto };
+  }
+
+  const borrados = (carpeta: string) => vi.mocked(rm).mock.calls.filter(([cual]) => cual === carpeta).length;
+
+  it("REQ-PLA-011: mientras espera para marcarla lista no queda ninguna carpeta con datos en claro, y se borra una sola vez", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { exportacion, cuenta, visto } = exportacionSubida();
+    const { ctx, lineas } = contexto();
+    const corriendo = Promise.allSettled([exportacion.manejar({ pedidoId }, ctx)]);
+    await vi.waitFor(() => expect(con(lineas, AL_MARCARLA)).toHaveLength(1), { timeout: 30_000, interval: 20 });
+
+    const enElDisco = await carpetasTemporales(entorno);
+    const { estado } = await filaDelPedido(entorno.base, pedidoId);
+    await soltar?.();
+    const [resultado] = await corriendo;
+
+    expect(visto.alSubir).toEqual(expect.arrayContaining(["datos", "paquete.tar"]));
+    expect(estado).toBe("en-curso");
+    expect(enElDisco).toEqual([]);
+    expect(resultado.status).toBe("fulfilled");
+    expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("listo");
+    expect(cuenta).toEqual({ subidas: 1, borradas: 0 });
+    expect(borrados(visto.carpeta)).toBe(1);
+    expect(con(lineas, SIN_BORRAR)).toEqual([]);
+  }, 60_000);
+
+  it("REQ-PLA-011: si ese borrado falla, la exportación igual queda lista, el log lo avisa y al terminar se borra", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { exportacion, cuenta, visto } = exportacionSubida();
+    const { ctx, lineas } = contexto();
+    vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("trabada"), { code: "EBUSY" }));
+    const corriendo = Promise.allSettled([exportacion.manejar({ pedidoId }, ctx)]);
+    await vi.waitFor(() => expect(con(lineas, AL_MARCARLA)).toHaveLength(1), { timeout: 30_000, interval: 20 });
+
+    const avisosAlEsperar = con(lineas, SIN_BORRAR);
+    await soltar?.();
+    const [resultado] = await corriendo;
+    const alTerminar = await carpetasTemporales(entorno);
+    for (const resto of alTerminar) await rm(path.join(entorno.temporales, resto), { recursive: true });
+
+    expect(avisosAlEsperar).toMatchObject([{ pedidoId, falla: { codigo: "EBUSY" } }]);
+    expect(resultado.status).toBe("fulfilled");
+    expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("listo");
+    expect(cuenta).toEqual({ subidas: 1, borradas: 0 });
+    expect(alTerminar).toEqual([]);
+    expect(borrados(visto.carpeta)).toBe(2);
+    expect(con(lineas, SIN_BORRAR)).toHaveLength(1);
+  }, 60_000);
 });
 
 describe("anotar que falló con la auditoría ocupada", () => {
