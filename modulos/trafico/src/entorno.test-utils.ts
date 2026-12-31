@@ -98,7 +98,7 @@ function normalizar(error: unknown): unknown {
  * lo arma hoy `apps/api`. Con `reloj`, otra hora que `AHORA`.
  */
 export async function prepararEntorno(
-  opciones: Pick<DependenciasDeTrafico, "tomaDePosesion" | "reloj"> = {},
+  opciones: Pick<DependenciasDeTrafico, "tomaDePosesion" | "reloj" | "consultasDeRed"> = {},
 ): Promise<Entorno> {
   const s3 = await levantarS3DePrueba();
   const almacen = crearAlmacen(

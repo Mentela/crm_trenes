@@ -158,6 +158,16 @@ describe("el almacén y su tamaño máximo en bienes y sucesos (ADR 0009 §2; T1
     expect(sucesos.mock.lastCall?.[0]?.tamanoMaximoDeArchivo).toBe(configuracion.archivos.tamanoMaximo);
   });
 
+  it("REQ-PLA-003: ambiente recibe el tamaño máximo de los puertos y, por componerModulos, el de la configuración", () => {
+    for (const modulo of modulos) modulo.plugin(puertosDePrueba(almacenDePrueba(), 3 * 1024 * 1024));
+    expect(ambiente.mock.lastCall?.[0]?.tamanoMaximoDeArchivo).toBe(3 * 1024 * 1024);
+
+    const configuracion = leerConfiguracionDeLosModulos({ ARCHIVOS_TAMANO_MAXIMO_MB: "2" });
+    componerModulos({ pool: base.pool, configuracion });
+    expect(ambiente).toHaveBeenCalledTimes(2);
+    expect(ambiente.mock.lastCall?.[0]?.tamanoMaximoDeArchivo).toBe(2 * 1024 * 1024);
+  });
+
   it("REQ-SUC-010: con ARCHIVOS_TAMANO_MAXIMO_MB bajo, una evidencia de sucesos por encima de ese tamaño responde 413", async () => {
     const { verificar, emisor } = await identidadDePrueba();
     const app = crearApp({
