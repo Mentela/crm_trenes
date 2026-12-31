@@ -216,9 +216,31 @@ async function vencerLosCortados() {
   await base.pool.query("update pgboss.job set start_after = now() where state = 'retry'");
 }
 
+/**
+ * Un worker en su propio proceso, para matarlo de verdad en el medio de una entrega. Solo atiende las colas. Su log no
+ * importa: el test mira la base y el receptor.
+ */
+const WORKER = `
+  import { crearDb, crearPool } from "@crm/db";
+  import { PgBoss } from "pg-boss";
+  import { crearDespachador } from "./src/despachador.ts";
+  const boss = new PgBoss({ connectionString: process.env.DATABASE_URL, max: 2, migrate: false, schedule: false, supervise: false });
+  boss.on("error", () => {});
+  await boss.start();
+  await crearDespachador({
+    permitirHttp: true,
+    permitirRedPrivada: true,
+    db: crearDb(crearPool({ max: 4 })),
+    boss,
+    maxIntentos: 1,
+    alFallar: () => {},
+  }).iniciar({ cadaMs: 60_000, sondeoSegundos: 0.5 });`;
+
 function arrancarProceso() {
-  const proceso = spawn(process.execPath, [path.join(import.meta.dirname, "workerParaCortar.test-utils.ts")], {
-    env: { ...process.env, DATABASE_URL: base.urlWorker, MAX_INTENTOS: "1", NODE_ENV: "test" },
+  const proceso = spawn(process.execPath, ["--input-type=module", "-e", WORKER], {
+    // Desde acá se encuentran las dependencias del paquete.
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: { ...process.env, DATABASE_URL: base.urlWorker, NODE_ENV: "test" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   procesos.push(proceso);
