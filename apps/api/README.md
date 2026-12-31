@@ -2,6 +2,18 @@
 
 Proceso HTTP del CRM: monta las rutas de cada módulo sobre la plataforma común. Cómo está armado: [docs/arquitectura.md](../../docs/arquitectura.md).
 
+## Cómo se corre en producción
+
+Desde `apps/api`, con este comando directo, sin `pnpm` ni un shell delante:
+
+```sh
+node --import tsx src/servidor.ts
+```
+
+Es el `start` del paquete, pero `pnpm start` no le pasa a la API el `SIGTERM`. Tampoco sirve el comando `tsx`: corre la API como hija y puede matarla antes de que diga por qué se cierra (T1-655).
+
+**Cuánto esperar antes de matarla:** más de 25 s con los valores por omisión; se recomiendan 60 s. Son los 10 s de `API_APAGADO_MS`, hasta 10 s de los cierres y hasta 5 s para terminar de escribir el log. Si la señal llega durante el arranque, hasta `API_APAGADO_MS` más. Una segunda señal no espera los pedidos en curso.
+
 ## La marca de producción
 
 Con `NODE_ENV` en `production`, la API lee la marca de la base (`datos_de_prueba.marca`) antes de mirar las migraciones, evaluar el STC o escuchar. Arranca solo si `entorno` es `produccion`. Sin la marca, con `entorno` en `pruebas` o si no la puede leer, sale con 1 y dice qué falta. Fuera de producción, si la marca dice `produccion`, tampoco arranca ni migra: así un `NODE_ENV` ausente o mal escrito no migra la base de producción ni la abre con la configuración de desarrollo. Sin la marca, con la marca vacía o con `pruebas`, sigue.
