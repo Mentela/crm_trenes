@@ -232,6 +232,43 @@ describe("una estación que cambia después de la fecha del acta", () => {
   });
   const lugar = (grados: number) => ({ posicion: { latitud: `${grados}°23'30" S`, longitud: `58°01'12" O` } });
 
+  it("REQ-RED-022, REQ-RED-012: su km nuevo, si rige desde ese mismo día, sí entra, con lo anterior", async () => {
+    await e.escribir(`${CORRIGE}/km-de-estaciones`, { estacionId, km: 236, vigenteDesde: FECHA, motivo: "Se mudó" });
+    ({ actaId } = await registrar(FECHA));
+    const [congelada] = (await confirmar(actaId)).estaciones;
+    expect(congelada).toMatchObject({ km: 236, desde: FECHA });
+    expect(congelada?.correcciones).toMatchObject([
+      { campo: "km", caso: "cambio", desde: FECHA, anterior: 235, corregido: 236 },
+    ]);
+  });
+
+  it.each([
+    { cargado: "antes de cargar el cambio", primero: "correccion" },
+    { cargado: "con el cambio ya cargado", primero: "cambio" },
+  ])(
+    "REQ-RED-022, REQ-RED-012: un km mal cargado, corregido $cargado que rige después: lo anterior al cambio es el corregido, y sale una sola vez",
+    async ({ primero }) => {
+      const motivo = "Mal leído";
+      const corregirElKm = () =>
+        e.escribir(`${CARGA}/correcciones-de-km-de-estaciones`, { estacionId, km: 236, enFecha: "2026-02-01", motivo });
+      const cambiarElKm = () =>
+        e.escribir(`${CORRIGE}/km-de-estaciones`, { estacionId, km: 237, vigenteDesde: "2026-03-01", motivo });
+      for (const cargar of primero === "cambio" ? [cambiarElKm, corregirElKm] : [corregirElKm, cambiarElKm])
+        await cargar();
+      ({ actaId } = await registrar(FECHA));
+      const [congelada] = (await confirmar(actaId)).estaciones;
+      expect(congelada?.km).toBe(237);
+      const km = congelada?.correcciones.map(({ caso, anterior, corregido }) => ({ caso, anterior, corregido }));
+      expect(km).toHaveLength(2);
+      expect(km).toEqual(
+        expect.arrayContaining([
+          { caso: "mal-cargado", anterior: 235, corregido: 236 },
+          { caso: "cambio", anterior: 236, corregido: 237 },
+        ]),
+      );
+    },
+  );
+
   it("REQ-RED-022, REQ-RED-012: su tipo nuevo no entra ni frena la confirmación; el que rige ese mismo día, sí entra", async () => {
     await cambiar({ tipo: "apeadero" }, FECHA);
     ({ actaId } = await registrar(FECHA));

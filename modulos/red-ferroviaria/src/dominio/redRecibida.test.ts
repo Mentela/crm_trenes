@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   dondeQueda,
   limitesQueToca,
@@ -118,7 +118,7 @@ describe("omitir un texto anterior", () => {
     for (const otro of ["Km 120", "Hkm 12", "Km", "12 km", "—"]) expect(() => omitir(otro), otro).not.toThrow();
   });
 
-  it("REQ-RED-022: del motivo cuentan dos palabras seguidas del texto, sin las partículas; de un texto de una sola palabra, esa", () => {
+  it("REQ-RED-022: del motivo cuentan dos palabras distintas del texto, juntas o no y sin las partículas; de un texto de una sola palabra, esa", () => {
     const con = (motivo: string, texto: string) => () =>
       omitirTextos(red("Urquiza", nombre(1, texto, "Urquiza")), [{ ...pedida("nombre/1"), motivo }], {
         registrada: false,
@@ -130,19 +130,65 @@ describe("omitir un texto anterior", () => {
       ["Era Persona Dos", "Campo de la Persona y Dos"],
       // «del» es parte de la palabra cortada, no una partícula.
       ["Era Gar-del Paz", "Casa de Gardel Paz"],
+      // Dos que en el texto no van juntas, en cualquier orden y con otras en el medio.
+      ["La parada era de un campo", "Parada Persona del Campo"],
+      ["Era Persona Dos, un vecino", "Parada de Persona Uno Dos"],
+      ["Era Dos, y de nombre PERSÓNA", "Parada de Persona Uno Dos"],
+      ["Era Gar-del, de apellido P a z", "Casa de Gardel Uno Paz"],
+      // Una inicial es una palabra; «a», «e», «o» y «u», solo si van al lado de otra del texto.
+      ["Era J., de apellido Paz", "Casa de J. Paz"],
+      ["Era A. Paz", "Casa de A. Paz"],
+      // Con una palabra repetida, o una inicial que puede ser una partícula, el texto tiene una sola.
+      ["Era Persona", "Persona de la Persona"],
+      ["Era Persona", "A. Persona"],
     ] as const) {
       expect(con(motivo, texto), motivo).toThrow(/El motivo/);
     }
     for (const [motivo, texto] of [
       // Una sola palabra en común no alcanza: quien confirma lee los motivos antes.
       ["Nombraba a Persona", "Parada Persona"],
-      // Dos partículas seguidas, o dos palabras que en el texto no van juntas, tampoco.
+      // La misma dos veces es una sola.
+      ["Nombraba a Persona, una persona", "Parada Persona"],
+      // Las partículas no cuentan, juntas o no.
       ["Era el nombre de la casa", "Vuelta de la Persona"],
-      ["La parada era de un campo", "Parada Persona del Campo"],
+      ["Era de una casa y un campo, en la vuelta", "La Vuelta de un Persona y una en Uno"],
+      ["Nombraba a una persona", "Casa A. Persona"],
       // Un texto sin letras ni números no está en ningún motivo.
       ["Era un guion", "—"],
     ] as const) {
       expect(con(motivo, texto), motivo).not.toThrow();
+    }
+  });
+
+  it("REQ-RED-022: el motivo no puede decir dos palabras del texto de otra omisión; una de cada texto, sí", () => {
+    const con = red(
+      "Urquiza",
+      nombre(1, "Casa Persona Uno", "Campo Vecino Dos"),
+      nombre(2, "Campo Vecino Dos", "Urquiza"),
+    );
+    const omitir = (motivo: string) =>
+      omitirTextos(con, [pedida("nombre/1"), { ...pedida("nombre/2"), motivo }], { registrada: false });
+    expect(() => omitir("Era Uno, de la casa")).toThrow(/nombre\/2: El motivo/);
+    expect(() => omitir("Era una casa de campo")).not.toThrow();
+  });
+
+  it("REQ-RED-022: cada texto y cada motivo se normaliza una sola vez, aunque un dato tenga muchas correcciones", () => {
+    const CUANTAS = 40;
+    const ids = Array.from({ length: CUANTAS }, (_, i) => i + 1);
+    const con = red(
+      "Urquiza",
+      ...ids.map((i) => nombre(i, `Persona ${i}`, i === CUANTAS ? "Urquiza" : `Persona ${i + 1}`)),
+    );
+    const omisiones = ids.map((i) => ({ ...pedida(`nombre/${i}`), motivo: `Motivo ${"x".repeat(i)}` }));
+    const normalizar = vi.spyOn(String.prototype, "normalize");
+    try {
+      omitirTextos(con, omisiones, { registrada: false });
+      const deCadaUno = new Map<string, number>();
+      for (const texto of normalizar.mock.contexts.map(String)) deCadaUno.set(texto, (deCadaUno.get(texto) ?? 0) + 1);
+      expect(deCadaUno.size).toBeGreaterThan(2 * CUANTAS);
+      expect(Math.max(...["Persona 1", "Persona 40", "Urquiza", "Motivo x"].map((t) => deCadaUno.get(t) ?? 0))).toBe(1);
+    } finally {
+      normalizar.mockRestore();
     }
   });
 

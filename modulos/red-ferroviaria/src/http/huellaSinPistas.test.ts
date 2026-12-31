@@ -279,6 +279,31 @@ describe("lo que exige la base", () => {
     },
   );
 
+  it("REQ-RED-022: si la base cita el valor en el contexto del error (`where`), tampoco sale", async () => {
+    const deps = {
+      ...{ db: crearDb(e.base.poolApp) as never, almacen, actaDeBienes: async () => null },
+      ...{ empresaConcesionaria: "concesionaria", reloj: { ahora: () => new Date(`${HOY}T18:00:00Z`) } },
+    };
+    const sql = `insert into red_ferroviaria.actas_de_tdp (linea, sal) values ('belgrano', '${"a".repeat(64)}')`;
+    // Un JSON mal formado con el valor adentro: PostgreSQL cita en `where` el texto cerca de la falla.
+    await e.base.pool.query(
+      `create function red_ferroviaria.de_prueba() returns trigger language plpgsql as
+         $$ begin perform (new.sal || ' x')::json; return new; end $$;
+       create trigger a_de_prueba before insert on red_ferroviaria.actas_de_tdp
+         for each row execute function red_ferroviaria.de_prueba()`,
+    );
+    try {
+      const sinCuidar = await e.base.pool.query(sql).catch((motivo: unknown) => motivo);
+      expect(sinCuidar).toMatchObject({ code: "22P02", where: expect.stringContaining("a".repeat(24)) });
+      const nueva = { ...acta("belgrano"), archivo: { tipo: "application/pdf", contenido: PDF } };
+      const error = await registrarActa(deps, USUARIOS.concesionario, nueva).catch((motivo: unknown) => motivo);
+      expect(error).toMatchObject({ code: "22P02", where: undefined, detail: undefined });
+      expect(inspect(error, { depth: 5 })).not.toMatch(/[0-9a-f]{24}/);
+    } finally {
+      await e.base.pool.query("drop function red_ferroviaria.de_prueba() cascade");
+    }
+  });
+
   it("REQ-RED-022: congelar sin pasar por un acta registrada también lleva un valor al azar", async () => {
     const inventario = await registrarActaDeTdP(
       e.base.db,

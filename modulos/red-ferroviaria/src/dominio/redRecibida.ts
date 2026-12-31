@@ -27,6 +27,7 @@ import {
   type TipoDeResponsable,
 } from "./responsables.ts";
 import type { HabilitacionDeObra } from "./situacion.ts";
+import { controlDeMotivos, lectorDePalabras, losQueContienen, noDiceNada } from "./textosOmitidos.ts";
 import type { ExtensionDeTramo } from "./tramos.ts";
 import type { ErrorDeCampo, FechaCivil } from "./vigencia.ts";
 
@@ -297,52 +298,6 @@ export function responsablesPorDefecto(
 export const MAXIMO_DE_OMISIONES = 500;
 const MOTIVO_MAXIMO = 1000;
 
-/** Lo que separa las palabras: espacios, puntuación y símbolos (también U+2800, un blanco). */
-const ENTRE_PALABRAS = /[\p{White_Space}\p{P}\p{S}]+/u;
-/** Lo que no se ve o no cambia qué dice una palabra: tildes, controles e invisibles de Unicode. */
-const SIN_IMPORTANCIA = /[\p{M}\p{C}\p{Default_Ignorable_Code_Point}]/gu;
-/** Las palabras de un texto, sin contar mayúsculas ni tildes. */
-const palabrasDe = (texto: string): string[] =>
-  texto
-    .normalize("NFKD")
-    .toUpperCase()
-    .normalize("NFKD")
-    .split(ENTRE_PALABRAS)
-    .map((p) => p.replace(SIN_IMPORTANCIA, ""))
-    .filter((p) => p !== "");
-/** Un texto sin contar mayúsculas, tildes, espacios ni puntuación: con el mismo resultado, dicen lo mismo. */
-const loQueDice = (texto: string) => palabrasDe(texto).join("");
-
-/** Si algunas de esas palabras, enteras y seguidas, dicen algo de `buscados`, aunque ahí estén separadas de otra forma. */
-function dicenAlgoDe(palabras: readonly string[], buscados: ReadonlySet<string>): boolean {
-  const masLargo = Math.max(0, ...[...buscados].map((b) => b.length));
-  return palabras.some((_, desde) => {
-    let dicho = "";
-    for (let i = desde; i < palabras.length && dicho.length < masLargo; i += 1) {
-      dicho += palabras[i];
-      if (buscados.has(dicho)) return true;
-    }
-    return false;
-  });
-}
-
-/** Si `texto` es el omitido o lo contiene entero, por palabras enteras: «Parada Juan Pérez» con «Juan Pérez». */
-const loContiene = (texto: string, omitido: string) =>
-  texto === omitido || dicenAlgoDe(palabrasDe(texto), new Set([loQueDice(omitido)]));
-
-/** No nombran a nadie. «A», «e», «o» y «u» cuentan como palabras: pueden ser una inicial («E. Pérez»). */
-const PARTICULAS = new Set(["DE", "DEL", "LA", "LAS", "LO", "LOS", "EL", "AL", "EN", "Y", "DA", "DO", "DI"]);
-const sinParticulas = (palabras: readonly string[]) => palabras.filter((p) => !PARTICULAS.has(p));
-/**
- * Lo que un motivo no puede decir de un texto omitido, además del texto entero: dos de sus palabras seguidas, en cualquier
- * orden y sin las partículas, o su única palabra. Alcanza para no repetir un nombre y apellido.
- */
-function paresDe(texto: string): string[] {
-  const palabras = sinParticulas(palabrasDe(texto));
-  if (palabras.length === 1) return palabras;
-  return palabras.slice(1).flatMap((segunda, i) => [`${palabras[i]}${segunda}`, `${segunda}${palabras[i]}`]);
-}
-
 const omisionInvalida = (codigo: string, titulo: string, errores: ErrorDeCampo[]) =>
   new ErrorDeDominio({ codigo, titulo, estado: 422, detalle: errores.map((e) => e.mensaje).join("; "), errores });
 
@@ -363,7 +318,7 @@ export function validarOmisiones(pedidas: readonly OmisionPedida[] | null | unde
     if (vistas.has(clave)) errores.push({ campo: en, mensaje: "La omisión está repetida" });
     vistas.add(clave);
     const escrito = typeof motivo === "string" ? motivo.trim() : "";
-    if (loQueDice(escrito) === "" || escrito.length > MOTIVO_MAXIMO) {
+    if (noDiceNada(escrito) || escrito.length > MOTIVO_MAXIMO) {
       errores.push({ campo: `${en}/motivo`, mensaje: `Por qué se omite, hasta ${MOTIVO_MAXIMO} caracteres` });
     }
     return { correccionId, campo: campo as CampoQueSeOmite, motivo: escrito };
@@ -440,7 +395,7 @@ const SALVO = "salvo mayúsculas, tildes, espacios o puntuación";
  * - un texto que es el que vale hoy, o que está entero en ese, que se congela siempre;
  * - uno que queda, de otra forma o dentro de otro texto, en la historia de ese dato: se omite también, o la omisión no tapa
  *   nada;
- * - un motivo que dice un texto omitido, el suyo o el de otra, o dos de sus palabras seguidas: va en claro en lo congelado.
+ * - un motivo que dice un texto omitido, el suyo o el de otra, o dos de sus palabras: va en claro en lo congelado.
  *
  * Ningún error repite el texto. Con `registrada`, que es volver a armar un acta ya registrada, no rechaza: si una dejó de
  * caber es porque la red cambió, y la huella ya no es la misma.
@@ -455,6 +410,7 @@ export function omitirTextos(
   const textos = new Map(todos.map((t) => [`${t.correccionId}\n${t.campo}`, t]));
   const errores: ErrorDeCampo[] = [];
   const omitidos = new Map<string, Set<string>>();
+  const leer = lectorDePalabras();
   const claveDe = ({ de }: TextoCorregido) => `${de.tipo}/${de.id}`;
   const rechazar = (correccionId: string, porque: string) =>
     errores.push({ campo: "omisiones", mensaje: `La corrección ${correccionId}: ${porque}` });
@@ -464,8 +420,9 @@ export function omitirTextos(
       rechazar(correccionId, "no está entre las que se congelan, o no cambió ese texto");
       continue;
     }
-    if (texto.vigente !== null && loContiene(texto.vigente, texto.anterior)) {
-      const cual = texto.anterior === texto.vigente ? "es el que vale hoy" : `está, ${SALVO}, en el que vale hoy`;
+    const esElQueVale = texto.anterior === texto.vigente;
+    if (esElQueVale || (texto.vigente !== null && losQueContienen([texto.anterior], leer)(texto.vigente))) {
+      const cual = esElQueVale ? "es el que vale hoy" : `está, ${SALVO}, en el que vale hoy`;
       rechazar(correccionId, `su texto anterior ${cual}, y ese se congela: primero hay que corregirlo`);
       continue;
     }
@@ -473,26 +430,21 @@ export function omitirTextos(
     omitidos.set(clave, (omitidos.get(clave) ?? new Set()).add(texto.anterior));
   }
   if (!registrada) {
+    const contienen = new Map([...omitidos].map(([clave, suyos]) => [clave, losQueContienen(suyos, leer)]));
     for (const t of todos) {
-      const suyos = omitidos.get(claveDe(t));
-      if (!suyos || suyos.has(t.anterior) || ![...suyos].some((omitido) => loContiene(t.anterior, omitido))) continue;
+      const clave = claveDe(t);
+      if (omitidos.get(clave)?.has(t.anterior) || !contienen.get(clave)?.(t.anterior)) continue;
       const que = `su texto anterior es o contiene, ${SALVO}, uno de los que se omiten`;
       rechazar(t.correccionId, `${que}: hay que omitirla también`);
     }
-    const textosOmitidos = [...new Set([...omitidos.values()].flatMap((suyos) => [...suyos]))];
-    // Un texto sin ninguna letra ni número estaría en cualquier motivo: no dice nada.
-    const dichos = textosOmitidos.map(loQueDice).filter((d) => d !== "");
-    const pares = new Set(textosOmitidos.flatMap(paresDe));
+    const motivos = controlDeMotivos(
+      [...omitidos.values()].flatMap((suyos) => [...suyos]),
+      leer,
+    );
     for (const { correccionId, motivo } of omisiones) {
-      const palabras = palabrasDe(motivo);
-      const dice = palabras.join("");
-      const loRepite =
-        dichos.some((d) => dice.includes(d)) ||
-        dicenAlgoDe(palabras, pares) ||
-        dicenAlgoDe(sinParticulas(palabras), pares);
-      if (!loRepite) continue;
-      const que = "El motivo repite un texto que se omite, o dos palabras seguidas de uno";
-      const mensaje = `${correccionId}: ${que}, y el motivo se congela: escribilo sin él`;
+      if (!motivos.repite(motivo)) continue;
+      const que = "El motivo repite un texto que se omite, o dos palabras de uno";
+      const mensaje = `${correccionId}: ${que}, y el motivo se congela: escribilo de otra forma`;
       errores.push({ campo: "omisiones", mensaje });
     }
   }

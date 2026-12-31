@@ -168,7 +168,7 @@ const altaDeActa = objeto(["linea"], {
         maxLength: MOTIVO_MAXIMO,
         description:
           "Obligatorio: sin motivo, o sin ninguna letra ni número, 422. Se congela y no se puede cambiar. No puede repetir un " +
-          "texto que se omite en esta acta ni dos de sus palabras seguidas, en cualquier orden y sin contar mayúsculas, " +
+          "texto que se omite en esta acta ni dos de sus palabras, juntas o no, en cualquier orden y sin contar mayúsculas, " +
           "tildes, puntuación ni partículas como «de» o «la»: 422. Una sola palabra en común no se rechaza, así que hay que " +
           `leerlo antes de confirmar. ${AYUDA_SIN_PERSONAS}`,
       },

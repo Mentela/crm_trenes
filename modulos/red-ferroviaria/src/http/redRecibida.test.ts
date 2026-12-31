@@ -979,6 +979,19 @@ describe("lo que una omisión no puede dejar a la vista", () => {
     }
   });
 
+  it("REQ-RED-022: el motivo tampoco puede nombrar a la persona con dos palabras del texto que no van juntas, en cualquier orden", async () => {
+    for (const motivo of [
+      "Nombraba a Juan, de apellido Pérez",
+      "Nombraba a Pérez, un vecino que se llama JUAN",
+      "Nombraba a Juan C. Pérez",
+      "Era la parada de un tal Pérez",
+    ]) {
+      const dice = await rechaza(omitir([0, 1], motivo));
+      expect(dice, motivo).toContain("El motivo");
+      expect(dice, motivo).toContain("escribilo de otra forma");
+    }
+  });
+
   it("REQ-RED-022: un motivo legítimo que comparte una sola palabra con el texto se acepta", async () => {
     const motivo = "El nombre de la parada llevaba el de un vecino";
     const { actaId } = await e.escribir(ACTAS, omitir([0, 1], motivo));
@@ -1018,6 +1031,108 @@ describe("lo que una omisión no puede dejar a la vista", () => {
       { anterior: "Yuquerí", corregido: { omitido: true } },
       { anterior: { omitido: true }, corregido: "Yuquerí Viejo" },
     ]);
+  });
+});
+
+describe("el nombre completo de una persona en el texto omitido", () => {
+  it("REQ-RED-022: el motivo no puede decir el nombre y el apellido aunque el texto tenga otra palabra en el medio", async () => {
+    const e = await crear();
+    try {
+      await e.escribir(`${CARGA}/lineas`, { codigo: "urquiza", nombre: "Parada de Juan Carlos Pérez" });
+      await e.escribir(
+        `${CARGA}/listados-de-ramales`,
+        ramales("urquiza", ["21;1;UC;;231,000;582,400;351,400;;;en operación"]),
+      );
+      const corregido = { de: "linea", id: "urquiza", nombre: "Urquiza", motivo: "Mal escrito" };
+      await e.escribir(`${CORRIGE}/nombres`, corregido);
+      const { correcciones } = await e.leer(`${ACTAS}/textos-corregidos?linea=urquiza&fechaDelActa=${HOY}`);
+      const omitir = (motivo: string) =>
+        acta("urquiza", { omisiones: [{ correccionId: correcciones[0].correccionId, campo: "nombre", motivo }] });
+      const antes = await e.asentados();
+      for (const motivo of ["Nombraba a Juan Pérez, un vecino", "Nombraba a J u a n, de apellido Pe-rez"]) {
+        const r = await e.rechazar(422, ACTAS, omitir(motivo));
+        expect(r.codigo, motivo).toBe("omision-invalida");
+        expect(JSON.stringify(r), motivo).not.toMatch(/p[eé]rez|juan|carlos/i);
+      }
+      expect(await e.asentados()).toEqual(antes);
+      await e.escribir(ACTAS, omitir("Nombraba a un vecino de la zona"));
+    } finally {
+      await e.cerrar();
+    }
+  });
+});
+
+describe("un «entre» corregido más de una vez y el nombre de una estación sin ubicar", () => {
+  const [A, B, C] = ["Concordia – Yuquerí", "Campo de Juan Pérez", "Concordia – Garupá"] as const;
+  const omitido = { omitido: true };
+  let e: Entorno;
+  let correcciones: { correccionId: string; campo: string; anterior: string }[];
+  const corregirEntre = (entre: string) =>
+    e.escribir(`${CARGA}/correcciones-de-filas`, {
+      ...{ linea: "urquiza", pagina: 21, fila: 1, motivo: "Mal leído", corregida: { entre } },
+    });
+  const omitir = (...cuales: string[]) => ({
+    omisiones: cuales.map((anterior) => {
+      const { correccionId, campo } = correcciones.find(
+        (c) => c.anterior === anterior,
+      ) as (typeof correcciones)[number];
+      return { correccionId, campo, motivo: MOTIVO_DE_OMISION };
+    }),
+  });
+  const leerCorrecciones = async () => {
+    ({ correcciones } = await e.leer(`${ACTAS}/textos-corregidos?linea=urquiza&fechaDelActa=${HOY}`));
+  };
+
+  beforeAll(async () => {
+    e = await crear();
+    await e.escribir(`${CARGA}/lineas`, { codigo: "urquiza", nombre: "Urquiza" });
+    await e.escribir(
+      `${CARGA}/listados-de-ramales`,
+      ramales("urquiza", [`21;1;UC;${A};231,000;582,400;351,400;;;en operación`]),
+    );
+    const { estaciones } = await e.escribir(`${CARGA}/estaciones`, {
+      ...{ linea: "urquiza", estaciones: [estacion(NOMBRE_VIEJO, 100)] },
+    });
+    await e.escribir(`${CORRIGE}/nombres`, {
+      ...{ de: "estacion", id: estaciones[0].estacionId, nombre: "Yuquerí", motivo: "Mal escrito" },
+    });
+  });
+  afterAll(() => e?.cerrar());
+
+  it("REQ-RED-022: omitir el «entre» que volvió a ser el que vale hoy responde 422 y no registra nada", async () => {
+    for (const entre of [B, A]) await corregirEntre(entre);
+    await leerCorrecciones();
+    const antes = await e.asentados();
+    const problema = await e.rechazar(422, ACTAS, acta("urquiza", omitir(A)));
+    expect(problema.codigo).toBe("omision-invalida");
+    expect(problema.detail).toContain("su texto anterior es el que vale hoy");
+    expect(JSON.stringify(problema)).not.toContain(A);
+    expect(await e.asentados()).toEqual(antes);
+  });
+
+  it("REQ-RED-022: el «entre» del medio, omitido, tampoco queda como lo corregido de la corrección de antes; y el nombre omitido de una estación sin ubicar sale de su lista", async () => {
+    // La historia de la fila: A, B, A, B y C. Se omite B.
+    for (const entre of [B, C]) await corregirEntre(entre);
+    await leerCorrecciones();
+    const contenido = await congelar(e, "urquiza", omitir(B, NOMBRE_VIEJO));
+    const recibido = contenido.elementos.find((x) => x.tipo === "tramo")?.recibido;
+    expect(recibido).toMatchObject({
+      entre: C,
+      fila: {
+        loCargadoDeLaPlanilla: { entre: A },
+        correcciones: [
+          { anterior: { entre: A }, corregido: { entre: omitido } },
+          { anterior: { entre: omitido }, corregido: { entre: A } },
+          { anterior: { entre: A }, corregido: { entre: omitido } },
+          { anterior: { entre: omitido }, corregido: { entre: C } },
+        ],
+      },
+    });
+    expect(contenido.estaciones).toEqual([]);
+    expect(contenido.estacionesSinUbicar).toMatchObject([
+      { nombre: "Yuquerí", motivo: "fuera-de-tramo", correcciones: [{ anterior: omitido, corregido: "Yuquerí" }] },
+    ]);
+    expect(JSON.stringify(contenido)).not.toMatch(/p[eé]rez/i);
   });
 });
 
