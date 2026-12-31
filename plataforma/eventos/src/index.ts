@@ -1,3 +1,4 @@
+export * from "./agotadas.ts";
 export * from "./despachador.ts";
 export { type Direccion, direccionPermitida, type Resolver } from "./destinos.ts";
 export { AvisoDelDespachador } from "./fallas.ts";

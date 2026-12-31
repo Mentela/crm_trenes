@@ -8,8 +8,8 @@ Las tablas y los esquemas `eventos` y `pgboss` son de `crm_migrador` (ADR 0011).
 
 | Rol | Qué tiene | Por qué | Migración |
 | --- | --- | --- | --- |
-| `crm_app` (la API y los casos de uso) | USAGE en `eventos` e INSERT en `outbox (id, tipo, version, ocurrido, datos, reservados, externo)`. Nada más en `eventos` y nada en `pgboss` | `publicar` solo inserta el evento en la transacción del caso de uso. La API atiende Internet: no lee los secretos HMAC, no marca eventos como despachados ni toca colas | `0002-app-publica-en-outbox.sql` (T1-227) y `0007-eventos-externos.sql` (T1-550) |
-| `crm_worker` (el worker: despachador y pg-boss) | Hereda lo de `crm_app` (miembro con `inherit true, set false`, ADR 0018) y recibe, solo él: en `eventos`, SELECT de las columnas del outbox que lee el despacho y UPDATE de `despachado_en`; INSERT y SELECT de `(suscriptor, evento_id)` en `recepciones`; SELECT de `id`, `tipos`, `activa`, `url` y `secreto` en `suscripciones`; INSERT, SELECT y UPDATE por columna en `entregas`. En `pgboss`, USAGE, el DML tabla por tabla que usa pg-boss con `migrate: false` y EXECUTE de `job_now()` y `create_queue(text, jsonb)` | Es exactamente lo que hacen `despachador.ts` y pg-boss en el worker. Sin DELETE ni TRUNCATE en `eventos`, sin escritura en `suscripciones` y sin CREATE en ningún esquema ni en la base | `0003-worker-despacha.sql` y `0004-pg-boss.sql` (T1-248), `0007-eventos-externos.sql` (T1-550) |
+| `crm_app` (la API y los casos de uso) | USAGE en `eventos` e INSERT en `outbox (id, tipo, version, ocurrido, datos, reservados, externo)`. En `entregas_agotadas`, SELECT y UPDATE de `reenvio_pedido_en`. Nada más en `eventos` y nada en `pgboss` | `publicar` solo inserta el evento en la transacción del caso de uso, y quien opera lista las entregas agotadas y pide reenviar una. La API atiende Internet: no lee los secretos HMAC, no marca eventos como despachados ni toca colas | `0002-app-publica-en-outbox.sql` (T1-227), `0007-eventos-externos.sql` (T1-550) y `0008-entregas-agotadas.sql` (T1-656) |
+| `crm_worker` (el worker: despachador y pg-boss) | Hereda lo de `crm_app` (miembro con `inherit true, set false`, ADR 0018) y recibe, solo él: en `eventos`, SELECT de las columnas del outbox que lee el despacho y UPDATE de `despachado_en`; INSERT y SELECT de `(suscriptor, evento_id)` en `recepciones`; SELECT de `id`, `tipos`, `activa`, `url` y `secreto` en `suscripciones`; INSERT, SELECT y UPDATE por columna en `entregas`; INSERT y UPDATE por columna en `entregas_agotadas`. En `pgboss`, USAGE, el DML tabla por tabla que usa pg-boss con `migrate: false` y EXECUTE de `job_now()` y `create_queue(text, jsonb)` | Es exactamente lo que hacen `despachador.ts` y pg-boss en el worker. Sin DELETE ni TRUNCATE en `eventos`, sin escritura en `suscripciones` y sin CREATE en ningún esquema ni en la base | `0003-worker-despacha.sql` y `0004-pg-boss.sql` (T1-248), `0007-eventos-externos.sql` (T1-550), `0008-entregas-agotadas.sql` (T1-656) |
 | `crm_migrador` | Dueño | Crea y cambia el esquema, incluido el de pg-boss | todas |
 
 El detalle de cada grant y su motivo está en el comentario de cada migración. Los tests de catálogo con las listas cerradas son `src/permisos.test.ts` (`crm_app`) y `src/permisosDelWorker.test.ts` (`crm_worker`, y que `crm_app` no recibió nada de eso).
@@ -84,6 +84,64 @@ export const EVENTOS_DE_X = {
 Si una suscripción activa pide por su tipo exacto un evento que no es externo, `alFallar` recibe un aviso con el tipo y el id de la suscripción. Sale una vez por suscripción y tipo en cada proceso. Puede repetirse si la suscripción se pausa y se reactiva. Con `*` o `modulo.*` no se avisa.
 
 **Al desplegar:** parar el worker anterior antes de migrar. No conoce la columna y seguiría mandando lo no declarado.
+
+## Una entrega agotada queda a la vista y se puede reenviar
+
+Cuando un trabajo agota sus intentos, pg-boss lo guarda fallido y a los siete días lo borra. El worker copia antes lo indispensable a `eventos.entregas_agotadas`, y ahí queda hasta que el evento se reciba (T1-656; REQ-PLA-004; ADR 0003). Hay una fila por destinatario y evento, de un suscriptor interno o de una suscripción externa.
+
+**No lleva los datos del evento ni el mensaje del error**, que pueden citar a una persona (Ley 25.326, art. 9): solo ids, el tipo, cuántos intentos, desde cuándo y un código. La base rechaza un código con forma de mensaje.
+
+### Para quien la usa
+
+Todo sale del índice de `@crm/eventos` y anda como `crm_app` y como `crm_worker`. Este paquete no tiene ruta ni pantalla, y **no controla permisos**: la ruta que lo ofrezca exige antes el rol `administracion`.
+
+| Función | Qué hace | Quién |
+| --- | --- | --- |
+| `listarAgotadas(db, { conLasCerradas?, suscriptor?, limite?, despuesDe? })` | Una página, desde la que espera hace más tiempo. Por defecto, solo las pendientes, de a 100 (tope 500). `despuesDe` es el `id` de la última de la página anterior | La ruta de la API |
+| `pedirReenvio(trx, id, auditar)` | Pide que se vuelva a encolar, en la transacción de quien llama | La ruta de la API |
+| `pendientesPorSuscriptor(db)` | Una fila por suscriptor con pendientes: `suscriptor`, `clase`, `cantidad`, `desde`, `tipos` y `codigos` | El aviso del worker (T1-657): abre uno por fila y cierra el de quien ya no está en la lista |
+
+Cada `EntregaAgotada` tiene `id` (`agt_…`), `clase` (`interna` o `externa`), `suscriptor` (el nombre del suscriptor o el id de la suscripción), `eventoId`, `tipo`, `entregaId` (solo en una externa: es el `x-crm-entrega` que recibe el sistema externo), `intentos`, `codigo`, `primeraVez`, `ultimaVez`, `situacion` y `pendiente`.
+
+```ts
+await enTransaccion(db, (trx) =>
+  pedirReenvio(trx, id, (entrega) => auditar(trx, { actor, accion: "reenviar", recurso: `entrega-agotada:${entrega.id}` })),
+);
+```
+
+- **La auditoría es obligatoria.** `auditar` corre en la misma transacción y solo si el pedido cambió algo; si falla, no se pide nada. Fuera de una transacción, `pedirReenvio` se rechaza.
+- **Pedir es idempotente.** De dos pedidos a la vez, el segundo espera al primero y contesta `ya-pedida`. Los otros resultados sin efecto son `ya-reenviada`, `ya-recibida` y `no-realizada`. Un id que no existe es un 404.
+- **Quien pide no encola.** `crm_app` no llega a pg-boss: deja el pedido en la fila y el worker lo encola en la pasada siguiente, más o menos un segundo.
+
+| `situacion` | Qué significa | Cómo sigue |
+| --- | --- | --- |
+| `agotada` | Nadie pidió reenviarla | `pedida` |
+| `pedida` | El worker todavía no la encoló | `reenviada`, o `recibida` sin encolar nada si el destinatario ya tenía el evento |
+| `reenviada` | Tiene un trabajo nuevo, con la política de reintentos completa | `recibida`, o `agotada` otra vez, con los intentos sumados |
+| `recibida` | El destinatario tiene el evento | Final |
+| `no_realizada` | Una externa que no puede salir: base de pruebas o evento no externo | Final |
+
+Las tres primeras son las pendientes. Las dos últimas quedan como historia.
+
+**El código** es la clase y el código del error (`DatabaseError 55P03`, `TypeError`), el estado que respondió el receptor (`HTTP 503`) o uno de estos: `SIN_RESPUESTA` (el receptor no contestó), `VENCIDO` (el trabajo pasó su tiempo o el proceso se cortó), `TRABAJO_PERDIDO` (el trabajo del reenvío ya no está en pg-boss) y `SIN_CODIGO`.
+
+### Cómo se registra y se reenvía
+
+- **Mira desde afuera** (`src/revisionDeAgotadas.ts`): lo que quedó fallido en pg-boss y en `eventos.entregas`. El camino de una entrega que anda bien, su orden y sus reintentos no cambian. Así se ve también la que venció sin que su handler llegara a fallar, y las `fallida` de antes de esta tabla.
+- **Una vez por minuto, y la primera dentro de `iniciar`,** antes de despachar, atender una cola o reenviar. El mantenimiento de pg-boss corre recién al minuto de `boss.start()`: aunque el worker haya estado parado más de siete días, la copia va antes que el borrado. Hay que llamar a `iniciar` dentro de ese minuto, como hace `apps/worker`.
+- **Cuenta como hecha solo si corrió y no quedó ninguna.** Encontrar el candado tomado no es lo mismo que no encontrar nada: se repite en la pasada siguiente. Si falla, se repite a los cinco segundos.
+- **Si la primera no puede terminar en diez segundos, o falla, el worker arranca igual y lo avisa.** No arrancar dejaría sin entregar todo lo demás por un problema de esta copia. Lo que espera es el borrado: mientras no haya una revisión completa reciente (dos minutos), `aplazarLaLimpieza` anota en `pgboss.queue.maintain_on` que a las dos colas ya se les hizo la limpieza, y pg-boss no borra sus trabajos hasta un día después. Lo repite mientras siga sin poder. No frena los reintentos, los vencimientos ni las entregas; en el peor caso, trabajos viejos quedan un día más. Usa el UPDATE sobre `pgboss.queue` que `crm_worker` ya tenía. Al actualizar pg-boss hay que ver que `maintain_on` siga significando lo mismo: lo cubren los tests de «la revisión va antes que la limpieza de pg-boss».
+- **No se registra lo que todavía puede llegar:** lo que espera un reintento, lo que tiene otro trabajo en la cola, y una externa `retenida` o `pausada`, que espera por su cuenta.
+- **Un worker por vez**, con un candado de la base. El estado y el trabajo se confirman en la misma transacción.
+- **El suscriptor que ya recibió el evento no lo procesa de nuevo:** además de no encolarlo, la marca de `eventos.recepciones` sigue valiendo.
+- **Una externa vuelve a pasar por todos los controles de `entregar`**, y sale solo si la marca de la base dice `produccion`: vuelve a la cola como `reencolada`, porque una `fallida` no recuerda si antes estuvo retenida. Sin la marca, o con la suscripción pausada, queda `retenida` y sale sola cuando se cumplen las dos cosas.
+- **El orden no se conserva:** un evento reenviado llega detrás de otros más nuevos. Un suscriptor nuevo que dependa del orden tiene que comparar `evento.ocurrido` con lo que ya aplicó, como hace ambiente con los sucesos. Quien recibe una externa tiene el mismo cuidado con el `ocurrido` del sobre.
+
+### Mientras esté pendiente, su evento no se borra
+
+Hoy nada borra del outbox. La regla está en la base para cuando haya una limpieza: la fila referencia al evento, y un trigger rechaza borrar una pendiente, también a la dueña de la tabla. Una limpieza tiene que respetar además lo que esta tabla todavía no sabe: un evento con un trabajo en pg-boss, fallido o en espera, o con una entrega sin terminar, tampoco se borra.
+
+**Lo que no cubre:** un trabajo que espera en la cola más de 14 días sin que ningún worker lo tome lo borra pg-boss, y no llegó a fallar.
 
 ## Una base de pruebas no entrega webhooks
 

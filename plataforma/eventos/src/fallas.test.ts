@@ -2,7 +2,7 @@
 // los bytes ni los datos del pedido que Node cuelga de un error de red.
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
-import { FallaDeTrabajo, IntentoFallido } from "./fallas.ts";
+import { codigoDeLaSalida, FallaDeTrabajo, IntentoFallido } from "./fallas.ts";
 
 const falla = (error: unknown) => new FallaDeTrabajo({ cola: "cola", id: "1", datos: {} }, error);
 const DATO = "DNI 20111222";
@@ -130,6 +130,31 @@ describe("IntentoFallido", () => {
   it("REQ-PLA-003: un error que falla al leerlo deja un texto fijo", () => {
     expect(new IntentoFallido("a.b", ilegible()).message).toBe(
       "Falló a.b: error ilegible. En el log del worker quedó dónde falló, sin el mensaje del error",
+    );
+  });
+});
+
+describe("codigoDeLaSalida", () => {
+  const salidaDe = (error: unknown, que = "red.baja") => {
+    const { name, message } = new IntentoFallido(que, error);
+    return { name, message };
+  };
+
+  it("REQ-PLA-003: lee la clase y el código que dejó el despachador, y dice si el trabajo venció", () => {
+    const deLaBase = Object.assign(new Error(DATO), { code: "ECONNREFUSED" });
+    expect(codigoDeLaSalida(salidaDe(deLaBase))).toBe("Error ECONNREFUSED");
+    expect(codigoDeLaSalida(salidaDe(new TypeError(DATO), "la entrega ent_1"))).toBe("TypeError");
+    expect(codigoDeLaSalida({ value: { message: "job timed out" } })).toBe("VENCIDO");
+    expect(codigoDeLaSalida({ value: { message: "job heartbeat timeout" } })).toBe("VENCIDO");
+    expect(codigoDeLaSalida({ name: "Error", message: "handler execution exceeded 900s" })).toBe("VENCIDO");
+  });
+
+  it("REQ-PLA-003: un texto que no escribió el despachador no se copia", () => {
+    expect(codigoDeLaSalida(null)).toBeUndefined();
+    expect(codigoDeLaSalida({ name: "Error", message: DATO })).toBeUndefined();
+    expect(codigoDeLaSalida({ value: { message: `Falló x: ${DATO}. En el log del worker` } })).toBeUndefined();
+    expect(codigoDeLaSalida({ name: "IntentoFallido", message: `Falló x: Pérez, ${DATO}. En el log del worker` })).toBe(
+      undefined,
     );
   });
 });

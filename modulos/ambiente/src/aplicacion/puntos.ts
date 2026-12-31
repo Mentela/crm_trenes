@@ -5,8 +5,8 @@
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId } from "@crm/nucleo";
+import { dentroDeAlcance, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
+import { noEncontrado } from "@crm/nucleo";
 import type { Coordenadas } from "@crm/red";
 import { type DatosPuntoDeLineaDeBase, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
@@ -25,14 +25,15 @@ import {
   type Foto,
   type FotoNueva,
   fotoPublicada,
+  fotosConCaptura,
   fotosDe,
   insertarFotos,
   limiteDeListado,
-  subirFotos,
   type Trx,
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { guardarConArchivos, type OpcionesDeEnvio, type YaGuardado } from "./envios.ts";
 
 export type NuevoPunto = DatosDePunto & { fotos: readonly FotoNueva[] };
 
@@ -133,12 +134,13 @@ const publicado = (punto: Punto): DatosPuntoDeLineaDeBase => ({
 /** Para la auditoría: el punto sin las coordenadas derivadas. */
 const auditable = ({ coordenadas: _, ...punto }: Punto) => punto;
 
-/** Alta de un punto con sus fotos (REQ-AMB-001). */
+/** Alta de un punto con sus fotos (REQ-AMB-001). `null`: el envío ya se guardó y quien lo mandó no lo puede ver más. */
 export async function registrarPunto(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   entrada: NuevoPunto,
-): Promise<Punto> {
+  opciones: OpcionesDeEnvio = {},
+): Promise<Punto | null> {
   const datos: DatosDePunto = {
     linea: entrada.linea,
     ramal: entrada.ramal,
@@ -154,13 +156,8 @@ export async function registrarPunto(
   // La empresa es la del usuario, nunca la del cuerpo; la línea y el ramal tienen que estar en su alcance.
   const empresa = usuario.empresa;
   exigir(usuario, "escribir", { tipo: "Ramal", id: datos.ramal, empresa, linea: datos.linea, ramal: datos.ramal });
-  await ubicarEnRed(deps.db, { ...datos, fecha: datos.relevadoEl });
-
-  const id = nuevoId("pto");
-  const fotos = await subirFotos(deps.almacen, `puntos/${id}`, entrada.fotos, capturas);
   const conservar = conservarHasta(deps.concesion.finDeConcesion);
-
-  return enTransaccion(deps.db, async (trx) => {
+  const guardar = async (trx: Trx, id: string, fotos: Foto[]) => {
     await trx
       .insertInto("ambiente.puntos_linea_base")
       .values({
@@ -185,6 +182,20 @@ export async function registrarPunto(
     });
     await publicar(trx, { ...EVENTOS_DE_AMBIENTE.puntoDeLineaDeBaseRegistrado, datos: publicado(punto) });
     return punto;
+  };
+
+  return guardarConArchivos(deps, usuario, {
+    ...opciones,
+    operacion: "punto-linea-base",
+    prefijos: { registro: "pto", archivo: "fot" },
+    carpeta: (id) => `ambiente/linea-de-base/puntos/${id}`,
+    datos: { ...datos, dispositivos: entrada.fotos.map((f) => f.dispositivo ?? null) },
+    archivos: entrada.fotos,
+    leer: (db, id) => leerDelEnvio(db, usuario, id),
+    controlar: async () => {
+      await ubicarEnRed(deps.db, { ...datos, fecha: datos.relevadoEl });
+    },
+    guardar: (trx, id, archivos) => guardar(trx, id, fotosConCaptura(archivos, capturas)),
   });
 }
 
@@ -194,6 +205,16 @@ export async function leerPunto(deps: DependenciasDeLineaDeBase, usuario: Usuari
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
   return armar(deps.db, fila);
+}
+
+/**
+ * El punto que guardó un envío. Si después pasó a un ramal fuera del alcance de quien lo mandó, dice que está y no muestra
+ * nada (contrato 7.2.10.2). El rol y el alcance sobre lo que mandó ya se exigieron al empezar el alta.
+ */
+async function leerDelEnvio(db: Db | Trx, usuario: Usuario, id: string): Promise<YaGuardado<Punto> | null> {
+  const fila = await consultaDePuntos(db).where("p.id", "=", id).executeTakeFirst();
+  if (!fila) return null;
+  return { registro: dentroDeAlcance(usuario, alcanceDe(fila)) ? await armar(db, fila) : null };
 }
 
 export type FiltroDePuntos = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
