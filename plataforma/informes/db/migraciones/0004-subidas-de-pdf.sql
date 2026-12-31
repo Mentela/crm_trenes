@@ -7,15 +7,21 @@
 --   2. Se sube el PDF a esa clave.
 --   3. `emitidos` (0001) registra el informe con el mismo id.
 --
--- Lo que se anotó y no se usó: una subida sin informe con su mismo id. Si después se emitió el mismo informe, el que vale es
--- el de la misma empresa con la misma huella, y el otro se descartó:
+-- Lo que se anotó y no se usó: una subida sin informe con su mismo id. Si el documento se emitió en otro intento, el que vale
+-- es ese, y este se descartó. Se busca por empresa, línea, plantilla, versión, corte y `documento` (el día, el semestre), y no
+-- por la huella: los documentos a la CNRT llevan la hora de emisión, y cada intento da otro PDF.
 --
 --   select s.*, vale.id as informe_que_vale
 --     from informes.subidas_de_pdf s
 --     left join informes.emitidos e on e.id = s.id
---     left join informes.emitidos vale on vale.empresa = s.empresa and vale.huella = s.huella
+--     left join (informes.subidas_de_pdf v join informes.emitidos vale on vale.id = v.id)
+--       on v.empresa = s.empresa and v.linea is not distinct from s.linea and v.plantilla = s.plantilla
+--          and v.version_plantilla = s.version_plantilla and v.corte = s.corte and v.documento is not distinct from s.documento
 --    where e.id is null order by s.anotada_en;
 --
+-- `informe_que_vale` vacío: no se emitió con ese corte y esa versión. Con otro corte es otro documento: no figura acá, y se
+-- encuentra en `emitidos`. Si de un mismo documento hay dos informes con datos distintos, salen los dos, uno por fila (en
+-- sucesos no pasa: admite uno por período, versión y corte).
 -- Una recién anotada puede ser una emisión en curso. Si la subida no llegó, en el almacén no hay nada con esa clave.
 --
 -- Agrega una tabla: no toca ninguna fila existente. Los PDF subidos antes de esta migración no tienen fila acá.
@@ -28,6 +34,9 @@ create table subidas_de_pdf (
   plantilla text not null check (plantilla ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
   version_plantilla integer not null check (version_plantilla > 0),
   corte timestamptz not null,
+  -- De qué es, como lo dice el primer renglón del encabezado del PDF (src/documento.ts): «Corresponde a día: …». Nulo si la
+  -- plantilla no pone ninguno.
+  documento text,
   clave text not null unique check (btrim(clave) <> '' and length(clave) <= 512),
   -- Del PDF, como en `emitidos`. La de los datos no va: es reservada en la exportación completa (Ley 25.326; T1-469).
   huella text not null check (huella ~ '^[0-9a-f]{64}$'),

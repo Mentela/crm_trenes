@@ -170,6 +170,7 @@ export function crearInformes<Esquema>(dependencias: {
           plantilla: plantilla.id,
           version_plantilla: plantilla.version,
           corte,
+          documento: generado.documento,
           clave: claveDelPdf,
           huella: generado.huella,
           tamano: generado.pdf.length,

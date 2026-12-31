@@ -24,6 +24,8 @@ export type TablasDeInformes = {
     plantilla: string;
     version_plantilla: number;
     corte: Date;
+    /** El primer renglón del encabezado: de qué día o semestre es. */
+    documento: string | null;
     clave: string;
     huella: string;
     tamano: number;

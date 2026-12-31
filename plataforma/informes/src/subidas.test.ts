@@ -3,6 +3,7 @@
 // almacén reales, y la cabeza de la auditoría tomada de verdad por otra conexión. El bucket es propio de la corrida, para
 // contar todo lo que quedó, lo nombre algo o no.
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type Almacen, configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
@@ -14,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AlRegistrarInforme, crearInformes } from "./informes.ts";
 import { datosDeEjemplo } from "./plantillas/parte-diario.ejemplo.ts";
 import { parteDiarioV1 } from "./plantillas/parte-diario.ts";
-import { crearRegistroDePlantillas } from "./plantillas.ts";
+import { crearRegistroDePlantillas, definirPlantilla } from "./plantillas.ts";
 import type { TablasDeInformes } from "./tablas.ts";
 
 const bucket = `crm-pruebas-informes-subidas-${randomUUID().slice(0, 8)}`;
@@ -115,11 +116,30 @@ const auditarLaEmision: AlRegistrarInforme = (trx, informe) =>
     despues: { empresa: informe.empresa },
   }).then(() => undefined);
 
-const emitir = (empresa: string, opciones: { alRegistrar?: AlRegistrarInforme; almacen?: Almacen } = {}) =>
+/**
+ * Un parte como los de sucesos: los datos llevan la hora en que se leyeron, que sale en el encabezado. Por eso cada intento da
+ * otro PDF y otra huella.
+ */
+const parteConHoraDeEmision = definirPlantilla<{ dia: string; leidoEn: string }>({
+  id: "parte-con-hora",
+  version: 1,
+  validar: (datos) => datos as { dia: string; leidoEn: string },
+  componer: ({ dia, leidoEn }) => ({
+    titulo: "Parte diario de novedades",
+    subtitulos: ["Línea Belgrano"],
+    referencias: [`Corresponde a día: ${dia}`, `Fecha de emisión: ${leidoEn}`],
+    bloques: [],
+  }),
+});
+
+type Cambios = { plantilla?: string; linea?: string; corte?: Date; datos?: unknown };
+type Opciones = { alRegistrar?: AlRegistrarInforme; almacen?: Almacen };
+
+const emitir = (empresa: string, { alRegistrar, almacen: otro, ...cambios }: Opciones & Cambios = {}) =>
   crearInformes({
     db: base.dbApp,
-    almacen: opciones.almacen ?? almacen,
-    plantillas: crearRegistroDePlantillas([parteDiarioV1]),
+    almacen: otro ?? almacen,
+    plantillas: crearRegistroDePlantillas([parteDiarioV1, parteConHoraDeEmision]),
     reloj,
   }).emitir({
     empresa,
@@ -127,8 +147,17 @@ const emitir = (empresa: string, opciones: { alRegistrar?: AlRegistrarInforme; a
     plantilla: "parte-diario",
     corte,
     datos: datosDeEjemplo,
-    alRegistrar: opciones.alRegistrar,
+    alRegistrar,
+    ...cambios,
   });
+
+/** El parte de un día, leído a una hora. */
+const parteDel = (dia: string, leidoEn: string, cambios: Cambios = {}) => ({
+  plantilla: "parte-con-hora",
+  datos: { dia, leidoEn },
+  alRegistrar: auditarLaEmision,
+  ...cambios,
+});
 
 const OCUPADA = { codigo: "auditoria-ocupada", estado: 503 };
 
@@ -141,16 +170,15 @@ const subidasDe = async (empresa: string) =>
 const emitidosDe = (empresa: string) =>
   base.db.selectFrom("informes.emitidos").selectAll().where("empresa", "=", empresa).execute();
 
-/** La consulta de 0004-subidas-de-pdf.sql: lo que se anotó y no se usó, y qué informe vale en su lugar. */
+const MIGRACION = readFileSync(path.resolve(import.meta.dirname, "../db/migraciones/0004-subidas-de-pdf.sql"), "utf8");
+/** La consulta que la migración 0004 deja escrita, tal cual: lo que se anotó y no se usó, y qué informe vale en su lugar. */
+const CONSULTA = (/^-- {3}(select [^;]*);/m.exec(MIGRACION)?.[1] ?? "").replace(/^--/gm, "");
+
 const sinUsar = async (empresa: string) =>
-  (
-    await sql<{ clave: string; informe_que_vale: string | null }>`
-      select s.clave, vale.id as informe_que_vale
-        from informes.subidas_de_pdf s
-        left join informes.emitidos e on e.id = s.id
-        left join informes.emitidos vale on vale.empresa = s.empresa and vale.huella = s.huella
-       where e.id is null and s.empresa = ${empresa} order by s.clave`.execute(base.db)
-  ).rows;
+  (await sql.raw<{ empresa: string; clave: string; informe_que_vale: string | null }>(CONSULTA).execute(base.db)).rows
+    .filter((fila) => fila.empresa === empresa)
+    .map(({ clave, informe_que_vale }) => ({ clave, informe_que_vale }))
+    .sort((a, b) => (a.clave < b.clave ? -1 : 1));
 
 describe("la clave de un PDF se anota antes de subirlo", () => {
   it("REQ-PLA-003: con la auditoría ocupada no se emite nada y el PDF que quedó en el almacén está anotado", async () => {
@@ -173,6 +201,7 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
         plantilla: "parte-diario",
         version_plantilla: 1,
         corte,
+        documento: "Día: lunes 1 de marzo de 2027",
         clave: objetos[0],
         huella: expect.stringMatching(/^[0-9a-f]{64}$/),
         tamano: expect.any(Number),
@@ -207,6 +236,40 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
         .filter((clave) => clave !== emitido?.archivo.clave)
         .map((clave) => ({ clave, informe_que_vale: emitido?.id })),
     );
+  });
+
+  it("REQ-PLA-003: si el reintento lleva otra hora de emisión, el PDF es otro y consta igual cuál vale en lugar del descartado", async () => {
+    const empresa = nuevaEmpresa();
+    let emitido: Awaited<ReturnType<typeof emitir>> | undefined;
+
+    const objetos = await objetosNuevos(async () => {
+      await conLaAuditoriaOcupada(() =>
+        expect(emitir(empresa, parteDel("01/03/2027", "00:10:00"))).rejects.toMatchObject(OCUPADA),
+      );
+      emitido = await emitir(empresa, parteDel("01/03/2027", "00:10:02"));
+    });
+
+    expect(objetos).toHaveLength(2);
+    expect(new Set((await subidasDe(empresa)).map((s) => s.huella)).size).toBe(2);
+    expect(await sinUsar(empresa)).toEqual([
+      { clave: objetos.find((clave) => clave !== emitido?.archivo.clave), informe_que_vale: emitido?.id },
+    ]);
+  });
+
+  it("REQ-PLA-003: el parte de otro día, de otra línea o de otro corte no figura como el que vale en lugar del descartado", async () => {
+    const empresa = nuevaEmpresa();
+    await conLaAuditoriaOcupada(() =>
+      expect(emitir(empresa, parteDel("01/03/2027", "00:10:00"))).rejects.toMatchObject(OCUPADA),
+    );
+    const [descartado] = await subidasDe(empresa);
+
+    await emitir(empresa, parteDel("28/02/2027", "00:10:02"));
+    await emitir(empresa, parteDel("01/03/2027", "00:10:02", { linea: "urquiza" }));
+    await emitir(empresa, parteDel("01/03/2027", "00:10:02", { corte: new Date("2027-03-02T03:05:00.000Z") }));
+    expect(await sinUsar(empresa)).toEqual([{ clave: descartado?.clave, informe_que_vale: null }]);
+
+    const { id } = await emitir(empresa, parteDel("01/03/2027", "00:10:04"));
+    expect(await sinUsar(empresa)).toEqual([{ clave: descartado?.clave, informe_que_vale: id }]);
   });
 
   it("REQ-PLA-003: una emisión que sale bien da el mismo PDF y la misma huella que antes, un solo archivo y nada sin usar; repetirla no agrega nada", async () => {
