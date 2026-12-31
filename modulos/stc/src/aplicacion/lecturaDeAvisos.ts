@@ -31,7 +31,10 @@ export type AvisoDeStc = {
   restanteDias: number;
   /** Días de anticipación del aviso; `null` en los de cada día hábil. */
   umbralDias: number | null;
-  /** Fecha civil argentina en que se emitió. */
+  /**
+   * Fecha civil argentina: en `licencia-vencida` y `linea-sin-sistema`, el día en que el aviso tenía que salir, aunque un
+   * reintento lo haya emitido después (T1-667); en `licencia-por-vencer`, el día en que salió.
+   */
   avisadoEl: string;
 };
 

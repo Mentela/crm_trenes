@@ -83,7 +83,7 @@ export type DatosLicenciaPorVencer = {
   venceEl: string;
   /** 90 o 30: el aviso que se emite. */
   umbralDias: number;
-  /** Días civiles que faltan para el vencimiento al emitir el aviso. */
+  /** Días civiles que faltan para el vencimiento, desde el día en que el aviso tenía que salir (SPEC.md, «Qué día es cada fecha»). */
   restanteDias: number;
 };
 
@@ -96,7 +96,7 @@ export type DatosLicenciaVencida = {
   referencia: string;
   /** `AAAA-MM-DD`: último día de vigencia, ya pasado. */
   venceEl: string;
-  /** Días civiles que pasaron desde `venceEl` al emitir el aviso, en negativo. */
+  /** Días civiles que pasaron desde `venceEl` hasta el día en que el aviso tenía que salir, en negativo. */
   restanteDias: number;
 };
 
@@ -114,7 +114,7 @@ export type DatosLineaSinSistema = {
   venceEl: string;
   /** 30 o 7 antes de la TdP; `null` en el aviso de cada día hábil desde la TdP. */
   umbralDias: number | null;
-  /** Días civiles que faltan para `venceEl` al emitir el aviso; negativo, los que pasaron. */
+  /** Días civiles que faltan para `venceEl`, desde el día en que el aviso tenía que salir; negativo, los que pasaron. */
   restanteDias: number;
 };
 
