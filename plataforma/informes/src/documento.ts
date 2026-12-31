@@ -19,7 +19,11 @@ export type Documento = {
   titulo: string;
   /** Renglones bajo el título (área, gerencia). */
   subtitulos: string[];
-  /** Renglones alineados a la derecha del encabezado (día, formulario). */
+  /**
+   * Renglones alineados a la derecha del encabezado (día, formulario). El primero dice de qué es el documento (el día, el
+   * semestre, el corte) y no lleva nada que cambie entre un intento de emitirlo y otro, como la hora de emisión, ni datos de
+   * personas: con él se sabe qué informe vale en lugar de un PDF descartado (`informes.subidas_de_pdf`, T1-666).
+   */
   referencias: string[];
   bloques: Bloque[];
 };
