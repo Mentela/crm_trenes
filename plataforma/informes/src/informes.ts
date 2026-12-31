@@ -69,9 +69,9 @@ export type Informes = {
    * corte y datos para la misma empresa devuelve el ya emitido (`nuevo: false`).
    *
    * Emisión en la transacción del llamador (T1-143; contrato fijado por modulos/sucesos en T1-144, su SPEC.md
-   * «Emisión transaccional de informes»; ADR 0012 §1 por analogía): con `alRegistrar`, el PDF se sube antes y fuera
+   * «Emisión transaccional de informes»; ADR 0012 §1 por analogía): con `alRegistrar`, el PDF se anota y se sube antes y fuera
    * de la transacción, y después, solo si el informe es nuevo, el insert en `informes.emitidos` y `alRegistrar(trx,
-   * informe)` van en una misma transacción. Si `alRegistrar` falla, no queda fila (el PDF subido queda huérfano) y
+   * informe)` van en una misma transacción. Si `alRegistrar` falla, no queda informe (el PDF subido queda anotado sin usar) y
    * el error se propaga tal cual. Una emisión repetida, incluida la que pierde la carrera con otra idéntica, devuelve
    * `nuevo: false` sin llamar a `alRegistrar`. Con `alRegistrar`, el resultado trae `registradoEnTransaccion: true`.
    */
@@ -155,11 +155,29 @@ export function crearInformes<Esquema>(dependencias: {
       if (existente) return resultado(existente, false);
 
       // El archivo se sube antes de registrar y fuera de una transacción (no se llama a S3 con una transacción
-      // abierta). Si el registro o `alRegistrar` fallan, queda un PDF bloqueado sin fila: ocupa lugar, pero no es un
-      // informe.
+      // abierta). El almacén no deja borrar (ADR 0002): por eso la clave se anota y se confirma antes, sin auditar, para que
+      // quede aunque la auditoría esté ocupada (T1-666; REQ-PLA-003). Si el registro o `alRegistrar` fallan, el PDF no es
+      // un informe, y lo nombra su fila en `informes.subidas_de_pdf`. Un reintento sube otro, con otro id: cómo encontrar
+      // los que no se usaron, y cuál vale en su lugar, está en db/migraciones/0004-subidas-de-pdf.sql.
       const id = nuevoId("inf");
+      const claveDelPdf = `informes/${plantilla.id}/v${plantilla.version}/${id}.pdf`;
+      await db
+        .insertInto("informes.subidas_de_pdf")
+        .values({
+          id,
+          empresa,
+          linea,
+          plantilla: plantilla.id,
+          version_plantilla: plantilla.version,
+          corte,
+          clave: claveDelPdf,
+          huella: generado.huella,
+          tamano: generado.pdf.length,
+          anotada_en: reloj.ahora(),
+        })
+        .execute();
       const archivo = await almacen.subir({
-        clave: `informes/${plantilla.id}/v${plantilla.version}/${id}.pdf`,
+        clave: claveDelPdf,
         tipo: "application/pdf",
         contenido: generado.pdf,
       });
