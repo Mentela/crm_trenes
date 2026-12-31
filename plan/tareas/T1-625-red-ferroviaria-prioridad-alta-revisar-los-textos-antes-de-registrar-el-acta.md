@@ -4,7 +4,7 @@ titulo: Red ferroviaria: prioridad alta: revisar los textos antes de registrar e
 etapa: 1
 modulo: modulos/red-ferroviaria
 estado: lista
-depende: [T1-611]
+depende: [T1-611, T1-673]
 requisitos: [REQ-RED-022]
 requiere_humano: true
 ---
@@ -31,3 +31,4 @@ El acta de toma de posesión congela textos que alguien escribió a mano o que v
 
 - **Sensible, prioridad alta.** Lleva la sección «Para la revisión final»: tema 3 (Datos personales y reservados).
 - Decidida por la sesión de revisión en la PR #616, 2026-12-29, por delegación.
+- Ajustada el 2026-12-31 por [T2-112](T2-112-plan-seguimientos-de-las-pr-641-a-667.md): espera a [T1-673](T1-673-red-ferroviaria-el-acta-pendiente-avisa-lo-que-queda-afuera.md), que calcula lo que queda afuera del acta. La pantalla lo muestra (revisión de la PR #661).
