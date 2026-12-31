@@ -13,9 +13,11 @@
 // mensaje, que puede citar un dato de una persona (Ley 25.326, arts. 4 y 9; T1-540 y T1-582).
 import type { Kysely } from "@crm/db";
 import { codigoSeguro } from "@crm/eventos/fallas";
+import type { Reloj } from "@crm/nucleo";
 import { PgBoss, type SendOptions } from "pg-boss";
 import { dejarEnElLog, TrabajoFallido } from "./fallas.ts";
 import type { Log } from "./log.ts";
+import { yaLaEncoloElCron } from "./recuperacion.ts";
 import { RegistroInvalido } from "./registroInvalido.ts";
 
 export const ZONA_HORARIA_POR_DEFECTO = "America/Argentina/Buenos_Aires";
@@ -26,8 +28,9 @@ export type ContextoDeTarea = {
   db: Kysely<object>;
   log: Log;
   /**
-   * Milisegundos desde que se encoló el trabajo hasta que empezó este intento. Un reintento conserva la hora en que se
-   * encoló: con esto una tarea sabe qué día tenía que salir (T1-667).
+   * Milisegundos desde la hora en que tenía que salir hasta que empezó este intento: la hora en que se encoló, que un
+   * reintento conserva, o la que se perdió, si se recuperó al arrancar. Con esto una tarea sabe de qué día es (T1-667 y
+   * T1-688).
    */
   atrasoMs: number;
   /** Se aborta si el trabajo vence (expireInSeconds) o el apagado agota su espera. */
@@ -40,6 +43,9 @@ export type ContextoDeTarea = {
  */
 export type EsperaEntreReintentos = { inicialSegundos: number; maximaSegundos: number };
 
+/** El vencimiento de un trabajo por omisión en pg-boss (`expireInSeconds`): lo que dura un intento como mucho. */
+const VENCIMIENTO_DE_UN_INTENTO_SEGUNDOS = 15 * 60;
+
 /**
  * Los reintentos de una tarea que corre una vez por día: si falla, la corrida siguiente es al otro día, y lo que la hizo
  * fallar puede durar más que tres intentos seguidos (la auditoría ocupada, T1-667). Suman entre 61 y 90 minutos de espera.
@@ -50,6 +56,16 @@ export const REINTENTOS_DE_UNA_VEZ_POR_DIA = {
   reintentos: 6,
   espera: { inicialSegundos: 60, maximaSegundos: 1800 },
 } as const satisfies Pick<TareaProgramada, "reintentos" | "espera">;
+
+/**
+ * Lo más que puede tardar el último de esos reintentos en empezar. Un trabajo con más atraso no se está reintentando: el
+ * worker estuvo apagado (T1-688).
+ */
+export const LO_QUE_DURAN_LOS_REINTENTOS_MS =
+  Array.from({ length: REINTENTOS_DE_UNA_VEZ_POR_DIA.reintentos }, (_, i) => {
+    const { inicialSegundos, maximaSegundos } = REINTENTOS_DE_UNA_VEZ_POR_DIA.espera;
+    return Math.min(maximaSegundos, inicialSegundos * 2 ** (i + 1)) + VENCIMIENTO_DE_UN_INTENTO_SEGUNDOS;
+  }).reduce((suma, segundos) => suma + segundos, 0) * 1000;
 
 export type TareaProgramada = {
   /** Único en todo el sistema: `<modulo>.<proposito>`. Es también el nombre de su cola en pg-boss. */
@@ -62,9 +78,17 @@ export type TareaProgramada = {
   reintentos?: number;
   /** La espera antes de cada uno de los `reintentos`. Sin ella, enseguida. */
   espera?: EsperaEntreReintentos;
+  /**
+   * Si el worker estaba apagado a su hora, la última corrida perdida sale al arrancar (recuperacion.ts, T1-688). Solo para
+   * las de una vez por día, con un cron `minuto hora * * *`.
+   */
+  recuperaLaPerdida?: boolean;
   manejar(contexto: ContextoDeTarea): Promise<void>;
 };
 
+export const zonaDe = ({ zonaHoraria }: TareaProgramada) => zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO;
+
+const UNA_VEZ_POR_DIA = /^\d+ \d+ \* \* \*$/;
 const NOMBRE_DE_TAREA = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
 
 // Solo para leer las expresiones con el mismo intérprete que usa el cron de pg-boss: no se conecta nunca.
@@ -98,7 +122,10 @@ export function validarTareas(tareas: readonly TareaProgramada[]) {
         `La tarea ${tarea.nombre} tiene una espera inválida: necesita reintentos y segundos enteros, con la máxima desde la inicial`,
       );
     }
-    const zona = tarea.zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO;
+    if (tarea.recuperaLaPerdida && !UNA_VEZ_POR_DIA.test(tarea.cron)) {
+      throw new RegistroInvalido(`La tarea ${tarea.nombre} recupera la corrida perdida y no corre una vez por día`);
+    }
+    const zona = zonaDe(tarea);
     try {
       new Intl.DateTimeFormat("es-AR", { timeZone: zona });
     } catch {
@@ -134,7 +161,12 @@ export type OpcionesDeRegistro = {
   db: Kysely<object>;
   log: Log;
   sondeoSegundos: number;
+  /** El reloj con que se cuenta el atraso de una corrida recuperada, el mismo con que se la encoló. */
+  reloj: Reloj;
 };
+
+/** Cuándo se guardó por primera vez el cron de cada tarea. */
+export type CronsPrevios = ReadonlyMap<string, Date>;
 
 /** Lo que pg-boss guarda de una tarea que falló. En `name` sigue la clase del error, con su código si tiene. */
 export class TareaFallida extends TrabajoFallido {
@@ -144,13 +176,23 @@ export class TareaFallida extends TrabajoFallido {
   }
 }
 
-/** Crea la cola, el cron y el worker de cada tarea; quita el cron de las tareas que ya no están registradas. */
+/** La hora que lleva una corrida recuperada (recuperacion.ts); las que encola el cron o una persona no llevan datos. */
+function horaQueSePerdio(data: unknown): Date | null {
+  const { teniaQueSalir } = (data ?? {}) as { teniaQueSalir?: unknown };
+  return typeof teniaQueSalir === "string" ? new Date(teniaQueSalir) : null;
+}
+
+/**
+ * Crea la cola, el cron y el worker de cada tarea; quita el cron de las tareas que ya no están registradas. Devuelve los
+ * que ya estaban guardados.
+ */
 export async function registrarTareas(
   tareas: readonly TareaProgramada[],
-  { boss, db, log, sondeoSegundos }: OpcionesDeRegistro,
-) {
+  { boss, db, log, sondeoSegundos, reloj }: OpcionesDeRegistro,
+): Promise<CronsPrevios> {
   const registradas = new Set(tareas.map((t) => t.nombre));
-  for (const schedule of await boss.getSchedules()) {
+  const guardados = await boss.getSchedules();
+  for (const schedule of guardados) {
     if (!registradas.has(schedule.name)) {
       await boss.unschedule(schedule.name, schedule.key);
       log.info({ tarea: schedule.name }, "cron quitado: la tarea ya no está registrada");
@@ -161,7 +203,7 @@ export async function registrarTareas(
     await boss.createQueue(tarea.nombre, { policy: "singleton" });
     await boss.schedule(tarea.nombre, tarea.cron, null, {
       ...opcionesDeEnvioDe(tarea),
-      tz: tarea.zonaHoraria ?? ZONA_HORARIA_POR_DEFECTO,
+      tz: zonaDe(tarea),
     });
     // Con los metadatos llega `createdOn`, que pg-boss conserva en cada reintento.
     await boss.work(
@@ -172,10 +214,21 @@ export async function registrarTareas(
           const inicio = Date.now();
           const rastro = { tarea: tarea.nombre, trabajoId: trabajo.id };
           try {
+            const perdida = horaQueSePerdio(trabajo.data);
+            if (perdida && (await yaLaEncoloElCron(boss, trabajo, perdida))) {
+              log.info(rastro, "la corrida no se había perdido: la encoló el cron");
+              continue;
+            }
             // `createdOn` lo pone la base: si su reloj va adelantado, no hay atraso.
-            const atrasoMs = Math.max(0, inicio - trabajo.createdOn.getTime());
+            const desdeEntonces = perdida
+              ? reloj.ahora().getTime() - perdida.getTime()
+              : inicio - trabajo.createdOn.getTime();
+            const atrasoMs = Math.max(0, desdeEntonces);
             await tarea.manejar({ trabajoId: trabajo.id, db, log, atrasoMs, senal: trabajo.signal });
             log.info({ ...rastro, ms: Date.now() - inicio }, "tarea terminada");
+            if (perdida) {
+              log.info({ ...rastro, teniaQueSalir: perdida.toISOString() }, "se recuperó una corrida perdida");
+            }
           } catch (error) {
             const texto = `falló un intento de la tarea ${tarea.nombre}`;
             dejarEnElLog(log, { cola: tarea.nombre, id: trabajo.id }, error, rastro, texto);
@@ -185,4 +238,5 @@ export async function registrarTareas(
       },
     );
   }
+  return new Map(guardados.map((g) => [g.name, g.createdOn]));
 }
