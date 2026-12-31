@@ -4,7 +4,7 @@ titulo: Worker: avisar a quien opera que una tarea diaria no corrió
 etapa: 1
 modulo: apps/worker
 estado: lista
-depende: [T1-667, T1-689]
+depende: [T1-667, T1-689, T1-691]
 requisitos: []
 requiere_humano: true
 ---
@@ -30,3 +30,4 @@ Desde [T1-667](T1-667-worker-los-avisos-diarios-salen-aunque-la-auditoria-este-o
 
 - **Sensible, prioridad media, antes de producción.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
 - Pedida por la sesión de revisión al leer la PR #676, 2026-12-31.
+- Ajustada el 2026-12-31 por [T2-113](T2-113-plan-enmienda-del-adr-0024-cerrar-un-aviso-porque-se-recupero-el-acceso.md): espera a [T1-691](T1-691-api-los-avisos-que-no-son-de-un-disco-se-listan-y-se-cierran.md), para que la lista de avisos no falle con uno que no conoce.
