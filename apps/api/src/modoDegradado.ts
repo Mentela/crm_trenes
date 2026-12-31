@@ -15,7 +15,7 @@ import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
 import { dentroDeAlcance } from "@crm/identidad";
 import { aProblema, ErrorDeDominio, type Reloj, soloElCamino } from "@crm/nucleo";
-import { resumenDelError } from "@crm/nucleo/errores-en-registros";
+import { type ResumenDelError, resumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import { LINEAS_DE_LA_CONCESION } from "@crm/stc/contratos";
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
@@ -241,6 +241,15 @@ const DIA = new Intl.DateTimeFormat("en-CA", {
 
 const clave = (lineas: readonly LineaDegradada[]) => JSON.stringify(lineas.map((l) => [l.linea, l.motivo, l.detalle]));
 
+/**
+ * Con qué se reconoce que una falla de la cola ya está en el log (T1-658): la clase y el código, el lugar donde falló, y
+ * la clase y el código de la causa. Sin el lugar, dos errores sin código se confundían: el pool que no da una conexión y
+ * «auditoria.cabeza está vacía» son los dos `Error`. No lleva el mensaje, que puede traer datos y cambiar entre un intento
+ * y otro del mismo error; por eso tampoco el resto de la pila. Queda en la memoria: no se escribe en el log.
+ */
+export const claveDeLaFalla = ({ clase, codigo, pila, causa }: ResumenDelError) =>
+  JSON.stringify([clase, codigo, pila[0], causa?.clase, causa?.codigo]);
+
 /** Cómo terminó un intento de vaciar la cola: vacía, detenido por la auditoría ocupada (503) o por otro error. */
 type ResultadoDeLaCola = "vacia" | "ocupada" | "fallida";
 
@@ -453,7 +462,7 @@ export function crearModoDegradado<Esquema>({
           continue;
         }
         const falla = resumenDelError(error);
-        const cual = `${falla.clase} ${falla.codigo ?? ""}`;
+        const cual = claveDeLaFalla(falla);
         racha.intentosFallidos++;
         if (!solo || !racha.errores.has(cual) || !pendientes.every((p) => yaEnElLog.has(p))) {
           log.error(

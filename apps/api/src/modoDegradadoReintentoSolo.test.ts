@@ -9,6 +9,7 @@ import { ESPERA_DE_LA_CABEZA_MS } from "@crm/auditoria";
 import { crearDb, crearPool } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { USUARIOS_DE_EJEMPLO } from "@crm/identidad/pruebas";
+import type { ResumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Api, iniciarApi, RAIZ_DEL_MONOREPO } from "./arranque.ts";
@@ -16,7 +17,7 @@ import { componerModulos } from "./composicion.ts";
 import { leerConfiguracion } from "./configuracion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { crearLog } from "./log.ts";
-import { crearModoDegradado, type LineaDegradada } from "./modoDegradado.ts";
+import { claveDeLaFalla, crearModoDegradado, type LineaDegradada } from "./modoDegradado.ts";
 import { identidadDePrueba, marcarBase } from "./pruebas.test-utils.ts";
 
 const NO_SE_PUDO = "no se pudo auditar el cambio del modo degradado";
@@ -70,6 +71,32 @@ async function ocuparLaAuditoria() {
   };
   alCerrar.push(soltar);
   return soltar;
+}
+
+/**
+ * Deja `auditoria.cabeza` sin su fila, como en una base sin las migraciones completas, hasta que se la repone. Es la base
+ * del test, que se borra al terminar; con crm_app no se puede.
+ */
+async function vaciarLaCabeza() {
+  const otra = await base.pool.connect();
+  const sinProteccion = async (sentencia: string) => {
+    await otra.query("begin");
+    await otra.query("alter table auditoria.cabeza disable trigger proteger");
+    await otra.query(sentencia);
+    await otra.query("alter table auditoria.cabeza enable trigger proteger");
+    await otra.query("commit");
+  };
+  await otra.query("create temp table cabeza_guardada as table auditoria.cabeza");
+  await sinProteccion("delete from auditoria.cabeza");
+  let repuesta = false;
+  const reponer = async () => {
+    if (repuesta) return;
+    repuesta = true;
+    await sinProteccion("insert into auditoria.cabeza select * from cabeza_guardada");
+    otra.release(true);
+  };
+  alCerrar.push(reponer);
+  return reponer;
 }
 
 /** Los cambios que auditó el modo degradado, en el orden de la cadena. */
@@ -172,12 +199,19 @@ async function apiDeProduccion() {
 /** El modo degradado solo, con crm_app y su pool abierto después de `cerrar()`: se ve si algo empieza más tarde. */
 async function modoSolo({
   topeDeCierreMs,
+  esperaDeLaConexionMs,
   envolver = (log) => log,
 }: {
   topeDeCierreMs?: number;
+  esperaDeLaConexionMs?: number;
   envolver?: (log: FastifyBaseLogger) => FastifyBaseLogger;
 } = {}) {
-  const pool = crearPool({ url: base.urlApp, max: 1, idleTimeoutMillis: 0 });
+  const pool = crearPool({
+    url: base.urlApp,
+    max: 1,
+    idleTimeoutMillis: 0,
+    ...(esperaDeLaConexionMs ? { connectionTimeoutMillis: esperaDeLaConexionMs } : {}),
+  });
   const db = crearDb<object>(pool);
   alCerrar.push(() => db.destroy());
   const lineas: Registro[] = [];
@@ -201,6 +235,17 @@ async function modoSolo({
     con: (msg: string) => lineas.filter((l) => l.msg === msg),
     /** La sesión pasa a solo lectura: la auditoría falla enseguida, en la base, con 25006. */
     soloLectura: (si: boolean) => pool.query(`set default_transaction_read_only = ${si ? "on" : "off"}`),
+    /** Toma la única conexión del pool: los intentos fallan porque no consiguen ninguna. */
+    async ocuparElPool() {
+      const conexion = await pool.connect();
+      let suelta = false;
+      const soltar = async () => {
+        if (!suelta) conexion.release();
+        suelta = true;
+      };
+      alCerrar.push(soltar);
+      return soltar;
+    },
     async cambiar(nuevas: readonly LineaDegradada[]) {
       resultado = nuevas;
       ahora += 60_000;
@@ -348,6 +393,84 @@ describe("lo que deja en el log la cola que se reintenta sola (T1-658)", () => {
     await prueba.soloLectura(true);
     await prueba.cambiar([simulador]);
     expect(prueba.con(NO_SE_PUDO)).toHaveLength(4);
+  }, 60_000);
+
+  it("REQ-PLA-003: después de resolverse, el mismo error vuelve a quedar en el log aunque lo encuentre el temporizador, y el aviso de que se resolvió cuenta solo el segundo corte", async () => {
+    const temporizadores = mirarLosTemporizadores();
+    const prueba = await modoSolo();
+    const { visto } = temporizadores;
+    /** Falla primero un pedido, por la base en solo lectura; la auditoría ocupada la encuentra el temporizador. */
+    const corte = async (cambios: readonly (readonly LineaDegradada[])[]) => {
+      const [escritas, resueltas, puestos] = [
+        prueba.con(NO_SE_PUDO).length,
+        prueba.con(SE_RESOLVIO).length,
+        visto.puestosEnTotal,
+      ];
+      await prueba.soloLectura(true);
+      for (const cambio of cambios) await prueba.cambiar(cambio);
+      expect(prueba.con(NO_SE_PUDO)).toHaveLength(escritas + cambios.length);
+      const soltar = await ocuparLaAuditoria();
+      await prueba.soloLectura(false);
+      await hayUnIntento();
+      await noHayIntento();
+      await hayUnIntento();
+      const nuevas = prueba.con(NO_SE_PUDO).slice(escritas + cambios.length);
+      await soltar();
+      await vi.waitFor(() => expect(prueba.con(SE_RESOLVIO)).toHaveLength(resueltas + 1), { timeout: 5000 });
+      return { nuevas, resuelto: prueba.con(SE_RESOLVIO).at(-1), intentos: visto.puestosEnTotal - puestos };
+    };
+    const ocupada = [expect.objectContaining({ falla: expect.objectContaining({ codigo: "auditoria-ocupada" }) })];
+
+    const primero = await corte([[vencida], []]);
+    expect(primero.nuevas).toEqual(ocupada);
+    expect(primero.resuelto).toMatchObject({ cambiosAuditados: 2, intentosFallidos: primero.intentos });
+
+    const segundo = await corte([[simulador]]);
+    expect(segundo.nuevas).toEqual(ocupada);
+    expect(segundo.resuelto).toMatchObject({ cambiosAuditados: 1, intentosFallidos: segundo.intentos });
+  }, 60_000);
+
+  it("REQ-PLA-003: dos errores de la misma clase, sin código y de distinto origen, quedan los dos en el log, una vez cada uno aunque se repitan", async () => {
+    const temporizadores = mirarLosTemporizadores();
+    const prueba = await modoSolo({ esperaDeLaConexionMs: 1000 });
+    const { visto } = temporizadores;
+    const dosIntentosMas = () => {
+      const desde = visto.puestosEnTotal;
+      return vi.waitFor(() => expect(visto.puestosEnTotal).toBeGreaterThan(desde + 2), { timeout: 10_000 });
+    };
+    // El pool que no da ninguna conexión.
+    const soltarElPool = await prueba.ocuparElPool();
+    const cambio = await prueba.cambiar([vencida]);
+    await dosIntentosMas();
+    expect(prueba.con(NO_SE_PUDO)).toHaveLength(1);
+
+    // La auditoría sin su cabeza: lo encuentra el temporizador.
+    const reponer = await vaciarLaCabeza();
+    await soltarElPool();
+    await dosIntentosMas();
+    const escritas = prueba.con(NO_SE_PUDO);
+    expect(escritas).toHaveLength(2);
+    const fallas = escritas.map((l) => l.falla as ResumenDelError);
+    for (const falla of fallas) {
+      expect(falla.clase).toBe("Error");
+      expect(falla).not.toHaveProperty("codigo");
+    }
+    expect(fallas[0]?.pila[0]).toContain("pg-pool");
+    expect(fallas[1]?.pila[0]).toContain("plataforma/auditoria/src/auditar.ts");
+
+    // La clave con la que se reconocen no se escribe, y del mensaje de los errores no hay nada.
+    const todo = JSON.stringify(prueba.lineas);
+    for (const linea of escritas) {
+      const claves = ["cambiosPendientes", "falla", "level", "msg", "pendientes", "proceso", "time"];
+      expect(Object.keys(linea).sort()).toEqual(claves);
+      const clave = claveDeLaFalla(linea.falla as ResumenDelError);
+      expect(todo).not.toContain(clave);
+      expect(todo).not.toContain(JSON.stringify(clave).slice(1, -1));
+    }
+    expect(todo).not.toMatch(/timeout exceeded|está vacía/);
+
+    await reponer();
+    await vi.waitFor(async () => expect(await auditados()).toEqual([cambio]), { timeout: 5000 });
   }, 60_000);
 
   it("REQ-PLA-003: si durante el intento del temporizador entra un cambio nuevo y el error es el de siempre, ese cambio igual queda completo en el log", async () => {

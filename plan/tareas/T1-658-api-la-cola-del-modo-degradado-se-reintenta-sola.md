@@ -47,9 +47,25 @@ En `apps/api/src/modoDegradado.ts`:
 
 **Límites que quedan:** la cola sigue en la memoria; si el proceso se corta de golpe, el cambio queda solo en el log. Y un intento que la base no contesta nunca no tiene tope propio: mientras no termine, no empieza otro, igual que antes.
 
-**Tests** (`apps/api/src/modoDegradadoReintentoSolo.test.ts`, 8): dos por la ruta, con la API de producción, y seis con el modo solo; todos con `crm_app`. En seis la auditoría la toma de verdad otra conexión, con el tope real de 2 s y no el simulado; donde hace falta contar muchos intentos, la base pasa a solo lectura, que falla enseguida. Los ocho fallaron antes del cambio porque no empezaba ningún intento. Después se probó romper el código: sin `unref()`, sin el corte del cierre y sin la comprobación de los cambios que faltan en el log, falla al menos un test por cada una. **Ningún test existente cambió.**
+**Si la conexión se corta justo en el COMMIT**, la base pudo haber guardado el registro aunque la API reciba un error, y el reintento lo auditaría otra vez. Ya pasaba antes con el pedido siguiente o el cierre, y no se reprodujo: sale de leer el código. El repetido se reconoce porque lleva el mismo `evaluadoEn` y las mismas líneas: el cambio que se está auditando es el primero de la cola, y ese no se modifica ni se fusiona con otro. Cambian solo la secuencia, la hora del registro y la huella.
+
+**Esta PR no entra antes que la nota del ADR 0019, §3.** Cambia cuándo se escribe la cola en el log, y el ADR dice «en cada fallo». Esa nota va en otra PR, que integra Lorenzo.
+
+**Tests** (`apps/api/src/modoDegradadoReintentoSolo.test.ts`, los 8 primeros): dos por la ruta, con la API de producción, y seis con el modo solo; todos con `crm_app`. En seis la auditoría la toma de verdad otra conexión, con el tope real de 2 s y no el simulado; donde hace falta contar muchos intentos, la base pasa a solo lectura, que falla enseguida. Los ocho fallaron antes del cambio porque no empezaba ningún intento. Después se probó romper el código: sin `unref()`, sin el corte del cierre y sin la comprobación de los cambios que faltan en el log, falla al menos un test por cada una. **Ningún test existente cambió.**
 
 **Verificación** (Node 24, dos procesos): 17 archivos de `apps/api` en verde, 300 tests: los del modo degradado, la auditoría ocupada, el cierre, las señales, la composición, el arranque y los del log. Una corrida anterior se cortó porque se reinició la base, y se repitió entera. También lint, límites, trazabilidad y los tipos de `apps/api`. `apps/worker` no usa este código. La corrida completa de `pnpm verificar` queda para el CI.
+
+### Ajustes de la revisión de la PR #692 (2026-12-31)
+
+- **Cómo se reconoce un error que ya está en el log** (`claveDeLaFalla`): además de la clase y el código, mira el lugar donde falló y la clase y el código de la causa. Antes, dos errores sin código se confundían: con la cola fallando porque el pool no daba conexión, «auditoria.cabeza está vacía» no se escribía. La clave queda en la memoria. No va al log ni lleva el mensaje, que podría traer datos.
+- **Cuatro tests más.** Dos en `modoDegradadoReintentoSolo.test.ts`, con `crm_app` y la base de verdad:
+  - los dos errores de clase `Error` del ejemplo se escriben los dos, una vez cada uno aunque se repitan, sin la clave ni el mensaje;
+  - después de resolverse, el mismo error vuelve a escribirse en un intento del temporizador, y el segundo aviso de «se resolvió» cuenta solo el segundo corte.
+
+  Los otros dos, en `modoDegradadoClaveDeLaFalla.test.ts`, cuidan qué cambia la clave y qué no.
+- **En rojo antes:** los de los dos errores y el de qué cambia la clave, con la clave anterior. El del segundo corte, sacando la línea que reinicia la racha, y también dejando que reinicie solo los errores y no los contadores. Los de que no varíe entre intentos, con una clave que cambia cada vez, y el de que no salga en el log, escribiéndola.
+- **Ningún assert existente cambió.**
+- **Verificación** (Node 24, dos procesos): los tests `modoDegradado*` y `arranque*` de `apps/api`, lint, límites, trazabilidad y los tipos de `apps/api`.
 
 No se hizo lo de [T1-659](T1-659-api-los-tests-del-modo-degradado-usan-el-tope-de-verdad-de-la-auditoria.md).
 
