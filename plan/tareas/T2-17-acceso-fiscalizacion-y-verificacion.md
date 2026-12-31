@@ -3,7 +3,7 @@ id: T2-17
 titulo: Acceso: fiscalización de operadores, material rodante habilitado y verificación previa con inmovilización
 etapa: 2
 modulo: modulos/acceso
-estado: hecha
+estado: en-curso
 depende: []
 requisitos: [REQ-ACC-020, REQ-ACC-021, REQ-ACC-022]
 requiere_humano: false
@@ -41,9 +41,19 @@ Fiscalizar en forma continua las condiciones de cada operador y su material roda
 - Ajustada en la revisión de la PR #53 (2026-11-27): la separación de funciones vaga se reemplaza por una completa para que el operador solo adjunte evidencia y no acepte, habilite ni levante lo propio.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): aceptar evidencia, pasar a apto o no apto, habilitar material rodante, medir rueda y cargar la compatibilidad a mano quedan solo para el `concesionario` (también el subcontratista recibe 403), porque son registros de toda la concesión sin ramal; el subcontratista solo registra verificaciones e inmovilizaciones en sus ramales y no levanta la inmovilización que puso otra empresa ni la del concesionario.
 
-### Partida en dos (2026-12-31)
+### Partida propuesta, sin aprobar (2026-12-31)
 
-No entraba en una PR legible. Esta tarea cierra las condiciones del operador, su aptitud y el material rodante. **Lo que no está cubierto, y queda para la tarea propuesta abajo:**
+**La tarea queda `en-curso` y esta PR no se integra así.** El criterio de REQ-ACC-022 no está cumplido y la partida la decide la sesión de revisión, no esta PR. Con `hecha`, T2-21 quedaba para tomar en el acto y T2-31 apenas cierre T2-30, las dos sin el evento que consumen (reproducido con `tareasListas`). Mientras siga `en-curso`, `pr.mjs` frena la PR. Rama: `tarea/T2-17`.
+
+Para cerrarla, la sesión de revisión tiene que:
+
+1. Aprobar la partida, o rechazarla: entonces REQ-ACC-022 se construye en esta misma tarea.
+2. Crear en `plan/tareas/` la tarea propuesta más abajo.
+3. Sumarla a `depende` de T2-21 (usa `acceso.formacion.inmovilizada`), T2-31 (usa la tara de la formación declarada) y T2-56 (pasa REQ-ACC-022 a `hecho`), y cambiar en sus criterios de dónde sale cada cosa.
+4. Ajustar el título, los requisitos y los criterios de T2-17 a lo que entrega. Acá no se tocaron: el criterio sigue siendo el original.
+5. Recién ahí, pasar T2-17 a `hecha`.
+
+No entraba en una PR legible. El código de esta PR cierra las condiciones del operador, su aptitud y el material rodante. **Lo que no está cubierto, y queda para la tarea propuesta abajo:**
 
 - Todo el criterio de REQ-ACC-022: registrar cada verificación previa a la marcha, la constancia con su huella, el reloj con el plazo del operador, la inmovilización, `acceso.formacion.inmovilizada` y el levantamiento. El requisito sigue `pendiente`, sin ningún test que lo nombre.
 - De la separación de funciones, la parte del subcontratista en esas verificaciones e inmovilizaciones (REQ-ACC-030).
@@ -103,7 +113,7 @@ Ninguno exige menos. Cuatro listas exactas se extendieron con lo nuevo:
 
 *Fuentes.* Contrato 7.2.6.4; técnico 5.6.5; anexo IV 5.2; ADR 0009 y 0012.
 
-*Dependencias a sumar:* T2-21, T2-31 y T2-56 dependen hoy de T2-17 y necesitan también esta.
+*Dependencias a sumar:* a T2-21, T2-31 y T2-56, que hoy dependen de T2-17.
 
 ### Verificación
 
