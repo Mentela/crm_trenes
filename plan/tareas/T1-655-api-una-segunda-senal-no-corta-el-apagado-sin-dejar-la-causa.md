@@ -42,6 +42,7 @@ Tests con el proceso real, vistos en rojo antes.
 - **`src/salidaDelLog.test.ts` repite el del paquete.** T1-654 decía de borrarlo, pero el pre-commit rechaza sacar asserts y no se le pidió una excepción. Sobra, no molesta: si la revisión quiere sacarlo, es otra tarea.
 - **La segunda señal y un apagado que no termina prolijo pasan por `ultimaLinea`** (`src/apagado.ts`): esperan lo pendiente y, si el log no se puede escribir, la causa va a la salida de error.
 - **La API atiende las señales desde antes de arrancar** (`src/servidor.ts`). Antes las tomaba recién al escuchar: una señal mientras esperaba para escribir la falla del arranque la cortaba, también con `node`, y se perdía todo.
+- **La prioridad de la revisión final es alta**, y no media como dice la primera nota: `docs/automatizacion.md` la pide siempre que se toca `servidor.ts`, y `pr.mjs` lo controla.
 - No se tocan los manejadores de `exit` ni los de las señales de otros.
 
 ### Qué cambia
@@ -99,7 +100,7 @@ Docker da 10 s por omisión: no alcanzan.
 ## Para la revisión final
 
 - **Tema:** 3. Datos personales y reservados
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** cuando a la API (el programa que atiende a la web) le piden dos veces seguidas que se cierre, o se lo piden mientras arranca o mientras espera para escribir una falla, ahora siempre queda dicho por qué se cerró. Antes el programa que la levantaba podía cortarla sin que quedara nada. Si no puede escribir en su log, lo dice por la otra salida, la de error. Cambió también el comando con el que se levanta en producción. Con el log sano, las líneas son las mismas.
 - **Por qué es sensible:** toca cómo arranca y cómo se cierra la API, y su log puede tener el único respaldo de un cambio del modo degradado que no se pudo auditar. Además, la salida de error puede leerla gente que no tiene por qué ver datos de personas: de un error lleva solo un resumen, sin el mensaje ni el detalle (Ley 25.326, arts. 4 y 9).
 - **Qué mirar:** ¿el servidor la levanta con `node --import tsx src/servidor.ts`, directo, sin `pnpm` ni un shell delante? Con `pnpm start` no le llega el aviso de que tiene que cerrarse. ¿Espera 60 segundos antes de matarla? Docker espera 10 si no se le dice otra cosa, y no alcanzan. ¿Alguien junta y revisa la salida de error, aparte del log?
