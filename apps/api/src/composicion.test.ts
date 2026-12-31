@@ -28,6 +28,8 @@ const ESPERADOS = [
   // El sistema conectado de cada línea (REQ-STC-002) y la decisión del sistema de tráfico (REQ-TRA-002): T1-84.
   { nombre: "stc", prefijo: "/stc" },
   { nombre: "trafico", prefijo: "/trafico" },
+  // Los avisos para quien opera el sistema (ADR 0024; T1-571): rutas de la API sobre `plataforma/operacion`.
+  { nombre: "operacion", prefijo: "/operacion" },
 ];
 
 /** Las rutas propias de la API, que no son de ningún módulo. */
@@ -65,7 +67,7 @@ const deModulo = () => rutas.filter((r) => !DE_LA_API.includes(r.url) && r.metho
 const bajo = (prefijo: string, url: string) => url === prefijo || url.startsWith(`${prefijo}/`);
 
 describe("composición de la API (ADR 0009 §2)", () => {
-  it("registro.ts monta los nueve módulos de la etapa 1, cada uno con su prefijo", () => {
+  it("registro.ts monta los nueve módulos de la etapa 1 y los avisos de operación, cada uno con su prefijo", () => {
     expect(modulos.map(({ nombre, prefijo }) => ({ nombre, prefijo }))).toEqual(ESPERADOS);
   });
 
