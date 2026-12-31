@@ -36,6 +36,7 @@ Las consultas de la CNRT y las de una ruta reservada se auditan antes de llegar 
 - El plugin de identidad no le pasa el log del pedido a la auditoría. Por eso se usa el log de la API con el `traceId` puesto a mano, sin tocar `plataforma/identidad`. El método está en la línea «incoming request», con el mismo `traceId`.
 - `auditarConRastro` (T1-669) no se exporta de `modulos/acceso` ni existe en una plataforma. Acá queda el mismo patrón, en unas pocas líneas.
 - **Un error que no es «auditoría ocupada»** (un permiso que falta, la base caída) también perdía el rastro. Ahora también lo deja. Sigue contestando lo mismo que antes: 500 `error-interno`, sin `Retry-After`.
+- La prioridad pasa de media a alta: `herramientas/pr.mjs` la exige en toda PR que toca `apps/api/src/app.ts`, donde se arma el modo degradado. Acá cambia una sola línea, que le da el log a la auditoría.
 
 ### Qué rutas pasan por ahí
 
@@ -67,7 +68,7 @@ Un test compara los casos con las rutas montadas: si aparece una clase nueva sin
 ## Para la revisión final
 
 - **Tema:** 6. Auditoría encadenada y anclas
-- **Prioridad:** media
+- **Prioridad:** alta
 - **Qué cambió:** Cada consulta de la CNRT y cada uso de una ruta reservada (exportaciones, avisos de operación, datos personales) se anota en la auditoría antes de contestar. Si la auditoría está ocupada, el pedido se rechaza y antes no quedaba en ningún lado quién lo había hecho. Ahora queda en el log del sistema: el id de la persona, el motivo y la ruta.
 - **Por qué es sensible:** El pliego pide que las consultas de la CNRT queden auditadas (técnico 10.2), y el registro de quién accede es parte del control (REQ-PLA-003). El log no puede llevar datos de personas de más (Ley 25.326, art. 9).
 - **Qué mirar:** El log no es la auditoría: no está encadenado, puede borrarse y no sale en la exportación final. ¿Alcanza como rastro para pedidos que no se atendieron, y que solo se dan si la auditoría está ocupada más de 2 segundos o falla?
