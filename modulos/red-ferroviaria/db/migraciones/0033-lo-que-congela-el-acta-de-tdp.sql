@@ -11,7 +11,11 @@ alter table actas_de_tdp
 comment on column actas_de_tdp.formato is
   'La versión del contenido que congela el acta; una de antes de T1-611 es del 1 y ya no se confirma (REQ-RED-022)';
 comment on column actas_de_tdp.textos_omitidos is
-  'Los textos anteriores a una corrección que no se congelan: el id de la corrección, el campo y el motivo (REQ-RED-022)';
+  'reservado: el motivo de cada omisión es un texto libre y puede nombrar a quien se quiso omitir (Ley 25.326); lleva además '
+  'el id de la corrección y el campo (REQ-RED-022)';
+comment on column inventarios_de_inicio.contenido is
+  'reservado: copia congelada de la red, con textos libres y el motivo de cada omisión, que pueden nombrar a una persona '
+  '(Ley 25.326)';
 
 -- Tampoco cambian después de registrarla. Es la función de la 0020 con las dos columnas nuevas y una regla más: un acta del
 -- formato 1 no se confirma. Lo exige la base, y no solo la API, porque una API anterior que siga atendiendo durante el

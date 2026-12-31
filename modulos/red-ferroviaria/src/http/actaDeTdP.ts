@@ -89,7 +89,8 @@ const actaConLoQueSeCongela = respuesta("El acta y, si está pendiente, lo que s
         description:
           "Las estaciones de la línea que están más allá de un límite de la concesión, con el `limiteId` que las deja " +
           "afuera. No cuentan como recibidas; quedan escritas aparte en el inventario. Si alguna está ahí por un km mal " +
-          "cargado, no se confirma: se descarta el acta, se da de baja la estación y se carga con su km. `null` en un acta de un formato anterior",
+          "cargado, no se confirma: se descarta el acta, se le corrige el nombre a la estación para dejarlo libre, recién " +
+          "después se la da de baja, y se carga de nuevo con su km. `null` en un acta de un formato anterior",
         items: {
           type: "object",
           properties: { estacionId: id, nombre: texto, ramal: codigo, km: { type: "number" }, limiteId: id },
@@ -200,7 +201,7 @@ const erroresAlRegistrar = {
   ...erroresDeEscritura,
   403: sinAlcance,
   409: problema("La línea ya tiene su acta, o una pendiente, o el acta no es la del inventario inicial de bienes"),
-  413: problema("El PDF supera el tamaño máximo de archivo, o el cuerpo entero, el de la ruta"),
+  413: problema("El pedido es demasiado grande: el PDF solo, o el PDF y los textos omitidos juntos. No se guardó nada"),
   415: problema("El archivo no es un PDF"),
   422: problema(
     "Falta la fecha, la referencia o el PDF; la fecha es posterior a hoy; o la línea no tiene red ese día; o " +

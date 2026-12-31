@@ -1,8 +1,11 @@
 // Lo que congela el Acta de Toma de Posesión además de los atributos que se comparan (T1-611; REQ-RED-022; contrato 6.1.4 a
 // 6.1.6 y 9.6.7; técnico 26.2.6; Ley 25.326, arts. 4 y 9). Todo por las rutas y con `crm_app`; lo congelado, que ninguna ruta
 // muestra, se lee con `inventarioDeInicio`. HOY es 2026-06-15 y lo cargado rige desde el 2026-01-01.
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { type Almacen, huellaSha256 } from "@crm/archivos";
-import { crearDb } from "@crm/db";
+import { crearDb, exportarEsquemaCompleto } from "@crm/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   compararConElInventarioDeInicio,
@@ -806,6 +809,25 @@ describe("omitir un texto anterior a una corrección", () => {
          from eventos.outbox where tipo like '%acta-de-tdp%' or tipo like '%inventario-de-inicio%'`,
     );
     expect(escritos[0].todo + e.log.join()).not.toContain(MOTIVO_DE_OMISION);
+  });
+
+  it("REQ-PLA-011: la exportación sin datos reservados no lleva el motivo de una omisión ni lo congelado", async () => {
+    const destino = await mkdtemp(path.join(tmpdir(), "crm-red-acta-"));
+    const exportar = async (carpeta: string, incluirReservados: boolean) => {
+      const donde = path.join(destino, carpeta);
+      await exportarEsquemaCompleto(e.base.db as never, {
+        ...{ esquema: "red_ferroviaria", destino: donde, formato: "json", incluirReservados },
+      });
+      const archivos = await readdir(donde);
+      const leidos = archivos.map(async (a) => ({ a, contenido: await readFile(path.join(donde, a), "utf8") }));
+      return (await Promise.all(leidos)).filter((x) => x.contenido.includes(MOTIVO_DE_OMISION)).map((x) => x.a);
+    };
+    try {
+      expect(await exportar("sin", false)).toEqual([]);
+      expect((await exportar("con", true)).sort()).toEqual(["actas_de_tdp.json", "inventarios_de_inicio.json"]);
+    } finally {
+      await rm(destino, { recursive: true, force: true });
+    }
   });
 });
 
