@@ -19,6 +19,7 @@ import {
   type Vinculacion,
 } from "../dominio/operadores.ts";
 import { actorDe, exigirSeparacionDeFunciones } from "../dominio/separacion.ts";
+import { reevaluarSiYaSeRegistro, registrarLoVencido } from "./aptitud.ts";
 import {
   ahora,
   alcanceDeLectura,
@@ -311,6 +312,7 @@ export async function confirmarAltaDeOperador(
       cargadoPor: fila.registrado_por,
     });
     if (fila.alta_confirmada_por !== null) throw conflicto("El alta del operador ya está confirmada");
+    await registrarLoVencido(deps, trx, id);
     const anterior = await armar(trx, fila);
     const actor = actorDe(usuario);
     await trx
@@ -342,6 +344,7 @@ export async function confirmarAltaDeOperador(
         confirmadaEn: operador.altaConfirmadaEn as string,
       },
     });
+    await reevaluarSiYaSeRegistro(deps, trx, id, actor);
     return operador;
   });
 }

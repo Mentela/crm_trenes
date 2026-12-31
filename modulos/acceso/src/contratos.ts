@@ -4,10 +4,14 @@
 // nombre con su propio esquema y tolera campos de más (ADR 0009 §3).
 import type { Evento } from "@crm/eventos";
 import type { CausaDeVinculacion, MotivoDeRechazo } from "./dominio/catalogos.ts";
+import type { Falta } from "./dominio/fiscalizacion.ts";
+import type { TipoDeUnidad } from "./dominio/materialRodante.ts";
 import type { Documento, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 export type { CausaDeVinculacion, EstadoDeSolicitud, MotivoDeRechazo } from "./dominio/catalogos.ts";
 export type { EstadoDeCriterios, Factor } from "./dominio/criterios.ts";
+export type { CausaDeFalta, Falta } from "./dominio/fiscalizacion.ts";
+export type { TipoDeUnidad } from "./dominio/materialRodante.ts";
 export type { Documento, EstadoDeVersion, ResultadoDeRespuesta } from "./dominio/versiones.ts";
 
 /** Nombre y versión vigente de cada evento del módulo. Un cambio incompatible de la forma sube la versión. */
@@ -28,6 +32,16 @@ export const EVENTOS_DE_ACCESO = {
   adendaRegistrada: { tipo: "acceso.adenda-registrada", version: 1 },
   criteriosCreados: { tipo: "acceso.criterios-creados", version: 1 },
   criteriosPublicados: { tipo: "acceso.criterios-publicados", version: 1 },
+  aptitudDeOperador: { tipo: "acceso.operador.aptitud", version: 1 },
+  condicionPorVencer: { tipo: "acceso.condicion-por-vencer", version: 1 },
+  acreditacionExigida: { tipo: "acceso.acreditacion-exigida", version: 1 },
+  acreditacionRetirada: { tipo: "acceso.acreditacion-retirada", version: 1 },
+  evidenciaPresentada: { tipo: "acceso.evidencia-presentada", version: 1 },
+  evidenciaResuelta: { tipo: "acceso.evidencia-resuelta", version: 1 },
+  unidadRegistrada: { tipo: "acceso.unidad-registrada", version: 1 },
+  unidadCorregida: { tipo: "acceso.unidad-corregida", version: 1 },
+  ruedaMedida: { tipo: "acceso.rueda-medida", version: 1 },
+  diametroMinimoFijado: { tipo: "acceso.diametro-minimo-fijado", version: 1 },
 } as const;
 
 /** Empresas y línea del recurso: con esto autoriza quien recibe (contrato 7.2.10.2). */
@@ -159,6 +173,79 @@ export type DatosCriteriosPublicados = DeCriterios & {
   reemplazaA: string | null;
 };
 
+/**
+ * Si un operador puede circular en una línea (REQ-ACC-020). Vale para todos sus ramales. Sin ningún evento de un operador, no
+ * es apto. Los motivos son códigos: ningún texto escrito a mano (Ley 25.326).
+ */
+export type DatosAptitudDeOperador = Alcance & {
+  operadorId: string;
+  /** Crece de a uno por operador: el mayor es el que vale, aunque llegue antes que otro. */
+  numero: number;
+  apto: boolean;
+  /**
+   * Instante desde el que es apto, o no lo es: el inicio del día siguiente al vencimiento, no el de la detección (anexo IV
+   * 5.2). No cambia si solo cambian las faltas.
+   */
+  desde: string;
+  /** Instante en que lo supo el sistema. */
+  detectadaEn: string;
+  /** Las faltas en un texto (`personal-habilitado: vencida; …`); `null` si es apto. */
+  motivo: string | null;
+  faltas: Falta[];
+};
+
+export type DatosCondicionPorVencer = Alcance & {
+  operadorId: string;
+  condicion: string;
+  evidenciaId: string;
+  /** `AAAA-MM-DD`, el último día que vale. */
+  venceEl: string;
+};
+
+export type DatosAcreditacionExigida = {
+  acreditacionId: string;
+  empresaId: string;
+  codigo: string;
+  exigibleDesde: string;
+};
+export type DatosAcreditacionRetirada = {
+  acreditacionId: string;
+  empresaId: string;
+  codigo: string;
+  retiradaEn: string;
+};
+
+type DeEvidencia = Alcance & {
+  evidenciaId: string;
+  operadorId: string;
+  /** `null`: es una condición del operador. */
+  unidadId: string | null;
+  condicion: string;
+  venceEl: string | null;
+};
+export type DatosEvidenciaPresentada = DeEvidencia & { presentadaEn: string };
+export type DatosEvidenciaResuelta = DeEvidencia & {
+  estado: "aceptada" | "rechazada" | "revocada";
+  resueltaEn: string;
+};
+
+/** Sirve para el registro y para la corrección. La tara la usa el tope transitorio del peaje de pasajeros (T2-31). */
+export type DatosUnidad = Alcance & {
+  unidadId: string;
+  operadorId: string;
+  identificacion: string;
+  tipo: TipoDeUnidad;
+  taraKg: number;
+};
+export type DatosRuedaMedida = Alcance & { unidadId: string; diametroMm: number; medidaEl: string };
+export type DatosDiametroMinimoFijado = {
+  diametroMinimoId: string;
+  empresaId: string;
+  tipo: TipoDeUnidad;
+  minimoMm: number;
+  rigeDesde: string;
+};
+
 export type EventoOperadorRegistrado = Evento<"acceso.operador-registrado", DatosOperadorRegistrado>;
 export type EventoAltaDeOperadorConfirmada = Evento<
   "acceso.alta-de-operador-confirmada",
@@ -176,3 +263,13 @@ export type EventoVersionRespondida = Evento<"acceso.version-respondida", DatosV
 export type EventoAdendaRegistrada = Evento<"acceso.adenda-registrada", DatosAdendaRegistrada>;
 export type EventoCriteriosCreados = Evento<"acceso.criterios-creados", DatosCriteriosCreados>;
 export type EventoCriteriosPublicados = Evento<"acceso.criterios-publicados", DatosCriteriosPublicados>;
+export type EventoAptitudDeOperador = Evento<"acceso.operador.aptitud", DatosAptitudDeOperador>;
+export type EventoCondicionPorVencer = Evento<"acceso.condicion-por-vencer", DatosCondicionPorVencer>;
+export type EventoAcreditacionExigida = Evento<"acceso.acreditacion-exigida", DatosAcreditacionExigida>;
+export type EventoAcreditacionRetirada = Evento<"acceso.acreditacion-retirada", DatosAcreditacionRetirada>;
+export type EventoEvidenciaPresentada = Evento<"acceso.evidencia-presentada", DatosEvidenciaPresentada>;
+export type EventoEvidenciaResuelta = Evento<"acceso.evidencia-resuelta", DatosEvidenciaResuelta>;
+export type EventoUnidadRegistrada = Evento<"acceso.unidad-registrada", DatosUnidad>;
+export type EventoUnidadCorregida = Evento<"acceso.unidad-corregida", DatosUnidad>;
+export type EventoRuedaMedida = Evento<"acceso.rueda-medida", DatosRuedaMedida>;
+export type EventoDiametroMinimoFijado = Evento<"acceso.diametro-minimo-fijado", DatosDiametroMinimoFijado>;

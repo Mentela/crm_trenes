@@ -8,6 +8,7 @@ import type { Usuario } from "@crm/identidad";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { criteriosDePrueba, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { evidencia as evidenciaNueva } from "../fiscalizacion.test-utils.ts";
 import { crearPluginDeAcceso } from "./index.ts";
 
 type Metodo = "GET" | "POST";
@@ -24,7 +25,7 @@ type Caso = {
   textos: string[];
 };
 
-const { concesionarioA, concesionarioB, operadorNorte } = USUARIOS;
+const { concesionarioA, concesionarioB, concesionarioConReservados, operadorNorte } = USUARIOS;
 
 const NO_ADMITIDOS = [
   { nombre: "U+0000", caracter: "\u0000", mensaje: "No puede contener el carácter nulo (U+0000)" },
@@ -80,11 +81,32 @@ const convenioNuevo = (): Cuerpo => ({
 const versionNueva = (titulo: string): Cuerpo => ({ titulo, referencia: "EX-1", cambios: "Ninguno" });
 const presentacion = (dia: string): Cuerpo => ({ presentadaEl: dia, constancia: "Nota 1" });
 
+const UNIDADES = "/acceso/material-rodante";
+const unidadNueva = (identificacion: string): Cuerpo => ({
+  operadorId: ids.operador,
+  identificacion,
+  tipo: "vagon",
+  taraKg: 20_000,
+});
+const acreditacionNueva = (codigo: string): Cuerpo => ({
+  codigo,
+  descripcion: "Plan de emergencias",
+  exigibleDesde: "2027-01-01",
+});
+const TEXTOS_DE_LA_EVIDENCIA = [
+  "ruta.id",
+  "cuerpo.condicion",
+  "cuerpo.venceEl",
+  "cuerpo.responsable",
+  "cuerpo.archivo.tipo",
+  "cuerpo.archivo.contenido",
+];
+
 const CRITERIOS = "/acceso/criterios-de-asignacion";
 const DOCUMENTOS = { procedimiento: "/acceso/procedimiento/versiones", modelo: "/acceso/convenio-modelo/versiones" };
 
 beforeAll(async () => {
-  entorno = await prepararEntorno();
+  entorno = await prepararEntorno({ bucket: "crm-pruebas-acceso-textos" });
   entorno.reloj.fijar("2026-06-10T10:00:00-03:00");
   ids.operador = await crear(concesionarioA, "/acceso/operadores", operadorNuevo("cargas-norte"));
   ids.concesionaria = await crear(
@@ -117,6 +139,16 @@ beforeAll(async () => {
     ids[`${documento}Borrador`] = await crear(concesionarioA, ruta, versionNueva("Presentada"));
   }
   ids.criterios = await crear(concesionarioA, CRITERIOS, criteriosDePrueba());
+  ids.unidad = await crear(concesionarioA, UNIDADES, unidadNueva("V-1"));
+  ids.acreditacion = await crear(concesionarioA, "/acceso/acreditaciones", acreditacionNueva("plan-1"));
+  for (const clave of ["evidenciaPresentada", "evidenciaAceptada"]) {
+    ids[clave] = await crear(
+      concesionarioA,
+      `/acceso/operadores/${ids.operador}/evidencias`,
+      evidenciaNueva("inscripcion-rnof"),
+    );
+  }
+  await crear(concesionarioA, `/acceso/evidencias/${ids.evidenciaAceptada}/resolucion`, { resultado: "aceptada" });
 });
 
 afterAll(() => entorno?.cerrar());
@@ -235,6 +267,101 @@ const POR_RECURSO: Record<string, Caso[]> = {
     },
     lectura(CRITERIOS, "criterios"),
     { metodo: "POST", ruta: `${CRITERIOS}/:id/publicacion`, id: id("criterios"), textos: ["ruta.id"] },
+  ],
+  "aptitud y evidencias": [
+    { metodo: "GET", ruta: "/acceso/operadores/:id/aptitud", id: id("operador"), textos: ["ruta.id"] },
+    {
+      metodo: "POST",
+      ruta: "/acceso/operadores/:id/evidencias",
+      id: id("operador"),
+      cuerpo: () => evidenciaNueva("inscripcion-rnof"),
+      textos: TEXTOS_DE_LA_EVIDENCIA,
+    },
+    {
+      metodo: "GET",
+      ruta: "/acceso/evidencias",
+      textos: ["consulta.operadorId", "consulta.unidadId", "consulta.estado", "consulta.despuesDe"],
+    },
+    lectura("/acceso/evidencias", "evidenciaPresentada"),
+    { metodo: "GET", ruta: "/acceso/evidencias/:id/archivo", id: id("evidenciaPresentada"), textos: ["ruta.id"] },
+    {
+      metodo: "POST",
+      ruta: "/acceso/evidencias/:id/archivo/lecturas",
+      id: id("evidenciaPresentada"),
+      usuario: concesionarioConReservados,
+      cuerpo: () => ({ motivo: "Verificarla antes de aceptarla" }),
+      textos: ["ruta.id", "cuerpo.motivo"],
+    },
+    {
+      metodo: "POST",
+      ruta: "/acceso/evidencias/:id/resolucion",
+      id: id("evidenciaPresentada"),
+      cuerpo: () => ({ resultado: "rechazada", motivo: "Ilegible" }),
+      textos: ["ruta.id", "cuerpo.resultado", "cuerpo.motivo"],
+    },
+    {
+      metodo: "POST",
+      ruta: "/acceso/evidencias/:id/revocacion",
+      id: id("evidenciaAceptada"),
+      cuerpo: () => ({ motivo: "Se dio de baja" }),
+      textos: ["ruta.id", "cuerpo.motivo"],
+    },
+    {
+      metodo: "POST",
+      ruta: "/acceso/acreditaciones",
+      cuerpo: () => acreditacionNueva("plan-2"),
+      textos: ["cuerpo.codigo", "cuerpo.descripcion", "cuerpo.exigibleDesde"],
+    },
+    {
+      metodo: "POST",
+      ruta: "/acceso/acreditaciones/:id/retiro",
+      id: id("acreditacion"),
+      cuerpo: () => ({ motivo: "Ya no hace falta" }),
+      textos: ["ruta.id", "cuerpo.motivo"],
+    },
+  ],
+  "material rodante": [
+    { metodo: "GET", ruta: UNIDADES, textos: ["consulta.operadorId", "consulta.tipo", "consulta.despuesDe"] },
+    {
+      metodo: "POST",
+      ruta: UNIDADES,
+      cuerpo: () => unidadNueva("V-2"),
+      textos: ["cuerpo.operadorId", "cuerpo.identificacion", "cuerpo.tipo"],
+    },
+    lectura(UNIDADES, "unidad"),
+    {
+      metodo: "GET",
+      ruta: "/acceso/operadores/:id/formacion",
+      id: id("operador"),
+      textos: ["ruta.id", "consulta.unidades"],
+    },
+    {
+      metodo: "POST",
+      ruta: `${UNIDADES}/:id/evidencias`,
+      id: id("unidad"),
+      cuerpo: () => evidenciaNueva("habilitacion"),
+      textos: TEXTOS_DE_LA_EVIDENCIA,
+    },
+    {
+      metodo: "POST",
+      ruta: `${UNIDADES}/:id/correccion`,
+      id: id("unidad"),
+      cuerpo: () => ({ tipo: "coche", taraKg: 30_000 }),
+      textos: ["ruta.id", "cuerpo.tipo"],
+    },
+    {
+      metodo: "POST",
+      ruta: `${UNIDADES}/:id/mediciones`,
+      id: id("unidad"),
+      cuerpo: () => ({ diametroMm: 850, medidaEl: "2026-07-10" }),
+      textos: ["ruta.id", "cuerpo.medidaEl"],
+    },
+    {
+      metodo: "POST",
+      ruta: "/acceso/diametros-minimos",
+      cuerpo: () => ({ tipo: "vagon", minimoMm: 800, fundamento: "Norma", rigeDesde: "2026-07-10" }),
+      textos: ["cuerpo.tipo", "cuerpo.fundamento", "cuerpo.rigeDesde"],
+    },
   ],
   ...Object.fromEntries(
     Object.entries(DOCUMENTOS).map(([documento, ruta]): [string, Caso[]] => [
