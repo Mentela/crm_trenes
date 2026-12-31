@@ -1,6 +1,6 @@
 # 0026. Frontera con la seguridad vital: qué puede mandar el sistema al STC y quién levanta una restricción
 
-Estado: Aceptada por delegación, revisar al cierre · Fecha: 2026-12-31 · Decide: la sesión de revisión, por delegación (ADR 0022), con su «apta» a la PR que lo trae. No reemplaza ningún ADR ni cambia los controles · Origen: T2-60 · Aplica: T2-13, T2-60, T2-61, T2-64, T2-67, T2-68, T2-73, T2-74 y T2-78
+Estado: Propuesta · Fecha: 2026-12-31 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-60 · Aplica: T2-13, T2-60, T2-61, T2-64, T2-67, T2-68, T2-73, T2-74 y T2-78
 
 ## Contexto
 
@@ -18,9 +18,9 @@ El manual de operación del STC no está en el pliego. Donde no se cita un artí
 | B. **Permitir una lista exacta y pedir dos personas para aflojar** | Lo que no está en la lista falla. Un error de una sola persona no levanta una protección | Levantar una restricción tarda más. Pide designaciones en dos módulos |
 | C. No mandar nada al STC, solo registrar | No hay riesgo por lo que se manda | No cumple REQ-STC-013, 015 y 016: habría que cargar todo dos veces |
 
-## Decisión
+## Decisión propuesta
 
-**La B.**
+**La B.** La sesión de revisión la acordó el 2026-12-31, con los puntos que siguen.
 
 ### 1. Lo que nunca puede hacer
 

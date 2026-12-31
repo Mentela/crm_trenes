@@ -44,5 +44,5 @@ Definir la interfaz propia por la que el resto del sistema habla con el STC, sin
 - Antes de escribir código se le propone a la sesión de revisión la frontera con la seguridad vital. Lo pidió el 2026-12-29.
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
-- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): la frontera quedó acordada con la sesión de revisión y está en el [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md). No incluye ningún adaptador real ni conexión de red.
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): la frontera quedó acordada con la sesión de revisión y está en el [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md). No empieza hasta que ese ADR deje de estar en `Propuesta`. No incluye ningún adaptador real ni conexión de red.
 - **Sensible, prioridad alta.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
