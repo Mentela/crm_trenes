@@ -4,8 +4,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, openSync } from "node:fs";
 import path from "node:path";
+import { PLAZO_DE_SALIDA_MS } from "@crm/observabilidad";
 import { afterEach, describe, expect, it } from "vitest";
-import { PLAZO_DE_SALIDA_MS } from "./salidaDelLog.ts";
 
 /**
  * Cuánto se espera a que el proceso termine solo. Es para reconocer al que no termina nunca, no para medir: con la máquina

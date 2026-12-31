@@ -22,7 +22,7 @@ const sinLaDireccion = (argumento: unknown) =>
   typeof argumento === "string" && argumento.startsWith(YA_ENVIADA) ? `${YA_ENVIADA}route?` : argumento;
 
 /**
- * `destino` es, por defecto, stdout con la salida de pino; el proceso real pasa la suya (salidaDelLog.ts). De la URL se
+ * `destino` es, por defecto, stdout con la salida de pino; el proceso real pasa la de @crm/observabilidad. De la URL se
  * registra solo el camino, porque lo demás puede traer tokens, claves o datos personales; los encabezados (Authorization,
  * cookies) no se registran nunca. De un error queda su resumen, lo escriba quien lo escriba (`sinErroresEnteros`).
  */
