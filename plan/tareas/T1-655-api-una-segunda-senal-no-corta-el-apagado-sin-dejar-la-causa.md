@@ -90,6 +90,7 @@ Docker da 10 s por omisión: no alcanzan.
 ### Verificación
 
 - **En rojo antes, con el proceso real y el `start` del paquete:** 7 de los 9 tests nuevos de `src/senalesDelProceso.test.ts`. Los otros dos son los de dos señales con el log sano y con quien lee atrasado. Con el `start` anterior dependen de cuánto tarde la API en contestarle a `tsx`, y acá pasaron en cuatro corridas. Por eso hay uno con una señal más, que con `tsx` falla siempre (tres de tres): sale con 143 en lugar de 1.
+- **Los topes de tiempo de esos tests se cuentan desde que la API recibe la señal,** no desde que se manda: con la máquina cargada, el del arranque fallaba sin que la API hiciera nada mal (lo encontraron dos lecturas independientes). Con el cambio, tres corridas del archivo a la vez pasaron las 27 pruebas con una carga de 73 en 4 núcleos.
 - El cierre lento es un pedido a medio mandar, que la API espera. La base se atiende con `crm_app`.
 - También pasan con la caché de `tsx` apagada (`TSX_DISABLE_CACHE=1`): la precarga que llena la salida mira que esté en el hilo principal.
 - **Cada pieza, quitada de a una, hace fallar al menos un test:** el `start` nuevo (5), tomar las señales antes de arrancar (4), la salida para la última línea en el apagado (2) y el tope del arranque (1).
