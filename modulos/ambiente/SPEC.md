@@ -31,7 +31,7 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
 
 - **Punto**: línea, ramal y km (la fuente de verdad), descripción, fecha del relevamiento (anterior a la TdP) y al menos una foto. Las coordenadas en WGS84 y en la faja de POSGAR 07 que corresponde se derivan de `plataforma/red` a la fecha del relevamiento; un ramal sin eje a esa fecha, de otra línea o un km fuera del eje no entra (422).
 - **Pasivo**: tipo de un catálogo cerrado (`basural`, `rezago_de_infraestructura`, `derrame`, `otro`; `otro` con descripción obligatoria), línea, ramal, km de inicio y fin, extensión estimada en metros, fecha del relevamiento y al menos una foto.
-- **Fotos**: JPEG o PNG, hasta 20 por alta, en base64 en el cuerpo JSON. Se suben al almacén antes de abrir la transacción, con huella SHA-256 y bloqueo en modo compliance; el registro guarda clave, versión, huella, tamaño y la captura. La fecha, hora y posición de captura salen del EXIF del archivo (DateTimeOriginal, OffsetTimeOriginal o, si falta, hora argentina, y GPS) y lo que el archivo no trae, de `dispositivo` (lo que manda la PWA); nunca de la hora de carga. Sin fecha o sin posición, la foto no entra. Una foto tomada en la TdP o después se rechaza para la línea de base. Las fotos no se editan.
+- **Fotos**: JPEG o PNG, hasta 20 por alta, en base64 en el cuerpo JSON. Cada una se anota antes de subirla («Envíos con archivos», más abajo) y se sube antes de abrir la transacción que guarda, con huella SHA-256 y bloqueo en modo compliance; el registro guarda clave, versión, huella, tamaño y la captura. La fecha, hora y posición de captura salen del EXIF del archivo (DateTimeOriginal, OffsetTimeOriginal o, si falta, hora argentina, y GPS) y lo que el archivo no trae, de `dispositivo` (lo que manda la PWA); nunca de la hora de carga. Sin fecha o sin posición, la foto no entra. Una foto tomada en la TdP o después se rechaza para la línea de base. Las fotos no se editan.
 - Las faltas salen todas juntas en un 422 `linea-de-base-invalida` con `errores[]` por campo.
 
 ## Versiones de la línea de base (REQ-AMB-003)
@@ -170,6 +170,39 @@ Con la huella de un texto corto se prueban nombres hasta que una da igual, y con
 
 La auditoría y el evento llevan `huellasGuardadas`: el id de una fila de `ambiente.huellas_de_la_auditoria` (`hau_…`, una por envío, con una sal de 32 bytes al azar) y un compromiso. La tabla entera es reservada. Para probar qué se envió: `huellasGuardadas.compromiso` tiene que ser el SHA-256 de estos renglones, cada uno terminado en un salto de línea: `crm-compromiso-de-huellas-v1`, la sal, `conjunto=<huella>` y `texto=<huella>` (el formato de T1-501, en `src/dominio/compromisoDeHuellas.ts`); y `texto` tiene que ser el SHA-256 del texto. El envío hecho antes de la tabla tiene su fila desde la primera vez que su registro se vuelve a auditar.
 
+## Envíos con archivos (REQ-PLA-003)
+
+El almacén no deja borrar (técnico 17.2.2; ADR 0002) y una foto puede mostrar personas (Ley 25.326, art. 9): todo archivo que llega tiene que tener algo que lo nombre, también si el alta falla después. `guardarConArchivos` (`src/aplicacion/envios.ts`, T1-665) hace siempre lo mismo:
+
+1. **Anota y confirma** el envío (`ambiente.envios_con_archivos`: el id de lo que se va a crear, quién y cuándo) y cada archivo (`ambiente.cargas_de_archivos`: su id, su clave en el almacén, su tamaño y su huella). No se audita: tiene que quedar aunque la auditoría esté ocupada (503 `auditoria-ocupada`).
+2. **Sube** cada archivo a su clave, fuera de toda transacción.
+3. **Guarda, audita y publica** en una transacción.
+
+**`Idempotency-Key`** (un UUID; otra cosa, 400). La cola del teléfono manda la misma en cada reintento. No se guarda: queda su huella y, con ella como llave, un HMAC del contenido (`src/dominio/envios.ts`). Así se sabe si llegó otra cosa, y sin la clave nadie puede probar qué decía la descripción (Ley 25.326): por eso ninguna de las dos columnas es `reservado`.
+
+| Con la misma clave | Respuesta |
+| --- | --- |
+| El mismo envío, que no se había guardado | Usa el mismo id y las mismas claves, sube solo lo que falte y guarda: 201 |
+| El mismo envío, ya guardado | 201 con el registro como está hoy; no guarda, no audita y no sube nada |
+| El mismo envío, que se está guardando en ese momento | 503 `envio-en-curso`: la cola lo reintenta |
+| Otras fotos, otro orden, otros datos u otra alta | 422 `clave-de-idempotencia-usada`, sin nada de lo anterior. No anota ni sube |
+| Otra persona, o la misma en otra empresa | Es un envío nuevo: no se cruza ni se sabe que la clave existe |
+
+Si en la clave anotada hay un archivo que no es el del envío (otra huella, otro tipo, otro tamaño o sin bloqueo), 409 `archivo-del-envio-distinto`. Sin `Idempotency-Key` también se anota, pero cada pedido es un envío nuevo. La credencial de la API necesita `s3:GetObject` y `s3:GetObjectRetention`, para `consultar`.
+
+**Alcance:** los puntos y los pasivos de la línea de base, que son lo que se carga sin conexión. Las demás altas con archivos todavía suben sin anotar; `src/aplicacion/envios.test.ts` las lista y falla si aparece otra.
+
+**Lo que se anotó y no se usó.** El archivo puede estar en el almacén o no haber llegado: lo dice `consultar(clave)`. Se deja pasar el tiempo de un reintento antes de darlo por abandonado.
+
+```sql
+select e.empresa_id, e.enviado_por, e.anotado_en, e.operacion, e.registro_id, c.clave, c.huella
+  from ambiente.cargas_de_archivos c
+  join ambiente.envios_con_archivos e on e.id = c.envio_id
+ where not exists (select 1 from ambiente.fotos_linea_base f where f.id = c.id)
+   and e.anotado_en < now() - interval '1 day'
+ order by e.anotado_en;
+```
+
 ## Avisos de vencimiento
 
 La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia, cada documento de legajo y cada convenio o permiso de paso con vencimiento que entra en su anticipación (`por_vencer`) y que vence (`vencido`), una sola vez por documento y estado (`avisos_vencimiento`), auditado y publicado. No avisa de uno renovado (otro posterior que vence después sobre el mismo objeto, o del mismo tipo en el mismo legajo).
@@ -267,6 +300,7 @@ La tarea `ambiente.vencimiento-de-documentos` avisa de cada licencia, cada docum
 - Las presentaciones a la AC (migración `0011-presentaciones-a-la-ac.sql`): `presentaciones_ac` lleva `empresa_id` y, la de la línea de base, `linea`, con índice; una por versión (de la línea de base o del SGAS, nunca las dos), con la huella de lo presentado y el acuse completo o ausente. La base rechaza cualquier `UPDATE`, una versión de la línea de base `presentada` sin `presentada_en` (`presentada_con_fecha`) y el cambio de `presentada_en` una vez fijado (`ambiente.presentacion_unica()`). `crm_app` tiene `select` e `insert`.
 - Los envíos a la AC (migración `0012-comunicaciones-a-la-ac.sql`): `comunicaciones_pasivo` (una por pasivo detectado) y `respuestas_pedido_informacion` (una por pedido) llevan `empresa_id`, `linea` y `ramal` (los del pasivo o el pedido) con índice, el texto con su huella, las fotos o los documentos enviados (JSON con su huella), la huella del conjunto, la hora, el medio, la constancia, el vencimiento a esa hora y `a_tiempo` (que la base exige coherente con los dos). La base rechaza cualquier `UPDATE` de un envío, cambiar la clasificación, la detección o el vencimiento de un pasivo comunicado (`ambiente.pasivo_comunicado_inmutable()`), la recepción, el plazo o el vencimiento de un pedido respondido (`ambiente.pedido_respondido_inmutable()`) y vincular un documento a un pedido respondido (`ambiente.respuesta_enviada_cerrada()`). `crm_app` tiene `select` e `insert`.
 - Los textos que la auditoría no copia (migración `0015-textos-de-la-auditoria.sql`, T1-498): `textos_de_la_auditoria` lleva `empresa_id`, el recurso y el campo de la auditoría, el texto (marcado `reservado`), quién hizo el cambio y cuándo, con índice por empresa y recurso. La base rechaza cualquier `UPDATE`. `crm_app` tiene `select` e `insert`. La misma migración marca `reservado` las columnas de donde salen esos textos; no toca ninguna fila, ningún evento ni ningún registro de auditoría. Agrega también `huellas_de_la_auditoria`: `empresa_id`, el recurso, la sal (única) y las dos huellas de cada envío a la AC (`texto` y `conjunto`), con los mismos permisos y la misma inmutabilidad; la tabla entera está marcada `reservado`.
+- Los envíos con archivos (migración `0016-envios-con-archivos.sql`, T1-665): `envios_con_archivos` lleva `empresa_id`, quién lo mandó, la huella de la clave de idempotencia (única por empresa y persona; la clave no se guarda), el id de lo que crea y el sello del contenido; `cargas_de_archivos`, `empresa_id`, el envío, el lugar, la clave del almacén (única), el tipo, el tamaño y la huella. La base rechaza cualquier `UPDATE`. `crm_app` tiene `select` e `insert`. En la exportación con alcance salen como los registros de toda la empresa.
 - Los archivos de respaldo van al almacén antes de abrir la transacción, bajo `ambiente/documentos/…`, con clave única y bloqueo en modo compliance; el registro guarda clave, versión, huella SHA-256, tipo y tamaño.
 
 ## Eventos que publica

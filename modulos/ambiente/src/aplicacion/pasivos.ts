@@ -5,7 +5,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
 import type { Coordenadas } from "@crm/red";
 import { type DatosPasivoDeLineaDeBase, EVENTOS_DE_AMBIENTE, type TipoDePasivo } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
@@ -24,14 +24,15 @@ import {
   type Foto,
   type FotoNueva,
   fotoPublicada,
+  fotosConCaptura,
   fotosDe,
   insertarFotos,
   limiteDeListado,
-  subirFotos,
   type Trx,
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { guardarConArchivos, type OpcionesDeEnvio } from "./envios.ts";
 
 export type NuevoPasivo = DatosDePasivo & { fotos: readonly FotoNueva[] };
 
@@ -156,6 +157,7 @@ export async function registrarPasivo(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   entrada: NuevoPasivo,
+  opciones: OpcionesDeEnvio = {},
 ): Promise<Pasivo> {
   const datos: DatosDePasivo = {
     linea: entrada.linea,
@@ -174,13 +176,8 @@ export async function registrarPasivo(
   exigirSinErrores([...erroresDePasivo(datos, deps.concesion), ...errores], "El pasivo");
   const empresa = usuario.empresa;
   exigir(usuario, "escribir", { tipo: "Ramal", id: datos.ramal, empresa, linea: datos.linea, ramal: datos.ramal });
-  await ubicarTramo(deps.db, datos);
-
-  const id = nuevoId("pas");
-  const fotos = await subirFotos(deps.almacen, `pasivos/${id}`, entrada.fotos, capturas);
   const conservar = conservarHasta(deps.concesion.finDeConcesion);
-
-  return enTransaccion(deps.db, async (trx) => {
+  const guardar = async (trx: Trx, id: string, fotos: Foto[]) => {
     await trx
       .insertInto("ambiente.pasivos_linea_base")
       .values({
@@ -208,15 +205,35 @@ export async function registrarPasivo(
     });
     await publicar(trx, { ...EVENTOS_DE_AMBIENTE.pasivoDeLineaDeBaseRegistrado, datos: publicado(pasivo) });
     return pasivo;
+  };
+
+  return guardarConArchivos(deps, usuario, {
+    ...opciones,
+    operacion: "pasivo-linea-base",
+    prefijos: { registro: "pas", archivo: "fot" },
+    carpeta: (id) => `ambiente/linea-de-base/pasivos/${id}`,
+    datos: { ...datos, dispositivos: entrada.fotos.map((f) => f.dispositivo ?? null) },
+    archivos: entrada.fotos,
+    leer: (db, id) => leerSiExiste(db, usuario, id),
+    controlar: async () => {
+      await ubicarTramo(deps.db, datos);
+    },
+    guardar: (trx, id, archivos) => guardar(trx, id, fotosConCaptura(archivos, capturas)),
   });
 }
 
 /** Un pasivo por id, si el usuario lo puede ver; si no existe o es de otro alcance, 404. */
 export async function leerPasivo(deps: DependenciasDeLineaDeBase, usuario: Usuario, id: string): Promise<Pasivo> {
-  const fila = await consultaDePasivos(deps.db).where("p.id", "=", id).executeTakeFirst();
-  if (!fila) throw noEncontrado(TIPO, id);
+  const pasivo = await leerSiExiste(deps.db, usuario, id);
+  if (!pasivo) throw noEncontrado(TIPO, id);
+  return pasivo;
+}
+
+async function leerSiExiste(db: Db | Trx, usuario: Usuario, id: string): Promise<Pasivo | null> {
+  const fila = await consultaDePasivos(db).where("p.id", "=", id).executeTakeFirst();
+  if (!fila) return null;
   exigir(usuario, "leer", alcanceDe(fila));
-  return armar(deps.db, fila);
+  return armar(db, fila);
 }
 
 export type FiltroDePasivos = {

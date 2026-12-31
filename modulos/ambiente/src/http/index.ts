@@ -5,7 +5,7 @@
 import { usuarioDe } from "@crm/identidad";
 // Solo tipos: suma `summary`, `description` y `tags` al esquema de la ruta, que el OpenAPI de `apps/api` publica.
 import type {} from "@fastify/swagger";
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import {
   type CambiosDePasivo,
   type CambiosDePunto,
@@ -34,8 +34,11 @@ import {
 import { pasivosEnCsv } from "../dominio/exportacion.ts";
 import { registrarRutasDeDocumentos } from "./documentos.ts";
 import {
+  AYUDA_IDEMPOTENCIA,
   cambiosDePasivo,
   cambiosDePunto,
+  conClaveDeIdempotencia,
+  erroresDeAltaConFotos,
   erroresDeEscritura,
   erroresDeLectura,
   exportacionDePasivos,
@@ -79,6 +82,11 @@ type FotoEnCuerpo = Omit<FotoNueva, "contenido"> & { contenido: string };
 const decodificar = (fotos: readonly FotoEnCuerpo[]): FotoNueva[] =>
   fotos.map((f) => ({ ...f, contenido: new Uint8Array(Buffer.from(f.contenido, "base64")) }));
 
+/** La `Idempotency-Key`, que el esquema de la ruta ya validó. La cola del teléfono manda la misma en cada reintento. */
+const enviadoCon = ({ headers }: Pick<FastifyRequest, "headers">) => ({
+  claveDeIdempotencia: headers["idempotency-key"] as string | undefined,
+});
+
 export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): FastifyPluginAsync {
   return async function ambiente(app) {
     const leerPuntos = { accion: "leer", recurso: "ambiente.punto-linea-base" } as const;
@@ -111,17 +119,24 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
           summary: "Alta de un punto de la línea de base con sus fotos (REQ-AMB-001)",
           description:
             "La empresa es la del usuario autenticado. La fecha, hora y posición de cada foto salen de su EXIF o " +
-            "del dispositivo, nunca de la carga; una foto tomada en la TdP o después se rechaza.",
+            "del dispositivo, nunca de la carga; una foto tomada en la TdP o después se rechaza. " +
+            AYUDA_IDEMPOTENCIA,
           tags: TAGS,
+          headers: conClaveDeIdempotencia,
           body: nuevoPunto,
-          response: { 201: punto, ...erroresDeEscritura },
+          response: { 201: punto, ...erroresDeAltaConFotos },
         },
       },
       async (request, reply) => {
-        const creado = await registrarPunto(dependencias, usuarioDe(request), {
-          ...request.body,
-          fotos: decodificar(request.body.fotos),
-        });
+        const creado = await registrarPunto(
+          dependencias,
+          usuarioDe(request),
+          {
+            ...request.body,
+            fotos: decodificar(request.body.fotos),
+          },
+          enviadoCon(request),
+        );
         return reply.status(201).header("location", `${PUNTOS}/${creado.id}`).send(creado);
       },
     );
@@ -179,18 +194,26 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
         bodyLimit: LIMITE_DEL_CUERPO,
         schema: {
           summary: "Alta de un pasivo ambiental preexistente con sus fotos (REQ-AMB-002)",
-          description: "Tipo de un catálogo cerrado; «otro» exige descripción. Las fotos, como en los puntos.",
+          description:
+            "Tipo de un catálogo cerrado; «otro» exige descripción. Las fotos, como en los puntos. " +
+            AYUDA_IDEMPOTENCIA,
           tags: TAGS,
+          headers: conClaveDeIdempotencia,
           body: nuevoPasivo,
-          response: { 201: pasivo, ...erroresDeEscritura },
+          response: { 201: pasivo, ...erroresDeAltaConFotos },
         },
       },
       async (request, reply) => {
-        const creado = await registrarPasivo(dependencias, usuarioDe(request), {
-          ...request.body,
-          descripcion: request.body.descripcion ?? null,
-          fotos: decodificar(request.body.fotos),
-        });
+        const creado = await registrarPasivo(
+          dependencias,
+          usuarioDe(request),
+          {
+            ...request.body,
+            descripcion: request.body.descripcion ?? null,
+            fotos: decodificar(request.body.fotos),
+          },
+          enviadoCon(request),
+        );
         return reply.status(201).header("location", `${PASIVOS}/${creado.id}`).send(creado);
       },
     );

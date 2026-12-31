@@ -3,7 +3,7 @@ id: T1-665
 titulo: Ambiente: prioridad alta: la clave de un archivo se anota antes de subirlo
 etapa: 1
 modulo: modulos/ambiente
-estado: lista
+estado: hecha
 depende: [T1-640]
 requisitos: []
 requiere_humano: true
@@ -34,3 +34,58 @@ Dieciséis flujos de ambiente suben el archivo al almacén, que no se puede vaci
 - Un 503 en el primer envío directo no se encola: la pantalla avisa y deja los datos. Si la persona vuelve a guardar, hoy también sube otra copia. Si para resolverlo hay que cambiar la cola o la pantalla de otro módulo, se dice en la nota y va aparte.
 - Comprobado el 2026-12-31 con la base, el almacén y la auditoría tomada de verdad, sobre la rama de la PR #641.
 - Pedida por la sesión de revisión al leer la PR #641, 2026-12-31. No la frena.
+
+### Qué se hizo (2026-12-31): la primera de dos partes
+
+La sesión de revisión pidió partirla si no entraba en una PR legible, con lo cargado sin conexión primero. **Esta parte cubre dos de los dieciséis flujos: el alta de un punto y la de un pasivo de la línea de base.** Son los únicos dos que la pantalla encola (`sinConexion: true` en `src/web/modelo.ts`), así que son los que se repiten solos.
+
+**Faltan catorce, para otra tarea.** Siguen subiendo antes de auditar y sin anotar:
+
+| Flujo | Dónde sube |
+| --- | --- |
+| Comunicación a la AC de un pasivo detectado | `pasivosDetectados.ts` |
+| Cierre de una remediación (la foto y el documento) | `remediaciones.ts`, dos lugares |
+| Inspección | `inspecciones.ts` |
+| Evidencia de una acción correctiva | `accionesCorrectivas.ts` |
+| Medida de contención de un incidente | `incidentes.ts` |
+| Aviso de un derrame | `incidentes.ts` |
+| Versión del SGAS | `sgas.ts` |
+| Acuse de la presentación del SGAS | `sgas.ts` |
+| Acuse de la presentación de la línea de base | `versiones.ts` |
+| Licencia | `licencias.ts` |
+| Documento de un legajo | `legajos.ts` |
+| Gestión social | `gestionSocial.ts` |
+| Certificado de un retiro de residuos | `residuos.ts` |
+| Documento de un pedido de información | `pedidos.ts` |
+
+Esos catorce no los reintenta el teléfono solo, pero un 503 todavía deja su archivo sin nada que lo nombre. `src/aplicacion/envios.test.ts` los lista uno por uno y falla si aparece otro.
+
+- **Se anota antes de subir.** Migración 0016, dos tablas nuevas, sin tocar datos: `envios_con_archivos` y `cargas_de_archivos`. Se confirman sin auditar, porque tienen que quedar aunque la auditoría esté ocupada. Inalterables; `crm_app` solo lee y agrega. Los otros catorce flujos las pueden usar sin otra migración.
+- **El reintento usa lo ya subido.** El envío ya tiene el id del registro y la clave de cada foto. Al repetirse, mira en el almacén qué llegó, comprueba que sea exactamente lo anotado y sube lo que falte.
+- **La `Idempotency-Key` vale por persona, por empresa y por contenido.** Con otras fotos, otro orden, otros datos u otra alta: 422 `clave-de-idempotencia-usada`, sin nada de lo guardado antes. La de otra persona u otra empresa se trata como nueva. Tiene que ser un UUID, como el que manda la cola; otra cosa, 400 (antes no se miraba). **No se guarda:** queda su huella y un sello del contenido hecho con ella, que sin la clave no sirve para probar qué decía la descripción.
+- **Dos envíos iguales a la vez** comparten ids y claves: el almacén acepta una sola subida por clave y se guarda un solo registro. El que llega mientras el otro se está guardando recibe 503 `envio-en-curso` y no espera, para no retener una conexión. No es un 409 porque la cola da por rechazado todo 4xx.
+- **Un proceso que muere** entre anotar y subir, o con parte de las fotos subidas: el reintento completa lo que falta. En el test, el corte se simula haciendo fallar la subida; lo anotado, las fotos y el almacén son de verdad.
+- **Una foto que no es una imagen** se rechaza antes de anotar y de subir las demás. Hasta ahora quedaban subidas las anteriores.
+- **Lo anotado y no usado se encuentra** con la consulta de `SPEC.md`, «Envíos con archivos»: una carga sin la foto con su mismo id. Dice quién la mandó, cuándo y con qué clave. No hay un aviso automático.
+- **Exportación:** las dos tablas salen en la completa y en la de los antecedentes. No hay ninguna columna `reservado` nueva: no llevan textos ni nombres de archivo, solo el id de usuario de quien cargó, como los demás registros.
+
+**Lo que no resuelve:**
+
+- Las fotos que ya quedaron sin nombre antes de este cambio siguen igual.
+- **Un 503 en el envío directo, si la persona vuelve a guardar:** `enviarOEncolar` (`plataforma/ui/src/sinConexion/escritura.ts`) genera otra clave en cada llamada, así que sube otra copia. Ahora queda anotada. Para que no se repita, la pantalla tendría que mandar la misma clave: es de `plataforma/ui` y va aparte.
+- La credencial de la API sobre el almacén necesita `s3:GetObjectRetention`, para comprobar que lo ya subido está bloqueado. Sin ese permiso, el reintento contesta 500 y la cola espera.
+
+### Verificación
+
+- Los tests nuevos por ruta (`src/http/enviosRepetidos.test.ts`) se vieron en rojo antes contra el código anterior: con las tablas creadas y sin el resto, fallaban 25 por lo que faltaba. Los de la clave de otra persona ya pasaban, porque nada la leía, y los de `src/db` solo miran la migración. Los de `envio-en-curso` y los de `src/dominio/envios.test.ts` se escribieron después, con el código. La base, el almacén y la auditoría tomada por otra conexión son de verdad, con la API como `crm_app` y un bucket propio que se lista entero.
+- **Ningún assert existente cambió.** Una columna `reservado` nueva habría obligado a cambiar dos listas exactas, una de ellas en `apps/worker`: por eso el contenido va sellado con la clave.
+- Con Node 24 y dos procesos: `modulos/ambiente` entero (617); de `apps/worker`, la composición y la exportación (268); `apps/api` entero. En `apps/api` la base se reinició en medio de la corrida y se cortaron siete archivos (conexión rechazada, ningún assert): repetidos, pasaron (163). También lint, límites, trazabilidad y los tipos de ambiente, API, worker y web. La corrida completa de `pnpm verificar` queda para el CI.
+
+## Para la revisión final
+
+- **Tema:** 9. Evidencias que no se pueden borrar
+- **Prioridad:** alta
+- **Qué cambió:** Cuando alguien carga un punto o un pasivo de la línea de base con fotos, el sistema anota qué fotos va a subir antes de subirlas. Si algo falla y el teléfono manda lo mismo otra vez, usa las fotos que ya habían llegado en lugar de subir otra copia, y nunca crea dos registros. Si con el mismo identificador de envío llega otra cosa, la rechaza.
+- **Por qué es sensible:** El almacén de fotos no permite borrar nada durante toda la concesión y una foto puede mostrar personas (Ley 25.326, art. 9). Antes, con dos envíos rechazados y uno aceptado, de dos fotos quedaban seis archivos, y nadie podía saber qué eran cuatro de ellos.
+- **Qué mirar:** Esta es la primera parte: cubre lo que se carga desde el teléfono sin conexión. Faltan otras catorce cargas de ambiente (inspecciones, incidentes, licencias, legajos y las demás de la lista de arriba), donde un archivo todavía puede quedar sin nada que lo nombre. ¿Alcanza con que esas vayan antes de cargar los datos reales? Además, una foto que se subió y nunca se usó no se puede borrar: ahora se sabe cuál es, de quién y de cuándo, pero hay que buscarla con una consulta, porque el sistema no avisa. ¿Hace falta un aviso?
+- **Si está mal:** Un punto o un pasivo podría quedar pendiente en el teléfono o figurar como rechazado, y habría que volver a cargarlo. Lo cargado sin conexión no se pierde: sigue en el teléfono hasta que el sistema lo acepta o la persona lo descarta. Nada de lo ya guardado cambia: solo se agregaron dos tablas.

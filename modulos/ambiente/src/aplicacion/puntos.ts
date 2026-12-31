@@ -6,7 +6,7 @@ import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId } from "@crm/nucleo";
+import { noEncontrado } from "@crm/nucleo";
 import type { Coordenadas } from "@crm/red";
 import { type DatosPuntoDeLineaDeBase, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
@@ -25,14 +25,15 @@ import {
   type Foto,
   type FotoNueva,
   fotoPublicada,
+  fotosConCaptura,
   fotosDe,
   insertarFotos,
   limiteDeListado,
-  subirFotos,
   type Trx,
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { guardarConArchivos, type OpcionesDeEnvio } from "./envios.ts";
 
 export type NuevoPunto = DatosDePunto & { fotos: readonly FotoNueva[] };
 
@@ -138,6 +139,7 @@ export async function registrarPunto(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   entrada: NuevoPunto,
+  opciones: OpcionesDeEnvio = {},
 ): Promise<Punto> {
   const datos: DatosDePunto = {
     linea: entrada.linea,
@@ -154,13 +156,8 @@ export async function registrarPunto(
   // La empresa es la del usuario, nunca la del cuerpo; la línea y el ramal tienen que estar en su alcance.
   const empresa = usuario.empresa;
   exigir(usuario, "escribir", { tipo: "Ramal", id: datos.ramal, empresa, linea: datos.linea, ramal: datos.ramal });
-  await ubicarEnRed(deps.db, { ...datos, fecha: datos.relevadoEl });
-
-  const id = nuevoId("pto");
-  const fotos = await subirFotos(deps.almacen, `puntos/${id}`, entrada.fotos, capturas);
   const conservar = conservarHasta(deps.concesion.finDeConcesion);
-
-  return enTransaccion(deps.db, async (trx) => {
+  const guardar = async (trx: Trx, id: string, fotos: Foto[]) => {
     await trx
       .insertInto("ambiente.puntos_linea_base")
       .values({
@@ -185,15 +182,35 @@ export async function registrarPunto(
     });
     await publicar(trx, { ...EVENTOS_DE_AMBIENTE.puntoDeLineaDeBaseRegistrado, datos: publicado(punto) });
     return punto;
+  };
+
+  return guardarConArchivos(deps, usuario, {
+    ...opciones,
+    operacion: "punto-linea-base",
+    prefijos: { registro: "pto", archivo: "fot" },
+    carpeta: (id) => `ambiente/linea-de-base/puntos/${id}`,
+    datos: { ...datos, dispositivos: entrada.fotos.map((f) => f.dispositivo ?? null) },
+    archivos: entrada.fotos,
+    leer: (db, id) => leerSiExiste(db, usuario, id),
+    controlar: async () => {
+      await ubicarEnRed(deps.db, { ...datos, fecha: datos.relevadoEl });
+    },
+    guardar: (trx, id, archivos) => guardar(trx, id, fotosConCaptura(archivos, capturas)),
   });
 }
 
 /** Un punto por id, si el usuario lo puede ver; si no existe o es de otro alcance, 404. */
 export async function leerPunto(deps: DependenciasDeLineaDeBase, usuario: Usuario, id: string): Promise<Punto> {
-  const fila = await consultaDePuntos(deps.db).where("p.id", "=", id).executeTakeFirst();
-  if (!fila) throw noEncontrado(TIPO, id);
+  const punto = await leerSiExiste(deps.db, usuario, id);
+  if (!punto) throw noEncontrado(TIPO, id);
+  return punto;
+}
+
+async function leerSiExiste(db: Db | Trx, usuario: Usuario, id: string): Promise<Punto | null> {
+  const fila = await consultaDePuntos(db).where("p.id", "=", id).executeTakeFirst();
+  if (!fila) return null;
   exigir(usuario, "leer", alcanceDe(fila));
-  return armar(deps.db, fila);
+  return armar(db, fila);
 }
 
 export type FiltroDePuntos = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
