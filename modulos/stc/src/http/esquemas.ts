@@ -244,7 +244,12 @@ export const paginaDeAvisos = {
             type: ["integer", "null"],
             description: "Anticipación del aviso (90 o 30; 30 o 7 antes de la TdP); null en el de cada día hábil",
           },
-          avisadoEl: { type: "string", format: "date", description: "Fecha argentina en que se emitió" },
+          avisadoEl: {
+            type: "string",
+            format: "date",
+            description:
+              "Fecha argentina. En `licencia-vencida` y `linea-sin-sistema`, el día en que el aviso tenía que salir, aunque un reintento lo haya emitido al día siguiente; en `licencia-por-vencer`, el día en que salió",
+          },
         },
       },
     },
