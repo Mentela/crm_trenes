@@ -8,6 +8,7 @@ import Fastify, {
   type FastifyError,
   type FastifyInstance,
   type FastifyPluginAsync,
+  type FastifyReply,
 } from "fastify";
 import { auditarConsultasEn, crearAccionesDeRuta } from "./auditoria.ts";
 import { instalarControlDeTextos } from "./controlDeTextos.ts";
@@ -116,6 +117,17 @@ function falloDeLaAuditoriaDe(error: unknown) {
   return fallo === undefined ? {} : { falloDeLaAuditoria: resumenDelError(fallo) };
 }
 
+/**
+ * RFC 9110, 10.2.3: todo error que dice cuánto esperar (`reintentarEnSegundos`) sale con `Retry-After`, sea del módulo que
+ * sea; el primero, el 503 de la auditoría ocupada, que puede dar cualquier escritura (T1-640; REQ-PLA-003). Si la ruta ya
+ * lo puso, queda el suyo. Solo un entero mayor que cero: es lo que admite el encabezado y `ErrorDeDominio` no lo exige.
+ */
+function ponerReintento(error: ErrorDeDominio, reply: FastifyReply): void {
+  const segundos = "reintentarEnSegundos" in error ? error.reintentarEnSegundos : undefined;
+  if (!Number.isSafeInteger(segundos) || Number(segundos) <= 0 || reply.hasHeader("retry-after")) return;
+  reply.header("retry-after", String(segundos));
+}
+
 /** Arma la app sin escuchar en un puerto: los tests la usan con `app.inject()` y arranque.ts la pone a escuchar. */
 export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstance {
   const app = Fastify({
@@ -151,6 +163,7 @@ export function crearApp<Esquema>(opciones: OpcionesApp<Esquema>): FastifyInstan
         { codigo: problema.codigo, status: problema.status, ...falloDeLaAuditoriaDe(error) },
         "solicitud rechazada",
       );
+      ponerReintento(normalizado, reply);
     }
     if (quedoSinCuerpo(request, reply)) return terminarSinEnviar(error, request, reply);
     reply.status(problema.status).type("application/problem+json").send(problema);

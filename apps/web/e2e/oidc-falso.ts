@@ -34,14 +34,25 @@ const realm = JSON.parse(
  */
 const USUARIOS_SOLO_DE_PRUEBA: UsuarioDelRealm[] = realm.users
   .filter((u) => u.username === "concesionario")
-  .map((u) => ({
-    ...u,
-    id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7e01",
-    username: "proteccion-de-datos",
-    firstName: "Protección de",
-    lastName: "Datos",
-    realmRoles: [...u.realmRoles, "datos_reservados"],
-  }));
+  .flatMap((u) => [
+    {
+      ...u,
+      id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7e01",
+      username: "proteccion-de-datos",
+      firstName: "Protección de",
+      lastName: "Datos",
+      realmRoles: [...u.realmRoles, "datos_reservados"],
+    },
+    // Quien opera el sistema: el concesionario con el rol reservado `administracion` (ADR 0024, punto 7; T1-572).
+    {
+      ...u,
+      id: "6f1c1a52-6c1e-4d8a-9a0e-0c3a1f0b7e02",
+      username: "operacion-del-sistema",
+      firstName: "Operación del",
+      lastName: "Sistema",
+      realmRoles: [...u.realmRoles, "administracion"],
+    },
+  ]);
 
 const usuarios = [...realm.users, ...USUARIOS_SOLO_DE_PRUEBA];
 
@@ -52,7 +63,8 @@ export type NombreDeUsuario =
   | "cnrt"
   | "jefe-up-belgrano"
   | "jefe-via-belgrano"
-  | "proteccion-de-datos";
+  | "proteccion-de-datos"
+  | "operacion-del-sistema";
 
 export function usuarioDelRealm(nombre: NombreDeUsuario): UsuarioDelRealm {
   const usuario = usuarios.find((u) => u.username === nombre);
