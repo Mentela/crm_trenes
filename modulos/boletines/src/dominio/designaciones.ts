@@ -15,9 +15,17 @@ export type EstadoDeVigencia = Vigencia & { revocadaEn: string | null };
 export const estaVigente = ({ vigenteDesde, vigenteHasta, revocadaEn }: EstadoDeVigencia, hoy: string): boolean =>
   revocadaEn === null && vigenteDesde <= hoy && (vigenteHasta === null || hoy <= vigenteHasta);
 
+/**
+ * Con qué se compara a una persona en todo el módulo: su id sin mayúsculas. La base usa la misma regla
+ * (`boletines.clave_de_persona`): por eso van letra por letra y la `İ` turca da `i`.
+ */
+const claveDePersona = (usuarioId: string) =>
+  Array.from(usuarioId.trim().replaceAll("İ", "i"), (letra) => letra.toLowerCase()).join("");
+export const esLaMismaPersona = (a: string, b: string) => claveDePersona(a) === claveDePersona(b);
+
 /** ADR 0012: nadie crea, revoca ni cambia la vigencia de una designación propia. El mismo id en mayúsculas es él mismo. */
 export function exigirQueNoSeaPropia(usuarioId: string, designado: string): void {
-  if (usuarioId.trim().toLowerCase() === designado.trim().toLowerCase()) {
+  if (esLaMismaPersona(usuarioId, designado)) {
     throw prohibido("Nadie crea, revoca ni cambia la vigencia de una designación propia: la hace otra persona");
   }
 }

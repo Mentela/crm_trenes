@@ -38,5 +38,12 @@ describe("vigencia de una designación", () => {
       expect(() => exigirQueNoSeaPropia("u-1", id)).toThrow(expect.objectContaining({ estado: 403 }));
     }
     expect(() => exigirQueNoSeaPropia("u-1", "u-10")).not.toThrow();
+    // Letra por letra, como la compara la base: la sigma final y la «İ» turca tampoco cambian quién es.
+    for (const [a, b] of [
+      ["u-σ", "U-Σ"],
+      ["u-i", "U-İ"],
+    ] as const) {
+      expect(() => exigirQueNoSeaPropia(a, b)).toThrow(expect.objectContaining({ estado: 403 }));
+    }
   });
 });

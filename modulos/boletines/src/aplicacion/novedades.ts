@@ -8,7 +8,7 @@
 import { auditar } from "@crm/auditoria";
 import { condicionDeAlcance, enTransaccion, sql } from "@crm/db";
 import { type Evento, publicar } from "@crm/eventos";
-import { type Accion, exigir, type Usuario } from "@crm/identidad";
+import { type Accion, exigir, puede, type Usuario } from "@crm/identidad";
 import { ErrorDeDominio, noEncontrado, nuevoId, type Reloj } from "@crm/nucleo";
 import { type DatosNovedadEmitida, EVENTOS_DE_BOLETINES } from "../contratos.ts";
 import type { TablasDeBoletines } from "../db/esquema.ts";
@@ -22,7 +22,7 @@ import {
   type Db,
   type DependenciasDeBoletines,
   exigirConcesionaria,
-  lectorDeBoletines,
+  lectoresDeBoletines,
   limiteDeListado,
   paginar,
   type Trx,
@@ -141,11 +141,15 @@ async function emitir(trx: Trx, datos: PorEmitir, emitidoEn: Date): Promise<Bole
   return boletin;
 }
 
-const exigirSobre = (
-  usuario: Usuario,
-  accion: Accion,
-  { id, empresaId: empresa, linea, ramal }: Pick<Boletin, "empresaId" | "linea" | "ramal"> & { id?: string },
-) => exigir(usuario, accion, { tipo: TIPO, ...(id ? { id } : {}), empresa, linea, ramal });
+type Ubicado = Pick<Boletin, "empresaId" | "linea" | "ramal"> & { id?: string };
+const recursoDe = ({ id, empresaId: empresa, linea, ramal }: Ubicado) => ({
+  tipo: TIPO,
+  ...(id ? { id } : {}),
+  empresa,
+  linea,
+  ramal,
+});
+const exigirSobre = (usuario: Usuario, accion: Accion, boletin: Ubicado) => exigir(usuario, accion, recursoDe(boletin));
 
 /** Quién puede emitir, antes de mirar el resto del cuerpo: la concesionaria (403) en una línea y un ramal suyos (404). */
 export function exigirPermisoDeEmision(deps: DependenciasDeBoletines, usuario: Usuario, cuerpo: unknown): void {
@@ -218,7 +222,8 @@ export async function leerBoletin(deps: DependenciasDeBoletines, usuario: Usuari
   const fila = await consulta(deps.db).where("b.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   const boletin = boletinDe(fila);
-  exigirSobre(lectorDeBoletines(deps, usuario), "leer", boletin);
+  const lector = lectoresDeBoletines(deps, usuario).find((l) => puede(l, "leer", recursoDe(boletin)));
+  exigirSobre(lector ?? usuario, "leer", boletin);
   return boletin;
 }
 
@@ -238,13 +243,15 @@ export async function listarBoletines(
   filtro: FiltroDeBoletines = {},
 ): Promise<{ boletines: Boletin[]; siguiente: string | null }> {
   const limite = limiteDeListado(filtro.limite);
-  const alcance = condicionDeAlcance(alcanceDeLectura(lectorDeBoletines(deps, usuario)), {
-    empresa: "empresa_id",
-    linea: "linea",
-    ramal: "ramal",
-  });
+  const columnas = { empresa: "empresa_id", linea: "linea", ramal: "ramal" };
+  const alcances = lectoresDeBoletines(deps, usuario).map((l) => condicionDeAlcance(alcanceDeLectura(l), columnas));
+  const visible = (alias: string) =>
+    sql<boolean>`(${sql.join(
+      alcances.map((a) => a.enAlias(alias)),
+      sql` or `,
+    )})`;
   let filas = consulta(deps.db)
-    .where(alcance.enAlias("b"))
+    .where(visible("b"))
     .orderBy("b.orden", "desc")
     .limit(limite + 1);
   for (const campo of ["linea", "ramal", "tipo", "numero"] as const) {
@@ -259,7 +266,7 @@ export async function listarBoletines(
         .selectFrom("boletines.boletines_de_novedades as d")
         .select("d.orden")
         .where("d.id", "=", despuesDe)
-        .where(alcance.enAlias("d")),
+        .where(visible("d")),
     );
   }
   const { pagina, siguiente } = paginar(await filas.execute(), limite);

@@ -106,6 +106,16 @@ async function conflictoSiSeSuperpone<T>(promesa: Promise<T>): Promise<T> {
   }
 }
 
+/** El id de una persona es el mismo con otras mayúsculas, como en `esLaMismaPersona`. */
+const esDe = (usuarioId: string) =>
+  sql<boolean>`boletines.clave_de_persona(d.usuario_id) = boletines.clave_de_persona(${usuarioId})`;
+
+/**
+ * Ley 25.326, art. 4: la cadena no se corrige y sale entera en la exportación (técnico 9.2.6), así que no copia a la persona
+ * designada. Está en la fila, que no cambia de persona, y el recurso lleva su id.
+ */
+const auditada = (d: DesignacionGuardada) => ({ ...d, usuarioId: "[reservado]" });
+
 type Cambio = { accion: string; evento: { tipo: string; version: number }; antes?: DesignacionGuardada };
 
 /** Relee, audita y publica lo que la transacción acaba de guardar. */
@@ -116,8 +126,8 @@ async function registrar(trx: Trx, usuario: Usuario, id: string, cambio: Cambio)
     actor: actorDe(usuario),
     accion,
     recurso: `boletines.designacion/${id}`,
-    ...(antes ? { antes } : {}),
-    despues,
+    ...(antes ? { antes: auditada(antes) } : {}),
+    despues: auditada(despues),
   });
   const datos: DatosDesignacion = {
     designacionId: id,
@@ -258,7 +268,7 @@ export async function exigirDesignacionVigente(
     .where("d.empresa_id", "=", usuario.empresa)
     .where("d.linea", "=", acto.linea)
     .where("d.funcion", "=", acto.funcion)
-    .where("d.usuario_id", "=", usuario.id)
+    .where(esDe(usuario.id))
     .forShare()
     .execute();
   if (!filas.some((f) => estaVigente(designacionDe(f), hoy))) {
@@ -302,7 +312,7 @@ export async function listarDesignaciones(
     .limit(limite + 1);
   if (filtro.linea) filas = filas.where("d.linea", "=", filtro.linea);
   if (filtro.funcion) filas = filas.where("d.funcion", "=", filtro.funcion);
-  if (filtro.usuarioId) filas = filas.where("d.usuario_id", "=", filtro.usuarioId);
+  if (filtro.usuarioId) filas = filas.where(esDe(filtro.usuarioId));
   if (filtro.despuesDe) {
     const { despuesDe } = filtro;
     filas = filas.where("d.orden", "<", (eb) =>

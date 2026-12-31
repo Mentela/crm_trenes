@@ -169,6 +169,9 @@ describe("emitir un boletín de novedades", () => {
   it.each([
     ["un texto en blanco", { texto: " \n " }, 422],
     ["un km negativo", { km: -1 }, 400],
+    // Lo que emite una persona es de la concesión; el incidente de un suceso, de donde haya sido.
+    ["una línea que no es de la concesión", { linea: "roca" }, 400],
+    ["un km que ningún ramal tiene", { km: 100_000 }, 400],
     ["un tipo que no existe", { tipo: "vía libre" }, 400],
     // Un boletín de incidente nace del suceso, con su vínculo: no se carga a mano.
     ["un incidente a mano", { tipo: "incidente" }, 400],

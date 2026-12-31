@@ -6,6 +6,7 @@ import path from "node:path";
 import { descubrirFuentes, exportarEsquemaCompleto } from "@crm/db";
 import { type BaseDePrueba, crearBaseDePrueba } from "@crm/db/pruebas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { esLaMismaPersona } from "../dominio/designaciones.ts";
 import { fuenteDeMigracionesBoletines } from "./migraciones.ts";
 
 const RAIZ = path.resolve(import.meta.dirname, "../../../..");
@@ -93,6 +94,36 @@ describe("esquema boletines", () => {
     await expect(emitir({ ...suceso, suceso_id: "suc_2" })).rejects.toMatchObject({ code: "23505" });
     for (const mal of [{ tipo: "incidente" }, { suceso_id: "suc_3" }, { ...suceso, suceso_numero: null }]) {
       await expect(emitir(mal)).rejects.toMatchObject({ code: "23514" });
+    }
+  });
+
+  it("REQ-BOL-001: la línea y el km de la concesión se exigen a lo que emite una persona, no al incidente de un suceso", async () => {
+    let i = 0;
+    const incidente = (cambios: object) => {
+      const n = ++i;
+      const vinculo = { suceso_id: `suc_borde_${n}`, suceso_numero: "ROC-2027-0001", evento_id: `evt_borde_${n}` };
+      return emitir({ tipo: "incidente", ...vinculo, ...cambios });
+    };
+    expect(await incidente({ linea: "roca", km: 999_999.999 })).toMatchObject({ numero: 1, km: "999999.999" });
+    for (const mal of [{ linea: "Roca Sur" }, { linea: "" }, { km: -0.001 }]) {
+      await expect(incidente(mal), JSON.stringify(mal)).rejects.toMatchObject({ code: "23514" });
+    }
+    for (const tipo of ["novedad", "alerta"]) {
+      expect((await emitir({ tipo, km: 99_999 })).km).toBe("99999.000");
+      for (const mal of [{ linea: "roca" }, { km: 99_999.001 }]) {
+        await expect(emitir({ tipo, ...mal }), JSON.stringify(mal)).rejects.toMatchObject({ code: "23514" });
+      }
+    }
+  });
+
+  it("REQ-BOL-001: la base y el dominio reconocen igual a la misma persona", async () => {
+    const pares = ["u-1 U-1", "u-1 u-10", "u-ñ U-Ñ", "u-σ U-Σ", "u-i U-İ", "u-ß U-SS"].map((p) => p.split(" "));
+    for (const [a = "", b = ""] of pares) {
+      const { rows } = await base.poolApp.query(
+        "select boletines.clave_de_persona($1) = boletines.clave_de_persona($2) as misma",
+        [a, b],
+      );
+      expect(rows[0]?.misma, `${a} ${b}`).toBe(esLaMismaPersona(a, b));
     }
   });
 

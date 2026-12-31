@@ -35,10 +35,11 @@ create table boletines_de_novedades (
   -- La pone el trigger `numerar`.
   numero integer not null check (numero >= 1),
   -- La empresa del boletín: la concesionaria, o la del suceso en uno de incidente (contrato 7.2.10.2).
-  empresa_id text not null check (btrim(empresa_id) <> ''),
-  linea text not null check (linea in ('belgrano', 'san-martin', 'urquiza')),
+  empresa_id text not null check (empresa_id <> ''),
+  -- Las mismas cotas que `sucesos.sucesos`: un suceso fuera de la concesión también tiene su boletín (REQ-BOL-001).
+  linea text not null check (linea ~ '^[a-z0-9][a-z0-9-]*$'),
   ramal text not null check (ramal ~ '^[a-z0-9][a-z0-9-]*$'),
-  km numeric(8, 3) not null check (km >= 0),
+  km numeric(9, 3) not null check (km >= 0),
   tipo text not null check (tipo in ('novedad', 'alerta', 'incidente')),
   texto text not null check (texto ~ '\S' and length(texto) <= 4000),
   autor text not null check (autor ~ '^(usuario|sistema):\S'),
@@ -48,6 +49,10 @@ create table boletines_de_novedades (
   suceso_numero text,
   evento_id text unique,
   constraint numero_unico_por_linea unique (linea, numero),
+  -- Lo que emite una persona es de la concesión (contrato 5.4.2).
+  constraint de_la_concesion_si_no_es_incidente check (
+    tipo = 'incidente' or (linea in ('belgrano', 'san-martin', 'urquiza') and km <= 99999)
+  ),
   constraint incidente_de_un_suceso check (
     num_nonnulls(suceso_id, suceso_numero, evento_id) = case when tipo = 'incidente' then 3 else 0 end
   )
@@ -76,6 +81,13 @@ create trigger rechazar_borrado before delete on boletines_de_novedades
 create trigger rechazar_truncate before truncate on boletines_de_novedades
   for each statement execute function boletines.rechazar_borrado();
 
+-- Con qué se compara a una persona en todo el módulo: su id sin mayúsculas. La misma regla que `esLaMismaPersona` en el
+-- dominio; `pg_c_utf8` no depende de la configuración regional de la base.
+create function boletines.clave_de_persona(usuario_id text) returns text
+language sql immutable parallel safe as $$
+  select lower(usuario_id collate pg_c_utf8)
+$$;
+
 create table designaciones (
   id text primary key check (id ~ '^dsg_[0-9a-f-]{36}$'),
   orden bigint generated always as identity unique,
@@ -97,12 +109,12 @@ create table designaciones (
   version integer not null default 1 check (version >= 1),
   -- ADR 0012: nadie crea, cambia ni revoca una designación propia.
   constraint no_es_propia check (
-    lower(actualizada_por collate pg_c_utf8) <> lower(('usuario:' || usuario_id) collate pg_c_utf8)
+    boletines.clave_de_persona(actualizada_por) <> boletines.clave_de_persona('usuario:' || usuario_id)
   )
 );
 
 create index designaciones_por_alcance on designaciones (empresa_id, linea);
-create index designaciones_por_persona on designaciones (usuario_id, funcion, linea);
+create index designaciones_por_persona on designaciones (boletines.clave_de_persona(usuario_id), funcion, linea);
 
 -- Un cambio es de la vigencia o la revocación, y de a una versión. Una revocada no cambia más.
 create function boletines.designacion_cambia_solo_su_vigencia() returns trigger
@@ -128,12 +140,12 @@ begin
   end if;
   perform pg_advisory_xact_lock(hashtextextended(
     'boletines.designacion/' || new.empresa_id || '/' || new.linea || '/' || new.funcion || '/'
-      || lower(new.usuario_id collate pg_c_utf8), 0));
+      || boletines.clave_de_persona(new.usuario_id), 0));
   if exists (
     select 1 from boletines.designaciones d
      where d.id <> new.id and d.revocada_en is null
        and (d.empresa_id, d.linea, d.funcion) = (new.empresa_id, new.linea, new.funcion)
-       and lower(d.usuario_id collate pg_c_utf8) = lower(new.usuario_id collate pg_c_utf8)
+       and boletines.clave_de_persona(d.usuario_id) = boletines.clave_de_persona(new.usuario_id)
        and daterange(d.vigente_desde, d.vigente_hasta, '[]') && daterange(new.vigente_desde, new.vigente_hasta, '[]')
   ) then
     raise exception 'boletines.%: la persona ya tiene esa función en esos días', tg_table_name

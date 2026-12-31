@@ -2,6 +2,7 @@
 // con la credencial del worker (`crm_worker`, ADR 0018), en la transacción que recibe, contra PostgreSQL real.
 import { crearDb, crearPool, enTransaccion, type Kysely } from "@crm/db";
 import type { Evento } from "@crm/eventos";
+import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AHORA, type Entorno, eventoDeSuceso, PROHIBIDOS, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { crearSuscriptoresDeBoletines } from "../worker.ts";
@@ -105,12 +106,51 @@ describe("boletín de incidente desde un suceso", () => {
     expect(await serie("san-martin")).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
+  // Lo que acepta el alta de sucesos (`modulos/sucesos/src/http/esquemasDeSucesos.ts` y su migración 0002): cualquier código
+  // de línea y de ramal de hasta 60 caracteres, un km que entre en `numeric(9, 3)` y la empresa del token, que solo tiene
+  // que decir algo. Lo que cae fuera de la concesión no se rechaza: se marca. Un suceso real nunca queda sin su boletín.
+  it.each([
+    ["una línea que no es de la concesión", { linea: "roca", fueraDeLaConcesion: true, numero: "ROC-2027-0001" }],
+    ["la línea y el ramal más cortos", { linea: "0", ramal: "0", numero: "0-2027-0001" }],
+    ["la línea y el ramal más largos", { linea: "a".repeat(60), ramal: `a${"-".repeat(59)}`, numero: "AAA-2027-0001" }],
+    ["el km cero", { km: 0 }],
+    ["el primer metro", { km: 0.001 }],
+    ["un km que ningún ramal tiene", { km: 99_999.001 }],
+    ["un km de seis cifras", { km: 100_000 }],
+    ["el km más grande", { km: 999_999.999 }],
+    ["una empresa con espacios en su código", { empresaId: "Cargas del Sur" }],
+    ["una empresa con un código largo", { empresaId: "e".repeat(250) }],
+    ["un número de más de cuatro cifras", { numero: "BEL-2027-123456789" }],
+  ])("REQ-BOL-001: %s, que sucesos acepta, tiene su boletín de incidente", async (_, cambios) => {
+    const evento = eventoDeSuceso(cambios);
+    await recibir(evento);
+    const [fila] = await boletinesDe(evento);
+    const { numero, empresaId, linea, ramal, km } = evento.datos as Record<string, unknown>;
+    const leido = await entorno.pedir(USUARIOS.jefatura, "GET", `${RUTA}/${fila?.id}`);
+    expect(leido.estado, leido.texto).toBe(200);
+    expect(leido.cuerpo).toMatchObject({ tipo: "incidente", sucesoNumero: numero, empresaId, linea, ramal, km });
+    // El listado lo encuentra por su línea, también si no es de la concesión.
+    const lista = await entorno.pedir(USUARIOS.jefatura, "GET", `${RUTA}?linea=${linea}&ramal=${ramal}`);
+    expect(lista.cuerpo.boletines).toContainEqual(leido.cuerpo);
+  });
+
+  it("REQ-BOL-001: una línea que no es de la concesión lleva su propia serie", async () => {
+    const eventos = [1, 2, 3].map((n) => eventoDeSuceso({ linea: "mitre", numero: `MIT-2027-000${n}` }));
+    const antes = await serie("belgrano");
+    await Promise.all(eventos.map(recibir));
+    expect(await serie("mitre")).toEqual([1, 2, 3]);
+    expect(await serie("belgrano")).toEqual(antes);
+  });
+
   it("REQ-BOL-001: un evento que no se puede leer falla solo él, sin repetir sus datos, y los demás siguen", async () => {
     const antes = await entorno.guardado();
     const ilegibles = [
       eventoDeSuceso({ sucesoId: null }),
       eventoDeSuceso({ numero: PROHIBIDOS[2] }),
-      eventoDeSuceso({ linea: "roca" }),
+      eventoDeSuceso({ linea: PROHIBIDOS[0] }),
+      eventoDeSuceso({ linea: "Roca" }),
+      eventoDeSuceso({ km: 1_000_000 }),
+      eventoDeSuceso({ km: -0.001 }),
       eventoDeSuceso({ ramal: PROHIBIDOS[0] }),
       eventoDeSuceso({ km: "12" }),
       eventoDeSuceso({ empresaId: "" }),
@@ -165,5 +205,47 @@ describe("boletín de incidente desde un suceso", () => {
     expect(await vistos(USUARIOS.operador)).toEqual(["cargas-sur"]);
     expect(await vistos(USUARIOS.otroOperador)).toEqual([]);
     expect(await vistos(USUARIOS.jefatura)).toContain("cargas-sur");
+  });
+
+  it("REQ-BOL-001: el de una línea que no es de la concesión lo ve la concesionaria con toda la concesión a cargo y quien ya puede ver el suceso; nadie más", async () => {
+    const { jefatura } = USUARIOS;
+    /** De la concesionaria, con otro alcance. */
+    const con = (lineas: readonly string[] | typeof SIN_RESTRICCION, ramales: typeof lineas = SIN_RESTRICCION) => ({
+      ...jefatura,
+      id: "u-parcial",
+      alcance: { empresas: ["concesionaria"], lineas, ramales },
+    });
+    const emitido = async (empresaId: string) => {
+      const evento = eventoDeSuceso({ empresaId, linea: "sarmiento", ramal: "s1", numero: "SAR-2027-0001" });
+      await recibir(evento);
+      return (await boletinesDe(evento))[0]?.id;
+    };
+    // Uno anterior de cada empresa: el cursor de uno visible siempre tiene qué devolver.
+    await emitido("cargas-sur");
+    await emitido("concesionaria");
+    const ajeno = await emitido("cargas-sur");
+    const propio = await emitido("concesionaria");
+    const ve = async (quien: Usuario, id: string | undefined) => {
+      const { estado } = await entorno.pedir(quien, "GET", `${RUTA}/${id}`);
+      const { cuerpo } = await entorno.pedir(quien, "GET", `${RUTA}?linea=sarmiento`);
+      const listado = cuerpo.boletines.some((b: { id: string }) => b.id === id);
+      const paginado = await entorno.pedir(quien, "GET", `${RUTA}?despuesDe=${id}&limite=200`);
+      // Por id, en el listado y como cursor, la misma respuesta.
+      expect([estado === 200, paginado.cuerpo.boletines.length > 0].every((v) => v === listado)).toBe(true);
+      return listado;
+    };
+    const casos: [string, Usuario, boolean, boolean][] = [
+      ["toda la concesión", jefatura, true, true],
+      ["el operador del suceso", USUARIOS.operador, true, false],
+      ["otro operador", USUARIOS.otroOperador, false, false],
+      ["un subcontratista", USUARIOS.subcontratista, false, false],
+      ["solo Belgrano", USUARIOS.deBelgrano, false, false],
+      // Ven el suceso de su empresa; el de otra, no: no tienen toda la concesión a cargo.
+      ["ese ramal", con(SIN_RESTRICCION, ["s1"]), false, true],
+      ["esa línea", con(["sarmiento"]), false, true],
+    ];
+    for (const [quien, usuario, veElAjeno, veElPropio] of casos) {
+      expect([await ve(usuario, ajeno), await ve(usuario, propio)], quien).toEqual([veElAjeno, veElPropio]);
+    }
   });
 });

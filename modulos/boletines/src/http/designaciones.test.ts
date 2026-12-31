@@ -52,7 +52,13 @@ describe("designar", () => {
       expect((await entorno.pedir(controlA, "GET", `${RUTA}/${r.cuerpo.id}`)).cuerpo).toEqual(r.cuerpo);
       const { vigente: _calculado, ...guardada } = r.cuerpo;
       expect(await entorno.auditoria(`boletines.designacion/${r.cuerpo.id}`)).toEqual([
-        { accion: "crear", actor: "usuario:u-jefatura", antes: null, despues: guardada },
+        {
+          accion: "crear",
+          actor: "usuario:u-jefatura",
+          antes: null,
+          // Ley 25.326, art. 4: la auditoría no se corrige y se exporta entera. El recurso dice qué designación es.
+          despues: { ...guardada, usuarioId: "[reservado]" },
+        },
       ]);
       expect((await entorno.eventos("boletines.designacion.creada")).at(-1)).toEqual({
         datos: {
@@ -178,6 +184,21 @@ describe("cambiar la vigencia y revocar", () => {
     expect((await entorno.pedir(jefatura, "POST", `${RUTA}/${id}/revocacion`, { version: 3 })).estado).toBe(409);
   });
 
+  it("REQ-BOL-001: la auditoría no guarda en claro a la persona designada, ni en lo anterior ni en lo nuevo", async () => {
+    const quien = persona();
+    const id = await designar(entorno, quien);
+    await entorno.pedir(controlA, "PATCH", `${RUTA}/${id}`, { version: 1, vigenteHasta: "2027-06-30" });
+    await entorno.pedir(controlA, "POST", `${RUTA}/${id}/revocacion`, { version: 2 });
+    const registros = await entorno.auditoria(`boletines.designacion/${id}`);
+    const reservado = { usuarioId: "[reservado]" };
+    expect(registros).toMatchObject([
+      { antes: null, despues: reservado },
+      { antes: reservado, despues: reservado },
+      { antes: reservado, despues: reservado },
+    ]);
+    expect(JSON.stringify(registros)).not.toContain(quien);
+  });
+
   it("REQ-BOL-001: con una versión vieja es 409, y de dos cambios a la vez entra uno", async () => {
     const id = await designar(entorno, persona());
     const respuestas = await Promise.all([
@@ -262,5 +283,28 @@ describe("la designación se mira a la fecha del acto (hora argentina)", () => {
     entorno.reloj.fijar("2027-05-11T10:00:00-03:00");
     await entorno.pedir(jefatura, "POST", `${RUTA}/${r.cuerpo.id}/revocacion`, { version: 1 });
     expect((await emitir()).estado).toBe(403);
+  });
+
+  it("REQ-BOL-001: el id con otras mayúsculas es la misma persona: emite, se encuentra, no se repite y no se toca sola", async () => {
+    const enMayusculas = controlA.id.toUpperCase();
+    const r = await crear(enMayusculas, { linea: "urquiza" });
+    expect(r.estado, r.texto).toBe(201);
+    const emitida = await entorno.pedir(controlA, "POST", "/boletines/novedades", novedad({ linea: "urquiza" }));
+    expect(emitida.estado, emitida.texto).toBe(201);
+    for (const id of [controlA.id, enMayusculas, "U-Control-A"]) {
+      const url = `${RUTA}?linea=urquiza&usuarioId=${id}`;
+      const { designaciones } = (await entorno.pedir(jefatura, "GET", url)).cuerpo;
+      expect(
+        designaciones.map((d: { id: string }) => d.id),
+        id,
+      ).toEqual([r.cuerpo.id]);
+    }
+    expect((await crear(controlA.id, { linea: "urquiza" })).estado).toBe(409);
+    const revocar = (quien: typeof jefatura) =>
+      entorno.pedir(quien, "POST", `${RUTA}/${r.cuerpo.id}/revocacion`, { version: 1 });
+    expect((await revocar(controlA as typeof jefatura)).estado).toBe(403);
+    expect((await revocar(jefatura)).estado).toBe(200);
+    const despues = await entorno.pedir(controlA, "POST", "/boletines/novedades", novedad({ linea: "urquiza" }));
+    expect(despues.estado).toBe(403);
   });
 });

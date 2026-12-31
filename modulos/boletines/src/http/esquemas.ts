@@ -2,8 +2,9 @@
 import {
   FUNCIONES_DESIGNADAS,
   KM_MAXIMO,
+  KM_MAXIMO_DE_UN_SUCESO,
   LINEAS_DE_LA_CONCESION,
-  PATRON_DEL_RAMAL,
+  PATRON_DEL_CODIGO,
   TIPOS_DE_BOLETIN,
   TIPOS_QUE_EMITE_UNA_PERSONA,
 } from "../dominio/catalogos.ts";
@@ -57,9 +58,18 @@ export const erroresAlDesignar = {
   409: problema("Se superpone con otra, ya venció o se revocó, o la versión es vieja"),
 } as const;
 
+/** La de lo que emite o designa una persona. */
 const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;
-const ramal = { type: "string", maxLength: 100, pattern: PATRON_DEL_RAMAL } as const;
+const ramal = { type: "string", maxLength: 100, pattern: PATRON_DEL_CODIGO } as const;
 const km = { type: "number", minimum: 0, maximum: KM_MAXIMO, description: "Con tres decimales" } as const;
+/** Las de un boletín ya emitido: el de incidente lleva las del suceso, aunque no sea de la concesión. */
+const lineaDeBoletin = {
+  type: "string",
+  maxLength: 100,
+  pattern: PATRON_DEL_CODIGO,
+  description: "En uno de incidente, la del suceso: puede no ser de la concesión",
+} as const;
+const kmDeBoletin = { ...km, maximum: KM_MAXIMO_DE_UN_SUCESO } as const;
 const id = { type: "string" } as const;
 const instante = { type: "string", description: "ISO 8601 en UTC" } as const;
 const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
@@ -106,9 +116,9 @@ export const boletin = {
     numero: { type: "integer", description: "Correlativo de la línea" },
     tipo: { type: "string", enum: TIPOS_DE_BOLETIN },
     empresaId: { type: "string" },
-    linea,
+    linea: lineaDeBoletin,
     ramal,
-    km,
+    km: kmDeBoletin,
     texto: { type: "string" },
     autor: { type: "string", description: "`usuario:<id>` o `sistema:<proceso>`" },
     emitidoEn: instante,
@@ -127,7 +137,7 @@ export const filtroDeBoletines = {
   type: "object",
   additionalProperties: false,
   properties: {
-    linea,
+    linea: lineaDeBoletin,
     ramal,
     tipo: { type: "string", enum: TIPOS_DE_BOLETIN },
     numero: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
@@ -186,5 +196,10 @@ export const paginaDeDesignaciones = listaDe("designaciones", designacion);
 export const filtroDeDesignaciones = {
   type: "object",
   additionalProperties: false,
-  properties: { linea, funcion, usuarioId, ...pagina },
+  properties: {
+    linea,
+    funcion,
+    usuarioId: { ...usuarioId, description: "Sin distinguir mayúsculas: es la misma persona" },
+    ...pagina,
+  },
 } as const;

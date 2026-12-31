@@ -20,6 +20,7 @@ export type DatosNovedadEmitida = {
   numero: number;
   tipo: TipoDeBoletin;
   empresaId: string;
+  /** En uno de incidente, la del suceso: puede no ser de la concesión. */
   linea: string;
   ramal: string;
   /** Con tres decimales. */

@@ -1,9 +1,13 @@
 // Lector tolerante de `sucesos.suceso-registrado` versión 1 (ADR 0009 §3): boletines no importa `@crm/sucesos`. Lee solo lo
 // que el boletín guarda y descarta lo demás, también lo que el evento traiga mañana.
 //
-// Ley 25.326, art. 4 inc. 1 (datos no excesivos): el vínculo y dónde fue. Ninguno de estos campos admite un texto libre: los
-// identificadores no llevan espacios, así que una descripción puesta por error en `numero` no se copia.
-import { KM_MAXIMO, LINEAS_DE_LA_CONCESION, PATRON_DEL_RAMAL } from "./catalogos.ts";
+// REQ-BOL-001: cada suceso tiene su boletín, así que acepta todo lo que acepta el alta de sucesos. Sucesos no rechaza lo que
+// cae fuera de la concesión, lo marca (`fueraDeLaConcesion`): cualquier código de línea y de ramal, y un km que entre en
+// `numeric(9, 3)`. La empresa es la del token de quien lo registró, tal cual: decide quién lo ve.
+//
+// Ley 25.326, art. 4 inc. 1 (datos no excesivos): el vínculo y dónde fue. El número que arma sucesos (`BEL-2027-0001`) no
+// lleva espacios: una descripción puesta por error en `numero` no se copia.
+import { KM_MAXIMO_DE_UN_SUCESO, PATRON_DEL_CODIGO } from "./catalogos.ts";
 import { kmAlMetro } from "./novedades.ts";
 
 export const EVENTO_DE_SUCESO = "sucesos.suceso-registrado";
@@ -30,16 +34,16 @@ export class EventoDeSucesoIlegible extends Error {
 }
 
 const IDENTIFICADOR = /^[A-Za-z0-9_-]{1,100}$/;
-const RAMAL = new RegExp(PATRON_DEL_RAMAL);
+const CODIGO = new RegExp(PATRON_DEL_CODIGO);
 const conForma = (valor: unknown, patron: RegExp) => typeof valor === "string" && patron.test(valor);
 
 const VALIDOS: Record<string, (valor: unknown) => boolean> = {
   sucesoId: (v) => conForma(v, IDENTIFICADOR),
   numero: (v) => conForma(v, IDENTIFICADOR),
-  empresaId: (v) => conForma(v, /^\S{1,200}$/),
-  linea: (v) => (LINEAS_DE_LA_CONCESION as readonly unknown[]).includes(v),
-  ramal: (v) => conForma(v, RAMAL),
-  km: (v) => typeof v === "number" && v >= 0 && v <= KM_MAXIMO,
+  empresaId: (v) => typeof v === "string" && v !== "",
+  linea: (v) => conForma(v, CODIGO),
+  ramal: (v) => conForma(v, CODIGO),
+  km: (v) => typeof v === "number" && v >= 0 && v <= KM_MAXIMO_DE_UN_SUCESO,
 };
 
 export function leerSuceso(evento: { version: number; datos: unknown }): SucesoDelBoletin {

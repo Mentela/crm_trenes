@@ -32,11 +32,14 @@ Todavía no está montado: lo hacen T2-83 (API) y T2-84 (worker).
 - **No se edita ni se borra**: `crm_app` no tiene el permiso y la base lo rechaza con un trigger, también a la dueña. Un error se corrige con otro boletín.
 - **Quién emite una novedad o una alerta**: la concesionaria (403 a los demás), en una línea y un ramal de su alcance (404), con la designación vigente de Operador de Control en esa línea (403). El RO reserva a esa función los boletines de vía; se exige también acá porque la información primaria la da el centro de control (SO-001 IV.3.2.1). «Interpretación: validar con el asesor».
 - **El de incidente no se carga a mano**: nace del suceso, con su vínculo.
+- **Dónde puede ser**: lo que emite una persona es de una de las tres líneas de la concesión y hasta el km 99.999 (400; también lo exige la base). El de incidente lleva la línea y el km del suceso, sean cuales sean.
 - **El ramal y el km no se comparan con la red todavía**: el puerto `ConsultasDeRed` entra con T2-72. Hoy se controla la forma y el alcance del usuario.
 
 ### El boletín de incidente
 
 El suscriptor `boletines.incidentes-desde-sucesos` recibe el alta de un suceso y emite su boletín en la transacción del worker, sin que nadie cargue nada. **Un suceso tiene un solo boletín de incidente**: el mismo evento otra vez, también a la vez, no emite otro ni consume un número. Un suceso que cambia después no toca el boletín; el seguimiento es de T2-71 (REQ-BOL-003).
+
+**Ningún suceso queda sin su boletín.** Sucesos registra lo que ocurrió aunque caiga fuera de la concesión: no lo rechaza, lo marca (`fueraDeLaConcesion`). El boletín acepta lo mismo: cualquier código de línea y de ramal (`^[a-z0-9][a-z0-9-]*$`), un km de 0 a 999.999,999 (`numeric(9, 3)`) y la empresa tal como la publica sucesos. Una línea que no es de la concesión tiene su propia serie, como las demás.
 
 Qué se copia del suceso, y por qué (Ley 25.326, art. 4 inc. 1: datos adecuados, pertinentes y no excesivos):
 
@@ -47,7 +50,7 @@ Qué se copia del suceso, y por qué (Ley 25.326, art. 4 inc. 1: datos adecuados
 | `empresaId`, `linea`, `ramal` | Deciden quién lo puede ver (contrato 7.2.10.2) y la serie |
 | `km` | El boletín lleva su ubicación (REQ-BOL-001) |
 
-**No se copia nada más**: ni personas, ni víctimas (tampoco cuántas), ni clase o gravedad, ni horas, ni textos escritos a mano, aunque el evento los traiga. El texto es fijo: «Incidente vinculado al suceso N. Sus datos se consultan en el suceso.», y ahí se ven con los permisos de sucesos. Los identificadores no admiten espacios: una descripción puesta por error en el número no se copia.
+**No se copia nada más**: ni personas, ni víctimas (tampoco cuántas), ni clase o gravedad, ni horas, ni textos escritos a mano, aunque el evento los traiga. El texto es fijo: «Incidente vinculado al suceso N. Sus datos se consultan en el suceso.», y ahí se ven con los permisos de sucesos. El número del suceso y los códigos no admiten espacios: una descripción puesta por error en el número no se copia.
 
 ### Quién ve un boletín
 
@@ -55,6 +58,7 @@ Hasta que T2-71 defina los destinatarios, la validación de Seguridad Operaciona
 
 - **Quien ya puede ver el suceso**: el boletín de incidente tiene la empresa, la línea y el ramal del suceso, y se autoriza con la misma regla. Un operador ve el del suceso que registró su empresa.
 - **La concesionaria**, en las líneas y ramales de su alcance, también si el suceso es de otra empresa: el centro de control es suyo.
+- **El de una línea que no es de la concesión**, solo quien ya puede ver el suceso y quien en la concesionaria tenga toda la concesión a cargo (sin restricción de líneas ni de ramales). A alguien de la concesionaria con parte de las líneas o de los ramales no le aparece el de otra empresa.
 - **Las novedades y alertas** son de la concesionaria: las ve quien tenga su empresa, la línea y el ramal en el alcance.
 - **Los demás reciben 404**, igual que si no existiera, y no lo encuentran por el número (`?linea=…&numero=…` da una lista vacía) ni paginando. Quien ve un boletín suyo sí ve su número, y de ahí puede deducir que hubo otros: es propio de una serie por línea.
 - La CNRT lee lo que tenga en su alcance, en solo lectura, con cada consulta auditada por la plataforma (técnico 10.2).
@@ -69,12 +73,13 @@ Una persona, una función, una línea y su vigencia. Funciones: `operador_de_con
 - **Lo que ya corrió no se reescribe**: empieza hoy o después (422), el comienzo cambia solo si no llegó, el fin no va antes de hoy, y una vencida o revocada no revive (409). Regla propia.
 - **No se superponen**: dos de la misma persona, función y línea en los mismos días dan 409 `designacion-superpuesta`, también si llegan a la vez. Lo ordena la base. Varias personas con la misma función en una línea sí: hay turnos.
 - **Versión**: el cambio y la revocación llevan la que se vio (409 si cambió).
+- **Una persona es su id sin distinguir mayúsculas**, en todos lados: al emitir, para saber si es la propia, para que no se superpongan y en el filtro `usuarioId`. Es una sola regla, en la base (`boletines.clave_de_persona`) y en el dominio (`esLaMismaPersona`). Se guarda como se escribió.
 - **El id no se comprueba contra la identidad**: el módulo no tiene cómo. Una designación para un id que no existe no habilita a nadie.
 
 ## Datos de personas (Ley 25.326)
 
 - **El texto de un boletín** es lo único escrito a mano. La ayuda pide no nombrar personas. No va a la auditoría (lleva «[reservado]»), que no se corrige y sale entera en la entrega final (técnico 9.2.6), ni al evento. Está en la fila, que no cambia, y su columna está marcada `reservado`: no sale en una exportación sin datos reservados.
-- **El usuario designado** va por su id, nunca por su nombre. Está marcado `reservado` en su columna y en los eventos. En la auditoría queda en claro, como el `actor` de cualquier registro.
+- **El usuario designado** va por su id, nunca por su nombre. Está marcado `reservado` en su columna y en los eventos. La auditoría lleva «[reservado]» en lo anterior y en lo nuevo, por lo mismo que el texto; el recurso tiene el id de la designación, y con él se llega a la fila. Quien hace el cambio (`actor`, `designadoPor` y `actualizadaPor`) queda en claro, como en todo el sistema.
 
 ## Eventos que publica
 
@@ -89,7 +94,7 @@ Se emitió un boletín, de cualquier tipo. Para sucesos, regulatorio y publicaci
 | `boletinId` | string | `bno_…` |
 | `numero` | integer | Correlativo de la línea |
 | `tipo` | string | `novedad`, `alerta` o `incidente` |
-| `empresaId`, `linea`, `ramal`, `km` | string y number | Dónde, y con qué autoriza quien recibe |
+| `empresaId`, `linea`, `ramal`, `km` | string y number | Dónde, y con qué autoriza quien recibe. En uno de incidente, la línea y el km son los del suceso: la línea puede no ser de la concesión |
 | `emitidoEn` | string | ISO 8601 en UTC; también es el `ocurrido` del evento |
 | `sucesoId` | string o null | Solo en uno de incidente |
 
