@@ -27,7 +27,9 @@ const VELOCIDAD =
   "`surco-invalido`: datos del recorrido, del horario o de la vigencia. `surco-mas-rapido-que-la-via`: no respeta la " +
   "velocidad de la vía, con el tramo que lo impide y, si es por un cambio posterior ya cargado, desde qué día. `km-sin-velocidad`: hay km sin dato y no se aceptaron. Todas las faltas en " +
   "`errores`";
-const REEMPLAZADO = "`surco-reemplazado`: el tren ya se dio de alta con otro tipo";
+const REEMPLAZADO =
+  "`surco-reemplazado`: el tren ya se dio de alta con otro tipo. `tren-no-disponible`: lo que lo impide está en ramales que quien " +
+  "pide no ve, y dice solo a quién consultar (contrato 7.2.10.2)";
 const RELOJ = "`reloj-desfasado`: la hora del sistema no es la de la base. No se guardó nada";
 const SIN_RED = problema(`\`red-sin-conexion\`: no se pudo comparar con la velocidad de la vía; o ${RELOJ}`);
 
@@ -37,7 +39,8 @@ export const erroresAlCrearSurco = {
   404: problema("La línea o un ramal del recorrido están fuera del alcance del usuario"),
   409: problema(
     "`tren-con-surco`: ese tren ya tiene su surco, y dice qué hacer: cargar otra versión o, si el tipo está mal, sacarlo antes " +
-      "de circulación. `tren-no-disponible`: el número está tomado en ramales que quien pide no ve",
+      "de circulación o descartar la versión que todavía se puede aprobar. `tren-no-disponible`: lo que lo impide está en ramales " +
+      "que quien pide no ve, y dice solo a quién consultar (contrato 7.2.10.2)",
   ),
   422: problema(
     `${VELOCIDAD}. \`surco-invalido\` también si el tren deja de ser de pasajeros y falta \`motivoDeLaCorreccion\``,

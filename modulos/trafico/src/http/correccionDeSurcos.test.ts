@@ -526,6 +526,208 @@ describe("el 409 del alta", () => {
   });
 });
 
+describe("lo que un 409 no le cuenta a quien está limitado a unos ramales (contrato 7.2.10.2)", () => {
+  type Respuesta = Record<string, unknown>;
+  /** Todo el cuerpo, con el estado y el código, sin la ruta que se pidió ni el número de tren. */
+  const sinLoPedido = ({ instance: _, ...r }: Respuesta, tren = "565") =>
+    JSON.parse(JSON.stringify(r).replaceAll(`El tren ${tren} `, "El tren N "));
+  const neutro = async (hacer: Pedido, tren?: string) =>
+    sinLoPedido(await noGuardaNada(hacer, 409, "tren-no-disponible"), tren);
+  const QUE_NO_SE_DICE = /c4|carga|servicio|pasajeros|tipo|anterior|nuevo|reemplaz|circula|sur_|2027/;
+  /** Lo que contesta el alta cuando el último surco del tren está entero en otro ramal. */
+  async function altaDeUnoAjeno() {
+    await hecho(alta({ tren: "ajeno", ...por("c4") }));
+    return neutro(() => alta({ tren: "ajeno", tipo: "servicio" }, DEL_C3), "ajeno");
+  }
+
+  it("REQ-TRA-005: si no ve el surco que reemplazó al suyo, versionar, aprobar y descartar dicen solo que ya no se puede cambiar", async () => {
+    const respuestas: Respuesta[] = [];
+    // El que lo reemplazó circula, dejó de circular o es de otro tipo: no se nota cuál de los tres.
+    for (const [tren, tipo] of [
+      ["565", "carga"],
+      ["566", "carga"],
+      ["567", "servicio"],
+    ] as const) {
+      const { id } = await hecho(alta({ tren, tipo: "pasajeros" }));
+      await hecho(descartar(id, 1));
+      const nuevo = await hecho(alta({ tren, tipo, ...por("c4"), ...PORQUE }));
+      if (tren === "566") await hecho(dejaDeCircular(nuevo.id, 1, MAS(5)));
+      expect(JSON.stringify(await leer(id, DEL_C3))).not.toMatch(/reemplaz|historial/);
+      for (const cambio of [
+        () => versionar(id, 1, {}, DEL_C3),
+        () => aprobar(id, 1, DEL_C3),
+        () => descartar(id, 1, {}, DEL_C3),
+      ]) {
+        respuestas.push(await neutro(cambio, tren));
+      }
+      // Quien ve el otro sabe dónde se carga el cambio.
+      const visto = await noGuardaNada(() => versionar(id, 1), 409, "surco-reemplazado");
+      expect(visto.detail).toContain("se carga en el surco nuevo");
+    }
+    expect(respuestas).toHaveLength(9);
+    for (const r of respuestas) expect(r).toEqual(respuestas[0]);
+    expect(respuestas[0]?.title).toBe("Ese surco ya no se puede cambiar");
+    expect(respuestas[0]?.detail).toContain("Consultalo con quien planifica la línea entera");
+    expect(JSON.stringify(respuestas[0])).not.toMatch(QUE_NO_SE_DICE);
+  });
+
+  it("REQ-TRA-005: si el que todavía circula ese día es uno que no ve, dice que el número no está disponible desde ese día, sin nombrarlo ni decir hasta cuándo", async () => {
+    const respuestas = [await altaDeUnoAjeno()];
+    for (const [tren, tipo, ultimoDia] of [
+      ["565", "carga", 7],
+      ["566", "maquinaria", 9],
+    ] as const) {
+      const oculto = await hecho(alta({ tren, tipo, vigenteDesde: MAS(1), ...por("c4") }));
+      await hecho(dejaDeCircular(oculto.id, 1, MAS(ultimoDia + 1)));
+      const suyo = await hecho(alta({ tren, tipo: "pasajeros", vigenteDesde: MAS(ultimoDia + 1) }));
+      const antes = (usuario: Usuario) => versionar(suyo.id, 1, { vigenteDesde: MAS(7) }, usuario);
+      respuestas.push(await neutro(() => antes(DEL_C3), tren));
+      expect((await noGuardaNada(() => antes(ANA), 409, "tren-con-surco")).detail).toContain("surco anterior");
+      await hecho(descartar(suyo.id, 1));
+      const deServicio = (usuario: Usuario, vigenteDesde = MAS(6)) =>
+        alta({ tren, tipo: "servicio", vigenteDesde, ...PORQUE }, usuario);
+      respuestas.push(await neutro(() => deServicio(DEL_C3), tren));
+      // A quien lo ve, la fecha se le dice con el tipo del surco que circula, no con el del último.
+      const { detail } = await noGuardaNada(() => deServicio(ANA), 409, "tren-con-surco");
+      expect(detail).toContain(`circula hasta el ${MAS(ultimoDia)} con un surco anterior, de tipo ${tipo}`);
+      expect(detail).not.toContain("pasajeros");
+      // El día siguiente al último ya se puede.
+      await hecho(deServicio(DEL_C3, MAS(ultimoDia + 1)));
+    }
+    expect(respuestas).toHaveLength(5);
+    for (const r of respuestas) expect(r).toEqual(respuestas[0]);
+    expect(respuestas[0]?.errores).toEqual([
+      { campo: "vigenteDesde", mensaje: "Ese número de tren no está disponible desde ese día" },
+    ]);
+    expect(JSON.stringify(respuestas[0])).not.toMatch(QUE_NO_SE_DICE);
+  });
+
+  it("REQ-TRA-005: tampoco le dice hasta qué día circula una versión que no ve de un surco que sí ve", async () => {
+    const { id } = await hecho(alta({ vigenteDesde: MAS(1), ...por("c4") }));
+    await hecho(versionar(id, 1, { vigenteDesde: MAS(5) }));
+    await hecho(dejaDeCircular(id, 2, MAS(5)));
+    const corregida = (usuario: Usuario) => alta({ tipo: "servicio", vigenteDesde: MAS(4) }, usuario);
+    expect(await neutro(() => corregida(DEL_C3))).toEqual(await altaDeUnoAjeno());
+    const { detail } = await noGuardaNada(() => corregida(ANA), 409, "tren-con-surco");
+    expect(detail).toContain(`es de tipo carga y el tren circula hasta el ${MAS(4)}`);
+  });
+
+  it("REQ-TRA-005: lo que le dice de una versión en trámite que ve no cambia si otro surco que no ve todavía circula", async () => {
+    const respuestas: Respuesta[] = [];
+    for (const [tren, conOculto] of [
+      ["565", true],
+      ["566", false],
+    ] as const) {
+      if (conOculto) {
+        const oculto = await hecho(alta({ tren, vigenteDesde: MAS(1), ...por("c4") }));
+        await hecho(dejaDeCircular(oculto.id, 1, MAS(8)));
+      }
+      const suyo = await hecho(alta({ tren, tipo: "pasajeros", vigenteDesde: MAS(8) }));
+      const deServicio = (usuario = DEL_C3) =>
+        alta({ tren, tipo: "servicio", vigenteDesde: MAS(6), ...PORQUE }, usuario);
+      respuestas.push(sinLoPedido(await noGuardaNada(() => deServicio(), 409, "tren-con-surco"), tren));
+      // Lo mismo si la que está en trámite es la que lo saca de circulación.
+      await hecho(descartar(suyo.id, 1));
+      await hecho(dejaDeCircular(suyo.id, 1, MAS(9)));
+      respuestas.push(sinLoPedido(await noGuardaNada(() => deServicio(), 409, "tren-con-surco"), tren));
+      // Y tampoco a quien ve los dos: registrar esa baja no saca de circulación al otro.
+      const { detail } = await noGuardaNada(() => deServicio(ANA), 409, "tren-con-surco");
+      expect(detail).toContain("descartala");
+    }
+    for (const r of respuestas) expect(r.detail).toContain("descartala");
+    expect(respuestas.slice(2)).toEqual(respuestas.slice(0, 2));
+  });
+
+  it("REQ-TRA-005: de un número de versión que no ve, aunque esté entre los que ve, contesta lo mismo que de uno que no existe", async () => {
+    const { id } = await hecho(alta({ tipo: "pasajeros" }));
+    await hecho(versionar(id, 1, por("c4")));
+    await hecho(descartar(id, 2));
+    await hecho(versionar(id, 2));
+    const comparar = async () => {
+      for (const cambio of [
+        (version: number) => aprobar(id, version, DEL_C3),
+        (version: number) => descartar(id, version, {}, DEL_C3),
+      ]) {
+        const [oculta, ninguna] = [await noGuardaNada(() => cambio(2), 409), await noGuardaNada(() => cambio(9), 409)];
+        expect(oculta).toEqual(ninguna);
+      }
+    };
+    // Con la 3 en trámite, con la 1 y con todas descartadas.
+    await comparar();
+    await hecho(descartar(id, 3));
+    await comparar();
+    await noGuardaNada(() => descartar(id, 3, {}, DEL_C3), 409, "version-descartada");
+    await hecho(descartar(id, 1));
+    await comparar();
+  });
+
+  it("REQ-TRA-005: OpenAPI declara el 409 neutro en el alta y en los tres cambios", () => {
+    const { paths } = entorno.app.swagger() as unknown as {
+      paths: Record<string, { post: { responses: Record<string, { description: string }> } }>;
+    };
+    for (const ruta of ["", "/{id}/versiones", "/{id}/aprobacion", "/{id}/descarte"]) {
+      const { description } = paths[`${SURCOS}${ruta}`]?.post.responses["409"] ?? {};
+      expect(description, ruta).toContain("tren-no-disponible");
+    }
+  });
+});
+
+describe("una versión de pasajeros anterior que todavía se puede aprobar", () => {
+  const MAS_3 = `${MAS(3)}T10:00:00-03:00`;
+  const DE_CARGA = { vigenteDesde: MAS(5), ...PORQUE };
+
+  it("REQ-TRA-005: aunque la última se haya vencido, el alta con otro tipo pide descartarla: si no, ese trámite se pierde sin aviso", async () => {
+    const { id } = await hecho(alta({ tipo: "pasajeros", vigenteDesde: MAS(30) }));
+    await hecho(versionar(id, 1, { vigenteDesde: MAS(2) }));
+    ahora = new Date(MAS_3);
+    const { detail } = await noGuardaNada(() => alta(DE_CARGA), 409, "tren-con-surco");
+    expect(detail).toContain("la versión 1, que todavía se puede aprobar: descartala");
+    expect(detail).toContain("primero la 2");
+    await hecho(descartar(id, 2));
+    expect((await noGuardaNada(() => alta(DE_CARGA), 409, "tren-con-surco")).detail).toContain("la versión 1,");
+    await hecho(descartar(id, 1));
+    await hecho(alta(DE_CARGA));
+  });
+
+  it("REQ-TRA-005: la que ya tiene una posterior aprobada no lo traba, porque no se puede aprobar más", async () => {
+    const { id } = await hecho(alta({ tipo: "pasajeros", vigenteDesde: MAS(30) }));
+    await hecho(versionar(id, 1, { vigenteDesde: MAS(2) }));
+    await hecho(aprobar(id, 2));
+    await hecho(dejaDeCircular(id, 2, MAS(5)));
+    await hecho(aprobar(id, 3));
+    ahora = new Date(MAS_3);
+    await hecho(alta(DE_CARGA));
+  });
+
+  it("REQ-TRA-005: si la que espera es la que lo saca de circulación, pide registrar su acto y descartar antes la última", async () => {
+    const { id } = await hecho(alta({ tipo: "pasajeros", vigenteDesde: MAS(1) }));
+    await hecho(aprobar(id, 1));
+    await hecho(dejaDeCircular(id, 1, MAS(5)));
+    await hecho(versionar(id, 2, { vigenteDesde: MAS(2) }));
+    ahora = new Date(MAS_3);
+    const { detail } = await noGuardaNada(() => alta(DE_CARGA), 409, "tren-con-surco");
+    expect(detail).toContain(`la versión 2, que lo saca de circulación desde el ${MAS(5)}, espera su acto`);
+    expect(detail).toContain("descartá antes la 3");
+    await hecho(descartar(id, 3));
+    await hecho(aprobar(id, 2));
+    await hecho(alta(DE_CARGA));
+  });
+
+  it("REQ-TRA-005: a quien no ve esa versión le dice solo que el número no está disponible (contrato 7.2.10.2)", async () => {
+    const { id } = await hecho(alta({ tipo: "pasajeros", vigenteDesde: MAS(30), ...por("c4") }));
+    await hecho(versionar(id, 1, { vigenteDesde: MAS(2) }));
+    ahora = new Date(MAS_3);
+    const { instance: _, ...r } = await noGuardaNada(() => alta(DE_CARGA, DEL_C3), 409, "tren-no-disponible");
+    expect(JSON.stringify(r)).not.toMatch(/versi|pasajeros|aprobar|descart|c4|2027/);
+    await hecho(alta({ tren: "ajeno", ...por("c4") }));
+    const ajeno = await noGuardaNada(() => alta({ ...DE_CARGA, tren: "ajeno" }, DEL_C3), 409, "tren-no-disponible");
+    expect({ ...ajeno, detail: ajeno.detail.replace("ajeno", "565"), instance: undefined }).toEqual({
+      ...r,
+      instance: undefined,
+    });
+  });
+});
+
 describe("descartar una versión de pasajeros", () => {
   const PASAJEROS = { tipo: "pasajeros", vigenteDesde: MAS(3) };
 
@@ -659,11 +861,13 @@ describe("descartar una versión de pasajeros", () => {
   });
 
   it("REQ-TRA-005: en un surco ya reemplazado no se aprueba ni se descarta nada: 409 y no un error del sistema", async () => {
-    const { id } = await hecho(alta({ ...PASAJEROS, vigenteDesde: MAS(30) }));
-    await hecho(versionar(id, 1, { vigenteDesde: MAS(2) }));
+    // La 2 se descarta antes, porque todavía se podía aprobar; la 1 se venció sin su acto y es la que se podría descartar.
+    const { id } = await hecho(alta({ ...PASAJEROS, vigenteDesde: MAS(2) }));
+    await hecho(versionar(id, 1, { vigenteDesde: MAS(30) }));
+    await hecho(descartar(id, 2));
     ahora = new Date(`${MAS(3)}T10:00:00-03:00`);
     await hecho(alta({ vigenteDesde: MAS(5), ...PORQUE }));
-    await noGuardaNada(() => descartar(id, 2), 409, "surco-reemplazado");
+    for (const version of [1, 2]) await noGuardaNada(() => descartar(id, version), 409, "surco-reemplazado");
     for (const version of [1, 2]) await noGuardaNada(() => aprobar(id, version), 409, "surco-reemplazado");
   });
 

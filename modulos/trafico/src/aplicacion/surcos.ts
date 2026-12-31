@@ -52,7 +52,6 @@ import {
   exigirQueSeApruebe,
   exigirQueSeDescarte,
   exigirRamalesDeLaLinea,
-  exigirSinCircular,
   exigirSinDescartar,
   exigirTrenDisponible,
   exigirVelocidadEnTodo,
@@ -70,6 +69,8 @@ import {
   sinLecturaDeLaRed,
   surcoReemplazado,
   type TipoDeTren,
+  todaviaCirculaElAnterior,
+  trenNoDisponible,
   type UltimaVersion,
   validarAprobacion,
   validarHorario,
@@ -499,18 +500,22 @@ export function exigirPermisoDePlanificar(deps: DependenciasDeTrafico, usuario: 
 
 /**
  * La última versión sin contar las descartadas, la vea o no quien pregunta, y lo que hace falta para cambiar el surco. Si están
- * todas descartadas, la última que ve. `mas_alto` es el número más alto, y `visto` el más alto que ve: es lo que manda quien
- * cambia el surco, porque de una descartada que no ve no se puede enterar (contrato 7.2.10.2).
+ * todas descartadas, la última que ve. `mas_alto` es el número más alto, y `vistas` los que ve, el más alto primero: es el que manda
+ * quien cambia el surco, porque de una descartada que no ve no se puede enterar (contrato 7.2.10.2). `reemplazo` dice si ve el
+ * surco que quedó en lugar de este; nulo si no hay.
  */
-type FilaUltima = Fila & { mas_alto: number; visto: number | null; reemplazado: boolean };
+type FilaUltima = Fila & { mas_alto: number; vistas: number[]; reemplazo: "visto" | "oculto" | null };
 function ultimaFila(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaUltima | undefined> {
   const visibles = versionesVisibles(usuario);
   return consultaDeVersiones(db)
     .select([
       sql<number>`(select max(w.version) from trafico.versiones_de_surco w where w.surco_id = s.id)`.as("mas_alto"),
-      sql<number | null>`(select max(w.version) from trafico.versiones_de_surco w
-                          where w.surco_id = s.id and ${visibles("w")})`.as("visto"),
-      sql<boolean>`exists (select 1 from trafico.surcos r where r.reemplaza_a = s.id)`.as("reemplazado"),
+      sql<number[]>`array(select w.version from trafico.versiones_de_surco w
+                           where w.surco_id = s.id and ${visibles("w")} order by w.version desc)`.as("vistas"),
+      sql<"visto" | "oculto" | null>`(
+        select case when exists (select 1 from trafico.versiones_de_surco w where w.surco_id = r.id and ${visibles("w")})
+                    then 'visto' else 'oculto' end
+          from trafico.surcos r where r.reemplaza_a = s.id)`.as("reemplazo"),
     ])
     .where("s.id", "=", id)
     .orderBy(sql`b.version_id is not null`)
@@ -524,8 +529,14 @@ const estadoDe = (f: FilaUltima): UltimaVersion => ({
   tipo: f.tipo,
   aprobada: f.fecha_del_acto !== null,
   descartada: f.motivo_del_descarte !== null,
-  masAlto: f.visto ?? f.version,
 });
+const exigirSinReemplazar = ({ reemplazo }: FilaUltima) => {
+  if (reemplazo !== null) throw surcoReemplazado(reemplazo === "visto");
+};
+/** Aprobar o descartar una que quien pide no ve contesta lo mismo que una que no existe (contrato 7.2.10.2). */
+const exigirQueLaVea = ({ vistas }: FilaUltima, pedida: number) => {
+  if (!vistas.includes(pedida)) throw versionCambiada();
+};
 
 /** La última versión del surco, si es del alcance del usuario (404) y es de la concesionaria (403, también al que corre el tren). */
 async function ultimaVersion(db: Db | Trx, usuario: Usuario, id: string): Promise<FilaUltima> {
@@ -807,13 +818,53 @@ const candadoDelTren = (trx: Trx, { empresa_id, linea, operador_empresa_id }: Al
     trx,
   );
 
-/** El último día en que circula ese tren con sus surcos, sin contar uno; `infinity` si no tiene fin. Lo mismo que mira la base. */
-async function circulaHasta(db: Db | Trx, f: Omit<Alcance, "tipo">, tren: string, sinContar: string | null) {
-  const { rows } = await sql<{ hasta: string | null }>`
-    select trafico.tren_circula_hasta(${f.empresa_id}, ${f.linea}, ${f.operador_empresa_id}, ${tren}, ${sinContar})::text
-        as hasta`.execute(db);
-  return rows[0]?.hasta ?? null;
+/**
+ * Lo que de ese tren todavía circula un día o después, sin contar un surco: lo que quien pide ve, y si hay además algo que no ve. Mira
+ * versión por versión, porque un surco puede tener unas que ve y otras que no. Los días son los de `trafico.tren_circula_hasta`, que
+ * es lo que mira la base.
+ */
+async function losQueCirculan(
+  db: Db | Trx,
+  usuario: Usuario,
+  { empresa_id, linea, operador_empresa_id }: Alcance,
+  { tren, desde, sinContar }: { tren: string; desde: FechaCivil; sinContar: string | null },
+) {
+  const { rows } = await sql<{ surco_id: string; tipo: TipoDeTren; hasta: string; la_ve: boolean }>`
+    select s.id as surco_id, s.tipo, g.hasta::text as hasta, ${versionesVisibles(usuario)("v")} as la_ve
+      from trafico.surcos s
+      join trafico.versiones_de_surco v on v.surco_id = s.id
+      cross join lateral (select coalesce(r.hasta, 'infinity') as hasta
+                            from trafico.vigencias_de_surco r where r.version_id = v.id offset 0) g
+     where s.empresa_id = ${empresa_id} and s.linea = ${linea} and s.operador_empresa_id = ${operador_empresa_id}
+       and s.tren = ${tren} and s.id is distinct from ${sinContar} and v.dias is not null and g.hasta >= ${desde}::date
+     order by g.hasta desc`.execute(db);
+  return { visto: rows.find((r) => r.la_ve) ?? null, hayOculto: rows.some((r) => !r.la_ve) };
 }
+
+/**
+ * Las versiones de pasajeros de un surco que todavía se pueden aprobar, la última primero, y si quien pide ve cada una. No es solo la
+ * última: si esa se venció, al descartarla la anterior se puede aprobar. La que tiene una posterior con su acto ya no.
+ */
+const enTramiteDe = (trx: Trx, usuario: Usuario, surcoId: string, hoy: FechaCivil) =>
+  trx
+    .selectFrom("trafico.versiones_de_surco as v")
+    .select([
+      "v.version as numero",
+      sql<boolean>`v.dias is not null`.as("circula"),
+      sql<string>`v.vigente_desde::text`.as("vigenteDesde"),
+      versionesVisibles(usuario)("v").as("la_ve"),
+    ])
+    .where("v.surco_id", "=", surcoId)
+    .where("v.tipo", "=", "pasajeros")
+    .where(sql<boolean>`v.vigente_desde > ${hoy}::date`)
+    .where(sql<boolean>`not exists (select 1 from trafico.descartes_de_surco d where d.version_id = v.id)`)
+    .where(
+      sql<boolean>`not exists (select 1 from trafico.versiones_de_surco p
+                                 join trafico.aprobaciones_de_surco a on a.version_id = p.id
+                                where p.surco_id = v.surco_id and p.version >= v.version)`,
+    )
+    .orderBy("v.version", "desc")
+    .execute();
 
 /**
  * El surco del mismo tren al que el alta corrige, o `null` si el número está libre; 409 si no se puede. Toma el
@@ -840,17 +891,22 @@ async function surcoQueReemplaza(
   await candadoDelSurco(trx, ultimo.id);
   const f = await ultimaFila(trx, usuario, ultimo.id);
   if (!f) throw new Error(`El surco ${ultimo.id} no tiene versiones`);
+  const tramites = await enTramiteDe(trx, usuario, ultimo.id, hoy);
+  const { visto, hayOculto } = await losQueCirculan(trx, usuario, alcance, {
+    tren,
+    desde: vigenteDesde,
+    sinContar: null,
+  });
   exigirTrenDisponible(
     {
       tipo: f.tipo,
+      ultima: f.version,
       loVe: f.ramales.every((ramal) => puede(usuario, "escribir", { tipo: TIPO, empresa: empresa_id, linea, ramal })),
-      enTramite:
-        versionDe(f).faltaAprobacion && f.vigente_desde > hoy
-          ? { numero: f.version, circula: f.dias !== null, vigenteDesde: f.vigente_desde }
-          : null,
-      circulaHasta: await circulaHasta(trx, alcance, tren, null),
+      enTramite: tramites.find((v) => v.la_ve) ?? null,
+      circulando: visto && { tipo: visto.tipo, hasta: visto.hasta, delUltimo: visto.surco_id === ultimo.id },
+      ocultoLoImpide: hayOculto || tramites.some((v) => !v.la_ve),
     },
-    { tren, tipo, operador: operador_empresa_id, linea, vigenteDesde },
+    { tren, tipo, operador: operador_empresa_id, linea },
   );
   return enlaceDe(f);
 }
@@ -927,16 +983,22 @@ export async function versionarSurco(
   const ramales = ramalesDe(horario.puntos);
   exigirRamales(usuario, { id, empresa: vista.empresa_id, linea: vista.linea }, ramales);
   const exigirQueSeCambie = async (db: Db | Trx, fila: FilaUltima) => {
-    if (fila.reemplazado) throw surcoReemplazado();
-    if (fila.visto !== entrada.version) throw versionCambiada();
+    exigirSinReemplazar(fila);
+    if (fila.vistas[0] !== entrada.version) throw versionCambiada();
     // Lo que se descarta mientras se mide no cambia el número: la última que vale es otra.
     if (fila.version_id !== vista.version_id || fila.motivo_del_descarte !== vista.motivo_del_descarte) {
       throw versionCambiada();
     }
     // El que está en lugar de otro no circula ningún día en que el otro todavía circula.
-    if (horario.dias.length > 0) {
-      exigirSinCircular(await circulaHasta(db, fila, fila.tren, id), horario.vigenteDesde);
-    }
+    if (horario.dias.length === 0) return;
+    const { tren, operador_empresa_id: operador, linea } = fila;
+    const { visto, hayOculto } = await losQueCirculan(db, usuario, fila, {
+      tren,
+      desde: horario.vigenteDesde,
+      sinContar: id,
+    });
+    if (visto) throw todaviaCirculaElAnterior(horario.vigenteDesde);
+    if (hayOculto) throw trenNoDisponible({ tren, operador, linea });
   };
   await exigirQueSeCambie(deps.db, vista);
   const kmSinVelocidad = await medir(deps, vista.linea, horario, entrada.aceptaKmSinVelocidad ? "todos" : []);
@@ -973,11 +1035,10 @@ export async function aprobarSurco(
   entrada: NuevaAprobacion,
 ): Promise<Surco> {
   const revisar = (fila: FilaUltima, hoy: FechaCivil) => {
-    if (fila.reemplazado) throw surcoReemplazado();
+    exigirSinReemplazar(fila);
+    exigirQueLaVea(fila, entrada.version);
     exigirSinDescartar(estadoDe(fila), entrada.version);
     exigirQueSeApruebe({ ...estadoDe(fila), vigenteDesde: fila.vigente_desde }, entrada.version, hoy);
-    // Un número que todavía no existe.
-    if (fila.version !== entrada.version) throw versionCambiada();
   };
   const vista = await ultimaVersion(deps.db, usuario, id);
   revisar(vista, hoyDe(deps));
@@ -1030,9 +1091,9 @@ export async function descartarVersion(
     await ultimaVersion(trx, usuario, id);
     await candadoDelSurco(trx, id);
     const antes = await ultimaVersion(trx, usuario, id);
-    if (antes.reemplazado) throw surcoReemplazado();
+    exigirSinReemplazar(antes);
+    exigirQueLaVea(antes, version);
     exigirQueSeDescarte(estadoDe(antes), version);
-    if (antes.version !== version) throw versionCambiada();
     const ahora = ahoraDe(deps);
     exigirMotivoCierto(motivo, antes.vigente_desde, fechaCivilAR(ahora));
     const { version_id, empresa_id, operador_empresa_id, linea, tipo } = antes;

@@ -336,12 +336,11 @@ export type UltimaVersion = {
   aprobada: boolean;
   /** Solo si están todas descartadas. */
   descartada: boolean;
-  /** El número más alto que ve quien pregunta, descartada o no: de otra no se le dice nada (contrato 7.2.10.2). */
-  masAlto: number;
 };
 
-export function exigirSinDescartar({ numero, descartada, masAlto }: UltimaVersion, pedida: number): void {
-  if (descartada ? pedida > masAlto : pedida <= numero || pedida > masAlto) return;
+/** `pedida` es una que quien pide ve: toda posterior a la última que vale está descartada. */
+export function exigirSinDescartar({ numero, descartada }: UltimaVersion, pedida: number): void {
+  if (!descartada && pedida <= numero) return;
   throw conflicto(
     "version-descartada",
     "Esa versión está descartada",
@@ -415,83 +414,115 @@ export function motivoDeLaCorreccion(escrito: string | undefined, reemplazado: T
   return texto;
 }
 
-/** Lo que hay con ese número de tren, de ese operador en esa línea. */
+/**
+ * Lo que impide el alta de un tren cuyo número ya está tomado, de ese operador en esa línea. Lo que quien pide no puede ver va solo
+ * en `ocultoLoImpide`, sin decir qué es (contrato 7.2.10.2).
+ */
 export type TrenYaCargado = {
+  /** El tipo de su último surco. */
   tipo: TipoDeTren;
+  /** El número de su última versión sin contar las descartadas. */
+  ultima: number;
   /** Si quien pide puede cambiar ese surco. */
   loVe: boolean;
-  /** La versión de pasajeros sin su acto que todavía se puede aprobar. */
+  /** La versión de pasajeros sin su acto que todavía se puede aprobar, si la ve. */
   enTramite: { numero: number; circula: boolean; vigenteDesde: FechaCivil } | null;
-  /** El último día en que circula, con cualquiera de sus surcos; `infinity` si no tiene fin, nulo si no circula ninguno. */
-  circulaHasta: string | null;
+  /** El que todavía circula el día pedido, si lo ve. */
+  circulando: SurcoQueCircula | null;
+  /** Una versión en trámite, o una que todavía circula ese día, que no ve. */
+  ocultoLoImpide: boolean;
 };
+/** `hasta` es el último día en que circula; `infinity` si no tiene fin. `delUltimo`: es el último surco del tren, y no uno anterior. */
+export type SurcoQueCircula = { tipo: TipoDeTren; hasta: string; delUltimo: boolean };
+type TrenPedido = { tren: string; operador: string; linea: string };
+
+const CONSULTALO = "Consultalo con quien planifica la línea entera en la concesionaria";
+
+/**
+ * Contrato 7.2.10.2: lo que lo impide es algo que quien pide no ve. Es siempre la misma respuesta, sea lo que sea: que el número está
+ * tomado no se puede ocultar, porque es uno solo por línea y operador.
+ */
+export const trenNoDisponible = ({ tren, operador, linea }: TrenPedido) =>
+  new ErrorDeDominio({
+    codigo: "tren-no-disponible",
+    titulo: "Ese número de tren no está disponible",
+    estado: 409,
+    detalle:
+      `El tren ${tren} no está disponible para ${operador} en la línea ${linea}: puede estar en ramales que no ves. ` +
+      CONSULTALO,
+    errores: [{ campo: "vigenteDesde", mensaje: "Ese número de tren no está disponible desde ese día" }],
+  });
 
 /**
  * Un tren es un solo surco, y un cambio es otra versión. Con otro tipo se da de alta de nuevo, para corregir uno mal cargado: el
- * anterior queda como historia, y el nuevo no circula ningún día en que el otro circula. A quien no ve el otro se le dice solo que
- * el número no está disponible (contrato 7.2.10.2).
+ * anterior queda como historia, y el nuevo no circula ningún día en que el otro circula. Primero va lo que quien pide puede ver, y
+ * se le dice igual haya o no algo más; lo que no ve se contesta al final y sin nombrarlo.
  */
 export function exigirTrenDisponible(
-  { tipo, loVe, enTramite, circulaHasta }: TrenYaCargado,
-  pedido: { tren: string; tipo: TipoDeTren; operador: string; linea: string; vigenteDesde: FechaCivil },
+  { tipo, ultima, loVe, enTramite, circulando, ocultoLoImpide }: TrenYaCargado,
+  pedido: TrenPedido & { tipo: TipoDeTren },
 ): void {
-  if (!loVe) {
-    throw conflicto(
-      "tren-no-disponible",
-      "Ese número de tren no está disponible",
-      `El tren ${pedido.tren} no está disponible para ${pedido.operador} en la línea ${pedido.linea}: puede estar en ramales ` +
-        "que no ves. Consultalo con quien planifica la línea entera en la concesionaria",
-    );
-  }
+  if (!loVe) throw trenNoDisponible(pedido);
   const yaTiene = (detalle: string) => conflicto("tren-con-surco", "Ese tren ya tiene su surco", detalle);
   if (tipo === pedido.tipo) {
     throw yaTiene(
       "Ese operador ya tiene el surco de ese tren en la línea: un horario nuevo se carga como otra versión",
     );
   }
-  const sigue = todaviaCircula(circulaHasta, pedido.vigenteDesde);
-  if (enTramite && !enTramite.circula && sigue) {
-    // Es la que lo saca de circulación: descartarla no serviría, porque el tren seguiría circulando.
-    throw yaTiene(
-      `El surco de ese tren es de tipo ${tipo} y la versión ${enTramite.numero}, que lo saca de circulación desde el ` +
-        `${enTramite.vigenteDesde}, espera su acto: registralo y cargá el alta desde ese día o después`,
-    );
-  }
   if (enTramite) {
+    const { numero, circula, vigenteDesde } = enTramite;
+    const hayPosterior = numero < ultima;
+    if (!circula && circulando?.delUltimo) {
+      // Es la que lo saca de circulación: descartarla no serviría, porque el tren seguiría circulando.
+      throw yaTiene(
+        `El surco de ese tren es de tipo ${tipo} y la versión ${numero}, que lo saca de circulación desde el ${vigenteDesde}, ` +
+          `espera su acto: ${hayPosterior ? `descartá antes la ${ultima}, que es posterior, ` : ""}registralo y cargá el alta ` +
+          "desde ese día o después",
+      );
+    }
     throw yaTiene(
-      `El surco de ese tren es de tipo ${tipo} y tiene una versión que todavía se puede aprobar: descartala antes de darlo de alta ` +
-        `como ${pedido.tipo}`,
+      `El surco de ese tren es de tipo ${tipo} y tiene la versión ${numero}, que todavía se puede aprobar: descartala antes de ` +
+        `darlo de alta como ${pedido.tipo}${hayPosterior ? `. Se descartan desde la última: primero la ${ultima}` : ""}`,
     );
   }
-  if (!sigue) return;
-  const sinFin = circulaHasta === "infinity";
-  throw yaTiene(
-    `El surco de ese tren es de tipo ${tipo} y el tren circula ${sinFin ? "sin fin" : `hasta el ${circulaHasta}`}. Para corregir ` +
-      `el tipo, ${sinFin ? `sacalo antes de circulación con otra versión (\`circula: false\`)${tipo === "pasajeros" ? ", registrá su acto" : ""} y ` : ""}cargá el alta desde el día ` +
-      "siguiente a ese o después",
-  );
+  if (circulando) {
+    const { hasta, delUltimo } = circulando;
+    if (!delUltimo) {
+      throw yaTiene(
+        `El tren circula hasta el ${hasta} con un surco anterior, de tipo ${circulando.tipo}: cargá el alta desde el día ` +
+          "siguiente a ese o después",
+      );
+    }
+    const sinFin = hasta === "infinity";
+    throw yaTiene(
+      `El surco de ese tren es de tipo ${tipo} y el tren circula ${sinFin ? "sin fin" : `hasta el ${hasta}`}. Para corregir ` +
+        `el tipo, ${sinFin ? `sacalo antes de circulación con otra versión (\`circula: false\`)${tipo === "pasajeros" ? ", registrá su acto" : ""} y ` : ""}cargá el alta desde el día ` +
+        "siguiente a ese o después",
+    );
+  }
+  if (ocultoLoImpide) throw trenNoDisponible(pedido);
 }
 
-const todaviaCircula = (circulaHasta: string | null, desde: FechaCivil) =>
-  circulaHasta === "infinity" || (circulaHasta !== null && circulaHasta >= desde);
-
 /** El que está en lugar de otro no empieza un día en que el otro todavía circula: serían dos con el mismo número. */
-export function exigirSinCircular(circulaHasta: string | null, vigenteDesde: FechaCivil): void {
-  if (!todaviaCircula(circulaHasta, vigenteDesde)) return;
-  throw conflicto(
+export const todaviaCirculaElAnterior = (vigenteDesde: FechaCivil) =>
+  conflicto(
     "tren-con-surco",
     "Ese tren ya tiene su surco",
     `El ${vigenteDesde} ese tren todavía circula con su surco anterior: elegí un día posterior`,
   );
-}
 
-/** Un surco que ya tiene otro en su lugar es historia: no se cambia, ni se aprueba ni se descarta nada en él. */
-export const surcoReemplazado = () =>
-  conflicto(
-    "surco-reemplazado",
-    "Ese surco ya tiene otro en su lugar",
-    "Ese tren se dio de alta de nuevo con otro tipo: el cambio se carga en el surco nuevo",
-  );
+/**
+ * Un surco que ya tiene otro en su lugar es historia: no se cambia, ni se aprueba ni se descarta nada en él. A quien no ve el otro
+ * no se le dice que está (contrato 7.2.10.2).
+ */
+export const surcoReemplazado = (veElOtro: boolean) =>
+  veElOtro
+    ? conflicto(
+        "surco-reemplazado",
+        "Ese surco ya tiene otro en su lugar",
+        "Ese tren se dio de alta de nuevo con otro tipo: el cambio se carga en el surco nuevo",
+      )
+    : conflicto("tren-no-disponible", "Ese surco ya no se puede cambiar", CONSULTALO);
 
 /** La base no acepta una hora de registro que se aparte de la suya: es lo que dice si un día ya empezó. */
 export const relojDesfasado = () =>
