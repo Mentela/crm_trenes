@@ -379,7 +379,7 @@ function rutasDeCriterios(app: FastifyInstance, dependencias: DependenciasDeAcce
         response: { 200: paginaDeCriterios, ...erroresDeLectura },
       },
     },
-    (request) => listarCriterios(dependencias, usuarioDe(request), request.query),
+    (request) => listarCriterios(dependencias, usuarioDe(request), request.query, request.log),
   );
 
   app.post<{ Body: DatosDeCriterios }>(
@@ -414,7 +414,7 @@ function rutasDeCriterios(app: FastifyInstance, dependencias: DependenciasDeAcce
         response: { 200: criterios, ...erroresDeLectura },
       },
     },
-    (request) => leerCriterios(dependencias, usuarioDe(request), request.params.id),
+    (request) => leerCriterios(dependencias, usuarioDe(request), request.params.id, request.log),
   );
 
   app.post<PorId>(
@@ -431,7 +431,7 @@ function rutasDeCriterios(app: FastifyInstance, dependencias: DependenciasDeAcce
         response: { 200: criterios, ...erroresDeEscritura },
       },
     },
-    (request) => publicarCriterios(dependencias, usuarioDe(request), request.params.id),
+    (request) => publicarCriterios(dependencias, usuarioDe(request), request.params.id, request.log),
   );
 }
 

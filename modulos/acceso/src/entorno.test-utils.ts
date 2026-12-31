@@ -93,6 +93,8 @@ export type Entorno = {
   dependencias: DependenciasDeAcceso;
   reloj: RelojDePrueba;
   app: FastifyInstance;
+  /** Cada línea que escribió el log de la app, en JSON. */
+  log: string[];
   token(usuario: Usuario): Promise<string>;
   cerrar(): Promise<void>;
 };
@@ -132,9 +134,14 @@ export async function prepararEntorno(): Promise<Entorno> {
   // 10 de junio de 2026, en la etapa de transición (antes de la TdP).
   const reloj = relojDePrueba("2026-06-10T15:00:00-03:00");
   const dependencias: DependenciasDeAcceso = { db, concesion: CONCESION, reloj };
-  const app = Fastify();
+  const log: string[] = [];
+  const app = Fastify({ logger: { level: "trace", stream: { write: (linea: string) => void log.push(linea) } } });
   app.setErrorHandler((error, request, reply) => {
     const problema = aProblema(normalizar(error), { instance: request.url.split("?")[0] ?? request.url });
+    // Como `ponerReintento` de `apps/api/src/app.ts` (T1-642): lo que dice cuánto esperar sale con `Retry-After`.
+    if (error instanceof ErrorDeDominio && "reintentarEnSegundos" in error) {
+      reply.header("retry-after", String(error.reintentarEnSegundos));
+    }
     reply.status(problema.status).type("application/problem+json").send(problema);
   });
   await app.register(swagger, { openapi: { openapi: "3.1.0", info: { title: "pruebas", version: "0" } } });
@@ -162,6 +169,7 @@ export async function prepararEntorno(): Promise<Entorno> {
     dependencias,
     reloj,
     app,
+    log,
     token: (u) => emisor.tokenDe(u),
     async cerrar() {
       await app.close();
