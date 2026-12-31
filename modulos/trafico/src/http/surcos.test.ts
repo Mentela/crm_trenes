@@ -669,6 +669,65 @@ describe("contra la velocidad vigente de la vía", () => {
     );
   });
 
+  it("REQ-TRA-005: aceptar los km sin velocidad no tapa lo que se sabe de ellos: la de una sola vía o la de una precaución, con su boletín", async () => {
+    const rechazado = async () => {
+      const lento = () => alta({ ...enMinutos(20), aceptaKmSinVelocidad: true });
+      return (await noGuardaNada(lento, 422, "surco-mas-rapido-que-la-via")).errores;
+    };
+    red.velocidades = [{ ramal: "c3", kmDesde: 0, kmHasta: 100, via: "ascendente", kmPorHora: 30 }];
+    const mensaje = "Ramal c3, del km 0 al 20 en 20 min: hacen falta 40 min. Lo impide del km 0 al 20, a 30 km/h";
+    expect(await rechazado()).toEqual([{ campo: "recorrido/1", mensaje }]);
+    const { versiones } = await creado({ ...enMinutos(40), aceptaKmSinVelocidad: true });
+    expect(versiones[0].kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 0, kmHasta: 20, porque: "sin-dato" }]);
+    // Entre el 5 y el 15 no hay ningún tramo, y ahí hay una precaución a 20 km/h.
+    red.velocidades = [{ ramal: "c3", kmDesde: 0, kmHasta: 100, kmPorHora: 60 }];
+    red.tramos = [
+      { ramal: "c3", kmDesde: 0, kmHasta: 5 },
+      { ramal: "c3", kmDesde: 15, kmHasta: 100 },
+    ];
+    red.precauciones = [{ ramal: "c3", ...precaucion({ kmDesde: 5, kmHasta: 15, velocidad: 20 }) }];
+    expect(await rechazado()).toEqual([
+      {
+        campo: "recorrido/1",
+        mensaje:
+          "Ramal c3, del km 0 al 20 en 20 min: hacen falta 40 min. Lo impide del km 5 al 15, a 20 km/h por la precaución " +
+          "del boletín BV-12",
+      },
+    ]);
+    const conPrecaucion = await creado({ tren: "9", ...enMinutos(40), aceptaKmSinVelocidad: true });
+    expect(conPrecaucion.versiones[0].kmSinVelocidad).toEqual([
+      { ramal: "c3", kmDesde: 5, kmHasta: 15, porque: "sin-via" },
+    ]);
+  });
+
+  it("REQ-TRA-005: el que cruza la medianoche en que un tramo mejora y otro empeora se mide con la menor de los dos días en cada km", async () => {
+    // El miércoles 21 los primeros 10 km bajan de 60 a 10 km/h y los otros 10 suben de 10 a 60.
+    const [antes, desde] = [{ hasta: "2027-04-21" }, { desde: "2027-04-21" }];
+    red.velocidades = [
+      { ramal: "c3", kmDesde: 0, kmHasta: 10, kmPorHora: 60, ...antes },
+      { ramal: "c3", kmDesde: 0, kmHasta: 10, kmPorHora: 10, ...desde },
+      { ramal: "c3", kmDesde: 10, kmHasta: 100, kmPorHora: 10, ...antes },
+      { ramal: "c3", kmDesde: 10, kmHasta: 100, kmPorHora: 60, ...desde },
+    ];
+    const hasta = (hora: string) => ({
+      recorrido: [
+        { ramal: "c3", km: 0, hora: "23:30" },
+        { ramal: "c3", km: 20, hora },
+      ],
+    });
+    const r = await noGuardaNada(() => alta(hasta("00:40+1")), 422, "surco-mas-rapido-que-la-via");
+    expect(r.errores).toEqual([
+      {
+        campo: "recorrido/1",
+        mensaje:
+          "Desde el 2027-04-20: Ramal c3, del km 0 al 20 en 70 min: hacen falta 120 min. Lo impide del km 0 al 20, a 10 km/h",
+      },
+    ]);
+    await creado(hasta("01:30+1"));
+    // El que no sale el martes no se cruza con el cambio.
+    await creado({ tren: "9", dias: [1, 3], ...hasta("00:40+1") });
+  });
+
   it("REQ-TRA-005: un punto fuera de la red, o en un ramal de otra línea, se rechaza aunque se acepten los km sin velocidad", async () => {
     const lejos = [enMinutos(20).recorrido[0], { ramal: "c3", km: 200, hora: "23:00" }];
     const inexistente = enMinutos(20).recorrido.map((p) => ({ ...p, ramal: "zz" }));
@@ -944,6 +1003,38 @@ describe("quién ve y quién escribe", () => {
       await noGuardaNada(() => aprobar(id, 1, {}, usuario), 404);
     }
     expect((await pedir(ANA, "GET", `${SURCOS}/sur_no-existe`)).statusCode).toBe(404);
+  });
+
+  it("REQ-TRA-005: un id mal escrito contesta igual que uno que no existe, en todas las rutas que reciben uno", async () => {
+    await creado({ tipo: "pasajeros" });
+    const cuerpo = { version: 1, vigenteDesde: MAS(10), ...HORARIO };
+    const inexistente = "sur_00000000-0000-4000-8000-000000000000";
+    /** Sin el id, que es lo único distinto. */
+    const contesta = async (id: string, usuario: Usuario) => {
+      const url = `${SURCOS}/${id}`;
+      const respuestas = [
+        await pedir(usuario, "GET", url),
+        await pedir(usuario, "POST", `${url}/versiones`, cuerpo),
+        await pedir(usuario, "POST", `${url}/versiones`, {}),
+        await pedir(usuario, "POST", `${url}/aprobacion`, { version: 1, ...ACTO }),
+        await pedir(usuario, "GET", `${SURCOS}?despuesDe=${id}`),
+        await pedir(usuario, "GET", `${SURCOS}?sinAprobar=true&despuesDe=${id}`),
+        await pedir(usuario, "GET", `${SURCOS}/diagrama?fecha=${MAS(5)}&despuesDe=${id}`),
+      ];
+      return respuestas.map((r) => {
+        const { codigo, titulo, title, surcos } = r.json();
+        return { estado: r.statusCode, codigo, titulo, title, surcos };
+      });
+    };
+    const antes = await loGuardado();
+    for (const usuario of [ANA, OPERADOR]) {
+      const debe = await contesta(inexistente, usuario);
+      expect(debe.map((r) => r.estado)).toEqual([404, 404, 404, 404, 200, 200, 200]);
+      for (const id of ["%00", "sur_%00", `${inexistente}%00`, "sur_no-existe"]) {
+        expect(await contesta(id, usuario), id).toEqual(debe);
+      }
+    }
+    expect(await loGuardado()).toEqual(antes);
   });
 
   it("REQ-TRA-005: un operador o un subcontratista lee solo sus surcos, sin los textos escritos, y quien ve todo sí los lee", async () => {

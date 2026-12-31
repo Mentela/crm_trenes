@@ -82,15 +82,150 @@ describe("el recorrido contra la velocidad de la vía", () => {
       { ...VIA, kmDesde: 20, kmHasta: 30, via: "ascendente" },
       { ...VIA, kmDesde: 31, kmHasta: 40 },
     ];
-    // Los 19 km medidos piden 19 min; con la velocidad de al lado en el resto pedirían 40.
-    const { impedimentos, kmSinVelocidad } = await medir([punto(0, 0), punto(40, 19)], vias, [], { tramos });
+    // Los 29 km de los que se sabe algo piden 29 min, también los 10 de los que se sabe la de una sola vía; con la velocidad de
+    // al lado en el resto pedirían 40.
+    const { impedimentos, kmSinVelocidad } = await medir([punto(0, 0), punto(40, 29)], vias, [], { tramos });
     expect(impedimentos).toEqual([]);
     expect(kmSinVelocidad).toEqual([
       { ramal: "c3", kmDesde: 10, kmHasta: 30, porque: "sin-dato" },
       { ramal: "c3", kmDesde: 30, kmHasta: 31, porque: "sin-via" },
     ]);
     // Lo que sí se sabe alcanza para rechazarlo.
-    expect(await mensajes([punto(0, 0), punto(40, 18)], vias, [], { tramos })).toHaveLength(1);
+    expect(await mensajes([punto(0, 0), punto(40, 28)], vias, [], { tramos })).toHaveLength(1);
+  });
+
+  it("REQ-TRA-005: en doble vía, si falta la velocidad de una, la que se sabe de la otra igual pone el tope", async () => {
+    const una: VelocidadEnMemoria[] = [{ ...VIA, via: "ascendente", kmPorHora: 30 }];
+    const { impedimentos, kmSinVelocidad } = await medir([punto(0, 0), punto(60, 30)], una);
+    expect(impedimentos.map((i) => i.mensaje)).toEqual([
+      "Ramal c3, del km 0 al 60 en 30 min: hacen falta 120 min. Lo impide del km 0 al 60, a 30 km/h",
+    ]);
+    expect(kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 0, kmHasta: 60, porque: "sin-dato" }]);
+    expect(await mensajes([punto(0, 0), punto(60, 120)], una)).toEqual([]);
+    // Una precaución más rápida que la vía conocida no la sube, y una más lenta la baja.
+    expect(await mensajes([punto(0, 0), punto(60, 120)], una, [{ kmHasta: 60, velocidad: 50 }])).toEqual([]);
+    expect(await mensajes([punto(0, 0), punto(60, 120)], una, [{ kmHasta: 60, velocidad: 20 }])).toEqual([
+      expect.stringContaining("hacen falta 180 min. Lo impide del km 0 al 60, a 20 km/h por la precaución"),
+    ]);
+  });
+
+  it("REQ-TRA-005: una precaución A también cuenta en los km que no son de ningún tramo, y el rechazo nombra su boletín", async () => {
+    // Entre el 10 y el 20 no hay vía; los otros 10 km piden 10 min y esos, a 20 km/h, 30.
+    const tramos = [
+      { ...C3, kmHasta: 10 },
+      { ...C3, kmDesde: 20 },
+    ];
+    const en = (minutos: number) =>
+      medir([punto(0, 0), punto(20.5, minutos)], [VIA], [{ kmDesde: 10, kmHasta: 20, velocidad: 20 }], { tramos });
+    expect((await en(41)).impedimentos).toEqual([]);
+    const { impedimentos, kmSinVelocidad } = await en(40);
+    expect(impedimentos.map((i) => i.mensaje)).toEqual([
+      "Ramal c3, del km 0 al 20,5 en 40 min: hacen falta 41 min. Lo impide del km 10 al 20, a 20 km/h por la precaución del boletín BV-12",
+    ]);
+    expect(kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 10, kmHasta: 20, porque: "sin-via" }]);
+  });
+
+  it("REQ-TRA-005: al que le faltan 30 segundos se lo rechaza, y también al que le falta uno", async () => {
+    // A 60 km/h, 10,5 km son 10 min y 30 s; 10,017 km, 10 min y 1 s.
+    for (const km of [10.5, 10.017]) {
+      expect(await mensajes([punto(0, 0), punto(km, 10)], [VIA]), String(km)).toEqual([
+        expect.stringContaining("en 10 min: hacen falta 11 min"),
+      ]);
+      expect(await mensajes([punto(0, 0), punto(km, 11)], [VIA]), String(km)).toEqual([]);
+    }
+    expect(await mensajes([punto(0, 0), punto(10, 10)], [VIA])).toEqual([]);
+  });
+
+  describe("el tren que pasa la medianoche", () => {
+    const [LUNES, MARTES, MIERCOLES] = ["2027-04-05", "2027-04-06", "2027-04-07"];
+    const el = (dia: string | undefined, otro: string | undefined) => ({
+      ...(dia ? { desde: dia } : {}),
+      ...(otro ? { hasta: otro } : {}),
+    });
+    /** Sale a las 23:30 y recorre 20 km en esos minutos. */
+    const deNoche = (minutos: number) => [punto(0, 1410), punto(20, 1410 + minutos)];
+
+    it("REQ-TRA-005: si esa noche un tramo mejora y otro empeora, cada km vale con la menor de las velocidades de los dos días", async () => {
+      // Con la vía de un solo día, cualquiera de los dos, harían falta 70 min.
+      const vias = [
+        { ...VIA, kmHasta: 10, ...el(undefined, MARTES) },
+        { ...VIA, kmHasta: 10, kmPorHora: 10, ...el(MARTES, undefined) },
+        { ...VIA, kmDesde: 10, kmPorHora: 10, ...el(undefined, MARTES) },
+        { ...VIA, kmDesde: 10, ...el(MARTES, undefined) },
+      ];
+      expect(await mensajes(deNoche(70), vias)).toEqual([
+        "Ramal c3, del km 0 al 20 en 70 min: hacen falta 120 min. Lo impide del km 0 al 20, a 10 km/h",
+      ]);
+      expect(await mensajes(deNoche(119), vias)).toHaveLength(1);
+      expect(await mensajes(deNoche(120), vias)).toEqual([]);
+      // El que llega antes de la medianoche encuentra solo la de ese día.
+      expect(await mensajes([punto(0, 1300), punto(20, 1370)], vias)).toEqual([]);
+    });
+
+    it("REQ-TRA-005: también si lo que cambia es una precaución, un tramo o el dato de la velocidad", async () => {
+      const vias = [
+        { ...VIA, kmHasta: 10, ...el(undefined, MARTES) },
+        { ...VIA, kmHasta: 10, kmPorHora: 10, ...el(MARTES, undefined) },
+        { ...VIA, kmDesde: 10 },
+      ];
+      // Termina a las 23:45 del lunes y el tramo de al lado empeora el martes.
+      const lunes = [{ kmDesde: 10, kmHasta: 20, velocidad: 10, rigeHasta: `${LUNES}T23:45:00-03:00` }];
+      expect(await mensajes(deNoche(119), vias, lunes)).toEqual([
+        expect.stringMatching(
+          /hacen falta 120 min.*del km 0 al 10, a 10 km\/h; del km 10 al 20, a 10 km\/h por la prec/,
+        ),
+      ]);
+      expect(await mensajes(deNoche(120), vias, lunes)).toEqual([]);
+      // Del 10 al 20, a 10 km/h, deja de ser de la concesión, o se queda sin velocidad, esa medianoche.
+      const seVa = [...vias.slice(0, 2), { ...VIA, kmDesde: 10, kmPorHora: 10, ...el(undefined, MARTES) }];
+      const cortado = [
+        { ...C3, kmHasta: 10 },
+        { ...C3, kmDesde: 10, kmHasta: 15, hasta: MARTES },
+        { ...C3, kmDesde: 15 },
+      ];
+      for (const [tramos, porque, kmHasta] of [
+        [cortado, "sin-via", 15],
+        [[C3], "sin-dato", 20],
+      ] as const) {
+        const con = (minutos: number) => medir(deNoche(minutos), seVa, [], { tramos: [...tramos] });
+        expect((await con(119)).impedimentos).toHaveLength(1);
+        const { impedimentos, kmSinVelocidad } = await con(120);
+        expect(impedimentos).toEqual([]);
+        expect(kmSinVelocidad).toContainEqual({ ramal: "c3", kmDesde: 10, kmHasta, porque });
+      }
+    });
+
+    it("REQ-TRA-005: si pasa más de una medianoche entre dos puntos, cuentan todos los días", async () => {
+      // 90 km: cada día hay otros 30 a 3 km/h (10 h), y lo demás a 60. Un día solo pide 11 h; los tres, 30 h.
+      const vias = [0, 30, 60].flatMap((kmDesde, i) =>
+        [LUNES, MARTES, MIERCOLES].map((dia, d) => ({
+          ...VIA,
+          kmDesde,
+          kmHasta: kmDesde + 30,
+          kmPorHora: i === d ? 3 : 60,
+          ...el(dia, ["2027-04-06", "2027-04-07", "2027-04-08"][d]),
+        })),
+      );
+      expect(await mensajes([punto(0, 1430), punto(90, 1430 + 1470)], vias)).toEqual([
+        expect.stringContaining("hacen falta 1800 min"),
+      ]);
+    });
+
+    it("REQ-TRA-005: un punto tiene que ser de la red el día en que el tren está ahí, no el anterior ni el siguiente", async () => {
+      const vias = [VIA];
+      const conBaja = [
+        { ...C3, kmHasta: 10 },
+        { ...C3, kmDesde: 10, hasta: MARTES },
+      ];
+      expect((await medir(deNoche(60), vias, [], { tramos: conBaja })).fueraDeLaRed).toEqual([1]);
+      expect((await medir([punto(20, 1410), punto(0, 1470)], vias, [], { tramos: conBaja })).fueraDeLaRed).toEqual([]);
+      const conAlta = [
+        { ...C3, kmHasta: 10 },
+        { ...C3, kmDesde: 10, desde: MARTES },
+      ];
+      expect((await medir(deNoche(60), vias, [], { tramos: conAlta })).fueraDeLaRed).toEqual([]);
+      expect((await medir([punto(20, 1410), punto(0, 1470)], vias, [], { tramos: conAlta })).fueraDeLaRed).toEqual([0]);
+    });
   });
 
   it("REQ-TRA-005: una precaución A baja la velocidad de sus km, también donde falta la permanente, y una que no la limita no cuenta", async () => {

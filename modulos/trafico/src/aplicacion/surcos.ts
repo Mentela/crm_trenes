@@ -10,7 +10,7 @@ import { auditar } from "@crm/auditoria";
 import { condicionDeAlcance, enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
 import { exigir, filtroDeAlcance, SIN_RESTRICCION, tieneRol, type Usuario } from "@crm/identidad";
-import { noEncontrado, nuevoId } from "@crm/nucleo";
+import { esIdDe, noEncontrado, nuevoId } from "@crm/nucleo";
 import { type FechaCivil, fechaCivilAR, sumarDias } from "@crm/plazos";
 import type { ConsultasDeRed, UbicacionEnLaRed } from "@crm/red-ferroviaria/contratos";
 import type { RawBuilder } from "kysely";
@@ -128,6 +128,8 @@ export type FiltroDeSurcos = Paginado & { sinAprobar?: boolean };
 export type FiltroDelDiagrama = Paginado & { fecha?: string };
 
 const TIPO = "Surco";
+/** Uno mal escrito no llega a la base, que falla con un carácter nulo: contesta lo mismo que uno que no existe. */
+const esIdDeSurco = (id: string) => esIdDe("sur", id);
 const DETALLE = "Los surcos los planifica solo la concesionaria de la línea";
 
 /**
@@ -284,6 +286,7 @@ async function paginaDe(
   if (filtro.linea) consulta = consulta.where("s.linea", "=", filtro.linea);
   if (filtro.despuesDe) {
     const { despuesDe } = filtro;
+    if (!esIdDeSurco(despuesDe)) return { surcos: [], siguiente: null };
     // Con el mismo alcance: el id de un surco ajeno contesta igual que uno que no existe.
     consulta = consulta.where("s.orden", "<", (eb) =>
       eb
@@ -341,6 +344,7 @@ export async function leerDiagrama(deps: DependenciasDeTrafico, usuario: Usuario
 
 /** Un surco con las versiones que el usuario puede ver, la última primero. */
 export async function leerSurco(deps: DependenciasDeTrafico, usuario: Usuario, id: string): Promise<Surco> {
+  if (!esIdDeSurco(id)) throw noEncontrado(TIPO, id);
   const filas = await consultaDeVersiones(deps.db)
     .where("s.id", "=", id)
     .where(versionesVisibles(usuario)("v"))
@@ -380,6 +384,7 @@ export function exigirPermisoDePlanificar(deps: DependenciasDeTrafico, usuario: 
 
 /** La última versión del surco, si es del alcance del usuario (404) y es de la concesionaria (403, también al que corre el tren). */
 async function ultimaVersion(db: Db | Trx, usuario: Usuario, id: string): Promise<Fila> {
+  if (!esIdDeSurco(id)) throw noEncontrado(TIPO, id);
   const fila = await consultaDeVersiones(db)
     .where("s.id", "=", id)
     .orderBy("v.version", "desc")
