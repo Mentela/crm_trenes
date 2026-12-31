@@ -316,6 +316,54 @@ describe("solo esa espera es `auditoria-ocupada`", () => {
     expect(await loQueQuedoDe("cancelada")).toEqual(NADA);
   });
 
+  // Los dos que siguen prueban por separado las dos condiciones de `vencioLaEspera` (T1-671). En la cancelación de arriba
+  // fallan las dos juntas, y con una sola alcanza para no traducirla: sacar la otra no se notaba. El corte lo da la base
+  // de verdad; lo único que se simula es el reloj con el que `auditar()` mide la espera.
+  it("REQ-PLA-003: por el mensaje: una cancelación pedida sale como la dio la base aunque el tiempo del tope haya pasado", async () => {
+    const deVerdad = performance.now.bind(performance);
+    let salto = 0;
+    const reloj = vi.spyOn(performance, "now").mockImplementation(() => deVerdad() + salto);
+    try {
+      const { error } = await conLaCabezaTomada(async () => {
+        const cancelada = falla(enTransaccion(base.dbApp, (trx) => crearCosa(trx, "cancelada-tarde")));
+        const pid = await vi.waitFor(async () => {
+          const [primero] = await enEspera();
+          expect(primero).toBeDefined();
+          return primero;
+        });
+        // Desde acá, para `auditar()` ya pasó el tope: lo único que distingue esta cancelación es el mensaje.
+        salto = ESPERA_DE_LA_CABEZA_MS * 2;
+        await base.pool.query("select pg_cancel_backend($1)", [pid]);
+        return cancelada;
+      });
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect(error).toMatchObject({ code: "57014", message: expect.stringMatching(/user request/) });
+    } finally {
+      reloj.mockRestore();
+    }
+    expect(await loQueQuedoDe("cancelada-tarde")).toEqual(NADA);
+  });
+
+  it("REQ-PLA-003: por el tiempo: un corte por `statement_timeout` antes de que pase el tope sale como lo dio la base", async () => {
+    // El reloj quieto: para `auditar()` no pasó nada de tiempo. Es lo que se ve si salta el reloj de la base (SPEC).
+    const reloj = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    try {
+      const { error } = await conLaCabezaTomada(() =>
+        falla(
+          enTransaccion(base.dbApp, async (trx) => {
+            await sql`select set_config('statement_timeout', '300ms', true)`.execute(trx);
+            await crearCosa(trx, "corte-temprano");
+          }),
+        ),
+      );
+      expect(error).not.toBeInstanceOf(ErrorDeDominio);
+      expect(error).toMatchObject({ code: "57014", message: expect.stringMatching(/statement timeout/) });
+    } finally {
+      reloj.mockRestore();
+    }
+    expect(await loQueQuedoDe("corte-temprano")).toEqual(NADA);
+  });
+
   it("REQ-PLA-003: un corte por el tope de quien llama con la cabeza ya tomada sale como lo dio la base", async () => {
     await base.pool.query(`
       create function prueba.demorar() returns trigger language plpgsql as
