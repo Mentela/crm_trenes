@@ -632,7 +632,7 @@ export const reclamo = {
           type: "boolean",
           description:
             "Dentro de los 2 años, sin deterioro respecto del inicio y con el acta de constatación de la AC adjunta " +
-            "con su huella y confirmada por otra persona",
+            "con su huella, confirmada por otra persona y no anterior al Acta de TdP que rige",
         },
         cita: { type: ["string", "null"], description: "La cita del contrato 9.6.7 cuando aplica" },
         detalle: { type: "string" },
@@ -654,6 +654,13 @@ export const reclamo = {
             apoyo: { type: "string", enum: APOYOS_DE_LA_CONSTATACION },
             huellaDelActa: { type: ["string", "null"] },
             detalle: { type: "string" },
+            anteriorALaTdp: {
+              type: "string",
+              description:
+                "Solo si el acta se marcó al congelar un inventario inicial y sigue siendo anterior al Acta de TdP que rige: " +
+                "AAAA-MM-DD de esa TdP. No da el escudo del 9.6.7 y está para revisión. No hay ruta que la resuelva; deja " +
+                "de estar si se congela otra línea del bien con una TdP no posterior al acta y esa pasa a regir",
+            },
           },
         },
       },
@@ -767,8 +774,9 @@ export const erroresDeLaConstatacion = {
   503: auditoriaOcupada,
   409: problema(
     "Esa acta (la misma huella SHA-256) ya está adjunta a otro reclamo (`conflicto`), u otro pedido tiene tomado el " +
-      "reclamo o la misma acta desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-252): no se " +
-      "sube nada; volvé a intentarlo",
+      "reclamo o la misma acta desde hace más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-252), o se " +
+      "está congelando un inventario inicial de la empresa y no terminó en ese tiempo (`reclamo-ocupado`, T1-369): no " +
+      "se sube nada; volvé a intentarlo",
   ),
   422: problema(
     "Falta el estado que figura en el acta, quién constató, la fecha o el PDF (`constatacion-incompleta`, todas en " +
@@ -817,7 +825,9 @@ export const erroresDeEscrituraDeReclamos = {
   404: problema("El reclamo, su bien o el bien nuevo están fuera del alcance del usuario"),
   409: problema(
     "Otra persona cambió el reclamo: volvé a cargarlo; o, en un cambio, otro pedido tiene tomado el reclamo desde hace " +
-      "más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-307): no cambia nada; volvé a intentarlo",
+      "más de la espera máxima, 5 s por omisión (`reclamo-ocupado`, T1-307); o, en un alta o un cambio, se está " +
+      "congelando un inventario inicial de la empresa y no terminó en ese tiempo (`reclamo-ocupado`, T1-369): no cambia " +
+      "nada; volvé a intentarlo",
   ),
   422: problema(
     "Falta la fecha (no futura), la referencia de la AC o qué reclama, o el estado constatado no es de la escala " +

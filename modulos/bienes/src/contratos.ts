@@ -72,6 +72,8 @@ export const EVENTOS_DE_BIENES = {
   constatacionDelReclamoAdjuntada: { tipo: "bienes.constatacion-del-reclamo-adjuntada", version: 1 },
   constatacionDelReclamoConfirmada: { tipo: "bienes.constatacion-del-reclamo-confirmada", version: 1 },
   huellaDeLaConstatacionComunicada: { tipo: "bienes.huella-de-la-constatacion-comunicada", version: 1 },
+  // T1-369: al congelar, un acta de constatación ya adjunta queda anterior a la TdP que pasa a regir.
+  constatacionAnteriorALaTdpMarcada: { tipo: "bienes.constatacion-anterior-a-la-tdp-marcada", version: 1 },
   cierreDeFotosPedido: { tipo: "bienes.cierre-de-fotos-pedido", version: 1 },
   cierreDeFotosConfirmado: { tipo: "bienes.cierre-de-fotos-confirmado", version: 1 },
   cierreDeFotosRechazado: { tipo: "bienes.cierre-de-fotos-rechazado", version: 1 },
@@ -384,6 +386,31 @@ export type DatosConstatacionDelReclamo = {
   autor: string;
 };
 
+/**
+ * El congelamiento de un inventario inicial dejó el acta de constatación de un reclamo anterior al Acta de TdP que rige: no
+ * da el escudo del 9.6.7 y queda para revisión (REQ-BIE-007; contrato 9.6.7 y 5.4.2; T1-369).
+ */
+export type DatosConstatacionAnteriorALaTdp = {
+  reclamoId: string;
+  constatacionId: string;
+  bienId: string;
+  empresaId: string;
+  /** La línea y el ramal del reclamo: la línea puede no ser la que se congeló. */
+  linea: string;
+  ramal: string | null;
+  /** El inventario inicial que la marcó. */
+  inventarioInicialId: string;
+  /** AAAA-MM-DD de la constatación que figura en el acta. */
+  fechaDeConstatacion: string;
+  /** AAAA-MM-DD del Acta de TdP que rige para el bien con ese congelamiento; uno posterior puede cambiarla. */
+  fechaDeLaTdp: string;
+  /** La que queda con la marca: nunca `no_sancionable`. */
+  calificacion: CalificacionDeReclamo;
+  /** ISO 8601 del congelamiento. */
+  en: string;
+  autor: string;
+};
+
 /** La comunicación fehaciente de la huella del acta de constatación de un reclamo (contrato 34.3; ADR 0017, D). */
 export type DatosHuellaDeLaConstatacionComunicada = {
   comunicacionId: string;
@@ -548,6 +575,10 @@ export type EventoConstatacionDelReclamoConfirmada = Evento<
 export type EventoHuellaDeLaConstatacionComunicada = Evento<
   "bienes.huella-de-la-constatacion-comunicada",
   DatosHuellaDeLaConstatacionComunicada
+>;
+export type EventoConstatacionAnteriorALaTdpMarcada = Evento<
+  "bienes.constatacion-anterior-a-la-tdp-marcada",
+  DatosConstatacionAnteriorALaTdp
 >;
 export type EventoCierreDeFotosPedido = Evento<"bienes.cierre-de-fotos-pedido", DatosCierreDeFotos>;
 export type EventoCierreDeFotosConfirmado = Evento<"bienes.cierre-de-fotos-confirmado", DatosCierreDeFotos>;

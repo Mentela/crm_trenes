@@ -28,7 +28,9 @@ import {
 } from "../dominio/pedidoDeCongelamiento.ts";
 import { recursoDelInventario } from "./actaDelInventario.ts";
 import { actorDe, ahoraDe, type DependenciasDeBienes } from "./bienes.ts";
+import { candadoDeLasConstataciones } from "./candadoDeLasConstataciones.ts";
 import { type Db, instante, limiteDeListado, sinCitarLaFila, type Trx } from "./comun.ts";
+import { type ConstatacionesMarcadas, marcarAnterioresALaTdp } from "./constatacionesAnterioresALaTdp.ts";
 import {
   type ContenidoDelInventarioInicial,
   contenidoDelInventario,
@@ -62,6 +64,9 @@ export type PedidoDeCongelarConSuContenido = PedidoDeCongelar & {
   } | null;
 };
 
+/** El pedido confirmado y las constataciones que quedaron anteriores a la TdP del inventario congelado (T1-369). */
+export type PedidoConfirmado = PedidoDeCongelar & { constatacionesAnterioresALaTdp: ConstatacionesMarcadas };
+
 export type FiltroDePedidosDeCongelamiento = {
   linea?: string;
   estado?: EstadoDePedidoDeCongelamiento;
@@ -88,13 +93,13 @@ async function pedidoAutorizado(db: Db | Trx, usuario: Usuario, accion: Accion, 
  * Responde un pedido abierto. Autoriza antes de tomar el candado, y con él tomado vuelve a leer el pedido: si otra
  * persona lo respondió mientras tanto, 409. `exigirPersona` es la separación de funciones.
  */
-async function responder(
+async function responder<R extends PedidoDeCongelar>(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   id: string,
   exigirPersona: (pedidoPor: string, actor: string) => void,
-  trabajo: (trx: Trx, pedido: PedidoDeCongelar) => Promise<PedidoDeCongelar>,
-): Promise<PedidoDeCongelar> {
+  trabajo: (trx: Trx, pedido: PedidoDeCongelar) => Promise<R>,
+): Promise<R> {
   exigirConcesionarioDelPedido(usuario);
   const { empresaId, linea, pedidoPor } = await pedidoAutorizado(deps.db, usuario, "escribir", id);
   exigirPersona(pedidoPor, actorDe(usuario));
@@ -158,20 +163,28 @@ export async function pedirCongelamiento(
  * tomado vuelve a comparar con el acta de la red y a calcular la huella: si alguna no es la del pedido, 409 y no congela
  * nada. El valor al azar es el guardado al pedir; sin él, 409 (T1-564). El inventario y el pedido se escriben en la misma
  * transacción, con su auditoría y sus eventos.
+ *
+ * Contrato 9.6.7 y 5.4.2 (T1-369): en la misma transacción marca las constataciones de la AC ya adjuntas que quedan
+ * anteriores a la TdP que pasa a regir. El candado de las constataciones de la empresa va después del del informe y antes
+ * del de la red y de auditar: adjuntar un acta también lo toma antes de auditar.
  */
 export async function confirmarCongelamiento(
   deps: DependenciasDeBienes,
   usuario: Usuario,
   id: string,
-): Promise<PedidoDeCongelar> {
+): Promise<PedidoConfirmado> {
   return responder(deps, usuario, id, exigirQueRespondaOtraPersona, async (trx, pedido) => {
     const { empresaId, linea, fechaDelActa, referenciaDelActa } = pedido;
+    await candadoDeLasConstataciones(trx, empresaId, "exclusivo");
     const sal = exigirSalDelPedido(await salDelPedido(trx, id));
     const aCongelar = await loQueSeCongela(trx, deps, empresaId, linea, { fechaDelActa, referenciaDelActa }, sal);
     exigirMismoContenido(pedido.huella, aCongelar.huella);
     const quien = { autor: actorDe(usuario), ahora: ahoraDe(deps) };
     const inventarioId = await guardarInventarioInicial(trx, aCongelar, quien, pedido);
-    return terminarPedido(trx, id, { estado: "confirmado", inventarioId }, quien);
+    const bienes = aCongelar.contenido.bienes.map((b) => b.bienId);
+    const marcadas = await marcarAnterioresALaTdp(trx, usuario, { id: inventarioId, empresaId, linea, bienes }, quien);
+    const confirmado = await terminarPedido(trx, id, { estado: "confirmado", inventarioId }, quien);
+    return { ...confirmado, constatacionesAnterioresALaTdp: marcadas };
   });
 }
 

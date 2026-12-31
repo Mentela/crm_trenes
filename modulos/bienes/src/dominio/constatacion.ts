@@ -14,7 +14,7 @@ import {
   esEstadoDeBien,
   fechaValida,
 } from "./bienes.ts";
-import { type RespaldoDeLaConstatacion, texto } from "./lineaDeBase.ts";
+import { type RespaldoDeLaConstatacion, texto, textoDeLaMarca } from "./lineaDeBase.ts";
 import { faltasDeLaPersona } from "./textosEnLaAuditoria.ts";
 
 export type { RespaldoDeLaConstatacion } from "./lineaDeBase.ts";
@@ -60,6 +60,39 @@ export function tdpQueRige(deLaLineaDelReclamo: string | null, deLaLineaDeBase: 
     .map((fecha) => aFechaArgentina(fecha) ?? fecha)
     .sort();
   return presentes.at(-1) ?? null;
+}
+
+/** Lo que cita cada marca de un acta anterior a la TdP que pasa a regir (T1-369). */
+export const CITA_DE_LA_MARCA = "Contrato 9.6.7 y 5.4.2";
+
+/**
+ * Si un acta de constatación es anterior a la TdP que rige (contrato 9.6.7 y 5.4.2; T1-369), con el límite de
+ * `faltaPorFechaAnterior`: la misma fecha no es anterior.
+ */
+export function anteriorALaTdp(fechaDeConstatacion: string, fechaDeLaTdp: string): boolean {
+  const constatacion = aFechaArgentina(fechaDeConstatacion);
+  const tdp = aFechaArgentina(fechaDeLaTdp);
+  return constatacion !== null && tdp !== null && constatacion < tdp;
+}
+
+/**
+ * La fecha de la TdP que rige si el acta de constatación está marcada y sigue siendo anterior a ella; si no, `null`
+ * (contrato 9.6.7 y 5.4.2; T1-369). Es la única regla que dice si una marca vale: quita el escudo y se muestra solo con
+ * esto. La marca es el registro de lo que pasó al congelar y no cambia, pero la TdP que rige sí: si después se congela
+ * otra línea con el bien en su inventario y una TdP más temprana, esa pasa a ser su línea de base (`tdpQueRige`). Así el
+ * resultado no depende del orden en que se congelan las líneas.
+ */
+export function tdpDeLaMarcaVigente({
+  marcada,
+  fechaDeConstatacion,
+  fechaDeLaTdp,
+}: {
+  marcada: boolean;
+  fechaDeConstatacion: string;
+  /** La del Acta de TdP que rige hoy para el bien, no la de cuando se marcó. */
+  fechaDeLaTdp: string | null;
+}): string | null {
+  return marcada && fechaDeLaTdp !== null && anteriorALaTdp(fechaDeConstatacion, fechaDeLaTdp) ? fechaDeLaTdp : null;
 }
 
 /**
@@ -158,12 +191,14 @@ export type ApoyoDeLaConstatacion = (typeof APOYOS_DE_LA_CONSTATACION)[number];
 /**
  * En qué se apoya la constatación de un reclamo, para la respuesta de la calificación: el acta adjunta con su huella
  * (confirmada o no por otra persona) o «sin acta de constatación». No afirma que la AC constató nada: quién constató lo
- * verifica una persona mirando el PDF.
+ * verifica una persona mirando el PDF. Si el acta está marcada y sigue siendo anterior a la TdP que rige, lo dice, con la
+ * fecha de esa TdP (T1-369; `tdpDeLaMarcaVigente`): está para revisión y no da el escudo.
  */
 export function apoyoDeLaConstatacion(respaldo: RespaldoDeLaConstatacion | null): {
   apoyo: ApoyoDeLaConstatacion;
   huellaDelActa: string | null;
   detalle: string;
+  anteriorALaTdp?: string;
 } {
   if (respaldo === null) {
     return {
@@ -173,13 +208,21 @@ export function apoyoDeLaConstatacion(respaldo: RespaldoDeLaConstatacion | null)
         "Se apoya en: sin acta de constatación; el estado constatado, si vino, no cuenta para el escudo del 9.6.7",
     };
   }
-  const acta = `Se apoya en: acta de constatación adjunta (huella ${respaldo.huellaDelActa})`;
+  const { anteriorALaTdp } = respaldo;
+  const marca = anteriorALaTdp === undefined ? {} : { anteriorALaTdp };
+  const acta = `Se apoya en: acta de constatación adjunta (huella ${respaldo.huellaDelActa})${textoDeLaMarca(respaldo)}`;
   const quien = "; quién constató lo verifica una persona mirando el PDF";
   return respaldo.confirmada
-    ? { apoyo: "acta_confirmada", huellaDelActa: respaldo.huellaDelActa, detalle: `${acta}, confirmada${quien}` }
+    ? {
+        apoyo: "acta_confirmada",
+        huellaDelActa: respaldo.huellaDelActa,
+        detalle: `${acta}, confirmada${quien}`,
+        ...marca,
+      }
     : {
         apoyo: "acta_sin_confirmar",
         huellaDelActa: respaldo.huellaDelActa,
         detalle: `${acta}, falta que la confirme una persona distinta de quien la cargó${quien}`,
+        ...marca,
       };
 }
