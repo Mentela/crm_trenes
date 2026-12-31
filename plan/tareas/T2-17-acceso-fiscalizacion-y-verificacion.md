@@ -6,7 +6,7 @@ modulo: modulos/acceso
 estado: lista
 depende: [T2-119]
 requisitos: [REQ-ACC-020, REQ-ACC-021, REQ-ACC-022]
-requiere_humano: false
+requiere_humano: true
 ---
 
 ## Objetivo
@@ -42,3 +42,4 @@ Fiscalizar en forma continua las condiciones de cada operador y su material roda
 - **Sensible, prioridad alta, antes de que circule un tren de otro operador.** Al cerrarla lleva la sección «Para la revisión final»: tema 4 (Quién firma y con qué cargo).
 - Ajustada en la revisión de la PR #53 (2026-11-27): la separación de funciones vaga se reemplaza por una completa para que el operador solo adjunte evidencia y no acepte, habilite ni levante lo propio.
 - Ajustada en la segunda ronda de revisión de la PR #53 (2026-11-27): aceptar evidencia, pasar a apto o no apto, habilitar material rodante, medir rueda y cargar la compatibilidad a mano quedan solo para el `concesionario` (también el subcontratista recibe 403), porque son registros de toda la concesión sin ramal; el subcontratista solo registra verificaciones e inmovilizaciones en sus ramales y no levanta la inmovilización que puso otra empresa ni la del concesionario.
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): queda marcada como sensible, como ya decía su nota.

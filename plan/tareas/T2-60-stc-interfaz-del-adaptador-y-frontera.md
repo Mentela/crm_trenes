@@ -19,6 +19,11 @@ Definir la interfaz propia por la que el resto del sistema habla con el STC, sin
 - `src/adaptador/contrato.ts` exporta la batería de tests de contrato como una función que recibe una fábrica de adaptadores; corre contra una implementación de prueba en esta tarea y contra el simulador en T2-61. Cada adaptador real futuro tiene que pasarla (test REQ-STC-001).
 - Cada mensaje recibido se guarda y publica su evento en la misma transacción (outbox) (test REQ-STC-001).
 - La interfaz no tiene ninguna operación para emitir, alterar o cancelar una AUV ni para frenar o liberar el freno de un tren: un test recorre la interfaz y falla si aparece una (test REQ-STC-004).
+- **Se aplica el [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md).** Tampoco hay operaciones para bloquear o liberar una sección, pedir, confirmar o liberar una interrupción, aceptar una permisiva, anular el FAT ni mandar un mensaje a un tren (test REQ-STC-004).
+- El test compara contra la lista exacta de operaciones permitidas, al compilar y al ejecutar: una que no está falla, se llame como se llame. Los tipos son cerrados y el único texto libre que viaja al tren es «Contacto», con formato y largo limitados (tests REQ-STC-004).
+- Una baja sin las dos personas y sus horas se rechaza. «Sin confirmar» es un estado propio, distinto de rechazado (tests).
+- La batería de contrato prueba que un reintento lleva el mismo identificador y conserva el orden.
+- El adaptador de prueba no se puede montar en producción. Sin adaptador, el envío queda registrado como «no aplicada» (tests).
 - Toda escritura hacia el STC (restricción, programación, catálogo) sale de un registro aprobado con usuario, hora y número de origen, y un envío sin ese origen se rechaza (test REQ-STC-004).
 - Ningún otro módulo importa el adaptador: hablan con el STC por eventos y por el `contratos.ts` del módulo (revisión de imports con `pnpm limites`).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
@@ -39,3 +44,5 @@ Definir la interfaz propia por la que el resto del sistema habla con el STC, sin
 - Antes de escribir código se le propone a la sesión de revisión la frontera con la seguridad vital. Lo pidió el 2026-12-29.
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): la frontera quedó acordada con la sesión de revisión y está en el [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md). No incluye ningún adaptador real ni conexión de red.
+- **Sensible, prioridad alta.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).

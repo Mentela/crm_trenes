@@ -24,6 +24,9 @@ requiere_humano: true
 - El test que lista los flujos detecta también `almacen?.subir(`, la llamada partida en dos renglones, el almacén con otro nombre, una función exportada en un solo renglón y las subcarpetas. Si alguno no se puede, el `SPEC.md` dice ese límite.
 - Un envío ya guardado se busca antes de controlar las fechas, después de exigir el rol y el alcance. Hoy contesta 422 si después se adelantó la toma de posesión (test).
 - La regla de los números de T1-683 queda dentro de `controlar`, después de buscar el envío ya guardado, como en puntos y pasivos: el reintento de algo ya guardado contesta como antes (test).
+- En las cinco rutas que aceptan varios archivos (inspecciones, implementación de una acción correctiva, medidas de un incidente, comunicación de un pasivo detectado y cierre de una remediación), uno que pasa del máximo da 413 y no deja nada en el almacén, tampoco cuando el grande es el último (un test por ruta).
+- El 413 dice cuál archivo es, por ejemplo «Foto 2», y su tamaño en MB. Lo arma ambiente, sin tocar `plataforma/archivos` (test).
+- `SPEC.md` deja de decir que la API todavía no pasa el tamaño máximo.
 - La consulta de lo anotado y no usado (`SPEC.md`) cubre también estos archivos.
 - Si hace falta una migración, no borra ni reescribe datos. Si no entra en una PR legible, se parte en otra tarea antes de cerrarla.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
@@ -39,3 +42,4 @@ requiere_humano: true
 - Propuesta al partir [T1-665](T1-665-ambiente-prioridad-alta-la-clave-de-un-archivo-se-anota-antes-de-subirlo.md), 2026-12-31, como pidió la sesión de revisión.
 - Ajustada el 2026-12-31 por [T2-115](T2-115-plan-seguimientos-de-la-pr-668.md): suma cuatro criterios. Va después de [T1-683](T1-683-ambiente-prioridad-alta-un-numero-fuera-de-rango-no-traba-la-cola-del-telefono.md), que es del mismo módulo (revisión de la PR #668).
 - Ajustada el 2026-12-31 por [T2-122](T2-122-plan-partida-de-t2-17-y-seguimientos-de-la-pr-673.md): suma dónde queda la regla de los números (nota de T1-683).
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): suma tres criterios sobre el tamaño de los archivos (revisión de la PR #685).
