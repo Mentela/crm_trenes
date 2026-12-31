@@ -15,6 +15,8 @@
 //     inc. 4). Lo dice `outbox.externo`, y se mira en 1, 3 y 4: una entrega que ya estaba queda `no_realizada`.
 //  6. Si un trabajo falla, el error va a `alFallar` en cada intento, y a pg-boss, que lo guarda en la base, solo la
 //     clase y el código (fallas.ts; Ley 25.326, art. 4; T1-541). A la consola va solo el resumen (T1-632).
+//  7. Lo que agota sus intentos queda en `eventos.entregas_agotadas` antes de que pg-boss borre el trabajo, y vuelve a la
+//     cola si una persona lo pide: `registrarAgotadas()` y `atenderReenvios()` (revisionDeAgotadas.ts; T1-656).
 import http, { type OutgoingHttpHeaders } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -22,6 +24,7 @@ import { enTransaccion, type Kysely, sql, type Transaction } from "@crm/db";
 import { noEncontrado, nuevoId, type Reloj, relojDelSistema } from "@crm/nucleo";
 import { CompiledQuery } from "kysely";
 import type { JobInsert, PgBoss } from "pg-boss";
+import { COLA_INTERNA, COLA_WEBHOOKS, type TrabajoDeWebhook, type TrabajoInterno } from "./colas.ts";
 import { opcionDeDesarrollo } from "./desarrollo.ts";
 import { type Direccion, direccionPermitida, type Resolver, resolverDelSistema } from "./destinos.ts";
 import { AvisoDelDespachador, avisar, codigoSeguro, IntentoFallido, porLaConsola, registrarFalla } from "./fallas.ts";
@@ -29,15 +32,11 @@ import { coincide, filtroValido } from "./filtros.ts";
 import { firmar } from "./firma.ts";
 import { crearControlDeEnvio, type Decision, MarcaSinRespuesta } from "./marca.ts";
 import { quitarReservados } from "./reservados.ts";
+import { crearRevisionDeAgotadas } from "./revisionDeAgotadas.ts";
 import type { EstadoDeEntrega, TablasDeEventos } from "./tablas.ts";
 import type { Evento } from "./tipos.ts";
 
-export const COLA_INTERNA = "eventos-internos";
-export const COLA_WEBHOOKS = "eventos-webhooks";
-
-export type TrabajoInterno = { suscriptor: string; eventoId: string };
-/** `intentosPrevios`: solo al reencolar una retenida o pausada, los intentos que ya tenía y no cuentan para agotarla. */
-export type TrabajoDeWebhook = { entregaId: string; intentosPrevios?: number };
+export { COLA_INTERNA, COLA_WEBHOOKS, type TrabajoDeWebhook, type TrabajoInterno };
 
 /**
  * Handler de otro módulo. `manejar` recibe la transacción donde se marca la recepción: lo que escriba ahí se
@@ -101,7 +100,12 @@ export type Despachador = {
   reencolarRetenidas(): Promise<number>;
   /** Un lote de pausadas vuelve a la cola si su suscripción está activa; devuelve cuántas. No lee la marca. */
   reencolarPausadas(): Promise<number>;
-  iniciar(opciones?: { cadaMs?: number; sondeoSegundos?: number }): Promise<void>;
+  /** Un lote de entregas que agotaron sus intentos queda en `eventos.entregas_agotadas`; devuelve cuántas. */
+  registrarAgotadas(): Promise<number>;
+  /** Cierra las agotadas que ya se recibieron y encola un lote de las que se pidió reenviar; devuelve cuántas atendió. */
+  atenderReenvios(): Promise<number>;
+  /** `revisionMs`: cada cuánto se buscan las que agotaron sus intentos. Por defecto, un minuto. */
+  iniciar(opciones?: { cadaMs?: number; sondeoSegundos?: number; revisionMs?: number }): Promise<void>;
   detener(): Promise<void>;
 };
 
@@ -510,6 +514,18 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     return decision.accion === "enviar" ? devolverALaCola("retenida", "reencolada") : 0;
   }
 
+  const { registrarAgotadas, atenderReenvios } = crearRevisionDeAgotadas({
+    db,
+    lote,
+    asegurarColas,
+    async encolar(trx, internos, externos) {
+      const conexion = { db: adaptadorDe(trx) };
+      const conPolitica = <T extends object>(trabajos: T[]) => trabajos.map((data) => ({ data, ...reintentos }));
+      if (internos.length) await boss.insert(COLA_INTERNA, conPolitica(internos), conexion);
+      if (externos.length) await boss.insert(COLA_WEBHOOKS, conPolitica(externos), conexion);
+    },
+  });
+
   /** `alFallarElEnvio`: el error original de un envío que no llegó a tener respuesta; en la fila queda solo un motivo. */
   async function intentarEntrega(
     entregaId: string,
@@ -646,15 +662,15 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
 
   let temporizadores: ReturnType<typeof setInterval>[] = [];
   let trabajando = false;
+  /** Las pasadas del barrido que están corriendo: `detener` las espera, para no cerrar la base en el medio. */
+  const pasadasEnCurso = new Set<Promise<void>>();
 
   /** Corre `pasada` cada `cadaMs`, sin superponerla, y la repite sin esperar mientras el lote salga completo. */
   function barrer(pasada: () => Promise<number>, cadaMs: number, alFallarLaPasada: (error: unknown) => void) {
     let barriendo = false;
-    return setInterval(async () => {
-      if (barriendo) return;
-      barriendo = true;
+    const barrido = async () => {
       try {
-        while ((await pasada()) === lote) {
+        while ((await pasada()) === lote && trabajando) {
           // quedan más: sigue sin esperar al próximo tic
         }
       } catch (error) {
@@ -662,10 +678,32 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
       } finally {
         barriendo = false;
       }
+    };
+    return setInterval(() => {
+      if (barriendo) return;
+      barriendo = true;
+      const enCurso = barrido().finally(() => pasadasEnCurso.delete(enCurso));
+      pasadasEnCurso.add(enCurso);
     }, cadaMs);
   }
 
-  async function iniciar({ cadaMs = 1000, sondeoSegundos = 2 } = {}) {
+  /**
+   * Cada `cadaMs` sería leer muy seguido los trabajos de siete días. La primera pasada no espera: si el worker estuvo parado,
+   * va antes que el mantenimiento de pg-boss, que corre al minuto y borra los trabajos viejos.
+   */
+  function revisarCada(revisionMs: number) {
+    let revisadas = Number.NEGATIVE_INFINITY;
+    return async () => {
+      const ahora = performance.now();
+      if (ahora - revisadas < revisionMs) return 0;
+      revisadas = ahora;
+      const cuantas = await registrarAgotadas();
+      if (cuantas === lote) revisadas = Number.NEGATIVE_INFINITY;
+      return cuantas;
+    };
+  }
+
+  async function iniciar({ cadaMs = 1000, sondeoSegundos = 2, revisionMs = 60_000 } = {}) {
     if (trabajando) return;
     trabajando = true;
     try {
@@ -714,6 +752,8 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
         }
         alFallar(error);
       }),
+      barrer(revisarCada(revisionMs), cadaMs, alFallar),
+      barrer(atenderReenvios, cadaMs, alFallar),
     ];
   }
 
@@ -724,7 +764,18 @@ export function crearDespachador<Esquema>(opciones: OpcionesDeDespachador<Esquem
     trabajando = false;
     await boss.offWork(COLA_INTERNA, { wait: true });
     await boss.offWork(COLA_WEBHOOKS, { wait: true });
+    await Promise.all(pasadasEnCurso);
   }
 
-  return { despacharOutbox, procesarInterno, entregar, reencolarRetenidas, reencolarPausadas, iniciar, detener };
+  return {
+    despacharOutbox,
+    procesarInterno,
+    entregar,
+    reencolarRetenidas,
+    reencolarPausadas,
+    registrarAgotadas,
+    atenderReenvios,
+    iniciar,
+    detener,
+  };
 }

@@ -36,6 +36,7 @@ const filas = async <T>(consulta: string) => (await base.pool.query<T & Record<s
 
 /** Privilegios por columna de eventos que crm_worker recibe directamente (0003): `tabla.columna: privilegio`. */
 const DIRECTOS_EN_EVENTOS = [
+  "entregas.actualizada_en: SELECT",
   "entregas.actualizada_en: UPDATE",
   "entregas.estado: SELECT",
   "entregas.estado: UPDATE",
@@ -50,6 +51,21 @@ const DIRECTOS_EN_EVENTOS = [
   "entregas.ultimo_codigo: SELECT",
   "entregas.ultimo_codigo: UPDATE",
   "entregas.ultimo_error: UPDATE",
+  "entregas_agotadas.cerrada_en: UPDATE",
+  "entregas_agotadas.cierre: UPDATE",
+  "entregas_agotadas.codigo: INSERT",
+  "entregas_agotadas.codigo: UPDATE",
+  "entregas_agotadas.entrega_id: INSERT",
+  "entregas_agotadas.evento_id: INSERT",
+  "entregas_agotadas.id: INSERT",
+  "entregas_agotadas.intentos: INSERT",
+  "entregas_agotadas.intentos: UPDATE",
+  "entregas_agotadas.primera_vez_en: INSERT",
+  "entregas_agotadas.reenviada_en: UPDATE",
+  "entregas_agotadas.suscriptor: INSERT",
+  "entregas_agotadas.tipo: INSERT",
+  "entregas_agotadas.ultima_vez_en: INSERT",
+  "entregas_agotadas.ultima_vez_en: UPDATE",
   "outbox.datos: SELECT",
   "outbox.despachado_en: SELECT",
   "outbox.despachado_en: UPDATE",
@@ -71,8 +87,22 @@ const DIRECTOS_EN_EVENTOS = [
   "suscripciones.url: SELECT",
 ];
 
-/** Lo que crm_worker hereda de crm_app en eventos (0002, T1-227): publicar en el outbox. */
+/** Lo que crm_worker hereda de crm_app en eventos: publicar en el outbox (0002, T1-227), y ver las entregas agotadas y pedir su reenvío (0008, T1-656). */
 const HEREDADOS_EN_EVENTOS = [
+  "entregas_agotadas.cerrada_en: SELECT",
+  "entregas_agotadas.cierre: SELECT",
+  "entregas_agotadas.codigo: SELECT",
+  "entregas_agotadas.entrega_id: SELECT",
+  "entregas_agotadas.evento_id: SELECT",
+  "entregas_agotadas.id: SELECT",
+  "entregas_agotadas.intentos: SELECT",
+  "entregas_agotadas.primera_vez_en: SELECT",
+  "entregas_agotadas.reenviada_en: SELECT",
+  "entregas_agotadas.reenvio_pedido_en: SELECT",
+  "entregas_agotadas.reenvio_pedido_en: UPDATE",
+  "entregas_agotadas.suscriptor: SELECT",
+  "entregas_agotadas.tipo: SELECT",
+  "entregas_agotadas.ultima_vez_en: SELECT",
   "outbox.datos: INSERT",
   "outbox.externo: INSERT",
   "outbox.id: INSERT",
@@ -129,7 +159,7 @@ describe("permisos de crm_worker", () => {
     expect(rutinas).toEqual([]);
   });
 
-  it("REQ-PLA-004: lo efectivo de crm_worker sobre cada columna y tabla de eventos es lo directo más el INSERT que hereda de crm_app, sin DELETE ni TRUNCATE", async () => {
+  it("REQ-PLA-004: lo efectivo de crm_worker sobre cada columna y tabla de eventos es lo directo más lo que hereda de crm_app, sin DELETE ni TRUNCATE", async () => {
     const columnas = await filas<{ privilegio: string }>(`
       select c.relname || '.' || a.attname || ': ' || p.privilegio as privilegio
         from pg_class c
@@ -242,6 +272,11 @@ describe("permisos de crm_worker", () => {
     ["truncate en entregas", "truncate eventos.entregas"],
     ["update del evento de una entrega", "update eventos.entregas set evento_id = 'evt_x'"],
     ["leer ultimo_error de entregas", "select ultimo_error from eventos.entregas"],
+    ["delete en entregas agotadas", "delete from eventos.entregas_agotadas"],
+    ["truncate en entregas agotadas", "truncate eventos.entregas_agotadas"],
+    ["cambiar el evento de una agotada", "update eventos.entregas_agotadas set evento_id = 'evt_x'"],
+    ["cambiar el suscriptor de una agotada", "update eventos.entregas_agotadas set suscriptor = 'x.y'"],
+    ["cambiar desde cuándo está agotada", "update eventos.entregas_agotadas set primera_vez_en = now()"],
     ["crear una tabla en eventos", "create table eventos.otra (id int)"],
     ["crear una tabla en pgboss", "create table pgboss.otra (id int)"],
     ["crear un esquema", "create schema del_worker"],
@@ -260,7 +295,7 @@ describe("permisos de crm_worker", () => {
 });
 
 describe("crm_app no recibió nada del worker", () => {
-  it("REQ-PLA-004: en todo el esquema eventos, crm_app tiene exactamente USAGE e INSERT en las siete columnas del outbox", async () => {
+  it("REQ-PLA-004: en todo el esquema eventos, crm_app tiene exactamente USAGE, INSERT en las siete columnas del outbox y, en las entregas agotadas, SELECT y UPDATE del pedido de reenvío", async () => {
     const acl = await filas<{ objeto: string; privilegio: string }>(`
       with app as (select oid from pg_roles where rolname = 'crm_app')
       select 'esquema eventos' as objeto, a.privilege_type as privilegio
@@ -280,6 +315,20 @@ describe("crm_app no recibió nada del worker", () => {
        where p.pronamespace = 'eventos'::regnamespace and a.grantee = app.oid
       order by 1, 2`);
     expect(acl).toEqual([
+      { objeto: "entregas_agotadas.cerrada_en", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.cierre", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.codigo", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.entrega_id", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.evento_id", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.id", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.intentos", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.primera_vez_en", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.reenviada_en", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.reenvio_pedido_en", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.reenvio_pedido_en", privilegio: "UPDATE" },
+      { objeto: "entregas_agotadas.suscriptor", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.tipo", privilegio: "SELECT" },
+      { objeto: "entregas_agotadas.ultima_vez_en", privilegio: "SELECT" },
       { objeto: "esquema eventos", privilegio: "USAGE" },
       { objeto: "outbox.datos", privilegio: "INSERT" },
       { objeto: "outbox.externo", privilegio: "INSERT" },
@@ -291,7 +340,7 @@ describe("crm_app no recibió nada del worker", () => {
     ]);
   });
 
-  it("REQ-PLA-004: crm_app no tiene nada sobre recepciones, suscripciones ni entregas, ni SELECT o UPDATE en el outbox", async () => {
+  it("REQ-PLA-004: crm_app no tiene nada sobre recepciones, suscripciones ni entregas, ni SELECT o UPDATE en el outbox, y sobre las agotadas solo lo de la 0008", async () => {
     const efectivos = await filas<{ privilegio: string }>(`
       select c.relname || coalesce('.' || a.attname, '') || ': ' || p.privilegio as privilegio
         from pg_class c
