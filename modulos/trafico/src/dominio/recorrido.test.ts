@@ -3,7 +3,7 @@
 import type { VelocidadesDeTramo } from "@crm/red-ferroviaria/contratos";
 import { describe, expect, it } from "vitest";
 import { crearRedEnMemoria, precaucion, type ViaEnMemoria } from "../redEnMemoria.test-utils.ts";
-import { lecturasDe, medirRecorrido, type Punto } from "./recorrido.ts";
+import { cambiosDeLaRed, lecturasDe, medirRecorrido, type Punto, salidasDespuesDe } from "./recorrido.ts";
 
 const DIA = "2027-04-05";
 const punto = (km: number, llega: number, sale = llega, ramal = "c3"): Punto => ({ ramal, km, llega, sale });
@@ -140,5 +140,33 @@ describe("el recorrido contra la velocidad de la vía", () => {
     const { fueraDeLaRed } = await medir([punto(0, 0), punto(100, 200), punto(120, 400)], [VIA]);
     expect(fueraDeLaRed).toEqual([2]);
     expect((await medir([punto(0, 0), punto(100, 200)], [VIA])).fueraDeLaRed).toEqual([]);
+  });
+
+  it("REQ-TRA-005: después de cada cambio de la red se mide el primer día que circula, y el tren que pasa la medianoche, también si salió el día anterior", () => {
+    const deDia = [punto(0, 480), punto(20, 500)];
+    const deNoche = [punto(0, 1430), punto(20, 1450)];
+    const todos = (dia: string) => dia;
+    /** Solo los miércoles 7, 14 y 21 de abril. */
+    const miercoles = (dia: string) => ["2027-04-07", "2027-04-14", "2027-04-21"].find((d) => d >= dia) ?? "";
+    expect(salidasDespuesDe(["2027-04-16", "2027-04-10"], deDia, DIA, todos)).toEqual(["2027-04-10", "2027-04-16"]);
+    expect(salidasDespuesDe(["2027-04-10"], deNoche, DIA, todos)).toEqual(["2027-04-09", "2027-04-10"]);
+    expect(salidasDespuesDe(["2027-04-15"], deDia, DIA, miercoles)).toEqual(["2027-04-21"]);
+    // El que sale el 14 a la noche ya encuentra el cambio del 15.
+    expect(salidasDespuesDe(["2027-04-15"], deNoche, DIA, miercoles)).toEqual(["2027-04-14", "2027-04-21"]);
+    // El primer día ya se midió.
+    expect(salidasDespuesDe(["2027-04-06"], deNoche, DIA, todos)).toEqual(["2027-04-06"]);
+  });
+
+  it("REQ-TRA-005: los cambios salen de la vigencia de cada velocidad, de cada tramo y de cada precaución, por día argentino", async () => {
+    const red = crearRedEnMemoria();
+    red.vias = [{ ...VIA, desde: "2027-04-01", hasta: "2027-05-01" }];
+    // Termina el 9 a las 22:00 de la Argentina: el 9 todavía rige.
+    const p = precaucion({ rigeDesde: "2027-04-05T12:00:00.000Z", rigeHasta: "2027-04-10T01:00:00.000Z" });
+    red.precauciones = [{ ramal: "c3", ...p }];
+    const conexion = {} as Parameters<typeof red.velocidadesDeTramo>[0];
+    const lectura = await red.velocidadesDeTramo(conexion, { ramal: "c3", fecha: DIA, kmDesde: 0, kmHasta: 20 });
+    const tramos = [{ vigenteDesde: "2027-03-01", vigenteHasta: "2028-01-01" }];
+    expect(cambiosDeLaRed(lectura, tramos, DIA).sort()).toEqual(["2027-04-10", "2027-05-01", "2028-01-01"]);
+    expect(cambiosDeLaRed(lectura, [], "2027-03-15").sort()).toContain("2027-04-05");
   });
 });

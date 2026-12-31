@@ -1,6 +1,7 @@
 // Implementación en memoria del puerto `ConsultasDeRed` (ADR 0009 §2: el consumidor prueba contra una implementación de la
 // interfaz escrita en sus propios tests; la base es la real). Contesta `tramo` y `velocidadesDeTramo` con lo que se le pasa y
 // anota cada consulta de velocidades. Cada segmento de velocidad es de un tramo concesionado; donde no hay ninguno, no hay vía.
+import { inicioDelDiaAR, sumarDias } from "@crm/plazos";
 import {
   type ConsultaDeTramo,
   type ConsultasDeRed,
@@ -61,8 +62,8 @@ export function crearRedEnMemoria(): RedEnMemoria {
         kmDesde: via.kmDesde,
         kmHasta: via.kmHasta,
         origen: { tipo: "anexo-i" as const, linea, pagina: 1, fila: 1 },
-        vigenteDesde: "2027-03-01",
-        vigenteHasta: null,
+        vigenteDesde: via.desde ?? "2027-03-01",
+        vigenteHasta: via.hasta ?? null,
       };
       return { ramal, km, fecha, dentro: true, tramo } as Awaited<ReturnType<ConsultasDeRed["tramo"]>>;
     },
@@ -94,7 +95,7 @@ export function crearRedEnMemoria(): RedEnMemoria {
           cargaPorEje: SIN_DATO,
         }));
       const precauciones = red.precauciones
-        .filter((p) => p.ramal === ramal && Math.min(p.kmDesde, p.kmHasta) <= hasta)
+        .filter((p) => p.ramal === ramal && rigeEseDia(p, fecha) && Math.min(p.kmDesde, p.kmHasta) <= hasta)
         .filter((p) => desde <= Math.max(p.kmDesde, p.kmHasta))
         .map(({ ramal: _ramal, ...p }) => p);
       return { ramal, kmDesde: consulta.kmDesde, kmHasta: consulta.kmHasta, fecha, segmentos, precauciones };
@@ -103,4 +104,8 @@ export function crearRedEnMemoria(): RedEnMemoria {
   return red;
 }
 
+/** Como la red: las que rigen en algún momento de ese día argentino. */
+const rigeEseDia = ({ rigeDesde, rigeHasta }: PrecaucionVigente, fecha: string) =>
+  new Date(rigeDesde) < inicioDelDiaAR(sumarDias(fecha, 1)) &&
+  (rigeHasta === null || new Date(rigeHasta) > inicioDelDiaAR(fecha));
 const rige = (v: ViaEnMemoria, fecha: string) => (v.desde ?? "") <= fecha && (v.hasta === undefined || fecha < v.hasta);

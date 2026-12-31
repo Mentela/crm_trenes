@@ -18,7 +18,7 @@ export const erroresAlLeerElDiagrama = {
 
 const VELOCIDAD =
   "`surco-invalido`: datos del recorrido, del horario o de la vigencia. `surco-mas-rapido-que-la-via`: no respeta la " +
-  "velocidad vigente, con el tramo que lo impide. `km-sin-velocidad`: hay km sin dato y no se aceptaron. Todas las faltas en " +
+  "velocidad de la vía, con el tramo que lo impide y, si es por un cambio posterior ya cargado, desde qué día. `km-sin-velocidad`: hay km sin dato y no se aceptaron. Todas las faltas en " +
   "`errores`";
 const SIN_RED = problema("`red-sin-conexion`: no se pudo comparar con la velocidad de la vía; no se guardó nada");
 
@@ -38,7 +38,7 @@ export const erroresAlVersionarSurco = {
 export const erroresAlAprobarSurco = {
   ...erroresAlVersionarSurco,
   409: problema(
-    "`version` no es la última; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
+    "`version-reemplazada`: esa versión ya tiene una posterior; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
       "de pasajeros, uno por versión, y va antes de su vigencia",
   ),
   422: problema(`\`aprobacion-invalida\`: datos del acto. ${VELOCIDAD}`),

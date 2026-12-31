@@ -5,7 +5,14 @@ import { sql } from "@crm/db";
 import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
 import { sumarDias } from "@crm/plazos";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { aprobarSurco, crearSurco, leerSurco, versionarSurco } from "../aplicacion/index.ts";
+import {
+  aprobarSurco,
+  crearSurco,
+  leerDiagrama,
+  leerSurco,
+  listarSurcos,
+  versionarSurco,
+} from "../aplicacion/index.ts";
 import { concesionarioDe, type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 import { crearRedEnMemoria, precaucion } from "../redEnMemoria.test-utils.ts";
 
@@ -348,6 +355,30 @@ describe("el surco", () => {
     await noGuardaNada(() => versionar(id, 1, { circula: false }), 422, "surco-invalido");
   });
 
+  it("REQ-TRA-005: el alta de un tren que no circula se rechaza en ese campo: no se crea uno que sí circula", async () => {
+    const r = await noGuardaNada(() => alta({ circula: false }), 422, "surco-invalido");
+    expect(r.errores).toEqual([
+      { campo: "circula", mensaje: expect.stringContaining("El alta es de un tren que circula") },
+    ]);
+    await expect(crearSurco(entorno.dependencias, ANA, { ...SURCO, circula: false })).rejects.toMatchObject({
+      estado: 422,
+      codigo: "surco-invalido",
+    });
+    await creado({ circula: true });
+  });
+
+  it("REQ-TRA-005: una fecha que la base o el calendario no admiten es un 422, no un error del sistema", async () => {
+    const deDiagrama = await pedir(ANA, "GET", `${SURCOS}/diagrama?fecha=0000-05-01`);
+    expect([deDiagrama.statusCode, deDiagrama.json().codigo]).toEqual([422, "dia-invalido"]);
+    const { id } = await creado({ tipo: "pasajeros" });
+    const acto = await noGuardaNada(() => aprobar(id, 1, { fechaDelActo: "0000-05-01" }), 422, "aprobacion-invalida");
+    expect(acto.errores.map((e: { campo: string }) => e.campo)).toEqual(["fechaDelActo"]);
+    for (const vigenteDesde of ["0000-05-01", "3000-01-01", "9999-12-31"]) {
+      const r = await noGuardaNada(() => alta({ tren: "9", vigenteDesde }), 422, "surco-invalido");
+      expect(r.errores.map((e: { campo: string }) => e.campo)).toEqual(["vigenteDesde"]);
+    }
+  });
+
   it("REQ-TRA-005: el mismo tren del mismo operador es un solo surco, también con dos altas a la vez", async () => {
     const respuestas = await Promise.all([alta(), alta({ tren: "565 " })]);
     expect(respuestas.map((r) => r.statusCode).sort()).toEqual([201, 409]);
@@ -385,7 +416,7 @@ describe("contra la velocidad vigente de la vía", () => {
     await noGuardaNada(() => alta({ tren: "9", ...enMinutos(59) }), 422, "surco-mas-rapido-que-la-via");
   });
 
-  it("REQ-TRA-005: vale la velocidad del primer día que circula, no la de hoy ni la del día en que se carga", async () => {
+  it("REQ-TRA-005: se mide desde el primer día que circula, no con la velocidad de hoy ni con la del día en que se carga", async () => {
     // Desde el viernes 16 se baja a 30 km/h; el surco rige desde el sábado 10 y circula solo los viernes.
     red.vias = [
       { ramal: "c3", kmDesde: 0, kmHasta: 20, kmPorHora: 60, hasta: "2027-04-16" },
@@ -393,7 +424,134 @@ describe("contra la velocidad vigente de la vía", () => {
     ];
     await noGuardaNada(() => alta({ dias: [5], ...enMinutos(20) }), 422, "surco-mas-rapido-que-la-via");
     expect(red.consultas).toEqual([{ ramal: "c3", fecha: "2027-04-16", kmDesde: 0, kmHasta: 20 }]);
-    await creado({ dias: [4, 5], ...enMinutos(20) });
+    // Si ya circula el jueves 15, ese día respeta la vía y el viernes no: tampoco entra.
+    const r = await noGuardaNada(() => alta({ dias: [4, 5], ...enMinutos(20) }), 422, "surco-mas-rapido-que-la-via");
+    expect(r.errores).toEqual([
+      {
+        campo: "recorrido/1",
+        mensaje:
+          "Desde el 2027-04-16: Ramal c3, del km 0 al 20 en 20 min: hacen falta 40 min. Lo impide del km 0 al 20, a 30 km/h",
+      },
+    ]);
+    // Al revés: con la de hoy no entraría, y con la del viernes en que empieza, sí.
+    red.vias = red.vias.map((v) => ({ ...v, kmPorHora: v.kmPorHora === 60 ? 30 : 60 }));
+    await noGuardaNada(() => alta({ dias: [4, 5], ...enMinutos(20) }), 422, "surco-mas-rapido-que-la-via");
+    await creado({ dias: [5], ...enMinutos(20) });
+  });
+
+  it("REQ-TRA-005: una baja de velocidad que la red ya tiene cargada para después lo rechaza y dice desde qué día no cumple, al darlo de alta, al versionarlo y al aprobarlo", async () => {
+    const [, ...otras] = red.vias as [(typeof red.vias)[number], ...typeof red.vias];
+    const c3 = { ramal: "c3", kmDesde: 0, kmHasta: 100 };
+    const parejo = red.vias;
+    const conBajas = [
+      { ...c3, kmPorHora: 60, hasta: "2027-07-01" },
+      { ...c3, kmPorHora: 40, desde: "2027-07-01", hasta: "2028-01-04" },
+      { ...c3, kmPorHora: 30, desde: "2028-01-04" },
+      ...otras,
+    ];
+    red.vias = conBajas;
+    const rechazado = async (hacer: () => ReturnType<typeof pedir>, desde: string) => {
+      const { errores } = await noGuardaNada(hacer, 422, "surco-mas-rapido-que-la-via");
+      expect(errores).toEqual([
+        { campo: "recorrido/1", mensaje: expect.stringMatching(new RegExp(`^Desde el ${desde}: Ramal c3, `)) },
+      ]);
+    };
+    await rechazado(() => alta(enMinutos(20)), "2027-07-01");
+    // Una baja más lejana también, y desde el primer día que el tren circula después: el lunes 10 de enero.
+    await rechazado(() => alta(enMinutos(30)), "2028-01-04");
+    await rechazado(() => alta({ dias: [1], ...enMinutos(30) }), "2028-01-10");
+    const { id } = await creado(enMinutos(40));
+    await rechazado(() => versionar(id, 1, enMinutos(39)), "2028-01-04");
+    // Al aprobarlo se mira igual, con lo que se cargó mientras se tramitaba.
+    red.vias = parejo;
+    const deTramite = await creado({ tipo: "pasajeros", tren: "9", ...enMinutos(20) });
+    red.vias = conBajas;
+    await rechazado(() => aprobar(deTramite.id, 1), "2027-07-01");
+  });
+
+  it("REQ-TRA-005: el tren que pasa la medianoche se mide también si el cambio lo encuentra en camino", async () => {
+    // Desde el miércoles 21 el C4 baja a 10 km/h; el tren sale los martes a la noche y entra al C4 el miércoles.
+    red.vias = [
+      { ramal: "c3", kmDesde: 0, kmHasta: 100, kmPorHora: 60 },
+      { ramal: "c4", kmDesde: 0, kmHasta: 100, kmPorHora: 60, hasta: "2027-04-21" },
+      { ramal: "c4", kmDesde: 0, kmHasta: 100, kmPorHora: 10, desde: "2027-04-21", hasta: "2027-04-22" },
+      { ramal: "c4", kmDesde: 0, kmHasta: 100, kmPorHora: 60, desde: "2027-04-22" },
+    ];
+    const recorrido = [
+      { ramal: "c3", km: 0, hora: "23:30" },
+      { ramal: "c3", km: 20, hora: "23:55" },
+      { ramal: "c4", km: 50, hora: "00:05+1" },
+      { ramal: "c4", km: 40, hora: "00:20+1" },
+    ];
+    const r = await noGuardaNada(() => alta({ dias: [2], recorrido }), 422, "surco-mas-rapido-que-la-via");
+    expect(r.errores).toEqual([
+      { campo: "recorrido/3", mensaje: expect.stringMatching(/^Desde el 2027-04-20: Ramal c4, del km 50 al 40/) },
+    ]);
+    await creado({ dias: [3], recorrido });
+  });
+
+  it("REQ-TRA-005: también se miden los km que hoy no tienen velocidad y más adelante sí, y los que más adelante la pierden", async () => {
+    const c3 = { ramal: "c3", kmDesde: 0, kmHasta: 20 };
+    red.vias = [
+      { ...c3, kmPorHora: null, hasta: "2028-02-01" },
+      { ...c3, kmPorHora: 30, desde: "2028-02-01" },
+    ];
+    const lento = await noGuardaNada(
+      () => alta({ ...enMinutos(20), aceptaKmSinVelocidad: true }),
+      422,
+      "surco-mas-rapido-que-la-via",
+    );
+    expect(lento.detail).toMatch(/^Desde el 2028-02-01: /);
+
+    red.vias = [
+      { ...c3, kmPorHora: 60, hasta: "2027-08-01" },
+      { ...c3, kmHasta: 10, kmPorHora: 60, desde: "2027-08-01" },
+      { ...c3, kmDesde: 10, kmPorHora: null, desde: "2027-08-01" },
+    ];
+    const sinDato = await noGuardaNada(() => alta(enMinutos(20)), 422, "km-sin-velocidad");
+    expect(sinDato.errores).toEqual([
+      {
+        campo: "aceptaKmSinVelocidad",
+        mensaje: "Desde el 2027-08-01: Ramal c3, del km 10 al 20: sin dato de velocidad",
+      },
+    ]);
+    const { versiones } = await creado({ ...enMinutos(20), aceptaKmSinVelocidad: true });
+    expect(versiones[0].kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 10, kmHasta: 20, porque: "sin-dato" }]);
+
+    // Un tramo que deja de ser de la concesión no se acepta: el punto queda fuera de la red.
+    red.vias = [
+      { ...c3, kmPorHora: null, hasta: "2027-08-01" },
+      { ...c3, kmHasta: 10, kmPorHora: null, desde: "2027-08-01" },
+    ];
+    const fuera = await noGuardaNada(
+      () => alta({ tren: "9", ...enMinutos(20), aceptaKmSinVelocidad: true }),
+      422,
+      "surco-invalido",
+    );
+    expect(fuera.errores).toEqual([
+      { campo: "recorrido/1/km", mensaje: "Desde el 2027-08-01 no es de ningún tramo de la concesión" },
+    ]);
+  });
+
+  it("REQ-TRA-005: una precaución que la red ya tiene con fecha posterior también lo rechaza, sin fin o entera en el mes que sigue; una que termina antes de que circule, no", async () => {
+    const con = (cambios: Parameters<typeof precaucion>[0]) => {
+      red.precauciones = [{ ramal: "c3", ...precaucion({ kmDesde: 0, kmHasta: 10, velocidad: 20, ...cambios }) }];
+    };
+    const rechazado = async (desde: string, cambios: object = {}) => {
+      const r = await noGuardaNada(() => alta({ ...enMinutos(39), ...cambios }), 422, "surco-mas-rapido-que-la-via");
+      expect(r.detail).toMatch(new RegExp(`^Desde el ${desde}: .*por la precaución del boletín BV-12$`));
+    };
+    // Empieza el 1 de septiembre a las 23:00 de la Argentina, que en UTC ya es el 2.
+    con({ rigeDesde: "2027-09-02T02:00:00.000Z" });
+    await rechazado("2027-09-01");
+    // Los domingos: el 5.
+    await rechazado("2027-09-05", { dias: [7] });
+    con({ rigeDesde: `${MAS(20)}T12:00:00.000Z`, rigeHasta: `${MAS(22)}T12:00:00.000Z` });
+    await rechazado(MAS(20));
+    // Rige del domingo 25 al martes 27, y el tren corre los sábados.
+    await creado({ dias: [6], ...enMinutos(39) });
+    con({ rigeDesde: `${MAS(1)}T12:00:00.000Z`, rigeHasta: `${MAS(4)}T12:00:00.000Z` });
+    await creado({ tren: "9", ...enMinutos(39) });
   });
 
   it("REQ-TRA-005: donde falta la velocidad es «sin dato»: se rechaza diciendo dónde, salvo que se acepte expresamente, y queda a la vista", async () => {
@@ -617,6 +775,14 @@ describe("el horario de pasajeros", () => {
     await noGuardaNada(() => aprobar(id, 1), 409, "ya-aprobada");
     await versionado(id, 1);
     await noGuardaNada(() => aprobar(id, 1), 409);
+    // Lo que falla es la versión, no que alguien lo haya cambiado mientras tanto: dice cuál es la última y qué hacer.
+    for (const aprobadaAntes of [false, true]) {
+      if (aprobadaAntes) await aprobado(id, 2);
+      const r = await noGuardaNada(() => aprobar(id, 1), 409, "version-reemplazada");
+      expect(r.detail).toContain("La versión 1 ya tiene una posterior, la 2");
+      expect(r.detail).toContain("cargá ese horario como una versión nueva");
+      expect(r.detail).not.toContain("Otra persona");
+    }
     const carga = await creado({ tren: "9" });
     await noGuardaNada(() => aprobar(carga.id, 1), 409, "no-lleva-aprobacion");
   });
@@ -734,6 +900,80 @@ describe("quién ve y quién escribe", () => {
     // Una línea fuera de su alcance.
     const recorrido = enMinutos(30).recorrido.map((p) => ({ ...p, ramal: "uc" }));
     await noGuardaNada(() => alta({ linea: "urquiza", recorrido }, USUARIOS.deBelgrano), 404);
+  });
+
+  it("REQ-TRA-005: lo pendiente de aprobar es la última versión real: a quien no ve la última no se le muestra una ya reemplazada, ni por dónde va la otra", async () => {
+    const pendientes = async (usuario: Usuario) => {
+      const { surcos } = (await pedir(usuario, "GET", `${SURCOS}?sinAprobar=true`)).json();
+      return surcos.map((s: { version: { version: number } }) => s.version.version);
+    };
+    const { id } = await creado({ tipo: "pasajeros", operadorEmpresaId: "via-norte", ...enMinutos(30) });
+    expect(await pendientes(DEL_C3)).toEqual([1]);
+    // La segunda sale del C3.
+    await versionado(id, 1);
+    expect(await pendientes(DEL_C3)).toEqual([]);
+    expect(await pendientes(ANA)).toEqual([2]);
+    // En el listado sigue la que puede ver.
+    const { surcos } = (await pedir(DEL_C3, "GET", SURCOS)).json();
+    expect(surcos.map((s: { version: { version: number } }) => s.version.version)).toEqual([1]);
+    await versionado(id, 2, enMinutos(30));
+    expect(await pendientes(DEL_C3)).toEqual([3]);
+  });
+
+  it("REQ-TRA-005: con muchos surcos y versiones, cada lectura recorre solo las filas de lo que devuelve", async () => {
+    const [surcos, versiones] = [600, 20];
+    // Los carga la dueña de una vez, con los triggers apagados: solo hace falta el volumen.
+    await entorno.dbDuena.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`
+        insert into trafico.surcos (id, empresa_id, operador_empresa_id, linea, tren, tipo, creado_por, creado_en)
+        select 'sur_' || lpad(s::text, 36, '0'), ${EMPRESA}, 'operador-ejemplo', 'belgrano', s::text,
+               case when s % 2 = 0 then 'carga' else 'pasajeros' end, 'usuario:x', ${AHORA}
+          from generate_series(1, ${sql.lit(surcos)}) s order by s`.execute(trx);
+      await sql`
+        insert into trafico.versiones_de_surco (id, surco_id, empresa_id, operador_empresa_id, linea, tipo, version, ramales,
+               vigente_desde, dias, cantidad_de_puntos, km_sin_velocidad, registrada_por, registrada_en)
+        select 'vsu_' || lpad((c.orden * 100 + v)::text, 36, '0'), c.id, c.empresa_id, c.operador_empresa_id, c.linea, c.tipo, v,
+               '{c3}', ${HOY}::date + v, '{1,2,3,4,5,6,7}', 2, '[]', 'usuario:x', ${AHORA}
+          from trafico.surcos c, generate_series(1, ${sql.lit(versiones)}) v`.execute(trx);
+      await sql`
+        insert into trafico.puntos_de_surco (version_id, empresa_id, operador_empresa_id, linea, orden, ramal, km,
+               llega_minuto, sale_minuto)
+        select v.id, v.empresa_id, v.operador_empresa_id, v.linea, p, 'c3', p * 10, p * 60, p * 60
+          from trafico.versiones_de_surco v, generate_series(1, 2) p`.execute(trx);
+      await sql`
+        insert into trafico.aprobaciones_de_surco (version_id, empresa_id, operador_empresa_id, linea, tipo, acto,
+               fecha_del_acto, acuerdo_con_el_prestador, registrada_por, registrada_en)
+        select id, empresa_id, operador_empresa_id, linea, tipo, 'Resolución', ${HOY}, 'Nota', 'usuario:x', ${AHORA}
+          from trafico.versiones_de_surco where tipo = 'pasajeros' and version < ${versiones}`.execute(trx);
+    });
+    await sql`analyze trafico.surcos, trafico.versiones_de_surco, trafico.puntos_de_surco, trafico.aprobaciones_de_surco`.execute(
+      entorno.dbDuena,
+    );
+    /** Cuántas filas leyó la base, con su propia cuenta de la transacción: no depende de cuánto tarda. */
+    const filasLeidas = (leerAlgo: (deps: typeof entorno.dependencias) => Promise<unknown>) =>
+      entorno.db.transaction().execute(async (trx) => {
+        await leerAlgo({ ...entorno.dependencias, db: trx });
+        const { rows } = await sql<{ leidas: number }>`
+          select sum(seq_tup_read + coalesce(idx_tup_fetch, 0))::int as leidas from pg_stat_xact_user_tables
+           where schemaname = 'trafico'`.execute(trx);
+        return rows[0]?.leidas;
+      });
+    const id = `sur_${String(surcos / 2 + 1).padStart(36, "0")}`;
+    // Con 12.000 versiones en la tabla: las 20 de ese surco y, para el fin de cada una, las que le siguen con su acto. Recorrer
+    // la tabla una sola vez ya son más.
+    expect(
+      await filasLeidas(async (deps) => expect((await leerSurco(deps, ANA, id)).versiones).toHaveLength(versiones)),
+    ).toBeLessThan(3_000);
+    const conDiez = async (pagina: Promise<{ surcos: { tren: string }[] }>) =>
+      expect((await pagina).surcos).toHaveLength(10);
+    expect(await filasLeidas((deps) => conDiez(listarSurcos(deps, ANA, { limite: 10 })))).toBeLessThan(3_000);
+    expect(
+      await filasLeidas((deps) => conDiez(listarSurcos(deps, ANA, { limite: 10, sinAprobar: true }))),
+    ).toBeLessThan(3_000);
+    expect(await filasLeidas((deps) => conDiez(leerDiagrama(deps, ANA, { limite: 10, fecha: MAS(12) })))).toBeLessThan(
+      3_000,
+    );
   });
 
   it("REQ-TRA-005: los listados van en páginas, por línea, y el id de un surco ajeno contesta como uno que no existe", async () => {

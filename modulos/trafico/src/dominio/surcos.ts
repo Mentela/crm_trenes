@@ -6,7 +6,7 @@
 import { ErrorDeDominio } from "@crm/nucleo";
 import { diaSemana, esFechaCivil, type FechaCivil, sumarDias } from "@crm/plazos";
 import { type ErrorDeCampo, exigirSinErrores } from "./decision.ts";
-import { enMetros, type KmSinVelocidad, type Medicion, MINUTOS_DEL_DIA, type Punto } from "./recorrido.ts";
+import { enMetros, type KmSinVelocidad, type Medicion, MINUTOS_DEL_DIA, type Punto, ULTIMO_DIA } from "./recorrido.ts";
 import { LARGO_MAXIMO_DEL_RESPALDO, textoAdmitido } from "./tomaDePosesion.ts";
 
 /** REQ-TRA-005: carga, pasajeros, servicio, zorra o maquinaria. No cambia: un tren de pasajeros no deja de serlo para no aprobarse. */
@@ -38,6 +38,9 @@ export type HorarioEscrito = {
 export type Horario = { vigenteDesde: FechaCivil; dias: number[]; puntos: Punto[] };
 
 const faltas = (errores: ErrorDeCampo[]) => exigirSinErrores(errores, "El surco", "surco-invalido");
+
+/** Una fecha que existe y que la base admite: el año 0000 no existe. */
+const esFechaValida = (fecha: string) => esFechaCivil(fecha) && !fecha.startsWith("0000");
 
 function minutoDe(hora: string): number | null {
   if (!new RegExp(PATRON_DE_HORA_DEL_RECORRIDO).test(hora)) return null;
@@ -71,6 +74,21 @@ export function exigirTiposExactos(cuerpo: unknown): void {
     }
   }
   faltas(errores);
+}
+
+/**
+ * Un surco nace circulando: el que nunca circuló no planifica nada. El esquema del alta no tiene `circula` y Fastify lo saca
+ * sin avisar, así que la ruta también lo mira en el cuerpo como vino.
+ */
+export function exigirQueCircule(cuerpo: unknown): void {
+  const { circula } = (cuerpo ?? {}) as { circula?: unknown };
+  if (circula === undefined || circula === true) return;
+  faltas([
+    {
+      campo: "circula",
+      mensaje: "El alta es de un tren que circula. Para que uno deje de circular se carga otra versión de su surco",
+    },
+  ]);
 }
 
 /** Los puntos del recorrido con sus horas hacia adelante, o las faltas. */
@@ -129,7 +147,9 @@ export function exigirVigenciaPorEmpezar(vigenteDesde: FechaCivil, hoy: FechaCiv
 export function validarHorario(escrito: HorarioEscrito, hoy: FechaCivil): Horario {
   const errores: ErrorDeCampo[] = [];
   const { vigenteDesde, circula = true } = escrito;
-  if (!esFechaCivil(vigenteDesde)) errores.push({ campo: "vigenteDesde", mensaje: "Fecha AAAA-MM-DD que exista" });
+  if (!esFechaValida(vigenteDesde) || vigenteDesde > ULTIMO_DIA) {
+    errores.push({ campo: "vigenteDesde", mensaje: `Fecha AAAA-MM-DD que exista, hasta ${ULTIMO_DIA}` });
+  }
   const dias = [...new Set(escrito.dias ?? [])].sort((a, b) => a - b);
   let puntos: Punto[] = [];
   if (circula) {
@@ -148,7 +168,7 @@ export function validarHorario(escrito: HorarioEscrito, hoy: FechaCivil): Horari
 /** Los ramales del recorrido, sin repetir. */
 export const ramalesDe = (puntos: readonly Punto[]) => [...new Set(puntos.map((p) => p.ramal))].sort();
 
-/** El primer día que circula desde que rige: con la red de ese día se mide. */
+/** El primer día que circula desde uno: con la red de ese día se mide. */
 export function primerDiaQueCircula({ vigenteDesde, dias }: Pick<Horario, "vigenteDesde" | "dias">): FechaCivil {
   let dia = vigenteDesde;
   while (!dias.includes(diaSemana(dia) || 7)) dia = sumarDias(dia, 1);
@@ -178,27 +198,33 @@ export function exigirRamalesDeLaLinea(
 const error = (estado: number, codigo: string, titulo: string, errores: ErrorDeCampo[]) =>
   new ErrorDeDominio({ codigo, titulo, estado, detalle: errores.map((e) => e.mensaje).join(". "), errores });
 
-/** REQ-TRA-005 y REQ-RED-010: un surco que no respeta la velocidad de los tramos se rechaza, con el tramo que lo impide. */
-export function exigirQueRespeteLaVia({ fueraDeLaRed, impedimentos }: Medicion): void {
-  faltas(
-    fueraDeLaRed.map((i) => ({ campo: `recorrido/${i}/km`, mensaje: "No es de ningún tramo de la concesión ese día" })),
-  );
+/**
+ * REQ-TRA-005 y REQ-RED-010: un surco que no respeta la velocidad de los tramos se rechaza, con el tramo que lo impide.
+ * `desde` es el día en que deja de cumplir, si no es el primero de su vigencia.
+ */
+export function exigirQueRespeteLaVia({ fueraDeLaRed, impedimentos }: Medicion, desde: FechaCivil | null): void {
+  const cuando =
+    desde === null
+      ? "No es de ningún tramo de la concesión ese día"
+      : `Desde el ${desde} no es de ningún tramo de la concesión`;
+  faltas(fueraDeLaRed.map((i) => ({ campo: `recorrido/${i}/km`, mensaje: cuando })));
   if (impedimentos.length === 0) return;
   throw error(
     422,
     "surco-mas-rapido-que-la-via",
     "El horario no respeta la velocidad de la vía",
-    impedimentos.map((i) => ({ campo: `recorrido/${i.hasta}`, mensaje: i.mensaje })),
+    impedimentos.map((i) => ({ campo: `recorrido/${i.hasta}`, mensaje: `${desdeEl(desde)}${i.mensaje}` })),
   );
 }
 
+const desdeEl = (dia: FechaCivil | null) => (dia === null ? "" : `Desde el ${dia}: `);
 const PORQUE = { "sin-dato": "sin dato de velocidad", "sin-via": "no es de ningún tramo de la concesión" } as const;
 
 /**
  * Donde falta la velocidad no se sabe si el tren puede ir a ese ritmo: se rechaza, salvo que se acepte expresamente. Así un
  * hueco de datos no pasa por un tramo controlado. «Interpretación: validar con el asesor».
  */
-export function exigirVelocidadEnTodo(sinAceptar: readonly KmSinVelocidad[]): void {
+export function exigirVelocidadEnTodo(sinAceptar: readonly (KmSinVelocidad & { desde: FechaCivil | null })[]): void {
   if (sinAceptar.length === 0) return;
   throw error(
     422,
@@ -206,7 +232,7 @@ export function exigirVelocidadEnTodo(sinAceptar: readonly KmSinVelocidad[]): vo
     "Hay km del recorrido sin velocidad cargada en la red",
     sinAceptar.map((k) => ({
       campo: "aceptaKmSinVelocidad",
-      mensaje: `Ramal ${k.ramal}, del km ${coma(k.kmDesde)} al ${coma(k.kmHasta)}: ${PORQUE[k.porque]}`,
+      mensaje: `${desdeEl(k.desde)}Ramal ${k.ramal}, del km ${coma(k.kmDesde)} al ${coma(k.kmHasta)}: ${PORQUE[k.porque]}`,
     })),
   );
 }
@@ -234,7 +260,7 @@ export function validarAprobacion(entrada: NuevaAprobacion, hoy: FechaCivil): Om
   if (!textoAdmitido(acuerdoConElPrestador, LARGO_MAXIMO_DEL_RESPALDO)) {
     errores.push({ campo: "acuerdoConElPrestador", mensaje: `El documento del acuerdo, ${hasta}` });
   }
-  if (!esFechaCivil(fechaDelActo) || fechaDelActo > hoy) {
+  if (!esFechaValida(fechaDelActo) || fechaDelActo > hoy) {
     errores.push({ campo: "fechaDelActo", mensaje: `Fecha AAAA-MM-DD, hasta hoy, ${hoy}` });
   }
   exigirSinErrores(errores, "El acto de aprobación", "aprobacion-invalida");
@@ -246,14 +272,25 @@ const conflicto = (codigo: string, titulo: string, detalle: string) =>
 
 /**
  * Reglamento operativo, introducción inc. k: el acto es de un horario de pasajeros, uno por versión, y se registra antes de que
- * empiece su vigencia: si no, el horario habría regido sin él.
+ * empiece su vigencia: si no, el horario habría regido sin él. `version` es la última; `pedida`, el número de la que se
+ * quiere aprobar. Aprobar una que ya tiene otra posterior no pondría en vigencia lo que dice el acto por el tiempo que dice.
  */
 export function exigirQueSeApruebe(
-  version: { tipo: TipoDeTren; aprobada: boolean; vigenteDesde: FechaCivil },
+  version: { numero: number; tipo: TipoDeTren; aprobada: boolean; vigenteDesde: FechaCivil },
+  pedida: number,
   hoy: FechaCivil,
 ): void {
   if (version.tipo !== "pasajeros") {
     throw conflicto("no-lleva-aprobacion", "Ese surco no lleva acto de aprobación", "Lo lleva solo uno de pasajeros");
+  }
+  if (pedida < version.numero) {
+    throw conflicto(
+      "version-reemplazada",
+      "Esa versión ya tiene una posterior",
+      `La versión ${pedida} ya tiene una posterior, la ${version.numero}, y el acto se registra solo sobre la última. Si el acto ` +
+        `aprueba el horario de la ${version.numero}, registralo sobre esa; si aprueba el de la ${pedida}, cargá ese horario como ` +
+        "una versión nueva y registralo sobre ella",
+    );
   }
   if (version.aprobada) {
     throw conflicto("ya-aprobada", "Esa versión ya está aprobada", "El acto se registra una vez por versión");
@@ -270,7 +307,7 @@ export function exigirQueSeApruebe(
 /** El día del diagrama: el pedido, u hoy. */
 export function fechaDelDiagrama(pedida: string | undefined, hoy: FechaCivil): FechaCivil {
   const fecha = pedida ?? hoy;
-  const errores = esFechaCivil(fecha) ? [] : [{ campo: "fecha", mensaje: "Una fecha que exista, como 2027-03-01" }];
+  const errores = esFechaValida(fecha) ? [] : [{ campo: "fecha", mensaje: "Una fecha que exista, como 2027-03-01" }];
   exigirSinErrores(errores, "El diagrama", "dia-invalido");
   return fecha;
 }

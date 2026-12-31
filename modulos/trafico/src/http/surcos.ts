@@ -18,7 +18,7 @@ import {
   type NuevoSurco,
   versionarSurco,
 } from "../aplicacion/index.ts";
-import { exigirTiposExactos } from "../dominio/surcos.ts";
+import { exigirQueCircule, exigirTiposExactos } from "../dominio/surcos.ts";
 import { erroresDeLectura, parametroId } from "./esquemas.ts";
 import {
   diagrama,
@@ -68,12 +68,14 @@ export function montarSurcos(app: FastifyInstance, dependencias: DependenciasDeT
       preValidation: async (request) => {
         exigirPermisoDePlanificar(dependencias, usuarioDe(request), request.body);
         exigirTiposExactos(request.body);
+        exigirQueCircule(request.body);
       },
       schema: {
         summary: "Alta del surco de un tren, con su recorrido y su horario (REQ-TRA-005)",
         description:
-          "Solo la concesionaria. Se compara con la velocidad vigente de cada tramo, con sus precauciones: si no la " +
-          "respeta, 422 con el tramo que lo impide. El de pasajeros no rige hasta que se registra su acto de aprobación.",
+          "Solo la concesionaria. Se compara con la velocidad de cada tramo, con sus precauciones, desde el primer día que " +
+          "circula y en cada cambio que la red ya tiene cargado para después: si no la respeta, 422 con el tramo que lo " +
+          "impide y desde qué día. El de pasajeros no rige hasta que se registra su acto de aprobación.",
         tags: TAGS,
         body: nuevoSurco,
         response: { 201: surco, ...erroresAlCrearSurco },

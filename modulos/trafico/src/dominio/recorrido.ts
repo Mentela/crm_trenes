@@ -6,7 +6,7 @@
 // puntos alcanza si no es menor que la suma de lo que lleva cada pedazo a su velocidad máxima. Donde falta la velocidad es «sin
 // dato»: nunca se completa con la de al lado ni con la de la otra vía.
 
-import { type FechaCivil, inicioDelDiaAR, sumarDias } from "@crm/plazos";
+import { type FechaCivil, fechaCivilAR, inicioDelDiaAR, sumarDias } from "@crm/plazos";
 import { SIN_DATO, type VelocidadesDeTramo } from "@crm/red-ferroviaria/contratos";
 
 export const MINUTOS_DEL_DIA = 24 * 60;
@@ -61,6 +61,56 @@ export function lecturasDe(puntos: readonly Punto[], primerDia: FechaCivil): Ped
     }
   }
   return [...pedidos.values()];
+}
+
+/** Un surco rige sin fin: después de este día no se mira la red, y ninguno empieza después. */
+export const ULTIMO_DIA: FechaCivil = "2999-12-31";
+/**
+ * Los días seguidos que se leen uno por uno desde el primero. Una precaución ya cargada con su fin, que empieza y termina
+ * después, no se ve ni desde el primer día ni desde el último: la red solo contesta cómo está un día.
+ */
+export const DIAS_SEGUIDOS = 31;
+
+/** Cuándo empieza y cuándo termina (sin contarlo) algo que la red ya tiene cargado. */
+type Vigencia = { vigenteDesde: FechaCivil; vigenteHasta: FechaCivil | null };
+
+/** Los días, entre los dos, en los que la red cambia según lo que contestó: la velocidad, el tramo o una precaución. */
+export function cambiosDeLaRed(
+  { segmentos, precauciones }: Pick<LecturaDeVia, "segmentos" | "precauciones">,
+  tramos: readonly Vigencia[],
+  desde: FechaCivil,
+): FechaCivil[] {
+  const permanentes = segmentos.flatMap(({ velocidad }) => (velocidad === SIN_DATO ? [] : [velocidad]));
+  const dias = [
+    ...[...permanentes, ...tramos].flatMap((v) => [v.vigenteDesde, v.vigenteHasta]),
+    // El día en que termina todavía cuenta, hasta la hora en que termina.
+    ...precauciones.flatMap(({ rigeDesde, rigeHasta }) => [
+      fechaCivilAR(new Date(rigeDesde)),
+      rigeHasta === null ? null : sumarDias(fechaCivilAR(new Date(rigeHasta)), 1),
+    ]),
+  ];
+  return [...new Set(dias)].filter((d): d is FechaCivil => d !== null && desde < d && d <= ULTIMO_DIA);
+}
+
+/**
+ * Los días de salida que hay que medir, además del primero, para que el recorrido se compare con cada estado de la red: el
+ * primero que circula después de cada cambio. Un tren que pasa la medianoche encuentra el cambio aunque haya salido antes.
+ */
+export function salidasDespuesDe(
+  cambios: Iterable<FechaCivil>,
+  puntos: readonly Punto[],
+  primerDia: FechaCivil,
+  primeroQueCirculaDesde: (dia: FechaCivil) => FechaCivil,
+): FechaCivil[] {
+  const noches = Math.floor((puntos.at(-1)?.llega ?? 0) / MINUTOS_DEL_DIA);
+  const salidas = new Set<FechaCivil>();
+  for (const cambio of cambios) {
+    for (let atras = 0; atras <= noches; atras++) {
+      const dia = sumarDias(cambio, -atras);
+      if (dia > primerDia) salidas.add(primeroQueCirculaDesde(dia));
+    }
+  }
+  return [...salidas].sort();
 }
 
 /** Metros, de menor a mayor. */
@@ -162,20 +212,16 @@ function impedimentosDe(
 }
 
 /**
- * Mide todo el recorrido con lo que rige el primer día que circula el tren, y el siguiente si pasa la medianoche. `lecturas`
- * son las de `lecturasDe`.
+ * Mide todo el recorrido del tren que sale un día con lo que rige ese día, y el siguiente si pasa la medianoche. `lecturas`
+ * tiene las de `lecturasDe`, que pueden ser de más km.
  */
-export function medirRecorrido(
-  puntos: readonly Punto[],
-  primerDia: FechaCivil,
-  lecturas: readonly LecturaDeVia[],
-): Medicion {
+export function medirRecorrido(puntos: readonly Punto[], dia: FechaCivil, lecturas: readonly LecturaDeVia[]): Medicion {
   const enLaRed = new Set<number>();
   const impedimentos: Medicion["impedimentos"] = [];
   const faltantes: (Tramo & Pick<KmSinVelocidad, "ramal" | "porque">)[] = [];
-  const intervalos = intervalosDe(puntos, primerDia);
+  const intervalos = intervalosDe(puntos, dia);
   for (const intervalo of intervalos) {
-    const sale = new Date(inicioDelDiaAR(primerDia).getTime() + intervalo.de.sale * 60_000);
+    const sale = new Date(inicioDelDiaAR(dia).getTime() + intervalo.de.sale * 60_000);
     const mensajes = new Set<string>();
     for (const fecha of intervalo.fechas) {
       const lectura = lecturas.find((l) => l.ramal === intervalo.ramal && l.fecha === fecha);
@@ -198,14 +244,17 @@ export function medirRecorrido(
   return {
     fueraDeLaRed: puntos.flatMap((_, orden) => (enLaRed.has(orden) ? [] : [orden])),
     impedimentos,
-    kmSinVelocidad: ordenados(faltantes).map(({ desde, hasta, ...f }) => ({
-      ramal: f.ramal,
-      kmDesde: desde / 1000,
-      kmHasta: hasta / 1000,
-      porque: f.porque,
-    })),
+    kmSinVelocidad: enKm(faltantes),
   };
 }
+
+const enKm = (faltantes: readonly (Tramo & Pick<KmSinVelocidad, "ramal" | "porque">)[]): KmSinVelocidad[] =>
+  ordenados(faltantes).map(({ ramal, desde, hasta, porque }) => ({
+    ramal,
+    kmDesde: desde / 1000,
+    kmHasta: hasta / 1000,
+    porque,
+  }));
 
 const ordenados = <T extends Tramo & { ramal: string; porque?: string }>(faltantes: readonly T[]): T[] =>
   unidos(
@@ -217,6 +266,14 @@ const ordenados = <T extends Tramo & { ramal: string; porque?: string }>(faltant
         a.hasta - b.hasta,
     ),
     (a, b) => a.ramal === b.ramal && a.porque === b.porque,
+  );
+
+/** Todos los km de varias mediciones, sin repetir. */
+export const juntarSinVelocidad = (mediciones: readonly Pick<Medicion, "kmSinVelocidad">[]): KmSinVelocidad[] =>
+  enKm(
+    mediciones.flatMap(({ kmSinVelocidad }) =>
+      kmSinVelocidad.map((k) => ({ ramal: k.ramal, porque: k.porque, ...tramoDe(k) })),
+    ),
   );
 
 /** Los km sin velocidad de ahora que no están entre los que ya se aceptaron. */
