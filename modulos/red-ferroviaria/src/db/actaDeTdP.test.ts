@@ -15,8 +15,8 @@ let claves = 0;
 const registrar = async (linea: string, mas: { estado?: string } = {}): Promise<string> => {
   const { rows } = await base.pool.query(
     `insert into red_ferroviaria.actas_de_tdp (linea, fecha_del_acta, referencia_del_acta, archivo_clave,
-       archivo_version, archivo_huella, archivo_tamano, huella_del_inventario, huella_del_resto, registrada_por, estado)
-     values ($1, '2026-06-15', 'Acta 1', $2, 'v1', $3, 10, $3, $4, 'usuario:ana', $5) returning id`,
+       archivo_version, archivo_huella, archivo_tamano, huella_del_inventario, huella_del_resto, registrada_por, estado, formato, sal)
+     values ($1, '2026-06-15', 'Acta 1', $2, 'v1', $3, 10, $3, $4, 'usuario:ana', $5, 2, $4) returning id`,
     [linea, `acta-${++claves}.pdf`, A, B, mas.estado ?? "pendiente"],
   );
   return rows[0].id;
@@ -24,8 +24,8 @@ const registrar = async (linea: string, mas: { estado?: string } = {}): Promise<
 const congelar = async (linea: string, huella = A): Promise<string> => {
   const { rows } = await base.pool.query(
     `insert into red_ferroviaria.inventarios_de_inicio (linea, fecha_de_tdp, acta, contenido, huella, autor)
-     values ($1, '2026-06-15', 'Acta 1', '{}', $2, 'usuario:beto') returning id`,
-    [linea, huella],
+     values ($1, '2026-06-15', 'Acta 1', jsonb_build_object('sal', $3::text), $2, 'usuario:beto') returning id`,
+    [linea, huella, B],
   );
   return rows[0].id;
 };
