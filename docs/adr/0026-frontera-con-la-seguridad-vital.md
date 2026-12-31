@@ -88,7 +88,7 @@ No sale ningún envío (ADR 0019, que no cambia).
 
 ## Consecuencias
 
-- Levantar una restricción necesita dos personas de guardia. Es a propósito: si falta una, el tren sigue circulando despacio.
+- Levantar una restricción necesita dos personas de guardia. Es a propósito: si falta una, la restricción sigue. Con velocidad reducida, los trenes pasan despacio; con velocidad cero, se detienen y solo avanzan con la orden del «Contacto». Por eso tiene que haber siempre dos personas disponibles.
 - `trafico` y `boletines` guardan las dos personas y sus horas, y `stc` las exige para mandar una baja.
 - Que sean personas distintas, y no solo funciones distintas, es una lectura propia. **A validar con el asesor.**
 - El texto de REQ-STC-004 no cambia: lo que se suma va en los criterios de las tareas.
