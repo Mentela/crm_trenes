@@ -4,9 +4,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { type Kysely, sql } from "@crm/db";
+import { auditar } from "@crm/auditoria";
+import { enTransaccion, type Kysely, sql } from "@crm/db";
 import { crearTareaDeVencimiento, MOTIVO_EN_CURSO_SIN_TERMINAR } from "@crm/exportacion/worker";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { marcarBase } from "../pruebas.test-utils.ts";
@@ -24,6 +25,12 @@ import {
   pedidoAprobado,
   prepararEntornoDeExportacion,
 } from "./pruebas.test-utils.ts";
+
+// El `rm` de siempre, salvo en los tests que lo demoran o lo hacen fallar.
+vi.mock("node:fs/promises", async (importar) => {
+  const real = await importar<typeof import("node:fs/promises")>();
+  return { ...real, rm: vi.fn(real.rm) };
+});
 
 const TRABAJO = "exportacion.completa";
 const OCUPADA = { codigo: "auditoria-ocupada" };
@@ -453,6 +460,164 @@ describe("anotar que falló con la auditoría ocupada", () => {
     expect(con(lineas, AL_ANOTAR)).toEqual([]);
     expect(con(lineas, SIN_ANOTAR)).toHaveLength(1);
     expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("en-curso");
+  }, 60_000);
+});
+
+// Ley 25.326, art. 9 (seguridad de los datos): los CSV en claro no esperan a la auditoría.
+describe("la carpeta en claro se borra antes de anotar la falla", () => {
+  /** Los CSV que hay ahora en las carpetas de los intentos. */
+  async function csvEnElDisco() {
+    const archivos = await readdir(entorno.temporales, { recursive: true });
+    return archivos.filter((archivo) => archivo.endsWith(".csv"));
+  }
+
+  /** Con los CSV ya escritos, el almacén falla, la auditoría se ocupa y, si se pide, el trabajo vence. */
+  function almacenQueFalla(vencer?: AbortController) {
+    const visto = { csv: 0 };
+    const almacen: DependenciasDeExportacionCompleta["almacen"] = {
+      async subir() {
+        visto.csv = (await csvEnElDisco()).length;
+        await ocuparLaAuditoria();
+        vencer?.abort(new Error("handler execution exceeded 21600s"));
+        throw new RangeError("el almacén no responde");
+      },
+      borrar: async () => undefined,
+    };
+    return { almacen, visto };
+  }
+
+  /** Otra escritura auditada, que espera a la auditoría lo mismo que la que anota la falla. */
+  const otraEscritura = () =>
+    enTransaccion(entorno.base.dbApp as unknown as Kysely<object>, (trx) =>
+      auditar(trx, { actor: "sistema:prueba", accion: "probar", recurso: "prueba/t1-649" }),
+    );
+
+  /** Demora el próximo borrado hasta que dos escrituras seguidas se rindan: más de lo que tarda en fallar la anotación. */
+  function demorarElBorrado(lineas: readonly LineaDeLog[]) {
+    const visto = { borrados: 0, anotadaMientrasTanto: false };
+    vi.mocked(rm).mockImplementationOnce(async (carpeta, opciones) => {
+      await expect(otraEscritura()).rejects.toMatchObject(OCUPADA);
+      await expect(otraEscritura()).rejects.toMatchObject(OCUPADA);
+      visto.anotadaMientrasTanto = con(lineas, SIN_ANOTAR).length > 0;
+      await rm(carpeta, opciones);
+      visto.borrados++;
+    });
+    return visto;
+  }
+
+  /** Las promesas rechazadas que nadie atendió: en el worker, cada una lo cierra (fallasDelProceso.ts). */
+  async function sinAtenderDurante(correrlo: () => Promise<void>) {
+    const errores: unknown[] = [];
+    const anotar = (error: unknown) => errores.push(error);
+    process.on("unhandledRejection", anotar);
+    try {
+      await correrlo();
+      await new Promise((listo) => setImmediate(listo));
+    } finally {
+      process.off("unhandledRejection", anotar);
+    }
+    return errores;
+  }
+
+  /** El intento falla sin poder anotarlo, con el borrado demorado; el siguiente solo lo anota. */
+  async function comprobarElBorradoLento(
+    cambios: Partial<DependenciasDeExportacionCompleta>,
+    ctx: ContextoDeTrabajo,
+    lineas: readonly LineaDeLog[],
+    pedidoId: string,
+  ) {
+    const visto = demorarElBorrado(lineas);
+    const exportacion = trabajo({ ...cambios, esperasMs: { alAnotarLaFalla: [] } });
+
+    const sinAtender = await sinAtenderDurante(() =>
+      expect(exportacion.manejar({ pedidoId }, ctx)).rejects.toMatchObject(OCUPADA),
+    );
+
+    expect(sinAtender).toEqual([]);
+    expect(visto).toEqual({ borrados: 1, anotadaMientrasTanto: false });
+    expect(await carpetasTemporales(entorno)).toEqual([]);
+    expect(con(lineas, SIN_ANOTAR)).toHaveLength(1);
+
+    await soltar?.();
+    await exportacion.manejar({ pedidoId }, ctx);
+    expect(await cuantas(pedidoId, "fallar")).toBe(1);
+  }
+
+  it("REQ-PLA-011: vencido y con el borrado más lento que la anotación, ninguna promesa queda sin atender y la carpeta se borra", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const control = new AbortController();
+    const { ctx, lineas } = contexto({ senal: control.signal });
+    const { almacen, visto } = almacenQueFalla(control);
+
+    await comprobarElBorradoLento({ almacen }, ctx, lineas, pedidoId);
+
+    expect(visto.csv).toBeGreaterThan(0);
+    expect(await filaDelPedido(entorno.base, pedidoId)).toMatchObject({
+      estado: "fallido",
+      motivo_de_falla: "venció el trabajo",
+    });
+  }, 60_000);
+
+  it("REQ-PLA-011: con la cadena rota y el borrado más lento que la anotación, tampoco", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const { ctx, lineas } = contexto();
+
+    await conLaCadenaRota(() =>
+      comprobarElBorradoLento({ observar: { alAbrirFoto: () => ocuparLaAuditoria() } }, ctx, lineas, pedidoId),
+    );
+
+    const fila = await filaDelPedido(entorno.base, pedidoId);
+    expect(fila.estado).toBe("fallido");
+    expect(fila.motivo_de_falla).toMatch(/^la cadena de auditoría no verifica: registro 1, /);
+  }, 60_000);
+
+  for (const { caso, vence, motivo } of [
+    { caso: "vencido", vence: true, motivo: /^venció el trabajo$/ },
+    { caso: "en el último intento", vence: false, motivo: /^reintentos agotados: RangeError\./ },
+  ]) {
+    it(`REQ-PLA-011: ${caso}, los CSV en claro ya no están en el disco mientras espera a la auditoría`, async () => {
+      const pedidoId = await pedidoAprobado(entorno.base);
+      const control = new AbortController();
+      const { ctx, lineas } = contexto({ senal: control.signal, ultimoIntento: !vence });
+      const { almacen, visto } = almacenQueFalla(vence ? control : undefined);
+      const corriendo = Promise.allSettled([trabajo({ almacen }).manejar({ pedidoId }, ctx)]);
+      await vi.waitFor(() => expect(con(lineas, AL_ANOTAR)).toHaveLength(1), { timeout: 30_000, interval: 20 });
+
+      expect(visto.csv).toBeGreaterThan(0);
+      expect(await carpetasTemporales(entorno)).toEqual([]);
+      expect((await filaDelPedido(entorno.base, pedidoId)).estado).toBe("en-curso");
+
+      await soltar?.();
+      expect((await corriendo)[0].status).toBe(vence ? "fulfilled" : "rejected");
+      const fila = await filaDelPedido(entorno.base, pedidoId);
+      expect(fila.estado).toBe("fallido");
+      expect(fila.motivo_de_falla).toMatch(motivo);
+    }, 60_000);
+  }
+
+  it("REQ-PLA-011: si no se puede borrar la carpeta, el pedido igual queda fallido y el log lo avisa", async () => {
+    const pedidoId = await pedidoAprobado(entorno.base);
+    const control = new AbortController();
+    const { ctx, lineas } = contexto({ senal: control.signal });
+    const { almacen } = almacenQueFalla(control);
+    vi.mocked(rm).mockImplementationOnce(async () => {
+      await soltar?.();
+      throw Object.assign(new Error("trabada"), { code: "EBUSY" });
+    });
+
+    await trabajo({ almacen }).manejar({ pedidoId }, ctx);
+
+    expect(await filaDelPedido(entorno.base, pedidoId)).toMatchObject({
+      estado: "fallido",
+      motivo_de_falla: "venció el trabajo",
+    });
+    expect(con(lineas, "no se pudo borrar la carpeta temporal")).toMatchObject([
+      { pedidoId, falla: { codigo: "EBUSY" } },
+    ]);
+    // La que quedó la borra la limpieza de restos (T1-411). Acá, a mano: el test siguiente la mira.
+    const restos = await carpetasTemporales(entorno);
+    expect(restos).toHaveLength(1);
+    for (const resto of restos) await rm(path.join(entorno.temporales, resto), { recursive: true });
   }, 60_000);
 });
 

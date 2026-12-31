@@ -52,7 +52,8 @@
 // El motivo de la falla queda para siempre en la auditoría y sale en la exportación final: lleva un texto fijo y el
 // código del error, nunca su mensaje, que puede citar un dato de una persona (Ley 25.326, art. 4; contrato 24.3.3). En
 // el log queda dónde falló cada intento, que escribe trabajos.ts, también sin el mensaje (T1-582).
-// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos. Si el proceso muere sin correrlo,
+// La carpeta temporal (`mkdtemp`, `0700`) se borra en un `finally` en todos los casos, y antes de anotar que falló: eso
+// puede esperar a la auditoría, y los CSV en claro no (T1-649). Si el proceso muere sin correrlo,
 // la borra el worker de esa máquina, al arrancar o en su limpieza periódica, cuando ya es más vieja que el vencimiento
 // del trabajo (restos.ts, T1-411).
 import { createHash } from "node:crypto";
@@ -450,7 +451,7 @@ export function crearTrabajoDeExportacionCompleta(
       await insistirConLaAuditoria(() => marcarFallido(db, pedidoId, motivo, { reloj }), {
         esperasMs: esperasAlAnotar,
         senal,
-        // Cortado por el apagado quedan unos segundos, y son para borrar la carpeta en claro: no se insiste. Vencido se
+        // Cortado por el apagado quedan unos segundos antes de que el proceso se cierre: no se insiste. Vencido se
         // insiste en cualquier intento: el siguiente lo puede tomar otro proceso, que no sabe que venció.
         seguir: () => (senal.aborted ? !contexto.apagando() : ultimoIntento),
         alEsperar(error, esperaMs) {
@@ -498,7 +499,8 @@ export function crearTrabajoDeExportacionCompleta(
     }
 
     let carpeta: string | undefined;
-    let fallo = false;
+    /** Cómo terminó el intento si falló: qué se anota en el pedido, si toca, y si el error sale hacia la cola. */
+    let falla: { error: unknown; motivo?: string; relanzar: boolean } | undefined;
     try {
       // El inicio, con si pide los reservados, auditado antes de abrir la foto: el archivo ya lo contiene.
       const pedido = await enTransaccion(db, async (trx) => {
@@ -560,33 +562,36 @@ export function crearTrabajoDeExportacionCompleta(
         "exportación completa lista",
       );
     } catch (error) {
-      fallo = true;
-      // Su mensaje lo arma `verificarCadena` con textos fijos y números de registro: no cita lo auditado.
-      if (error instanceof CadenaRota) return fallar(db, contexto, pedidoId, error.message);
-      if (senal.aborted) {
-        // Un corte (apagado del worker): pg-boss lo devuelve a la cola y el reintento lo retoma.
-        if (contexto.apagando()) {
-          // Sin otro intento, el pedido quedaría `en-curso` y nadie lo retomaría.
-          if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO);
-          throw error;
-        }
+      // Acá solo se decide: anotarla puede esperar a la auditoría, y antes hay que borrar la carpeta en claro.
+      falla = { error, relanzar: true };
+      if (error instanceof CadenaRota) {
+        // Su mensaje lo arma `verificarCadena` con textos fijos y números de registro: no cita lo auditado.
+        falla = { error, motivo: error.message, relanzar: false };
+      } else if (senal.aborted && !contexto.apagando()) {
         // No se relanza: este es el único lugar donde queda el error que cortó el trabajo.
         const rastro = { pedidoId, trabajoId: contexto.trabajoId };
         dejarEnElLog(log, enLaCola(contexto), error, rastro, "la exportación completa venció");
-        return fallar(db, contexto, pedidoId, MOTIVO_VENCIMIENTO);
+        falla = { error, motivo: MOTIVO_VENCIMIENTO, relanzar: false };
+      } else if (contexto.ultimoIntento) {
+        // Sin otro intento, el pedido quedaría `en-curso` y nadie lo retomaría. Con otro, un corte (apagado del worker) lo
+        // devuelve pg-boss a la cola y el reintento lo retoma.
+        falla.motivo = senal.aborted ? MOTIVO_APAGADO_EN_EL_ULTIMO_INTENTO : motivoDe(error);
       }
-      if (contexto.ultimoIntento) await fallar(db, contexto, pedidoId, motivoDe(error));
-      throw error;
     } finally {
       if (carpeta) {
         await rm(carpeta, { recursive: true, force: true }).catch((errorAlBorrar: unknown) => {
           // Si la exportación ya había fallado, este error taparía al que la hizo fallar, y el motivo dice que ese quedó
           // en el log. La carpeta la borra después la limpieza de restos (T1-411).
-          if (!fallo) throw errorAlBorrar;
+          if (!falla) throw errorAlBorrar;
           dejarEnElLog(log, enLaCola(contexto), errorAlBorrar, { pedidoId }, "no se pudo borrar la carpeta temporal");
         });
       }
     }
+    if (!falla) return;
+    // Ley 25.326, art. 9 (seguridad de los datos): recién ahora, ya sin los CSV en el disco. Si `fallar` lanza, sale de acá
+    // hacia la cola.
+    if (falla.motivo !== undefined) await fallar(db, contexto, pedidoId, falla.motivo);
+    if (falla.relanzar) throw falla.error;
   }
 
   return {
