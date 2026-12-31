@@ -300,6 +300,76 @@ describe("alta de un pasivo de la línea de base", () => {
   });
 });
 
+describe("números que entran en su columna (T1-683)", () => {
+  const DE_MAS = [0.004, 12345678901, 12.345, 0.1 + 0.2, 10_000_000_000, 1e-7, 1e300];
+
+  it.each(DE_MAS)("REQ-AMB-002: una extensión de %s responde 422 en el alta y en la corrección", async (extension) => {
+    const alta = await pedir(USUARIOS.concesionario, "POST", PASIVOS, nuevoPasivo({ extensionEstimadaM: extension }));
+    expect(alta.statusCode, alta.body).toBe(422);
+    expect(alta.json().codigo).toBe("linea-de-base-invalida");
+    const falta = "Con dos decimales como máximo, como 12,35, y hasta 9.999.999.999,99 metros";
+    expect(alta.json().errores).toEqual([{ campo: "extensionEstimadaM", mensaje: falta }]);
+
+    const pasivo = await crearPasivo();
+    const cambio = { version: 1, extensionEstimadaM: extension };
+    const correccion = await pedir(USUARIOS.concesionario, "PATCH", `${PASIVOS}/${pasivo.id}`, cambio);
+    expect(correccion.statusCode, correccion.body).toBe(422);
+    expect(correccion.json().errores).toEqual([{ campo: "extensionEstimadaM", mensaje: falta }]);
+    expect((await pedir(USUARIOS.concesionario, "GET", `${PASIVOS}/${pasivo.id}`)).json()).toEqual(pasivo);
+  });
+
+  it.each([0.01, 1.01, 9999999999.99])("REQ-AMB-002: una extensión de %s se guarda igual", async (extension) => {
+    const pasivo = await crearPasivo(USUARIOS.concesionario, { extensionEstimadaM: extension });
+    expect(pasivo.extensionEstimadaM).toBe(extension);
+    const otro = await crearPasivo();
+    const cambio = { version: 1, extensionEstimadaM: extension };
+    const corregido = await pedir(USUARIOS.concesionario, "PATCH", `${PASIVOS}/${otro.id}`, cambio);
+    expect(corregido.json()).toMatchObject({ version: 2, extensionEstimadaM: extension });
+  });
+
+  it.each([0.0004, 5.2504, 5.2500000001, 999999.9999999999, 1_000_000, 1e300])(
+    "REQ-AMB-001: el km %s responde 422 y dice en qué campo está, en el alta y en la corrección",
+    async (km) => {
+      const punto = await crearPunto();
+      const pasivo = await crearPasivo();
+      const respuestas = [
+        await pedir(USUARIOS.concesionario, "POST", PUNTOS, nuevoPunto({ km })),
+        await pedir(USUARIOS.concesionario, "PATCH", `${PUNTOS}/${punto.id}`, { version: 1, km }),
+        await pedir(USUARIOS.concesionario, "POST", PASIVOS, nuevoPasivo({ kmInicio: km, kmFin: km })),
+        await pedir(USUARIOS.concesionario, "PATCH", `${PASIVOS}/${pasivo.id}`, {
+          version: 1,
+          kmInicio: km,
+          kmFin: km,
+        }),
+      ];
+      expect(respuestas.map((r) => [r.statusCode, r.json().codigo, campos(r)])).toEqual([
+        [422, "linea-de-base-invalida", ["km"]],
+        [422, "linea-de-base-invalida", ["km"]],
+        [422, "linea-de-base-invalida", ["kmInicio", "kmFin"]],
+        [422, "linea-de-base-invalida", ["kmInicio", "kmFin"]],
+      ]);
+    },
+  );
+
+  it.each([0, 0.001, 10.999])("REQ-AMB-001: el km %s se guarda igual", async (km) => {
+    expect((await crearPunto(USUARIOS.concesionario, { km })).km).toBe(km);
+    const pasivo = await crearPasivo(USUARIOS.concesionario, { kmInicio: km, kmFin: km });
+    expect(pasivo).toMatchObject({ kmInicio: km, kmFin: km });
+  });
+
+  it("REQ-AMB-002: lo que se guardó redondeado antes se sigue leyendo y corrigiendo", async () => {
+    const pasivo = await crearPasivo();
+    await sql`update ambiente.pasivos_linea_base set extension_estimada_m = 12.345 where id = ${pasivo.id}`.execute(
+      entorno.dbDuena,
+    );
+    const url = `${PASIVOS}/${pasivo.id}`;
+    expect((await pedir(USUARIOS.concesionario, "GET", url)).json().extensionEstimadaM).toBe(12.35);
+    const corregido = await pedir(USUARIOS.concesionario, "PATCH", url, { version: 1, descripcion: "Con escombros" });
+    expect(corregido.statusCode, corregido.body).toBe(200);
+    expect(corregido.json()).toMatchObject({ version: 2, extensionEstimadaM: 12.35, descripcion: "Con escombros" });
+  });
+});
+
 describe("conservación", () => {
   it("REQ-AMB-021: cada registro y cada foto llevan su fecha de conservación (fin de la concesión más 10 años)", async () => {
     const punto = await crearPunto();

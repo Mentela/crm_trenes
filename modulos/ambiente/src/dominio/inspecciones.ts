@@ -4,7 +4,7 @@
 // catálogo versionado vigente a su fecha, el resultado y las evidencias con huella.
 import type { ErrorDeCampo } from "./captura.ts";
 import { TIPOS_DE_DOCUMENTO } from "./documentos.ts";
-
+import { faltaDeNumero, KM } from "./numeros.ts";
 import { fechaValida } from "./remediacion.ts";
 
 /** Contrato 19.3.1: los aspectos ambientales y sociales de las obras, la gestión del tráfico y el mantenimiento. */
@@ -81,7 +81,8 @@ export function erroresDeEvidencias(
 
 /** Faltas de la ubicación: el km y, en una obra o un obrador, su nombre. */
 export function erroresDeUbicacion(datos: UbicacionDeInspeccion, errores: ErrorDeCampo[] = []): ErrorDeCampo[] {
-  if (!Number.isFinite(datos.km) || datos.km < 0) errores.push({ campo: "km", mensaje: "Km mayor o igual a 0" });
+  const faltaDelKm = faltaDeNumero(datos.km, KM);
+  if (faltaDelKm) errores.push({ campo: "km", mensaje: faltaDelKm });
   if (datos.sitio !== "traza") {
     erroresDeTexto(
       datos.sitioNombre ?? "",

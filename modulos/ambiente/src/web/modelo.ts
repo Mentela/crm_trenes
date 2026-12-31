@@ -7,6 +7,7 @@ import { type AlcancePermitido, type DescriptorDeEscritura, type EntradaDeCola, 
 import { type Captura, type ErrorDeCampo, resolverCaptura } from "../dominio/captura.ts";
 import { TIPOS_DE_PASIVO, type TipoDePasivo } from "../dominio/catalogos.ts";
 import { type DatosExif, leerExif, type PosicionWgs84 } from "../dominio/exif.ts";
+import { EXTENSION_ESTIMADA, faltaDeNumero, KM, type ReglaDeNumero } from "../dominio/numeros.ts";
 
 /** Dónde atiende la API la línea de base (`apps/api` monta el módulo bajo `/ambiente`; la web, bajo `/api`). */
 export const RUTA_DE_PUNTOS = "/api/ambiente/linea-de-base/puntos";
@@ -54,11 +55,16 @@ const CODIGO = /^[a-z0-9][a-z0-9-]*$/;
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const DESFASE_ARGENTINA_MS = 3 * 60 * 60 * 1000;
 
+const conPuntoDecimal = (texto: string) => texto.trim().replace(",", ".");
+
 /** Número escrito en el teléfono: con coma o punto decimal. `NaN` si no es un número. */
 export function leerNumero(texto: string): number {
-  const limpio = texto.trim().replace(",", ".");
+  const limpio = conPuntoDecimal(texto);
   return limpio === "" ? Number.NaN : Number(limpio);
 }
+
+/** Un número como se escribe en el formulario: «12,345», sin redondearlo. */
+const escribirNumero = (n: unknown) => (typeof n === "number" ? String(n).replace(".", ",") : "");
 
 /** Km con coma decimal y resolución de 1 m: «12,400». */
 export const formatearKm = (km: number) => km.toFixed(3).replace(".", ",");
@@ -128,13 +134,14 @@ export function capturaDeFoto(foto: FotoCapturada): CapturaDeFoto {
   };
 }
 
-const kmValido = (km: number) =>
-  Number.isFinite(km) && km >= 0 && km < 1e6 && Math.abs(km * 1000 - Math.round(km * 1000)) < 1e-6;
-
 const fechaValida = (texto: string) =>
   FECHA.test(texto) && new Date(`${texto}T00:00:00Z`).toISOString().slice(0, 10) === texto;
 
-const MENSAJE_DE_KM = "Km mayor o igual a cero, con hasta tres decimales.";
+/** La misma regla que la API (dominio/numeros.ts), sobre lo que escribió la persona: nada se redondea (T1-683). */
+function faltasDeNumero(texto: string, campo: string, regla: ReglaDeNumero, faltas: Faltas) {
+  const falta = faltaDeNumero(conPuntoDecimal(texto), regla);
+  if (falta) faltas[campo] = `${falta}.`;
+}
 
 function faltasDeUbicacion(datos: Ubicacion, faltas: Faltas) {
   if (!datos.linea) faltas.linea = "Elegí la línea.";
@@ -177,7 +184,7 @@ function faltasDeDescripcion(texto: string, obligatoria: string | null, faltas: 
 export function validarPunto(datos: FormularioDePunto, fotos: readonly FotoCapturada[]): Faltas {
   const faltas: Faltas = {};
   faltasDeUbicacion(datos, faltas);
-  if (!kmValido(leerNumero(datos.km))) faltas.km = MENSAJE_DE_KM;
+  faltasDeNumero(datos.km, "km", KM, faltas);
   faltasDeDescripcion(datos.descripcion, "Describí el estado relevado.", faltas);
   faltasDeFotos(fotos, faltas);
   return faltas;
@@ -193,12 +200,9 @@ export function validarPasivo(datos: FormularioDePasivo, fotos: readonly FotoCap
     datos.tipo === "otro" ? "Con el tipo «Otro», describí el pasivo." : null,
     faltas,
   );
-  const extension = leerNumero(datos.extensionEstimadaM);
-  if (!(Number.isFinite(extension) && extension > 0)) {
-    faltas.extensionEstimadaM = "Extensión estimada en metros, mayor que cero.";
-  }
-  if (!kmValido(leerNumero(datos.kmInicio))) faltas.kmInicio = MENSAJE_DE_KM;
-  if (!kmValido(leerNumero(datos.kmFin))) faltas.kmFin = MENSAJE_DE_KM;
+  faltasDeNumero(datos.extensionEstimadaM, "extensionEstimadaM", EXTENSION_ESTIMADA, faltas);
+  faltasDeNumero(datos.kmInicio, "kmInicio", KM, faltas);
+  faltasDeNumero(datos.kmFin, "kmFin", KM, faltas);
   faltasDeFotos(fotos, faltas);
   return faltas;
 }
@@ -256,6 +260,64 @@ export const entradasDeLaLineaDeBase = (entradas: readonly EntradaDeCola[]) =>
   entradas.filter((e) => e.ruta === RUTA_DE_PUNTOS || e.ruta === RUTA_DE_PASIVOS);
 
 /**
+ * Lo que decía un alta rechazada, para volver a abrirla en el formulario con sus fotos y corregirla (T1-683). Las fotos son
+ * las mismas, con la hora y la posición que quedaron fijadas al sacarlas (contrato 19.4.1): sacarlas de nuevo cambiaría la
+ * fecha, y después de la TdP ya no valdrían.
+ */
+export function formularioDeEntrada(entrada: EntradaDeCola): {
+  datos: Partial<FormularioDePunto & FormularioDePasivo>;
+  fotos: FotoCapturada[];
+} {
+  const cuerpo = JSON.parse(entrada.cuerpo ?? "{}") as Record<string, unknown> & {
+    fotos?: Pick<FotoCapturada, "tipo" | "contenido" | "dispositivo">[];
+  };
+  const texto = (campo: string) => (typeof cuerpo[campo] === "string" ? (cuerpo[campo] as string) : "");
+  const numero = (campo: string) => escribirNumero(cuerpo[campo]);
+  return {
+    datos: {
+      linea: texto("linea"),
+      ramal: texto("ramal"),
+      relevadoEl: texto("relevadoEl"),
+      descripcion: texto("descripcion"),
+      ...(entrada.ruta === RUTA_DE_PUNTOS
+        ? { km: numero("km") }
+        : {
+            tipo: texto("tipo"),
+            kmInicio: numero("kmInicio"),
+            kmFin: numero("kmFin"),
+            extensionEstimadaM: numero("extensionEstimadaM"),
+          }),
+    },
+    fotos: (cuerpo.fotos ?? []).map(({ tipo, contenido, dispositivo }, i) => {
+      const bytes = Uint8Array.from(atob(contenido), (c) => c.charCodeAt(0));
+      return {
+        id: `${entrada.clave}-${i}`,
+        nombre: `Foto guardada ${i + 1}`,
+        tipo,
+        tamano: bytes.length,
+        contenido,
+        archivo: tipo === "image/jpeg" ? leerExif(bytes) : {},
+        dispositivo,
+      };
+    }),
+  };
+}
+
+const NOMBRE_DE_CAMPO: Record<string, string> = {
+  extensionEstimadaM: "Extensión estimada",
+  kmInicio: "Km de inicio",
+  kmFin: "Km de fin",
+  relevadoEl: "Relevado el",
+};
+
+/** El motivo de un rechazo guardado en la cola, con los campos como se llaman en el formulario. */
+export const motivoLegible = (mensaje: string) =>
+  mensaje.replace(
+    /(^|; )(\w+)(?=: )/g,
+    (todo, antes, campo) => antes + (NOMBRE_DE_CAMPO[campo] ?? todo.slice(antes.length)),
+  );
+
+/**
  * Las líneas y los ramales que el formulario ofrece: los del login. Con todos los ramales, el ramal se escribe (la
  * red todavía no publica su listado); la API rechaza igual lo que quede fuera del alcance (contrato 7.2.10.2).
  */
@@ -267,6 +329,35 @@ export function ubicacionesPermitidas({ lineas, ramales }: AlcancePermitido): {
     lineas: typeof lineas === "string" ? LINEAS : LINEAS.filter((l) => lineas.includes(l.id)),
     ramales: typeof ramales === "string" ? null : ramales,
   };
+}
+
+/**
+ * Los datos como se ven con las líneas y los ramales que la persona tiene ahora (contrato 7.2.10.2): lo que ya no está en
+ * su alcance queda sin elegir, con el motivo. Un `select` cuyo valor no está entre sus opciones muestra otra, y se mandaría
+ * una ubicación distinta de la que se lee (T1-683). De un rechazado no se sabe si el envío original llegó a guardarse y se
+ * perdió la respuesta: por eso no se invita a cambiar la ubicación sin más, que lo cargaría dos veces.
+ */
+export function segunElAlcance<T extends Ubicacion>(
+  datos: T,
+  { lineas, ramales }: ReturnType<typeof ubicacionesPermitidas>,
+  { corrigiendo }: { corrigiendo: boolean },
+): { datos: T; faltas: Faltas } {
+  const salida = (otra: string, que: string, la: string) =>
+    corrigiendo
+      ? `Puede que ya se haya guardado: elegí ${otra} ${que} solo si ${la} que cargaste estaba mal; si no, descartá este registro.`
+      : `Elegí ${otra}.`;
+  const vigentes = { ...datos };
+  const faltas: Faltas = {};
+  if (datos.linea && !lineas.some((l) => l.id === datos.linea)) {
+    const nombre = LINEAS.find((l) => l.id === datos.linea)?.nombre ?? datos.linea;
+    vigentes.linea = "";
+    faltas.linea = `Ya no tenés asignada la línea ${nombre}. ${salida("otra", "línea", "la")}`;
+  }
+  if (datos.ramal && ramales && !ramales.includes(datos.ramal)) {
+    vigentes.ramal = "";
+    faltas.ramal = `Ya no tenés asignado el ramal ${datos.ramal}. ${salida("otro", "ramal", "el")}`;
+  }
+  return { datos: vigentes, faltas };
 }
 
 /** `AAAA-MM-DD` como `dd/mm/aaaa`. */

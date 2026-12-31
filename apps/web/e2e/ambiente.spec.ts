@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { type AltaDePunto, ApiDeAmbienteFalsa } from "./api-ambiente-falsa.ts";
+import { type AltaDePasivo, type AltaDePunto, ApiDeAmbienteFalsa } from "./api-ambiente-falsa.ts";
 import { conSesionIniciada, type NombreDeUsuario } from "./oidc-falso.ts";
 
 // App de campo de ambiente montada en la web (T1-55, T1-69, ADR 0010): el relevamiento de la línea de base en
@@ -183,6 +183,85 @@ test("si la API rechaza lo capturado sin conexión, el motivo queda junto al reg
   await expect(page.getByText("Nada pendiente de envío")).toBeVisible();
   // No se reintenta: un rechazo de la API es definitivo.
   expect(api.altasDePuntos()).toHaveLength(1);
+});
+
+const LIMITES_DE_LA_EXTENSION = "Con dos decimales como máximo, como 12,35, y hasta 9.999.999.999,99 metros";
+const extension = (page: Page) => page.getByLabel("Extensión estimada (m)");
+
+/** La captura de un pasivo en el ramal C3 con una foto y sin señal, a falta de la extensión. */
+async function completarPasivoSinConexion(page: Page, context: BrowserContext) {
+  await page.goto("/modulos/ambiente/campo/pasivo");
+  await expect(titulo(page)).toHaveText("Capturar pasivo");
+  await sinConexion(context, page);
+  await page.getByLabel("Línea").selectOption("belgrano");
+  await page.getByLabel("Ramal").fill("c3");
+  await page.getByLabel("Km de inicio").fill("120,5");
+  await page.getByLabel("Km de fin").fill("120,75");
+  await page.getByLabel("Tipo", { exact: true }).selectOption("basural");
+  await page
+    .getByLabel("Sacar o elegir fotos")
+    .setInputFiles({ name: "basural.png", mimeType: "image/png", buffer: FOTO_PNG });
+  await expect(page.getByRole("list", { name: "Fotos adjuntas" }).getByRole("listitem")).toHaveCount(1);
+}
+
+test("REQ-AMB-002: una extensión que no entra se avisa junto al campo, sin señal, y no llega a la cola", async ({
+  page,
+  context,
+}) => {
+  await ingresarComo(page, "concesionario");
+  await completarPasivoSinConexion(page, context);
+  for (const texto of ["0,004", "12345678901"]) {
+    await extension(page).fill(texto);
+    await page.getByRole("button", { name: "Guardar pasivo" }).click();
+    await expect(extension(page)).toHaveAccessibleDescription(new RegExp(LIMITES_DE_LA_EXTENSION));
+    await expect(extension(page)).toBeFocused();
+    await expect(extension(page)).toHaveValue(texto);
+  }
+  await expect(pendientes(page)).toHaveCount(0);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  await extension(page).fill("0,01");
+  await page.getByRole("button", { name: "Guardar pasivo" }).click();
+  await expect(pendientes(page).getByRole("listitem")).toContainText("Pendiente de envío");
+});
+
+test("REQ-AMB-002: un pasivo que la API rechaza se abre desde la lista con su foto, se corrige y sale", async ({
+  page,
+  context,
+}) => {
+  const { api } = await ingresarComo(page, "concesionario");
+  await completarPasivoSinConexion(page, context);
+  await extension(page).fill("12,34");
+  await page.getByRole("button", { name: "Guardar pasivo" }).click();
+  await expect(pendientes(page).getByRole("listitem")).toContainText("Pendiente de envío");
+
+  // 1. Como lo que se cargó con una versión anterior de la pantalla: la API lo rechaza y se ve el motivo.
+  api.rechazarElProximo = { estado: 422, detalle: `extensionEstimadaM: ${LIMITES_DE_LA_EXTENSION}` };
+  await context.setOffline(false);
+  const rechazado = pendientes(page).getByRole("listitem");
+  await expect(rechazado).toContainText(`La API lo rechazó (422): Extensión estimada: ${LIMITES_DE_LA_EXTENSION}`);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  // 2. Se abre con lo que se había cargado y la misma foto.
+  await rechazado.getByRole("link", { name: /^Corregir/ }).click();
+  await expect(
+    page.getByText("Estás corrigiendo «Pasivo (basural) en el ramal c3, km 120,500 a 120,750»"),
+  ).toBeVisible();
+  await expect(extension(page)).toHaveValue("12,34");
+  await expect(page.getByRole("list", { name: "Fotos adjuntas" }).getByRole("listitem")).toHaveCount(1);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+
+  // 3. Corregido, sale con la misma foto y el rechazado deja la lista.
+  await extension(page).fill("12,35");
+  await page.getByRole("button", { name: "Guardar pasivo" }).click();
+  await expect(page.getByText("Pasivo registrado en la línea de base.")).toBeVisible();
+  await expect(page.getByText("Nada pendiente de envío")).toBeVisible();
+  expect(api.altasDePasivos()).toHaveLength(2);
+  const [primera, segunda] = api.altasDePasivos().map((p) => p.cuerpo as AltaDePasivo);
+  expect(segunda).toEqual({ ...primera, extensionEstimadaM: 12.35 });
 });
 
 test("la CNRT no captura: la página del módulo no le ofrece las de campo, y estas le muestran «solo lectura»", async ({

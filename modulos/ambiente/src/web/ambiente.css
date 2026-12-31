@@ -44,6 +44,13 @@
   font-weight: var(--peso-medio);
 }
 
+.ambiente-captura__correccion {
+  padding: var(--esp-3) var(--esp-4);
+  border-radius: var(--r);
+  background: var(--accion-suave);
+  color: var(--accion-tinta);
+}
+
 .ambiente-captura__resultado {
   padding: var(--esp-3) var(--esp-4);
   border-radius: var(--r);

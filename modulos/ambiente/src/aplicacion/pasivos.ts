@@ -11,7 +11,13 @@ import { type DatosPasivoDeLineaDeBase, EVENTOS_DE_AMBIENTE, type TipoDePasivo }
 import type { TablasDeAmbiente } from "../db/esquema.ts";
 import { conservarHasta } from "../dominio/conservacion.ts";
 import { leerExif } from "../dominio/exif.ts";
-import { capturasDeFotos, type DatosDePasivo, erroresDePasivo, exigirSinErrores } from "../dominio/lineaDeBase.ts";
+import {
+  capturasDeFotos,
+  type DatosDePasivo,
+  erroresDePasivo,
+  exigirSinErrores,
+  sonSoloDeNumeros,
+} from "../dominio/lineaDeBase.ts";
 import {
   actorDe,
   alcanceDeLectura,
@@ -173,7 +179,8 @@ export async function registrarPasivo(
     entrada.fotos.map((f) => ({ tipo: f.tipo, exif: leerExif(f.contenido), dispositivo: f.dispositivo })),
     deps.concesion,
   );
-  exigirSinErrores([...erroresDePasivo(datos, deps.concesion), ...errores], "El pasivo");
+  const faltas = [...erroresDePasivo(datos, deps.concesion), ...errores];
+  if (!sonSoloDeNumeros(faltas)) exigirSinErrores(faltas, "El pasivo");
   const empresa = usuario.empresa;
   exigir(usuario, "escribir", { tipo: "Ramal", id: datos.ramal, empresa, linea: datos.linea, ramal: datos.ramal });
   const conservar = conservarHasta(deps.concesion.finDeConcesion);
@@ -216,6 +223,7 @@ export async function registrarPasivo(
     archivos: entrada.fotos,
     leer: (db, id) => leerDelEnvio(db, usuario, id),
     controlar: async () => {
+      exigirSinErrores(faltas, "El pasivo");
       await ubicarTramo(deps.db, datos);
     },
     guardar: (trx, id, archivos) => guardar(trx, id, fotosConCaptura(archivos, capturas)),

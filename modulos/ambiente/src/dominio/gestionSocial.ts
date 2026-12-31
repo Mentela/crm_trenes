@@ -8,6 +8,7 @@
 //   («Interpretación: validar con el asesor»), como el plazo por omisión.
 import type { ErrorDeCampo } from "./captura.ts";
 import { AVISO_MAXIMO_DIAS, fechaValida, sumarDias, type Vigencia, vigencia } from "./documentos.ts";
+import { faltaDeNumero, KM } from "./numeros.ts";
 
 /** Contrato 19.6.8: convenios, permisos de paso, actas de reuniones y minutas. */
 export const CLASES_DE_REGISTRO_SOCIAL = ["reunion", "convenio", "permiso_de_paso"] as const;
@@ -58,7 +59,8 @@ function erroresDeFecha(fecha: string, campo: string, hoy: string, que: string, 
 }
 
 const erroresDeKm = (km: number, errores: ErrorDeCampo[]) => {
-  if (!Number.isFinite(km) || km < 0) errores.push({ campo: "km", mensaje: "Km mayor o igual a 0" });
+  const mensaje = faltaDeNumero(km, KM);
+  if (mensaje) errores.push({ campo: "km", mensaje });
 };
 
 export type DatosDeRegistroSocial = {

@@ -2,6 +2,7 @@
 // publica `apps/api` en `/api/openapi.json`.
 import { TIPOS_DE_PASIVO } from "../dominio/catalogos.ts";
 import { MAXIMO_DE_FOTOS } from "../dominio/lineaDeBase.ts";
+import { EXTENSION_ESTIMADA, KM, type ReglaDeNumero } from "../dominio/numeros.ts";
 import { AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
 import { ESTADOS_DE_VERSION, RESULTADOS_DE_ACTO } from "../dominio/versiones.ts";
 import { presentacion } from "./esquemasDePresentaciones.ts";
@@ -81,7 +82,13 @@ export const AYUDA_IDEMPOTENCIA =
   "La clave es de quien la manda; con otro contenido, 422 `clave-de-idempotencia-usada`.";
 
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
-const km = { type: "number", minimum: 0 } as const;
+
+/** Los decimales y el máximo los controla el caso de uso (422), no el esquema, que daría 400 (T1-683). */
+export const descripcionDeNumero = ({ falta, decimalesDeMas, demasiadoGrande }: ReglaDeNumero) =>
+  `${[...new Set([falta, decimalesDeMas, demasiadoGrande])].join(". ")}. No se redondea: fuera de eso, 422`;
+
+/** Un km de la entrada. */
+export const km = { type: "number", minimum: 0, description: descripcionDeNumero(KM) } as const;
 const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
 const posicion = {
   type: "object",
@@ -165,7 +172,7 @@ const camposDePasivo = {
   kmFin: km,
   tipo: { type: "string", enum: TIPOS_DE_PASIVO },
   descripcion: { type: ["string", "null"], maxLength: 4000, description: AYUDA_SIN_PERSONAS },
-  extensionEstimadaM: { type: "number", exclusiveMinimum: 0 },
+  extensionEstimadaM: { type: "number", exclusiveMinimum: 0, description: descripcionDeNumero(EXTENSION_ESTIMADA) },
   relevadoEl: fecha,
 } as const;
 

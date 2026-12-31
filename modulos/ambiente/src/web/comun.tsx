@@ -6,6 +6,7 @@ import {
   Boton,
   Cargando,
   type ColaSinConexion,
+  clasesDeBoton,
   type EntradaDeCola,
   EstadoError,
   EstadoVacio,
@@ -19,6 +20,7 @@ import {
   useUsuario,
 } from "@crm/ui";
 import {
+  type MouseEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -27,7 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { entradasDeLaLineaDeBase } from "./modelo.ts";
+import { entradasDeLaLineaDeBase, motivoLegible, RUTA_DE_PUNTOS } from "./modelo.ts";
 import "./ambiente.css";
 
 /** Dónde monta la web las páginas del módulo (ADR 0010: `/modulos/<slug>`). */
@@ -42,6 +44,12 @@ const SECCIONES: readonly { clave: Seccion; texto: string; ruta: string }[] = [
 ];
 
 export const rutaDe = (seccion: Seccion) => SECCIONES.find((s) => s.clave === seccion)?.ruta ?? RAIZ_DEL_MODULO;
+
+/** El parámetro de la captura que abre una entrada rechazada de la cola para corregirla (T1-683). */
+export const PARAMETRO_CORREGIR = "corregir";
+
+const rutaParaCorregir = (entrada: EntradaDeCola) =>
+  `${rutaDe(entrada.ruta === RUTA_DE_PUNTOS ? "punto" : "pasivo")}?${PARAMETRO_CORREGIR}=${encodeURIComponent(entrada.clave)}`;
 
 /** Encabezado de informe: título, bajada, acciones y las pestañas de campo (la actual marcada). */
 export function Encabezado({
@@ -229,7 +237,16 @@ export function textoDelEnvio(r: ResultadoDeEnvio): string {
   return partes.join(" ");
 }
 
-function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar: (e: EntradaDeCola) => void }) {
+/** Antes de seguir el enlace de «Corregir»: la captura lo frena si hay algo sin guardar. */
+type AlCorregir = (evento: MouseEvent, entrada: EntradaDeCola) => void;
+
+type PropsDeEntrada = {
+  entrada: EntradaDeCola;
+  alDescartar: (e: EntradaDeCola) => void;
+  alCorregir?: AlCorregir;
+};
+
+function Entrada({ entrada, alDescartar, alCorregir }: PropsDeEntrada) {
   const rechazada = entrada.estado === "rechazado";
   return (
     <li
@@ -254,19 +271,30 @@ function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar
       {rechazada && entrada.rechazo && (
         <div className="ambiente-cola__rechazo">
           <p>
-            <b>La API lo rechazó ({entrada.rechazo.estado}):</b> {entrada.rechazo.mensaje}
+            <b>La API lo rechazó ({entrada.rechazo.estado}):</b> {motivoLegible(entrada.rechazo.mensaje)}
           </p>
           <p className="ambiente-cola__nota">
-            No se reintenta. Volvé a capturarlo con los datos corregidos y descartá este.
+            No se reintenta solo. Al corregirlo se abre con lo que cargaste y sus fotos; cuando lo guardás, sale de esta
+            lista.
           </p>
-          <Boton
-            tamano="chico"
-            variante="peligro"
-            onClick={() => alDescartar(entrada)}
-            aria-label={`Descartar «${entrada.descripcion}»`}
-          >
-            Descartar
-          </Boton>
+          <div className="ambiente-acciones">
+            <a
+              className={clasesDeBoton("secundario", "chico")}
+              href={rutaParaCorregir(entrada)}
+              onClick={(e) => alCorregir?.(e, entrada)}
+              aria-label={`Corregir «${entrada.descripcion}»`}
+            >
+              Corregir
+            </a>
+            <Boton
+              tamano="chico"
+              variante="peligro"
+              onClick={() => alDescartar(entrada)}
+              aria-label={`Descartar «${entrada.descripcion}»`}
+            >
+              Descartar
+            </Boton>
+          </div>
         </div>
       )}
     </li>
@@ -277,7 +305,7 @@ function Entrada({ entrada, alDescartar }: { entrada: EntradaDeCola; alDescartar
  * Lo que el usuario de la sesión capturó y todavía no entró a la línea de base: pendiente de envío o rechazado por la
  * API (con su motivo, junto al registro). Nunca lo capturado por otro usuario en el mismo teléfono.
  */
-export function Pendientes({ cola }: { cola: ColaSinConexion }) {
+export function Pendientes({ cola, alCorregir }: { cola: ColaSinConexion; alCorregir?: AlCorregir }) {
   const usuario = useUsuario();
   const estado = useColaSinConexion(cola);
   const [enviando, setEnviando] = useState(false);
@@ -332,7 +360,7 @@ export function Pendientes({ cola }: { cola: ColaSinConexion }) {
       ) : (
         <ul className="ambiente-cola" aria-label="Registros guardados en el teléfono">
           {entradas.map((e) => (
-            <Entrada key={e.clave} entrada={e} alDescartar={(x) => void descartar(x)} />
+            <Entrada key={e.clave} entrada={e} alDescartar={(x) => void descartar(x)} alCorregir={alCorregir} />
           ))}
         </ul>
       )}

@@ -17,7 +17,7 @@ import {
   SITIOS_DE_INSPECCION,
 } from "../dominio/inspecciones.ts";
 import { AYUDA_RESERVADO, AYUDA_SIN_PERSONAS } from "../dominio/textosEnLaAuditoria.ts";
-import { esquemaDeProblema } from "./esquemas.ts";
+import { esquemaDeProblema, km } from "./esquemas.ts";
 
 const problema = (description: string) => ({ description, ...esquemaDeProblema });
 
@@ -64,7 +64,7 @@ const camposEditables = {
   },
   linea: codigo,
   ramal: codigo,
-  km: { type: "number", minimum: 0 },
+  km,
   sitio: { type: "string", enum: SITIOS_DE_INSPECCION, description: "Traza, obra u obrador" },
   sitioNombre: {
     type: ["string", "null"],
