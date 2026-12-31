@@ -16,6 +16,7 @@ Comunicar a los trenes en circulación cada restricción nueva o levantada con e
 ## Criterio de aceptación
 
 - Emitir o anular un renglón publica la inclusión o exclusión con los campos de la macro (contrato de T2-01), que STC envía (T2-68); el acuse (`stc.restriccion.confirmada`) queda registrado con su hora; sin acuse dentro del lapso configurable (`stc.restriccion.no-aplicada` o vencimiento propio) se genera una alerta al Operador de Control (test REQ-BOL-011; nota «Interpretación: validar con el asesor»).
+- Un renglón levantado sigue figurando como restricción hasta que el STC confirma la baja. «Sin confirmar» no se muestra como aplicado ni como rechazado ([ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md)) (test REQ-BOL-011).
 - Una transmisión verbal no queda «colacionada» sin la hora de aprobación, el apellido de quien copió y las iniciales del Operador; cada retransmisión registra a quién; cada copia adicional registra fecha, hora, lugar y nombre del copiador y queda archivada vinculada al BV (test REQ-BOL-012).
 - Las tablas de transmisiones, colaciones, retransmisiones y copias rechazan el DELETE (trigger) (test REQ-BOL-027).
 - Un BV restrictivo para un tren a menos de la distancia configurada del límite (posición de tráfico, por nombre) no se marca transmitido sin la confirmación registrada del jefe de tren o del conductor (test REQ-BOL-012).
@@ -38,3 +39,4 @@ Comunicar a los trenes en circulación cada restricción nueva o levantada con e
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada en la revisión de la PR #53 (2026-11-27): cubre con su test el rechazo del DELETE en colaciones y copias, que crea, y deja REQ-BOL-027 en curso (lo cierra T2-81).
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): suma un criterio del [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md).

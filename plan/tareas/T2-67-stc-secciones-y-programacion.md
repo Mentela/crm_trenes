@@ -17,6 +17,7 @@ Mantener el catálogo de secciones de bloqueo que se envía al STC, derivado de 
 
 - Cada SB tiene ramal, km desde y hasta, vía y nombre, a partir de las secciones del puerto de red; el nombre se valida contra la nomenclatura (siglas de las dos estaciones en vía única, sigla más P, D o X dentro de una estación, número de vía en vía doble) salvo variante con el boletín de servicio que la dispone; dos SB de la misma vía no se superponen y los km de un sector con STC sin SB se listan (test REQ-STC-015).
 - Cada cambio exige boletín de servicio y fecha y conserva la versión anterior; la exportación al itinerario y la conciliación con el catálogo del STC listan cada diferencia (test REQ-STC-015).
+- **Se aplica el [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md).** El catálogo lo aprueba una persona distinta de quien lo cargó, con la diferencia completa a la vista y la fecha desde la que rige (tests, uno con la misma persona). Mandar la programación no pide ni cancela una AUV.
 - Un tren programado (`trafico.tren.programado`, T2-20, por nombre con esquema propio, lector tolerante, ADR 0009 §3) se envía con prefijo, tipo, operador, locomotoras, SB de origen y de destino y horario, y sus cambios y cancelaciones también; la confirmación del STC queda registrada (test REQ-STC-016).
 - Una solicitud de entrada de un prefijo sin programación crea un tren «no programado» y publica un evento para tráfico; una solicitud de un tren de un operador sin convenio vigente (convenios de acceso, por nombre) se marca (test REQ-STC-016).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
@@ -39,3 +40,4 @@ Mantener el catálogo de secciones de bloqueo que se envía al STC, derivado de 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
 - Ajustada en la revisión de la PR #53 (2026-11-27): agrega el rechazo de la programación sin terminal compatible habilitada, que T2-66 delegaba aquí sin que estuviera, y cierra REQ-STC-019 (ya depende de T2-66).
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): suma un criterio del [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md): una sección mal cargada es un riesgo vital (hallazgos 16 §4).

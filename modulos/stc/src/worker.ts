@@ -6,6 +6,7 @@ import { type Reloj, relojDelSistema } from "@crm/nucleo";
 import { type Calendario, validarFecha } from "@crm/plazos";
 import { avisarVencimientosDeLicencias } from "./aplicacion/avisos.ts";
 import { avisarLineasQueNoPuedenOperar, type ConcesionDeLosAvisos } from "./aplicacion/avisosDeLinea.ts";
+import { type FallaDeAviso, type LogDeAvisos, lanzarLoQueFallo, reunirFallas } from "./aplicacion/fallasDeAvisos.ts";
 import type { TablasDeStc } from "./db/esquema.ts";
 
 /**
@@ -18,7 +19,13 @@ export type TareaDeStc = {
   /** Expresión cron de 5 campos (o 6, con segundos al principio). */
   cron: string;
   zonaHoraria?: string;
-  manejar(contexto: { trabajoId: string; db: Kysely<object>; senal: AbortSignal }): Promise<void>;
+  manejar(contexto: {
+    trabajoId: string;
+    db: Kysely<object>;
+    senal: AbortSignal;
+    /** El log del worker (pino), si lo pasa: ahí queda cada línea que falló. */
+    log?: LogDeAvisos;
+  }): Promise<void>;
 };
 
 export type { ConcesionDeLosAvisos } from "./aplicacion/avisosDeLinea.ts";
@@ -35,7 +42,8 @@ export type ConfiguracionDeTareas = ConcesionDeLosAvisos & { reloj?: Reloj; cale
  * Las tareas del módulo con los datos de la concesión: avisa la licencia que vence en 90 y en 30 días, la vencida y la
  * línea de la concesión sin un sistema que pueda operar (antes y después de la TdP). Corre todos los días, con el reloj
  * de @crm/plazos (REQ-STC-002); cada aviso se emite una sola vez aunque la tarea corra de nuevo. Una TdP que no es una
- * fecha `AAAA-MM-DD` falla acá, al armar el worker, y no cada madrugada.
+ * fecha `AAAA-MM-DD` falla acá, al armar el worker, y no cada madrugada. Si una línea falla, o una de las dos funciones
+ * entera, lo demás avisa igual: al terminar se lanza lo que falló, para que el trabajo se reintente (T1-684).
  */
 export function crearTareasDeStc({
   reloj = relojDelSistema,
@@ -43,16 +51,25 @@ export function crearTareasDeStc({
   ...concesion
 }: ConfiguracionDeTareas): readonly TareaDeStc[] {
   validarFecha(concesion.tomaDePosesion, "tomaDePosesion");
+  const tarea = "stc.avisos-de-licencia";
   return [
     {
-      nombre: "stc.avisos-de-licencia",
+      nombre: tarea,
       cron: "17 6 * * *",
       zonaHoraria: "America/Argentina/Buenos_Aires",
-      async manejar({ db }) {
+      async manejar({ trabajoId, db, log }) {
         const dbDeStc = db as unknown as Kysely<TablasDeStc>;
         const ahora = reloj.ahora();
-        await avisarVencimientosDeLicencias(dbDeStc, ahora);
-        await avisarLineasQueNoPuedenOperar(dbDeStc, concesion, ahora, calendario);
+        const fallas: FallaDeAviso[] = [];
+        const alFallar = (falla: FallaDeAviso) => fallas.push(falla);
+        const todas = reunirFallas(alFallar);
+        await todas.en({ aviso: "licencia-por-vencer" }, async () => {
+          await avisarVencimientosDeLicencias(dbDeStc, ahora, alFallar);
+        });
+        await todas.en({ aviso: "licencia-vencida y linea-sin-sistema" }, async () => {
+          await avisarLineasQueNoPuedenOperar(dbDeStc, concesion, ahora, calendario, alFallar);
+        });
+        lanzarLoQueFallo(fallas, { tarea, trabajoId }, log);
       },
     },
   ];

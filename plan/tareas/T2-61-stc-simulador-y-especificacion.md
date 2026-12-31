@@ -17,6 +17,7 @@ El simulador que reemplaza al STC hasta tener el manual y la licencia, y la espe
 
 - El simulador implementa `AdaptadorStc` y pasa la batería de contrato de T2-60 (test REQ-STC-003).
 - Con reloj simulado y semilla fija reproduce los escenarios: viaje normal (solicitud de entrada, AUV, confirmación, posición en cada SB, fin de viaje), AUV permisiva, de socorro y de auxilio por cola, alta y baja de restricciones, interrupción de vía, tren sin contacto, evento del FAT y caída del enlace; correr dos veces un escenario con la misma semilla da la misma secuencia de mensajes (test REQ-STC-003).
+- El simulador no se puede montar en producción (test).
 - La batería de contrato de T2-60 pasa contra el simulador y, en él, el evento de un mensaje sale dentro de los 5 s de emitido (test REQ-STC-001).
 - La especificación (contrato de la API y esquemas de los eventos y mensajes) se genera desde el código con versión; un test de contrato falla si la implementación no la cumple; un cambio incompatible en una versión publicada hace fallar los tests (comparación con la versión publicada guardada en el módulo) salvo que suba la versión mayor; los ejemplos se validan contra sus esquemas; un operador puede probar contra el simulador con la misma interfaz (test REQ-STC-020).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
@@ -36,3 +37,4 @@ El simulador que reemplaza al STC hasta tener el manual y la licencia, y la espe
 
 - Creada por T0-31 (planificación de la etapa 2).
 - `requiere_humano: true`: es una hoja del grafo (ninguna tarea automática depende de ella) y va después de las tareas automáticas de su módulo.
+- Ajustada el 2026-12-31 por [T2-123](T2-123-plan-la-frontera-con-la-seguridad-vital-y-seguimientos.md): suma un criterio del [ADR 0026](../../docs/adr/0026-frontera-con-la-seguridad-vital.md).
