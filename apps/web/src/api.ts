@@ -4,7 +4,8 @@
 // En desarrollo Vite reenvía /api/* a la API (vite.config.ts).
 
 import { ErrorDeApi, esRolReservadoNoHabilitado, type Pedir, pedir } from "@crm/ui";
-import { ErrorDeRolNoHabilitado } from "./logica/errores.ts";
+import type { MotivoDeCierre, PaginaDeAvisos } from "./logica/avisosDeOperacion.ts";
+import { ErrorConCodigo, ErrorDeRolNoHabilitado } from "./logica/errores.ts";
 import type { RamalesDeLaRed } from "./logica/ramales.ts";
 
 export type Salud = { estado: "ok" };
@@ -51,3 +52,54 @@ export async function obtenerRamales(senal?: AbortSignal, cliente: Pedir = pedir
 
 /** La clave de la consulta de los ramales: la misma que usa la tira del ramal (modulos/red-ferroviaria/src/web). */
 export const CLAVE_DE_RAMALES = ["red", "ramales"] as const;
+
+const RUTA_DE_AVISOS = "/api/operacion/avisos";
+
+/** Pide y, si no sale bien, lanza con el `codigo` de la API. El mensaje no repite lo que ella contestó. */
+async function pedirDeOperacion(cliente: Pedir, ruta: string, init?: RequestInit): Promise<Response> {
+  let respuesta: Response;
+  try {
+    respuesta = await cliente(ruta, init);
+  } catch {
+    throw new ErrorConCodigo(0, null, "El servidor no respondió.");
+  }
+  if (respuesta.ok) return respuesta;
+  const mensaje = `La API respondió ${respuesta.status}.`;
+  if (await esRolReservadoNoHabilitado(respuesta)) throw new ErrorDeRolNoHabilitado(mensaje);
+  const problema: unknown = await respuesta.json().catch(() => null);
+  const codigo = (problema as { codigo?: unknown } | null)?.codigo;
+  throw new ErrorConCodigo(respuesta.status, typeof codigo === "string" ? codigo : null, mensaje);
+}
+
+/**
+ * Una página de los avisos de operación (`GET /operacion/avisos`, T1-571; ADR 0024, punto 7). Solo para el rol
+ * `administracion`. No recibe una señal para cortarla: la API audita el pedido apenas llega, y cortarlo haría otro.
+ */
+export async function obtenerAvisosDeOperacion(
+  despuesDe: string | null,
+  cliente: Pedir = pedir,
+): Promise<PaginaDeAvisos> {
+  // El cursor es un lugar en el orden: no lleva la máquina ni la carpeta (ADR 0024, punto 8).
+  const ruta = despuesDe === null ? RUTA_DE_AVISOS : `${RUTA_DE_AVISOS}?${new URLSearchParams({ despuesDe })}`;
+  const respuesta = await pedirDeOperacion(cliente, ruta);
+  const cuerpo = (await respuesta.json().catch(() => null)) as Partial<PaginaDeAvisos> | null;
+  const { avisos, siguiente, consultadoEn } = cuerpo ?? {};
+  const cursorValido = siguiente === null || typeof siguiente === "string";
+  if (!Array.isArray(avisos) || !cursorValido || Number.isNaN(Date.parse(consultadoEn ?? ""))) {
+    throw new ErrorConCodigo(respuesta.status, null, "La API respondió algo inesperado.");
+  }
+  return cuerpo as PaginaDeAvisos;
+}
+
+/** Cierra a mano el aviso de una máquina dada de baja (`POST /operacion/avisos/:id/cierre`; ADR 0024, punto 6). */
+export async function cerrarAvisoDeOperacion(
+  id: string,
+  motivo: MotivoDeCierre,
+  cliente: Pedir = pedir,
+): Promise<void> {
+  await pedirDeOperacion(cliente, `${RUTA_DE_AVISOS}/${encodeURIComponent(id)}/cierre`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ motivo }),
+  });
+}

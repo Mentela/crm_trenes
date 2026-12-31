@@ -5,6 +5,7 @@ import { obtenerSalud } from "../api.ts";
 import { ETAPAS, type Etapa, MODULOS } from "../logica/catalogo.ts";
 import { esRolNoHabilitado } from "../logica/errores.ts";
 import { EncabezadoPagina } from "../shell/EncabezadoPagina.tsx";
+import { AvisosDeOperacion } from "./AvisosDeOperacion.tsx";
 import "./paginas.css";
 
 const ESTADO_DE_ETAPA: Record<Etapa["estado"], { texto: string; tono: TonoInsignia }> = {
@@ -104,6 +105,7 @@ export function Panorama() {
         }
         extra={<EstadoServidor />}
       />
+      <AvisosDeOperacion />
       <Panel titulo="Etapas de construcción" detalle="Plan raíz" alRas>
         <Tabla
           titulo="Etapas de construcción"
