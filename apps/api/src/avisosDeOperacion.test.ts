@@ -462,8 +462,8 @@ describe("OpenAPI de los avisos", () => {
     const { paths } = (await app.inject({ method: "GET", url: RUTA_OPENAPI })).json();
     const leer = paths[AVISOS].get;
     const cierre = paths[`${AVISOS}/{id}/cierre`].post;
-    expect(Object.keys(leer.responses).sort()).toEqual(["200", "400", "401", "403", "404", "422"]);
-    expect(Object.keys(cierre.responses).sort()).toEqual(["204", "400", "401", "403", "404", "409", "422"]);
+    expect(Object.keys(leer.responses).sort()).toEqual(["200", "400", "401", "403", "404", "422", "503"]);
+    expect(Object.keys(cierre.responses).sort()).toEqual(["204", "400", "401", "403", "404", "409", "422", "503"]);
     for (const ruta of [leer, cierre]) expect(ruta.security).toEqual([{ bearer: [] }]);
     const { motivo } = cierre.requestBody.content["application/json"].schema.properties;
     for (const uno of MOTIVOS_DE_CIERRE_A_MANO) expect(motivo.description).toContain(uno);

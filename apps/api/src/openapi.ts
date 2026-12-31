@@ -66,6 +66,36 @@ const respuestaDeConsultaInvalida = {
   content: { "application/problem+json": { schema: esquemaDeProblema } },
 };
 
+const AUDITORIA_OCUPADA =
+  "La auditoría está ocupada con otras operaciones (`auditoria-ocupada`) y el pedido no se completó. En una lectura, solo " +
+  "si esa consulta queda auditada. Se puede reintentar después de los segundos del encabezado Retry-After.";
+
+/**
+ * La 503 de la auditoría ocupada (T1-640 y T1-642; REQ-PLA-003), en toda ruta con permiso: la puede dar cualquier
+ * escritura, y también una lectura si quien pide es la CNRT o la ruta es reservada (auditoria.ts). El encabezado lo pone
+ * el manejador de errores, así que se documenta acá. Si la ruta ya declara una 503 por otra causa, se le suma.
+ */
+function conLaAuditoriaOcupada(declarada: unknown) {
+  const propia = declarada as { description?: string } | undefined;
+  const descripcion = propia?.description;
+  return {
+    ...(propia ?? { content: { "application/problem+json": { schema: esquemaDeProblema } } }),
+    description: !descripcion
+      ? AUDITORIA_OCUPADA
+      : descripcion.includes("auditoria-ocupada")
+        ? descripcion
+        : `${descripcion.replace(/\.$/, "")}. ${AUDITORIA_OCUPADA}`,
+    // `@fastify/swagger` arma el `schema` del encabezado con todo lo que no es la descripción.
+    headers: {
+      "Retry-After": {
+        type: "integer",
+        minimum: 1,
+        description: "Segundos hasta reintentar, si se sabe",
+      },
+    },
+  };
+}
+
 const metodosDe = (metodo: string | string[]) => (Array.isArray(metodo) ? metodo : [metodo]);
 
 /**
@@ -91,7 +121,8 @@ export function registrarOpenApi(app: FastifyInstance): void {
     },
     transform: ({ schema, url, route }) => {
       const permiso = route.config?.permiso as PermisoDeRuta | undefined;
-      const conSeguridad = permiso !== undefined && permiso !== "publico" && !schema?.security;
+      const conPermiso = permiso !== undefined && permiso !== "publico";
+      const conSeguridad = conPermiso && !schema?.security;
       const metodos = metodosDe(route.method);
       const constatacion = metodos.some((metodo) => subeLaConstatacion(metodo, url));
       const acta = metodos.some((metodo) => subeUnActa(metodo, url));
@@ -103,7 +134,7 @@ export function registrarOpenApi(app: FastifyInstance): void {
       const declaradas = transformado?.response as Record<string, unknown> | undefined;
       const conTextos = recibeEntradas(schema) && declaradas?.["422"] === undefined;
       const conConsulta = schema?.querystring !== undefined && declaradas?.["400"] === undefined;
-      if (!conTope && !conTextos && !conConsulta) return { url, schema: transformado };
+      if (!conTope && !conTextos && !conConsulta && !conPermiso) return { url, schema: transformado };
       return {
         url,
         schema: {
@@ -113,6 +144,7 @@ export function registrarOpenApi(app: FastifyInstance): void {
             ...(conConsulta ? { 400: respuestaDeConsultaInvalida } : {}),
             ...(conTextos ? { 422: respuestaDeTextoNoAdmitido } : {}),
             ...(conTope ? { 413: respuestaDelTopeDeTamano, 429: respuestaDelTope({ constatacion, acta }) } : {}),
+            ...(conPermiso ? { 503: conLaAuditoriaOcupada(declaradas?.["503"]) } : {}),
           },
         },
       };
