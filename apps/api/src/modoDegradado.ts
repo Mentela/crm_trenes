@@ -15,7 +15,7 @@ import { auditar } from "@crm/auditoria";
 import type { Kysely } from "@crm/db";
 import { dentroDeAlcance } from "@crm/identidad";
 import { aProblema, ErrorDeDominio, type Reloj, soloElCamino } from "@crm/nucleo";
-import { resumenDelError } from "@crm/nucleo/errores-en-registros";
+import { type ResumenDelError, resumenDelError } from "@crm/nucleo/errores-en-registros";
 import type { ProblemaDeArranque } from "@crm/stc/arranque";
 import { LINEAS_DE_LA_CONCESION } from "@crm/stc/contratos";
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
@@ -149,6 +149,8 @@ export type OpcionesDelModoDegradado<Esquema> = EvaluacionDelStc & {
   topeDeCierreMs?: number;
   /** Los reintentos de `iniciar()` con la auditoría ocupada (por omisión, `REINTENTOS_DEL_ARRANQUE`). */
   reintentosDelArranque?: ReintentosDelArranque;
+  /** Pausa entre un intento de vaciar la cola y el siguiente, sin pedidos (por omisión, `REINTENTO_DE_LA_COLA_MS`). */
+  reintentoDeLaColaMs?: number;
 };
 
 export type ReintentosDelArranque = {
@@ -182,6 +184,17 @@ export const TOPE_DE_CIERRE_MS = 5000;
  * hasta el tope, no un ciclo sin pausa.
  */
 const ESPERA_ENTRE_INTENTOS_AL_CERRAR_MS = 250;
+
+/**
+ * Cada cuánto se reintenta sola la cola de cambios sin auditar (T1-658; contrato 7.7.2; técnico 9.1.4). Se cuenta desde
+ * que terminó el intento anterior, así que nunca se encima con él. Por qué 10 s:
+ * - Cada intento espera la cabeza hasta 2 s (`ESPERA_DE_LA_CABEZA_MS` de `@crm/auditoria`) con una de las diez conexiones
+ *   de la API: con esta pausa la ocupa a lo sumo 2 de cada 12 s, y no suma otro que espere a cada rato.
+ * - Las cargas que hoy ocupan la auditoría duran unos 6 o 7 s: casi siempre alcanza con uno o dos reintentos.
+ * - Es bastante menos que el minuto de `REEVALUAR_MS`, que es lo que ya tardaba con pedidos de operación llegando.
+ * El registro lleva la hora del cambio, no la del reintento: la pausa no cambia lo que se audita.
+ */
+export const REINTENTO_DE_LA_COLA_MS = 10_000;
 
 /**
  * Tope de la cola de cambios sin auditar. Un cambio entra con cada reevaluación que cambia el conjunto: la del plazo de
@@ -228,6 +241,15 @@ const DIA = new Intl.DateTimeFormat("en-CA", {
 
 const clave = (lineas: readonly LineaDegradada[]) => JSON.stringify(lineas.map((l) => [l.linea, l.motivo, l.detalle]));
 
+/**
+ * Con qué se reconoce que una falla de la cola ya está en el log (T1-658): la clase y el código, el lugar donde falló, y
+ * la clase y el código de la causa. Sin el lugar, dos errores sin código se confundían: el pool que no da una conexión y
+ * «auditoria.cabeza está vacía» son los dos `Error`. No lleva el mensaje, que puede traer datos y cambiar entre un intento
+ * y otro del mismo error; por eso tampoco el resto de la pila. Queda en la memoria: no se escribe en el log.
+ */
+export const claveDeLaFalla = ({ clase, codigo, pila, causa }: ResumenDelError) =>
+  JSON.stringify([clase, codigo, pila[0], causa?.clase, causa?.codigo]);
+
 /** Cómo terminó un intento de vaciar la cola: vacía, detenido por la auditoría ocupada (503) o por otro error. */
 type ResultadoDeLaCola = "vacia" | "ocupada" | "fallida";
 
@@ -240,6 +262,7 @@ export function crearModoDegradado<Esquema>({
   topeDePendientes = TOPE_DE_PENDIENTES,
   topeDeCierreMs = TOPE_DE_CIERRE_MS,
   reintentosDelArranque = REINTENTOS_DEL_ARRANQUE,
+  reintentoDeLaColaMs = REINTENTO_DE_LA_COLA_MS,
 }: OpcionesDelModoDegradado<Esquema>): ModoDegradado {
   let lineas: readonly LineaDegradada[] = [];
   let diaEvaluado: string | undefined;
@@ -293,6 +316,14 @@ export function crearModoDegradado<Esquema>({
   let limiteDelCierre = Number.POSITIVE_INFINITY;
   /** Lo que quedó auditado después de ese límite, por un intento que ya estaba en curso. */
   const auditadosTarde: Evaluacion[] = [];
+  /** El próximo reintento de la cola: uno solo, y solo mientras la cola tenga algo y no haya un intento en curso. */
+  let proximoReintento: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Los intentos fallidos desde que la cola dejó de vaciarse, para que un error que se repite no llene el log: qué
+   * errores ya se escribieron, y qué cambios ya quedaron completos ahí.
+   */
+  let racha = { intentosFallidos: 0, cambiosAuditados: 0, errores: new Set<string>() };
+  const yaEnElLog = new WeakSet<Evaluacion>();
 
   /** Lo que se audita de una evaluación, y lo que va completo al log si no se puede auditar. Sin datos personales. */
   const contenido = ({ momento, lineas: nuevas, evaluadoEn, fusion }: Evaluacion) => ({
@@ -408,14 +439,18 @@ export function crearModoDegradado<Esquema>({
    * Audita los cambios pendientes en orden. Un error permanente saca de la cola ese cambio (completo al log) y sigue con
    * el próximo; uno transitorio detiene la auditoría: ese cambio y los que siguen quedan para el próximo intento, y el
    * log lleva la cola completa. Al cerrar, tampoco empieza el de otro cambio si ya venció el tope.
+   *
+   * `solo`: lo lanzó el temporizador, sin que nadie pida nada (T1-658). Si falla con un error que ya está en el log y
+   * todos los cambios de la cola también, no lo repite. Cuando la cola se vacía, el log lo dice.
    */
-  async function auditarPendientes(): Promise<ResultadoDeLaCola> {
+  async function auditarPendientes(solo: boolean): Promise<ResultadoDeLaCola> {
     while (pendientes[0]) {
       if (performance.now() >= limiteDelCierre) return "fallida";
       const evaluacion = pendientes[0];
       try {
         await registrar(evaluacion);
         sacar(evaluacion);
+        racha.cambiosAuditados++;
         if (performance.now() >= limiteDelCierre) auditadosTarde.push(evaluacion);
       } catch (error) {
         if (esErrorPermanente(error)) {
@@ -426,33 +461,69 @@ export function crearModoDegradado<Esquema>({
           );
           continue;
         }
-        log.error(
-          {
-            falla: resumenDelError(error),
-            cambiosPendientes: pendientes.length,
-            pendientes: pendientes.map(contenido),
-          },
-          "no se pudo auditar el cambio del modo degradado",
-        );
+        const falla = resumenDelError(error);
+        const cual = claveDeLaFalla(falla);
+        racha.intentosFallidos++;
+        if (!solo || !racha.errores.has(cual) || !pendientes.every((p) => yaEnElLog.has(p))) {
+          log.error(
+            { falla, cambiosPendientes: pendientes.length, pendientes: pendientes.map(contenido) },
+            "no se pudo auditar el cambio del modo degradado",
+          );
+          // Después de escribirlo: si el log falla, el intento siguiente lo vuelve a escribir.
+          racha.errores.add(cual);
+          for (const pendiente of pendientes) yaEnElLog.add(pendiente);
+        }
         return esDominioTransitorio(error) ? "ocupada" : "fallida";
       }
+    }
+    const { intentosFallidos, cambiosAuditados } = racha;
+    racha = { intentosFallidos: 0, cambiosAuditados: 0, errores: new Set() };
+    if (intentosFallidos) {
+      log.info({ intentosFallidos, cambiosAuditados }, "no quedan cambios del modo degradado pendientes de auditar");
     }
     return "vacia";
   }
 
-  /** Lanza el reintento en segundo plano, o devuelve el que ya está en vuelo (nunca hay dos a la vez). */
-  function auditarEnSegundoPlano(): Promise<ResultadoDeLaCola> {
+  function cortarElReintento() {
+    clearTimeout(proximoReintento);
+    proximoReintento = undefined;
+  }
+
+  /**
+   * Si quedó algo en la cola, la reintenta sola después de una pausa (T1-658; contrato 7.7.2; técnico 9.1.4): sin
+   * pedidos de operación, el cambio esperaba en memoria hasta el cierre aunque la auditoría ya estuviera libre. No
+   * mantiene vivo el proceso, y desde que empieza el cierre no se programa ninguno: ahí manda `auditarAlCerrar`.
+   */
+  function programarElReintento() {
+    cortarElReintento();
+    if (!pendientes.length || limiteDelCierre !== Number.POSITIVE_INFINITY) return;
+    proximoReintento = setTimeout(() => void auditarEnSegundoPlano({ solo: true }), reintentoDeLaColaMs);
+    proximoReintento.unref();
+  }
+
+  /**
+   * Lanza el reintento en segundo plano, o devuelve el que ya está en vuelo (nunca hay dos a la vez). Mientras corre no
+   * hay temporizador; al terminar, se programa el próximo si quedó algo. Nunca rechaza, ni si falla el log: quien no la
+   * espera no deja un rechazo sin atender, que cerraría la API.
+   */
+  function auditarEnSegundoPlano({ solo = false } = {}): Promise<ResultadoDeLaCola> {
     if (!auditando) {
-      const enVuelo: Promise<ResultadoDeLaCola> = auditarPendientes()
+      cortarElReintento();
+      const enVuelo: Promise<ResultadoDeLaCola> = auditarPendientes(solo)
         .catch((error): ResultadoDeLaCola => {
-          log.error(
-            { falla: resumenDelError(error), pendientes: pendientes.map(contenido) },
-            "error inesperado al auditar el modo degradado",
-          );
+          try {
+            log.error(
+              { falla: resumenDelError(error), pendientes: pendientes.map(contenido) },
+              "error inesperado al auditar el modo degradado",
+            );
+          } catch {
+            // Falló el log: no hay dónde decirlo. La cola sigue como estaba y se reintenta.
+          }
           return "fallida";
         })
         .finally(() => {
           if (auditando === enVuelo) auditando = undefined;
+          programarElReintento();
         });
       auditando = enVuelo;
     }
@@ -497,7 +568,8 @@ export function crearModoDegradado<Esquema>({
     }
     // ADR 0019 §3: el estado nuevo rige ya (la línea se corta o vuelve a operar sin esperar a la auditoría) y el cambio
     // queda pendiente hasta auditarse; esta evaluación y las siguientes lo reintentan (al llegar un pedido de operación
-    // o al minuto, REEVALUAR_MS), en orden con los anteriores que sigan pendientes.
+    // o al minuto, REEVALUAR_MS), en orden con los anteriores que sigan pendientes. Sin pedidos, lo reintenta el
+    // temporizador (REINTENTO_DE_LA_COLA_MS).
     // Los pedidos solo esperan la auditoría de un cambio nuevo (un intento, junto con los anteriores que sigan
     // pendientes); sin cambio, el reintento de la cola corre en segundo plano y el pedido no lo espera.
     if (cambio) {
@@ -541,6 +613,7 @@ export function crearModoDegradado<Esquema>({
       await auditando;
     },
     async cerrar() {
+      cortarElReintento();
       // Primero el respaldo: si el proceso no llega a terminar el cierre (base colgada, SIGKILL, segunda señal), la cola
       // ya quedó completa en el log, con el momento en que se evaluó cada cambio (ADR 0019 §3; técnico 9.1.4).
       if (pendientes.length) {
