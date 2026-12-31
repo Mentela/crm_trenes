@@ -53,6 +53,12 @@ Cada worker borra de su disco, al arrancar y cada 30 minutos, los restos en clar
 3. **Panorama pide los avisos al entrar y no repite solo cada tanto** (completa el punto 7). Cada consulta de ese rol se audita y toma la cabeza de la cadena.
 4. **T1-290 y T1-321 siguen dejando su `error` en el log aunque usen esta tabla,** y no esperan a este paquete. Quien puede alterar la cadena también puede cambiar la tabla.
 
+### Enmienda (2026-12-31)
+
+La decide Lorenzo al integrar la PR de T2-113. La recomienda la sesión de revisión (PR #666).
+
+5. **Un motivo más para cerrar a mano: se recuperó el acceso** (cambia el punto 6, que tenía dos). Solo para el aviso de la carpeta ilegible, cuando se puede leer de nuevo y adentro no queda ninguna exportación cortada. Con la lista de hoy, la auditoría, que no se corrige, guarda «carpeta borrada a mano» aunque no se haya borrado nada. Sigue sin texto libre. Aplican: [T1-674](../../plan/tareas/T1-674-operacion-motivo-propio-para-la-carpeta-que-se-volvio-a-poder-leer.md), [T1-678](../../plan/tareas/T1-678-api-cerrar-un-aviso-porque-se-recupero-el-acceso.md) y [T1-675](../../plan/tareas/T1-675-web-cerrar-un-aviso-porque-se-recupero-el-acceso.md).
+
 Se empieza con el rol `administracion`. Quién va a operar, y si puede tenerlo, se confirma antes de producción ([handoff](../../plan/handoff-cierre.md), sección c).
 
 ## Consecuencias
