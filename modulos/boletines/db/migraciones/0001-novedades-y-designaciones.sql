@@ -109,7 +109,8 @@ create table designaciones (
   version integer not null default 1 check (version >= 1),
   -- ADR 0012: nadie crea, cambia ni revoca una designación propia.
   constraint no_es_propia check (
-    boletines.clave_de_persona(actualizada_por) <> boletines.clave_de_persona('usuario:' || usuario_id)
+    boletines.clave_de_persona('usuario:' || usuario_id)
+      not in (boletines.clave_de_persona(designado_por), boletines.clave_de_persona(actualizada_por))
   )
 );
 

@@ -20,6 +20,7 @@
     "@crm/identidad": "workspace:*",
     "@crm/nucleo": "workspace:*",
     "@crm/plazos": "workspace:*",
+    "@fastify/ajv-compiler": "4.0.8",
     "fastify": "^5.12.8",
     "kysely": "0.29.9"
   },

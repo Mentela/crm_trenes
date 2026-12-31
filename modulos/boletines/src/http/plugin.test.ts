@@ -6,6 +6,7 @@ import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { TablasDeBoletines } from "../db/esquema.ts";
 import { crearSuscriptoresDeBoletines, suscriptores, tareas } from "../worker.ts";
+import { validarSinConvertirTipos } from "./esquemas.ts";
 import { crearPluginDeBoletines, type DependenciasDeBoletines } from "./index.ts";
 
 // El montaje no toca la base: solo registra las rutas.
@@ -57,6 +58,19 @@ describe("montaje del módulo", () => {
       ),
     );
     expect(libres).toEqual([["/boletines/novedades texto", true]]);
+    await app.close();
+  });
+
+  it("REQ-BOL-001: ningún cuerpo convierte tipos; una ruta nueva que se olvide hace fallar este test", async () => {
+    const app = Fastify();
+    const conCuerpo: [string, boolean][] = [];
+    app.addHook("onRoute", ({ url, schema, validatorCompiler }) => {
+      if (schema?.body) conCuerpo.push([url, validatorCompiler === validarSinConvertirTipos]);
+    });
+    await app.register(crearPluginDeBoletines(deps));
+    await app.ready();
+    expect(conCuerpo).toHaveLength(4);
+    expect(conCuerpo.filter(([, sinConvertir]) => !sinConvertir)).toEqual([]);
     await app.close();
   });
 

@@ -5,8 +5,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AHORA, designar, type Entorno, novedad, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
 
 const RUTA = "/boletines/novedades";
-const { jefatura, controlA, controlB, subcontratista, operador, concesionarioAjeno, mixto, cnrt, deBelgrano } =
-  USUARIOS;
+const {
+  jefatura,
+  controlA,
+  controlB,
+  subcontratista,
+  operador,
+  concesionarioAjeno,
+  mixto,
+  cnrt,
+  deBelgrano,
+  delRamalC3,
+} = USUARIOS;
 
 let entorno: Entorno;
 
@@ -184,6 +194,48 @@ describe("emitir un boletín de novedades", () => {
     expect(r.estado, r.texto).toBe(estado);
     expect(await entorno.guardado()).toEqual(antes);
   });
+
+  // Sin esto, un km nulo quedaba emitido, auditado y publicado en el km 0, y un boletín no se corrige ni se borra.
+  it.each([
+    ["km", null],
+    ["km", false],
+    ["km", true],
+    ["km", [5]],
+    ["km", "5"],
+    ["km", ""],
+    ["texto", null],
+    ["texto", false],
+    ["texto", 5],
+    ["texto", ["Un texto"]],
+    ["ramal", null],
+    ["ramal", true],
+    ["ramal", 3],
+    ["ramal", ["c3"]],
+    ["linea", null],
+    ["linea", false],
+    ["linea", ["belgrano"]],
+    ["tipo", null],
+    ["tipo", ["novedad"]],
+  ])("REQ-BOL-001: no convierte tipos: %s %j es 400, no emite ni consume número", async (campo, valor) => {
+    const antes = await entorno.guardado();
+    const serie = await numerosDe("belgrano");
+    const r = await entorno.pedir(controlA, "POST", RUTA, novedad({ [campo]: valor }));
+    expect(r.estado, r.texto).toBe(400);
+    expect(await entorno.guardado()).toEqual(antes);
+    const siguiente = await entorno.pedir(controlA, "POST", RUTA, novedad({ km: 0 }));
+    expect(siguiente.cuerpo).toMatchObject({ numero: serie.length + 1, km: 0 });
+  });
+
+  it("REQ-BOL-001: la hora de emisión se lee con el turno tomado, no cuando llega el pedido", async () => {
+    const alLiberarse = "2027-03-01T22:31:07-03:00";
+    const r = await entorno.mientrasOtraNoConfirma({
+      tomar: "select pg_advisory_xact_lock(hashtextextended('boletines.numeracion/belgrano', 0))",
+      pedir: () => entorno.pedir(controlA, "POST", RUTA, novedad()),
+      alEsperar: () => entorno.reloj.fijar(alLiberarse),
+    });
+    expect(r.estado, r.texto).toBe(201);
+    expect(r.cuerpo.emitidoEn).toBe(new Date(alLiberarse).toISOString());
+  });
 });
 
 describe("quién emite (REQ-BOL-001; ADR 0012; RO art. 14)", () => {
@@ -204,6 +256,36 @@ describe("quién emite (REQ-BOL-001; ADR 0012; RO art. 14)", () => {
   it("REQ-BOL-001: una línea fuera del alcance es 404", async () => {
     expect((await entorno.pedir(deBelgrano, "POST", RUTA, novedad({ linea: "urquiza" }))).estado).toBe(404);
   });
+
+  it("REQ-BOL-001: un ramal fuera del alcance es 404, también con la designación vigente en la línea", async () => {
+    await designar(entorno, delRamalC3.id);
+    const antes = await entorno.guardado();
+    expect((await entorno.pedir(delRamalC3, "POST", RUTA, novedad({ ramal: "c14" }))).estado).toBe(404);
+    expect(await entorno.guardado()).toEqual(antes);
+    expect((await entorno.pedir(delRamalC3, "POST", RUTA, novedad({ ramal: "c3" }))).estado).toBe(201);
+  });
+
+  // ADR 0012: una revocación en curso y el acto se ordenan entre sí. La segunda espera más que los 2 s de la numeración:
+  // ese tope es solo de la numeración.
+  it.each([
+    ["recién hecha", 0],
+    ["que tarda más de 2 s en confirmarse", 2_200],
+  ])(
+    "REQ-BOL-001: una revocación sin confirmar, %s, frena la emisión, que después da 403",
+    async (_, esperaMinimaMs) => {
+      const quien = { ...controlA, id: `u-por-revocar-${esperaMinimaMs}` };
+      const id = await designar(entorno, quien.id);
+      const antes = await entorno.guardado();
+      const r = await entorno.mientrasOtraNoConfirma({
+        tomar: `update boletines.designaciones set revocada_en = now(), actualizada_por = 'usuario:u-jefatura',
+                actualizada_en = now(), version = version + 1 where id = '${id}'`,
+        pedir: () => entorno.pedir(quien, "POST", RUTA, novedad()),
+        esperaMinimaMs,
+      });
+      expect(r.estado, r.texto).toBe(403);
+      expect(await entorno.guardado()).toEqual(antes);
+    },
+  );
 
   it("REQ-BOL-001: otra función u otra línea no alcanza", async () => {
     await designar(entorno, deBelgrano.id, "belgrano", "seguridad_operacional");
@@ -232,6 +314,18 @@ describe("quién lee", () => {
     // El subcontratista ve los de su ramal, y ninguno de otro.
     const suyos = (await entorno.pedir(subcontratista, "GET", RUTA)).cuerpo.boletines;
     expect(new Set(suyos.map((b: { ramal: string }) => b.ramal))).toEqual(new Set(["c3"]));
+  });
+
+  it("REQ-BOL-001: en la concesionaria, quien tiene un solo ramal no lee ni lista una novedad de otro", async () => {
+    const enC3 = (await entorno.pedir(controlA, "POST", RUTA, novedad({ ramal: "c3" }))).cuerpo;
+    const enC14 = (await entorno.pedir(controlA, "POST", RUTA, novedad({ ramal: "c14" }))).cuerpo;
+    const leer = async (id: string) => (await entorno.pedir(delRamalC3, "GET", `${RUTA}/${id}`)).estado;
+    expect([await leer(enC3.id), await leer(enC14.id)]).toEqual([200, 404]);
+    const { boletines } = (await entorno.pedir(delRamalC3, "GET", `${RUTA}?limite=200`)).cuerpo;
+    expect(boletines[0].id).toBe(enC3.id);
+    expect(new Set(boletines.map((b: { ramal: string }) => b.ramal))).toEqual(new Set(["c3"]));
+    const desdeElDeC14 = await entorno.pedir(delRamalC3, "GET", `${RUTA}?despuesDe=${enC14.id}`);
+    expect(desdeElDeC14.cuerpo.boletines).toEqual([]);
   });
 
   it("REQ-BOL-001: el listado va del último al primero, de a páginas y con filtros", async () => {

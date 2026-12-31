@@ -129,6 +129,11 @@ describe("esquema boletines", () => {
 
   it("REQ-BOL-001: la base rechaza una designación propia, una superpuesta y cambiar de quién o para qué es", async () => {
     await expect(designar({ usuario_id: "U", linea: "urquiza" })).rejects.toMatchObject({ code: "23514" });
+    // También si solo el alta es propia y el último cambio figura de otra persona.
+    const propia = { usuario_id: "u-auto", linea: "urquiza", actualizada_por: "usuario:otra" };
+    for (const designado_por of ["usuario:u-auto", "usuario:U-Auto"]) {
+      await expect(designar({ ...propia, designado_por }), designado_por).rejects.toMatchObject({ code: "23514" });
+    }
     await expect(designar({ usuario_id: PERSONA.toUpperCase() })).rejects.toMatchObject({ code: "23P01" });
     const cambiar = (que: string) =>
       base.poolApp.query(`update boletines.designaciones set ${que}, version = version + 1 where usuario_id = $1`, [

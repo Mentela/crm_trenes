@@ -40,6 +40,7 @@ import {
   paginaDeDesignaciones,
   parametroId,
   revocacion,
+  validarSinConvertirTipos,
 } from "./esquemas.ts";
 
 export type { DependenciasDeBoletines } from "../aplicacion/index.ts";
@@ -75,6 +76,7 @@ export function crearPluginDeBoletines(deps: DependenciasDeBoletines): FastifyPl
         config: permiso("escribir", "boletines.novedad"),
         // Rol y alcance antes que el esquema: quien no puede emitir recibe 403 o 404, nunca un 400 o un 422.
         preValidation: async (request) => exigirPermisoDeEmision(deps, usuarioDe(request), request.body),
+        validatorCompiler: validarSinConvertirTipos,
         schema: {
           summary: "Emite una novedad o una alerta, con el número que sigue en la línea (REQ-BOL-001)",
           description:
@@ -124,6 +126,7 @@ export function crearPluginDeBoletines(deps: DependenciasDeBoletines): FastifyPl
       {
         config: permiso("escribir", "boletines.designacion"),
         preValidation: async (request) => exigirPermisoDeDesignar(deps, usuarioDe(request), request.body),
+        validatorCompiler: validarSinConvertirTipos,
         schema: {
           summary: "Designa a una persona para una función en una línea (ADR 0012)",
           description: "Solo la concesionaria, y nunca a uno mismo.",
@@ -157,6 +160,7 @@ export function crearPluginDeBoletines(deps: DependenciasDeBoletines): FastifyPl
       {
         config: permiso("escribir", "boletines.designacion"),
         preValidation: async (request) => exigirPermisoDeDesignar(deps, usuarioDe(request)),
+        validatorCompiler: validarSinConvertirTipos,
         schema: {
           summary: "Cambia la vigencia de una designación ajena (ADR 0012)",
           description: "Los días que ya corrieron no se reescriben. Para cortarla en el momento, se revoca.",
@@ -174,6 +178,7 @@ export function crearPluginDeBoletines(deps: DependenciasDeBoletines): FastifyPl
       {
         config: permiso("escribir", "boletines.designacion"),
         preValidation: async (request) => exigirPermisoDeDesignar(deps, usuarioDe(request)),
+        validatorCompiler: validarSinConvertirTipos,
         schema: {
           summary: "Revoca una designación ajena: desde ese momento no vale (ADR 0012)",
           tags: deDesignaciones,

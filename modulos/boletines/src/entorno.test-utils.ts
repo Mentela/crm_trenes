@@ -34,6 +34,12 @@ export const USUARIOS = {
   controlB: usuario("u-control-b", "concesionaria", ["concesionario"], deLaEmpresa("concesionaria")),
   /** De la concesionaria, pero solo con Belgrano a cargo. */
   deBelgrano: usuario("u-belgrano", "concesionaria", ["concesionario"], deLaEmpresa("concesionaria", ["belgrano"])),
+  /** De la concesionaria, pero solo con el ramal c3 de Belgrano a cargo. */
+  delRamalC3: usuario("u-ramal-c3", "concesionaria", ["concesionario"], {
+    empresas: ["concesionaria"],
+    lineas: ["belgrano"],
+    ramales: ["c3"],
+  }),
   /** Subcontratista del ramal c3 de Belgrano, que ve lo suyo y lo de la concesionaria en ese ramal. */
   subcontratista: usuario("u-subcontratista", "via-norte", ["subcontratista"], {
     empresas: ["via-norte", "concesionaria"],
@@ -75,6 +81,16 @@ export type Entorno = {
   eventos(tipo: string): Promise<{ datos: Record<string, unknown>; reservados: string[]; externo: boolean }[]>;
   /** Otra conexión tiene tomada la cabeza de la auditoría mientras corre `hacer`. */
   conLaAuditoriaOcupada<R>(hacer: () => Promise<R>): Promise<R>;
+  /**
+   * Corre `pedir` mientras otra conexión de la aplicación tiene hecho `tomar` sin confirmar. Cuando la base dice que alguien
+   * espera a esa conexión (desde hace al menos `esperaMinimaMs`), corre `alEsperar`, confirma y devuelve lo que dio `pedir`.
+   */
+  mientrasOtraNoConfirma<R>(caso: {
+    tomar: string;
+    pedir: () => Promise<R>;
+    esperaMinimaMs?: number;
+    alEsperar?: () => void;
+  }): Promise<R>;
   cerrar(): Promise<void>;
 };
 // biome-ignore lint/suspicious/noExplicitAny: el JSON de la respuesta lo afirma cada test.
@@ -182,11 +198,45 @@ export async function prepararEntorno(extra: Partial<DependenciasDeBoletines> = 
         otra.release();
       }
     },
+    async mientrasOtraNoConfirma({ tomar, pedir, esperaMinimaMs = 0, alEsperar }) {
+      const otra = await base.poolApp.connect();
+      try {
+        await otra.query("begin");
+        await otra.query(tomar);
+        const { rows } = await otra.query<{ pid: number }>("select pg_backend_pid() as pid");
+        const pedido = pedir();
+        // Si falla antes de que se la espere, el error lo da el `await` de abajo.
+        pedido.catch(() => {});
+        await esperarA(base, rows[0]?.pid ?? 0, esperaMinimaMs);
+        alEsperar?.();
+        await otra.query("commit");
+        return await pedido;
+      } finally {
+        // Después de confirmar no hace nada.
+        await otra.query("rollback");
+        otra.release();
+      }
+    },
     async cerrar() {
       await app.close();
       await base.cerrar();
     },
   };
+}
+
+/** Espera a que otra conexión de esta base esté frenada por `pid` hace al menos `minimoMs`, mirando `pg_locks`. */
+async function esperarA(base: BaseDePrueba, pid: number, minimoMs: number): Promise<void> {
+  const limite = Date.now() + minimoMs + 5_000;
+  while (Date.now() < limite) {
+    const { rowCount } = await base.pool.query(
+      `select 1 from pg_locks where not granted and $1 = any(pg_blocking_pids(pid))
+          and clock_timestamp() - waitstart >= make_interval(secs => $2)`,
+      [pid, minimoMs / 1000],
+    );
+    if (rowCount) return;
+    await new Promise((sigue) => setTimeout(sigue, 20));
+  }
+  throw new Error("Nadie esperó a la otra conexión");
 }
 
 /** Designa por la ruta, con la jefatura, desde el día de `AHORA`. Devuelve el id. */

@@ -1,4 +1,5 @@
 // Esquemas JSON de las rutas de boletines: validan la entrada y alimentan el OpenAPI que publica `apps/api`.
+import AjvCompiler from "@fastify/ajv-compiler";
 import {
   FUNCIONES_DESIGNADAS,
   KM_MAXIMO,
@@ -9,6 +10,13 @@ import {
   TIPOS_QUE_EMITE_UNA_PERSONA,
 } from "../dominio/catalogos.ts";
 import { LARGO_MAXIMO_DEL_TEXTO } from "../dominio/novedades.ts";
+
+/**
+ * Valida un cuerpo sin convertir tipos: lo lleva toda ruta que recibe uno. Por omisión Fastify convierte, y un `km: null`
+ * quedaba emitido en el km 0, en un boletín que no se corrige. La URL y el query de los listados siguen convirtiéndose:
+ * ahí todo llega como texto.
+ */
+export const validarSinConvertirTipos = AjvCompiler()({}, { customOptions: { coerceTypes: false } });
 
 /** El problem+json (RFC 9457) de toda respuesta de error; igual al de `apps/api/src/problema.ts`. */
 const esquemaDeProblema = {
@@ -42,7 +50,7 @@ export const erroresDeLectura = {
 } as const;
 
 const erroresDeEscritura = {
-  400: problema("Entrada mal formada"),
+  400: problema("Entrada mal formada: falta un campo o tiene otro tipo (no se convierte: un nulo no es un cero)"),
   401: problema("Sin token o token inválido"),
   404: problema("No existe, o la línea o el ramal están fuera del alcance"),
   422: problema("Datos inválidos (en `errores`)"),

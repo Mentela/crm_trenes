@@ -209,7 +209,7 @@ export async function incidenteDesdeSuceso(
       linea: suceso.linea,
       ramal: suceso.ramal,
       km: suceso.km,
-      texto: textoDelIncidente(suceso.sucesoNumero),
+      texto: textoDelIncidente(suceso),
       autor: `sistema:${INCIDENTES_DESDE_SUCESOS}`,
       suceso: { id: suceso.sucesoId, numero: suceso.sucesoNumero, eventoId: evento.id },
     },

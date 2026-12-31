@@ -58,7 +58,8 @@ describe("boletín de incidente desde un suceso", () => {
         linea: "belgrano",
         ramal: "c3",
         km: 87.125,
-        texto: "Incidente vinculado al suceso BEL-2027-0001. Sus datos se consultan en el suceso.",
+        texto:
+          "Incidente vinculado al suceso BEL-2027-0001 de la empresa concesionaria. Los datos del suceso los ve quien tenga acceso a él.",
         autor: "sistema:boletines.incidentes-desde-sucesos",
         emitidoEn: new Date(AHORA).toISOString(),
         sucesoId,
@@ -120,6 +121,9 @@ describe("boletín de incidente desde un suceso", () => {
     ["el km más grande", { km: 999_999.999 }],
     ["una empresa con espacios en su código", { empresaId: "Cargas del Sur" }],
     ["una empresa con un código largo", { empresaId: "e".repeat(250) }],
+    // El alta de sucesos no le pone tope: el boletín sale igual, y la empresa entera está en su campo.
+    ["una empresa con un código que no entra en el texto", { empresaId: "e".repeat(12_000) }],
+    ["una empresa con un código de letras de a dos unidades", { empresaId: "🚂".repeat(3_000) }],
     ["un número de más de cuatro cifras", { numero: "BEL-2027-123456789" }],
   ])("REQ-BOL-001: %s, que sucesos acepta, tiene su boletín de incidente", async (_, cambios) => {
     const evento = eventoDeSuceso(cambios);
@@ -129,9 +133,28 @@ describe("boletín de incidente desde un suceso", () => {
     const leido = await entorno.pedir(USUARIOS.jefatura, "GET", `${RUTA}/${fila?.id}`);
     expect(leido.estado, leido.texto).toBe(200);
     expect(leido.cuerpo).toMatchObject({ tipo: "incidente", sucesoNumero: numero, empresaId, linea, ramal, km });
+    expect(leido.cuerpo.texto).toMatch(
+      /^Incidente vinculado al suceso \S+ de la empresa .+ quien tenga acceso a él\.$/,
+    );
+    expect(leido.cuerpo.texto).not.toContain("\ufffd");
     // El listado lo encuentra por su línea, también si no es de la concesión.
     const lista = await entorno.pedir(USUARIOS.jefatura, "GET", `${RUTA}?linea=${linea}&ramal=${ramal}`);
     expect(lista.cuerpo.boletines).toContainEqual(leido.cuerpo);
+  });
+
+  it("REQ-BOL-001: la hora de emisión se lee con el turno tomado, no cuando llega el evento", async () => {
+    const evento = eventoDeSuceso();
+    const alLiberarse = "2027-03-01T22:31:07-03:00";
+    try {
+      await entorno.mientrasOtraNoConfirma({
+        tomar: "select pg_advisory_xact_lock(hashtextextended('boletines.numeracion/belgrano', 0))",
+        pedir: () => recibir(evento),
+        alEsperar: () => entorno.reloj.fijar(alLiberarse),
+      });
+    } finally {
+      entorno.reloj.fijar(AHORA);
+    }
+    expect((await boletinesDe(evento))[0]?.emitido_en).toEqual(new Date(alLiberarse));
   });
 
   it("REQ-BOL-001: una línea que no es de la concesión lleva su propia serie", async () => {
@@ -207,6 +230,24 @@ describe("boletín de incidente desde un suceso", () => {
     expect(await vistos(USUARIOS.jefatura)).toContain("cargas-sur");
   });
 
+  it("REQ-BOL-001: en la concesionaria, quien tiene un solo ramal no lee ni lista el incidente ajeno de otro", async () => {
+    const { delRamalC3 } = USUARIOS;
+    const emitido = async (ramal: string) => {
+      const evento = eventoDeSuceso({ empresaId: "cargas-sur", ramal });
+      await recibir(evento);
+      return (await boletinesDe(evento))[0]?.id;
+    };
+    const enC3 = await emitido("c3");
+    const enC14 = await emitido("c14");
+    const leer = async (id: string | undefined) => (await entorno.pedir(delRamalC3, "GET", `${RUTA}/${id}`)).estado;
+    expect([await leer(enC3), await leer(enC14)]).toEqual([200, 404]);
+    const { boletines } = (await entorno.pedir(delRamalC3, "GET", `${RUTA}?limite=200`)).cuerpo;
+    expect(boletines[0].id).toBe(enC3);
+    expect(new Set(boletines.map((b: { ramal: string }) => b.ramal))).toEqual(new Set(["c3"]));
+    const desdeElDeC14 = await entorno.pedir(delRamalC3, "GET", `${RUTA}?despuesDe=${enC14}`);
+    expect(desdeElDeC14.cuerpo.boletines).toEqual([]);
+  });
+
   it("REQ-BOL-001: el de una línea que no es de la concesión lo ve la concesionaria con toda la concesión a cargo y quien ya puede ver el suceso; nadie más", async () => {
     const { jefatura } = USUARIOS;
     /** De la concesionaria, con otro alcance. */
@@ -247,5 +288,19 @@ describe("boletín de incidente desde un suceso", () => {
     for (const [quien, usuario, veElAjeno, veElPropio] of casos) {
       expect([await ve(usuario, ajeno), await ve(usuario, propio)], quien).toEqual([veElAjeno, veElPropio]);
     }
+  });
+
+  it("REQ-BOL-001: dos sucesos de Belgrano con el mismo número, de dos empresas, dan boletines que se distinguen", async () => {
+    // Sucesos numera por empresa: el número solo no dice cuál es.
+    const eventos = ["concesionaria", "cargas-sur"].map((empresaId) =>
+      eventoDeSuceso({ empresaId, numero: "BEL-2027-0777" }),
+    );
+    const textos: (string | undefined)[] = [];
+    for (const evento of eventos) {
+      await recibir(evento);
+      textos.push((await boletinesDe(evento))[0]?.texto);
+    }
+    expect(textos[0]).toContain("BEL-2027-0777 de la empresa concesionaria.");
+    expect(textos[1]).toContain("BEL-2027-0777 de la empresa cargas-sur.");
   });
 });

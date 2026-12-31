@@ -17,7 +17,7 @@ export type TipoQueEmiteUnaPersona = (typeof TIPOS_QUE_EMITE_UNA_PERSONA)[number
 /**
  * Funciones que las normas reservan a una persona (ADR 0012, punto 2): el Operador de Control (RO arts. 14 y 43), el
  * funcionario facultado que emite los boletines de servicio (RO art. 43), el agente autorizado de Vía y Obras que fija las
- * precauciones (RO de Belgrano art. 352) y quien valida por Seguridad Operacional (SO-001 IV.3.1.3).
+ * precauciones (RO de Belgrano art. 352) y quien valida por Seguridad Operacional (SO-001 IV.3.1.4).
  */
 export const FUNCIONES_DESIGNADAS = [
   "operador_de_control",

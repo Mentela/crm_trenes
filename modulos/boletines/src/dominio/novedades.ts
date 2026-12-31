@@ -32,6 +32,17 @@ export function validarNovedad(entrada: NuevaNovedad): NuevaNovedad {
 /**
  * El texto de un boletín de incidente. SO-001 IV.3.2.1: el centro de control da la información primaria de cada accidente o
  * incidente; Ley 25.326, art. 4 inc. 1: acá va solo cómo encontrarla. No cuenta nada del suceso.
+ *
+ * Nombra la empresa porque sucesos numera por empresa: dos pueden tener el mismo número. Sucesos no le pone tope a ese
+ * código, así que uno que no entra en la columna se corta: el suceso no se queda sin boletín, y la empresa entera está en su
+ * campo.
  */
-export const textoDelIncidente = (sucesoNumero: string) =>
-  `Incidente vinculado al suceso ${sucesoNumero}. Sus datos se consultan en el suceso.`;
+export function textoDelIncidente(suceso: { sucesoNumero: string; empresaId: string }): string {
+  const con = (empresa: string) =>
+    `Incidente vinculado al suceso ${suceso.sucesoNumero} de la empresa ${empresa}. ` +
+    "Los datos del suceso los ve quien tenga acceso a él.";
+  // Por letras, como las cuenta la base, para no partir una.
+  const letras = Array.from(suceso.empresaId);
+  const lugar = LARGO_MAXIMO_DEL_TEXTO - con("").length;
+  return con(letras.length <= lugar ? suceso.empresaId : `${letras.slice(0, lugar - 1).join("")}…`);
+}

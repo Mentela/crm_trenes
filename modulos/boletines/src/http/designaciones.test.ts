@@ -95,6 +95,63 @@ describe("designar", () => {
   });
 });
 
+describe("los cuerpos no convierten tipos", () => {
+  it.each([
+    ["usuarioId", 7],
+    ["usuarioId", true],
+    ["usuarioId", null],
+    ["usuarioId", ["u-otra"]],
+    ["linea", null],
+    ["linea", ["belgrano"]],
+    ["funcion", false],
+    ["funcion", ["operador_de_control"]],
+    ["vigenteDesde", null],
+    ["vigenteDesde", ["2027-03-01"]],
+    // Un fin en blanco no es «sin fin»: eso lo dice un nulo, que sí vale.
+    ["vigenteHasta", ""],
+    ["vigenteHasta", false],
+    ["vigenteHasta", 0],
+    ["vigenteHasta", ["2027-12-31"]],
+  ])("REQ-BOL-001: al designar, %s %j es 400 y no guarda nada", async (campo, valor) => {
+    const antes = await entorno.guardado();
+    const r = await crear(persona(), { [campo]: valor });
+    expect(r.estado, r.texto).toBe(400);
+    expect(await entorno.guardado()).toEqual(antes);
+    expect((await crear(persona(), { vigenteHasta: null })).cuerpo.vigenteHasta).toBeNull();
+  });
+
+  it.each([
+    ["version", null],
+    ["version", false],
+    ["version", true],
+    ["version", [1]],
+    ["version", "1"],
+    ["vigenteDesde", ["2027-03-01"]],
+    ["vigenteHasta", ""],
+    ["vigenteHasta", ["2027-12-31"]],
+  ])("REQ-BOL-001: al cambiar la vigencia, %s %j es 400 y no cambia nada", async (campo, valor) => {
+    const { id } = (await crear(persona(), { vigenteHasta: "2027-06-30" })).cuerpo;
+    const antes = await entorno.guardado();
+    const cambio = { version: 1, vigenteHasta: "2027-07-31" };
+    const r = await entorno.pedir(jefatura, "PATCH", `${RUTA}/${id}`, { ...cambio, [campo]: valor });
+    expect(r.estado, r.texto).toBe(400);
+    expect(await entorno.guardado()).toEqual(antes);
+    expect((await entorno.pedir(jefatura, "PATCH", `${RUTA}/${id}`, cambio)).estado).toBe(200);
+  });
+
+  it.each([[null], [false], [true], [[1]], ["1"]])(
+    "REQ-BOL-001: al revocar, version %j es 400 y no revoca",
+    async (version) => {
+      const id = await designar(entorno, persona());
+      const antes = await entorno.guardado();
+      const r = await entorno.pedir(jefatura, "POST", `${RUTA}/${id}/revocacion`, { version });
+      expect(r.estado, r.texto).toBe(400);
+      expect(await entorno.guardado()).toEqual(antes);
+      expect((await entorno.pedir(jefatura, "GET", `${RUTA}/${id}`)).cuerpo.revocadaEn).toBeNull();
+    },
+  );
+});
+
 describe("solo el concesionario, y nunca lo propio (ADR 0012)", () => {
   const ajenos = [
     ["un operador", operador],
@@ -150,6 +207,20 @@ describe("solo el concesionario, y nunca lo propio (ADR 0012)", () => {
     expect(designaciones.every((d: { linea: string }) => d.linea === "belgrano")).toBe(true);
     const deUrquiza = (await entorno.pedir(jefatura, "GET", `${RUTA}?linea=urquiza`)).cuerpo.designaciones;
     expect(deUrquiza.map((d: { id: string }) => d.id)).toEqual([id]);
+  });
+
+  it("REQ-BOL-001: el listado no sigue desde una designación de una línea fuera del alcance", async () => {
+    const enBelgrano = await designar(entorno, persona());
+    const enUrquiza = await designar(entorno, persona(), "urquiza");
+    const ultima = await designar(entorno, persona());
+    const desde = async (quien: typeof deBelgrano | typeof jefatura, id: string) =>
+      (await entorno.pedir(quien, "GET", `${RUTA}?despuesDe=${id}&limite=200`)).cuerpo.designaciones.map(
+        (d: { id: string }) => d.id,
+      );
+    // Contesta igual que con un id que no existe, aunque antes de esa haya una de Belgrano.
+    expect(await desde(deBelgrano, enUrquiza)).toEqual([]);
+    expect((await desde(deBelgrano, ultima))[0]).toBe(enBelgrano);
+    expect((await desde(jefatura, enUrquiza))[0]).toBe(enBelgrano);
   });
 });
 
