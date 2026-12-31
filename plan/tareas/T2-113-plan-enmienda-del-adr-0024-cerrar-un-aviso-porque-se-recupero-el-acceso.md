@@ -15,7 +15,7 @@ Proponer una enmienda al punto 6 del [ADR 0024](../../docs/adr/0024-avisos-de-op
 
 ## Criterio de aceptación
 
-- El ADR suma la enmienda, sin cambiar lo ya escrito.
+- El ADR suma la enmienda, sin cambiar lo ya escrito, y `plan/decisiones.md` la registra.
 - Quedan cargadas T1-674, T1-678 y T1-675.
 - `node herramientas/tareas.mjs` y `node herramientas/trazabilidad.mjs`, sin errores.
 
