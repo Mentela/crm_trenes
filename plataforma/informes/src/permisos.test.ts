@@ -140,7 +140,7 @@ describe("permisos de crm_app sobre informes", () => {
     });
   });
 
-  it("REQ-PLA-009: el catálogo completo del esquema informes (aclexplode) da a crm_app solo USAGE en el esquema y SELECT e INSERT en emitidos, y nada a PUBLIC", async () => {
+  it("REQ-PLA-009: el catálogo completo del esquema informes (aclexplode) da a crm_app solo USAGE en el esquema y SELECT e INSERT en emitidos y en subidas_de_pdf, y nada a PUBLIC", async () => {
     // Lista cerrada (ADR 0011; T1-265): recorre todo lo que vive en el esquema (el esquema, tablas, vistas,
     // secuencias, columnas y funciones), con todos los tipos de privilegio que da el catálogo (MAINTAIN de
     // PostgreSQL 17 incluido). Sin ACL explícita rige `acldefault`, que en una función incluye EXECUTE a PUBLIC.
@@ -175,6 +175,9 @@ describe("permisos de crm_app sobre informes", () => {
       { grantee: "crm_app", objeto: "esquema informes", privilegio: "USAGE" },
       { grantee: "crm_app", objeto: "r informes.emitidos", privilegio: "INSERT" },
       { grantee: "crm_app", objeto: "r informes.emitidos", privilegio: "SELECT" },
+      // T1-666: la clave de cada PDF se anota antes de subirlo.
+      { grantee: "crm_app", objeto: "r informes.subidas_de_pdf", privilegio: "INSERT" },
+      { grantee: "crm_app", objeto: "r informes.subidas_de_pdf", privilegio: "SELECT" },
     ]);
   });
 

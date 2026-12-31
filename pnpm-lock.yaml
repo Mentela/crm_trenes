@@ -62,6 +62,9 @@ importers:
       '@crm/nucleo':
         specifier: workspace:*
         version: link:../../plataforma/nucleo
+      '@crm/observabilidad':
+        specifier: workspace:*
+        version: link:../../plataforma/observabilidad
       '@crm/operacion':
         specifier: workspace:*
         version: link:../../plataforma/operacion
@@ -89,6 +92,9 @@ importers:
       pino:
         specifier: 10.4.0
         version: 10.4.0
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       zod:
         specifier: 4.6.7
         version: 4.6.7

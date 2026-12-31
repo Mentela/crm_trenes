@@ -21,7 +21,7 @@ import type { Log } from "./log.ts";
 import { RegistroInvalido } from "./registroInvalido.ts";
 import type { ContextoDeTarea } from "./tareas.ts";
 
-export type ContextoDeTrabajo = ContextoDeTarea & {
+export type ContextoDeTrabajo = Omit<ContextoDeTarea, "atrasoMs"> & {
   /** Número de intento (1 en el primero). */
   intento: number;
   /** Si este intento es el último: si falla, pg-boss ya no lo reintenta. */

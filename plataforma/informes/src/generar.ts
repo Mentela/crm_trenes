@@ -14,6 +14,8 @@ export type InformeGenerado = {
   datos: string;
   huellaDatos: string;
   metadatos: MetadatosDeInforme;
+  /** De qué es, según el primer renglón de su encabezado (documento.ts); null si no tiene ninguno. */
+  documento: string | null;
 };
 
 export async function generarInforme(
@@ -37,5 +39,12 @@ export async function generarInforme(
   const huellaDatos = huellaSha256(new TextEncoder().encode(datos));
   const metadatos = { plantilla: plantilla.id, version: plantilla.version, corte: new Date(corte), huellaDatos };
   const pdf = await generarPdf(documento, metadatos);
-  return { pdf, huella: huellaSha256(pdf), datos, huellaDatos, metadatos };
+  return {
+    pdf,
+    huella: huellaSha256(pdf),
+    datos,
+    huellaDatos,
+    metadatos,
+    documento: documento.referencias[0] ?? null,
+  };
 }
