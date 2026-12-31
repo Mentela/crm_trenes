@@ -184,11 +184,15 @@ El almacén no deja borrar (técnico 17.2.2; ADR 0002) y una foto puede mostrar 
 | --- | --- |
 | El mismo envío, que no se había guardado | Usa el mismo id y las mismas claves, sube solo lo que falte y guarda: 201 |
 | El mismo envío, ya guardado | 201 con el registro como está hoy; no guarda, no audita y no sube nada |
+| El mismo envío, ya guardado, que después pasó a una línea o un ramal que esa persona no ve | 204 sin cuerpo ni `Location`: la cola lo da por enviado y no se muestra nada del registro (contrato 7.2.10.2) |
+| El mismo envío, de quien ya no puede escribir ahí | El rechazo de siempre, esté guardado o no: 403 sin el rol, 404 sin el ramal que mandó |
 | El mismo envío, que se está guardando en ese momento | 503 `envio-en-curso`: la cola lo reintenta |
 | Otras fotos, otro orden, otros datos u otra alta | 422 `clave-de-idempotencia-usada`, sin nada de lo anterior. No anota ni sube |
 | Otra persona, o la misma en otra empresa | Es un envío nuevo: no se cruza ni se sabe que la clave existe |
 
-Si en la clave anotada hay un archivo que no es el del envío (otra huella, otro tipo, otro tamaño o sin bloqueo), 409 `archivo-del-envio-distinto`. Sin `Idempotency-Key` también se anota, pero cada pedido es un envío nuevo. La credencial de la API necesita `s3:GetObject` y `s3:GetObjectRetention`, para `consultar`.
+Si en la clave anotada hay un archivo que no es el del envío (otra huella, otro tipo, otro tamaño o sin bloqueo), 409 `archivo-del-envio-distinto`. Sin `Idempotency-Key` también se anota, pero cada pedido es un envío nuevo. La credencial de la API necesita `s3:GetObject`, `s3:GetObjectRetention` y `s3:ListBucket`, para `consultar`: sin el último, S3 contesta 403 y no 404 por una clave que falta, y el reintento de un envío a medio subir daría siempre 500.
+
+**Las fotos se controlan antes de anotar:** con una que no es una imagen (415) no se sube ninguna. Con una que pasa del máximo (413) tampoco, si la app le pasa al módulo `tamanoMaximoDeArchivo`, el mismo máximo del almacén. Es optativa: sin ella la rechaza el almacén al subirla, y las anteriores quedan subidas y anotadas. La API todavía no la pasa (T1-677).
 
 **Alcance:** los puntos y los pasivos de la línea de base, que son lo que se carga sin conexión. Las demás altas con archivos todavía suben sin anotar; `src/aplicacion/envios.test.ts` las lista y falla si aparece otra.
 

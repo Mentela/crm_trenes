@@ -3,7 +3,7 @@
 // Por ruta, con la API como crm_app, PostgreSQL y el almacén reales y la cabeza de la auditoría tomada de verdad por otra
 // conexión. El bucket es propio de la corrida, para contar todo lo que quedó, lo nombre algo o no.
 import { randomUUID } from "node:crypto";
-import { huellaSha256 } from "@crm/archivos";
+import { huellaSha256, validarArchivo } from "@crm/archivos";
 import { sql } from "@crm/db";
 import type { Usuario } from "@crm/identidad";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -21,6 +21,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   entorno.dependencias.almacen = almacenDeVerdad;
+  delete entorno.dependencias.tamanoMaximoDeArchivo;
 });
 
 afterAll(() => entorno?.cerrar());
@@ -36,6 +37,12 @@ const foto = () => ({
     }),
   ),
 });
+/** Los mismos bytes con `demas` ceros al final: otra foto válida, más pesada. */
+const agrandar = (f: ReturnType<typeof foto>, demas: number) => ({
+  ...f,
+  contenido: enBase64(new Uint8Array(Buffer.concat([Buffer.from(f.contenido, "base64"), Buffer.alloc(demas)]))),
+});
+const pesoDe = (f: { contenido: string }) => Buffer.from(f.contenido, "base64").length;
 const huellaDe = (f: { contenido: string }) => huellaSha256(new Uint8Array(Buffer.from(f.contenido, "base64")));
 
 const comun = { linea: "belgrano", ramal: "c3", descripcion: "Residuos junto a la vía", relevadoEl: "2027-01-10" };
@@ -87,6 +94,26 @@ async function conLaAuditoriaOcupada<T>(hacer: () => Promise<T>): Promise<T> {
     await cliente.query("rollback");
     cliente.release();
   }
+}
+
+/** El almacén de verdad con un máximo de `tamanoMaximo` bytes, que controla al subir, como el de producción. */
+const almacenConTope = (tamanoMaximo: number): typeof almacenDeVerdad => ({
+  ...almacenDeVerdad,
+  subir: async (entrada, opciones) => {
+    validarArchivo(entrada, { tamanoMaximo, tiposPermitidos: ["image/jpeg"] });
+    return almacenDeVerdad.subir(entrada, opciones);
+  },
+});
+
+/** Alguien de la concesionaria corrige el ramal de lo que cargó otra persona. */
+async function pasarDeRamal(url: string, ramal: string) {
+  const editado = await entorno.app.inject({
+    method: "PATCH",
+    url,
+    headers: { authorization: `Bearer ${await entorno.token(USUARIOS.concesionario)}` },
+    payload: { version: 1, ramal, descripcion: "Corregido por la oficina" },
+  });
+  expect(editado.statusCode, editado.body).toBe(200);
 }
 
 /** Lo que agregó `hacer`: objetos en el almacén y filas en cada tabla. */
@@ -326,6 +353,100 @@ describe.each(ALTAS)("$que cargado sin conexión", ({ ruta, recurso, evento, cue
     expect(anotados).toHaveLength(1);
     expect(anotados[0]?.texto).not.toContain(clave);
   });
+
+  it("REQ-PLA-003: un envío ya guardado que pasó a un ramal que quien lo mandó no ve contesta 204, sin sus datos y sin agregar nada", async () => {
+    const envio = cuerpo();
+    const clave = randomUUID();
+    const quien = USUARIOS.subcontratista;
+    const primero = await enviar(ruta, envio, clave, quien);
+    expect(primero.statusCode, primero.body).toBe(201);
+    const { id } = primero.json();
+    await pasarDeRamal(`${ruta}/${id}`, "c14");
+    const queda = await loQueQueda(async () => {
+      const otraVez = await enviar(ruta, envio, clave, quien);
+      // Un 2xx: la cola del teléfono lo saca de los pendientes. Con un 404 lo daría por rechazado.
+      expect(otraVez.statusCode, otraVez.body).toBe(204);
+      expect(otraVez.body).toBe("");
+      expect(otraVez.headers.location).toBeUndefined();
+      // Con otra cosa adentro, la clave se rechaza igual que siempre.
+      const otraCosa = await enviar(ruta, { ...envio, descripcion: "Otra cosa" }, clave, quien);
+      expect(otraCosa.statusCode).toBe(422);
+      expect(otraCosa.json().codigo).toBe("clave-de-idempotencia-usada");
+    });
+    expect(Object.values(queda).flat()).toEqual([]);
+    // Leerlo sigue siendo 404: el 204 no abre nada.
+    const leido = await entorno.app.inject({
+      url: `${ruta}/${id}`,
+      headers: { authorization: `Bearer ${await entorno.token(quien)}` },
+    });
+    expect(leido.statusCode).toBe(404);
+  });
+
+  it.each([
+    ["ya no tiene un rol que escriba", { ...USUARIOS.subcontratista, roles: ["cnrt" as const] }, 403],
+    [
+      "ya no tiene el ramal que mandó",
+      { ...USUARIOS.subcontratista, alcance: { ...USUARIOS.subcontratista.alcance, ramales: ["c14"] } },
+      404,
+    ],
+  ])("REQ-PLA-003: con el envío ya guardado, quien %s recibe el rechazo de siempre", async (_, ahora, estado) => {
+    const envio = cuerpo();
+    const clave = randomUUID();
+    const primero = await enviar(ruta, envio, clave, USUARIOS.subcontratista);
+    expect(primero.statusCode, primero.body).toBe(201);
+    const queda = await loQueQueda(async () => {
+      const guardado = await enviar(ruta, envio, clave, ahora);
+      expect(guardado.statusCode).toBe(estado);
+      expect(guardado.body).not.toContain(primero.json().id);
+      // Lo mismo que con una clave nunca usada: no dice que ya estaba.
+      const nuevo = await enviar(ruta, envio, randomUUID(), ahora);
+      const { traceId: _g, ...rechazo } = guardado.json();
+      const { traceId: _n, ...deSiempre } = nuevo.json();
+      expect(rechazo).toEqual(deSiempre);
+    });
+    expect(Object.values(queda).flat()).toEqual([]);
+  });
+
+  it("REQ-PLA-003: con `tamanoMaximoDeArchivo`, una segunda foto demasiado grande se rechaza antes de anotar y de subir la primera", async () => {
+    const envio = cuerpo();
+    const [chica] = envio.fotos as [ReturnType<typeof foto>];
+    const tope = pesoDe(chica);
+    entorno.dependencias.almacen = almacenConTope(tope);
+    entorno.dependencias.tamanoMaximoDeArchivo = tope;
+    const queda = await loQueQueda(async () => {
+      const respuesta = await enviar(ruta, { ...envio, fotos: [chica, agrandar(chica, 1)] }, randomUUID());
+      expect(respuesta.statusCode, respuesta.body).toBe(413);
+      expect(respuesta.json().codigo).toBe("archivo-demasiado-grande");
+    });
+    expect(Object.values(queda).flat()).toEqual([]);
+    // La que pesa justo el máximo entra.
+    expect((await enviar(ruta, { ...envio, fotos: [chica] }, randomUUID())).statusCode).toBe(201);
+  });
+
+  it("REQ-PLA-003: sin `tamanoMaximoDeArchivo`, el tamaño lo rechaza el almacén: la primera foto queda, pero anotada", async () => {
+    const envio = cuerpo();
+    const [chica] = envio.fotos as [ReturnType<typeof foto>];
+    entorno.dependencias.almacen = almacenConTope(pesoDe(chica));
+    const queda = await loQueQueda(async () => {
+      const respuesta = await enviar(ruta, { ...envio, fotos: [chica, agrandar(chica, 1)] }, randomUUID());
+      expect(respuesta.statusCode, respuesta.body).toBe(413);
+    });
+    expect(queda.registros).toEqual([]);
+    expect(queda.cargas).toHaveLength(2);
+    expect(queda.objetos).toHaveLength(1);
+    expect(queda.cargas).toContain(queda.objetos[0]);
+  });
+
+  it("REQ-PLA-003: si el máximo bajó después de guardar un envío, su reintento contesta lo guardado", async () => {
+    const envio = cuerpo();
+    const clave = randomUUID();
+    const primero = await enviar(ruta, envio, clave);
+    expect(primero.statusCode, primero.body).toBe(201);
+    entorno.dependencias.tamanoMaximoDeArchivo = 1;
+    const otraVez = await enviar(ruta, envio, clave);
+    expect(otraVez.statusCode, otraVez.body).toBe(201);
+    expect(otraVez.json()).toEqual(primero.json());
+  });
 });
 
 describe("la clave de idempotencia de las altas con fotos", () => {
@@ -393,4 +514,17 @@ describe("la clave de idempotencia de las altas con fotos", () => {
     expect(respuesta.json().codigo).toBe("archivo-del-envio-distinto");
     expect(respuesta.body).not.toContain(ajena);
   });
+
+  it.each([PUNTO.ruta, PASIVO.ruta])(
+    "REQ-PLA-003: el OpenAPI de %s dice qué es el 204 y el 503 del reintento",
+    (ruta) => {
+      const { paths } = entorno.app.swagger() as unknown as {
+        paths: Record<string, { post: { responses: Record<string, { description: string; content?: unknown }> } }>;
+      };
+      const { responses } = paths[ruta]?.post ?? { responses: {} };
+      expect(responses[204]?.description).toContain("ya estaba guardado");
+      expect(responses[204]?.content).toBeUndefined();
+      expect(responses[503]?.description).toContain("envio-en-curso");
+    },
+  );
 });

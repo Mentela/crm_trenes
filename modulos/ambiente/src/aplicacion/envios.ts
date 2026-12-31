@@ -7,7 +7,7 @@
 //   3. Guardar, auditar y publicar en una transacción. Si falla, lo subido queda con algo que lo nombra.
 //
 // Con `Idempotency-Key`, el mismo envío otra vez encuentra lo anotado: usa el mismo id y las mismas claves, sube solo lo que
-// falte y, si ya se había guardado, contesta lo guardado. La clave vale para una persona en su empresa y para un contenido:
+// falte y, si ya se había guardado, contesta lo guardado, o solo que ya está si esa persona no lo puede ver más. La clave vale para una persona en su empresa y para un contenido:
 // con otro, 422 sin decir nada de lo anterior; la de otra persona no se busca.
 import { type Almacen, huellaSha256, TIPOS, type TipoArchivo, validarArchivo } from "@crm/archivos";
 import { enTransaccion, sql } from "@crm/db";
@@ -26,6 +26,9 @@ export type ArchivoDelEnvio = Documento & { id: string };
 type Carga = { id: string; clave: string; tipo: string; tamano: number; huella: string };
 type Envio = { id: string; registroId: string; cargas: Carga[]; repetido: boolean };
 
+/** Lo que ya se guardó con un envío. `registro: null`: está, pero en un ramal que quien lo mandó no puede ver. */
+export type YaGuardado<T> = { registro: T | null };
+
 export type AltaConArchivos<T> = OpcionesDeEnvio & {
   /** Qué alta es: `punto-linea-base`. La misma clave en otra alta es otro contenido. */
   operacion: string;
@@ -35,8 +38,8 @@ export type AltaConArchivos<T> = OpcionesDeEnvio & {
   carpeta: (registroId: string) => string;
   datos: unknown;
   archivos: readonly { tipo: string; contenido: Uint8Array }[];
-  /** Lo que ya se guardó con ese id, si el usuario lo puede ver; `null` si todavía no se guardó. */
-  leer: (db: Db | Trx, registroId: string) => Promise<T | null>;
+  /** Lo que ya se guardó con ese id; `null` si todavía no se guardó. */
+  leer: (db: Db | Trx, registroId: string) => Promise<YaGuardado<T> | null>;
   /** Lo que se controla contra la base antes de anotar y de subir. No corre si el envío ya se guardó. */
   controlar: () => Promise<void>;
   /** Guarda, audita y publica. */
@@ -44,8 +47,14 @@ export type AltaConArchivos<T> = OpcionesDeEnvio & {
 };
 
 const EXTENSIONES: Record<TipoArchivo, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" };
-/** El tamaño lo limita el almacén con su configuración, que el módulo no conoce. */
-const SIN_TOPE = { tamanoMaximo: Number.POSITIVE_INFINITY, tiposPermitidos: Object.keys(TIPOS) as TipoArchivo[] };
+/**
+ * Lo mismo que controla el almacén al subir. El tamaño, solo si la app pasa `tamanoMaximoDeArchivo`: sin él lo rechaza el
+ * almacén, cuando los archivos anteriores ya quedaron subidos (y anotados).
+ */
+const limitesDe = ({ tamanoMaximoDeArchivo }: DependenciasDeLineaDeBase) => ({
+  tamanoMaximo: tamanoMaximoDeArchivo ?? Number.POSITIVE_INFINITY,
+  tiposPermitidos: Object.keys(TIPOS) as TipoArchivo[],
+});
 
 const claveUsada = () =>
   new ErrorDeDominio({
@@ -195,14 +204,15 @@ async function subirCarga(almacen: Almacen, carga: Carga, contenido: Uint8Array,
   }
 }
 
-/** Anota, sube y guarda, en ese orden, o contesta lo que ya se guardó con el mismo envío. */
+/**
+ * Anota, sube y guarda, en ese orden, o contesta lo que ya se guardó con el mismo envío. `null`: ya se guardó, pero quien
+ * lo mandó no lo puede ver más (`YaGuardado`).
+ */
 export async function guardarConArchivos<T>(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   alta: AltaConArchivos<T>,
-): Promise<T> {
-  // Antes de anotar: con un archivo que el almacén va a rechazar no se sube ninguno.
-  for (const archivo of alta.archivos) validarArchivo(archivo, SIN_TOPE);
+): Promise<T | null> {
   const huellas = alta.archivos.map(({ contenido }) => huellaSha256(contenido));
   const { claveDeIdempotencia, operacion, datos } = alta;
   const archivos = alta.archivos.map(({ tipo }, i) => ({ tipo, huella: huellas[i] as string }));
@@ -210,7 +220,10 @@ export async function guardarConArchivos<T>(
 
   const anterior = await buscarEnvio(deps.db, usuario, marca);
   const guardado = anterior && (await alta.leer(deps.db, anterior.registroId));
-  if (guardado) return guardado;
+  if (guardado) return guardado.registro;
+  // Antes de anotar: con un archivo que el almacén va a rechazar no se sube ninguno. Lo ya guardado no se vuelve a mirar: el
+  // máximo pudo bajar después.
+  for (const archivo of alta.archivos) validarArchivo(archivo, limitesDe(deps));
   await alta.controlar();
   const envio = anterior ?? (await anotarEnvio(deps, usuario, alta, { marca, huellas }));
 
@@ -225,6 +238,7 @@ export async function guardarConArchivos<T>(
     const { rows } = await sql<{ tomado: boolean }>`
       select pg_try_advisory_xact_lock(hashtextextended(${`ambiente.envio:${envio.id}`}, 0)) as tomado`.execute(trx);
     if (!rows[0]?.tomado) throw new EnvioEnCurso();
-    return (await alta.leer(trx, envio.registroId)) ?? alta.guardar(trx, envio.registroId, subidos);
+    const delOtro = await alta.leer(trx, envio.registroId);
+    return delOtro ? delOtro.registro : alta.guardar(trx, envio.registroId, subidos);
   });
 }

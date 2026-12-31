@@ -57,6 +57,7 @@ import {
   pasivo,
   punto,
   version,
+  yaGuardado,
 } from "./esquemas.ts";
 import { registrarRutasDeIncidentes } from "./incidentes.ts";
 import { registrarRutasDeInspecciones } from "./inspecciones.ts";
@@ -124,7 +125,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
           tags: TAGS,
           headers: conClaveDeIdempotencia,
           body: nuevoPunto,
-          response: { 201: punto, ...erroresDeAltaConFotos },
+          response: { 201: punto, 204: yaGuardado, ...erroresDeAltaConFotos },
         },
       },
       async (request, reply) => {
@@ -137,6 +138,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
           },
           enviadoCon(request),
         );
+        if (!creado) return reply.status(204).send(null);
         return reply.status(201).header("location", `${PUNTOS}/${creado.id}`).send(creado);
       },
     );
@@ -200,7 +202,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
           tags: TAGS,
           headers: conClaveDeIdempotencia,
           body: nuevoPasivo,
-          response: { 201: pasivo, ...erroresDeAltaConFotos },
+          response: { 201: pasivo, 204: yaGuardado, ...erroresDeAltaConFotos },
         },
       },
       async (request, reply) => {
@@ -214,6 +216,7 @@ export function crearPluginDeAmbiente(dependencias: DependenciasDeAmbiente): Fas
           },
           enviadoCon(request),
         );
+        if (!creado) return reply.status(204).send(null);
         return reply.status(201).header("location", `${PASIVOS}/${creado.id}`).send(creado);
       },
     );

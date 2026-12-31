@@ -20,6 +20,12 @@ export type DependenciasDeLineaDeBase = {
   db: Db;
   /** Almacén con bloqueo de objetos donde quedan las fotos (`crearAlmacen` de @crm/archivos). */
   almacen: Almacen;
+  /**
+   * Bytes de un archivo que acepta el almacén (`configuracion.archivos.tamanoMaximo` de la app). Con él, un alta de
+   * `guardarConArchivos` rechaza una foto demasiado grande antes de anotar y de subir las demás. Sin él, la rechaza el
+   * almacén al subirla, con las anteriores ya guardadas y anotadas.
+   */
+  tamanoMaximoDeArchivo?: number;
   /** TdP y fin de la concesión, de la configuración de la app. */
   concesion: Concesion;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */

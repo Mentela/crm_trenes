@@ -5,7 +5,7 @@
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
+import { dentroDeAlcance, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
 import { noEncontrado } from "@crm/nucleo";
 import type { Coordenadas } from "@crm/red";
 import { type DatosPuntoDeLineaDeBase, EVENTOS_DE_AMBIENTE } from "../contratos.ts";
@@ -33,7 +33,7 @@ import {
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
-import { guardarConArchivos, type OpcionesDeEnvio } from "./envios.ts";
+import { guardarConArchivos, type OpcionesDeEnvio, type YaGuardado } from "./envios.ts";
 
 export type NuevoPunto = DatosDePunto & { fotos: readonly FotoNueva[] };
 
@@ -134,13 +134,13 @@ const publicado = (punto: Punto): DatosPuntoDeLineaDeBase => ({
 /** Para la auditoría: el punto sin las coordenadas derivadas. */
 const auditable = ({ coordenadas: _, ...punto }: Punto) => punto;
 
-/** Alta de un punto con sus fotos (REQ-AMB-001). */
+/** Alta de un punto con sus fotos (REQ-AMB-001). `null`: el envío ya se guardó y quien lo mandó no lo puede ver más. */
 export async function registrarPunto(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   entrada: NuevoPunto,
   opciones: OpcionesDeEnvio = {},
-): Promise<Punto> {
+): Promise<Punto | null> {
   const datos: DatosDePunto = {
     linea: entrada.linea,
     ramal: entrada.ramal,
@@ -191,7 +191,7 @@ export async function registrarPunto(
     carpeta: (id) => `ambiente/linea-de-base/puntos/${id}`,
     datos: { ...datos, dispositivos: entrada.fotos.map((f) => f.dispositivo ?? null) },
     archivos: entrada.fotos,
-    leer: (db, id) => leerSiExiste(db, usuario, id),
+    leer: (db, id) => leerDelEnvio(db, usuario, id),
     controlar: async () => {
       await ubicarEnRed(deps.db, { ...datos, fecha: datos.relevadoEl });
     },
@@ -201,16 +201,20 @@ export async function registrarPunto(
 
 /** Un punto por id, si el usuario lo puede ver; si no existe o es de otro alcance, 404. */
 export async function leerPunto(deps: DependenciasDeLineaDeBase, usuario: Usuario, id: string): Promise<Punto> {
-  const punto = await leerSiExiste(deps.db, usuario, id);
-  if (!punto) throw noEncontrado(TIPO, id);
-  return punto;
+  const fila = await consultaDePuntos(deps.db).where("p.id", "=", id).executeTakeFirst();
+  if (!fila) throw noEncontrado(TIPO, id);
+  exigir(usuario, "leer", alcanceDe(fila));
+  return armar(deps.db, fila);
 }
 
-async function leerSiExiste(db: Db | Trx, usuario: Usuario, id: string): Promise<Punto | null> {
+/**
+ * El punto que guardó un envío. Si después pasó a un ramal fuera del alcance de quien lo mandó, dice que está y no muestra
+ * nada (contrato 7.2.10.2). El rol y el alcance sobre lo que mandó ya se exigieron al empezar el alta.
+ */
+async function leerDelEnvio(db: Db | Trx, usuario: Usuario, id: string): Promise<YaGuardado<Punto> | null> {
   const fila = await consultaDePuntos(db).where("p.id", "=", id).executeTakeFirst();
   if (!fila) return null;
-  exigir(usuario, "leer", alcanceDe(fila));
-  return armar(db, fila);
+  return { registro: dentroDeAlcance(usuario, alcanceDe(fila)) ? await armar(db, fila) : null };
 }
 
 export type FiltroDePuntos = { linea?: string; ramal?: string; despuesDe?: string; limite?: number };
