@@ -99,7 +99,31 @@ async function cerrarUltimaVersion(
   }
 }
 
-/** Pone la baja, desde `desde`, a la versión abierta. */
+/** Pone la baja, desde `desde`, a la versión abierta. Devuelve si la había. */
+async function cerrarLaAbierta(
+  trx: Escritura,
+  tabla: TablaVersionada,
+  donde: RawBuilder<boolean>,
+  desde: FechaDeVigencia,
+  recurso: { nombre: string; id: string },
+): Promise<boolean> {
+  const { rows } = await sql<{ id: string; posterior: boolean }>`
+    select id::text as id, vigente_desde >= ${desde}::date as posterior
+      from ${sql.table(`red.${tabla}`)}
+     where ${donde} and vigente_hasta is null
+       for update`.execute(trx);
+  const abierta = rows[0];
+  if (!abierta) return false;
+  if (abierta.posterior) {
+    throw vigenciaSuperpuesta(`${recurso.nombre} ${recurso.id} rige desde el ${desde} o después: la baja va más tarde`);
+  }
+  await sql`update ${sql.table(`red.${tabla}`)} set vigente_hasta = ${desde}::date where id = ${abierta.id}`.execute(
+    trx,
+  );
+  return true;
+}
+
+/** Pone la baja, desde `desde`, a la versión abierta, o falla si no la hay. */
 async function darDeBaja(
   trx: Escritura,
   tabla: TablaVersionada,
@@ -107,19 +131,7 @@ async function darDeBaja(
   desde: FechaDeVigencia,
   recurso: { nombre: string; id: string },
 ) {
-  const { rows } = await sql<{ id: string; posterior: boolean }>`
-    select id::text as id, vigente_desde >= ${desde}::date as posterior
-      from ${sql.table(`red.${tabla}`)}
-     where ${donde} and vigente_hasta is null
-       for update`.execute(trx);
-  const abierta = rows[0];
-  if (!abierta) throw noEncontrado(recurso.nombre, recurso.id);
-  if (abierta.posterior) {
-    throw vigenciaSuperpuesta(`${recurso.nombre} ${recurso.id} rige desde el ${desde} o después: la baja va más tarde`);
-  }
-  await sql`update ${sql.table(`red.${tabla}`)} set vigente_hasta = ${desde}::date where id = ${abierta.id}`.execute(
-    trx,
-  );
+  if (!(await cerrarLaAbierta(trx, tabla, donde, desde, recurso))) throw noEncontrado(recurso.nombre, recurso.id);
 }
 
 /** Alta de una línea (Belgrano, San Martín, Urquiza). */
@@ -311,18 +323,36 @@ export async function cambiarKmDeEstacion(
   );
 }
 
-/** Baja de la estación desde `desde`: a partir de ese día no está en la red. */
+/** Cuántas veces busca la baja la versión que vale, si cada vez que espera se la cambian. */
+const INTENTOS_DE_BAJA = 5;
+
+/**
+ * Baja de la estación desde `desde`: a partir de ese día no está en la red (REQ-RED-012).
+ *
+ * Si espera a otra transacción que reemplaza la versión abierta (`corregirKmMalCargado` o `cambiarKmDeEstacion`), la que
+ * esperaba ya no vale y PostgreSQL no devuelve la nueva: se busca de nuevo antes de decir que la estación no está (T1-652).
+ * Si no queda ninguna abierta porque lo que esperaba era otra baja, 404. Si se la cambian una y otra vez, 409.
+ */
 export async function darDeBajaEstacion(
   trx: Escritura,
   baja: { estacion: string; desde: FechaDeVigencia },
 ): Promise<void> {
   exigirTransaccion(trx);
   validarFecha(baja.desde, "desde");
-  await ramalDeLaEstacion(trx, baja.estacion);
-  await darDeBaja(trx, "km_de_estaciones", sql<boolean>`estacion = ${baja.estacion}::bigint`, baja.desde, {
-    nombre: "Estación vigente",
-    id: baja.estacion,
-  });
+  const recurso = { nombre: "Estación vigente", id: baja.estacion };
+  const deLaEstacion = sql<boolean>`estacion = ${baja.estacion}::bigint`;
+  for (let intento = 1; intento <= INTENTOS_DE_BAJA; intento++) {
+    // En cada intento: lo que se esperó pudo además liberar el nombre, y esa estación ya no se da de baja.
+    await ramalDeLaEstacion(trx, baja.estacion);
+    if (await cerrarLaAbierta(trx, "km_de_estaciones", deLaEstacion, baja.desde, recurso)) return;
+    // Sin tomar candados: solo dice si hay otra versión abierta que buscar.
+    const { rows } = await sql`
+      select 1 from red.km_de_estaciones where ${deLaEstacion} and vigente_hasta is null`.execute(trx);
+    if (!rows[0]) throw noEncontrado(recurso.nombre, recurso.id);
+  }
+  throw conflicto(
+    `El km de la estación ${baja.estacion} se cambió varias veces mientras se daba de baja: repetí la baja`,
+  );
 }
 
 export type CorreccionDeKmMalCargado = {

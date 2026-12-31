@@ -65,6 +65,8 @@ Quien lea `red.estaciones` por nombre puede encontrar, además de la que vale, l
 | No está en la red, se liberó su nombre o no regía ese día | `no-encontrado` | 404 |
 | Ya está en ese km | `conflicto` | 409 |
 
+**Dar de baja mientras otro cambia el km** (T1-652): si `darDeBajaEstacion` espera a una corrección o a un cambio de km sin confirmar, después busca de nuevo la versión que vale y responde como si hubiera llegado después. Da 404 solo si no queda ninguna abierta (por ejemplo, porque esperaba a otra baja) o si se liberó el nombre. Si se la cambian cinco veces seguidas mientras espera, da 409 y no cambia nada: alcanza con repetir la baja.
+
 **Dónde se leen los km:** en `red.km_de_estaciones`, una vista con las versiones que valen y las columnas de siempre. La tabla `red.versiones_de_km_de_estaciones` tiene además las mal cargadas: sirve para ver qué se corrigió, no para saber dónde está una estación. Se agrega y se pone la baja por la vista, como antes. Una vista no admite `truncate` ni guarda estadísticas: eso va sobre la tabla. Tampoco respeta `on conflict do nothing`: el alta la hace un trigger, la cláusula se ignora y una versión que se superpone falla con `23P01`.
 
 ## Permisos de `crm_app`
