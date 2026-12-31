@@ -16,7 +16,7 @@ export type TablasDeInformes = {
     tamano: number;
     emitido_en: Date;
   };
-  /** Cada PDF que se va a subir, anotado antes; con el mismo `id` que el informe, si se llegó a registrar (T1-666). */
+  /** Cada PDF que se va a subir, anotado antes; con el mismo `id` que el informe, si se llegó a registrar (T1-666). Sin la huella ni el tamaño del PDF (Ley 25.326): ver la migración. */
   "informes.subidas_de_pdf": {
     id: string;
     empresa: string;
@@ -27,8 +27,6 @@ export type TablasDeInformes = {
     /** El primer renglón del encabezado: de qué día o semestre es. */
     documento: string | null;
     clave: string;
-    huella: string;
-    tamano: number;
     anotada_en: Date;
   };
 };

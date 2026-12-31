@@ -172,8 +172,6 @@ export function crearInformes<Esquema>(dependencias: {
           corte,
           documento: generado.documento,
           clave: claveDelPdf,
-          huella: generado.huella,
-          tamano: generado.pdf.length,
           anotada_en: reloj.ahora(),
         })
         .execute();

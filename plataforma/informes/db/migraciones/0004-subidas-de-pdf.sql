@@ -2,8 +2,8 @@
 -- ADR 0002): si el registro del informe falla después de subir (la auditoría ocupada, la base caída, el proceso cortado),
 -- el PDF queda, y hasta acá nada lo nombraba. Lo escribe `emitir` (src/informes.ts):
 --
---   1. Una fila por cada PDF que se va a subir, con el id que va a tener el informe, su clave y su huella. Se confirma sola,
---      sin auditar: con la auditoría ocupada tiene que quedar igual.
+--   1. Una fila por cada PDF que se va a subir, con el id que va a tener el informe, su clave y de qué es. Se confirma
+--      sola, sin auditar: con la auditoría ocupada tiene que quedar igual.
 --   2. Se sube el PDF a esa clave.
 --   3. `emitidos` (0001) registra el informe con el mismo id.
 --
@@ -24,6 +24,11 @@
 -- sucesos no pasa: admite uno por período, versión y corte).
 -- Una recién anotada puede ser una emisión en curso. Si la subida no llegó, en el almacén no hay nada con esa clave.
 --
+-- La fila no lleva la huella del PDF, su tamaño ni sus datos: solo lo que hace falta para encontrar el archivo y saber cuál
+-- vale (Ley 25.326, art. 4: datos no excesivos para su finalidad). La tabla sale entera en la exportación completa, también en
+-- la que no lleva los reservados, y el PDF es determinista: con la huella o el tamaño de uno descartado se podría probar un
+-- nombre que se reservó después. Quien necesite esa huella la calcula leyendo el archivo del almacén por su clave.
+--
 -- Agrega una tabla: no toca ninguna fila existente. Los PDF subidos antes de esta migración no tienen fila acá.
 
 create table subidas_de_pdf (
@@ -38,9 +43,6 @@ create table subidas_de_pdf (
   -- plantilla no pone ninguno.
   documento text,
   clave text not null unique check (btrim(clave) <> '' and length(clave) <= 512),
-  -- Del PDF, como en `emitidos`. La de los datos no va: es reservada en la exportación completa (Ley 25.326; T1-469).
-  huella text not null check (huella ~ '^[0-9a-f]{64}$'),
-  tamano integer not null check (tamano > 0),
   anotada_en timestamptz not null
 );
 

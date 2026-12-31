@@ -167,6 +167,19 @@ const subidasDe = async (empresa: string) =>
       where empresa = ${empresa} order by clave`.execute(base.db)
   ).rows;
 
+/**
+ * El PDF que está en una clave anotada, leído del almacén: la fila no lleva su huella ni su tamaño, y quien los necesita hace
+ * esto. `leer` recalcula la huella del contenido.
+ */
+async function pdfEn(clave: unknown) {
+  const { version } = (await almacen.consultar(String(clave))) ?? {};
+  if (!version) throw new Error(`En el almacén no hay nada con la clave ${clave}`);
+  return almacen.leer({ clave: String(clave), version });
+}
+
+const huellasDe = async (subidas: Record<string, unknown>[]) =>
+  (await Promise.all(subidas.map((s) => pdfEn(s.clave)))).map((pdf) => pdf.huella);
+
 const emitidosDe = (empresa: string) =>
   base.db.selectFrom("informes.emitidos").selectAll().where("empresa", "=", empresa).execute();
 
@@ -203,11 +216,10 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
         corte,
         documento: "Día: lunes 1 de marzo de 2027",
         clave: objetos[0],
-        huella: expect.stringMatching(/^[0-9a-f]{64}$/),
-        tamano: expect.any(Number),
         anotada_en: reloj.ahora(),
       },
     ]);
+    expect(await huellasDe(subidas)).toEqual([HUELLA_DE_LA_VERSION_1]);
     expect(await sinUsar(empresa)).toEqual([{ clave: objetos[0], informe_que_vale: null }]);
   });
 
@@ -230,7 +242,7 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
     expect(objetos).toHaveLength(3);
     const subidas = await subidasDe(empresa);
     expect(subidas.map((s) => s.clave)).toEqual(objetos);
-    expect(new Set(subidas.map((s) => s.huella))).toEqual(new Set([emitido?.huella]));
+    expect(new Set(await huellasDe(subidas))).toEqual(new Set([emitido?.huella]));
     expect(await sinUsar(empresa)).toEqual(
       objetos
         .filter((clave) => clave !== emitido?.archivo.clave)
@@ -250,7 +262,7 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
     });
 
     expect(objetos).toHaveLength(2);
-    expect(new Set((await subidasDe(empresa)).map((s) => s.huella)).size).toBe(2);
+    expect(new Set(await huellasDe(await subidasDe(empresa))).size).toBe(2);
     expect(await sinUsar(empresa)).toEqual([
       { clave: objetos.find((clave) => clave !== emitido?.archivo.clave), informe_que_vale: emitido?.id },
     ]);
@@ -282,9 +294,8 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
     expect(emitido?.huella).toBe(HUELLA_DE_LA_VERSION_1);
     expect(objetos).toEqual([`informes/parte-diario/v1/${emitido?.id}.pdf`]);
     expect((await almacen.leer(emitido?.archivo as { clave: string; version: string })).huella).toBe(emitido?.huella);
-    expect(await subidasDe(empresa)).toEqual([
-      expect.objectContaining({ id: emitido?.id, clave: objetos[0], huella: emitido?.huella, tamano: emitido?.tamano }),
-    ]);
+    expect(await subidasDe(empresa)).toEqual([expect.objectContaining({ id: emitido?.id, clave: objetos[0] })]);
+    expect(await pdfEn(objetos[0])).toMatchObject({ huella: emitido?.huella, tamano: emitido?.tamano });
     expect(await sinUsar(empresa)).toEqual([]);
 
     const deMas = await objetosNuevos(async () => {
@@ -363,6 +374,28 @@ describe("la clave de un PDF se anota antes de subirlo", () => {
     } finally {
       await sql`grant insert on informes.subidas_de_pdf to crm_app`.execute(base.db);
     }
+  });
+});
+
+describe("lo anotado es solo lo que hace falta para encontrar el archivo y saber cuál vale", () => {
+  // Ley 25.326, art. 4: el dato, no excesivo para su finalidad. La tabla sale entera en la exportación completa, también en
+  // la que no lleva los reservados. El PDF es determinista: con su huella, o su tamaño, se puede probar qué nombre reservado
+  // después tenía el descartado. Una columna nueva se agrega acá solo si no permite eso.
+  it("REQ-PLA-003, REQ-PLA-011: subidas_de_pdf no tiene la huella, el tamaño ni los datos del PDF: lista cerrada de sus columnas", async () => {
+    const { rows } = await sql<{ columna: string }>`select attname::text as columna from pg_attribute
+      where attrelid = 'informes.subidas_de_pdf'::regclass and attnum > 0 and not attisdropped
+      order by attnum`.execute(base.db);
+    expect(rows.map((fila) => fila.columna)).toEqual([
+      "id",
+      "empresa",
+      "linea",
+      "plantilla",
+      "version_plantilla",
+      "corte",
+      "documento",
+      "clave",
+      "anotada_en",
+    ]);
   });
 });
 
