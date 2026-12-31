@@ -188,6 +188,34 @@ function auditarPublicacionRechazada(deps: DependenciasDeAcceso, usuario: Usuari
   });
 }
 
+/** Donde quedan los intentos y las lecturas que la auditoría no pudo anotar: el logger del pedido. */
+export type LogDeCriterios = { error(objeto: object, mensaje: string): void };
+
+type SinAuditar = { usuario: Usuario; versiones: readonly { id: string }[]; mensaje: string };
+
+/**
+ * Audita lo que no es parte de una escritura. Si no se puede (la auditoría ocupada, T1-640, o cualquier otra falla), el
+ * error sale igual y el pedido no se cumple, pero nada diría quién lo intentó ni sobre qué versión: queda en el log
+ * (REQ-PLA-003; contrato 7.2.10.2). Van solo los ids, sin nombres ni textos (Ley 25.326, art. 9), y no el error: el motivo
+ * lo escribe el manejador común, en el mismo pedido.
+ */
+async function auditarConRastro(
+  log: LogDeCriterios,
+  { usuario, versiones, mensaje }: SinAuditar,
+  auditarlo: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await auditarlo();
+  } catch (error) {
+    log.error({ usuario: usuario.id, versiones: versiones.map(({ id }) => id) }, mensaje);
+    throw error;
+  }
+}
+
+const PUBLICACION_RECHAZADA = "No se pudo auditar un intento rechazado de publicar los criterios";
+const LECTURA_RECHAZADA = "No se pudo auditar un intento rechazado de leer borradores de los criterios";
+const LECTURA_PERMITIDA = "No se pudo auditar la lectura de borradores de los criterios: no se mostraron";
+
 /** Una versión nueva en borrador. La empresa es la del usuario, nunca la del cuerpo. */
 export async function crearCriterios(
   deps: DependenciasDeAcceso,
@@ -265,12 +293,15 @@ export async function publicarCriterios(
   deps: DependenciasDeAcceso,
   usuario: Usuario,
   id: string,
+  log: LogDeCriterios,
 ): Promise<CriteriosConConstancias> {
   const pedida = await consultaDeCriterios(deps.db).where("c.id", "=", id).executeTakeFirst();
   const autorizado = pedida ? puedePublicar(deps, usuario, pedida) : gestiona(deps, usuario);
   if (!autorizado) {
     if (pedida?.estado === "borrador") {
-      await auditarPublicacionRechazada(deps, usuario, pedida);
+      await auditarConRastro(log, { usuario, versiones: [pedida], mensaje: PUBLICACION_RECHAZADA }, () =>
+        auditarPublicacionRechazada(deps, usuario, pedida),
+      );
     }
     // Un concesionario de otra empresa no se entera de que hay un borrador; lo ya publicado lo ven todos.
     if (esConcesionario(usuario) && (!pedida || pedida.estado === "borrador")) throw noEncontrado(TIPO, id);
@@ -362,13 +393,17 @@ export async function leerCriterios(
   deps: DependenciasDeAcceso,
   usuario: Usuario,
   id: string,
+  log: LogDeCriterios,
 ): Promise<CriteriosConConstancias> {
   const fila = await consultaDeCriterios(deps.db).where("c.id", "=", id).executeTakeFirst();
   if (!fila) throw noEncontrado(TIPO, id);
   if (fila.estado === "borrador") {
     // `leerVersion` no sirve de modelo: no mira la empresa del usuario.
     const permitida = gestiona(deps, usuario) && puede(usuario, "leer", recursoDe(fila.empresa_id, fila.id));
-    await auditarLectura(deps, deps.db, usuario, { criterios: fila, resultado: permitida ? "permitida" : "rechazada" });
+    const mensaje = permitida ? LECTURA_PERMITIDA : LECTURA_RECHAZADA;
+    await auditarConRastro(log, { usuario, versiones: [fila], mensaje }, () =>
+      auditarLectura(deps, deps.db, usuario, { criterios: fila, resultado: permitida ? "permitida" : "rechazada" }),
+    );
     if (!permitida) throw noEncontrado(TIPO, id);
   }
   return conConstancias(deps, deps.db, usuario, fila);
@@ -384,13 +419,16 @@ export type FiltroDeCriterios = { estado?: EstadoDeCriterios; despuesDe?: string
 export async function listarCriterios(
   deps: DependenciasDeAcceso,
   usuario: Usuario,
-  filtro: FiltroDeCriterios = {},
+  filtro: FiltroDeCriterios,
+  log: LogDeCriterios,
 ): Promise<{ criterios: Criterios[]; siguiente: string | null }> {
   const alcance = alcanceDeLectura(filtroDeAlcance(usuario, "leer"));
   const limite = limiteDeListado(filtro.limite);
   const leeBorradores = gestiona(deps, usuario) && puede(usuario, "leer", recursoDe(deps.concesion.empresa));
   if (filtro.estado === "borrador" && !leeBorradores) {
-    await auditarLectura(deps, deps.db, usuario, { criterios: null, resultado: "rechazada" });
+    await auditarConRastro(log, { usuario, versiones: [], mensaje: LECTURA_RECHAZADA }, () =>
+      auditarLectura(deps, deps.db, usuario, { criterios: null, resultado: "rechazada" }),
+    );
   }
   const borradores = leeBorradores ? condicionDeAlcanceDeVersiones(alcance, "c") : sql<boolean>`false`;
   let consulta = consultaDeCriterios(deps.db)
@@ -403,11 +441,13 @@ export async function listarCriterios(
   const pagina = filas.slice(0, limite);
   const reservadas = pagina.filter((fila) => fila.estado === "borrador");
   if (reservadas.length > 0) {
-    await enTransaccion(deps.db, async (trx) => {
-      for (const fila of reservadas) {
-        await auditarLectura(deps, trx, usuario, { criterios: fila, resultado: "permitida" });
-      }
-    });
+    await auditarConRastro(log, { usuario, versiones: reservadas, mensaje: LECTURA_PERMITIDA }, () =>
+      enTransaccion(deps.db, async (trx) => {
+        for (const fila of reservadas) {
+          await auditarLectura(deps, trx, usuario, { criterios: fila, resultado: "permitida" });
+        }
+      }),
+    );
   }
   return {
     criterios: pagina.map((fila) => criteriosDe(fila, gestiona(deps, usuario))),
