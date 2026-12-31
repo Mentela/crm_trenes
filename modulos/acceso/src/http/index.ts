@@ -88,6 +88,7 @@ import {
   solicitud,
   version,
 } from "./esquemas.ts";
+import { rutasDeFiscalizacion } from "./fiscalizacion.ts";
 
 /** Puertos que el módulo recibe de las apps: la base, los datos de la concesión y, en los tests, el reloj. */
 export type DependenciasDelModuloDeAcceso = DependenciasDeAcceso;
@@ -357,6 +358,7 @@ export function crearPluginDeAcceso(dependencias: DependenciasDelModuloDeAcceso)
     );
 
     rutasDeCriterios(app, dependencias);
+    rutasDeFiscalizacion(app, dependencias);
   };
 }
 

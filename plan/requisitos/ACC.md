@@ -186,7 +186,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Continuo; 10.000 UP por formación que circule incumpliendo el marco regulatorio (anexo IV 5.2). La alerta de vencimiento se da 30 días antes («Interpretación: validar con el asesor»: el pliego no fija anticipación)
 - Criterio de aceptación: Cada operador tiene las seis condiciones, más las acreditaciones adicionales configuradas, con evidencia, fecha de vencimiento y responsable; avisa 30 días antes de cada vencimiento; un operador con una condición vencida o sin evidencia pasa a «no apto» y se publica el evento que TRA usa para no autorizar sus trenes; volver a «apto» exige la evidencia nueva
 - Etapa: 2
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-ACC-021 · Material rodante de los operadores habilitado y compatible
 
@@ -195,7 +195,7 @@ Frontera con otros módulos: la clase de vía de cada tramo y su aptitud para el
 - Plazo y multa: Antes de circular; 10.000 UP por formación que circule incumpliendo el marco regulatorio (anexo IV 5.2)
 - Criterio de aceptación: Cada unidad de un operador tiene habilitación con vencimiento, certificación técnica, equipos compatibles y la última medición de rueda; una formación con una unidad no habilitada, sin equipo compatible o con rueda bajo el mínimo no puede declararse apta; el rechazo de una unidad sale por comunicación fehaciente con constancia
 - Etapa: 2
-- Estado: pendiente
+- Estado: en-curso
 
 ### REQ-ACC-022 · Verificación previa a la marcha, constancia e inmovilización preventiva
 

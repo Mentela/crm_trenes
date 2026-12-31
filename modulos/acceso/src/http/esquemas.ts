@@ -55,10 +55,10 @@ export const erroresDeEscritura = {
   ),
 } as const;
 
-const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
-const fecha = { type: "string", maxLength: 10, description: "AAAA-MM-DD" } as const;
+export const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
+export const fecha = { type: "string", maxLength: 10, description: "AAAA-MM-DD" } as const;
 /** Todo texto escrito a mano dice en su descripción qué pasa con él en la auditoría (T1-502; Ley 25.326). */
-const texto = (ayuda: string, que?: string) =>
+export const texto = (ayuda: string, que?: string) =>
   ({ type: "string", maxLength: 4000, description: que ? `${que}. ${ayuda}` : ayuda }) as const;
 const causa = { type: ["string", "null"], enum: [...CAUSAS_DE_VINCULACION, null] } as const;
 
@@ -68,7 +68,7 @@ export const parametroId = {
   properties: { id: { type: "string", maxLength: 100 } },
 } as const;
 
-const paginado = {
+export const paginado = {
   despuesDe: { type: "string", maxLength: 100, description: "Id del último de la página anterior" },
   limite: { type: "integer", minimum: 1, maximum: 200, default: 50 },
 } as const;

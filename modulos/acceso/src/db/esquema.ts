@@ -3,6 +3,8 @@
 import type { ColumnType, Generated } from "kysely";
 
 import type { DatosDeCriterios } from "../dominio/criterios.ts";
+import type { EstadoDeEvidencia, Falta } from "../dominio/fiscalizacion.ts";
+import type { TipoDeUnidad } from "../dominio/materialRodante.ts";
 
 type Fecha = ColumnType<Date | string, string, string>;
 type FechaOpcional = ColumnType<Date | string | null, string | null, string | null>;
@@ -145,6 +147,110 @@ export type TablasDeAcceso = {
     empresa_id: string;
     conservar_hasta: Fecha;
     registrado_por: string;
+    registrado_en: Instante;
+  };
+  /** Fiscalización de los operadores (0007). Las acreditaciones y los mínimos son de toda la concesión. */
+  "acceso.acreditaciones": {
+    id: string;
+    empresa_id: string;
+    codigo: string;
+    descripcion: string;
+    exigible_desde: Fecha;
+    retirada_en: InstanteOpcional;
+    retirada_por: string | null;
+    motivo_del_retiro: string | null;
+    conservar_hasta: Fecha;
+    registrado_por: string;
+    registrado_en: Instante;
+  };
+  "acceso.unidades": Alcance & {
+    operador_id: string;
+    identificacion: string;
+    tipo: TipoDeUnidad;
+    tara_kg: number;
+    version: Generated<number>;
+    registrado_en: Instante;
+  };
+  /** Cada archivo, anotado antes de subirlo. La evidencia que lo usa lleva su mismo id. */
+  "acceso.cargas_de_evidencias": Alcance & {
+    operador_id: string;
+    unidad_id: string | null;
+    condicion: string;
+    clave: string;
+    tipo: string;
+    /** `bigint`: el driver lo da como texto. */
+    tamano: ColumnType<string, number, never>;
+    /** Reservadas (Ley 25.326): ninguna ruta las muestra. */
+    huella: string;
+    sal: string;
+    registrado_en: Instante;
+  };
+  "acceso.evidencias": Alcance & {
+    operador_id: string;
+    unidad_id: string | null;
+    condicion: string;
+    vence_el: FechaOpcional;
+    /** Reservado, como los dos motivos (Ley 25.326). */
+    responsable: string;
+    version_archivo: string;
+    estado: Generated<EstadoDeEvidencia>;
+    presentada_en: Instante;
+    resuelta_en: InstanteOpcional;
+    resuelta_por: string | null;
+    motivo_del_rechazo: string | null;
+    revocada_en: InstanteOpcional;
+    revocada_por: string | null;
+    motivo_de_la_revocacion: string | null;
+  };
+  "acceso.aptitudes": Alcance & {
+    operador_id: string;
+    numero: number;
+    apto: boolean;
+    desde: Instante;
+    faltas: ColumnType<Falta[], string, never>;
+    registrado_en: Instante;
+  };
+  "acceso.avisos_de_vencimiento": Alcance & {
+    operador_id: string;
+    evidencia_id: string;
+    vence_el: Fecha;
+    registrado_en: Instante;
+  };
+  "acceso.diametros_minimos": {
+    /** El orden en que se registraron: desempata dos de la misma fecha. */
+    secuencia: Generated<string>;
+    id: string;
+    empresa_id: string;
+    tipo: TipoDeUnidad;
+    /** `numeric`: el driver lo da como texto. */
+    minimo_mm: ColumnType<string, number, never>;
+    fundamento: string;
+    rige_desde: Fecha;
+    conservar_hasta: Fecha;
+    registrado_por: string;
+    registrado_en: Instante;
+  };
+  "acceso.mediciones_de_rueda": Alcance & {
+    /** El orden en que se registraron: desempata dos de la misma fecha. */
+    secuencia: Generated<string>;
+    unidad_id: string;
+    diametro_mm: ColumnType<string, number, never>;
+    medida_el: Fecha;
+    registrado_en: Instante;
+  };
+  "acceso.compatibilidades_de_stc": {
+    /** El orden en que se registraron: desempata dos de la misma fecha. */
+    secuencia: Generated<string>;
+    id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    locomotora: string;
+    identificador: string;
+    version_de_la_terminal: string;
+    compatible: boolean;
+    verificada_en: Instante;
+    evento_id: string;
+    conservar_hasta: Fecha;
     registrado_en: Instante;
   };
 };
