@@ -469,6 +469,29 @@ describe("con el worker andando", () => {
     }
   }, 90_000);
 
+  it("REQ-PLA-004: con una tabla bloqueada después de otra, una pasada de reenvíos dura diez segundos en total", async () => {
+    const despachador = crear();
+    await internaAgotada(despachador);
+    await despachador.registrarAgotadas();
+    // La mira la primera transacción de la pasada, para saber si hay alguna.
+    const primera = await bloquear(TABLA_BLOQUEADA);
+    // Y esta la mira la segunda.
+    const segunda = await bloquear("lock table eventos.entregas in access exclusive mode");
+    const reloj = setTimeout(() => void primera.soltar(), 8000);
+    try {
+      const desde = performance.now();
+      await expect(despachador.atenderReenvios()).rejects.toThrow(/statement timeout/);
+      const tardo = performance.now() - desde;
+      // Llegó a la segunda. Con diez segundos por transacción serían dieciocho.
+      expect(tardo).toBeGreaterThan(8000);
+      expect(tardo).toBeLessThan(15_000);
+    } finally {
+      clearTimeout(reloj);
+      await primera.soltar();
+      await segunda.soltar();
+    }
+  }, 60_000);
+
   it("REQ-PLA-004: si otro proceso no suelta el candado avisa una sola vez, y otra si vuelve a pasar", async () => {
     const manejar = () => Promise.reject(new TypeError("no"));
     const queFalla = crear({ maxIntentos: 0, suscriptores: [{ nombre: SUSCRIPTOR, tipos: [INTERNO.tipo], manejar }] });
@@ -537,6 +560,107 @@ describe("con el worker andando", () => {
       await base.pool.query("truncate eventos.outbox cascade");
       await pool.end();
     }
+  }, 120_000);
+});
+
+describe("el tiempo no depende del atraso", () => {
+  type Nodo = Record<string, unknown> & { Plans?: Nodo[] };
+  /** Las filas que pasaron por un paso del plan y por los de abajo, contando cada vez que se repitió. */
+  const filasDe = (nodo: Nodo): number => {
+    const descartadas = Object.keys(nodo).filter((k) => k.startsWith("Rows Removed by"));
+    const porVuelta = ["Actual Rows", ...descartadas].reduce((suma, k) => suma + Number(nodo[k]), 0);
+    return porVuelta * Number(nodo["Actual Loops"]) + (nodo.Plans ?? []).reduce((suma, n) => suma + filasDe(n), 0);
+  };
+
+  const CANDIDATAS = 100;
+  /**
+   * Registra y reenvía con los trabajos que se piden en cada cola, y devuelve las filas que recorrió la consulta que más
+   * recorrió. Mira el plan que PostgreSQL usó (`auto_explain`) y no los segundos: no depende de la máquina.
+   */
+  async function recorridas(terminados: number, vivos: number, estadisticas: "viejas" | "al día") {
+    // Crea las colas.
+    await crear().despacharOutbox();
+    const [nuevas, reenviadas, pedidas] = [1, 2, 3].map(
+      (n) => `generate_series(${(n - 1) * CANDIDATAS + 1}, ${n * CANDIDATAS}) g`,
+    );
+    const bd = (await base.pool.query("select current_database() as bd")).rows[0].bd;
+    const tablas = ["pgboss.job_common", "eventos.outbox", "eventos.entregas", "eventos.entregas_agotadas"];
+    for (const tabla of tablas) {
+      await base.pool.query(`alter table ${tabla} set (autovacuum_enabled = false)`);
+      await base.pool.query(`vacuum analyze ${tabla}`);
+    }
+    // Con poca memoria los vivos dejan de entrar con menos filas que en producción. `notice` es para que el plan llegue acá.
+    const ajustes = {
+      session_preload_libraries: "auto_explain",
+      "auto_explain.log_min_duration": "0",
+      "auto_explain.log_analyze": "on",
+      "auto_explain.log_timing": "off",
+      "auto_explain.log_format": "json",
+      "auto_explain.log_level": "notice",
+      work_mem: "1MB",
+    };
+    for (const [clave, valor] of Object.entries(ajustes)) {
+      await base.pool.query(`alter database "${bd}" set ${clave} = '${valor}'`);
+    }
+    const pool = crearPool({ url: base.urlWorker, max: 1 });
+    const planes: number[] = [];
+    pool.on("connect", (conexion) =>
+      conexion.on("notice", ({ message = "" }) => {
+        const [, plan] = message.split("plan:\n");
+        if (plan) planes.push(filasDe(JSON.parse(plan).Plan));
+      }),
+    );
+    try {
+      const trabajos = (cola: string, dato: string, estado: string, serie: string) =>
+        base.pool.query(`insert into pgboss.job (name, data, state, completed_on, policy)
+          select '${cola}', ${dato}, '${estado}', now(), 'standard' from ${serie}`);
+      const { rows } = await base.pool.query("select id from eventos.suscripciones");
+      await base.pool.query(`
+        insert into eventos.outbox (id, tipo, version, ocurrido, datos, despachado_en, externo)
+          select 'evt_' || g, 'a.b', 1, now(), '{}', now(), true from generate_series(1, ${3 * CANDIDATAS}) g;
+        insert into eventos.entregas (id, suscripcion_id, evento_id, estado, intentos)
+          select 'ent_' || g, '${rows[0].id}', 'evt_' || g, case when g % 2 = 0 then 'fallida' else 'pendiente' end, 1
+            from generate_series(1, ${3 * CANDIDATAS}) g;
+        insert into eventos.entregas_agotadas (id, suscriptor, evento_id, entrega_id, tipo, intentos, codigo, primera_vez_en, ultima_vez_en, reenviada_en)
+          select 'agi_' || g, '${SUSCRIPTOR}', 'evt_' || g, null, 'a.b', 1, 'X', now(), now(), now() from ${reenviadas}
+          union all
+          select 'age_' || g, '${rows[0].id}', 'evt_' || g, 'ent_' || g, 'a.b', 1, 'X', now(), now(), now() from ${reenviadas};
+        insert into eventos.entregas_agotadas (id, suscriptor, evento_id, entrega_id, tipo, intentos, codigo, primera_vez_en, ultima_vez_en, reenvio_pedido_en)
+          select 'age_' || g, '${rows[0].id}', 'evt_' || g, 'ent_' || g, 'a.b', 1, 'X', now(), now(), now() from ${pedidas}`);
+      const colas = [
+        [COLA_INTERNA, `jsonb_build_object('suscriptor', '${SUSCRIPTOR}', 'eventoId', 'evt_' || g)`],
+        [COLA_WEBHOOKS, "jsonb_build_object('entregaId', 'ent_' || g)"],
+      ] as const;
+      for (const [cola, dato] of colas) {
+        await trabajos(cola, dato, "failed", nuevas as string);
+        await trabajos(cola, dato, "created", reenviadas as string);
+        await trabajos(cola, dato, "created", `generate_series(1000001, ${1_000_000 + vivos}) g`);
+        await trabajos(cola, dato, "completed", `generate_series(2000001, ${2_000_000 + terminados}) g`);
+      }
+      if (estadisticas === "al día") for (const tabla of tablas) await base.pool.query(`analyze ${tabla}`);
+
+      const despachador = crear({ db: crearDb<TablasDeEventos>(pool), lote: 500 });
+      // Las internas y las externas nuevas. Ninguna de las reenviadas: su trabajo sigue vivo.
+      expect(await despachador.registrarAgotadas()).toBe(2 * CANDIDATAS);
+      expect(await despachador.atenderReenvios()).toBe(CANDIDATAS);
+      // Las cinco búsquedas de la revisión y la de los pedidos, por lo menos.
+      expect(planes.length).toBeGreaterThan(6);
+      return Math.max(...planes);
+    } finally {
+      for (const clave of Object.keys(ajustes)) await base.pool.query(`alter database "${bd}" reset ${clave}`);
+      for (const tabla of tablas) await base.pool.query(`alter table ${tabla} reset (autovacuum_enabled)`);
+      await pool.end();
+    }
+  }
+
+  it("REQ-PLA-004: con más de 100.000 trabajos vivos, ninguna consulta los vuelve a leer por cada entrega", async () => {
+    const vivos = 100_001;
+    // Leerlos, juntarlos y agruparlos. Una vez por candidata serían cien.
+    expect(await recorridas(0, vivos, "al día")).toBeLessThan(10 * vivos);
+  }, 120_000);
+
+  it("REQ-PLA-004: con 50.000 terminados y las estadísticas viejas, ninguna consulta los lee ni repite los vivos", async () => {
+    expect(await recorridas(50_000, 1000, "viejas")).toBeLessThan(50_000);
   }, 120_000);
 });
 
