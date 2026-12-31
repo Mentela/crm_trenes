@@ -43,7 +43,7 @@ export type Puertos = {
    * Bytes de un archivo que acepta el almacén: `configuracion.archivos.tamanoMaximo` (`ARCHIVOS_TAMANO_MAXIMO_MB`), la
    * misma configuración del único `crearAlmacen`. El puerto `Almacen` no lo expone; con esto, el `bodyLimit` de las
    * rutas de bienes, sucesos y red ferroviaria que suben archivos coincide con lo que acepta `subir` (T1-129, T1-135,
-   * T1-136, T1-440).
+   * T1-136, T1-440). Ambiente no cambia su `bodyLimit`: lo usa para mirar todas las fotos antes de subir (T1-677).
    */
   tamanoMaximoDeArchivo: number;
   /**
@@ -114,7 +114,11 @@ export const modulos: readonly ModuloDeLaApi[] = [
   {
     nombre: "ambiente",
     prefijo: "/ambiente",
-    plugin: ({ db, almacen, concesion }) => crearPluginDeAmbiente({ db: db(), almacen, concesion }),
+    // Las fotos y los documentos van al almacén común, que no deja borrar: con su mismo tamaño máximo, un punto o un
+    // pasivo con una foto que lo pasa se rechaza antes de subir las demás (REQ-PLA-003; Ley 25.326, art. 9; T1-677).
+    // En las otras rutas de ambiente el tamaño lo sigue controlando el almacén, archivo por archivo (T1-676).
+    plugin: ({ db, almacen, tamanoMaximoDeArchivo, concesion }) =>
+      crearPluginDeAmbiente({ db: db(), almacen, tamanoMaximoDeArchivo, concesion }),
   },
   { nombre: "peaje", prefijo: "/peaje", plugin: ({ db }) => crearPluginDePeaje({ db: db() }) },
   {
