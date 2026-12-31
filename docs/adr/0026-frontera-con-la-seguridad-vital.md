@@ -1,6 +1,6 @@
 # 0026. Frontera con la seguridad vital: qué puede mandar el sistema al STC y quién levanta una restricción
 
-Estado: Propuesta · Fecha: 2026-12-31 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-60 · Aplica: T2-13, T2-60, T2-61, T2-64, T2-67, T2-68, T2-73, T2-74 y T2-78
+Estado: Aceptada por delegación, revisar al cierre · Aceptada: 2026-12-31, por la sesión de revisión · Fecha: 2026-12-31 · Decide: la sesión de revisión, por delegación (ADR 0022): deja vigentes todos los ADR anteriores y no cambia los controles · Origen: T2-60 · Aplica: T2-13, T2-60, T2-61, T2-64, T2-67, T2-68, T2-73, T2-74 y T2-78
 
 ## Contexto
 

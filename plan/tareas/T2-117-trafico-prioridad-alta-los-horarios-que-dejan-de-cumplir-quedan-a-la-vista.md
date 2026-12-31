@@ -4,7 +4,7 @@ titulo: Tráfico: prioridad alta: los horarios que dejan de cumplir quedan a la 
 etapa: 2
 modulo: modulos/trafico
 estado: lista
-depende: [T2-09]
+depende: [T2-09, T2-118]
 requisitos: []
 requiere_humano: true
 ---
@@ -21,6 +21,8 @@ requiere_humano: true
 - Un surco que vuelve a cumplir deja de figurar (test).
 - Se puede cargar un horario con un último día, y se mide solo hasta ahí. Hoy se rechaza si el tramo tiene una baja con fecha, aunque el tren deje de correr antes (test).
 - Un operador ve solo los suyos (test por ruta, atendido con `crm_app`).
+- La lista marca los trenes que pasaron de pasajeros a un tipo que no lleva acto, con la fecha y el enlace al surco anterior. La marca no se puede sacar, y la lista se puede filtrar por ella. La ven la concesionaria y la CNRT (tests).
+- El motivo de ese cambio es texto libre y puede nombrar personas: lo ve solo la concesionaria (test con la CNRT, un operador y un subcontratista).
 - OpenAPI y `SPEC.md` al día. Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
 ## Fuentes
@@ -33,3 +35,4 @@ requiere_humano: true
 - **Sensible, prioridad alta, antes de usar los surcos con trenes reales.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
 - Si hace falta que la red liste sus cambios entre dos fechas, se frena y va antes una tarea de `modulos/red-ferroviaria`.
 - Pedida por la sesión de revisión al leer la PR #662, 2026-12-31.
+- Ajustada el 2026-12-31 por [T2-124](T2-124-plan-se-acepta-el-adr-0026-y-seguimientos.md): espera a T2-118 y suma la marca de los trenes que pasaron de pasajeros a carga. Pasarlo alcanza con una persona, pero así circula sin el acto que lo aprobaría, y tiene que quedar a la vista (acordado con la sesión de revisión; [T2-118](T2-118-trafico-corregir-un-horario-mal-cargado-y-ajustes-de-los-surcos.md), PR #689).
