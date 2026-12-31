@@ -19,6 +19,7 @@ Los avisos diarios se recorren línea por línea. Si una falla siempre, por ejem
 - Vale para `avisarComunicacionesPendientes` (`src/aplicacion/avisos.ts`).
 - Al terminar se lanza lo que falló, para que el trabajo se reintente y quede en el log. El log dice qué línea fue, sin el mensaje de la base.
 - El reintento no repite lo que ya salió (test).
+- El contrato del aviso dice a qué día corresponde `restanteDias`: en un reintento de otro día no es el de hoy.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
 
 ## Fuentes
@@ -30,3 +31,4 @@ Los avisos diarios se recorren línea por línea. Si una falla siempre, por ejem
 
 - **Sensible, prioridad media, antes de producción.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
 - Propuesta al hacer T1-667 (PR #676), 2026-12-31. Sale de leer el código: primero se reproduce.
+- Ajustada el 2026-12-31 por [T2-116](T2-116-plan-seguimientos-de-las-pr-662-671-y-676.md): suma el criterio de `restanteDias` (revisión de la PR #676).
