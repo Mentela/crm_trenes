@@ -327,6 +327,100 @@ describe("la compatibilidad que informa STC (ADR 0009 §3)", () => {
     entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
   });
 
+  describe("una fecha futura no le gana a ninguna recibida después, tampoco cuando llega", () => {
+    const DIA = "2027-06-01T";
+    const FUTURA = "2027-06-20T12:00:00-03:00";
+    /** Recibe a una hora del 1 de junio lo que STC verificó en ese instante. */
+    const aLas = (locomotora: string) => async (hora: string, compatible: boolean, ultimaVerificacion: string) => {
+      entorno.reloj.fijar(`${DIA}${hora}-03:00`);
+      await recibir({ ...mensaje, locomotora, compatible, ultimaVerificacion });
+    };
+    /** Una locomotora con todo en regla hasta 2028: lo único que puede cambiar es lo que diga STC. */
+    const locomotora = async (identificacion: string) => {
+      entorno.reloj.fijar(`${DIA}09:00:00-03:00`);
+      const id = await enRegla(norte, identificacion, "locomotora");
+      await acreditar(`${UNIDADES}/${id}`, "habilitacion", { venceEl: "2028-01-01" });
+      return id;
+    };
+    /** Lo mismo en la unidad y en la formación, ese día y pasada la fecha futura, sin que llegue nada más. */
+    const siempre = async (id: string, identificacion: string, causa: string | null, verificadaEn: string) => {
+      const faltas = causa === null ? [] : [{ condicion: "equipo-compatible", causa }];
+      for (const instante of [`${DIA}10:02:00-03:00`, "2027-06-20T12:00:01-03:00", "2027-08-01T12:00:00-03:00"]) {
+        entorno.reloj.fijar(instante);
+        const unidad = await leer(id);
+        expect(unidad.faltas, instante).toEqual(faltas);
+        expect(unidad.compatibilidadDeStc.verificadaEn, instante).toBe(new Date(verificadaEn).toISOString());
+        const evaluada = await formacion(norte, [identificacion]);
+        expect(evaluada, instante).toMatchObject({ apta: causa === null, unidades: [{ faltas }] });
+      }
+    };
+    afterAll(() => entorno.reloj.fijar(`${DIA}12:00:00-03:00`));
+
+    it("REQ-ACC-021: un incompatible verificado antes de recibir la futura y entregado después sigue contando", async () => {
+      const id = await locomotora("L-610");
+      const recibida = aLas("L-610");
+      await recibida("10:00:00", true, FUTURA);
+      await recibida("10:01:00", false, `${DIA}09:59:30-03:00`);
+      await siempre(id, "L-610", "incompatible", `${DIA}09:59:30-03:00`);
+    });
+
+    it("REQ-ACC-021: de dos futuras seguidas, la primera ya no cuenta", async () => {
+      const id = await locomotora("L-620");
+      const recibida = aLas("L-620");
+      await recibida("09:30:00", false, `${DIA}09:29:00-03:00`);
+      await recibida("10:00:00", true, "2027-06-10T12:00:00-03:00");
+      await recibida("10:01:00", true, FUTURA);
+      const compatible = async (instante: string) => {
+        entorno.reloj.fijar(instante);
+        const { apta } = await formacion(norte, ["L-620"]);
+        expect((await leer(id)).compatibilidadDeStc.compatible, instante).toBe(apta);
+        return apta;
+      };
+      expect(await compatible(`${DIA}10:02:00-03:00`)).toBe(false);
+      expect(await compatible("2027-06-10T12:00:01-03:00")).toBe(false);
+      expect(await compatible("2027-06-20T12:00:01-03:00")).toBe(true);
+      // Una futura incompatible, después de una futura compatible, cuenta en el acto y también pasada la fecha.
+      await recibida("10:01:30", false, "2027-07-30T12:00:00-03:00");
+      await siempre(id, "L-620", "incompatible", "2027-07-30T12:00:00-03:00");
+    });
+
+    it("REQ-ACC-021: una futura incompatible cuenta en el acto, y una compatible anterior que llega tarde no la tapa", async () => {
+      const id = await locomotora("L-630");
+      const recibida = aLas("L-630");
+      await recibida("10:00:00", false, FUTURA);
+      await recibida("10:01:00", true, `${DIA}09:59:30-03:00`);
+      await siempre(id, "L-630", "incompatible", FUTURA);
+      await recibida("10:01:30", true, `${DIA}10:01:10-03:00`);
+      await siempre(id, "L-630", null, `${DIA}10:01:10-03:00`);
+    });
+
+    it("REQ-ACC-021: entre las que no son futuras, una vieja que llega tarde no tapa a la más nueva", async () => {
+      for (const [identificacion, nueva] of [
+        ["L-640", true],
+        ["L-650", false],
+      ] as const) {
+        const id = await locomotora(identificacion);
+        const recibida = aLas(identificacion);
+        await recibida("09:59:55", nueva, `${DIA}09:59:50-03:00`);
+        await recibida("10:00:00", true, FUTURA);
+        await recibida("10:01:00", !nueva, `${DIA}09:59:30-03:00`);
+        await siempre(id, identificacion, nueva ? null : "incompatible", `${DIA}09:59:50-03:00`);
+      }
+    });
+
+    it("REQ-ACC-021: la revocación del equipo se compara con la que vale, no con la futura", async () => {
+      const id = await locomotora("L-660");
+      const recibida = aLas("L-660");
+      const { condiciones } = await leer(id);
+      const equipo = condiciones.find((c: { condicion: string }) => c.condicion === "equipo-compatible").evidenciaId;
+      entorno.reloj.fijar(`${DIA}09:59:45-03:00`);
+      await hacer(concesionarioA, `/acceso/evidencias/${equipo}/revocacion`, { motivo: "No transmite" });
+      await recibida("10:00:00", true, FUTURA);
+      await recibida("10:01:00", true, `${DIA}09:59:30-03:00`);
+      await siempre(id, "L-660", "revocada", `${DIA}09:59:30-03:00`);
+    });
+  });
+
   it("REQ-ACC-021: revocar el equipo después de la última verificación de STC cuenta hasta que STC verifique de nuevo", async () => {
     entorno.reloj.fijar("2027-06-01T12:00:00-03:00");
     const id = await enRegla(norte, "L-700", "locomotora");

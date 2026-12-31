@@ -244,7 +244,7 @@ La compatibilidad de la terminal de cada locomotora (REQ-ACC-021), que publicar�
 | `compatible` | `true` o `false` |
 | `ultimaVerificacion` | Instante ISO 8601 con zona horaria |
 
-Es idempotente por el id del evento, y uno que llega tarde no pisa al de verificación más reciente. **Una fecha futura** no tapa a las que llegan después: ninguna verificación es posterior a cuando se recibió, y se ordena por la anterior de las dos fechas. Un «compatible» con fecha futura no cuenta hasta ese momento, con 5 minutos de tolerancia por los relojes; un «incompatible» cuenta en el acto. Puede llegar antes que el registro de la unidad. Uno que no se puede leer falla, nombra los campos que faltan sin su valor y queda para reintentar: ignorarlo dejaría como compatible un equipo que no lo es.
+Es idempotente por el id del evento, y uno que llega tarde no pisa al de verificación más reciente. Se ordenan por la fecha de la verificación o la de recepción, la anterior de las dos: ninguna se verificó después de recibirla. **Un «compatible» con fecha futura** (más de 5 minutos después de recibirlo, por los relojes) no cuenta hasta ese momento, y no le gana a ninguna verificación recibida después de él, tampoco cuando llega su fecha: con la primera que llega deja de contar y manda el orden de las demás. **Un «incompatible» con fecha futura** cuenta en el acto, y lo levanta solo una verificación posterior a cuando se recibió: un «compatible» más viejo que llega tarde no alcanza. Puede llegar antes que el registro de la unidad. Uno que no se puede leer falla, nombra los campos que faltan sin su valor y queda para reintentar: ignorarlo dejaría como compatible un equipo que no lo es.
 
 ## Eventos que publica
 

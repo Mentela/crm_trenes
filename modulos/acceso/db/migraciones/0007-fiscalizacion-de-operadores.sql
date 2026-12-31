@@ -219,8 +219,8 @@ create index mediciones_de_rueda_por_unidad on mediciones_de_rueda (unidad_id, m
 
 -- Lo que informa STC de la terminal de cada locomotora (`stc.terminal.compatibilidad`, ADR 0009 §3). Puede llegar antes que
 -- la unidad: se cruzan por la empresa del operador y la identificación. El evento no trae línea. Se ordenan por la fecha de la
--- verificación o la de recepción, la anterior de las dos: ninguna se verificó después de recibirla, y una con fecha futura
--- no puede tapar a las que siguen.
+-- verificación o la de recepción, la anterior de las dos: ninguna se verificó después de recibirla. Ese orden no alcanza para
+-- un «compatible» recibido con fecha futura: además, deja de valer cuando llega otra verificación (una `secuencia` mayor).
 create table compatibilidades_de_stc (
   id text primary key check (id ~ '^cst_[0-9a-f-]{36}$'),
   secuencia bigint generated always as identity,

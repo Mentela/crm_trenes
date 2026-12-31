@@ -74,10 +74,21 @@ const recurso = (id: string) => `acceso.unidad/${id}`;
 const DE_CUANDO_ES = sql<Date>`least(s.verificada_en, s.registrado_en)`;
 
 /**
- * Cada unidad con su última medición, el mínimo que rige para su tipo y lo último que dijo STC: una sola consulta.
+ * Un «compatible» no se recibió con fecha futura o, si fue así, no llegó otra verificación de esa locomotora después: su fecha
+ * no es creíble, y no le gana a ninguna posterior, tampoco cuando esa fecha llega. Lo deciden las filas guardadas, no el reloj.
+ */
+const NO_ES_UNA_FUTURA_REEMPLAZADA = sql<boolean>`(
+  s.verificada_en <= s.registrado_en + ${ADELANTO_TOLERADO_MS}::int * interval '1 millisecond'
+  or not exists (
+    select 1 from acceso.compatibilidades_de_stc p
+     where p.operador_empresa_id = s.operador_empresa_id and p.locomotora = s.locomotora and p.secuencia > s.secuencia))`;
+
+/**
+ * Cada unidad con su última medición, el mínimo que rige para su tipo y lo último que dijo STC: una sola consulta, la única
+ * que decide qué verificación vale, para la unidad, el listado, la formación y la revocación del equipo.
  *
- * Una verificación con fecha futura no tapa a las que llegan después, porque se ordena por cuándo se recibió, y un «compatible»
- * no cuenta antes de su fecha. Un «incompatible» cuenta en el acto: es el lado seguro.
+ * Un «compatible» con fecha futura no cuenta antes de esa fecha, y deja de contar si llega otra verificación. Un «incompatible»
+ * cuenta en el acto, y solo lo levanta una verificación posterior a cuando se recibió: es el lado seguro.
  */
 const consultaDeUnidades = (db: Db | Trx, ahora: Date) =>
   db
@@ -118,7 +129,10 @@ const consultaDeUnidades = (db: Db | Trx, ahora: Date) =>
           .where((e) =>
             e.or([
               e("s.compatible", "=", false),
-              e("s.verificada_en", "<=", new Date(ahora.getTime() + ADELANTO_TOLERADO_MS)),
+              e.and([
+                e("s.verificada_en", "<=", new Date(ahora.getTime() + ADELANTO_TOLERADO_MS)),
+                NO_ES_UNA_FUTURA_REEMPLAZADA,
+              ]),
             ]),
           )
           .orderBy(DE_CUANDO_ES, "desc")
