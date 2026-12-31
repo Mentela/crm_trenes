@@ -2,7 +2,7 @@
 // negocio las aplica el dominio.
 import { LINEAS_DE_LA_CONCESION } from "../dominio/catalogos.ts";
 import { PATRON_DE_CODIGO, PATRON_DE_TREN } from "../dominio/circulaciones.ts";
-import { MAXIMO_DE_PUNTOS, PATRON_DE_HORA_DEL_RECORRIDO, TIPOS_DE_TREN } from "../dominio/surcos.ts";
+import { DIAS_DE_LA_SEMANA, MAXIMO_DE_PUNTOS, PATRON_DE_HORA_DEL_RECORRIDO, TIPOS_DE_TREN } from "../dominio/surcos.ts";
 import { LARGO_MAXIMO_DEL_RESPALDO } from "../dominio/tomaDePosesion.ts";
 import { AYUDA_SIN_PERSONAS, erroresDeEscritura, erroresDeLectura, problema } from "./esquemas.ts";
 
@@ -79,7 +79,7 @@ const horario = {
   vigenteDesde: { ...fecha, description: "Día argentino, posterior a hoy, desde el que rige" },
   dias: {
     type: "array",
-    maxItems: 7,
+    maxItems: DIAS_DE_LA_SEMANA,
     items: { type: "integer", minimum: 1, maximum: 7 },
     description: "Qué días sale el tren: 1 lunes a 7 domingo. No distingue feriados",
   },

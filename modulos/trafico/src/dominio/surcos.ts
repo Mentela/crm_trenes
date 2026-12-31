@@ -16,6 +16,7 @@ export type TipoDeTren = (typeof TIPOS_DE_TREN)[number];
 /** `HH:MM`, en la hora oficial argentina; `+1` si es del día siguiente al de la salida. */
 export const PATRON_DE_HORA_DEL_RECORRIDO = "^([01]\\d|2[0-3]):[0-5]\\d(\\+([1-9]|[12]\\d))?$";
 export const MAXIMO_DE_PUNTOS = 200;
+export const DIAS_DE_LA_SEMANA = 7;
 
 export type PuntoEscrito = {
   ramal: string;
@@ -54,7 +55,8 @@ export function horaDe(minuto: number): string {
 
 /**
  * Fastify convierte lo que no es del tipo pedido: un km nulo llegaría como 0 y un `circula` nulo como «no circula». Se mira el
- * cuerpo como vino, antes del esquema, y se rechaza en vez de adivinar.
+ * cuerpo como vino, antes del esquema, y se rechaza en vez de adivinar. Una lista más larga que la admitida no se recorre: la
+ * rechaza el esquema, y una falta por cada punto haría una respuesta mucho más grande que el pedido.
  */
 export function exigirTiposExactos(cuerpo: unknown): void {
   if (typeof cuerpo !== "object" || cuerpo === null) return;
@@ -65,10 +67,12 @@ export function exigirTiposExactos(cuerpo: unknown): void {
     if (valor !== undefined && typeof valor !== "boolean") falta(campo, "true o false");
   }
   if (version !== undefined && typeof version !== "number") falta("version", "Un número");
-  if (dias !== undefined && !(Array.isArray(dias) && dias.every((d) => typeof d === "number"))) {
+  const sonNumeros = (lista: unknown[]) =>
+    lista.length > DIAS_DE_LA_SEMANA || lista.every((d) => typeof d === "number");
+  if (dias !== undefined && !(Array.isArray(dias) && sonNumeros(dias))) {
     falta("dias", "Una lista de números, de 1 (lunes) a 7");
   }
-  if (Array.isArray(recorrido)) {
+  if (Array.isArray(recorrido) && recorrido.length <= MAXIMO_DE_PUNTOS) {
     for (const [i, punto] of recorrido.entries()) {
       if (typeof (punto as { km?: unknown } | null)?.km !== "number") falta(`recorrido/${i}/km`, "Un número");
     }

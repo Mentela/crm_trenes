@@ -349,8 +349,11 @@ export const juntarSinVelocidad = (mediciones: readonly Pick<Medicion, "kmSinVel
     ),
   );
 
-/** Los km sin velocidad de ahora que no están entre los que ya se aceptaron. */
+/**
+ * Los km sin velocidad de ahora que no están entre los que ya se aceptaron por el mismo motivo. Aceptar que falta el dato no es
+ * aceptar que ya no hay vía, ni al revés: es otro hecho, y quien aceptó no lo vio.
+ */
 export function sinAceptar(ahora: readonly KmSinVelocidad[], aceptados: readonly KmSinVelocidad[]): KmSinVelocidad[] {
-  const ya = ordenados(aceptados.map((a) => ({ ramal: a.ramal, ...tramoDe(a) })));
-  return ahora.filter((k) => !ya.some((a) => a.ramal === k.ramal && cubre(a, tramoDe(k))));
+  const ya = ordenados(aceptados.map((a) => ({ ramal: a.ramal, porque: a.porque, ...tramoDe(a) })));
+  return ahora.filter((k) => !ya.some((a) => a.ramal === k.ramal && a.porque === k.porque && cubre(a, tramoDe(k))));
 }

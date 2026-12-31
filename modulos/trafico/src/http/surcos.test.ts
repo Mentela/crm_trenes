@@ -357,6 +357,31 @@ describe("el surco", () => {
     await noGuardaNada(() => versionar(id, 1, { circula: false }), 422, "surco-invalido");
   });
 
+  it("REQ-TRA-005: una lista más larga que la admitida se rechaza con una respuesta corta, no con una falta por cada punto", async () => {
+    const { id } = await creado();
+    const punto = { ramal: "c3", km: null, hora: "08:00" };
+    const cuerpos: [string, object][] = [
+      ["recorrido", { recorrido: Array(201).fill(punto) }],
+      ["recorrido", { recorrido: Array(20_000).fill(punto) }],
+      ["recorrido", { recorrido: Array(20_000).fill(0) }],
+      ["dias", { dias: Array(8).fill(null) }],
+      ["dias", { dias: Array(200_000).fill(null) }],
+    ];
+    for (const [campo, cambios] of cuerpos) {
+      for (const hacer of [() => alta({ tren: "9", ...cambios }), () => versionar(id, 1, cambios)]) {
+        const antes = await loGuardado();
+        const r = await hacer();
+        expect(r.statusCode).toBe(400);
+        expect(r.body.length).toBeLessThan(1_000);
+        expect(r.body).toContain(campo);
+        expect(await loGuardado()).toEqual(antes);
+      }
+    }
+    // Hasta el máximo se dice cada punto que está mal.
+    const r = await noGuardaNada(() => alta({ tren: "9", recorrido: Array(200).fill(punto) }), 422, "surco-invalido");
+    expect(r.errores).toHaveLength(200);
+  });
+
   it("REQ-TRA-005: el alta de un tren que no circula se rechaza en ese campo: no se crea uno que sí circula", async () => {
     const r = await noGuardaNada(() => alta({ circula: false }), 422, "surco-invalido");
     expect(r.errores).toEqual([
@@ -952,6 +977,83 @@ describe("el horario de pasajeros", () => {
     await noGuardaNada(() => aprobar(otro.id, 1), 422, "km-sin-velocidad");
     red.velocidades = [{ ...c3, kmHasta: 12 }, ...otras];
     await aprobado(otro.id, 1);
+  });
+
+  describe("los km que se aceptaron sin velocidad valen por el motivo con que se aceptaron", () => {
+    /** Tres tramos: el del medio, del km 5 al 15, puede no ser de la concesión o no tener velocidad. */
+    const conElDelMedio = (medio: { tramo?: object; velocidad?: object } | null) => {
+      const del = (kmDesde: number, kmHasta: number, cambios: object = {}) => ({
+        ramal: "c3",
+        kmDesde,
+        kmHasta,
+        ...cambios,
+      });
+      red.tramos = [del(0, 5), ...(medio ? [del(5, 15, medio.tramo)] : []), del(15, 100)];
+      red.velocidades = [
+        { ...del(0, 5), kmPorHora: 60 },
+        ...(medio?.velocidad ? [{ ...del(5, 15), kmPorHora: 60, ...medio.velocidad }] : []),
+        { ...del(15, 100), kmPorHora: 60 },
+      ];
+    };
+    const deTramite = (cambios: object = {}) =>
+      creado({ ...PASAJEROS, ...enMinutos(20), aceptaKmSinVelocidad: true, ...cambios });
+    const rechazado = async (hacer: () => ReturnType<typeof pedir>, mensajes: string[]) => {
+      const { errores } = await noGuardaNada(hacer, 422, "km-sin-velocidad");
+      expect(errores).toEqual(mensajes.map((mensaje) => ({ campo: "aceptaKmSinVelocidad", mensaje })));
+    };
+    const SIN_VIA = "Ramal c3, del km 5 al 15: no es de ningún tramo de la concesión";
+    const SIN_DATO = "Ramal c3, del km 5 al 15: sin dato de velocidad";
+
+    it("REQ-TRA-005: si el tramo sin velocidad se da de baja durante el trámite, el horario no se aprueba ni rige, y dice qué km y por qué", async () => {
+      conElDelMedio({});
+      const { id, versiones } = await deTramite();
+      expect(versiones[0].kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 5, kmHasta: 15, porque: "sin-dato" }]);
+      conElDelMedio(null);
+      await rechazado(() => aprobar(id, 1), [SIN_VIA]);
+      expect(await diagrama(MAS(3))).toEqual([]);
+      // También si la baja quedó cargada para después, o si es de una parte.
+      conElDelMedio({ tramo: { hasta: MAS(20) } });
+      await rechazado(() => aprobar(id, 1), [`Desde el ${MAS(20)}: ${SIN_VIA}`]);
+      conElDelMedio({ tramo: { kmHasta: 12 } });
+      await rechazado(() => aprobar(id, 1), ["Ramal c3, del km 12 al 15: no es de ningún tramo de la concesión"]);
+      // Aceptarlos por el motivo de ahora pide otra versión, y esa sí se aprueba.
+      conElDelMedio(null);
+      const otra = { vigenteDesde: MAS(4), ...enMinutos(20) };
+      await rechazado(() => versionar(id, 1, otra), [SIN_VIA]);
+      await versionado(id, 1, { ...otra, aceptaKmSinVelocidad: true });
+      await aprobado(id, 2);
+      expect(await diagrama(MAS(4))).toEqual([["565", 2]]);
+    });
+
+    it("REQ-TRA-005: al revés tampoco: donde se aceptó que no había vía y ahora hay una sin velocidad, no se aprueba; si no cambió nada, sí", async () => {
+      conElDelMedio(null);
+      const { id } = await deTramite();
+      conElDelMedio({});
+      await rechazado(() => aprobar(id, 1), [SIN_DATO]);
+      // Con la velocidad cargada ya no falta nada, pero el horario tiene que respetarla.
+      conElDelMedio({ velocidad: { kmPorHora: 30 } });
+      await noGuardaNada(() => aprobar(id, 1), 422, "surco-mas-rapido-que-la-via");
+      conElDelMedio(null);
+      await aprobado(id, 1);
+      conElDelMedio({ velocidad: { kmPorHora: 60 } });
+      const otro = await deTramite({ tren: "9", aceptaKmSinVelocidad: false });
+      await aprobado(otro.id, 1);
+    });
+
+    it("REQ-TRA-005: el rechazo del alta dice los dos motivos si los mismos km primero no tienen velocidad y después dejan de ser de la concesión", async () => {
+      conElDelMedio({ tramo: { hasta: MAS(20) } });
+      await rechazado(() => alta({ ...PASAJEROS, ...enMinutos(20) }), [SIN_DATO, `Desde el ${MAS(20)}: ${SIN_VIA}`]);
+      // Quien los acepta acepta los dos, y así se aprueba, siga la baja para después o ya hecha.
+      const { id, versiones } = await deTramite();
+      expect(versiones[0].kmSinVelocidad).toEqual([
+        { ramal: "c3", kmDesde: 5, kmHasta: 15, porque: "sin-dato" },
+        { ramal: "c3", kmDesde: 5, kmHasta: 15, porque: "sin-via" },
+      ]);
+      await aprobado(id, 1);
+      const otro = await deTramite({ tren: "9" });
+      conElDelMedio(null);
+      await aprobado(otro.id, 1);
+    });
   });
 
   it("REQ-TRA-005: si alguien lo cambia a la vez que otro lo aprueba, el que llega segundo recibe 409", async () => {
