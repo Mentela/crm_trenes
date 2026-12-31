@@ -17,7 +17,7 @@ Dieciséis flujos de ambiente suben el archivo al almacén, que no se puede vaci
 
 - **La clave se anota y se confirma antes de subir,** como `registrarActa` de la red (`modulos/red-ferroviaria/src/aplicacion/actaDeTdP.ts`) o `cargas_de_evidencia` de sucesos. Con la auditoría ocupada no queda en el almacén ningún archivo que nada nombre (test con la cabeza tomada de verdad por otra conexión, contando los objetos del almacén).
 - **Un reintento del teléfono usa lo ya subido y no agrega otra copia:** el mismo envío tres veces, con la auditoría ocupada en las dos primeras, deja un solo punto y un archivo por foto (test). Hoy la cola manda siempre la misma `Idempotency-Key` y ningún código del servidor la lee.
-- Vale para todos: puntos, pasivos y su comunicación, remediaciones, inspecciones, acciones correctivas, incidentes (la medida de contención y el aviso de derrame), SGAS y su acuse, acuse de la línea de base, licencias, legajos, gestión social, residuos y pedidos de información. Un test recorre la lista, para que uno nuevo no quede afuera.
+- Vale para lo que se carga sin conexión: puntos y pasivos de la línea de base. **Los otros catorce flujos van en T1-676** (ver «Segunda parte: T1-676»): hasta que esté, lo de «antes de cargar datos reales» no está cumplido. Un test recorre los dieciséis, para que uno nuevo no quede afuera.
 - Lo que se anotó y no se llegó a usar se puede encontrar: la nota dice cómo.
 - Si hace falta una migración, no borra ni reescribe datos.
 - Los asserts existentes no se aflojan. `pnpm verificar` en verde.
@@ -39,7 +39,7 @@ Dieciséis flujos de ambiente suben el archivo al almacén, que no se puede vaci
 
 La sesión de revisión pidió partirla si no entraba en una PR legible, con lo cargado sin conexión primero. **Esta parte cubre dos de los dieciséis flujos: el alta de un punto y la de un pasivo de la línea de base.** Son los únicos dos que la pantalla encola (`sinConexion: true` en `src/web/modelo.ts`), así que son los que se repiten solos.
 
-**Faltan catorce, para otra tarea.** Siguen subiendo antes de auditar y sin anotar:
+**Faltan catorce, para T1-676.** Siguen subiendo antes de auditar y sin anotar:
 
 | Flujo | Dónde sube |
 | --- | --- |
@@ -75,6 +75,19 @@ Esos catorce no los reintenta el teléfono solo, pero un 503 todavía deja su ar
 - **Un 503 en el envío directo, si la persona vuelve a guardar:** `enviarOEncolar` (`plataforma/ui/src/sinConexion/escritura.ts`) genera otra clave en cada llamada, así que sube otra copia. Ahora queda anotada. Para que no se repita, la pantalla tendría que mandar la misma clave: es de `plataforma/ui` y va aparte.
 - La credencial de la API sobre el almacén necesita `s3:GetObjectRetention`, para comprobar que lo ya subido está bloqueado. Sin ese permiso, el reintento contesta 500 y la cola espera.
 
+### Segunda parte: T1-676
+
+**Que esta tarea figure hecha no alcanza para cargar datos reales en ambiente: también tiene que estar T1-676.** El criterio de aceptación original pedía los dieciséis flujos; se acotó a los dos que cubre esta PR, y el resto pasa entero a esa tarea.
+
+`pr.mjs` frena una PR de módulo que agrega otra tarea o toca `plan/handoff-cierre.md`: los lleva la PR de plan. **La PR de plan se integra antes que esta,** con:
+
+1. **El alta de T1-676,** «Ambiente: prioridad alta: los otros catorce flujos anotan la clave de un archivo antes de subirlo»: etapa 1, `modulos/ambiente`, lista, `depende: [T1-665]`, `requisitos: []`, `requiere_humano: true`. Sensible, prioridad alta, antes de cargar datos reales, tema 9. Criterio:
+   - Los catorce flujos de la tabla de arriba anotan y confirman la clave antes de subir, por `guardarConArchivos` o con las mismas tablas. Con la auditoría ocupada, ninguno deja en el almacén un archivo que nada nombre (un test por ruta para cada flujo, con la cabeza tomada de verdad por otra conexión, contando los objetos del almacén).
+   - El mismo envío repetido con la misma `Idempotency-Key` deja un solo registro y un archivo por foto o documento (test por flujo). Sin clave, cada archivo subido queda anotado.
+   - En `src/aplicacion/envios.test.ts`, la lista de los que suben sin anotar queda sin ninguno de los catorce.
+   - Sin migración; si hiciera falta una, no borra ni reescribe datos. Los asserts existentes no se aflojan. Si no entra en una PR legible, se parte en otra tarea con su id antes de cerrarla.
+2. **En `plan/handoff-cierre.md`,** la fila «Antes de cargar datos reales: qué se pierde con la auditoría ocupada» suma T1-676 y dice cinco tareas en lugar de cuatro. Al dar por integrada T1-665, aclara que cubre solo puntos y pasivos.
+
 ### Verificación
 
 - Los tests nuevos por ruta (`src/http/enviosRepetidos.test.ts`) se vieron en rojo antes contra el código anterior: con las tablas creadas y sin el resto, fallaban 25 por lo que faltaba. Los de la clave de otra persona ya pasaban, porque nada la leía, y los de `src/db` solo miran la migración. Los de `envio-en-curso` y los de `src/dominio/envios.test.ts` se escribieron después, con el código. La base, el almacén y la auditoría tomada por otra conexión son de verdad, con la API como `crm_app` y un bucket propio que se lista entero.
@@ -87,5 +100,5 @@ Esos catorce no los reintenta el teléfono solo, pero un 503 todavía deja su ar
 - **Prioridad:** alta
 - **Qué cambió:** Cuando alguien carga un punto o un pasivo de la línea de base con fotos, el sistema anota qué fotos va a subir antes de subirlas. Si algo falla y el teléfono manda lo mismo otra vez, usa las fotos que ya habían llegado en lugar de subir otra copia, y nunca crea dos registros. Si con el mismo identificador de envío llega otra cosa, la rechaza.
 - **Por qué es sensible:** El almacén de fotos no permite borrar nada durante toda la concesión y una foto puede mostrar personas (Ley 25.326, art. 9). Antes, con dos envíos rechazados y uno aceptado, de dos fotos quedaban seis archivos, y nadie podía saber qué eran cuatro de ellos.
-- **Qué mirar:** Esta es la primera parte: cubre lo que se carga desde el teléfono sin conexión. Faltan otras catorce cargas de ambiente (inspecciones, incidentes, licencias, legajos y las demás de la lista de arriba), donde un archivo todavía puede quedar sin nada que lo nombre. ¿Alcanza con que esas vayan antes de cargar los datos reales? Además, una foto que se subió y nunca se usó no se puede borrar: ahora se sabe cuál es, de quién y de cuándo, pero hay que buscarla con una consulta, porque el sistema no avisa. ¿Hace falta un aviso?
+- **Qué mirar:** Esta es la primera parte: cubre lo que se carga desde el teléfono sin conexión. Faltan, en la tarea T1-676, otras catorce cargas de ambiente (inspecciones, incidentes, licencias, legajos y las demás de la lista de arriba), donde un archivo todavía puede quedar sin nada que lo nombre. ¿Está hecha T1-676 antes de cargar los datos reales? Además, una foto que se subió y nunca se usó no se puede borrar: ahora se sabe cuál es, de quién y de cuándo, pero hay que buscarla con una consulta, porque el sistema no avisa. ¿Hace falta un aviso?
 - **Si está mal:** Un punto o un pasivo podría quedar pendiente en el teléfono o figurar como rechazado, y habría que volver a cargarlo. Lo cargado sin conexión no se pierde: sigue en el teléfono hasta que el sistema lo acepta o la persona lo descarta. Nada de lo ya guardado cambia: solo se agregaron dos tablas.
