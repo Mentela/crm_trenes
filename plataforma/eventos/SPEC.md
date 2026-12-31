@@ -112,11 +112,12 @@ await enTransaccion(db, (trx) =>
 - **La auditoría es obligatoria.** `auditar` corre en la misma transacción y solo si el pedido cambió algo; si falla, no se pide nada. Fuera de una transacción, `pedirReenvio` se rechaza.
 - **Pedir es idempotente.** De dos pedidos a la vez, el segundo espera al primero y contesta `ya-pedida`. Los otros resultados sin efecto son `ya-reenviada`, `ya-recibida` y `no-realizada`. Un id que no existe es un 404.
 - **Quien pide no encola.** `crm_app` no llega a pg-boss: deja el pedido en la fila y el worker lo encola en la pasada siguiente, más o menos un segundo.
+- **Un solo `pedirReenvio` por transacción.** Cada uno deja tomada su fila hasta que la transacción confirma. Dos transacciones que piden las mismas dos entregas en distinto orden se esperan entre sí, y PostgreSQL corta una con `40P01` (T1-679). Para reenviar varias va una transacción por cada una.
 
 | `situacion` | Qué significa | Cómo sigue |
 | --- | --- | --- |
 | `agotada` | Nadie pidió reenviarla | `pedida` |
-| `pedida` | El worker todavía no la encoló | `reenviada`, o `recibida` sin encolar nada si el destinatario ya tenía el evento |
+| `pedida` | El worker todavía no la encoló, o espera a que termine un trabajo anterior de la misma entrega | `reenviada`, o `recibida` sin encolar nada si el destinatario ya tenía el evento |
 | `reenviada` | Tiene un trabajo nuevo, con la política de reintentos completa | `recibida`, o `agotada` otra vez, con los intentos sumados |
 | `recibida` | El destinatario tiene el evento | Final |
 | `no_realizada` | Una externa que no puede salir: base de pruebas o evento no externo | Final |
@@ -128,14 +129,25 @@ Las tres primeras son las pendientes. Las dos últimas quedan como historia.
 ### Cómo se registra y se reenvía
 
 - **Mira desde afuera** (`src/revisionDeAgotadas.ts`): lo que quedó fallido en pg-boss y en `eventos.entregas`. El camino de una entrega que anda bien, su orden y sus reintentos no cambian. Así se ve también la que venció sin que su handler llegara a fallar, y las `fallida` de antes de esta tabla.
-- **Una vez por minuto, y la primera dentro de `iniciar`,** antes de despachar, atender una cola o reenviar. El mantenimiento de pg-boss corre recién al minuto de `boss.start()`: aunque el worker haya estado parado más de siete días, la copia va antes que el borrado. Hay que llamar a `iniciar` dentro de ese minuto, como hace `apps/worker`.
+- **Una vez por minuto, y la primera dentro de `iniciar`,** antes de despachar, atender una cola o reenviar.
+- **Antes de esa primera, `iniciar` aplaza la limpieza de pg-boss** (T1-679), que corre al minuto de `boss.start()`: con el worker parado más de siete días y la base lenta, borraría antes de la copia. `aplazarLaLimpieza` anota en `pgboss.queue.maintain_on` que a las dos colas ya se les hizo la limpieza, y pg-boss no borra sus trabajos hasta un día después. Se repite mientras no haya una revisión completa reciente (dos minutos), y al completarse una se devuelve: le toca en la pasada siguiente de pg-boss. No frena los reintentos, los vencimientos ni las entregas. Usa el UPDATE sobre `pgboss.queue` que `crm_worker` ya tenía. Al actualizar pg-boss hay que ver que `maintain_on` siga significando lo mismo: lo cubren los tests de «la revisión va antes que la limpieza de pg-boss» y de «nada se pierde ni se demora al arrancar». Hay que llamar a `iniciar` dentro de ese primer minuto, como hace `apps/worker`.
 - **Cuenta como hecha solo si corrió y no quedó ninguna.** Encontrar el candado tomado no es lo mismo que no encontrar nada: se repite en la pasada siguiente. Si falla, se repite a los cinco segundos.
-- **Si la primera no puede terminar en diez segundos, o falla, el worker arranca igual y lo avisa.** No arrancar dejaría sin entregar todo lo demás por un problema de esta copia. Lo que espera es el borrado: mientras no haya una revisión completa reciente (dos minutos), `aplazarLaLimpieza` anota en `pgboss.queue.maintain_on` que a las dos colas ya se les hizo la limpieza, y pg-boss no borra sus trabajos hasta un día después. Lo repite mientras siga sin poder. No frena los reintentos, los vencimientos ni las entregas; en el peor caso, trabajos viejos quedan un día más. Usa el UPDATE sobre `pgboss.queue` que `crm_worker` ya tenía. Al actualizar pg-boss hay que ver que `maintain_on` siga significando lo mismo: lo cubren los tests de «la revisión va antes que la limpieza de pg-boss».
+- **Si la primera no puede terminar en diez segundos, o falla, el worker arranca igual y lo avisa.** No arrancar dejaría sin entregar todo lo demás por un problema de esta copia.
+- **Qué cubren esos diez segundos:** todo junto, y no cada consulta: aplazar la limpieza (tres segundos como mucho), la espera del candado, todos los lotes y el lugar en el pool. Se cuentan también si la base no contesta. **No cubren** lo que tarda pg-boss, antes y después: comprobar que existan las dos colas y empezar a atenderlas. Si eso se demora, se demora el arranque, porque sin las colas no hay nada que atender.
+- **Las demás pasadas también tienen tope:** cada revisión y cada pasada de reenvíos se cortan solas a los diez segundos, en total, y aplazar la limpieza a los tres. `detener` espera la que esté corriendo, y así entra en los treinta segundos que el worker le da.
+- **No lee los trabajos terminados.** Busca por estado con el índice de pg-boss y cruza en memoria: medido con 400.000 terminados, 5.000 fallidos y 5.000 en espera por cola, con las estadísticas de una base vacía, la consulta más lenta pasó de 322 segundos a 0,1. No hizo falta ningún índice nuevo.
 - **No se registra lo que todavía puede llegar:** lo que espera un reintento, lo que tiene otro trabajo en la cola, y una externa `retenida` o `pausada`, que espera por su cuenta.
 - **Un worker por vez**, con un candado de la base. El estado y el trabajo se confirman en la misma transacción.
+- **Si el candado sigue tomado cinco minutos, avisa,** una sola vez hasta que se suelte: mientras tanto no se registra ni se reenvía nada. Puede ser una sesión colgada, que hay que cerrar en la base.
 - **El suscriptor que ya recibió el evento no lo procesa de nuevo:** además de no encolarlo, la marca de `eventos.recepciones` sigue valiendo.
 - **Una externa vuelve a pasar por todos los controles de `entregar`**, y sale solo si la marca de la base dice `produccion`: vuelve a la cola como `reencolada`, porque una `fallida` no recuerda si antes estuvo retenida. Sin la marca, o con la suscripción pausada, queda `retenida` y sale sola cuando se cumplen las dos cosas.
 - **El orden no se conserva:** un evento reenviado llega detrás de otros más nuevos. Un suscriptor nuevo que dependa del orden tiene que comparar `evento.ocurrido` con lo que ya aplicó, como hace ambiente con los sucesos. Quien recibe una externa tiene el mismo cuidado con el `ocurrido` del sobre.
+
+### Un envío externo: una vez, salvo que se pierda el acuse
+
+- **Una entrega externa tiene a lo sumo un trabajo vivo** (T1-679). El despachador guarda `fallida` y recién después pg-boss da el trabajo por terminado. Si el worker se corta en el medio, ese trabajo vuelve a la cola a los quince minutos. Por eso una `fallida` se registra como agotada solo cuando no le queda ninguno, y un pedido de reenvío espera a que termine el que haya. Antes se encolaba otro, y si el cortado también venía de un reenvío, dos workers podían enviar los dos a la vez.
+- **La garantía sigue siendo «al menos una vez».** Si el receptor recibió el pedido y el worker se cortó, o perdió la base, antes de guardar la respuesta, de este lado no hay cómo saberlo, y se envía de nuevo. Lo mismo si contestó después del plazo o con un error. También puede pasar si un proceso queda suspendido más de quince minutos en el medio de un envío: pg-boss le da el trabajo a otro.
+- **El receptor lo reconoce por `x-crm-entrega`,** que es igual en todos los intentos y reenvíos de una entrega: si ya procesó ese valor, contesta 200 y no hace nada. `x-crm-evento-id`, que es el `id` del sobre, tampoco cambia, y sirve si tiene más de una suscripción. `x-crm-timestamp` y `x-crm-firma` cambian en cada intento: no sirven para esto.
 
 ### Mientras esté pendiente, su evento no se borra
 
