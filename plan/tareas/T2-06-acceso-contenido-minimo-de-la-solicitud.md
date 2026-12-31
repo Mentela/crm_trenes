@@ -4,7 +4,7 @@ titulo: Acceso: contenido mínimo de la solicitud desde el procedimiento vigente
 etapa: 2
 modulo: modulos/acceso
 estado: lista
-depende: []
+depende: [T1-623]
 requisitos: [REQ-ACC-004, REQ-ACC-030]
 requiere_humano: false
 ---
@@ -15,9 +15,10 @@ Que la solicitud de acceso tome sus campos obligatorios de la versión aprobada 
 
 ## Criterio de aceptación
 
-- Los campos obligatorios salen de la versión aprobada del procedimiento y cambian con ella sin tocar código; mientras no haya texto de la Res. MEC 1984/2026, el contenido mínimo es el del requisito, con la nota «Interpretación: validar con el asesor» (test REQ-ACC-004).
-- Una solicitud incompleta no se admite y el operador recibe la lista de faltantes; la admisión registra fecha y hora de recepción, que no se pueden modificar (la base lo rechaza) (test REQ-ACC-004).
-- Dos solicitudes se comparan campo por campo con la regla de similitud vigente, versionada (test REQ-ACC-004).
+- Los campos obligatorios salen de la versión del procedimiento que se aplica, la aprobada o, si no hay ninguna, la provisional, y cambian con ella sin tocar código; el contenido mínimo es el de los incisos a) a f) del art. 3 de la Res. MEC 1984/2026 más los campos que suma el requisito, estos con la nota «Interpretación: validar con el asesor» (test REQ-ACC-004).
+- Una solicitud incompleta se guarda con la fecha y hora en que se presentó, que no se pueden modificar (la base lo rechaza), porque desde ahí corren los 30 días hábiles de [T1-623](T1-623-acceso-prioridad-alta-plazo-de-30-dias-habiles-y-silencio-del-procedimiento.md). No se admite hasta completarla y el operador recibe la lista de todos los faltantes, que es informativa: no suspende el plazo ni cuenta como el requerimiento único (test REQ-ACC-004).
+- **Datos personales (Ley 25.326):** la nómina de conducción y sus habilitaciones van en una tabla reservada. No salen en eventos, log, errores ni en la comparación, y cada consulta queda auditada con `auditarConsulta` (tests).
+- Dos solicitudes se comparan campo por campo, solo en sus datos del tráfico, con la regla de similitud vigente, versionada (test REQ-ACC-004).
 - Un subcontratista opera como empresa propia sobre sus ramales: tramita solicitudes con la versión aprobada del procedimiento o con una modificación aprobada para su ramal, y sus datos no los ve otro subcontratista (test de integración con dos subcontratistas, REQ-ACC-030).
 - Toda escritura pasa por `src/aplicacion/` en una transacción que audita (`auditar`) y publica su evento en el outbox (`publicar`); cada evento nuevo queda en `SPEC.md` con nombre, versión y forma, y cada evento consumido con los campos que usa.
 - Las tablas nuevas llevan `empresa_id` y, cuando aplica, `linea` y `ramal`, con índice; las de registros rechazan el DELETE (trigger) y guardan su fecha de conservación cuando el requisito la pide. Los cambios de esquema van en migraciones nuevas: una aplicada no se edita.
@@ -29,6 +30,7 @@ Que la solicitud de acceso tome sus campos obligatorios de la versión aprobada 
 ## Fuentes
 
 - [plan/requisitos/ACC.md](../requisitos/ACC.md)
+- [Res. MEC 1984/2026](../../docs/normas/res-mec-1984-2026.md), anexo, art. 3
 - Contrato 7.2.1 y 7.2.5; técnico 5.4; circular 5, consulta 83
 
 ## Notas
