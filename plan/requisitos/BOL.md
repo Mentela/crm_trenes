@@ -13,7 +13,7 @@ Abreviaturas: UP, unidad de penalización del anexo IV (100 × peaje máximo vig
 - Plazo y multa: Permanente desde la TdP; —
 - Criterio de aceptación: Cada boletín de novedades tiene número correlativo por línea, fecha y hora de emisión, tipo (novedad, alerta o incidente), línea, ramal y km, texto y autor; un evento de suceso de SUC crea el boletín de incidente vinculado a ese suceso sin volver a cargar sus datos; cada boletín emitido se publica como evento para los módulos que lo usan (SUC, REG y WEB); un boletín emitido no se edita ni se borra
 - Etapa: 2
-- Estado: pendiente
+- Estado: hecho
 
 ### REQ-BOL-002 · Distribución del boletín según el tipo de suceso y el lugar
 
