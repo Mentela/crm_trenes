@@ -157,6 +157,8 @@ Como el texto de `jsonb` puede pasar el doble aun con un JSON de JS chico (mil `
 - **Es `statement_timeout`, no `lock_timeout`**: el segundo se cuenta por candado y en una fila de transacciones empieza de nuevo con cada una (ADR 0025). Vale solo para la sentencia que toma la cabeza, y el valor de quien llama vuelve en esa misma sentencia. Si el de quien llama es más corto, manda ese.
 - **Solo se traduce esa espera**: una cancelación pedida por otro (`pg_cancel_backend`, también 57014), el `lock_timeout` de quien llama (55P03) y un corte del INSERT salen como los da la base.
 - **Fuera del tope**: `anclarCabeza()` toma la cabeza con su propia consulta y la espera sin límite; corre de a una en el worker.
+- **Límite: el reloj de la base** (T1-671). El `statement_timeout` lo cuenta la base con su reloj. Si ese reloj salta, el tope se corre, o el error sale como `57014` sin traducir en lugar de `auditoria-ocupada`. Nada queda guardado sin auditar: la transacción queda abortada igual, con la misma excepción del `savepoint` propio.
+- **Límite: escrituras cortas sin pausa** (T1-671). Cerca del 2 % recibe 503 `auditoria-ocupada` (medido al revisar la PR #641; no es una garantía), y la espera no respeta el orden de llegada: una escritura que llegó después puede tomar la cabeza antes.
 - **Auditar lo más tarde posible**: la cabeza queda tomada hasta el fin de la transacción. Un caso de uso que audita muchas filas las audita al final.
 
 ## Hora del registro
