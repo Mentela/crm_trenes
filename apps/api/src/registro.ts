@@ -17,6 +17,7 @@ import { crearPluginDeStc } from "@crm/stc/http";
 import { crearPluginDeSucesos } from "@crm/sucesos/http";
 import { crearPluginDeTrafico } from "@crm/trafico/http";
 import type { FastifyPluginAsync } from "fastify";
+import { crearRutasDeAvisosDeOperacion } from "./avisosDeOperacion.ts";
 import type { ConcesionDeLaApi } from "./configuracionDeLosModulos.ts";
 
 /**
@@ -148,5 +149,12 @@ export const modulos: readonly ModuloDeLaApi[] = [
     nombre: "trafico",
     prefijo: "/trafico",
     plugin: ({ db, almacen, reloj }) => crearPluginDeTrafico({ db: db(), almacen, reloj }),
+  },
+  {
+    // Avisos para quien opera el sistema (ADR 0024; T1-571). No es un módulo del pliego: las reglas son de
+    // `plataforma/operacion` y las rutas, de la API. Se monta igual que uno, con su prefijo y con crm_app.
+    nombre: "operacion",
+    prefijo: "/operacion",
+    plugin: ({ db, reloj }) => crearRutasDeAvisosDeOperacion({ db: db(), reloj }),
   },
 ];
