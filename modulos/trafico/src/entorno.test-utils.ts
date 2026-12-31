@@ -13,6 +13,7 @@ import swagger from "@fastify/swagger";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { DependenciasDeTrafico } from "./aplicacion/index.ts";
 import type { TablasDeTrafico } from "./db/esquema.ts";
+import { sinLaHoraDeLaBase } from "./db/horaDeLaBase.test-utils.ts";
 import { crearPluginDeTrafico } from "./http/index.ts";
 
 const usuario = (id: string, empresa: string, roles: Usuario["roles"], alcance: Usuario["alcance"]): Usuario => ({
@@ -117,6 +118,7 @@ export async function prepararEntorno(
   const fuentes = (await descubrirFuentes(raiz)).filter((f) => ["auditoria", "eventos", "trafico"].includes(f.esquema));
   // Migra como crm_migrador, igual que en producción: crm_app tiene solo lo que le otorgan las migraciones.
   await base.migrar(fuentes);
+  await sinLaHoraDeLaBase(base.pool);
   // ADR 0011: la API atiende como crm_app (`apps/api/src/arranque.ts`). El plugin y los casos de uso usan esa
   // credencial, así un privilegio que falte en `trafico`, `auditoria` o `eventos` falla acá y no en producción.
   const db = crearDb<TablasDeTrafico>(base.poolApp);

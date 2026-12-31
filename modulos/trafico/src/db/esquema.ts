@@ -5,7 +5,7 @@ import type { DecisionDeSistema, FaltaDelAviso } from "../dominio/catalogos.ts";
 import type { EstadoDeCirculacion, FuenteDeTransicion, Pertenencia } from "../dominio/circulaciones.ts";
 import type { KmSinVelocidad } from "../dominio/recorrido.ts";
 import type { Hito } from "../dominio/reloj.ts";
-import type { TipoDeTren } from "../dominio/surcos.ts";
+import type { MotivoDelDescarte, TipoDeTren } from "../dominio/surcos.ts";
 import type { EstadoDePedidoDeToma } from "../dominio/tomaDePosesion.ts";
 
 type Fecha = ColumnType<Date | string, string, string>;
@@ -201,6 +201,8 @@ export type TablasDeTrafico = {
     tipo: TipoDeTren;
     creado_por: string;
     creado_en: Date;
+    /** El del mismo tren con otro tipo, mal cargado, al que este corrige. */
+    reemplaza_a: string | null;
   };
   "trafico.versiones_de_surco": {
     id: string;
@@ -242,6 +244,16 @@ export type TablasDeTrafico = {
     acuerdo_con_el_prestador: string;
     registrada_por: string;
     registrada_en: Date;
+  };
+  "trafico.descartes_de_surco": {
+    version_id: string;
+    empresa_id: string;
+    operador_empresa_id: string;
+    linea: string;
+    tipo: TipoDeTren;
+    motivo: MotivoDelDescarte;
+    registrado_por: string;
+    registrado_en: Date;
   };
   /** Vista: desde y hasta qué día rige cada versión; las que no rigen nunca no están. */
   "trafico.vigencias_de_surco": {

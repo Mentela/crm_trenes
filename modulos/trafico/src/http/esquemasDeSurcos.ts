@@ -2,7 +2,14 @@
 // negocio las aplica el dominio.
 import { LINEAS_DE_LA_CONCESION } from "../dominio/catalogos.ts";
 import { PATRON_DE_CODIGO, PATRON_DE_TREN } from "../dominio/circulaciones.ts";
-import { DIAS_DE_LA_SEMANA, MAXIMO_DE_PUNTOS, PATRON_DE_HORA_DEL_RECORRIDO, TIPOS_DE_TREN } from "../dominio/surcos.ts";
+import {
+  DIAS_DE_LA_SEMANA,
+  MAXIMO_DE_PUNTOS,
+  MAXIMO_DE_RAMALES,
+  MOTIVOS_DEL_DESCARTE,
+  PATRON_DE_HORA_DEL_RECORRIDO,
+  TIPOS_DE_TREN,
+} from "../dominio/surcos.ts";
 import { LARGO_MAXIMO_DEL_RESPALDO } from "../dominio/tomaDePosesion.ts";
 import { AYUDA_SIN_PERSONAS, erroresDeEscritura, erroresDeLectura, problema } from "./esquemas.ts";
 
@@ -20,28 +27,45 @@ const VELOCIDAD =
   "`surco-invalido`: datos del recorrido, del horario o de la vigencia. `surco-mas-rapido-que-la-via`: no respeta la " +
   "velocidad de la vía, con el tramo que lo impide y, si es por un cambio posterior ya cargado, desde qué día. `km-sin-velocidad`: hay km sin dato y no se aceptaron. Todas las faltas en " +
   "`errores`";
-const SIN_RED = problema("`red-sin-conexion`: no se pudo comparar con la velocidad de la vía; no se guardó nada");
+const RELOJ = "`reloj-desfasado`: la hora del sistema no es la de la base. No se guardó nada";
+const SIN_RED = problema(`\`red-sin-conexion\`: no se pudo comparar con la velocidad de la vía; o ${RELOJ}`);
 
 export const erroresAlCrearSurco = {
   ...erroresDeEscritura,
   403: problema("El usuario no es de la concesionaria (separación de funciones)"),
   404: problema("La línea o un ramal del recorrido están fuera del alcance del usuario"),
-  409: problema("Ese operador ya tiene el surco de ese tren en la línea: se carga otra versión"),
+  409: problema(
+    "`tren-con-surco`: ese tren ya tiene su surco, y dice qué hacer: cargar otra versión o, si el tipo está mal, sacarlo antes " +
+      "de circulación. `tren-no-disponible`: el número está tomado en ramales que quien pide no ve",
+  ),
   422: problema(VELOCIDAD),
   503: SIN_RED,
 } as const;
 export const erroresAlVersionarSurco = {
   ...erroresAlCrearSurco,
   404: problema("No existe, o es de otro operador, empresa, línea o ramal"),
-  409: problema("Otra persona lo cambió: `version` no es la última"),
+  409: problema(
+    "Otra persona lo cambió: `version` no es la última. `surco-reemplazado`: el tren ya se dio de alta con otro tipo. " +
+      "`tren-con-surco`: ese día todavía circula con el surco anterior",
+  ),
 } as const;
 export const erroresAlAprobarSurco = {
   ...erroresAlVersionarSurco,
   409: problema(
-    "`version-reemplazada`: esa versión ya tiene una posterior; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
+    "`version-descartada`; `version-reemplazada`: esa versión ya tiene una posterior; o `ya-aprobada`, `vigencia-ya-empezada` o `no-lleva-aprobacion`: el acto es de un horario " +
       "de pasajeros, uno por versión, y va antes de su vigencia",
   ),
   422: problema(`\`aprobacion-invalida\`: datos del acto. ${VELOCIDAD}`),
+} as const;
+
+export const erroresAlDescartarSurco = {
+  ...erroresAlVersionarSurco,
+  409: problema(
+    "`version-reemplazada`, `version-descartada` o `ya-aprobada`: se descarta la última versión, una vez y sin su acto; " +
+      "`no-lleva-aprobacion`: no es de pasajeros",
+  ),
+  422: problema("`surco-invalido`: `version` no es un número"),
+  503: problema(RELOJ),
 } as const;
 
 const linea = { type: "string", enum: LINEAS_DE_LA_CONCESION } as const;
@@ -65,7 +89,14 @@ export const filtroDeSurcos = {
     sinAprobar: {
       type: "boolean",
       enum: [true],
-      description: "Solo los de pasajeros cuya última versión no tiene su acto de aprobación",
+      description: "Solo los de pasajeros cuya última versión espera su acto de aprobación. Las descartadas no cuentan",
+    },
+    vencidas: {
+      type: "boolean",
+      enum: [true],
+      description:
+        "Solo los de pasajeros cuya última versión ya no se puede aprobar, porque empezó su vigencia sin el acto. Piden otra " +
+        "versión o el descarte",
     },
   },
 } as const;
@@ -86,7 +117,9 @@ const horario = {
   recorrido: {
     type: "array",
     maxItems: MAXIMO_DE_PUNTOS,
-    description: "Del origen al destino. En cada ramal van al menos dos puntos: donde entra y donde sale o termina",
+    description:
+      "Del origen al destino. En cada ramal van al menos dos puntos: donde entra y donde sale o termina. Hasta " +
+      `${MAXIMO_DE_RAMALES} ramales`,
     items: {
       type: "object",
       required: ["ramal", "km", "hora"],
@@ -121,7 +154,7 @@ export const nuevoSurco = {
   properties: {
     linea,
     tren: { type: "string", pattern: PATRON_DE_TREN, description: "El número del tren" },
-    tipo: { ...tipo, description: "No cambia con las versiones" },
+    tipo: { ...tipo, description: "No cambia con las versiones: para corregirlo, el tren se da de alta de nuevo" },
     operadorEmpresaId: { ...codigo, description: "La empresa que corre el tren" },
     ...horario,
   },
@@ -163,6 +196,13 @@ export const nuevaAprobacion = {
   },
 } as const;
 
+export const nuevoDescarte = {
+  type: "object",
+  required: ["version", "motivo"],
+  additionalProperties: false,
+  properties: { version, motivo: { type: "string", enum: MOTIVOS_DEL_DESCARTE } },
+} as const;
+
 // Respuestas.
 
 const km = { type: "number" } as const;
@@ -191,6 +231,7 @@ const versionDeSurco = {
     "kmSinVelocidad",
     "faltaAprobacion",
     "aprobacion",
+    "descarte",
     "rige",
     "registradaPor",
     "registradaEn",
@@ -241,6 +282,17 @@ const versionDeSurco = {
         acuerdoConElPrestador: textoReservado,
         registradaPor: { type: "string" },
         registradaEn: instante,
+      },
+    },
+    descarte: {
+      type: ["object", "null"],
+      description: "De pasajeros: no se va a aprobar, y no rige nunca",
+      required: ["motivo", "registradoPor", "registradoEn"],
+      additionalProperties: false,
+      properties: {
+        motivo: { type: "string", enum: MOTIVOS_DEL_DESCARTE },
+        registradoPor: { type: "string" },
+        registradoEn: instante,
       },
     },
     rige: {

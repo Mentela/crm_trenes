@@ -6,6 +6,7 @@ import {
   aprobarSurco,
   crearSurco,
   type DependenciasDeTrafico,
+  descartarVersion,
   exigirPermisoDePlanificar,
   exigirPermisoSobreElSurco,
   type FiltroDelDiagrama,
@@ -15,6 +16,7 @@ import {
   listarSurcos,
   type NuevaAprobacion,
   type NuevaVersionDeSurco,
+  type NuevoDescarte,
   type NuevoSurco,
   versionarSurco,
 } from "../aplicacion/index.ts";
@@ -24,6 +26,7 @@ import {
   diagrama,
   erroresAlAprobarSurco,
   erroresAlCrearSurco,
+  erroresAlDescartarSurco,
   erroresAlLeerElDiagrama,
   erroresAlListarSurcos,
   erroresAlVersionarSurco,
@@ -31,6 +34,7 @@ import {
   filtroDeSurcos,
   nuevaAprobacion,
   nuevaVersionDeSurco,
+  nuevoDescarte,
   nuevoSurco,
   paginaDeSurcos,
   surco,
@@ -75,7 +79,8 @@ export function montarSurcos(app: FastifyInstance, dependencias: DependenciasDeT
         description:
           "Solo la concesionaria. Se compara con la velocidad de cada tramo, con sus precauciones, desde el primer día que " +
           "circula y en cada cambio que la red ya tiene cargado para después: si no la respeta, 422 con el tramo que lo " +
-          "impide y desde qué día. El de pasajeros no rige hasta que se registra su acto de aprobación.",
+          "impide y desde qué día. El de pasajeros no rige hasta que se registra su acto de aprobación. Un tren cargado con " +
+          "otro tipo se corrige dándolo de alta de nuevo, cuando el anterior ya no circula o no llegó a regir.",
         tags: TAGS,
         body: nuevoSurco,
         response: { 201: surco, ...erroresAlCrearSurco },
@@ -161,5 +166,24 @@ export function montarSurcos(app: FastifyInstance, dependencias: DependenciasDeT
     },
     async (request, reply) =>
       reply.status(201).send(await aprobarSurco(dependencias, usuarioDe(request), request.params.id, request.body)),
+  );
+
+  app.post<PorId & { Body: NuevoDescarte }>(
+    `${SURCOS}/:id/descarte`,
+    {
+      config: escribir,
+      preValidation: sobreElSurco,
+      schema: {
+        summary: "Descarta la última versión de pasajeros sin su acto, rechazada o cargada por error (REQ-TRA-005)",
+        description:
+          "Queda en la historia y no rige nunca. La anterior que siga en trámite vuelve a ser la que se puede aprobar.",
+        tags: TAGS,
+        params: parametroId,
+        body: nuevoDescarte,
+        response: { 201: surco, ...erroresAlDescartarSurco },
+      },
+    },
+    async (request, reply) =>
+      reply.status(201).send(await descartarVersion(dependencias, usuarioDe(request), request.params.id, request.body)),
   );
 }

@@ -1,0 +1,586 @@
+// Corregir un surco mal cargado y los límites del alta (T2-118; REQ-TRA-005; técnico 3.1 inc. 1; reglamento operativo de San
+// Martín y Urquiza, introducción inc. k). Por ruta, contra PostgreSQL real y con `crm_app` (ADR 0011).
+import { sql } from "@crm/db";
+import { SIN_RESTRICCION, type Usuario } from "@crm/identidad";
+import { sumarDias } from "@crm/plazos";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { conLaHoraDeLaBase } from "../db/horaDeLaBase.test-utils.ts";
+import { MAXIMO_DE_RAMALES } from "../dominio/surcos.ts";
+import { type Entorno, prepararEntorno, USUARIOS } from "../entorno.test-utils.ts";
+import { crearRedEnMemoria, precaucion } from "../redEnMemoria.test-utils.ts";
+
+const SURCOS = "/trafico/surcos";
+const EMPRESA = "concesionaria";
+const ANA = USUARIOS.concesionario;
+/** De la concesionaria, limitada a un ramal. */
+const DEL_C3: Usuario = { ...ANA, id: "u-ana-c3", alcance: { ...ANA.alcance, ramales: ["c3"] } };
+const OPERADOR: Usuario = {
+  id: "u-operador",
+  nombre: "u-operador",
+  empresa: "operador-ejemplo",
+  roles: ["operador"],
+  alcance: { empresas: ["operador-ejemplo"], lineas: SIN_RESTRICCION, ramales: SIN_RESTRICCION },
+};
+const OTRO_OPERADOR: Usuario = {
+  ...OPERADOR,
+  id: "u-operador-dos",
+  empresa: "operador-dos",
+  alcance: { ...OPERADOR.alcance, empresas: ["operador-dos", "operador-ejemplo", EMPRESA] },
+};
+
+/** Lunes. */
+const AHORA = new Date("2027-04-05T10:00:00-03:00");
+const HOY = "2027-04-05";
+const MAS = (dias: number) => sumarDias(HOY, dias);
+const red = crearRedEnMemoria();
+let ahora = AHORA;
+let entorno: Entorno;
+let soltar = () => {};
+
+const pedir = async (usuario: Usuario, method: "GET" | "POST", url: string, payload?: object) =>
+  entorno.app.inject({
+    method,
+    url,
+    headers: { authorization: `Bearer ${await entorno.token(usuario)}` },
+    ...(payload ? { payload } : {}),
+  });
+type Pedido = () => ReturnType<typeof pedir>;
+
+/** Por un ramal, del km 0 al 20, a 60 km/h: tantos minutos. */
+const por = (ramal: string, minutos = 20, desde = 0, hasta = 20) => ({
+  recorrido: [
+    { ramal, km: desde, hora: "08:00" },
+    { ramal, km: hasta, hora: `08:${String(minutos).padStart(2, "0")}` },
+  ],
+});
+const HORARIO = { dias: [1, 2, 3, 4, 5, 6, 7], ...por("c3") };
+const SURCO = {
+  linea: "belgrano",
+  tren: "565",
+  tipo: "carga",
+  operadorEmpresaId: "operador-ejemplo",
+  vigenteDesde: MAS(5),
+  ...HORARIO,
+};
+const alta = (cambios: object = {}, usuario = ANA) => pedir(usuario, "POST", SURCOS, { ...SURCO, ...cambios });
+const versionar = (id: string, version: number, cambios: object = {}, usuario = ANA) =>
+  pedir(usuario, "POST", `${SURCOS}/${id}/versiones`, { version, vigenteDesde: MAS(10), ...HORARIO, ...cambios });
+const dejaDeCircular = (id: string, version: number, vigenteDesde: string) =>
+  pedir(ANA, "POST", `${SURCOS}/${id}/versiones`, { version, vigenteDesde, circula: false });
+const ACTO = { acto: "Resolución 14/2027", fechaDelActo: HOY, acuerdoConElPrestador: "Nota de acuerdo 7" };
+const aprobar = (id: string, version: number, usuario = ANA) =>
+  pedir(usuario, "POST", `${SURCOS}/${id}/aprobacion`, { version, ...ACTO });
+const descartar = (id: string, version: number, cambios: object = {}, usuario = ANA) =>
+  pedir(usuario, "POST", `${SURCOS}/${id}/descarte`, { version, motivo: "cargada-por-error", ...cambios });
+async function hecho(respuesta: ReturnType<typeof pedir>) {
+  const r = await respuesta;
+  expect(r.statusCode, r.body).toBe(201);
+  return r.json();
+}
+const leer = async (id: string, usuario = ANA) => (await pedir(usuario, "GET", `${SURCOS}/${id}`)).json();
+/** El tipo y la versión con que circula el tren ese día. */
+async function diagrama(fecha: string) {
+  const r = await pedir(ANA, "GET", `${SURCOS}/diagrama?fecha=${fecha}`);
+  expect(r.statusCode, r.body).toBe(200);
+  return r.json().surcos.map((s: { tipo: string; version: { version: number } }) => [s.tipo, s.version.version]);
+}
+const trenes = async (filtro: string) =>
+  (await pedir(ANA, "GET", `${SURCOS}?${filtro}`)).json().surcos.map((s: { tren: string }) => s.tren);
+
+const loGuardado = async () =>
+  (
+    await sql`
+      select (select count(*)::int from trafico.surcos) as surcos,
+             (select count(*)::int from trafico.versiones_de_surco) as versiones,
+             (select count(*)::int from trafico.puntos_de_surco) as puntos,
+             (select count(*)::int from trafico.aprobaciones_de_surco) as aprobaciones,
+             (select count(*)::int from trafico.descartes_de_surco) as descartes,
+             (select count(*)::int from auditoria.registro) as auditoria,
+             (select count(*)::int from eventos.outbox) as eventos`.execute(entorno.dbDuena)
+  ).rows[0];
+async function noGuardaNada(hacer: Pedido, estado: number, codigo?: string) {
+  const antes = await loGuardado();
+  const r = await hacer();
+  expect(r.statusCode, r.body).toBe(estado);
+  if (codigo) expect(r.json().codigo, r.body).toBe(codigo);
+  expect(await loGuardado()).toEqual(antes);
+  return r.json();
+}
+async function ultimos() {
+  const { rows: auditoria } = await sql<Record<string, unknown>>`
+    select actor, accion, recurso, antes, despues from auditoria.registro order by secuencia desc limit 1`.execute(
+    entorno.dbDuena,
+  );
+  const { rows: eventos } = await sql<Record<string, unknown>>`
+    select tipo, version, externo, datos from eventos.outbox order by seq desc limit 1`.execute(entorno.dbDuena);
+  return { auditoria: auditoria[0], evento: eventos[0] };
+}
+
+/** Toma lo que diga esa orden, en otra transacción, hasta que se llame a `soltar`. Devuelve cómo esperar a que termine. */
+async function tomado(orden: ReturnType<typeof sql>) {
+  let adentro = () => {};
+  const yaAdentro = new Promise<void>((resolver) => {
+    adentro = resolver;
+  });
+  const sigue = new Promise<void>((resolver) => {
+    soltar = resolver;
+  });
+  const tapon = entorno.dbDuena.transaction().execute(async (trx) => {
+    await orden.execute(trx);
+    adentro();
+    await sigue;
+  });
+  await yaAdentro;
+  return () => tapon;
+}
+const LA_AUDITORIA = sql`select 1 from auditoria.cabeza for update`;
+const hayEsperando = (cuantas: number) =>
+  expect
+    .poll(
+      async () =>
+        (
+          await entorno.base.pool.query(
+            "select 1 from pg_locks l join pg_stat_activity a using (pid) where not l.granted and a.datname = current_database()",
+          )
+        ).rowCount,
+      { timeout: 10_000 },
+    )
+    .toBe(cuantas);
+
+beforeAll(async () => {
+  entorno = await prepararEntorno({
+    reloj: { ahora: () => ahora },
+    consultasDeRed: red,
+    tomaDePosesion: {
+      actaDeLaRed: async () => ({ fechaDelActa: "2027-03-01", referenciaDelActa: "Acta de TdP N.º 1" }),
+      concesion: { empresa: EMPRESA, tomaDePosesion: new Date("2027-03-01T00:00:00-03:00") },
+    },
+  });
+});
+beforeEach(async () => {
+  ahora = AHORA;
+  soltar = () => {};
+  red.tramos = ["c3", "c4"].map((ramal) => ({ ramal, kmDesde: 0, kmHasta: 100 }));
+  red.velocidades = red.tramos.map((t) => ({ ...t, kmPorHora: 60 }));
+  red.precauciones = [];
+  red.consultas = [];
+  // Nada se borra: cada test arranca de cero con la dueña y los triggers apagados.
+  await sql`
+    set session_replication_role = replica;
+    delete from trafico.descartes_de_surco;
+    delete from trafico.aprobaciones_de_surco;
+    delete from trafico.puntos_de_surco;
+    delete from trafico.versiones_de_surco;
+    delete from trafico.surcos;
+    set session_replication_role = default`.execute(entorno.dbDuena);
+});
+afterEach(() => soltar());
+afterAll(() => entorno?.cerrar());
+
+describe("corregir el tipo de un tren", () => {
+  it("REQ-TRA-005: un tren de pasajeros cargado como carga se saca de circulación y se da de alta de nuevo con su tipo; lo que ya circuló se sigue leyendo como circuló", async () => {
+    const mal = await hecho(alta({ vigenteDesde: MAS(1) }));
+    ahora = new Date(`${MAS(3)}T10:00:00-03:00`);
+    const bien = { tipo: "pasajeros", vigenteDesde: MAS(4) };
+    // Mientras circula no hay otro con ese número, y se dice cómo corregirlo.
+    const { detail } = await noGuardaNada(() => alta(bien), 409, "tren-con-surco");
+    expect(detail).toContain("es de tipo carga y el tren circula sin fin");
+    expect(detail).toContain("circula: false");
+    await hecho(dejaDeCircular(mal.id, 1, MAS(4)));
+    const nuevo = await hecho(alta(bien));
+    expect(nuevo.id).not.toBe(mal.id);
+    expect((await ultimos()).auditoria).toMatchObject({
+      accion: "crear",
+      recurso: `trafico.surco/${nuevo.id}`,
+      antes: null,
+      despues: { id: nuevo.id, tipo: "pasajeros", reemplazaA: mal.id },
+    });
+    // Un tren de pasajeros no rige sin su acto.
+    expect(await diagrama(MAS(4))).toEqual([]);
+    await hecho(aprobar(nuevo.id, 1));
+    const porDia = [];
+    for (let dia = 0; dia <= 4; dia++) porDia.push(await diagrama(MAS(dia)));
+    expect(porDia).toEqual([[], [["carga", 1]], [["carga", 1]], [["carga", 1]], [["pasajeros", 1]]]);
+    // El anterior sigue entero, con su tipo, y ya no se cambia.
+    const historia = await leer(mal.id);
+    expect(historia).toMatchObject({ tipo: "carga", versiones: [{ version: 2, circula: false }, { version: 1 }] });
+    expect(historia.versiones[1].rige).toEqual({ desde: MAS(1), hasta: MAS(3) });
+    await noGuardaNada(() => versionar(mal.id, 2), 409, "surco-reemplazado");
+  });
+
+  it("REQ-TRA-005: el alta con otro tipo no se pisa con un día en que el anterior todavía circula, tampoco con una versión posterior ni después de otra corrección", async () => {
+    const uno = await hecho(alta({ vigenteDesde: MAS(1) }));
+    await hecho(dejaDeCircular(uno.id, 1, MAS(8)));
+    const pronto = await noGuardaNada(() => alta({ tipo: "servicio", vigenteDesde: MAS(7) }), 409, "tren-con-surco");
+    expect(pronto.detail).toContain(`circula hasta el ${MAS(7)}`);
+    const dos = await hecho(alta({ tipo: "pasajeros", vigenteDesde: MAS(10) }));
+    const antes = await noGuardaNada(() => versionar(dos.id, 1, { vigenteDesde: MAS(7) }), 409, "tren-con-surco");
+    expect(antes.detail).toContain(`El ${MAS(7)} ese tren todavía circula con su surco anterior`);
+    // El segundo no llegó a regir, pero el primero todavía circula.
+    await hecho(descartar(dos.id, 1));
+    await noGuardaNada(() => alta({ tipo: "servicio", vigenteDesde: MAS(7) }), 409, "tren-con-surco");
+    await hecho(alta({ tipo: "servicio", vigenteDesde: MAS(8) }));
+    expect(await diagrama(MAS(7))).toEqual([["carga", 1]]);
+    expect(await diagrama(MAS(8))).toEqual([["servicio", 1]]);
+  });
+
+  it("REQ-TRA-005: el que no llegó a regir se corrige sin esperar: el de carga que se saca antes de su primer día y el de pasajeros que se descarta o se venció sin su acto", async () => {
+    const carga = await hecho(alta());
+    await hecho(dejaDeCircular(carga.id, 1, MAS(5)));
+    const pasajeros = await hecho(alta({ tipo: "pasajeros" }));
+    // El que todavía se puede aprobar se descarta primero, para que nadie lo pierda sin querer.
+    const { detail } = await noGuardaNada(() => alta({ tipo: "zorra" }), 409, "tren-con-surco");
+    expect(detail).toContain("descartala");
+    await hecho(descartar(pasajeros.id, 1));
+    await hecho(alta({ tipo: "zorra" }));
+    expect(await diagrama(MAS(5))).toEqual([["zorra", 1]]);
+
+    const vencido = await hecho(alta({ tren: "9", tipo: "pasajeros", vigenteDesde: MAS(1) }));
+    ahora = new Date(`${MAS(1)}T10:00:00-03:00`);
+    await hecho(alta({ tren: "9" }));
+    await noGuardaNada(() => aprobar(vencido.id, 1), 409);
+    // Y deja de figurar entre los pendientes.
+    expect(await trenes("vencidas=true")).toEqual([]);
+  });
+
+  it("REQ-TRA-005: con el mismo tipo sigue siendo el mismo surco: se carga otra versión, aunque haya dejado de circular", async () => {
+    const { id } = await hecho(alta({ vigenteDesde: MAS(1) }));
+    await hecho(dejaDeCircular(id, 1, MAS(2)));
+    const r = await noGuardaNada(() => alta(), 409, "tren-con-surco");
+    expect(r.detail).toContain("se carga como otra versión");
+    await hecho(versionar(id, 2));
+  });
+
+  it("REQ-TRA-005: con dos altas a la vez del mismo tren corregido entra una sola, y si a la vez vuelve a circular el anterior, también", async () => {
+    const { id } = await hecho(alta());
+    await hecho(dejaDeCircular(id, 1, MAS(5)));
+    const altas = await Promise.all([alta({ tipo: "pasajeros" }), alta({ tipo: "servicio" }), alta({ tipo: "zorra" })]);
+    expect(altas.map((r) => r.statusCode).sort()).toEqual([201, 409, 409]);
+
+    const otro = await hecho(alta({ tren: "9" }));
+    await hecho(dejaDeCircular(otro.id, 1, MAS(5)));
+    const tapon = await tomado(LA_AUDITORIA);
+    const vuelve = versionar(otro.id, 2, { vigenteDesde: MAS(6) });
+    await hayEsperando(1);
+    const corregido = alta({ tren: "9", tipo: "servicio" });
+    await hayEsperando(2);
+    soltar();
+    await tapon();
+    expect([(await vuelve).statusCode, (await corregido).statusCode]).toEqual([201, 409]);
+  });
+
+  it("REQ-TRA-005: ni al corregir el tipo entra un horario más rápido que la vía", async () => {
+    const { id } = await hecho(alta());
+    await hecho(dejaDeCircular(id, 1, MAS(5)));
+    await noGuardaNada(() => alta({ tipo: "pasajeros", ...por("c3", 19) }), 422, "surco-mas-rapido-que-la-via");
+    const nuevo = await hecho(alta({ tipo: "pasajeros" }));
+    // La red cambia durante el trámite; al descartar la segunda, la primera se vuelve a medir para aprobarla.
+    await hecho(versionar(nuevo.id, 1));
+    red.velocidades = red.velocidades.map((v) => ({ ...v, kmPorHora: 40 }));
+    await hecho(descartar(nuevo.id, 2));
+    await noGuardaNada(() => aprobar(nuevo.id, 1), 422, "surco-mas-rapido-que-la-via");
+    expect(await diagrama(MAS(5))).toEqual([]);
+  });
+});
+
+describe("el 409 del alta", () => {
+  it("REQ-TRA-005: a quien no puede ver el surco que ya está le dice que el número no está disponible y a quién consultar, sin nada del otro (contrato 7.2.10.2)", async () => {
+    const { id } = await hecho(alta({ ...por("c4") }));
+    const neutro = () => noGuardaNada(() => alta({ tipo: "servicio" }, DEL_C3), 409, "tren-no-disponible");
+    const r = await neutro();
+    expect(r.detail).toBe(
+      "El tren 565 no está disponible para operador-ejemplo en la línea belgrano: puede estar en ramales que no ves. " +
+        "Consultalo con quien planifica la línea entera en la concesionaria",
+    );
+    expect(JSON.stringify(r)).not.toMatch(new RegExp(`${id}|c4|carga|versión|${MAS(5)}`));
+    // Tampoco cambia si el otro ya dejó de circular: no se corrige lo que no se ve.
+    await hecho(dejaDeCircular(id, 1, MAS(5)));
+    expect(await neutro()).toEqual(r);
+    // A quien lo ve se le dice qué hacer.
+    expect((await alta({ ...por("c4") })).json().detail).toContain("se carga como otra versión");
+  });
+
+  it("REQ-TRA-005: un surco va por un máximo de ramales: con uno más, 422 antes de leer la red", async () => {
+    const recorrido = (cuantos: number) =>
+      Array.from({ length: cuantos }, (_, i) => i).flatMap((i) => {
+        const hora = (m: number) =>
+          `${String(8 + Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+        return [
+          { ramal: `r${i}`, km: 0, hora: hora(i * 20) },
+          { ramal: `r${i}`, km: 20, hora: hora(i * 20 + 20) },
+        ];
+      });
+    red.tramos = Array.from({ length: MAXIMO_DE_RAMALES + 1 }, (_, i) => ({ ramal: `r${i}`, kmDesde: 0, kmHasta: 20 }));
+    red.velocidades = red.tramos.map((t) => ({ ...t, kmPorHora: 60 }));
+    const r = await noGuardaNada(() => alta({ recorrido: recorrido(MAXIMO_DE_RAMALES + 1) }), 422, "surco-invalido");
+    expect(r.errores).toEqual([{ campo: "recorrido", mensaje: `Hasta ${MAXIMO_DE_RAMALES} ramales distintos` }]);
+    expect(red.consultas).toEqual([]);
+    const { id } = await hecho(alta({ recorrido: recorrido(MAXIMO_DE_RAMALES) }));
+    // Sin cambios cargados, 32 lecturas por ramal: es lo que el tope acota.
+    expect(red.consultas).toHaveLength(32 * MAXIMO_DE_RAMALES);
+    await noGuardaNada(() => versionar(id, 1, { recorrido: recorrido(MAXIMO_DE_RAMALES + 1) }), 422, "surco-invalido");
+  });
+});
+
+describe("descartar una versión de pasajeros", () => {
+  const PASAJEROS = { tipo: "pasajeros", vigenteDesde: MAS(3) };
+
+  it("REQ-TRA-005: la rechazada o cargada por error se descarta con un motivo de la lista; queda en la historia, se audita, se publica y no se puede aprobar", async () => {
+    const { id } = await hecho(alta(PASAJEROS));
+    await hecho(aprobar(id, 1));
+    const { versiones } = await hecho(versionar(id, 1, { vigenteDesde: MAS(6) }));
+    const surco = await hecho(descartar(id, 2, { motivo: "rechazada" }));
+    const descarte = {
+      motivo: "rechazada",
+      registradoPor: "usuario:u-concesionario",
+      registradoEn: "2027-04-05T10:00:00-03:00",
+    };
+    expect(surco.versiones[0]).toEqual({ ...versiones[0], faltaAprobacion: false, descarte });
+    expect(await leer(id, OPERADOR)).toMatchObject({ versiones: [{ descarte }, { descarte: null }] });
+    const { auditoria, evento } = await ultimos();
+    expect(auditoria).toMatchObject({
+      actor: "usuario:u-concesionario",
+      accion: "descartar",
+      recurso: `trafico.surco/${id}`,
+      antes: { version: 2, descarte: null },
+      despues: { version: 2, descarte },
+    });
+    expect(evento).toEqual({
+      tipo: "trafico.surco.descartado",
+      version: 1,
+      externo: false,
+      datos: {
+        surcoId: id,
+        versionId: versiones[0].id,
+        empresaId: EMPRESA,
+        operadorEmpresaId: "operador-ejemplo",
+        linea: "belgrano",
+        ramales: ["c3"],
+        tren: "565",
+        tipo: "pasajeros",
+        version: 2,
+        vigenteDesde: MAS(6),
+        circula: true,
+        motivo: "rechazada",
+      },
+    });
+    for (const otraVez of [() => aprobar(id, 2), () => descartar(id, 2)]) {
+      await noGuardaNada(otraVez, 409, "version-descartada");
+    }
+    expect(await diagrama(MAS(6))).toEqual([["pasajeros", 1]]);
+    // La que sigue lleva el número que sigue, y en el listado va la que vale.
+    expect((await pedir(ANA, "GET", SURCOS)).json().surcos[0].version.version).toBe(1);
+    await noGuardaNada(() => versionar(id, 1), 409);
+    expect((await hecho(versionar(id, 2))).versiones[0]).toMatchObject({ version: 3, descarte: null });
+  });
+
+  it("REQ-TRA-005: al descartar la última, la anterior que seguía en trámite se puede aprobar; y dejar de circular va con los ramales de esa", async () => {
+    const { id } = await hecho(alta(PASAJEROS));
+    await hecho(versionar(id, 1, por("c4")));
+    await noGuardaNada(() => aprobar(id, 1), 409, "version-reemplazada");
+    await noGuardaNada(() => descartar(id, 1), 409, "version-reemplazada");
+    await hecho(descartar(id, 2));
+    expect(await trenes("sinAprobar=true")).toEqual(["565"]);
+    // La descartada, que salía de su ramal, no la deja afuera.
+    await hecho(aprobar(id, 1, DEL_C3));
+    expect(await diagrama(MAS(3))).toEqual([["pasajeros", 1]]);
+    await hecho(dejaDeCircular(id, 2, MAS(9)));
+    expect((await ultimos()).evento?.datos).toMatchObject({ circula: false, ramales: ["c3"] });
+  });
+
+  it("REQ-TRA-005: la que ya tiene su acto, haya regido o no, y la de un tren que no es de pasajeros no se descartan", async () => {
+    const { id } = await hecho(alta(PASAJEROS));
+    await hecho(aprobar(id, 1));
+    await noGuardaNada(() => descartar(id, 1), 409, "ya-aprobada");
+    const carga = await hecho(alta({ tren: "9", vigenteDesde: MAS(1) }));
+    ahora = new Date(`${MAS(4)}T10:00:00-03:00`);
+    expect(await diagrama(MAS(4))).toEqual([
+      ["carga", 1],
+      ["pasajeros", 1],
+    ]);
+    await noGuardaNada(() => descartar(id, 1), 409, "ya-aprobada");
+    await noGuardaNada(() => descartar(carga.id, 1), 409, "no-lleva-aprobacion");
+    expect(await diagrama(MAS(4))).toHaveLength(2);
+  });
+
+  it("REQ-TRA-005: el motivo es de la lista cerrada, y la versión, una que existe", async () => {
+    const { id } = await hecho(alta(PASAJEROS));
+    await noGuardaNada(() => descartar(id, 1, { motivo: "porque sí" }), 400);
+    await noGuardaNada(() => descartar(id, 1, { motivo: undefined }), 400);
+    await noGuardaNada(() => descartar(id, 1, { version: "1" }), 422);
+    await noGuardaNada(() => descartar(id, 2), 409);
+    for (const motivo of ["rechazada", "cargada-por-error", "sin-acto-a-tiempo"]) {
+      const otro = await hecho(alta({ ...PASAJEROS, tren: motivo }));
+      expect((await hecho(descartar(otro.id, 1, { motivo }))).versiones[0].descarte.motivo).toBe(motivo);
+    }
+  });
+
+  it("REQ-TRA-005: la lista separa las que esperan su acto de las que ya no se pueden aprobar, y no muestra las descartadas", async () => {
+    await hecho(alta({ ...PASAJEROS, tren: "vence", vigenteDesde: MAS(1) }));
+    await hecho(alta({ ...PASAJEROS, tren: "espera" }));
+    const descartado = await hecho(alta({ ...PASAJEROS, tren: "descartado", vigenteDesde: MAS(1) }));
+    await hecho(descartar(descartado.id, 1));
+    expect(await trenes("sinAprobar=true")).toEqual(["espera", "vence"]);
+    expect(await trenes("vencidas=true")).toEqual([]);
+    ahora = new Date(`${MAS(1)}T00:00:00-03:00`);
+    expect(await trenes("sinAprobar=true")).toEqual(["espera"]);
+    expect(await trenes("vencidas=true")).toEqual(["vence"]);
+    // La descartada sola se sigue viendo en el listado entero.
+    expect(await trenes("")).toEqual(["descartado", "espera", "vence"]);
+  });
+
+  it("REQ-TRA-005: si uno la aprueba a la vez que otro la descarta entra uno solo", async () => {
+    const { id } = await hecho(alta(PASAJEROS));
+    const tapon = await tomado(LA_AUDITORIA);
+    const descarte = descartar(id, 1);
+    await hayEsperando(1);
+    const acto = aprobar(id, 1);
+    await hayEsperando(2);
+    soltar();
+    await tapon();
+    expect([(await descarte).statusCode, (await acto).statusCode]).toEqual([201, 409]);
+    expect(await diagrama(MAS(3))).toEqual([]);
+  });
+
+  it("REQ-TRA-005: descartar es de la concesionaria: 403 al que ve el surco y no lo planifica, 404 al que no lo ve", async () => {
+    const { id } = await hecho(alta({ ...PASAJEROS, ...por("c4") }));
+    for (const usuario of [OPERADOR, USUARIOS.cnrt]) {
+      await noGuardaNada(() => descartar(id, 1, {}, usuario), 403);
+      await noGuardaNada(() => descartar(id, 1, { motivo: 3 }, usuario), 403);
+    }
+    for (const usuario of [OTRO_OPERADOR, DEL_C3]) await noGuardaNada(() => descartar(id, 1, {}, usuario), 404);
+    for (const ajeno of ["%00", "sur_no-existe"]) await noGuardaNada(() => descartar(ajeno, 1), 404);
+  });
+});
+
+describe("la hora con que se registra", () => {
+  it("REQ-TRA-005: con la auditoría ocupada, cada escritura da 503 y no deja nada, ni el alta que corrige el tipo ni el descarte", async () => {
+    const viejo = await hecho(alta());
+    await hecho(dejaDeCircular(viejo.id, 1, MAS(5)));
+    const { id } = await hecho(alta({ tren: "9", tipo: "pasajeros" }));
+    const tapon = await tomado(LA_AUDITORIA);
+    for (const escribir of [() => alta({ tipo: "servicio" }), () => descartar(id, 1)]) {
+      await noGuardaNada(escribir, 503, "auditoria-ocupada");
+    }
+    soltar();
+    await tapon();
+    await hecho(alta({ tipo: "servicio" }));
+    await hecho(descartar(id, 1));
+  });
+
+  it("REQ-TRA-005: el cambio que pasa la medianoche esperando la auditoría no cambia un día que ya empezó", async () => {
+    const { id } = await hecho(alta({ vigenteDesde: MAS(1), ...por("c3", 30) }));
+    const pasajeros = await hecho(alta({ tren: "9", tipo: "pasajeros", vigenteDesde: MAS(1) }));
+    const casos: [Pedido, number, string][] = [
+      [() => alta({ tren: "77", vigenteDesde: MAS(1) }), 422, "surco-invalido"],
+      [() => versionar(id, 1, { vigenteDesde: MAS(1) }), 422, "surco-invalido"],
+      [() => aprobar(pasajeros.id, 1), 409, "vigencia-ya-empezada"],
+    ];
+    for (const [cambio, estado, codigo] of casos) {
+      ahora = new Date(`${HOY}T23:59:59-03:00`);
+      const tapon = await tomado(LA_AUDITORIA);
+      await noGuardaNada(
+        async () => {
+          const respuesta = cambio();
+          await hayEsperando(1);
+          ahora = new Date(`${MAS(1)}T00:00:00-03:00`);
+          soltar();
+          await tapon();
+          return respuesta;
+        },
+        estado,
+        codigo,
+      );
+    }
+    expect(await diagrama(MAS(1))).toEqual([["carga", 1]]);
+  });
+
+  it("REQ-TRA-005: la fecha se mira también dentro de la transacción: si la medianoche pasa esperando el candado, es un 422 y no un error del sistema", async () => {
+    const { id } = await hecho(alta({ vigenteDesde: MAS(1) }));
+    ahora = new Date(`${HOY}T23:59:59-03:00`);
+    const tapon = await tomado(sql`select pg_advisory_xact_lock(hashtextextended(${`trafico.surco/${id}`}, 0))`);
+    await noGuardaNada(
+      async () => {
+        const cambio = versionar(id, 1, { vigenteDesde: MAS(1) });
+        await hayEsperando(1);
+        ahora = new Date(`${MAS(1)}T00:00:00-03:00`);
+        soltar();
+        await tapon();
+        return cambio;
+      },
+      422,
+      "surco-invalido",
+    );
+  });
+
+  it("REQ-TRA-005: si el reloj de la aplicación no coincide con el de la base no se guarda nada: 503, y con la hora de la base, sí", async () => {
+    await conLaHoraDeLaBase(entorno.base.pool, async () => {
+      const desfasado = (minutos: number) => {
+        ahora = new Date(Date.now() + minutos * 60_000);
+      };
+      const enCincoDias = () => ({ vigenteDesde: sumarDias(new Date().toISOString().slice(0, 10), 5) });
+      desfasado(0);
+      const { id } = await hecho(alta({ tipo: "pasajeros", ...enCincoDias() }));
+      for (const minutos of [-10, 10]) {
+        desfasado(minutos);
+        await noGuardaNada(() => alta({ tren: "9", ...enCincoDias() }), 503, "reloj-desfasado");
+        await noGuardaNada(() => descartar(id, 1), 503, "reloj-desfasado");
+      }
+      desfasado(0);
+      await hecho(descartar(id, 1));
+    });
+  });
+});
+
+describe("el día y el borde", () => {
+  it("REQ-TRA-005: el 422 dice el primer día en que el tren la encuentra, si la precaución empieza cuando ya pasó", async () => {
+    const con = (rigeDesde: string, cambios: object = {}) => {
+      red.precauciones = [
+        { ramal: "c3", ...precaucion({ kmDesde: 0, kmHasta: 10, velocidad: 20, rigeDesde, ...cambios }) },
+      ];
+    };
+    const dia = async (cambios: object = {}) =>
+      /^Desde el (\S+):/.exec(
+        (await noGuardaNada(() => alta(cambios), 422, "surco-mas-rapido-que-la-via")).errores[0].mensaje,
+      )?.[1];
+    for (const tipo of [{}, { tipo: "B" as const, velocidad: 0 }]) {
+      // Sale a las 08:00 y llega a las 08:20.
+      con(`${MAS(15)}T08:10:00-03:00`, tipo);
+      expect(await dia()).toBe(MAS(15));
+      con(`${MAS(15)}T14:00:00-03:00`, tipo);
+      expect(await dia()).toBe(MAS(16));
+      // El martes 20 a la tarde, con un tren que corre los martes: el 27.
+      expect(await dia({ dias: [2] })).toBe(MAS(22));
+      // El primer día que circula todavía cumple.
+      con(`${MAS(5)}T14:00:00-03:00`, tipo);
+      expect(await dia()).toBe(MAS(6));
+      con(`${MAS(5)}T08:10:00-03:00`, tipo);
+      expect(await dia()).toBeUndefined();
+    }
+  });
+
+  it("REQ-TRA-005: un punto en el borde de un tramo es de ese tramo, también si el recorrido no entra en él", async () => {
+    red.tramos = [
+      { ramal: "c3", kmDesde: 0, kmHasta: 20 },
+      { ramal: "c3", kmDesde: 21, kmHasta: 60 },
+    ];
+    red.velocidades = [{ ramal: "c3", kmDesde: 0, kmHasta: 60, kmPorHora: 60 }];
+    const desdeElBorde = { ...por("c3", 20, 20, 40), aceptaKmSinVelocidad: true };
+    const { versiones } = await hecho(alta(desdeElBorde));
+    expect(versiones[0].kmSinVelocidad).toEqual([{ ramal: "c3", kmDesde: 20, kmHasta: 21, porque: "sin-via" }]);
+    await hecho(alta({ tren: "vuelve", ...por("c3", 20, 40, 20), aceptaKmSinVelocidad: true }));
+    // Un metro más allá del borde ya no es de ninguno.
+    const afuera = { tren: "9", ...por("c3", 20, 20.001, 40), aceptaKmSinVelocidad: true };
+    expect((await noGuardaNada(() => alta(afuera), 422, "surco-invalido")).errores).toEqual([
+      { campo: "recorrido/0/km", mensaje: "No es de ningún tramo de la concesión ese día" },
+    ]);
+    // Y si ese tramo ya tiene cargada su baja, desde ese día tampoco, aunque el tren no lo recorra.
+    for (const hasta of [MAS(15), "2027-09-20"]) {
+      red.tramos = [{ ramal: "c3", kmDesde: 0, kmHasta: 20, hasta }, ...red.tramos.slice(1)];
+      const r = await noGuardaNada(() => alta({ tren: "9", ...desdeElBorde }), 422, "surco-invalido");
+      expect(r.errores).toEqual([
+        { campo: "recorrido/0/km", mensaje: `Desde el ${hasta} no es de ningún tramo de la concesión` },
+      ]);
+    }
+  });
+});

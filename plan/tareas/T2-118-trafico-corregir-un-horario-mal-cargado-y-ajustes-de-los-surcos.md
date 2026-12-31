@@ -3,7 +3,7 @@ id: T2-118
 titulo: Tráfico: corregir un horario mal cargado y ajustes de los surcos
 etapa: 2
 modulo: modulos/trafico
-estado: lista
+estado: hecha
 depende: [T2-09]
 requisitos: []
 requiere_humano: true
@@ -34,3 +34,38 @@ La sesión de revisión probó los surcos de [T2-09](T2-09-trafico-surcos-diagra
 - **Sensible, prioridad media, antes de conectar las rutas.** Al cerrarla lleva la sección «Para la revisión final»: tema 5 (STC y sistema de tráfico).
 - Va antes de T2-48 y T2-89.
 - Pedida por la sesión de revisión al leer la PR #662, 2026-12-31.
+- **Criterios sumados por la sesión de revisión (2026-12-31),** que la próxima PR de plan agrega al texto:
+  - El 409 del alta es neutro cuando quien pide no puede ver el surco que ya está: dice que ese número no está disponible para ese operador en la línea y a quién consultar, sin mandar a versionarlo. El `SPEC.md` dice que igual revela que el número está tomado. Reemplaza al criterio del 409 de arriba.
+  - `pedazosDe` se queda primero con los segmentos y las precauciones que tocan el trayecto. La nota fija un máximo medido y lo cuida un test sin cronómetro. Va con el tope de ramales, que se elige midiendo.
+- **Hecha (2026-12-31, corrida autónoma), entera en una PR.** Migración `0010-corregir-un-surco.sql`, y tests en `src/http/correccionDeSurcos.test.ts`, `src/db/surcos.test.ts` y `src/dominio/recorrido.test.ts`.
+  - **Corregir el tipo:** el mismo tren se da de alta de nuevo con otro tipo y el surco nuevo queda en lugar del anterior, que no cambia más. El anterior tiene que haber dejado de circular para el primer día del nuevo, o no haber llegado a regir. El diagrama de un día pasado sigue diciendo el tipo con que circuló. Son dos pasos, sacar de circulación y dar de alta: si el tren todavía circula, el 409 lo explica.
+  - **Nunca dos a la vez, y lo exige la base:** un índice único deja un solo surco sin `reemplaza_a` por tren, y otro deja que a cada uno lo reemplace uno solo. Los controles que miran otras filas toman antes el candado del surco, así que valen aunque la aplicación no tome ninguno (test con dos transacciones a la vez, en SQL directo).
+  - **Descartar** es `POST /trafico/surcos/:id/descarte`, con `{ version, motivo }` y el evento `trafico.surco.descartado`. Vale para la última versión de pasajeros sin su acto. Como esa nunca rigió, no cambia ningún día. Descartada la última, la anterior que seguía en trámite se puede aprobar, y se vuelve a medir.
+  - **La lista:** `sinAprobar=true` deja solo las que esperan su acto y `vencidas=true` trae las que ya no se pueden aprobar.
+  - **El día del 422:** si la precaución empieza cuando el tren ya pasó, dice el próximo día que circula.
+  - **El borde de un tramo:** en la punta del recorrido se pregunta además por el tramo que termina justo ahí, y también se mira si ese tramo ya tiene cargada su baja.
+  - **Medianoche:** la fecha se mira al entrar a la transacción y otra vez después de auditar. El acto que cruza la medianoche da 409 `vigencia-ya-empezada`; el alta y la versión, 422.
+  - **La hora de registro:** la base rechaza una que se aparte más de cinco minutos de la suya, y la API contesta 503 `reloj-desfasado`. Los tests del módulo usan un reloj de otro día: la dueña de la base de prueba apaga ese control, y solo ese, y dos tests lo prenden.
+- **Medido el 2026-12-31, con la máquina cargada:**
+  - **Ramales:** contra la red real, un alta tarda unos 0,1 s por ramal: 0,8 a 1,2 s con 10, 1,3 a 1,8 s con 15, 1,6 a 4,7 s con 20 y 2,3 a 5,6 s con 30. El tope queda en **15**: con 20 ya se acerca a los 5 s que un pedido espera una conexión. Es una constante (`MAXIMO_DE_RAMALES`). «Interpretación: validar con el asesor» si algún tren real pasa por más.
+  - **El trayecto:** medir un día con 200 puntos, 2.000 segmentos y 2.000 precauciones en un ramal pasó de 164 a 31 ms; con un solo par de puntos que los recorre todos, de 28 a 2 ms. Máximo: cada par mira solo lo que toca, y en ese caso son 7.960 miradas contra 796.000 de antes. El test cuenta miradas, no tiempo. `recorridoDeReferencia.test.ts` no se tocó y sigue en verde.
+- **Decisiones tomadas, por lo conservador** («Interpretación: validar con el asesor»):
+  - Una versión que ya tiene su acto no se descarta, tampoco si todavía no empezó: la concesionaria no deja sin efecto lo que aprobó la autoridad. Se carga otra versión.
+  - Para corregir el tipo de un tren con una versión que todavía se puede aprobar, primero se la descarta: así nadie pierde un trámite sin querer. La que se venció sin su acto no hace falta.
+  - Quien está limitado a unos ramales no corrige el tipo de un surco que no puede cambiar: recibe el 409 neutro aunque el otro ya no circule.
+- **Para [T2-89](T2-89-api-conectar-la-toma-de-posesion-de-trafico.md):** hay una ruta más, `POST /trafico/surcos/:id/descarte`, en la misma colección y con el recurso `trafico.surco`. **Para T2-89 y T2-48:** un test que escriba surcos con un reloj que no es el de la base recibe 503. Usa la hora real, o apaga ese control como `src/db/horaDeLaBase.test-utils.ts`.
+- **Asserts existentes que cambiaron, ninguno más débil:**
+  - `src/http/plugin.test.ts`: exigía 30 rutas y ahora 31, con el permiso exacto de la nueva.
+  - `src/http/surcos.test.ts`, «tiene operador, tipo de tren, origen…»: la versión lleva además `descarte: null`, que se exige.
+  - `src/http/surcos.test.ts`, «una precaución que la red ya tiene con fecha posterior…»: exigía «Desde el 2027-09-01» para un tren de las 08:00 y una precaución que empieza ese día a las 23:00, y «Desde el» 25 de abril para una que empieza a las 09:00. Ahora exige el día siguiente en los dos casos: es el error que pide corregir esta tarea.
+- **Tests en rojo antes:** con la migración y sin el resto del código fallaron los 21 de `correccionDeSurcos.test.ts` (cuatro, por un error del propio test que después se corrigió), y el que cuenta miradas dio 796.000. Después se rompió de a una cosa: no mirar la fecha después de auditar (en el alta y la versión, o en el acto), no mirarla dentro de la transacción, sacar el candado de la base, cada uno de los dos índices únicos, el candado del alta, el 409 neutro o el borde. Cada una hizo fallar al menos un test.
+- **Verificación, con Node 24:** lint, límites, trazabilidad y tipos (tráfico, API, worker y datos de prueba) en verde; `modulos/trafico` entero (395 tests) y `apps/api` con `apps/worker`, exportación incluida (1.096 tests), en verde. La corrida completa queda para el CI. `/delta4c-dev:revision` no se corrió.
+
+## Para la revisión final
+
+- **Tema:** 5. STC y sistema de tráfico
+- **Prioridad:** alta
+- **Qué cambió:** Un tren cargado con el tipo equivocado ahora se puede corregir: se saca de circulación y se da de alta de nuevo con el tipo que corresponde. Lo que ya circuló se sigue leyendo como circuló. Nunca quedan dos horarios del mismo tren para un mismo día, aunque dos personas lo carguen a la vez. Un horario de pasajeros que la autoridad rechazó o que se cargó por error se puede descartar, con un motivo de una lista. El que ya tiene su acto no se puede descartar. La lista de pendientes separa los que esperan el acto de los que ya no se pueden aprobar. Si un horario no respeta la vía, el rechazo dice el día real en que deja de cumplir. Un cambio que se demora y cruza la medianoche ya no toca un día que empezó. Un recorrido puede pasar por hasta 15 ramales. A quien no puede ver un tren ya cargado se le dice que ese número no está disponible y a quién consultar. Todavía no se usa: las rutas se conectan en otra tarea. Cambiaron asserts de tres tests existentes: uno por la ruta nueva, otro por el dato del descarte y otro porque exigía el día equivocado.
+- **Por qué es sensible:** Un tren de pasajeros cargado como carga regía sin la aprobación de la autoridad concedente. De estos horarios depende la seguridad de la circulación. La base suma una tabla con sus permisos y cambia los controles que impiden dos horarios del mismo tren.
+- **Qué mirar:** La concesionaria puede pasar un tren de pasajeros a carga, que no necesita aprobación. Lo hace una sola persona y queda en la auditoría: ¿alcanza, o hace falta que lo confirme otra? ¿Está bien que no se pueda descartar un horario ya aprobado que todavía no empezó? ¿Alcanza con los tres motivos: rechazada, cargada por error y sin acto a tiempo? ¿Algún tren pasa por más de 15 ramales? Si el reloj del sistema se aparta más de cinco minutos del de la base, no se guarda ningún cambio hasta corregirlo. Interpretación: validar con el asesor.
+- **Si está mal:** Nada se borra ni se reescribe. Un tipo mal corregido se corrige igual, con otra alta. Un descarte no se deshace: se carga el horario otra vez y se aprueba. El tope de ramales es un número en el código. Ningún otro módulo usa todavía los surcos.

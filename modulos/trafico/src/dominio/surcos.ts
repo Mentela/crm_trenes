@@ -13,9 +13,18 @@ import { LARGO_MAXIMO_DEL_RESPALDO, textoAdmitido } from "./tomaDePosesion.ts";
 export const TIPOS_DE_TREN = ["carga", "pasajeros", "servicio", "zorra", "maquinaria"] as const;
 export type TipoDeTren = (typeof TIPOS_DE_TREN)[number];
 
+/**
+ * Por qué se descarta una versión de pasajeros: la autoridad la rechazó, se cargó por error o empezó su vigencia sin el acto. Es
+ * una lista cerrada, sin texto escrito.
+ */
+export const MOTIVOS_DEL_DESCARTE = ["rechazada", "cargada-por-error", "sin-acto-a-tiempo"] as const;
+export type MotivoDelDescarte = (typeof MOTIVOS_DEL_DESCARTE)[number];
+
 /** `HH:MM`, en la hora oficial argentina; `+1` si es del día siguiente al de la salida. */
 export const PATRON_DE_HORA_DEL_RECORRIDO = "^([01]\\d|2[0-3]):[0-5]\\d(\\+([1-9]|[12]\\d))?$";
 export const MAXIMO_DE_PUNTOS = 200;
+/** De cada ramal se lee la red 32 veces o más, con una conexión tomada: el tope acota ese tiempo (medido en T2-118). */
+export const MAXIMO_DE_RAMALES = 15;
 export const DIAS_DE_LA_SEMANA = 7;
 
 export type PuntoEscrito = {
@@ -100,6 +109,10 @@ function puntosDe(escritos: readonly PuntoEscrito[], errores: ErrorDeCampo[]): P
   const puntos: Punto[] = [];
   if (escritos.length < 2 || escritos.length > MAXIMO_DE_PUNTOS) {
     errores.push({ campo: "recorrido", mensaje: `Del origen al destino, de 2 a ${MAXIMO_DE_PUNTOS} puntos` });
+    return puntos;
+  }
+  if (new Set(escritos.map((p) => p.ramal)).size > MAXIMO_DE_RAMALES) {
+    errores.push({ campo: "recorrido", mensaje: `Hasta ${MAXIMO_DE_RAMALES} ramales distintos` });
     return puntos;
   }
   for (const [i, { ramal, km, hora, salida }] of escritos.entries()) {
@@ -204,9 +217,14 @@ const error = (estado: number, codigo: string, titulo: string, errores: ErrorDeC
 
 /**
  * REQ-TRA-005 y REQ-RED-010: un surco que no respeta la velocidad de los tramos se rechaza, con el tramo que lo impide.
- * `desde` es el día en que deja de cumplir, si no es el primero de su vigencia.
+ * `desde` es el día en que deja de cumplir, si no es el primero de su vigencia; `proxima`, la próxima vez que circula, que es
+ * cuando deja de cumplir si lo que lo impide empieza después de que pasó.
  */
-export function exigirQueRespeteLaVia({ fueraDeLaRed, impedimentos }: Medicion, desde: FechaCivil | null): void {
+export function exigirQueRespeteLaVia(
+  { fueraDeLaRed, impedimentos }: Medicion,
+  desde: FechaCivil | null,
+  proxima: FechaCivil,
+): void {
   const cuando =
     desde === null
       ? "No es de ningún tramo de la concesión ese día"
@@ -217,7 +235,10 @@ export function exigirQueRespeteLaVia({ fueraDeLaRed, impedimentos }: Medicion, 
     422,
     "surco-mas-rapido-que-la-via",
     "El horario no respeta la velocidad de la vía",
-    impedimentos.map((i) => ({ campo: `recorrido/${i.hasta}`, mensaje: `${desdeEl(desde)}${i.mensaje}` })),
+    impedimentos.map((i) => ({
+      campo: `recorrido/${i.hasta}`,
+      mensaje: `${desdeEl(i.desdeLaProxima ? proxima : desde)}${i.mensaje}`,
+    })),
   );
 }
 
@@ -307,6 +328,135 @@ export function exigirQueSeApruebe(
     );
   }
 }
+
+/** Las versiones de un surco que se pueden aprobar o descartar: la última sin contar las descartadas. */
+export type UltimaVersion = {
+  numero: number;
+  tipo: TipoDeTren;
+  aprobada: boolean;
+  /** Solo si están todas descartadas. */
+  descartada: boolean;
+  /** El número más alto, descartada o no. */
+  masAlto: number;
+};
+
+export function exigirSinDescartar({ numero, descartada, masAlto }: UltimaVersion, pedida: number): void {
+  if (descartada ? pedida > masAlto : pedida <= numero || pedida > masAlto) return;
+  throw conflicto(
+    "version-descartada",
+    "Esa versión está descartada",
+    "Cargá otra versión con el horario que corresponde",
+  );
+}
+
+/**
+ * Se descarta la última versión de un horario de pasajeros, sin su acto: nunca rigió, así que no cambia lo que regía ningún día.
+ * Con el acto registrado no: la concesionaria no deja sin efecto lo que aprobó la autoridad concedente. «Interpretación: validar
+ * con el asesor».
+ */
+export function exigirQueSeDescarte(version: UltimaVersion, pedida: number): void {
+  if (version.tipo !== "pasajeros") {
+    throw conflicto(
+      "no-lleva-aprobacion",
+      "Ese surco no lleva acto de aprobación",
+      "Se descarta solo un horario de pasajeros sin su acto. Para cambiar este, cargá otra versión",
+    );
+  }
+  exigirSinDescartar(version, pedida);
+  if (pedida < version.numero) {
+    throw conflicto(
+      "version-reemplazada",
+      "Esa versión ya tiene una posterior",
+      `La versión ${pedida} ya tiene una posterior, la ${version.numero}, y se descarta solo la última`,
+    );
+  }
+  if (version.aprobada) {
+    throw conflicto(
+      "ya-aprobada",
+      "Esa versión ya está aprobada",
+      "Tiene registrado su acto. Para cambiar ese horario, cargá otra versión",
+    );
+  }
+}
+
+/** Lo que hay con ese número de tren, de ese operador en esa línea. */
+export type TrenYaCargado = {
+  tipo: TipoDeTren;
+  /** Si quien pide puede cambiar ese surco. */
+  loVe: boolean;
+  /** Una versión de pasajeros sin su acto que todavía se puede aprobar. */
+  enTramite: boolean;
+  /** El último día en que circula, con cualquiera de sus surcos; `infinity` si no tiene fin, nulo si no circula ninguno. */
+  circulaHasta: string | null;
+};
+
+/**
+ * Un tren es un solo surco, y un cambio es otra versión. Con otro tipo se da de alta de nuevo, para corregir uno mal cargado: el
+ * anterior queda como historia, y el nuevo no circula ningún día en que el otro circula. A quien no ve el otro se le dice solo que
+ * el número no está disponible (contrato 7.2.10.2).
+ */
+export function exigirTrenDisponible(
+  { tipo, loVe, enTramite, circulaHasta }: TrenYaCargado,
+  pedido: { tren: string; tipo: TipoDeTren; operador: string; linea: string; vigenteDesde: FechaCivil },
+): void {
+  if (!loVe) {
+    throw conflicto(
+      "tren-no-disponible",
+      "Ese número de tren no está disponible",
+      `El tren ${pedido.tren} no está disponible para ${pedido.operador} en la línea ${pedido.linea}: puede estar en ramales ` +
+        "que no ves. Consultalo con quien planifica la línea entera en la concesionaria",
+    );
+  }
+  const yaTiene = (detalle: string) => conflicto("tren-con-surco", "Ese tren ya tiene su surco", detalle);
+  if (tipo === pedido.tipo) {
+    throw yaTiene(
+      "Ese operador ya tiene el surco de ese tren en la línea: un horario nuevo se carga como otra versión",
+    );
+  }
+  if (enTramite) {
+    throw yaTiene(
+      `El surco de ese tren es de tipo ${tipo} y tiene una versión que todavía se puede aprobar: descartala antes de darlo de alta ` +
+        `como ${pedido.tipo}`,
+    );
+  }
+  if (!todaviaCircula(circulaHasta, pedido.vigenteDesde)) return;
+  const sinFin = circulaHasta === "infinity";
+  throw yaTiene(
+    `El surco de ese tren es de tipo ${tipo} y el tren circula ${sinFin ? "sin fin" : `hasta el ${circulaHasta}`}. Para corregir ` +
+      `el tipo, ${sinFin ? "sacalo antes de circulación con otra versión (`circula: false`) y " : ""}cargá el alta desde el día ` +
+      "siguiente a ese o después",
+  );
+}
+
+const todaviaCircula = (circulaHasta: string | null, desde: FechaCivil) =>
+  circulaHasta === "infinity" || (circulaHasta !== null && circulaHasta >= desde);
+
+/** El que está en lugar de otro no empieza un día en que el otro todavía circula: serían dos con el mismo número. */
+export function exigirSinCircular(circulaHasta: string | null, vigenteDesde: FechaCivil): void {
+  if (!todaviaCircula(circulaHasta, vigenteDesde)) return;
+  throw conflicto(
+    "tren-con-surco",
+    "Ese tren ya tiene su surco",
+    `El ${vigenteDesde} ese tren todavía circula con su surco anterior: elegí un día posterior`,
+  );
+}
+
+/** Un surco que ya tiene otro en su lugar es historia: no se cambia ni se aprueba. */
+export const surcoReemplazado = () =>
+  conflicto(
+    "surco-reemplazado",
+    "Ese surco ya tiene otro en su lugar",
+    "Ese tren se dio de alta de nuevo con otro tipo: el cambio se carga en el surco nuevo",
+  );
+
+/** La base no acepta una hora de registro que se aparte de la suya: es lo que dice si un día ya empezó. */
+export const relojDesfasado = () =>
+  new ErrorDeDominio({
+    codigo: "reloj-desfasado",
+    titulo: "La hora del sistema no coincide con la de la base",
+    estado: 503,
+    detalle: "No se guardó nada: hay que corregir el reloj del servidor y volver a intentarlo",
+  });
 
 /** El día del diagrama: el pedido, u hoy. */
 export function fechaDelDiagrama(pedida: string | undefined, hoy: FechaCivil): FechaCivil {
