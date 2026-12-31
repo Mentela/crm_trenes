@@ -62,8 +62,13 @@ try {
   const exportacion = deExportacion.exportacion && { ...deExportacion.exportacion, disco };
   const compuestos = componerModulos({ configuracion: modulos, exportacion });
   const worker = crearWorker({ configuracion, ...compuestos, log });
-  instalarApagado({ proceso: process, detener: worker.detener, log, alSalir, salir: (codigo) => process.exit(codigo) });
-  await worker.iniciar();
+  let arranque: Promise<void> | undefined;
+  // Una señal durante el arranque espera a que termine o falle. Si falla, lo atiende el `catch` de abajo, que espera la misma
+  // promesa desde antes: queda por qué falló y sale con 1, no con el 0 del apagado prolijo (T1-635).
+  const detener = () => worker.detener().then(() => arranque);
+  instalarApagado({ proceso: process, detener, log, alSalir, salir: (codigo) => process.exit(codigo) });
+  arranque = worker.iniciar();
+  await arranque;
 } catch (error) {
   ultimaLinea("Worker", (...linea) => alSalir.error(...linea), ...fallaDelArranque(error));
   process.exit(1);

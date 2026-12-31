@@ -42,6 +42,13 @@ Si el arranque falla y el log no se puede escribir, el worker puede no terminar 
 - Se borró `salidaEnElActo` (`src/log.ts`): ya no la usa nadie. `porLaConsola` se queda para las líneas que se escriben mientras el worker corre.
 - **No se tocó `src/worker.ts`:** el orden del apagado, `WORKER_APAGADO_MS` y los 5 s de los trabajos abandonados son los mismos, y una exportación en curso se corta y se limpia igual. El log se termina de escribir recién después.
 
+### Segunda vuelta (acuerdo con la sesión de revisión, 2026-12-31)
+
+- **`tsx` está en las `dependencies` de `apps/worker`**, con la misma versión que en la raíz. El `start` lo carga: si se instala sin las dependencias de desarrollo, el worker no arrancaba. No entra ninguna dependencia nueva; en el lock cambia solo la entrada de `apps/worker`.
+- **Las dos señales se prueban con el `start` del paquete**, durante un cierre lento, con el log sano, con quien lo lee atrasado y con quien se va. Miden también que el cierre termine dentro de su plazo.
+- **Un arranque que falla cuando el worker ya se está apagando deja su causa y sale con 1.** Antes, con una señal durante ese arranque, salía con 0 y no decía por qué había fallado. Ahora el apagado, después de cerrar todo como siempre, mira cómo terminó el arranque (`src/principal.ts`). No cambian el orden ni los tiempos, ni `src/worker.ts`. Si el arranque termina bien, sigue saliendo con 0.
+- Queda un caso, que ya estaba: si además falla el cierre de lo que el arranque abrió, sale con 1 y lo que queda escrito es la falla del cierre, no la del arranque (`iniciar`, en `src/worker.ts`).
+
 ### ¿Puede arrancar con `node` directo?
 
 - **Sin `tsx`, no.** Node 24 no saca solo la sintaxis de `plataforma/archivos/src/s3.ts:113` (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`), y `plataforma/observabilidad/src/observabilidad.ts:70` tiene la misma. No se tocan acá. Con `--experimental-transform-types` carga, pero Node avisa que es experimental: no se usó.
@@ -55,6 +62,7 @@ Si el arranque falla y el log no se puede escribir, el worker puede no terminar 
 | Arranque con la base que no contesta, disco lleno o sin nadie que lea | Salía con 1 y no decía nada | El motivo por la salida de error, y sale con 1 |
 | Quien lee el log se atrasa y vuelve, con un error sin atender | Se perdía lo pendiente | Llega todo, y al final el error |
 | Segunda señal, y quien lee el log se va | **No terminaba nunca** (el test lo cortó a los 45 s) | Sale con 1, y dice que fue la segunda señal y cuántas líneas se perdieron |
+| Una señal durante un arranque que después falla | Salía con 0 y no decía por qué falló | Sale con 1, y lo último que queda es por qué falló |
 | Con el log sano | Las líneas del arranque | Las mismas (test que ya pasaba antes) |
 
 - **Un disco lleno cierra el worker con 1, como a la API**, con cualquier línea que no se pueda escribir. Una exportación que estaba corriendo no llega a borrar su carpeta: queda en el disco, con datos en claro, hasta que la borra la limpieza de restos ([T1-411](T1-411-worker-prioridad-alta-los-restos-de-la-exportacion-se-borran-tambien-sin-reiniciar.md)) de un worker que vuelva a arrancar en esa máquina. Pasaba lo mismo antes: pino también cerraba el proceso con ese error.
@@ -76,7 +84,7 @@ El plazo del log es uno solo, de 5 s (`PLAZO_DE_SALIDA_MS`), y se suma al final.
 
 ### Condición del despliegue y límites
 
-- **El worker se levanta con `node --import tsx src/principal.ts` desde `apps/worker`, no con `pnpm start`.** Probado con pnpm 10.15: `pnpm --filter @crm/worker start` no le pasa el `SIGTERM` al worker, que sigue como si nada. También pasaba con el `start` anterior. Para el handoff.
+- **En producción se corre ese comando directo, sin pnpm ni un shell delante:** `node --import tsx src/principal.ts`, desde `apps/worker`, y no `pnpm start`. Probado con pnpm 10.15: `pnpm --filter @crm/worker start` no le pasa el `SIGTERM` al worker, que sigue como si nada. También pasaba con el `start` anterior. Para el handoff.
 - Los demás son los de [T1-636](T1-636-api-con-el-disco-del-log-lleno-el-arranque-termina-con-1.md): sin terminal, con una tubería propia y la salida de error por otra; lo pendiente se guarda en memoria sin tope; el apagado prolijo sale con 0 aunque descarte líneas, y lo avisa por la salida de error.
 - Con el disco lleno y un aviso previo sin escribir, la última línea puede ser la del disco (`ENOSPC`) o la del arranque, según cuál llegue primero. Las dos dicen por qué se cerró.
 - Se respeta `LOG_LEVEL`, como antes: con `fatal` el error del arranque no se escribe en ningún lado, y con `error` tampoco la segunda señal.
@@ -84,7 +92,10 @@ El plazo del log es uno solo, de 5 s (`PLAZO_DE_SALIDA_MS`), y se suma al final.
 
 ### Verificación
 
-- **En rojo antes, con el proceso real:** 10 de los 11 tests de `src/logSinSalida.test.ts`; el otro fija que con el log sano las líneas no cambian. También el nuevo de `src/apagado.test.ts` (un apagado que falla con el log roto). El archivo tarda unos 9 s: los procesos corren a la par, y 5 s son lo que el worker espera a una base que no contesta. No mueve muchos MB: alcanza con llenar una tubería.
+- **Segunda vuelta, en rojo antes:** con el `principal.ts` anterior fallan los dos tests del arranque que falla durante el apagado (salía con 0). Con el `start` anterior (`tsx src/principal.ts`) falla siempre el de una señal mientras espera a quien lee. Los de dos señales con ese `start` no fallan siempre, porque dependen de cuánto tarde el worker en atenderlas: en tres corridas, el del lector atrasado falló en dos, y el del log sano y el de quien se va, en una, siempre con 143 en lugar de 1.
+- **Segunda vuelta, asserts:** ninguno cambió. Los dos tests de la segunda señal pasaron al `start` con los mismos, y suman el del plazo. La precarga de los tests corre una sola vez, porque con el comando `tsx` se carga dos veces.
+- **Segunda vuelta, en verde con Node 24:** los 571 tests de `apps/worker` enteros, lint, los tipos de `apps/worker`, límites y trazabilidad. `pnpm install --frozen-lockfile --offline` también pasa.
+- **En rojo antes, con el proceso real (primera vuelta):** 10 de los 11 tests de `src/logSinSalida.test.ts`; el otro fija que con el log sano las líneas no cambian. También el nuevo de `src/apagado.test.ts` (un apagado que falla con el log roto). El archivo tarda unos 9 s: los procesos corren a la par, y 5 s son lo que el worker espera a una base que no contesta. No mueve muchos MB: alcanza con llenar una tubería.
 - **Cada pieza, quitada de a una, hace fallar al menos un test:** el `start` nuevo (1), no sacar los manejadores de `exit` (2), cerrar el log en `exit` (5) y `alSalir` en el apagado (1).
 - **Ningún assert existente cambió.**
 - En verde, con Node 24: `pnpm lint`, los tipos de `apps/worker`, `pnpm limites`, `pnpm trazabilidad` y los 623 tests de `apps/worker` y `plataforma/observabilidad`. `apps/api` no usa nada de lo que cambió. `pnpm verificar` entero queda para el CI.
@@ -93,7 +104,7 @@ El plazo del log es uno solo, de 5 s (`PLAZO_DE_SALIDA_MS`), y se suma al final.
 
 - **Tema:** 3. Datos personales y reservados
 - **Prioridad:** media
-- **Qué cambió:** cuando el worker (el programa que hace los trabajos en segundo plano) no puede arrancar, se cierra por un error o recibe la orden de cerrarse ya, y no puede escribir en su log, ahora lo dice por la otra salida, la de error, y siempre termina. Si quien lee el log está atrasado, lo espera hasta 5 segundos para no perder líneas; si no vuelve, dice cuántas se perdieron. Antes podía no decir nada, o quedar trabado sin terminar. Con el log sano, las líneas son las mismas.
+- **Qué cambió:** cuando el worker (el programa que hace los trabajos en segundo plano) no puede arrancar, se cierra por un error o recibe la orden de cerrarse ya, y no puede escribir en su log, ahora lo dice por la otra salida, la de error, y siempre termina. Si quien lee el log está atrasado, lo espera hasta 5 segundos para no perder líneas; si no vuelve, dice cuántas se perdieron. Antes podía no decir nada, o quedar trabado sin terminar. Tampoco decía por qué no pudo arrancar si justo le habían pedido cerrarse. Con el log sano, las líneas son las mismas.
 - **Por qué es sensible:** la salida de error puede leerla gente que no tiene por qué ver datos de personas. De un error lleva solo un resumen, sin el mensaje ni el detalle (Ley 25.326, arts. 4 y 9). Además, si el servidor mata al worker antes de que termine de cerrarse, una exportación puede dejar en el disco archivos con datos personales sin proteger.
-- **Qué mirar:** ¿el servidor espera al menos 60 segundos antes de matar al worker? ¿Lo levanta con `node --import tsx src/principal.ts` y no con `pnpm start`, que no le avisa que tiene que cerrarse? ¿Alguien junta y revisa la salida de error, aparte del log? ¿Se vigila que el disco no se llene? Con el disco lleno el worker se cierra, y hasta que vuelva a arrancar no salen avisos ni exportaciones, y puede quedar en el disco una exportación a medio hacer.
+- **Qué mirar:** ¿el servidor espera al menos 60 segundos antes de matar al worker? ¿Lo levanta con `node --import tsx src/principal.ts`, directo, sin `pnpm` ni un shell delante? Con `pnpm start` no le llega el aviso de que tiene que cerrarse. ¿Alguien junta y revisa la salida de error, aparte del log? ¿Se vigila que el disco no se llene? Con el disco lleno el worker se cierra, y hasta que vuelva a arrancar no salen avisos ni exportaciones, y puede quedar en el disco una exportación a medio hacer.
 - **Si está mal:** se corrige en `apps/worker/src/principal.ts`, `fallasDelProceso.ts` y `apagado.ts`, sin tocar la base ni ningún dato guardado. Las líneas del log que se hayan perdido no se recuperan.
