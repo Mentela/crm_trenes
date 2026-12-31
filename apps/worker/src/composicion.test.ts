@@ -14,7 +14,7 @@ import { componerModulos } from "./composicion.ts";
 import { leerConfiguracionDeExportacion } from "./configuracionDeExportacion.ts";
 import { leerConfiguracionDeLosModulos } from "./configuracionDeLosModulos.ts";
 import { type ModuloDelWorker, modulos, type Puertos } from "./registro.ts";
-import type { TareaProgramada } from "./tareas.ts";
+import { REINTENTOS_DE_UNA_VEZ_POR_DIA, type TareaProgramada } from "./tareas.ts";
 import { crearWorker, type Worker } from "./worker.ts";
 
 /**
@@ -97,6 +97,33 @@ describe("registro del worker (ADR 0009 §2)", () => {
       { nombre: "stc.avisos-de-licencia", cron: "17 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
       { nombre: "trafico.avisos-de-comunicacion", cron: "23 6 * * *", zonaHoraria: "America/Argentina/Buenos_Aires" },
     ]);
+  });
+
+  it("REQ-STC-002 y REQ-TRA-002: toda tarea que corre una vez por día reintenta con espera, y ninguna otra", () => {
+    // T1-667: la corrida siguiente es al otro día, así que tres intentos seguidos podían perder el aviso del día.
+    const { tareas } = componerModulos({ configuracion });
+    const deUnaVezPorDia = tareas.filter((t) => /^\d+ \d+ \* \* \*$/.test(t.cron)).map((t) => t.nombre);
+    expect(deUnaVezPorDia).toEqual([
+      "sucesos.relojes-del-plan-de-respuesta",
+      "sucesos.remision-del-registro-semestral",
+      "exportacion.vencer-pedidos",
+      "stc.avisos-de-licencia",
+      "trafico.avisos-de-comunicacion",
+    ]);
+    expect(tareas.filter((t) => t.espera).map((t) => t.nombre)).toEqual(deUnaVezPorDia);
+    for (const t of tareas.filter((t) => t.espera)) expect(t, t.nombre).toMatchObject(REINTENTOS_DE_UNA_VEZ_POR_DIA);
+  });
+
+  it("los reintentos de una tarea de una vez por día esperan al menos una hora y terminan antes de la corrida siguiente", () => {
+    const { reintentos, espera } = REINTENTOS_DE_UNA_VEZ_POR_DIA;
+    // La espera de pg-boss (`failJobsBody`): al azar entre la mínima y el doble, con tope.
+    const sumar = (factor: number) =>
+      Array.from({ length: reintentos }, (_, i) =>
+        Math.min(espera.maximaSegundos, espera.inicialSegundos * 2 ** i * factor),
+      ).reduce((a, b) => a + b, 0);
+    expect(sumar(1)).toBeGreaterThanOrEqual(3600);
+    // Cada intento vence a los 15 minutos (`expireInSeconds` por omisión).
+    expect(sumar(2) + (reintentos + 1) * 15 * 60).toBeLessThan(12 * 3600);
   });
 
   it("REQ-TRA-002: sin una TdP posterior a la firma en hora argentina, o con otra línea, el worker no se compone y dice por qué", () => {
