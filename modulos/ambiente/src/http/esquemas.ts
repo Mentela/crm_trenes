@@ -48,6 +48,38 @@ export const erroresDeEscritura = {
   422: problema("No cumple con la línea de base (todas las faltas en `errores`)"),
 } as const;
 
+/** Las altas que suben fotos: además, los rechazos que se arreglan mandando lo mismo otra vez (T1-665). */
+export const erroresDeAltaConFotos = {
+  ...erroresDeEscritura,
+  409: problema("El archivo que hay en el almacén no es el de este envío: hay que volver a cargarlo"),
+  422: problema("No cumple con la línea de base (`errores`), o la clave de idempotencia ya se usó con otro contenido"),
+  503: problema("El mismo envío se está guardando (`envio-en-curso`): se reintenta igual"),
+} as const;
+
+/** El reintento de un envío ya guardado que quien lo mandó no puede ver más: un 2xx, para que la cola no lo repita. */
+export const yaGuardado = {
+  type: "null",
+  description:
+    "El mismo envío ya estaba guardado y hoy está en un ramal fuera del alcance de quien lo mandó: no se repite y no " +
+    "se muestran sus datos",
+} as const;
+
+/** `Idempotency-Key` optativa: un UUID, como el que genera la cola de `@crm/ui`. Otra cosa, 400. */
+export const conClaveDeIdempotencia = {
+  type: "object",
+  properties: {
+    "idempotency-key": {
+      type: "string",
+      pattern: "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+      description: "UUID del envío, el mismo en cada reintento",
+    },
+  },
+} as const;
+
+export const AYUDA_IDEMPOTENCIA =
+  "Con `Idempotency-Key`, el mismo envío otra vez no se repite ni sube otra copia de las fotos: contesta lo guardado, o 204 si ya no lo puede ver. " +
+  "La clave es de quien la manda; con otro contenido, 422 `clave-de-idempotencia-usada`.";
+
 const codigo = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", maxLength: 60 } as const;
 const km = { type: "number", minimum: 0 } as const;
 const fecha = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;

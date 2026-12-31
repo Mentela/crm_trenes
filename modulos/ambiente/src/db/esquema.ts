@@ -662,4 +662,28 @@ export type TablasDeAmbiente = {
     registrado_en: Instante;
     conservar_hasta: Fecha;
   };
+  /** Un pedido con archivos, anotado antes de subirlos: inalterable (0016-envios-con-archivos.sql). */
+  "ambiente.envios_con_archivos": {
+    id: string;
+    operacion: string;
+    registro_id: string;
+    huella_de_la_clave: string | null;
+    sello_del_contenido: string | null;
+    empresa_id: string;
+    enviado_por: string;
+    anotado_en: Instante;
+    conservar_hasta: Fecha;
+  };
+  /** Cada archivo de un envío, con la clave a la que se sube: inalterable (0016-envios-con-archivos.sql). */
+  "ambiente.cargas_de_archivos": {
+    id: string;
+    envio_id: string;
+    empresa_id: string;
+    orden: number;
+    clave: string;
+    tipo: string;
+    tamano: ColumnType<string, number, never>;
+    huella: string;
+    conservar_hasta: Fecha;
+  };
 };

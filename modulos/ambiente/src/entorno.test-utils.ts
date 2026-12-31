@@ -2,6 +2,7 @@
 // efímera con los esquemas red, auditoría, eventos y ambiente migrados; red sembrada con las funciones de escritura de
 // `@crm/red`; MinIO con bloqueo de objetos para las fotos; y la app de Fastify con identidad, OpenAPI y el plugin del
 // módulo, como la arma `apps/api`.
+import { createHash, createHmac } from "node:crypto";
 import path from "node:path";
 import { configuracionDesdeEntorno, crearAlmacen } from "@crm/archivos";
 import { levantarS3DePrueba } from "@crm/archivos/pruebas";
@@ -67,6 +68,8 @@ export type Entorno = {
   dependencias: DependenciasDeLineaDeBase;
   app: FastifyInstance;
   token(usuario: Usuario): Promise<string>;
+  /** Todas las versiones que hay en el almacén, con su clave: lo que quedó de verdad, lo nombre alguien o no (T1-665). */
+  clavesEnElAlmacen(): Promise<string[]>;
   cerrar(): Promise<void>;
 };
 
@@ -107,6 +110,41 @@ function normalizar(error: unknown): unknown {
   });
 }
 
+const sha256 = (texto: string) => createHash("sha256").update(texto).digest("hex");
+const firmarCon = (clave: string | Buffer, texto: string) => createHmac("sha256", clave).update(texto).digest();
+
+/**
+ * ListObjectVersions del bucket, firmado a mano (AWS Signature V4): el puerto del almacén no lista, y el SDK de S3 no es
+ * una dependencia del módulo. Falla si no entra en una página, para no contar de menos.
+ */
+async function clavesDelBucket(s3: { endpoint: string; accessKeyId: string; secretAccessKey: string; bucket: string }) {
+  const url = new URL(`/${s3.bucket}?versions=`, s3.endpoint);
+  const hora = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
+  const dia = hora.slice(0, 8);
+  const ambito = `${dia}/us-east-1/s3/aws4_request`;
+  const vacio = sha256("");
+  const encabezados = `host:${url.host}\nx-amz-content-sha256:${vacio}\nx-amz-date:${hora}\n`;
+  const firmados = "host;x-amz-content-sha256;x-amz-date";
+  const pedido = sha256(["GET", url.pathname, "versions=", encabezados, firmados, vacio].join("\n"));
+  const clave = [dia, "us-east-1", "s3", "aws4_request"].reduce<string | Buffer>(
+    firmarCon,
+    `AWS4${s3.secretAccessKey}`,
+  );
+  const firma = firmarCon(clave, ["AWS4-HMAC-SHA256", hora, ambito, pedido].join("\n")).toString("hex");
+  const respuesta = await fetch(url, {
+    headers: {
+      "x-amz-date": hora,
+      "x-amz-content-sha256": vacio,
+      authorization: `AWS4-HMAC-SHA256 Credential=${s3.accessKeyId}/${ambito}, SignedHeaders=${firmados}, Signature=${firma}`,
+    },
+  });
+  const xml = await respuesta.text();
+  if (!respuesta.ok || !xml.includes("<IsTruncated>false</IsTruncated>")) {
+    throw new Error(`No se pudo listar entero el bucket de prueba (${respuesta.status})`);
+  }
+  return [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map(([, k]) => k ?? "").sort();
+}
+
 /** Las migraciones del entorno; con `ambienteHasta`, las de ambiente solo hasta esa versión (T1-498). */
 export async function fuentesDelEntorno(ambienteHasta?: string): Promise<FuenteDePrueba[]> {
   const raiz = path.resolve(import.meta.dirname, "../../..");
@@ -117,16 +155,20 @@ export async function fuentesDelEntorno(ambienteHasta?: string): Promise<FuenteD
 
 /**
  * `reloj`: hora fija para las reglas que miran la fecha de hoy (el acto de la AC no puede ser futuro). `ambienteHasta`:
- * migra ambiente solo hasta esa versión; el resto, después, con `fuentesDelEntorno()`.
+ * migra ambiente solo hasta esa versión; el resto, después, con `fuentesDelEntorno()`. `bucket`: uno propio, para contar
+ * lo que queda en el almacén sin lo de los demás tests.
  */
-export async function prepararEntorno(opciones: { reloj?: Reloj; ambienteHasta?: string } = {}): Promise<Entorno> {
+export async function prepararEntorno(
+  opciones: { reloj?: Reloj; ambienteHasta?: string; bucket?: string } = {},
+): Promise<Entorno> {
   const s3 = await levantarS3DePrueba();
+  const bucket = opciones.bucket ?? "crm-pruebas-ambiente";
   const almacen = crearAlmacen(
     configuracionDesdeEntorno({
       ARCHIVOS_S3_ENDPOINT: s3.endpoint,
       ARCHIVOS_S3_ACCESS_KEY_ID: s3.accessKeyId,
       ARCHIVOS_S3_SECRET_ACCESS_KEY: s3.secretAccessKey,
-      ARCHIVOS_S3_BUCKET: "crm-pruebas-ambiente",
+      ARCHIVOS_S3_BUCKET: bucket,
       ARCHIVOS_RETENCION_DIAS: "1",
     }),
   );
@@ -180,6 +222,7 @@ export async function prepararEntorno(opciones: { reloj?: Reloj; ambienteHasta?:
     dependencias,
     app,
     token: (u) => emisor.tokenDe(u),
+    clavesEnElAlmacen: () => clavesDelBucket({ ...s3, bucket }),
     async cerrar() {
       await app.close();
       await base.cerrar();
