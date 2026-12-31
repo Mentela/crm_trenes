@@ -346,6 +346,42 @@ describe("cerrar a mano (ADR 0024, punto 6)", () => {
     expect(pedidos).toHaveLength(1);
   });
 
+  it("de la carpeta que no se pudo leer no dice que se borre: es la temporal entera de la máquina", async () => {
+    const { pedidos } = montar([
+      pagina([aviso({ tipo: "carpeta-de-exportacion-ilegible" })]),
+      () => new Response(null, { status: 204 }),
+    ]);
+    const dialogo = await abrirElCierre();
+    const texto = dialogo.textContent ?? "";
+    expect(texto).not.toContain("borrá la carpeta");
+    expect(texto).not.toContain("La carpeta se tiene que borrar");
+    expect(texto).toContain("Si la máquina sigue andando, no borres la carpeta");
+    expect(texto).toContain("Devolvele al sistema el permiso o el acceso para leerla");
+    const advertencia = document.getElementById(dialogo.getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(advertencia).toContain("No borres la carpeta entera");
+    expect(advertencia).toContain("las que empiezan con «crm-exportacion-»");
+    expect(advertencia).toContain("no alcanza con cambiarles el nombre ni con moverlas");
+    expect(advertencia).toContain("no se deshace");
+
+    // El motivo tampoco dice que se borró esa carpeta, ni al elegirlo ni en el aviso resuelto. El código es el mismo.
+    expect(within(dialogo).queryByRole("radio", { name: "Se borró la carpeta" })).toBeNull();
+    const motivo = "No queda adentro ninguna carpeta «crm-exportacion-»";
+    await userEvent.click(within(dialogo).getByRole("radio", { name: motivo }));
+    await confirmar(dialogo);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(pedidos[1]?.cuerpo).toEqual({ motivo: "carpeta-borrada-a-mano" });
+    expect(screen.getByRole("article").textContent).toContain(`Cómo${motivo}`);
+  });
+
+  it("de un aviso que la pantalla no conoce no dice qué borrar: manda a preguntar", async () => {
+    montar([pagina([aviso({ tipo: "otro-tipo" })])]);
+    const texto = (await abrirElCierre()).textContent ?? "";
+    expect(texto).not.toContain("borrá la carpeta");
+    expect(texto).not.toContain("se tiene que borrar");
+    expect(texto).toContain("No borres nada todavía");
+    expect(texto).toContain("preguntale a quien administra la máquina");
+  });
+
   it("sin motivo no manda nada, lo señala y lleva el foco a la primera opción", async () => {
     const { pedidos } = montar([pagina([aviso()])]);
     const dialogo = await abrirElCierre();

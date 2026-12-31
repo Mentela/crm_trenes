@@ -198,6 +198,24 @@ test("cerrar a mano, con teclado: pide confirmación, dice que no se deshace y m
   await sinViolacionesDeAxe(page);
 });
 
+test("el cierre de la carpeta que no se pudo leer dice que no se borre entera", async ({ page }, info) => {
+  const ilegible = { ...ABIERTO, tipo: "carpeta-de-exportacion-ilegible", ruta: "/tmp" };
+  await conSesionIniciada(page, "operacion-del-sistema");
+  await conLaApi(page);
+  await page.route("**/api/operacion/avisos**", (ruta) =>
+    ruta.fulfill({ json: { avisos: [ilegible], siguiente: null, consultadoEn: "2026-12-30T15:00:00.000Z" } }),
+  );
+  await page.goto("/");
+  await panel(page)
+    .getByRole("button", { name: /Cerrar a mano/ })
+    .click();
+  const dialogo = page.getByRole("dialog", { name: "Cerrar el aviso a mano" });
+  await expect(dialogo).toHaveAccessibleDescription(/No borres la carpeta entera.*no se deshace/);
+  await sinViolacionesDeAxe(page);
+  await sinScrollHorizontal(page);
+  await page.screenshot({ path: info.outputPath(`cierre-ilegible-${info.project.name}.png`) });
+});
+
 test("en el teléfono, los controles de los avisos miden al menos 44 px de alto", async ({ page }) => {
   await conSesionIniciada(page, "operacion-del-sistema");
   await conLaApi(page);

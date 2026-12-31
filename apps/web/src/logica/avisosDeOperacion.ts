@@ -55,7 +55,15 @@ const UNA_HORA = 3_600_000;
 export const sinRevisarHaceMasDeUnaHora = ({ resueltoEn, ultimaRevision, consultadoEn }: AvisoLeido): boolean =>
   resueltoEn === null && Date.parse(consultadoEn) - Date.parse(ultimaRevision) > UNA_HORA;
 
-type Explicacion = { titulo: string; texto: string };
+/** Qué dice la confirmación del cierre a mano: depende de qué es la carpeta del aviso. */
+type Cierre = {
+  /** Qué hacer, en vez de cerrarlo, si la máquina no está dada de baja. */
+  siSigueAndando: string;
+  /** Qué borrar en una dada de baja: lo que se resalta y cómo sigue. */
+  queBorrar: { resaltado: string; sigue: string };
+  motivos: Readonly<Record<MotivoDeCierre, string>>;
+};
+type Explicacion = { titulo: string; texto: string; cierre: Cierre };
 
 const TIPOS: Readonly<Record<string, Explicacion>> = {
   "resto-de-exportacion-sin-borrar": {
@@ -63,19 +71,58 @@ const TIPOS: Readonly<Record<string, Explicacion>> = {
     texto:
       "Una exportación se cortó y el sistema no pudo borrar lo que dejó en el disco. La carpeta puede tener datos " +
       "personales sin cifrar.",
+    cierre: {
+      siSigueAndando: "borrá la carpeta y el aviso se cierra solo.",
+      queBorrar: {
+        resaltado: "La carpeta se tiene que borrar",
+        sigue:
+          ": no alcanza con cambiarle el nombre ni con moverla, porque los datos personales seguirían en el disco y el " +
+          "sistema dejaría de buscarlos.",
+      },
+      motivos: MOTIVOS_DE_CIERRE,
+    },
   },
   "carpeta-de-exportacion-ilegible": {
     titulo: "No se pudo revisar la carpeta de exportaciones",
     texto:
       "El sistema no pudo leer la carpeta donde arma las exportaciones, así que no sabe si quedó algo sin borrar. " +
       "Puede haber datos personales sin cifrar.",
+    // Esta carpeta no es un resto: es donde el worker arma las exportaciones, y puede ser la temporal de toda la máquina.
+    // Borrada, no sale ninguna exportación y el aviso no se cierra solo, porque para eso hay que poder leerla.
+    cierre: {
+      siSigueAndando:
+        "no borres la carpeta: ahí se arman las exportaciones. Devolvele al sistema el permiso o el acceso para leerla; lo " +
+        "normal es que el aviso se cierre solo en la revisión siguiente.",
+      queBorrar: {
+        resaltado: "No borres la carpeta entera",
+        sigue:
+          ": puede ser la temporal de toda la máquina. Hay que borrar, de las carpetas que tiene adentro, las que " +
+          "empiezan con «crm-exportacion-»; no alcanza con cambiarles el nombre ni con moverlas, porque los datos " +
+          "personales seguirían en el disco y el sistema dejaría de buscarlos.",
+      },
+      motivos: {
+        ...MOTIVOS_DE_CIERRE,
+        "carpeta-borrada-a-mano": "No queda adentro ninguna carpeta «crm-exportacion-»",
+      },
+    },
   },
 };
 
+const desconocido = (tipo: string): Explicacion => ({
+  titulo: "Hay un problema en una máquina",
+  texto: `La pantalla todavía no sabe explicar este aviso: ${tipo}.`,
+  cierre: {
+    siSigueAndando: "hay que resolver el problema ahí, no cerrar el aviso.",
+    queBorrar: {
+      resaltado: "No borres nada todavía",
+      sigue: ": la pantalla no sabe explicar este aviso. Primero preguntale a quien administra la máquina.",
+    },
+    motivos: MOTIVOS_DE_CIERRE,
+  },
+});
+
 export const explicarTipo = (tipo: string): Explicacion =>
-  Object.hasOwn(TIPOS, tipo)
-    ? (TIPOS[tipo] as Explicacion)
-    : { titulo: "Hay un problema en una máquina", texto: `La pantalla todavía no sabe explicar este aviso: ${tipo}.` };
+  Object.hasOwn(TIPOS, tipo) ? (TIPOS[tipo] as Explicacion) : desconocido(tipo);
 
 const CAUSAS: Readonly<Record<string, string>> = {
   EACCES: "El sistema no tiene permiso sobre la carpeta",
@@ -97,10 +144,11 @@ export const explicarCausa = (codigo: string): string =>
 /** Un código que se puede buscar o pasarle a quien administra la máquina; `SIN_CODIGO` no dice nada. */
 export const codigoParaMostrar = (codigo: string): string | null => (codigo === "SIN_CODIGO" ? null : codigo);
 
-export function explicarResolucion(resolucion: string | null): string {
+/** El mismo motivo se dice distinto según el tipo de aviso. */
+export function explicarResolucion(resolucion: string | null, tipo = ""): string {
   if (resolucion === "ya-no-esta") return "El sistema volvió a revisar y el problema ya no está";
   if (resolucion !== null && Object.hasOwn(MOTIVOS_DE_CIERRE, resolucion)) {
-    return MOTIVOS_DE_CIERRE[resolucion as MotivoDeCierre];
+    return explicarTipo(tipo).cierre.motivos[resolucion as MotivoDeCierre];
   }
   return resolucion ?? "Sin dato";
 }

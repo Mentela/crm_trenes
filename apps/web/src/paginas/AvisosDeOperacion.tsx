@@ -37,7 +37,6 @@ import {
   explicarTipo,
   type FallaDelCierre,
   fechaYHora,
-  MOTIVOS_DE_CIERRE,
   type MotivoDeCierre,
   sinRevisarHaceMasDeUnaHora,
   unirPaginas,
@@ -350,7 +349,7 @@ function Aviso({ aviso, usuario, cerradoAca, alPedirCierre }: PropsDeAviso) {
         {!abierto && (
           <>
             <Dato nombre="Resuelto">{aviso.resueltoEn ? <Hora de={aviso.resueltoEn} /> : "Recién"}</Dato>
-            <Dato nombre="Cómo">{explicarResolucion(cerradoAca ?? aviso.resolucion)}</Dato>
+            <Dato nombre="Cómo">{explicarResolucion(cerradoAca ?? aviso.resolucion, aviso.tipo)}</Dato>
             <Dato nombre="Quién lo cerró">{cerradoAca ? "Vos" : explicarCierre(aviso.cerradoPor, usuario)}</Dato>
           </>
         )}
@@ -364,8 +363,6 @@ function Aviso({ aviso, usuario, cerradoAca, alPedirCierre }: PropsDeAviso) {
   );
 }
 
-const MOTIVOS = Object.entries(MOTIVOS_DE_CIERRE) as [MotivoDeCierre, string][];
-
 type PropsDeCierre = {
   aviso: AvisoLeido;
   cliente: Pedir;
@@ -375,11 +372,13 @@ type PropsDeCierre = {
 };
 
 /**
- * La confirmación del cierre a mano (ADR 0024, punto 6): es para una máquina dada de baja, no se deshace y la carpeta
- * tiene que estar borrada. Con otro nombre o en otro lugar, el sistema ya no la busca y los datos personales siguen ahí.
+ * La confirmación del cierre a mano (ADR 0024, punto 6): es para una máquina dada de baja, no se deshace y los restos
+ * tienen que estar borrados. Con otro nombre o en otro lugar, el sistema ya no los busca y los datos personales siguen
+ * ahí. Qué se borra depende del tipo: la carpeta de un aviso puede ser un resto o la temporal entera de la máquina.
  */
 function CierreAMano({ aviso, cliente, alSalir, alCerrar, alVolverAPedir }: PropsDeCierre) {
   const id = useId();
+  const { siSigueAndando, queBorrar, motivos } = explicarTipo(aviso.tipo).cierre;
   const dialogo = useRef<HTMLDialogElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
   const [motivo, setMotivo] = useState<MotivoDeCierre | null>(null);
@@ -426,18 +425,14 @@ function CierreAMano({ aviso, cliente, alSalir, alCerrar, alVolverAPedir }: Prop
         <dl className="ficha">
           <Lugar aviso={aviso} />
         </dl>
-        <p>
-          Es solo para una máquina dada de baja, que ya nadie revisa. Si la máquina sigue andando, borrá la carpeta y el
-          aviso se cierra solo.
-        </p>
+        <p>Es solo para una máquina dada de baja, que ya nadie revisa. Si la máquina sigue andando, {siSigueAndando}</p>
         <p className="avisos-op__alerta" id={`${id}-advertencia`}>
-          La carpeta se tiene que <b>borrar</b>: no alcanza con cambiarle el nombre ni con moverla, porque los datos
-          personales seguirían en el disco y el sistema dejaría de buscarlos. Cerrar el aviso no borra nada y{" "}
-          <b>no se deshace</b>. Queda registrado con tu usuario.
+          <b>{queBorrar.resaltado}</b>
+          {queBorrar.sigue} Cerrar el aviso no borra nada y <b>no se deshace</b>. Queda registrado con tu usuario.
         </p>
         <fieldset className="cierre__motivos" aria-describedby={falta ? `${id}-falta` : undefined}>
           <legend className="campo__etiqueta">Qué se hizo</legend>
-          {MOTIVOS.map(([valor, texto]) => (
+          {(Object.entries(motivos) as [MotivoDeCierre, string][]).map(([valor, texto]) => (
             <label key={valor} className="cierre__opcion">
               <input
                 type="radio"
