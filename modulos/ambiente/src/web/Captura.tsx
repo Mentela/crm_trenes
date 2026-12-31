@@ -51,6 +51,7 @@ import {
   type Posicion,
   RUTA_DE_PASIVOS,
   RUTA_DE_PUNTOS,
+  segunElAlcance,
   TIPOS_DE_FOTO,
   ubicacionesPermitidas,
   validarPasivo,
@@ -210,15 +211,19 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
     relevadoEl: hoyEnArgentina(dispositivo.ahora()),
   });
 
-  const [datos, setDatos] = useState<Formulario>(inicial);
+  const [cargados, setDatos] = useState<Formulario>(inicial);
   const [fotos, setFotos] = useState<FotoCapturada[]>([]);
   const [leyendoFotos, setLeyendoFotos] = useState(false);
-  const [faltas, setFaltas] = useState<Faltas>({});
+  const [faltasDeLoCargado, setFaltas] = useState<Faltas>({});
   const [problema, setProblema] = useState("");
   const [resultado, setResultado] = useState("");
   const [enviando, setEnviando] = useState(false);
   // El registro rechazado que se está corrigiendo: sale de la cola recién cuando el corregido queda guardado (T1-683).
   const [corrigiendo, setCorrigiendo] = useState<EntradaDeCola | null>(null);
+  // Se muestra, se controla y se manda siempre esto, también si el alcance cambia con la pantalla abierta (T1-683).
+  const enAlcance = segunElAlcance(cargados, ubicaciones, { corrigiendo: corrigiendo !== null });
+  const datos = enAlcance.datos;
+  const faltas: Faltas = { ...faltasDeLoCargado, ...enAlcance.faltas };
   const porCorregir = useRef(new URLSearchParams(globalThis.location?.search).get(PARAMETRO_CORREGIR));
 
   useEffect(() => {
@@ -416,7 +421,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                 etiqueta="Línea"
                 name="linea"
                 opciones={opcionesDeLinea}
-                vacia={opcionesDeLinea.length > 1 ? "Elegí la línea" : undefined}
+                vacia={opcionesDeLinea.length > 1 || !datos.linea ? "Elegí la línea" : undefined}
                 value={datos.linea}
                 error={faltas.linea}
                 onChange={(e) => cambiar("linea")(e.target.value)}
@@ -426,7 +431,7 @@ export function Captura({ clase, cola: colaRecibida, dispositivo = dispositivoDe
                   etiqueta="Ramal"
                   name="ramal"
                   opciones={ubicaciones.ramales.map((r) => ({ valor: r, texto: `Ramal ${r}` }))}
-                  vacia={ubicaciones.ramales.length > 1 ? "Elegí el ramal" : undefined}
+                  vacia={ubicaciones.ramales.length > 1 || !datos.ramal ? "Elegí el ramal" : undefined}
                   value={datos.ramal}
                   error={faltas.ramal}
                   onChange={(e) => cambiar("ramal")(e.target.value)}

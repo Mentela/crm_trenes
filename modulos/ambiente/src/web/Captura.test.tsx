@@ -6,7 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jpegConExif, jpegSinExif } from "../pruebas.test-utils.ts";
 import { CapturaDePasivo, CapturaDePunto, type Dispositivo } from "./Captura.tsx";
 import { aBase64, RUTA_DE_PASIVOS, RUTA_DE_PUNTOS } from "./modelo.ts";
-import { CUADRILLA, conConexion, json, montar, nuevaCola, type Responder, sinRed } from "./pruebas.test-utils.tsx";
+import {
+  CUADRILLA,
+  conConexion,
+  json,
+  montar,
+  nuevaCola,
+  type Responder,
+  sinRed,
+  TODO,
+} from "./pruebas.test-utils.tsx";
 
 /** La hora del teléfono cuando se sacó la foto; el envío pasa días después. */
 const SACADA = Date.parse("2026-11-26T10:00:00Z");
@@ -439,6 +448,217 @@ describe("un número que no entra en su columna (T1-683)", () => {
       "El registro que ibas a corregir ya no está en este teléfono.",
     );
     expect(campoDeExtension().value).toBe("");
+  });
+});
+
+describe("lo que se corrige ya no está en el alcance (T1-683, contrato 7.2.10.2)", () => {
+  type Alcance = NonNullable<NonNullable<Parameters<typeof montar>[2]>["permitido"]>;
+  const UNO: Alcance = { lineas: ["belgrano"], ramales: ["c3"] };
+  const SIN_LA_LINEA = "Ya no tenés asignada la línea San Martín. Elegí otra o descartá este registro.";
+  const SIN_EL_RAMAL = "Ya no tenés asignado el ramal sm1. Elegí otro o descartá este registro.";
+  const PANTALLA = { punto: CapturaDePunto, pasivo: CapturaDePasivo };
+  const PROPIO = {
+    punto: { km: 12.4 },
+    pasivo: { kmInicio: 12.4, kmFin: 12.65, tipo: "basural", extensionEstimadaM: 12.35 },
+  };
+
+  /** Abre «Corregir» sobre un registro capturado sin señal que la API rechazó con 404 al enviarlo. */
+  async function corregir(
+    clase: "punto" | "pasivo",
+    permitido: Alcance | undefined,
+    cambios: Record<string, unknown> = {},
+  ) {
+    const cola = nuevaCola();
+    const cuerpo = {
+      linea: "san-martin",
+      ramal: "sm1",
+      ...PROPIO[clase],
+      descripcion: "Rezago junto a la vía",
+      relevadoEl: "2026-11-20",
+      fotos: [
+        {
+          tipo: "image/jpeg",
+          contenido: aBase64(jpegSinExif()),
+          dispositivo: { tomadaEn: "2026-11-20T13:00:00.000Z", posicion: { lat: -26.7, lon: -65.3 } },
+        },
+      ],
+      ...cambios,
+    };
+    const ruta = clase === "punto" ? RUTA_DE_PUNTOS : RUTA_DE_PASIVOS;
+    const { clave } = await cola.encolar(
+      { ruta, metodo: "POST", cuerpo, descripcion: "Registro viejo", sinConexion: true },
+      CUADRILLA,
+    );
+    await cola.enviarPendientes({
+      usuario: () => CUADRILLA,
+      pedir: async () => json({ detail: "No existe el ramal." }, 404),
+    });
+    history.replaceState(null, "", `/modulos/ambiente/campo/${clase}?corregir=${clave}`);
+    const Pantalla = PANTALLA[clase];
+    const montado = montar(
+      (c) => <Pantalla params={{}} cola={c} dispositivo={dispositivo} />,
+      ({ metodo }) => (metodo === "POST" ? json({}, 201) : json({ puntos: [], pasivos: [], siguiente: null })),
+      { cola, permitido },
+    );
+    await screen.findByText(/Estás corrigiendo «Registro viejo»/);
+    return { ...montado, cuerpo, usuario: userEvent.setup() };
+  }
+
+  const seleccion = (nombre: string) => screen.getByRole("combobox", { name: nombre }) as HTMLSelectElement;
+  /** Lo que la persona lee en el `select`, no el valor que guarda la pantalla. */
+  const seLee = (nombre: string) => seleccion(nombre).selectedOptions[0]?.textContent;
+  const opcionesDe = (nombre: string) => [...seleccion(nombre).options].map((o) => o.textContent);
+  const seDescribeCon = (campo: HTMLElement) =>
+    (campo.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+  const guardar = (usuario: ReturnType<typeof userEvent.setup>) =>
+    usuario.click(screen.getByRole("button", { name: /^Guardar/ }));
+
+  afterEach(() => history.replaceState(null, "", "/"));
+
+  it.each([
+    ["REQ-AMB-001", "punto"],
+    ["REQ-AMB-002", "pasivo"],
+  ] as const)(
+    "%s: con una sola línea y un solo ramal, el %s no muestra una ubicación que no es la que se manda",
+    async (_, clase) => {
+      const { usuario, cola, escrituras, cuerpo } = await corregir(clase, UNO);
+      expect(seLee("Línea")).toBe("Elegí la línea");
+      expect(seLee("Ramal")).toBe("Elegí el ramal");
+      expect(opcionesDe("Línea")).toEqual(["Elegí la línea", "Belgrano"]);
+      expect(opcionesDe("Ramal")).toEqual(["Elegí el ramal", "Ramal c3"]);
+      expect(seDescribeCon(seleccion("Línea"))).toBe(SIN_LA_LINEA);
+      expect(seDescribeCon(seleccion("Ramal"))).toBe(SIN_EL_RAMAL);
+      expect(seleccion("Ramal").getAttribute("aria-invalid")).toBe("true");
+
+      // Sin elegir no se guarda: ni se manda ni entra a la cola.
+      await guardar(usuario);
+      expect(screen.getByRole("alert").textContent).toBe("Faltan corregir 2 datos antes de guardar.");
+      expect(document.activeElement).toBe(seleccion("Línea"));
+      expect(seDescribeCon(seleccion("Ramal"))).toBe(SIN_EL_RAMAL);
+      expect(escrituras()).toEqual([]);
+      expect((await entradas(cola)).map((e) => e.estado)).toEqual(["rechazado"]);
+
+      await usuario.selectOptions(seleccion("Línea"), "Belgrano");
+      await usuario.selectOptions(seleccion("Ramal"), "Ramal c3");
+      expect(screen.queryByText(SIN_LA_LINEA)).toBeNull();
+      expect(screen.queryByText(SIN_EL_RAMAL)).toBeNull();
+      await guardar(usuario);
+      await screen.findByText(/registrado en la línea de base\./);
+      expect(escrituras().map((p) => p.cuerpo)).toEqual([{ ...cuerpo, linea: "belgrano", ramal: "c3" }]);
+      expect(await entradas(cola)).toEqual([]);
+    },
+  );
+
+  it("REQ-AMB-001: si vuelve a la opción vacía, se ve vacía y no se guarda", async () => {
+    const { usuario, escrituras } = await corregir("punto", UNO);
+    await usuario.selectOptions(seleccion("Línea"), "Belgrano");
+    await usuario.selectOptions(seleccion("Ramal"), "");
+    expect(seLee("Ramal")).toBe("Elegí el ramal");
+    await guardar(usuario);
+    expect(document.activeElement).toBe(seleccion("Ramal"));
+    expect(escrituras()).toEqual([]);
+  });
+
+  it("REQ-AMB-001: con varias líneas y ramales, los dos quedan sin elegir y dicen por qué", async () => {
+    const { usuario, escrituras, cuerpo } = await corregir("punto", {
+      lineas: ["belgrano", "urquiza"],
+      ramales: ["c3", "c14"],
+    });
+    expect(opcionesDe("Línea")).toEqual(["Elegí la línea", "Belgrano", "Urquiza"]);
+    expect(seLee("Línea")).toBe("Elegí la línea");
+    expect(seDescribeCon(seleccion("Línea"))).toBe(SIN_LA_LINEA);
+    expect(seLee("Ramal")).toBe("Elegí el ramal");
+    expect(seDescribeCon(seleccion("Ramal"))).toBe(SIN_EL_RAMAL);
+    await usuario.selectOptions(seleccion("Línea"), "Urquiza");
+    await usuario.selectOptions(seleccion("Ramal"), "Ramal c14");
+    await guardar(usuario);
+    await screen.findByText("Punto registrado en la línea de base.");
+    expect(escrituras()[0]?.cuerpo).toEqual({ ...cuerpo, linea: "urquiza", ramal: "c14" });
+  });
+
+  it("REQ-AMB-001: si solo perdió el ramal, la línea queda como estaba", async () => {
+    const { usuario, escrituras, cuerpo } = await corregir("punto", { lineas: ["san-martin"], ramales: ["sm2"] });
+    expect(seLee("Línea")).toBe("San Martín");
+    expect(opcionesDe("Línea")).toEqual(["San Martín"]);
+    expect(seLee("Ramal")).toBe("Elegí el ramal");
+    await guardar(usuario);
+    expect(screen.getByRole("alert").textContent).toBe("Falta corregir 1 dato antes de guardar.");
+    expect(document.activeElement).toBe(seleccion("Ramal"));
+    await usuario.selectOptions(seleccion("Ramal"), "Ramal sm2");
+    await guardar(usuario);
+    await screen.findByText("Punto registrado en la línea de base.");
+    expect(escrituras()[0]?.cuerpo).toEqual({ ...cuerpo, ramal: "sm2" });
+  });
+
+  it("REQ-AMB-001: con una línea y todos sus ramales, falta la línea y el ramal se lee tal cual para cambiarlo", async () => {
+    const { usuario, escrituras, cuerpo } = await corregir("punto", { lineas: ["belgrano"], ramales: TODO.ramales });
+    expect(seLee("Línea")).toBe("Elegí la línea");
+    expect(seDescribeCon(seleccion("Línea"))).toBe(SIN_LA_LINEA);
+    const ramal = screen.getByRole("textbox", { name: "Ramal" }) as HTMLInputElement;
+    expect(ramal.value).toBe("sm1");
+    await usuario.selectOptions(seleccion("Línea"), "Belgrano");
+    await usuario.clear(ramal);
+    await usuario.type(ramal, "c3");
+    await guardar(usuario);
+    await screen.findByText("Punto registrado en la línea de base.");
+    expect(escrituras()[0]?.cuerpo).toEqual({ ...cuerpo, linea: "belgrano", ramal: "c3" });
+  });
+
+  it.each([
+    ["sin restricción", undefined],
+    ["con esa sola línea y ese solo ramal", { lineas: ["san-martin"], ramales: ["sm1"] }],
+    ["con varias que la incluyen", { lineas: ["belgrano", "san-martin"], ramales: ["c3", "sm1"] }],
+  ] as [string, Alcance | undefined][])(
+    "REQ-AMB-001: si sigue en el alcance (%s), se abre con su ubicación y sale igual",
+    async (_, permitido) => {
+      const { usuario, escrituras, cuerpo } = await corregir("punto", permitido);
+      expect(seLee("Línea")).toBe("San Martín");
+      if (permitido) expect(seLee("Ramal")).toBe("Ramal sm1");
+      else expect((screen.getByRole("textbox", { name: "Ramal" }) as HTMLInputElement).value).toBe("sm1");
+      if (permitido?.ramales.length === 1) {
+        expect(opcionesDe("Línea")).toEqual(["San Martín"]);
+        expect(opcionesDe("Ramal")).toEqual(["Ramal sm1"]);
+      }
+      expect(screen.queryByText(/Ya no tenés/)).toBeNull();
+      await guardar(usuario);
+      await screen.findByText("Punto registrado en la línea de base.");
+      expect(escrituras()[0]?.cuerpo).toEqual(cuerpo);
+    },
+  );
+
+  it("REQ-AMB-001: si el alcance cambia con una captura nueva abierta, tampoco manda la ubicación que no se ve", async () => {
+    const usuario = userEvent.setup();
+    const { cambiarAlcance, escrituras } = capturarPunto(
+      ({ metodo }) => (metodo === "POST" ? json({}, 201) : json({ puntos: [], siguiente: null })),
+      { permitido: { lineas: ["san-martin"], ramales: ["sm1"] } },
+    );
+    await usuario.type(screen.getByRole("textbox", { name: "Km" }), "12,4");
+    await usuario.type(screen.getByRole("textbox", { name: "Descripción" }), "Banquina con residuos");
+    await usuario.upload(screen.getByLabelText("Sacar o elegir fotos"), foto());
+    await screen.findByRole("img", { name: "Foto 1: IMG_0001.jpg" });
+    cambiarAlcance(UNO);
+    expect(seLee("Línea")).toBe("Elegí la línea");
+    // Todavía no es un registro guardado: no hay nada que descartar.
+    expect(seDescribeCon(seleccion("Ramal"))).toBe("Ya no tenés asignado el ramal sm1. Elegí otro.");
+    await guardar(usuario);
+    expect(escrituras()).toEqual([]);
+    await usuario.selectOptions(seleccion("Línea"), "Belgrano");
+    await usuario.selectOptions(seleccion("Ramal"), "Ramal c3");
+    await guardar(usuario);
+    await screen.findByText("Punto registrado en la línea de base.");
+    expect(escrituras()[0]?.cuerpo).toMatchObject({ linea: "belgrano", ramal: "c3" });
+  });
+
+  it("REQ-AMB-002: un tipo que ya no está en el catálogo se ve sin elegir, con su falta, y no se manda", async () => {
+    const { usuario, escrituras } = await corregir("pasivo", undefined, { tipo: "tipo_viejo" });
+    expect(seLee("Tipo")).toBe("Elegí el tipo");
+    expect(seDescribeCon(seleccion("Tipo"))).toBe("Elegí el tipo de pasivo.");
+    await guardar(usuario);
+    expect(document.activeElement).toBe(seleccion("Tipo"));
+    expect(escrituras()).toEqual([]);
   });
 });
 

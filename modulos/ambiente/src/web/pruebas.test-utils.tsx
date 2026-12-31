@@ -13,7 +13,7 @@ import {
   type UsuarioWeb,
 } from "@crm/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
@@ -72,11 +72,22 @@ export function montar(
       return responder(pedido);
     }),
   );
+  let alcance = permitido;
+  const oyentes = new Set<() => void>();
   const sesion: FuenteDeSesion = {
     usuario: () => CUADRILLA,
-    alcancePermitido: () => permitido,
-    suscribir: () => () => {},
+    alcancePermitido: () => alcance,
+    suscribir: (oyente) => {
+      oyentes.add(oyente);
+      return () => oyentes.delete(oyente);
+    },
   };
+  /** Le cambian el alcance con la pantalla abierta: así llega al renovarse el token. */
+  const cambiarAlcance = (nuevo: AlcancePermitido) =>
+    act(() => {
+      alcance = nuevo;
+      for (const oyente of oyentes) oyente();
+    });
   const consultas = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const resultado = render(
     <ProveedorSesion sesion={sesion}>
@@ -85,5 +96,5 @@ export function montar(
       </ProveedorAlcance>
     </ProveedorSesion>,
   );
-  return { ...resultado, pedidos, cola, escrituras: () => pedidos.filter((p) => p.metodo !== "GET") };
+  return { ...resultado, pedidos, cola, cambiarAlcance, escrituras: () => pedidos.filter((p) => p.metodo !== "GET") };
 }

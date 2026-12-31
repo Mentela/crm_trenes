@@ -42,7 +42,7 @@ El worker registra `crearTareasDeAmbiente({ concesion, avisoDiasAntes, empresasC
   | Cantidad de un retiro de residuos | `numeric(14, 3)`, mayor que 0 | hasta tres decimales, de 0,001 a 99.999.999.999,999 |
 
   Los decimales se cuentan en el texto del número, no con multiplicaciones (`4.35 * 100` no da 435). En la pantalla se cuentan en lo que se escribió: «1.500» lleva tres y no pasa por 1,5. En la API, en el número que dio el JSON. El km de un incidente viene del evento del suceso y no pasa por esta regla: su columna de origen es igual.
-- **Un alta rechazada en el teléfono** (T1-683): la lista de pendientes muestra el motivo y ofrece «Corregir», que abre la captura con lo cargado y sus mismas fotos (con la hora y la posición de cuando se sacaron). El corregido es un envío nuevo, con otra clave; al guardarse, en el servidor o en la cola, el rechazado sale de la lista.
+- **Un alta rechazada en el teléfono** (T1-683): la lista de pendientes muestra el motivo y ofrece «Corregir», que abre la captura con lo cargado y sus mismas fotos (con la hora y la posición de cuando se sacaron). El corregido es un envío nuevo, con otra clave; al guardarse, en el servidor o en la cola, el rechazado sale de la lista. La línea o el ramal que ya no está en el alcance de la persona queda sin elegir, con el motivo, y no se guarda hasta que elija (contrato 7.2.10.2).
 
 ## Versiones de la línea de base (REQ-AMB-003)
 

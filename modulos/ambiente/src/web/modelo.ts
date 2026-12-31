@@ -331,6 +331,31 @@ export function ubicacionesPermitidas({ lineas, ramales }: AlcancePermitido): {
   };
 }
 
+/**
+ * Los datos como se ven con las líneas y los ramales que la persona tiene ahora (contrato 7.2.10.2): lo que ya no está en
+ * su alcance queda sin elegir, con el motivo. Un `select` cuyo valor no está entre sus opciones muestra otra, y se mandaría
+ * una ubicación distinta de la que se lee (T1-683).
+ */
+export function segunElAlcance<T extends Ubicacion>(
+  datos: T,
+  { lineas, ramales }: ReturnType<typeof ubicacionesPermitidas>,
+  { corrigiendo }: { corrigiendo: boolean },
+): { datos: T; faltas: Faltas } {
+  const salida = corrigiendo ? " o descartá este registro." : ".";
+  const vigentes = { ...datos };
+  const faltas: Faltas = {};
+  if (datos.linea && !lineas.some((l) => l.id === datos.linea)) {
+    const nombre = LINEAS.find((l) => l.id === datos.linea)?.nombre ?? datos.linea;
+    vigentes.linea = "";
+    faltas.linea = `Ya no tenés asignada la línea ${nombre}. Elegí otra${salida}`;
+  }
+  if (datos.ramal && ramales && !ramales.includes(datos.ramal)) {
+    vigentes.ramal = "";
+    faltas.ramal = `Ya no tenés asignado el ramal ${datos.ramal}. Elegí otro${salida}`;
+  }
+  return { datos: vigentes, faltas };
+}
+
 /** `AAAA-MM-DD` como `dd/mm/aaaa`. */
 export function fechaCorta(fecha: string): string {
   const [anio, mes, dia] = fecha.slice(0, 10).split("-");

@@ -54,6 +54,14 @@ Un pasivo con una extensión de 0,004 o de 12345678901 pasa los controles de la 
 - El reintento de un envío **ya guardado** contesta como antes, aunque sus números no cumplan la regla: por eso los números se controlan dentro de `controlar`, después de buscar el envío. No cambió `aplicacion/envios.ts` ni lo que se sella.
 - Si un envío había quedado anotado con sus fotos subidas y sin guardar, esas fotos siguen anotadas y el corregido las sube otra vez.
 
+**Si la ubicación del rechazado ya no está en el alcance de la persona** (pedido al leer la PR #680; contrato 7.2.10.2). Caso: un punto cargado sin señal en san-martin/sm1, le cambian el alcance a belgrano/c3 y el envío vuelve con 404. Al abrir «Corregir», la lista mostraba «Belgrano» y «Ramal c3», pero se volvía a mandar san-martin/sm1: el mismo rechazo, y con una sola opción no había cómo cambiarla.
+
+- La línea o el ramal que ya no está en el alcance queda sin elegir, con el motivo al lado: «Ya no tenés asignado el ramal sm1. Elegí otro o descartá este registro.» No se guarda hasta que la persona elige.
+- Lo que se muestra, se controla y se manda sale de un solo lugar (`segunElAlcance`, en `src/web/modelo.ts`). Vale también para una captura nueva si el alcance cambia con la pantalla abierta: tenía el mismo problema.
+- Con todos los ramales permitidos, el ramal se escribe y se lee tal cual: solo se controla la línea.
+- Los otros `select`: el tipo de pasivo es el único y no tiene el problema (siempre ofrece «Elegí el tipo» y un valor fuera del catálogo no se guarda). Quedó con su test.
+- Si la ubicación sigue en el alcance, nada cambia.
+
 **Los otros números del módulo:** tenían el mismo problema y se arreglaron acá.
 
 | Flujo | Qué pasaba |
@@ -62,6 +70,8 @@ Un pasivo con una extensión de 0,004 o de 12345678901 pasa los controles de la 
 | Residuos, inspecciones y gestión social, km | 5,2504 se redondeaba sin avisar |
 | Pasivos detectados, km | un km casi entero, como 999.999,9999999999, pasaba el control |
 | Incidentes | sin cambios: el km viene del evento del suceso, de una columna igual, y nadie lo escribe acá |
+
+**Esta PR frena para una persona** porque toca `apps/web/e2e/ambiente.spec.ts` y `apps/web/e2e/api-ambiente-falsa.ts`. El primero solo suma dos tests y el segundo suma la ruta de pasivos y pasa a una función común el rechazo simulado: ningún assert existente cambia.
 
 **Tests:** ningún assert existente cambió. Los dos del reintento de lo ya guardado y el de los km comunes ya pasaban con el código anterior: cuidan que no se rompa.
 
@@ -76,7 +86,7 @@ Un pasivo con una extensión de 0,004 o de 12345678901 pasa los controles de la 
 
 - **Tema:** 1. Actas, inventario inicial y escudo del 9.6.7
 - **Prioridad:** alta
-- **Qué cambió:** en ambiente, un número que no entra en la base (una extensión de 0,004 metros o de 12345678901, un km con cuatro decimales) se rechaza con un mensaje que dice cuántos decimales admite y cuál es el máximo. Antes el servidor fallaba y la carga del teléfono quedaba trabada, o el número se guardaba redondeado sin avisar. Un punto o un pasivo rechazado ahora se puede abrir en el teléfono, corregir y mandar otra vez con sus mismas fotos.
+- **Qué cambió:** en ambiente, un número que no entra en la base (una extensión de 0,004 metros o de 12345678901, un km con cuatro decimales) se rechaza con un mensaje que dice cuántos decimales admite y cuál es el máximo. Antes el servidor fallaba y la carga del teléfono quedaba trabada, o el número se guardaba redondeado sin avisar. Un punto o un pasivo rechazado ahora se puede abrir en el teléfono, corregir y mandar otra vez con sus mismas fotos. Si la persona ya no tiene asignada esa línea o ese ramal, la pantalla se lo dice y le pide elegir otro antes de guardar.
 - **Por qué es sensible:** la línea de base prueba qué pasivos ambientales ya estaban antes de la toma de posesión (contrato 19.4.1 y 9.6.7). Con la cola trabada, todo lo cargado después no salía, y la única salida era cerrar la sesión, que lo borraba.
 - **Qué mirar:** al corregir un rechazado se conservan la hora y la posición de cada foto tal como quedaron al sacarla, y la persona puede cambiar todo lo demás, también el km y la fecha del relevamiento. ¿Está bien, o al corregir solo se debería poder cambiar lo que se rechazó?
 - **Si está mal:** se limita qué campos se pueden cambiar al corregir, en la pantalla; no toca lo guardado. Lo que se guardó redondeado antes de este cambio queda como está y se puede corregir a mano; el número escrito originalmente no se recupera.
