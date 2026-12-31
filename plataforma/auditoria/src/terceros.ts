@@ -241,8 +241,8 @@ function validarUsuario(usuario: UsuarioQueVerifica) {
  * Las transacciones son propias y se confirman antes de lanzar: el rechazo queda en la cadena aunque el pedido que la
  * llamó se deshaga. Por eso `db` es la conexión raíz (`Kysely`), nunca una transacción: con una, el rollback del
  * pedido se llevaría el registro del rechazo; se lanza un error de uso. Quien la llama no tiene que tener tomada la
- * cabeza de la cadena (una escritura auditada sin confirmar): esta función audita en otra conexión y esperaría para
- * siempre. Los anclajes y el plazo de `opciones` los pone la composición (`anclarCabeza()`); nunca el pedido.
+ * cabeza de la cadena (una escritura auditada sin confirmar): esta función audita en otra conexión, se esperaría a sí
+ * misma y terminaría en 503 `auditoria-ocupada` al vencer el tope de `auditar()`. Los anclajes y el plazo de `opciones` los pone la composición (`anclarCabeza()`); nunca el pedido.
  *
  * Anclajes (ADR 0021, puntos 3, 5 y 6): el proveedor perezoso de `opciones.anclajes` es obligatorio (T1-308); se llama con el rol y el
  * cuerpo válido, antes de la cola y del turno; si falla, 503 `anclajes-no-disponibles` sin registro ni cuenta. Después
