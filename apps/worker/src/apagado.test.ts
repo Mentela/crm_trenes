@@ -1,8 +1,9 @@
 import { EventEmitter } from "node:events";
 import pino from "pino";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { instalarApagado } from "./apagado.ts";
 import { logDePrueba } from "./exportacion/pruebas.test-utils.ts";
+import { crearLog } from "./log.ts";
 
 const log = pino({ level: "silent" });
 
@@ -73,5 +74,33 @@ describe("apagado prolijo del proceso", () => {
     desinstalar();
     expect(proceso.listenerCount("SIGTERM")).toBe(0);
     expect(proceso.listenerCount("SIGINT")).toBe(0);
+  });
+});
+
+describe("la última línea del apagado cuando el log no se puede escribir (T1-635)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const alSalir = crearLog("info", {
+    write() {
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    },
+  });
+
+  it("REQ-PLA-003: si el apagado falló, el resumen va a la salida de error, sin el mensaje, y sale con 1", async () => {
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    const proceso = new EventEmitter();
+    const salir = vi.fn();
+    const detener = async () => {
+      throw new RangeError("Juana Inventada");
+    };
+    instalarApagado({ proceso, detener, log, alSalir, salir });
+    proceso.emit("SIGTERM", "SIGTERM");
+    await vi.waitFor(() => expect(salir).toHaveBeenCalledWith(1));
+    expect(consola.mock.calls).toEqual([["Worker: el apagado falló", expect.any(String)]]);
+    expect(JSON.parse(consola.mock.calls[0]?.[1])).toMatchObject({
+      falla: { clase: "RangeError" },
+      falloDelLog: { clase: "Error", codigo: "ENOSPC" },
+    });
+    expect(JSON.stringify(consola.mock.calls)).not.toMatch(/Juana|no space left/);
   });
 });

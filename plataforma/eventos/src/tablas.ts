@@ -41,6 +41,23 @@ export type TablasDeEventos = {
     creada_en: Generated<Date>;
     actualizada_en: Generated<Date>;
   };
+  /** Las que agotaron sus intentos (T1-656). Sin los datos del evento ni el mensaje del error. */
+  "eventos.entregas_agotadas": {
+    id: string;
+    suscriptor: string;
+    evento_id: string;
+    entrega_id: string | null;
+    tipo: string;
+    intentos: number;
+    codigo: string;
+    primera_vez_en: Date;
+    ultima_vez_en: Date;
+    /** Una sola de las tres fechas, o ninguna: dicen en qué situación está. */
+    reenvio_pedido_en: Date | null;
+    reenviada_en: Date | null;
+    cerrada_en: Date | null;
+    cierre: "recibida" | "no_realizada" | null;
+  };
 };
 
 /**

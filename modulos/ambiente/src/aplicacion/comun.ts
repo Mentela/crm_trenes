@@ -3,7 +3,7 @@
 import type { Almacen } from "@crm/archivos";
 import { type Kysely, sql, type Transaction } from "@crm/db";
 import { type Alcance, SIN_RESTRICCION, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, nuevoId, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
+import { ErrorDeDominio, prohibido, type Reloj, relojDelSistema } from "@crm/nucleo";
 import type { Calendario } from "@crm/plazos";
 import { type Conexion, type Coordenadas, kmACoordenada, ramalSinEje } from "@crm/red";
 import type { FotoPublicada, OrigenDeCaptura } from "../contratos.ts";
@@ -20,6 +20,12 @@ export type DependenciasDeLineaDeBase = {
   db: Db;
   /** Almacén con bloqueo de objetos donde quedan las fotos (`crearAlmacen` de @crm/archivos). */
   almacen: Almacen;
+  /**
+   * Bytes de un archivo que acepta el almacén (`configuracion.archivos.tamanoMaximo` de la app). Con él, un alta de
+   * `guardarConArchivos` rechaza una foto demasiado grande antes de anotar y de subir las demás. Sin él, la rechaza el
+   * almacén al subirla, con las anteriores ya guardadas y anotadas.
+   */
+  tamanoMaximoDeArchivo?: number;
   /** TdP y fin de la concesión, de la configuración de la app. */
   concesion: Concesion;
   /** Hora actual (`relojDelSistema` de @crm/nucleo si no se pasa): fija en los tests. */
@@ -123,43 +129,26 @@ export async function coordenadasAlLeer(db: Conexion, consulta: { ramal: string;
   }
 }
 
-const EXTENSIONES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png" };
-
-/**
- * Sube las fotos al almacén antes de abrir la transacción (nada de llamadas a terceros adentro). Cada clave es única
- * y el almacén la bloquea en modo compliance: si la transacción falla, las fotos quedan sin registro que las nombre,
- * pero nunca se pisan.
- */
-export async function subirFotos(
-  almacen: Almacen,
-  carpeta: string,
-  fotos: readonly FotoNueva[],
+/** Las fotos de un envío, ya subidas (`envios.ts`), con la captura de cada una. */
+export const fotosConCaptura = (
+  subidas: readonly (Documento & { id: string })[],
   capturas: readonly Captura[],
-): Promise<Foto[]> {
-  const subidas: Foto[] = [];
-  for (const [i, foto] of fotos.entries()) {
+): Foto[] =>
+  subidas.map(({ id, clave, version, huella, tipo, tamano }, i) => {
     const captura = capturas[i] as Captura;
-    const id = nuevoId("fot");
-    const guardado = await almacen.subir({
-      clave: `ambiente/linea-de-base/${carpeta}/${id}.${EXTENSIONES[foto.tipo] ?? "bin"}`,
-      tipo: foto.tipo,
-      contenido: foto.contenido,
-    });
-    subidas.push({
+    return {
       id,
-      clave: guardado.clave,
-      version: guardado.version,
-      huella: guardado.huella,
-      tipo: guardado.tipo,
-      tamano: guardado.tamano,
+      clave,
+      version,
+      huella,
+      tipo,
+      tamano,
       tomadaEn: captura.tomadaEn.toISOString(),
       posicion: captura.posicion,
       origenFecha: captura.origenFecha,
       origenPosicion: captura.origenPosicion,
-    });
-  }
-  return subidas;
-}
+    };
+  });
 
 export async function insertarFotos(
   trx: Trx,
@@ -271,7 +260,11 @@ export type DocumentoNuevo = { tipo: string; contenido: Uint8Array };
 /** El archivo de respaldo guardado: clave y versión en el almacén, huella SHA-256, tipo y tamaño. */
 export type Documento = { clave: string; version: string; huella: string; tipo: string; tamano: number };
 
-const EXTENSIONES_DE_DOCUMENTO: Record<string, string> = { "application/pdf": "pdf", ...EXTENSIONES };
+const EXTENSIONES_DE_DOCUMENTO: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+};
 
 /**
  * Sube el documento de respaldo al almacén antes de abrir la transacción, con una clave única que el almacén bloquea

@@ -260,6 +260,7 @@ describe("la tarea exportacion.vencer-pedidos que registra la composición (T1-2
         trabajoId: "prueba",
         db: base.dbApp as unknown as Kysely<object>,
         log: pino({ level: "silent" }),
+        atrasoMs: 0,
         senal: new AbortController().signal,
       }),
     ).rejects.toThrow("pg-boss no está iniciado");

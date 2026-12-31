@@ -4,8 +4,8 @@
 import { auditar } from "@crm/auditoria";
 import { enTransaccion, sql } from "@crm/db";
 import { publicar } from "@crm/eventos";
-import { exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
-import { ErrorDeDominio, noEncontrado, nuevoId } from "@crm/nucleo";
+import { dentroDeAlcance, exigir, filtroDeAlcance, type Usuario } from "@crm/identidad";
+import { ErrorDeDominio, noEncontrado } from "@crm/nucleo";
 import type { Coordenadas } from "@crm/red";
 import { type DatosPasivoDeLineaDeBase, EVENTOS_DE_AMBIENTE, type TipoDePasivo } from "../contratos.ts";
 import type { TablasDeAmbiente } from "../db/esquema.ts";
@@ -24,14 +24,15 @@ import {
   type Foto,
   type FotoNueva,
   fotoPublicada,
+  fotosConCaptura,
   fotosDe,
   insertarFotos,
   limiteDeListado,
-  subirFotos,
   type Trx,
   ubicarEnRed,
   versionCambiada,
 } from "./comun.ts";
+import { guardarConArchivos, type OpcionesDeEnvio, type YaGuardado } from "./envios.ts";
 
 export type NuevoPasivo = DatosDePasivo & { fotos: readonly FotoNueva[] };
 
@@ -151,12 +152,13 @@ async function ubicarTramo(db: Db | Trx, datos: DatosDePasivo) {
   await ubicarEnRed(db, { ...comun, km: datos.kmFin, campo: "kmFin" });
 }
 
-/** Alta de un pasivo preexistente con sus fotos (REQ-AMB-002). */
+/** Alta de un pasivo preexistente con sus fotos (REQ-AMB-002). `null`: el envío ya se guardó y quien lo mandó no lo puede ver más. */
 export async function registrarPasivo(
   deps: DependenciasDeLineaDeBase,
   usuario: Usuario,
   entrada: NuevoPasivo,
-): Promise<Pasivo> {
+  opciones: OpcionesDeEnvio = {},
+): Promise<Pasivo | null> {
   const datos: DatosDePasivo = {
     linea: entrada.linea,
     ramal: entrada.ramal,
@@ -174,13 +176,8 @@ export async function registrarPasivo(
   exigirSinErrores([...erroresDePasivo(datos, deps.concesion), ...errores], "El pasivo");
   const empresa = usuario.empresa;
   exigir(usuario, "escribir", { tipo: "Ramal", id: datos.ramal, empresa, linea: datos.linea, ramal: datos.ramal });
-  await ubicarTramo(deps.db, datos);
-
-  const id = nuevoId("pas");
-  const fotos = await subirFotos(deps.almacen, `pasivos/${id}`, entrada.fotos, capturas);
   const conservar = conservarHasta(deps.concesion.finDeConcesion);
-
-  return enTransaccion(deps.db, async (trx) => {
+  const guardar = async (trx: Trx, id: string, fotos: Foto[]) => {
     await trx
       .insertInto("ambiente.pasivos_linea_base")
       .values({
@@ -208,6 +205,20 @@ export async function registrarPasivo(
     });
     await publicar(trx, { ...EVENTOS_DE_AMBIENTE.pasivoDeLineaDeBaseRegistrado, datos: publicado(pasivo) });
     return pasivo;
+  };
+
+  return guardarConArchivos(deps, usuario, {
+    ...opciones,
+    operacion: "pasivo-linea-base",
+    prefijos: { registro: "pas", archivo: "fot" },
+    carpeta: (id) => `ambiente/linea-de-base/pasivos/${id}`,
+    datos: { ...datos, dispositivos: entrada.fotos.map((f) => f.dispositivo ?? null) },
+    archivos: entrada.fotos,
+    leer: (db, id) => leerDelEnvio(db, usuario, id),
+    controlar: async () => {
+      await ubicarTramo(deps.db, datos);
+    },
+    guardar: (trx, id, archivos) => guardar(trx, id, fotosConCaptura(archivos, capturas)),
   });
 }
 
@@ -217,6 +228,16 @@ export async function leerPasivo(deps: DependenciasDeLineaDeBase, usuario: Usuar
   if (!fila) throw noEncontrado(TIPO, id);
   exigir(usuario, "leer", alcanceDe(fila));
   return armar(deps.db, fila);
+}
+
+/**
+ * El pasivo que guardó un envío. Si después pasó a un ramal fuera del alcance de quien lo mandó, dice que está y no muestra
+ * nada (contrato 7.2.10.2). El rol y el alcance sobre lo que mandó ya se exigieron al empezar el alta.
+ */
+async function leerDelEnvio(db: Db | Trx, usuario: Usuario, id: string): Promise<YaGuardado<Pasivo> | null> {
+  const fila = await consultaDePasivos(db).where("p.id", "=", id).executeTakeFirst();
+  if (!fila) return null;
+  return { registro: dentroDeAlcance(usuario, alcanceDe(fila)) ? await armar(db, fila) : null };
 }
 
 export type FiltroDePasivos = {
